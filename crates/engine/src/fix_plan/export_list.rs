@@ -10,7 +10,7 @@
 /// stops at this bound, so an unclosed brace cannot make it read a full file.
 const MAX_STATEMENT_LINES: usize = 2000;
 
-use fallow_engine::import_bindings::{ModuleRequest, module_requests};
+use crate::import_bindings::{ModuleRequest, module_requests};
 use rustc_hash::FxHashMap;
 
 /// The line range of one export list statement (both ends inclusive).
@@ -125,7 +125,7 @@ impl ExportListIndex {
         &self,
         path: &std::path::Path,
         lines: &[&str],
-        import_removals: &[super::list_imports::ImportRemoval],
+        import_removals: &[super::exports::ImportRemoval],
         rewrites: &mut FxHashMap<usize, ListRewriteOutcome>,
         declaration_only: impl Fn(&[String]) -> bool,
     ) {
@@ -169,7 +169,7 @@ impl ExportListIndex {
         &self,
         path: &std::path::Path,
         lines: &[&str],
-        import_removals: &[super::list_imports::ImportRemoval],
+        import_removals: &[super::exports::ImportRemoval],
         rewrites: &FxHashMap<usize, ListRewriteOutcome>,
     ) -> Vec<ModuleRequest> {
         let mut after: Vec<&str> = lines.to_vec();

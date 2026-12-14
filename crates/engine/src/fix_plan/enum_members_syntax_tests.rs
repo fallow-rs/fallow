@@ -62,7 +62,7 @@ fn enum_fix_skips_a_file_that_does_not_parse() {
 fn enum_fix_reports_only_the_members_it_removes_from_two_enums_with_one_name() {
     use super::tests::{capture_hashes, make_enum_member};
     use super::{EnumMemberFixInput, apply_enum_member_fixes};
-    use crate::fix::plan::FixPlan;
+    use crate::fix_plan::plan::FixPlan;
     use fallow_config::OutputFormat;
     use fallow_types::results::UnusedMember;
     use rustc_hash::FxHashMap;
@@ -105,7 +105,7 @@ fn enum_fix_reports_only_the_members_it_removes_from_two_enums_with_one_name() {
 fn enum_fix_does_not_fold_an_exported_enum_whose_name_has_another_enum() {
     use super::tests::{capture_hashes, make_enum_member};
     use super::{EnumMemberFixInput, apply_enum_member_fixes};
-    use crate::fix::plan::FixPlan;
+    use crate::fix_plan::plan::FixPlan;
     use fallow_config::OutputFormat;
     use fallow_types::results::UnusedMember;
     use rustc_hash::FxHashMap;

@@ -1,12 +1,89 @@
 use rustc_hash::FxHashMap;
 use std::path::{Path, PathBuf};
 
+use crate::source_edits::{EnumSpans, ExportStatement, ExportStatementKind, SourceEditIndex};
 use fallow_config::OutputFormat;
-use fallow_engine::source_edits::SourceEditIndex;
 
-use super::enum_helpers::{EnumDeclarationRange, removable_exported_enum_range};
+#[derive(Clone, Copy)]
+pub(super) struct EnumDeclarationRange {
+    pub(super) start_line: usize,
+    pub(super) end_line: usize,
+}
+
+fn is_ident_char(ch: char) -> bool {
+    ch == '_' || ch == '$' || ch.is_ascii_alphanumeric()
+}
+
+fn contains_identifier(text: &str, name: &str) -> bool {
+    text.match_indices(name).any(|(idx, _)| {
+        let before = text[..idx].chars().next_back();
+        let after = text[idx + name.len()..].chars().next();
+        !before.is_some_and(is_ident_char) && !after.is_some_and(is_ident_char)
+    })
+}
+
+fn has_identifier_outside_range(lines: &[&str], name: &str, range: EnumDeclarationRange) -> bool {
+    lines
+        .iter()
+        .enumerate()
+        .filter(|(idx, _)| *idx < range.start_line || *idx > range.end_line)
+        .any(|(_, line)| contains_identifier(line, name))
+}
+
+/// The lines of the exported enum `statement` when it is safe to remove the
+/// whole statement: no other text shares its lines, every member initializer
+/// is side-effect-free, and the enum name does not appear outside the
+/// statement in the same file. Importers in other files are not consulted;
+/// callers must guarantee the enum is dead at the project level before
+/// invoking this.
+pub(super) fn enum_statement_range(
+    index: &SourceEditIndex,
+    lines: &[&str],
+    statement: &ExportStatement,
+) -> Option<EnumDeclarationRange> {
+    if statement.kind != ExportStatementKind::Enum
+        || !index.owns_its_lines(statement.start, statement.end)
+    {
+        return None;
+    }
+    let name = statement.names.first()?;
+    if !index
+        .enums_named(name)
+        .filter(|enumeration| {
+            statement.start < enumeration.body_start && enumeration.body_end <= statement.end
+        })
+        .min_by_key(|enumeration| enumeration.body_start)
+        .is_some_and(EnumSpans::has_pure_initializers)
+    {
+        return None;
+    }
+    let (start_line, end_line) = index.line_range(statement.start, statement.end);
+    let range = EnumDeclarationRange {
+        start_line,
+        end_line,
+    };
+    (!has_identifier_outside_range(lines, name, range)).then_some(range)
+}
+
+/// The lines of the exported enum `enum_name` when it is safe to remove the
+/// whole declaration. See [`enum_statement_range`].
+fn removable_exported_enum_range(
+    index: &SourceEditIndex,
+    lines: &[&str],
+    enum_name: &str,
+) -> Option<EnumDeclarationRange> {
+    let statement = index.statements().iter().find(|statement| {
+        statement.kind == ExportStatementKind::Enum
+            && statement
+                .names
+                .first()
+                .is_some_and(|name| name == enum_name)
+    })?;
+    enum_statement_range(index, lines, statement)
+}
+
 use super::plan::{CapturedHashes, FixPlan, skip_generated_source};
-use super::source_edits::{QueueOutcome, SourceEdit, line_deletions, read_source_snapshot};
+use super::{QueueOutcome, SourceEdit, line_deletions, read_source_snapshot};
 
 struct EnumMemberFix {
     line_idx: usize,
@@ -71,7 +148,7 @@ fn detect_folded_enums(
 /// Inputs for [`apply_enum_member_fixes`], bundled so the entry point takes one
 /// parameter struct instead of seven (mirrors the `*FixInput` convention used
 /// by the dependency and export fixers in this module).
-pub(super) struct EnumMemberFixInput<'a, 'member> {
+pub(super) struct EnumMemberFixInput<'a, 'member, 'reader> {
     pub(super) root: &'a Path,
     pub(super) members_by_file:
         &'a FxHashMap<PathBuf, Vec<&'member fallow_types::results::UnusedMember>>,
@@ -80,7 +157,7 @@ pub(super) struct EnumMemberFixInput<'a, 'member> {
     /// the other enums lose their members, and an empty enum stays.
     pub(super) foldable: &'a dyn Fn(&Path, &str) -> bool,
     pub(super) hashes: &'a CapturedHashes,
-    pub(super) plan: &'a mut FixPlan,
+    pub(super) plan: &'a mut FixPlan<'reader>,
     pub(super) output: OutputFormat,
     pub(super) dry_run: bool,
     pub(super) fixes: &'a mut Vec<serde_json::Value>,
@@ -98,7 +175,7 @@ pub(super) struct EnumMemberFixInput<'a, 'member> {
 /// edit and no record. An exported enum whose members are all unused is
 /// removed as a whole when the enum itself is an unused export. A file that
 /// does not parse gets no edit.
-pub(super) fn apply_enum_member_fixes(input: EnumMemberFixInput<'_, '_>) {
+pub(super) fn apply_enum_member_fixes(input: EnumMemberFixInput<'_, '_, '_>) {
     let EnumMemberFixInput {
         root,
         members_by_file,
@@ -167,19 +244,19 @@ pub(super) fn apply_enum_member_fixes(input: EnumMemberFixInput<'_, '_>) {
 }
 
 /// The parsed text of one file and its planned enum fixes.
-struct EnumFileEdits<'a, 'p> {
+struct EnumFileEdits<'a, 'p, 'reader> {
     path: &'a Path,
     content: &'a str,
     line_ending: &'a str,
     index: &'a SourceEditIndex,
     member_fixes: &'a [EnumMemberFix],
     folded: &'a [FoldedEnum],
-    plan: &'p mut FixPlan,
+    plan: &'p mut FixPlan<'reader>,
 }
 
 /// Queue one group of edits for each folded enum and for each enum with
 /// member fixes, and return the fixes whose group went in.
-fn queue_enum_edits<'a>(input: EnumFileEdits<'a, '_>) -> KeptEnumFixes<'a> {
+fn queue_enum_edits<'a>(input: EnumFileEdits<'a, '_, '_>) -> KeptEnumFixes<'a> {
     let EnumFileEdits {
         path,
         content,
@@ -235,11 +312,7 @@ fn fixes_by_enum<'f>(
     member_fixes: &'f [EnumMemberFix],
     parent: &str,
 ) -> Vec<Vec<&'f EnumMemberFix>> {
-    let mut groups: Vec<(
-        u32,
-        &fallow_engine::source_edits::EnumSpans,
-        Vec<&EnumMemberFix>,
-    )> = Vec::new();
+    let mut groups: Vec<(u32, &crate::source_edits::EnumSpans, Vec<&EnumMemberFix>)> = Vec::new();
     for fix in member_fixes.iter().filter(|fix| fix.parent_name == parent) {
         let Ok(line) = u32::try_from(fix.line_idx + 1) else {
             continue;
@@ -314,7 +387,7 @@ fn collect_enum_member_fixes(
     member_fixes
 }
 
-struct EnumMemberDryRunInput<'a, 'b> {
+struct EnumMemberDryRunInput<'a, 'b, 'reader> {
     member_fixes: &'a [EnumMemberFix],
     folded: &'a [FoldedEnum],
     kept: &'a KeptEnumFixes<'a>,
@@ -322,10 +395,10 @@ struct EnumMemberDryRunInput<'a, 'b> {
     relative: &'a Path,
     output: OutputFormat,
     fixes: &'b mut Vec<serde_json::Value>,
-    plan: &'b mut FixPlan,
+    plan: &'b mut FixPlan<'reader>,
 }
 
-fn record_enum_member_dry_run(input: EnumMemberDryRunInput<'_, '_>) {
+fn record_enum_member_dry_run(input: EnumMemberDryRunInput<'_, '_, '_>) {
     let fixes = input.fixes;
     let relative_display = input.relative.to_string_lossy().replace('\\', "/");
     let folded = |parent: &str| input.folded.iter().any(|fold| fold.parent_name == parent);
@@ -376,7 +449,7 @@ fn record_enum_member_dry_run(input: EnumMemberDryRunInput<'_, '_>) {
     }
 }
 
-struct AppliedEnumMemberRecordInput<'a> {
+struct AppliedEnumMemberRecordInput<'a, 'reader> {
     member_fixes: &'a [EnumMemberFix],
     folded: &'a [FoldedEnum],
     kept: &'a KeptEnumFixes<'a>,
@@ -384,10 +457,10 @@ struct AppliedEnumMemberRecordInput<'a> {
     relative: &'a Path,
     output: OutputFormat,
     fixes: &'a mut Vec<serde_json::Value>,
-    plan: &'a mut FixPlan,
+    plan: &'a mut FixPlan<'reader>,
 }
 
-fn record_applied_enum_member_fixes(input: &mut AppliedEnumMemberRecordInput<'_>) {
+fn record_applied_enum_member_fixes(input: &mut AppliedEnumMemberRecordInput<'_, '_>) {
     let target = input.path.display().to_string();
     let relative_display = input.relative.to_string_lossy().replace('\\', "/");
     let folded = |parent: &str| input.folded.iter().any(|fold| fold.parent_name == parent);

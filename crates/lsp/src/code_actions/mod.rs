@@ -90,22 +90,12 @@ pub fn build_code_action_response(input: CodeActionInput<'_>) -> Option<CodeActi
         source,
         absent_prop_source,
     } = input;
-    let mut actions = Vec::new();
-
-    actions.extend(build_remove_export_actions(RemoveExportActionInput::new(
-        results, file_path, uri, range, source,
-    )));
-    actions.extend(build_delete_file_actions(DeleteFileActionInput::new(
-        results, file_path, uri, range,
-    )));
-
+    let mut document = RemoveExportActionInput::new(results, file_path, uri, range, source);
+    document.root = root.unwrap_or(file_path);
+    let mut actions = build_remove_export_actions(document);
+    actions.extend(quick_fix::delete_actions(document));
     if let Some(root) = root {
-        actions.extend(build_remove_catalog_entry_actions(
-            CatalogEntryActionInput::new(results, root, uri, range, file_lines),
-        ));
-        actions.extend(build_remove_empty_catalog_group_actions(
-            EmptyCatalogGroupActionInput::new(results, root, uri, range, file_lines),
-        ));
+        actions.extend(quick_fix::catalog_actions(document, root));
     }
 
     if let Some(source) = absent_prop_source {

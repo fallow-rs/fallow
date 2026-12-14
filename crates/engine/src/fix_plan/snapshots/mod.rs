@@ -36,7 +36,7 @@ impl SourceEdit {
         self.replacement.is_empty()
     }
 
-    fn overlaps(&self, other: &Self) -> bool {
+    pub(super) fn overlaps(&self, other: &Self) -> bool {
         self.start < other.end && other.start < self.end
     }
 
@@ -106,7 +106,7 @@ impl SourceSnapshots {
     }
 
     /// Queue `group` for `path`. All edits of the group go in, or none.
-    pub fn queue(&mut self, path: &Path, mut group: Vec<SourceEdit>) -> QueueOutcome {
+    pub(crate) fn queue(&mut self, path: &Path, mut group: Vec<SourceEdit>) -> QueueOutcome {
         let Some(snapshot) = self.by_path.get_mut(path) else {
             return QueueOutcome::Conflict;
         };
@@ -161,7 +161,15 @@ impl SourceSnapshots {
 
     /// `(path, original bytes, new bytes)` for each file with a queued edit,
     /// in the order of the first read.
-    pub fn into_rewrites(mut self) -> Vec<(PathBuf, Vec<u8>, Vec<u8>)> {
+    #[cfg(test)]
+    pub(super) fn into_rewrites(self) -> Vec<(PathBuf, Vec<u8>, Vec<u8>)> {
+        self.into_files()
+            .into_iter()
+            .map(|file| (file.path, file.before, file.after))
+            .collect()
+    }
+
+    pub(super) fn into_files(mut self) -> Vec<super::FileEdits> {
         let mut rewrites = Vec::new();
         for path in self.order {
             let Some(snapshot) = self.by_path.remove(&path) else {
@@ -170,35 +178,46 @@ impl SourceSnapshots {
             if snapshot.edits.is_empty() {
                 continue;
             }
-            let result = snapshot.rewritten();
+            let mut edits = merge_shared_line_endings(
+                snapshot.edits.into_iter().map(|(_, edit)| edit).collect(),
+            );
+            let result = apply_ordered(&snapshot.content, snapshot.meta.line_ending, &mut edits);
             let original = bytes_with_optional_bom(snapshot.content, &snapshot.meta);
             let rewritten = bytes_with_optional_bom(result, &snapshot.meta);
-            rewrites.push((path, original, rewritten));
+            let bom = usize::from(snapshot.meta.had_bom) * 3;
+            for edit in &mut edits {
+                edit.start += bom;
+                edit.end += bom;
+            }
+            rewrites.push(super::FileEdits {
+                path,
+                before: original,
+                after: rewritten,
+                encoding: snapshot.meta,
+                edits,
+                fixes: Vec::new(),
+            });
         }
         rewrites
-    }
-}
-
-impl SourceSnapshot {
-    /// The text with each queued edit applied.
-    fn rewritten(&self) -> String {
-        apply_edits(
-            &self.content,
-            self.meta.line_ending,
-            self.edits.iter().map(|(_, edit)| edit.clone()).collect(),
-        )
     }
 }
 
 /// `content` with `edits` applied. A text that ends with a line ending keeps
 /// it.
 fn apply_edits(content: &str, line_ending: &str, edits: Vec<SourceEdit>) -> String {
+    apply_ordered(content, line_ending, &mut merge_shared_line_endings(edits))
+}
+
+fn apply_ordered(content: &str, line_ending: &str, edits: &mut [SourceEdit]) -> String {
     let mut result = content.to_owned();
-    for edit in merge_shared_line_endings(edits).iter().rev() {
+    for edit in edits.iter().rev() {
         result.replace_range(edit.start..edit.end, &edit.replacement);
     }
     if content.ends_with(line_ending) && !result.ends_with(line_ending) {
         result.push_str(line_ending);
+        if let Some(last) = edits.last_mut() {
+            last.replacement.push_str(line_ending);
+        }
     }
     result
 }

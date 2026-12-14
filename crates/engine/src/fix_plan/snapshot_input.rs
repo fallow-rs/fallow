@@ -1,17 +1,27 @@
-//! Remove fix records for groups that the engine rejects.
-
-use std::path::Path;
-
-pub(super) use fallow_engine::fix_plan::DroppedEdit;
-
+use super::*;
+/// The analysed text of `path`. The first call reads the file and checks its
+/// hash. Each later call returns the same text.
+pub(super) fn read_source_snapshot(
+    root: &Path,
+    path: &Path,
+    hashes: &CapturedHashes,
+    plan: &mut FixPlan<'_>,
+) -> Option<(String, EncodingMetadata)> {
+    if let Some(snapshot) = plan.sources_mut().get(path) {
+        return Some(snapshot);
+    }
+    let (content, meta) = plan::read_source_with_hash_check(root, path, hashes, plan)?;
+    plan.sources_mut().insert(path, content.clone(), meta);
+    Some((content, meta))
+}
 /// The fix entry types that a source edit group produces.
 const SOURCE_FIX_TYPES: [&str; 3] = ["remove_export", "remove_enum_member", "remove_class_member"];
 
 /// Remove the fix entries of each dropped group, so that the output lists
 /// only the edits that the plan writes. For a human format, keep one stderr
 /// line per dropped group on the plan.
-pub(in crate::fix) fn withdraw_dropped_fixes(
-    (root, plan): (&Path, &mut super::super::plan::FixPlan),
+pub(super) fn withdraw_dropped_fixes(
+    (root, plan): (&Path, &mut FixPlan<'_>),
     fixes: &mut Vec<serde_json::Value>,
     dropped: &[DroppedEdit],
     output: fallow_config::OutputFormat,
@@ -47,3 +57,7 @@ pub(in crate::fix) fn withdraw_dropped_fixes(
         });
     }
 }
+
+#[cfg(test)]
+#[path = "source_edits_tests.rs"]
+mod tests;

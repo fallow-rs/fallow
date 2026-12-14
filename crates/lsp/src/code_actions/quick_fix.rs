@@ -1,25 +1,19 @@
-#[expect(
-    clippy::disallowed_types,
-    reason = "serde JSON deserialization produces std HashMap"
-)]
-use std::collections::HashMap;
-use std::path::Path;
-
-use ls_types::*;
-
-use fallow_api::EditorAnalysisResults as AnalysisResults;
-use fallow_api::fix_plan::catalog::CatalogTarget;
-use fallow_config::pnpm_catalog_edit::CatalogEditPlan;
-use fallow_types::output_dead_code::MutationEvidence;
-
 use crate::diagnostics::FIRST_LINE_RANGE;
-use crate::position::PositionMapper;
-use fallow_api::fix_plan::exports::{ExportKind, ExportRemoval, plan_export_keyword_removals};
+use fallow_api::{
+    EditorAnalysisResults as AnalysisResults,
+    fix_plan::{
+        AppliedFix, EditPlan, FixSelection, PlanRequest, catalog::CatalogTarget,
+        exports::ExportKind, plan_at,
+    },
+};
+use ls_types::*;
+use std::path::Path;
 
 /// Typed input for unused export quick-fix code actions.
 #[derive(Clone, Copy)]
 pub struct RemoveExportActionInput<'a> {
     pub results: &'a AnalysisResults,
+    pub(super) root: &'a Path,
     pub file_path: &'a Path,
     pub uri: &'a Uri,
     pub cursor_range: &'a Range,
@@ -39,6 +33,7 @@ impl<'a> RemoveExportActionInput<'a> {
         Self {
             results,
             file_path,
+            root: file_path,
             uri,
             cursor_range,
             source,
@@ -46,95 +41,132 @@ impl<'a> RemoveExportActionInput<'a> {
     }
 }
 
-/// Build quick-fix code actions for unused exports (remove the `export` keyword).
-///
-/// The engine checks the evidence and the live text before the editor offers an edit.
-pub fn build_remove_export_actions(input: RemoveExportActionInput<'_>) -> Vec<CodeActionOrCommand> {
-    let RemoveExportActionInput {
-        results,
-        file_path,
-        uri,
-        cursor_range,
-        source,
-    } = input;
-    plan_export_keyword_removals(
-        results,
-        file_path,
-        source,
-        cursor_range.start.line..=cursor_range.end.line,
+fn selected(input: RemoveExportActionInput<'_>, root: &Path, kind: FixSelection<'_>) -> EditPlan {
+    let reader = |_: &Path| Ok(input.source.as_bytes().to_vec());
+    let request = PlanRequest::document(root, input.results, &reader, kind);
+    let cursor = input.cursor_range;
+    plan_at(
+        &request,
+        input.file_path,
+        cursor.start.line..cursor.end.line.saturating_add(1),
     )
-    .into_iter()
-    .filter_map(|removal| remove_export_action(removal, uri, source))
-    .collect()
 }
 
-#[cfg(test)]
-fn build_remove_export_actions_for_test(
-    results: &AnalysisResults,
-    file_path: &Path,
-    uri: &Uri,
-    cursor_range: &Range,
-    file_lines: &[&str],
-) -> Vec<CodeActionOrCommand> {
-    let source = file_lines.join("\n");
-    build_remove_export_actions(RemoveExportActionInput::new(
-        results,
-        file_path,
-        uri,
-        cursor_range,
-        &source,
-    ))
+pub fn build_remove_export_actions(input: RemoveExportActionInput<'_>) -> Vec<CodeActionOrCommand> {
+    let plan = selected(input, input.root, FixSelection::ExportKeywords);
+    let mut actions = Vec::new();
+    for file in &plan.files {
+        for fix in &file.fixes {
+            let AppliedFix::Export {
+                export,
+                kind,
+                edits,
+            } = fix
+            else {
+                continue;
+            };
+            let Some(edit) = workspace_edit(&plan, input.uri, Some(edits)) else {
+                continue;
+            };
+            let prefix = match kind {
+                ExportKind::Value => "Export",
+                ExportKind::Type => "Type export",
+            };
+            let line = export.line.saturating_sub(1);
+            let col = input
+                .source
+                .split('\n')
+                .nth(line as usize)
+                .and_then(|line| line.get(..export.col as usize))
+                .map_or(export.col, width);
+            let range = Range::new(
+                Position::new(line, col),
+                Position::new(line, col.saturating_add(width(&export.export_name))),
+            );
+            actions.push(action(
+                format!("Remove unused export `{}`", export.export_name),
+                edit,
+                range,
+                None,
+                format!("{prefix} '{}' is unused", export.export_name),
+            ));
+        }
+    }
+    actions
 }
 
-#[expect(
-    clippy::disallowed_types,
-    reason = "serde JSON deserialization produces std HashMap"
-)]
-fn remove_export_action(
-    removal: ExportRemoval<'_>,
-    uri: &Uri,
-    source: &str,
-) -> Option<CodeActionOrCommand> {
-    let ExportRemoval { export, kind, edit } = removal;
-    let msg_prefix = match kind {
-        ExportKind::Value => "Export",
-        ExportKind::Type => "Type export",
+fn width(text: &str) -> u32 {
+    u32::try_from(text.encode_utf16().count()).unwrap_or(u32::MAX)
+}
+
+fn action(
+    title: String,
+    edit: WorkspaceEdit,
+    range: Range,
+    code: Option<&str>,
+    message: String,
+) -> CodeActionOrCommand {
+    let severity = if code.is_some() {
+        DiagnosticSeverity::WARNING
+    } else {
+        DiagnosticSeverity::HINT
     };
-    let mut changes = HashMap::new();
-    changes.insert(
-        uri.clone(),
-        vec![TextEdit {
-            range: Range {
-                start: lsp_position(source, edit.start)?,
-                end: lsp_position(source, edit.end)?,
-            },
-            new_text: edit.replacement,
-        }],
-    );
-
-    let export_line = export.line.saturating_sub(1);
-    let mut position_mapper = PositionMapper::default();
-    Some(CodeActionOrCommand::CodeAction(CodeAction {
-        title: format!("Remove unused export `{}`", export.export_name),
+    CodeActionOrCommand::CodeAction(CodeAction {
+        title,
         kind: Some(CodeActionKind::QUICKFIX),
-        edit: Some(WorkspaceEdit {
-            changes: Some(changes),
+        edit: Some(edit),
+        diagnostics: Some(vec![Diagnostic {
+            range,
+            code: code.map(|c| NumberOrString::String(c.to_owned())),
+            severity: Some(severity),
+            source: Some("fallow".to_owned()),
+            message,
+            tags: Some(vec![DiagnosticTag::UNNECESSARY]),
             ..Default::default()
-        }),
-        diagnostics: Some(vec![remove_export_diagnostic(
-            export,
-            msg_prefix,
-            export_line,
-            &mut position_mapper,
-        )]),
+        }]),
         ..Default::default()
-    }))
+    })
 }
 
+fn workspace_edit(plan: &EditPlan, uri: &Uri, indices: Option<&[usize]>) -> Option<WorkspaceEdit> {
+    if !plan.deletions.is_empty() {
+        let op = DocumentChangeOperation::Op(ResourceOp::Delete(DeleteFile {
+            uri: uri.clone(),
+            options: Some(DeleteFileOptions {
+                recursive: Some(false),
+                ignore_if_not_exists: Some(true),
+            }),
+            annotation_id: None,
+        }));
+        return Some(WorkspaceEdit {
+            document_changes: Some(DocumentChanges::Operations(vec![op])),
+            ..Default::default()
+        });
+    }
+    let file = plan.files.first()?;
+    let source = std::str::from_utf8(&file.before).ok()?;
+    let mut edits = Vec::new();
+    for (index, edit) in file.edits.iter().enumerate() {
+        if indices.is_some_and(|ids| !ids.contains(&index)) {
+            continue;
+        }
+        edits.push(TextEdit {
+            range: Range::new(
+                lsp_position(source, edit.start)?,
+                lsp_position(source, edit.end)?,
+            ),
+            new_text: edit.replacement.clone(),
+        });
+    }
+    Some(WorkspaceEdit {
+        changes: Some([(uri.clone(), edits)].into()),
+        ..Default::default()
+    })
+}
 /// The LSP position of byte `offset` of `source`: the line counts `\n`, and
 /// the character counts UTF-16 units from the start of the line.
-fn lsp_position(source: &str, offset: u32) -> Option<Position> {
-    let before = source.get(..offset as usize)?;
+fn lsp_position(source: &str, offset: usize) -> Option<Position> {
+    let before = source.get(..offset)?;
     let line_start = before.rfind('\n').map_or(0, |newline| newline + 1);
     Some(Position {
         line: u32::try_from(before.matches('\n').count()).ok()?,
@@ -142,239 +174,65 @@ fn lsp_position(source: &str, offset: u32) -> Option<Position> {
     })
 }
 
-fn remove_export_diagnostic(
-    export: &fallow_api::editor_results::UnusedExport,
-    msg_prefix: &str,
-    export_line: u32,
-    mapper: &mut PositionMapper,
-) -> Diagnostic {
-    let (start, end) =
-        mapper.utf16_col_span(&export.path, export_line, export.col, &export.export_name);
-    Diagnostic {
-        range: Range {
-            start: Position {
-                line: export_line,
-                character: start,
-            },
-            end: Position {
-                line: export_line,
-                character: end,
-            },
-        },
-        severity: Some(DiagnosticSeverity::HINT),
-        source: Some("fallow".to_string()),
-        message: format!("{msg_prefix} '{}' is unused", export.export_name),
-        tags: Some(vec![DiagnosticTag::UNNECESSARY]),
-        ..Default::default()
-    }
-}
-
-/// Build quick-fix code actions for unused pnpm catalog entries
-/// (delete the line range from `pnpm-workspace.yaml`).
-///
-/// Only emits an action when the finding's `hardcoded_consumers` list is
-/// empty. Workspace packages that still pin a hardcoded version would
-/// break on the next `pnpm install` if the catalog entry were removed,
-/// so the user must migrate consumers to the `catalog:` protocol first.
-///
-/// The LSP diagnostic carries only the entry's start line, not the end.
-/// The deletion range is computed from the YAML source on disk by
-/// scanning forward for lines whose indent is strictly greater than the
-/// entry line's indent (covers object-form entries such as
-/// `react:\n    specifier: ^18.2.0`).
-///
-/// The `root` input field is required because `UnusedCatalogEntry.path` is
-/// stored project-root-relative; `Uri::from_file_path` would silently
-/// reject the relative path and the action would never appear.
-///
-/// `file_lines` is the caller-supplied content of `pnpm-workspace.yaml`
-/// (in-memory document text when available, otherwise on-disk content).
-/// Passing the buffer in mirrors `build_remove_export_actions` and keeps
-/// the deletion range consistent with what the user actually sees in
-/// their editor, even when there are unsaved edits to the YAML file.
-/// Empty `file_lines` short-circuits the function with no actions.
-#[derive(Clone, Copy)]
-pub struct CatalogEntryActionInput<'a> {
-    pub results: &'a AnalysisResults,
-    pub root: &'a Path,
-    pub uri: &'a Uri,
-    pub cursor_range: &'a Range,
-    pub file_lines: &'a [&'a str],
-}
-
-impl<'a> CatalogEntryActionInput<'a> {
-    #[must_use]
-    pub const fn new(
-        results: &'a AnalysisResults,
-        root: &'a Path,
-        uri: &'a Uri,
-        cursor_range: &'a Range,
-        file_lines: &'a [&'a str],
-    ) -> Self {
-        Self {
-            results,
-            root,
-            uri,
-            cursor_range,
-            file_lines,
-        }
-    }
-}
-
-pub fn build_remove_catalog_entry_actions(
-    input: CatalogEntryActionInput<'_>,
-) -> Vec<CodeActionOrCommand> {
-    let CatalogEntryActionInput {
-        results,
-        root,
-        uri,
-        cursor_range,
-        file_lines,
-    } = input;
-    let mut actions = Vec::new();
-
-    if file_lines.is_empty() {
-        return actions;
-    }
-
-    for entry in &results.unused_catalog_entries {
-        let entry = &entry.entry;
-        let Some((entry_line, plan)) = catalog_removal_at_cursor(
-            CatalogTarget::Entry(entry),
-            root,
-            uri,
-            cursor_range,
-            file_lines,
-        ) else {
-            continue;
-        };
-        actions.push(remove_catalog_entry_action(
-            entry, uri, file_lines, entry_line, &plan,
-        ));
-    }
-
-    actions
-}
-
-#[cfg(test)]
-fn build_remove_catalog_entry_actions_for_test(
-    results: &AnalysisResults,
-    root: &Path,
-    uri: &Uri,
-    cursor_range: &Range,
-    file_lines: &[&str],
-) -> Vec<CodeActionOrCommand> {
-    build_remove_catalog_entry_actions(CatalogEntryActionInput::new(
-        results,
-        root,
-        uri,
-        cursor_range,
-        file_lines,
-    ))
-}
-
-fn catalog_removal_at_cursor(
-    target: CatalogTarget<'_>,
-    root: &Path,
-    uri: &Uri,
-    cursor_range: &Range,
-    file_lines: &[&str],
-) -> Option<(u32, CatalogEditPlan)> {
-    let (path, line) = target.location();
-    if !(cursor_range.start.line..=cursor_range.end.line).contains(&line)
-        || Uri::from_file_path(root.join(path))? != *uri
-    {
-        return None;
-    }
-    target.plan_at(file_lines).map(|plan| (line, plan))
-}
-
-#[expect(
-    clippy::disallowed_types,
-    reason = "WorkspaceEdit.changes is typed as std::collections::HashMap by ls-types"
-)]
-fn remove_catalog_entry_action(
-    entry: &fallow_api::editor_results::UnusedCatalogEntry,
-    uri: &Uri,
-    file_lines: &[&str],
-    entry_line: u32,
-    plan: &CatalogEditPlan,
-) -> CodeActionOrCommand {
-    let title = catalog_entry_action_title(entry);
-    let mut changes = HashMap::new();
-    changes.insert(uri.clone(), catalog_text_edits(file_lines, plan));
-
-    CodeActionOrCommand::CodeAction(CodeAction {
-        title,
-        kind: Some(CodeActionKind::QUICKFIX),
-        edit: Some(WorkspaceEdit {
-            changes: Some(changes),
-            ..Default::default()
-        }),
-        diagnostics: Some(vec![catalog_entry_diagnostic(entry, entry_line)]),
-        ..Default::default()
-    })
-}
-
-/// The `TextEdit`s of `plan`: deletions first, then header rewrites.
-fn catalog_text_edits(file_lines: &[&str], plan: &CatalogEditPlan) -> Vec<TextEdit> {
-    let deletions = plan.edits.iter().filter(|edit| edit.replacement.is_none());
-    let rewrites = plan.edits.iter().filter(|edit| edit.replacement.is_some());
-    deletions
-        .chain(rewrites)
+pub(super) fn delete_actions(input: RemoveExportActionInput<'_>) -> Vec<CodeActionOrCommand> {
+    let plan = selected(input, input.root, FixSelection::DeleteFile);
+    workspace_edit(&plan, input.uri, None)
         .map(|edit| {
-            let (end_line, end_character, new_text) = match &edit.replacement {
-                None => (edit.lines.end, 0, String::new()),
-                Some(text) => (
-                    edit.lines.start,
-                    file_lines[edit.lines.start].encode_utf16().count(),
-                    text.clone(),
-                ),
-            };
-            #[expect(
-                clippy::cast_possible_truncation,
-                reason = "line index is bounded by source size"
-            )]
-            let range = Range {
-                start: Position {
-                    line: edit.lines.start as u32,
-                    character: 0,
-                },
-                end: Position {
-                    line: end_line as u32,
-                    character: end_character as u32,
-                },
-            };
-            TextEdit { range, new_text }
+            action(
+                "Delete this unused file".to_owned(),
+                edit,
+                FIRST_LINE_RANGE,
+                Some("unused-file"),
+                "File is not reachable from any entry point".to_owned(),
+            )
         })
+        .into_iter()
         .collect()
 }
 
-/// Build the `unused-catalog-entry` diagnostic linked to the removal action.
-fn catalog_entry_diagnostic(
-    entry: &fallow_api::editor_results::UnusedCatalogEntry,
-    entry_line: u32,
-) -> Diagnostic {
-    Diagnostic {
-        range: Range {
-            start: Position {
-                line: entry_line,
-                character: 0,
-            },
-            end: Position {
-                line: entry_line,
-                character: u32::MAX,
-            },
-        },
-        severity: Some(DiagnosticSeverity::WARNING),
-        source: Some("fallow".to_string()),
-        code: Some(NumberOrString::String("unused-catalog-entry".to_string())),
-        message: catalog_entry_diagnostic_message(entry),
-        tags: Some(vec![DiagnosticTag::UNNECESSARY]),
-        ..Default::default()
-    }
+pub(super) fn catalog_actions(
+    input: RemoveExportActionInput<'_>,
+    root: &Path,
+) -> Vec<CodeActionOrCommand> {
+    let entries = input
+        .results
+        .unused_catalog_entries
+        .iter()
+        .map(|f| CatalogTarget::Entry(&f.entry));
+    let groups = input
+        .results
+        .empty_catalog_groups
+        .iter()
+        .map(|f| CatalogTarget::Group(&f.group));
+    entries
+        .chain(groups)
+        .filter_map(|target| {
+            let (path, line) = target.location();
+            if Uri::from_file_path(root.join(path))? != *input.uri {
+                return None;
+            }
+            let plan = selected(input, root, FixSelection::Catalog(target));
+            let edit = workspace_edit(&plan, input.uri, None)?;
+            let range = Range::new(Position::new(line, 0), Position::new(line, u32::MAX));
+            let (title, code, message) = match target {
+                CatalogTarget::Entry(entry) => (
+                    catalog_entry_action_title(entry),
+                    "unused-catalog-entry",
+                    catalog_entry_diagnostic_message(entry),
+                ),
+                CatalogTarget::Group(group) => (
+                    format!("Remove empty catalog group `{}`", group.catalog_name),
+                    "empty-catalog-group",
+                    format!(
+                        "Empty catalog group: '{}' has no entries",
+                        group.catalog_name
+                    ),
+                ),
+            };
+            Some(action(title, edit, range, Some(code), message))
+        })
+        .collect()
 }
-
 fn catalog_entry_action_title(entry: &fallow_api::editor_results::UnusedCatalogEntry) -> String {
     if entry.catalog_name == "default" {
         format!("Remove unused catalog entry `{}`", entry.entry_name)
@@ -402,258 +260,6 @@ fn catalog_entry_diagnostic_message(
     }
 }
 
-/// Build quick-fix code actions for empty pnpm catalog groups (delete the
-/// named `catalogs.<name>:` header line).
-///
-/// The action plans its edit with `plan_catalog_edits` on the open buffer.
-/// It offers no action when the planner refuses the removal, for example
-/// when the group has entries in the buffer or the buffer is not valid
-/// YAML. The deletion covers the lines of the group key and its value; no
-/// parent rewrite is needed (the parent `catalogs:` map keeps its other
-/// named-catalog siblings, or, if this was the only one, the user can
-/// remove the remaining `catalogs:` header by hand).
-///
-/// The default catalog (top-level `catalog:`) is intentionally never
-/// flagged by the detector, so this function never offers to delete it.
-///
-/// `file_lines` is the caller-supplied content of `pnpm-workspace.yaml`;
-/// passing the buffer in mirrors the sibling so the deletion range
-/// matches what the user sees in their editor when there are unsaved
-/// edits.
-#[derive(Clone, Copy)]
-pub struct EmptyCatalogGroupActionInput<'a> {
-    pub results: &'a AnalysisResults,
-    pub root: &'a Path,
-    pub uri: &'a Uri,
-    pub cursor_range: &'a Range,
-    pub file_lines: &'a [&'a str],
-}
-
-impl<'a> EmptyCatalogGroupActionInput<'a> {
-    #[must_use]
-    pub const fn new(
-        results: &'a AnalysisResults,
-        root: &'a Path,
-        uri: &'a Uri,
-        cursor_range: &'a Range,
-        file_lines: &'a [&'a str],
-    ) -> Self {
-        Self {
-            results,
-            root,
-            uri,
-            cursor_range,
-            file_lines,
-        }
-    }
-}
-
-pub fn build_remove_empty_catalog_group_actions(
-    input: EmptyCatalogGroupActionInput<'_>,
-) -> Vec<CodeActionOrCommand> {
-    let EmptyCatalogGroupActionInput {
-        results,
-        root,
-        uri,
-        cursor_range,
-        file_lines,
-    } = input;
-    let mut actions = Vec::new();
-
-    if file_lines.is_empty() {
-        return actions;
-    }
-
-    for group in &results.empty_catalog_groups {
-        let group = &group.group;
-        let Some((group_line, plan)) = catalog_removal_at_cursor(
-            CatalogTarget::Group(group),
-            root,
-            uri,
-            cursor_range,
-            file_lines,
-        ) else {
-            continue;
-        };
-        actions.push(remove_empty_catalog_group_action(
-            group, uri, file_lines, group_line, &plan,
-        ));
-    }
-
-    actions
-}
-
-#[cfg(test)]
-fn build_remove_empty_catalog_group_actions_for_test(
-    results: &AnalysisResults,
-    root: &Path,
-    uri: &Uri,
-    cursor_range: &Range,
-    file_lines: &[&str],
-) -> Vec<CodeActionOrCommand> {
-    build_remove_empty_catalog_group_actions(EmptyCatalogGroupActionInput::new(
-        results,
-        root,
-        uri,
-        cursor_range,
-        file_lines,
-    ))
-}
-
-/// Build the deletion code action for an empty catalog group.
-#[expect(
-    clippy::disallowed_types,
-    reason = "WorkspaceEdit.changes is typed as std::collections::HashMap by ls-types"
-)]
-fn remove_empty_catalog_group_action(
-    group: &fallow_api::editor_results::EmptyCatalogGroup,
-    uri: &Uri,
-    file_lines: &[&str],
-    group_line: u32,
-    plan: &CatalogEditPlan,
-) -> CodeActionOrCommand {
-    let title = format!("Remove empty catalog group `{}`", group.catalog_name);
-
-    let mut changes = HashMap::new();
-    changes.insert(uri.clone(), catalog_text_edits(file_lines, plan));
-
-    let diagnostic_message = format!(
-        "Empty catalog group: '{}' has no entries",
-        group.catalog_name
-    );
-
-    CodeActionOrCommand::CodeAction(CodeAction {
-        title,
-        kind: Some(CodeActionKind::QUICKFIX),
-        edit: Some(WorkspaceEdit {
-            changes: Some(changes),
-            ..Default::default()
-        }),
-        diagnostics: Some(vec![Diagnostic {
-            range: Range {
-                start: Position {
-                    line: group_line,
-                    character: 0,
-                },
-                end: Position {
-                    line: group_line,
-                    character: u32::MAX,
-                },
-            },
-            severity: Some(DiagnosticSeverity::WARNING),
-            source: Some("fallow".to_string()),
-            code: Some(NumberOrString::String("empty-catalog-group".to_string())),
-            message: diagnostic_message,
-            tags: Some(vec![DiagnosticTag::UNNECESSARY]),
-            ..Default::default()
-        }]),
-        ..Default::default()
-    })
-}
-
-/// Typed input for unused file delete quick-fix code actions.
-#[derive(Clone, Copy)]
-pub struct DeleteFileActionInput<'a> {
-    pub results: &'a AnalysisResults,
-    pub file_path: &'a Path,
-    pub uri: &'a Uri,
-    pub cursor_range: &'a Range,
-}
-
-impl<'a> DeleteFileActionInput<'a> {
-    #[must_use]
-    pub const fn new(
-        results: &'a AnalysisResults,
-        file_path: &'a Path,
-        uri: &'a Uri,
-        cursor_range: &'a Range,
-    ) -> Self {
-        Self {
-            results,
-            file_path,
-            uri,
-            cursor_range,
-        }
-    }
-}
-
-/// Build quick-fix code actions for unused files (delete the file).
-///
-/// This one performs a `DeleteFile` RESOURCE operation, the most destructive
-/// edit the server can hand an editor, so it honours the same gate as the
-/// export removal: a file whose unreachability verdict rests on a source the
-/// run never read offers no delete action at all.
-pub fn build_delete_file_actions(input: DeleteFileActionInput<'_>) -> Vec<CodeActionOrCommand> {
-    let DeleteFileActionInput {
-        results,
-        file_path,
-        uri,
-        cursor_range,
-    } = input;
-    let mut actions = Vec::new();
-
-    for file in &results.unused_files {
-        if file.file.path != file_path {
-            continue;
-        }
-
-        if !file.may_auto_apply_mutation() {
-            continue;
-        }
-
-        if cursor_range.start.line > 0 {
-            continue;
-        }
-
-        let title = "Delete this unused file".to_string();
-
-        let delete_file_op = DocumentChangeOperation::Op(ResourceOp::Delete(DeleteFile {
-            uri: uri.clone(),
-            options: Some(DeleteFileOptions {
-                recursive: Some(false),
-                ignore_if_not_exists: Some(true),
-            }),
-            annotation_id: None,
-        }));
-
-        actions.push(CodeActionOrCommand::CodeAction(CodeAction {
-            title,
-            kind: Some(CodeActionKind::QUICKFIX),
-            edit: Some(WorkspaceEdit {
-                document_changes: Some(DocumentChanges::Operations(vec![delete_file_op])),
-                ..Default::default()
-            }),
-            diagnostics: Some(vec![Diagnostic {
-                range: FIRST_LINE_RANGE,
-                severity: Some(DiagnosticSeverity::WARNING),
-                source: Some("fallow".to_string()),
-                code: Some(NumberOrString::String("unused-file".to_string())),
-                message: "File is not reachable from any entry point".to_string(),
-                tags: Some(vec![DiagnosticTag::UNNECESSARY]),
-                ..Default::default()
-            }]),
-            ..Default::default()
-        }));
-    }
-
-    actions
-}
-
-#[cfg(test)]
-fn build_delete_file_actions_for_test(
-    results: &AnalysisResults,
-    file_path: &Path,
-    uri: &Uri,
-    cursor_range: &Range,
-) -> Vec<CodeActionOrCommand> {
-    build_delete_file_actions(DeleteFileActionInput::new(
-        results,
-        file_path,
-        uri,
-        cursor_range,
-    ))
-}
-
 #[cfg(test)]
 #[path = "quick_fix_identifier_tests.rs"]
 mod identifier_tests;
@@ -663,8 +269,70 @@ mod identifier_tests;
 mod withheld_tests;
 
 #[cfg(test)]
+use tests::{build_delete_file_actions_for_test, build_remove_export_actions_for_test};
+
+#[cfg(test)]
 mod tests {
     use super::*;
+    pub(super) fn build_remove_export_actions_for_test(
+        results: &AnalysisResults,
+        file_path: &Path,
+        uri: &Uri,
+        cursor_range: &Range,
+        file_lines: &[&str],
+    ) -> Vec<CodeActionOrCommand> {
+        let source = file_lines.join("\n");
+        build_remove_export_actions(RemoveExportActionInput::new(
+            results,
+            file_path,
+            uri,
+            cursor_range,
+            &source,
+        ))
+    }
+
+    pub(super) fn build_delete_file_actions_for_test(
+        results: &AnalysisResults,
+        path: &Path,
+        uri: &Uri,
+        range: &Range,
+    ) -> Vec<CodeActionOrCommand> {
+        delete_actions(RemoveExportActionInput::new(results, path, uri, range, ""))
+    }
+    fn build_remove_catalog_entry_actions_for_test(
+        results: &AnalysisResults,
+        root: &Path,
+        uri: &Uri,
+        range: &Range,
+        lines: &[&str],
+    ) -> Vec<CodeActionOrCommand> {
+        let path = uri.to_file_path().unwrap();
+        let source = format!("{}\n", lines.join("\n"));
+        catalog_actions(
+            RemoveExportActionInput::new(results, &path, uri, range, &source),
+            root,
+        )
+        .into_iter()
+        .filter(|a| unwrap_code_action(a).title.contains("catalog entry"))
+        .collect()
+    }
+    fn build_remove_empty_catalog_group_actions_for_test(
+        results: &AnalysisResults,
+        root: &Path,
+        uri: &Uri,
+        range: &Range,
+        lines: &[&str],
+    ) -> Vec<CodeActionOrCommand> {
+        let path = uri.to_file_path().unwrap();
+        let source = format!("{}\n", lines.join("\n"));
+        catalog_actions(
+            RemoveExportActionInput::new(results, &path, uri, range, &source),
+            root,
+        )
+        .into_iter()
+        .filter(|a| unwrap_code_action(a).title.contains("catalog group"))
+        .collect()
+    }
     use std::path::PathBuf;
 
     use fallow_api::editor_results::{

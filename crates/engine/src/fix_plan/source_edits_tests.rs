@@ -314,7 +314,7 @@ mod post_edit_check {
         }
     }
 
-    fn check(snapshots: &mut SourceSnapshots) -> Vec<post_edit::DroppedEdit> {
+    fn check(snapshots: &mut SourceSnapshots) -> Vec<DroppedEdit> {
         let unused = rustc_hash::FxHashMap::default();
         snapshots.check_edits(&PostEditInput {
             unused_exports: &unused,
@@ -399,7 +399,7 @@ mod post_edit_check {
         assert_eq!(dropped.len(), 1);
         assert_eq!(
             dropped[0].violation,
-            fallow_engine::post_edit::PostEditViolation::DoesNotParse
+            crate::post_edit::PostEditViolation::DoesNotParse
         );
         assert!(snapshots.into_rewrites().is_empty());
     }
@@ -414,9 +414,26 @@ mod post_edit_check {
         let dropped = check(&mut snapshots);
         assert_eq!(
             dropped[0].violation,
-            fallow_engine::post_edit::PostEditViolation::ExportInUse {
+            crate::post_edit::PostEditViolation::ExportInUse {
                 name: "a".to_owned()
             }
         );
     }
+}
+
+#[test]
+fn replay_adjacent_deletions_with_bom_and_crlf() {
+    let path = Path::new("example.ts");
+    let raw = "\u{feff}a\r\nb\r\n";
+    let (source, meta) = classify_source(raw).unwrap();
+    let mut snapshots = SourceSnapshots::default();
+    snapshots.insert(path, source.clone(), meta);
+    for line in 0..2 {
+        let edit = line_edit(&source, meta.line_ending, line, line, None);
+        assert_eq!(snapshots.queue(path, vec![edit]), QueueOutcome::Queued);
+    }
+    let file = snapshots.into_files().pop().unwrap();
+    assert_eq!(file.before, raw.as_bytes());
+    assert_eq!(file.after, "\u{feff}\r\n".as_bytes());
+    assert_eq!(apply_all(raw, &file.edits).as_bytes(), file.after);
 }

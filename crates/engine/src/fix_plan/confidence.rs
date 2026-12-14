@@ -7,16 +7,39 @@
 //! diagnostics that withhold no fix (`undeclared-workspace`), so a user could
 //! resolve every listed diagnostic and still get no fix (issue #5127).
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
+/// The scope of a fix run. The diff of `--diff-file`, `--diff-stdin` or
+/// `FALLOW_DIFF_FILE` comes from the shared diff that the CLI start reads.
+#[derive(Debug, Clone, Default, serde::Serialize)]
+pub struct FixScope<'a> {
+    /// Positional `[PATH]`: root-joined absolute file or directory inside
+    /// the root. `None` means whole-project scope.
+    #[serde(serialize_with = "fallow_types::serde_path::serialize_option")]
+    pub path: Option<PathBuf>,
+    /// `--workspace`.
+    pub workspace: Option<&'a [String]>,
+    /// `--changed-workspaces`.
+    pub changed_workspaces: Option<&'a str>,
+    /// `--changed-since`.
+    pub changed_since: Option<&'a str>,
+    /// `--no-package-baselines`.
+    pub no_package_baselines: bool,
+}
+
+impl FixScope<'_> {
+    /// Combine the host flags with a resolved positional path.
+    pub fn of_cli(flags: impl Into<Self>, path: Option<PathBuf>) -> Self {
+        Self {
+            path,
+            ..flags.into()
+        }
+    }
+}
 
 use fallow_config::{ResolvedConfig, WorkspaceDiagnostic, WorkspaceDiagnosticKind};
 use fallow_output::IncompleteAnalysisDiagnostic;
 
-use super::plan::SkipMessage;
 use super::plan::SkipReason;
-
-/// Lines of the human list before the rest collapses into one count line.
-const HUMAN_LIST_CAP: usize = 10;
 
 /// Select the diagnostics of the run that can raise a reachability caveat,
 /// each with its action. The list is empty when no fix of `fixes` is withheld
@@ -26,7 +49,7 @@ const HUMAN_LIST_CAP: usize = 10;
 /// verdict of the run. A parse failure comes after it: the caveat pass
 /// narrows a parse failure in an unreachable module to member and
 /// dependency verdicts, so it is the less likely cause of a withheld export.
-pub(super) fn blocking_diagnostics(
+pub fn blocking_diagnostics(
     config: &ResolvedConfig,
     diagnostics: &[WorkspaceDiagnostic],
     fixes: &[serde_json::Value],
@@ -78,7 +101,7 @@ fn sort_and_dedup(blocking: &mut Vec<IncompleteAnalysisDiagnostic>) {
 /// Replace the generic help of each withheld entry with one that names the
 /// blocking diagnostic and its action. With no known cause the generic help
 /// stays.
-pub(super) fn name_blocking_diagnostics_in_help(
+pub fn name_blocking_diagnostics_in_help(
     fixes: &mut [serde_json::Value],
     blocking: &[IncompleteAnalysisDiagnostic],
 ) {
@@ -93,44 +116,8 @@ pub(super) fn name_blocking_diagnostics_in_help(
     }
 }
 
-/// Print the blocking diagnostics with their actions on stderr. This names a
-/// fix that fallow refused to make, so `--quiet` does not drop it.
-pub(super) fn print_blocking_diagnostics(
-    fixes: &[serde_json::Value],
-    blocking: &[IncompleteAnalysisDiagnostic],
-) {
-    if blocking.is_empty() {
-        if fixes.iter().any(is_incomplete_analysis_skip) {
-            eprintln!("{}", SkipReason::LowConfidenceIncompleteAnalysis.help());
-        }
-        return;
-    }
-    eprintln!(
-        "Fixes were held back because fallow did not fully analyze {}:",
-        if blocking.len() == 1 {
-            "this path"
-        } else {
-            "these paths"
-        }
-    );
-    for entry in blocking.iter().take(HUMAN_LIST_CAP) {
-        eprintln!(
-            "  - {} ({}): {}",
-            display(&entry.diagnostic.path),
-            entry.diagnostic.kind.id(),
-            entry.action
-        );
-    }
-    if blocking.len() > HUMAN_LIST_CAP {
-        eprintln!(
-            "  - and {} more (run with --format json for each one).",
-            blocking.len() - HUMAN_LIST_CAP
-        );
-    }
-    eprintln!("Then run `fallow fix --dry-run` and review the new preview.");
-}
-
-fn is_incomplete_analysis_skip(fix: &serde_json::Value) -> bool {
+/// Whether incomplete analysis prevented the fix.
+pub fn is_incomplete_analysis_skip(fix: &serde_json::Value) -> bool {
     fix.get("skip_reason").and_then(serde_json::Value::as_str)
         == Some(SkipReason::LowConfidenceIncompleteAnalysis.as_wire_str())
 }
@@ -191,6 +178,99 @@ fn action(kind: &WorkspaceDiagnosticKind, path: &str) -> Option<String> {
 
 fn display(path: &Path) -> String {
     path.to_string_lossy().replace('\\', "/")
+}
+
+/// File counts for the skip summary.
+pub struct FixSkipCounts {
+    /// Files with a stale analysis hash.
+    pub content_changed: usize,
+    /// Files without a single line ending convention.
+    pub mixed_line_endings: usize,
+    /// Files with insufficient evidence for a removal.
+    pub low_confidence: usize,
+}
+
+/// Count file skips by the reason in each record.
+pub fn count_fix_skips(records: &[serde_json::Value]) -> FixSkipCounts {
+    let count_reason = |reason: &str| {
+        records
+            .iter()
+            .filter(|record| {
+                record
+                    .get("skip_reason")
+                    .and_then(serde_json::Value::as_str)
+                    == Some(reason)
+            })
+            .count()
+    };
+    let low_confidence = records
+        .iter()
+        .filter(|record| {
+            matches!(
+                record
+                    .get("skip_reason")
+                    .and_then(serde_json::Value::as_str),
+                Some(
+                    "low_confidence_off_graph"
+                        | "low_confidence_unresolved_imports"
+                        | "low_confidence_incomplete_analysis"
+                )
+            )
+        })
+        .count();
+    FixSkipCounts {
+        content_changed: count_reason("content_changed"),
+        mixed_line_endings: count_reason("mixed_line_endings"),
+        low_confidence,
+    }
+}
+
+/// Count the `remove-dependency` writes withheld because the finding carried a
+/// reachability caveat. These never reach the plan (the withholding is per
+/// package, not per file), so they are counted off the emitted entries.
+pub fn count_withheld_dependency_fixes(fixes: &[serde_json::Value]) -> usize {
+    fixes
+        .iter()
+        .filter(|fix| {
+            fix.get("type").and_then(serde_json::Value::as_str) == Some("remove_dependency")
+                && fix.get("skip_reason").and_then(serde_json::Value::as_str)
+                    == Some("low_confidence_incomplete_analysis")
+        })
+        .count()
+}
+
+/// Count the member writes withheld because the finding carried a reachability
+/// caveat. Withheld per member rather than per file rewrite, so like the
+/// dependency counter these are read off the emitted entries instead of the
+/// plan's skip list.
+///
+/// Both member removals count here. `skipped_low_confidence_members` is named
+/// for the shape, not for one kind, and a class member whose removal the
+/// sidecar had approved is withheld for exactly the reason an enum member is:
+/// a member access is credited from any module the run parsed, so any file it
+/// did not read can hide one.
+pub fn count_withheld_member_fixes(fixes: &[serde_json::Value]) -> usize {
+    fixes
+        .iter()
+        .filter(|fix| {
+            matches!(
+                fix.get("type").and_then(serde_json::Value::as_str),
+                Some("remove_enum_member" | "remove_class_member")
+            ) && fix.get("skip_reason").and_then(serde_json::Value::as_str)
+                == Some("low_confidence_incomplete_analysis")
+        })
+        .count()
+}
+
+/// Count the export removals withheld for `reason`. Withheld per export, so
+/// they are read off the emitted entries.
+pub fn count_withheld_export_fixes(fixes: &[serde_json::Value], reason: SkipReason) -> usize {
+    fixes
+        .iter()
+        .filter(|fix| {
+            fix.get("skip_reason").and_then(serde_json::Value::as_str) == Some(reason.as_wire_str())
+        })
+        .count()
 }
 
 #[cfg(test)]

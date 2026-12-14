@@ -46,7 +46,7 @@ pub mod similar_code {
 /// Whether the file at `path` with the text `source` is generated code: a
 /// generator writes it again on its next run, so an edit of it does not last.
 #[must_use]
-pub fn is_generated_file(path: &std::path::Path, source: &str) -> bool {
+pub(crate) fn is_generated_file(path: &std::path::Path, source: &str) -> bool {
     fallow_extract::is_generated_file(path, source)
 }
 

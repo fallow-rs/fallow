@@ -1,5 +1,3 @@
-use jsonc_parser::ParseOptions;
-use jsonc_parser::cst::{CstObject, CstObjectProp, CstRootNode};
 use rustc_hash::FxHashMap;
 use std::path::Path;
 
@@ -7,7 +5,6 @@ use fallow_config::OutputFormat;
 use fallow_types::output_dead_code::ReachabilityCaveat;
 use fallow_types::results::UnusedDependency;
 
-use super::plan::SkipMessage;
 use super::plan::{CapturedHashes, FixPlan, SkipReason};
 
 /// One queued `package.json` edit: which package to drop from which array,
@@ -29,17 +26,17 @@ struct QueuedRemoval<'a> {
 ///
 /// `hashes` is accepted for signature uniformity; `package.json` files are
 /// re-read and reparsed here, so the hash check is a no-op.
-pub(super) struct DependencyFixInput<'a> {
+pub(super) struct DependencyFixInput<'a, 'reader> {
     pub(super) root: &'a Path,
     pub(super) results: &'a fallow_types::results::AnalysisResults,
     pub(super) hashes: &'a CapturedHashes,
-    pub(super) plan: &'a mut FixPlan,
+    pub(super) plan: &'a mut FixPlan<'reader>,
     pub(super) output: OutputFormat,
     pub(super) dry_run: bool,
     pub(super) fixes: &'a mut Vec<serde_json::Value>,
 }
 
-pub(super) fn apply_dependency_fixes(input: &mut DependencyFixInput<'_>) {
+pub(super) fn apply_dependency_fixes(input: &mut DependencyFixInput<'_, '_>) {
     let _ = input.hashes; // see doc above
 
     if input.results.unused_dependencies.is_empty()
@@ -94,26 +91,20 @@ fn relative_package_path(root: &Path, pkg_path: &Path) -> String {
 /// queued dependency removals targeting it. Pushes a fix entry per removed
 /// package while retaining the original document's formatting.
 fn process_package_dependency_removals(
-    input: &mut DependencyFixInput<'_>,
+    input: &mut DependencyFixInput<'_, '_>,
     pkg_path: &Path,
     removals: &[QueuedRemoval<'_>],
 ) {
-    let Ok(content) = std::fs::read_to_string(pkg_path) else {
+    let Ok(Some(content)) = input.plan.read_document(pkg_path) else {
         return;
     };
     if serde_json::from_str::<serde_json::Value>(&content).is_err() {
         return;
     }
-    let Ok(document) = CstRootNode::parse(&content, &ParseOptions::default()) else {
-        return;
-    };
-    let Some(package) = document.object_value() else {
-        return;
-    };
-
+    let mut document = content.clone();
     let mut changed = false;
     for removal in removals {
-        let properties = dependency_properties(&package, removal);
+        let properties = dependency_ranges(&document, removal);
         if !removal.caveats.is_empty() {
             // Mirror the applied path, which only reports a removal it could
             // actually perform: a finding for a package the manifest no longer
@@ -126,14 +117,16 @@ fn process_package_dependency_removals(
         let package_name = removal.package_name;
         let location = removal.location;
         if !properties.is_empty() {
-            for property in properties {
-                property.remove();
+            for range in properties.into_iter().rev() {
+                document.replace_range(range, "");
             }
             let relative = relative_package_path(input.root, pkg_path);
             changed = true;
             if input.dry_run {
                 if !matches!(input.output, OutputFormat::Json) {
-                    eprintln!("Would remove `{package_name}` from {location} in {relative}");
+                    input.plan.messages.push(format!(
+                        "Would remove `{package_name}` from {location} in {relative}"
+                    ));
                 }
                 input.fixes.push(serde_json::json!({
                     "type": "remove_dependency",
@@ -158,30 +151,112 @@ fn process_package_dependency_removals(
         input.plan.stage_existing(
             pkg_path.to_path_buf(),
             content.as_bytes(),
-            document.to_string().into_bytes(),
+            document.into_bytes(),
         );
     }
 }
 
-/// Find every declaration, since removing only the first duplicate leaves an
-/// effective dependency while reporting that it was removed.
-fn dependency_properties(package: &CstObject, removal: &QueuedRemoval<'_>) -> Vec<CstObjectProp> {
-    package
-        .properties()
-        .into_iter()
-        .filter(|property| property_has_name(property, removal.location))
-        .filter_map(|property| property.value()?.as_object())
-        .flat_map(|deps| deps.properties())
-        .filter(|property| property_has_name(property, removal.package_name))
-        .collect()
+struct Property {
+    key: String,
+    span: std::ops::Range<usize>,
+    value: usize,
 }
 
-fn property_has_name(property: &CstObjectProp, name: &str) -> bool {
-    property.name().is_some_and(|property_name| {
-        property_name
-            .decoded_value()
-            .is_ok_and(|value| value == name)
-    })
+/// Walk a validated JSON object in source order. A value map loses duplicate
+/// keys and cannot preserve the spaces around the remaining properties.
+fn properties(source: &str, start: usize) -> Option<Vec<Property>> {
+    if source.as_bytes().get(start) != Some(&b'{') {
+        return None;
+    }
+    let mut cursor = start + 1;
+    let mut fields = Vec::new();
+    loop {
+        cursor = source.len() - source.get(cursor..)?.trim_start().len();
+        if source.as_bytes().get(cursor) == Some(&b'}') {
+            return Some(fields);
+        }
+        let mut keys =
+            serde_json::Deserializer::from_str(source.get(cursor..)?).into_iter::<String>();
+        let key = keys.next()?.ok()?;
+        let tail = source
+            .get(cursor + keys.byte_offset()..)?
+            .trim_start()
+            .strip_prefix(':')?
+            .trim_start();
+        let value = source.len() - tail.len();
+        let mut values =
+            serde_json::Deserializer::from_str(tail).into_iter::<serde::de::IgnoredAny>();
+        values.next()?.ok()?;
+        let end = value + values.byte_offset();
+        fields.push(Property {
+            key,
+            span: cursor..end,
+            value,
+        });
+        cursor = source.len() - source.get(end..)?.trim_start().len();
+        if source.as_bytes().get(cursor) != Some(&b',') {
+            return Some(fields);
+        }
+        cursor += 1;
+    }
+}
+
+fn dependency_ranges(source: &str, removal: &QueuedRemoval<'_>) -> Vec<std::ops::Range<usize>> {
+    let mut ranges = Vec::new();
+    let first = source.len() - source.trim_start().len();
+    for section in properties(source, first).unwrap_or_default() {
+        if section.key == removal.location
+            && let Some(fields) = properties(source, section.value)
+        {
+            section_ranges(source, &section, &fields, removal.package_name, &mut ranges);
+        }
+    }
+    ranges.sort_by_key(|range| range.start);
+    ranges
+}
+
+/// Remove the comma after each key. A run at the end has no final comma,
+/// so remove the comma after the last retained key as a separate edit.
+fn section_ranges(
+    source: &str,
+    section: &Property,
+    fields: &[Property],
+    package: &str,
+    ranges: &mut Vec<std::ops::Range<usize>>,
+) {
+    let Some(last_kept) = fields.iter().rposition(|field| field.key != package) else {
+        if !fields.is_empty() {
+            ranges.push(section.value + 1..section.span.end - 1);
+        }
+        return;
+    };
+    if last_kept + 1 < fields.len() {
+        let start = fields[last_kept].span.end;
+        if let Some(offset) = source[start..fields[last_kept + 1].span.start].find(',') {
+            let comma = start + offset;
+            ranges.push(comma..comma + 1);
+        }
+    }
+    for (index, field) in fields.iter().enumerate() {
+        if field.key != package {
+            continue;
+        }
+        let start = source[..field.span.start]
+            .trim_end_matches([' ', '\t'])
+            .len();
+        let limit = fields
+            .get(index + 1)
+            .map_or(section.span.end - 1, |next| next.span.start);
+        let separator = &source[field.span.end..limit];
+        let comma = separator.find(',').map_or(0, |i| i + 1);
+        let mut end = field.span.end + comma;
+        if !separator[..comma].contains('\n')
+            && let Some(newline) = separator[comma..].find('\n')
+        {
+            end += newline + 1;
+        }
+        ranges.push(start..end);
+    }
 }
 
 /// Emit the skip entry for a dependency whose verdict the run itself flagged,
@@ -189,7 +264,7 @@ fn property_has_name(property: &CstObjectProp, name: &str) -> bool {
 /// agent already branches on and the caveat tokens, so a caller can gate on
 /// the marker instead of inferring it from the reason string.
 fn push_withheld_dependency_entry(
-    input: &mut DependencyFixInput<'_>,
+    input: &mut DependencyFixInput<'_, '_>,
     pkg_path: &Path,
     removal: &QueuedRemoval<'_>,
 ) {
@@ -206,9 +281,9 @@ fn push_withheld_dependency_entry(
         // by the size guard hunting for parse errors that do not exist.
         let reason = fallow_types::output_dead_code::caveat_labels(removal.caveats)
             .unwrap_or_else(|| "incomplete analysis".to_string());
-        eprintln!(
+        input.plan.messages.push(format!(
             "Kept `{package_name}` in {location} in {relative}: {reason}, so the import that would credit it may never have been seen."
-        );
+        ));
     }
     let tokens: Vec<&str> = removal
         .caveats
@@ -314,6 +389,23 @@ mod tests {
             .map(|name| format!("packages/{name}/package.json"))
             .collect();
         assert_eq!(paths, expected);
+    }
+
+    #[test]
+    fn duplicate_trailing_keys_keep_the_previous_line_ending() {
+        let mut document = "{\r\n  \"dependencies\": {\r\n    \"keep\": \"1\" ,\r\n    \"drop\": \"2\",\r\n    \"drop\": \"3\"\r\n  }\r\n}".to_owned();
+        let removal = QueuedRemoval {
+            package_name: "drop",
+            location: "dependencies",
+            caveats: &[],
+        };
+        for range in dependency_ranges(&document, &removal).into_iter().rev() {
+            document.replace_range(range, "");
+        }
+        assert_eq!(
+            document,
+            "{\r\n  \"dependencies\": {\r\n    \"keep\": \"1\" \r\n  }\r\n}"
+        );
     }
 
     #[test]

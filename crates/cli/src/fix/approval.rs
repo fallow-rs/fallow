@@ -1,17 +1,24 @@
 //! An approval describes the local planner's output. Only the local plan can write.
 
+use std::fmt::Write as _;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use super::sha256_hex as hash;
-use fallow_config::ResolvedConfig;
+use fallow_config::{OutputFormat, ResolvedConfig, WorkspaceInfo};
+use fallow_engine::change_scope::{ChangeScope, ChangeScopeOwner, ChangeScopeRequest};
+use fallow_engine::dead_code::DeadCodeScope;
+use fallow_engine::fix_plan::content_hash as hash;
+use fallow_engine::fix_plan::{CapturedHashes, GraphFacts, confidence::FixScope};
 use fallow_engine::resolved_run::Runnable;
+use fallow_engine::workspace_scope::WorkspaceScope;
 use fallow_output::{FixEditPlan, FixFileEdit, FixRecheck, FixReplacement};
 use fallow_types::identity::dead_code_finding_ids;
+use fallow_types::results::AnalysisResults;
+use rustc_hash::FxHashSet;
 use serde_json::Value;
 
-use super::{FixOptions, FixPlan};
+use super::{CommitBatch, FixOptions, run_analyze};
 
 fn relative(root: &Path, path: &Path) -> io::Result<String> {
     let path = dunce::simplified(path);
@@ -80,7 +87,7 @@ pub(super) fn build(
     run: Runnable<'_>,
     config: &ResolvedConfig,
     finding_ids: Vec<String>,
-    plan: &mut FixPlan,
+    plan: &CommitBatch,
 ) -> io::Result<FixEditPlan> {
     let mut policy = serde_json::json!({
         "config": run.run().config(),
@@ -157,7 +164,11 @@ pub(super) fn error(opts: &FixOptions<'_>, reason: &dyn std::fmt::Display) -> Ex
     )
 }
 
-pub(super) fn record_writes(root: &Path, fixes: &mut [Value], outcome: &super::CommitOutcome) {
+pub(super) fn record_writes(
+    root: &Path,
+    fixes: &mut [Value],
+    outcome: &super::commit::CommitOutcome,
+) {
     let written: super::FxHashSet<_> = outcome
         .written
         .iter()
@@ -185,7 +196,7 @@ pub(super) fn recheck(
     context: &super::FinalizeContext<'_>,
     fixes: &[Value],
 ) -> Result<FixRecheck, ExitCode> {
-    let mut project = super::run_analyze(context.run, context.config, opts.output, true)?;
+    let mut project = run_analyze(context.run, context.config, opts.output, true)?;
     let raw = dead_code_finding_ids(&mut project.results);
     let reload = fixes
         .iter()
@@ -193,16 +204,16 @@ pub(super) fn recheck(
     let refreshed;
     let config = if reload {
         refreshed = opts.run.reload()?;
-        let (run, config) = super::configured_run(
+        let (run, config) = configured_run(
             opts,
             crate::cli_production::DeadCodeRun::resolved(&refreshed),
         )?;
-        project = super::run_analyze(run, &config, opts.output, true)?;
+        project = run_analyze(run, &config, opts.output, true)?;
         config
     } else {
         context.config.clone()
     };
-    super::scope::narrow_to_report(opts, &config, &project.workspaces, &mut project.results)?;
+    narrow_to_report(opts, &config, &project.workspaces, &mut project.results)?;
     let visible = dead_code_finding_ids(&mut project.results);
     let mut result = FixRecheck::default();
     for id in context.ids {
@@ -225,6 +236,233 @@ pub(super) fn recheck(
     Ok(result)
 }
 
+impl<'a> From<&'a crate::cli_args::Cli> for FixScope<'a> {
+    fn from(cli: &'a crate::cli_args::Cli) -> Self {
+        Self {
+            path: None,
+            workspace: cli.workspace.as_deref(),
+            changed_workspaces: cli.changed_workspaces.as_deref(),
+            changed_since: cli.changed_since.as_deref(),
+            no_package_baselines: cli.no_package_baselines,
+        }
+    }
+}
+/// Keep only the findings that the report shows. An unknown workspace or a
+/// `--changed-workspaces` ref that does not resolve is an input error.
+pub(super) fn narrow_to_report(
+    opts: &FixOptions<'_>,
+    config: &ResolvedConfig,
+    workspaces: &[WorkspaceInfo],
+    results: &mut AnalysisResults,
+) -> Result<(), ExitCode> {
+    // The rule pass removes each finding whose rule an `overrides` entry turns
+    // `off` for its file, and hides the findings of unused files.
+    fallow_engine::dead_code::apply_rule_severities(results, config);
+    let flags = &opts.scope;
+    let roots = crate::check::filtering::resolve_workspace_scope(
+        opts.root,
+        flags.workspace,
+        flags.changed_workspaces,
+        &config.workspace_patterns,
+        opts.output,
+    )?;
+    let roots = WorkspaceScope::with_root(roots, flags.path.as_ref());
+    let changed_files = flags
+        .changed_since
+        .and_then(|git_ref| crate::requests::resolve_changed_since(opts.root, git_ref));
+    let change_scope = ChangeScope::resolve(
+        ChangeScopeRequest {
+            owner: ChangeScopeOwner::Run,
+            global_ref: flags.changed_since.is_some(),
+            files: changed_files.as_ref(),
+            cache: Some(crate::requests::package_baseline_cache()),
+            no_package_baselines: flags.no_package_baselines,
+        },
+        config,
+        workspaces,
+    )
+    .map_err(|err| {
+        crate::error::emit_input_error(&format!("Workspace baseline error: {err}"), opts.output)
+    })?;
+    crate::requests::warn_if_package_baselines_stood_down(&change_scope);
+    if crate::requests::comparison_failed() {
+        return Err(crate::error::emit_input_error(
+            "Cannot limit fixes to the requested files. Fetch the base ref or correct the workspace baselines.",
+            opts.output,
+        ));
+    }
+    let diff = crate::report::ci::diff_filter::shared_diff_index();
+    let scope = DeadCodeScope {
+        workspace_roots: roots.as_ref(),
+        changes: Some(&change_scope),
+        diff: diff.map(|index| (index, opts.root)),
+        files: None,
+    };
+    fallow_engine::dead_code::apply_scope(results, &scope, config);
+    Ok(())
+}
+
+/// Compose the hard error for a `fix` run whose type-aware pass could not run.
+///
+/// `fix` is the one surface that still stops here, so it is also the one place
+/// a user can get stuck. The failure alone does not say that: it names neither
+/// the ceiling that most often causes it nor the flag that continues without
+/// semantic evidence. Both belong in the message, the way the transport error
+/// carries its own install line.
+fn type_aware_failure_message(error: &str) -> String {
+    format!(
+        "Type-aware analysis failed: {error}. Raise the per-request ceiling with \
+         FALLOW_TYPE_AWARE_TIMEOUT_SECS (seconds, default 120) when the pass ran out of time, \
+         or rerun with --no-type-aware to fix without semantic evidence, which removes more \
+         because nothing confirmed the extra findings are unused."
+    )
+}
+
+/// Keep the graph evidence from the full run when semantic checks narrow the results.
+pub(super) fn checked_results(
+    mut results: AnalysisResults,
+    graph: Option<&fallow_engine::module_graph::RetainedModuleGraph>,
+    config: &ResolvedConfig,
+    output: OutputFormat,
+    quiet: bool,
+) -> Result<(AnalysisResults, GraphFacts), ExitCode> {
+    let re_exports = graph
+        .map(fallow_engine::module_graph::named_re_exports)
+        .unwrap_or_default();
+    let export_paths: FxHashSet<&Path> = results
+        .unused_exports
+        .iter()
+        .map(|finding| finding.export.path.as_path())
+        .collect();
+    let imports = graph
+        .map(|graph| fallow_engine::module_graph::named_imports_of(graph, &export_paths))
+        .unwrap_or_default();
+    drop(export_paths);
+    if config.type_aware.enabled {
+        let projects = config
+            .type_aware
+            .projects
+            .iter()
+            .map(PathBuf::from)
+            .collect::<Vec<_>>();
+        let outcome = match fallow_api::refine_type_aware_results_with_config(
+            config,
+            &mut results,
+            &projects,
+            &[],
+            true,
+            false,
+            false,
+        ) {
+            Ok(outcome) => outcome,
+            // `fix` deletes code, so it fails closed where the reporting
+            // commands degrade. Degrading a report is conservative: the
+            // syntactic set is a superset, so a gate only gets stricter. The
+            // same superset applied by a mutating command is the opposite,
+            // because the extra entries are exactly the ones a working
+            // type-aware pass would have proven live and removed. Asking for
+            // `--type-aware` on a command that removes code is asking for that
+            // verification, so its absence must stop the run rather than widen
+            // the deletion.
+            Err(error) => {
+                return Err(crate::error::emit_input_error(
+                    &type_aware_failure_message(&error.to_string()),
+                    output,
+                ));
+            }
+        };
+        if let Some(outcome) = outcome {
+            if !quiet {
+                for warning in &outcome.type_aware.warnings {
+                    eprintln!("Type-aware: {warning}");
+                }
+            }
+            let incomplete = outcome
+                .type_aware
+                .meta
+                .identity
+                .as_ref()
+                .is_some_and(|identity| {
+                    identity.completeness != fallow_types::semantic::SemanticCompleteness::Complete
+                });
+            if config.type_aware.require == fallow_config::TypeAwareRequire::Complete && incomplete
+            {
+                return Err(crate::error::emit_input_error(
+                    "Type-aware completeness is required, but at least one fix candidate was retained because semantic evidence was incomplete.",
+                    output,
+                ));
+            }
+        }
+    }
+    fallow_engine::dead_code::stamp_missing_finding_ids(&mut results, &config.root);
+    Ok((
+        results,
+        GraphFacts {
+            re_exports,
+            imports,
+        },
+    ))
+}
+
+/// The analysis facts that the fixers read.
+pub(super) struct AnalyzedProject {
+    pub(super) results: fallow_types::results::AnalysisResults,
+    pub(super) file_hashes: CapturedHashes,
+    /// The module graph facts that the export fixer reads.
+    pub(super) graph_facts: GraphFacts,
+    /// The workspace and source-discovery diagnostics of the analysis, read
+    /// after the parse so that read and parse failures are in the list.
+    pub(super) diagnostics: Vec<fallow_config::WorkspaceDiagnostic>,
+    /// The workspace packages, for the package baselines of the change scope.
+    pub(super) workspaces: Vec<fallow_config::WorkspaceInfo>,
+}
+
+pub(super) fn configured_run<'a>(
+    opts: &FixOptions<'_>,
+    source: crate::cli_production::DeadCodeRun<'a>,
+) -> Result<
+    (
+        fallow_engine::resolved_run::Runnable<'a>,
+        fallow_config::ResolvedConfig,
+    ),
+    ExitCode,
+> {
+    let (run, mut config) = crate::cli_production::dead_code_config(source)?;
+    crate::check::apply_type_aware_overrides_from(
+        Some(run.run()),
+        opts.output,
+        &crate::check::TypeAwareRequest {
+            enabled: opts.type_aware,
+            config_override: None,
+            projects: opts.type_aware_projects,
+            require: opts.type_aware_require,
+            // `fix` removes no private type leak, so the companion does no
+            // API-surface work for the rule.
+            issue_filters_active: true,
+        },
+        &mut config,
+    )?;
+
+    if opts.show_cascade {
+        config.show_cascade = true;
+    }
+
+    Ok((run, config))
+}
+
+pub(super) fn config_seed(root: &Path) -> String {
+    crate::init::build_json_config(&crate::init::detect_project(root))
+}
+/// Render a unified diff between current and proposed file contents.
+pub(super) fn render_unified_diff(path_display: &str, current: &str, proposed: &str) -> String {
+    let diff = similar::TextDiff::from_lines(current, proposed);
+    let mut out = String::new();
+    let _ = writeln!(out, "--- {path_display} (current)");
+    let _ = writeln!(out, "+++ {path_display} (proposed)");
+    let unified = diff.unified_diff().context_radius(3).to_string();
+    out.push_str(&unified);
+    out
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -257,6 +495,111 @@ mod tests {
         assert_eq!(
             edit(Some(b"")).content_hash,
             "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        );
+    }
+    #[test]
+    fn type_aware_failure_names_both_ways_forward() {
+        let message = type_aware_failure_message("sidecar timed out after 120s");
+
+        assert!(
+            message.starts_with("Type-aware analysis failed: sidecar timed out after 120s"),
+            "the original failure must stay first: {message}"
+        );
+        assert!(
+            message.contains("FALLOW_TYPE_AWARE_TIMEOUT_SECS"),
+            "the ceiling is the usual cause, so name the knob: {message}"
+        );
+        assert!(
+            message.contains("--no-type-aware"),
+            "the user must know fix can run without semantic evidence: {message}"
+        );
+    }
+
+    #[test]
+    fn unified_diff_renders_additions_against_existing() {
+        let current = "{\n  \"rules\": {}\n}\n";
+        let proposed = "{\n  \"ignoreExports\": [\n    { \"file\": \"src/a.ts\", \"exports\": [\"*\"] }\n  ],\n  \"rules\": {}\n}\n";
+        let diff = render_unified_diff(".fallowrc.json", current, proposed);
+        assert!(diff.contains("--- .fallowrc.json (current)"));
+        assert!(diff.contains("+++ .fallowrc.json (proposed)"));
+        assert!(
+            diff.lines()
+                .any(|l| l.starts_with("+    { \"file\": \"src/a.ts\""))
+        );
+    }
+
+    #[test]
+    fn apply_missing_config_creates_init_shape_file() {
+        use fallow_engine::fix_plan::{ConfigHost, FixSelection, PlanRequest, plan};
+        use fallow_types::output_dead_code::DuplicateExportFinding;
+        use fallow_types::results::{DuplicateExport, DuplicateLocation};
+
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::write(root.join("tsconfig.json"), "{}").unwrap();
+        std::fs::create_dir_all(root.join(".storybook")).unwrap();
+        std::fs::write(
+            root.join("package.json"),
+            r#"{"name":"app","devDependencies":{"vitest":"^1","react":"^18"}}"#,
+        )
+        .unwrap();
+
+        let results = AnalysisResults {
+            duplicate_exports: vec![DuplicateExportFinding::with_actions(DuplicateExport {
+                export_name: "Card".to_owned(),
+                locations: vec![DuplicateLocation {
+                    path: root.join("src/components/Button/index.ts"),
+                    line: 1,
+                    col: 0,
+                }],
+            })],
+            ..Default::default()
+        };
+        let reader = crate::fix::commit::DiskReader::new(root, None).unwrap();
+        let selection = FixSelection::Project(ConfigHost {
+            seed: config_seed,
+            diff: render_unified_diff,
+        });
+        let config_target = fallow_config::classify_config_fix_plan(root, None, false);
+        let edits = plan(&PlanRequest {
+            root,
+            results: &results,
+            selection,
+            config: None,
+            scope: None,
+            config_target: Some(&config_target),
+            reader: &reader,
+            captured_hashes: &CapturedHashes::default(),
+            graph: &GraphFacts::default(),
+            dry_run: false,
+            output: OutputFormat::Human,
+        });
+        assert!(!edits.had_error);
+        assert_eq!(edits.records.len(), 1);
+        assert_eq!(edits.records[0]["applied"], true);
+        assert_eq!(
+            edits.records[0]["created_files"],
+            serde_json::json!([".fallowrc.json"])
+        );
+        assert!(reader.bind(edits).commit().failed.is_empty());
+        let content = std::fs::read_to_string(root.join(".fallowrc.json")).unwrap();
+        let parsed: serde_json::Value =
+            jsonc_parser::parse_to_serde_value(&content, &jsonc_parser::ParseOptions::default())
+                .expect("seed parses as JSONC");
+        let entries = parsed["ignoreExports"].as_array().expect("ignoreExports");
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0]["file"], "src/components/Button/index.ts");
+        assert!(parsed["$schema"].is_string(), "seed includes $schema");
+        assert!(parsed["entry"].is_array(), "seed includes entry");
+        assert!(
+            parsed["ignorePatterns"]
+                .as_array()
+                .is_some_and(|arr| arr.iter().any(|v| v == ".storybook/**")),
+            "seed includes Storybook ignore pattern"
+        );
+        assert_eq!(
+            parsed["rules"]["unused-dependencies"], "warn",
+            "seed includes test-framework rule"
         );
     }
 }

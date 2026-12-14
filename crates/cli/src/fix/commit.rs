@@ -1,0 +1,1133 @@
+//! Resolve targets when reading the source and verify them before each write.
+use fallow_engine::fix_plan::{EditPlan, SkippedFile, SourceReader};
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+
+use rustc_hash::{FxHashMap, FxHashSet};
+use tempfile::NamedTempFile;
+
+/// One file's staged content.
+struct PlannedWrite {
+    path: PathBuf,
+    content: Vec<u8>,
+    expected: ExpectedTargetState,
+    /// The canonical directory that the write must resolve in, when it is
+    /// outside the project root, such as a workspace config file.
+    base: Option<PathBuf>,
+}
+
+/// Disk state a fixer based its rewrite on.
+enum ExpectedTargetState {
+    Missing,
+    Present {
+        original: Vec<u8>,
+        resolved: Option<PathBuf>,
+    },
+}
+
+/// Outcome of [`CommitBatch::commit`].
+pub(super) struct CommitOutcome {
+    /// Absolute paths whose new content landed on disk.
+    pub written: FxHashSet<PathBuf>,
+    /// Per-path errors.
+    pub failed: Vec<(PathBuf, std::io::Error)>,
+}
+
+impl CommitOutcome {
+    fn empty() -> Self {
+        Self {
+            written: FxHashSet::default(),
+            failed: Vec::new(),
+        }
+    }
+}
+
+pub(super) struct DiskReader {
+    canonical_root: PathBuf,
+    config: Option<(PathBuf, PathBuf)>,
+    targets: Mutex<FxHashMap<PathBuf, PathBuf>>,
+}
+
+impl SourceReader for DiskReader {
+    fn read(&self, path: &Path) -> std::io::Result<Vec<u8>> {
+        let target = std::fs::canonicalize(path)?;
+        let base = self
+            .config
+            .as_ref()
+            .filter(|(config, _)| config == path)
+            .map_or(&self.canonical_root, |(_, base)| base);
+        ensure_within_root(base, &target)?;
+        let bytes = std::fs::read(&target)?;
+        self.targets
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .entry(path.to_owned())
+            .or_insert(target);
+        Ok(bytes)
+    }
+}
+
+impl DiskReader {
+    pub(super) fn new(root: &Path, config: Option<PathBuf>) -> std::io::Result<Self> {
+        let config = config.map(|path| {
+            let base = fallow_config::project_scope_base(root);
+            (path, std::fs::canonicalize(&base).unwrap_or(base))
+        });
+        Ok(Self {
+            canonical_root: std::fs::canonicalize(root)?,
+            config,
+            targets: Mutex::default(),
+        })
+    }
+    pub(super) fn bind(self, plan: EditPlan) -> CommitBatch {
+        let mut targets = self
+            .targets
+            .into_inner()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut entries: Vec<_> = plan
+            .files
+            .into_iter()
+            .map(|file| {
+                let resolved = targets.remove(&file.path);
+                let base = self
+                    .config
+                    .as_ref()
+                    .filter(|(config, _)| *config == file.path)
+                    .map(|(_, base)| base.clone());
+                PlannedWrite {
+                    path: file.path,
+                    content: file.after,
+                    expected: ExpectedTargetState::Present {
+                        original: file.before,
+                        resolved,
+                    },
+                    base,
+                }
+            })
+            .collect();
+        entries.extend(plan.creations.into_iter().map(|file| PlannedWrite {
+            path: file.path,
+            content: file.content,
+            expected: ExpectedTargetState::Missing,
+            base: None,
+        }));
+        entries.sort_by(|a, b| a.path.cmp(&b.path));
+        CommitBatch {
+            canonical_root: self.canonical_root,
+            entries,
+            skipped: plan.skipped,
+        }
+    }
+}
+pub(super) struct CommitBatch {
+    canonical_root: PathBuf,
+    entries: Vec<PlannedWrite>,
+    pub(super) skipped: Vec<SkippedFile>,
+}
+impl CommitBatch {
+    /// Materialize the same source rewrites for preview and commit.
+    pub(super) fn file_edits(&self) -> std::io::Result<Vec<fallow_output::FixFileEdit>> {
+        self.entries
+            .iter()
+            .map(|entry| {
+                let (original, resolved) = match &entry.expected {
+                    ExpectedTargetState::Missing => {
+                        (None, resolve_target_for_staging(&entry.path)?)
+                    }
+                    ExpectedTargetState::Present {
+                        original,
+                        resolved: Some(path),
+                    } => (Some(original.as_slice()), path.clone()),
+                    ExpectedTargetState::Present { resolved: None, .. } => {
+                        return Err(std::io::Error::other("Cannot resolve the fix target"));
+                    }
+                };
+                ensure_within_root(
+                    entry.base.as_deref().unwrap_or(&self.canonical_root),
+                    &resolved,
+                )?;
+                super::approval::file_edit(
+                    &self.canonical_root,
+                    &entry.path,
+                    &resolved,
+                    original,
+                    &entry.content,
+                )
+            })
+            .collect()
+    }
+
+    /// Stage every entry to a sibling `NamedTempFile`, then promote each to
+    /// its final path.
+    pub(super) fn commit(self) -> CommitOutcome {
+        if self.entries.is_empty() {
+            return CommitOutcome::empty();
+        }
+
+        let mut staged: Vec<StagedEntry> = Vec::with_capacity(self.entries.len());
+        for entry in self.entries {
+            match stage_one(&self.canonical_root, entry) {
+                Ok(stage) => staged.push(stage),
+                Err(e) => {
+                    return CommitOutcome {
+                        written: FxHashSet::default(),
+                        failed: vec![(e.0, e.1)],
+                    };
+                }
+            }
+        }
+
+        staged.sort_by(|a, b| a.requested.cmp(&b.requested));
+
+        for stage in &staged {
+            if let Err(error) = revalidate_staged_target(&self.canonical_root, stage) {
+                return CommitOutcome {
+                    written: FxHashSet::default(),
+                    failed: vec![(stage.requested.clone(), error)],
+                };
+            }
+        }
+        for stage in &staged {
+            if let Err(error) = revalidate_expected_state(stage) {
+                return CommitOutcome {
+                    written: FxHashSet::default(),
+                    failed: vec![(stage.requested.clone(), error)],
+                };
+            }
+        }
+
+        let mut written = FxHashSet::default();
+        let mut failed = Vec::new();
+        for stage in staged {
+            match stage.handle.persist(&stage.resolved) {
+                Ok(_) => {
+                    written.insert(stage.requested);
+                }
+                Err(err) => {
+                    failed.push((stage.requested, err.error));
+                }
+            }
+        }
+
+        CommitOutcome { written, failed }
+    }
+}
+
+/// One staged write: a `NamedTempFile` plus the absolute paths the
+/// caller asked for (`requested`) and the symlink-resolved path the
+/// rename will actually write through (`resolved`). Tracking both is
+/// required so the rename writes through symlinks (matching
+/// `fallow_config::atomic_write`) while user-facing reporting still
+/// references the path the user knows.
+struct StagedEntry {
+    handle: NamedTempFile,
+    requested: PathBuf,
+    resolved: PathBuf,
+    expected: ExpectedTargetState,
+    base: Option<PathBuf>,
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "held for its Drop; only tests read the id")
+    )]
+    cleanup: SignalCleanup,
+}
+
+/// The registration of a staged temp file with the signal cleanup. A signal
+/// ends fallow with `exit`, so the `NamedTempFile` destructor does not run,
+/// and the temp file would stay in the project. The registration ends when
+/// the entry drops: after the rename, or after the temp file was removed.
+struct SignalCleanup(u64);
+
+impl Drop for SignalCleanup {
+    fn drop(&mut self) {
+        fallow_process::deregister_cleanup_paths(self.0);
+    }
+}
+
+/// Create a private temp file in `dir`, registered with the signal cleanup.
+/// The short fixed name works for a target with the longest file name.
+fn create_staging_file(dir: &Path) -> std::io::Result<(NamedTempFile, SignalCleanup)> {
+    static SEQUENCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let sequence = SEQUENCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let path = dir.join(format!(".fallow-fix-{}-{sequence}.tmp", std::process::id()));
+    let (file, id) = fallow_process::create_cleanup_paths(vec![path.clone()], || {
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        // The new content is readable by the owner only until the rename,
+        // as with `NamedTempFile`. `preserve_target_mode` then copies the
+        // mode of an existing target.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt as _;
+            options.mode(0o600);
+        }
+        options.open(&path)
+    })?;
+    let handle = NamedTempFile::from_parts(file, tempfile::TempPath::try_from_path(path)?);
+    Ok((handle, SignalCleanup(id)))
+}
+
+fn stage_one(
+    canonical_root: &Path,
+    entry: PlannedWrite,
+) -> Result<StagedEntry, (PathBuf, std::io::Error)> {
+    let target = entry.path;
+    let resolved = resolve_target_for_staging(&target).map_err(|error| (target.clone(), error))?;
+    let base = entry.base.as_deref().unwrap_or(canonical_root);
+    ensure_within_root(base, &resolved).map_err(|error| (target.clone(), error))?;
+    let dir = resolved.parent().ok_or_else(|| {
+        (
+            target.clone(),
+            std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "fix plan target has no parent directory",
+            ),
+        )
+    })?;
+    let (mut handle, cleanup) =
+        create_staging_file(dir).map_err(|error| (target.clone(), error))?;
+    use std::io::Write;
+    handle
+        .write_all(&entry.content)
+        .map_err(|error| (target.clone(), error))?;
+    handle
+        .as_file()
+        .sync_all()
+        .map_err(|error| (target.clone(), error))?;
+    fallow_config::preserve_target_mode(handle.path(), &resolved);
+    Ok(StagedEntry {
+        handle,
+        requested: target,
+        resolved,
+        expected: entry.expected,
+        base: entry.base,
+        cleanup,
+    })
+}
+
+fn resolve_target_for_staging(target: &Path) -> std::io::Result<PathBuf> {
+    match std::fs::canonicalize(target) {
+        Ok(resolved) => Ok(resolved),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            let parent = target.parent().ok_or_else(|| {
+                std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    "fix plan target has no parent directory",
+                )
+            })?;
+            let file_name = target.file_name().ok_or_else(|| {
+                std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    "fix plan target has no file name",
+                )
+            })?;
+            Ok(std::fs::canonicalize(parent)?.join(file_name))
+        }
+        Err(error) => Err(error),
+    }
+}
+
+fn revalidate_staged_target(canonical_root: &Path, stage: &StagedEntry) -> std::io::Result<()> {
+    let current = match std::fs::canonicalize(&stage.requested) {
+        Ok(current) => current,
+        Err(error)
+            if error.kind() == std::io::ErrorKind::NotFound
+                && matches!(stage.expected, ExpectedTargetState::Missing) =>
+        {
+            stage.resolved.clone()
+        }
+        Err(error) => return Err(error),
+    };
+    ensure_within_root(stage.base.as_deref().unwrap_or(canonical_root), &current)?;
+    if current != stage.resolved {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "fix plan target changed while writes were staged",
+        ));
+    }
+    Ok(())
+}
+
+fn revalidate_expected_state(stage: &StagedEntry) -> std::io::Result<()> {
+    let changed = || {
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "fix plan target changed after its rewrite was planned",
+        )
+    };
+    match &stage.expected {
+        ExpectedTargetState::Missing => match std::fs::symlink_metadata(&stage.requested) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Ok(_) => Err(changed()),
+            Err(error) => Err(error),
+        },
+        ExpectedTargetState::Present { original, resolved } => {
+            let Some(expected_resolved) = resolved else {
+                return Err(changed());
+            };
+            let current_resolved =
+                std::fs::canonicalize(&stage.requested).map_err(|_| changed())?;
+            if &current_resolved != expected_resolved {
+                return Err(changed());
+            }
+            let current = std::fs::read(&stage.requested).map_err(|_| changed())?;
+            if current != *original {
+                return Err(changed());
+            }
+            Ok(())
+        }
+    }
+}
+
+/// Fail unless the resolved `target` is inside the project root and not in a
+/// `.git` or `node_modules` directory below it. A fix target is a source or
+/// manifest file of the project, so a target there came through a symlink.
+fn ensure_within_root(canonical_root: &Path, target: &Path) -> std::io::Result<()> {
+    if !target.starts_with(canonical_root) {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            format!(
+                "fix plan target {} resolves outside project root {}",
+                target.to_string_lossy().replace('\\', "/"),
+                canonical_root.to_string_lossy().replace('\\', "/")
+            ),
+        ));
+    }
+    if fallow_io::path_guard::is_protected_link_target(canonical_root, target) {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            format!(
+                "fix plan target {} resolves into a .git or node_modules directory",
+                target.to_string_lossy().replace('\\', "/")
+            ),
+        ));
+    }
+    Ok(())
+}
+
+impl CommitOutcome {
+    /// Sentinel used by the orchestrator on the dry-run path to avoid
+    /// touching disk while still satisfying the post-commit code shape.
+    fn empty_for_dry_run() -> Self {
+        Self {
+            written: rustc_hash::FxHashSet::default(),
+            failed: Vec::new(),
+        }
+    }
+
+    pub(super) fn had_failures(&self) -> bool {
+        !self.failed.is_empty()
+    }
+}
+
+pub(super) fn commit_fix_plan(
+    opts: &FixOptions<'_>,
+    plan: CommitBatch,
+    fixes: &mut [serde_json::Value],
+) -> CommitOutcome {
+    if opts.dry_run {
+        return CommitOutcome::empty_for_dry_run();
+    }
+    let outcome = plan.commit();
+    if opts.plan.is_some() {
+        approval::record_writes(opts.root, fixes, &outcome);
+    }
+    let batch_aborted = outcome.written.is_empty() && !outcome.failed.is_empty();
+    patch_applied_field_on_failure(fixes, opts.root, &outcome.failed, batch_aborted);
+    outcome
+}
+
+/// Walk every fix entry produced by the per-issue-type fixers and flip
+/// `applied` to false for any entry whose target path landed in the
+/// commit's `failed` set. The fixer pushed entries with optimistic
+/// `applied: true`; this is the post-commit correction.
+fn patch_applied_field_on_failure(
+    fixes: &mut [serde_json::Value],
+    root: &Path,
+    failed: &[(PathBuf, std::io::Error)],
+    batch_aborted: bool,
+) {
+    if failed.is_empty() {
+        return;
+    }
+    let failed_paths: rustc_hash::FxHashSet<PathBuf> =
+        failed.iter().map(|(p, _)| p.clone()).collect();
+    for (path, err) in failed {
+        let relative = path.strip_prefix(root).unwrap_or(path);
+        eprintln!(
+            "Error: failed to write {}: {err}",
+            relative.to_string_lossy().replace('\\', "/")
+        );
+    }
+    for entry in fixes.iter_mut() {
+        let target = entry.get("__target").and_then(|v| v.as_str());
+        let Some(target_str) = target else { continue };
+        if batch_aborted || failed_paths.contains(&PathBuf::from(target_str)) {
+            entry["applied"] = serde_json::json!(false);
+        }
+    }
+}
+
+/// Remove the orchestrator-private `__target` correlation field from
+/// every fix entry before serialization. The field is an implementation
+/// detail; the public JSON shape stays unchanged.
+pub(super) fn strip_target_sidechannel(fixes: &mut [serde_json::Value]) {
+    for entry in fixes.iter_mut() {
+        if let Some(obj) = entry.as_object_mut() {
+            obj.remove("__target");
+        }
+    }
+}
+
+use super::{FixOptions, approval};
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A signal ends fallow without destructors, so each staged temp file
+    /// must be known to the signal cleanup until the rename moves it into
+    /// place. Else Ctrl-C during a fix leaves temp files in the project.
+    #[test]
+    fn a_staged_temp_file_is_registered_for_the_signal_cleanup_until_it_drops() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(dir.path()).unwrap();
+        let target = root.join("a.txt");
+        let stage = stage_one(
+            &root,
+            PlannedWrite {
+                path: target,
+                content: b"new".to_vec(),
+                expected: ExpectedTargetState::Missing,
+                base: None,
+            },
+        )
+        .unwrap();
+        let id = stage.cleanup.0;
+        let temp = stage.handle.path().to_path_buf();
+        assert!(temp.is_file());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let mode = std::fs::metadata(&temp).unwrap().permissions().mode() & 0o777;
+            assert_eq!(
+                mode, 0o600,
+                "the staged content is private until the rename"
+            );
+        }
+        assert!(fallow_process::is_cleanup_registered(id));
+        drop(stage);
+        assert!(!temp.exists());
+        assert!(!fallow_process::is_cleanup_registered(id));
+    }
+
+    /// A file system limits a name to 255 bytes. The temp name must not
+    /// grow with the name of the target.
+    #[cfg(unix)]
+    #[test]
+    fn commit_writes_a_target_with_a_name_at_the_length_limit() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join(format!("{}.ts", "a".repeat(250)));
+        std::fs::write(&target, "old").unwrap();
+        let mut plan = CommitBatch::for_root(dir.path()).unwrap();
+        plan.stage(target.clone(), b"new".to_vec());
+        let outcome = plan.commit();
+        assert!(outcome.failed.is_empty(), "{:?}", outcome.failed);
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "new");
+    }
+
+    #[test]
+    fn commit_writes_every_staged_entry() {
+        let dir = tempfile::tempdir().unwrap();
+        let a = dir.path().join("a.txt");
+        let b = dir.path().join("b.txt");
+        std::fs::write(&a, "original_a").unwrap();
+        std::fs::write(&b, "original_b").unwrap();
+
+        let mut plan = CommitBatch::for_root(dir.path()).unwrap();
+        plan.stage(a.clone(), b"new_a".to_vec());
+        plan.stage(b.clone(), b"new_b".to_vec());
+
+        let outcome = plan.commit();
+        assert!(outcome.failed.is_empty());
+        assert_eq!(outcome.written.len(), 2);
+        assert_eq!(std::fs::read_to_string(&a).unwrap(), "new_a");
+        assert_eq!(std::fs::read_to_string(&b).unwrap(), "new_b");
+    }
+
+    #[test]
+    fn commit_stage_failure_leaves_project_untouched() {
+        let dir = tempfile::tempdir().unwrap();
+        let good = dir.path().join("good.txt");
+        let bad = dir.path().join("nonexistent").join("bad.txt");
+        std::fs::write(&good, "original_good").unwrap();
+
+        let mut plan = CommitBatch::for_root(dir.path()).unwrap();
+        plan.stage(good.clone(), b"new_good".to_vec());
+        plan.stage(bad, b"new_bad".to_vec());
+
+        let outcome = plan.commit();
+        assert!(!outcome.failed.is_empty(), "bad path should surface");
+        assert!(outcome.written.is_empty(), "no rename should have run");
+        assert_eq!(
+            std::fs::read_to_string(&good).unwrap(),
+            "original_good",
+            "the good file must be untouched when any stage in the batch fails"
+        );
+    }
+
+    #[test]
+    fn source_change_after_staging_aborts_entire_batch() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("z-source.ts");
+        let other = dir.path().join("a-other.ts");
+        std::fs::write(&source, "original source").unwrap();
+        std::fs::write(&other, "original other").unwrap();
+
+        let mut plan = CommitBatch::for_root(dir.path()).unwrap();
+        plan.stage(source.clone(), b"fixed source".to_vec());
+        plan.stage(other.clone(), b"fixed other".to_vec());
+        std::fs::write(&source, "external source edit").unwrap();
+
+        let outcome = plan.commit();
+
+        assert!(outcome.written.is_empty(), "no target may be promoted");
+        assert_eq!(outcome.failed.len(), 1);
+        assert_eq!(outcome.failed[0].0, source);
+        assert!(outcome.failed[0].1.to_string().contains("changed"));
+        assert_eq!(
+            std::fs::read_to_string(&source).unwrap(),
+            "external source edit"
+        );
+        assert_eq!(std::fs::read_to_string(&other).unwrap(), "original other");
+    }
+
+    #[test]
+    fn package_manifest_change_after_staging_is_preserved() {
+        let dir = tempfile::tempdir().unwrap();
+        let manifest = dir.path().join("package.json");
+        std::fs::write(&manifest, r#"{"dependencies":{"a":"1"}}"#).unwrap();
+
+        let mut plan = CommitBatch::for_root(dir.path()).unwrap();
+        plan.stage(manifest.clone(), b"{}\n".to_vec());
+        std::fs::write(&manifest, r#"{"dependencies":{"b":"2"}}"#).unwrap();
+
+        let outcome = plan.commit();
+
+        assert!(outcome.written.is_empty());
+        assert_eq!(outcome.failed.len(), 1);
+        assert_eq!(outcome.failed[0].0, manifest);
+        assert_eq!(
+            std::fs::read_to_string(&manifest).unwrap(),
+            r#"{"dependencies":{"b":"2"}}"#
+        );
+    }
+
+    #[test]
+    fn planned_config_creation_aborts_when_target_appears() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = dir.path().join(".fallowrc.json");
+
+        let mut plan = CommitBatch::for_root(dir.path()).unwrap();
+        plan.stage(config.clone(), b"{\"rules\":{}}\n".to_vec());
+        std::fs::write(&config, "external config").unwrap();
+
+        let outcome = plan.commit();
+
+        assert!(outcome.written.is_empty());
+        assert_eq!(outcome.failed.len(), 1);
+        assert_eq!(outcome.failed[0].0, config);
+        assert_eq!(std::fs::read_to_string(&config).unwrap(), "external config");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn retargeted_symlink_aborts_before_promotion() {
+        let dir = tempfile::tempdir().unwrap();
+        let first = dir.path().join("first.ts");
+        let second = dir.path().join("second.ts");
+        let link = dir.path().join("link.ts");
+        std::fs::write(&first, "same content").unwrap();
+        std::fs::write(&second, "same content").unwrap();
+        std::os::unix::fs::symlink(&first, &link).unwrap();
+
+        let mut plan = CommitBatch::for_root(dir.path()).unwrap();
+        plan.stage(link.clone(), b"fixed".to_vec());
+        std::fs::remove_file(&link).unwrap();
+        std::os::unix::fs::symlink(&second, &link).unwrap();
+
+        let outcome = plan.commit();
+
+        assert!(outcome.written.is_empty());
+        assert_eq!(outcome.failed.len(), 1);
+        assert_eq!(outcome.failed[0].0, link);
+        assert_eq!(std::fs::read_to_string(&first).unwrap(), "same content");
+        assert_eq!(std::fs::read_to_string(&second).unwrap(), "same content");
+    }
+
+    #[test]
+    fn commit_empty_plan_is_noop() {
+        let dir = tempfile::tempdir().unwrap();
+        let plan = CommitBatch::for_root(dir.path()).unwrap();
+        let outcome = plan.commit();
+        assert!(outcome.written.is_empty());
+        assert!(outcome.failed.is_empty());
+    }
+
+    #[test]
+    fn stage_with_duplicate_path_keeps_last_write() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("dup.txt");
+        std::fs::write(&p, "orig").unwrap();
+
+        let mut plan = CommitBatch::for_root(dir.path()).unwrap();
+        plan.stage(p.clone(), b"first".to_vec());
+        plan.stage(p.clone(), b"second".to_vec());
+
+        let outcome = plan.commit();
+        assert!(outcome.failed.is_empty());
+        assert_eq!(std::fs::read_to_string(&p).unwrap(), "second");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn commit_preserves_target_file_mode() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("source.ts");
+        std::fs::write(&file, "original\n").unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644)).unwrap();
+
+        let mut plan = CommitBatch::for_root(dir.path()).unwrap();
+        plan.stage(file.clone(), b"rewritten\n".to_vec());
+        let outcome = plan.commit();
+        assert!(outcome.failed.is_empty());
+
+        let post_mode = std::fs::metadata(&file).unwrap().permissions().mode() & 0o7777;
+        assert_eq!(
+            post_mode, 0o644,
+            "post-commit mode must match pre-commit mode, not the NamedTempFile default"
+        );
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "rewritten\n");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn commit_writes_through_symlink_to_the_real_target() {
+        let dir = tempfile::tempdir().unwrap();
+        let real = dir.path().join("real.ts");
+        let link = dir.path().join("link.ts");
+        std::fs::write(&real, "original").unwrap();
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+
+        let mut plan = CommitBatch::for_root(dir.path()).unwrap();
+        plan.stage(link.clone(), b"rewritten".to_vec());
+        let outcome = plan.commit();
+        assert!(outcome.failed.is_empty());
+
+        assert!(
+            std::fs::symlink_metadata(&link)
+                .unwrap()
+                .file_type()
+                .is_symlink(),
+            "symlink must survive commit",
+        );
+        assert_eq!(std::fs::read_to_string(&real).unwrap(), "rewritten");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn commit_rejects_symlink_target_in_the_git_dir_without_writing() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("project");
+        std::fs::create_dir_all(root.join(".git")).unwrap();
+        std::fs::create_dir_all(root.join("node_modules/pkg")).unwrap();
+        std::fs::write(root.join(".git/config"), "[core]\n").unwrap();
+        std::fs::write(root.join("node_modules/pkg/index.js"), "store").unwrap();
+        let config_link = root.join("config.ts");
+        let package_link = root.join("pkg.ts");
+        std::os::unix::fs::symlink(root.join(".git/config"), &config_link).unwrap();
+        std::os::unix::fs::symlink(root.join("node_modules/pkg/index.js"), &package_link).unwrap();
+
+        for link in [&config_link, &package_link] {
+            let mut plan = CommitBatch::for_root(&root).unwrap();
+            plan.stage(link.clone(), b"rewritten".to_vec());
+            let outcome = plan.commit();
+            assert!(outcome.written.is_empty());
+            assert_eq!(outcome.failed.len(), 1);
+        }
+        assert_eq!(
+            std::fs::read_to_string(root.join(".git/config")).unwrap(),
+            "[core]\n"
+        );
+        assert_eq!(
+            std::fs::read_to_string(root.join("node_modules/pkg/index.js")).unwrap(),
+            "store"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn commit_rejects_symlink_target_outside_root_without_writing_batch() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("project");
+        std::fs::create_dir(&root).unwrap();
+
+        let inside = root.join("inside.ts");
+        let link = root.join("outside-link.ts");
+        let outside = dir.path().join("outside.ts");
+        std::fs::write(&inside, "inside original").unwrap();
+        std::fs::write(&outside, "outside original").unwrap();
+        std::os::unix::fs::symlink(&outside, &link).unwrap();
+
+        let mut plan = CommitBatch::for_root(&root).unwrap();
+        plan.stage(inside.clone(), b"inside rewritten".to_vec());
+        plan.stage(link.clone(), b"outside rewritten".to_vec());
+        let outcome = plan.commit();
+
+        assert!(outcome.written.is_empty());
+        assert_eq!(outcome.failed.len(), 1);
+        assert_eq!(outcome.failed[0].0, link);
+        assert_eq!(std::fs::read_to_string(&inside).unwrap(), "inside original");
+        assert_eq!(
+            std::fs::read_to_string(&outside).unwrap(),
+            "outside original"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_write_within_a_base_may_resolve_above_the_root_but_not_out_of_the_base() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = std::fs::canonicalize(dir.path()).unwrap().join("repo");
+        let root = base.join("packages/app");
+        std::fs::create_dir_all(&root).unwrap();
+        let shared = base.join("shared.json");
+        let outside = dir.path().join("outside.json");
+        std::fs::write(&shared, "{}").unwrap();
+        std::fs::write(&outside, "{}").unwrap();
+        std::os::unix::fs::symlink(&shared, root.join("a.json")).unwrap();
+        std::os::unix::fs::symlink(&outside, root.join("b.json")).unwrap();
+
+        let mut plan = CommitBatch::for_root(&root).unwrap();
+        plan.stage_existing_within(root.join("a.json"), base.clone(), b"{}", b"[]".to_vec());
+        assert!(plan.commit().failed.is_empty());
+        assert_eq!(std::fs::read_to_string(&shared).unwrap(), "[]");
+
+        let mut plan = CommitBatch::for_root(&root).unwrap();
+        plan.stage_existing_within(root.join("b.json"), base, b"{}", b"[]".to_vec());
+        assert_eq!(plan.commit().failed.len(), 1);
+        assert_eq!(std::fs::read_to_string(&outside).unwrap(), "{}");
+    }
+
+    #[test]
+    fn aborted_batch_marks_every_planned_fix_unapplied() {
+        let root = Path::new("/project");
+        let changed = root.join("changed.ts");
+        let untouched = root.join("untouched.ts");
+        let mut fixes = vec![
+            serde_json::json!({
+                "applied": true,
+                "__target": changed.display().to_string(),
+            }),
+            serde_json::json!({
+                "applied": true,
+                "__target": untouched.display().to_string(),
+            }),
+        ];
+        let failed = vec![(
+            changed,
+            std::io::Error::new(std::io::ErrorKind::InvalidInput, "target changed"),
+        )];
+
+        patch_applied_field_on_failure(&mut fixes, root, &failed, true);
+
+        assert_eq!(fixes[0]["applied"], false);
+        assert_eq!(fixes[1]["applied"], false);
+    }
+
+    impl CommitBatch {
+        fn for_root(root: &Path) -> std::io::Result<Self> {
+            Ok(DiskReader::new(root, None)?.bind(EditPlan::default()))
+        }
+        fn stage(&mut self, path: PathBuf, content: Vec<u8>) {
+            if let Some(entry) = self.entries.iter_mut().find(|e| e.path == path) {
+                entry.content = content;
+                return;
+            }
+            let expected = match std::fs::read(&path) {
+                Ok(original) => ExpectedTargetState::Present {
+                    original,
+                    resolved: path.canonicalize().ok(),
+                },
+                Err(_) => ExpectedTargetState::Missing,
+            };
+            self.entries.push(PlannedWrite {
+                path,
+                expected,
+                content,
+                base: None,
+            });
+        }
+        fn stage_existing_within(
+            &mut self,
+            path: PathBuf,
+            base: PathBuf,
+            original: &[u8],
+            content: Vec<u8>,
+        ) {
+            let expected = ExpectedTargetState::Present {
+                original: original.to_vec(),
+                resolved: path.canonicalize().ok(),
+            };
+            self.entries.push(PlannedWrite {
+                path,
+                expected,
+                content,
+                base: Some(base),
+            });
+        }
+    }
+
+    use fallow_config::atomic_write;
+    use fallow_engine::fix_plan::{EncodingError, EncodingMetadata, classify_source};
+    fn read_source(
+        root: &Path,
+        path: &Path,
+    ) -> Result<Option<(String, EncodingMetadata)>, EncodingError> {
+        DiskReader::new(root, None)
+            .and_then(|reader| reader.read(path))
+            .ok()
+            .and_then(|bytes| String::from_utf8(bytes).ok())
+            .map(|text| classify_source(&text))
+            .transpose()
+    }
+    #[test]
+    fn atomic_write_overwrites_existing_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("test.ts");
+        std::fs::write(&path, "old content").unwrap();
+        atomic_write(&path, b"new content").unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "new content");
+    }
+
+    #[test]
+    fn atomic_write_no_leftover_temp_on_success() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("test.ts");
+        atomic_write(&path, b"data").unwrap();
+        let entries: Vec<_> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .filter_map(Result::ok)
+            .collect();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].file_name(), "test.ts");
+    }
+
+    #[test]
+    fn atomic_write_to_nonexistent_dir_fails() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("nonexistent_dir").join("file.ts");
+        let result = atomic_write(&path, b"content");
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn read_source_returns_none_for_path_outside_root() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("project");
+        std::fs::create_dir_all(&root).unwrap();
+        let outside = dir.path().join("outside.ts");
+        std::fs::write(&outside, "content").unwrap();
+
+        let result = read_source(&root, &outside).unwrap();
+        assert!(result.is_none());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn read_source_returns_none_for_symlink_target_outside_root() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("project");
+        std::fs::create_dir(&root).unwrap();
+        let outside = dir.path().join("outside.ts");
+        let link = root.join("link.ts");
+        std::fs::write(&outside, "private content").unwrap();
+        std::os::unix::fs::symlink(&outside, &link).unwrap();
+
+        let result = read_source(&root, &link).unwrap();
+        assert!(result.is_none());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn read_source_returns_none_for_symlink_target_in_the_git_dir() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("project");
+        std::fs::create_dir_all(root.join(".git")).unwrap();
+        std::fs::write(root.join(".git/HEAD"), "ref: refs/heads/main\n").unwrap();
+        let link = root.join("head.ts");
+        std::os::unix::fs::symlink(root.join(".git/HEAD"), &link).unwrap();
+
+        let result = read_source(&root, &link).unwrap();
+        assert!(result.is_none());
+    }
+
+    /// A worktree of a bare repository lies inside the common Git directory.
+    /// Its own files stay readable, and a link into the Git directory is
+    /// still refused.
+    #[cfg(unix)]
+    #[test]
+    fn read_source_reads_a_file_of_a_worktree_inside_a_bare_repository() {
+        let dir = tempfile::tempdir().unwrap();
+        let bare = dir.path().join("proj.git");
+        let linked = bare.join("worktrees/main");
+        std::fs::create_dir_all(&linked).unwrap();
+        std::fs::create_dir_all(bare.join("hooks")).unwrap();
+        std::fs::write(linked.join("commondir"), "../..\n").unwrap();
+        let root = bare.join("main");
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        std::fs::write(root.join(".git"), format!("gitdir: {}\n", linked.display())).unwrap();
+        let file = root.join("src/a.ts");
+        std::fs::write(&file, "export const a = 1;\n").unwrap();
+        std::fs::write(bare.join("hooks/pre-commit"), "keep").unwrap();
+        let link = root.join("src/hook.ts");
+        std::os::unix::fs::symlink(bare.join("hooks/pre-commit"), &link).unwrap();
+
+        assert!(read_source(&root, &file).unwrap().is_some());
+        assert!(read_source(&root, &link).unwrap().is_none());
+    }
+
+    #[test]
+    fn read_source_returns_none_for_nonexistent_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let missing = root.join("missing.ts");
+
+        let result = read_source(root, &missing).unwrap();
+        assert!(result.is_none());
+    }
+
+    #[test]
+    fn read_source_detects_lf_line_ending() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let file = root.join("lf.ts");
+        std::fs::write(&file, "line1\nline2\n").unwrap();
+
+        let (content, meta) = read_source(root, &file).unwrap().unwrap();
+        assert_eq!(meta.line_ending, "\n");
+        assert!(!meta.had_bom);
+        assert_eq!(content, "line1\nline2\n");
+    }
+
+    #[test]
+    fn read_source_detects_crlf_line_ending() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let file = root.join("crlf.ts");
+        std::fs::write(&file, "line1\r\nline2\r\n").unwrap();
+
+        let (content, meta) = read_source(root, &file).unwrap().unwrap();
+        assert_eq!(meta.line_ending, "\r\n");
+        assert!(!meta.had_bom);
+        assert_eq!(content, "line1\r\nline2\r\n");
+    }
+
+    #[test]
+    fn read_source_empty_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let file = root.join("empty.ts");
+        std::fs::write(&file, "").unwrap();
+
+        let (content, meta) = read_source(root, &file).unwrap().unwrap();
+        assert_eq!(content, "");
+        assert_eq!(meta.line_ending, "\n");
+        assert!(!meta.had_bom);
+    }
+
+    #[test]
+    fn read_source_strips_utf8_bom_and_flags_metadata() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let file = root.join("bom.ts");
+        std::fs::write(&file, "\u{FEFF}export const x = 1;\nexport const y = 2;\n").unwrap();
+
+        let (content, meta) = read_source(root, &file).unwrap().unwrap();
+        assert!(meta.had_bom, "BOM presence must be flagged on metadata");
+        assert!(
+            !content.starts_with('\u{FEFF}'),
+            "returned content must have the BOM stripped",
+        );
+        assert_eq!(content, "export const x = 1;\nexport const y = 2;\n");
+        assert_eq!(meta.line_ending, "\n");
+    }
+
+    #[test]
+    fn read_source_detects_mixed_crlf_lf_and_returns_err() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let file = root.join("mixed.ts");
+        std::fs::write(
+            &file,
+            "export const a = 1;\r\nexport const b = 2;\nexport const c = 3;\r\n",
+        )
+        .unwrap();
+
+        let err = read_source(root, &file).unwrap_err();
+        match err {
+            EncodingError::MixedLineEndings {
+                crlf_count,
+                lf_only_count,
+                lone_cr_count,
+            } => {
+                assert_eq!(crlf_count, 2, "two CRLF lines");
+                assert_eq!(lf_only_count, 1, "one bare-LF line");
+                assert_eq!(lone_cr_count, 0, "no bare CR");
+            }
+        }
+    }
+
+    #[test]
+    fn read_source_mixed_with_bom_is_still_mixed_after_strip() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let file = root.join("bom-mixed.ts");
+        std::fs::write(&file, "\u{FEFF}a\r\nb\nc\r\n").unwrap();
+
+        let err = read_source(root, &file).unwrap_err();
+        assert!(matches!(err, EncodingError::MixedLineEndings { .. }));
+    }
+
+    /// The fixers split lines on `\n` only. A bare CR does not end a line for
+    /// them, but it ends a line for the parser, so the edit offsets would be
+    /// wrong. The file is refused like a mixed CRLF and LF file.
+    #[test]
+    fn classify_source_refuses_a_bare_carriage_return_line_ending() {
+        for raw in [
+            "export const a = 1;\rexport const b = 2;\r",
+            "export const a = 1;\nexport const b = 2;\rexport const c = 3;\n",
+            "export const a = 1;\r\nexport const b = 2;\rexport const c = 3;\r\n",
+        ] {
+            let err = classify_source(raw).unwrap_err();
+            assert!(
+                matches!(
+                    err,
+                    EncodingError::MixedLineEndings {
+                        lone_cr_count: 1..,
+                        ..
+                    }
+                ),
+                "{raw:?} must be refused, got {err:?}",
+            );
+        }
+    }
+
+    #[test]
+    fn classify_source_single_line_no_newline_defaults_to_lf() {
+        let (_, meta) = classify_source("single line").unwrap();
+        assert_eq!(meta.line_ending, "\n");
+        assert!(!meta.had_bom);
+    }
+}
