@@ -48,7 +48,7 @@ pub use store::{GRAPH_CACHE_FILE, GraphCacheStore};
 /// Never reuse a version number that a published build wrote, even from a
 /// development commit. Git history and the CHANGELOG record the reason for
 /// each bump.
-pub const GRAPH_CACHE_VERSION: u32 = 150;
+pub const GRAPH_CACHE_VERSION: u32 = 151;
 
 /// Cached form of a resolved target.
 ///
@@ -130,24 +130,26 @@ impl CachedResolveResult {
     fn into_resolve_result(
         self,
         id_by_key: &rustc_hash::FxHashMap<StableFileKey, FileId>,
-    ) -> Option<ResolveResult> {
-        Some(match self {
-            Self::InternalModule(key) => ResolveResult::InternalModule(*id_by_key.get(&key)?),
+    ) -> Result<ResolveResult, CacheRestoreError> {
+        Ok(match self {
+            Self::InternalModule(key) => {
+                ResolveResult::InternalModule(restore_file_id(id_by_key, &key)?)
+            }
             Self::CommonJsInternalModule(key) => {
-                ResolveResult::CommonJsInternalModule(*id_by_key.get(&key)?)
+                ResolveResult::CommonJsInternalModule(restore_file_id(id_by_key, &key)?)
             }
             Self::SyntheticAutoImport(key) => {
-                ResolveResult::SyntheticAutoImport(*id_by_key.get(&key)?)
+                ResolveResult::SyntheticAutoImport(restore_file_id(id_by_key, &key)?)
             }
             Self::InternalPackageModule { key, package_name } => {
                 ResolveResult::InternalPackageModule {
-                    file_id: *id_by_key.get(&key)?,
+                    file_id: restore_file_id(id_by_key, &key)?,
                     package_name,
                 }
             }
             Self::CommonJsInternalPackageModule { key, package_name } => {
                 ResolveResult::CommonJsInternalPackageModule {
-                    file_id: *id_by_key.get(&key)?,
+                    file_id: restore_file_id(id_by_key, &key)?,
                     package_name,
                 }
             }
@@ -184,8 +186,8 @@ impl CachedResolvedImport {
     fn into_resolved(
         self,
         id_by_key: &rustc_hash::FxHashMap<StableFileKey, FileId>,
-    ) -> Option<ResolvedImport> {
-        Some(ResolvedImport {
+    ) -> Result<ResolvedImport, CacheRestoreError> {
+        Ok(ResolvedImport {
             info: self.info.into(),
             target: self.target.into_resolve_result(id_by_key)?,
         })
@@ -215,8 +217,8 @@ impl CachedResolvedReExport {
     fn into_resolved(
         self,
         id_by_key: &rustc_hash::FxHashMap<StableFileKey, FileId>,
-    ) -> Option<ResolvedReExport> {
-        Some(ResolvedReExport {
+    ) -> Result<ResolvedReExport, CacheRestoreError> {
+        Ok(ResolvedReExport {
             info: self.info.into(),
             target: self.target.into_resolve_result(id_by_key)?,
         })
@@ -415,10 +417,10 @@ impl CachedResolvedReplacedModuleTarget {
     fn into_resolved(
         self,
         id_by_key: &rustc_hash::FxHashMap<StableFileKey, FileId>,
-    ) -> Option<ResolvedReplacedModuleTarget> {
-        Some(ResolvedReplacedModuleTarget {
-            source_file: *id_by_key.get(&self.source_key)?,
-            target_file: *id_by_key.get(&self.target_key)?,
+    ) -> Result<ResolvedReplacedModuleTarget, CacheRestoreError> {
+        Ok(ResolvedReplacedModuleTarget {
+            source_file: restore_file_id(id_by_key, &self.source_key)?,
+            target_file: restore_file_id(id_by_key, &self.target_key)?,
         })
     }
 }
@@ -463,34 +465,39 @@ impl CachedResolvedProject {
                 .all(|manifest| crate::installed_versions::is_manifest_key(manifest))
     }
 
-    /// True when the files that the cached resolution depends on, but that
-    /// discovery does not list, changed: a file now exists at a path that the
-    /// resolution checked and did not find, a resolved target outside the
-    /// discovered files is gone, or a read Bun package has another version.
-    /// Discovery does not list an extensionless file, a `.json` file, or a
-    /// file in an ignored directory, so the manifest cannot show these
-    /// changes.
-    #[must_use]
-    fn probed_paths_changed(&self, root: &Path) -> bool {
+    /// Check dependencies that discovery omits, such as extensionless files
+    /// and build output in ignored directories.
+    fn check_probes(&self, root: &Path) -> Result<(), CacheRestoreError> {
         let start = std::time::Instant::now();
-        let changed = self.missed_probes.any_exists(root)
+        let result = if self.missed_probes.key.changed(root)
+            || self.missed_probes.any_exists(root)
             || crate::missed_probes::any_missing(root, &self.external_targets)
-            || self.installed_versions.any_changed(root);
+        {
+            Err(CacheRestoreError::ProbeChanged)
+        } else if self.installed_versions.any_changed(root) {
+            Err(CacheRestoreError::InstalledVersionChanged)
+        } else {
+            Ok(())
+        };
         tracing::debug!(
             missed_probes = self.missed_probes.len(),
             external_targets = self.external_targets.len(),
             installed_versions = self.installed_versions.len(),
             elapsed_ms = start.elapsed().as_secs_f64() * 1000.0,
-            changed,
+            changed = result.is_err(),
             "checked the probed paths of the graph cache"
         );
-        changed
+        result
     }
 }
 
 /// The root-relative paths of the [`ResolveResult::ExternalFile`] targets
 /// below `root` and not below `node_modules`.
-fn external_targets(root: &Path, resolved: &ResolvedProject) -> Vec<String> {
+fn external_targets(
+    root: &Path,
+    resolved: &ResolvedProject,
+    key: &mut crate::missed_probes::ProbeKey,
+) -> Vec<String> {
     // The resolver can spell a target with the canonical root. Most projects
     // have no external target, so the root is canonicalized only on demand.
     let canonical_root = std::cell::OnceCell::new();
@@ -510,6 +517,7 @@ fn external_targets(root: &Path, resolved: &ResolvedProject) -> Vec<String> {
                 }),
             _ => None,
         })
+        .filter_map(|relative| key.record(root, relative))
         .collect();
     targets.sort_unstable();
     targets.dedup();
@@ -535,59 +543,78 @@ pub fn cache_resolved_project(
         .copied()
         .map(|target| CachedResolvedReplacedModuleTarget::from_resolved(target, &key_by_file_id))
         .collect::<Option<Vec<_>>>()?;
-    Some(CachedResolvedProject {
+    let mut missed_probes = resolved.missed_probes.clone();
+    let external_targets = external_targets(root, resolved, &mut missed_probes.key);
+    let mut cached = CachedResolvedProject {
         modules,
         replaced_module_targets,
-        missed_probes: resolved.missed_probes.clone(),
-        external_targets: external_targets(root, resolved),
-        installed_versions: crate::installed_versions::InstalledVersions::read(
-            root,
-            &resolved.package_manifests,
-        ),
+        missed_probes,
+        external_targets,
+        installed_versions: crate::installed_versions::InstalledVersions::default(),
         package_manifests: resolved.package_manifests.clone(),
-    })
+    };
+    if !cached.has_well_formed_paths() {
+        tracing::debug!("Skipped graph cache write because a resolver path has no safe cache key");
+        return None;
+    }
+    cached.installed_versions =
+        crate::installed_versions::InstalledVersions::read(root, &cached.package_manifests);
+    Some(cached)
 }
 
-/// Restore a resolved project from cached resolver payloads and current parsed modules.
+/// Why the graph cache could not restore the resolver output.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CacheRestoreError {
+    /// A stored path fails validation.
+    MalformedPath,
+    /// A missed path appeared, a directory changed, or an external target disappeared.
+    ProbeChanged,
+    /// A package manifest has a different version or disappeared.
+    InstalledVersionChanged,
+    /// The current modules and the cached modules do not match.
+    MissingModule,
+    /// A stable file key has no corresponding file.
+    UnknownKey,
+    /// A module has a different number of dynamic import patterns.
+    PatternArity,
+}
+
+/// Restore the resolver output after the manifest check.
 ///
-/// Returns `None` if the payload no longer aligns with the current parse result.
-/// A normal graph-cache manifest hit should keep these aligned; this extra check
-/// keeps corrupt or hand-edited cache files on the safe miss path.
+/// # Errors
 ///
-/// Also returns `None` when a file that the cached resolution probed, and that
-/// discovery does not list, appeared or was removed. The caller restores the
-/// payload only after the manifest compare, so a run that misses on the
-/// manifest pays no file system call for the probes.
-#[must_use]
+/// Returns the first invalid path, changed dependency, or mismatch with the
+/// current project. Validate all paths before any file system access.
 pub fn restore_resolved_project(
     root: &Path,
     modules: &[fallow_types::extract::ModuleInfo],
     files: &[DiscoveredFile],
     cached: &CachedResolvedProject,
-) -> Option<ResolvedProject> {
-    if modules.len() != cached.modules.len()
-        || !cached.has_well_formed_paths()
-        || cached.probed_paths_changed(root)
-    {
-        return None;
+) -> Result<ResolvedProject, CacheRestoreError> {
+    if !cached.has_well_formed_paths() {
+        return Err(CacheRestoreError::MalformedPath);
     }
+    if modules.len() != cached.modules.len() {
+        return Err(CacheRestoreError::MissingModule);
+    }
+    cached.check_probes(root)?;
 
     let mut indexes = RestoreResolvedModuleIndexes::new(root, modules, files);
     let resolved_modules = cached
         .modules
         .iter()
         .map(|entry| restore_cached_resolved_module(entry, &mut indexes))
-        .collect::<Option<Vec<_>>>()?;
+        .collect::<Result<Vec<_>, _>>()?;
     let mut replaced_module_targets = cached
         .replaced_module_targets
         .iter()
         .cloned()
         .map(|target| target.into_resolved(&indexes.file_ids))
-        .collect::<Option<Vec<_>>>()?;
+        .collect::<Result<Vec<_>, _>>()?;
     replaced_module_targets
         .sort_unstable_by_key(|target| (target.source_file.0, target.target_file.0));
     replaced_module_targets.dedup();
-    Some(ResolvedProject {
+    Ok(ResolvedProject {
         modules: resolved_modules,
         replaced_module_targets,
         work: crate::resolve::ResolveWork::default(),
@@ -642,13 +669,20 @@ impl<'a> RestoreResolvedModuleIndexes<'a> {
 fn restore_cached_resolved_module(
     entry: &CachedResolvedModule,
     indexes: &mut RestoreResolvedModuleIndexes<'_>,
-) -> Option<ResolvedModule> {
-    let module = indexes.modules.remove(&entry.key)?;
-    let path = indexes.paths.get(&entry.key)?.clone();
+) -> Result<ResolvedModule, CacheRestoreError> {
+    let module = indexes
+        .modules
+        .remove(&entry.key)
+        .ok_or(CacheRestoreError::MissingModule)?;
+    let path = indexes
+        .paths
+        .get(&entry.key)
+        .ok_or(CacheRestoreError::UnknownKey)?
+        .clone();
     let resolved_dynamic_pattern_targets =
         restore_dynamic_pattern_targets(entry, module, &indexes.file_ids)?;
 
-    Some(ResolvedModule {
+    Ok(ResolvedModule {
         file_id: module.file_id,
         path,
         exports: Arc::clone(&module.exports),
@@ -657,25 +691,25 @@ fn restore_cached_resolved_module(
             .iter()
             .cloned()
             .map(|re_export| re_export.into_resolved(&indexes.file_ids))
-            .collect::<Option<Vec<_>>>()?,
+            .collect::<Result<Vec<_>, _>>()?,
         resolved_imports: entry
             .resolved_imports
             .iter()
             .cloned()
             .map(|import| import.into_resolved(&indexes.file_ids))
-            .collect::<Option<Vec<_>>>()?,
+            .collect::<Result<Vec<_>, _>>()?,
         resolved_dynamic_imports: entry
             .resolved_dynamic_imports
             .iter()
             .cloned()
             .map(|import| import.into_resolved(&indexes.file_ids))
-            .collect::<Option<Vec<_>>>()?,
+            .collect::<Result<Vec<_>, _>>()?,
         resolved_augmentations: entry
             .resolved_augmentations
             .iter()
             .cloned()
             .map(|import| import.into_resolved(&indexes.file_ids))
-            .collect::<Option<Vec<_>>>()?,
+            .collect::<Result<Vec<_>, _>>()?,
         resolved_dynamic_patterns: module
             .dynamic_import_patterns
             .iter()
@@ -705,9 +739,9 @@ fn restore_dynamic_pattern_targets(
     entry: &CachedResolvedModule,
     module: &fallow_types::extract::ModuleInfo,
     id_by_key: &rustc_hash::FxHashMap<StableFileKey, FileId>,
-) -> Option<Vec<Vec<FileId>>> {
+) -> Result<Vec<Vec<FileId>>, CacheRestoreError> {
     if entry.resolved_dynamic_pattern_targets.len() != module.dynamic_import_patterns.len() {
-        return None;
+        return Err(CacheRestoreError::PatternArity);
     }
     entry
         .resolved_dynamic_pattern_targets
@@ -715,10 +749,20 @@ fn restore_dynamic_pattern_targets(
         .map(|targets| {
             targets
                 .iter()
-                .map(|key| id_by_key.get(key).copied())
-                .collect::<Option<Vec<_>>>()
+                .map(|key| restore_file_id(id_by_key, key))
+                .collect()
         })
         .collect()
+}
+
+fn restore_file_id(
+    id_by_key: &rustc_hash::FxHashMap<StableFileKey, FileId>,
+    key: &StableFileKey,
+) -> Result<FileId, CacheRestoreError> {
+    id_by_key
+        .get(key)
+        .copied()
+        .ok_or(CacheRestoreError::UnknownKey)
 }
 
 fn stable_key_by_file_id(
@@ -1251,6 +1295,10 @@ mod tests {
         )
         .expect("target file id should map to a stable key");
 
+        assert!(matches!(
+            cached.clone().into_resolve_result(&FxHashMap::default()),
+            Err(CacheRestoreError::UnknownKey)
+        ));
         let restored = cached
             .into_resolve_result(&id_by_key)
             .expect("stable key should map to current FileId");
@@ -1422,26 +1470,43 @@ mod tests {
         let restore = |cached: &CachedResolvedProject| {
             restore_resolved_project(&root, std::slice::from_ref(&module), &files, cached)
         };
-        assert!(restore(&cached).is_some(), "plain paths are restored");
+        assert!(restore(&cached).is_ok(), "plain paths are restored");
+        assert!(matches!(
+            restore_resolved_project(&root, &[], &files, &cached),
+            Err(CacheRestoreError::MissingModule)
+        ));
 
         let mut leaving = cached.clone();
         leaving.external_targets = vec!["../outside.txt".to_string()];
         assert!(
-            restore(&leaving).is_none(),
+            matches!(restore(&leaving), Err(CacheRestoreError::MalformedPath)),
             "an external target above the root"
         );
 
         let mut leaving = cached.clone();
         leaving.missed_probes =
             crate::missed_probes::MissedProbes::from_paths(vec!["../missing.ts".to_string()]);
-        assert!(restore(&leaving).is_none(), "a missed path above the root");
+        assert!(
+            matches!(restore(&leaving), Err(CacheRestoreError::MalformedPath)),
+            "a missed path above the root"
+        );
 
         let mut leaving = cached.clone();
         leaving.package_manifests = vec!["../outside.txt".to_string()];
         assert!(
-            restore(&leaving).is_none(),
+            matches!(restore(&leaving), Err(CacheRestoreError::MalformedPath)),
             "a manifest key with no package.json"
         );
+
+        let mut missing = cached.clone();
+        missing.installed_versions = serde_json::from_str(
+            r#"{"entries":[{"manifest":"node_modules/pkg/package.json","version":"1"}]}"#,
+        )
+        .unwrap();
+        assert!(matches!(
+            restore(&missing),
+            Err(CacheRestoreError::InstalledVersionChanged)
+        ));
 
         let mut leaving = cached;
         leaving.installed_versions = serde_json::from_str(
@@ -1449,7 +1514,7 @@ mod tests {
         )
         .unwrap();
         assert!(
-            restore(&leaving).is_none(),
+            matches!(restore(&leaving), Err(CacheRestoreError::MalformedPath)),
             "an installed version key that leaves node_modules"
         );
     }
@@ -1477,7 +1542,7 @@ mod tests {
                 path: app,
                 resolved_imports: vec![ResolvedImport {
                     info: import_info("./data"),
-                    target: ResolveResult::ExternalFile(root.join("src/data.json")),
+                    target: ResolveResult::ExternalFile(root.join("bin/../src/data.json")),
                 }],
                 ..ResolvedModule::default()
             }],
@@ -1486,19 +1551,30 @@ mod tests {
             ]),
             ..ResolvedProject::default()
         };
+        assert!(cache_resolved_project(root, &files, &resolved).is_none());
+        std::fs::create_dir(root.join("bin")).unwrap();
         let cached = cache_resolved_project(root, &files, &resolved).expect("stable keys");
+        assert_eq!(cached.external_targets, ["src/data.json"]);
         let restore =
             || restore_resolved_project(root, std::slice::from_ref(&module), &files, &cached);
-        assert!(restore().is_some(), "no probed path changed");
+        assert!(restore().is_ok(), "no probed path changed");
 
         std::fs::write(root.join("src/data"), "export {};\n").unwrap();
-        assert!(restore().is_none(), "a file appeared at a missed path");
+        assert!(
+            matches!(restore(), Err(CacheRestoreError::ProbeChanged)),
+            "a file appeared at a missed path"
+        );
         std::fs::remove_file(root.join("src/data")).unwrap();
-        assert!(restore().is_some());
+        assert!(restore().is_ok());
+
+        std::fs::remove_dir(root.join("bin")).unwrap();
+        assert!(matches!(restore(), Err(CacheRestoreError::ProbeChanged)));
+        std::fs::create_dir(root.join("bin")).unwrap();
+        assert!(restore().is_ok());
 
         std::fs::remove_file(root.join("src/data.json")).unwrap();
         assert!(
-            restore().is_none(),
+            matches!(restore(), Err(CacheRestoreError::ProbeChanged)),
             "a resolved target outside discovery is gone"
         );
     }
@@ -1557,7 +1633,7 @@ mod tests {
                 &files,
                 &sparse_cached,
             )
-            .is_none(),
+            .is_err_and(|error| error == CacheRestoreError::PatternArity),
             "version-50 sparse rows must take the safe cache-miss path"
         );
     }

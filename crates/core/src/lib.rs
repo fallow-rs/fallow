@@ -1014,41 +1014,6 @@ fn discover_analysis_entry_points(input: &AnalysisCoreSharedInput<'_>) -> TimedE
     }
 }
 
-/// Remap a decoded resolver payload onto the current `FileId`s.
-///
-/// A failure here means the persisted stable keys no longer describe the
-/// discovered files, which is a file-set change reported the same way as a
-/// manifest-level one rather than a silent miss.
-fn restore_cached_resolved_project(
-    input: &AnalysisCoreSharedInput<'_>,
-    modules: &[extract::ModuleInfo],
-    resolved_project: &graph_cache::CachedResolvedProject,
-) -> Result<resolve::ResolvedProject, Option<CacheRejection>> {
-    graph_cache::restore_resolved_project(
-        &input.config.root,
-        modules,
-        input.files,
-        resolved_project,
-    )
-    .inspect(|project| {
-        record_unreadable_auto_import_reads(
-            project,
-            input.files,
-            input.plugin_result,
-            input.config,
-        );
-    })
-    .ok_or_else(|| {
-        // Same file-set drift the manifest reports, and equally routine: at
-        // debug for the reason `CacheRejection::discarded_existing_work`
-        // documents.
-        tracing::debug!(
-            "Graph cache decoded but its resolver payload no longer maps to the project files"
-        );
-        Some(CacheRejection::FileSetChanged)
-    })
-}
-
 fn resolve_analysis_imports_timed(
     input: &AnalysisCoreSharedInput<'_>,
     modules: &[extract::ModuleInfo],

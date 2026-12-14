@@ -81,6 +81,7 @@ use fallow_types::discover::{DiscoveredFile, FileId};
 use fallow_types::extract::{ImportInfo, ImportedName, ModuleInfo, SemanticFact};
 use oxc_span::Span;
 
+use crate::missed_probes::MissRecorder;
 use auto_imports::synthesize_auto_import_edges;
 use dynamic_imports::{GlobMatcherCache, resolve_dynamic_imports, resolve_dynamic_patterns};
 use jsx_runtime::resolve_config_jsx_runtime_imports;
@@ -290,12 +291,15 @@ fn resolve_all_imports_inner(
 ) -> (ResolvedProject, Option<Vec<Option<ResolvedModuleOutput>>>) {
     // `ResolverSession::new` reads only the root, the workspace roots and
     // their manifests, which the graph cache key covers by name.
-    let missed_probes = input
-        .record_cache_probes
-        .then(|| crate::missed_probes::MissRecorder::start(input.root));
+    let missed_probes = if input.record_cache_probes {
+        MissRecorder::start(input.root)
+    } else {
+        MissRecorder::default()
+    };
     let root_is_canonical = session.root_is_canonical;
     let workspace_roots = build_workspace_roots(input.workspaces, &session.canonical_ws_roots);
-    let canonical_paths = build_canonical_file_paths(input.files, root_is_canonical);
+    let canonical_paths =
+        build_canonical_file_paths(input.files, root_is_canonical, &missed_probes);
     let mut work = ResolveWork {
         canonicalize_calls: canonical_paths.len() as u64,
         ..ResolveWork::default()
@@ -309,12 +313,14 @@ fn resolve_all_imports_inner(
 
     let file_paths: Vec<&Path> = input.files.iter().map(|f| f.path.as_path()).collect();
 
-    let canonical_fallback = build_canonical_fallback(
-        root_is_canonical,
-        input.discovered_symlinks,
-        input.files,
-        &raw_path_to_id,
-    );
+    let canonical_fallback = missed_probes.in_scope(|| {
+        build_canonical_fallback(
+            root_is_canonical,
+            input.discovered_symlinks,
+            input.files,
+            &raw_path_to_id,
+        )
+    });
 
     let tsconfig_warned: Mutex<FxHashSet<String>> = Mutex::new(FxHashSet::default());
     let tsconfig_cache = types::TsconfigCache::default();
@@ -326,7 +332,9 @@ fn resolve_all_imports_inner(
     let pattern_root = if canonical_paths.is_empty() {
         input.root.to_path_buf()
     } else {
-        crate::read_trace::canonicalize(input.root).unwrap_or_else(|_| input.root.to_path_buf())
+        missed_probes.in_scope(|| {
+            crate::read_trace::canonicalize(input.root).unwrap_or_else(|_| input.root.to_path_buf())
+        })
     };
     let jsx_rules = compile_jsx_rules(input.jsx_import_sources);
 
@@ -354,6 +362,7 @@ fn resolve_all_imports_inner(
     };
 
     let rules = ProjectResolveRules {
+        missed_probes: &missed_probes,
         glob_matcher_cache: &glob_matcher_cache,
         pattern_root: &pattern_root,
         jsx_rules: &jsx_rules,
@@ -377,22 +386,10 @@ fn resolve_all_imports_inner(
 
     apply_specifier_upgrades(&mut resolved, &mut vitest_mock_operations);
 
-    synthesize_platform_family_edges(&mut resolved, input.files, input.active_plugins);
-
-    synthesize_package_import_condition_edges(&mut resolved, &ctx);
-
-    synthesize_worker_script_url_edges(&mut resolved, &ctx);
-
-    synthesize_auto_import_edges(
-        &mut resolved,
-        input.modules,
-        input.auto_imports,
-        &path_to_id,
-        &raw_path_to_id,
-    );
+    missed_probes.in_scope(|| synthesize_project_edges(&mut resolved, input, &ctx));
 
     let replaced_module_targets = final_replaced_module_targets(vitest_mock_operations);
-    let probes = missed_probes.map_or_else(Default::default, |recorder| recorder.finish());
+    let probes = missed_probes.finish();
 
     (
         ResolvedProject {
@@ -404,6 +401,23 @@ fn resolve_all_imports_inner(
         },
         captured,
     )
+}
+
+fn synthesize_project_edges(
+    resolved: &mut [ResolvedModule],
+    input: &ResolveAllImportsInput<'_>,
+    ctx: &ResolveContext<'_>,
+) {
+    synthesize_platform_family_edges(resolved, input.files, input.active_plugins);
+    synthesize_package_import_condition_edges(resolved, ctx);
+    synthesize_worker_script_url_edges(resolved, ctx);
+    synthesize_auto_import_edges(
+        resolved,
+        input.modules,
+        input.auto_imports,
+        ctx.path_to_id,
+        ctx.raw_path_to_id,
+    );
 }
 
 fn resolve_module_outputs(
@@ -484,14 +498,22 @@ fn build_workspace_roots<'a>(
         .collect()
 }
 
-fn build_canonical_file_paths(files: &[DiscoveredFile], root_is_canonical: bool) -> Vec<PathBuf> {
+fn build_canonical_file_paths(
+    files: &[DiscoveredFile],
+    root_is_canonical: bool,
+    missed_probes: &MissRecorder,
+) -> Vec<PathBuf> {
     if root_is_canonical {
         return Vec::new();
     }
 
     files
         .par_iter()
-        .map(|f| crate::read_trace::canonicalize(&f.path).unwrap_or_else(|_| f.path.clone()))
+        .map(|f| {
+            missed_probes.in_scope(|| {
+                crate::read_trace::canonicalize(&f.path).unwrap_or_else(|_| f.path.clone())
+            })
+        })
         .collect()
 }
 
@@ -621,6 +643,7 @@ fn build_path_to_id<'a>(
 
 /// Per-run state that every module resolution reads.
 struct ProjectResolveRules<'a> {
+    missed_probes: &'a MissRecorder,
     glob_matcher_cache: &'a GlobMatcherCache,
     pattern_root: &'a Path,
     jsx_rules: &'a [CompiledJsxRule<'a>],
@@ -681,8 +704,9 @@ fn resolve_module_imports(
         });
         (module, vitest_mock_operations)
     };
-    let ((module, vitest_mock_operations), work) =
-        memo::in_file_scope(file_path, || work::in_module_scope(resolve));
+    let ((module, vitest_mock_operations), work) = rules
+        .missed_probes
+        .in_scope(|| memo::in_file_scope(file_path, || work::in_module_scope(resolve)));
 
     Some(ResolvedModuleOutput {
         module,

@@ -420,3 +420,41 @@ fn graph_cache_key_covers_reads_of_files_that_discovery_does_not_list() {
         ],
     );
 }
+
+#[test]
+#[expect(
+    deprecated,
+    reason = "the cache oracle needs the resolver counters from analyze_with_trace"
+)]
+fn parent_probe_reuses_the_graph_until_the_missing_target_appears() {
+    let mut project = Project::new(&[
+        ("package.json", r#"{"main":"index.ts"}"#),
+        ("index.ts", "import './bin/../dist/missing';\n"),
+        ("bin/keep", ""),
+    ]);
+    let run = |project: &Project| {
+        let output = fallow_core::analyze_with_trace(&project.config(false)).unwrap();
+        let timings = output.timings.unwrap();
+        let work = (
+            timings.counters.resolve_specifier_calls,
+            timings.graph_cache_rejection,
+        );
+        (work, serde_json::to_value(output.results).unwrap())
+    };
+    let ((calls, _), original) = run(&project);
+    assert!(calls > 0);
+    assert!(project.graph_cache_bytes().is_some());
+    let warm = [run(&project).0, run(&project).0];
+    assert_eq!(warm, [(0, None); 2]);
+
+    project.write("dist/missing", "export {};\n");
+    let ((calls, rejection), edited) = run(&project);
+    assert!(calls > 0);
+    assert_eq!(
+        rejection,
+        Some(fallow_types::cache_rejection::CacheRejection::FingerprintChanged)
+    );
+    assert_ne!(edited, original, "the new file must change the analysis");
+    assert_eq!(edited, project.observe_cold().analysis);
+    assert_eq!(run(&project), ((0, None), edited));
+}
