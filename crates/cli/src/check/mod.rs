@@ -509,10 +509,8 @@ fn check_data_from_plain_artifacts(
 
 fn run_check_analysis(
     opts: &CheckOptions<'_>,
-    config: &ResolvedConfig,
-) -> Result<CheckAnalysisData, ExitCode> {
-    // The command settings of a resolved run must leave its decided fields as
-    // the resolver set them.
+    adjustments: fallow_engine::resolved_run::SessionAdjustments,
+) -> Result<(ResolvedConfig, CheckAnalysisData), ExitCode> {
     let walked = opts
         .handover
         .walked_files
@@ -520,10 +518,10 @@ fn run_check_analysis(
     let session = match walked {
         Some(walked) => opts
             .run
-            .open_session_adjusted_with_walk(|decided| *decided = config.clone(), walked),
-        None => crate::cli_production::open_session(opts.run, config),
-    }
-    .map_err(|e| emit_input_error(&format!("Analysis error: {e}"), opts.output))?;
+            .open_session_adjusted_with_walk(adjustments, walked),
+        None => crate::cli_production::open_session(opts.run, adjustments),
+    };
+    let config = session.config();
     // Resolve the package map before the analysis, so a map that names no
     // workspace fails fast. The run-wide memo keeps the result for the scope.
     fallow_engine::change_scope::ChangeScope::resolve(
@@ -591,8 +589,9 @@ fn run_check_analysis(
     if opts.handover.delta_base.is_some() {
         session.clear_parsed_cache();
     }
-    drop_in_background(session);
-    result
+    let parts = session.into_parts();
+    drop_in_background((parts.files, parts.workspaces, parts.workspace_diagnostics));
+    result.map(|data| (parts.config, data))
 }
 
 /// Free a large value, such as a session or the parsed modules, on a helper
@@ -964,9 +963,8 @@ fn warn_test_side_filters_in_production(filters: &IssueFilters) {
 pub fn execute_check(opts: &CheckOptions<'_>) -> Result<CheckResult, ExitCode> {
     let start = Instant::now();
 
-    let mut config = process_clock::time(ProcessSpan::Config, || prepare_check_config(opts))?;
-    validate_effective_type_aware_options(opts, config.type_aware.enabled)?;
-    validate_effective_type_aware_output(opts.output, config.type_aware.enabled)?;
+    let adjustments = process_clock::time(ProcessSpan::Config, || prepare_check_config(opts))?;
+    let config = opts.run.config();
     if config.production && !opts.quiet {
         warn_test_side_filters_in_production(opts.filters);
     }
@@ -997,8 +995,9 @@ pub fn execute_check(opts: &CheckOptions<'_>) -> Result<CheckResult, ExitCode> {
             None
         };
 
-    let mut data =
-        process_clock::time(ProcessSpan::Analysis, || run_check_analysis(opts, &config))?;
+    let (mut config, mut data) = process_clock::time(ProcessSpan::Analysis, || {
+        run_check_analysis(opts, adjustments)
+    })?;
     let _post_analysis = process_clock::start(ProcessSpan::PostAnalysis);
 
     if let Err(code) = handle_trace_side_effects(opts, &config, &data) {

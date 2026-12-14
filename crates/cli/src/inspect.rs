@@ -334,10 +334,9 @@ fn collect_semantic_evidence(
             opts.type_aware_require.map(Into::into),
         );
     };
-    let mut config = dead_code.config().clone();
-    if crate::check::apply_type_aware_overrides_from(
+    let config = dead_code.config();
+    let values = crate::check::type_aware_values(
         Some(dead_code.run()),
-        opts.output,
         &crate::check::TypeAwareRequest {
             enabled: opts.type_aware,
             config_override: None,
@@ -345,16 +344,20 @@ fn collect_semantic_evidence(
             require: opts.type_aware_require,
             issue_filters_active: false,
         },
-        &mut config,
-    )
-    .is_err()
-    {
-        return semantic_error_sections(
-            "invalid type-aware inspect options",
-            Some(config.type_aware.require.into()),
-        );
-    }
-    if !config.type_aware.enabled {
+        &config.type_aware,
+        &config.root,
+    );
+    let values = match values {
+        Ok(values) => values,
+        Err(message) => {
+            let _ = crate::error::emit_input_error(&message, opts.output);
+            return semantic_error_sections(
+                "invalid type-aware inspect options",
+                Some(config.type_aware.require.into()),
+            );
+        }
+    };
+    if !values.enabled {
         return InspectSemanticEvidence {
             semantic_trace: None,
             api_surface: None,
@@ -364,15 +367,13 @@ fn collect_semantic_evidence(
             warnings: Vec::new(),
         };
     }
-    let session = match dead_code.open_session_adjusted(|decided| *decided = config.clone()) {
-        Ok(session) => session,
-        Err(error) => {
-            return semantic_error_sections(
-                &format!("analysis failed: {error}"),
-                Some(config.type_aware.require.into()),
-            );
-        }
-    };
+    let session =
+        dead_code.open_session_adjusted(fallow_engine::resolved_run::SessionAdjustments {
+            type_aware: Some(values.into_section(&config.type_aware)),
+            apply_type_aware_defaults: true,
+            ..Default::default()
+        });
+    let config = session.config();
     let analysis = match session.analyze_dead_code_with_artifacts(false, true) {
         Ok(analysis) => analysis,
         Err(error) => {
@@ -401,7 +402,7 @@ fn collect_semantic_evidence(
     };
     let entry_points = fallow_engine::project_analysis::public_api_entry_paths_for_graph(
         graph,
-        &config,
+        config,
         session.workspaces(),
     );
     let projects = config

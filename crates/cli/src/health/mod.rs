@@ -397,10 +397,13 @@ fn execute_health_with_config_and_seams(
     seams: &HealthSeams<'_>,
 ) -> Result<HealthResult, ExitCode> {
     let t = Instant::now();
-    // The health settings of the command leave the decided fields of the run.
-    let session = run
-        .open_session_adjusted(|decided| *decided = config)
-        .map_err(|e| emit_input_error(&format!("analysis failed: {e}"), opts.output))?;
+    let adjustments = fallow_engine::resolved_run::SessionAdjustments {
+        fail_on_parse_error: config.fail_on_parse_error,
+        call_facts_requested: config.call_facts_requested,
+        ..Default::default()
+    };
+    drop(config);
+    let session = run.open_session_adjusted(adjustments);
     let discover_ms = t.elapsed().as_secs_f64() * 1000.0;
     let parts = session.parsed_parts_uncached(true);
     let pre_computed_analysis =

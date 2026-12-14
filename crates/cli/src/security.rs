@@ -23,6 +23,7 @@ use fallow_engine::dead_code::{
     derive_security_severity, enable_security_rules, resolve_security_finding_severity,
     security_catalogue_title, security_rule_id as canonical_security_rule_id,
 };
+use fallow_engine::resolved_run::SessionAdjustments;
 pub use fallow_output::{
     SecurityBlindSpotFile, SecurityBlindSpotGroup, SecurityBlindSpotsOutput,
     SecurityBlindSpotsSchemaVersion, SecurityBlindSpotsSummary, SecurityGateVerdict,
@@ -1148,10 +1149,8 @@ fn analyze_security_candidates(
     opts: &SecurityOptions<'_>,
     config: &fallow_config::ResolvedConfig,
 ) -> Result<SecurityAnalysisState, ExitCode> {
-    // The security rules of the command leave the decided fields of the run.
     let session = crate::cli_production::dead_code_runnable(opts.run, opts.output)?
-        .open_session_adjusted(|decided| *decided = config.clone())
-        .map_err(|err| emit_input_error(&format!("Analysis error: {err}"), opts.output))?;
+        .open_session_adjusted(SessionAdjustments::with_rules(config.rules.clone()));
     let changed_since_files = if opts.changed_since.is_some() {
         session.files().to_vec()
     } else {
@@ -3609,9 +3608,10 @@ mod tests {
         let root = source_reachability_fixture_root();
         let run = crate::cli_production::dead_code_runnable(test_run(&root), OutputFormat::Json)
             .expect("fixture runs dead code");
+        let mut rules = run.config().rules.clone();
+        rules.security_sink = Severity::Warn;
         let analysis = run
-            .open_session_adjusted(|config| config.rules.security_sink = Severity::Warn)
-            .expect("fixture session")
+            .open_session_adjusted(SessionAdjustments::with_rules(rules))
             .analyze_dead_code_with_artifacts(false, false)
             .expect("fixture analyzes");
         let finding = analysis

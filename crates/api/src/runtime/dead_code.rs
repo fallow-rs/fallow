@@ -1,7 +1,7 @@
 use std::path::Path;
 use std::time::Instant;
 
-use fallow_config::{PlannedAnalysis, ResolvedConfig};
+use fallow_config::PlannedAnalysis;
 use fallow_engine::{
     change_scope::ChangeScope, dead_code::DeadCodeAnalysisArtifacts, session::AnalysisSession,
 };
@@ -1022,9 +1022,27 @@ pub(super) fn load_dead_code_session(
     run: &ResolvedRun,
 ) -> ProgrammaticResult<AnalysisSession> {
     let dead_code = crate::run::runnable(run, PlannedAnalysis::DeadCode)?;
-    let session = crate::run::open_session_adjusted(&dead_code, |config| {
-        configure_dead_code(config, options);
-    })?;
+    let config = dead_code.config();
+    let mut rules = config.rules.clone();
+    activate_explicit_dead_code_opt_ins(&options.filters, &mut rules);
+    // Only an explicit choice changes how detection credits framework members.
+    let type_aware =
+        options
+            .analysis
+            .type_aware
+            .enabled
+            .map(|enabled| fallow_config::TypeAwareConfig {
+                enabled,
+                ..config.type_aware.clone()
+            });
+    let session = dead_code.open_session_adjusted(crate::run::SessionAdjustments {
+        rules: Some(rules),
+        shared_state: options.filters.shared_state,
+        show_cascade: options.show_cascade,
+        type_aware,
+        apply_type_aware_defaults: !options.filters.any_active(),
+        ..Default::default()
+    });
     Ok(attach_cancellation(session, resolved))
 }
 
@@ -1068,36 +1086,6 @@ pub(super) fn default_dead_code_options(analysis: &AnalysisOptions) -> DeadCodeO
         include_entry_exports: false,
         show_cascade: false,
     }
-}
-
-/// The rule settings of the dead-code options. The run decides
-/// `include_entry_exports` (see [`resolve_dead_code_run`]).
-fn configure_dead_code(config: &mut ResolvedConfig, options: &DeadCodeOptions) {
-    if options.filters.shared_state {
-        config.request_shared_state();
-    }
-    if options.show_cascade {
-        config.show_cascade = true;
-    }
-    activate_explicit_dead_code_opt_ins(&options.filters, &mut config.rules);
-    apply_explicit_type_aware_choice(options, config);
-}
-
-/// Write an explicit `type_aware` choice into the resolved config, as the
-/// `--type-aware` and `--no-type-aware` flags do. Detection reads
-/// `typeAware.enabled` itself: it holds framework class-member rules back for
-/// semantic verification, and a syntactic run must credit them instead.
-/// A type-aware run turns the opt-in `private-type-leaks` rule on, as the CLI
-/// does, unless a filter is active or the config sets the rule.
-fn apply_explicit_type_aware_choice(
-    options: &DeadCodeOptions,
-    config: &mut fallow_config::ResolvedConfig,
-) {
-    let Some(enabled) = options.analysis.type_aware.enabled else {
-        return;
-    };
-    config.type_aware.enabled = enabled;
-    config.apply_type_aware_rule_defaults(options.filters.any_active());
 }
 
 fn activate_explicit_dead_code_opt_ins(

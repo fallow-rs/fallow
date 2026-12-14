@@ -7,7 +7,7 @@ use fallow_config::{
 use fallow_types::sourced::{Given, Origin, Source};
 
 use super::resolve::{InputField, InputProblem, ResolveError, resolve_run};
-use super::{AnalysisSlot, ResolvedRun};
+use super::{AnalysisSlot, ResolvedRun, SessionAdjustments};
 use crate::project_config::ProductionModes;
 
 const ORIGIN: Origin = Origin::Flag("--test");
@@ -136,24 +136,25 @@ fn a_skipped_analysis_has_its_config_key() {
 }
 
 #[test]
-fn an_adjustment_of_a_decided_field_fails() {
+fn a_session_adjustment_leaves_the_run_and_other_sessions_unchanged() {
     let (_dir, root) = project(None);
     let run = resolve(&combined(&root));
-    let AnalysisSlot::Runs(runnable) = run.analysis(PlannedAnalysis::DeadCode) else {
-        panic!("dead code runs");
-    };
-    let session = runnable
-        .open_session_adjusted(|config| config.show_cascade = true)
-        .expect("a rule setting can change");
+    let dead_code = runnable(&run, PlannedAnalysis::DeadCode);
+    let session = dead_code.open_session_adjusted(SessionAdjustments {
+        show_cascade: true,
+        shared_state: true,
+        ..Default::default()
+    });
     assert!(session.config().show_cascade);
-    let err = runnable
-        .open_session_adjusted(|config| config.production = !config.production)
-        .expect_err("the production mode is decided");
-    assert!(err.message().contains("`production`"), "{err}");
-    let err = runnable
-        .open_session_adjusted(|config| config.threads += 1)
-        .expect_err("the thread count is decided");
-    assert!(err.message().contains("`threads`"), "{err}");
+    assert!(!dead_code.config().show_cascade);
+    let plain = dead_code.open_session();
+    assert!(!plain.config().show_cascade);
+    assert_ne!(
+        session.config().cache_config_hash,
+        plain.config().cache_config_hash
+    );
+    assert_eq!(session.config().production, plain.config().production);
+    assert_eq!(session.config().threads, plain.config().threads);
 }
 
 #[test]
@@ -458,17 +459,16 @@ fn a_rule_adjustment_opens_a_session_after_the_workspace_discovery() {
     let AnalysisSlot::Runs(dead_code) = run.analysis(PlannedAnalysis::DeadCode) else {
         panic!("dead code runs");
     };
+    let session = dead_code.open_session_adjusted(SessionAdjustments {
+        show_cascade: true,
+        ..Default::default()
+    });
+    assert!(session.config().show_cascade);
     assert!(
-        dead_code
-            .open_session_adjusted(|config| config.show_cascade = true)
-            .is_ok()
-    );
-    assert!(
-        dead_code
-            .open_session_adjusted(
-                |config| config.ignore_patterns = fallow_config::IgnorePatternSet::empty()
-            )
-            .is_err()
+        session
+            .config()
+            .ignore_patterns
+            .same_globs(&dead_code.config().ignore_patterns)
     );
 }
 
@@ -533,9 +533,13 @@ fn a_session_in_the_same_production_mode_takes_over_the_walk() {
     assert!(lists_source(walked.files(), &root, "gone.ts"));
     std::fs::remove_file(root.join("src/gone.ts")).expect("remove gone.ts");
 
-    let session = runnable(&run, PlannedAnalysis::DeadCode)
-        .open_session_adjusted_with_walk(|config| config.show_cascade = true, walked)
-        .expect("the session opens");
+    let session = runnable(&run, PlannedAnalysis::DeadCode).open_session_adjusted_with_walk(
+        SessionAdjustments {
+            show_cascade: true,
+            ..Default::default()
+        },
+        walked,
+    );
 
     assert!(
         lists_source(session.files(), &root, "gone.ts"),
@@ -551,22 +555,27 @@ fn a_session_in_another_production_mode_walks_the_files_itself() {
     let walked = runnable(&run, PlannedAnalysis::Duplication).walk_files();
     std::fs::remove_file(root.join("src/gone.ts")).expect("remove gone.ts");
 
-    let session = runnable(&run, PlannedAnalysis::DeadCode)
-        .open_session_adjusted_with_walk(|config| config.show_cascade = true, walked)
-        .expect("the session opens");
+    let session = runnable(&run, PlannedAnalysis::DeadCode).open_session_adjusted_with_walk(
+        SessionAdjustments {
+            show_cascade: true,
+            ..Default::default()
+        },
+        walked,
+    );
 
     assert!(!lists_source(session.files(), &root, "gone.ts"));
     assert!(lists_source(session.files(), &root, "kept.ts"));
 }
 
 #[test]
-fn a_session_with_a_walk_refuses_a_changed_decided_field() {
+fn a_session_rejects_a_walk_from_another_run_in_the_same_mode() {
     let (_dir, root) = project_with_two_sources(None);
     let run = resolve(&combined(&root));
     let walked = runnable(&run, PlannedAnalysis::Duplication).walk_files();
-    assert!(
-        runnable(&run, PlannedAnalysis::DeadCode)
-            .open_session_adjusted_with_walk(|config| config.threads += 1, walked)
-            .is_err()
-    );
+    std::fs::remove_file(root.join("src/gone.ts")).expect("remove gone.ts");
+    let other = resolve(&combined(&root));
+    let session = runnable(&other, PlannedAnalysis::DeadCode)
+        .open_session_adjusted_with_walk(SessionAdjustments::default(), walked);
+    assert!(!lists_source(session.files(), &root, "gone.ts"));
+    assert!(lists_source(session.files(), &root, "kept.ts"));
 }

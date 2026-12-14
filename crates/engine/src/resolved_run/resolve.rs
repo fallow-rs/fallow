@@ -479,6 +479,7 @@ fn resolve_with(
         );
     }
     Ok(ResolvedRun {
+        walk_origin: std::sync::Arc::new(()),
         surface,
         command: inputs.command,
         root,

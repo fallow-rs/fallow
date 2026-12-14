@@ -160,9 +160,10 @@ fn base_side(
     let runnable = crate::cli_production::runnable(&base_run, PlannedAnalysis::DeadCode)
         .ok_or_else(|| "--base: the base revision runs no dead-code analysis".to_string())?;
     let analysis_error = |err: fallow_engine::EngineError| format!("--base analysis error: {err}");
-    let session = runnable
-        .open_session_adjusted(|config| config.quiet = true)
-        .map_err(analysis_error)?;
+    let session = runnable.open_session_adjusted(fallow_engine::resolved_run::SessionAdjustments {
+        quiet: true,
+        ..Default::default()
+    });
     let graph = session
         .analyze_dead_code_with_shared_artifacts(false, true)
         .map_err(analysis_error)?
