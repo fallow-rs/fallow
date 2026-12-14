@@ -347,7 +347,6 @@ fn deserialize_json_with_schema_field() {
     assert_eq!(plugin.enablers, vec!["my-pkg"]);
 }
 
-#[cfg(feature = "schema")]
 #[test]
 fn plugin_json_schema_generation() {
     let schema = ExternalPluginDef::json_schema();

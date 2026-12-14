@@ -16,7 +16,7 @@ readme = "../../README.md"
 doctest = false
 
 [dependencies]
-fallow-config = { workspace = true, features = ["schema"] }
+fallow-config = { workspace = true }
 fallow-engine = { workspace = true }
 fallow-io = { workspace = true }
 fallow-output = { workspace = true }
@@ -40,7 +40,7 @@ xxhash-rust = { workspace = true }
 # Test constructors and the parity harness of the resolved run, for the
 # tests of this crate and of other crates. Release builds leave it off.
 testing = ["fallow-engine/testing"]
-schema = ["dep:schemars", "fallow-engine/schema", "fallow-output/schema", "fallow-types/schema"]
+schema = ["dep:schemars", "fallow-config/schema", "fallow-engine/schema", "fallow-output/schema", "fallow-types/schema"]
 
 [target.'cfg(unix)'.dependencies]
 libc = { workspace = true }
