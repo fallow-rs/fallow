@@ -17,6 +17,7 @@ doctest = false
 
 [dependencies]
 dunce = { workspace = true }
+fallow-io = { workspace = true }
 fallow-types = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }

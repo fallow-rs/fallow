@@ -21,7 +21,7 @@ fn snapshot_lookups_do_not_read_the_directory_above_the_snapshot_root() {
     let temp = tempfile::tempdir().expect("temp dir");
     let snapshots = dunce::canonicalize(temp.path())
         .expect("canonical temp dir")
-        .join(fallow_types::audit_snapshot::snapshot_dir_name());
+        .join(fallow_io::audit_snapshot::snapshot_dir_name());
     let snapshot_name = "fallow-audit-base-cache-0000000000000000-root-0000000000000000";
     let root = snapshots.join(snapshot_name);
     fs::create_dir_all(root.join(".git")).expect("git directory");

@@ -31,25 +31,11 @@ schemars = { workspace = true, optional = true }
 # `IssueAction` at runtime), so `serde_json` ships unconditionally.
 serde_json = { workspace = true }
 rustc-hash = { workspace = true }
-# Unique temp files for the atomic cache write in `atomic_file`.
-tempfile = { workspace = true }
-
-# The owner check of the scope base in `read_scope`, and the open of a file
-# that does not wait for a FIFO writer in `read_guard`.
-[target.'cfg(unix)'.dependencies]
-rustix = { workspace = true }
-
-# The owner SID lookups of the scope base in `read_scope`.
-[target.'cfg(windows)'.dependencies]
-windows-sys = { workspace = true, features = ["Win32_Security_Authorization"] }
 
 [features]
 # Adds `#[derive(schemars::JsonSchema)]` to result and extract types so the
 # JSON output schema can be regenerated from the Rust source of truth.
 schema = ["dep:schemars"]
-# Counts the path resolutions of `read_guard`, for cost tests of other
-# crates.
-testing = []
 
 [dev-dependencies]
 serde_json = { workspace = true }

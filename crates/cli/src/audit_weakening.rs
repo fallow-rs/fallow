@@ -310,9 +310,9 @@ fn rule_pack_edit_signals(
     candidates
         .into_iter()
         .filter_map(|(path, rel, base_rel)| {
-            let head = fallow_types::read_guard::read_to_string_bounded(
+            let head = fallow_io::read_guard::read_to_string_bounded(
                 path,
-                fallow_types::read_guard::DEFAULT_MAX_READ_BYTES,
+                fallow_io::read_guard::DEFAULT_MAX_READ_BYTES,
             )
             .unwrap_or_default();
             let base_text = base.get(&base_rel).map(String::as_str);

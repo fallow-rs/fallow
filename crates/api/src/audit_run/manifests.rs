@@ -192,10 +192,10 @@ impl AuditManifestDeltas {
 /// `root` (a symlink), is not a regular file, is too large or is not UTF-8
 /// gives `None`.
 fn read_head(root: &Path, abs: &Path) -> Option<String> {
-    let bytes = fallow_types::read_guard::read_bytes_inside(
+    let bytes = fallow_io::read_guard::read_bytes_inside(
         root,
         abs,
-        fallow_types::read_guard::DEFAULT_MAX_READ_BYTES,
+        fallow_io::read_guard::DEFAULT_MAX_READ_BYTES,
     )
     .ok()?;
     String::from_utf8(bytes).ok()

@@ -182,7 +182,7 @@ pub(super) fn load_v8_coverage_map(
 }
 
 fn read_dump(dump_file: &Path) -> Result<V8Dump, String> {
-    let json = fallow_types::read_guard::read_to_string_bounded(
+    let json = fallow_io::read_guard::read_to_string_bounded(
         dump_file,
         super::coverage_input::MAX_COVERAGE_FILE_BYTES,
     )
@@ -235,7 +235,7 @@ fn file_url_path(url: &str) -> Option<PathBuf> {
 fn project_path(recorded: &Path, scope: &V8ScriptScope<'_>) -> Option<PathBuf> {
     // A `..` applies by text. The file system applies it only when the
     // directory before it exists, so the match would depend on the host.
-    let recorded = fallow_types::path_guard::lexically_normalized(recorded);
+    let recorded = fallow_io::path_guard::lexically_normalized(recorded);
     let rebased = match (scope.coverage_root, scope.project_root) {
         (Some(coverage_root), Some(project_root)) => recorded
             .strip_prefix(coverage_root)

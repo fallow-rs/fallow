@@ -99,7 +99,7 @@ fn available_pack_path(
     let abs_path = ctx.root.join(&rel_path);
     // The link check comes first: the exists check follows a link out of the
     // project, so its answer would depend on the link target.
-    if let Some(link) = fallow_types::path_guard::outside_link(ctx.root, &abs_path) {
+    if let Some(link) = fallow_io::path_guard::outside_link(ctx.root, &abs_path) {
         let link = link.strip_prefix(ctx.root).unwrap_or(&link);
         return Err(emit_input_error(
             &refusal_message(&rel_path.display().to_string(), &link.display().to_string()),
@@ -202,7 +202,7 @@ fn update_config(ctx: &RulePackContext<'_>, rel_path: &str) -> ConfigUpdateResul
     };
     let config_display = root_relative(ctx.root, &config_path);
     if let Some(guard_root) = guard_root
-        && let Some(link) = fallow_types::path_guard::outside_link(&guard_root, &config_path)
+        && let Some(link) = fallow_io::path_guard::outside_link(&guard_root, &config_path)
     {
         let link = link.strip_prefix(&guard_root).unwrap_or(&link);
         let reason = refusal_message(&config_display, &link.display().to_string());

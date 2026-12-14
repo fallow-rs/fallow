@@ -1553,7 +1553,7 @@ const SOURCE_MAP_SCAN_MAX_DEPTH: usize = 6;
 fn find_local_source_map_dir(root: &Path) -> Option<&'static str> {
     SOURCE_MAP_BUILD_DIRS.iter().copied().find(|dir| {
         let candidate = root.join(dir);
-        fallow_types::read_guard::is_inside_root(root, &candidate)
+        fallow_io::read_guard::is_inside_root(root, &candidate)
             && candidate.is_dir()
             && dir_contains_source_map(&candidate, SOURCE_MAP_SCAN_MAX_DEPTH)
     })

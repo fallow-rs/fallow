@@ -145,9 +145,9 @@ fn parse_config_to_value_in(
     // An `extends` target can be outside the project by design, so the read
     // has no root check. It still refuses devices and very large files, and
     // the parse errors below name a position but never quote the file.
-    let content = fallow_types::read_guard::read_to_string_bounded(
+    let content = fallow_io::read_guard::read_to_string_bounded(
         path,
-        fallow_types::read_guard::DEFAULT_MAX_READ_BYTES,
+        fallow_io::read_guard::DEFAULT_MAX_READ_BYTES,
     )
     .map_err(|e| miette::miette!("Failed to read config file: {e}"))?;
     let content = content.trim_start_matches('\u{FEFF}');
@@ -223,7 +223,7 @@ fn check_discovered_config(dir: &Path, candidate: &Path) -> Result<(), String> {
         .is_ok_and(|meta| meta.file_type().is_symlink());
     let base = discovery_base(dir);
     if !is_link
-        || fallow_types::read_guard::is_inside_root(base, candidate)
+        || fallow_io::read_guard::is_inside_root(base, candidate)
         || super::outside_root::git_tracks(candidate) == Some(false)
     {
         return Ok(());
@@ -703,9 +703,9 @@ impl ExtendsResolver {
 
         // The list holds the files that the walk reads, so a file that the
         // bounded read refuses for its type or size is not in it.
-        if fallow_types::read_guard::is_bounded_regular_file(
+        if fallow_io::read_guard::is_bounded_regular_file(
             &canonical,
-            fallow_types::read_guard::DEFAULT_MAX_READ_BYTES,
+            fallow_io::read_guard::DEFAULT_MAX_READ_BYTES,
         ) {
             self.local_files.push(canonical.clone());
         }

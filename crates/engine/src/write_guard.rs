@@ -45,7 +45,7 @@ pub struct WriteScope {
     /// The Git directory and common Git directory of the root and of each
     /// superproject above it. No symlink may resolve into them, wherever
     /// they are.
-    git_dirs: fallow_types::path_guard::GitDirs,
+    git_dirs: fallow_io::path_guard::GitDirs,
     shared_dirs: Vec<PathBuf>,
 }
 
@@ -91,7 +91,7 @@ impl LinkTarget {
         let Some(within) = within else {
             return Some(Self::Outside);
         };
-        if !fallow_types::path_guard::is_protected_link_target(within, target) {
+        if !fallow_io::path_guard::is_protected_link_target(within, target) {
             return None;
         }
         let below = target.strip_prefix(within).unwrap_or(target);
@@ -129,9 +129,9 @@ impl WriteScope {
             )
         })?;
         let cwd = cwd.canonicalize().unwrap_or_else(|_| cwd.to_path_buf());
-        let checkout = fallow_types::path_guard::work_tree_top(&root).map(Path::to_path_buf);
+        let checkout = fallow_io::path_guard::work_tree_top(&root).map(Path::to_path_buf);
         let work_tree = checkout.clone().filter(|tree| cwd.starts_with(tree));
-        let git_dirs = fallow_types::path_guard::GitDirs::of(&root);
+        let git_dirs = fallow_io::path_guard::GitDirs::of(&root);
         Ok(Self {
             root,
             work_tree,
@@ -157,7 +157,7 @@ impl WriteScope {
     ///   work tree must resolve inside the root or the allowed work tree.
     /// - No symlink on the way, wherever it lies, may resolve into a `.git`
     ///   or `node_modules` directory
-    ///   ([`fallow_types::path_guard::is_protected_link_target`]), or into
+    ///   ([`fallow_io::path_guard::is_protected_link_target`]), or into
     ///   the Git directory or common Git directory of the root or of a
     ///   superproject above it, also when that directory is outside the work
     ///   tree. A shared
@@ -632,7 +632,7 @@ pub fn replace_file(path: &Path, contents: &[u8], target: WriteTarget) -> Result
             ),
         )));
     }
-    fallow_types::atomic_file::replace_user_file(&resolved, contents).map_err(WriteFailure::File)
+    fallow_io::atomic_file::replace_user_file(&resolved, contents).map_err(WriteFailure::File)
 }
 
 fn write_contents(file: io::Result<File>, contents: &[u8]) -> Result<(), WriteFailure> {

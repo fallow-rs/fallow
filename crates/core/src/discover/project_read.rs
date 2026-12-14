@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock, RwLock};
 
 use fallow_config::PackageJson;
-use fallow_types::read_guard::{
+use fallow_io::read_guard::{
     DEFAULT_MAX_READ_BYTES, is_inside_resolved_root, is_inside_root, read_bytes_inside_resolved,
 };
 
@@ -56,7 +56,7 @@ fn resolved_scope_base(root: &Path) -> (PathBuf, Option<PathBuf>) {
     let resolved = if let Some(resolved) = known {
         resolved
     } else {
-        let resolved = fallow_types::read_guard::resolve_root(&base).ok();
+        let resolved = fallow_io::read_guard::resolve_root(&base).ok();
         let _ = RESOLVED_BASES.try_with(|cache| {
             let mut cache = cache.borrow_mut();
             if cache.0 != generation {
@@ -101,7 +101,7 @@ std::thread_local! {
         std::cell::RefCell::default();
 }
 
-/// [`fallow_types::read_guard::read_bytes_inside`] below the scope base of
+/// [`fallow_io::read_guard::read_bytes_inside`] below the scope base of
 /// `root`.
 fn read_inside_scope(root: &Path, path: &Path) -> Option<Vec<u8>> {
     if path.is_absolute() && is_listed_absent(path) {
@@ -150,7 +150,7 @@ fn read_inside_scope_with_base(
                 && let Some(dir) = joined.parent()
                 && dir_inside_scope_cached(base, dir)
             {
-                return fallow_types::read_guard::read_bytes_bounded_prechecked(
+                return fallow_io::read_guard::read_bytes_bounded_prechecked(
                     &joined,
                     DEFAULT_MAX_READ_BYTES,
                 )
@@ -601,7 +601,7 @@ fn dir_inside_scope(base: &Path, dir: &Path) -> bool {
 /// the same result as the matching free function with the same `root`.
 pub struct ProjectReader {
     base: PathBuf,
-    scope: fallow_types::read_guard::ReadRoot,
+    scope: fallow_io::read_guard::ReadRoot,
 }
 
 impl ProjectReader {
@@ -610,9 +610,9 @@ impl ProjectReader {
         let (base, resolved) = resolved_scope_base(root);
         let scope = match resolved {
             Some(resolved_path) => {
-                fallow_types::read_guard::ReadRoot::with_resolved(&base, resolved_path)
+                fallow_io::read_guard::ReadRoot::with_resolved(&base, resolved_path)
             }
-            None => fallow_types::read_guard::ReadRoot::new(&base),
+            None => fallow_io::read_guard::ReadRoot::new(&base),
         };
         Self { base, scope }
     }
@@ -641,7 +641,7 @@ impl ProjectReader {
                     && let Some(dir) = joined.parent()
                     && dir_inside_scope_cached(&self.base, dir)
                 {
-                    let bytes = fallow_types::read_guard::read_bytes_bounded_prechecked(
+                    let bytes = fallow_io::read_guard::read_bytes_bounded_prechecked(
                         &joined,
                         DEFAULT_MAX_READ_BYTES,
                     )
@@ -737,10 +737,10 @@ mod tests {
         for _ in 0..20 {
             let generation = fallow_config::scope_generation();
             assert!(read_project_file(&root, &root.join("a.json")).is_some());
-            let before = fallow_types::read_guard::canonicalize_calls();
+            let before = fallow_io::read_guard::canonicalize_calls();
             assert!(read_project_file(&root, &root.join("b.json")).is_some());
             assert!(is_inside_scope(&root, &root.join("a.json")));
-            let calls = fallow_types::read_guard::canonicalize_calls() - before;
+            let calls = fallow_io::read_guard::canonicalize_calls() - before;
             if fallow_config::scope_generation() == generation {
                 assert_eq!(calls, 0);
                 return;

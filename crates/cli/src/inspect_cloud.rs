@@ -52,10 +52,10 @@ pub struct LocalFunction {
 /// A file that resolves outside `root`, is not a regular file or is too
 /// large has no functions.
 pub fn local_functions(root: &Path, file: &str) -> Vec<LocalFunction> {
-    let Ok(source) = fallow_types::read_guard::read_to_string_inside(
+    let Ok(source) = fallow_io::read_guard::read_to_string_inside(
         root,
         Path::new(file),
-        fallow_types::read_guard::DEFAULT_MAX_READ_BYTES,
+        fallow_io::read_guard::DEFAULT_MAX_READ_BYTES,
     ) else {
         return Vec::new();
     };

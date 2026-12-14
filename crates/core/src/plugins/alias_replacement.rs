@@ -233,7 +233,7 @@ fn tsconfig_maps_elsewhere(find: &str, replacement: &Path, config_path: &Path) -
 
 /// The nearest `tsconfig.json` at or above `dir`.
 fn nearest_tsconfig(dir: &Path) -> Option<PathBuf> {
-    fallow_types::audit_snapshot::lookup_ancestors(dir)
+    fallow_io::audit_snapshot::lookup_ancestors(dir)
         .take(MAX_TSCONFIG_WALK_DEPTH)
         .map(|ancestor| ancestor.join("tsconfig.json"))
         .find(|candidate| crate::discover::project_read::is_probed_file(candidate))

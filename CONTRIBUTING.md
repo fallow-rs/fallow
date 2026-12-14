@@ -163,6 +163,7 @@ The workspace follows the ownership boundaries in
 | --- | --- |
 | `crates/types/` | Shared typed contracts, issue metadata, suppressions, and envelope data. |
 | `crates/config/` | Configuration loading, typed configuration, presets, and workspace discovery. |
+| `crates/io/` | File guards, audit snapshot paths, and atomic writes. |
 | `crates/process/` | Shared child-process lifecycle and cross-platform process-tree termination. |
 | `crates/extract/` | Parser-facing facts for JavaScript, TypeScript, framework files, MDX, and CSS. |
 | `crates/graph/` | Module graph construction, import resolution, dependency traversal, cycles, and impact facts. |

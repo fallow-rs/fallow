@@ -901,7 +901,7 @@ fn resolve_drops_plugins_with_patterns_that_leave_the_root() {
 fn configured_plugin_diagnostics_report_an_oversize_file_as_unreadable() {
     let dir = tempfile::tempdir().expect("temp root");
     let file = std::fs::File::create(dir.path().join("huge.json")).expect("create plugin");
-    file.set_len(fallow_types::read_guard::DEFAULT_MAX_READ_BYTES + 1)
+    file.set_len(fallow_io::read_guard::DEFAULT_MAX_READ_BYTES + 1)
         .expect("size plugin");
 
     let diagnostics = diagnose_configured_external_plugins(dir.path(), &["huge.json".to_string()]);

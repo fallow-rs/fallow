@@ -31,7 +31,7 @@ pub(super) fn read_source(
         tracing::warn!(path = %path.display(), "Skipping fix for path outside project root");
         return Ok(None);
     }
-    if fallow_types::path_guard::is_protected_link_target(&canonical_root, &canonical_path) {
+    if fallow_io::path_guard::is_protected_link_target(&canonical_root, &canonical_path) {
         tracing::warn!(
             path = %path.display(),
             "Skipping fix for path that resolves into a .git or node_modules directory"

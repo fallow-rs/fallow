@@ -7,7 +7,7 @@ use rustc_hash::FxHashMap;
 use std::io::Read as _;
 use std::path::{Component, Path, PathBuf};
 
-use fallow_types::path_guard::CacheTarget;
+use fallow_io::path_guard::CacheTarget;
 use serde::Deserialize;
 
 use crate::changed_files::git_path_from_bytes;

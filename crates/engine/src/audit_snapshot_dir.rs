@@ -20,7 +20,7 @@ pub fn audit_snapshot_dir() -> PathBuf {
 /// each have their own directory.
 #[cfg(unix)]
 fn audit_snapshot_dir_in(temp: &Path) -> PathBuf {
-    temp.join(fallow_types::audit_snapshot::snapshot_dir_name())
+    temp.join(fallow_io::audit_snapshot::snapshot_dir_name())
 }
 
 #[cfg(not(unix))]

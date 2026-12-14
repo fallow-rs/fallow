@@ -343,10 +343,10 @@ fn is_policy_rule(name: &str) -> bool {
 /// The text of a head file inside `root`. A file outside `root`, also
 /// through a symlink, or a file over the read limit reads as missing.
 fn read_inside(root: &Path, abs: &Path) -> Option<String> {
-    fallow_types::read_guard::read_to_string_inside(
+    fallow_io::read_guard::read_to_string_inside(
         root,
         abs,
-        fallow_types::read_guard::DEFAULT_MAX_READ_BYTES,
+        fallow_io::read_guard::DEFAULT_MAX_READ_BYTES,
     )
     .ok()
 }

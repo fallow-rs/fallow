@@ -14,7 +14,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use fallow_types::path_guard::{CacheTarget, lexically_normalized};
+use fallow_io::path_guard::{CacheTarget, lexically_normalized};
 use serde::{Deserialize, Serialize};
 
 use crate::state_file::{Existing, load_existing_inside};

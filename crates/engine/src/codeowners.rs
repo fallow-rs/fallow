@@ -146,11 +146,11 @@ pub const NO_SECTION_LABEL: &str = "(no section)";
 fn read_project_file(
     root: &Path,
     path: &Path,
-) -> Result<String, fallow_types::read_guard::ReadRefusal> {
-    fallow_types::read_guard::read_to_string_inside(
+) -> Result<String, fallow_io::read_guard::ReadRefusal> {
+    fallow_io::read_guard::read_to_string_inside(
         root,
         path,
-        fallow_types::read_guard::DEFAULT_MAX_READ_BYTES,
+        fallow_io::read_guard::DEFAULT_MAX_READ_BYTES,
     )
 }
 
@@ -187,7 +187,7 @@ impl CodeOwners {
             }
             match read_project_file(root, Path::new(probe)) {
                 Ok(content) => return Self::parse(&content),
-                Err(fallow_types::read_guard::ReadRefusal::OutsideRoot { .. }) => {
+                Err(fallow_io::read_guard::ReadRefusal::OutsideRoot { .. }) => {
                     tracing::warn!(
                         "skipping {probe}: it is a link that does not resolve to a file inside the project root"
                     );

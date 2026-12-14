@@ -23,7 +23,7 @@ pub(super) fn write_config_to(path: &Path, config: &TelemetryConfig) -> Result<(
     // in-place write did.
     let target = link_target(path);
     let previous_mode = file_mode(&target);
-    fallow_types::atomic_file::write_atomic_synced(&target, raw.as_bytes())
+    fallow_io::atomic_file::write_atomic_synced(&target, raw.as_bytes())
         .map_err(|err| err.to_string())?;
     restore_file_mode(&target, previous_mode);
     Ok(())

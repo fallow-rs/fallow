@@ -53,9 +53,9 @@ fn collect_leaves(
 /// The referenced configs of a solution-style config, or `None` for any
 /// other config.
 fn solution_references(tsconfig: &Path, root: &Path) -> Option<Vec<PathBuf>> {
-    let source = fallow_types::read_guard::read_to_string_bounded(
+    let source = fallow_io::read_guard::read_to_string_bounded(
         tsconfig,
-        fallow_types::read_guard::DEFAULT_MAX_READ_BYTES,
+        fallow_io::read_guard::DEFAULT_MAX_READ_BYTES,
     )
     .ok()?;
     let value: serde_json::Value =
@@ -211,9 +211,9 @@ fn typescript_major(config_dir: &Path, root: &Path) -> Option<u64> {
 }
 
 fn read_json(path: &Path) -> Option<serde_json::Value> {
-    let source = fallow_types::read_guard::read_to_string_bounded(
+    let source = fallow_io::read_guard::read_to_string_bounded(
         path,
-        fallow_types::read_guard::DEFAULT_MAX_READ_BYTES,
+        fallow_io::read_guard::DEFAULT_MAX_READ_BYTES,
     )
     .ok()?;
     serde_json::from_str(&source).ok()

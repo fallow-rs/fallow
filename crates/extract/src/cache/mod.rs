@@ -13,8 +13,8 @@ mod tests;
 
 /// A test cache directory that is its own write base.
 #[cfg(all(test, not(miri)))]
-fn at(dir: &std::path::Path) -> fallow_types::path_guard::CacheTarget<'_> {
-    fallow_types::path_guard::CacheTarget::inside(dir)
+fn at(dir: &std::path::Path) -> fallow_io::path_guard::CacheTarget<'_> {
+    fallow_io::path_guard::CacheTarget::inside(dir)
 }
 
 #[cfg(test)]

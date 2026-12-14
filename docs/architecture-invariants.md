@@ -18,6 +18,7 @@ The core crates are:
 | `fallow-types` | Shared typed contracts, issue metadata, suppressions, and envelope data. |
 | `fallow-report-protocol` | Language-neutral report contract: the JSON error document, gate outcome types, exit codes, and the wire version. It depends on no workspace crate and on no JavaScript type. |
 | `fallow-config` | Config loading and typed configuration. |
+| `fallow-io` | File guards, audit snapshot paths, and atomic writes. |
 | `fallow-process` | Shared child-process lifecycle, process-tree termination, and `HostPaths`, the one reader of the home folder, the per-user folders and `PATH`. |
 | `fallow-mutation` | Pure mutant site discovery, mutant ids, and mutation-switching instrumentation. It depends only on Oxc crates. |
 | `fallow-extract` | Parser-facing facts from source files. |
@@ -35,6 +36,7 @@ The protocol adapters are `fallow-cli`, `fallow-lsp`, `fallow-mcp`, and
 ## Dependency Rules
 
 - Foundation and analysis crates must not depend on protocol adapters.
+- `fallow-io` depends on no workspace crate. Use it for file guards and atomic writes.
 - `fallow-process` is an independent infrastructure foundation. It must not
   depend on another workspace crate.
 - `fallow-report-protocol` depends on no workspace crate and no JS type. Other

@@ -218,10 +218,10 @@ fn read_report_bytes_in(
 ) -> Result<Vec<u8>, fallow_api::ProgrammaticError> {
     match fallow_engine::saved_file::read_saved_text(root, path, MAX_REPORT_BYTES) {
         Ok(text) => Ok(text.into_bytes()),
-        Err(fallow_types::read_guard::ReadRefusal::TooLarge { .. }) => Err(report_input_error(
+        Err(fallow_io::read_guard::ReadRefusal::TooLarge { .. }) => Err(report_input_error(
             "the mutation report is larger than 64 MiB",
         )),
-        Err(fallow_types::read_guard::ReadRefusal::Io { source, .. }) => Err(report_input_error(
+        Err(fallow_io::read_guard::ReadRefusal::Io { source, .. }) => Err(report_input_error(
             format!("failed to read {}: {source}", path.display()),
         )),
         Err(refusal) => Err(report_input_error(refusal.to_string())),
@@ -386,10 +386,10 @@ pub fn report_relative_path(file: &str) -> Result<&Path, fallow_api::Programmati
 /// regular file, or that is too large.
 #[must_use]
 pub fn read_report_source(root: &Path, relative: &Path) -> Option<Vec<u8>> {
-    fallow_types::read_guard::read_bytes_inside(
+    fallow_io::read_guard::read_bytes_inside(
         root,
         relative,
-        fallow_types::read_guard::DEFAULT_MAX_READ_BYTES,
+        fallow_io::read_guard::DEFAULT_MAX_READ_BYTES,
     )
     .ok()
 }

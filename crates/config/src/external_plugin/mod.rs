@@ -938,10 +938,10 @@ fn diagnose_configured_plugin_file(
     let kind = if !is_within_root(path, canonical_root) {
         Some(ConfiguredPluginDiagnosticKind::OutsideProjectRoot)
     } else if let Some(format) = PluginFormat::from_path(path) {
-        match fallow_types::read_guard::read_to_string_inside(
+        match fallow_io::read_guard::read_to_string_inside(
             canonical_root,
             path,
-            fallow_types::read_guard::DEFAULT_MAX_READ_BYTES,
+            fallow_io::read_guard::DEFAULT_MAX_READ_BYTES,
         ) {
             Ok(content) => match parse_plugin(&content, &format, path) {
                 Some(plugin) if !plugin.name.is_empty() => None,
@@ -1311,10 +1311,10 @@ fn load_plugin_file(
 }
 
 fn read_plugin_file(path: &Path, canonical_root: &Path) -> Option<String> {
-    match fallow_types::read_guard::read_to_string_inside(
+    match fallow_io::read_guard::read_to_string_inside(
         canonical_root,
         path,
-        fallow_types::read_guard::DEFAULT_MAX_READ_BYTES,
+        fallow_io::read_guard::DEFAULT_MAX_READ_BYTES,
     ) {
         Ok(content) => Some(content),
         Err(e) => {

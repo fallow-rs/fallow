@@ -10,7 +10,7 @@
 use std::path::Path;
 
 use fallow_engine::saved_file::lies_below;
-use fallow_types::read_guard::{DEFAULT_MAX_READ_BYTES, is_inside_root, read_to_string_bounded};
+use fallow_io::read_guard::{DEFAULT_MAX_READ_BYTES, is_inside_root, read_to_string_bounded};
 
 /// Read the `ci` input file at `path`, with `label` in each error.
 pub(super) fn read_text_file(path: &Path, label: &str) -> Result<String, String> {

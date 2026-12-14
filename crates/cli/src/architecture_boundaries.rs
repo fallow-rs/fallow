@@ -59,6 +59,7 @@ fn architecture_invariants_doc_tracks_guarded_boundaries() {
         "SARIF builders",
         "Boundary Policy",
         "`fallow-core` is a backend implementation crate",
+        "`fallow-io` depends on no workspace crate",
         "`fallow-process` is an independent infrastructure foundation",
         "must not fork their own timeout, process-tree setup",
         "owns git ref and root detection",
@@ -68,11 +69,8 @@ fn architecture_invariants_doc_tracks_guarded_boundaries() {
             "architecture invariants doc must describe guarded boundary: {required}"
         );
     }
-    assert!(
-        !doc.contains("Broader layering rules still need human review"),
-        "architecture invariants doc must not describe guarded boundaries as manual-only review"
-    );
     for forbidden in [
+        "Broader layering rules still need human review",
         "Current Exceptions",
         "current exceptions",
         "current migration exceptions",
@@ -84,7 +82,7 @@ fn architecture_invariants_doc_tracks_guarded_boundaries() {
     ] {
         assert!(
             !doc.contains(forbidden),
-            "architecture invariants doc must describe final boundaries, not known leftovers: {forbidden}"
+            "Remove this obsolete text from the architecture invariants document: {forbidden}"
         );
     }
 }

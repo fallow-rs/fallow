@@ -460,8 +460,7 @@ const MAX_NODE_MODULES_WALK_DEPTH: usize = 8;
 /// Mirrors Node.js module resolution and handles monorepos where dependencies are
 /// hoisted to the monorepo root rather than installed per-workspace.
 pub(super) fn find_package_dir(start: &Path, pkg_name: &str) -> Option<PathBuf> {
-    for dir in
-        fallow_types::audit_snapshot::lookup_ancestors(start).take(MAX_NODE_MODULES_WALK_DEPTH)
+    for dir in fallow_io::audit_snapshot::lookup_ancestors(start).take(MAX_NODE_MODULES_WALK_DEPTH)
     {
         let node_modules = dir.join("node_modules");
         // The directories above a workspace package are the same for each

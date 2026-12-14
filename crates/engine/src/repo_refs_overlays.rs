@@ -418,7 +418,7 @@ fn register_snapshot_checkout(
     links.retain(|link| link.checkout.starts_with(scope));
     // The tree pair covers only the read scope base of the checkout, so the
     // base pass maps no checkout path above that base into the snapshot.
-    let tree = fallow_types::audit_snapshot::snapshot_root(snapshot).and_then(|top| {
+    let tree = fallow_io::audit_snapshot::snapshot_root(snapshot).and_then(|top| {
         let checkout_top = fallow_config::project_checkout_top(root)?;
         let inside = scope.strip_prefix(checkout_top).ok()?;
         Some(fallow_config::SnapshotLink {

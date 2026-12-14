@@ -16,8 +16,8 @@ use std::path::Path;
 use std::process::Stdio;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use fallow_io::path_guard::CacheTarget;
 use fallow_types::flag_retirement::{FlagAgeMode, FlagCommit, RetirementFlag};
-use fallow_types::path_guard::CacheTarget;
 use fallow_types::workspace::WorkspaceDiagnosticKind;
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};

@@ -32,12 +32,12 @@ use std::path::{Path, PathBuf};
 use fallow_config::{ApprovedDependencyRule, ResolvedConfig, RulesConfig, Severity};
 use fallow_engine::changed_files::RenamedFile;
 use fallow_engine::module_graph::relative_key_path;
+use fallow_io::read_guard::{self, ReadRefusal};
 use fallow_output::{
     DiffRiskAction, DiffRiskActionType, DiffRiskFinding, DiffRiskLocation, DiffRiskReport,
     DiffRiskRule, DiffRiskSeverity, DiffRiskSuppression, WeakenedTestsKind,
 };
 use fallow_types::duplicates::CloneGroup;
-use fallow_types::read_guard::{self, ReadRefusal};
 use fallow_types::suppress::{IssueKind, Suppression, SuppressionTarget};
 use rustc_hash::{FxHashMap, FxHashSet};
 

@@ -30,7 +30,7 @@ pub(super) fn leaves_the_root(project_root: Option<&Path>, path: &Path) -> bool 
     project_root.is_some_and(|root| {
         path.symlink_metadata().is_ok()
             && crate::saved_file::lies_below(root, path)
-            && !fallow_types::read_guard::is_inside_root(root, path)
+            && !fallow_io::read_guard::is_inside_root(root, path)
     })
 }
 
@@ -93,9 +93,8 @@ pub(super) fn read_coverage_input(
 }
 
 fn read_coverage_file(file_path: PathBuf) -> Result<CoverageInput, String> {
-    let json =
-        fallow_types::read_guard::read_to_string_bounded(&file_path, MAX_COVERAGE_FILE_BYTES)
-            .map_err(|e| format!("failed to read coverage file {}: {e}", file_path.display()))?;
+    let json = fallow_io::read_guard::read_to_string_bounded(&file_path, MAX_COVERAGE_FILE_BYTES)
+        .map_err(|e| format!("failed to read coverage file {}: {e}", file_path.display()))?;
     if coverage_v8::is_v8_dump(&json) {
         return Ok(CoverageInput::V8 {
             dump_files: vec![file_path],

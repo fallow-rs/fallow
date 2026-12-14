@@ -345,7 +345,7 @@ Fast PR shards:
   that does no filesystem probing, and measurement on real projects put it at
   roughly 78 to 88 percent of the stage.
 - `fallow-engine/dupes_detect`: duplicate-detection engine paths (triggered by
-  `crates/engine/`, `crates/extract/`, and `crates/types/` changes).
+  `crates/engine/`, `crates/extract/`, `crates/io/`, and `crates/types/` changes).
 - `fallow-engine/similar_code`: similar-code vector validation, retrieval,
   ranking, and the vector cache (triggered by `crates/engine/src/similar_code.rs`
   and its bench file).

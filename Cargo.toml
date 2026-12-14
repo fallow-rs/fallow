@@ -20,6 +20,7 @@ fallow-config = { version = "3.58.0", path = "crates/config" }
 fallow-extract = { version = "3.58.0", path = "crates/extract" }
 fallow-engine = { version = "3.58.0", path = "crates/engine" }
 fallow-graph = { version = "3.58.0", path = "crates/graph" }
+fallow-io = { version = "3.58.0", path = "crates/io" }
 fallow-mutation = { version = "3.58.0", path = "crates/mutation" }
 fallow-output = { version = "3.58.0", path = "crates/output" }
 fallow-process = { version = "3.58.0", path = "crates/process" }
@@ -262,6 +263,7 @@ tail_expr_drop_order = "warn"          # Catch temporaries dropped in surprising
 foundation = [
     "fallow-report-protocol",
     "fallow-types",
+    "fallow-io",
     "fallow-config",
     "fallow-extract",
     "fallow-graph",
@@ -275,6 +277,11 @@ foundation = [
 ]
 protocol = ["fallow-cli", "fallow-lsp", "fallow-mcp", "fallow-node"]
 analysis-starters = ["fallow-core", "fallow-engine", "fallow-api"]
+
+[[workspace.metadata.fallow.boundaries.crates]]
+rule = "io-must-remain-independent"
+from = ["fallow-io"]
+deny = ["*"]
 
 [[workspace.metadata.fallow.boundaries.crates]]
 rule = "process-must-remain-independent"

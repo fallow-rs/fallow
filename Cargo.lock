@@ -1128,6 +1128,7 @@ dependencies = [
  "ed25519-dalek",
  "fallow-config",
  "fallow-engine",
+ "fallow-io",
  "fallow-mutation",
  "fallow-output",
  "fallow-process",
@@ -1158,6 +1159,7 @@ dependencies = [
  "fallow-engine",
  "fallow-extract",
  "fallow-graph",
+ "fallow-io",
  "fallow-lsp",
  "fallow-output",
  "fallow-types",
@@ -1181,6 +1183,7 @@ dependencies = [
  "fallow-config",
  "fallow-cov-protocol",
  "fallow-engine",
+ "fallow-io",
  "fallow-license",
  "fallow-mutation",
  "fallow-output",
@@ -1246,6 +1249,7 @@ dependencies = [
  "deser-value",
  "deser-yaml",
  "dunce",
+ "fallow-io",
  "fallow-types",
  "glob",
  "globset",
@@ -1277,6 +1281,7 @@ dependencies = [
  "fallow-config",
  "fallow-extract",
  "fallow-graph",
+ "fallow-io",
  "fallow-security",
  "fallow-types",
  "fixedbitset",
@@ -1326,6 +1331,7 @@ dependencies = [
  "fallow-engine",
  "fallow-extract",
  "fallow-graph",
+ "fallow-io",
  "fallow-mutation",
  "fallow-output",
  "fallow-process",
@@ -1371,6 +1377,7 @@ dependencies = [
  "bitcode",
  "cssparser",
  "fallow-cov-protocol",
+ "fallow-io",
  "fallow-types",
  "lightningcss",
  "memchr",
@@ -1399,6 +1406,7 @@ dependencies = [
  "dashmap",
  "dunce",
  "fallow-config",
+ "fallow-io",
  "fallow-types",
  "fixedbitset",
  "globset",
@@ -1416,6 +1424,16 @@ dependencies = [
  "tempfile",
  "tracing",
  "xxhash-rust",
+]
+
+[[package]]
+name = "fallow-io"
+version = "3.58.0"
+dependencies = [
+ "rustc-hash",
+ "rustix",
+ "tempfile",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]
@@ -1530,6 +1548,7 @@ name = "fallow-output"
 version = "3.58.0"
 dependencies = [
  "fallow-config",
+ "fallow-io",
  "fallow-report-protocol",
  "fallow-types",
  "insta",
@@ -1583,12 +1602,9 @@ dependencies = [
  "oxc_span",
  "proptest",
  "rustc-hash",
- "rustix",
  "schemars",
  "serde",
  "serde_json",
- "tempfile",
- "windows-sys 0.101.0",
 ]
 
 [[package]]

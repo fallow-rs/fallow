@@ -77,7 +77,7 @@ impl WorktreeParseCache {
             && host_stamp.is_some()
             && std::fs::symlink_metadata(&worktree_file).is_err()
             && let Err(error) = std::fs::read(&host_file).and_then(|data| {
-                fallow_types::path_guard::CacheTarget::new(worktree_root, &worktree_dir)
+                fallow_io::path_guard::CacheTarget::new(worktree_root, &worktree_dir)
                     .write_file(PARSE_CACHE_FILE, &data)
             })
         {
@@ -110,7 +110,7 @@ impl WorktreeParseCache {
             return Ok(());
         }
         let data = std::fs::read(&self.worktree_file)?;
-        let target = fallow_types::path_guard::CacheTarget::new(&self.host_root, &self.host_dir);
+        let target = fallow_io::path_guard::CacheTarget::new(&self.host_root, &self.host_dir);
         target.write_gitignore()?;
         target.write_file(PARSE_CACHE_FILE, &data)
     }

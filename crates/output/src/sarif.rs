@@ -198,11 +198,11 @@ impl SarifSourceSnippetCache {
             path.to_path_buf()
         };
         if !self.files.contains_key(&resolved) {
-            let max = fallow_types::read_guard::DEFAULT_MAX_READ_BYTES;
+            let max = fallow_io::read_guard::DEFAULT_MAX_READ_BYTES;
             // With a root, a file that resolves outside it gives no snippet.
             let source = match self.root.as_deref() {
-                Some(root) => fallow_types::read_guard::read_to_string_inside(root, &resolved, max),
-                None => fallow_types::read_guard::read_to_string_bounded(&resolved, max),
+                Some(root) => fallow_io::read_guard::read_to_string_inside(root, &resolved, max),
+                None => fallow_io::read_guard::read_to_string_bounded(&resolved, max),
             };
             let lines = source
                 .ok()

@@ -374,7 +374,7 @@ fn the_filtered_dead_code_runners_apply_the_dead_code_key() {
 fn a_baseline_over_the_read_limit_is_refused() {
     let dir = tempfile::tempdir().expect("tempdir");
     let root = project(dir.path(), r#"{"dupes": "dupes.json"}"#);
-    let limit = usize::try_from(fallow_types::read_guard::DEFAULT_MAX_READ_BYTES).unwrap();
+    let limit = usize::try_from(fallow_io::read_guard::DEFAULT_MAX_READ_BYTES).unwrap();
     write(&root, "dupes.json", &" ".repeat(limit + 1));
     let err = run_duplication(&DuplicationOptions {
         analysis: analysis(&root, false),

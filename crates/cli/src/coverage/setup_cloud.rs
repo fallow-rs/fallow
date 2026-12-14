@@ -396,7 +396,7 @@ const DEPLOY_COMMANDS: [&str; 12] = [
 fn detect_deploy_workflows(root: &Path) -> Vec<String> {
     let workflows = root.join(".github").join("workflows");
     // A workflow directory or file that resolves outside the root is not read.
-    if !fallow_types::read_guard::is_inside_root(root, &workflows) {
+    if !fallow_io::read_guard::is_inside_root(root, &workflows) {
         return Vec::new();
     }
     let Ok(entries) = std::fs::read_dir(&workflows) else {
@@ -415,10 +415,10 @@ fn detect_deploy_workflows(root: &Path) -> Vec<String> {
         let path = format!(".github/workflows/{name}");
         if name.to_ascii_lowercase().contains("deploy") {
             named.push(path);
-        } else if fallow_types::read_guard::read_to_string_inside(
+        } else if fallow_io::read_guard::read_to_string_inside(
             root,
             &entry.path(),
-            fallow_types::read_guard::DEFAULT_MAX_READ_BYTES,
+            fallow_io::read_guard::DEFAULT_MAX_READ_BYTES,
         )
         .is_ok_and(|content| {
             let content = content.to_ascii_lowercase();

@@ -430,10 +430,10 @@ impl<'a> FileDigests<'a> {
             let Some(expected) = report.saved_file(file).map(|saved| &saved.source_sha256) else {
                 return false;
             };
-            fallow_types::read_guard::read_bytes_inside(
+            fallow_io::read_guard::read_bytes_inside(
                 root,
                 Path::new(file),
-                fallow_types::read_guard::DEFAULT_MAX_READ_BYTES,
+                fallow_io::read_guard::DEFAULT_MAX_READ_BYTES,
             )
             .is_ok_and(|bytes| sha256_hex(&bytes) == expected.as_str())
         })

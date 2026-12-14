@@ -10,8 +10,8 @@
 //! loader names WHY it missed through [`CacheRejection`] so the run can report
 //! a refusal instead of leaving it indistinguishable from a first run.
 
+use fallow_io::path_guard::CacheTarget;
 use fallow_types::cache_rejection::CacheRejection;
-use fallow_types::path_guard::CacheTarget;
 use serde::{Deserialize, Serialize};
 
 use super::{CachedResolvedProject, GRAPH_CACHE_VERSION, GraphCacheManifest};

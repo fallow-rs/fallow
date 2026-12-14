@@ -176,14 +176,13 @@ fn uncached_scope_base(root: &Path) -> PathBuf {
 /// checkout and not to the project, so it gives `None`. A top level above
 /// the root that all users can write, or that neither the current user nor
 /// the owner of the root owns, gives `None` too (see
-/// [`fallow_types::read_scope`]).
+/// [`fallow_io::read_scope`]).
 pub fn project_checkout_top(root: &Path) -> Option<&Path> {
-    let top = fallow_types::audit_snapshot::lookup_ancestors(root)
+    let top = fallow_io::audit_snapshot::lookup_ancestors(root)
         .take_while(|dir| test_ceiling::allows(dir))
         .find(|dir| dir.join(".git").symlink_metadata().is_ok())?;
-    (top == root
-        || (!is_home_or_above(top) && fallow_types::read_scope::may_widen_scope(top, root)))
-    .then_some(top)
+    (top == root || (!is_home_or_above(top) && fallow_io::read_scope::may_widen_scope(top, root)))
+        .then_some(top)
 }
 
 /// The nearest workspace root above the canonical directory `root` that
@@ -191,11 +190,11 @@ pub fn project_checkout_top(root: &Path) -> Option<&Path> {
 /// system root. A workspace root that all users can write, or that neither
 /// the current user nor the owner of the root owns, does not count.
 fn workspace_root_above(root: &Path) -> Option<PathBuf> {
-    fallow_types::audit_snapshot::lookup_ancestors(root)
+    fallow_io::audit_snapshot::lookup_ancestors(root)
         .skip(1)
         .take_while(|dir| !is_home_or_above(dir) && test_ceiling::allows(dir))
         .find(|dir| {
-            fallow_types::read_scope::may_widen_scope(dir, root) && workspace_root_lists(dir, root)
+            fallow_io::read_scope::may_widen_scope(dir, root) && workspace_root_lists(dir, root)
         })
         .map(Path::to_path_buf)
 }
@@ -204,7 +203,7 @@ fn workspace_root_above(root: &Path) -> Option<PathBuf> {
 /// `workspace_root` lists `member`, a directory below it. The reads are
 /// bounded and must stay inside `workspace_root`.
 fn workspace_root_lists(workspace_root: &Path, member: &Path) -> bool {
-    use fallow_types::read_guard::{DEFAULT_MAX_READ_BYTES, read_to_string_inside};
+    use fallow_io::read_guard::{DEFAULT_MAX_READ_BYTES, read_to_string_inside};
     let mut patterns = read_to_string_inside(
         workspace_root,
         Path::new("pnpm-workspace.yaml"),
@@ -380,9 +379,9 @@ pub fn absolute_path_text_inside(path: &Path, canonical_base: &Path, base_as_giv
     if is_share_or_device_text(path) {
         return false;
     }
-    let normalized = fallow_types::path_guard::lexically_normalized(path);
+    let normalized = fallow_io::path_guard::lexically_normalized(path);
     let given = std::path::absolute(base_as_given)
-        .map(|base| fallow_types::path_guard::lexically_normalized(&base));
+        .map(|base| fallow_io::path_guard::lexically_normalized(&base));
     normalized.starts_with(canonical_base) || given.is_ok_and(|given| normalized.starts_with(given))
 }
 
@@ -510,7 +509,7 @@ pub fn base_as_given(
     };
     let mut given = std::path::absolute(root_as_given).map_or_else(
         |_| root_as_given.to_path_buf(),
-        |root| fallow_types::path_guard::lexically_normalized(&root),
+        |root| fallow_io::path_guard::lexically_normalized(&root),
     );
     for _ in below.components() {
         given.pop();

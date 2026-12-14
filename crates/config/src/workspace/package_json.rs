@@ -92,9 +92,9 @@ pub(super) fn read_manifest_in(
                 path.display()
             ));
         }
-        fallow_types::read_guard::read_to_string_bounded(
+        fallow_io::read_guard::read_to_string_bounded(
             path,
-            fallow_types::read_guard::DEFAULT_MAX_READ_BYTES,
+            fallow_io::read_guard::DEFAULT_MAX_READ_BYTES,
         )
         .map_err(|e| e.to_string())
     })
@@ -121,7 +121,7 @@ pub(super) fn read_manifest_in(
 fn manifest_location_allowed(scope: Option<&std::path::Path>, path: &std::path::Path) -> bool {
     use std::path::Component;
     let absolute = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
-    let lexical = fallow_types::path_guard::lexically_normalized(&absolute);
+    let lexical = fallow_io::path_guard::lexically_normalized(&absolute);
     let scope_base = |dir: &std::path::Path| {
         scope.map_or_else(
             || crate::project_scope_base(dir),
@@ -475,7 +475,7 @@ impl PackageJson {
     /// Returns an error string when the file cannot be read or parsed as JSON.
     ///
     /// The file must be a regular file of at most
-    /// [`fallow_types::read_guard::DEFAULT_MAX_READ_BYTES`]. A `package.json`
+    /// [`fallow_io::read_guard::DEFAULT_MAX_READ_BYTES`]. A `package.json`
     /// that is a link must resolve to a file in its own directory or in a
     /// `node_modules` directory. The parse error names the position, not the
     /// bad value.
@@ -506,10 +506,10 @@ impl PackageJson {
     /// Returns an error string when the file resolves outside `root`, cannot
     /// be read, or does not parse.
     pub fn load_inside(root: &std::path::Path, path: &std::path::Path) -> Result<Self, String> {
-        let content = fallow_types::read_guard::read_to_string_inside(
+        let content = fallow_io::read_guard::read_to_string_inside(
             root,
             path,
-            fallow_types::read_guard::DEFAULT_MAX_READ_BYTES,
+            fallow_io::read_guard::DEFAULT_MAX_READ_BYTES,
         )
         .map_err(|e| e.to_string())?;
         Self::parse_named(path, &content)

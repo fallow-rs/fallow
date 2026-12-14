@@ -90,7 +90,7 @@ pub(super) fn refresh_claude_agents_block(
     rewritten: &[&str],
 ) -> Result<Option<AgentsBlockReport>, String> {
     let path = opts.root.join("AGENTS.md");
-    if fallow_types::path_guard::outside_link(opts.root, &path).is_some() {
+    if fallow_io::path_guard::outside_link(opts.root, &path).is_some() {
         return Ok(None);
     }
     let strict = agents_block_strict(opts.root, opts.strict, rewritten);

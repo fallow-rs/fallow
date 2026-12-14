@@ -86,7 +86,7 @@ impl Plan {
             paths.push(&gitignore);
         }
         paths.into_iter().find_map(|path| {
-            fallow_types::path_guard::outside_link(opts.root, path).map(|link| SymlinkedTarget {
+            fallow_io::path_guard::outside_link(opts.root, path).map(|link| SymlinkedTarget {
                 path: path.to_path_buf(),
                 link,
             })
@@ -189,14 +189,11 @@ mod tests {
         symlink("../.agents/skills", root.join(".claude/skills")).unwrap();
 
         assert_eq!(
-            fallow_types::path_guard::outside_link(root, &root.join("CLAUDE.md")),
+            fallow_io::path_guard::outside_link(root, &root.join("CLAUDE.md")),
             None
         );
         assert_eq!(
-            fallow_types::path_guard::outside_link(
-                root,
-                &root.join(".claude/skills/fallow/SKILL.md")
-            ),
+            fallow_io::path_guard::outside_link(root, &root.join(".claude/skills/fallow/SKILL.md")),
             None
         );
     }
@@ -216,12 +213,12 @@ mod tests {
 
         for name in [".mcp.json", "AGENTS.md", "chain.json"] {
             assert_eq!(
-                fallow_types::path_guard::outside_link(root, &root.join(name)),
+                fallow_io::path_guard::outside_link(root, &root.join(name)),
                 Some(root.join(name))
             );
         }
         assert_eq!(
-            fallow_types::path_guard::outside_link(root, &root.join(".codex/hooks.json")),
+            fallow_io::path_guard::outside_link(root, &root.join(".codex/hooks.json")),
             Some(root.join(".codex"))
         );
     }
@@ -231,16 +228,16 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let escape = tmp.path().join("..").join("x");
         assert_eq!(
-            fallow_types::path_guard::outside_link(tmp.path(), &escape),
+            fallow_io::path_guard::outside_link(tmp.path(), &escape),
             Some(escape)
         );
         let elsewhere = PathBuf::from("/elsewhere/.mcp.json");
         assert_eq!(
-            fallow_types::path_guard::outside_link(tmp.path(), &elsewhere),
+            fallow_io::path_guard::outside_link(tmp.path(), &elsewhere),
             Some(elsewhere)
         );
         assert_eq!(
-            fallow_types::path_guard::outside_link(
+            fallow_io::path_guard::outside_link(
                 tmp.path(),
                 &tmp.path().join(".claude/settings.json")
             ),

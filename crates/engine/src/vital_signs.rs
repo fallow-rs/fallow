@@ -697,7 +697,7 @@ pub(crate) fn save_snapshot(
             &root.join(".fallow").join("snapshots"),
             &snapshot.timestamp.replace(':', "-"),
         );
-        fallow_types::path_guard::ensure_no_outside_link(root, &path)
+        fallow_io::path_guard::ensure_no_outside_link(root, &path)
             .map_err(|e| format!("failed to write snapshot: {e}"))?;
         path
     };

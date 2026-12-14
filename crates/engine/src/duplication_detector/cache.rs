@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use bitcode::{Decode, Encode};
-use fallow_types::path_guard::CacheTarget;
+use fallow_io::path_guard::CacheTarget;
 use fallow_types::source_fingerprint::SourceFingerprint;
 use fallow_types::suppress::{
     PolicyRuleSuppression, RangeMarkerProblem, RangeMarkerProblemKind, SuppressionScope,
@@ -127,7 +127,7 @@ pub(super) struct TokenCacheEntry {
 pub(super) struct TokenCache {
     dir: PathBuf,
     /// The directory that the writes must stay in, from
-    /// `fallow_types::path_guard::cache_write_base`.
+    /// `fallow_io::path_guard::cache_write_base`.
     write_base: PathBuf,
     store: CacheStore,
     dirty: bool,
@@ -302,11 +302,8 @@ impl TokenCache {
 
     pub(super) fn save_if_dirty(&self) -> Result<bool, String> {
         for name in [".gitignore", "cache.bin"] {
-            fallow_types::path_guard::ensure_no_outside_link(
-                &self.write_base,
-                &self.dir.join(name),
-            )
-            .map_err(|e| format!("Skipped the duplication cache save: {e}"))?;
+            fallow_io::path_guard::ensure_no_outside_link(&self.write_base, &self.dir.join(name))
+                .map_err(|e| format!("Skipped the duplication cache save: {e}"))?;
         }
         ensure_cache_gitignore(&self.dir)?;
         if !self.dirty {

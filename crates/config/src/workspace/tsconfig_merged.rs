@@ -706,9 +706,9 @@ impl ExtendsWalk<'_> {
         }
         let source = match self.loader {
             Some(load) => load(config_path),
-            None => fallow_types::read_guard::read_to_string_bounded(
+            None => fallow_io::read_guard::read_to_string_bounded(
                 config_path,
-                fallow_types::read_guard::DEFAULT_MAX_READ_BYTES,
+                fallow_io::read_guard::DEFAULT_MAX_READ_BYTES,
             )
             .ok()
             .and_then(|content| parse_source(&content))

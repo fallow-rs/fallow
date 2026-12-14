@@ -156,9 +156,9 @@ pub(crate) fn realpath_calls() -> u64 {
 
 /// The resolver of a project at `root`. For a root in an audit snapshot, the
 /// resolver finds no `node_modules`, `package.json`, `tsconfig.json` or Yarn
-/// PnP file above the snapshot root (see [`fallow_types::audit_snapshot`]).
+/// PnP file above the snapshot root (see [`fallow_io::audit_snapshot`]).
 pub(crate) fn resolver_for_root(root: &Path, options: oxc_resolver::ResolveOptions) -> Resolver {
-    let ceiling = fallow_types::audit_snapshot::snapshot_root(root).map(Path::to_path_buf);
+    let ceiling = fallow_io::audit_snapshot::snapshot_root(root).map(Path::to_path_buf);
     let fs = ProbeFs(FileSystemOs::new(options.yarn_pnp), ceiling);
     Resolver::new_with_file_system(fs, options)
 }
@@ -171,7 +171,7 @@ pub(crate) struct ProbeFs(FileSystemOs, Option<PathBuf>);
 impl ProbeFs {
     fn refuse(&self, path: &Path) -> io::Result<()> {
         match &self.1 {
-            Some(ceiling) if fallow_types::audit_snapshot::is_lookup_above(ceiling, path) => {
+            Some(ceiling) if fallow_io::audit_snapshot::is_lookup_above(ceiling, path) => {
                 Err(io::Error::from(io::ErrorKind::NotFound))
             }
             _ => Ok(()),

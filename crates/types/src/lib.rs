@@ -15,13 +15,8 @@
     )
 )]
 
-/// Atomic cache-file replacement, shared by the extraction cache and the graph
-/// cache so concurrent fallow processes never interleave a write.
-pub mod atomic_file;
 /// Typed audit cache-key inputs.
 pub mod audit_cache;
-/// The base snapshots of `fallow audit` and the lookups above a project.
-pub mod audit_snapshot;
 /// Why a persisted cache was refused, shared by the extraction cache, the
 /// graph cache, the perf table, and `fallow doctor`.
 pub mod cache_rejection;
@@ -75,7 +70,6 @@ pub mod issue_filter_set;
 pub mod issue_meta;
 /// Levenshtein distance and closest-match policy for typo suggestions.
 pub mod levenshtein;
-mod link_walk;
 /// Machine-readable manifest of the fallow MCP server's tools, shared by
 /// `fallow schema` and the telemetry tool-name allowlist; kept in sync with
 /// the live tool router by a drift test in `crates/mcp`.
@@ -104,17 +98,10 @@ pub mod output_format;
 /// [`output_health::UntestedFileAction`]); the `schemars::JsonSchema`
 /// derive is gated per-struct on the `schema` feature.
 pub mod output_health;
-/// Refuse cache writes through a symlink that leaves the project.
-pub mod path_guard;
 /// Cross-platform path classification helpers.
 pub mod path_util;
 /// The `--performance` span tree and the process-level clock.
 pub mod pipeline_spans;
-/// Bounded reads of project files: no link out of the root, regular files
-/// only, and a size limit.
-pub mod read_guard;
-/// The directory that the reads of a project may reach.
-pub mod read_scope;
 /// Analysis result types: unused files, exports, dependencies, and members.
 pub mod results;
 /// The `Next:` step of a `client-server-leak` candidate, shared by the CLI

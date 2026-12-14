@@ -71,7 +71,7 @@ pub(super) fn installed_package_dir(
     from_file: &Path,
     package_name: &str,
 ) -> Option<std::path::PathBuf> {
-    fallow_types::audit_snapshot::lookup_ancestors(from_file)
+    fallow_io::audit_snapshot::lookup_ancestors(from_file)
         .skip(1)
         .map(|dir| dir.join("node_modules").join(package_name))
         .find(|candidate| candidate.traced_is_dir())

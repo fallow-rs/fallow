@@ -550,7 +550,7 @@ fn ensure_within_root(canonical_root: &Path, target: &Path) -> std::io::Result<(
             ),
         ));
     }
-    if fallow_types::path_guard::is_protected_link_target(canonical_root, target) {
+    if fallow_io::path_guard::is_protected_link_target(canonical_root, target) {
         return Err(std::io::Error::new(
             std::io::ErrorKind::PermissionDenied,
             format!(

@@ -175,7 +175,7 @@ const MAX_LOCKFILE_BYTES: u64 = 512 * 1024 * 1024;
 /// scope of `root`, so a link that changes after [`project_file`] checked it
 /// still reads nothing outside the scope.
 fn read_lockfile(root: &std::path::Path, path: &std::path::Path) -> Option<String> {
-    fallow_types::read_guard::read_to_string_inside(
+    fallow_io::read_guard::read_to_string_inside(
         &fallow_config::project_scope_base(root),
         path,
         MAX_LOCKFILE_BYTES,

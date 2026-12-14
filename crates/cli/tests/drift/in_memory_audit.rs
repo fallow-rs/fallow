@@ -418,7 +418,7 @@ fn count_audit_snapshots_under(temp_dir: &Path) -> usize {
     #[cfg(unix)]
     let dirs = [
         temp_dir.to_path_buf(),
-        temp_dir.join(fallow_types::audit_snapshot::snapshot_dir_name()),
+        temp_dir.join(fallow_io::audit_snapshot::snapshot_dir_name()),
     ];
     #[cfg(not(unix))]
     let dirs = [temp_dir.to_path_buf()];

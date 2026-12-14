@@ -7,7 +7,7 @@
 use std::io::ErrorKind;
 use std::path::Path;
 
-use fallow_types::read_guard::read_to_string_bounded;
+use fallow_io::read_guard::read_to_string_bounded;
 
 const MAX_LOOSE_REF_BYTES: u64 = 1024;
 const MAX_PACKED_REFS_BYTES: u64 = 1024 * 1024;

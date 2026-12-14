@@ -272,6 +272,7 @@ jobs:
               - 'crates/mcp/tests/integration/typed_route_env_coverage.rs'
               - 'crates/config/**'
               - 'crates/types/**'
+              - 'crates/io/**'
               - 'crates/api/src/mutation/companion_temp.rs'
               - 'crates/api/src/mutation/discovery.rs'
               - 'crates/api/src/similar_code/cache.rs'
@@ -354,6 +355,7 @@ jobs:
               - 'crates/graph/**'
               - 'crates/extract/**'
               - 'crates/types/**'
+              - 'crates/io/**'
               - 'crates/config/**'
             ci-scripts:
               - 'ci/**'
@@ -860,7 +862,7 @@ jobs:
       #   - MCP subprocess cleanup
       #   - CLI subprocess cleanup (the Windows Job Object test lives in
       #     fallow-process, so the old `-p fallow-cli` call selected no test)
-      #   - config and workspace diagnostic path handling (`--lib` only)
+      #   - file guards, config and workspace diagnostic paths (`--lib` only)
       # The groups for fallow-graph, fallow-api and fallow-multicall run the
       # tests that hold Windows-only code: symlinked package sources, drive
       # prefixes, verbatim paths, `.exe` binary names and the missed probes
@@ -871,7 +873,7 @@ jobs:
         run: >-
           cargo nextest run --profile ci
           -p fallow-engine -p fallow-core -p fallow-lsp -p fallow-mcp
-          -p fallow-process -p fallow-cli -p fallow-config -p fallow-types
+          -p fallow-process -p fallow-cli -p fallow-config -p fallow-types -p fallow-io
           -p fallow-graph -p fallow-api -p fallow-multicall
           -E '(package(fallow-engine) & (test(changed_files::tests) | test(churn::tests) | test(repo_refs::tests) | test(write_guard::tests)))
           | (package(fallow-engine) & test(base_worktree_registration::tests))
@@ -881,7 +883,7 @@ jobs:
           | (package(fallow-lsp) & test(windows_initialization_publishes_uri_safe_diagnostics))
           | (package(fallow-mcp) & test(completed_success_cleans_descendant_process_tree))
           | (package(fallow-process) & test(windows_job_object_terminates_descendants_without_taskkill_lookup))
-          | ((package(fallow-config) | package(fallow-types)) & kind(lib))
+          | ((package(fallow-config) | package(fallow-types) | package(fallow-io)) & kind(lib))
           | (package(fallow-graph) & (test(package_source) | test(resolve_honors_) | test(static_dir_relative_path_safety)))
           | (package(fallow-graph) & test(missed_probes::tests))
           | (package(fallow-api) & (test(protocol_path_accepts_windows_verbatim_paths_within_root) | test(discovery_only_accepts_a_sibling_file)))
@@ -895,7 +897,7 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
       - name: Clippy platform-specific paths
-        run: cargo clippy -p fallow-cli -p fallow-core -p fallow-engine -p fallow-lsp -p fallow-mcp -p fallow-graph -p fallow-api -p fallow-multicall -p fallow-config -p fallow-process -p fallow-types --all-targets -- -D warnings
+        run: cargo clippy -p fallow-cli -p fallow-core -p fallow-engine -p fallow-lsp -p fallow-mcp -p fallow-graph -p fallow-api -p fallow-multicall -p fallow-config -p fallow-process -p fallow-types -p fallow-io --all-targets -- -D warnings
 
   # The drift harness runs in its own Windows job, in parallel with the job
   # above. It has the same trigger, so a change that the job above tests also
@@ -1874,7 +1876,7 @@ jobs:
   miri:
     name: Miri
     needs: changes
-    # On pull requests, path-filtered to crates/{graph,extract,types,config}: catches
+    # On pull requests, path-filtered to crates/{graph,extract,types,io,config}: catches
     # contributor PRs that add tempdir / fs-IO tests without inheriting
     # #[cfg_attr(miri, ignore)] from sibling tests. On release pushes it always runs, so the
     # release commit has a Miri result. Release Validation does not run Miri.
@@ -1882,7 +1884,7 @@ jobs:
     if: always() && !cancelled() && (needs.changes.outputs.miri == 'true' || (github.event_name == 'push' && needs.changes.outputs.main-full != 'false'))
     # Rerun-failed-jobs can retain the selector output from attempt one.
     runs-on: ${{ github.run_attempt == 1 && needs.changes.outputs.miri-runner == 'blacksmith-4vcpu-ubuntu-2404' && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-26.04' }}
-    # 60, not 45: the fallow-extract step shares this budget with types+graph and
+    # 60, not 45: the fallow-extract step shares this budget with the other crates and
     # the React/JSX structural-extraction additions (larger ModuleInfo + per-file
     # JSX harvesting) grew the extract suite's interpreter runtime past the old
     # 45-min ceiling. cargo test passes fast; this is Miri-interpreter cost only.
@@ -1909,6 +1911,7 @@ jobs:
       - name: Build Miri test binaries
         run: |
           cargo +"$MIRI_TOOLCHAIN" miri test -p fallow-types --lib --tests --no-run
+          cargo +"$MIRI_TOOLCHAIN" miri test -p fallow-io --lib --tests --no-run
           cargo +"$MIRI_TOOLCHAIN" miri test -p fallow-graph --lib --tests --no-run
           cargo +"$MIRI_TOOLCHAIN" miri test -p fallow-extract --lib --tests --no-run
 
@@ -1932,8 +1935,8 @@ jobs:
       # from raw parts in a way Miri's Stacked Borrows flags as a benign
       # (still-experimental-rules) violation. Tree Borrows models the same
       # aliasing safety but accepts lightningcss's reconstructed-pointer pattern.
-      # types/graph stay on Stacked Borrows (default).
-      - name: Run Miri tests (fallow-types, fallow-graph, fallow-extract in parallel)
+      # The other crates use Stacked Borrows by default.
+      - name: Run Miri tests in parallel
         run: |
           set -u
           graph_shard_1=(graph::cycles graph::reachability)
@@ -1947,6 +1950,9 @@ jobs:
             case "$crate" in
               fallow-types)
                 cargo +"$MIRI_TOOLCHAIN" miri test -p fallow-types --lib --tests -- --skip proptests || status=1
+                ;;
+              fallow-io)
+                cargo +"$MIRI_TOOLCHAIN" miri test -p fallow-io --lib --tests || status=1
                 ;;
               fallow-graph-1)
                 cargo +"$MIRI_TOOLCHAIN" miri test -p fallow-graph --lib --tests -- "${graph_shard_1[@]}" --skip proptests || status=1
@@ -1971,7 +1977,7 @@ jobs:
           }
           logs="$RUNNER_TEMP/miri"
           mkdir -p "$logs"
-          crates=(fallow-types fallow-graph-1 fallow-graph-2 fallow-graph-3 fallow-extract)
+          crates=(fallow-types fallow-io fallow-graph-1 fallow-graph-2 fallow-graph-3 fallow-extract)
           pids=()
           # Stream each crate live with a prefix, so a run that hits the job
           # timeout still shows which test hung. The exit status goes to a file,

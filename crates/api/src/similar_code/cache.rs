@@ -413,7 +413,7 @@ fn trusted_cache_location(
     // Entries are keyed by the digest of the function source, so the
     // worktrees of one repository can share one store.
     let (directory, legacy_path) =
-        match fallow_types::path_guard::repository_common_dir(&canonical_project) {
+        match fallow_io::path_guard::repository_common_dir(&canonical_project) {
             Some(common_dir) => (
                 namespace_directory(repository_namespace(&common_dir)),
                 Some(checkout_directory.join("vectors.bin")),

@@ -585,15 +585,15 @@ fn write_outcome(outcome: &mut FileOutcome, root: &Path) {
 /// the rename stay inside the project. A path outside `root` comes from a CLI
 /// flag, and the user chose it, so it is not checked.
 fn check_write_inside_root(path: &Path, root: &Path) -> Result<(), String> {
-    let normalized = fallow_types::path_guard::lexically_normalized(path);
-    let normalized_root = fallow_types::path_guard::lexically_normalized(root);
+    let normalized = fallow_io::path_guard::lexically_normalized(path);
+    let normalized_root = fallow_io::path_guard::lexically_normalized(root);
     if !normalized.starts_with(&normalized_root) {
         return Ok(());
     }
     let parent = normalized
         .parent()
         .ok_or_else(|| "the path has no parent directory".to_owned())?;
-    if fallow_types::read_guard::is_inside_root(root, parent) {
+    if fallow_io::read_guard::is_inside_root(root, parent) {
         Ok(())
     } else {
         Err("its directory resolves to a location outside the project root".to_owned())

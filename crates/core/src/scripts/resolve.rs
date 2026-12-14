@@ -117,9 +117,9 @@ pub fn build_bin_to_package_map(
                 .join("node_modules")
                 .join(dep_name)
                 .join("package.json");
-            let content = fallow_types::read_guard::read_to_string_bounded(
+            let content = fallow_io::read_guard::read_to_string_bounded(
                 &pkg_path,
-                fallow_types::read_guard::DEFAULT_MAX_READ_BYTES,
+                fallow_io::read_guard::DEFAULT_MAX_READ_BYTES,
             )
             .ok()?;
             let pkg = serde_json::from_str::<serde_json::Value>(&content).ok()?;
@@ -376,10 +376,10 @@ fn load_catalog_data(
     if let Some(source) = fallow_config::read_pnpm_workspace(root) {
         return fallow_config::parse_pnpm_catalog_data(&source).ok();
     }
-    let source = fallow_types::read_guard::read_to_string_inside(
+    let source = fallow_io::read_guard::read_to_string_inside(
         root,
         Path::new("package.json"),
-        fallow_types::read_guard::DEFAULT_MAX_READ_BYTES,
+        fallow_io::read_guard::DEFAULT_MAX_READ_BYTES,
     )
     .ok()?;
     let data = fallow_config::parse_package_json_catalog_data(&source);

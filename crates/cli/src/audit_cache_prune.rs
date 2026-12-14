@@ -77,7 +77,7 @@ pub fn run_audit_cache_prune(opts: &AuditCachePruneOptions<'_>) -> ExitCode {
     report
         .entries
         .extend(crate::audit::sweep_base_snapshot_cache(
-            fallow_types::path_guard::CacheTarget::new(opts.root, &cache_dir),
+            fallow_io::path_guard::CacheTarget::new(opts.root, &cache_dir),
             resolved.max_age,
             mode,
             std::time::SystemTime::now(),

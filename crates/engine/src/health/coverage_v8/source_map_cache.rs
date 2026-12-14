@@ -193,8 +193,8 @@ fn resolve_virtual_candidate(
     base_dir: &Path,
     root: &Path,
 ) -> Option<PathBuf> {
-    let read_root = fallow_types::read_guard::ReadRoot::new(root);
-    let base_dir = fallow_types::path_guard::lexically_normalized(base_dir);
+    let read_root = fallow_io::read_guard::ReadRoot::new(root);
+    let base_dir = fallow_io::path_guard::lexically_normalized(base_dir);
     for base in base_dir.ancestors() {
         if base.symlink_metadata().is_err() {
             continue;
@@ -203,7 +203,7 @@ fn resolve_virtual_candidate(
             return None;
         }
         for candidate in candidates {
-            let resolved = fallow_types::path_guard::lexically_normalized(&base.join(candidate));
+            let resolved = fallow_io::path_guard::lexically_normalized(&base.join(candidate));
             if read_root.is_inside(&resolved) && resolved.is_file() {
                 return Some(resolved);
             }

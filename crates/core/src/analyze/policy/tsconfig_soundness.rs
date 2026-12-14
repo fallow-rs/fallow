@@ -155,9 +155,9 @@ fn push_config_violations(
     violations: &mut Vec<PolicyViolation>,
 ) {
     let master = config.resolve_rules_for_path(checked).policy_violation;
-    let source = fallow_types::read_guard::read_to_string_bounded(
+    let source = fallow_io::read_guard::read_to_string_bounded(
         checked,
-        fallow_types::read_guard::DEFAULT_MAX_READ_BYTES,
+        fallow_io::read_guard::DEFAULT_MAX_READ_BYTES,
     )
     .ok();
     for &index in indexes {

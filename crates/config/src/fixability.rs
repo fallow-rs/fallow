@@ -50,10 +50,7 @@ pub fn classify_config_fix_plan(
             .symlink_metadata()
             .is_ok_and(|meta| meta.file_type().is_symlink());
         if is_link
-            && !fallow_types::read_guard::is_inside_root(
-                &crate::project_scope_base(root),
-                &existing,
-            )
+            && !fallow_io::read_guard::is_inside_root(&crate::project_scope_base(root), &existing)
         {
             return ConfigFixPlan::BlockedConfigLink {
                 config_path: existing,
@@ -142,9 +139,9 @@ fn has_workspace_marker(dir: &Path) -> bool {
     if !pkg_path.exists() {
         return false;
     }
-    let Ok(content) = fallow_types::read_guard::read_to_string_bounded(
+    let Ok(content) = fallow_io::read_guard::read_to_string_bounded(
         &pkg_path,
-        fallow_types::read_guard::DEFAULT_MAX_READ_BYTES,
+        fallow_io::read_guard::DEFAULT_MAX_READ_BYTES,
     ) else {
         return false;
     };

@@ -67,7 +67,7 @@ pub fn outside_value_files(root: &Path, field: &str, path: &Path) -> Option<Stri
     let normalized = |path: &Path| {
         let joined = root.join(path);
         let absolute = std::path::absolute(&joined).unwrap_or(joined);
-        fallow_types::path_guard::lexically_normalized(&absolute)
+        fallow_io::path_guard::lexically_normalized(&absolute)
     };
     let map = OUTSIDE_VALUES.get()?.lock().ok()?;
     map.get(&root_key(root))?
