@@ -7,7 +7,7 @@ pub fn build_markdown(results: &AnalysisResults, root: &Path) -> String {
     let mut out = results
         .shared_state
         .as_ref()
-        .map(|inventory| fallow_output::shared_state::markdown(inventory, root))
+        .map(|inventory| crate::shared_state::markdown(inventory, root))
         .unwrap_or_default();
 
     if total == 0 {

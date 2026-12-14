@@ -1148,6 +1148,48 @@ pub struct FileHealthScore {
     pub crap_effective_threshold: Option<f64>,
 }
 
+/// The complete CRAP metric/ceiling pair used for triage and remediation.
+#[non_exhaustive]
+pub struct FileScoreCrapSignal {
+    /// Maximum remaining score, or the raw maximum for legacy rows.
+    pub maximum: f64,
+    /// Effective ceiling belonging to the same population as the maximum.
+    pub threshold: f64,
+    /// True when both metrics exclude suppressed findings.
+    pub suppression_aware: bool,
+}
+
+impl FileScoreCrapSignal {
+    /// JSON metric whose value the signal carries.
+    pub const fn metric(&self) -> &'static str {
+        if self.suppression_aware {
+            "crap_unsuppressed_max"
+        } else {
+            "crap_max"
+        }
+    }
+}
+
+/// Select the unsuppressed pair only when complete. Absent or partial external
+/// metadata uses the complete legacy pair, never a mixture of populations.
+pub fn file_score_crap_signal(score: &FileHealthScore, global: f64) -> FileScoreCrapSignal {
+    match (
+        score.crap_unsuppressed_max,
+        score.crap_unsuppressed_effective_threshold,
+    ) {
+        (Some(maximum), Some(threshold)) => FileScoreCrapSignal {
+            maximum,
+            threshold,
+            suppression_aware: true,
+        },
+        _ => FileScoreCrapSignal {
+            maximum: score.crap_max,
+            threshold: score.crap_effective_threshold.unwrap_or(global),
+            suppression_aware: false,
+        },
+    }
+}
+
 /// A hotspot: a file that is both complex and frequently changing.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]

@@ -5,7 +5,7 @@ use super::format_window;
 /// Write the runtime-coverage summary header and capture-quality lines.
 pub(super) fn write_runtime_coverage_summary(
     out: &mut String,
-    production: &fallow_output::RuntimeCoverageReport,
+    production: &crate::RuntimeCoverageReport,
 ) {
     if production.has_positive_only_capture() {
         let _ = writeln!(

@@ -1,5 +1,5 @@
 use super::build_walkthrough_markdown;
-use fallow_output::{
+use crate::{
     AgentSchema, Decision, DecisionCategory, DecisionSurface, DiffTriage, DirectionUnit,
     FocusLabel, FocusMap, FocusScore, FocusUnit, GraphFacts, INJECTION_NOTE, ImpactClosureFacts,
     PartitionFacts, ReviewBriefSchemaVersion, ReviewDeltas, ReviewDirection, ReviewEffort,

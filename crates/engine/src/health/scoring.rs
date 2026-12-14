@@ -2369,45 +2369,7 @@ pub fn file_score_fully_crap_exempt(score: &FileHealthScore, max_crap_threshold:
             })
 }
 
-/// The complete CRAP metric/ceiling pair used for triage and remediation.
-pub struct FileScoreCrapSignal {
-    /// Maximum remaining score, or the raw maximum for legacy rows.
-    pub maximum: f64,
-    /// Effective ceiling belonging to the same population as the maximum.
-    pub threshold: f64,
-    suppression_aware: bool,
-}
-
-impl FileScoreCrapSignal {
-    /// JSON metric whose value the signal carries.
-    pub const fn metric(&self) -> &'static str {
-        if self.suppression_aware {
-            "crap_unsuppressed_max"
-        } else {
-            "crap_max"
-        }
-    }
-}
-
-/// Select the unsuppressed pair only when complete. Absent or partial external
-/// metadata uses the complete legacy pair, never a mixture of populations.
-pub fn file_score_crap_signal(score: &FileHealthScore, global: f64) -> FileScoreCrapSignal {
-    match (
-        score.crap_unsuppressed_max,
-        score.crap_unsuppressed_effective_threshold,
-    ) {
-        (Some(maximum), Some(threshold)) => FileScoreCrapSignal {
-            maximum,
-            threshold,
-            suppression_aware: true,
-        },
-        _ => FileScoreCrapSignal {
-            maximum: score.crap_max,
-            threshold: score.crap_effective_threshold.unwrap_or(global),
-            suppression_aware: false,
-        },
-    }
-}
+pub use fallow_output::{FileScoreCrapSignal, file_score_crap_signal};
 
 /// CRAP concern bands generalized over the selected metric pair's ceiling `t`.
 /// The complete unsuppressed pair takes precedence over legacy metrics. At `t = 30`
