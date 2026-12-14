@@ -68,7 +68,7 @@ impl<'a> EntryStarCredit<'a> {
         }
         for module in input.graph.modules() {
             if !module.is_entry_point()
-                || !module.re_exports.iter().any(|re| re.imported_name == "*")
+                || !module.re_exports.iter().any(|re| re.imports_star())
                 || !input.config.include_entry_exports_for(&module.path)
             {
                 continue;
@@ -90,7 +90,7 @@ impl<'a> EntryStarCredit<'a> {
                 config,
             };
             for re_export in module.re_exports.iter().filter(|re| is_namespace(re)) {
-                if rules.credits(&re_export.exported_name) {
+                if rules.credits(re_export.exported_name(input.graph)) {
                     extend_namespace_object_files(
                         input.graph,
                         re_export.source_file,
@@ -142,11 +142,11 @@ fn forwards(graph: &ModuleGraph, entry: FileId, export_name: &str, file: FileId)
 }
 
 fn is_plain_star(re_export: &crate::graph::ReExportEdge) -> bool {
-    re_export.imported_name == "*" && re_export.exported_name == "*"
+    re_export.imports_star() && re_export.exports_star()
 }
 
 fn is_namespace(re_export: &crate::graph::ReExportEdge) -> bool {
-    re_export.imported_name == "*" && re_export.exported_name != "*"
+    re_export.imports_star() && !re_export.exports_star()
 }
 
 /// Add `source` and each file whose exports its namespace object shows:
@@ -166,7 +166,7 @@ fn extend_namespace_object_files(
                 module
                     .re_exports
                     .iter()
-                    .filter(|re| re.imported_name == "*")
+                    .filter(|re| re.imports_star())
                     .map(|re| re.source_file),
             );
         }

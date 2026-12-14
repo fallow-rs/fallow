@@ -208,17 +208,11 @@ fn dynamic_import_with(
     target: ResolveResult,
 ) -> ResolvedImport {
     ResolvedImport {
-        info: ImportInfo {
-            source: imp.source.clone(),
-            imported_name,
-            local_name,
-            is_type_only: false,
-            is_type_only_star: false,
-            from_style: false,
-            span: imp.span,
-            source_span: Span::default(),
-            statement_span: oxc_span::Span::default(),
-        },
+        info: ImportInfo::new(imp.source.clone(), imported_name, local_name).with_spans(
+            imp.span,
+            Span::default(),
+            oxc_span::Span::default(),
+        ),
         target,
     }
 }

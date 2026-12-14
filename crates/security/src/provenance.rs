@@ -159,9 +159,9 @@ impl Matcher {
         let hides_import = callee.root_local
             && source_imports
                 .clone()
-                .any(|import| import.local_name == leading_ident);
+                .any(|import| import.local_name() == leading_ident);
         let by_import = !hides_import
-            && source_imports.any(|import| !binding_trace || import.local_name == leading_ident);
+            && source_imports.any(|import| !binding_trace || import.local_name() == leading_ident);
         if by_import || bindings == ProvenanceBindings::Imports {
             return by_import;
         }
@@ -235,10 +235,10 @@ impl<'m> AliasedCallee<'m> {
         }
         let (leading_ident, rest) = callee.split_leading();
         module.imports.iter().find_map(|import| {
-            if import.local_name != leading_ident || import.is_type_only {
+            if import.local_name() != leading_ident || import.is_type_only {
                 return None;
             }
-            match &import.imported_name {
+            match import.imported_name() {
                 // The extractor records `{ default as x }` as a named
                 // `default`. The local name stays the only name of the
                 // binding, as for a default import.
@@ -259,11 +259,10 @@ fn binds_locally(module: &ModuleInfo, ident: &str) -> bool {
     module
         .imports
         .iter()
-        .any(|import| import.local_name == ident)
+        .any(|import| import.local_name() == ident)
         || module.exports.iter().any(|export| {
             export
-                .local_name
-                .as_deref()
+                .local_name()
                 .map_or_else(|| export.name.matches_str(ident), |local| local == ident)
         })
 }
@@ -295,7 +294,7 @@ fn strip_node_prefix(value: &str) -> &str {
 mod tests {
     use fallow_types::discover::FileId;
     use fallow_types::extract::{
-        ExportInfo, ExportName, ImportInfo, ImportedName, RequireCallInfo, SinkShape, VisibilityTag,
+        ExportInfo, ExportName, ImportInfo, ImportedName, RequireCallInfo, SinkShape,
     };
     use oxc_span::Span;
 
@@ -314,17 +313,7 @@ mod tests {
     }
 
     fn import(source: &str, local: &str) -> ImportInfo {
-        ImportInfo {
-            source: source.to_owned(),
-            imported_name: ImportedName::Named(local.to_owned()),
-            local_name: local.to_owned(),
-            is_type_only: false,
-            is_type_only_star: false,
-            from_style: false,
-            span: Span::default(),
-            source_span: Span::default(),
-            statement_span: oxc_span::Span::default(),
-        }
+        ImportInfo::named(source.to_owned(), local.to_owned())
     }
 
     fn require(source: &str, local: Option<&str>, destructured: &[&str]) -> RequireCallInfo {
@@ -340,19 +329,7 @@ mod tests {
     }
 
     fn export(name: &str) -> ExportInfo {
-        ExportInfo {
-            name: ExportName::Named(name.to_owned()),
-            local_name: None,
-            is_type_only: false,
-            is_side_effect_used: false,
-            visibility: VisibilityTag::None,
-            expected_unused_reason: None,
-            deprecated: false,
-            deprecated_reason: None,
-            span: Span::default(),
-            members: Vec::new(),
-            super_class: None,
-        }
+        ExportInfo::new(ExportName::Named(name.to_owned()), false, Span::default())
     }
 
     fn module(imports: Vec<ImportInfo>, requires: Vec<RequireCallInfo>) -> ModuleInfo {
@@ -364,10 +341,11 @@ mod tests {
     }
 
     fn aliased(source: &str, imported: &str, local: &str) -> ImportInfo {
-        ImportInfo {
-            imported_name: ImportedName::Named(imported.to_owned()),
-            ..import(source, local)
-        }
+        ImportInfo::new(
+            source.to_owned(),
+            ImportedName::Named(imported.to_owned()),
+            local.to_owned(),
+        )
     }
 
     fn pattern_path(matcher: &Matcher, module: &ModuleInfo, callee_path: &str) -> String {
@@ -573,10 +551,7 @@ mod tests {
     fn a_type_only_import_proves_no_provenance() {
         let rr = row("react-router-open-redirect", SinkShape::Call, "redirect");
         let type_only = module(
-            vec![ImportInfo {
-                is_type_only: true,
-                ..import("react-router", "redirect")
-            }],
+            vec![import("react-router", "redirect").with_type_only(true)],
             Vec::new(),
         );
         let imports = ProvenanceBindings::Imports;

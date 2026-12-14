@@ -222,10 +222,10 @@ impl<'a> ProofOrigins<'a> {
         for export in module
             .exports
             .iter()
-            .filter(|export| edges.follows(export.is_type_only) && export.name.matches_str(name))
+            .filter(|export| edges.follows(export.is_type_only()) && export.name.matches_str(name))
         {
             declared = true;
-            let local = export.local_name.as_deref().unwrap_or(name);
+            let local = export.local_name().unwrap_or(name);
             let next = self.imported_namespace(module, local, depth);
             found = found.merge(next);
         }
@@ -285,9 +285,9 @@ impl<'a> ProofOrigins<'a> {
         let edges = self.edges;
         let mut found = NamespaceExport::Absent;
         for import in module.resolved_imports.iter().filter(|import| {
-            import.info.local_name == local && edges.follows(import.info.is_type_only)
+            import.info.local_name() == local && edges.follows(import.info.is_type_only)
         }) {
-            let next = match &import.info.imported_name {
+            let next = match import.info.imported_name() {
                 ImportedName::Namespace => {
                     NamespaceExport::Namespace(&import.info.source, &import.target)
                 }
@@ -362,7 +362,7 @@ impl<'a> ProofOrigins<'a> {
     ) -> Origin {
         let edges = self.edges;
         let mut imports = module.resolved_imports.iter().filter(|import| {
-            import.info.local_name == local && edges.follows(import.info.is_type_only)
+            import.info.local_name() == local && edges.follows(import.info.is_type_only)
         });
         let Some(first) = imports.next() else {
             return Origin::Local(module.file_id, symbol_path(local, member));
@@ -394,7 +394,7 @@ impl<'a> ProofOrigins<'a> {
         member: &[String],
         depth: usize,
     ) -> Origin {
-        let symbol = match &import.info.imported_name {
+        let symbol = match import.info.imported_name() {
             ImportedName::Named(name) => symbol_path(name, member),
             ImportedName::Default => symbol_path("default", member),
             ImportedName::Namespace if !member.is_empty() => member.to_vec(),
@@ -544,12 +544,12 @@ impl<'a> ProofOrigins<'a> {
         for export in module
             .exports
             .iter()
-            .filter(|export| edges.follows(export.is_type_only) && export.name.matches_str(name))
+            .filter(|export| edges.follows(export.is_type_only()) && export.name.matches_str(name))
         {
             has_declared = true;
-            let local = export.local_name.as_deref().unwrap_or(name.as_str());
+            let local = export.local_name().unwrap_or(name.as_str());
             // Anonymous default expressions do not name a lexically imported value.
-            let origin = if name == "default" && export.local_name.is_none() {
+            let origin = if name == "default" && export.local_name().is_none() {
                 Origin::Local(module.file_id, symbol.to_vec())
             } else {
                 self.local_import_origin(module, local, member, depth)

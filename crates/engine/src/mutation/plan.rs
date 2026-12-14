@@ -1739,17 +1739,11 @@ mod tests {
         imported: &str,
         local: &str,
     ) -> fallow_types::extract::ImportInfo {
-        fallow_types::extract::ImportInfo {
-            source: source.to_owned(),
-            imported_name: fallow_types::extract::ImportedName::Named(imported.to_owned()),
-            local_name: local.to_owned(),
-            is_type_only: false,
-            is_type_only_star: false,
-            from_style: false,
-            span: oxc_span::Span::default(),
-            source_span: oxc_span::Span::default(),
-            statement_span: oxc_span::Span::default(),
-        }
+        fallow_types::extract::ImportInfo::new(
+            source.to_owned(),
+            fallow_types::extract::ImportedName::Named(imported.to_owned()),
+            local.to_owned(),
+        )
     }
 
     #[test]

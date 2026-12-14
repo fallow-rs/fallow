@@ -283,7 +283,7 @@ fn import_type_targets<'r>(
         .all_resolved_imports()
         .filter(move |import| {
             is_import_type_key
-                && import.info.local_name.is_empty()
+                && import.info.local_name().is_empty()
                 && import.info.is_type_only
                 && NamespaceMemberUseFact::import_type_object(&import.info.source) == object
         })
@@ -322,10 +322,13 @@ fn credit_whole_module_namespaces(
             }
         }
         for edge in &module.re_exports {
-            if edge.imported_name == "*" {
+            if edge.imports_star() {
                 pending.push(edge.source_file);
             } else {
-                credit(ExportKey::new(edge.source_file, edge.imported_name.clone()));
+                credit(ExportKey::new(
+                    edge.source_file,
+                    edge.imported_name(graph).to_owned(),
+                ));
             }
         }
     }

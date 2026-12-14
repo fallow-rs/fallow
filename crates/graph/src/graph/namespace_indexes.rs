@@ -11,6 +11,7 @@ use crate::resolve::{ResolvedImport, ResolvedModule};
 
 use super::ModuleGraph;
 use super::effective_exports::ExportNamespaces;
+use super::symbols::{SymId, SymbolArena};
 use super::types::{
     ReferencePathId, ReferencePathInterner, ReferenceRouteGraphId, ReferenceRouteGraphSpec,
     ReferenceRouteNodeId, ReferenceRouteNodeSpec,
@@ -19,7 +20,8 @@ use super::{EffectiveExportResolution, ExportNamespace};
 
 #[derive(Default)]
 struct ReExportTargets {
-    named: FxHashMap<String, Vec<(FileId, String, bool)>>,
+    // Source name, barrel, destination name and type-only flag, sorted by spelling.
+    named: Vec<(SymId, FileId, SymId, bool)>,
     star_barrels: Vec<(FileId, bool)>,
 }
 
@@ -261,20 +263,17 @@ impl<'a> NamespacePropagationIndexes<'a> {
         for module in &graph.modules {
             for edge in &module.re_exports {
                 let targets = re_exports_by_source.entry(edge.source_file).or_default();
-                if edge.imported_name == "*" && edge.exported_name == "*" {
+                if edge.imports_star() && edge.exports_star() {
                     targets
                         .star_barrels
                         .push((module.file_id, edge.is_type_only));
-                } else if edge.imported_name != "*" {
-                    targets
-                        .named
-                        .entry(edge.imported_name.clone())
-                        .or_default()
-                        .push((
-                            module.file_id,
-                            edge.exported_name.clone(),
-                            edge.is_type_only,
-                        ));
+                } else if !edge.imports_star() {
+                    targets.named.push((
+                        edge.imported_name,
+                        module.file_id,
+                        edge.exported_name,
+                        edge.is_type_only,
+                    ));
                 }
             }
         }
@@ -283,12 +282,13 @@ impl<'a> NamespacePropagationIndexes<'a> {
                 .star_barrels
                 .sort_unstable_by_key(|(file_id, type_only)| (file_id.0, *type_only));
             targets.star_barrels.dedup();
-            for named in targets.named.values_mut() {
-                named.sort_unstable_by(|left, right| {
-                    (left.0.0, left.1.as_str(), left.2).cmp(&(right.0.0, right.1.as_str(), right.2))
+            let arena = &graph.edges.arena;
+            targets
+                .named
+                .sort_unstable_by_key(|&(source, file, name, ty)| {
+                    (arena.get(source), file.0, arena.get(name), ty)
                 });
-                named.dedup();
-            }
+            targets.named.dedup();
         }
 
         let mut consumers_by_target: FxHashMap<FileId, FxHashMap<String, Vec<ConsumerImport<'a>>>> =
@@ -301,8 +301,8 @@ impl<'a> NamespacePropagationIndexes<'a> {
                 let Some(target) = import.target.internal_file_id() else {
                     continue;
                 };
-                let imported_name = match &import.info.imported_name {
-                    ImportedName::Named(name) => Some(name.as_str()),
+                let imported_name = match import.info.imported_name() {
+                    ImportedName::Named(name) => Some(name),
                     ImportedName::Default => Some("default"),
                     ImportedName::Namespace => None,
                     ImportedName::SideEffect => continue,
@@ -369,6 +369,7 @@ impl<'a> NamespacePropagationIndexes<'a> {
         namespace: ExportNamespace,
     ) -> ReachableNamespaceExports {
         self.enumerate_reachable_barrels_with(
+            &graph.edges.arena,
             seed_file,
             seed_name,
             namespace,
@@ -387,6 +388,7 @@ impl<'a> NamespacePropagationIndexes<'a> {
 
     fn enumerate_reachable_barrels_with(
         &self,
+        arena: &SymbolArena,
         seed_file: FileId,
         seed_name: &str,
         namespace: ExportNamespace,
@@ -402,13 +404,18 @@ impl<'a> NamespacePropagationIndexes<'a> {
             let Some(targets) = self.re_exports_by_source.get(&source_file) else {
                 continue;
             };
-            if let Some(named) = targets.named.get(source_name.as_str()) {
-                for (barrel_file, exported_name, is_type_only) in named {
-                    if (namespace == ExportNamespace::Type || !is_type_only)
-                        && forwards(source_file, &source_name, *barrel_file, exported_name)
-                    {
-                        traversal.connect(source_index, *barrel_file, exported_name);
-                    }
+            let start = targets
+                .named
+                .partition_point(|edge| arena.get(edge.0) < source_name.as_str());
+            for &(source, barrel_file, exported, is_type_only) in &targets.named[start..] {
+                if arena.get(source) != source_name {
+                    break;
+                }
+                let exported_name = arena.get(exported);
+                if (namespace == ExportNamespace::Type || !is_type_only)
+                    && forwards(source_file, &source_name, barrel_file, exported_name)
+                {
+                    traversal.connect(source_index, barrel_file, exported_name);
                 }
             }
             for &(barrel_file, is_type_only) in &targets.star_barrels {
@@ -446,7 +453,7 @@ fn consumer_import_namespaces(
     consumer: &ResolvedModule,
     import: &ResolvedImport,
 ) -> ExportNamespaces {
-    let local_name = import.info.local_name.as_str();
+    let local_name = import.info.local_name();
     if local_name.is_empty() || consumer.unused_import_bindings.contains(local_name) {
         return ExportNamespaces::default();
     }
@@ -531,6 +538,7 @@ mod tests {
         }
 
         let reachable = indexes.enumerate_reachable_barrels_with(
+            &SymbolArena::default(),
             FileId(0),
             "Ns",
             ExportNamespace::Value,
@@ -565,6 +573,7 @@ mod tests {
         }
 
         let reachable = indexes.enumerate_reachable_barrels_with(
+            &SymbolArena::default(),
             FileId(0),
             "Ns",
             ExportNamespace::Value,

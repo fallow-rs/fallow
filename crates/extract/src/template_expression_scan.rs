@@ -40,7 +40,7 @@ use crate::{ImportInfo, MemberAccess};
 pub fn guarded_import_locals(imports: &[ImportInfo]) -> FxHashSet<&str> {
     imports
         .iter()
-        .map(|import| import.local_name.as_str())
+        .map(|import| import.local_name())
         .filter(|local| !local.is_empty())
         .collect()
 }
@@ -54,7 +54,7 @@ pub fn guarded_import_locals(imports: &[ImportInfo]) -> FxHashSet<&str> {
 pub fn narrowable_import_locals(imports: &[ImportInfo]) -> FxHashSet<&str> {
     imports
         .iter()
-        .filter(|import| match &import.imported_name {
+        .filter(|import| match import.imported_name() {
             crate::ImportedName::Namespace => true,
             crate::ImportedName::Default => is_css_module_source(&import.source),
             crate::ImportedName::Named(name) => {
@@ -62,7 +62,7 @@ pub fn narrowable_import_locals(imports: &[ImportInfo]) -> FxHashSet<&str> {
             }
             crate::ImportedName::SideEffect => false,
         })
-        .map(|import| import.local_name.as_str())
+        .map(|import| import.local_name())
         .filter(|local| !local.is_empty())
         .collect()
 }
@@ -555,16 +555,8 @@ mod tests {
     /// imports are not.
     #[test]
     fn narrowable_import_locals_cover_namespace_and_css_module_bindings() {
-        let import = |source: &str, imported_name: crate::ImportedName, local: &str| ImportInfo {
-            source: source.to_string(),
-            imported_name,
-            local_name: local.to_string(),
-            is_type_only: false,
-            is_type_only_star: false,
-            from_style: false,
-            span: oxc_span::Span::default(),
-            source_span: oxc_span::Span::default(),
-            statement_span: oxc_span::Span::default(),
+        let import = |source: &str, imported_name: crate::ImportedName, local: &str| {
+            ImportInfo::new(source.to_string(), imported_name, local.to_string())
         };
         let imports = [
             import("./ns", crate::ImportedName::Namespace, "NS"),

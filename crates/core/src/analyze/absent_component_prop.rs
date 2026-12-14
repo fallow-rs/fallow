@@ -163,7 +163,7 @@ impl<'a> ContractIndex<'a> {
                         })
                         .then(|| id.clone());
                 };
-                let name = match &import.info.imported_name {
+                let name = match import.info.imported_name() {
                     ImportedName::Default => "default",
                     ImportedName::Named(name) => name,
                     ImportedName::Namespace | ImportedName::SideEffect => return None,
@@ -176,7 +176,7 @@ impl<'a> ContractIndex<'a> {
                 member,
             } => {
                 let import = self.import(file, local, *span_start)?;
-                if import.info.imported_name != ImportedName::Namespace {
+                if import.info.imported_name() != ImportedName::Namespace {
                     return None;
                 }
                 self.import_binding(import, member, visited)
@@ -198,7 +198,7 @@ impl<'a> ContractIndex<'a> {
             .resolved_imports
             .iter()
             .filter(|import| {
-                import.info.local_name == local
+                import.info.local_name() == local
                     && (import.target.is_synthetic_auto_import()
                         || (import.info.span.start <= span && span < import.info.span.end))
             });
@@ -414,9 +414,9 @@ impl<'a> ContractIndex<'a> {
                             ComponentReference::NamespaceMember { member, .. } => {
                                 Some(member.as_str())
                             }
-                            _ => match &import.info.imported_name {
+                            _ => match import.info.imported_name() {
                                 ImportedName::Default => Some("default"),
-                                ImportedName::Named(name) => Some(name.as_str()),
+                                ImportedName::Named(name) => Some(name),
                                 _ => None,
                             },
                         };
@@ -474,7 +474,7 @@ impl<'a> ContractIndex<'a> {
             .any(|template| {
                 let mut edges = resolved.resolved_imports.iter().filter(|import| {
                     import.info.source == template.source
-                        && import.info.imported_name == ImportedName::SideEffect
+                        && import.info.imported_name() == ImportedName::SideEffect
                 });
                 let Some(edge) = edges.next() else {
                     return false;
@@ -542,7 +542,7 @@ fn find_absent_component_props(input: &AbsentPropInput<'_>) -> Vec<AbsentCompone
         for export in &facts.exports {
             if let ComponentReference::Import { local, span_start } = &export.target
                 && let Some(import) = index.import(module.file_id, local, *span_start)
-                && import.info.imported_name == ImportedName::Namespace
+                && import.info.imported_name() == ImportedName::Namespace
                 && let Some(target) = import.target.internal_file_id()
             {
                 index.surface(target, &mut blocked);

@@ -8,9 +8,6 @@ use rustc_hash::FxHashSet;
 
 use crate::graph::{ModuleGraph, ModuleNode};
 
-/// The export name of a re-export that forwards every export of its source.
-const STAR: &str = "*";
-
 /// Start the config pattern records of a dead-code pass over `graph`: reset
 /// the records that the detectors fill, and record the ignore list effect.
 pub(super) fn begin_pass(
@@ -61,7 +58,7 @@ fn record_ignore_list_effect(graph: &ModuleGraph, config: &ResolvedConfig) {
         for &rule in &matched_rules {
             file_hits[rule] = true;
         }
-        mark_declared_names(module, &names, &matched_rules, &mut name_hits);
+        mark_declared_names(graph, module, &names, &matched_rules, &mut name_hits);
     }
 
     let override_globs: Vec<String> = config
@@ -94,15 +91,13 @@ fn record_ignore_list_effect(graph: &ModuleGraph, config: &ResolvedConfig) {
 }
 
 fn mark_declared_names(
+    graph: &ModuleGraph,
     module: &ModuleNode,
     names: &[IgnoreExportName<'_>],
     matched_rules: &[usize],
     hits: &mut [bool],
 ) {
-    let forwards_any = module
-        .re_exports
-        .iter()
-        .any(|edge| edge.exported_name == STAR);
+    let forwards_any = module.re_exports.iter().any(|edge| edge.exports_star());
     let declared: FxHashSet<String> = module
         .exports
         .iter()
@@ -111,7 +106,7 @@ fn mark_declared_names(
             module
                 .re_exports
                 .iter()
-                .map(|edge| edge.exported_name.clone()),
+                .map(|edge| edge.exported_name(graph).to_owned()),
         )
         .collect();
     for (hit, name) in hits.iter_mut().zip(names) {

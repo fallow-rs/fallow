@@ -109,17 +109,11 @@ impl<'a> ModuleInfoExtractor {
         source: String,
         is_type_only: bool,
     ) {
-        self.imports.push(ImportInfo {
-            source,
-            imported_name: ImportedName::SideEffect,
-            local_name: String::new(),
-            is_type_only,
-            is_type_only_star: false,
-            from_style: false,
-            span: decl.span,
-            source_span: decl.source.span,
-            statement_span: decl.span,
-        });
+        self.imports.push(
+            ImportInfo::new(source, ImportedName::SideEffect, String::new())
+                .with_spans(decl.span, decl.source.span, decl.span)
+                .with_type_only(is_type_only),
+        );
     }
 
     /// Record a named import specifier (`import { fork } from ...`), tracking the
@@ -152,17 +146,19 @@ impl<'a> ModuleInfoExtractor {
                 .or_default()
                 .declaration_span = Some(s.local.span);
         }
-        self.imports.push(ImportInfo {
-            source: source.to_string(),
-            imported_name: ImportedName::Named(s.imported.name().to_string()),
-            local_name: s.local.name.to_string(),
-            is_type_only: is_type_only || s.import_kind.is_type(),
-            is_type_only_star: false,
-            from_style: false,
-            span: s.span,
-            source_span,
-            statement_span: Span::default(),
-        });
+        self.imports.push(
+            if s.imported.name() == s.local.name.as_str() {
+                ImportInfo::named(source.to_owned(), s.local.name.to_string())
+            } else {
+                ImportInfo::new(
+                    source.to_owned(),
+                    ImportedName::Named(s.imported.name().to_string()),
+                    s.local.name.to_string(),
+                )
+            }
+            .with_spans(s.span, source_span, Span::default())
+            .with_type_only(is_type_only || s.import_kind.is_type()),
+        );
     }
 
     /// Record a default import specifier (`import x from ...`), tracking the
@@ -182,17 +178,11 @@ impl<'a> ModuleInfoExtractor {
         if is_css_module_import_source(source) {
             self.record_namespace_binding_name(local.clone());
         }
-        self.imports.push(ImportInfo {
-            source: source.to_string(),
-            imported_name: ImportedName::Default,
-            local_name: local,
-            is_type_only,
-            is_type_only_star: false,
-            from_style: false,
-            span: s.span,
-            source_span,
-            statement_span: Span::default(),
-        });
+        self.imports.push(
+            ImportInfo::new(source.to_string(), ImportedName::Default, local)
+                .with_spans(s.span, source_span, Span::default())
+                .with_type_only(is_type_only),
+        );
     }
 
     /// Record a namespace import specifier (`import * as ns from ...`), tracking
@@ -224,17 +214,11 @@ impl<'a> ModuleInfoExtractor {
                 .or_default()
                 .declaration_span = Some(s.local.span);
         }
-        self.imports.push(ImportInfo {
-            source: source.to_string(),
-            imported_name: ImportedName::Namespace,
-            local_name: local,
-            is_type_only,
-            is_type_only_star: false,
-            from_style: false,
-            span: s.span,
-            source_span,
-            statement_span: Span::default(),
-        });
+        self.imports.push(
+            ImportInfo::new(source.to_string(), ImportedName::Namespace, local)
+                .with_spans(s.span, source_span, Span::default())
+                .with_type_only(is_type_only),
+        );
     }
 
     /// `export { NS }` hands the namespace object to consumers the graph
@@ -770,8 +754,8 @@ impl<'a> ModuleInfoExtractor {
                 ROUTE_LOADER_DATA_SOURCES.iter().any(|source| {
                     self.imports.iter().any(|import| {
                         import.source == *source
-                            && import.local_name == namespace.name.as_str()
-                            && matches!(import.imported_name, ImportedName::Namespace)
+                            && import.local_name() == namespace.name.as_str()
+                            && matches!(import.imported_name(), ImportedName::Namespace)
                     })
                 })
             }

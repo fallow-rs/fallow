@@ -2,17 +2,7 @@ use super::helpers::*;
 
 fn unresolved_import(specifier: &str) -> ResolvedImport {
     ResolvedImport {
-        info: ImportInfo {
-            source: specifier.to_string(),
-            imported_name: ImportedName::Named("value".to_string()),
-            local_name: "value".to_string(),
-            is_type_only: false,
-            is_type_only_star: false,
-            from_style: false,
-            span: oxc_span::Span::default(),
-            source_span: oxc_span::Span::default(),
-            statement_span: oxc_span::Span::default(),
-        },
+        info: ImportInfo::named(specifier.to_string(), "value".to_string()),
         target: ResolveResult::Unresolvable(specifier.to_string()),
     }
 }
@@ -25,17 +15,11 @@ fn unresolved_import_detected() {
         exports: vec![].into(),
         re_exports: vec![],
         resolved_imports: vec![ResolvedImport {
-            info: ImportInfo {
-                source: "./missing-file".to_string(),
-                imported_name: ImportedName::Named("foo".to_string()),
-                local_name: "foo".to_string(),
-                is_type_only: false,
-                is_type_only_star: false,
-                from_style: false,
-                span: oxc_span::Span::new(0, 30),
-                source_span: oxc_span::Span::default(),
-                statement_span: oxc_span::Span::default(),
-            },
+            info: ImportInfo::named("./missing-file".to_string(), "foo".to_string()).with_spans(
+                oxc_span::Span::new(0, 30),
+                oxc_span::Span::default(),
+                oxc_span::Span::default(),
+            ),
             target: ResolveResult::Unresolvable("./missing-file".to_string()),
         }],
         resolved_dynamic_imports: vec![],
@@ -503,17 +487,16 @@ fn unresolved_dynamic_import_detected_with_real_location() {
         re_exports: vec![],
         resolved_imports: vec![],
         resolved_dynamic_imports: vec![ResolvedImport {
-            info: ImportInfo {
-                source: "./missing-dynamic".to_string(),
-                imported_name: ImportedName::SideEffect,
-                local_name: String::new(),
-                is_type_only: false,
-                is_type_only_star: false,
-                from_style: false,
-                span: oxc_span::Span::new(14, 41),
-                source_span: oxc_span::Span::default(),
-                statement_span: oxc_span::Span::default(),
-            },
+            info: ImportInfo::new(
+                "./missing-dynamic".to_string(),
+                ImportedName::SideEffect,
+                String::new(),
+            )
+            .with_spans(
+                oxc_span::Span::new(14, 41),
+                oxc_span::Span::default(),
+                oxc_span::Span::default(),
+            ),
             target: ResolveResult::Unresolvable("./missing-dynamic".to_string()),
         }],
         resolved_dynamic_patterns: vec![],
@@ -575,17 +558,7 @@ fn unresolved_platform_builtins_not_reported() {
         .iter()
         .enumerate()
         .map(|(index, spec)| ResolvedImport {
-            info: ImportInfo {
-                source: (*spec).to_string(),
-                imported_name: ImportedName::Named(format!("import_{index}")),
-                local_name: format!("import_{index}"),
-                is_type_only: false,
-                is_type_only_star: false,
-                from_style: false,
-                span: oxc_span::Span::default(),
-                source_span: oxc_span::Span::default(),
-                statement_span: oxc_span::Span::default(),
-            },
+            info: ImportInfo::named((*spec).to_string(), format!("import_{index}")),
             target: ResolveResult::Unresolvable((*spec).to_string()),
         })
         .collect();
@@ -648,17 +621,12 @@ fn unresolved_virtual_module_not_reported() {
         exports: vec![].into(),
         re_exports: vec![],
         resolved_imports: vec![ResolvedImport {
-            info: ImportInfo {
-                source: "virtual:generated-pages".to_string(),
-                imported_name: ImportedName::Named("pages".to_string()),
-                local_name: "pages".to_string(),
-                is_type_only: false,
-                is_type_only_star: false,
-                from_style: false,
-                span: oxc_span::Span::new(0, 40),
-                source_span: oxc_span::Span::default(),
-                statement_span: oxc_span::Span::default(),
-            },
+            info: ImportInfo::named("virtual:generated-pages".to_string(), "pages".to_string())
+                .with_spans(
+                    oxc_span::Span::new(0, 40),
+                    oxc_span::Span::default(),
+                    oxc_span::Span::default(),
+                ),
             target: ResolveResult::Unresolvable("virtual:generated-pages".to_string()),
         }],
         resolved_dynamic_imports: vec![],
@@ -709,17 +677,11 @@ fn unresolved_import_with_virtual_prefix_not_reported() {
         exports: vec![].into(),
         re_exports: vec![],
         resolved_imports: vec![ResolvedImport {
-            info: ImportInfo {
-                source: "#imports".to_string(),
-                imported_name: ImportedName::Named("useRouter".to_string()),
-                local_name: "useRouter".to_string(),
-                is_type_only: false,
-                is_type_only_star: false,
-                from_style: false,
-                span: oxc_span::Span::new(0, 25),
-                source_span: oxc_span::Span::default(),
-                statement_span: oxc_span::Span::default(),
-            },
+            info: ImportInfo::named("#imports".to_string(), "useRouter".to_string()).with_spans(
+                oxc_span::Span::new(0, 25),
+                oxc_span::Span::default(),
+                oxc_span::Span::default(),
+            ),
             target: ResolveResult::Unresolvable("#imports".to_string()),
         }],
         resolved_dynamic_imports: vec![],
@@ -776,17 +738,16 @@ fn unresolved_tanstack_start_virtual_imports_not_reported() {
         .into_iter()
         .enumerate()
         .map(|(index, spec)| ResolvedImport {
-            info: ImportInfo {
-                source: spec.to_string(),
-                imported_name: ImportedName::Named("default".to_string()),
-                local_name: format!("virtual_{index}"),
-                is_type_only: false,
-                is_type_only_star: false,
-                from_style: false,
-                span: oxc_span::Span::new(0, 15),
-                source_span: oxc_span::Span::default(),
-                statement_span: oxc_span::Span::default(),
-            },
+            info: ImportInfo::new(
+                spec.to_string(),
+                ImportedName::Named("default".to_string()),
+                format!("virtual_{index}"),
+            )
+            .with_spans(
+                oxc_span::Span::new(0, 15),
+                oxc_span::Span::default(),
+                oxc_span::Span::default(),
+            ),
             target: ResolveResult::Unresolvable(spec.to_string()),
         })
         .collect(),
@@ -842,45 +803,33 @@ fn unresolved_import_suppressed_by_generated_import_pattern() {
         re_exports: vec![],
         resolved_imports: vec![
             ResolvedImport {
-                info: ImportInfo {
-                    source: "./$types".to_string(),
-                    imported_name: ImportedName::Named("PageLoad".to_string()),
-                    local_name: "PageLoad".to_string(),
-                    is_type_only: true,
-                    is_type_only_star: false,
-                    from_style: false,
-                    span: oxc_span::Span::new(0, 40),
-                    source_span: oxc_span::Span::default(),
-                    statement_span: oxc_span::Span::default(),
-                },
+                info: ImportInfo::named("./$types".to_string(), "PageLoad".to_string())
+                    .with_spans(
+                        oxc_span::Span::new(0, 40),
+                        oxc_span::Span::default(),
+                        oxc_span::Span::default(),
+                    )
+                    .with_type_only(true),
                 target: ResolveResult::Unresolvable("./$types".to_string()),
             },
             ResolvedImport {
-                info: ImportInfo {
-                    source: "./$types.js".to_string(),
-                    imported_name: ImportedName::Named("PageLoad".to_string()),
-                    local_name: "PageLoad".to_string(),
-                    is_type_only: true,
-                    is_type_only_star: false,
-                    from_style: false,
-                    span: oxc_span::Span::new(50, 90),
-                    source_span: oxc_span::Span::default(),
-                    statement_span: oxc_span::Span::default(),
-                },
+                info: ImportInfo::named("./$types.js".to_string(), "PageLoad".to_string())
+                    .with_spans(
+                        oxc_span::Span::new(50, 90),
+                        oxc_span::Span::default(),
+                        oxc_span::Span::default(),
+                    )
+                    .with_type_only(true),
                 target: ResolveResult::Unresolvable("./$types.js".to_string()),
             },
             ResolvedImport {
-                info: ImportInfo {
-                    source: "./$types.ts".to_string(),
-                    imported_name: ImportedName::Named("PageLoad".to_string()),
-                    local_name: "PageLoad".to_string(),
-                    is_type_only: true,
-                    is_type_only_star: false,
-                    from_style: false,
-                    span: oxc_span::Span::new(100, 140),
-                    source_span: oxc_span::Span::default(),
-                    statement_span: oxc_span::Span::default(),
-                },
+                info: ImportInfo::named("./$types.ts".to_string(), "PageLoad".to_string())
+                    .with_spans(
+                        oxc_span::Span::new(100, 140),
+                        oxc_span::Span::default(),
+                        oxc_span::Span::default(),
+                    )
+                    .with_type_only(true),
                 target: ResolveResult::Unresolvable("./$types.ts".to_string()),
             },
         ],
@@ -933,45 +882,32 @@ fn unresolved_import_suppressed_by_generated_type_import_prefix() {
         re_exports: vec![],
         resolved_imports: vec![
             ResolvedImport {
-                info: ImportInfo {
-                    source: "./+types/root".to_string(),
-                    imported_name: ImportedName::Named("Route".to_string()),
-                    local_name: "Route".to_string(),
-                    is_type_only: true,
-                    is_type_only_star: false,
-                    from_style: false,
-                    span: oxc_span::Span::new(0, 45),
-                    source_span: oxc_span::Span::default(),
-                    statement_span: oxc_span::Span::default(),
-                },
+                info: ImportInfo::named("./+types/root".to_string(), "Route".to_string())
+                    .with_spans(
+                        oxc_span::Span::new(0, 45),
+                        oxc_span::Span::default(),
+                        oxc_span::Span::default(),
+                    )
+                    .with_type_only(true),
                 target: ResolveResult::Unresolvable("./+types/root".to_string()),
             },
             ResolvedImport {
-                info: ImportInfo {
-                    source: "./+types/runtime".to_string(),
-                    imported_name: ImportedName::Named("runtimeValue".to_string()),
-                    local_name: "runtimeValue".to_string(),
-                    is_type_only: false,
-                    is_type_only_star: false,
-                    from_style: false,
-                    span: oxc_span::Span::new(50, 100),
-                    source_span: oxc_span::Span::default(),
-                    statement_span: oxc_span::Span::default(),
-                },
+                info: ImportInfo::named("./+types/runtime".to_string(), "runtimeValue".to_string())
+                    .with_spans(
+                        oxc_span::Span::new(50, 100),
+                        oxc_span::Span::default(),
+                        oxc_span::Span::default(),
+                    ),
                 target: ResolveResult::Unresolvable("./+types/runtime".to_string()),
             },
             ResolvedImport {
-                info: ImportInfo {
-                    source: "./not-types/root".to_string(),
-                    imported_name: ImportedName::Named("Other".to_string()),
-                    local_name: "Other".to_string(),
-                    is_type_only: true,
-                    is_type_only_star: false,
-                    from_style: false,
-                    span: oxc_span::Span::new(105, 150),
-                    source_span: oxc_span::Span::default(),
-                    statement_span: oxc_span::Span::default(),
-                },
+                info: ImportInfo::named("./not-types/root".to_string(), "Other".to_string())
+                    .with_spans(
+                        oxc_span::Span::new(105, 150),
+                        oxc_span::Span::default(),
+                        oxc_span::Span::default(),
+                    )
+                    .with_type_only(true),
                 target: ResolveResult::Unresolvable("./not-types/root".to_string()),
             },
         ],
@@ -1029,17 +965,13 @@ fn generated_type_import_prefix_is_plugin_gated() {
         exports: vec![].into(),
         re_exports: vec![],
         resolved_imports: vec![ResolvedImport {
-            info: ImportInfo {
-                source: "./+types/root".to_string(),
-                imported_name: ImportedName::Named("Route".to_string()),
-                local_name: "Route".to_string(),
-                is_type_only: true,
-                is_type_only_star: false,
-                from_style: false,
-                span: oxc_span::Span::new(0, 45),
-                source_span: oxc_span::Span::default(),
-                statement_span: oxc_span::Span::default(),
-            },
+            info: ImportInfo::named("./+types/root".to_string(), "Route".to_string())
+                .with_spans(
+                    oxc_span::Span::new(0, 45),
+                    oxc_span::Span::default(),
+                    oxc_span::Span::default(),
+                )
+                .with_type_only(true),
             target: ResolveResult::Unresolvable("./+types/root".to_string()),
         }],
         resolved_dynamic_imports: vec![],
@@ -1088,17 +1020,11 @@ fn unresolved_import_suppressed_by_inline_comment() {
         exports: vec![].into(),
         re_exports: vec![],
         resolved_imports: vec![ResolvedImport {
-            info: ImportInfo {
-                source: "./broken".to_string(),
-                imported_name: ImportedName::Named("thing".to_string()),
-                local_name: "thing".to_string(),
-                is_type_only: false,
-                is_type_only_star: false,
-                from_style: false,
-                span: oxc_span::Span::new(0, 20),
-                source_span: oxc_span::Span::default(),
-                statement_span: oxc_span::Span::default(),
-            },
+            info: ImportInfo::named("./broken".to_string(), "thing".to_string()).with_spans(
+                oxc_span::Span::new(0, 20),
+                oxc_span::Span::default(),
+                oxc_span::Span::default(),
+            ),
             target: ResolveResult::Unresolvable("./broken".to_string()),
         }],
         resolved_dynamic_imports: vec![],
@@ -1157,17 +1083,16 @@ fn unresolved_dynamic_import_suppressed_by_inline_comment() {
         re_exports: vec![],
         resolved_imports: vec![],
         resolved_dynamic_imports: vec![ResolvedImport {
-            info: ImportInfo {
-                source: "./broken-dynamic".to_string(),
-                imported_name: ImportedName::SideEffect,
-                local_name: String::new(),
-                is_type_only: false,
-                is_type_only_star: false,
-                from_style: false,
-                span: oxc_span::Span::new(14, 40),
-                source_span: oxc_span::Span::default(),
-                statement_span: oxc_span::Span::default(),
-            },
+            info: ImportInfo::new(
+                "./broken-dynamic".to_string(),
+                ImportedName::SideEffect,
+                String::new(),
+            )
+            .with_spans(
+                oxc_span::Span::new(14, 40),
+                oxc_span::Span::default(),
+                oxc_span::Span::default(),
+            ),
             target: ResolveResult::Unresolvable("./broken-dynamic".to_string()),
         }],
         resolved_dynamic_patterns: vec![],
@@ -1226,17 +1151,11 @@ fn unresolved_import_file_level_suppression() {
         exports: vec![].into(),
         re_exports: vec![],
         resolved_imports: vec![ResolvedImport {
-            info: ImportInfo {
-                source: "./nonexistent".to_string(),
-                imported_name: ImportedName::Named("x".to_string()),
-                local_name: "x".to_string(),
-                is_type_only: false,
-                is_type_only_star: false,
-                from_style: false,
-                span: oxc_span::Span::new(0, 25),
-                source_span: oxc_span::Span::default(),
-                statement_span: oxc_span::Span::default(),
-            },
+            info: ImportInfo::named("./nonexistent".to_string(), "x".to_string()).with_spans(
+                oxc_span::Span::new(0, 25),
+                oxc_span::Span::default(),
+                oxc_span::Span::default(),
+            ),
             target: ResolveResult::Unresolvable("./nonexistent".to_string()),
         }],
         resolved_dynamic_imports: vec![],
@@ -1295,31 +1214,19 @@ fn resolved_import_not_reported_as_unresolved() {
         re_exports: vec![],
         resolved_imports: vec![
             ResolvedImport {
-                info: ImportInfo {
-                    source: "react".to_string(),
-                    imported_name: ImportedName::Named("useState".to_string()),
-                    local_name: "useState".to_string(),
-                    is_type_only: false,
-                    is_type_only_star: false,
-                    from_style: false,
-                    span: oxc_span::Span::new(0, 20),
-                    source_span: oxc_span::Span::default(),
-                    statement_span: oxc_span::Span::default(),
-                },
+                info: ImportInfo::named("react".to_string(), "useState".to_string()).with_spans(
+                    oxc_span::Span::new(0, 20),
+                    oxc_span::Span::default(),
+                    oxc_span::Span::default(),
+                ),
                 target: ResolveResult::NpmPackage("react".to_string()),
             },
             ResolvedImport {
-                info: ImportInfo {
-                    source: "./utils".to_string(),
-                    imported_name: ImportedName::Named("helper".to_string()),
-                    local_name: "helper".to_string(),
-                    is_type_only: false,
-                    is_type_only_star: false,
-                    from_style: false,
-                    span: oxc_span::Span::new(25, 50),
-                    source_span: oxc_span::Span::default(),
-                    statement_span: oxc_span::Span::default(),
-                },
+                info: ImportInfo::named("./utils".to_string(), "helper".to_string()).with_spans(
+                    oxc_span::Span::new(25, 50),
+                    oxc_span::Span::default(),
+                    oxc_span::Span::default(),
+                ),
                 target: ResolveResult::InternalModule(FileId(1)),
             },
         ],
@@ -1395,17 +1302,11 @@ fn unresolved_import_not_suppressed_by_wrong_kind() {
         exports: vec![].into(),
         re_exports: vec![],
         resolved_imports: vec![ResolvedImport {
-            info: ImportInfo {
-                source: "./broken".to_string(),
-                imported_name: ImportedName::Named("thing".to_string()),
-                local_name: "thing".to_string(),
-                is_type_only: false,
-                is_type_only_star: false,
-                from_style: false,
-                span: oxc_span::Span::new(0, 20),
-                source_span: oxc_span::Span::default(),
-                statement_span: oxc_span::Span::default(),
-            },
+            info: ImportInfo::named("./broken".to_string(), "thing".to_string()).with_spans(
+                oxc_span::Span::new(0, 20),
+                oxc_span::Span::default(),
+                oxc_span::Span::default(),
+            ),
             target: ResolveResult::Unresolvable("./broken".to_string()),
         }],
         resolved_dynamic_imports: vec![],

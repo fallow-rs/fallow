@@ -881,17 +881,17 @@ mod tests {
                     .filter(|(from, _, _)| *from == f.id.0 as usize)
                     .map(|&(_, to, is_type_only)| ResolvedImport {
                         target: ResolveResult::InternalModule(FileId(to as u32)),
-                        info: fallow_types::extract::ImportInfo {
-                            source: format!("./{}", file_names[to]),
-                            imported_name: fallow_types::extract::ImportedName::Default,
-                            local_name: "x".to_string(),
-                            is_type_only,
-                            is_type_only_star: false,
-                            from_style: false,
-                            span: oxc_span::Span::new(0, 10),
-                            source_span: oxc_span::Span::new(0, 10),
-                            statement_span: oxc_span::Span::default(),
-                        },
+                        info: fallow_types::extract::ImportInfo::new(
+                            format!("./{}", file_names[to]),
+                            fallow_types::extract::ImportedName::Default,
+                            "x".to_string(),
+                        )
+                        .with_spans(
+                            oxc_span::Span::new(0, 10),
+                            oxc_span::Span::new(0, 10),
+                            oxc_span::Span::default(),
+                        )
+                        .with_type_only(is_type_only),
                     })
                     .collect();
                 ResolvedModule {

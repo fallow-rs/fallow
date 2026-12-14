@@ -284,17 +284,17 @@ pub fn named_re_exports(graph: &RetainedModuleGraph) -> Vec<NamedReExport> {
             node.re_exports
                 .iter()
                 .filter(|edge| {
-                    edge.imported_name != "*"
-                        && edge.exported_name != "*"
-                        && !(edge.span.start == 0 && edge.span.end == 0)
+                    !(edge.imports_star()
+                        || edge.exports_star()
+                        || (edge.span.start == 0 && edge.span.end == 0))
                 })
                 .filter_map(|edge| {
                     let source = graph.module(edge.source_file)?;
                     Some(NamedReExport {
                         path: node.path.clone(),
-                        exported_name: edge.exported_name.clone(),
+                        exported_name: edge.exported_name(graph).to_owned(),
                         source_path: source.path.clone(),
-                        imported_name: edge.imported_name.clone(),
+                        imported_name: edge.imported_name(graph).to_owned(),
                     })
                 })
         })
@@ -1302,7 +1302,7 @@ mod tests {
         ResolveResult, ResolvedImport, ResolvedModule, ResolvedReplacedModuleTarget,
     };
     use fallow_types::discover::{DiscoveredFile, EntryPoint, EntryPointSource, FileId};
-    use fallow_types::extract::{ExportInfo, ExportName, ImportInfo, ImportedName, VisibilityTag};
+    use fallow_types::extract::{ExportInfo, ImportInfo, ImportedName};
     use std::path::PathBuf;
 
     fn import(target: FileId, imported_name: ImportedName) -> ResolvedImport {
@@ -1315,17 +1315,12 @@ mod tests {
         commonjs: bool,
     ) -> ResolvedImport {
         ResolvedImport {
-            info: ImportInfo {
-                source: "./target".to_string(),
-                imported_name,
-                local_name: "target".to_string(),
-                is_type_only: false,
-                is_type_only_star: false,
-                from_style: false,
-                span: oxc_span::Span::new(0, 10),
-                source_span: oxc_span::Span::default(),
-                statement_span: oxc_span::Span::default(),
-            },
+            info: ImportInfo::new("./target".to_string(), imported_name, "target".to_string())
+                .with_spans(
+                    oxc_span::Span::new(0, 10),
+                    oxc_span::Span::default(),
+                    oxc_span::Span::default(),
+                ),
             target: if commonjs {
                 ResolveResult::CommonJsInternalModule(target)
             } else {
@@ -1335,19 +1330,11 @@ mod tests {
     }
 
     fn value_export(name: &str, span_start: u32) -> ExportInfo {
-        ExportInfo {
-            name: ExportName::Named(name.to_string()),
-            local_name: Some(name.to_string()),
-            is_type_only: false,
-            visibility: VisibilityTag::None,
-            expected_unused_reason: None,
-            span: oxc_span::Span::new(span_start, span_start + 10),
-            members: Vec::new(),
-            is_side_effect_used: false,
-            super_class: None,
-            deprecated: false,
-            deprecated_reason: None,
-        }
+        ExportInfo::named(
+            name.to_string(),
+            false,
+            oxc_span::Span::new(span_start, span_start + 10),
+        )
     }
 
     fn mixed_root_graph(unmasked_root_imports_export: bool) -> RetainedModuleGraph {

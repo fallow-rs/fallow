@@ -261,7 +261,7 @@ impl ModuleInfo {
         self.referenced_import_bindings = self
             .imports
             .iter()
-            .map(|import| import.local_name.clone())
+            .map(|import| import.local_name().to_owned())
             .filter(|name| !name.is_empty() && !self.unused_import_bindings.contains(name))
             .collect();
         self.referenced_import_bindings.sort_unstable();
@@ -500,42 +500,9 @@ impl VisibilityTag {
     }
 }
 
-/// An export declaration.
-#[derive(Debug, Clone, serde::Serialize)]
-pub struct ExportInfo {
-    /// The exported name (named or default).
-    pub name: ExportName,
-    /// The local binding name, if different from the exported name.
-    pub local_name: Option<String>,
-    /// Whether this is a type-only export (`export type`).
-    pub is_type_only: bool,
-    /// Whether this export is registered through a runtime side effect at module load time.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub is_side_effect_used: bool,
-    /// Visibility tag from JSDoc/TSDoc comment.
-    #[serde(default, skip_serializing_if = "VisibilityTag::is_none")]
-    pub visibility: VisibilityTag,
-    /// Human-authored reason on `@expected-unused -- <reason>`, when present.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub expected_unused_reason: Option<String>,
-    /// Whether the leading JSDoc carries a `@deprecated` tag. Orthogonal to
-    /// `visibility`: `@public @deprecated` is a normal combination.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub deprecated: bool,
-    /// Plain-text `@deprecated` message, capped at
-    /// `DEPRECATED_REASON_MAX_CHARS` characters. `None` for a bare tag.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub deprecated_reason: Option<Box<str>>,
-    /// Source span of the export declaration.
-    #[serde(serialize_with = "serialize_span")]
-    pub span: Span,
-    /// Members of this export (for enums, classes, and namespaces).
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub members: Vec<MemberInfo>,
-    /// The local name of the parent class from `extends` clause, if any.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub super_class: Option<String>,
-}
+#[path = "extract_export.rs"]
+mod export;
+pub use export::ExportInfo;
 
 #[path = "extract_class_heritage.rs"]
 mod class_heritage;
@@ -933,46 +900,15 @@ impl std::fmt::Display for ExportName {
     }
 }
 
-/// An import declaration.
-#[derive(Debug, Clone)]
-pub struct ImportInfo {
-    /// The import specifier (e.g., `./utils` or `react`).
-    pub source: String,
-    /// How the symbol is imported (named, default, namespace, or side-effect).
-    pub imported_name: ImportedName,
-    /// The local binding name in the importing module.
-    pub local_name: String,
-    /// Whether this is a type-only import (`import type`).
-    pub is_type_only: bool,
-    /// Whether this whole-module import forwards type meanings only.
-    ///
-    /// Set for `export type *` and `export type * as ns` inside a
-    /// `declare module '...'` body (issue #2375). Those forms record the same
-    /// bindingless whole-module shape the plain ambient star records
-    /// (issue #2357), but the star they stand for erases every value meaning,
-    /// so the graph credits the target's star surface in the type namespace
-    /// alone. Every other import leaves this false: `is_type_only` already
-    /// decides their namespace on its own.
-    pub is_type_only_star: bool,
-    /// Whether this import originated from a CSS-context.
-    pub from_style: bool,
-    /// Source span of the import declaration.
-    pub span: Span,
-    /// Span of the source string literal used by the LSP to highlight the specifier.
-    pub source_span: Span,
-    /// Span of the whole import statement. A multi-binding statement yields
-    /// one `ImportInfo` per binding, each with a per-binding `span`. Findings
-    /// on the import anchor on this span, so a suppression comment above the
-    /// statement covers them. Empty (`start == end`) for synthesized imports
-    /// that have no owning statement.
-    pub statement_span: Span,
-}
+#[path = "extract_import.rs"]
+mod import;
+pub use import::ImportInfo;
 
 /// How a symbol is imported.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-pub enum ImportedName {
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub enum ImportedName<S = String> {
     /// A named import (e.g., `import { foo }`).
-    Named(String),
+    Named(S),
     /// A default import (e.g., `import React`).
     Default,
     /// A namespace import (e.g., `import * as utils`).
@@ -982,9 +918,9 @@ pub enum ImportedName {
 }
 
 #[cfg(target_pointer_width = "64")]
-const _: () = assert!(std::mem::size_of::<ExportInfo>() == 152);
+const _: () = assert!(std::mem::size_of::<ExportInfo>() == 48);
 #[cfg(target_pointer_width = "64")]
-const _: () = assert!(std::mem::size_of::<ImportInfo>() == 104);
+const _: () = assert!(std::mem::size_of::<ImportInfo>() == 72);
 #[cfg(target_pointer_width = "64")]
 const _: () = assert!(std::mem::size_of::<ExportName>() == 24);
 #[cfg(target_pointer_width = "64")]

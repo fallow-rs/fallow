@@ -164,13 +164,13 @@ fn group_module_exports(module: &ResolvedModule) -> Vec<(BindingKey, Vec<AliasEn
             continue;
         }
         let export_name = export.name.to_string();
-        let name = match (&export.local_name, &export.name) {
-            (Some(local), _) => local.clone(),
+        let name = match (export.local_name(), &export.name) {
+            (Some(local), _) => local.to_owned(),
             (None, ExportName::Named(name)) => name.clone(),
             // An anonymous `export default <expression>` has no binding.
             (None, ExportName::Default) => continue,
         };
-        let is_type_only = export.is_type_only || type_only_declarations.contains(name.as_str());
+        let is_type_only = export.is_type_only() || type_only_declarations.contains(name.as_str());
         push(
             BindingKey::Local { name, is_type_only },
             export_name,
@@ -221,13 +221,13 @@ fn type_only_declaration_names(module: &ResolvedModule) -> FxHashSet<&str> {
             continue;
         };
         if export
-            .local_name
+            .local_name()
             .as_ref()
             .is_some_and(|local| local != name)
         {
             continue;
         }
-        if export.is_type_only {
+        if export.is_type_only() {
             type_names.insert(name.as_str());
         } else {
             value_names.insert(name.as_str());

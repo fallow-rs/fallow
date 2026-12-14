@@ -71,21 +71,21 @@ pub fn collect(
     let mut seen_roots: FxHashSet<SymbolId> = FxHashSet::default();
 
     for import in imports {
-        if import.local_name.is_empty() {
+        if import.local_name().is_empty() {
             continue;
         }
         let Some(symbol) =
-            scoping.get_binding(root_scope, oxc_str::Ident::from(import.local_name.as_str()))
+            scoping.get_binding(root_scope, oxc_str::Ident::from(import.local_name()))
         else {
             continue;
         };
         if seen_roots.insert(symbol) {
             // `import * as X; export { X }` hands the whole module on. The
             // member pass does not follow that re-export, so it is an escape.
-            let re_export_escapes = matches!(import.imported_name, ImportedName::Namespace);
+            let re_export_escapes = matches!(import.imported_name(), ImportedName::Namespace);
             let root = Root {
                 symbol,
-                object: &import.local_name,
+                object: import.local_name(),
                 prefix: String::new(),
                 re_export_escapes,
                 is_alias: false,
@@ -96,21 +96,21 @@ pub fn collect(
 
     if imports
         .iter()
-        .any(|import| import.local_name.is_empty() && import.is_type_only)
+        .any(|import| import.local_name().is_empty() && import.is_type_only)
     {
         record_import_type_uses(nodes, &mut uses.chains);
     }
 
     for export in exports {
         let is_namespace = export
-            .members
+            .members()
             .iter()
             .any(|member| member.kind == MemberKind::NamespaceMember);
         // An enum or a class that the module declares can escape in the
         // same module (`takesEnum(Shape)`, `register(Adapter)`), as an
         // imported one can. A class can also have a member read through
         // `Class.prototype.member`.
-        let has_value_members = export.members.iter().any(|member| {
+        let has_value_members = export.members().iter().any(|member| {
             matches!(
                 member.kind,
                 MemberKind::EnumMember | MemberKind::ClassMethod | MemberKind::ClassProperty
@@ -119,7 +119,7 @@ pub fn collect(
         if !is_namespace && !has_value_members {
             continue;
         }
-        let Some(local) = export.local_name.as_deref() else {
+        let Some(local) = export.local_name() else {
             continue;
         };
         let Some(symbol) = scoping.get_binding(root_scope, oxc_str::Ident::from(local)) else {
@@ -227,7 +227,7 @@ fn holder_export_names(exports: &[ExportInfo], holder: Option<&str>) -> Vec<Stri
     };
     exports
         .iter()
-        .filter(|export| export.local_name.as_deref() == Some(local))
+        .filter(|export| export.local_name() == Some(local))
         .map(|export| export.name.to_string())
         .collect()
 }
@@ -626,7 +626,7 @@ fn record_body_references(
     let scoping = semantic.scoping();
     let nodes = semantic.nodes();
     let unresolved = scoping.root_unresolved_references();
-    for member in &export.members {
+    for member in export.members() {
         if member.kind != MemberKind::NamespaceMember {
             continue;
         }

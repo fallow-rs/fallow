@@ -65,7 +65,7 @@ pub(super) fn credit_external_override_members(
     for resolved in resolved_modules {
         if !resolved.exports.iter().any(|export| {
             export
-                .members
+                .members()
                 .iter()
                 .any(|member| member.override_base.is_some())
         }) {
@@ -74,7 +74,7 @@ pub(super) fn credit_external_override_members(
         let names = ModuleNames::new(resolved, module_by_id.get(&resolved.file_id).copied());
         for export in resolved.exports.iter() {
             let credited: Vec<String> = export
-                .members
+                .members()
                 .iter()
                 .filter(|member| {
                     matches!(
@@ -137,14 +137,14 @@ impl<'a> ModuleNames<'a> {
         for import in &resolved.resolved_imports {
             let external = is_external_target(&import.target, &import.info.source);
             external_by_local
-                .entry(import.info.local_name.as_str())
+                .entry(import.info.local_name())
                 .and_modify(|all_external| *all_external &= external)
                 .or_insert(external);
         }
         let declared = resolved
             .exports
             .iter()
-            .filter_map(|export| export.local_name.as_deref())
+            .filter_map(|export| export.local_name())
             .chain(
                 module
                     .into_iter()

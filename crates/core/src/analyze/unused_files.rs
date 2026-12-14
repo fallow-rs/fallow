@@ -127,7 +127,7 @@ fn is_barrel_with_reachable_sources(
 mod tests {
     use super::*;
     use crate::discover::{DiscoveredFile, EntryPoint, EntryPointSource};
-    use crate::extract::{ExportInfo, ExportName, ImportInfo, ImportedName, VisibilityTag};
+    use crate::extract::{ExportInfo, ExportName, ImportInfo};
     use crate::graph::ModuleGraph;
     use crate::resolve::{ResolveResult, ResolvedImport, ResolvedModule};
     use crate::suppress::Suppression;
@@ -220,34 +220,20 @@ mod tests {
                 ..Default::default()
             })
             .collect();
-        resolved_modules[1].exports = vec![ExportInfo {
-            name: ExportName::Named("helper".to_string()),
-            local_name: None,
-            is_type_only: false,
-            is_side_effect_used: false,
-            visibility: VisibilityTag::None,
-            expected_unused_reason: None,
-            span: Span::new(0, 10),
-            members: vec![],
-            super_class: None,
-            deprecated: false,
-            deprecated_reason: None,
-        }]
+        resolved_modules[1].exports = vec![ExportInfo::new(
+            ExportName::Named("helper".to_string()),
+            false,
+            Span::new(0, 10),
+        )]
         .into();
         resolved_modules[from as usize]
             .resolved_imports
             .push(ResolvedImport {
-                info: ImportInfo {
-                    source: "./helper".to_string(),
-                    imported_name: ImportedName::Named("helper".to_string()),
-                    local_name: "helper".to_string(),
-                    is_type_only: false,
-                    is_type_only_star: false,
-                    from_style: false,
-                    span: Span::new(0, 10),
-                    source_span: Span::default(),
-                    statement_span: oxc_span::Span::default(),
-                },
+                info: ImportInfo::named("./helper".to_string(), "helper".to_string()).with_spans(
+                    Span::new(0, 10),
+                    Span::default(),
+                    oxc_span::Span::default(),
+                ),
                 target: ResolveResult::InternalModule(FileId(1)),
             });
 
@@ -426,7 +412,7 @@ mod tests {
 mod barrel_tests {
     use super::is_barrel_with_reachable_sources;
     use crate::discover::{DiscoveredFile, EntryPoint, EntryPointSource, FileId};
-    use crate::graph::{ExportSymbol, ModuleGraph, ReExportEdge};
+    use crate::graph::{ExportSymbol, ModuleGraph};
     use crate::resolve::ResolvedModule;
 
     #[expect(
@@ -501,13 +487,14 @@ mod barrel_tests {
             ("/src/utils.ts", false),
         ]);
         graph.modules_mut()[2].set_reachable(true);
-        graph.modules_mut()[1].re_exports = vec![ReExportEdge {
-            source_file: FileId(2),
-            imported_name: "helper".to_string(),
-            exported_name: "helper".to_string(),
-            is_type_only: false,
-            span: oxc_span::Span::default(),
-        }];
+        graph.modules_mut()[1].re_exports.clear();
+        graph.add_test_re_export(
+            1,
+            FileId(2),
+            ("helper", "helper"),
+            false,
+            oxc_span::Span::default(),
+        );
         graph.modules_mut()[1].exports = vec![ExportSymbol::new(
             crate::extract::ExportName::Named("localFn".to_string()),
             false,
@@ -528,13 +515,14 @@ mod barrel_tests {
             ("/src/utils.ts", false),
         ]);
         graph.modules_mut()[2].set_reachable(true);
-        graph.modules_mut()[1].re_exports = vec![ReExportEdge {
-            source_file: FileId(2),
-            imported_name: "helper".to_string(),
-            exported_name: "helper".to_string(),
-            is_type_only: false,
-            span: oxc_span::Span::default(),
-        }];
+        graph.modules_mut()[1].re_exports.clear();
+        graph.add_test_re_export(
+            1,
+            FileId(2),
+            ("helper", "helper"),
+            false,
+            oxc_span::Span::default(),
+        );
         graph.modules_mut()[1].set_cjs_exports(true);
         assert!(!is_barrel_with_reachable_sources(
             &graph.modules()[1],
@@ -551,13 +539,14 @@ mod barrel_tests {
             ("/src/utils.ts", false),
         ]);
         graph.modules_mut()[2].set_reachable(true);
-        graph.modules_mut()[1].re_exports = vec![ReExportEdge {
-            source_file: FileId(2),
-            imported_name: "helper".to_string(),
-            exported_name: "helper".to_string(),
-            is_type_only: false,
-            span: oxc_span::Span::default(),
-        }];
+        graph.modules_mut()[1].re_exports.clear();
+        graph.add_test_re_export(
+            1,
+            FileId(2),
+            ("helper", "helper"),
+            false,
+            oxc_span::Span::default(),
+        );
         graph.modules_mut()[1].exports = vec![ExportSymbol::new(
             crate::extract::ExportName::Named("helper".to_string()),
             false,
@@ -577,13 +566,14 @@ mod barrel_tests {
             ("/src/index.ts", false),
             ("/src/utils.ts", false),
         ]);
-        graph.modules_mut()[1].re_exports = vec![ReExportEdge {
-            source_file: FileId(2),
-            imported_name: "helper".to_string(),
-            exported_name: "helper".to_string(),
-            is_type_only: false,
-            span: oxc_span::Span::default(),
-        }];
+        graph.modules_mut()[1].re_exports.clear();
+        graph.add_test_re_export(
+            1,
+            FileId(2),
+            ("helper", "helper"),
+            false,
+            oxc_span::Span::default(),
+        );
         assert!(!is_barrel_with_reachable_sources(
             &graph.modules()[1],
             &graph
@@ -594,13 +584,14 @@ mod barrel_tests {
     #[test]
     fn barrel_out_of_bounds_source_returns_false() {
         let mut graph = build_graph(&[("/src/entry.ts", true), ("/src/index.ts", false)]);
-        graph.modules_mut()[1].re_exports = vec![ReExportEdge {
-            source_file: FileId(999), // out of bounds
-            imported_name: "helper".to_string(),
-            exported_name: "helper".to_string(),
-            is_type_only: false,
-            span: oxc_span::Span::default(),
-        }];
+        graph.modules_mut()[1].re_exports.clear();
+        graph.add_test_re_export(
+            1,
+            FileId(999),
+            ("helper", "helper"),
+            false,
+            oxc_span::Span::default(),
+        );
         assert!(!is_barrel_with_reachable_sources(
             &graph.modules()[1],
             &graph

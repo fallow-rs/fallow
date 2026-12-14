@@ -225,7 +225,7 @@ fn matchers_for_module<'a>(
 }
 
 fn local_export_binding_name(export: &ExportInfo) -> Option<&str> {
-    export.local_name.as_deref().or(match &export.name {
+    export.local_name().or(match &export.name {
         ExportName::Named(name) => Some(name.as_str()),
         ExportName::Default => None,
     })
@@ -620,7 +620,7 @@ fn find_unused_exports_for_module(
     let re_export_names: FxHashSet<&str> = module
         .re_exports
         .iter()
-        .map(|re| re.exported_name.as_str())
+        .map(|re| re.exported_name(ctx.graph))
         .collect();
 
     let config_credited_exports =
@@ -1061,10 +1061,7 @@ fn collect_module_private_type_leaks(
     for export in module_info.exports.iter() {
         match &export.name {
             ExportName::Named(exported_name) => {
-                let local = export
-                    .local_name
-                    .as_deref()
-                    .unwrap_or(exported_name.as_str());
+                let local = export.local_name().unwrap_or(exported_name.as_str());
                 exported_names.insert(local);
             }
             ExportName::Default => {
@@ -1141,7 +1138,7 @@ fn collect_dynamic_reexport_sources(
                 continue;
             };
 
-            let ImportedName::Named(name) = &dynamic_import.info.imported_name else {
+            let ImportedName::Named(name) = dynamic_import.info.imported_name() else {
                 continue;
             };
             if !wrapper_exports
@@ -1158,7 +1155,7 @@ fn collect_dynamic_reexport_sources(
             re_export_sources
                 .entry(wrapper_idx)
                 .or_default()
-                .entry(name.clone())
+                .entry(name.to_owned())
                 .or_default()
                 .insert(source_idx);
         }

@@ -91,7 +91,7 @@ impl ModuleInfoExtractor {
     fn remap_graph_spans(&mut self, remap: &mut impl FnMut(Span) -> Span) {
         for export in &mut self.exports {
             export.span = remap(export.span);
-            for member in &mut export.members {
+            for member in export.members_mut() {
                 member.span = remap(member.span);
             }
         }

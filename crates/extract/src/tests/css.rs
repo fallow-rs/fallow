@@ -101,7 +101,7 @@ fn extracts_css_import_quoted() {
     let info = parse_css(r#"@import "./reset.css";"#, "styles.css");
     assert_eq!(info.imports.len(), 1);
     assert_eq!(info.imports[0].source, "./reset.css");
-    assert_eq!(info.imports[0].imported_name, ImportedName::SideEffect);
+    assert_eq!(info.imports[0].imported_name(), ImportedName::SideEffect);
 }
 
 #[test]
@@ -244,7 +244,7 @@ fn css_plugin_directive_tracks_relative_plugin_file() {
     let info = parse_css(r#"@plugin "./tailwind-plugin.js";"#, "styles.css");
     assert_eq!(info.imports.len(), 1);
     assert_eq!(info.imports[0].source, "./tailwind-plugin.js");
-    assert_eq!(info.imports[0].imported_name, ImportedName::Default);
+    assert_eq!(info.imports[0].imported_name(), ImportedName::Default);
 }
 
 #[test]

@@ -331,17 +331,11 @@ mod tests {
         ];
         let mut entry_mod = ModuleInfo::empty(FileId(0));
         for specifier in ["./helper", "./data.json", "./missing"] {
-            entry_mod.imports.push(ImportInfo {
-                source: specifier.to_string(),
-                imported_name: ImportedName::SideEffect,
-                local_name: String::new(),
-                is_type_only: false,
-                is_type_only_star: false,
-                from_style: false,
-                span: oxc_span::Span::default(),
-                source_span: oxc_span::Span::default(),
-                statement_span: oxc_span::Span::default(),
-            });
+            entry_mod.imports.push(ImportInfo::new(
+                specifier.to_string(),
+                ImportedName::SideEffect,
+                String::new(),
+            ));
         }
         let modules = vec![entry_mod, ModuleInfo::empty(FileId(1))];
         let run = |discovered_symlinks: &fallow_types::discover::DiscoveredSymlinks,
@@ -404,17 +398,11 @@ mod tests {
 
         let files = discovered(&[entry, other, link.clone()]);
         let mut entry_mod = ModuleInfo::empty(FileId(0));
-        entry_mod.imports.push(ImportInfo {
-            source: "./linked".to_string(),
-            imported_name: ImportedName::SideEffect,
-            local_name: String::new(),
-            is_type_only: false,
-            is_type_only_star: false,
-            from_style: false,
-            span: oxc_span::Span::default(),
-            source_span: oxc_span::Span::default(),
-            statement_span: oxc_span::Span::default(),
-        });
+        entry_mod.imports.push(ImportInfo::new(
+            "./linked".to_string(),
+            ImportedName::SideEffect,
+            String::new(),
+        ));
         let modules = vec![
             entry_mod,
             ModuleInfo::empty(FileId(1)),

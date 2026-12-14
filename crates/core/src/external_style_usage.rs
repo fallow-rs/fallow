@@ -4,7 +4,6 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use fallow_config::{PackageJson, ResolvedConfig, WorkspaceInfo};
 use fallow_types::discover::{DiscoveredFile, FileId};
-use oxc_span::Span;
 
 use crate::extract::{ImportInfo, ImportedName, parse_from_content};
 use crate::plugins::AggregatedPluginResult;
@@ -127,17 +126,11 @@ fn declared_packages_for_module<'a>(
 
 fn synthetic_package_import(package_name: String) -> ResolvedImport {
     ResolvedImport {
-        info: ImportInfo {
-            source: package_name.clone(),
-            imported_name: ImportedName::SideEffect,
-            local_name: String::new(),
-            is_type_only: false,
-            is_type_only_star: false,
-            from_style: false,
-            span: Span::default(),
-            source_span: Span::default(),
-            statement_span: oxc_span::Span::default(),
-        },
+        info: ImportInfo::new(
+            package_name.clone(),
+            ImportedName::SideEffect,
+            String::new(),
+        ),
         target: ResolveResult::NpmPackage(package_name),
     }
 }

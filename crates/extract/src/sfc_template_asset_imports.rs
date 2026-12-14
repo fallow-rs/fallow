@@ -14,17 +14,13 @@ pub(super) fn append_template_asset_imports(
     combined: &mut ModuleInfo,
 ) {
     for (specifier, span) in collect_template_asset_refs(source) {
-        combined.imports.push(ImportInfo {
-            source: specifier,
-            imported_name: ImportedName::SideEffect,
-            local_name: String::new(),
-            is_type_only: false,
-            is_type_only_star: false,
-            from_style: false,
-            span,
-            source_span: span,
-            statement_span: oxc_span::Span::default(),
-        });
+        combined.imports.push(
+            ImportInfo::new(specifier, ImportedName::SideEffect, String::new()).with_spans(
+                span,
+                span,
+                oxc_span::Span::default(),
+            ),
+        );
     }
     let urls =
         crate::html::runtime_stylesheet_urls_of_links(html_template_assets, &combined.imports);

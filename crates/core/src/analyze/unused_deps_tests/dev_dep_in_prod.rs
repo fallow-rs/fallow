@@ -22,17 +22,13 @@ fn graph_with_import_from(
         exports: vec![].into(),
         re_exports: vec![],
         resolved_imports: vec![ResolvedImport {
-            info: ImportInfo {
-                source: package.to_string(),
-                imported_name: ImportedName::Named("thing".to_string()),
-                local_name: "thing".to_string(),
-                is_type_only,
-                is_type_only_star: false,
-                from_style: false,
-                span: oxc_span::Span::new(0, 20),
-                source_span: oxc_span::Span::default(),
-                statement_span: oxc_span::Span::default(),
-            },
+            info: ImportInfo::named(package.to_string(), "thing".to_string())
+                .with_spans(
+                    oxc_span::Span::new(0, 20),
+                    oxc_span::Span::default(),
+                    oxc_span::Span::default(),
+                )
+                .with_type_only(is_type_only),
             target: ResolveResult::NpmPackage(package.to_string()),
         }],
         resolved_dynamic_imports: vec![],
@@ -262,17 +258,11 @@ fn dev_dep_not_flagged_when_importing_file_is_unreachable() {
             exports: vec![].into(),
             re_exports: vec![],
             resolved_imports: vec![ResolvedImport {
-                info: ImportInfo {
-                    source: "enquirer".to_string(),
-                    imported_name: ImportedName::Named("prompt".to_string()),
-                    local_name: "prompt".to_string(),
-                    is_type_only: false,
-                    is_type_only_star: false,
-                    from_style: false,
-                    span: oxc_span::Span::new(0, 20),
-                    source_span: oxc_span::Span::default(),
-                    statement_span: oxc_span::Span::default(),
-                },
+                info: ImportInfo::named("enquirer".to_string(), "prompt".to_string()).with_spans(
+                    oxc_span::Span::new(0, 20),
+                    oxc_span::Span::default(),
+                    oxc_span::Span::default(),
+                ),
                 target: ResolveResult::NpmPackage("enquirer".to_string()),
             }],
             resolved_dynamic_imports: vec![],

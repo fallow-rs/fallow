@@ -226,10 +226,10 @@ fn virtual_module_reads<'a>(
         let Some(virtual_module) = auto_import_virtual_module(&import.info.source) else {
             continue;
         };
-        match &import.info.imported_name {
-            ImportedName::Named(name) => reads.names.push(name.as_str()),
+        match import.info.imported_name() {
+            ImportedName::Named(name) => reads.names.push(name),
             ImportedName::Namespace => {
-                read_namespace(module, &import.info.local_name, virtual_module, &mut reads);
+                read_namespace(module, import.info.local_name(), virtual_module, &mut reads);
             }
             ImportedName::Default | ImportedName::SideEffect => {}
         }
@@ -284,7 +284,7 @@ fn read_namespace<'a>(
         || module
             .exports
             .iter()
-            .any(|export| export.local_name.as_deref() == Some(local));
+            .any(|export| export.local_name() == Some(local));
     if whole || !accessed {
         reads.unreadable.push(UnreadableAutoImportRead {
             file_id: module.file_id,
@@ -316,13 +316,13 @@ fn forwarded_reads<'a>(
             .chain(&importer.resolved_dynamic_imports)
             .filter(|import| imports_file(import, forwarder.file_id));
         for import in edges {
-            match &import.info.imported_name {
-                ImportedName::Named(name) => reads.names.push(name.as_str()),
+            match import.info.imported_name() {
+                ImportedName::Named(name) => reads.names.push(name),
                 ImportedName::Namespace => {
                     let mut importer_reads = VirtualModuleReads::default();
                     read_namespace(
                         importer,
-                        &import.info.local_name,
+                        import.info.local_name(),
                         virtual_module,
                         &mut importer_reads,
                     );

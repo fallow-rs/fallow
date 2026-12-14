@@ -301,7 +301,8 @@ impl SearchTarget {
             self.exposures
                 .get(&re_export.source_file)
                 .is_some_and(|names| {
-                    re_export.imported_name == "*" || names.contains(&re_export.imported_name)
+                    let imported = re_export.imported_name(graph);
+                    re_export.imports_star() || names.iter().any(|name| name == imported)
                 })
         };
         module

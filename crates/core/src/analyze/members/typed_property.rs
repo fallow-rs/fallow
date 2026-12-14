@@ -36,7 +36,7 @@ fn typed_property_declaring_sites<'a>(
             .exports
             .iter()
             .find(|export| export.name.matches_str(origin.export_name.as_str()))
-            .and_then(|export| export.local_name.as_deref())
+            .and_then(|export| export.local_name())
             .unwrap_or(origin.export_name.as_str());
         if module_declares_typed_properties(origin_module, class_heritage_by_file, declared_name) {
             sites.push((*origin_module, declared_name.to_string()));

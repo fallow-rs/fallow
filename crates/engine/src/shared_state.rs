@@ -166,8 +166,8 @@ fn imported_write(
         return None;
     }
     let target = import.target.internal_file_id()?;
-    let (name, property) = match &import.info.imported_name {
-        ImportedName::Named(name) => (name.as_str(), fact.path.as_slice()),
+    let (name, property) = match import.info.imported_name() {
+        ImportedName::Named(name) => (name, fact.path.as_slice()),
         ImportedName::Default => ("default", fact.path.as_slice()),
         ImportedName::Namespace if fact.path.len() > 1 => (fact.path[0].as_str(), &fact.path[1..]),
         _ => return None,

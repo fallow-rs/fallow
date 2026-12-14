@@ -267,7 +267,7 @@ mod tests {
     use super::*;
     use crate::resolve::{ResolveResult, ResolvedImport, ResolvedModule};
     use fallow_types::discover::{DiscoveredFile, EntryPoint, EntryPointSource};
-    use fallow_types::extract::{ExportInfo, ExportName, ImportInfo, ImportedName, VisibilityTag};
+    use fallow_types::extract::{ExportInfo, ImportInfo};
     use std::path::PathBuf;
 
     fn module_path(id: u32) -> PathBuf {
@@ -276,35 +276,19 @@ mod tests {
 
     fn import(target: u32, span_start: u32, type_only: bool) -> ResolvedImport {
         ResolvedImport {
-            info: ImportInfo {
-                source: format!("./m{target}"),
-                imported_name: ImportedName::Named("value".to_string()),
-                local_name: "value".to_string(),
-                is_type_only: type_only,
-                is_type_only_star: false,
-                from_style: false,
-                span: oxc_span::Span::new(span_start, span_start + 10),
-                source_span: oxc_span::Span::default(),
-                statement_span: oxc_span::Span::default(),
-            },
+            info: ImportInfo::named(format!("./m{target}"), "value".to_string())
+                .with_spans(
+                    oxc_span::Span::new(span_start, span_start + 10),
+                    oxc_span::Span::default(),
+                    oxc_span::Span::default(),
+                )
+                .with_type_only(type_only),
             target: ResolveResult::InternalModule(FileId(target)),
         }
     }
 
     fn value_export() -> ExportInfo {
-        ExportInfo {
-            name: ExportName::Named("value".to_string()),
-            local_name: Some("value".to_string()),
-            is_type_only: false,
-            visibility: VisibilityTag::None,
-            expected_unused_reason: None,
-            span: oxc_span::Span::new(0, 20),
-            members: vec![],
-            is_side_effect_used: false,
-            super_class: None,
-            deprecated: false,
-            deprecated_reason: None,
-        }
+        ExportInfo::named("value".to_string(), false, oxc_span::Span::new(0, 20))
     }
 
     /// Build a graph from `(source, targets)` pairs. Every edge carries one

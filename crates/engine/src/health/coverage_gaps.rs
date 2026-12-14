@@ -74,7 +74,7 @@ fn declares_only_types(graph: &ModuleGraph, node: &ModuleNode, module: &ModuleIn
         && node
             .re_exports
             .iter()
-            .all(|re_export| re_export.is_type_only || re_export.exported_name != "*")
+            .all(|re_export| re_export.is_type_only || !re_export.exports_star())
         && !module.has_cjs_exports
         && !module
             .semantic_facts
@@ -86,7 +86,7 @@ fn declares_only_types(graph: &ModuleGraph, node: &ModuleNode, module: &ModuleIn
         && module
             .imports
             .iter()
-            .all(|import| !matches!(import.imported_name, ImportedName::SideEffect))
+            .all(|import| !matches!(import.imported_name(), ImportedName::SideEffect))
 }
 
 /// Whether an export can carry runtime code.

@@ -53,7 +53,7 @@ fn collect_store_auto_imports(root: &Path, dir: &Path, rules: &mut Vec<AutoImpor
         };
         let module = fallow_extract::parse_source_to_module(FileId(0), &path, &source, 0, false);
         for export in module.exports.iter() {
-            if export.is_type_only {
+            if export.is_type_only() {
                 continue;
             }
             if let ExportName::Named(name) = &export.name

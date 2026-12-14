@@ -174,17 +174,17 @@ pub(super) fn build_graph_with_npm_import_sources(
         .iter()
         .enumerate()
         .map(|(i, (source, package_name, is_type_only))| ResolvedImport {
-            info: ImportInfo {
-                source: source.to_string(),
-                imported_name: ImportedName::Named("default".to_string()),
-                local_name: format!("import_{i}"),
-                is_type_only: *is_type_only,
-                is_type_only_star: false,
-                from_style: false,
-                span: oxc_span::Span::new((i * 20) as u32, (i * 20 + 15) as u32),
-                source_span: oxc_span::Span::default(),
-                statement_span: oxc_span::Span::default(),
-            },
+            info: ImportInfo::new(
+                source.to_string(),
+                ImportedName::Named("default".to_string()),
+                format!("import_{i}"),
+            )
+            .with_spans(
+                oxc_span::Span::new((i * 20) as u32, (i * 20 + 15) as u32),
+                oxc_span::Span::default(),
+                oxc_span::Span::default(),
+            )
+            .with_type_only(*is_type_only),
             target: ResolveResult::NpmPackage(package_name.to_string()),
         })
         .collect();

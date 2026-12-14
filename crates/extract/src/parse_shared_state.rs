@@ -191,8 +191,8 @@ pub(super) fn collect_binding_reference_usage<'a>(
     let mut usage: rustc_hash::FxHashMap<&'a str, BindingReferenceFlags> =
         rustc_hash::FxHashMap::default();
     for import in imports {
-        if !import.local_name.is_empty() {
-            usage.entry(import.local_name.as_str()).or_default();
+        if !import.local_name().is_empty() {
+            usage.entry(import.local_name()).or_default();
         }
     }
     for local_name in require_namespace_bindings {
@@ -344,7 +344,7 @@ pub(super) fn local_callee_use_sites(
     let value_imports: rustc_hash::FxHashSet<&str> = imports
         .iter()
         .filter(|import| !import.is_type_only)
-        .map(|import| import.local_name.as_str())
+        .map(|import| import.local_name())
         .collect();
     if scope.uses.is_empty() || (value_imports.is_empty() && !scope.sfc_block) {
         return rustc_hash::FxHashSet::default();

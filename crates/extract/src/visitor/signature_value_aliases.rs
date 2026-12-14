@@ -92,7 +92,7 @@ impl ModuleInfoExtractor {
 
         for export in &self.exports {
             let export_name = export.name.to_string();
-            let local_name = export.local_name.as_deref().unwrap_or(&export_name);
+            let local_name = export.local_name().unwrap_or(&export_name);
             if let Some(references) = references_by_owner.get(local_name) {
                 self.public_signature_type_references
                     .extend(

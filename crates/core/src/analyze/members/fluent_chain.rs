@@ -2,7 +2,7 @@ use super::*;
 
 /// Whether `export` has a class method `name` that returns `this`.
 fn is_self_returning_method(export: &crate::extract::ExportInfo, name: &str) -> bool {
-    export.members.iter().any(|member| {
+    export.members().iter().any(|member| {
         member.kind == MemberKind::ClassMethod && member.name == name && member.is_self_returning
     })
 }
@@ -27,7 +27,7 @@ fn factory_chain_credits(
     if !export.name.matches_str(origin.export_name.as_str()) {
         return 0;
     }
-    let has_factory = export.members.iter().any(|member| {
+    let has_factory = export.members().iter().any(|member| {
         member.is_instance_returning_static
             && member.kind == MemberKind::ClassMethod
             && member.name == root_method

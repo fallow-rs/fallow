@@ -191,7 +191,10 @@ impl<'a> ModuleInfoExtractor {
     fn imported_root_is_shadowed(&self, path: &str) -> bool {
         let root = path.split('.').next().unwrap_or(path);
         self.nested_scope_shadows(root)
-            && self.imports.iter().any(|import| import.local_name == root)
+            && self
+                .imports
+                .iter()
+                .any(|import| import.local_name() == root)
     }
 
     /// Credit the nested patterns of `entries`. Each one reads its default and,

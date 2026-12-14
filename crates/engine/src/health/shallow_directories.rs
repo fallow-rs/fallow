@@ -175,8 +175,8 @@ fn published_exports(graph: &ModuleGraph) -> FxHashSet<(FileId, String)> {
             continue;
         };
         for edge in &node.re_exports {
-            if !edge.is_type_only && forwards(edge, name.as_deref()) {
-                walk.follow(edge, name.as_deref());
+            if !edge.is_type_only && forwards(graph, edge, name.as_deref()) {
+                walk.follow(graph, edge, name.as_deref());
             }
         }
     }
@@ -185,8 +185,8 @@ fn published_exports(graph: &ModuleGraph) -> FxHashSet<(FileId, String)> {
 
 /// Whether a re-export edge forwards `name`, or any export when `name` is
 /// `None`.
-fn forwards(edge: &ReExportEdge, name: Option<&str>) -> bool {
-    name.is_none_or(|name| edge.exported_name == name || edge.exported_name == STAR)
+fn forwards(graph: &ModuleGraph, edge: &ReExportEdge, name: Option<&str>) -> bool {
+    name.is_none_or(|name| edge.exported_name(graph) == name || edge.exports_star())
 }
 
 /// The state of the walk from the entry points along re-export edges.
@@ -202,21 +202,21 @@ struct PublishWalk<'a> {
 }
 
 impl PublishWalk<'_> {
-    fn follow(&mut self, edge: &ReExportEdge, name: Option<&str>) {
-        if edge.imported_name != STAR {
+    fn follow(&mut self, graph: &ModuleGraph, edge: &ReExportEdge, name: Option<&str>) {
+        if !edge.imports_star() {
             if self
                 .published
-                .insert((edge.source_file, edge.imported_name.clone()))
+                .insert((edge.source_file, edge.imported_name(graph).to_owned()))
             {
                 self.stack
-                    .push((edge.source_file, Some(edge.imported_name.clone())));
+                    .push((edge.source_file, Some(edge.imported_name(graph).to_owned())));
             }
             return;
         }
         // `export * from` forwards the one name that the walk follows.
         // `export * as ns from` and a walk of all exports forward every export
         // of the source module.
-        match name.filter(|_| edge.exported_name == STAR) {
+        match name.filter(|_| edge.exports_star()) {
             Some(name) => {
                 if self.published.insert((edge.source_file, name.to_string())) {
                     self.stack.push((edge.source_file, Some(name.to_string())));
@@ -238,9 +238,6 @@ impl PublishWalk<'_> {
         self.stack.push((file, None));
     }
 }
-
-/// The name that a star re-export edge carries.
-const STAR: &str = "*";
 
 /// Whether a glob set matches a directory. A pattern such as `src/gen/**`
 /// matches the files below `src/gen` but not the path `src/gen` itself, so the
@@ -303,9 +300,9 @@ fn collect_file_items(
     let export_bindings: FxHashMap<&ExportName, &str> = module
         .exports
         .iter()
-        .filter(|export| !export.is_type_only)
+        .filter(|export| !export.is_type_only())
         .filter_map(|export| {
-            let binding = export.local_name.as_deref().or(match &export.name {
+            let binding = export.local_name().or(match &export.name {
                 ExportName::Named(name) => Some(name.as_str()),
                 ExportName::Default => None,
             })?;

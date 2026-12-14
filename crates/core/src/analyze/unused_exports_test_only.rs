@@ -142,8 +142,8 @@ fn drop_forwarding_barrels(
         };
         let name = export.name.to_string();
         !module.re_exports.iter().any(|edge| {
-            edge.exported_name == name
-                && reported.contains(&(edge.source_file, edge.imported_name.clone()))
+            edge.exported_name(graph) == name
+                && reported.contains(&(edge.source_file, edge.imported_name(graph).to_owned()))
         })
     });
 }

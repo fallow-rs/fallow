@@ -408,14 +408,14 @@ impl ModuleInfoExtractor {
             _ => return None,
         };
         let import = self.imports.iter().find(|import| {
-            import.local_name == local
+            import.local_name() == local
                 && !import.is_type_only
                 && matches!(import.source.as_str(), "vue" | "@vue/reactivity")
         })?;
-        let helper = match (&import.imported_name, member) {
-            (ImportedName::Named(name), None) => name.as_str(),
-            (ImportedName::Namespace, Some(name)) => name,
-            _ => return None,
+        let ((ImportedName::Named(helper), None) | (ImportedName::Namespace, Some(helper))) =
+            (import.imported_name(), member)
+        else {
+            return None;
         };
         if !matches!(helper, "ref" | "shallowRef" | "computed") {
             return None;
@@ -1003,7 +1003,7 @@ impl ModuleInfoExtractor {
             return false;
         };
         self.imports.iter().any(|import| {
-            import.local_name == proof.target_name
+            import.local_name() == proof.target_name
                 && import.span.start <= binding.start
                 && import.span.end >= binding.end
         }) || self

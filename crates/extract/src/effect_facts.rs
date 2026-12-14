@@ -140,18 +140,18 @@ impl<'s, 'a> Collector<'s, 'a> {
         let mut default_locals = FxHashSet::default();
         let mut export_bindings = Vec::new();
         for export in exports {
-            let local = export.local_name.as_deref().or(match &export.name {
+            let local = export.local_name().or(match &export.name {
                 ExportName::Named(name) => Some(name.as_str()),
                 ExportName::Default => None,
             });
             if let Some(local) = local {
                 export_bindings.push((local.to_string(), export.name.to_string()));
             }
-            if let (ExportName::Default, Some(local)) = (&export.name, &export.local_name) {
-                default_locals.insert(local.clone());
+            if let (ExportName::Default, Some(local)) = (&export.name, export.local_name()) {
+                default_locals.insert(local.to_owned());
             }
-            if let Some(local) = &export.local_name {
-                exported_locals.insert(local.clone());
+            if let Some(local) = export.local_name() {
+                exported_locals.insert(local.to_owned());
             } else if let ExportName::Named(name) = &export.name {
                 exported_locals.insert(name.clone());
             }
@@ -164,7 +164,7 @@ impl<'s, 'a> Collector<'s, 'a> {
                 continue;
             };
             import_symbols.insert(symbol, index);
-            let is_layer_namespace = match &import.imported_name {
+            let is_layer_namespace = match import.imported_name() {
                 ImportedName::Named(name) => name == "Layer" && is_effect_specifier(&import.source),
                 ImportedName::Namespace => import.source == "effect/Layer",
                 ImportedName::Default | ImportedName::SideEffect => false,
@@ -835,12 +835,12 @@ fn member_path(nodes: &AstNodes<'_>, node_id: NodeId, identifier_span: Span) -> 
 /// a named import reads its imported name, and a local binding reads itself.
 /// One member step is kept for a static (`Foo.layer`).
 fn reference_key(import: Option<&ImportInfo>, local_name: &str, path: &[String]) -> Option<String> {
-    let (base, rest) = match import.map(|import| &import.imported_name) {
+    let (base, rest) = match import.map(|import| import.imported_name()) {
         Some(ImportedName::Namespace) => {
             let (first, rest) = path.split_first()?;
             (first.as_str(), rest)
         }
-        Some(ImportedName::Named(imported)) => (imported.as_str(), path),
+        Some(ImportedName::Named(imported)) => (imported, path),
         Some(ImportedName::Default | ImportedName::SideEffect) => return None,
         None => (local_name, path),
     };

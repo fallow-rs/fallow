@@ -95,8 +95,8 @@ impl<'m> RegistryIndex<'m> {
         let import = module
             .imports
             .iter()
-            .find(|import| import.local_name == read.registry && !import.is_type_only)?;
-        let ImportedName::Named(imported) = &import.imported_name else {
+            .find(|import| import.local_name() == read.registry && !import.is_type_only)?;
+        let ImportedName::Named(imported) = import.imported_name() else {
             return None;
         };
         if self.is_external(&import.source) {

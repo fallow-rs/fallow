@@ -297,12 +297,12 @@ impl ModuleInfoExtractor {
         };
         self.imports.iter().any(|import| {
             FILE_MIGRATION_PROVIDER_SOURCES.contains(&import.source.as_str())
-                && import.local_name == local_name
+                && import.local_name() == local_name
                 && if via_namespace {
-                    matches!(import.imported_name, ImportedName::Namespace)
+                    matches!(import.imported_name(), ImportedName::Namespace)
                 } else {
                     matches!(
-                        &import.imported_name,
+                        import.imported_name(),
                         ImportedName::Named(name) if name == FILE_MIGRATION_PROVIDER
                     )
                 }

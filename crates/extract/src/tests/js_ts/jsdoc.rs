@@ -171,8 +171,8 @@ fn jsdoc_import_type_in_param_recorded_as_type_import() {
         .find(|i| i.source == "./types.js")
         .expect("JSDoc import() should produce an ImportInfo");
     assert!(imp.is_type_only);
-    assert_eq!(imp.imported_name, ImportedName::Named("Foo".to_string()));
-    assert!(imp.local_name.is_empty());
+    assert_eq!(imp.imported_name(), ImportedName::Named("Foo"));
+    assert!(imp.local_name().is_empty());
 }
 
 #[test]
@@ -180,10 +180,7 @@ fn jsdoc_import_type_double_quoted_path() {
     let info = parse_source("/**\n * @type {import(\"./types\").Foo}\n */\nlet x;");
     let imp = info.imports.iter().find(|i| i.source == "./types");
     assert!(imp.is_some());
-    assert_eq!(
-        imp.unwrap().imported_name,
-        ImportedName::Named("Foo".to_string())
-    );
+    assert_eq!(imp.unwrap().imported_name(), ImportedName::Named("Foo"));
 }
 
 #[test]
@@ -195,14 +192,8 @@ fn jsdoc_multiple_import_types_in_one_comment() {
     let b = info.imports.iter().find(|i| i.source == "./b");
     assert!(a.is_some());
     assert!(b.is_some());
-    assert_eq!(
-        a.unwrap().imported_name,
-        ImportedName::Named("A".to_string())
-    );
-    assert_eq!(
-        b.unwrap().imported_name,
-        ImportedName::Named("B".to_string())
-    );
+    assert_eq!(a.unwrap().imported_name(), ImportedName::Named("A"));
+    assert_eq!(b.unwrap().imported_name(), ImportedName::Named("B"));
 }
 
 #[test]
@@ -221,10 +212,7 @@ fn jsdoc_import_type_bare_specifier() {
     );
     let imp = info.imports.iter().find(|i| i.source == "@scope/pkg");
     assert!(imp.is_some());
-    assert_eq!(
-        imp.unwrap().imported_name,
-        ImportedName::Named("Client".to_string())
-    );
+    assert_eq!(imp.unwrap().imported_name(), ImportedName::Named("Client"));
     assert!(imp.unwrap().is_type_only);
 }
 
@@ -235,10 +223,7 @@ fn jsdoc_import_type_nested_member_uses_first_segment() {
     );
     let imp = info.imports.iter().find(|i| i.source == "./types");
     assert!(imp.is_some());
-    assert_eq!(
-        imp.unwrap().imported_name,
-        ImportedName::Named("ns".to_string())
-    );
+    assert_eq!(imp.unwrap().imported_name(), ImportedName::Named("ns"));
 }
 
 #[test]
@@ -247,7 +232,7 @@ fn jsdoc_import_without_member_recorded_as_side_effect() {
         parse_source("/**\n * @param x {import('./types')}\n */\nfunction f(x) { return x; }");
     let imp = info.imports.iter().find(|i| i.source == "./types");
     assert!(imp.is_some());
-    assert_eq!(imp.unwrap().imported_name, ImportedName::SideEffect);
+    assert_eq!(imp.unwrap().imported_name(), ImportedName::SideEffect);
     assert!(imp.unwrap().is_type_only);
 }
 
@@ -307,7 +292,7 @@ fn beta_tag_not_betaware() {
 fn expected_unused_tag_basic() {
     let info = parse_source("/** @expected-unused */ export const foo = 1;");
     assert_eq!(info.exports[0].visibility, VisibilityTag::ExpectedUnused);
-    assert_eq!(info.exports[0].expected_unused_reason, None);
+    assert_eq!(info.exports[0].expected_unused_reason(), None);
 }
 
 #[test]
@@ -316,7 +301,7 @@ fn expected_unused_tag_with_reason() {
         parse_source("/** @expected-unused -- public package entry */ export const foo = 1;");
     assert_eq!(info.exports[0].visibility, VisibilityTag::ExpectedUnused);
     assert_eq!(
-        info.exports[0].expected_unused_reason.as_deref(),
+        info.exports[0].expected_unused_reason(),
         Some("public package entry")
     );
 }
@@ -325,7 +310,7 @@ fn expected_unused_tag_with_reason() {
 fn expected_unused_tag_empty_reason_is_missing() {
     let info = parse_source("/** @expected-unused -- */ export const foo = 1;");
     assert_eq!(info.exports[0].visibility, VisibilityTag::ExpectedUnused);
-    assert_eq!(info.exports[0].expected_unused_reason, None);
+    assert_eq!(info.exports[0].expected_unused_reason(), None);
 }
 
 #[test]
@@ -378,8 +363,8 @@ fn deprecation_of(source: &str, name: &str) -> (bool, Option<String>) {
         .find(|e| matches!(&e.name, ExportName::Named(n) if n == name))
         .unwrap_or_else(|| panic!("export {name} not found"));
     (
-        export.deprecated,
-        export.deprecated_reason.as_deref().map(str::to_string),
+        export.deprecated(),
+        export.deprecated_reason().map(str::to_string),
     )
 }
 
@@ -402,8 +387,8 @@ fn deprecated_tag_marks_export_with_message() {
 fn deprecated_tag_is_orthogonal_to_visibility() {
     let info = parse_source("/** @public @deprecated use y */\nexport const x = 1;");
     assert_eq!(info.exports[0].visibility, VisibilityTag::Public);
-    assert!(info.exports[0].deprecated);
-    assert_eq!(info.exports[0].deprecated_reason.as_deref(), Some("use y"));
+    assert!(info.exports[0].deprecated());
+    assert_eq!(info.exports[0].deprecated_reason(), Some("use y"));
 }
 
 #[test]
@@ -571,7 +556,7 @@ fn jsdoc_before_stacked_decorators_attaches_to_the_export() {
             .iter()
             .find(|e| matches!(e.name, ExportName::Default))
             .expect("default export");
-        assert!(main.deprecated, "sep {sep:?}");
+        assert!(main.deprecated(), "sep {sep:?}");
     }
 }
 

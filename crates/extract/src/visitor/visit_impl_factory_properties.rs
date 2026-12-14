@@ -800,10 +800,10 @@ impl ModuleInfoExtractor {
         }
         let mut emitted = 0;
         for export in &self.exports {
-            if export.is_type_only {
+            if export.is_type_only() {
                 continue;
             }
-            let local = match (export.local_name.as_deref(), &export.name) {
+            let local = match (export.local_name(), &export.name) {
                 (Some(local), _) => local,
                 (None, ExportName::Named(name)) => name.as_str(),
                 _ => continue,
@@ -982,7 +982,7 @@ impl ModuleInfoExtractor {
     pub(super) fn factory_import_binding(&self, name: &str, declaration: Span) -> bool {
         self.imports.iter().any(|import| {
             !import.is_type_only
-                && import.local_name == name
+                && import.local_name() == name
                 && import.span.start <= declaration.start
                 && import.span.end >= declaration.end
         })

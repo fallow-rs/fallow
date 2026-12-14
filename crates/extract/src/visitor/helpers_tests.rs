@@ -195,7 +195,7 @@ fn method_member_starts(source: &str, class: &str, member: &str) -> Vec<u32> {
         .find(|e| e.name.matches_str(class))
         .expect("class export expected");
     export
-        .members
+        .members()
         .iter()
         .filter(|m| m.name == member)
         .map(|m| m.span.start)
@@ -266,7 +266,7 @@ fn method_member<'a>(
         .iter()
         .find(|e| e.name.matches_str(class))
         .expect("class export expected")
-        .members
+        .members()
         .iter()
         .find(|m| m.name == member)
         .expect("member expected")
@@ -308,7 +308,7 @@ export class FooComponent {
         .iter()
         .find(|e| e.name.matches_str("FooComponent"))
         .expect("FooComponent export");
-    let member = export.members.iter().find(|m| m.name == "count");
+    let member = export.members().iter().find(|m| m.name == "count");
     // With is_angular_class=true and input() initializer, has_decorator should be true
     assert!(
         member.is_some_and(|m| m.has_decorator),
@@ -478,7 +478,7 @@ export class Builder {
         .iter()
         .find(|e| e.name.matches_str("Builder"))
         .expect("Builder export");
-    let make = export.members.iter().find(|m| m.name == "make");
+    let make = export.members().iter().find(|m| m.name == "make");
     assert!(
         make.is_some_and(|m| m.is_instance_returning_static),
         "make() with `return new this()` must be instance-returning static"
@@ -503,11 +503,11 @@ export class Entity {
         .iter()
         .find(|e| e.name.matches_str("Entity"))
         .expect("Entity export");
-    let member = export.members.iter().find(|m| m.name == "name");
+    let member = export.members().iter().find(|m| m.name == "name");
     assert!(
         member.is_some(),
         "name member should exist; members={:?}",
-        export.members.iter().map(|m| &m.name).collect::<Vec<_>>()
+        export.members().iter().map(|m| &m.name).collect::<Vec<_>>()
     );
     assert!(
         member.is_some_and(|m| m.decorator_names.contains(&"Column".to_string())),
@@ -531,7 +531,7 @@ export class MyController {
         .iter()
         .find(|e| e.name.matches_str("MyController"))
         .expect("MyController export");
-    let member = export.members.iter().find(|m| m.name == "handler");
+    let member = export.members().iter().find(|m| m.name == "handler");
     assert!(
         member.is_some_and(|m| m.decorator_names.iter().any(|n| n.contains("Get"))),
         "ns.Get decorator expected; got {:?}",
@@ -602,7 +602,7 @@ export class FooComponent {
     // has_angular_plural_query_decorator fires for @ViewChildren
     // The member should be present
     assert!(
-        export.unwrap().members.iter().any(|m| m.name == "items"),
+        export.unwrap().members().iter().any(|m| m.name == "items"),
         "items member expected"
     );
 }
@@ -659,7 +659,7 @@ customElements.define('my-widget', MyWidget);
         .find(|e| e.name.matches_str("MyWidget"))
         .expect("MyWidget export");
     assert!(
-        export.is_side_effect_used,
+        export.is_side_effect_used(),
         "customElements.define should mark export as side-effect-used"
     );
 }

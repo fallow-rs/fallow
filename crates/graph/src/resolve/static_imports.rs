@@ -67,7 +67,7 @@ fn is_tailwind_self_import(
 ) -> bool {
     imp.source == TAILWIND_PACKAGE
         && imp.span.is_empty()
-        && matches!(imp.imported_name, ImportedName::SideEffect)
+        && matches!(imp.imported_name(), ImportedName::SideEffect)
         && target.internal_file_id().is_some()
         && is_style_file(file_path)
         && nearest_package_manifest(ctx.package_manifests, file_path)

@@ -42,8 +42,7 @@ pub fn apply_jsdoc_deprecated_tags(
             continue;
         }
         if let Some(tag) = leading_deprecated_comment(export.span.start, &tags, statements) {
-            export.deprecated = true;
-            export.deprecated_reason.clone_from(&tag.reason);
+            export.mark_deprecated(tag.reason.clone());
         }
     }
 }

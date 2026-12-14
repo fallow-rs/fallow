@@ -45,19 +45,19 @@ pub fn extract_graphql_imports(source: &str) -> Vec<ImportInfo> {
             continue;
         }
 
-        imports.push(ImportInfo {
-            source: import_source.to_string(),
-            imported_name: ImportedName::SideEffect,
-            local_name: String::new(),
-            is_type_only: false,
-            is_type_only_star: false,
-            from_style: false,
-            span: cap
-                .get(0)
-                .map_or_else(Span::default, |m| span_from_usize(m.start(), m.end())),
-            source_span: span_from_usize(source_match.start(), source_match.end()),
-            statement_span: oxc_span::Span::default(),
-        });
+        imports.push(
+            ImportInfo::new(
+                import_source.to_string(),
+                ImportedName::SideEffect,
+                String::new(),
+            )
+            .with_spans(
+                cap.get(0)
+                    .map_or_else(Span::default, |m| span_from_usize(m.start(), m.end())),
+                span_from_usize(source_match.start(), source_match.end()),
+                oxc_span::Span::default(),
+            ),
+        );
     }
 
     imports.sort_unstable_by(|a, b| {
@@ -112,7 +112,7 @@ mod tests {
         assert!(
             imports
                 .iter()
-                .all(|import| matches!(import.imported_name, ImportedName::SideEffect))
+                .all(|import| matches!(import.imported_name(), ImportedName::SideEffect))
         );
     }
 

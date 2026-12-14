@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use fallow_graph::resolve::{ResolveResult, ResolvedImport, ResolvedModule};
-use fallow_types::extract::{ImportInfo, ImportedName};
+use fallow_types::extract::ImportInfo;
 use fallow_types::trace::PeerClosureSeeds;
 use rustc_hash::FxHashSet;
 
@@ -26,17 +26,11 @@ fn trace_dependency_used() {
         file_id: FileId(0),
         path: PathBuf::from("/project/src/app.ts"),
         resolved_imports: vec![ResolvedImport {
-            info: ImportInfo {
-                source: "lodash".to_string(),
-                imported_name: ImportedName::Named("get".to_string()),
-                local_name: "get".to_string(),
-                is_type_only: false,
-                is_type_only_star: false,
-                from_style: false,
-                span: oxc_span::Span::new(0, 10),
-                source_span: oxc_span::Span::default(),
-                statement_span: oxc_span::Span::default(),
-            },
+            info: ImportInfo::named("lodash".to_string(), "get".to_string()).with_spans(
+                oxc_span::Span::new(0, 10),
+                oxc_span::Span::default(),
+                oxc_span::Span::default(),
+            ),
             target: ResolveResult::NpmPackage("lodash".to_string()),
         }],
         ..Default::default()

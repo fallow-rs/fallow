@@ -586,11 +586,7 @@ impl ModuleInfoExtractor {
     /// components.
     fn is_exported_binding(&self, name: &str) -> bool {
         self.exports.iter().any(|export| {
-            export
-                .local_name
-                .as_deref()
-                .is_some_and(|local| local == name)
-                || export.name.matches_str(name)
+            export.local_name().is_some_and(|local| local == name) || export.name.matches_str(name)
         })
     }
 }

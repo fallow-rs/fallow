@@ -252,7 +252,7 @@ fn project_imports_theme_provider(modules: &[fallow_types::extract::ModuleInfo])
         module.imports.iter().any(|import| {
             !import.is_type_only
                 && is_theme_provider_source(&import.source)
-                && matches!(&import.imported_name, ImportedName::Named(name) if name == "ThemeProvider")
+                && matches!(import.imported_name(), ImportedName::Named(name) if name == "ThemeProvider")
         })
     })
 }
@@ -331,14 +331,14 @@ fn css_in_js_import_key(
     file_id: fallow_types::discover::FileId,
     import: &fallow_types::extract::ImportInfo,
 ) -> Option<CssInJsImportKey> {
-    let fallow_types::extract::ImportedName::Named(imported_name) = &import.imported_name else {
+    let fallow_types::extract::ImportedName::Named(imported_name) = import.imported_name() else {
         return None;
     };
     Some((
         file_id,
         import.source.clone(),
-        imported_name.clone(),
-        import.local_name.clone(),
+        imported_name.to_owned(),
+        import.local_name().to_owned(),
     ))
 }
 
@@ -358,9 +358,9 @@ fn is_matching_definer_import(
 ) -> bool {
     !import.is_type_only
         && matches!(
-            &import.imported_name,
+            import.imported_name(),
             fallow_types::extract::ImportedName::Named(name)
-                if definer_bindings.contains(name.as_str())
+                if definer_bindings.contains(name)
         )
 }
 
@@ -546,7 +546,7 @@ fn resolve_css_in_js_definer_import(
     path_by_id: &rustc_hash::FxHashMap<fallow_types::discover::FileId, &std::path::Path>,
     resolved_targets: &ResolvedCssInJsImportTargets,
 ) -> Option<usize> {
-    let fallow_types::extract::ImportedName::Named(imported_name) = &import.imported_name else {
+    let fallow_types::extract::ImportedName::Named(imported_name) = import.imported_name() else {
         return None;
     };
     if let Some(key) = css_in_js_import_key(consumer_file_id, import)
@@ -554,7 +554,7 @@ fn resolve_css_in_js_definer_import(
         && let Some(target_abs) = path_by_id.get(target_id)
     {
         let resolved = lexical_normalize(target_abs);
-        if let Some(&idx) = definers.index.get(&(resolved, imported_name.clone())) {
+        if let Some(&idx) = definers.index.get(&(resolved, imported_name.to_owned())) {
             return Some(idx);
         }
     }
@@ -564,7 +564,7 @@ fn resolve_css_in_js_definer_import(
     let resolved = resolve_relative_specifier(consumer_abs, &import.source, &definers.paths)?;
     definers
         .index
-        .get(&(resolved, imported_name.clone()))
+        .get(&(resolved, imported_name.to_owned()))
         .copied()
 }
 
@@ -783,7 +783,7 @@ fn css_in_js_definer_matches<'a>(
         );
     }
     for import in &module.imports {
-        if import.is_type_only || !matches!(&import.imported_name, ImportedName::Named(_)) {
+        if import.is_type_only || !matches!(import.imported_name(), ImportedName::Named(_)) {
             continue;
         }
         if let Some(idx) = resolve_css_in_js_definer_import(
@@ -794,7 +794,7 @@ fn css_in_js_definer_matches<'a>(
             path_by_id,
             resolved_targets,
         ) {
-            matches.push((idx, import.local_name.as_str()));
+            matches.push((idx, import.local_name()));
         }
     }
     matches
@@ -807,7 +807,7 @@ fn has_panda_generated_alias(module: &fallow_types::extract::ModuleInfo) -> bool
         !import.is_type_only
             && is_panda_generated_specifier(&import.source)
             && matches!(
-                &import.imported_name,
+                import.imported_name(),
                 ImportedName::Named(name) if name == "token" || is_panda_style_function(name)
             )
     })
@@ -824,9 +824,9 @@ fn module_panda_token_aliases(module: &fallow_types::extract::ModuleInfo) -> Vec
         .filter(|import| {
             !import.is_type_only
                 && is_panda_generated_specifier(&import.source)
-                && matches!(&import.imported_name, ImportedName::Named(name) if name == "token")
+                && matches!(import.imported_name(), ImportedName::Named(name) if name == "token")
         })
-        .map(|import| import.local_name.as_str())
+        .map(|import| import.local_name())
         .collect()
 }
 
@@ -843,9 +843,9 @@ fn module_panda_style_aliases(
         .filter(|import| {
             !import.is_type_only
                 && is_panda_generated_specifier(&import.source)
-                && matches!(&import.imported_name, ImportedName::Named(name) if is_panda_style_function(name))
+                && matches!(import.imported_name(), ImportedName::Named(name) if is_panda_style_function(name))
         })
-        .map(|import| import.local_name.clone())
+        .map(|import| import.local_name().to_owned())
         .collect()
 }
 

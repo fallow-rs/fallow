@@ -237,8 +237,8 @@ fn collect_callees(
         let forwarded = module.re_exports.iter().map(|edge| {
             (
                 edge.source_file,
-                edge.imported_name.as_str(),
-                edge.exported_name.as_str(),
+                edge.imported_name(graph),
+                edge.exported_name(graph),
                 edge.is_type_only,
             )
         });

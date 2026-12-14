@@ -45,17 +45,13 @@ fn type_only_dep_not_detected_when_runtime_import_exists() {
             file_id: FileId(0),
             path: PathBuf::from("/project/src/index.ts"),
             resolved_imports: vec![ResolvedImport {
-                info: ImportInfo {
-                    source: "zod".to_string(),
-                    imported_name: ImportedName::Named("z".to_string()),
-                    local_name: "z".to_string(),
-                    is_type_only: true,
-                    is_type_only_star: false,
-                    from_style: false,
-                    span: oxc_span::Span::new(0, 20),
-                    source_span: oxc_span::Span::default(),
-                    statement_span: oxc_span::Span::default(),
-                },
+                info: ImportInfo::named("zod".to_string(), "z".to_string())
+                    .with_spans(
+                        oxc_span::Span::new(0, 20),
+                        oxc_span::Span::default(),
+                        oxc_span::Span::default(),
+                    )
+                    .with_type_only(true),
                 target: ResolveResult::NpmPackage("zod".to_string()),
             }],
             semantic_facts: std::sync::Arc::default(),
@@ -69,17 +65,11 @@ fn type_only_dep_not_detected_when_runtime_import_exists() {
             file_id: FileId(1),
             path: PathBuf::from("/project/src/other.ts"),
             resolved_imports: vec![ResolvedImport {
-                info: ImportInfo {
-                    source: "zod".to_string(),
-                    imported_name: ImportedName::Named("z".to_string()),
-                    local_name: "z".to_string(),
-                    is_type_only: false, // runtime import
-                    is_type_only_star: false,
-                    from_style: false,
-                    span: oxc_span::Span::new(0, 20),
-                    source_span: oxc_span::Span::default(),
-                    statement_span: oxc_span::Span::default(),
-                },
+                info: ImportInfo::named("zod".to_string(), "z".to_string()).with_spans(
+                    oxc_span::Span::new(0, 20),
+                    oxc_span::Span::default(),
+                    oxc_span::Span::default(),
+                ),
                 target: ResolveResult::NpmPackage("zod".to_string()),
             }],
             semantic_facts: std::sync::Arc::default(),

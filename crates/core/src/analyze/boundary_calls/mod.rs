@@ -198,7 +198,7 @@ pub(super) fn first_matching_pattern<'p, 'c>(
         && !module
             .imports
             .iter()
-            .any(|import| !import.is_type_only && import.local_name == "globalThis")
+            .any(|import| !import.is_type_only && import.local_name() == "globalThis")
         && let Some(pattern) = patterns.iter().find(|p| p.matches(stripped))
     {
         return Some(pattern);
@@ -239,7 +239,7 @@ pub(super) fn canonical_callee_path<'c>(
     let import = module
         .imports
         .iter()
-        .find(|import| import.local_name == head)?;
+        .find(|import| import.local_name() == head)?;
     if import.is_type_only {
         return None;
     }
@@ -249,7 +249,7 @@ pub(super) fn canonical_callee_path<'c>(
     }
     let source = source.strip_prefix("node:").unwrap_or(source);
 
-    match &import.imported_name {
+    match import.imported_name() {
         ImportedName::Named(imported) => Some(match rest {
             Some(rest) => format!("{source}.{imported}.{rest}"),
             None => format!("{source}.{imported}"),

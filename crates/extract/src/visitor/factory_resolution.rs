@@ -10,7 +10,7 @@ impl ModuleInfoExtractor {
         }
 
         for export in self.exports.clone() {
-            let Some(local_name) = export.local_name.as_deref() else {
+            let Some(local_name) = export.local_name() else {
                 continue;
             };
             let (target_name, factory_method) = match self.binding_target_names.get(local_name) {
@@ -195,7 +195,7 @@ impl ModuleInfoExtractor {
             let has_import = self
                 .imports
                 .iter()
-                .any(|import| import.local_name == callee_object);
+                .any(|import| import.local_name() == callee_object);
             if has_import {
                 self.binding_target_names.insert(
                     local_name,
@@ -467,7 +467,7 @@ impl ModuleInfoExtractor {
             let callee_is_imported = self
                 .imports
                 .iter()
-                .any(|import| import.local_name == candidate.callee_name);
+                .any(|import| import.local_name() == candidate.callee_name);
             if !callee_is_imported {
                 continue;
             }
@@ -514,7 +514,10 @@ impl ModuleInfoExtractor {
     fn name_has_one_fixed_binding(&self, name: &str) -> bool {
         self.binding_name_counts.get(name) == Some(&1)
             && !self.identifier_write_values.contains_key(name)
-            && !self.imports.iter().any(|import| import.local_name == name)
+            && !self
+                .imports
+                .iter()
+                .any(|import| import.local_name() == name)
     }
 
     /// The local names of destructured factory properties whose reads are safe
@@ -548,7 +551,7 @@ impl ModuleInfoExtractor {
                     && !self
                         .imports
                         .iter()
-                        .any(|import| import.local_name == *local)
+                        .any(|import| import.local_name() == *local)
             })
             .map(|(local, _)| local.to_string())
             .collect()
@@ -594,7 +597,7 @@ impl ModuleInfoExtractor {
         let callee_is_imported = self
             .imports
             .iter()
-            .any(|import| import.local_name == candidate.callee_name);
+            .any(|import| import.local_name() == candidate.callee_name);
         if !callee_is_imported {
             return;
         }
@@ -628,7 +631,7 @@ impl ModuleInfoExtractor {
         let imported_locals: FxHashSet<&str> = self
             .imports
             .iter()
-            .map(|import| import.local_name.as_str())
+            .map(|import| import.local_name())
             .collect();
         let mut deferred_facts = Vec::new();
         for (callee_name, member, awaited) in inline_accesses {
@@ -673,7 +676,7 @@ impl ModuleInfoExtractor {
             if self
                 .imports
                 .iter()
-                .any(|import| import.local_name == callee_name)
+                .any(|import| import.local_name() == callee_name)
             {
                 self.semantic_facts.push(SemanticFact::FactoryFnWholeObject(
                     FactoryFnWholeObjectFact { callee_name },
@@ -767,10 +770,10 @@ impl ModuleInfoExtractor {
         }
         let mut out = Vec::new();
         for export in &self.exports {
-            if export.is_type_only {
+            if export.is_type_only() {
                 continue;
             }
-            let local_name = match (export.local_name.as_deref(), &export.name) {
+            let local_name = match (export.local_name(), &export.name) {
                 (Some(local), _) => local,
                 (None, ExportName::Named(name)) => name.as_str(),
                 (None, ExportName::Default) => continue,

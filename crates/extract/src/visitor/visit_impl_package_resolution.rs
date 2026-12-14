@@ -88,17 +88,15 @@ impl ModuleInfoExtractor {
     pub(super) fn record_triple_slash_references(&mut self, program: &Program<'_>) {
         self.triple_slash_reference_paths = triple_slash_reference_paths(program);
         for directive in triple_slash_type_references(program) {
-            self.imports.push(ImportInfo {
-                source: directive.package,
-                imported_name: ImportedName::SideEffect,
-                local_name: String::new(),
-                is_type_only: true,
-                is_type_only_star: false,
-                from_style: false,
-                span: directive.span,
-                source_span: directive.value_span,
-                statement_span: oxc_span::Span::default(),
-            });
+            self.imports.push(
+                ImportInfo::new(directive.package, ImportedName::SideEffect, String::new())
+                    .with_spans(
+                        directive.span,
+                        directive.value_span,
+                        oxc_span::Span::default(),
+                    )
+                    .with_type_only(true),
+            );
         }
     }
 }

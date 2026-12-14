@@ -9,19 +9,8 @@ impl<'a> ModuleInfoExtractor {
     /// as carrying CJS exports.
     fn push_cjs_named_export(&mut self, name: String, span: Span) {
         self.has_cjs_exports = true;
-        self.exports.push(ExportInfo {
-            name: ExportName::Named(name),
-            local_name: None,
-            is_type_only: false,
-            visibility: VisibilityTag::None,
-            expected_unused_reason: None,
-            span,
-            members: vec![],
-            is_side_effect_used: false,
-            super_class: None,
-            deprecated: false,
-            deprecated_reason: None,
-        });
+        self.exports
+            .push(ExportInfo::new(ExportName::Named(name), false, span));
     }
 
     pub(super) fn record_cjs_assignment(&mut self, is_single_static_object_map_candidate: bool) {

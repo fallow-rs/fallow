@@ -87,11 +87,11 @@ impl ModuleInfoExtractor {
     fn is_register_enum_type(&self, local: &str) -> bool {
         !self.nested_scope_shadows(local)
             && self.imports.iter().any(|import| {
-                import.local_name == local
+                import.local_name() == local
                     && !import.is_type_only
                     && REGISTER_ENUM_TYPE_SOURCES.contains(&import.source.as_str())
                     && matches!(
-                        &import.imported_name,
+                        import.imported_name(),
                         ImportedName::Named(name) if name == REGISTER_ENUM_TYPE
                     )
             })

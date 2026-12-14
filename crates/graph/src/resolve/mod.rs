@@ -79,7 +79,6 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use fallow_config::{AutoImportKind, AutoImportRule, JsxImportSourceRule};
 use fallow_types::discover::{DiscoveredFile, FileId};
 use fallow_types::extract::{ImportInfo, ImportedName, ModuleInfo, SemanticFact};
-use oxc_span::Span;
 
 use crate::missed_probes::MissRecorder;
 use auto_imports::synthesize_auto_import_edges;
@@ -939,17 +938,12 @@ fn resolve_augmentations(
         })
         .map(|specifier| types::ResolvedImport {
             target: specifier::resolve_import_specifier(ctx, file_path, specifier, false),
-            info: fallow_types::extract::ImportInfo {
-                source: specifier.to_string(),
-                imported_name: fallow_types::extract::ImportedName::SideEffect,
-                local_name: String::new(),
-                is_type_only: true,
-                is_type_only_star: false,
-                from_style: false,
-                span: oxc_span::Span::default(),
-                source_span: oxc_span::Span::default(),
-                statement_span: oxc_span::Span::default(),
-            },
+            info: fallow_types::extract::ImportInfo::new(
+                specifier.to_string(),
+                fallow_types::extract::ImportedName::SideEffect,
+                String::new(),
+            )
+            .with_type_only(true),
         })
         .collect()
 }
@@ -1087,15 +1081,9 @@ fn synthetic_auto_import_info(name: &str, kind: AutoImportKind) -> ImportInfo {
         AutoImportKind::Named => ImportedName::Named(name.to_string()),
         AutoImportKind::Default | AutoImportKind::DefaultComponent => ImportedName::Default,
     };
-    ImportInfo {
-        source: format!("<auto-import:{name}>"),
+    ImportInfo::new(
+        format!("<auto-import:{name}>"),
         imported_name,
-        local_name: name.to_string(),
-        is_type_only: false,
-        is_type_only_star: false,
-        from_style: false,
-        span: Span::default(),
-        source_span: Span::default(),
-        statement_span: oxc_span::Span::default(),
-    }
+        name.to_string(),
+    )
 }

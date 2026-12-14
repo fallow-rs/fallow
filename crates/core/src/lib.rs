@@ -2608,17 +2608,16 @@ mod tests {
         let resolved = vec![crate::resolve::ResolvedModule {
             file_id: FileId(0),
             resolved_imports: vec![crate::resolve::ResolvedImport {
-                info: ImportInfo {
-                    source: "@repo/shared".to_string(),
-                    imported_name: ImportedName::Namespace,
-                    local_name: "shared".to_string(),
-                    is_type_only: false,
-                    is_type_only_star: false,
-                    from_style: false,
-                    span: oxc_span::Span::new(0, 20),
-                    source_span: oxc_span::Span::new(8, 20),
-                    statement_span: oxc_span::Span::default(),
-                },
+                info: ImportInfo::new(
+                    "@repo/shared".to_string(),
+                    ImportedName::Namespace,
+                    "shared".to_string(),
+                )
+                .with_spans(
+                    oxc_span::Span::new(0, 20),
+                    oxc_span::Span::new(8, 20),
+                    oxc_span::Span::default(),
+                ),
                 target: crate::resolve::ResolveResult::CommonJsInternalModule(FileId(1)),
             }],
             ..crate::resolve::ResolvedModule::default()
