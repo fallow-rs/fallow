@@ -80,6 +80,10 @@ impl TestSideMatcher {
         if !node.is_runtime_reachable() && !support_reached {
             return true;
         }
+        self.matches_exclude(node)
+    }
+
+    fn matches_exclude(&self, node: &ModuleNode) -> bool {
         let relative = node.path.strip_prefix(&self.root).unwrap_or(&node.path);
         self.excludes
             .as_ref()
@@ -129,6 +133,14 @@ pub(crate) fn test_side_files(graph: &ModuleGraph, config: &ResolvedConfig) -> F
         .modules()
         .iter()
         .filter(|module| matcher.is_test_side(module))
+        // TypeScript reads declaration entries without a runtime import.
+        // Only a test path or production.ignore makes such an entry test-side.
+        .filter(|module| {
+            !config.test_only_exports.include_types
+                || !module.is_entry_point()
+                || !crate::graph::is_declaration_file_path(&module.path)
+                || matcher.matches_exclude(module)
+        })
         .map(|module| module.file_id)
         .collect()
 }

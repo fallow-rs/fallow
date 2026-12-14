@@ -1836,8 +1836,12 @@ production mode analyzes cannot import it, and a file that only a user
 
 The `test-only-export` rule runs in a default-scope run only. The graph of
 that run has the test edges, so it needs no second scan.
-`analyze/unused_exports_test_only.rs` asks each value export of a reachable,
-non-test-side file that a test-side file references as a value. It runs the
+`analyze/unused_exports_test_only.rs` checks reachable production modules.
+A test-side file must reference a value export as a value. With
+`testOnlyExports.includeTypes`, a type reference also qualifies a type-only
+export. A type import alone never qualifies a runtime value. Declaration entry
+files need no runtime importer, so with this option only a test pattern or
+`production.ignore` makes them test-side. The pass runs the
 unused-export rules again with `ReferenceView::Without(test_side)`, so the
 references from test-side files do not count. An export that this run
 reports is test-only. The pass reads `ignoreExportsUsedInFile.testOnlyExports`
@@ -1855,7 +1859,9 @@ Preserve these properties:
   unused, so its tag is not stale in a default-scope run.
 - A production-scope run never reports the kind, so one export is never a
   `test-only-export` and an `unused-export` finding in one run.
-- Type exports are not checked in this version.
+- The unused-type results can contain Effect schemas. Only entries with
+  `is_type_only` qualify as type declarations. Both reported and suppressed
+  candidates use the declaration namespace for type-aware queries.
 
 ## The plugin stage as a diagnostic stage
 

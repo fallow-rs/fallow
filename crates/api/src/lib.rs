@@ -550,7 +550,7 @@ pub struct DeadCodeFilters {
     /// Namespace bindings that the code uses as a whole value, so their
     /// exports are not checked.
     pub namespace_escapes: bool,
-    /// Exported values that only test-side files use.
+    /// Exports that only test-side files use.
     pub test_only_exports: bool,
     /// Tests with weak or noisy verification signal.
     pub low_signal_tests: bool,

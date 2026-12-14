@@ -253,7 +253,7 @@ pub enum IssueKind {
     /// A namespace binding that the code uses as a whole value, so every
     /// export of its target module gets credit and stays unchecked.
     NamespaceEscape,
-    /// An exported value that only test-side files use: test, story, fixture
+    /// An export that only test-side files use: test, story, fixture
     /// and bench files, `production.ignore` files, and test helpers.
     TestOnlyExport,
     /// A test case that provides weak or noisy verification signal.

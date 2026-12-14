@@ -729,6 +729,7 @@ pub fn merge_test_source_with_all_fields() -> EditorAnalysisResults {
         test_only_exports: vec![super::editor_results::TestOnlyExportFinding::with_actions(
             super::editor_results::TestOnlyExport {
                 path: "/f.ts".into(),
+                is_type_only: false,
                 export_name: "seam".to_string(),
                 line: 8,
                 col: 0,
