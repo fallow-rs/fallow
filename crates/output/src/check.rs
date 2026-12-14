@@ -114,7 +114,8 @@ pub const fn is_zero(count: &usize) -> bool {
 #[derive(Debug, Clone, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(feature = "schema", schemars(title = "fallow dead-code --format json"))]
-pub struct CheckOutput {
+#[cfg_attr(feature = "schema", schemars(rename = "CheckOutput"))]
+pub struct CheckOutput<R = AnalysisResults> {
     /// Dead-code output schema version; currently [`CHECK_SCHEMA_VERSION`].
     #[cfg_attr(feature = "schema", schemars(with = "CheckSchemaVersion"))]
     pub schema_version: SchemaVersion,
@@ -132,7 +133,7 @@ pub struct CheckOutput {
     /// Full analysis results, flattened so each issue array sits at the
     /// envelope root.
     #[serde(flatten)]
-    pub results: AnalysisResults,
+    pub results: R,
     /// Count deltas against the matched baseline, in baseline runs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub baseline_deltas: Option<BaselineDeltas>,
@@ -376,7 +377,7 @@ pub enum GroupByMode {
 }
 
 /// Inputs for building the dead-code JSON envelope.
-pub struct CheckOutputInput {
+pub struct CheckOutputInput<R = AnalysisResults> {
     /// Dead-code output schema version to report.
     pub schema_version: u32,
     /// Fallow CLI version to report.
@@ -384,7 +385,7 @@ pub struct CheckOutputInput {
     /// Wall-clock analysis duration; serialized as whole milliseconds.
     pub elapsed: Duration,
     /// Engine analysis results to embed.
-    pub results: AnalysisResults,
+    pub results: R,
     /// Whether duplicate-export findings are fixable via config edits, which
     /// flips their `config_fixable` action flag.
     pub config_fixable: bool,
@@ -400,12 +401,19 @@ pub struct CheckOutputInput {
 /// Build the typed dead-code JSON envelope from engine results.
 #[must_use]
 pub fn build_check_output(input: CheckOutputInput) -> CheckOutput {
-    let mut results = input.results;
-    apply_config_fixable_to_duplicate_exports(&mut results, input.config_fixable);
-    harmonize_multi_kind_suppress_line_actions(&mut results);
+    let mut input = input;
+    apply_config_fixable_to_duplicate_exports(&mut input.results, input.config_fixable);
+    harmonize_multi_kind_suppress_line_actions(&mut input.results);
+    check_envelope(input)
+}
+
+fn check_envelope<R: std::borrow::Borrow<AnalysisResults>>(
+    input: CheckOutputInput<R>,
+) -> CheckOutput<R> {
+    let results = input.results.borrow();
     let mut meta = input.meta;
     if let Some(meta) = meta.as_mut() {
-        crate::retain_reported_rules(meta, [&results]);
+        crate::retain_reported_rules(meta, [results]);
     }
     CheckOutput {
         schema_version: SchemaVersion(input.schema_version),
@@ -423,8 +431,8 @@ pub fn build_check_output(input: CheckOutputInput) -> CheckOutput {
                     .map(|(key, value)| (key.replace(' ', "_"), *value))
                     .collect(),
             }),
-        summary: build_check_summary(&results),
-        results,
+        summary: build_check_summary(results),
+        results: input.results,
         baseline_deltas: None,
         baseline: None,
         baseline_staleness: None,
@@ -521,547 +529,93 @@ pub fn apply_config_fixable_to_duplicate_exports(
 
 type SuppressAnchor = (String, u32);
 
-macro_rules! visit_suppress_line_findings {
-    ($results:expr, $visit:expr) => {{
-        let results = $results;
-        for finding in &results.unused_exports {
-            $visit(&finding.export.path, finding.export.line, &finding.actions);
+// A stable sort keeps the visit order for suppression kinds of equal rank.
+macro_rules! suppression_families {
+    ($visit:ident) => {
+        $visit! {
+            unused_exports => export.path,
+            unused_types => export.path,
+            private_type_leaks => leak.path,
+            deprecated_exports_in_use => export.path,
+            unused_enum_members => member.path,
+            unused_class_members => member.path,
+            unused_store_members => member.path,
+            unused_namespace_members => member.path,
+            unused_protected_class_members => member.path,
+            namespace_escapes => escape.path,
+            test_only_exports => export.path,
+            low_signal_tests => test.path,
+            unresolved_imports => import.path,
+            unused_dependencies => dep.path,
+            unused_dev_dependencies => dep.path,
+            unused_optional_dependencies => dep.path,
+            type_only_dependencies => dep.path,
+            test_only_dependencies => dep.path,
+            dev_dependencies_in_production => dep.path,
+            circular_dependencies => circular_dependencies,
+            package_cycles => package_cycles,
+            boundary_violations => violation.from_path,
+            boundary_coverage_violations => violation.path,
+            boundary_call_violations => violation.path,
+            policy_violations => violation.path,
+            unused_catalog_entries => entry.path,
+            empty_catalog_groups => group.path,
+            unresolved_catalog_references => reference.path,
+            unused_dependency_overrides => entry.path,
+            misconfigured_dependency_overrides => entry.path,
+            invalid_client_exports => export.path,
+            mixed_client_server_barrels => barrel.path,
+            misplaced_directives => directive_site.path,
+            unprovided_injects => inject.path,
+            unrendered_components => component.path,
+            route_collisions => collision.path,
+            dynamic_segment_name_conflicts => conflict.path,
+            unused_component_props => prop.path,
+            absent_component_props => prop.path,
+            constant_parameters => parameter.path,
+            unused_component_emits => emit.path,
+            unused_component_inputs => input.path,
+            unused_component_outputs => output.path,
+            unused_svelte_events => event.path,
+            unused_effect_layers => layer.path,
+            duplicate_export_aliases => alias.path,
+            unused_tagged_errors => error.path,
+            unproduced_catch_tags => catch_tag.path,
+            unused_server_actions => action.path,
+            unused_load_data_keys => key.path,
+            prop_drilling_chains => prop_drilling_chains,
+            thin_wrappers => wrapper.file,
+            duplicate_prop_shapes => shape.file,
         }
-        for finding in &results.unused_types {
-            $visit(&finding.export.path, finding.export.line, &finding.actions);
-        }
-        for finding in &results.private_type_leaks {
-            $visit(&finding.leak.path, finding.leak.line, &finding.actions);
-        }
-        for finding in &results.deprecated_exports_in_use {
-            $visit(&finding.export.path, finding.export.line, &finding.actions);
-        }
-        for finding in &results.unused_enum_members {
-            $visit(&finding.member.path, finding.member.line, &finding.actions);
-        }
-        for finding in &results.unused_class_members {
-            $visit(&finding.member.path, finding.member.line, &finding.actions);
-        }
-        for finding in &results.unused_store_members {
-            $visit(&finding.member.path, finding.member.line, &finding.actions);
-        }
-        for finding in &results.unused_namespace_members {
-            $visit(&finding.member.path, finding.member.line, &finding.actions);
-        }
-        for finding in &results.unused_protected_class_members {
-            $visit(&finding.member.path, finding.member.line, &finding.actions);
-        }
-        for finding in &results.namespace_escapes {
-            $visit(&finding.escape.path, finding.escape.line, &finding.actions);
-        }
-        for finding in &results.test_only_exports {
-            $visit(&finding.export.path, finding.export.line, &finding.actions);
-        }
-        for finding in &results.low_signal_tests {
-            $visit(&finding.test.path, finding.test.line, &finding.actions);
-        }
-        for finding in &results.unresolved_imports {
-            $visit(&finding.import.path, finding.import.line, &finding.actions);
-        }
-        for finding in &results.unused_dependencies {
-            $visit(&finding.dep.path, finding.dep.line, &finding.actions);
-        }
-        for finding in &results.unused_dev_dependencies {
-            $visit(&finding.dep.path, finding.dep.line, &finding.actions);
-        }
-        for finding in &results.unused_optional_dependencies {
-            $visit(&finding.dep.path, finding.dep.line, &finding.actions);
-        }
-        for finding in &results.type_only_dependencies {
-            $visit(&finding.dep.path, finding.dep.line, &finding.actions);
-        }
-        for finding in &results.test_only_dependencies {
-            $visit(&finding.dep.path, finding.dep.line, &finding.actions);
-        }
-        for finding in &results.dev_dependencies_in_production {
-            $visit(&finding.dep.path, finding.dep.line, &finding.actions);
-        }
-        for finding in &results.circular_dependencies {
-            if let Some(path) = finding.cycle.files.first() {
-                $visit(path, finding.cycle.line, &finding.actions);
-            }
-        }
-        for finding in &results.package_cycles {
-            if let Some(edge) = finding.cycle.edges.first() {
-                $visit(&edge.path, edge.line, &finding.actions);
-            }
-        }
-        for finding in &results.boundary_violations {
-            $visit(
-                &finding.violation.from_path,
-                finding.violation.line,
-                &finding.actions,
-            );
-        }
-        for finding in &results.boundary_coverage_violations {
-            $visit(
-                &finding.violation.path,
-                finding.violation.line,
-                &finding.actions,
-            );
-        }
-        for finding in &results.boundary_call_violations {
-            $visit(
-                &finding.violation.path,
-                finding.violation.line,
-                &finding.actions,
-            );
-        }
-        for finding in &results.policy_violations {
-            $visit(
-                &finding.violation.path,
-                finding.violation.line,
-                &finding.actions,
-            );
-        }
-        for finding in &results.unused_catalog_entries {
-            $visit(&finding.entry.path, finding.entry.line, &finding.actions);
-        }
-        for finding in &results.empty_catalog_groups {
-            $visit(&finding.group.path, finding.group.line, &finding.actions);
-        }
-        for finding in &results.unresolved_catalog_references {
-            $visit(
-                &finding.reference.path,
-                finding.reference.line,
-                &finding.actions,
-            );
-        }
-        for finding in &results.unused_dependency_overrides {
-            $visit(&finding.entry.path, finding.entry.line, &finding.actions);
-        }
-        for finding in &results.misconfigured_dependency_overrides {
-            $visit(&finding.entry.path, finding.entry.line, &finding.actions);
-        }
-        for finding in &results.invalid_client_exports {
-            $visit(&finding.export.path, finding.export.line, &finding.actions);
-        }
-        for finding in &results.mixed_client_server_barrels {
-            $visit(&finding.barrel.path, finding.barrel.line, &finding.actions);
-        }
-        for finding in &results.misplaced_directives {
-            $visit(
-                &finding.directive_site.path,
-                finding.directive_site.line,
-                &finding.actions,
-            );
-        }
-        for finding in &results.unprovided_injects {
-            $visit(&finding.inject.path, finding.inject.line, &finding.actions);
-        }
-        for finding in &results.unrendered_components {
-            $visit(
-                &finding.component.path,
-                finding.component.line,
-                &finding.actions,
-            );
-        }
-        for finding in &results.route_collisions {
-            $visit(
-                &finding.collision.path,
-                finding.collision.line,
-                &finding.actions,
-            );
-        }
-        for finding in &results.dynamic_segment_name_conflicts {
-            $visit(
-                &finding.conflict.path,
-                finding.conflict.line,
-                &finding.actions,
-            );
-        }
-        for finding in &results.unused_component_props {
-            $visit(&finding.prop.path, finding.prop.line, &finding.actions);
-        }
-        for finding in &results.absent_component_props {
-            $visit(&finding.prop.path, finding.prop.line, &finding.actions);
-        }
-        for finding in &results.constant_parameters {
-            $visit(
-                &finding.parameter.path,
-                finding.parameter.line,
-                &finding.actions,
-            );
-        }
-        for finding in &results.unused_component_emits {
-            $visit(&finding.emit.path, finding.emit.line, &finding.actions);
-        }
-        for finding in &results.unused_component_inputs {
-            $visit(&finding.input.path, finding.input.line, &finding.actions);
-        }
-        for finding in &results.unused_component_outputs {
-            $visit(&finding.output.path, finding.output.line, &finding.actions);
-        }
-        for finding in &results.unused_svelte_events {
-            $visit(&finding.event.path, finding.event.line, &finding.actions);
-        }
-        for finding in &results.unused_effect_layers {
-            $visit(&finding.layer.path, finding.layer.line, &finding.actions);
-        }
-        for finding in &results.duplicate_export_aliases {
-            $visit(&finding.alias.path, finding.alias.line, &finding.actions);
-        }
-        for finding in &results.unused_tagged_errors {
-            $visit(&finding.error.path, finding.error.line, &finding.actions);
-        }
-        for finding in &results.unproduced_catch_tags {
-            $visit(
-                &finding.catch_tag.path,
-                finding.catch_tag.line,
-                &finding.actions,
-            );
-        }
-        for finding in &results.unused_server_actions {
-            $visit(&finding.action.path, finding.action.line, &finding.actions);
-        }
-        for finding in &results.unused_load_data_keys {
-            $visit(&finding.key.path, finding.key.line, &finding.actions);
-        }
-        for finding in &results.prop_drilling_chains {
-            if let Some(hop) = finding.chain.hops.first() {
-                $visit(&hop.file, hop.line, &finding.actions);
-            }
-        }
-        for finding in &results.thin_wrappers {
-            $visit(
-                &finding.wrapper.file,
-                finding.wrapper.line,
-                &finding.actions,
-            );
-        }
-        for finding in &results.duplicate_prop_shapes {
-            $visit(&finding.shape.file, finding.shape.line, &finding.actions);
-        }
-    }};
+    };
 }
 
-macro_rules! visit_suppress_line_findings_mut {
-    ($results:expr, $visit:expr) => {{
-        let results = $results;
-        for finding in &mut results.unused_exports {
-            $visit(
-                &finding.export.path,
-                finding.export.line,
-                &mut finding.actions,
-            );
-        }
-        for finding in &mut results.unused_types {
-            $visit(
-                &finding.export.path,
-                finding.export.line,
-                &mut finding.actions,
-            );
-        }
-        for finding in &mut results.private_type_leaks {
-            $visit(&finding.leak.path, finding.leak.line, &mut finding.actions);
-        }
-        for finding in &mut results.deprecated_exports_in_use {
-            $visit(
-                &finding.export.path,
-                finding.export.line,
-                &mut finding.actions,
-            );
-        }
-        for finding in &mut results.unused_enum_members {
-            $visit(
-                &finding.member.path,
-                finding.member.line,
-                &mut finding.actions,
-            );
-        }
-        for finding in &mut results.unused_class_members {
-            $visit(
-                &finding.member.path,
-                finding.member.line,
-                &mut finding.actions,
-            );
-        }
-        for finding in &mut results.unused_store_members {
-            $visit(
-                &finding.member.path,
-                finding.member.line,
-                &mut finding.actions,
-            );
-        }
-        for finding in &mut results.unused_namespace_members {
-            $visit(
-                &finding.member.path,
-                finding.member.line,
-                &mut finding.actions,
-            );
-        }
-        for finding in &mut results.unused_protected_class_members {
-            $visit(
-                &finding.member.path,
-                finding.member.line,
-                &mut finding.actions,
-            );
-        }
-        for finding in &mut results.namespace_escapes {
-            $visit(
-                &finding.escape.path,
-                finding.escape.line,
-                &mut finding.actions,
-            );
-        }
-        for finding in &mut results.test_only_exports {
-            $visit(
-                &finding.export.path,
-                finding.export.line,
-                &mut finding.actions,
-            );
-        }
-        for finding in &mut results.low_signal_tests {
-            $visit(&finding.test.path, finding.test.line, &mut finding.actions);
-        }
-        for finding in &mut results.unresolved_imports {
-            $visit(
-                &finding.import.path,
-                finding.import.line,
-                &mut finding.actions,
-            );
-        }
-        for finding in &mut results.unused_dependencies {
-            $visit(&finding.dep.path, finding.dep.line, &mut finding.actions);
-        }
-        for finding in &mut results.unused_dev_dependencies {
-            $visit(&finding.dep.path, finding.dep.line, &mut finding.actions);
-        }
-        for finding in &mut results.unused_optional_dependencies {
-            $visit(&finding.dep.path, finding.dep.line, &mut finding.actions);
-        }
-        for finding in &mut results.type_only_dependencies {
-            $visit(&finding.dep.path, finding.dep.line, &mut finding.actions);
-        }
-        for finding in &mut results.test_only_dependencies {
-            $visit(&finding.dep.path, finding.dep.line, &mut finding.actions);
-        }
-        for finding in &mut results.dev_dependencies_in_production {
-            $visit(&finding.dep.path, finding.dep.line, &mut finding.actions);
-        }
-        for finding in &mut results.circular_dependencies {
-            if let Some(path) = finding.cycle.files.first() {
-                $visit(path, finding.cycle.line, &mut finding.actions);
-            }
-        }
-        for finding in &mut results.package_cycles {
-            if let Some(edge) = finding.cycle.edges.first() {
-                $visit(&edge.path, edge.line, &mut finding.actions);
-            }
-        }
-        for finding in &mut results.boundary_violations {
-            $visit(
-                &finding.violation.from_path,
-                finding.violation.line,
-                &mut finding.actions,
-            );
-        }
-        for finding in &mut results.boundary_coverage_violations {
-            $visit(
-                &finding.violation.path,
-                finding.violation.line,
-                &mut finding.actions,
-            );
-        }
-        for finding in &mut results.boundary_call_violations {
-            $visit(
-                &finding.violation.path,
-                finding.violation.line,
-                &mut finding.actions,
-            );
-        }
-        for finding in &mut results.policy_violations {
-            $visit(
-                &finding.violation.path,
-                finding.violation.line,
-                &mut finding.actions,
-            );
-        }
-        for finding in &mut results.unused_catalog_entries {
-            $visit(
-                &finding.entry.path,
-                finding.entry.line,
-                &mut finding.actions,
-            );
-        }
-        for finding in &mut results.empty_catalog_groups {
-            $visit(
-                &finding.group.path,
-                finding.group.line,
-                &mut finding.actions,
-            );
-        }
-        for finding in &mut results.unresolved_catalog_references {
-            $visit(
-                &finding.reference.path,
-                finding.reference.line,
-                &mut finding.actions,
-            );
-        }
-        for finding in &mut results.unused_dependency_overrides {
-            $visit(
-                &finding.entry.path,
-                finding.entry.line,
-                &mut finding.actions,
-            );
-        }
-        for finding in &mut results.misconfigured_dependency_overrides {
-            $visit(
-                &finding.entry.path,
-                finding.entry.line,
-                &mut finding.actions,
-            );
-        }
-        for finding in &mut results.invalid_client_exports {
-            $visit(
-                &finding.export.path,
-                finding.export.line,
-                &mut finding.actions,
-            );
-        }
-        for finding in &mut results.mixed_client_server_barrels {
-            $visit(
-                &finding.barrel.path,
-                finding.barrel.line,
-                &mut finding.actions,
-            );
-        }
-        for finding in &mut results.misplaced_directives {
-            $visit(
-                &finding.directive_site.path,
-                finding.directive_site.line,
-                &mut finding.actions,
-            );
-        }
-        for finding in &mut results.unprovided_injects {
-            $visit(
-                &finding.inject.path,
-                finding.inject.line,
-                &mut finding.actions,
-            );
-        }
-        for finding in &mut results.unrendered_components {
-            $visit(
-                &finding.component.path,
-                finding.component.line,
-                &mut finding.actions,
-            );
-        }
-        for finding in &mut results.route_collisions {
-            $visit(
-                &finding.collision.path,
-                finding.collision.line,
-                &mut finding.actions,
-            );
-        }
-        for finding in &mut results.dynamic_segment_name_conflicts {
-            $visit(
-                &finding.conflict.path,
-                finding.conflict.line,
-                &mut finding.actions,
-            );
-        }
-        for finding in &mut results.unused_component_props {
-            $visit(&finding.prop.path, finding.prop.line, &mut finding.actions);
-        }
-        for finding in &mut results.absent_component_props {
-            $visit(&finding.prop.path, finding.prop.line, &mut finding.actions);
-        }
-        for finding in &mut results.constant_parameters {
-            $visit(
-                &finding.parameter.path,
-                finding.parameter.line,
-                &mut finding.actions,
-            );
-        }
-        for finding in &mut results.unused_component_emits {
-            $visit(&finding.emit.path, finding.emit.line, &mut finding.actions);
-        }
-        for finding in &mut results.unused_component_inputs {
-            $visit(
-                &finding.input.path,
-                finding.input.line,
-                &mut finding.actions,
-            );
-        }
-        for finding in &mut results.unused_component_outputs {
-            $visit(
-                &finding.output.path,
-                finding.output.line,
-                &mut finding.actions,
-            );
-        }
-        for finding in &mut results.unused_svelte_events {
-            $visit(
-                &finding.event.path,
-                finding.event.line,
-                &mut finding.actions,
-            );
-        }
-        for finding in &mut results.unused_effect_layers {
-            $visit(
-                &finding.layer.path,
-                finding.layer.line,
-                &mut finding.actions,
-            );
-        }
-        for finding in &mut results.duplicate_export_aliases {
-            $visit(
-                &finding.alias.path,
-                finding.alias.line,
-                &mut finding.actions,
-            );
-        }
-        for finding in &mut results.unused_tagged_errors {
-            $visit(
-                &finding.error.path,
-                finding.error.line,
-                &mut finding.actions,
-            );
-        }
-        for finding in &mut results.unproduced_catch_tags {
-            $visit(
-                &finding.catch_tag.path,
-                finding.catch_tag.line,
-                &mut finding.actions,
-            );
-        }
-        for finding in &mut results.unused_server_actions {
-            $visit(
-                &finding.action.path,
-                finding.action.line,
-                &mut finding.actions,
-            );
-        }
-        for finding in &mut results.unused_load_data_keys {
-            $visit(&finding.key.path, finding.key.line, &mut finding.actions);
-        }
-        for finding in &mut results.prop_drilling_chains {
-            if let Some(hop) = finding.chain.hops.first() {
-                $visit(&hop.file, hop.line, &mut finding.actions);
-            }
-        }
-        for finding in &mut results.thin_wrappers {
-            $visit(
-                &finding.wrapper.file,
-                finding.wrapper.line,
-                &mut finding.actions,
-            );
-        }
-        for finding in &mut results.duplicate_prop_shapes {
-            $visit(
-                &finding.shape.file,
-                finding.shape.line,
-                &mut finding.actions,
-            );
-        }
-    }};
+macro_rules! suppression_site {
+    ($row:ident, circular_dependencies) => {
+        $row.cycle
+            .files
+            .first()
+            .map(|file| (file.as_path(), $row.cycle.line))
+    };
+    ($row:ident, package_cycles) => {
+        $row.cycle
+            .edges
+            .first()
+            .map(|edge| (edge.path.as_path(), edge.line))
+    };
+    ($row:ident, prop_drilling_chains) => {
+        $row.chain
+            .hops
+            .first()
+            .map(|hop| (hop.file.as_path(), hop.line))
+    };
+    ($row:ident, $source:ident.$path:ident) => {
+        Some(($row.$source.$path.as_path(), $row.$source.line))
+    };
 }
+
+#[path = "check_json.rs"]
+mod check_json;
 
 /// Merge same-line suppress actions so multi-kind findings share one comment.
 ///
@@ -1120,25 +674,39 @@ fn collect_dead_code_suppress_line_anchors(
     results: &AnalysisResults,
     anchors: &mut BTreeMap<SuppressAnchor, Vec<String>>,
 ) {
-    visit_suppress_line_findings!(results, |path: &Path, line, actions: &[IssueAction]| {
-        collect_action_kinds(path, line, actions, anchors);
-    });
+    macro_rules! collect {
+        ($($field:ident => $($site:ident).+),+ $(,)?) => {
+            $(
+                for row in &results.$field {
+                    if let Some((path, line)) = suppression_site!(row, $($site).+) {
+                        collect_action_kinds(path, line, &row.actions, anchors);
+                    }
+                }
+            )+
+        };
+    }
+    suppression_families!(collect);
 }
 
 fn rewrite_dead_code_suppress_line_actions(
     results: &mut AnalysisResults,
     anchors: &BTreeMap<SuppressAnchor, Vec<String>>,
 ) {
-    visit_suppress_line_findings_mut!(
-        results,
-        |path: &Path, line, actions: &mut Vec<IssueAction>| {
-            let anchor = suppress_anchor(path, line);
-            if let Some(kinds) = anchors.get(&anchor) {
-                let comment = format!("// fallow-ignore-next-line {}", kinds.join(", "));
-                rewrite_action_comments(actions, &comment);
-            }
-        }
-    );
+    macro_rules! rewrite {
+        ($($field:ident => $($site:ident).+),+ $(,)?) => {
+            $(
+                for row in &mut results.$field {
+                    if let Some((path, line)) = suppression_site!(row, $($site).+)
+                        && let Some(kinds) = anchors.get(&suppress_anchor(path, line))
+                    {
+                        let comment = format!("// fallow-ignore-next-line {}", kinds.join(", "));
+                        rewrite_action_comments(&mut row.actions, &comment);
+                    }
+                }
+            )+
+        };
+    }
+    suppression_families!(rewrite);
 }
 
 fn collect_health_suppress_line_anchors(
