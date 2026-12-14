@@ -2,11 +2,11 @@
 //!
 //! The pass runs the unused-export rules a second time, with the references
 //! from test-side files left out. An export that this run reports, and that
-//! a test-side file references as a value, is test-only. Each other rule of
-//! the unused-export pass applies unchanged: entry exports, `keepExportTags`,
-//! `ignoreExports` and plugin `usedExports` rules keep the export, as they do
-//! in a production run. Only a `test-only-export` marker suppresses a
-//! finding, because an `unused-export` marker targets another kind.
+//! a test-side file references as a value, is test-only. The pass uses
+//! `ignoreExportsUsedInFile.testOnlyExports` for same-file references.
+//! Entry exports, `keepExportTags`, `ignoreExports` and plugin `usedExports`
+//! rules keep the export as they do in a production run. Only a
+//! `test-only-export` marker suppresses this finding.
 
 use fallow_config::Severity;
 use rayon::prelude::*;

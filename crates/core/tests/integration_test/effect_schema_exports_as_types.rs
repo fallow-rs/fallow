@@ -320,3 +320,22 @@ fn option_on_reports_a_schema_from_a_helper_call_as_an_unused_type() {
         );
     }
 }
+
+#[test]
+fn ignore_exports_used_in_file_keeps_schemas_reported_as_unused_types() {
+    let mut config = create_config(fixture_path(FIXTURE));
+    config.effect.schema_exports_as_types = true;
+    config.ignore_exports_used_in_file = fallow_config::IgnoreExportsUsedInFileByKind {
+        unused_exports: true,
+        ..Default::default()
+    }
+    .into();
+
+    let results = fallow_core::analyze(&config).unwrap();
+    assert!(
+        results
+            .unused_types
+            .iter()
+            .any(|finding| finding.export.export_name == "UnusedUser")
+    );
+}

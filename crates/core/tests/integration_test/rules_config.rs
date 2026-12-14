@@ -298,7 +298,7 @@ fn ignore_exports_used_in_file_kind_form_can_target_types_only() {
     let mut config = create_config(root);
     config.ignore_exports_used_in_file = fallow_config::IgnoreExportsUsedInFileByKind {
         type_: true,
-        interface: false,
+        ..Default::default()
     }
     .into();
 
@@ -318,6 +318,36 @@ fn ignore_exports_used_in_file_kind_form_can_target_types_only() {
             .any(|e| e.export.export_name == "LocallyUsedType"),
         "kind form should suppress type exports referenced in the same file"
     );
+}
+
+#[test]
+fn ignore_exports_used_in_file_separates_unused_and_test_only_exports() {
+    let root = fixture_path("ignore-exports-used-in-file");
+    let mut config = create_config(root);
+    config.rules.test_only_exports = fallow_config::Severity::Error;
+
+    for (policy, report_unused, report_tested) in [
+        (r#"{"testOnlyExports":true}"#, true, false),
+        (r#"{"unusedExports":true}"#, false, true),
+        ("true", false, false),
+        ("false", true, true),
+    ] {
+        config.ignore_exports_used_in_file = serde_json::from_str(policy).unwrap();
+        let results = fallow_core::analyze(&config).unwrap();
+        let unused = results
+            .unused_exports
+            .iter()
+            .any(|e| e.export.export_name == "usedOnlyHere");
+        let test_only = |name: &str| {
+            results
+                .test_only_exports
+                .iter()
+                .any(|e| e.export.export_name == name)
+        };
+        assert_eq!(unused, report_unused, "{policy}");
+        assert_eq!(test_only("usedHereAndInTests"), report_tested, "{policy}");
+        assert!(test_only("usedOnlyInTests"), "{policy}");
+    }
 }
 
 /// Issue #3347: a type used by a Vue compiler macro in the same SFC is a
