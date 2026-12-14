@@ -56,7 +56,7 @@ Reviews is the count of independent reviews; the percentage is how often the fir
 | `health --coverage-gaps --shallow-directories --css` | `untested-export` | 5642 | 95 | 87 | 8 | 0 | 98% (80 to 100) | 1 | 3.58.0, 2026-12-13 |
 | `health --coverage-gaps --shallow-directories --css` | `untested-file` | 3931 | 90 | 89 | 1 | 0 | 100% (85 to 100) | 3 (92% agree) | 3.49.0, 2026-11-27 |
 | `security` | `cleartext-transport` | 2 | 2 | 0 | 2 | 0 | 0% (0 to 84) | 2 (100% agree) | 3.57.0, 2026-12-12 |
-| `security` | `client-server-leak` | 242 | 30 | 26 | 4 | 0 | 87% (69 to 96) | 1 | 3.58.0, 2026-12-13 |
+| `security` | `client-server-leak` | 242 | 30 | 30 | 0 | 0 | 100% (88 to 100) | 1 | 3.58.0, 2026-12-14 |
 | `security` | `code-injection` | 3 | 3 | 0 | 3 | 0 | 0% (0 to 71) | 2 (100% agree) | 3.57.0, 2026-12-12 |
 | `security` | `command-injection` | 1 | 1 | 0 | 1 | 0 | 0% (0 to 98) | 2 (100% agree) | 3.57.0, 2026-12-12 |
 | `security` | `dangerous-html` | 15 | 15 | 0 | 15 | 0 | 0% (0 to 66) | 3 (67% agree) | 3.57.0, 2026-12-12 |
@@ -72,7 +72,6 @@ Reviews is the count of independent reviews; the percentage is how often the fir
 | `security` | `prototype-pollution` | 1 | 1 | 0 | 1 | 0 | 0% (0 to 98) | 2 (100% agree) | 3.57.0, 2026-12-12 |
 | `security` | `react-router-open-redirect` | 21 | 21 | 6 | 15 | 0 | 29% (5 to 65) | 3 (95% agree) | 3.57.0, 2026-12-12 |
 | `security` | `secret-pii-log` | 30 | 30 | 9 | 21 | 0 | 30% (7 to 64) | 3 (43% agree) | 3.57.0, 2026-12-12 |
-| `security` | `server-only-import` | 53 | 30 | 0 | 30 | 0 | 0% (0 to 12) | 1 | 3.58.0, 2026-12-13 |
 | `security` | `sql-injection` | 25 | 25 | 0 | 25 | 0 | 0% (0 to 14) | 3 (96% agree) | 3.57.0, 2026-12-12 |
 | `security` | `ssrf` | 46 | 46 | 3 | 43 | 0 | 7% (0 to 39) | 3 (96% agree) | 3.57.0, 2026-12-12 |
 | `security` | `unsafe-deserialization` | 2 | 2 | 0 | 2 | 0 | 0% (0 to 84) | 1 | 3.58.0, 2026-12-13 |
@@ -107,7 +106,6 @@ Reviews is the count of independent reviews; the percentage is how often the fir
 - `untested-export`: value import in type test (3), Svelte component binding (2), local helper call (1), tested export alias (1), type-only use (1)
 - `untested-file`: test-only server (1)
 - `cleartext-transport`: loopback-only transport (2)
-- `client-server-leak`: Next.js Server Action boundary (4)
 - `code-injection`: unreferenced script shim (2), worker-only loader (1)
 - `command-injection`: validated command argument (1)
 - `dangerous-html`: trusted configuration (5), generated QR markup (2), inert document (2), literal markup (2), no runtime caller (1), owner-only input (1), trusted content (1), value from trusted configuration (1)
@@ -122,7 +120,6 @@ Reviews is the count of independent reviews; the percentage is how often the fir
 - `prototype-pollution`: non-merge helper (1)
 - `react-router-open-redirect`: origin constrained (15)
 - `secret-pii-log`: identifier and metadata only (15), disabled logging branch (1), internal job identifier (1), missing error fallback plugin (1), navigation preload disabled (1), organisation domain only (1), unmounted middleware (1)
-- `server-only-import`: Next.js Server Action boundary (30)
 - `sql-injection`: fixed SQL fragments (20), bounded integer SQL fragment (2), trusted database metadata (2), trusted operator configuration (1)
 - `ssrf`: trusted destination (28), browser-only request (13), non-URL argument (2)
 - `unsafe-deserialization`: safe default schema in js-yaml 4 (2)

@@ -127,7 +127,6 @@ fn facts(info: &ModuleInfo) -> FactView {
             command_invocations,
             di_key_sites,
             has_dynamic_provide,
-            is_server_action_module,
             has_global_declarations,
             triple_slash_reference_paths,
             jsx_runtime_from_config,

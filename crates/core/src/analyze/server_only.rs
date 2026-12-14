@@ -80,11 +80,8 @@ pub fn is_server_only_module(module: &ModuleInfo) -> bool {
 /// `import()` edges through [`server_only_loads`] instead. Deliberately
 /// excludes the `"use server"` directive: a Server Action module is MEANT to be
 /// imported by client components, so the directive alone is not a server-only
-/// signal for the client/server-leak rule. The
-/// predicate is module-level and does not inspect export shape. The security
-/// BFS stops at an all-action `"use server"` module
-/// (`ModuleInfo::is_server_action_module`), so this predicate only reaches a
-/// `"use server"` module that has a non-action value export.
+/// signal for the client/server-leak rule. The security BFS stops at every
+/// module with a top-level `"use server"` directive.
 #[must_use]
 pub fn imports_server_only_code(module: &ModuleInfo) -> bool {
     server_only_loads(module, &[]).next().is_some()

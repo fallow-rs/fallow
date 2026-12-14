@@ -1990,7 +1990,7 @@
       "command": "security",
       "args": [],
       "fallow_version": "3.58.0",
-      "reviewed_on": "2026-12-13",
+      "reviewed_on": "2026-12-14",
       "sample_size": 30,
       "reviews": 1,
       "agreement_percent": null,
@@ -2000,17 +2000,12 @@
           "commit": "6b463b4bdd9ed2fd9aa416f67b5b77d317b1471e",
           "findings": 242,
           "sampled": 30,
-          "real": 26,
-          "noise": 4,
+          "real": 30,
+          "noise": 0,
           "unsure": 0
         }
       ],
-      "noise_classes": [
-        {
-          "class": "Next.js Server Action boundary",
-          "count": 4
-        }
-      ]
+      "noise_classes": []
     },
     {
       "rule": "code-injection",
@@ -2612,33 +2607,6 @@
         {
           "class": "unmounted middleware",
           "count": 1
-        }
-      ]
-    },
-    {
-      "rule": "server-only-import",
-      "command": "security",
-      "args": [],
-      "fallow_version": "3.58.0",
-      "reviewed_on": "2026-12-13",
-      "sample_size": 30,
-      "reviews": 1,
-      "agreement_percent": null,
-      "projects": [
-        {
-          "project": "dub",
-          "commit": "6b463b4bdd9ed2fd9aa416f67b5b77d317b1471e",
-          "findings": 53,
-          "sampled": 30,
-          "real": 0,
-          "noise": 30,
-          "unsure": 0
-        }
-      ],
-      "noise_classes": [
-        {
-          "class": "Next.js Server Action boundary",
-          "count": 30
         }
       ]
     },

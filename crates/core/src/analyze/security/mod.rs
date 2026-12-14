@@ -14,16 +14,15 @@
 //!    `"use server"` directive is deliberately NOT a server-only marker here:
 //!    a Server Action module imported from a `"use client"` file is the
 //!    framework's sanctioned mutation pattern (the bundler swaps the import for
-//!    an action reference), so only its server-only loads count, and those
-//!    still surface through re-export chains.
+//!    an RPC action stub), so the client cone stops at the `"use server"`
+//!    boundary.
 //!
-//! Server Action boundary: a `"use server"` module whose value exports are all
-//! async functions (`ModuleInfo::is_server_action_module`) stops the cone. The
-//! bundler replaces the import with action references, so neither the module
-//! nor its imports enter the client bundle (issue #2941). A `"use server"`
-//! module with a non-action value export stays in the cone, because that
-//! export does ship to the client. The remediation text for such a sink asks
-//! whether the non-action export leaks the import into the client bundle.
+//! Server Action boundary: a module with a top-level `"use server"` directive
+//! stops the client cone. Next.js and React Server Components bundlers replace
+//! client imports of `"use server"` modules with RPC action stubs, so neither
+//! the module body nor its server imports enter the client bundle. A misplaced
+//! `"use server"` directive after another statement is not in
+//! `ModuleInfo::directives` and does not stop the cone.
 //!
 //! Type-only edges: an import that names only type exports of the target
 //! (`import { Props } from "./x"` where `x` has `export interface Props`) is
@@ -182,6 +181,9 @@ fn build_client_server_leak_finding(
 
 /// The React Server Components client-boundary directive.
 const USE_CLIENT: &str = "use client";
+
+/// The React Server Components server-action boundary directive.
+const USE_SERVER: &str = "use server";
 
 /// Singular/plural noun for the count of secret vars named in the evidence.
 const fn secret_word(count: usize) -> &'static str {
@@ -672,14 +674,16 @@ fn enqueue_client_cone_edges(
             // client-only escape hatch, not a leak edge.
             continue;
         }
-        if scan
-            .modules_by_id
-            .get(&target)
-            .is_some_and(|m| m.is_server_action_module)
+        if !scan.framework_roots.is_server_sink(target)
+            && scan
+                .modules_by_id
+                .get(&target)
+                .is_some_and(|m| m.directives.iter().any(|d| d == USE_SERVER))
         {
-            // An all-action "use server" module: the bundler replaces the
-            // import with action references, so the module and its imports
-            // stay on the server.
+            // A top-level "use server" module: Next.js and RSC bundlers
+            // replace client imports with RPC stubs, so the module body and
+            // its imports stay on the server. Framework server sinks (such as
+            // React Router `.server` modules) still fail the client build.
             continue;
         }
         let suppressed_edge =
@@ -1095,11 +1099,9 @@ fn build_server_only_finding(
              (it imports {imported}; see the sink hop in the trace). Candidate for \
              verification: confirm whether this server-only code is meant to run on the client. \
              If it is pulled in only through next/dynamic(..., {{ ssr: false }}), it is the \
-             sanctioned client-only escape hatch and is a false positive. fallow already \
-             excludes a Server Action module whose value exports are all async functions. \
-             If the sink is a Server Action module, it has a non-action export (a top-level \
-             const, a re-export, or a default value), and that export carries the \
-             server-only import into the client bundle."
+             sanctioned client-only escape hatch and is a false positive. fallow excludes \
+             modules with a top-level \"use server\" directive because the bundler replaces \
+             client imports of Server Actions with RPC stubs."
         )
     };
 

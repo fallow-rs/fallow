@@ -254,13 +254,6 @@ pub struct ModuleInfo {
     /// inject findings project-wide when any reachable module sets this flag.
     /// Mirrors the spread-return whole-object abstain used for Pinia stores.
     pub has_dynamic_provide: bool,
-    /// `true` when the prologue holds `"use server"` and every value export
-    /// is an async function (a Server Action). A `"use client"` import of
-    /// such a module becomes an action reference, so the security
-    /// `client-server-leak` BFS stops at the module. `false` for every other
-    /// module, including a `"use server"` file with a non-action value
-    /// export. Captured only by JS/TS extraction.
-    pub is_server_action_module: bool,
     /// `true` when TypeScript reads this file as adding to the global scope:
     /// a script file (no top-level import or export), or a module file with a
     /// top-level `declare global` block or string-named `declare module`
@@ -532,7 +525,6 @@ impl ModuleInfo {
             inline_server_action_exports: Vec::new(),
             di_key_sites: Vec::new(),
             has_dynamic_provide: false,
-            is_server_action_module: false,
             has_global_declarations: false,
             triple_slash_reference_paths: Box::default(),
             jsx_runtime_from_config: false,
@@ -1320,7 +1312,7 @@ const _: () = assert!(std::mem::size_of::<SemanticFact>() == 80);
 #[cfg(target_pointer_width = "64")]
 const _: () = assert!(std::mem::size_of::<SinkSite>() == 224);
 #[cfg(target_pointer_width = "64")]
-const _: () = assert!(std::mem::size_of::<ModuleInfo>() == 1672);
+const _: () = assert!(std::mem::size_of::<ModuleInfo>() == 1664);
 #[cfg(target_pointer_width = "64")]
 const _: () = assert!(std::mem::size_of::<ImportBindingReference>() == 64);
 #[cfg(target_pointer_width = "64")]

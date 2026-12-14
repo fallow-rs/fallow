@@ -10,7 +10,7 @@ use crate::MemberKind;
 /// extraction semantics change, and give the reason in the commit message and
 /// the CHANGELOG. A stale version serves old extraction results from a warm
 /// cache. The `assert_cached_type_size!` guards below catch shape changes.
-pub(super) const CACHE_VERSION: u32 = 542;
+pub(super) const CACHE_VERSION: u32 = 543;
 
 /// Duplication token cache version. Bump it when duplicate tokenization,
 /// normalization, or the on-disk token cache schema changes, and give the
@@ -313,9 +313,6 @@ pub struct CachedModule {
     /// Whether the module had an unknowable-key provide. Round-trips so the
     /// `unprovided-inject` project-wide abstain holds on warm-cache loads.
     pub has_dynamic_provide: bool,
-    /// All-action `"use server"` module flag. Round-trips so the security
-    /// `client-server-leak` BFS sees the action boundary on warm-cache loads.
-    pub is_server_action_module: bool,
     /// Global-scope declaration flag. Mirrors `ModuleInfo.has_global_declarations`.
     pub has_global_declarations: bool,
     /// `/// <reference path>` values. Mirrors `ModuleInfo.triple_slash_reference_paths`.

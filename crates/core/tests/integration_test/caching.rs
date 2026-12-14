@@ -282,7 +282,6 @@ fn cache_roundtrip() {
         inline_server_action_exports: Vec::new(),
         di_key_sites: Vec::new(),
         has_dynamic_provide: false,
-        is_server_action_module: false,
         has_global_declarations: false,
         triple_slash_reference_paths: Box::default(),
         jsx_runtime_from_config: false,

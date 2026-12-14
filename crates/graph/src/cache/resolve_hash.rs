@@ -380,7 +380,6 @@ mod tests {
             inline_server_action_exports: _,
             di_key_sites: _,
             has_dynamic_provide: _,
-            is_server_action_module: _,
             has_global_declarations: _,
             triple_slash_reference_paths: _,
             referenced_import_bindings: _,

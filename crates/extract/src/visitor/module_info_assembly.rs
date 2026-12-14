@@ -263,7 +263,6 @@ impl ModuleInfoExtractor {
             inline_server_action_exports: self.inline_server_action_exports,
             di_key_sites: self.di_key_sites,
             has_dynamic_provide: self.has_dynamic_provide,
-            is_server_action_module: self.is_server_action_module,
             has_global_declarations: self.has_global_declarations,
             triple_slash_reference_paths: self.triple_slash_reference_paths.into_boxed_slice(),
             jsx_runtime_from_config: self.jsx_runtime_from_config,

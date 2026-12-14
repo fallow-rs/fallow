@@ -277,8 +277,8 @@ fn exactly_twelve_findings_reported() {
     // import.meta.env), and iface-value-client.tsx (value import next to an
     // interface import). Plus SIX server-only-import findings: server-only-client.tsx
     // -> headers-util (next/headers cookies, transitive); direct-fs-client.tsx
-    // (direct node:fs); fs-action-client.tsx -> fs-action-mod ("use server"
-    // module that imports node:fs);
+    // (direct node:fs); misplaced-action-client.tsx -> misplaced-action-mod
+    // (misplaced "use server" after import, imports node:fs);
     // server-only-pkg-client.tsx -> server-only-pkg-mod (server-only package);
     // child-process-client.tsx -> child-process-mod (node:child_process);
     // multi-server-only-client.tsx (direct next/headers and node:child_process).
@@ -286,8 +286,8 @@ fn exactly_twelve_findings_reported() {
     // conditional-client / suppressed-client / shared-util-client (plain util,
     // no sink) / ssr-false-client (server reached only via next/dynamic ssr:false)
     // / save-button (Server Action import, the sanctioned boundary) /
-    // users-client and users-server-only-client (all-action modules stop the
-    // cone) / iface-client (value-syntax import of type exports only) /
+    // users-client, users-server-only-client, and fs-action-client (top-level
+    // "use server" modules stop the cone) / iface-client (value-syntax import of type exports only) /
     // type-only-fs-client (type-only imports of node:fs) must NOT produce
     // findings.
     let results = analyze_with_security();
@@ -591,16 +591,31 @@ fn value_import_next_to_type_import_is_still_a_leak_edge() {
 }
 
 #[test]
-fn use_server_module_importing_node_fs_is_still_a_sink() {
-    // Issue #2074 and #2941 control: a "use server" module that ALSO imports
-    // node:fs and has a non-action value export is not a Server Action
-    // boundary, so its server-only import stays a sink.
+fn use_server_module_with_const_export_stops_the_client_cone() {
+    // Issue #6394: a top-level "use server" module stops client reachability
+    // regardless of export syntax (for example next-safe-action const exports).
+    let results = analyze_with_security();
+    assert!(
+        !anchored_on(&results, "src/fs-action-client.tsx"),
+        "a client importing a top-level \"use server\" module must not be flagged"
+    );
+    assert!(
+        !traced_through(&results, "src/fs-action-mod.ts"),
+        "a top-level \"use server\" module must not appear in any trace"
+    );
+}
+
+#[test]
+fn misplaced_use_server_directive_does_not_stop_the_client_cone() {
+    // Control for issue #6394: a misplaced "use server" directive after an
+    // import is ignored by RSC bundlers, so the module stays in the client cone
+    // and its node:fs import remains a server-only-import sink.
     let results = analyze_with_security();
     assert_eq!(
-        server_only_findings_on(&results, "src/fs-action-client.tsx"),
+        server_only_findings_on(&results, "src/misplaced-action-client.tsx"),
         1,
-        "a client reaching a \"use server\" module that imports node:fs must report one \
-         server-only-import finding"
+        "a client reaching a module with a misplaced \"use server\" directive that imports \
+         node:fs must report one server-only-import finding"
     );
     let finding = results
         .security_findings
@@ -609,27 +624,16 @@ fn use_server_module_importing_node_fs_is_still_a_sink() {
             f.path
                 .to_string_lossy()
                 .replace('\\', "/")
-                .ends_with("src/fs-action-client.tsx")
+                .ends_with("src/misplaced-action-client.tsx")
         })
-        .expect("fs-action-client.tsx should be flagged");
+        .expect("misplaced-action-client.tsx should be flagged");
     let last = finding.trace.last().expect("trace must have hops");
     assert!(matches!(last.role, TraceHopRole::Sink));
     assert!(
         last.path
             .to_string_lossy()
             .replace('\\', "/")
-            .ends_with("src/fs-action-mod.ts")
-    );
-    assert!(
-        !finding.evidence.contains("use server"),
-        "the evidence must not name \"use server\" as a server-only marker: {}",
-        finding.evidence
-    );
-    assert!(
-        finding.evidence.contains("non-action export"),
-        "the evidence must carry the export-shape triage question for Server Action \
-         sinks: {}",
-        finding.evidence
+            .ends_with("src/misplaced-action-mod.ts")
     );
 }
 
