@@ -42,7 +42,6 @@ Reviews is the count of independent reviews; the percentage is how often the fir
 | `dead-code --type-aware` | `unused-export` | 656 | 91 | 89 | 2 | 0 | 99% (83 to 100) | 1 | 3.58.0, 2026-12-13 |
 | `dead-code` | `unused-file` | 254 | 96 | 63 | 33 | 0 | 80% (61 to 91) | 1 | 3.58.0, 2026-12-13 |
 | `dead-code` | `unused-load-data-key` | 2 | 2 | 2 | 0 | 0 | 100% (1 to 100) | 1 | 3.49.0, 2026-11-25 |
-| `dead-code --unused-protected-class-members` | `unused-protected-class-member` | 1 | 1 | 0 | 1 | 0 | 0% (0 to 98) | 1 | 3.58.0, 2026-12-13 |
 | `dead-code` | `unused-tagged-error` | 1 | 1 | 1 | 0 | 0 | 100% (2 to 100) | 2 (100% agree) | 3.48.0, 2026-11-25 |
 | `dead-code` | `unused-type` | 1542 | 91 | 90 | 1 | 0 | 100% (84 to 100) | 1 | 3.58.0, 2026-12-13 |
 | `dead-code --type-aware` | `unused-type` | 580 | 91 | 90 | 1 | 0 | 100% (84 to 100) | 1 | 3.58.0, 2026-12-13 |
@@ -95,7 +94,6 @@ Reviews is the count of independent reviews; the percentage is how often the fir
 - `unused-export` (`dead-code`): Tailwind configuration property (2), used in a Svelte template (2)
 - `unused-export` (`dead-code --type-aware`): used in a Svelte template (2)
 - `unused-file`: manual script entry (13), computed worker path (5), Deno README updater (4), TypeScript test project (4), dynamic seed discovery (3), build placeholder (1), copied server entry (1), Git hook (1), Prisma seed configuration (1)
-- `unused-protected-class-member`: used in a template (1)
 - `unused-type` (`dead-code`): used by type tests through a barrel (1)
 - `unused-type` (`dead-code --type-aware`): used by type tests through a barrel (1)
 - `mirrored-directory`: partial file clones (1)
