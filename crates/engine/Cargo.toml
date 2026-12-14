@@ -27,7 +27,6 @@ fallow-output = { workspace = true }
 fallow-security = { workspace = true }
 fallow-types = { workspace = true }
 bitcode = { workspace = true }
-colored = { workspace = true }
 dunce = { workspace = true }
 memchr = { workspace = true }
 globset = { workspace = true }
@@ -74,7 +73,7 @@ schema = ["fallow-output/schema", "fallow-types/schema"]
 # only the `testing` feature exports. The entry has no version, so
 # `cargo publish` drops it from the published manifest.
 fallow-engine = { path = ".", features = ["testing"] }
-fallow-config = { workspace = true, features = ["testing"] }
+fallow-config = { workspace = true, features = ["schema", "testing"] }
 fallow-graph = { workspace = true, features = ["read-trace", "testing"] }
 criterion = { workspace = true }
 insta = { workspace = true }

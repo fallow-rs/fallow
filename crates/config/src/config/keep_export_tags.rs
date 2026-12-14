@@ -4,7 +4,6 @@
 use std::fmt;
 
 use fallow_types::extract::VisibilityTag;
-use schemars::JsonSchema;
 use serde::{Deserialize, Deserializer, Serialize};
 
 /// JSDoc visibility tag that exempts an export from `unused-export`.
@@ -62,7 +61,8 @@ impl<'de> Deserialize<'de> for KeepExportTag {
     }
 }
 
-impl JsonSchema for KeepExportTag {
+#[cfg(feature = "schema")]
+impl schemars::JsonSchema for KeepExportTag {
     fn schema_name() -> std::borrow::Cow<'static, str> {
         "KeepExportTag".into()
     }
@@ -92,7 +92,8 @@ impl fmt::Display for KeepExportTag {
 /// By default, all four tags (`public`, `internal`, `alpha`, `beta`) are kept,
 /// so tagged exports are never reported as unused. Setting `["public"]` checks
 /// `@internal`, `@alpha`, and `@beta` exports the same way as untagged exports.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Deserialize, Serialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(transparent)]
 pub struct KeepExportTags(Vec<KeepExportTag>);
 

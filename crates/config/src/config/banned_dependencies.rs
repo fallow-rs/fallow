@@ -6,7 +6,6 @@ use std::path::{Path, PathBuf};
 
 use fallow_types::suppress::banned_dependency_pattern_error;
 use rustc_hash::FxHashSet;
-use schemars::JsonSchema;
 use serde::{Deserialize, Deserializer, Serialize};
 
 use super::boundaries::BoundaryConfig;
@@ -17,9 +16,8 @@ use crate::workspace::WorkspaceInfo;
 use crate::{PathMatcher, WorkspaceOwners};
 
 /// A `package.json` dependency section that `bannedDependencies` checks.
-#[derive(
-    Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Deserialize, Serialize, JsonSchema,
-)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub enum BannedDependencySection {
     /// Runtime `dependencies`.
@@ -54,7 +52,8 @@ impl BannedDependencySection {
 }
 
 /// Structured policy options for one banned package entry under `bannedDependencies`.
-#[derive(Debug, Default, Clone, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[derive(Debug, Default, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(default, deny_unknown_fields, rename_all = "camelCase")]
 pub struct BannedDependencyRule {
     /// Human-readable reason why this dependency is banned.
@@ -149,7 +148,8 @@ impl BannedDependencyRule {
 
 /// One value in the `bannedDependencies` map: either a shorthand reason string
 /// or a structured [`BannedDependencyRule`] object.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(untagged)]
 pub enum BannedDependencyEntry {
     /// Shorthand reason string (empty string bans the dependency with no
@@ -244,7 +244,8 @@ pub struct BannedDependenciesConfig {
     pub entries: BTreeMap<String, BannedDependencyEntry>,
 }
 
-impl JsonSchema for BannedDependenciesConfig {
+#[cfg(feature = "schema")]
+impl schemars::JsonSchema for BannedDependenciesConfig {
     fn schema_name() -> Cow<'static, str> {
         "BannedDependenciesConfig".into()
     }

@@ -40,7 +40,10 @@ mod parse_cache;
 pub mod plugins;
 mod prelude_stages;
 mod production_scope;
-pub(crate) mod progress;
+mod progress;
+use progress::new_analysis_progress;
+#[doc(hidden)]
+pub use progress::{ProgressReporter, set_progress_factory};
 mod resolution_inputs;
 pub mod results;
 mod script_entries;
@@ -297,18 +300,6 @@ pub fn analyze_retaining_modules(
     retain_graph: bool,
 ) -> Result<AnalysisOutput, FallowError> {
     analyze_full(config, retain_graph, false, need_complexity, true)
-}
-
-fn new_analysis_progress(config: &ResolvedConfig) -> progress::AnalysisProgress {
-    let show_progress = !config.quiet
-        && std::io::IsTerminal::is_terminal(&std::io::stderr())
-        && matches!(
-            config.output,
-            fallow_config::OutputFormat::Human
-                | fallow_config::OutputFormat::Compact
-                | fallow_config::OutputFormat::Markdown
-        );
-    progress::AnalysisProgress::new(show_progress)
 }
 
 fn discover_analysis_workspaces(

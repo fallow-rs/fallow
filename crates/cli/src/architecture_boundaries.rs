@@ -1398,6 +1398,8 @@ fn core_backend_fallow_core_calls_are_explicitly_allowlisted() {
     let core_backend = read_source_without_line_comments("crates/engine/src/core_backend.rs")
         .expect("read engine core backend source");
     let allowed = [
+        "fallow_core::ProgressReporter",
+        "fallow_core::set_progress_factory",
         "fallow_core::AnalysisDiscovery",
         "fallow_core::DeadCodeBackendPrelude",
         "fallow_core::OwnedDeadCodePreludeParts",
@@ -1442,9 +1444,7 @@ fn core_backend_fallow_core_calls_are_explicitly_allowlisted() {
         "fallow_core::discover::ALLOWED_HIDDEN_DIRS",
         "fallow_core::discover::PRODUCTION_EXCLUDE_PATTERNS",
         "fallow_core::discover::SOURCE_EXTENSIONS",
-        // The test-side file rule has one definition, in fallow-core, so the
-        // test importers of a production finding and the test-only-export
-        // rule agree on it.
+        // Test importers and the test-only-export rule use the same test file matcher.
         "fallow_core::test_side::TestSideMatcher",
         // The built-in module list has one source, in fallow-core, so the
         // entry weight report and the dependency detectors agree on it.

@@ -1,5 +1,4 @@
 use fallow_types::suppress::IssueKind;
-use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 /// Severity level for a rule.
@@ -9,7 +8,8 @@ use serde::{Deserialize, Serialize};
 /// disabled (`off`). Passing `--fail-on-issues` promotes `warn` to `error`.
 /// The GitHub Action's dead-code count gate also counts `warn` findings unless
 /// its `fail-on-issues` input is `false`.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "lowercase")]
 pub enum Severity {
     /// Report findings and exit with a non-zero code.
@@ -64,7 +64,8 @@ impl std::str::FromStr for Severity {
 /// (`warn`), or is disabled (`off`). Most rules default to `error`.
 ///
 /// Rule keys use kebab-case in config files (for example, `"unused-files": "error"`).
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "kebab-case")]
 pub struct RulesConfig {
     /// Files not reachable from any entry point. Defaults to `error`.
@@ -1031,7 +1032,8 @@ impl PartialRulesConfig {
 
 /// Partial per-issue-type severity overrides. All fields are optional; omitted
 /// rules inherit their top-level severity from `rules`.
-#[derive(Debug, Default, Clone, Deserialize, Serialize, JsonSchema)]
+#[derive(Debug, Default, Clone, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "kebab-case")]
 pub struct PartialRulesConfig {
     /// Override severity for `unused-files` on matching files. Omit to inherit from top-level `rules`.

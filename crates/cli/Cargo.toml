@@ -66,7 +66,7 @@ schema-emit = [
 fallow-api = { workspace = true }
 fallow-engine = { workspace = true }
 fallow-mutation = { workspace = true }
-fallow-config = { workspace = true }
+fallow-config = { workspace = true, features = ["schema"] }
 fallow-output = { workspace = true }
 # `tokio` matches the feature that fallow-mcp enables. Without it the
 # fallow-process, fallow-api, and fallow-cli units differ between a
@@ -85,6 +85,7 @@ dunce = { workspace = true }
 globset = { workspace = true }
 ignore = { workspace = true }
 colored = { workspace = true }
+indicatif = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 toml = { workspace = true }
@@ -111,9 +112,8 @@ xxhash-rust = { workspace = true }
 sha2 = { workspace = true }
 similar = { version = "3", default-features = false, features = ["text"] }
 
-# Schema-emit support: pulled in only when the `schema-emit` feature is active
-# (via the dedicated bin target above). Keeps schemars out of the default
-# release binary.
+# The output schema needs a direct dependency. The CLI uses
+# `fallow-config/schema` for the config, plugin and rule pack commands.
 schemars = { workspace = true, optional = true }
 # Feature-only deps. Other workspace members (fallow-lsp, fallow-mcp, fallow-node)
 # enable these features on shared third-party crates. Without them here,

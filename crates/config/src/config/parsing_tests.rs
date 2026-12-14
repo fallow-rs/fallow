@@ -180,6 +180,7 @@ impl RemoteExtendsFetcher for MockRemoteFetcher {
 /// otherwise report syntax fallow accepts. Asserting against the parser's
 /// own options makes the schema and the loader fail together if either one
 /// moves.
+#[cfg(feature = "schema")]
 #[test]
 fn json_schema_advertises_the_jsonc_dialect_it_parses() {
     let options = crate::jsonc::parse_options();
