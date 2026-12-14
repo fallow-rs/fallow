@@ -310,7 +310,8 @@ pub use feature_flags::{
 };
 pub use finding_id_query::{FindingIdQuery, FindingIdQueryReason};
 pub use fix::{
-    FixJsonOutput, FixJsonOutputInput, IncompleteAnalysisDiagnostic, count_applied_fixes,
+    FixEditPlan, FixFileEdit, FixJsonOutput, FixJsonOutputInput, FixRecheck, FixReplacement,
+    IncompleteAnalysisDiagnostic, build_fix_json_output, count_applied_fixes,
     serialize_fix_json_output,
 };
 pub use gate_outcomes::{

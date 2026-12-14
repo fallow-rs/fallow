@@ -498,7 +498,7 @@ fn fix_without_yes_in_non_tty_exits_2() {
     assert_eq!(error["code"], "FALLOW_FIX_CONFIRMATION_REQUIRED");
     assert_eq!(
         error["help"],
-        "Run `fallow fix --dry-run` and review the preview, then pass --yes to apply the approved changes."
+        "Save `fallow fix --dry-run --format json`, review the preview, then use --plan <FILE> or --yes."
     );
     assert_eq!(std::fs::read(&source).unwrap(), before);
 

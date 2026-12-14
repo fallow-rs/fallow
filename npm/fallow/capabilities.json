@@ -4216,10 +4216,16 @@
           ]
         },
         {
+          "name": "--plan",
+          "type": "string",
+          "required": false,
+          "description": "Apply an approved JSON preview from --dry-run --format json. Repeat the scope and policy flags. A change to the plan stops all writes"
+        },
+        {
           "name": "--yes",
           "type": "bool",
           "required": false,
-          "description": "Skip the confirmation prompt (required in non-TTY environments such as CI or coding agents)",
+          "description": "Skip confirmation. Unattended use without --plan emits a warning",
           "possible_values": [
             "true",
             "false"

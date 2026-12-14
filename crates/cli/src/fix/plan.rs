@@ -23,7 +23,7 @@ struct PlannedWrite {
 enum ExpectedTargetState {
     Missing,
     Present {
-        content_hash: u64,
+        original: Vec<u8>,
         resolved: Option<PathBuf>,
     },
 }
@@ -40,7 +40,7 @@ impl SkipMessage for SkipReason {
     fn help(self) -> &'static str {
         match self {
             Self::ContentChanged => {
-                "Run `fallow fix --dry-run` again to refresh the analysis, review the new preview, then apply the approved changes with --yes."
+                "Save a new preview with `fallow fix --dry-run --format json`. After approval, apply it with `fallow fix --plan <FILE>`."
             }
             Self::MixedLineEndings => {
                 "Normalize this file to consistent LF or CRLF line endings, then run `fallow fix --dry-run` and review the new preview."
@@ -214,7 +214,7 @@ impl FixPlan {
         content: Vec<u8>,
     ) {
         let expected = ExpectedTargetState::Present {
-            content_hash: xxhash_rust::xxh3::xxh3_64(original_content),
+            original: original_content.to_vec(),
             resolved: std::fs::canonicalize(&path).ok(),
         };
         self.stage_with_expected(path, content, expected, None);
@@ -231,7 +231,7 @@ impl FixPlan {
         content: Vec<u8>,
     ) {
         let expected = ExpectedTargetState::Present {
-            content_hash: xxhash_rust::xxh3::xxh3_64(original_content),
+            original: original_content.to_vec(),
             resolved: std::fs::canonicalize(&path).ok(),
         };
         self.stage_with_expected(path, content, expected, Some(base));
@@ -307,13 +307,51 @@ impl FixPlan {
         &self.skipped
     }
 
-    /// Stage every entry to a sibling `NamedTempFile`, then promote each to
-    /// its final path.
-    pub(super) fn commit(mut self) -> CommitOutcome {
+    fn finish_sources(&mut self) {
         for (path, original, rewritten) in std::mem::take(&mut self.sources).into_rewrites() {
             debug_assert!(self.staged_content(&path).is_none());
             self.stage_existing(path, &original, rewritten);
         }
+    }
+
+    /// Materialize the same source rewrites for preview and commit.
+    pub(super) fn file_edits(&mut self) -> std::io::Result<Vec<fallow_output::FixFileEdit>> {
+        self.finish_sources();
+        self.entries.sort_by(|a, b| a.path.cmp(&b.path));
+        self.entries
+            .iter()
+            .map(|entry| {
+                let (original, resolved) = match &entry.expected {
+                    ExpectedTargetState::Missing => {
+                        (None, resolve_target_for_staging(&entry.path)?)
+                    }
+                    ExpectedTargetState::Present {
+                        original,
+                        resolved: Some(path),
+                    } => (Some(original.as_slice()), path.clone()),
+                    ExpectedTargetState::Present { resolved: None, .. } => {
+                        return Err(std::io::Error::other("Cannot resolve the fix target"));
+                    }
+                };
+                ensure_within_root(
+                    entry.base.as_deref().unwrap_or(&self.canonical_root),
+                    &resolved,
+                )?;
+                super::approval::file_edit(
+                    &self.canonical_root,
+                    &entry.path,
+                    &resolved,
+                    original,
+                    &entry.content,
+                )
+            })
+            .collect()
+    }
+
+    /// Stage every entry to a sibling `NamedTempFile`, then promote each to
+    /// its final path.
+    pub(super) fn commit(mut self) -> CommitOutcome {
+        self.finish_sources();
         if self.entries.is_empty() {
             return CommitOutcome::empty();
         }
@@ -515,10 +553,7 @@ fn revalidate_expected_state(stage: &StagedEntry) -> std::io::Result<()> {
             Ok(_) => Err(changed()),
             Err(error) => Err(error),
         },
-        ExpectedTargetState::Present {
-            content_hash,
-            resolved,
-        } => {
+        ExpectedTargetState::Present { original, resolved } => {
             let Some(expected_resolved) = resolved else {
                 return Err(changed());
             };
@@ -528,7 +563,7 @@ fn revalidate_expected_state(stage: &StagedEntry) -> std::io::Result<()> {
                 return Err(changed());
             }
             let current = std::fs::read(&stage.requested).map_err(|_| changed())?;
-            if xxhash_rust::xxh3::xxh3_64(&current) != *content_hash {
+            if current != *original {
                 return Err(changed());
             }
             Ok(())

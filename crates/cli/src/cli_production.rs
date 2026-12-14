@@ -252,6 +252,14 @@ impl<'a> DeadCodeRun<'a> {
         Self(DeadCodeRunSource::Resolved(run))
     }
 
+    /// Resolve the command again when a fix has changed a config file.
+    pub(crate) fn reload(self) -> Result<ResolvedRun, ExitCode> {
+        match self.0 {
+            DeadCodeRunSource::Pending { dispatch, .. } => dispatch.resolve_run(),
+            DeadCodeRunSource::Resolved(_) => unreachable!("benchmark runs only preview fixes"),
+        }
+    }
+
     /// The dead-code analysis of the run, after the side effects of the
     /// config load. An error prints on the error channel of the output
     /// format and gives exit code 2.

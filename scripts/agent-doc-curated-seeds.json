@@ -222,7 +222,7 @@
       "section": "commands",
       "row": "fix",
       "column": "Key Flags",
-      "seed": "`--dry-run`, `--yes`, `--no-create-config`, `path`"
+      "seed": "`--dry-run`, `--plan`, `--yes`, `--no-create-config`, `path`"
     },
     {
       "section": "commands",

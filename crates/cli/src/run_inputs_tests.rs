@@ -208,6 +208,7 @@ fn include_entry_exports_reaches_every_analysis_config() {
 fn a_fix_that_writes_edits_turns_the_cache_off() {
     for argv in [
         &["fallow", "fix", "--yes"][..],
+        &["fallow", "fix", "--plan", "plan.json"][..],
         &["fallow", "fix"][..],
         &["fallow", "fix", "--yes", "src"][..],
     ] {

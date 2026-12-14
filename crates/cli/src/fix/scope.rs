@@ -17,10 +17,11 @@ use super::FixOptions;
 
 /// The scope of a fix run. The diff of `--diff-file`, `--diff-stdin` or
 /// `FALLOW_DIFF_FILE` comes from the shared diff that the CLI start reads.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, serde::Serialize)]
 pub struct FixScope<'a> {
     /// Positional `[PATH]`: root-joined absolute file or directory inside
     /// the root. `None` means whole-project scope.
+    #[serde(serialize_with = "fallow_types::serde_path::serialize_option")]
     pub path: Option<PathBuf>,
     /// `--workspace`.
     pub workspace: Option<&'a [String]>,

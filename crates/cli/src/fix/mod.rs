@@ -1,4 +1,5 @@
 use rustc_hash::{FxHashMap, FxHashSet};
+use sha2::{Digest, Sha256};
 use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -7,6 +8,7 @@ use fallow_config::{CatalogPrecedingCommentPolicy, OutputFormat};
 use fallow_engine::fix_plan::exports::{ExportCandidates, blocked_export_names};
 use fallow_types::output_dead_code::{MutationEvidence, ReachabilityCaveat};
 
+mod approval;
 mod catalog;
 mod class_member_boundary;
 mod class_members;
@@ -29,6 +31,16 @@ pub use scope::FixScope;
 use crate::exit_codes::exit_invalid_input;
 use plan::SkipMessage;
 use plan::{CapturedHashes, CommitOutcome, FixPlan, SkippedFile};
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    let digest = Sha256::digest(bytes);
+    let mut output = String::with_capacity(digest.len() * 2);
+    for byte in digest {
+        use std::fmt::Write;
+        let _ = write!(output, "{byte:02x}");
+    }
+    output
+}
 
 /// The entries of a per-file grouping, sorted by path.
 ///
@@ -142,6 +154,7 @@ fn run_analyze(
             }
         }
     }
+    fallow_engine::dead_code::stamp_missing_finding_ids(&mut results, &config.root);
     Ok(AnalyzedProject {
         results,
         file_hashes: output_struct.file_hashes,
@@ -178,7 +191,9 @@ struct GraphFacts {
     imports: Vec<fallow_engine::module_graph::NamedImport>,
 }
 
+#[derive(Clone)]
 pub struct FixOptions<'a> {
+    pub plan: Option<&'a Path>,
     pub root: &'a Path,
     pub config_path: &'a Option<PathBuf>,
     pub output: OutputFormat,
@@ -218,25 +233,43 @@ pub fn run_fix_with_count(opts: &FixOptions<'_>) -> (ExitCode, usize) {
 }
 
 fn run_fix_impl(opts: &FixOptions<'_>, fix_count: &mut usize) -> ExitCode {
-    if !opts.dry_run && !opts.yes && !std::io::stdin().is_terminal() {
-        let msg = "fix command requires --yes (or --force) in non-interactive environments. \
-                   Use --dry-run to preview changes first, then pass --yes to confirm.";
+    let unattended = !opts.dry_run && opts.plan.is_none() && !std::io::stdin().is_terminal();
+    if unattended && opts.yes {
+        eprintln!(
+            "Warning: unattended fix --yes can apply edits that differ from the preview. Save `fallow fix --dry-run --format json` and use `fallow fix --plan <FILE>` after review."
+        );
+    }
+    if unattended && !opts.yes {
+        let msg = "fix command requires --yes (or --force) or --plan in non-interactive environments. \
+                   Use --dry-run --format json to preview changes first, then pass --plan <FILE>.";
         return crate::error::emit_programmatic_error(
             &fallow_api::ProgrammaticError::new(msg, 2)
                 .with_code("FALLOW_FIX_CONFIRMATION_REQUIRED")
                 .with_help(
-                    "Run `fallow fix --dry-run` and review the preview, then pass --yes to apply the approved changes.",
+                    "Save `fallow fix --dry-run --format json`, review the preview, then use --plan <FILE> or --yes.",
                 ),
             opts.output,
             crate::error::requested_json_style(),
         );
     }
 
-    let (run, mut config) = match crate::cli_production::dead_code_config(opts.run) {
-        Ok(loaded) => loaded,
-        Err(code) => return code,
-    };
-    if let Err(code) = crate::check::apply_type_aware_overrides_from(
+    match execute(opts, fix_count) {
+        Ok(code) | Err(code) => code,
+    }
+}
+
+fn configured_run<'a>(
+    opts: &FixOptions<'_>,
+    source: crate::cli_production::DeadCodeRun<'a>,
+) -> Result<
+    (
+        fallow_engine::resolved_run::Runnable<'a>,
+        fallow_config::ResolvedConfig,
+    ),
+    ExitCode,
+> {
+    let (run, mut config) = crate::cli_production::dead_code_config(source)?;
+    crate::check::apply_type_aware_overrides_from(
         Some(run.run()),
         opts.output,
         &crate::check::TypeAwareRequest {
@@ -249,50 +282,52 @@ fn run_fix_impl(opts: &FixOptions<'_>, fix_count: &mut usize) -> ExitCode {
             issue_filters_active: true,
         },
         &mut config,
-    ) {
-        return code;
-    }
+    )?;
 
     if opts.show_cascade {
         config.show_cascade = true;
     }
 
+    Ok((run, config))
+}
+
+fn execute(opts: &FixOptions<'_>, fix_count: &mut usize) -> Result<ExitCode, ExitCode> {
+    let approved = opts
+        .plan
+        .map(approval::read)
+        .transpose()
+        .map_err(|error| approval::error(opts, &error))?;
+    let (run, config) = configured_run(opts, opts.run)?;
     let AnalyzedProject {
         mut results,
         file_hashes,
         graph_facts,
         diagnostics,
         workspaces,
-    } = match run_analyze(run, &config, opts.output, opts.quiet) {
-        Ok(r) => r,
-        Err(code) => return code,
-    };
-
-    if let Err(code) = scope::narrow_to_report(opts, &config, &workspaces, &mut results) {
-        return code;
-    }
-
-    if results.total_issues() == 0 {
-        return if opts.emit_output {
+    } = run_analyze(run, &config, opts.output, opts.quiet)?;
+    scope::narrow_to_report(opts, &config, &workspaces, &mut results)?;
+    let bound = opts.plan.is_some()
+        || (opts.emit_output && opts.dry_run && matches!(opts.output, OutputFormat::Json));
+    if results.total_issues() == 0 && !bound {
+        return Ok(if opts.emit_output {
             emit_empty_fix_output(opts)
         } else {
             ExitCode::SUCCESS
-        };
+        });
     }
 
-    let mut fixes: Vec<serde_json::Value> = Vec::new();
-    let mut plan = match FixPlan::for_root(opts.root) {
-        Ok(plan) => plan,
-        Err(error) => {
-            return crate::error::emit_input_error(
-                &format!("Failed to resolve fix root: {error}"),
-                opts.output,
-            );
-        }
-    };
-
+    let mut fixes = Vec::new();
+    let mut plan = FixPlan::for_root(opts.root).map_err(|error| {
+        crate::error::emit_input_error(&format!("Failed to resolve fix root: {error}"), opts.output)
+    })?;
+    // Reproduce the preview records before the commit, even for a human apply.
+    let mut planning = opts.clone();
+    if opts.plan.is_some() {
+        planning.dry_run = true;
+        planning.output = OutputFormat::Json;
+    }
     let (had_write_error, catalog_totals) = apply_all_fixes(ApplyAllFixesInput {
-        opts,
+        opts: &planning,
         config: &config,
         results: &results,
         file_hashes: &file_hashes,
@@ -301,7 +336,16 @@ fn run_fix_impl(opts: &FixOptions<'_>, fix_count: &mut usize) -> ExitCode {
         fixes: &mut fixes,
     });
 
-    check_source_edits(opts, (&results, &graph_facts), &mut plan, &mut fixes);
+    check_source_edits(&planning, (&results, &graph_facts), &mut plan, &mut fixes);
+    let ids = fallow_types::identity::dead_code_finding_ids(&mut results);
+    let preview = if bound {
+        Some(
+            approval::build(opts, run, &config, ids.clone(), &mut plan)
+                .map_err(|error| approval::error(opts, &error))?,
+        )
+    } else {
+        None
+    };
 
     let exit_code = finalize_fix_run(
         opts,
@@ -309,13 +353,17 @@ fn run_fix_impl(opts: &FixOptions<'_>, fix_count: &mut usize) -> ExitCode {
         &mut fixes,
         had_write_error,
         &FinalizeContext {
+            run,
+            approved,
+            ids: &ids,
+            preview,
             catalog_totals: &catalog_totals,
             config: &config,
             diagnostics: &diagnostics,
         },
     );
     *fix_count = fixes.len();
-    exit_code
+    Ok(exit_code)
 }
 
 /// Run the post-edit check over the queued source edits, withdraw the fix
@@ -347,6 +395,10 @@ fn check_source_edits(
 
 /// The run facts that [`finalize_fix_run`] reads besides the plan.
 struct FinalizeContext<'a> {
+    run: fallow_engine::resolved_run::Runnable<'a>,
+    approved: Option<approval::Approval>,
+    ids: &'a [String],
+    preview: Option<fallow_output::FixEditPlan>,
     catalog_totals: &'a CatalogFixTotals,
     config: &'a fallow_config::ResolvedConfig,
     diagnostics: &'a [fallow_config::WorkspaceDiagnostic],
@@ -369,14 +421,31 @@ fn finalize_fix_run(
         .iter()
         .any(|skip| !skip.reason.is_intentional());
 
-    let commit_outcome = commit_fix_plan(opts, plan, fixes);
-
-    strip_target_sidechannel(fixes);
-
     let blocking =
         incomplete_analysis::blocking_diagnostics(context.config, context.diagnostics, fixes);
     incomplete_analysis::name_blocking_diagnostics_in_help(fixes, &blocking);
 
+    if let (Some(approved), Some(current)) = (&context.approved, &context.preview) {
+        if had_write_error || has_recoverable_skip || context.run.run().sources_changed() {
+            return approval::error(opts, &"The analysis inputs changed or planning failed");
+        }
+        if let Err(error) = approval::validate(approved, current, fixes) {
+            return approval::error(opts, &error);
+        }
+    }
+    let commit_outcome = commit_fix_plan(opts, plan, fixes);
+    strip_target_sidechannel(fixes);
+    let recheck = if commit_outcome.written.is_empty() {
+        None
+    } else {
+        match approval::recheck(opts, context, fixes) {
+            Ok(report) => Some(report),
+            Err(code) => {
+                eprintln!("Fixes were written, but the finding recheck failed.");
+                return code;
+            }
+        }
+    };
     let skip_counts = count_fix_skips(&plan_skip_records);
     if commit_outcome.had_failures() {
         had_write_error = true;
@@ -392,6 +461,8 @@ fn finalize_fix_run(
             quiet: opts.quiet,
             dry_run: opts.dry_run,
             fixes,
+            plan: context.preview.as_ref().filter(|_| opts.dry_run),
+            recheck: recheck.as_ref(),
             catalog_applied: catalog_totals.applied,
             catalog_skipped: catalog_totals.skipped,
             catalog_comment_lines_removed: catalog_totals.comment_lines_removed,
@@ -699,6 +770,8 @@ impl CommitOutcome {
 }
 
 struct FixOutputInput<'a> {
+    plan: Option<&'a fallow_output::FixEditPlan>,
+    recheck: Option<&'a fallow_output::FixRecheck>,
     output: OutputFormat,
     json_style: crate::json_style::JsonStyle,
     quiet: bool,
@@ -854,6 +927,9 @@ fn commit_fix_plan(
         return CommitOutcome::empty_for_dry_run();
     }
     let outcome = plan.commit();
+    if opts.plan.is_some() {
+        approval::record_writes(opts.root, fixes, &outcome);
+    }
     let batch_aborted = outcome.written.is_empty() && !outcome.failed.is_empty();
     patch_applied_field_on_failure(fixes, opts.root, &outcome.failed, batch_aborted);
     outcome
@@ -864,7 +940,7 @@ fn emit_fix_output(input: &FixOutputInput<'_>) -> Result<(), ExitCode> {
         input.output,
         OutputFormat::Json | OutputFormat::GithubSummary
     ) {
-        match fallow_output::serialize_fix_json_output(fallow_output::FixJsonOutputInput {
+        let mut report = fallow_output::build_fix_json_output(fallow_output::FixJsonOutputInput {
             dry_run: input.dry_run,
             fixes: input.fixes,
             skipped_content_changed: input.content_changed_count,
@@ -877,7 +953,10 @@ fn emit_fix_output(input: &FixOutputInput<'_>) -> Result<(), ExitCode> {
             skipped_test_importers: input.test_importer_count,
             skipped_kept_imports: input.kept_import_count,
             incomplete_analysis_diagnostics: input.incomplete_analysis_diagnostics,
-        }) {
+        });
+        report.plan = input.plan;
+        report.recheck = input.recheck;
+        match serde_json::to_value(report) {
             Ok(envelope) if matches!(input.output, OutputFormat::GithubSummary) => {
                 let _ = crate::report::github_summary::print_fix_summary(&envelope);
             }
@@ -1349,7 +1428,7 @@ mod tests {
         assert_eq!(records[0]["skip_reason"], "content_changed");
         assert_eq!(
             records[0]["help"],
-            "Run `fallow fix --dry-run` again to refresh the analysis, review the new preview, then apply the approved changes with --yes."
+            "Save a new preview with `fallow fix --dry-run --format json`. After approval, apply it with `fallow fix --plan <FILE>`."
         );
         assert_eq!(std::fs::read_to_string(file).unwrap(), changed);
     }

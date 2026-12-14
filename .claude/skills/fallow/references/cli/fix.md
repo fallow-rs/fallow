@@ -8,7 +8,8 @@ Auto-removes unused exports, dependencies, enum members, and pnpm catalog entrie
 | Flag | Type | Default | Description |
 |---|---|---|---|
 | `--dry-run` | `bool` | `false` | Preview planned edits without modifying files. For a fix that adds a config rule, the preview shows a unified diff of the config file. In JSON output, the fix entry holds this diff in `proposed_diff`. |
-| `--yes` | `bool` | `false` | Skip the confirmation prompt (required in non-TTY environments such as CI or coding agents) |
+| `--plan` | `string` | - | Apply an approved JSON preview from --dry-run --format json. Repeat the scope and policy flags. A change to the plan stops all writes |
+| `--yes` | `bool` | `false` | Skip confirmation. Unattended use without --plan emits a warning |
 | `--no-create-config` | `bool` | `false` | Do not create a new config file if none exists. Recommended for pre-commit hooks, CI bots, and `fallow watch`. Source-file edits still apply. When no config file exists, fallow skips the duplicate-export config rules and gives a `skip_reason`. An existing config file still gets the rules. |
 
 Common global flags for this command: [`--format`](global-flags.md), [`--quiet`](global-flags.md).
@@ -25,6 +26,14 @@ Common global flags for this command: [`--format`](global-flags.md), [`--quiet`]
 - Unused enum members (removed from the declaration). A kept member that counts on from a removed member gets an initializer with its old value, as in `Medium = 1`, so no kept value changes. When that old value is not a known integer (a computed initializer, or an ambient enum: a `declare enum`, an enum in a `declare` block, or an enum in a `.d.ts` file), the whole enum stays as it is. Each unused member of that enum stays too, and the fix output has no entry for it.
 - Unused pnpm catalog entries (removed from `pnpm-workspace.yaml` by line-aware deletion). Object-form entries are removed as one block. By default, fallow also removes a contiguous YAML comment block immediately above the entry when it clearly belongs to that entry; configure this with `fix.catalog.deletePrecedingComments` (`"auto"`, `"always"`, or `"never"`). Two escape hatches keep curated comments safe regardless of policy: a `# fallow-keep` marker on any line in the block preserves it, and the `auto` policy additionally preserves section-banner blocks whose body starts with three or more `=`, `-`, `*`, `_`, `~`, `+`, or `#` characters (e.g. `# === React 18 production pins ===`). Other comments and stylistic choices are preserved. When the last entry of a catalog group is removed, the header is rewritten to `catalog: {}` / `<name>: {}` so pnpm doesn't reject the resulting null value. Entries with non-empty `hardcoded_consumers` are skipped to avoid breaking `pnpm install`; the skip is surfaced in the JSON fix output as `{"type": "remove_catalog_entry", "applied": false, "skipped": true, "skip_reason": "hardcoded_consumers", "consumers": [...]}`. The JSON action carries both `line` (first deleted line, the leading comment when policy absorbs one) and `entry_line` (the catalog entry's original 1-based line); use `entry_line` as a stable anchor across policy changes. After a successful catalog edit the CLI emits a one-line `Run pnpm install to refresh pnpm-lock.yaml` reminder, and the human stderr summary appends `(+M catalog comment lines)` to the fixed-issue count when comment lines were absorbed. The JSON envelope carries a top-level `"skipped"` count alongside `"total_fixed"` for partial-fix gating.
 - Duplicate exports (appends an `ignoreExports` rule to your fallow config file). When no fallow config file exists, `.fallowrc.json` is created using the same scaffolding `fallow init` would emit (framework detection, `$schema`, `entry`, `ignorePatterns`, etc.) and the rules are layered on top. Inside a monorepo subpackage (`pnpm-workspace.yaml`, `package.json#workspaces`, `turbo.json`, `lerna.json`, or `rush.json` above the invocation directory) the create-fallback refuses to fire and emits `skip_reason: "monorepo_subpackage"` with a relative `workspace_root` path pointing at the workspace root. When the fallow config file is a symbolic link that resolves outside the project scope base (the git top level of the root), the config-add path does not write through it and emits `skip_reason: "config_link_outside_scope"`. The applied entry carries `created_files: [".fallowrc.json"]` so consumers can detect file-creation side effects programmatically.
+
+## Approval for unattended fixes
+
+Save the complete JSON preview in a trusted file. It can contain source text. Review the `fixes` and the byte replacements in `plan.files`. The offsets refer to the original bytes. A new file has `content_hash: "missing"`. Existing files have SHA-256 hashes.
+
+After approval, repeat the scope and policy flags with `--plan <FILE>`. Fallow computes the edits again. If the finding ids, policy, file contents, targets or edits differ, Fallow exits with code 2 before it writes any fix. Get approval for a new preview. Unattended `--yes` without a plan warns and applies the current edits.
+
+After writes, `recheck.remaining` lists the original ids still in the report. An id in `recheck.hidden` still occurs under the original policy but the new report excludes it. An id in `recheck.absent` no longer occurs under the original policy.
 
 ## On-disk drift protection
 
@@ -90,8 +99,8 @@ Before `fallow fix` writes a file, it applies the planned edits to the text and 
 
 ```bash
 # Preview changes
-fallow fix --dry-run --format json --quiet
+fallow fix --dry-run --format json --quiet > plan.json
 
-# Apply changes (--yes required in agent/CI environments)
-fallow fix --yes --format json --quiet
+# Review the plan and obtain approval before application.
+fallow fix --plan plan.json --format json --quiet
 ```

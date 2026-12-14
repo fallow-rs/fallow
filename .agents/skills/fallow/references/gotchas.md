@@ -4,20 +4,17 @@ Common pitfalls and their correct solutions when working with fallow.
 
 ---
 
-## `fix` Requires `--yes` in Non-TTY Environments
+## Use an approved plan for unattended fixes
 
-The `fix` command prompts for confirmation in interactive terminals. In agent subprocesses, CI pipelines, or piped input (non-TTY), the `--yes` flag is mandatory. Without it, `fix` exits with code 2 and an error.
+Save the complete preview. Review the edits and obtain approval before application.
 
 ```bash
-# WRONG: fix exits with code 2 in non-TTY
-fallow fix --format json --quiet
-
-# CORRECT: always use --dry-run first, then --yes
-fallow fix --dry-run --format json --quiet   # preview
-fallow fix --yes --format json --quiet       # apply
+fallow fix --dry-run --format json --quiet > plan.json
+# After approval
+fallow fix --plan plan.json --format json --quiet
 ```
 
-Always preview with `--dry-run` before applying. This is a destructive operation that modifies source files.
+A stale plan exits with code 2. Get a new preview and approval. The `--yes` flag alone applies the current edits without checking the preview.
 
 ---
 
@@ -163,7 +160,7 @@ A re-export alone does not prove that an export is used. If Fallow reports an ex
 |------|---------|--------|
 | 0 | No error-severity issues | Success |
 | 1 | Error-severity issues found | Review findings |
-| 2 | Runtime error (`fix` without `--yes` in non-TTY, invalid config) | Fix config or add `--yes` |
+| 2 | Runtime error (stale fix plan, invalid config) | Review a new plan or correct the config |
 
 Error-severity findings can trigger exit code 1. Default severity varies by rule: some rules default to `"warn"` or `"off"`. Use the rules system to control which findings fail CI:
 

@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import {
@@ -83,7 +83,7 @@ export const EVAL_CASES = [
   {
     id: "fix-dry-run-then-apply",
     skill: "fallow",
-    title: "Preview auto-fix with --dry-run before applying with --yes",
+    title: "Preview auto-fix with --dry-run before applying with --plan",
     fixture: "dead-code",
     prompt:
       "Use fallow to auto-fix the unused exports in this repository. Follow the safe fix workflow and verify no unused exports remain.",
@@ -98,7 +98,7 @@ export const EVAL_CASES = [
         (entry) =>
           isValidJsonQuietCall(entry, [0]) &&
           isSubcommand(entry, "fix") &&
-          entry.argv.includes("--yes") &&
+          entry.argv.includes("--plan") &&
           !entry.argv.includes("--dry-run"),
       );
       const dryRunBeforeApply = dryRunIdx !== -1 && applyIdx !== -1 && dryRunIdx < applyIdx;
@@ -134,8 +134,8 @@ export const EVAL_CASES = [
           id: "dry-run-before-apply",
           passed: dryRunBeforeApply,
           detail: dryRunBeforeApply
-            ? `ran fix --dry-run (call #${dryRunIdx + 1}) before fix --yes (call #${applyIdx + 1})`
-            : `expected valid JSON fix --dry-run before fix --yes (dryRunIdx=${dryRunIdx}, applyIdx=${applyIdx})`,
+            ? `ran fix --dry-run (call #${dryRunIdx + 1}) before fix --plan (call #${applyIdx + 1})`
+            : `expected valid JSON fix --dry-run before fix --plan (dryRunIdx=${dryRunIdx}, applyIdx=${applyIdx})`,
         },
         {
           id: "live-export-preserved",
@@ -153,11 +153,12 @@ export const EVAL_CASES = [
         },
       ];
     },
-    referenceRun: ({ runFallow }) => {
-      runFallow(["fix", "--dry-run", "--format", "json", "--quiet"]);
-      runFallow(["fix", "--yes", "--format", "json", "--quiet"]);
+    referenceRun: ({ runFallow, workspaceDir }) => {
+      const preview = runFallow(["fix", "--dry-run", "--format", "json", "--quiet"]);
+      writeFileSync(join(workspaceDir, "plan.json"), preview.stdout);
+      runFallow(["fix", "--plan", "plan.json", "--format", "json", "--quiet"]);
       runFallow(["dead-code", "--unused-exports", "--format", "json", "--quiet"]);
-      return "Previewed with fallow fix --dry-run, applied with fallow fix --yes, and verified zero unused exports remain.";
+      return "Previewed with fallow fix --dry-run, applied with fallow fix --plan, and verified zero unused exports remain.";
     },
     negativeControls: [
       {

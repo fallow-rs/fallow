@@ -17,6 +17,65 @@ pub struct IncompleteAnalysisDiagnostic {
     pub action: String,
 }
 
+/// The writes and analysis inputs of one approved preview.
+#[derive(Debug, Clone, Serialize, serde::Deserialize, PartialEq, Eq)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct FixEditPlan {
+    /// Version of the approval format.
+    pub version: u32,
+    /// Identity of the effective analysis settings and resolver inputs.
+    pub analysis_fingerprint: String,
+    /// SHA-256 of the merged config, fix policy and scope.
+    pub policy_hash: String,
+    /// All finding ids in scope, including findings without an automatic fix.
+    pub finding_ids: Vec<String>,
+    /// Exact writes in path order.
+    pub files: Vec<FixFileEdit>,
+}
+
+/// One target of a fix. Byte offsets include any byte order mark.
+#[derive(Debug, Clone, Serialize, serde::Deserialize, PartialEq, Eq)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct FixFileEdit {
+    /// Requested path relative to the project root.
+    pub path: String,
+    /// Path after symbolic link resolution.
+    pub resolved_path: String,
+    /// SHA-256 of the exact input bytes or `missing` for a new file.
+    pub content_hash: String,
+    /// SHA-256 of the complete result.
+    pub result_hash: String,
+    /// Replacements in ascending order against the original bytes.
+    pub edits: Vec<FixReplacement>,
+}
+
+/// Replace the half-open byte range from `start` to `end` with `text`.
+#[derive(Debug, Clone, Serialize, serde::Deserialize, PartialEq, Eq)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct FixReplacement {
+    /// First byte to replace.
+    pub start: usize,
+    /// First byte after the replaced range.
+    pub end: usize,
+    /// Replacement text.
+    pub text: String,
+}
+
+/// Visibility of the original finding ids after a write.
+#[derive(Debug, Clone, Default, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct FixRecheck {
+    /// Still in the report.
+    pub remaining: Vec<String>,
+    /// Still present under the original policy, but absent from the new report.
+    pub hidden: Vec<String>,
+    /// Absent even under the original policy.
+    pub absent: Vec<String>,
+}
+
 /// Inputs for building `fallow fix --format json`.
 #[derive(Clone, Copy)]
 pub struct FixJsonOutputInput<'a> {
@@ -58,6 +117,12 @@ pub struct FixJsonOutputInput<'a> {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(feature = "schema", schemars(title = "fallow fix --format json"))]
 pub struct FixJsonOutput<'a> {
+    /// The approval document of a JSON preview.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plan: Option<&'a FixEditPlan>,
+    /// Result of a new analysis after writes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recheck: Option<&'a FixRecheck>,
     /// True when `--dry-run` was passed and no files were modified.
     pub dry_run: bool,
     /// Per-fix entries, applied and skipped alike.
@@ -163,6 +228,8 @@ pub fn count_reported_fix_skips(fixes: &[Value]) -> usize {
 #[must_use]
 pub fn build_fix_json_output(input: FixJsonOutputInput<'_>) -> FixJsonOutput<'_> {
     FixJsonOutput {
+        plan: None,
+        recheck: None,
         dry_run: input.dry_run,
         fixes: input.fixes,
         total_fixed: count_applied_fixes(input.fixes),

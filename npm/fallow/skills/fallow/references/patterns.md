@@ -48,13 +48,13 @@ fallow dupes --format json --quiet
 ### Step 4: Preview auto-fix
 
 ```bash
-fallow fix --dry-run --format json --quiet
+fallow fix --dry-run --format json --quiet > plan.json
 ```
 
 ### Step 5: Apply fixes (after user confirmation)
 
 ```bash
-fallow fix --yes --format json --quiet
+fallow fix --plan plan.json --format json --quiet
 ```
 
 ### Step 6: Verify
@@ -513,16 +513,12 @@ fallow dupes --format json --quiet
 ### Step 1: Dry-run first
 
 ```bash
-fallow fix --dry-run --format json --quiet
+fallow fix --dry-run --format json --quiet > plan.json
 ```
 
 ### Step 2: Review each proposed change
 
-Parse the JSON `changes` array. Each entry shows:
-- `path`: file to be modified
-- `action`: what will happen (`remove_export`, `remove_dependency`)
-- `name`: the symbol or dependency being removed
-- `line`: the line number
+Review the `fixes` array and the exact edits in `plan.files`. Check the target paths and each replacement. Keep the saved preview private.
 
 ### Step 3: Confirm with user before applying
 
@@ -531,7 +527,7 @@ Show the proposed changes. Wait for user confirmation.
 ### Step 4: Apply
 
 ```bash
-fallow fix --yes --format json --quiet
+fallow fix --plan plan.json --format json --quiet
 ```
 
 ### Step 5: Verify

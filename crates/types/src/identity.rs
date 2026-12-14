@@ -360,6 +360,25 @@ pub fn present_dead_code_finding_ids(
     pass.matched
 }
 
+/// Collect the stamped ids of all dead-code findings in the current scope.
+/// Keep repeated subjects and their tiebreak suffixes in a stable order.
+pub fn dead_code_finding_ids(results: &mut AnalysisResults) -> Vec<String> {
+    let mut ids = Vec::new();
+    visit_families(results, &mut ids);
+    ids.sort_unstable();
+    ids
+}
+
+impl FamilyVisitor for Vec<String> {
+    fn visit<T: IdentifiedFinding>(&mut self, findings: &mut Vec<T>) {
+        self.extend(
+            findings
+                .iter()
+                .filter_map(|finding| finding.finding_id().map(str::to_owned)),
+        );
+    }
+}
+
 /// Whether `id` has the syntax of a current dead-code finding id:
 /// `dc1:<rule>:<16 lowercase hex digits>`, with an optional `~<k>` suffix
 /// where `k` is a positive decimal number.
