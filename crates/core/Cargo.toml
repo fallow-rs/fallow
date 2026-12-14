@@ -61,8 +61,10 @@ codspeed = []
 schema = ["fallow-types/schema"]
 
 [dev-dependencies]
-# The integration tests and benchmarks use the same session as the CLI.
-fallow-engine = { path = "../engine", default-features = false, features = ["testing"] }
+# Cargo resolves test dependencies when it packages this crate. The engine
+# depends on core and ships after it, so allow an engine that is already on
+# crates.io. The tests and benchmarks use the local path.
+fallow-engine = { version = ">=3.58.0", path = "../engine", default-features = false, features = ["testing"] }
 fallow-config = { workspace = true, features = ["testing"] }
 fallow-graph = { workspace = true, features = ["testing"] }
 fallow-io = { workspace = true, features = ["testing"] }

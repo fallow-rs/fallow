@@ -331,7 +331,7 @@ fn ignore_exports_used_in_file_keeps_schemas_reported_as_unused_types() {
     }
     .into();
 
-    let results = fallow_core::analyze(&config).unwrap();
+    let results = crate::run(&config).unwrap();
     assert!(
         results
             .unused_types

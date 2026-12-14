@@ -93,7 +93,9 @@ for (const [name, replacement] of [
   ["detectBoundaryViolations", "detectArchitecture"],
   ["computeComplexity", "computeHealth"],
 ]) {
-  binding[name] = deprecate(binding[name], `${name} is deprecated. Use ${replacement} in v4.`);
+  if (typeof binding[name] === "function") {
+    binding[name] = deprecate(binding[name], `${name} is deprecated. Use ${replacement} in v4.`);
+  }
 }
 const nativeDetectSimilarCode = binding.detectSimilarCode;
 binding.detectSimilarCode = (options = {}) => {

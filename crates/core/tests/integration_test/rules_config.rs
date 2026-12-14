@@ -335,7 +335,7 @@ fn ignore_exports_used_in_file_separates_unused_and_test_only_exports() {
         ("false", true, true),
     ] {
         config.ignore_exports_used_in_file = serde_json::from_str(policy).unwrap();
-        let results = fallow_core::analyze(&config).unwrap();
+        let results = crate::run(&config).unwrap();
         let unused = results
             .unused_exports
             .iter()
