@@ -6,7 +6,7 @@ mod clones;
 mod keys;
 pub use clones::CloneKeys;
 
-use fallow_config::FallowConfig;
+use fallow_config::{FallowConfig, ResolvedNormalization};
 use fallow_output::BaselineMode;
 use fallow_types::semantic::SemanticAnalysisMode;
 use serde_json::{Value, json};
@@ -172,6 +172,8 @@ fn dupes(
     }
     let fingerprints = clones.baseline(&data, settings)?;
     let config = &settings.duplicates;
+    let normalization = ResolvedNormalization::resolve(config.mode, &config.normalization);
+    // V3 has no tests.ignore option or mode that normalizes only local names.
     let mut tests = json!(config.tests);
     tests["ignore"] = false.into();
     Ok(json!({
@@ -179,7 +181,13 @@ fn dupes(
             "mode":mode, "production":data.saved_mode().production, "typeAware":false,
             "thresholds": {
                 "minTokens":config.min_tokens, "minLines":config.min_lines, "minOccurrences":config.min_occurrences,
-                "threshold": (config.threshold > 0.0).then_some(config.threshold), "near":config.near, "tests":tests, "normalization":config.normalization,
+                "threshold": (config.threshold > 0.0).then_some(config.threshold), "tests":tests,
+                "normalization": {
+                    "ignoreIdentifiers":normalization.ignore_identifiers, "localsOnly":false,
+                    "ignoreStringValues":normalization.ignore_string_values,
+                    "ignoreNumericValues":normalization.ignore_numeric_values,
+                    "consistentIdentifiers":normalization.consistent_identifiers
+                },
                 "ignoreImports":config.ignore_imports, "crossLanguage":config.cross_language, "skipLocal":config.skip_local,
                 "ignoreSymlinks":config.ignore_symlinks, "ignoreDefaults":config.ignore_defaults,
                 "ignore":config.ignore, "ignoredClones":config.ignored_clones

@@ -805,7 +805,7 @@ fn migrate_v4_previews_then_applies_config_and_all_baselines() {
         // Keep this project setting.
         "entry": ["src/index.ts"],
         "audit": {"deadCodeBaseline":"dead.json","dupesBaseline":"dup.json","healthBaseline":"health.json","dupes":true},
-        "duplicates": {"mode":"weak","minTokens":75},
+        "duplicates": {"mode":"weak","minTokens":75,"threshold":0,"tests":{"minLines":9}},
         "health": {"maxCyclomatic":17,"ignore":["lib/**"],"crapCoverage":"measured",
             "thresholdOverrides":[{"files":["src/**"],"maxCyclomatic":12,"reason":"Local limit"}]},
         "regression": {"baseline":{"totalIssues":3,"unusedExports":2}},
@@ -892,13 +892,22 @@ fn migrate_v4_previews_then_applies_config_and_all_baselines() {
     assert_eq!(health["target_keys"][0], "a.ts:size");
     assert_eq!(health["runtime_coverage_findings"][0], "id");
     let dupes = &json("dup.json")["dupes"];
-    assert_eq!(dupes["settings"]["mode"], "exact");
-    assert_eq!(dupes["settings"]["thresholds"]["minTokens"], 75);
-    assert_eq!(dupes["settings"]["thresholds"]["ignoreSymlinks"], false);
-    assert!(dupes["settings"]["thresholds"]["threshold"].is_null());
+    // The v4 reader compares the complete settings object, including mode defaults.
     assert_eq!(
-        dupes["settings"]["thresholds"]["normalization"]["ignoreStringValues"],
-        true
+        dupes["settings"],
+        serde_json::json!({
+            "mode":"exact", "production":false, "typeAware":false,
+            "thresholds":{
+                "minTokens":75, "minLines":5, "minOccurrences":2, "threshold":null,
+                "tests":{"ignore":false, "minLines":9},
+                "normalization":{
+                    "ignoreIdentifiers":false, "localsOnly":false, "ignoreStringValues":true,
+                    "ignoreNumericValues":false, "consistentIdentifiers":false
+                },
+                "ignoreImports":true, "crossLanguage":false, "skipLocal":false,
+                "ignoreSymlinks":false, "ignoreDefaults":true, "ignore":[], "ignoredClones":[]
+            }
+        })
     );
     assert_eq!(
         dupes["normalized_clone_fingerprints"][0],
