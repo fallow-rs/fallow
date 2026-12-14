@@ -1541,7 +1541,7 @@ mod tests {
             .filter_map(|arg| arg.get_long().map(|long| format!("--{long}")))
             .collect();
 
-        for flag in fallow_types::issue_meta::ISSUE_KIND_META
+        for flag in fallow_types::rules::RULES
             .iter()
             .filter_map(|row| row.hosts.cli.binding())
         {

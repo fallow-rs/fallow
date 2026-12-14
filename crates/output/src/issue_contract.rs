@@ -52,7 +52,7 @@ impl IssueOutputContract {
     fn from_result_meta(meta: &IssueResultMeta) -> Self {
         let issue = issue_meta_by_code(meta.code).unwrap_or_else(|| {
             panic!(
-                "output contract must reference IssueKindMeta row: {}",
+                "output contract must reference RuleDescriptor row: {}",
                 meta.code
             )
         });

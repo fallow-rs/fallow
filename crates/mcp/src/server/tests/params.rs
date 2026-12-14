@@ -3,9 +3,9 @@ use crate::tools::ISSUE_TYPE_FLAGS;
 
 #[test]
 fn issue_type_flags_are_complete() {
-    let expected = fallow_types::issue_meta::ISSUE_KIND_META
+    let expected = fallow_types::rules::RULES
         .iter()
-        .filter_map(|row| Some((row.hosts.mcp.binding()?, row.filter_flag.expect(row.code))))
+        .filter_map(|row| Some((row.hosts.mcp.binding()?, row.filter_flag().expect(row.code))))
         .collect::<Vec<_>>();
     assert_eq!(ISSUE_TYPE_FLAGS.as_slice(), expected);
     for &(name, key) in ISSUE_TYPE_FLAGS.iter() {

@@ -199,7 +199,7 @@ fn use_rule_ids(config: &mut serde_json::Value) {
         .get_mut("rules")
         .and_then(serde_json::Value::as_object_mut)
     {
-        for meta in fallow_types::issue_meta::ISSUE_KIND_META {
+        for meta in &fallow_types::rules::RULES {
             if let Some(key) = meta.config_key
                 && key != meta.code
                 && fallow_config::KNOWN_RULE_NAMES.contains(&meta.code)

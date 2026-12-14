@@ -1,36 +1,24 @@
-//! Accessor methods of `IssueKindMeta`.
+//! Accessor methods of `RuleDescriptor`.
 
 use super::*;
 
-/// Each removed `fallow dead-code` filter flag of an architecture issue
-/// type with the `fallow architecture` flag that replaces it.
-const ARCHITECTURE_FLAGS: &[(&str, &str)] = &[
-    ("--circular-deps", "--cycles"),
-    ("--re-export-cycles", "--cycles"),
-    ("--package-cycles", "--cycles"),
-    ("--boundary-violations", "--boundaries"),
-    ("--policy-violations", "--policy"),
-];
-
-impl IssueKindMeta {
+impl RuleDescriptor {
     /// Return the filter flag as an MCP selector pair.
     #[must_use]
     pub const fn mcp_pair(self) -> Option<(&'static str, &'static str)> {
-        match (self.mcp_issue_type, self.filter_flag) {
+        match (self.hosts.mcp.binding(), self.filter_flag()) {
             (Some(issue_type), Some(flag)) => Some((issue_type, flag)),
             _ => None,
         }
     }
 
-    /// The `fallow architecture` selection flag of an architecture issue
-    /// type, from the removed `fallow dead-code` filter flag of the row.
+    /// The public flag on the architecture command.
     #[must_use]
-    pub fn architecture_flag(self) -> Option<&'static str> {
-        let flag = self.filter_flag?;
-        ARCHITECTURE_FLAGS
-            .iter()
-            .find(|(dead_code, _)| *dead_code == flag)
-            .map(|(_, architecture)| *architecture)
+    pub const fn architecture_flag(self) -> Option<&'static str> {
+        match self.selector {
+            Some(selector) => selector.architecture_flag(),
+            None => None,
+        }
     }
 
     /// Whether this row owns a serialized dead-code result contract.

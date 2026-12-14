@@ -633,6 +633,12 @@ paths = ["crates"]
 deny = ["env::set_var", "env::remove_var"]
 message = "{path} mutates the process environment. Pass values as arguments or use Command::env for child processes"
 
+[[workspace.metadata.fallow.boundaries.sources]]
+rule = "one-rule-registry"
+paths = ["crates"]
+deny = ["ISSUE_KIND_META", "IssueKindMeta", "enum RuleId", "RuleId::", "define_rules!", "DeadCodeFilterSurface", "DeadCodeFilterSet"]
+message = "{path} names a deleted rule list. Read fallow_types::rules::RULES or SELECTORS"
+
 # Cargo resolves features for each build. When another member turns on a
 # feature of a crate that fallow-cli also uses, `cargo build -p fallow-cli`
 # and `cargo build --workspace` compile two variants of that crate. The fix is

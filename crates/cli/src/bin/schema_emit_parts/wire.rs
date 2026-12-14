@@ -1,6 +1,7 @@
 //! Project the typed render model onto the public report schema.
 
-use fallow_types::issue_meta::{ISSUE_KIND_META, result_issue_metas};
+use fallow_types::issue_meta::result_issue_metas;
+use fallow_types::rules::RULES;
 use serde_json::{Map, Value, json};
 
 type Definitions = Map<String, Value>;
@@ -78,7 +79,7 @@ fn findings(
         let tag = match rule {
             "security" => json!({"enum":["security-sink","security-client-server-leak"]}),
             "styling" => {
-                json!({"enum": ISSUE_KIND_META.iter().filter(|m|m.code.starts_with("css-")).map(|m|m.code).collect::<Vec<_>>()})
+                json!({"enum": RULES.iter().filter(|m|m.code.starts_with("css-")).map(|m|m.code).collect::<Vec<_>>()})
             }
             "complexity" => json!({"enum":["complexity","file-lines"]}),
             "stale-suppression" => {

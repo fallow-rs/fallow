@@ -3,13 +3,14 @@ use std::collections::BTreeSet;
 use crate::results::TOTAL_ISSUE_RESULT_KEYS;
 
 use super::*;
+use crate::host_capabilities::HostCapability::Unavailable;
 
 #[test]
 fn fixable_codes_are_canonical_issue_codes() {
     for code in FIXABLE_ISSUE_CODES {
         assert!(
             issue_meta_by_code(code).is_some(),
-            "fixable code {code} is not a canonical ISSUE_KIND_META code"
+            "fixable code {code} is not a canonical RULES code"
         );
     }
     assert!(issue_is_fixable("unused-export"));
@@ -22,7 +23,7 @@ fn known_names_round_trip_through_metadata() {
         let meta = issue_meta_for_token(name)
             .unwrap_or_else(|| panic!("known issue name {name} missing metadata row"));
         assert!(
-            meta.kind.is_some(),
+            meta.rule.issue_kind().is_some(),
             "known issue name {name} maps to non-IssueKind metadata"
         );
     }
@@ -31,6 +32,7 @@ fn known_names_round_trip_through_metadata() {
 #[test]
 fn issue_kind_variants_have_metadata() {
     for &kind in IssueKind::ALL {
+        assert_eq!(Rule::from(kind).issue_kind(), Some(kind));
         assert!(
             issue_meta_by_kind(kind).is_some(),
             "IssueKind {kind:?} has no metadata row"
@@ -41,20 +43,15 @@ fn issue_kind_variants_have_metadata() {
 #[test]
 fn dead_code_filter_flags_match_metadata() {
     let from_constants: BTreeSet<&str> = DEAD_CODE_FILTER_FLAGS.iter().copied().collect();
-    let from_meta: BTreeSet<&str> = ISSUE_KIND_META
-        .iter()
-        .filter_map(|meta| meta.filter_flag)
-        .collect();
+    let from_meta: BTreeSet<&str> = RULES.iter().filter_map(|meta| meta.filter_flag()).collect();
     assert_eq!(from_constants, from_meta);
 }
 
 #[test]
 fn mcp_issue_type_flags_match_metadata() {
     let from_constants: BTreeSet<(&str, &str)> = MCP_ISSUE_TYPE_FLAGS.iter().copied().collect();
-    let from_meta: BTreeSet<(&str, &str)> = ISSUE_KIND_META
-        .iter()
-        .filter_map(|meta| meta.mcp_pair())
-        .collect();
+    let from_meta: BTreeSet<(&str, &str)> =
+        RULES.iter().filter_map(|meta| meta.mcp_pair()).collect();
     assert_eq!(from_constants, from_meta);
 }
 
@@ -71,14 +68,17 @@ fn mcp_pair_returns_selector_and_flag_only_when_both_exist() {
         .unwrap_or_else(|| panic!("code-duplication metadata row missing"));
     assert_eq!(neither.mcp_pair(), None);
 
-    let missing_flag = IssueKindMeta {
-        filter_flag: None,
+    let missing_flag = RuleDescriptor {
+        selector: None,
         ..*populated
     };
     assert_eq!(missing_flag.mcp_pair(), None);
 
-    let missing_mcp_type = IssueKindMeta {
-        mcp_issue_type: None,
+    let missing_mcp_type = RuleDescriptor {
+        hosts: HostCapabilities {
+            mcp: Unavailable("shared-filter"),
+            ..populated.hosts
+        },
         ..*populated
     };
     assert_eq!(missing_mcp_type.mcp_pair(), None);
@@ -95,7 +95,7 @@ fn lsp_exposes_only_actual_diagnostic_codes() {
 #[test]
 fn issue_codes_are_unique() {
     let mut seen = BTreeSet::new();
-    for meta in ISSUE_KIND_META {
+    for meta in &RULES {
         assert!(seen.insert(meta.code), "duplicate issue code {}", meta.code);
     }
 }
@@ -106,7 +106,7 @@ fn issue_codes_are_unique() {
     ignore = "too slow under Miri: loops over every issue kind in safe code"
 )]
 fn contract_tokens_resolve_through_metadata() {
-    for meta in ISSUE_KIND_META {
+    for meta in &RULES {
         assert_eq!(
             issue_meta_for_contract_token(meta.code).map(|resolved| resolved.code),
             Some(meta.code),
@@ -122,9 +122,9 @@ fn contract_tokens_resolve_through_metadata() {
         }
         for token in [
             meta.config_key,
-            meta.mcp_issue_type,
-            meta.suppress_token,
-            meta.filter_flag,
+            meta.hosts.mcp.binding(),
+            meta.suppress_token(),
+            meta.filter_flag(),
         ]
         .into_iter()
         .flatten()
@@ -267,42 +267,51 @@ fn counted_result_keys_match_total_issue_fields() {
 #[test]
 fn rule_ids_round_trip_without_registry_positions() {
     let mut numbers = BTreeSet::new();
-    for row in ISSUE_KIND_META {
-        assert!(numbers.insert(row.rule_id.code_number()), "{}", row.code);
-        assert_eq!(row.rule_id.meta(), row);
-        assert_eq!(RuleId::from_code(row.code), Some(row.rule_id));
+    for row in &RULES {
+        assert!(numbers.insert(row.rule.number()), "{}", row.code);
+        assert_eq!(row.rule.descriptor(), row);
+        assert_eq!(Rule::from_number(row.number), Some(row.rule));
+        assert_eq!(Rule::from_code(row.code), Some(row.rule));
     }
-    assert_eq!(numbers.len(), ALL_RULES.len());
-    assert_eq!(RuleId::from_code("unused-dev-deps"), None);
+    assert_eq!(numbers.len(), Rule::COUNT);
+    assert_eq!(Rule::from_code("unused-dev-deps"), None);
 }
 
 #[test]
 fn host_bindings_match_selectors_and_diagnostics() {
-    for row in ISSUE_KIND_META {
+    for row in &RULES {
         let hosts = row.hosts;
         assert_eq!(
             hosts.cli.binding(),
-            row.filter_flag
+            row.filter_flag()
                 .filter(|_| row.architecture_flag().is_none()),
             "{}",
             row.code
         );
         assert_eq!(
             hosts.api.binding().is_some(),
-            row.filter_flag.is_some() || row.rule_id == RuleId::SharedState,
+            row.filter_flag().is_some() || row.rule == Rule::SharedState,
             "{}",
             row.code
         );
         assert_eq!(
             hosts.napi.binding().is_some(),
-            row.filter_flag.is_some(),
+            row.filter_flag().is_some(),
             "{}",
             row.code
         );
-        assert_eq!(hosts.mcp.binding(), row.mcp_issue_type, "{}", row.code);
+        let expected_mcp = row
+            .selector
+            .filter(|selector| {
+                selector.filter_flag().is_some() && selector.rules().iter().next() == Some(row.rule)
+            })
+            .map(|selector| selector.descriptor().flag);
+        assert_eq!(hosts.mcp.binding(), expected_mcp, "{}", row.code);
         assert_eq!(
             hosts.lsp.binding(),
-            row.lsp.then_some(row.code),
+            diagnostic_issue_metas()
+                .any(|meta| meta.rule == row.rule)
+                .then_some(row.code),
             "{}",
             row.code
         );

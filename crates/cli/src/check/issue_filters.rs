@@ -1,7 +1,7 @@
 //! The selection and the activation of the issue types that `--<issue-type>`
 //! flags request.
 
-use fallow_types::issue_filter_set::{DeadCodeFilter, DeadCodeFilterSet};
+use fallow_types::rules::{Selector, SelectorSet};
 
 use super::*;
 
@@ -22,18 +22,18 @@ macro_rules! define_issue_filters {
         }
 
         impl IssueFilters {
-            const fn to_filter_set(&self) -> DeadCodeFilterSet {
-                let mut set = DeadCodeFilterSet::empty();
-                set.insert_if(DeadCodeFilter::$inventory, self.$inventory_field);
-                $(set.insert_if(DeadCodeFilter::$variant, self.$field);)*
-                $(set.insert_if(DeadCodeFilter::$local, self.$local_field);)*
+            const fn to_filter_set(&self) -> SelectorSet {
+                let mut set = SelectorSet::empty();
+                set.insert_if(Selector::$inventory, self.$inventory_field);
+                $(set.insert_if(Selector::$variant, self.$field);)*
+                $(set.insert_if(Selector::$local, self.$local_field);)*
                 set
             }
 
             pub fn enable_cli_filter_flag(&mut self, flag: &str) -> bool {
-                match DeadCodeFilter::from_cli_flag(flag) {
-                    $(Some(DeadCodeFilter::$variant) => self.$field = true,)*
-                    Some(DeadCodeFilter::$inventory $(| DeadCodeFilter::$local)*) | None => return false,
+                match Selector::from_cli_flag(flag) {
+                    $(Some(Selector::$variant) => self.$field = true,)*
+                    Some(Selector::$inventory $(| Selector::$local)*) | None => return false,
                 }
                 true
             }
@@ -259,16 +259,16 @@ fn dispatch_and_baseline_replay_reach_each_filter() {
 
     let mut reached =
         crate::dispatch::architecture_issue_filters(false, false, false).to_filter_set();
-    for flag in fallow_types::issue_meta::ISSUE_KIND_META
+    for flag in fallow_types::rules::RULES
         .iter()
         .filter_map(|row| row.hosts.cli.binding())
     {
         let cli = Cli::try_parse_from(["fallow", "dead-code", flag]).expect(flag);
         let filters = crate::dispatch::check_issue_filters(&cli.command.expect(flag));
-        let filter = DeadCodeFilter::from_cli_flag(flag).expect(flag);
+        let filter = Selector::from_cli_flag(flag).expect(flag);
         assert_eq!(
             filters.to_filter_set(),
-            DeadCodeFilterSet::empty().with(filter),
+            SelectorSet::empty().with(filter),
             "{flag}"
         );
         reached.insert(filter);
@@ -289,5 +289,5 @@ fn dispatch_and_baseline_replay_reach_each_filter() {
         ..IssueFilters::default()
     };
     reached = reached.union(inventory.to_filter_set());
-    assert!(reached.iter().eq(DeadCodeFilter::ALL.iter().copied()));
+    assert!(reached.iter().eq(Selector::ALL.iter().copied()));
 }

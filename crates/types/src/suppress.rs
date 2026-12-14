@@ -352,7 +352,7 @@ impl IssueKind {
     /// Parse an issue kind from the string tokens used in CLI output and suppression comments.
     #[must_use]
     pub fn parse(s: &str) -> Option<Self> {
-        crate::issue_meta::issue_meta_for_token(s).and_then(|meta| meta.kind)
+        crate::issue_meta::issue_meta_for_token(s).and_then(|meta| meta.rule.issue_kind())
     }
 
     /// Convert to a u8 discriminant for compact cache storage.
@@ -621,7 +621,7 @@ pub fn issue_kind_to_kebab(kind: IssueKind) -> &'static str {
     let Some(meta) = crate::issue_meta::issue_meta_by_kind(kind) else {
         unreachable!("IssueKind {kind:?} has no metadata row");
     };
-    meta.suppress_token.unwrap_or(meta.code)
+    meta.suppress_token().unwrap_or(meta.code)
 }
 
 /// Parse a suppression token into a structured target.
@@ -1111,11 +1111,11 @@ mod tests {
 
     #[test]
     fn issue_kind_parse_accepts_registry_codes_and_aliases() {
-        for meta in crate::issue_meta::ISSUE_KIND_META
+        for meta in crate::rules::RULES
             .iter()
-            .filter(|meta| meta.kind.is_some())
+            .filter(|meta| meta.rule.issue_kind().is_some())
         {
-            let expected = meta.kind;
+            let expected = meta.rule.issue_kind();
             assert_eq!(
                 IssueKind::parse(meta.code),
                 expected,
@@ -1135,8 +1135,8 @@ mod tests {
 
     #[test]
     fn issue_kind_parse_accepts_registry_suppression_tokens() {
-        for meta in crate::issue_meta::ISSUE_KIND_META {
-            let (Some(kind), Some(token)) = (meta.kind, meta.suppress_token) else {
+        for meta in &crate::rules::RULES {
+            let (Some(kind), Some(token)) = (meta.rule.issue_kind(), meta.suppress_token()) else {
                 continue;
             };
             assert_eq!(
@@ -1293,7 +1293,7 @@ mod tests {
             let meta = crate::issue_meta::issue_meta_by_kind(kind)
                 .unwrap_or_else(|| panic!("IssueKind {kind:?} has no metadata row"));
             let token = issue_kind_to_kebab(kind);
-            assert_eq!(token, meta.suppress_token.unwrap_or(meta.code));
+            assert_eq!(token, meta.suppress_token().unwrap_or(meta.code));
             assert_eq!(IssueKind::parse(token), Some(kind));
         }
     }

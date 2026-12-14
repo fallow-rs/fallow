@@ -105,7 +105,7 @@ pub mod path_util;
 pub mod pipeline_spans;
 /// Analysis result types: unused files, exports, dependencies, and members.
 pub mod results;
-pub mod rule_id;
+pub mod rules;
 /// The `Next:` step of a `client-server-leak` candidate, shared by the CLI
 /// and the LSP hover.
 pub mod security_next_step;

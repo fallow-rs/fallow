@@ -201,7 +201,7 @@ pub use fallow_output::PackageBaselineStatus;
 pub use fallow_output::{audit_output, security_output, serialize_similar_code_json_output};
 #[doc(hidden)]
 pub use fallow_types::dead_code_filter_fields;
-use fallow_types::issue_filter_set::{DeadCodeFilter, DeadCodeFilterSet};
+use fallow_types::rules::{Selector, SelectorSet};
 pub use fallow_types::trace::{
     CloneTrace, DependencyTrace, ExportReference, ExportTrace, FileTrace, ReExportChain,
     TracedCloneGroup, TracedExport, TracedReExport,
@@ -440,19 +440,19 @@ macro_rules! impl_dead_code_filters {
     ) => {
         impl DeadCodeFilters {
             /// Collect the selected families without a second copy of the input state.
-            pub const fn to_filter_set(&self) -> DeadCodeFilterSet {
+            pub const fn to_filter_set(&self) -> SelectorSet {
                 let Self { $inventory_field, $($field,)* } = *self;
-                let mut set = DeadCodeFilterSet::empty();
-                set.insert_if(DeadCodeFilter::$inventory, $inventory_field);
-                $(set.insert_if(DeadCodeFilter::$variant, $field);)*
+                let mut set = SelectorSet::empty();
+                set.insert_if(Selector::$inventory, $inventory_field);
+                $(set.insert_if(Selector::$variant, $field);)*
                 set
             }
 
             /// Enable a registry selector. Return false for an unknown name.
             pub fn enable_registry_selector(&mut self, selector: &str) -> bool {
-                match DeadCodeFilterSet::from_registry_selector(selector) {
-                    $(Some(DeadCodeFilter::$variant) => self.$field = true,)*
-                    Some(DeadCodeFilter::$inventory $(| DeadCodeFilter::$local)*) | None => return false,
+                match Selector::from_registry_selector(selector) {
+                    $(Some(Selector::$variant) => self.$field = true,)*
+                    Some(Selector::$inventory $(| Selector::$local)*) | None => return false,
                 }
                 true
             }
@@ -477,7 +477,7 @@ impl DeadCodeFilters {
     pub(crate) fn requested_flags(&self) -> Vec<&'static str> {
         let selected = self.to_filter_set();
         fallow_engine::requested_rule_off::explicit_filter_flags(|flag| {
-            DeadCodeFilter::from_cli_flag(flag).is_some_and(|filter| selected.contains(filter))
+            Selector::from_cli_flag(flag).is_some_and(|filter| selected.contains(filter))
         })
     }
 }

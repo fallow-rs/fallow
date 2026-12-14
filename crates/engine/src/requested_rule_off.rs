@@ -297,7 +297,7 @@ pub fn requested_rule_off_diagnostics(
 
 #[cfg(test)]
 mod tests {
-    use fallow_types::issue_meta::ISSUE_KIND_META;
+    use fallow_types::rules::RULES;
 
     use super::*;
 
@@ -359,8 +359,8 @@ mod tests {
 
     #[test]
     fn every_filter_flag_row_is_in_the_table_or_a_named_exclusion() {
-        for row in ISSUE_KIND_META {
-            let (Some(flag), Some(key)) = (row.filter_flag, row.config_key) else {
+        for row in &RULES {
+            let (Some(flag), Some(key)) = (row.filter_flag(), row.config_key) else {
                 continue;
             };
             let excluded = EXCLUDED_ROWS
@@ -377,17 +377,15 @@ mod tests {
     fn every_table_key_and_exclusion_is_a_registry_row_or_an_architecture_selector() {
         for (flag, rules) in REQUESTED_RULES {
             for (key, _) in *rules {
-                let registered = ISSUE_KIND_META
-                    .iter()
-                    .any(|row| row.config_key == Some(key));
+                let registered = RULES.iter().any(|row| row.config_key == Some(key));
                 assert!(registered, "{flag} names unknown rule {key}");
             }
         }
         for (flag, key, _) in EXCLUDED_ROWS {
             assert!(
-                ISSUE_KIND_META
+                RULES
                     .iter()
-                    .any(|row| row.filter_flag == Some(flag) && row.config_key == Some(key)),
+                    .any(|row| row.filter_flag() == Some(flag) && row.config_key == Some(key)),
                 "stale exclusion {flag} / {key}"
             );
         }
@@ -404,7 +402,7 @@ mod tests {
         );
         config.production = production;
         let off = serde_json::Map::from_iter(
-            ISSUE_KIND_META
+            RULES
                 .iter()
                 .filter_map(|row| row.config_key)
                 .map(|key| (key.to_owned(), serde_json::json!("off"))),
@@ -427,9 +425,9 @@ mod tests {
     fn each_filter_flag_fires_the_rules_of_its_table_row() {
         let config = all_off(false);
         for flag in DEAD_CODE_FILTER_FLAGS.iter().copied() {
-            let expected: Vec<(&str, &str)> = ISSUE_KIND_META
+            let expected: Vec<(&str, &str)> = RULES
                 .iter()
-                .filter(|row| row.filter_flag == Some(flag))
+                .filter(|row| row.filter_flag() == Some(flag))
                 .filter_map(|row| row.config_key)
                 .filter(|key| *key != "type-only-dependencies")
                 .filter(|key| {
