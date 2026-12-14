@@ -3,7 +3,7 @@
 use std::fmt::Write as _;
 use std::path::Path;
 
-use fallow_output::markdown_code_span;
+use crate::markdown_code_span;
 use fallow_types::results::AnalysisResults;
 
 use super::markdown_section;

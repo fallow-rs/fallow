@@ -52,6 +52,7 @@ mod feature_flags;
 mod finding_id_query;
 mod fix;
 mod gate_outcomes;
+mod grouped_output;
 mod health;
 mod health_actions;
 mod health_change_coupling;
@@ -63,6 +64,7 @@ mod health_css;
 mod health_diagnostics;
 mod health_findings;
 mod health_grouped;
+mod health_groups_markdown;
 mod health_inline_thresholds;
 mod health_mutation;
 mod health_report;
@@ -81,6 +83,7 @@ mod lean_pass;
 mod lean_profile;
 mod list_envelopes;
 mod list_output;
+mod markdown_output;
 mod markdown_prose;
 mod mutation;
 mod mutation_authored;
@@ -301,6 +304,7 @@ pub use gate_outcomes::{
     GateFile, GateFileReason, GateName, GateOutcome, GateOutcomes, GateStatus,
     with_gate_outcome_names,
 };
+pub use grouped_output::{ResultGroup, health_signal_header_part};
 pub use health::{
     HEALTH_SCHEMA_VERSION, HealthJsonOutputInput, HealthOutput, HealthOutputInput,
     HealthReportSection, serialize_health_json_output,
@@ -344,6 +348,7 @@ pub use health_grouped::{
     GroupTrendStatus, HealthGroup, HealthGrouping, group_score_delta_label,
     health_groups_in_display_order,
 };
+pub use health_groups_markdown::build_health_groups_markdown;
 pub use health_inline_thresholds::{
     InlineThresholdOverrideProblem, InlineThresholdOverrideState, InlineThresholdProblemKind,
 };
@@ -368,14 +373,14 @@ pub use health_scores::{
     ComponentRollup, ContributorEntry, ContributorIdentifierFormat, CoverageSource,
     CoverageSourceConsistency, CoverageTier, DEFAULT_COGNITIVE_CRITICAL, DEFAULT_COGNITIVE_HIGH,
     DEFAULT_CYCLOMATIC_CRITICAL, DEFAULT_CYCLOMATIC_HIGH, ExceededThreshold,
-    FILE_LINES_FINDING_NAME, FileHealthScore, FindingSeverity, HEALTH_SCORE_FORMULA_VERSION,
-    HOTSPOT_SCORE_THRESHOLD, HealthConfiguredThresholds, HealthEffectiveThresholds, HealthScore,
-    HealthScorePenalties, HealthSummary, HotspotEntry, HotspotSummary, LargeFunctionEntry,
-    MI_DENSITY_MIN_LINES, OwnershipMetrics, OwnershipState, ReactHookProfile,
-    STYLING_HEALTH_FORMULA_VERSION, StylingHealth, StylingHealthConfidence, StylingHealthPenalties,
-    ThresholdOverrideDimension, ThresholdOverrideMetrics, ThresholdOverrideState,
-    ThresholdOverrideStatus, ThresholdSource, compute_finding_severity, letter_grade,
-    summarize_coverage_source_consistency,
+    FILE_LINES_FINDING_NAME, FileHealthScore, FileScoreCrapSignal, FindingSeverity,
+    HEALTH_SCORE_FORMULA_VERSION, HOTSPOT_SCORE_THRESHOLD, HealthConfiguredThresholds,
+    HealthEffectiveThresholds, HealthScore, HealthScorePenalties, HealthSummary, HotspotEntry,
+    HotspotSummary, LargeFunctionEntry, MI_DENSITY_MIN_LINES, OwnershipMetrics, OwnershipState,
+    ReactHookProfile, STYLING_HEALTH_FORMULA_VERSION, StylingHealth, StylingHealthConfidence,
+    StylingHealthPenalties, ThresholdOverrideDimension, ThresholdOverrideMetrics,
+    ThresholdOverrideState, ThresholdOverrideStatus, ThresholdSource, compute_finding_severity,
+    file_score_crap_signal, letter_grade, summarize_coverage_source_consistency,
 };
 pub use health_shallow_directories::{
     ShallowDirectoriesReport, ShallowDirectoryAction, ShallowDirectoryActionType,
@@ -427,6 +432,10 @@ pub use list_envelopes::{
 };
 pub use list_output::{
     ListJsonEnvelope, ListJsonOutputInput, build_list_json_output, serialize_list_json_output,
+};
+pub use markdown_output::{
+    ComplexityListing, build_diff_risk_markdown, build_duplication_markdown,
+    build_grouped_markdown, build_health_markdown, build_markdown, build_walkthrough_markdown,
 };
 pub use markdown_prose::{
     markdown_code_span, markdown_table_code_span, markdown_table_prose, markdown_table_text,

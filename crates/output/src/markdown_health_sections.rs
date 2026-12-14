@@ -4,12 +4,12 @@
 use std::fmt::Write;
 use std::path::Path;
 
-use fallow_output::{markdown_table_code_span, markdown_table_text, normalize_uri};
+use crate::{markdown_table_code_span, markdown_table_text, normalize_uri};
 
 use super::{plural, relative_path};
 
 /// Whether neither section has an entry to write.
-pub(super) fn is_empty(report: &fallow_output::HealthReport) -> bool {
+pub(super) fn is_empty(report: &crate::HealthReport) -> bool {
     report
         .change_coupling
         .as_ref()
@@ -19,7 +19,7 @@ pub(super) fn is_empty(report: &fallow_output::HealthReport) -> bool {
 
 pub(super) fn write_change_coupling_section(
     out: &mut String,
-    report: &fallow_output::HealthReport,
+    report: &crate::HealthReport,
     root: &Path,
 ) {
     let Some(coupling) = report.change_coupling.as_ref() else {
@@ -62,10 +62,7 @@ pub(super) fn write_change_coupling_section(
 }
 
 /// The paths of the section are already relative to the root.
-pub(super) fn write_shallow_directories_section(
-    out: &mut String,
-    report: &fallow_output::HealthReport,
-) {
+pub(super) fn write_shallow_directories_section(out: &mut String, report: &crate::HealthReport) {
     let Some(section) = report.shallow_directories.as_ref() else {
         return;
     };

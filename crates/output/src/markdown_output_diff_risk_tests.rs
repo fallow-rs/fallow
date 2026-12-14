@@ -1,7 +1,5 @@
 use super::build_diff_risk_markdown;
-use fallow_output::{
-    DiffRiskFinding, DiffRiskReport, DiffRiskRule, DiffRiskSeverity, WeakenedTestsKind,
-};
+use crate::{DiffRiskFinding, DiffRiskReport, DiffRiskRule, DiffRiskSeverity, WeakenedTestsKind};
 
 fn finding(
     rule: DiffRiskRule,

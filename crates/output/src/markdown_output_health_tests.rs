@@ -1,12 +1,12 @@
 use std::path::Path;
 
-use fallow_output::{HealthReport, StylingFinding, StylingFindingSeverity};
+use crate::{HealthReport, StylingFinding, StylingFindingSeverity};
 
 use super::build_health_markdown;
 
 fn one_file_report(root: &Path, since: Option<&str>) -> HealthReport {
     HealthReport {
-        file_scores: vec![fallow_output::FileHealthScore {
+        file_scores: vec![crate::FileHealthScore {
             path: root.join("src/core.ts"),
             fan_in: 1,
             fan_out: 0,
@@ -26,7 +26,7 @@ fn one_file_report(root: &Path, since: Option<&str>) -> HealthReport {
             crap_effective_threshold: None,
         }],
         hotspots: vec![
-            fallow_output::HotspotEntry {
+            crate::HotspotEntry {
                 path: root.join("src/core.ts"),
                 score: 75.0,
                 commits: 4,
@@ -43,7 +43,7 @@ fn one_file_report(root: &Path, since: Option<&str>) -> HealthReport {
             }
             .into(),
         ],
-        hotspot_summary: since.map(|since| fallow_output::HotspotSummary {
+        hotspot_summary: since.map(|since| crate::HotspotSummary {
             since: since.to_string(),
             min_commits: 3,
             files_analyzed: 1,
@@ -79,8 +79,8 @@ fn score_only_markdown_counts_unlisted_functions() {
     );
 }
 
-fn accepting_baseline() -> fallow_output::BaselineStaleness {
-    fallow_output::BaselineStaleness {
+fn accepting_baseline() -> crate::BaselineStaleness {
+    crate::BaselineStaleness {
         baseline_entries: 1,
         matched_entries: 1,
         stale_entries: 0,
@@ -89,13 +89,13 @@ fn accepting_baseline() -> fallow_output::BaselineStaleness {
         remaining_findings: None,
         change_scoped: false,
         stale: false,
-        warning: fallow_output::BaselineStalenessAdvisory::None,
+        warning: crate::BaselineStalenessAdvisory::None,
         gate_trips: false,
         moved_entries: 0,
         unrecognised_format: false,
         saved_by: None,
         format: None,
-        scope_reasons: fallow_output::BaselineScopeReasons::empty(),
+        scope_reasons: crate::BaselineScopeReasons::empty(),
         source: None,
     }
 }
@@ -132,7 +132,7 @@ fn baselined_score_only_markdown_counts_unlisted_functions() {
 fn baselined_listed_markdown_stays_clean() {
     let root = Path::new("/project");
     let mut report = HealthReport {
-        vital_signs: Some(fallow_output::VitalSigns::default()),
+        vital_signs: Some(crate::VitalSigns::default()),
         ..HealthReport::default()
     };
     report.summary.functions_analyzed = 5;
@@ -149,12 +149,12 @@ fn baselined_listed_markdown_stays_clean() {
 fn score_only_markdown_names_the_new_functions() {
     let root = Path::new("/project");
     let mut report = HealthReport {
-        sections: Some(vec![fallow_output::HealthSection::Score]),
+        sections: Some(vec![crate::HealthSection::Score]),
         ..HealthReport::default()
     };
     report.summary.functions_analyzed = 5;
     report.summary.functions_above_threshold = 3;
-    report.summary.baseline_staleness = Some(fallow_output::BaselineStaleness {
+    report.summary.baseline_staleness = Some(crate::BaselineStaleness {
         remaining_findings: Some(1),
         ..accepting_baseline()
     });
@@ -176,7 +176,7 @@ fn score_only_markdown_names_the_new_functions() {
 fn listed_markdown_with_sections_stays_clean() {
     let root = Path::new("/project");
     let mut report = HealthReport {
-        sections: Some(vec![fallow_output::HealthSection::Complexity]),
+        sections: Some(vec![crate::HealthSection::Complexity]),
         ..HealthReport::default()
     };
     report.summary.functions_above_threshold = 1;
@@ -210,7 +210,7 @@ fn health_markdown_headers_use_the_singular_for_one_file() {
 fn broken_reference_report(value: &str) -> HealthReport {
     HealthReport {
         styling_findings: vec![StylingFinding {
-            internal: fallow_output::StylingFindingInternal::default(),
+            internal: crate::StylingFindingInternal::default(),
             code: "css-broken-reference".to_string(),
             sub_kind: "unresolved-class-reference".to_string(),
             path: "src/app.css".to_string(),
@@ -250,7 +250,7 @@ fn health_markdown_fences_untrusted_styling_values() {
 
 #[test]
 fn health_markdown_escapes_pipes_in_target_recommendation_cell() {
-    use fallow_output::{
+    use crate::{
         Confidence, EffortEstimate, RecommendationCategory, RefactoringTarget,
         RefactoringTargetFinding,
     };
