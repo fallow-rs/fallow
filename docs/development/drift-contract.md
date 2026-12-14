@@ -75,7 +75,7 @@ tests are in `crates/engine/src/changed_files.rs`,
 | I11 | A finding-id query gives the same findings and the same answer on every surface | Checked by the harness |
 | I12 | Every security finding has a `finding_id` that is unique in the run and equal on every surface | Checked by the harness |
 | I13 | A `--group` selector and a `--trend-from` baseline give the same groups and group trend status on every surface | Checked by the harness |
-| I14 | `architecture` reports the findings of `dead-code` with the five structure flags, under its own `kind` | Checked by the harness |
+| I14 | `architecture` and `dead-code` each report only their own rules | Checked by the harness |
 | I15 | The language server counts each category as the CLI run of the VS Code sidebar does | Checked by the harness |
 | I16 | Edit-only in-memory audit base replay equals worktree audit | Checked by the harness |
 
@@ -419,21 +419,11 @@ tests are in `crates/engine/src/changed_files.rs`,
   check.
 - **Status**: checked by the harness.
 
-### I14: `architecture` selects the dead-code structure findings
+### I14 checks the separation of architecture and dead code
 
-- **Statement**: `fallow architecture` and `fallow dead-code --circular-deps
-  --re-export-cycles --package-cycles --boundary-violations
-  --policy-violations` give the same exit code, finding keys, finding ids,
-  `gate_outcomes` and report body. The root `kind` is `architecture` on one
-  side and `dead-code` on the other, and the same holds with `--group-by
-  directory` (`architecture-grouped` and `dead-code-grouped`).
-- **Surfaces**: CLI, flat and grouped JSON.
-- **Comparison**: the full JSON report, after the volatile fields and the
-  root members that name the command (`kind`, `schema_version`, `_meta`,
-  `next_steps`) are removed. The root `kind` of each side is asserted.
-- **Designed exceptions**: the volatile fields and the members that name the
-  command.
-- **Status**: checked by the harness.
+The harness checks the root `kind` and each finding against the command
+in the issue registry. It runs both commands with flat JSON and with
+`--group-by directory`.
 
 ### I15: language server counts
 

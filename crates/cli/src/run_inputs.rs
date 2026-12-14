@@ -56,8 +56,12 @@ impl CommandRoute {
 
 /// `--only` and `--skip` as a selection input. `architecture` is a part of
 /// the dead-code analysis.
-fn lists(only: &[crate::AnalysisKind], skip: &[crate::AnalysisKind]) -> SelectionInput {
-    let (only_planned, skip_planned) = crate::combined::planned_lists(only, skip);
+fn lists(
+    command: CommandKind,
+    only: &[crate::AnalysisKind],
+    skip: &[crate::AnalysisKind],
+) -> SelectionInput {
+    let (only_planned, skip_planned) = crate::combined::planned_lists(command, only, skip);
     SelectionInput::Lists {
         only: only_planned,
         skip: skip_planned,
@@ -93,7 +97,7 @@ fn command_route(cli: &Cli) -> Option<CommandRoute> {
     let Some(command) = &cli.command else {
         return Some(CommandRoute::new(
             CommandKind::Combined,
-            lists(&cli.only, &cli.skip),
+            lists(CommandKind::Combined, &cli.only, &cli.skip),
             ProductionRule::Full,
         ));
     };
@@ -136,7 +140,7 @@ fn analysis_route(command: &Command) -> Option<CommandRoute> {
                 if *brief || *walkthrough_guide || *walkthrough || walkthrough_file.is_some() {
                     every_analysis_named("--brief")
                 } else {
-                    lists(only, skip)
+                    lists(Kind::Audit, only, skip)
                 };
             CommandRoute::new(Kind::Audit, selection, Full)
         }
@@ -191,12 +195,16 @@ fn config_view_route(args: &crate::cli_args::ConfigArgs) -> CommandRoute {
     use PlannedAnalysis::{DeadCode, Duplication, Health};
     use ProductionRule::Full;
     match args.for_command.unwrap_or(ForCommand::Combined) {
-        ForCommand::Combined => {
-            CommandRoute::new(CommandKind::Combined, lists(&args.only, &args.skip), Full)
-        }
-        ForCommand::Audit => {
-            CommandRoute::new(CommandKind::Audit, lists(&args.only, &args.skip), Full)
-        }
+        ForCommand::Combined => CommandRoute::new(
+            CommandKind::Combined,
+            lists(CommandKind::Combined, &args.only, &args.skip),
+            Full,
+        ),
+        ForCommand::Audit => CommandRoute::new(
+            CommandKind::Audit,
+            lists(CommandKind::Audit, &args.only, &args.skip),
+            Full,
+        ),
         ForCommand::DeadCode => CommandRoute::single(CommandKind::DeadCode, DeadCode, Full),
         ForCommand::Dupes => CommandRoute::single(CommandKind::Dupes, Duplication, Full),
         ForCommand::Health => CommandRoute::single(CommandKind::Health, Health, Full),

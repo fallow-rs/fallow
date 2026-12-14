@@ -193,6 +193,21 @@ pub struct CheckCounts {
 }
 
 impl CheckCounts {
+    /// Compare a mixed baseline with a dead-code run on the same set of rules.
+    pub(super) fn exclude_architecture(&mut self) {
+        for count in [
+            &mut self.circular_dependencies,
+            &mut self.re_export_cycles,
+            &mut self.package_cycles,
+            &mut self.boundary_violations,
+            &mut self.boundary_coverage_violations,
+            &mut self.boundary_call_violations,
+            &mut self.policy_violations,
+        ] {
+            self.total_issues = self.total_issues.saturating_sub(std::mem::take(count));
+        }
+    }
+
     #[must_use]
     pub const fn from_results(results: &AnalysisResults) -> Self {
         Self {

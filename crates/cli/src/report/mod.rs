@@ -219,16 +219,15 @@ impl ArchitectureLayout {
     }
 }
 
-/// Whether the results hold an architecture finding: an import cycle, a
-/// boundary violation or a rule-pack policy violation.
-pub(crate) fn has_architecture_findings(results: &fallow_types::results::AnalysisResults) -> bool {
-    !results.circular_dependencies.is_empty()
-        || !results.re_export_cycles.is_empty()
-        || !results.package_cycles.is_empty()
-        || !results.boundary_violations.is_empty()
-        || !results.boundary_coverage_violations.is_empty()
-        || !results.boundary_call_violations.is_empty()
-        || !results.policy_violations.is_empty()
+/// Number of findings in the architecture section of the shared analysis.
+pub(crate) fn architecture_issue_count(results: &fallow_types::results::AnalysisResults) -> usize {
+    results.circular_dependencies.len()
+        + results.re_export_cycles.len()
+        + results.package_cycles.len()
+        + results.boundary_violations.len()
+        + results.boundary_coverage_violations.len()
+        + results.boundary_call_violations.len()
+        + results.policy_violations.len()
 }
 
 /// Strip the project root prefix from a path for display, falling back to the full path.

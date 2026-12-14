@@ -353,9 +353,6 @@ fn issue_type_row(
         "aliases": meta.aliases,
         "lsp": meta.lsp,
         "filter_flag": selection.filter_flag,
-        // The deprecated `fallow dead-code` option that also selects this
-        // issue type. Null when the filter flag has no deprecated form.
-        "deprecated_filter_flag": selection.deprecated_filter_flag,
         "result_key": meta.result_key,
         "summary_label": meta.summary_label,
         "summary_docs_anchor": meta.summary_docs_anchor,
@@ -532,34 +529,20 @@ fn apply_dependency_issue_meta(bare_id: &str, m: &mut IssueTypeMeta) -> bool {
 
 fn apply_architecture_issue_meta(bare_id: &str, m: &mut IssueTypeMeta) -> bool {
     match bare_id {
-        "circular-dependency" | "re-export-cycle" => {
-            m.note =
-                Some("`fallow dead-code` also reports this finding until the next major version.");
-        }
         "package-cycle" => {
-            m.note = Some(
-                "Requires a workspace with two or more packages. `fallow dead-code` also reports this finding until the next major version.",
-            );
+            m.note = Some("Requires a workspace with two or more packages.");
         }
         "boundary-violation" => {
-            m.note = Some(
-                "Requires configured boundary zones (boundaries config). `fallow dead-code` also reports this finding until the next major version.",
-            );
+            m.note = Some("Requires configured boundary zones (boundaries config).");
         }
         "boundary-coverage" => {
-            m.note = Some(
-                "Requires boundaries.coverage.requireAllFiles. `fallow dead-code` also reports this finding until the next major version.",
-            );
+            m.note = Some("Requires boundaries.coverage.requireAllFiles.");
         }
         "boundary-call-violation" => {
-            m.note = Some(
-                "Requires boundaries.calls.forbidden patterns. `fallow dead-code` also reports this finding until the next major version.",
-            );
+            m.note = Some("Requires boundaries.calls.forbidden patterns.");
         }
         "policy-violation" => {
-            m.note = Some(
-                "Requires a configured rule pack (rulePacks config). `fallow dead-code` also reports this finding until the next major version.",
-            );
+            m.note = Some("Requires a configured rule pack (rulePacks config).");
         }
         "invalid-client-export" => {
             m.note = Some("Requires the project to declare next");
@@ -1114,20 +1097,13 @@ mod tests {
             let shared = issue_meta_by_code(id)
                 .unwrap_or_else(|| panic!("dead-code row {id} has no IssueKindMeta"));
 
-            let (filter_flag, deprecated_filter_flag) = match shared.architecture_flag() {
-                Some(flag) => (Some(flag), shared.filter_flag),
-                None => (shared.filter_flag, None),
-            };
+            let filter_flag = shared.architecture_flag().or(shared.filter_flag);
             assert_eq!(
                 row["filter_flag"].as_str(),
                 filter_flag,
                 "dead-code row {id} must derive filter_flag from IssueKindMeta"
             );
-            assert_eq!(
-                row["deprecated_filter_flag"].as_str(),
-                deprecated_filter_flag,
-                "dead-code row {id} must derive deprecated_filter_flag from IssueKindMeta"
-            );
+            assert!(row.get("deprecated_filter_flag").is_none());
 
             let expected_comment = shared
                 .suppress_token
@@ -1372,7 +1348,6 @@ mod tests {
             let obj = row.as_object().unwrap();
             for key in [
                 "filter_flag",
-                "deprecated_filter_flag",
                 "result_key",
                 "summary_label",
                 "summary_docs_anchor",

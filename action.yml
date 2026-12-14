@@ -43,7 +43,7 @@ inputs:
     required: false
     default: 'false'
   fail-on-issues:
-    description: 'Exit with code 1 if fallow reports findings that fail the run. This gates on the finding count only. For dead-code, check, architecture and the dead-code part of the combined run, only findings whose rule is error count, the same as the CLI exit code. A finding whose rule is warn stays in the `issues` output and in a warning, and does not fail the job. Every other gate fails the job independently of it, through the input that owns it: fail-on-regression, threshold, min-severity, min-score, security-gate, fail-on-stale-baseline, type-aware-require and fail-on-empty-analysis. Audit is the exception: command: audit gates on its verdict through this input, so audit with fail-on-issues: false stays a reporting configuration.'
+    description: 'Exit with code 1 if fallow reports findings that fail the run. This gates on the finding count only. For dead-code, check, architecture and the dead-code and architecture sections of the combined run, only findings whose rule is error count, the same as the CLI exit code. A finding whose rule is warn stays in the `issues` output and in a warning, and does not fail the job. Every other gate fails the job independently of it, through the input that owns it: fail-on-regression, threshold, min-severity, min-score, security-gate, fail-on-stale-baseline, type-aware-require and fail-on-empty-analysis. Audit is the exception: command: audit gates on its verdict through this input, so audit with fail-on-issues: false stays a reporting configuration.'
     required: false
     default: 'true'
   changed-since:
@@ -261,7 +261,7 @@ inputs:
     required: false
   # Check-specific inputs
   issue-types:
-    description: 'Comma-separated issue types to report (dead-code and architecture commands). Valid for dead-code: unused-files, unused-exports, unused-types, unused-deps, misplaced-deps, unused-enum-members, unused-class-members, unresolved-imports, unlisted-deps, duplicate-exports, circular-deps. Valid for architecture: cycles, boundaries, policy.'
+    description: 'Comma-separated issue types to report (dead-code and architecture commands). Valid for dead-code: unused-files, unused-exports, unused-types, unused-deps, misplaced-deps, unused-enum-members, unused-class-members, unresolved-imports, unlisted-deps, duplicate-exports. Valid for architecture: cycles, boundaries, policy.'
     required: false
   include-entry-exports:
     description: 'Report unused exports in entry files instead of auto-marking them as used. Catches framework export typos. Applied to dead-code analysis (not applied to architecture); also configurable persistently via includeEntryExports in your fallow config.'

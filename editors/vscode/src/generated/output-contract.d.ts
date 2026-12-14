@@ -3259,6 +3259,7 @@ baseline_staleness?: {
 }
 architecture?: {
 schema_version: 1
+total_issues: number
 findings: CheckFinding[]
 summary: RuleSummary
 }
@@ -4540,7 +4541,7 @@ total_issues: number
  * Entry-point totals per source, when the analysis recorded them.
  */
 entry_points?: (EntryPoints | null)
-summary: CheckSummary
+summary: DeadCodeSectionSummary
 /**
  * Optional architecture inventory, excluded from issue totals and gates.
  */
@@ -4713,7 +4714,7 @@ sources: {
  * `CheckOutput`; when `--summary` is used the individual issue arrays are
  * omitted but this object stays populated.
  */
-export interface CheckSummary {
+export interface DeadCodeSectionSummary {
 /**
  * Total number of issues across all categories.
  */
@@ -4888,36 +4889,6 @@ test_only_dependencies: number
  * import (should be promoted to dependencies).
  */
 dev_dependencies_in_production: number
-/**
- * Cycles detected in the import graph.
- */
-circular_dependencies: number
-/**
- * Cycles or self-loops in the re-export edge subgraph (barrel files
- * re-exporting from each other in a loop).
- */
-re_export_cycles?: number
-/**
- * Dependency cycles between workspace packages.
- */
-package_cycles?: number
-/**
- * Imports that cross architecture boundary rules.
- */
-boundary_violations: number
-/**
- * Files that match no architecture boundary zone.
- */
-boundary_coverage_violations?: number
-/**
- * Calls from zoned files to callees forbidden for that zone.
- */
-boundary_call_violations?: number
-/**
- * Banned calls, imports, and catalogue-derived effects matched by
- * declarative rule packs.
- */
-policy_violations?: number
 /**
  * Suppression comments that no longer match a finding.
  */
@@ -17629,7 +17600,7 @@ findings: CheckFinding[]
 /**
  * Envelope emitted by `fallow architecture --group-by ... --format json`.
  *
- * The body is the `CheckGroupedOutput` body of `fallow dead-code`: issues are partitioned into resolver buckets (CODEOWNERS team, directory prefix, workspace package, or GitLab CODEOWNERS section), and each bucket carries the same issue-array shape as `ArchitectureOutput`, plus per-group `key` / `owners` / `total_issues`.
+ * Each group has a `key`, a `total_issues` count and a `findings` array. The grouping can use owners, directories, workspace packages or GitLab CODEOWNERS sections.
  */
 export interface ArchitectureGroupedOutput {
 schema_version: ArchitectureSchemaVersion
@@ -19516,9 +19487,273 @@ version: (string | null)
 }
 }
 /**
+ * Per-category issue counts for dead-code analysis. Always present in
+ * `CheckOutput`; when `--summary` is used the individual issue arrays are
+ * omitted but this object stays populated.
+ */
+export interface CheckSummary {
+/**
+ * Total number of issues across all categories.
+ */
+total_issues: number
+/**
+ * Prop chains whose saved effective severity explicitly enforces error policy.
+ */
+prop_drilling_chains?: number
+/**
+ * Thin wrappers whose saved effective severity explicitly enforces error policy.
+ */
+thin_wrappers?: number
+/**
+ * Duplicate prop shapes whose saved effective severity explicitly enforces error policy.
+ */
+duplicate_prop_shapes?: number
+/**
+ * Unused source files.
+ */
+unused_files: number
+/**
+ * Unused value exports.
+ */
+unused_exports: number
+/**
+ * Unused type exports.
+ */
+unused_types: number
+/**
+ * Public exports whose signature references same-file private types.
+ */
+private_type_leaks: number
+/**
+ * Exports marked `@deprecated` that are still referenced.
+ */
+deprecated_exports_in_use: number
+/**
+ * Combined count of unused entries across `dependencies`,
+ * `devDependencies`, and `optionalDependencies`. The per-section
+ * breakdown lives in the individual issue arrays on `CheckOutput`.
+ */
+unused_dependencies: number
+/**
+ * Unused enum members.
+ */
+unused_enum_members: number
+/**
+ * Unused class members.
+ */
+unused_class_members: number
+/**
+ * Unused namespace members.
+ */
+unused_namespace_members?: number
+/**
+ * Unused protected class members. Omitted when zero, because the rule
+ * is `off` by default.
+ */
+unused_protected_class_members?: number
+/**
+ * Namespace bindings that the code uses as a whole value. Omitted when
+ * zero, because the rule is `off` by default.
+ */
+namespace_escapes?: number
+/**
+ * Exported values that only test-side files use. Omitted when zero,
+ * because the rule is `off` by default.
+ */
+test_only_exports?: number
+/**
+ * Low-signal test findings. Omitted when zero, because the rule is `off`
+ * by default.
+ */
+low_signal_tests?: number
+/**
+ * Unused store members.
+ */
+unused_store_members?: number
+/**
+ * Vue/Svelte injects whose key is provided nowhere in the project.
+ */
+unprovided_injects?: number
+/**
+ * Vue/Svelte components reachable but rendered nowhere in the project.
+ */
+unrendered_components?: number
+/**
+ * Vue, Svelte, or React props referenced nowhere inside their own component.
+ */
+unused_component_props?: number
+/**
+ * Optional consumed props omitted by known reachable callers, for manual review.
+ */
+absent_component_props?: number
+/**
+ * Parameters that each visible call passes in one way, for manual review.
+ * Absent while zero, so a run with the opt-in rule off keeps its shape.
+ */
+constant_parameters?: number
+/**
+ * Vue `<script setup>` emits emitted nowhere inside their own SFC.
+ */
+unused_component_emits?: number
+/**
+ * Angular `@Input()` bindings referenced nowhere inside their own component.
+ */
+unused_component_inputs?: number
+/**
+ * Angular `@Output()` bindings emitted nowhere inside their own component.
+ */
+unused_component_outputs?: number
+/**
+ * Svelte components dispatching a custom event via `createEventDispatcher`
+ * whose name is listened to nowhere in the project.
+ */
+unused_svelte_events?: number
+/**
+ * Effect layers composed only into layers that nothing uses.
+ */
+unused_effect_layers?: number
+/**
+ * Effect tagged error classes that no code constructs or fails with.
+ */
+unused_tagged_errors?: number
+/**
+ * `catchTag` handlers for a project tag that no code produces.
+ */
+unproduced_catch_tags?: number
+/**
+ * Next.js Server Actions (exports of `"use server"` files) referenced by no
+ * code in the project.
+ */
+unused_server_actions?: number
+/**
+ * SvelteKit `load()` and React Router / Remix `loader` return-object keys
+ * read by no consumer.
+ */
+unused_load_data_keys?: number
+/**
+ * Imports that could not be resolved against the project's module graph.
+ */
+unresolved_imports: number
+/**
+ * Dependencies imported but absent from `package.json`.
+ */
+unlisted_dependencies: number
+/**
+ * Binaries that scripts or process calls run, but that no installed or
+ * listed package provides.
+ */
+unlisted_binaries?: number
+/**
+ * Same-named exports declared in more than one module.
+ */
+duplicate_exports: number
+/**
+ * Bindings that one module exports under two or more names.
+ */
+duplicate_export_aliases?: number
+/**
+ * Production dependencies only used via type-only imports (could be
+ * devDependencies). Only populated in production mode.
+ */
+type_only_dependencies: number
+/**
+ * Production dependencies only imported by test files (could be
+ * devDependencies).
+ */
+test_only_dependencies: number
+/**
+ * devDependencies imported by production source code with a runtime/value
+ * import (should be promoted to dependencies).
+ */
+dev_dependencies_in_production: number
+/**
+ * Cycles detected in the import graph.
+ */
+circular_dependencies: number
+/**
+ * Cycles or self-loops in the re-export edge subgraph (barrel files
+ * re-exporting from each other in a loop).
+ */
+re_export_cycles?: number
+/**
+ * Dependency cycles between workspace packages.
+ */
+package_cycles?: number
+/**
+ * Imports that cross architecture boundary rules.
+ */
+boundary_violations: number
+/**
+ * Files that match no architecture boundary zone.
+ */
+boundary_coverage_violations?: number
+/**
+ * Calls from zoned files to callees forbidden for that zone.
+ */
+boundary_call_violations?: number
+/**
+ * Banned calls, imports, and catalogue-derived effects matched by
+ * declarative rule packs.
+ */
+policy_violations?: number
+/**
+ * Suppression comments that no longer match a finding.
+ */
+stale_suppressions: number
+/**
+ * Unused pnpm-workspace catalog entries.
+ */
+unused_catalog_entries: number
+/**
+ * Empty named catalog groups.
+ */
+empty_catalog_groups: number
+/**
+ * Workspace package.json catalog references the workspace catalogs
+ * do not declare.
+ */
+unresolved_catalog_references: number
+/**
+ * Package-manager overrides whose target package is not declared by any
+ * workspace package and not present in the active readable lockfile.
+ */
+unused_dependency_overrides: number
+/**
+ * Package-manager overrides whose key or value cannot be parsed.
+ */
+misconfigured_dependency_overrides: number
+/**
+ * `"use client"` files that export a Next.js server-only / route-config name.
+ */
+invalid_client_exports?: number
+/**
+ * Barrel files that re-export both a `"use client"` origin and a
+ * server-only origin.
+ */
+mixed_client_server_barrels?: number
+/**
+ * Misplaced `"use client"` / `"use server"` directives written as
+ * expression statements after a non-directive statement.
+ */
+misplaced_directives?: number
+/**
+ * Next.js App Router route files that resolve to the same URL within one
+ * app-root.
+ */
+route_collisions?: number
+/**
+ * Sibling Next.js dynamic route segments at one position using different
+ * param spellings.
+ */
+dynamic_segment_name_conflicts?: number
+by_rule: {
+[k: string]: number
+}
+}
+/**
  * Envelope emitted by `fallow architecture --format json`.
  *
- * The body is the `CheckOutput` body of `fallow dead-code`: the same issue arrays, `summary`, `entry_points`, actions and `gate_outcomes`. The architecture arrays (`circular_dependencies`, `re_export_cycles`, `package_cycles`, `boundary_violations`, `boundary_coverage_violations`, `boundary_call_violations`, `policy_violations`) carry the findings. The combined and audit envelopes do not use this envelope; their `check` block stays `CheckOutput`.
+ * The `findings` array contains cycles, boundary violations and rule pack violations. Combined and audit reports list these findings in `architecture`.
  */
 export interface ArchitectureOutput {
 schema_version: ArchitectureSchemaVersion
@@ -19768,6 +20003,7 @@ baseline_staleness?: {
 }
 architecture?: {
 schema_version: 1
+total_issues: number
 findings: CheckFinding[]
 summary: RuleSummary
 }
@@ -19797,6 +20033,7 @@ telemetry?: (TelemetryMeta | null)
  * `_meta` block for the dead-code section.
  */
 dead_code?: (Meta | null)
+architecture?: Meta
 }
 /**
  * One analysis that a combined run skips.
@@ -20473,6 +20710,7 @@ baseline_staleness?: {
 }
 architecture?: {
 schema_version: 1
+total_issues: number
 findings: CheckFinding[]
 summary: RuleSummary
 }

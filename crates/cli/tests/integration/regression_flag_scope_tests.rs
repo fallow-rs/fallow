@@ -95,7 +95,7 @@ fn a_bare_run_without_dead_code_rejects_the_regression_flags() {
     for selection in [
         &["--only", "dupes"][..],
         &["--only", "health"][..],
-        &["--skip", "dead-code"][..],
+        &["--skip", "dead-code,architecture"][..],
     ] {
         let mut args = selection.to_vec();
         args.extend(["--save-regression-baseline", "regression.json"]);

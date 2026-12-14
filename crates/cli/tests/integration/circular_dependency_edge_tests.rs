@@ -66,7 +66,7 @@ fn re_export_edge_points_at_the_re_export_statement() {
             ],
         );
         let json = parse_analysis(&run_fallow_in_root(
-            "dead-code",
+            "architecture",
             dir.path(),
             &["--format", "json", "--quiet"],
         ));
@@ -102,7 +102,7 @@ fn line_suppression_above_a_re_export_hides_the_cycle() {
         ],
     );
     let json = crate::common::parse_analysis(&run_fallow_in_root(
-        "dead-code",
+        "architecture",
         dir.path(),
         &["--format", "json", "--quiet"],
     ));
@@ -127,7 +127,7 @@ fn synthetic_tailwind_import_does_not_point_into_its_own_package() {
         ],
     );
     let json = parse_analysis(&run_fallow_in_root(
-        "dead-code",
+        "architecture",
         dir.path(),
         &["--format", "json", "--quiet"],
     ));

@@ -3024,14 +3024,14 @@ assert_contains "$OUT" "Fallow found 1 unused code issues at error severity (3 i
   "severity count: the failure counts only the findings at error severity"
 [ "$SEVERITY_EXIT" -eq 1 ] && pass "severity count: an error finding fails the pipeline" \
   || fail "severity count: an error finding fails the pipeline" "exit $SEVERITY_EXIT: $OUT"
-jq --argjson gates "$SEVERITY_WARN_ONLY" '.check.total_issues = 4 | .gate_outcomes += $gates' \
+jq --argjson gates "$SEVERITY_WARN_ONLY" '.dead_code.total_issues = 3 | .architecture.total_issues = 1 | .gate_outcomes += $gates' \
   "$FIXTURES/combined-health-baselined.json" > "$GATE_WORK/severity-bare.json"
 SEVERITY_EXIT=0
 OUT=$(run_generated_gitlab_fixture "$GATE_WORK" MOCK_GATE_ENVELOPE="$GATE_WORK/severity-bare.json" \
   FALLOW_COMMAND= FALLOW_HEALTH_BASELINE=h.json FALLOW_FAIL_ON_ISSUES=true 2>&1) || SEVERITY_EXIT=$?
 assert_contains "$OUT" "Found 4 issues" "severity count: the bare run keeps warn findings in the count"
-[ "$SEVERITY_EXIT" -eq 0 ] && pass "severity count: a bare run with warn-only dead code passes" \
-  || fail "severity count: a bare run with warn-only dead code passes" "exit $SEVERITY_EXIT: $OUT"
+[ "$SEVERITY_EXIT" -eq 0 ] && pass "severity count: a bare run with only dead code and architecture warnings passes" \
+  || fail "severity count: a bare run with only dead code and architecture warnings passes" "exit $SEVERITY_EXIT: $OUT"
 # Fallow 3.29.0 to 3.31.x publish the entry without `observed`. A `pass`
 # status then means no finding at error severity.
 jq '.total_issues = 2 | .summary.total_issues = 2' \
@@ -3579,6 +3579,17 @@ mkdir -p "$ARCH_WORK"
 ARCH_FIXTURE="$DIR/../../action/tests/fixtures/architecture.json"
 ARCH_TOTAL=$(jq -r '.total_issues' "$ARCH_FIXTURE")
 FALLOW_TEST_LOG="$ARCH_WORK/argv.log"
+
+OUT=$(run_generated_gitlab_fixture "$ARCH_WORK" \
+  MOCK_GATE_ENVELOPE="$ARCH_FIXTURE" FALLOW_TEST_LOG="$FALLOW_TEST_LOG" \
+  FALLOW_COMMAND=dead-code FALLOW_ISSUE_TYPES="unused-files, circular-deps")
+ARCH_STATUS=$?
+if [ "$ARCH_STATUS" = "2" ]; then
+  pass "gitlab dead-code rejects circular-deps"
+else
+  fail "gitlab dead-code rejects circular-deps" "got $ARCH_STATUS: $OUT"
+fi
+assert_contains "$OUT" "FALLOW_COMMAND: architecture with FALLOW_ISSUE_TYPES: cycles" "gitlab names the cycle selector"
 
 : > "$FALLOW_TEST_LOG"
 OUT=$(run_generated_gitlab_fixture "$ARCH_WORK" \

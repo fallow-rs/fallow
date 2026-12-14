@@ -2,7 +2,7 @@
 
 use super::*;
 
-/// Each deprecated `fallow dead-code` filter flag of an architecture issue
+/// Each removed `fallow dead-code` filter flag of an architecture issue
 /// type with the `fallow architecture` flag that replaces it.
 const ARCHITECTURE_FLAGS: &[(&str, &str)] = &[
     ("--circular-deps", "--cycles"),
@@ -23,7 +23,7 @@ impl IssueKindMeta {
     }
 
     /// The `fallow architecture` selection flag of an architecture issue
-    /// type, from the deprecated `fallow dead-code` filter flag of the row.
+    /// type, from the removed `fallow dead-code` filter flag of the row.
     #[must_use]
     pub fn architecture_flag(self) -> Option<&'static str> {
         let flag = self.filter_flag?;

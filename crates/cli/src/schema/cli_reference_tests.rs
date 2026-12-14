@@ -856,9 +856,7 @@ fn setup_hooks_about_says_that_the_command_is_deprecated() {
     assert!(about.starts_with("Deprecated"), "{about}");
 }
 
-/// The architecture issue types name `fallow architecture` and its current
-/// selection flag. The deprecated `fallow dead-code` option stays in
-/// `deprecated_filter_flag` (issue #4883).
+/// Each architecture rule names its current command and flag.
 #[test]
 fn architecture_issue_types_name_the_architecture_command() {
     let doc = reference();
@@ -888,7 +886,14 @@ fn architecture_issue_types_name_the_architecture_command() {
         let row = rows[id];
         assert_eq!(row["command"], "architecture", "{id}");
         assert_eq!(row["filter_flag"], flag, "{id}");
-        assert_eq!(row["deprecated_filter_flag"], deprecated, "{id}");
+        assert!(row.get("deprecated_filter_flag").is_none());
+        assert!(
+            !commands_by_path(&doc)["dead-code"]["options"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|option| option["long"] == deprecated)
+        );
     }
     assert_eq!(rows["unused-file"]["command"], "dead-code");
     assert!(rows["unused-file"]["deprecated_filter_flag"].is_null());
@@ -910,14 +915,6 @@ fn deprecated_options_and_commands_name_their_replacement() {
             .cloned()
             .unwrap_or_else(|| panic!("{long} is an option of dead-code"))
     };
-    assert_eq!(
-        option("--circular-deps")["deprecated"]["replacement"],
-        "fallow architecture --cycles"
-    );
-    assert_eq!(
-        option("--policy-violations")["deprecated"]["replacement"],
-        "fallow architecture --policy"
-    );
     assert!(option("--unused-files").get("deprecated").is_none());
     assert_eq!(
         commands["setup-hooks"]["deprecated"]["replacement"],

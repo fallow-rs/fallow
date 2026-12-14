@@ -397,7 +397,9 @@ use architecture::dispatch_architecture_command;
 /// fields out of the same `Command` value afterwards. Split into two halves to
 /// keep each builder within the unit-size limit.
 pub fn check_issue_filters(command: &Command) -> IssueFilters {
-    check_issue_filters_framework(command, &check_issue_filters_core(command))
+    let mut filters = check_issue_filters_framework(command, &check_issue_filters_core(command));
+    filters.architecture_selection = check::ArchitectureSelection::Exclude;
+    filters
 }
 
 fn enable_check_filter(filters: &mut IssueFilters, flag: &str, active: bool) {

@@ -53,15 +53,9 @@ fn allow(names: &str) -> String {
 }
 
 fn run_policy(root: &Path, extra: &[&str]) -> CommandOutput {
-    let mut args = vec![
-        "--policy-violations",
-        "--format",
-        "json",
-        "--quiet",
-        "--no-cache",
-    ];
+    let mut args = vec!["--policy", "--format", "json", "--quiet", "--no-cache"];
     args.extend_from_slice(extra);
-    run_fallow_in_root("dead-code", root, &args)
+    run_fallow_in_root("architecture", root, &args)
 }
 
 /// `(line, matched)` of each policy finding, in report order.

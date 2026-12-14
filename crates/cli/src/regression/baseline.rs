@@ -375,6 +375,7 @@ fn compare_check_regression(
         config_baseline,
         &fallow_types::semantic::SemanticAnalysisIdentity::syntactic(),
         "dead-code",
+        false,
     )
 }
 
@@ -384,6 +385,7 @@ pub fn compare_check_regression_with_identity(
     config_baseline: Option<&fallow_config::RegressionBaseline>,
     analysis_identity: &fallow_types::semantic::SemanticAnalysisIdentity,
     command: &str,
+    exclude_architecture: bool,
 ) -> Result<Option<RegressionOutcome>, ExitCode> {
     if !opts.fail_on_regression {
         return Ok(None);
@@ -408,7 +410,7 @@ pub fn compare_check_regression_with_identity(
         },
         args: opts.args,
     };
-    let baseline_counts: CheckCounts = if let Some(baseline_path) = opts.regression_baseline_file {
+    let mut baseline_counts = if let Some(baseline_path) = opts.regression_baseline_file {
         let baseline = load_regression_baseline_for(baseline_path, opts.output, command)?;
         ensure_regression_identity(
             &baseline.analysis_identity,
@@ -460,6 +462,9 @@ pub fn compare_check_regression_with_identity(
             "The regression baseline includes misplaced dependencies. Use --unused-deps --misplaced-deps for the v3 selection or save a new baseline with --unused-deps.",
             opts.output,
         ));
+    }
+    if exclude_architecture {
+        baseline_counts.exclude_architecture();
     }
     let current_total = results.total_issues();
     let baseline_total = baseline_counts.total_issues;

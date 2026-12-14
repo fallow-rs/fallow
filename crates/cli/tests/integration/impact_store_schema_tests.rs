@@ -394,10 +394,10 @@ fn skip_dupes_records_both_runs_when_duplication_is_off_in_the_config() {
     );
 }
 
-/// `--only dead-code,health` selects the same analyses as `--skip dupes`, so
+/// `--only dead-code,architecture,health` selects the same analyses as `--skip dupes`, so
 /// both runs record when `duplicates.enabled` is false.
 #[test]
-fn only_dead_code_and_health_records_both_runs_when_duplication_is_off_in_the_config() {
+fn all_enabled_analyses_record_both_runs_when_duplication_is_off_in_the_config() {
     let Some(project) = project_outside_temp_folder("impact-both-only-dupes-off-") else {
         return;
     };
@@ -408,8 +408,8 @@ fn only_dead_code_and_health_records_both_runs_when_duplication_is_off_in_the_co
             home.path(),
             project.path(),
             Some(r#"{"duplicates": {"enabled": false}}"#),
-            &["--only", "dead-code,health"],
-            &["--only", "dead-code,health"],
+            &["--only", "dead-code,architecture,health"],
+            &["--only", "dead-code,architecture,health"],
         ),
         (1, 1)
     );
@@ -530,7 +530,7 @@ fn assert_clone_frontier_kept(store: &serde_json::Value) {
     assert_eq!(clone_groups(store), 1, "{store:#}");
 }
 
-/// With `duplicates.enabled: false`, a run with `--only dead-code,dupes,health`
+/// With `duplicates.enabled: false`, a run with `--only dead-code,architecture,dupes,health`
 /// still runs duplication and fills the clone frontier. A later `--skip dupes`
 /// record does not run duplication, so it credits no clone group as resolved
 /// and keeps the stored clone frontier.
@@ -543,7 +543,7 @@ fn skip_dupes_record_keeps_clones_that_an_earlier_run_stored() {
     let seeded = bare_run(
         home.path(),
         project.path(),
-        &["--only", "dead-code,dupes,health"],
+        &["--only", "dead-code,architecture,dupes,health"],
     );
     assert_seeded(&seeded);
 

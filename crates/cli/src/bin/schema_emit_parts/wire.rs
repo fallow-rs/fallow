@@ -198,15 +198,24 @@ pub fn project(defs: &mut Definitions) -> Result<(), String> {
         defs[key]["properties"]["baseline_staleness"] =
             json!({"type":"object","additionalProperties":reference("BaselineStaleness")});
     }
-    defs.insert("DeadCodeSection".into(), defs["CheckOutput"].clone());
+    let mut dead_summary = defs["CheckSummary"].clone();
+    for &key in fallow_output::ARCHITECTURE_RESULT_KEYS {
+        remove(&mut dead_summary, key);
+    }
+    defs.insert("DeadCodeSectionSummary".into(), dead_summary);
+    let mut dead_section = defs["CheckOutput"].clone();
+    dead_section["properties"]["summary"] = reference("DeadCodeSectionSummary");
+    defs.insert("DeadCodeSection".into(), dead_section);
+    defs["CombinedMeta"]["properties"]["architecture"] = reference("Meta");
     for name in ["AuditOutput", "CombinedOutput", "ReviewBriefWireOutput"] {
         defs[name]["properties"]["dead_code"]["anyOf"][0] = reference("DeadCodeSection");
         defs[name]["properties"]["architecture"] = json!({
             "type":"object","properties":{
                 "schema_version":{"const":1},
+                "total_issues":{"type":"integer","minimum":0},
                 "findings":{"type":"array","items":reference("CheckFinding")},
                 "summary":reference("RuleSummary")
-            },"required":["schema_version","findings","summary"]
+            },"required":["schema_version","total_issues","findings","summary"]
         });
     }
     for name in [

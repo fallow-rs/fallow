@@ -129,6 +129,16 @@ build_command_args() {
         IFS=',' read -ra TYPES <<< "$INPUT_ISSUE_TYPES"
         for t in "${TYPES[@]}"; do
           t="$(echo "$t" | xargs)"
+          case "$t" in
+            circular-deps|re-export-cycles|package-cycles) selector=cycles ;;
+            boundary-violations) selector=boundaries ;;
+            policy-violations) selector=policy ;;
+            *) selector="" ;;
+          esac
+          if [ -n "$selector" ]; then
+            echo "::error::Use command: architecture with issue-types: $selector for '$t'."
+            exit 2
+          fi
           ARGS+=("--${t}")
           # An issue-type filter narrows the run, which stands the
           # stale-baseline gate down. Remember the exact flags so the gate's
@@ -1994,7 +2004,7 @@ case "$INPUT_COMMAND" in
   audit)           ISSUES=$(jq -r 'if (.attribution.gate // "new-only") == "all" then ((.summary.dead_code_issues // 0) + (.summary.complexity_findings // 0) + (.summary.duplication_clone_groups // 0) + ((.health.findings // [] | map(select(.rule | startswith("css-"))) | length) + ((.complexity.styling_findings // []) | length)) + (.attribution.diff_risk_introduced // 0)) else ((.attribution.dead_code_introduced // 0) + (.attribution.complexity_introduced // 0) + (if (.attribution.worsened // "warn") == "error" then (.attribution.complexity_worsened // 0) else 0 end) + (.attribution.duplication_introduced // 0) + (.attribution.styling_introduced // 0) + (.attribution.diff_risk_introduced // 0)) end' "$RESULTS_FILE") ;;
   security)        ISSUES=$(jq -r 'if .gate then (.gate.new_count // 0) else (.summary.security_findings // ((.findings // .security_findings // []) | length)) end' "$RESULTS_FILE") ;;
   fix)             ISSUES=$(jq -r '(.fixes | length)' "$RESULTS_FILE") ;;
-  "")              ISSUES=$(jq -r '((.dead_code.total_issues // .check.total_issues // 0) + ((.dupes.summary.by_rule["code-duplication"] // ((.dupes.clone_groups // []) | length)) + (.dupes.clone_groups_omitted // 0)) + (.baseline_staleness.health.remaining_findings // .health.summary.baseline_staleness.remaining_findings // .health.summary.functions_above_threshold // 0) + ((.health.runtime_coverage.findings // []) | map(select(.verdict == "safe_to_delete" or .verdict == "review_required" or .verdict == "low_traffic")) | length))' "$RESULTS_FILE") ;;
+  "")              ISSUES=$(jq -r '(((.dead_code.total_issues // .check.total_issues // 0) + (.architecture.total_issues // 0)) + ((.dupes.summary.by_rule["code-duplication"] // ((.dupes.clone_groups // []) | length)) + (.dupes.clone_groups_omitted // 0)) + (.baseline_staleness.health.remaining_findings // .health.summary.baseline_staleness.remaining_findings // .health.summary.functions_above_threshold // 0) + ((.health.runtime_coverage.findings // []) | map(select(.verdict == "safe_to_delete" or .verdict == "review_required" or .verdict == "low_traffic")) | length))' "$RESULTS_FILE") ;;
 esac
 
 if ! [[ "$ISSUES" =~ ^[0-9]+$ ]]; then
@@ -2015,10 +2025,10 @@ case "$INPUT_COMMAND" in
   dead-code|check|architecture)
     GATE_ISSUES=$(jq_debug -r "(${ERROR_SEVERITY_OBSERVED}) // .total_issues" "$RESULTS_FILE") ;;
   "")
-    # Only the dead-code part of the bare run changes. Clone groups and
+    # Apply the shared gate to dead code and architecture. Clone groups and
     # health findings keep their count.
     GATE_ISSUES=$(jq_debug -r --argjson issues "$ISSUES" \
-      "\$issues - (.dead_code.total_issues // .check.total_issues // 0) + ((${ERROR_SEVERITY_OBSERVED}) // .dead_code.total_issues // .check.total_issues // 0)" \
+      "\$issues - ((.dead_code.total_issues // .check.total_issues // 0) + (.architecture.total_issues // 0)) + ((${ERROR_SEVERITY_OBSERVED}) // ((.dead_code.total_issues // .check.total_issues // 0) + (.architecture.total_issues // 0)))" \
       "$RESULTS_FILE") ;;
   *) GATE_ISSUES=$ISSUES ;;
 esac

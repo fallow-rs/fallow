@@ -552,7 +552,7 @@ fn type_aware_analysis_keeps_the_ids() {
 #[test]
 fn a_package_cycle_keeps_its_id_across_a_line_shift_and_envelopes() {
     let dir = copy_fixture("package-cycle-workspace");
-    let before = dead_code_json(dir.path(), &[]);
+    let before = fallow_json(dir.path(), &["architecture"]);
     let cycles = ids_in(&before, "package_cycles");
     assert_eq!(
         cycles.len(),
@@ -578,7 +578,7 @@ fn a_package_cycle_keeps_its_id_across_a_line_shift_and_envelopes() {
         let source = read(dir.path(), file);
         write(dir.path(), file, &format!("\n\n\n{source}"));
     }
-    let after = dead_code_json(dir.path(), &[]);
+    let after = fallow_json(dir.path(), &["architecture"]);
 
     assert_eq!(ids_in(&after, "package_cycles"), cycles);
 }
@@ -728,10 +728,13 @@ fn report_from_without_ids_omits_the_key_and_keeps_every_other_byte() {
 fn a_package_cycle_carries_its_id_in_sarif() {
     let dir = copy_fixture("package-cycle-workspace");
     let root = root_arg(dir.path());
-    let cycles = ids_in(&dead_code_json(dir.path(), &[]), "package_cycles");
+    let cycles = ids_in(
+        &fallow_json(dir.path(), &["architecture"]),
+        "package_cycles",
+    );
     assert_eq!(cycles.len(), 1, "fixture must report one package cycle");
     let sarif = run_sarif(&[
-        "dead-code",
+        "architecture",
         "--root",
         root,
         "--format",

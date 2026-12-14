@@ -83,15 +83,7 @@ impl ArchitectureSelection {
                 }
                 only.apply(results);
             }
-            Self::Exclude => {
-                results.circular_dependencies.clear();
-                results.re_export_cycles.clear();
-                results.package_cycles.clear();
-                results.boundary_violations.clear();
-                results.boundary_coverage_violations.clear();
-                results.boundary_call_violations.clear();
-                results.policy_violations.clear();
-            }
+            Self::Exclude => results.exclude_architecture(),
         }
     }
 }
@@ -126,9 +118,7 @@ impl TraceOptions {
 
 /// The command a standalone dead-code pipeline run reports for.
 ///
-/// Both commands run the same analysis. The surface changes the human
-/// layout, the hint that points from `dead-code` to `architecture`, the JSON
-/// `kind` and `schema_version`, and the command that follow-up steps name.
+/// Each command has its own layout, JSON envelope and follow-up steps.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum CheckSurface {
     /// `fallow dead-code`.
@@ -148,10 +138,6 @@ impl CheckSurface {
         }
     }
 }
-
-/// The stderr hint that `fallow dead-code` prints when it reports an
-/// architecture finding.
-pub const ARCHITECTURE_HINT: &str = "Tip: run `fallow architecture` for import cycles, boundaries and policy rules. A future major version removes them from `fallow dead-code`.";
 
 /// A file walk that one analysis of a run hands to the next analysis.
 pub type WalkedFilesSlot = std::sync::Mutex<Option<fallow_engine::resolved_run::WalkedFiles>>;
@@ -787,6 +773,7 @@ fn resolve_check_regression(
         config_baseline,
         analysis_identity,
         opts.surface.command(),
+        opts.filters.architecture_selection == ArchitectureSelection::Exclude,
     )
 }
 
@@ -1162,7 +1149,7 @@ pub fn execute_check(opts: &CheckOptions<'_>) -> Result<CheckResult, ExitCode> {
 
     // The bare `--only architecture` / `--skip architecture` selection narrows
     // the report only. Health keeps the findings a run without it would see.
-    let health_results = select_architecture_findings(opts.filters, &mut data.results);
+    let health_results = select_architecture_findings(opts, &mut data.results);
 
     let syntactic_fallback = type_aware
         .as_ref()
@@ -1270,15 +1257,16 @@ fn extract_health_type_coupling_meta(
 /// Apply the architecture selection of the run. Returns the results before the
 /// selection when it removed a finding type, for the health input.
 fn select_architecture_findings(
-    filters: &IssueFilters,
+    opts: &CheckOptions<'_>,
     results: &mut AnalysisResults,
 ) -> Option<AnalysisResults> {
-    if filters.architecture_selection == ArchitectureSelection::All {
+    let selection = opts.filters.architecture_selection;
+    if selection == ArchitectureSelection::All {
         return None;
     }
-    let unselected = results.clone();
-    filters.architecture_selection.apply(results);
-    Some(unselected)
+    let unselected = opts.retain_modules_for_health.then(|| results.clone());
+    selection.apply(results);
+    unselected
 }
 
 /// The options of this run that can hide a finding without a fix: every
@@ -1684,21 +1672,6 @@ fn print_finding_id_query_note(result: &CheckResult, quiet: bool) {
     );
 }
 
-/// Point a human `fallow dead-code` run that reports an architecture finding at
-/// `fallow architecture`. The line goes to stderr, so stdout stays the same.
-fn print_architecture_hint(opts: &CheckOptions<'_>, results: &AnalysisResults) {
-    use crate::report::colorize::Colorize;
-
-    if opts.surface != CheckSurface::DeadCode
-        || opts.quiet
-        || !matches!(opts.output, OutputFormat::Human)
-        || !report::has_architecture_findings(results)
-    {
-        return;
-    }
-    eprintln!("{}", ARCHITECTURE_HINT.dimmed());
-}
-
 pub fn run_check(opts: &CheckOptions<'_>) -> ExitCode {
     if let Some(code) =
         crate::baseline_gate::refuse_save_before_analysis(opts.save_baseline, opts.output)
@@ -1775,7 +1748,6 @@ pub fn run_check(opts: &CheckOptions<'_>) -> ExitCode {
             },
         },
     );
-    print_architecture_hint(opts, &result.results);
 
     if opts.include_dupes {
         let Some(files) = result.retained_files.as_deref() else {

@@ -99,7 +99,10 @@ fn an_explicit_selection_runs_duplication_with_duplicates_enabled_false() {
 #[test]
 fn a_selection_that_leaves_only_disabled_duplication_is_an_error() {
     let tmp = project(DISABLED);
-    let output = run(tmp.path(), &["--skip", "dead-code,health", "--quiet"]);
+    let output = run(
+        tmp.path(),
+        &["--skip", "dead-code,architecture,health", "--quiet"],
+    );
 
     assert_eq!(output.code, 2, "{}", output.stdout);
     assert!(
@@ -114,7 +117,10 @@ fn a_selection_that_leaves_only_disabled_duplication_is_an_error() {
 #[test]
 fn bare_run_ignores_the_audit_dupes_key() {
     let tmp = project(r#"{"audit": {"dupes": false}}"#);
-    let output = run(tmp.path(), &["--skip", "dead-code,health", "--quiet"]);
+    let output = run(
+        tmp.path(),
+        &["--skip", "dead-code,architecture,health", "--quiet"],
+    );
     let json = parse_analysis(&output);
 
     assert_eq!(clone_groups(&json["dupes"]), 1, "{json:#}");

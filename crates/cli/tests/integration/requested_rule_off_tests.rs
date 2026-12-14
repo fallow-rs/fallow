@@ -469,28 +469,6 @@ fn cycles_reports_each_rule_that_is_off() {
 }
 
 #[test]
-fn dead_code_flags_name_the_flag_that_the_user_typed() {
-    let dir = architecture_project();
-    let root = dir.path();
-    set_config(
-        root,
-        &json!({ "rules": {
-            "circular-dependencies": "off",
-            "boundary-violation": "off",
-        }}),
-    );
-    assert_eq!(
-        entries(&json_run(root, &["dead-code", "--circular-deps"])),
-        vec![entry("circular-dependencies", "--circular-deps")],
-    );
-    assert_eq!(
-        entries(&json_run(root, &["dead-code", "--boundary-violations"])),
-        vec![entry("boundary-violation", "--boundary-violations")],
-        "the three boundary kinds share one config key"
-    );
-}
-
-#[test]
 fn grouped_envelopes_keep_the_entry() {
     let dir = architecture_project();
     let root = dir.path();
@@ -731,7 +709,6 @@ fn the_cli_and_the_typed_route_report_the_same_entries() {
             vec!["dead-code", "--stale-suppressions"],
             false,
         ),
-        ("circular-deps", vec!["dead-code", "--circular-deps"], false),
     ] {
         let cli = entries(&json_run(root, &args));
         assert!(!cli.is_empty(), "{args:?}: positive control");

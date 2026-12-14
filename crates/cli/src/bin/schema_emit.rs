@@ -690,13 +690,13 @@ const ARCHITECTURE_ENVELOPE_DEFINITIONS: &[(&str, &str, &str, &str)] = &[
         "ArchitectureOutput",
         "CheckOutput",
         "fallow architecture --format json",
-        "Envelope emitted by `fallow architecture --format json`.\n\nThe body is the `CheckOutput` body of `fallow dead-code`: the same issue arrays, `summary`, `entry_points`, actions and `gate_outcomes`. The architecture arrays (`circular_dependencies`, `re_export_cycles`, `package_cycles`, `boundary_violations`, `boundary_coverage_violations`, `boundary_call_violations`, `policy_violations`) carry the findings. The combined and audit envelopes do not use this envelope; their `check` block stays `CheckOutput`.",
+        "Envelope emitted by `fallow architecture --format json`.\n\nThe `findings` array contains cycles, boundary violations and rule pack violations. Combined and audit reports list these findings in `architecture`.",
     ),
     (
         "ArchitectureGroupedOutput",
         "CheckGroupedOutput",
         "fallow architecture --group-by <owner|directory|package|section> --format json",
-        "Envelope emitted by `fallow architecture --group-by ... --format json`.\n\nThe body is the `CheckGroupedOutput` body of `fallow dead-code`: issues are partitioned into resolver buckets (CODEOWNERS team, directory prefix, workspace package, or GitLab CODEOWNERS section), and each bucket carries the same issue-array shape as `ArchitectureOutput`, plus per-group `key` / `owners` / `total_issues`.",
+        "Envelope emitted by `fallow architecture --group-by ... --format json`.\n\nEach group has a `key`, a `total_issues` count and a `findings` array. The grouping can use owners, directories, workspace packages or GitLab CODEOWNERS sections.",
     ),
 ];
 

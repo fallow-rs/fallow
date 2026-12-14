@@ -244,8 +244,15 @@ fn a_raised_override_of_a_top_level_off_rule_is_reported_and_the_remedy_works() 
     let dir = base_off_fixture();
     let root = dir.path();
     for (rule, key) in BASE_OFF_RULES {
+        let report = || {
+            if key == "circular_dependencies" {
+                parse_analysis(&run(root, &["architecture", "--format", "json", "--quiet"]))
+            } else {
+                json_run(root, &[])
+            }
+        };
         set_config(root, &json!({ "rules": { rule: "error" } }));
-        let control = json_run(root, &[]);
+        let control = report();
         assert!(count(&control, key) >= 1, "control for {rule}: {control}");
         assert!(entries(&control).is_empty(), "{rule}: {control}");
 
@@ -257,7 +264,7 @@ fn a_raised_override_of_a_top_level_off_rule_is_reported_and_the_remedy_works() 
                     "overrides": [{ "files": ["src/**"], "rules": { rule: severity } }],
                 }),
             );
-            let raised = json_run(root, &[]);
+            let raised = report();
             assert_eq!(count(&raised, key), 0, "{rule} {severity}: {raised}");
             assert_eq!(
                 entries(&raised),
@@ -274,7 +281,7 @@ fn a_raised_override_of_a_top_level_off_rule_is_reported_and_the_remedy_works() 
                 "overrides": [override_off(rule, "src/**")],
             }),
         );
-        let scoped_off = json_run(root, &[]);
+        let scoped_off = report();
         assert_eq!(count(&scoped_off, key), 0, "{rule}: {scoped_off}");
         assert!(entries(&scoped_off).is_empty(), "{rule}: {scoped_off}");
 
@@ -285,7 +292,7 @@ fn a_raised_override_of_a_top_level_off_rule_is_reported_and_the_remedy_works() 
                 "overrides": [override_off(rule, "other/**")],
             }),
         );
-        let other_path = json_run(root, &[]);
+        let other_path = report();
         assert!(count(&other_path, key) >= 1, "{rule}: {other_path}");
         assert!(entries(&other_path).is_empty(), "{rule}: {other_path}");
     }

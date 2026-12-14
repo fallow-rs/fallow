@@ -541,11 +541,8 @@ pub fn all_rules() -> impl Iterator<Item = &'static RuleDef> {
         .chain(MUTATION_RULES.iter())
 }
 
-/// The command family a rule reports under (`dead-code`, `health`, `dupes`,
-/// `flags`, `security`, `audit`, or `mutation`), derived from the registry
-/// array that owns it.
-/// Membership is by id (unique across registries); the registries are
-/// `const` slices, so pointer identity is not stable across uses.
+/// The command that reports the rule. Architecture rules share the
+/// analysis registry with dead code and have their own CLI selectors.
 #[must_use]
 pub fn rule_command(rule: &RuleDef) -> &'static str {
     let owns = |rules: &[RuleDef]| rules.iter().any(|candidate| candidate.id == rule.id);
@@ -561,6 +558,10 @@ pub fn rule_command(rule: &RuleDef) -> &'static str {
         "audit"
     } else if owns(MUTATION_RULES) {
         "mutation"
+    } else if fallow_types::issue_meta::issue_meta_by_code(bare_rule_id(rule))
+        .is_some_and(|meta| meta.architecture_flag().is_some())
+    {
+        "architecture"
     } else {
         "dead-code"
     }

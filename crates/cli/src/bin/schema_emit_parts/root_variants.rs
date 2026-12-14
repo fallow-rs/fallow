@@ -86,7 +86,7 @@ pub const FALLOW_OUTPUT_VARIANTS: &[(&str, &[&str], &str)] = &[
     (
         "architecture-grouped",
         &["ArchitectureGroupedOutput"],
-        "`fallow architecture --format json --group-by <mode>`. The grouped\ndead-code body with its own `schema_version`.",
+        "`fallow architecture --format json --group-by <mode>`. Each group lists its architecture findings.",
     ),
     (
         "impact",
@@ -121,12 +121,12 @@ pub const FALLOW_OUTPUT_VARIANTS: &[(&str, &[&str], &str)] = &[
     (
         "architecture",
         &["ArchitectureOutput"],
-        "`fallow architecture --format json`. The dead-code body with its own\n`schema_version`: import cycles, boundary violations and rule-pack policy\nviolations.",
+        "`fallow architecture --format json`. Reports import cycles, boundary violations and rule pack violations.",
     ),
     (
         "combined",
         &["CombinedOutput"],
-        "Bare `fallow --format json` (combined dead-code + dupes + health).\nRequired `schema_version`, `version`, and `elapsed_ms`, with optional\n`dead_code`, `dupes`, and `health` subreports.",
+        "Bare `fallow --format json` (combined dead code, architecture, duplication and health).\nRequired `schema_version`, `version`, and `elapsed_ms`, with optional\n`dead_code`, `architecture`, `dupes` and `health` subreports.",
     ),
     (
         "feature-flags",

@@ -397,7 +397,7 @@ fn build_architecture_lines(
     rules: &RulesConfig,
 ) -> Vec<String> {
     let mut lines = Vec::new();
-    if !crate::report::has_architecture_findings(results) {
+    if crate::report::architecture_issue_count(results) == 0 {
         return lines;
     }
     push_category_header(&mut lines, "Architecture");

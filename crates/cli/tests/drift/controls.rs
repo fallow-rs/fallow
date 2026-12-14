@@ -215,8 +215,7 @@ fn i14_and_i2_control_covers_all_architecture_kinds() {
     lsp::lsp_bin();
     let project = Project::from_head_files(all_architecture_kinds_files());
 
-    // I14: `architecture` matches `dead-code` with the five structure flags,
-    // flat and grouped.
+    // I14 checks the rule ownership of flat and grouped reports.
     for grouped in [false, true] {
         let group_by: &[&str] = if grouped {
             &["--group-by", "directory"]
@@ -227,23 +226,14 @@ fn i14_and_i2_control_covers_all_architecture_kinds() {
         arch_args.extend(group_by.iter().map(|arg| (*arg).to_string()));
         let architecture = run_cli(&project.root, &arch_args);
 
-        let mut structure_args: Vec<String> = [
-            "dead-code",
-            "--circular-deps",
-            "--re-export-cycles",
-            "--package-cycles",
-            "--boundary-violations",
-            "--policy-violations",
-        ]
-        .map(str::to_string)
-        .to_vec();
-        structure_args.extend(group_by.iter().map(|arg| (*arg).to_string()));
-        let structure_flags = run_cli(&project.root, &structure_args);
-        cli_envelope(&structure_flags);
+        let mut dead_args = vec!["dead-code".to_owned()];
+        dead_args.extend(group_by.iter().map(|arg| (*arg).to_string()));
+        let dead_code = run_cli(&project.root, &dead_args);
+        cli_envelope(&dead_code);
         project
-            .explain(invariants::i14_architecture_identical(
+            .explain(invariants::i14_separate_reports(
                 &architecture,
-                &structure_flags,
+                &dead_code,
                 grouped,
             ))
             .unwrap_or_else(|err| panic!("all-architecture I14 (grouped={grouped}): {err}"));

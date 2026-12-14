@@ -6190,13 +6190,13 @@ if [ "$GATE_EXIT" = "1" ]; then
 else
   fail "severity count: an error finding fails the job" "exit ${GATE_EXIT}: ${GATE_STDOUT}"
 fi
-# The bare run publishes the same entry for its dead-code section.
-run_gate_analyze "$(jq -c --argjson gates "$SEVERITY_WARN_ONLY" '.check.total_issues = 4 | .gate_outcomes += $gates' "$FIXTURES/combined-health-baselined.json")" \
+# The bare run has one severity gate for both reports.
+run_gate_analyze "$(jq -c --argjson gates "$SEVERITY_WARN_ONLY" '.dead_code.total_issues = 3 | .architecture.total_issues = 1 | .gate_outcomes += $gates' "$FIXTURES/combined-health-baselined.json")" \
   INPUT_COMMAND="" INPUT_HEALTH_BASELINE="h.json" INPUT_FAIL_ON_ISSUES="true"
 if [ "$GATE_EXIT" = "0" ]; then
-  pass "severity count: a bare run with warn-only dead code passes fail-on-issues"
+  pass "severity count: a bare run with only dead code and architecture warnings passes fail-on-issues"
 else
-  fail "severity count: a bare run with warn-only dead code passes fail-on-issues" "exit ${GATE_EXIT}: ${GATE_STDOUT}"
+  fail "severity count: a bare run with only dead code and architecture warnings passes fail-on-issues" "exit ${GATE_EXIT}: ${GATE_STDOUT}"
 fi
 assert_contains "$GATE_OUTPUTS" "issues=4" \
   "severity count: the bare run keeps warn findings in the issues output"
@@ -6573,6 +6573,14 @@ assert_contains "$ARCH_ARGV" "--policy" \
 run_architecture_analyze "$ARCH_FIXTURE" INPUT_FORMAT="sarif"
 assert_contains "$ARCH_ARGV" "--sarif-file" \
   "architecture: format sarif writes the SARIF file in the same run"
+
+run_architecture_analyze "$ARCH_FIXTURE" INPUT_COMMAND="dead-code" INPUT_ISSUE_TYPES="unused-files, circular-deps"
+if [ "$ARCH_EXIT" -eq 2 ]; then
+  pass "dead-code rejects circular-deps"
+else
+  fail "dead-code rejects circular-deps" "exit $ARCH_EXIT"
+fi
+assert_contains "$ARCH_STDOUT" "command: architecture with issue-types: cycles" "dead-code names the cycle selector"
 
 run_architecture_analyze "$ARCH_FIXTURE" INPUT_COMMAND="architectural"
 if [ "$ARCH_EXIT" -eq 2 ]; then

@@ -1,6 +1,6 @@
 # `dead-code`: Dead Code Analysis
 
-Analyzes the project for unused files, exports, dependencies, types, members, and more. Running `fallow` with no subcommand runs all analyses (dead code + duplication + complexity). Use `fallow dead-code` for dead code only.
+Run `fallow dead-code` for unused files, exports, dependencies, types and members. Run [`fallow architecture`](architecture.md) for cycles, boundaries and rule packs. Use bare `fallow` to check both sets of rules, duplication and health.
 
 ## Flags
 

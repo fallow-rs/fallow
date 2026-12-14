@@ -1017,6 +1017,17 @@ pub const TOTAL_ISSUE_RESULT_KEYS: &[&str] =
     counted_analysis_result_fields!(counted_result_key_slice);
 
 impl AnalysisResults {
+    /// Keep the findings of a standalone dead-code report.
+    pub fn exclude_architecture(&mut self) {
+        self.circular_dependencies.clear();
+        self.re_export_cycles.clear();
+        self.package_cycles.clear();
+        self.boundary_violations.clear();
+        self.boundary_coverage_violations.clear();
+        self.boundary_call_violations.clear();
+        self.policy_violations.clear();
+    }
+
     /// Remove the export, member and namespace-escape findings whose file
     /// `covered` selects.
     ///

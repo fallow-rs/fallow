@@ -21,6 +21,31 @@ not affect the gate. If saved regression counts include misplaced packages,
 the narrower comparison exits 2. Use both flags or save a new baseline with
 `--unused-deps` alone. See [#4114](https://github.com/fallow-rs/fallow/issues/4114).
 
+## Architecture reports in v4
+
+[`fallow dead-code` excludes architecture findings](https://github.com/fallow-rs/fallow/issues/3293).
+A cycle, boundary violation or rule pack violation cannot fail its findings
+gate, even with `--fail-on-issues`. To keep these checks in CI, run
+`fallow architecture` as a separate step or use bare `fallow`. In a combined
+report, read both `dead_code` and `architecture`. Each has its own findings,
+rule counts and total. Audit and health still use the full analysis.
+
+| Removed option on `dead-code` | Replacement command |
+|---|---|
+| `--circular-deps`, `--re-export-cycles`, `--package-cycles` | `fallow architecture --cycles` |
+| `--boundary-violations` | `fallow architecture --boundaries` |
+| `--policy-violations` | `fallow architecture --policy` |
+
+For the GitHub Action, set `command: architecture` and `issue-types: cycles`.
+For GitLab, set `FALLOW_COMMAND: architecture` and `FALLOW_ISSUE_TYPES: cycles`.
+
+The two commands share the `deadCode` findings baseline and the `dc1`
+keys. A full baseline still covers both commands. Regression counts follow
+the selected report. A dead-code run subtracts the architecture counts from
+a mixed regression baseline. Save a separate regression baseline with
+`fallow architecture --save-regression-baseline architecture.json` for the
+architecture gate.
+
 ## What is stable
 
 These interfaces are covered by semver. Breaking changes require a major version bump:

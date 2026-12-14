@@ -619,6 +619,35 @@ fn defers_tolerance_parse(command: Option<&Command>) -> bool {
 }
 
 fn handle_cli_parse_error(err: &clap::Error) -> ExitCode {
+    // Clap identifies the offending argument, so a path after `--` cannot
+    // trigger a migration error.
+    if err.kind() == clap::error::ErrorKind::UnknownArgument
+        && let Some(clap::error::ContextValue::String(flag)) =
+            err.get(clap::error::ContextKind::InvalidArg)
+        && matches!(
+            first_subcommand_token(
+                std::env::args_os().map(|arg| arg.to_string_lossy().into_owned())
+            )
+            .as_deref(),
+            Some("dead-code" | "check")
+        )
+        && let Some(replacement) = fallow_types::issue_meta::ISSUE_KIND_META
+            .iter()
+            .find(|row| row.filter_flag == Some(flag.as_str()))
+            .and_then(|row| row.architecture_flag())
+    {
+        return crate::error::emit_programmatic_error(
+            &fallow_api::ProgrammaticError::new(
+                format!(
+                    "Removed `fallow dead-code {flag}`. Use `fallow architecture {replacement}`."
+                ),
+                2,
+            )
+            .with_code("FALLOW_INVALID_CLI_ARGUMENTS"),
+            parse_error_output_format(std::env::args_os().skip(1)),
+            parse_error_json_style(std::env::args_os().skip(1)),
+        );
+    }
     let exit_code = u8::try_from(err.exit_code()).unwrap_or(INVALID_INPUT.get());
     if err.kind() == clap::error::ErrorKind::DisplayHelp
         && let Some(target) = similar_code_help_target(std::env::args_os().skip(1))
@@ -769,8 +798,8 @@ fn flag_scope_error(cli: &Cli, root: &Path) -> Option<String> {
 
 /// Reject a global `--dupes-*` option on a bare run without the duplication
 /// analysis, `--churn-file` on a bare run without the health analysis, and
-/// `--type-aware-project` on a bare run without the dead-code and the health
-/// analysis. Only these analyses read the options. `--only` and `--skip`
+/// `--type-aware-project` on a bare run without dead code, architecture or
+/// health. Only these analyses read the options. `--only` and `--skip`
 /// decide here; `duplicates.enabled: false` in the config gives an
 /// inert-flag notice when the run starts (see `combined::bare_analyses`).
 fn analysis_flag_without_analysis_error(cli: &Cli) -> Option<String> {
@@ -781,7 +810,7 @@ fn analysis_flag_without_analysis_error(cli: &Cli) -> Option<String> {
         crate::combined::resolve_analyses(&cli.only, &cli.skip);
     if !run_check && !run_health && !cli.type_aware_project.is_empty() {
         return Some(
-            "This run does not include the dead-code or the health analysis, which read `--type-aware-project`, so the option has no effect. Include dead-code or health in the run, or remove `--type-aware-project`.".to_owned(),
+            "This run does not include dead code, architecture or health, which read `--type-aware-project`, so the option has no effect. Include dead-code, architecture or health in the run, or remove `--type-aware-project`.".to_owned(),
         );
     }
     if !run_dupes && let Some(flag) = cli.dupes_overrides().first_global_flag() {
@@ -1053,15 +1082,14 @@ mod tests {
             &["--only", "dupes", "--type-aware-project", "tsconfig.json"][..],
             &[
                 "--skip",
-                "dead-code,health",
+                "dead-code,architecture,health",
                 "--type-aware-project",
                 "tsconfig.json",
             ],
         ] {
             let message = analysis_flag_error(args).unwrap_or_else(|| panic!("{args:?}"));
             assert!(
-                message
-                    .starts_with("This run does not include the dead-code or the health analysis"),
+                message.starts_with("This run does not include dead code, architecture or health"),
                 "{message}"
             );
         }

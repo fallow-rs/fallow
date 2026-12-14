@@ -19,15 +19,9 @@ fn package_baselines_keep_complete_cycles_touching_an_eligible_import() {
 
     let report = || {
         let output = run_fallow_in_root(
-            "dead-code",
+            "architecture",
             root,
-            &[
-                "--package-cycles",
-                "--format",
-                "json",
-                "--quiet",
-                "--no-cache",
-            ],
+            &["--cycles", "--format", "json", "--quiet", "--no-cache"],
         );
         assert_eq!(output.code, 0, "{}", output.stderr);
         crate::common::parse_analysis(&output)

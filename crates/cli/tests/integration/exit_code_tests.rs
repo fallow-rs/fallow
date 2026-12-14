@@ -2011,7 +2011,7 @@ fn architecture_writes_the_sarif_file() {
 fn a_bare_run_without_dead_code_rejects_the_sarif_file_flag() {
     let (dir, root) = write_confinement_project();
     for selection in [
-        &["--skip", "dead-code"][..],
+        &["--skip", "dead-code,architecture"][..],
         &["--only", "dupes"][..],
         &["--only", "health"][..],
         &["--only", "dupes,health"][..],

@@ -81,7 +81,7 @@ fn unmatched_entries(json: &serde_json::Value) -> Vec<serde_json::Value> {
 fn an_accepted_cycle_hides_only_that_cycle() {
     let dir = cycle_project(r#"[["src/a.mjs", "src/b.mjs"]]"#);
     let json = parse_analysis(&run_fallow_in_root(
-        "dead-code",
+        "architecture",
         dir.path(),
         &["--format", "json", "--quiet"],
     ));
@@ -98,7 +98,7 @@ fn an_entry_that_matches_no_cycle_reaches_every_output() {
     let allow = r#"[["src/a.mjs", "src/b.mjs"], ["src/a.mjs", "src/gone.mjs"]]"#;
     let dir = cycle_project(allow);
     let json = parse_analysis(&run_fallow_in_root(
-        "dead-code",
+        "architecture",
         dir.path(),
         &["--format", "json", "--quiet"],
     ));
@@ -111,7 +111,7 @@ fn an_entry_that_matches_no_cycle_reaches_every_output() {
         serde_json::json!(["src/a.mjs", "src/gone.mjs"])
     );
 
-    let human = run_fallow_in_root("dead-code", dir.path(), &[]);
+    let human = run_fallow_in_root("architecture", dir.path(), &[]);
     assert!(
         human.stderr.contains(
             "Note: circularDependencies.allow entry matched no cycle this run: [src/a.mjs, \
@@ -122,7 +122,7 @@ fn an_entry_that_matches_no_cycle_reaches_every_output() {
     );
 
     let sarif = parse_analysis(&run_fallow_in_root(
-        "dead-code",
+        "architecture",
         dir.path(),
         &["--format", "sarif", "--quiet"],
     ));
@@ -134,7 +134,7 @@ fn an_entry_that_matches_no_cycle_reaches_every_output() {
         .collect();
     assert_eq!(settings, vec!["circularDependencies.allow"], "{sarif}");
 
-    let markdown = run_fallow_in_root("dead-code", dir.path(), &["--format", "markdown"]);
+    let markdown = run_fallow_in_root("architecture", dir.path(), &["--format", "markdown"]);
     assert!(
         markdown
             .stdout
@@ -148,7 +148,7 @@ fn an_entry_that_matches_no_cycle_reaches_every_output() {
 fn no_entry_is_unmatched_when_the_rule_is_off_or_the_run_is_production() {
     let dir = cycle_project(r#"[["src/a.mjs", "src/gone.mjs"]]"#);
     let production = parse_analysis(&run_fallow_in_root(
-        "dead-code",
+        "architecture",
         dir.path(),
         &["--production", "--format", "json", "--quiet"],
     ));
@@ -161,7 +161,7 @@ fn no_entry_is_unmatched_when_the_rule_is_off_or_the_run_is_production() {
     )
     .expect("write config");
     let off = parse_analysis(&run_fallow_in_root(
-        "dead-code",
+        "architecture",
         dir.path(),
         &["--format", "json", "--quiet"],
     ));
@@ -203,7 +203,7 @@ fn a_monorepo_entry_uses_paths_from_the_project_root() {
     .expect("write config");
 
     let json = parse_analysis(&run_fallow_in_root(
-        "dead-code",
+        "architecture",
         root,
         &["--format", "json", "--quiet"],
     ));
@@ -235,7 +235,7 @@ fn a_changed_since_run_reports_no_false_unmatched_entry() {
     );
 
     let json = parse_analysis(&run_fallow_in_root(
-        "dead-code",
+        "architecture",
         root,
         &["--changed-since", "HEAD~1", "--format", "json", "--quiet"],
     ));

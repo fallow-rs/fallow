@@ -364,13 +364,13 @@ fn rule_ids_round_trip_without_registry_positions() {
 }
 
 #[test]
-fn host_bindings_match_v3_selectors_and_diagnostics() {
+fn host_bindings_match_selectors_and_diagnostics() {
     for row in ISSUE_KIND_META {
         let hosts = row.hosts;
-        assert_eq!(hosts.cli.binding(), row.filter_flag, "{}", row.code);
         assert_eq!(
-            matches!(hosts.cli, LegacyAlias(_)),
-            row.architecture_flag().is_some(),
+            hosts.cli.binding(),
+            row.filter_flag
+                .filter(|_| row.architecture_flag().is_none()),
             "{}",
             row.code
         );
@@ -402,6 +402,7 @@ fn host_bindings_match_v3_selectors_and_diagnostics() {
                             | "no-diagnostic"
                             | "baseline-only"
                             | "shared-filter"
+                            | "architecture"
                             | "architecture-inventory"
                     ),
                     "{}",

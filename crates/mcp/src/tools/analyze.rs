@@ -282,27 +282,51 @@ fn unknown_issue_type_error(issue_type: &str) -> String {
     )
 }
 
-/// Push the `--boundary-violations` convenience flag and validated
-/// per-issue-type flags for the `analyze` tool.
+/// The CLI groups all three cycle rules. A partial selection or a mix
+/// with dead-code rules would change the scope of the requested gate.
 fn push_analyze_issue_type_flags(
     args: &mut Vec<String>,
     params: &AnalyzeParams,
 ) -> Result<(), String> {
-    let types_has_boundaries = params
-        .issue_types
-        .as_ref()
-        .is_some_and(|types| types.iter().any(|t| t == "boundary-violations"));
-    if params.boundary_violations == Some(true) && !types_has_boundaries {
-        args.push("--boundary-violations".to_string());
-    }
-    let Some(ref types) = params.issue_types else {
-        return Ok(());
-    };
-    for t in types {
-        if let Some(&(_, flag)) = ISSUE_TYPE_FLAGS.iter().find(|&&(name, _)| name == t) {
-            args.push(flag.to_string());
-        } else {
-            return Err(unknown_issue_type_error(t));
+    let filters = filters_from_params(params)?;
+    let cycles = [
+        filters.circular_deps,
+        filters.re_export_cycles,
+        filters.package_cycles,
+    ];
+    let any_cycles = cycles.contains(&true);
+    let architecture = any_cycles || filters.boundary_violations || filters.policy_violations;
+    let types = params.issue_types.as_deref().unwrap_or_default();
+    if architecture {
+        if (any_cycles && cycles.contains(&false))
+            || types.iter().any(|name| {
+                fallow_types::issue_meta::issue_meta_for_contract_token(name)
+                    .and_then(|row| row.architecture_flag())
+                    .is_none()
+            })
+        {
+            return Err(typed_validation_error_body(
+                "The CLI cannot apply this combination of filters.",
+                "incompatible_issue_types",
+                "Use check_architecture for cycles, boundaries and policy rules. Run analyze separately for dead code. The cycles selector includes all three cycle rules.",
+                "analyze.issue_types",
+            ));
+        }
+        "architecture".clone_into(&mut args[0]);
+        for (flag, selected) in [
+            ("--cycles", any_cycles),
+            ("--boundaries", filters.boundary_violations),
+            ("--policy", filters.policy_violations),
+        ] {
+            if selected {
+                args.push(flag.to_owned());
+            }
+        }
+    } else {
+        for name in types {
+            if let Some(&(_, flag)) = ISSUE_TYPE_FLAGS.iter().find(|&&(key, _)| key == name) {
+                args.push(flag.to_owned());
+            }
         }
     }
     Ok(())
@@ -407,38 +431,37 @@ mod tests {
         assert!(!args.iter().any(|arg| arg == "--unused-component-props"));
     }
 
-    /// MCP `issue_types` maps each architecture issue type to the `dead-code`
-    /// option, because the `analyze` tool runs `fallow dead-code`, which does
-    /// not accept the `fallow architecture` flags.
     #[test]
-    fn architecture_issue_types_map_to_dead_code_options() {
-        for (issue_type, flag) in [
-            ("circular-deps", "--circular-deps"),
-            ("re-export-cycles", "--re-export-cycles"),
-            ("package-cycles", "--package-cycles"),
-            ("boundary-violations", "--boundary-violations"),
-            ("policy-violations", "--policy-violations"),
-        ] {
-            let params = AnalyzeParams {
-                issue_types: Some(vec![issue_type.to_string()]),
-                ..AnalyzeParams::default()
-            };
-            let args = build_analyze_args(&params).expect("args");
-            assert!(args.iter().any(|arg| arg == flag), "{issue_type}: {args:?}");
-            for current in ["--cycles", "--boundaries", "--policy"] {
-                assert!(
-                    !args.iter().any(|arg| arg == current),
-                    "{issue_type}: {args:?}"
-                );
-            }
-        }
+    fn cli_fallback_uses_architecture_without_widening_a_cycle_selector() {
+        let mut params = AnalyzeParams {
+            issue_types: Some(vec!["package-cycles".to_owned()]),
+            ..AnalyzeParams::default()
+        };
+        assert!(
+            build_analyze_args(&params)
+                .unwrap_err()
+                .contains("check_architecture")
+        );
+        params.issue_types = Some(
+            [
+                "circular-deps",
+                "re-export-cycles",
+                "package-cycles",
+                "policy-violations",
+            ]
+            .map(str::to_owned)
+            .to_vec(),
+        );
+        let args = build_analyze_args(&params).expect("args");
+        assert_eq!(args[0], "architecture");
+        assert!(args.ends_with(&["--cycles".to_owned(), "--policy".to_owned()]));
     }
 
     #[test]
     fn finding_ids_reach_both_paths_and_force_the_full_family() {
         let id = "dc1:unused-export:0123456789abcdef";
         let params = AnalyzeParams {
-            issue_types: Some(vec!["circular-deps".to_string()]),
+            issue_types: Some(vec!["boundary-violations".to_string()]),
             finding_ids: Some(vec![id.to_string()]),
             ..AnalyzeParams::default()
         };
@@ -958,7 +981,7 @@ mod tests {
             .expect("write source");
         write_type_aware_config(project.path(), r#"{"typeAware":{"enabled":true}}"#);
 
-        for issue_types in [None, Some(vec!["circular-deps".to_string()])] {
+        for issue_types in [None, Some(vec!["boundary-violations".to_string()])] {
             let params = AnalyzeParams {
                 root: Some(project.path().display().to_string()),
                 issue_types,
