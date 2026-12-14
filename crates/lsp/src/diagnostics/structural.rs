@@ -747,10 +747,7 @@ pub fn push_unprovided_inject_diagnostics(
     }
 }
 
-/// Push `route-collision` diagnostics. File-level findings anchored at line 1;
-/// the finding's `path` is the absolute graph-node path, so the URI is built
-/// directly with no `root.join`. Fixed `ERROR` severity matching the rule's
-/// `error` default (Next.js fails the build on a route collision).
+/// Report `route-collision` at line 1 of the affected file.
 pub fn push_route_collision_diagnostics(
     map: &mut FxHashMap<Uri, Vec<Diagnostic>>,
     results: &AnalysisResults,
@@ -775,7 +772,7 @@ pub fn push_route_collision_diagnostics(
                     character: u32::MAX,
                 },
             },
-            severity: Some(DiagnosticSeverity::ERROR),
+            severity: Some(super::severity_or_warning(finding.effective_severity)),
             source: Some("fallow".to_string()),
             code: Some(NumberOrString::String("route-collision".to_string())),
             code_description: doc_link_for_code("route-collision"),
@@ -787,10 +784,7 @@ pub fn push_route_collision_diagnostics(
     }
 }
 
-/// Push `dynamic-segment-name-conflict` diagnostics. File-level findings
-/// anchored at line 1; absolute `path`, so the URI is built directly. Fixed
-/// `ERROR` severity matching the rule's `error` default (Next.js requires one
-/// consistent slug name per dynamic path).
+/// Report `dynamic-segment-name-conflict` at line 1 of the affected file.
 pub fn push_dynamic_segment_name_conflict_diagnostics(
     map: &mut FxHashMap<Uri, Vec<Diagnostic>>,
     results: &AnalysisResults,
@@ -815,7 +809,7 @@ pub fn push_dynamic_segment_name_conflict_diagnostics(
                     character: u32::MAX,
                 },
             },
-            severity: Some(DiagnosticSeverity::ERROR),
+            severity: Some(super::severity_or_warning(finding.effective_severity)),
             source: Some("fallow".to_string()),
             code: Some(NumberOrString::String(
                 "dynamic-segment-name-conflict".to_string(),
@@ -1424,7 +1418,7 @@ mod tests {
     }
 
     #[test]
-    fn route_collision_produces_error_diagnostic() {
+    fn route_collision_produces_warning_diagnostic() {
         let root = test_root();
         let file = root.join("app/(a)/about/page.tsx");
 
@@ -1450,11 +1444,8 @@ mod tests {
             .expect("route-collision diagnostic should land under the file URI");
         assert_eq!(file_diags.len(), 1);
 
-        // route-collision mirrors a `next build` failure, so it must surface as
-        // ERROR to match the rule's `error` default (regression guard for the
-        // WARNING -> ERROR severity flip).
         let d = &file_diags[0];
-        assert_eq!(d.severity, Some(DiagnosticSeverity::ERROR));
+        assert_eq!(d.severity, Some(DiagnosticSeverity::WARNING));
         assert_eq!(
             d.code,
             Some(NumberOrString::String("route-collision".to_string()))
@@ -1462,7 +1453,7 @@ mod tests {
     }
 
     #[test]
-    fn dynamic_segment_name_conflict_produces_error_diagnostic() {
+    fn dynamic_segment_name_conflict_produces_warning_diagnostic() {
         let root = test_root();
         let file = root.join("app/blog/[id]/page.tsx");
 
@@ -1489,10 +1480,8 @@ mod tests {
             .expect("dynamic-segment-name-conflict diagnostic should land under the file URI");
         assert_eq!(file_diags.len(), 1);
 
-        // A deterministic runtime crash `next build` lets through; ERROR matches
-        // the rule's graduated `error` default (regression guard).
         let d = &file_diags[0];
-        assert_eq!(d.severity, Some(DiagnosticSeverity::ERROR));
+        assert_eq!(d.severity, Some(DiagnosticSeverity::WARNING));
         assert_eq!(
             d.code,
             Some(NumberOrString::String(

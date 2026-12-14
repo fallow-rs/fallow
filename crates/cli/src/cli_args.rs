@@ -52,7 +52,7 @@ pub enum Command {
         #[arg(long, help_heading = "Issue types")]
         private_type_leaks: bool,
 
-        /// Only report `@deprecated` exports that are still in use (enables this opt-in rule).
+        /// Only report `@deprecated` exports that are still in use.
         #[arg(long, help_heading = "Issue types")]
         deprecated_exports_in_use: bool,
 

@@ -7098,7 +7098,7 @@
           "items": {
             "$ref": "#/definitions/DeprecatedExportInUseFinding"
           },
-          "description": "Exports marked `@deprecated` that still have at least one consumer in\na reachable file. Wrapped in [`DeprecatedExportInUseFinding`]. Opt-in: the\n`deprecated-exports-in-use` rule defaults to `off`."
+          "description": "Exports marked `@deprecated` that still have at least one consumer in\na reachable file. Wrapped in [`DeprecatedExportInUseFinding`]."
         },
         "unused_dependencies": {
           "type": "array",

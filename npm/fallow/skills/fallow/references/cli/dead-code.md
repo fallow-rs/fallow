@@ -65,7 +65,9 @@ Common global flags for this command: [`--format`](global-flags.md), [`--quiet`]
 | `--misconfigured-dependency-overrides` | Misconfigured package-manager dependency overrides |
 <!-- generated:flags:dead-code-filters:end -->
 
-`--deprecated-exports-in-use` is an opt-in migration sweep (default `off`). Each finding has the exact `consumer_count` and a sample of up to 10 consumers. `fallow dead-code --trace FILE:EXPORT` lists all of them. Enable it with this flag or with `deprecated-exports-in-use: "warn"` or `"error"` in [`rules`](configuration.md).
+`--deprecated-exports-in-use` selects deprecated exports that still have consumers. The rule defaults to `warn`. Each finding has the exact `consumer_count` and a sample of up to 10 consumers. `fallow dead-code --trace FILE:EXPORT` lists all of them.
+
+Unused class members default to `warn`. If `--type-aware` confirms that a member has no static references and reachability evidence is complete, the default for that member is `error`. Set `unused-class-members` in [`rules`](configuration.md) to choose a fixed severity.
 
 Each `--low-signal-tests` finding has the `test_id` of its test in the format of `fallow mutation` (`<file>::<suite> > <test>`, with ` (n)` for a repeated name), and `test_id_exact`. Use the ID as a `--kill-matrix-for` target. When `test_id_exact` is `false`, the ID is the source text of a formatted title (an `.each` placeholder or a template literal), or the finding covers more than one test (a `.each` test or a test in a `.each` suite), or a test in a loop, a branch or a helper can move the ` (n)` number: match it by hand. Both fields are absent when a title is not a literal. A `duplicate-table-case` finding also has `table_row`, the 1-based row that repeats an earlier row. With more than one Vitest project, add the `<project>::` prefix that mutation uses.
 

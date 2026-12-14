@@ -42,27 +42,26 @@ fn create_audit_fixture(_suffix: &str) -> TempDir {
     )
     .unwrap();
 
-    let git = |args: &[&str]| {
-        git_command(dir)
-            .args(args)
-            .output()
-            .expect("git command failed")
-    };
+    git(dir, &["init", "-b", "main"]);
+    commit_all(dir, "initial");
+    tmp
+}
 
-    git(&["init", "-b", "main"]);
-    git(&["add", "."]);
-    git(&["-c", "commit.gpgsign=false", "commit", "-m", "initial"]);
-
+fn create_crap_gate_fixture() -> TempDir {
+    let tmp = create_audit_fixture("crap");
+    fs::write(
+        tmp.path().join(".fallowrc.json"),
+        r#"{"rules":{"complexity-crap":"error"}}"#,
+    )
+    .unwrap();
+    commit_all(tmp.path(), "gate CRAP");
     tmp
 }
 
 #[test]
 fn audit_json_uses_the_selected_presentation_style() {
     let fixture = create_audit_fixture("json-style");
-    let root = fixture
-        .path()
-        .to_str()
-        .expect("fixture path should be UTF-8");
+    let root = fixture.path().to_str().unwrap();
     let compact = run_fallow_raw(&[
         "audit", "--root", root, "--base", "HEAD", "--format", "json", "--quiet",
     ]);
@@ -3230,7 +3229,7 @@ fn audit_rejects_global_baseline_flag() {
 /// a CRAP score from estimated coverage alone.
 #[test]
 fn audit_max_crap_flag_fails_when_threshold_crossed() {
-    let dir = create_audit_fixture("crap");
+    let dir = create_crap_gate_fixture();
 
     write_branchy_change(dir.path());
 
@@ -3369,7 +3368,7 @@ fn audit_succeeds_when_ambient_git_env_vars_leak_from_a_hook() {
 
 #[test]
 fn audit_coverage_and_coverage_root_feed_crap_scoring() {
-    let dir = create_audit_fixture("coverage-root");
+    let dir = create_crap_gate_fixture();
     write_branchy_change(dir.path());
 
     let without_coverage = run_fallow_raw(&[
@@ -3648,7 +3647,7 @@ fn audit_coverage_keeps_unchanged_function_inherited_through_base_snapshot() {
 /// pre-existing one stays inherited, both scored from Istanbul data.
 #[test]
 fn audit_coverage_still_gates_new_high_crap_function() {
-    let dir = create_audit_fixture("coverage-gate-new-fn");
+    let dir = create_crap_gate_fixture();
     let branchy_path = commit_branchy_with_test_reference(dir.path());
 
     let mut source = fs::read_to_string(&branchy_path).unwrap();

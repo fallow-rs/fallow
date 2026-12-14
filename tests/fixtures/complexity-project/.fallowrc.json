@@ -1,0 +1,7 @@
+{
+  "rules": {
+    "complexity-cyclomatic": "error",
+    "complexity-cognitive": "error",
+    "complexity-crap": "error"
+  }
+}

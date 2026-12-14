@@ -381,7 +381,7 @@ fn missing_sidecar_reports_refinable_findings_as_warn() {
 /// the conservative syntactic findings at their configured severity.
 #[cfg(unix)]
 #[test]
-fn failed_sidecar_keeps_refinable_findings_at_error() {
+fn failed_sidecar_does_not_confirm_class_members() {
     let dir = tempfile::tempdir().expect("temp dir");
     let sidecar = dir.path().join("fallow-type-aware");
     fallow_engine::stub_executable::write_stub_executable(&sidecar, "#!/bin/sh\nexit 3\n");
@@ -393,18 +393,28 @@ fn failed_sidecar_keeps_refinable_findings_at_error() {
     );
 
     assert_eq!(
-        output.code, 1,
+        output.code, 0,
         "stdout: {}\nstderr: {}",
         output.stdout, output.stderr
     );
     let json = parse_analysis(&output);
     assert_eq!(json["_meta"]["type_aware"]["executed"], false);
-    assert_eq!(class_member_severities(&json), vec!["error".to_owned()]);
+    assert_eq!(class_member_severities(&json), vec!["warn".to_owned()]);
     assert!(
         json["gate_outcomes"].get("type-aware-fallback").is_none(),
         "{}",
         json["gate_outcomes"]
     );
+
+    let project =
+        missing_sidecar_copy(r#"{ "unused-files": "off", "unused-class-member": "error" }"#);
+    let output = run_in_root_without_sidecar(
+        project.path(),
+        &[("FALLOW_TYPE_AWARE_BIN", &sidecar_arg)],
+        &["dead-code", "--format", "json", "--quiet"],
+    );
+    assert_eq!(output.code, 1, "{}", output.stdout);
+    assert_eq!(class_member_severities(&parse_analysis(&output)), ["error"]);
 }
 
 /// `require: complete` keeps the hard failure for a missing sidecar.

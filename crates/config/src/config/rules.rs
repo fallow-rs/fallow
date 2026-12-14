@@ -61,7 +61,7 @@ impl std::str::FromStr for Severity {
 /// Per-issue-type severity settings.
 ///
 /// Sets whether each issue type fails the run (`error`), reports a warning
-/// (`warn`), or is disabled (`off`). Most rules default to `error`.
+/// (`warn`), or is disabled (`off`). Most rules default to `warn`.
 ///
 /// Rule keys use kebab-case in config files (for example, `"unused-files": "error"`).
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
@@ -97,11 +97,11 @@ pub struct RulesConfig {
     #[serde(skip)]
     pub private_type_leaks_configured: bool,
     /// Exports marked `@deprecated` that still have at least one reachable
-    /// reference. Opt-in; defaults to `off`.
+    /// reference. Defaults to `warn`.
     ///
     /// Per-file overrides match the file that declares the export, not the
     /// file that imports it.
-    #[serde(default = "Severity::default_off", alias = "deprecated-export-in-use")]
+    #[serde(default = "Severity::default_warn", alias = "deprecated-export-in-use")]
     pub deprecated_exports_in_use: Severity,
     /// Packages listed in `dependencies` that no file imports or uses.
     /// Defaults to `error`.
@@ -118,14 +118,20 @@ pub struct RulesConfig {
         alias = "unused-optional-dependency"
     )]
     pub unused_optional_dependencies: Severity,
-    /// Enum members never read anywhere in the project. Defaults to `error`.
-    #[serde(default, alias = "unused-enum-member")]
+    /// Enum members never read anywhere in the project. Defaults to `warn`.
+    #[serde(default = "Severity::default_warn", alias = "unused-enum-member")]
     pub unused_enum_members: Severity,
     /// Class members never used anywhere in the project. Configure
     /// `usedClassMembers` or decorators to exempt framework-invoked members.
-    /// Defaults to `error`.
-    #[serde(default, alias = "unused-class-member")]
+    /// Defaults to `warn`. With complete type-aware evidence of no static
+    /// references and no reachability gaps, the default is `error`.
+    #[serde(default = "Severity::default_warn", alias = "unused-class-member")]
     pub unused_class_members: Severity,
+    /// An explicit severity takes precedence over type-aware confirmation.
+    /// Deserialization of [`FallowConfig`](crate::FallowConfig) sets this flag.
+    /// Set it when you assign a class member severity directly.
+    #[serde(skip)]
+    pub unused_class_members_configured: bool,
     /// Exported members of an exported TypeScript namespace that no code
     /// reads.
     ///
@@ -374,14 +380,14 @@ pub struct RulesConfig {
     /// `health --min-severity` filter.
     ///
     /// After setting a complexity rule to `off`, re-save your health baseline
-    /// so entries for hidden findings are removed. Defaults to `error`.
-    #[serde(default)]
+    /// so entries for hidden findings are removed. Defaults to `warn`.
+    #[serde(default = "Severity::default_warn")]
     pub complexity_cyclomatic: Severity,
     /// Functions that exceed the cognitive complexity threshold
     /// (`health.maxCognitive` or a `thresholdOverrides` entry). The threshold
     /// controls whether a finding is produced; this rule controls its severity.
-    /// Defaults to `error`.
-    #[serde(default)]
+    /// Defaults to `warn`.
+    #[serde(default = "Severity::default_warn")]
     pub complexity_cognitive: Severity,
     /// Functions that exceed the CRAP score threshold (`health.maxCrap` or a
     /// `thresholdOverrides` entry). The threshold controls whether a finding is
@@ -389,17 +395,17 @@ pub struct RulesConfig {
     ///
     /// Setting this rule to `off` hides findings only; set `health.maxCrap` to
     /// `0` to also disable threshold-relative file-score signals. Defaults to
-    /// `error`.
-    #[serde(default)]
+    /// `warn`.
+    #[serde(default = "Severity::default_warn")]
     pub complexity_crap: Severity,
     /// Files that exceed the line-count threshold (`health.maxFileLines` or a
     /// `thresholdOverrides` entry). The threshold is unset by default; once
-    /// configured, this rule controls its severity. Defaults to `error`.
-    #[serde(default)]
+    /// configured, this rule controls its severity. Defaults to `warn`.
+    #[serde(default = "Severity::default_warn")]
     pub complexity_file_lines: Severity,
     /// Import specifiers that do not resolve to any file or package. Defaults
-    /// to `error`.
-    #[serde(default, alias = "unresolved-import")]
+    /// to `warn`.
+    #[serde(default = "Severity::default_warn", alias = "unresolved-import")]
     pub unresolved_imports: Severity,
     /// Imported packages not declared in any relevant `package.json`. Defaults
     /// to `error`.
@@ -413,8 +419,8 @@ pub struct RulesConfig {
     pub unlisted_binaries: Severity,
     /// Identical export names defined across multiple modules. Use
     /// `ignoreExports` to exclude intentional barrel file re-exports. Defaults
-    /// to `error`.
-    #[serde(default, alias = "duplicate-export")]
+    /// to `warn`.
+    #[serde(default = "Severity::default_warn", alias = "duplicate-export")]
     pub duplicate_exports: Severity,
     /// A single module exporting the same binding under two or more names (for
     /// example `export const a = 1; export default a;`). Defaults to `warn`.
@@ -453,8 +459,8 @@ pub struct RulesConfig {
     #[serde(default = "Severity::default_warn", alias = "package-cycles")]
     pub package_cycle: Severity,
     /// Imports that cross a forbidden architecture boundary configured under
-    /// `boundaries`. Defaults to `error`.
-    #[serde(default, alias = "boundary-violations")]
+    /// `boundaries`. Defaults to `warn`.
+    #[serde(default = "Severity::default_warn", alias = "boundary-violations")]
     pub boundary_violation: Severity,
     /// Runtime files or exports not imported (directly or transitively) by any
     /// test file. Opt-in; defaults to `off`.
@@ -483,9 +489,12 @@ pub struct RulesConfig {
     /// Workspace `package.json` `catalog:` or `catalog:<name>` references that
     /// point to a catalog where the package is not declared.
     ///
-    /// Defaults to `error`. Can be suppressed only via
+    /// Defaults to `warn`. Can be suppressed only via
     /// `ignoreCatalogReferences`.
-    #[serde(default, alias = "unresolved-catalog-reference")]
+    #[serde(
+        default = "Severity::default_warn",
+        alias = "unresolved-catalog-reference"
+    )]
     pub unresolved_catalog_references: Severity,
     /// pnpm, npm, or Bun dependency overrides whose target package is neither
     /// declared in any workspace `package.json` nor resolved in the active
@@ -497,8 +506,11 @@ pub struct RulesConfig {
     pub unused_dependency_overrides: Severity,
     /// pnpm, npm, or Bun dependency overrides (or Bun `resolutions` entries)
     /// whose key or value fails to parse under that package manager's syntax.
-    /// Defaults to `error`.
-    #[serde(default, alias = "misconfigured-dependency-override")]
+    /// Defaults to `warn`.
+    #[serde(
+        default = "Severity::default_warn",
+        alias = "misconfigured-dependency-override"
+    )]
     pub misconfigured_dependency_overrides: Severity,
     /// `"use client"` files that transitively import a module reading a
     /// non-public `process.env` or `import.meta.env` variable.
@@ -545,17 +557,19 @@ pub struct RulesConfig {
     /// Two or more Next.js App Router route files that resolve to the same URL
     /// within one app root, naming every colliding file.
     ///
-    /// Defaults to `error` because `next build` rejects duplicate routes
-    /// ("You cannot have two parallel pages that resolve to the same path").
-    #[serde(default, alias = "route-collisions")]
+    /// Defaults to `warn`. Set this rule to `error` to block duplicate routes before `next build`.
+    #[serde(default = "Severity::default_warn", alias = "route-collisions")]
     pub route_collision: Severity,
     /// Sibling Next.js dynamic route segments at the same tree position with
     /// different parameter names (for example `[id]` and `[slug]`).
     ///
     /// `next build` succeeds, but Next.js throws "You cannot use different slug
     /// names for the same dynamic path" at runtime on the first request.
-    /// Defaults to `error`.
-    #[serde(default, alias = "dynamic-segment-name-conflicts")]
+    /// Defaults to `warn`.
+    #[serde(
+        default = "Severity::default_warn",
+        alias = "dynamic-segment-name-conflicts"
+    )]
     pub dynamic_segment_name_conflict: Severity,
     /// Changes that weaken tests or fallow gates: added skip or focus markers,
     /// removed test cases, fewer assertions, lowered coverage thresholds,
@@ -592,6 +606,18 @@ pub struct RulesConfig {
     pub introduced_clone_group: Severity,
 }
 
+/// Record explicit class member settings before serde supplies the default.
+pub(super) fn deserialize_project_rules<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<RulesConfig, D::Error> {
+    let value = serde_json::Value::deserialize(deserializer)?;
+    let configured =
+        value.get("unused-class-member").is_some() || value.get("unused-class-members").is_some();
+    let mut rules = RulesConfig::deserialize(value).map_err(serde::de::Error::custom)?;
+    rules.unused_class_members_configured = configured;
+    Ok(rules)
+}
+
 impl Default for RulesConfig {
     fn default() -> Self {
         Self {
@@ -600,12 +626,13 @@ impl Default for RulesConfig {
             unused_types: Severity::Error,
             private_type_leaks: Severity::Off,
             private_type_leaks_configured: false,
-            deprecated_exports_in_use: Severity::Off,
+            deprecated_exports_in_use: Severity::Warn,
             unused_dependencies: Severity::Error,
             unused_dev_dependencies: Severity::Warn,
             unused_optional_dependencies: Severity::Warn,
-            unused_enum_members: Severity::Error,
-            unused_class_members: Severity::Error,
+            unused_enum_members: Severity::Warn,
+            unused_class_members: Severity::Warn,
+            unused_class_members_configured: false,
             unused_namespace_members: Severity::Warn,
             unused_protected_class_members: Severity::Off,
             namespace_escapes: Self::NAMESPACE_ESCAPES_DEFAULT,
@@ -634,14 +661,14 @@ impl Default for RulesConfig {
             css_selector_complexity: Severity::Warn,
             css_dead_surface: Severity::Warn,
             css_broken_reference: Severity::Warn,
-            complexity_cyclomatic: Severity::Error,
-            complexity_cognitive: Severity::Error,
-            complexity_crap: Severity::Error,
-            complexity_file_lines: Severity::Error,
-            unresolved_imports: Severity::Error,
+            complexity_cyclomatic: Severity::Warn,
+            complexity_cognitive: Severity::Warn,
+            complexity_crap: Severity::Warn,
+            complexity_file_lines: Severity::Warn,
+            unresolved_imports: Severity::Warn,
             unlisted_dependencies: Severity::Error,
             unlisted_binaries: Severity::Warn,
-            duplicate_exports: Severity::Error,
+            duplicate_exports: Severity::Warn,
             duplicate_export_aliases: Severity::Warn,
             type_only_dependencies: Severity::Warn,
             test_only_dependencies: Severity::Warn,
@@ -649,24 +676,24 @@ impl Default for RulesConfig {
             circular_dependencies: Severity::Error,
             re_export_cycle: Severity::Warn,
             package_cycle: Severity::Warn,
-            boundary_violation: Severity::Error,
+            boundary_violation: Severity::Warn,
             coverage_gaps: Severity::Off,
             feature_flags: Severity::Off,
             stale_suppressions: Severity::Warn,
             require_suppression_reason: Severity::Off,
             unused_catalog_entries: Severity::Warn,
             empty_catalog_groups: Severity::Warn,
-            unresolved_catalog_references: Severity::Error,
+            unresolved_catalog_references: Severity::Warn,
             unused_dependency_overrides: Severity::Warn,
-            misconfigured_dependency_overrides: Severity::Error,
+            misconfigured_dependency_overrides: Severity::Warn,
             security_client_server_leak: Severity::Off,
             security_sink: Severity::Off,
             policy_violation: Severity::Warn,
             invalid_client_export: Severity::Warn,
             mixed_client_server_barrel: Severity::Warn,
             misplaced_directive: Severity::Warn,
-            route_collision: Severity::Error,
-            dynamic_segment_name_conflict: Severity::Error,
+            route_collision: Severity::Warn,
+            dynamic_segment_name_conflict: Severity::Warn,
             weakened_tests: Severity::Warn,
             added_suppression: Severity::Warn,
             test_only_branch: Severity::Warn,
@@ -823,6 +850,7 @@ impl RulesConfig {
 
     /// Apply a partial rules config on top. Only `Some` fields override.
     pub const fn apply_partial(&mut self, partial: &PartialRulesConfig) {
+        self.unused_class_members_configured |= partial.unused_class_members.is_some();
         apply_partial_rules!(
             self,
             partial,

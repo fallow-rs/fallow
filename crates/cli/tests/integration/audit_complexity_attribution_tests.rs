@@ -45,7 +45,10 @@ fn class_with_run(class: &str, branches: usize) -> String {
 /// A repository with `src/index.js` holding `source` on the base commit, and a
 /// `head` branch checked out on top of it.
 fn fixture(source: &str) -> TempDir {
-    fixture_with_health_config(source, "")
+    fixture_with_health_config(
+        source,
+        r#""rules": {"complexity-cyclomatic": "error", "complexity-cognitive": "error"},"#,
+    )
 }
 
 /// [`fixture`] with `extra_config`, a list of top-level config members that
@@ -285,7 +288,7 @@ fn estimated_crap_fixture() -> TempDir {
     let tmp = fixture("export const value = 1;\n");
     fs::write(
         tmp.path().join(".fallowrc.json"),
-        r#"{"entry": ["src/*.js"], "health": {"maxCyclomatic": 15, "maxCognitive": 15, "maxCrap": 10, "maxUnitSize": 999999}}"#,
+        r#"{"entry": ["src/*.js"], "rules": {"complexity-crap": "error"}, "health": {"maxCyclomatic": 15, "maxCognitive": 15, "maxCrap": 10, "maxUnitSize": 999999}}"#,
     )
     .unwrap();
     commit_all(tmp.path(), "gate CRAP");

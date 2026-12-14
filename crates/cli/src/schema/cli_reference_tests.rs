@@ -587,7 +587,7 @@ fn complexity_rows_name_their_rules_key() {
     ] {
         let row = rows.iter().find(|row| row["id"] == id).unwrap();
         assert_eq!(row["config_key"], key, "{id}");
-        assert_eq!(row["default_severity"], "error", "{id}");
+        assert_eq!(row["default_severity"], "warn", "{id}");
         assert_eq!(row["opt_in"], false, "{id}");
     }
 }

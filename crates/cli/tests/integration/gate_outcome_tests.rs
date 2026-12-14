@@ -13,7 +13,7 @@
     reason = "tests and benches use unwrap and expect to keep fixture setup concise"
 )]
 
-use crate::common::{CommandOutput, git, git_capture, parse_json, run_fallow_raw};
+use crate::common::{CommandOutput, git, git_capture, parse_json, run_fallow_raw as run};
 use serde_json::Value;
 use std::fmt::Write as _;
 use std::path::Path;
@@ -44,16 +44,21 @@ fn orphan_project(count: usize) -> TempDir {
     dir
 }
 
-/// Two modules holding the same function body, so duplication is non-zero.
-fn cloned_project() -> TempDir {
+fn private_project(name: &str) -> TempDir {
     let dir = TempDir::new().expect("temp project");
-    let root = dir.path();
-    std::fs::create_dir_all(root.join("src")).expect("src dir");
+    std::fs::create_dir_all(dir.path().join("src")).expect("src dir");
     std::fs::write(
-        root.join("package.json"),
-        r#"{"name":"clone-fx","version":"1.0.0","private":true}"#,
+        dir.path().join("package.json"),
+        format!(r#"{{"name":"{name}","version":"1.0.0","private":true}}"#),
     )
     .expect("package.json");
+    dir
+}
+
+/// Two modules holding the same function body, so duplication is non-zero.
+fn cloned_project() -> TempDir {
+    let dir = private_project("clone-fx");
+    let root = dir.path();
     let body = "export const NAME = (rows: number[]): number => {\n  let total = 0;\n  for (const row of rows) {\n    if (row > 0) {\n      total += row * 2;\n    } else {\n      total -= row;\n    }\n  }\n  if (total > 100) {\n    total = total / 2;\n  }\n  return Math.round(total);\n};\n";
     std::fs::write(root.join("src/a.ts"), body.replace("NAME", "totalsA")).expect("a.ts");
     std::fs::write(root.join("src/b.ts"), body.replace("NAME", "totalsB")).expect("b.ts");
@@ -67,14 +72,13 @@ fn cloned_project() -> TempDir {
 
 /// One function complex enough to cross the default complexity thresholds.
 fn complex_project() -> TempDir {
-    let dir = TempDir::new().expect("temp project");
+    let dir = private_project("health-fx");
     let root = dir.path();
-    std::fs::create_dir_all(root.join("src")).expect("src dir");
     std::fs::write(
-        root.join("package.json"),
-        r#"{"name":"health-fx","version":"1.0.0","private":true}"#,
+        root.join(".fallowrc.json"),
+        r#"{"rules":{"complexity-cyclomatic":"error","complexity-cognitive":"error","complexity-crap":"error"}}"#,
     )
-    .expect("package.json");
+    .expect("rules");
     let mut body =
         String::from("export const classify = (a: number, b: number, c: string): string => {\n");
     for index in 0..12 {
@@ -86,16 +90,9 @@ fn complex_project() -> TempDir {
     }
     body.push_str("  return 'none';\n};\n");
     std::fs::write(root.join("src/complex.ts"), body).expect("complex.ts");
-    std::fs::write(
-        root.join("src/index.ts"),
-        "export { classify } from \"./complex\";\n",
-    )
-    .expect("index.ts");
+    let entry = "export { classify } from \"./complex\";\n";
+    std::fs::write(root.join("src/index.ts"), entry).expect("index.ts");
     dir
-}
-
-fn run(args: &[&str]) -> CommandOutput {
-    run_fallow_raw(args)
 }
 
 fn gate<'a>(envelope: &'a Value, name: &str) -> &'a Value {

@@ -595,16 +595,14 @@ fn sarif_re_export_variant_snapshot() {
     insta::assert_snapshot!("sarif_re_export_variant", redact_sarif_version(&json_str));
 }
 
-#[test]
-fn sarif_mixed_severity_snapshot() {
-    let root = PathBuf::from("/project");
-    let results = sample_results(&root);
-    let rules = RulesConfig {
+fn mixed_severity_rules() -> RulesConfig {
+    RulesConfig {
         unused_files: fallow_config::Severity::Error,
         unused_exports: fallow_config::Severity::Warn,
         unused_types: fallow_config::Severity::Warn,
         private_type_leaks: fallow_config::Severity::Warn,
         private_type_leaks_configured: false,
+        unused_class_members_configured: false,
         deprecated_exports_in_use: fallow_config::Severity::Warn,
         unused_dependencies: fallow_config::Severity::Error,
         unused_dev_dependencies: fallow_config::Severity::Warn,
@@ -678,7 +676,14 @@ fn sarif_mixed_severity_snapshot() {
         diverged_clone_sibling: fallow_config::Severity::Warn,
         introduced_clone_group: fallow_config::Severity::Warn,
         added_dependency: fallow_config::Severity::Warn,
-    };
+    }
+}
+
+#[test]
+fn sarif_mixed_severity_snapshot() {
+    let root = PathBuf::from("/project");
+    let results = sample_results(&root);
+    let rules = mixed_severity_rules();
     let sarif = build_sarif(&results, &root, &rules);
     let json_str = serde_json::to_string_pretty(&sarif).expect("should serialize");
     insta::assert_snapshot!("sarif_mixed_severity", redact_sarif_version(&json_str));
@@ -1578,86 +1583,7 @@ fn codeclimate_re_export_variant_snapshot() {
 fn codeclimate_mixed_severity_snapshot() {
     let root = PathBuf::from("/project");
     let results = sample_results(&root);
-    let rules = RulesConfig {
-        unused_files: fallow_config::Severity::Error,
-        unused_exports: fallow_config::Severity::Warn,
-        unused_types: fallow_config::Severity::Warn,
-        private_type_leaks: fallow_config::Severity::Warn,
-        private_type_leaks_configured: false,
-        deprecated_exports_in_use: fallow_config::Severity::Warn,
-        unused_dependencies: fallow_config::Severity::Error,
-        unused_dev_dependencies: fallow_config::Severity::Warn,
-        unused_optional_dependencies: fallow_config::Severity::Warn,
-        unused_enum_members: fallow_config::Severity::Warn,
-        unused_class_members: fallow_config::Severity::Warn,
-        unused_namespace_members: fallow_config::Severity::Warn,
-        unused_protected_class_members: fallow_config::Severity::Off,
-        namespace_escapes: fallow_config::Severity::Off,
-        test_only_exports: fallow_config::Severity::Off,
-        low_signal_tests: fallow_config::Severity::Off,
-        unused_store_members: fallow_config::Severity::Warn,
-        unprovided_injects: fallow_config::Severity::Warn,
-        unrendered_components: fallow_config::Severity::Warn,
-        unused_component_props: fallow_config::Severity::Warn,
-        absent_component_props: fallow_config::Severity::Off,
-        constant_parameters: fallow_config::Severity::Off,
-        unused_component_emits: fallow_config::Severity::Warn,
-        unused_component_inputs: fallow_config::Severity::Warn,
-        unused_component_outputs: fallow_config::Severity::Warn,
-        unused_svelte_events: fallow_config::Severity::Warn,
-        unused_effect_layers: fallow_config::Severity::Warn,
-        unused_tagged_errors: fallow_config::Severity::Warn,
-        unproduced_catch_tags: fallow_config::Severity::Warn,
-        unused_server_actions: fallow_config::Severity::Warn,
-        unused_load_data_keys: fallow_config::Severity::Warn,
-        prop_drilling: fallow_config::Severity::Off,
-        thin_wrapper: fallow_config::Severity::Off,
-        duplicate_prop_shape: fallow_config::Severity::Off,
-        css_token_drift: fallow_config::Severity::Off,
-        css_duplicate_block: fallow_config::Severity::Off,
-        css_selector_complexity: fallow_config::Severity::Off,
-        css_dead_surface: fallow_config::Severity::Off,
-        css_broken_reference: fallow_config::Severity::Off,
-        complexity_cyclomatic: fallow_config::Severity::Off,
-        complexity_cognitive: fallow_config::Severity::Off,
-        complexity_crap: fallow_config::Severity::Off,
-        complexity_file_lines: fallow_config::Severity::Off,
-        unresolved_imports: fallow_config::Severity::Error,
-        unlisted_dependencies: fallow_config::Severity::Error,
-        unlisted_binaries: fallow_config::Severity::Warn,
-        duplicate_exports: fallow_config::Severity::Warn,
-        duplicate_export_aliases: fallow_config::Severity::Warn,
-        type_only_dependencies: fallow_config::Severity::Warn,
-        circular_dependencies: fallow_config::Severity::Warn,
-        re_export_cycle: fallow_config::Severity::Warn,
-        package_cycle: fallow_config::Severity::Warn,
-        test_only_dependencies: fallow_config::Severity::Warn,
-        dev_dependencies_in_production: fallow_config::Severity::Warn,
-        boundary_violation: fallow_config::Severity::Warn,
-        coverage_gaps: fallow_config::Severity::Warn,
-        feature_flags: fallow_config::Severity::Off,
-        stale_suppressions: fallow_config::Severity::Warn,
-        require_suppression_reason: fallow_config::Severity::Warn,
-        unused_catalog_entries: fallow_config::Severity::Warn,
-        empty_catalog_groups: fallow_config::Severity::Warn,
-        unresolved_catalog_references: fallow_config::Severity::Error,
-        unused_dependency_overrides: fallow_config::Severity::Warn,
-        misconfigured_dependency_overrides: fallow_config::Severity::Error,
-        security_client_server_leak: fallow_config::Severity::Off,
-        security_sink: fallow_config::Severity::Off,
-        policy_violation: fallow_config::Severity::Warn,
-        invalid_client_export: fallow_config::Severity::Warn,
-        mixed_client_server_barrel: fallow_config::Severity::Warn,
-        misplaced_directive: fallow_config::Severity::Warn,
-        route_collision: fallow_config::Severity::Warn,
-        dynamic_segment_name_conflict: fallow_config::Severity::Warn,
-        weakened_tests: fallow_config::Severity::Warn,
-        added_suppression: fallow_config::Severity::Warn,
-        test_only_branch: fallow_config::Severity::Warn,
-        diverged_clone_sibling: fallow_config::Severity::Warn,
-        introduced_clone_group: fallow_config::Severity::Warn,
-        added_dependency: fallow_config::Severity::Warn,
-    };
+    let rules = mixed_severity_rules();
     let cc = codeclimate_issues_to_value(&build_codeclimate(&results, &root, &rules));
     let json_str = serde_json::to_string_pretty(&cc).expect("should serialize");
     insta::assert_snapshot!("codeclimate_mixed_severity", json_str);

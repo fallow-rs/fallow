@@ -595,7 +595,7 @@ mod tests {
                 .expect("typed route result")
                 .expect("typed route");
 
-        assert_eq!(json["verdict"], "fail", "{json}");
+        assert_eq!(json["verdict"], "warn", "{json}");
         let branchy = branchy_finding(&json["health"]["findings"]).expect("branchy above max_crap");
         assert_eq!(branchy["coverage_source"], "istanbul", "{branchy}");
     }
@@ -622,7 +622,7 @@ mod tests {
         );
         assert_eq!(
             verdict(&gated_params(&fixture), CoverageInputs::default()).as_deref(),
-            Some("fail"),
+            Some("warn"),
             "a stale config map falls back to the estimate"
         );
         let env_map = CoverageInputs {
@@ -640,7 +640,7 @@ mod tests {
         };
         assert_eq!(
             verdict(&gated_params(&fixture), stale_env.clone()).as_deref(),
-            Some("fail"),
+            Some("warn"),
             "a stale env map falls back to the estimate"
         );
         let with_parameter = AuditParams {
@@ -658,7 +658,7 @@ mod tests {
         );
         assert_eq!(
             verdict(&gated_params(&fixture), CoverageInputs::default()).as_deref(),
-            Some("fail"),
+            Some("warn"),
             "a wrong config root strips nothing and matches nothing"
         );
         let env_root = CoverageInputs {
@@ -1095,7 +1095,7 @@ mod tests {
         .expect("write package");
         std::fs::write(
             project.path().join(".fallowrc.json"),
-            r#"{"health":{"maxCyclomatic":15,"maxCognitive":15,"maxCrap":999999999,"maxUnitSize":999999}}"#,
+            r#"{"rules":{"complexity-cyclomatic":"error","complexity-cognitive":"error"},"health":{"maxCyclomatic":15,"maxCognitive":15,"maxCrap":999999999,"maxUnitSize":999999}}"#,
         )
         .expect("write config");
         std::fs::write(project.path().join("src/index.ts"), hotspot_source(20, 2))

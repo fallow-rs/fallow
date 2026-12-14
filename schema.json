@@ -253,19 +253,19 @@
       "$ref": "#/$defs/TypeAwareConfig"
     },
     "rules": {
-      "description": "Per-issue-type severity settings keyed by kebab-case issue type: `error` reports findings and fails CI (exit code 1), `warn` reports without failing, and `off` disables detection and reporting (for example, `{ \"unused-files\": \"error\", \"unused-exports\": \"warn\", \"private-type-leaks\": \"off\" }`).\n\nMost issue types default to `error`. Dev and optional dependency, component, store, inject, CSS, and catalog issue types default to `warn`. Opt-in issue types (such as `private-type-leaks`, `deprecated-exports-in-use`, `security-*`, `prop-drilling`, `thin-wrapper`, `duplicate-prop-shape`, `absent-component-props`, `constant-parameters`, `coverage-gaps`, `feature-flags`, `require-suppression-reason`, `diverged-clone-sibling`, and `added-dependency`) default to `off`. Singular aliases (such as `unused-file`) and the severity aliases `warning` and `none` are also accepted.",
+      "description": "Per-issue-type severity settings keyed by kebab-case issue type: `error` reports findings and fails CI (exit code 1), `warn` reports without failing, and `off` disables detection and reporting (for example, `{ \"unused-files\": \"error\", \"unused-exports\": \"warn\", \"private-type-leaks\": \"off\" }`).\n\nMost rules default to `warn`. The rule descriptions give the defaults. Singular aliases (such as `unused-file`) and the severity aliases `warning` and `none` are also accepted.",
       "$ref": "#/$defs/RulesConfig",
       "default": {
         "unused-files": "error",
         "unused-exports": "error",
         "unused-types": "error",
         "private-type-leaks": "off",
-        "deprecated-exports-in-use": "off",
+        "deprecated-exports-in-use": "warn",
         "unused-dependencies": "error",
         "unused-dev-dependencies": "warn",
         "unused-optional-dependencies": "warn",
-        "unused-enum-members": "error",
-        "unused-class-members": "error",
+        "unused-enum-members": "warn",
+        "unused-class-members": "warn",
         "unused-namespace-members": "warn",
         "unused-protected-class-members": "off",
         "namespace-escapes": "off",
@@ -294,14 +294,14 @@
         "css-selector-complexity": "warn",
         "css-dead-surface": "warn",
         "css-broken-reference": "warn",
-        "complexity-cyclomatic": "error",
-        "complexity-cognitive": "error",
-        "complexity-crap": "error",
-        "complexity-file-lines": "error",
-        "unresolved-imports": "error",
+        "complexity-cyclomatic": "warn",
+        "complexity-cognitive": "warn",
+        "complexity-crap": "warn",
+        "complexity-file-lines": "warn",
+        "unresolved-imports": "warn",
         "unlisted-dependencies": "error",
         "unlisted-binaries": "warn",
-        "duplicate-exports": "error",
+        "duplicate-exports": "warn",
         "duplicate-export-aliases": "warn",
         "type-only-dependencies": "warn",
         "test-only-dependencies": "warn",
@@ -309,24 +309,24 @@
         "circular-dependencies": "error",
         "re-export-cycle": "warn",
         "package-cycle": "warn",
-        "boundary-violation": "error",
+        "boundary-violation": "warn",
         "coverage-gaps": "off",
         "feature-flags": "off",
         "stale-suppressions": "warn",
         "require-suppression-reason": "off",
         "unused-catalog-entries": "warn",
         "empty-catalog-groups": "warn",
-        "unresolved-catalog-references": "error",
+        "unresolved-catalog-references": "warn",
         "unused-dependency-overrides": "warn",
-        "misconfigured-dependency-overrides": "error",
+        "misconfigured-dependency-overrides": "warn",
         "security-client-server-leak": "off",
         "security-sink": "off",
         "policy-violation": "warn",
         "invalid-client-export": "warn",
         "mixed-client-server-barrel": "warn",
         "misplaced-directive": "warn",
-        "route-collision": "error",
-        "dynamic-segment-name-conflict": "error",
+        "route-collision": "warn",
+        "dynamic-segment-name-conflict": "warn",
         "weakened-tests": "warn",
         "added-suppression": "warn",
         "test-only-branch": "warn",
@@ -352,7 +352,7 @@
       "$ref": "#/$defs/LowSignalTestsConfig"
     },
     "boundaries": {
-      "description": "Architecture boundary configuration defining source zones and allowed imports between them. Violations report as `boundary-violation`, `boundary-coverage`, and `boundary-call-violation` findings (severity controlled by `rules.boundary-violation`, default `error`).\n\nSupports `preset` (`layered`, `hexagonal`, `feature-sliced`, `bulletproof`, or `deep-modules`, whose default zones and rules merge with user-defined zones and rules taking precedence), `presetPublicFiles`, `zones` (`name`, `patterns`, `autoDiscover`, optional `root`, and `publicFiles`), `rules` (`from`, `allow`, `allowTypeOnly`), `coverage` (`requireAllFiles` and `allowUnmatched` globs), and `calls` (a `forbidden` list of `{ from, callee }` banned-call rules per zone).",
+      "description": "Architecture boundary configuration defining source zones and allowed imports between them. Violations report as `boundary-violation`, `boundary-coverage`, and `boundary-call-violation` findings (severity controlled by `rules.boundary-violation`, default `warn`).\n\nSupports `preset` (`layered`, `hexagonal`, `feature-sliced`, `bulletproof`, or `deep-modules`, whose default zones and rules merge with user-defined zones and rules taking precedence), `presetPublicFiles`, `zones` (`name`, `patterns`, `autoDiscover`, optional `root`, and `publicFiles`), `rules` (`from`, `allow`, `allowTypeOnly`), `coverage` (`requireAllFiles` and `allowUnmatched` globs), and `calls` (a `forbidden` list of `{ from, callee }` banned-call rules per zone).",
       "$ref": "#/$defs/BoundaryConfig",
       "default": {
         "zones": [],
@@ -2081,7 +2081,7 @@
       ]
     },
     "RulesConfig": {
-      "description": "Per-issue-type severity settings.\n\nSets whether each issue type fails the run (`error`), reports a warning\n(`warn`), or is disabled (`off`). Most rules default to `error`.\n\nRule keys use kebab-case in config files (for example, `\"unused-files\": \"error\"`).",
+      "description": "Per-issue-type severity settings.\n\nSets whether each issue type fails the run (`error`), reports a warning\n(`warn`), or is disabled (`off`). Most rules default to `warn`.\n\nRule keys use kebab-case in config files (for example, `\"unused-files\": \"error\"`).",
       "type": "object",
       "properties": {
         "unused-files": {
@@ -2105,9 +2105,9 @@
           "default": "off"
         },
         "deprecated-exports-in-use": {
-          "description": "Exports marked `@deprecated` that still have at least one reachable\nreference. Opt-in; defaults to `off`.\n\nPer-file overrides match the file that declares the export, not the\nfile that imports it.",
+          "description": "Exports marked `@deprecated` that still have at least one reachable\nreference. Defaults to `warn`.\n\nPer-file overrides match the file that declares the export, not the\nfile that imports it.",
           "$ref": "#/$defs/Severity",
-          "default": "off"
+          "default": "warn"
         },
         "unused-dependencies": {
           "description": "Packages listed in `dependencies` that no file imports or uses.\nDefaults to `error`.",
@@ -2125,14 +2125,14 @@
           "default": "warn"
         },
         "unused-enum-members": {
-          "description": "Enum members never read anywhere in the project. Defaults to `error`.",
+          "description": "Enum members never read anywhere in the project. Defaults to `warn`.",
           "$ref": "#/$defs/Severity",
-          "default": "error"
+          "default": "warn"
         },
         "unused-class-members": {
-          "description": "Class members never used anywhere in the project. Configure\n`usedClassMembers` or decorators to exempt framework-invoked members.\nDefaults to `error`.",
+          "description": "Class members never used anywhere in the project. Configure\n`usedClassMembers` or decorators to exempt framework-invoked members.\nDefaults to `warn`. With complete type-aware evidence of no static\nreferences and no reachability gaps, the default is `error`.",
           "$ref": "#/$defs/Severity",
-          "default": "error"
+          "default": "warn"
         },
         "unused-namespace-members": {
           "description": "Exported members of an exported TypeScript namespace that no code\nreads.\n\nDefaults to `warn` because namespaces often contain generated code.\nFindings at `warn` do not change the CLI exit code unless\n`--fail-on-issues` is set; the GitHub Action's dead-code count gate\ncounts them unless `fail-on-issues` is `false`.",
@@ -2275,29 +2275,29 @@
           "default": "warn"
         },
         "complexity-cyclomatic": {
-          "description": "Functions that exceed the cyclomatic complexity threshold\n(`health.maxCyclomatic` or a `thresholdOverrides` entry).\n\nThe threshold controls whether a finding is produced; this rule controls\nits severity (`error` fails the run, `warn` reports without failing, and\n`off` hides it). If a function exceeds multiple ceilings, the highest\nseverity among those rules applies. Evaluated before the\n`health --min-severity` filter.\n\nAfter setting a complexity rule to `off`, re-save your health baseline\nso entries for hidden findings are removed. Defaults to `error`.",
+          "description": "Functions that exceed the cyclomatic complexity threshold\n(`health.maxCyclomatic` or a `thresholdOverrides` entry).\n\nThe threshold controls whether a finding is produced; this rule controls\nits severity (`error` fails the run, `warn` reports without failing, and\n`off` hides it). If a function exceeds multiple ceilings, the highest\nseverity among those rules applies. Evaluated before the\n`health --min-severity` filter.\n\nAfter setting a complexity rule to `off`, re-save your health baseline\nso entries for hidden findings are removed. Defaults to `warn`.",
           "$ref": "#/$defs/Severity",
-          "default": "error"
+          "default": "warn"
         },
         "complexity-cognitive": {
-          "description": "Functions that exceed the cognitive complexity threshold\n(`health.maxCognitive` or a `thresholdOverrides` entry). The threshold\ncontrols whether a finding is produced; this rule controls its severity.\nDefaults to `error`.",
+          "description": "Functions that exceed the cognitive complexity threshold\n(`health.maxCognitive` or a `thresholdOverrides` entry). The threshold\ncontrols whether a finding is produced; this rule controls its severity.\nDefaults to `warn`.",
           "$ref": "#/$defs/Severity",
-          "default": "error"
+          "default": "warn"
         },
         "complexity-crap": {
-          "description": "Functions that exceed the CRAP score threshold (`health.maxCrap` or a\n`thresholdOverrides` entry). The threshold controls whether a finding is\nproduced; this rule controls its severity.\n\nSetting this rule to `off` hides findings only; set `health.maxCrap` to\n`0` to also disable threshold-relative file-score signals. Defaults to\n`error`.",
+          "description": "Functions that exceed the CRAP score threshold (`health.maxCrap` or a\n`thresholdOverrides` entry). The threshold controls whether a finding is\nproduced; this rule controls its severity.\n\nSetting this rule to `off` hides findings only; set `health.maxCrap` to\n`0` to also disable threshold-relative file-score signals. Defaults to\n`warn`.",
           "$ref": "#/$defs/Severity",
-          "default": "error"
+          "default": "warn"
         },
         "complexity-file-lines": {
-          "description": "Files that exceed the line-count threshold (`health.maxFileLines` or a\n`thresholdOverrides` entry). The threshold is unset by default; once\nconfigured, this rule controls its severity. Defaults to `error`.",
+          "description": "Files that exceed the line-count threshold (`health.maxFileLines` or a\n`thresholdOverrides` entry). The threshold is unset by default; once\nconfigured, this rule controls its severity. Defaults to `warn`.",
           "$ref": "#/$defs/Severity",
-          "default": "error"
+          "default": "warn"
         },
         "unresolved-imports": {
-          "description": "Import specifiers that do not resolve to any file or package. Defaults\nto `error`.",
+          "description": "Import specifiers that do not resolve to any file or package. Defaults\nto `warn`.",
           "$ref": "#/$defs/Severity",
-          "default": "error"
+          "default": "warn"
         },
         "unlisted-dependencies": {
           "description": "Imported packages not declared in any relevant `package.json`. Defaults\nto `error`.",
@@ -2310,9 +2310,9 @@
           "default": "warn"
         },
         "duplicate-exports": {
-          "description": "Identical export names defined across multiple modules. Use\n`ignoreExports` to exclude intentional barrel file re-exports. Defaults\nto `error`.",
+          "description": "Identical export names defined across multiple modules. Use\n`ignoreExports` to exclude intentional barrel file re-exports. Defaults\nto `warn`.",
           "$ref": "#/$defs/Severity",
-          "default": "error"
+          "default": "warn"
         },
         "duplicate-export-aliases": {
           "description": "A single module exporting the same binding under two or more names (for\nexample `export const a = 1; export default a;`). Defaults to `warn`.",
@@ -2350,9 +2350,9 @@
           "default": "warn"
         },
         "boundary-violation": {
-          "description": "Imports that cross a forbidden architecture boundary configured under\n`boundaries`. Defaults to `error`.",
+          "description": "Imports that cross a forbidden architecture boundary configured under\n`boundaries`. Defaults to `warn`.",
           "$ref": "#/$defs/Severity",
-          "default": "error"
+          "default": "warn"
         },
         "coverage-gaps": {
           "description": "Runtime files or exports not imported (directly or transitively) by any\ntest file. Opt-in; defaults to `off`.",
@@ -2385,9 +2385,9 @@
           "default": "warn"
         },
         "unresolved-catalog-references": {
-          "description": "Workspace `package.json` `catalog:` or `catalog:<name>` references that\npoint to a catalog where the package is not declared.\n\nDefaults to `error`. Can be suppressed only via\n`ignoreCatalogReferences`.",
+          "description": "Workspace `package.json` `catalog:` or `catalog:<name>` references that\npoint to a catalog where the package is not declared.\n\nDefaults to `warn`. Can be suppressed only via\n`ignoreCatalogReferences`.",
           "$ref": "#/$defs/Severity",
-          "default": "error"
+          "default": "warn"
         },
         "unused-dependency-overrides": {
           "description": "pnpm, npm, or Bun dependency overrides whose target package is neither\ndeclared in any workspace `package.json` nor resolved in the active\nlockfile. Defaults to `warn`.",
@@ -2395,9 +2395,9 @@
           "default": "warn"
         },
         "misconfigured-dependency-overrides": {
-          "description": "pnpm, npm, or Bun dependency overrides (or Bun `resolutions` entries)\nwhose key or value fails to parse under that package manager's syntax.\nDefaults to `error`.",
+          "description": "pnpm, npm, or Bun dependency overrides (or Bun `resolutions` entries)\nwhose key or value fails to parse under that package manager's syntax.\nDefaults to `warn`.",
           "$ref": "#/$defs/Severity",
-          "default": "error"
+          "default": "warn"
         },
         "security-client-server-leak": {
           "description": "`\"use client\"` files that transitively import a module reading a\nnon-public `process.env` or `import.meta.env` variable.\n\nOpt-in; defaults to `off`. Reported only by `fallow security`, never by\nbare `fallow` or `fallow audit`.",
@@ -2430,14 +2430,14 @@
           "default": "warn"
         },
         "route-collision": {
-          "description": "Two or more Next.js App Router route files that resolve to the same URL\nwithin one app root, naming every colliding file.\n\nDefaults to `error` because `next build` rejects duplicate routes\n(\"You cannot have two parallel pages that resolve to the same path\").",
+          "description": "Two or more Next.js App Router route files that resolve to the same URL\nwithin one app root, naming every colliding file.\n\nDefaults to `warn`. Set this rule to `error` to block duplicate routes before `next build`.",
           "$ref": "#/$defs/Severity",
-          "default": "error"
+          "default": "warn"
         },
         "dynamic-segment-name-conflict": {
-          "description": "Sibling Next.js dynamic route segments at the same tree position with\ndifferent parameter names (for example `[id]` and `[slug]`).\n\n`next build` succeeds, but Next.js throws \"You cannot use different slug\nnames for the same dynamic path\" at runtime on the first request.\nDefaults to `error`.",
+          "description": "Sibling Next.js dynamic route segments at the same tree position with\ndifferent parameter names (for example `[id]` and `[slug]`).\n\n`next build` succeeds, but Next.js throws \"You cannot use different slug\nnames for the same dynamic path\" at runtime on the first request.\nDefaults to `warn`.",
           "$ref": "#/$defs/Severity",
-          "default": "error"
+          "default": "warn"
         },
         "weakened-tests": {
           "description": "Changes that weaken tests or fallow gates: added skip or focus markers,\nremoved test cases, fewer assertions, lowered coverage thresholds,\nweakened fallow rule severities, or broadened ignore entries. Applies to\n`fallow audit` only. Defaults to `warn`.",

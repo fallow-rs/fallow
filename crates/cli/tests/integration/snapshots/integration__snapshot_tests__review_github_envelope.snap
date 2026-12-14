@@ -28,7 +28,7 @@ expression: json_str
       "path": "package.json",
       "line": 3,
       "side": "RIGHT",
-      "body": "**error** [`fallow/misconfigured-dependency-override`](https://fallow.tools/docs/rules/misconfigured-dependency-override/): Override `@types/react@<<18` -> `18.0.0` is malformed: override key cannot be parsed\n\n<!-- fallow-fingerprint:v3: 21be520b86ce0207 -->",
+      "body": "**warning** [`fallow/misconfigured-dependency-override`](https://fallow.tools/docs/rules/misconfigured-dependency-override/): Override `@types/react@<<18` -> `18.0.0` is malformed: override key cannot be parsed\n\n<!-- fallow-fingerprint:v3: 21be520b86ce0207 -->",
       "fingerprint": "21be520b86ce0207"
     },
     {
@@ -56,7 +56,7 @@ expression: json_str
       "path": "packages/app/package.json",
       "line": 14,
       "side": "RIGHT",
-      "body": "**error** [`fallow/unresolved-catalog-reference`](https://fallow.tools/docs/rules/unresolved-catalog-reference/): Package `old-react` is referenced via `catalog:react17` but catalog `react17` does not declare it; `pnpm install` will fail (available in: react18)\n\n<!-- fallow-fingerprint:v3: 3b583c29be84724a -->",
+      "body": "**warning** [`fallow/unresolved-catalog-reference`](https://fallow.tools/docs/rules/unresolved-catalog-reference/): Package `old-react` is referenced via `catalog:react17` but catalog `react17` does not declare it; `pnpm install` will fail (available in: react18)\n\n<!-- fallow-fingerprint:v3: 3b583c29be84724a -->",
       "fingerprint": "3b583c29be84724a"
     },
     {
@@ -112,7 +112,7 @@ expression: json_str
       "path": "src/app.ts",
       "line": 3,
       "side": "RIGHT",
-      "body": "**error** [`fallow/unresolved-import`](https://fallow.tools/docs/rules/unresolved-import/): Import `./missing-module` could not be resolved\n\n**Fix:** Fix the import path, or install the missing package.\n\n<!-- fallow-fingerprint:v3: 231a7ed9e16a19a6 -->",
+      "body": "**warning** [`fallow/unresolved-import`](https://fallow.tools/docs/rules/unresolved-import/): Import `./missing-module` could not be resolved\n\n**Fix:** Fix the import path, or install the missing package.\n\n<!-- fallow-fingerprint:v3: 231a7ed9e16a19a6 -->",
       "fingerprint": "231a7ed9e16a19a6"
     },
     {
@@ -126,7 +126,7 @@ expression: json_str
       "path": "src/config.ts",
       "line": 15,
       "side": "RIGHT",
-      "body": "**error** [`fallow/duplicate-export`](https://fallow.tools/docs/rules/duplicate-export/): Export `Config` appears in multiple modules\n\n<!-- fallow-fingerprint:v3: da73cab5c65b029d -->",
+      "body": "**warning** [`fallow/duplicate-export`](https://fallow.tools/docs/rules/duplicate-export/): Export `Config` appears in multiple modules\n\n<!-- fallow-fingerprint:v3: da73cab5c65b029d -->",
       "fingerprint": "da73cab5c65b029d"
     },
     {
@@ -140,14 +140,14 @@ expression: json_str
       "path": "src/enums.ts",
       "line": 8,
       "side": "RIGHT",
-      "body": "**error** [`fallow/unused-enum-member`](https://fallow.tools/docs/rules/unused-enum-member/): Enum member `Status.Deprecated` is never referenced\n\n<!-- fallow-fingerprint:v3: 090d4d65832bf868 -->",
+      "body": "**warning** [`fallow/unused-enum-member`](https://fallow.tools/docs/rules/unused-enum-member/): Enum member `Status.Deprecated` is never referenced\n\n<!-- fallow-fingerprint:v3: 090d4d65832bf868 -->",
       "fingerprint": "090d4d65832bf868"
     },
     {
       "path": "src/service.ts",
       "line": 42,
       "side": "RIGHT",
-      "body": "**error** [`fallow/unused-class-member`](https://fallow.tools/docs/rules/unused-class-member/): Class member `UserService.legacyMethod` is never referenced\n\n<!-- fallow-fingerprint:v3: 25579ea7b6940453 -->",
+      "body": "**warning** [`fallow/unused-class-member`](https://fallow.tools/docs/rules/unused-class-member/): Class member `UserService.legacyMethod` is never referenced\n\n<!-- fallow-fingerprint:v3: 25579ea7b6940453 -->",
       "fingerprint": "25579ea7b6940453"
     },
     {
@@ -168,7 +168,7 @@ expression: json_str
       "path": "src/types.ts",
       "line": 30,
       "side": "RIGHT",
-      "body": "**error** [`fallow/duplicate-export`](https://fallow.tools/docs/rules/duplicate-export/): Export `Config` appears in multiple modules\n\n<!-- fallow-fingerprint:v3: cc6a09c8dc227321 -->",
+      "body": "**warning** [`fallow/duplicate-export`](https://fallow.tools/docs/rules/duplicate-export/): Export `Config` appears in multiple modules\n\n<!-- fallow-fingerprint:v3: cc6a09c8dc227321 -->",
       "fingerprint": "cc6a09c8dc227321"
     },
     {

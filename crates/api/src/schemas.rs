@@ -107,3 +107,79 @@ mod tests {
         assert!(!is_rule_severity_key("code-duplication"));
     }
 }
+
+#[cfg(test)]
+mod precision {
+    use crate::explain::{all_rules, bare_rule_id, rule_command, rule_severity_key};
+    use serde::Deserialize;
+
+    #[derive(Deserialize)]
+    struct Ledger {
+        rows: Vec<Measurement>,
+    }
+
+    #[derive(Deserialize)]
+    struct Measurement {
+        rule: String,
+        command: String,
+        args: Vec<String>,
+        projects: Vec<Project>,
+    }
+
+    #[derive(Deserialize)]
+    struct Project {
+        findings: u32,
+        real: u32,
+        noise: u32,
+    }
+
+    fn check_precision(ledger: &Ledger, command: &str, rule: &str, args: &[&str]) {
+        let row = ledger
+            .rows
+            .iter()
+            .find(|row| row.command == command && row.rule == rule && row.args == args)
+            .unwrap_or_else(|| panic!("No measurement for {command} {args:?} {rule}"));
+        let mut judged = 0;
+        let mut findings = 0;
+        let mut estimated_real = 0.0;
+        for project in row.projects.iter().filter(|p| p.findings > 0) {
+            let count = project.real + project.noise;
+            assert!(count > 0, "{rule} has a project with no verdict");
+            judged += count;
+            findings += project.findings;
+            estimated_real +=
+                f64::from(project.findings) * f64::from(project.real) / f64::from(count);
+        }
+        let precision = estimated_real / f64::from(findings);
+        assert!(
+            judged >= 30 && precision >= 0.80,
+            "{rule} {args:?} needs 30 judged samples and 80% weighted precision, got {judged} and {precision:.4}"
+        );
+    }
+
+    #[test]
+    fn default_errors_meet_the_precision_floor() {
+        let ledger: Ledger =
+            serde_json::from_str(include_str!("../../../benchmarks/rule-precision.json"))
+                .expect("precision ledger");
+        let defaults = super::default_rule_severities();
+        for (key, severity) in defaults.as_object().expect("rule defaults") {
+            if severity != "error" {
+                continue;
+            }
+            let mut rules = all_rules()
+                .filter(|rule| rule_severity_key(rule) == Some(key))
+                .peekable();
+            assert!(rules.peek().is_some(), "No rule for rules.{key}");
+            for rule in rules {
+                check_precision(&ledger, rule_command(rule), bare_rule_id(rule), &[]);
+            }
+        }
+        check_precision(
+            &ledger,
+            "dead-code",
+            "unused-class-member",
+            &["--type-aware"],
+        );
+    }
+}

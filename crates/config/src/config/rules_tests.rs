@@ -51,25 +51,30 @@ fn rules_default_severities() {
     assert_eq!(rules.unused_exports, Severity::Error);
     assert_eq!(rules.unused_types, Severity::Error);
     assert_eq!(rules.private_type_leaks, Severity::Off);
+    assert_eq!(rules.deprecated_exports_in_use, Severity::Warn);
+    assert_eq!(rules.dev_dependencies_in_production, Severity::Warn);
+    assert_eq!(rules.test_only_exports, Severity::Off);
+    assert_eq!(rules.constant_parameters, Severity::Off);
+    assert_eq!(rules.low_signal_tests, Severity::Off);
     assert_eq!(rules.unused_dependencies, Severity::Error);
     assert_eq!(rules.unused_dev_dependencies, Severity::Warn);
     assert_eq!(rules.unused_optional_dependencies, Severity::Warn);
-    assert_eq!(rules.unused_enum_members, Severity::Error);
-    assert_eq!(rules.unused_class_members, Severity::Error);
-    assert_eq!(rules.unresolved_imports, Severity::Error);
+    assert_eq!(rules.unused_enum_members, Severity::Warn);
+    assert_eq!(rules.unused_class_members, Severity::Warn);
+    assert_eq!(rules.unresolved_imports, Severity::Warn);
     assert_eq!(rules.unlisted_dependencies, Severity::Error);
-    assert_eq!(rules.duplicate_exports, Severity::Error);
+    assert_eq!(rules.duplicate_exports, Severity::Warn);
     assert_eq!(rules.duplicate_export_aliases, Severity::Warn);
     assert_eq!(rules.type_only_dependencies, Severity::Warn);
     assert_eq!(rules.test_only_dependencies, Severity::Warn);
     assert_eq!(rules.circular_dependencies, Severity::Error);
-    assert_eq!(rules.boundary_violation, Severity::Error);
+    assert_eq!(rules.boundary_violation, Severity::Warn);
     assert_eq!(rules.coverage_gaps, Severity::Off);
     assert_eq!(rules.feature_flags, Severity::Off);
     assert_eq!(rules.stale_suppressions, Severity::Warn);
     assert_eq!(rules.unused_catalog_entries, Severity::Warn);
     assert_eq!(rules.empty_catalog_groups, Severity::Warn);
-    assert_eq!(rules.unresolved_catalog_references, Severity::Error);
+    assert_eq!(rules.unresolved_catalog_references, Severity::Warn);
 }
 
 #[test]
@@ -83,7 +88,7 @@ fn rules_deserialize_kebab_case() {
     assert_eq!(rules.unused_files, Severity::Error);
     assert_eq!(rules.unused_exports, Severity::Warn);
     assert_eq!(rules.unused_types, Severity::Off);
-    assert_eq!(rules.unresolved_imports, Severity::Error);
+    assert_eq!(rules.unresolved_imports, Severity::Warn);
 }
 
 #[test]
@@ -243,7 +248,7 @@ fn apply_partial_only_some_fields() {
     assert_eq!(rules.unused_files, Severity::Warn);
     assert_eq!(rules.unused_exports, Severity::Off);
     assert_eq!(rules.unused_types, Severity::Error);
-    assert_eq!(rules.unresolved_imports, Severity::Error);
+    assert_eq!(rules.unresolved_imports, Severity::Warn);
     assert_eq!(rules.require_suppression_reason, Severity::Off);
 }
 
@@ -267,11 +272,12 @@ fn require_suppression_reason_deserializes_canonical_and_alias() {
 }
 
 #[test]
-fn complexity_rules_default_to_error_and_deserialize() {
+fn complexity_rules_default_to_warn_and_deserialize() {
     let rules = RulesConfig::default();
-    assert_eq!(rules.complexity_cyclomatic, Severity::Error);
-    assert_eq!(rules.complexity_cognitive, Severity::Error);
-    assert_eq!(rules.complexity_crap, Severity::Error);
+    assert_eq!(rules.complexity_cyclomatic, Severity::Warn);
+    assert_eq!(rules.complexity_cognitive, Severity::Warn);
+    assert_eq!(rules.complexity_crap, Severity::Warn);
+    assert_eq!(rules.complexity_file_lines, Severity::Warn);
 
     let partial: PartialRulesConfig =
         serde_json::from_str(r#"{ "complexity-crap": "warn", "complexity-cognitive": "off" }"#)
@@ -754,6 +760,7 @@ fn rules_config_json_roundtrip() {
 #[test]
 fn cap_semantic_refinable_lowers_only_listed_error_rules() {
     let mut all_error = RulesConfig {
+        unused_class_members: Severity::Error,
         private_type_leaks: Severity::Error,
         test_only_exports: Severity::Error,
         ..RulesConfig::default()

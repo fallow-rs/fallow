@@ -95,7 +95,7 @@ impl<'a> SeveritySource<'a> {
         }
     }
 
-    fn for_path(&self, path: &Path, rule: fn(&RulesConfig) -> Severity) -> Severity {
+    fn for_path(&self, path: &Path, rule: impl FnOnce(&RulesConfig) -> Severity) -> Severity {
         let Some(config) = self.overrides else {
             return rule(self.base);
         };
@@ -182,7 +182,6 @@ file_scoped! {
     PrivateTypeLeakFinding => leak.path, private_type_leaks;
     DeprecatedExportInUseFinding => export.path, deprecated_exports_in_use;
     UnusedEnumMemberFinding => member.path, unused_enum_members;
-    UnusedClassMemberFinding => member.path, unused_class_members;
     UnusedNamespaceMemberFinding => member.path, unused_namespace_members;
     UnusedProtectedClassMemberFinding => member.path, unused_protected_class_members;
     NamespaceEscapeFinding => escape.path, namespace_escapes;
@@ -231,6 +230,28 @@ project_level! {
     DevDependencyInProductionFinding => dev_dependencies_in_production;
     ReExportCycleFinding => re_export_cycle;
     UnusedCatalogEntryFinding => unused_catalog_entries;
+}
+
+impl RuleSeverity for UnusedClassMemberFinding {
+    fn rule_severity(&self, source: &SeveritySource<'_>) -> Severity {
+        use fallow_types::semantic::{SemanticCandidateDecisionKind, SemanticCompleteness};
+
+        source.for_path(&self.member.path, |rules| {
+            if rules.unused_class_members == Severity::Warn
+                && !rules.unused_class_members_configured
+                && self.reachability_caveats.is_empty()
+                && self.semantic.as_ref().is_some_and(|decision| {
+                    decision.status == SemanticCompleteness::Complete
+                        && decision.decision
+                            == SemanticCandidateDecisionKind::ConfirmedNoStaticReferences
+                })
+            {
+                Severity::Error
+            } else {
+                rules.unused_class_members
+            }
+        })
+    }
 }
 
 impl RuleSeverity for CircularDependencyFinding {

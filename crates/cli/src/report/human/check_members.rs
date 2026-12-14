@@ -3,6 +3,19 @@
 
 use super::*;
 
+fn class_member_level(results: &AnalysisResults, rules: &RulesConfig) -> Level {
+    match results
+        .unused_class_members
+        .iter()
+        .filter_map(|m| m.effective_severity)
+        .max_by_key(|level| *level == EffectiveSeverity::Error)
+    {
+        Some(EffectiveSeverity::Error) => Level::Error,
+        Some(EffectiveSeverity::Warn) => Level::Warn,
+        None => severity_to_level(rules.unused_class_members),
+    }
+}
+
 pub(super) fn build_unused_member_sections(
     lines: &mut Vec<String>,
     results: &AnalysisResults,
@@ -41,7 +54,7 @@ pub(super) fn build_unused_member_sections(
             lines,
             items: &results.unused_class_members,
             title: "Unused class members",
-            level: severity_to_level(rules.unused_class_members),
+            level: class_member_level(results, rules),
             root,
             max_files: max_grouped_files,
             get_path: |m| m.member.path.as_path(),
@@ -171,7 +184,7 @@ pub(super) fn check_summary_member_categories(
         (
             "Unused class members",
             results.unused_class_members.len(),
-            severity_to_level(rules.unused_class_members),
+            class_member_level(results, rules),
         ),
         (
             "Unused store members",

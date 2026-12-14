@@ -200,7 +200,7 @@ pub fn push_import_diagnostics(
                         character: start.saturating_add(width).saturating_add(2),
                     },
                 },
-                severity: Some(DiagnosticSeverity::ERROR),
+                severity: Some(super::severity_or_warning(import.effective_severity)),
                 source: Some("fallow".to_string()),
                 code: Some(NumberOrString::String("unresolved-import".to_string())),
                 code_description: doc_link_for_code("unresolved-import"),
@@ -511,7 +511,7 @@ fn push_empty_catalog_group_diagnostics(
     }
 }
 
-/// Emit one `ERROR`-severity diagnostic per unresolved-catalog-reference
+/// Emit one diagnostic per unresolved-catalog-reference
 /// finding. The finding's `path` is stored as an absolute filesystem path
 /// (matching the existing convention for path-anchored findings), so
 /// `Uri::from_file_path` can be called directly.
@@ -521,6 +521,7 @@ fn push_unresolved_catalog_reference_diagnostics(
 ) {
     use std::fmt::Write as _;
     for finding in &results.unresolved_catalog_references {
+        let severity = super::severity_or_warning(finding.effective_severity);
         let finding_id = finding.finding_id.as_deref();
         let finding = &finding.reference;
         let Some(uri) = Uri::from_file_path(&finding.path) else {
@@ -551,7 +552,7 @@ fn push_unresolved_catalog_reference_diagnostics(
                     character: u32::MAX,
                 },
             },
-            severity: Some(DiagnosticSeverity::ERROR),
+            severity: Some(severity),
             source: Some("fallow".to_string()),
             code: Some(NumberOrString::String(
                 "unresolved-catalog-reference".to_string(),
@@ -568,8 +569,7 @@ fn push_unresolved_catalog_reference_diagnostics(
 /// findings. Both finding types carry an absolute `path` (matching the
 /// `UnresolvedCatalogReference` convention so `--changed-since` and per-file
 /// overrides.rules can compare directly). `Uri::from_file_path` accepts the
-/// path as-is. Severity matches the default rule severity: unused =
-/// `WARNING`, misconfigured = `ERROR` (the package manager rejects or ignores it).
+/// path as-is.
 fn push_dependency_override_diagnostics(
     map: &mut FxHashMap<Uri, Vec<Diagnostic>>,
     results: &AnalysisResults,
@@ -613,12 +613,13 @@ fn push_unused_dependency_override_diagnostics(
     }
 }
 
-/// Push ERROR diagnostics for misconfigured dependency overrides.
+/// Push diagnostics for misconfigured dependency overrides.
 fn push_misconfigured_dependency_override_diagnostics(
     map: &mut FxHashMap<Uri, Vec<Diagnostic>>,
     results: &AnalysisResults,
 ) {
     for finding in &results.misconfigured_dependency_overrides {
+        let severity = super::severity_or_warning(finding.effective_severity);
         let finding_id = finding.finding_id.as_deref();
         let finding = &finding.entry;
         let Some(uri) = Uri::from_file_path(&finding.path) else {
@@ -633,7 +634,7 @@ fn push_misconfigured_dependency_override_diagnostics(
         );
         map.entry(uri).or_default().push(Diagnostic {
             range: full_line_range(line),
-            severity: Some(DiagnosticSeverity::ERROR),
+            severity: Some(severity),
             source: Some("fallow".to_string()),
             code: Some(NumberOrString::String(
                 "misconfigured-dependency-override".to_string(),

@@ -15,6 +15,7 @@ use crate::common::{CommandOutput, commit_all, git, run_fallow_in_root, run_fall
 
 const CONFIG: &str = r#"{
   "entry": ["src/index.js"],
+  "rules": { "complexity-cyclomatic": "error", "complexity-cognitive": "error" },
   "health": { "maxCyclomatic": 5, "maxCognitive": 5, "maxCrap": 999999999 }
 }"#;
 

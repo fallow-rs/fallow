@@ -10,7 +10,7 @@ expression: json_str
     "categories": [
       "Bug Risk"
     ],
-    "severity": "major",
+    "severity": "minor",
     "fingerprint": "2763b6c43a5a66e8",
     "location": {
       "path": "src/index.ts",

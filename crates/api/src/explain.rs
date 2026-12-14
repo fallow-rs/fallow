@@ -68,7 +68,7 @@ pub const CHECK_RULES: &[RuleDef] = &[
         category: "Dead code",
         name: "Deprecated Exports in Use",
         short: "Export marked @deprecated is still referenced",
-        full: "Exports with a leading `@deprecated` JSDoc tag that are still referenced by at least one reachable file. Each finding reports the reference count, up to 10 sample call sites sorted by path and line, and the deprecation message. A deprecated export with zero references is reported as an unused export instead, flagged as deprecated. References from unreachable files do not count. `public_api` is true if the export is declared in an entry point or re-exported from one, because external callers are not visible and fallow cannot guarantee safe removal. This rule is opt-in and defaults to `off`. Per-path overrides match the file declaring the export, not the importing file.",
+        full: "Exports with a leading `@deprecated` JSDoc tag that are still referenced by at least one reachable file. Each finding reports the reference count, up to 10 sample call sites sorted by path and line, and the deprecation message. A deprecated export with zero references is reported as an unused export instead, flagged as deprecated. References from unreachable files do not count. `public_api` is true if the export is declared in an entry point or re-exported from one, because external callers are not visible and fallow cannot guarantee safe removal. This rule defaults to `warn`. Per-path overrides match the file that declares the export.",
         docs_path: "rules/deprecated-export-in-use",
     },
     RuleDef {
@@ -884,7 +884,7 @@ fn source_dead_code_rule_guide(id: &str) -> Option<RuleGuide> {
         },
         "fallow/deprecated-export-in-use" => RuleGuide {
             example: "`/** @deprecated Use formatMoney. */ export function formatPrice()` is still imported by `src/cart.ts` and `src/checkout.ts`.",
-            how_to_fix: "Migrate each caller to the replacement named in the deprecation message, then remove the export. Run `fallow dead-code --trace <file>:<export>` to list all callers. Enable with `deprecated-exports-in-use: \"warn\"` in `rules`, or pass `--deprecated-exports-in-use` for a single run.",
+            how_to_fix: "Migrate each caller to the replacement named in the deprecation message, then remove the export. Run `fallow dead-code --trace <file>:<export>` to list all callers.",
         },
         "fallow/unused-dependency"
         | "fallow/unused-dev-dependency"

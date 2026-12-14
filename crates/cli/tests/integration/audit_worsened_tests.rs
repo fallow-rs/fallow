@@ -22,7 +22,7 @@ use tempfile::TempDir;
 
 use crate::common::{commit_all, git, parse_json, run_fallow_raw, run_fallow_raw_with_env};
 
-const CONFIG: &str = r#"{"entry": ["src/*.js"], "health": {"maxCyclomatic": 15, "maxCognitive": 15, "maxCrap": 999999999, "maxUnitSize": 999999}}"#;
+const CONFIG: &str = r#"{"entry": ["src/*.js"], "rules": {"complexity-cyclomatic": "error", "complexity-cognitive": "error"}, "health": {"maxCyclomatic": 15, "maxCognitive": 15, "maxCrap": 999999999, "maxUnitSize": 999999}}"#;
 
 /// A function with `branches` early returns and `padding` plain statements:
 /// cyclomatic `branches + 1`, cognitive `branches`.
@@ -161,7 +161,7 @@ fn worsened_off_keeps_the_grown_function_inherited_and_the_verdict_pass() {
 
 #[test]
 fn config_worsened_error_gates_and_the_flag_overrides_it() {
-    let config = r#"{"entry": ["src/*.js"], "audit": {"worsened": "error"}, "health": {"maxCyclomatic": 15, "maxCognitive": 15, "maxCrap": 999999999, "maxUnitSize": 999999}}"#;
+    let config = r#"{"entry": ["src/*.js"], "rules": {"complexity-cyclomatic": "error", "complexity-cognitive": "error"}, "audit": {"worsened": "error"}, "health": {"maxCyclomatic": 15, "maxCognitive": 15, "maxCrap": 999999999, "maxUnitSize": 999999}}"#;
     let tmp = fixture(&hotspot("work", 20, 2), &hotspot("work", 20, 40), config);
     assert_eq!(audit(tmp.path(), &[]).code, 1);
     let overridden = audit(tmp.path(), &["--worsened", "warn"]);

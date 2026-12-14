@@ -19,6 +19,21 @@ verdict, the summary shows `n/a` and names the project. A high precision means t
 without a second look. The ledger does not measure recall: a rule that reports
 nothing has no row.
 
+## Default errors
+
+A rule can default to `error` only if its weighted precision is at least 80%
+before rounding and its sample has at least 30 real or noise verdicts.
+Each project with findings must have at least one such verdict. The test
+`default_errors_meet_the_precision_floor` checks the default command without
+flags. It checks the conditional error for unused class members against the
+separate `dead-code --type-aware` row. A high score alone does not make a
+team convention an error.
+
+An explicit `unused-class-members` setting takes precedence over the
+type-aware default. To retain automatic promotion, omit the key. A serialized
+`RulesConfig` includes all default severities. Loading it as a project config
+makes the class member warning explicit.
+
 ## Corpus
 
 The `corpus` object of the ledger pins each project to a full commit SHA. The

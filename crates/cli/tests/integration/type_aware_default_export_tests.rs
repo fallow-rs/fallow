@@ -4,7 +4,7 @@
 
 #![expect(clippy::expect_used, reason = "tests use expect for fixture setup")]
 
-use crate::common::{fixture_path, run_fallow_raw_with_type_aware_sidecar};
+use crate::common::{copy_fixture, run_fallow_raw_with_type_aware_sidecar};
 
 const RENDERER_FILES: [&str; 3] = [
     "src/anonymous-renderer.ts",
@@ -14,21 +14,24 @@ const RENDERER_FILES: [&str; 3] = [
 
 #[test]
 fn type_aware_resolves_members_of_default_exported_classes() {
-    let root = fixture_path("type-aware-default-export-class-members");
-    let root_arg = root.to_string_lossy();
-    let output = run_fallow_raw_with_type_aware_sidecar(&[
-        "dead-code",
-        "--root",
-        &root_arg,
-        "--type-aware",
-        "--unused-class-members",
-        "--format",
-        "json",
-        "--quiet",
-        "--no-cache",
-    ]);
-    assert_ne!(
-        output.code, 2,
+    let root = copy_fixture("type-aware-default-export-class-members");
+    let root_arg = root.path().to_string_lossy();
+    let run = || {
+        run_fallow_raw_with_type_aware_sidecar(&[
+            "dead-code",
+            "--root",
+            &root_arg,
+            "--type-aware",
+            "--unused-class-members",
+            "--format",
+            "json",
+            "--quiet",
+            "--no-cache",
+        ])
+    };
+    let output = run();
+    assert_eq!(
+        output.code, 1,
         "stdout: {}\nstderr: {}",
         output.stdout, output.stderr
     );
@@ -45,6 +48,7 @@ fn type_aware_resolves_members_of_default_exported_classes() {
         .expect("unused class members")
         .iter()
         .map(|member| {
+            assert_eq!(member["effective_severity"], "error", "{member}");
             (
                 member["path"]
                     .as_str()
@@ -81,5 +85,20 @@ fn type_aware_resolves_members_of_default_exported_classes() {
         };
         assert_eq!(decision["decision"], expected_decision, "{decision}");
         assert_eq!(decision["subject"]["owner"], "default", "{decision}");
+    }
+
+    for rules in [
+        r#"{"rules":{"unused-class-member":"warn"}}"#,
+        r#"{"overrides":[{"files":["src/**"],"rules":{"unused-class-members":"warn"}}]}"#,
+    ] {
+        std::fs::write(root.path().join(".fallowrc.json"), rules).expect("write class member rule");
+        let output = run();
+        assert_eq!(output.code, 0, "{}", output.stdout);
+        let report = crate::common::parse_analysis(&output);
+        let findings = report["unused_class_members"].as_array().expect("members");
+        assert_eq!(findings.len(), RENDERER_FILES.len());
+        for finding in findings {
+            assert_eq!(finding["effective_severity"], "warn", "{finding}");
+        }
     }
 }

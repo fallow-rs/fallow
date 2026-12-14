@@ -21,6 +21,17 @@ use fallow_types::issue_meta::issue_meta_by_code;
 
 use crate::position::PositionMapper;
 
+fn severity_or_warning(
+    severity: Option<fallow_types::output_dead_code::EffectiveSeverity>,
+) -> ls_types::DiagnosticSeverity {
+    match severity {
+        Some(fallow_types::output_dead_code::EffectiveSeverity::Error) => {
+            ls_types::DiagnosticSeverity::ERROR
+        }
+        _ => ls_types::DiagnosticSeverity::WARNING,
+    }
+}
+
 /// Build a `CodeDescription` with the rule page URL of the given issue code.
 fn doc_link_for_code(code: &str) -> Option<CodeDescription> {
     let code = issue_meta_by_code(code)?.code;
@@ -448,12 +459,8 @@ mod tests {
 /// 2. [`severity_gate_emits_expected_severity_per_kind`] builds a synthetic
 ///    one-finding `AnalysisResults` per dead-code kind and asserts
 ///    `build_diagnostics` emits the EXACT severity the explicit per-kind table
-///    declares. A production-severity flip (e.g. `route-collision`
-///    ERROR -> WARNING) fails this test. For the two kinds whose LSP severity
-///    must agree with the core `RulesConfig` default
-///    (`route-collision` + `dynamic-segment-name-conflict`), the expected
-///    ERROR is cross-checked against `fallow_config::RulesConfig::default()` so
-///    the table cannot silently drift from core.
+///    declares. Check the warning defaults for imports, dependency
+///    settings and Next.js routes against the core rules.
 #[cfg(test)]
 mod severity_gate {
     use std::path::PathBuf;
@@ -671,15 +678,8 @@ mod severity_gate {
     /// The exhaustive `AnalysisResults` destructure forces a new result field to
     /// be classified here before it can compile.
     ///
-    /// Most kinds match their core `RulesConfig` default. The deliberate
-    /// divergences are `circular-dependency` and the `boundary-violation` family:
-    /// core default ERROR, but the LSP softens them to WARNING. DECIDED
-    /// 2026-06-15: keep them editor-softer (WARNING) while CI still gates them at
-    /// error, because both can be numerous and appear mid-refactor, so a red
-    /// squiggle per occurrence would be noisy (unlike the rare, always-real
-    /// `route-collision` / `dynamic-segment-name-conflict`, which DO render
-    /// ERROR). Pinned here so the divergence is a deliberate, reviewed value
-    /// rather than silent drift.
+    /// Editor hints for unused code and warnings for cycles keep the
+    /// diagnostic level separate from the exit status of the CLI.
     #[expect(
         clippy::too_many_lines,
         reason = "intentionally builds one finding per dead-code kind so each emitted severity is asserted against the explicit table; see #444 sibling gate"
@@ -945,7 +945,7 @@ mod severity_gate {
             ),
             (
                 "unresolved-import",
-                S::ERROR,
+                S::WARNING,
                 Box::new(|root, r| {
                     r.unresolved_imports.push(
                         fallow_api::editor_results::UnresolvedImportFinding::with_actions(
@@ -1082,11 +1082,6 @@ mod severity_gate {
                 }),
             ),
             (
-                // INTENTIONAL editor-softer deviation from the core ERROR
-                // default (`RulesConfig::default().circular_dependencies ==
-                // Severity::Error`). The LSP softens a cycle to a WARNING
-                // squiggle. FLAGGED in the agent report for a follow-up
-                // decision; pinned here so the value is deliberate.
                 "circular-dependency",
                 S::WARNING,
                 Box::new(|root, r| {
@@ -1148,10 +1143,6 @@ mod severity_gate {
                 }),
             ),
             (
-                // INTENTIONAL editor-softer deviation from the core ERROR
-                // default (`RulesConfig::default().boundary_violation ==
-                // Severity::Error`). FLAGGED in the agent report for a follow-up
-                // decision; pinned here so the value is deliberate.
                 "boundary-violation",
                 S::WARNING,
                 Box::new(|root, r| {
@@ -1295,7 +1286,7 @@ mod severity_gate {
             ),
             (
                 "unresolved-catalog-reference",
-                S::ERROR,
+                S::WARNING,
                 Box::new(|root, r| {
                     r.unresolved_catalog_references.push(
                         fallow_api::editor_results::UnresolvedCatalogReferenceFinding::with_actions(
@@ -1334,7 +1325,7 @@ mod severity_gate {
             ),
             (
                 "misconfigured-dependency-override",
-                S::ERROR,
+                S::WARNING,
                 Box::new(|root, r| {
                     r.misconfigured_dependency_overrides.push(
                         fallow_api::editor_results::MisconfiguredDependencyOverrideFinding::with_actions(
@@ -1630,9 +1621,8 @@ mod severity_gate {
                 }),
             ),
             (
-                // ERROR, cross-checked against core below.
                 "route-collision",
-                S::ERROR,
+                S::WARNING,
                 Box::new(|root, r| {
                     r.route_collisions.push(
                         fallow_api::editor_results::RouteCollisionFinding::with_actions(
@@ -1715,9 +1705,8 @@ mod severity_gate {
                 }),
             ),
             (
-                // ERROR, cross-checked against core below.
                 "dynamic-segment-name-conflict",
-                S::ERROR,
+                S::WARNING,
                 Box::new(|root, r| {
                     r.dynamic_segment_name_conflicts.push(
                         fallow_api::editor_results::DynamicSegmentNameConflictFinding::with_actions(
@@ -1758,20 +1747,13 @@ mod severity_gate {
         }
     }
 
-    /// The LSP gate must report the same severity as the core defaults for
-    /// route collisions and dynamic segment name conflicts.
     #[test]
-    fn route_and_dsc_match_core_error_default() {
+    fn warning_diagnostics_match_core_defaults() {
         let rules = RulesConfig::default();
-        assert_eq!(
-            rules.route_collision,
-            Severity::Error,
-            "core route-collision default changed; the LSP ERROR mapping must be revisited",
-        );
-        assert_eq!(
-            rules.dynamic_segment_name_conflict,
-            Severity::Error,
-            "core dynamic-segment-name-conflict default changed; the LSP ERROR mapping must be revisited",
-        );
+        assert_eq!(rules.route_collision, Severity::Warn);
+        assert_eq!(rules.dynamic_segment_name_conflict, Severity::Warn);
+        assert_eq!(rules.unresolved_imports, Severity::Warn);
+        assert_eq!(rules.unresolved_catalog_references, Severity::Warn);
+        assert_eq!(rules.misconfigured_dependency_overrides, Severity::Warn);
     }
 }

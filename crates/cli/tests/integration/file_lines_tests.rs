@@ -100,7 +100,7 @@ fn flag_reports_each_file_over_the_limit() {
     assert_eq!(finding["line"], 1);
     assert_eq!(finding["line_count"], 12);
     assert_eq!(finding["max_file_lines"], 10);
-    assert_eq!(finding["effective_severity"], "error");
+    assert_eq!(finding["effective_severity"], "warn");
     assert_eq!(json["summary"]["max_file_lines_threshold"], 10);
 }
 
@@ -173,7 +173,7 @@ fn override_with_functions_rejects_max_file_lines() {
 
 /// A repository with `base` on `main` and `head` committed on a `head` branch.
 fn audit_fixture(base: &[(&str, String)], head: &[(&str, String)]) -> TempDir {
-    let config = r#"{"entry": ["src/*.js"], "health": {"maxFileLines": 20}}"#;
+    let config = r#"{"entry": ["src/*.js"], "rules": {"complexity-file-lines": "error"}, "health": {"maxFileLines": 20}}"#;
     let tmp = project(config, base);
     let dir = tmp.path();
     git(dir, &["init", "-b", "main"]);

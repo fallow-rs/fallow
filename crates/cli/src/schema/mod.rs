@@ -438,8 +438,10 @@ fn apply_source_issue_meta(bare_id: &str, m: &mut IssueTypeMeta) -> bool {
         "private-type-leak" => {
             m.note = Some("Opt-in API hygiene check; the rule defaults to off");
         }
-        "deprecated-export-in-use" => {
-            m.note = Some("Opt-in migration sweep; the rule defaults to off");
+        "unused-class-member" => {
+            m.note = Some(
+                "The default is error when type-aware analysis confirms no static references with complete reachability evidence.",
+            );
         }
         "namespace-escape" => {
             m.note = Some("Opt-in coverage check of unused exports; the rule defaults to off");
@@ -460,7 +462,7 @@ fn apply_source_issue_meta(bare_id: &str, m: &mut IssueTypeMeta) -> bool {
         | "unused-type"
         | "unresolved-import"
         | "missing-suppression-reason"
-        | "unused-class-member"
+        | "deprecated-export-in-use"
         | "unused-namespace-member"
         | "unused-protected-class-member"
         | "unused-store-member"
@@ -1301,7 +1303,6 @@ mod tests {
         opt_in_ids.dedup();
         for expected in [
             "private-type-leak",
-            "deprecated-export-in-use",
             "prop-drilling",
             "thin-wrapper",
             "duplicate-prop-shape",
