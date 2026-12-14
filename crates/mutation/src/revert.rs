@@ -36,6 +36,7 @@ use oxc_syntax::scope::ScopeFlags;
 use rustc_hash::FxHashMap;
 use serde::Serialize;
 
+use crate::collect::{Edit, EditPart};
 use crate::{FunctionRef, is_identifier_byte};
 
 /// Why a changed function has no `reverted-change` mutant.
@@ -100,7 +101,7 @@ pub struct Revert {
     /// True for a statement range, false for the expression of a concise
     /// arrow body.
     pub statement: bool,
-    pub replacement: String,
+    pub edit: Edit,
     pub function: FunctionRef,
     /// The span of the base function in the base text.
     pub base_span: (u32, u32),
@@ -317,10 +318,10 @@ pub fn reverts(
             base_paired: &base_paired,
         };
         match pair.candidate() {
-            Ok((region, statement, replacement)) => out.candidates.push(Revert {
+            Ok((region, statement, edit)) => out.candidates.push(Revert {
                 region,
                 statement,
-                replacement,
+                edit,
                 function: reference,
                 base_span: old.span,
             }),
@@ -344,7 +345,7 @@ struct Pair<'p, 's> {
 
 impl Pair<'_, '_> {
     /// The replacement of the head body, or why the pair has none.
-    fn candidate(&self) -> Result<((u32, u32), bool, String), RevertSkipReason> {
+    fn candidate(&self) -> Result<((u32, u32), bool, Edit), RevertSkipReason> {
         let (new, old) = (self.new, self.old);
         if new.arrow != old.arrow || new.is_async != old.is_async || new.generator != old.generator
         {
@@ -360,7 +361,7 @@ impl Pair<'_, '_> {
             (BodyFacts::Concise(head_expression), BodyFacts::Concise(base_expression)) => Ok((
                 *head_expression,
                 false,
-                format!("({})", self.base_text(*base_expression)),
+                self.base_edit(*base_expression, "(", ")"),
             )),
             (BodyFacts::Concise(_), BodyFacts::Block { .. }) => {
                 Err(RevertSkipReason::BodyFormChanged)
@@ -385,13 +386,13 @@ impl Pair<'_, '_> {
                         if directives != base_directives {
                             return Err(RevertSkipReason::DirectivesChanged);
                         }
-                        self.base_text(*base_region)
+                        self.base_edit(*base_region, "", "")
                     }
                     BodyFacts::Concise(expression) => {
                         if !directives.is_empty() {
                             return Err(RevertSkipReason::DirectivesChanged);
                         }
-                        format!("return ({});", self.base_text(*expression))
+                        self.base_edit(*expression, "return (", ");")
                     }
                 };
                 Ok((*region, true, replacement))
@@ -402,8 +403,9 @@ impl Pair<'_, '_> {
     /// The base text of `range` with the head text of each paired inner
     /// function, so that the candidate reverts only the own change of the
     /// function.
-    fn base_text(&self, range: (u32, u32)) -> String {
-        let mut text = String::new();
+    fn base_edit(&self, range: (u32, u32), prefix: &'static str, suffix: &'static str) -> Edit {
+        let mut parts = Vec::new();
+        let mut text = prefix.to_owned();
         let mut cursor = range.0;
         for index in self.base.paired_inner(self.old, self.base_paired) {
             let inner = &self.base.functions[index];
@@ -419,11 +421,14 @@ impl Pair<'_, '_> {
                 continue;
             };
             text.push_str(slice(self.base.source, (cursor, inner.span.0)));
-            text.push_str(slice(self.head.source, head_inner.span));
+            parts.push(EditPart::Text(std::mem::take(&mut text).into()));
+            parts.push(EditPart::Source(head_inner.span));
             cursor = inner.span.1;
         }
         text.push_str(slice(self.base.source, (cursor, range.1)));
-        text
+        text.push_str(suffix);
+        parts.push(EditPart::Text(text.into()));
+        Edit(parts)
     }
 }
 

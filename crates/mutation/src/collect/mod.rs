@@ -58,16 +58,31 @@ use crate::replacements::{
 use crate::{FunctionRef, MutantChange, Operator, is_identifier_byte};
 
 mod compile_time;
+mod edit;
+#[cfg(test)]
+mod edit_tests;
 mod filtered_lookups;
 mod opt_in;
 
 use compile_time::CompileTimeCalls;
 use filtered_lookups::{FILTER_BOOLEAN, FilteredLookups};
 
+/// One part of a mutation before token padding and statement guards.
+pub enum EditPart {
+    /// An operator, a constant or a derived literal such as a mutated regex.
+    Text(std::borrow::Cow<'static, str>),
+    /// A byte range in the original text.
+    Source((u32, u32)),
+}
+
+/// The ordered parts of a mutation.
+pub struct Edit(pub Vec<EditPart>);
+
 /// One candidate mutant: replace `region` with `replacement`.
 pub struct Candidate {
     pub operator: Operator,
     pub region: (u32, u32),
+    pub edit: Edit,
     pub replacement: String,
     pub change: MutantChange,
     /// True for a string literal inside a structured logger call or a pure
@@ -823,31 +838,15 @@ impl Collector<'_> {
         site: Span,
         operator: Operator,
         region: (u32, u32),
-        replacement: String,
+        edit: impl Into<Edit>,
         change: MutantChange,
     ) {
-        self.add_site(
-            site,
-            false,
-            Candidate {
-                operator,
-                region,
-                replacement,
-                change,
-                in_logger_call: false,
-            },
-        );
+        let candidate = Candidate::new(self.source, operator, region, edit, change);
+        self.add_site(site, false, candidate);
     }
 
-    fn add_site(&mut self, site: Span, statement: bool, candidate: Candidate) {
-        let Candidate {
-            operator,
-            region,
-            replacement,
-            change,
-            in_logger_call,
-        } = candidate;
-        let replacement = self.separate(region, replacement);
+    fn add_site(&mut self, site: Span, statement: bool, mut candidate: Candidate) {
+        candidate.replacement = self.separate(candidate.region, candidate.replacement);
         let anchor = self
             .frames
             .last()
@@ -863,35 +862,7 @@ impl Collector<'_> {
                 function,
             })
             .candidates
-            .push(Candidate {
-                operator,
-                region,
-                replacement,
-                change,
-                in_logger_call,
-            });
-    }
-
-    /// Adds a space after `operator` when the next byte would merge with it
-    /// into another token, for example `a+-b` to `a- -b`.
-    fn pad_operator(&self, operator: &str, end: u32) -> String {
-        match self.byte(end) {
-            Some(b'+' | b'-' | b'/' | b'*') => format!("{operator} "),
-            _ => operator.to_owned(),
-        }
-    }
-
-    /// The replacement for a removed prefix token: a space when the removal
-    /// would join two identifier characters, for example `return!a`.
-    fn removal_text(&self, start: u32, end: u32) -> String {
-        let before = start.checked_sub(1).and_then(|offset| self.byte(offset));
-        let after = self.byte(end);
-        match (before, after) {
-            (Some(left), Some(right)) if is_identifier_byte(left) && is_identifier_byte(right) => {
-                " ".to_owned()
-            }
-            _ => String::new(),
-        }
+            .push(candidate);
     }
 
     /// Adds the `true` and `false` mutants of a branch or loop test.
@@ -921,7 +892,7 @@ impl Collector<'_> {
                 span,
                 Operator::NegateCondition,
                 region,
-                value.to_owned(),
+                value,
                 MutantChange::new(MutantChange::CONDITION, value),
             );
         }
@@ -944,7 +915,7 @@ impl Collector<'_> {
                     inner.span(),
                     Operator::NegateCondition,
                     pair(inner.span()),
-                    value.to_owned(),
+                    value,
                     MutantChange::new(MutantChange::CONDITION, value),
                 );
             }
@@ -1006,7 +977,7 @@ impl Collector<'_> {
             Span::new(offset, offset),
             Operator::NegateCondition,
             (offset, offset),
-            "false".to_owned(),
+            "false",
             MutantChange::new(MutantChange::CONDITION, "false"),
         );
     }
@@ -1216,7 +1187,7 @@ impl Collector<'_> {
             call.span,
             Operator::RemovedChainLink,
             (start, call.span.end),
-            String::new(),
+            Edit::keep((call.span.start, start)),
             MutantChange::new(MutantChange::CALL, ""),
         );
     }
@@ -1226,32 +1197,22 @@ impl Collector<'_> {
     /// `a+-b` becomes `a+ +b`.
     fn swap_sign(&mut self, it: &UnaryExpression<'_>, swap: &'static str) {
         let region = (it.span.start, it.span.start + 1);
-        let sign = swap.as_bytes()[0];
-        let before = region.0.checked_sub(1).and_then(|offset| self.byte(offset));
-        let mut replacement = String::new();
-        if before == Some(sign) {
-            replacement.push(' ');
-        }
-        replacement.push_str(swap);
-        if self.byte(region.1) == Some(sign) {
-            replacement.push(' ');
-        }
-        self.add(
-            it.span,
+        let mut candidate = Candidate::new(
+            self.source,
             Operator::UnaryOperator,
             region,
-            replacement,
+            swap,
             MutantChange::new(it.operator.as_str(), swap),
         );
-    }
-
-    fn logical_operand(&self, operand: &Expression<'_>) -> String {
-        let text = self.text(operand.span().start, operand.span().end);
-        if matches!(operand, Expression::LogicalExpression(_)) {
-            format!("({text})")
-        } else {
-            text.to_owned()
+        let sign = swap.as_bytes()[0];
+        let before = region.0.checked_sub(1).and_then(|offset| self.byte(offset));
+        if before == Some(sign) {
+            candidate.replacement.insert(0, ' ');
         }
+        if self.byte(region.1) == Some(sign) {
+            candidate.replacement.push(' ');
+        }
+        self.add_site(it.span, false, candidate);
     }
 }
 
@@ -1300,7 +1261,7 @@ impl<'a> Visit<'a> for Collector<'_> {
                 span,
                 Operator::ReturnValue,
                 pair(span),
-                "undefined".to_owned(),
+                "undefined",
                 MutantChange::new(MutantChange::EXPRESSION, "undefined"),
             );
         }
@@ -1379,17 +1340,15 @@ impl<'a> Visit<'a> for Collector<'_> {
         self.cover_call(expression);
         if Self::removable_call(expression) {
             let span = expression.span();
-            self.add_site(
-                span,
-                false,
-                Candidate {
-                    operator: Operator::RemovedCall,
-                    region: pair(span),
-                    replacement: "void 0".to_owned(),
-                    change: MutantChange::new(MutantChange::CALL, "void 0"),
-                    in_logger_call: Self::is_pure_structured_logger_statement(expression),
-                },
+            let mut candidate = Candidate::new(
+                self.source,
+                Operator::RemovedCall,
+                pair(span),
+                "void 0",
+                MutantChange::new(MutantChange::CALL, "void 0"),
             );
+            candidate.in_logger_call = Self::is_pure_structured_logger_statement(expression);
+            self.add_site(span, false, candidate);
         }
         self.visit_expression(expression);
     }
@@ -1410,7 +1369,7 @@ impl<'a> Visit<'a> for Collector<'_> {
                     span,
                     Operator::ReturnValue,
                     pair(span),
-                    "undefined".to_owned(),
+                    "undefined",
                     MutantChange::new(MutantChange::EXPRESSION, "undefined"),
                 );
             }
@@ -1466,14 +1425,18 @@ impl<'a> Visit<'a> for Collector<'_> {
                 && !is_text_operand(&it.left)
                 && !is_text_operand(&it.right)
             {
-                let padded = self.pad_operator(replacement, end);
-                self.add(
-                    it.span,
+                let mut candidate = Candidate::new(
+                    self.source,
                     Operator::ArithmeticOperator,
                     (start, end),
-                    padded,
+                    replacement,
                     MutantChange::new(operator.as_str(), replacement),
                 );
+                // A space keeps the next token separate in `a+-b` to `a- -b`.
+                if matches!(self.byte(end), Some(b'+' | b'-' | b'/' | b'*')) {
+                    candidate.replacement.push(' ');
+                }
+                self.add_site(it.span, false, candidate);
             }
             if let Some((operators, constants)) = relational_replacements(operator) {
                 let equivalent = self.equivalent_replacement(it);
@@ -1490,7 +1453,7 @@ impl<'a> Visit<'a> for Collector<'_> {
                         it.span,
                         Operator::RelationalOperator,
                         pair(it.span),
-                        (*constant).to_owned(),
+                        *constant,
                         MutantChange::new(MutantChange::EXPRESSION, constant),
                     );
                 }
@@ -1501,16 +1464,18 @@ impl<'a> Visit<'a> for Collector<'_> {
                     }
                     let change = MutantChange::new(operator.as_str(), replacement);
                     if operand && lowers_precedence(operator, replacement) {
-                        let text = format!(
-                            "({}{replacement}{})",
-                            self.text(it.span.start, start),
-                            self.text(end, it.span.end),
-                        );
+                        let edit = Edit(vec![
+                            EditPart::Text("(".into()),
+                            EditPart::Source((it.span.start, start)),
+                            EditPart::Text((*replacement).into()),
+                            EditPart::Source((end, it.span.end)),
+                            EditPart::Text(")".into()),
+                        ]);
                         self.add(
                             it.span,
                             Operator::RelationalOperator,
                             pair(it.span),
-                            text,
+                            edit,
                             change,
                         );
                     } else {
@@ -1518,7 +1483,7 @@ impl<'a> Visit<'a> for Collector<'_> {
                             it.span,
                             Operator::RelationalOperator,
                             (start, end),
-                            (*replacement).to_owned(),
+                            *replacement,
                             change,
                         );
                     }
@@ -1555,19 +1520,12 @@ impl<'a> Visit<'a> for Collector<'_> {
             }
             let operand = self.logical_operands.contains(&pair(it.span));
             if left_nested || right_nested || operand {
-                let text = format!(
-                    "{}{}{replacement}{}{}",
-                    self.logical_operand(&it.left),
-                    self.text(it.left.span().end, start),
-                    self.text(end, it.right.span().start),
-                    self.logical_operand(&it.right),
-                );
-                let text = if operand { format!("({text})") } else { text };
+                let edit = Edit::logical(it, (start, end), replacement, operand);
                 self.add(
                     it.span,
                     Operator::LogicalOperator,
                     pair(it.span),
-                    text,
+                    edit,
                     change,
                 );
             } else {
@@ -1575,7 +1533,7 @@ impl<'a> Visit<'a> for Collector<'_> {
                     it.span,
                     Operator::LogicalOperator,
                     (start, end),
-                    replacement.to_owned(),
+                    replacement,
                     change,
                 );
             }
@@ -1619,25 +1577,35 @@ impl<'a> Visit<'a> for Collector<'_> {
             {
                 // Without the operator, `!function () {}()` would start with
                 // `function` and parse as a declaration.
-                let argument = it.argument.span();
-                let replacement = format!("({})", self.text(argument.start, argument.end));
+                let edit = Edit(vec![
+                    EditPart::Text("(".into()),
+                    EditPart::Source(pair(it.argument.span())),
+                    EditPart::Text(")".into()),
+                ]);
                 self.add(
                     it.span,
                     Operator::UnaryOperator,
                     pair(it.span),
-                    replacement,
+                    edit,
                     change,
                 );
             } else {
                 let region = (it.span.start, it.span.start + 1);
-                let replacement = self.removal_text(region.0, region.1);
-                self.add(
-                    it.span,
+                let mut candidate = Candidate::new(
+                    self.source,
                     Operator::UnaryOperator,
                     region,
-                    replacement,
+                    Edit::keep((region.1, it.span.end)),
                     change,
                 );
+                // Keep the keyword separate from the operand in `return!a`.
+                let before = region.0.checked_sub(1).and_then(|offset| self.byte(offset));
+                if before.is_some_and(is_identifier_byte)
+                    && self.byte(region.1).is_some_and(is_identifier_byte)
+                {
+                    candidate.replacement.push(' ');
+                }
+                self.add_site(it.span, false, candidate);
             }
         }
         walk::walk_unary_expression(self, it);
@@ -1658,18 +1626,17 @@ impl<'a> Visit<'a> for Collector<'_> {
         }
         let before = region.0.checked_sub(1).and_then(|offset| self.byte(offset));
         let change = MutantChange::new(text, replacement);
-        let replacement = if it.prefix && matches!(before, Some(b'+' | b'-')) {
-            format!(" {replacement}")
-        } else {
-            replacement.to_owned()
-        };
-        self.add(
-            it.span,
+        let mut candidate = Candidate::new(
+            self.source,
             Operator::UpdateOperator,
             region,
             replacement,
             change,
         );
+        if it.prefix && matches!(before, Some(b'+' | b'-')) {
+            candidate.replacement.insert(0, ' ');
+        }
+        self.add_site(it.span, false, candidate);
     }
 
     fn visit_assignment_expression(&mut self, it: &AssignmentExpression<'a>) {
@@ -1691,7 +1658,7 @@ impl<'a> Visit<'a> for Collector<'_> {
                 it.span,
                 operator,
                 region,
-                replacement.to_owned(),
+                replacement,
                 MutantChange::new(token, replacement),
             );
         }
@@ -1710,13 +1677,18 @@ impl<'a> Visit<'a> for Collector<'_> {
             links.sort_unstable();
             for (offset, replacement) in links {
                 let region = (offset, offset + 2);
-                self.add(
-                    it.span,
+                let token = replacement.trim_start();
+                let mut candidate = Candidate::new(
+                    self.source,
                     Operator::OptionalChaining,
                     region,
-                    replacement.to_owned(),
-                    MutantChange::new("?.", replacement.trim_start()),
+                    token,
+                    MutantChange::new("?.", token),
                 );
+                if replacement.starts_with(' ') {
+                    candidate.replacement.insert(0, ' ');
+                }
+                self.add_site(it.span, false, candidate);
             }
         }
         walk::walk_chain_expression(self, it);
@@ -1802,7 +1774,7 @@ impl<'a> Visit<'a> for Collector<'_> {
             it.span,
             Operator::BooleanLiteral,
             pair(it.span),
-            replacement.to_owned(),
+            replacement,
             MutantChange::new(original, replacement),
         );
     }
@@ -1821,17 +1793,15 @@ impl<'a> Visit<'a> for Collector<'_> {
         } else {
             (empty, MutantChange::new(MutantChange::STRING, empty))
         };
-        self.add_site(
-            it.span,
-            false,
-            Candidate {
-                operator: Operator::StringLiteral,
-                region: pair(it.span),
-                replacement: replacement.to_owned(),
-                change,
-                in_logger_call: self.logger_call_depth > 0,
-            },
+        let mut candidate = Candidate::new(
+            self.source,
+            Operator::StringLiteral,
+            pair(it.span),
+            replacement,
+            change,
         );
+        candidate.in_logger_call = self.logger_call_depth > 0;
+        self.add_site(it.span, false, candidate);
     }
 
     fn visit_reg_exp_literal(&mut self, it: &RegExpLiteral<'a>) {
@@ -1852,17 +1822,15 @@ impl<'a> Visit<'a> for Collector<'_> {
         } else {
             ("``", MutantChange::new(MutantChange::TEMPLATE, "``"))
         };
-        self.add_site(
-            it.span,
-            false,
-            Candidate {
-                operator: Operator::StringLiteral,
-                region: pair(it.span),
-                replacement: replacement.to_owned(),
-                change,
-                in_logger_call: self.logger_call_depth > 0,
-            },
+        let mut candidate = Candidate::new(
+            self.source,
+            Operator::StringLiteral,
+            pair(it.span),
+            replacement,
+            change,
         );
+        candidate.in_logger_call = self.logger_call_depth > 0;
+        self.add_site(it.span, false, candidate);
         walk::walk_template_literal(self, it);
     }
 
