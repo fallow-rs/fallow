@@ -3,14 +3,13 @@
 
 use std::path::Path;
 
-use fallow_types::extract::ImportedName;
 use fallow_types::trace::{ExportReference, NamespacedExportReferences};
 use rustc_hash::FxHashSet;
 
 use super::trace_impl::{
     format_reference_kind, reference_to_export_reference, relative_module_path,
 };
-use crate::graph::{ExportNamespace, ModuleGraph, ReferenceKind};
+use crate::graph::{ExportNamespace, ImportedNameRef, ModuleGraph, ReferenceKind};
 use crate::search_visibility::{SearchCheck, SearchTarget, SourceCache};
 
 /// Reachable files that import the implicit default export of a component
@@ -39,13 +38,12 @@ pub(super) fn implicit_default_references(
                 .outgoing_symbol_edges(importer)
                 .filter(|(target, _)| *target == file_id)
                 .flat_map(|(_, symbols)| symbols.iter())
-                .find_map(|symbol| match &symbol.imported_name {
-                    ImportedName::Default => Some(ReferenceKind::DefaultImport),
-                    ImportedName::Named(name) if name == "default" => {
+                .find_map(|symbol| match symbol.imported_name {
+                    ImportedNameRef::Default | ImportedNameRef::Named("default") => {
                         Some(ReferenceKind::DefaultImport)
                     }
-                    ImportedName::Namespace => Some(ReferenceKind::NamespaceImport),
-                    ImportedName::Named(_) | ImportedName::SideEffect => None,
+                    ImportedNameRef::Namespace => Some(ReferenceKind::NamespaceImport),
+                    ImportedNameRef::Named(_) | ImportedNameRef::SideEffect => None,
                 })?;
             Some(ExportReference::new(
                 relative_module_path(&module.path, root),

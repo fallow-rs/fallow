@@ -4,7 +4,7 @@ use fallow_types::discover::{DiscoveredFile, EntryPoint, EntryPointSource, FileI
 use fallow_types::extract::{ExportName, ImportInfo, ImportedName, VisibilityTag};
 use std::path::PathBuf;
 
-fn build_simple_graph() -> ModuleGraph {
+pub(super) fn build_simple_graph() -> ModuleGraph {
     let files = vec![
         DiscoveredFile {
             id: FileId(0),

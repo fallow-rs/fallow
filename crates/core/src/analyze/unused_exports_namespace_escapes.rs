@@ -23,9 +23,10 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::discover::FileId;
 use crate::graph::types::{ReferenceKind, SymbolReference};
-use fallow_types::extract::ImportedName;
 
-use crate::graph::{ExportSymbol, ModuleGraph, ModuleNode, NamespaceEscape, NamespaceEscapeReason};
+use crate::graph::{
+    ExportSymbol, ImportedNameRef, ModuleGraph, ModuleNode, NamespaceEscape, NamespaceEscapeReason,
+};
 use rayon::prelude::*;
 
 use super::{
@@ -448,8 +449,8 @@ fn named_imports_from(graph: &ModuleGraph, importer: FileId, barrel: FileId) -> 
         .outgoing_symbol_edges(importer)
         .filter(|(target, _)| *target == barrel)
         .flat_map(|(_, symbols)| symbols)
-        .filter_map(|symbol| match &symbol.imported_name {
-            ImportedName::Named(imported) => Some(imported.clone()),
+        .filter_map(|symbol| match symbol.imported_name {
+            ImportedNameRef::Named(imported) => Some(imported.to_owned()),
             _ => None,
         })
         .collect()

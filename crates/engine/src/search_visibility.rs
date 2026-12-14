@@ -10,11 +10,11 @@
 use std::path::Path;
 
 use fallow_types::discover::FileId;
-use fallow_types::extract::{ExportName, ImportedName};
+use fallow_types::extract::ExportName;
 use fallow_types::trace::{SearchGapReason, SearchVisibility};
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use crate::graph::{ExportNamespace, ModuleGraph, ReferenceKind, SymbolReference};
+use crate::graph::{ExportNamespace, ImportedNameRef, ModuleGraph, ReferenceKind, SymbolReference};
 
 /// The result of the literal-search check for one consumer.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -265,21 +265,23 @@ impl SearchTarget {
                 .iter()
                 .filter(|symbol| span.is_none_or(|span| symbol.import_span == span))
             {
-                match &symbol.imported_name {
-                    ImportedName::Named(imported) if names.contains(imported) => {
+                match symbol.imported_name {
+                    ImportedNameRef::Named(imported)
+                        if names.iter().any(|name| name == imported) =>
+                    {
                         return Some(Binding::Named {
                             imported,
-                            local: &symbol.local_name,
+                            local: symbol.local_name,
                         });
                     }
-                    ImportedName::Default if names.iter().any(|name| name == "default") => {
+                    ImportedNameRef::Default if names.iter().any(|name| name == "default") => {
                         return Some(Binding::Default {
-                            local: &symbol.local_name,
+                            local: symbol.local_name,
                         });
                     }
-                    ImportedName::Namespace => {
+                    ImportedNameRef::Namespace => {
                         namespace_binding.get_or_insert(Binding::Namespace {
-                            local: &symbol.local_name,
+                            local: symbol.local_name,
                         });
                     }
                     _ => {}

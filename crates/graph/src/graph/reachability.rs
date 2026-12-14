@@ -282,8 +282,8 @@ impl ProfileWorklist {
                 else {
                     continue;
                 };
-                let edge_is_esm_only = edge.symbols.iter().all(|symbol| {
-                    !matches!(symbol.mechanism, ModuleLoadMechanism::CommonJsRequire)
+                let edge_is_esm_only = edge.symbols.bindings.iter().all(|symbol| {
+                    !matches!(symbol.mechanism(), ModuleLoadMechanism::CommonJsRequire)
                 });
                 let edge_mask = if edge_is_esm_only {
                     self.masked_profiles.get(&edge.target)

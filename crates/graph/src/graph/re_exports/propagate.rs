@@ -20,7 +20,7 @@ use crate::graph::types::{
     ExportSymbol, ModuleNode, ReferenceKind, ReferencePathInterner, RoutedReference,
     RoutedReferenceKey, SymbolReference,
 };
-use crate::graph::{EdgeRef, EdgeTable, ImportedName};
+use crate::graph::{EdgeRef, EdgeTable, ImportedNameRef};
 use crate::resolve::ResolvedModule;
 
 #[cfg(test)]
@@ -110,23 +110,23 @@ pub(in crate::graph) type NamedStarRefCache = FxHashMap<FileId, BarrelNamedStarR
 
 impl BarrelNamedStarRefs {
     fn build(
-        named_refs: Vec<(String, RoutedReference)>,
+        named_refs: Vec<(&str, RoutedReference)>,
         effective_exports: &EffectiveExportIndex,
     ) -> Self {
         let mut refs = Self::default();
         for (name, reference) in named_refs {
-            if let Some(&group) = refs.by_name.get(&name) {
+            if let Some(&group) = refs.by_name.get(name) {
                 refs.groups[group].1.push(reference);
                 continue;
             }
             let group = refs.groups.len();
-            let id = effective_exports.name_id(&name);
+            let id = effective_exports.name_id(name);
             if let Some(id) = id {
                 refs.by_id.insert(id, group);
             }
-            refs.by_name.insert(name.clone(), group);
+            refs.by_name.insert(name.to_owned(), group);
             refs.ids.push(id);
-            refs.groups.push((name, vec![reference]));
+            refs.groups.push((name.to_owned(), vec![reference]));
         }
         refs
     }
@@ -333,14 +333,14 @@ fn star_refs_for_source(
     refs_by_name
 }
 
-fn named_star_refs_for_barrel(
-    edges: &EdgeTable,
+fn named_star_refs_for_barrel<'a>(
+    edges: &'a EdgeTable,
     edges_by_target: &FxHashMap<FileId, Vec<usize>>,
     binding_usage: &ImportBindingUsageIndex,
     effective_exports: &EffectiveExportIndex,
     barrel_file_id: FileId,
     reference_paths: &mut ReferencePathInterner,
-) -> Vec<(String, RoutedReference)> {
+) -> Vec<(&'a str, RoutedReference)> {
     edges_by_target
         .get(&barrel_file_id)
         .map(|indices| {
@@ -359,25 +359,25 @@ fn named_star_refs_for_barrel(
         .unwrap_or_default()
 }
 
-fn named_refs_for_edge(
-    edge: &EdgeRef<'_>,
+fn named_refs_for_edge<'a>(
+    edge: &EdgeRef<'a>,
     binding_usage: &ImportBindingUsageIndex,
     effective_exports: &EffectiveExportIndex,
     reference_paths: &mut ReferencePathInterner,
-) -> Vec<(String, RoutedReference)> {
+) -> Vec<(&'a str, RoutedReference)> {
     let mut references = Vec::new();
     for symbol in edge.symbols {
-        let ImportedName::Named(name) = &symbol.imported_name else {
+        let ImportedNameRef::Named(name) = symbol.imported_name else {
             continue;
         };
         if name == "default" {
             continue;
         }
 
-        let uses_type = symbol.is_type_only
-            || binding_usage.has_type_usage(edge.source, symbol.local_name.as_str());
-        let uses_value = !symbol.is_type_only
-            && binding_usage.has_value_usage(edge.source, symbol.local_name.as_str());
+        let uses_type =
+            symbol.is_type_only || binding_usage.has_type_usage(edge.source, symbol.local_name);
+        let uses_value =
+            !symbol.is_type_only && binding_usage.has_value_usage(edge.source, symbol.local_name);
         // A binding with no recorded usage keeps the value-space fallback unless
         // the name exists only as a type on the barrel, in which case the value
         // guess would attach nothing and drop the type export's only reference.
@@ -391,7 +391,7 @@ fn named_refs_for_edge(
         let path = reference_paths.direct(edge.target, symbol.mechanism);
         for &namespace in namespaces {
             references.push((
-                name.clone(),
+                name,
                 RoutedReference {
                     reference: SymbolReference {
                         from_file: edge.source,

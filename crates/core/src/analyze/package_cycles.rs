@@ -28,14 +28,13 @@ use std::path::{Path, PathBuf};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use fallow_config::WorkspaceInfo;
-use fallow_types::extract::ImportedName;
 use fallow_types::output_dead_code::PackageCycleFinding;
 use fallow_types::results::{PackageCycle, PackageCycleEdge};
 
 use super::predicates::{TestImporters, is_config_file};
 use super::{LineOffsetsMap, byte_offset_to_line_col};
 use crate::discover::FileId;
-use crate::graph::{ImportedSymbol, ModuleGraph};
+use crate::graph::{EdgeSymbols, ImportedNameRef, ModuleGraph};
 use crate::resolve::{ResolvedModule, ResolvedReExport};
 use crate::suppress::{IssueKind, SuppressionContext};
 
@@ -350,7 +349,7 @@ struct EdgeStatement {
 /// matching re-export becomes one statement without a span.
 fn edge_statements(
     target: FileId,
-    symbols: &[ImportedSymbol],
+    symbols: EdgeSymbols<'_>,
     re_exports: &[ResolvedReExport],
 ) -> Vec<EdgeStatement> {
     let mut statements: Vec<EdgeStatement> = Vec::new();
@@ -370,7 +369,7 @@ fn edge_statements(
         let span = symbol.import_span;
         if span.end > span.start {
             add(Some(span.start), symbol.is_type_only);
-        } else if matches!(symbol.imported_name, ImportedName::SideEffect) {
+        } else if matches!(symbol.imported_name, ImportedNameRef::SideEffect) {
             unspanned_side_effects.push(symbol.is_type_only);
         } else {
             add(None, symbol.is_type_only);

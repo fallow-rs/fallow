@@ -3,11 +3,11 @@
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use fallow_config::ResolvedConfig;
-use fallow_types::extract::{ExportName, ImportedName, ModuleInfo};
+use fallow_types::extract::{ExportName, ModuleInfo};
 use fallow_types::trace::{SignatureBackedType, SignatureBacking, SignatureBackingReason};
 
 use crate::discover::FileId;
-use crate::graph::{ExportNamespace, ModuleGraph};
+use crate::graph::{ExportNamespace, ImportedNameRef, ModuleGraph};
 use crate::results::UnusedExport;
 
 /// Sorted Effect schema export names per file, or `None` when
@@ -131,16 +131,16 @@ fn forward_candidates(graph: &ModuleGraph, module: &ModuleInfo) -> Vec<ForwardCa
             .iter()
             .filter(|symbol| !symbol.is_type_only && !symbol.local_name.is_empty())
         {
-            let imported = match &symbol.imported_name {
-                ImportedName::Named(name) => name.as_str(),
-                ImportedName::Default => "default",
-                ImportedName::Namespace => {
-                    namespaces.insert(symbol.local_name.as_str(), target);
+            let imported = match symbol.imported_name {
+                ImportedNameRef::Named(name) => name,
+                ImportedNameRef::Default => "default",
+                ImportedNameRef::Namespace => {
+                    namespaces.insert(symbol.local_name, target);
                     continue;
                 }
-                ImportedName::SideEffect => continue,
+                ImportedNameRef::SideEffect => continue,
             };
-            imports.insert(symbol.local_name.as_str(), (target, imported));
+            imports.insert(symbol.local_name, (target, imported));
         }
     }
     let candidate = |export_name: String, local: &str, link: Link| {

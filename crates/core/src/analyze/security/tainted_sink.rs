@@ -975,7 +975,7 @@ fn calls_imported_inert_function(
         .filter(|(_, symbols)| {
             symbols.iter().any(|symbol| {
                 symbol.local_name == local
-                    && symbol.imported_name == import.imported_name
+                    && symbol.imported_name == (&import.imported_name).into()
                     && !symbol.is_type_only
             })
         })

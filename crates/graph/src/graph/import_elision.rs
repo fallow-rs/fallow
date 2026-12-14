@@ -15,11 +15,13 @@
 use std::path::Path;
 
 use fallow_types::discover::FileId;
-use fallow_types::extract::{ImportLoadKind, ImportedName, ModuleLoadMechanism, SemanticFact};
+use fallow_types::extract::{ImportLoadKind, ModuleLoadMechanism, SemanticFact};
 use rustc_hash::FxHashSet;
 
 use super::types::ModuleNode;
-use super::{EffectiveExportResolution, ExportNamespace, ImportedSymbol, ModuleGraph};
+use super::{
+    EffectiveExportResolution, ExportNamespace, ImportedNameRef, ImportedSymbolRef, ModuleGraph,
+};
 
 /// The file extensions of the modules that TypeScript compiles.
 const TYPESCRIPT_EXTENSIONS: [&str; 4] = ["ts", "tsx", "mts", "cts"];
@@ -224,7 +226,7 @@ impl ModuleGraph {
     pub(super) fn is_removed_import(
         &self,
         target: FileId,
-        symbol: &ImportedSymbol,
+        symbol: &ImportedSymbolRef<'_>,
         importer: &ModuleNode,
         elision: ImportElision,
     ) -> bool {
@@ -235,10 +237,10 @@ impl ModuleGraph {
         {
             return false;
         }
-        let name = match &symbol.imported_name {
-            ImportedName::Named(name) => name.as_str(),
-            ImportedName::Default => "default",
-            ImportedName::Namespace | ImportedName::SideEffect => return false,
+        let name = match symbol.imported_name {
+            ImportedNameRef::Named(name) => name,
+            ImportedNameRef::Default => "default",
+            ImportedNameRef::Namespace | ImportedNameRef::SideEffect => return false,
         };
         if self.names_only_a_type(target, name) {
             return true;

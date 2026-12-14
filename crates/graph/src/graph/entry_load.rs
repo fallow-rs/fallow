@@ -18,7 +18,7 @@ use fallow_types::discover::FileId;
 use fixedbitset::FixedBitSet;
 use rustc_hash::FxHashMap;
 
-use super::{ImportedSymbol, ModuleGraph, is_declaration_file_path};
+use super::{ModuleGraph, is_declaration_file_path};
 use fallow_types::extract::ImportLoadKind;
 
 /// The modules that one entry reaches, split by when they load.
@@ -63,19 +63,16 @@ impl ModuleGraph {
         if entry.0 as usize >= self.modules.len() {
             return EntryLoadClosure::default();
         }
-        let eager = self.symbol_closure(&[entry], ImportedSymbol::is_eager_value);
+        let eager = self.symbol_closure(&[entry], ImportLoadKind::is_eager);
         let eager_ids = set_members(&eager);
         // A macro import runs its target only in the bundler, so no closure
         // follows it.
-        let same_thread = self.symbol_closure(&eager_ids, |symbol| {
-            !symbol.is_type_only
-                && symbol.loads_target()
-                && symbol.load_kind().runs_at_runtime()
-                && symbol.load_kind() != ImportLoadKind::OutOfThread
+        let same_thread = self.symbol_closure(&eager_ids, |kind| {
+            kind.loads_target() && kind.runs_at_runtime() && kind != ImportLoadKind::OutOfThread
         });
         let same_thread_ids = set_members(&same_thread);
-        let everything = self.symbol_closure(&same_thread_ids, |symbol| {
-            !symbol.is_type_only && symbol.loads_target() && symbol.load_kind().runs_at_runtime()
+        let everything = self.symbol_closure(&same_thread_ids, |kind| {
+            kind.loads_target() && kind.runs_at_runtime()
         });
 
         let mut deferred = same_thread.clone();
@@ -98,9 +95,9 @@ impl ModuleGraph {
     pub fn runtime_loaded_modules(&self) -> Vec<FileId> {
         let mut seeds: Vec<FileId> = self.runtime_entry_points.iter().copied().collect();
         seeds.sort_unstable_by_key(|id| id.0);
-        set_members(&self.symbol_closure(&seeds, |symbol| {
-            !symbol.is_type_only && symbol.loads_target() && symbol.load_kind().runs_at_runtime()
-        }))
+        set_members(
+            &self.symbol_closure(&seeds, |kind| kind.loads_target() && kind.runs_at_runtime()),
+        )
     }
 
     /// The import edges that each keep a subtree of the eager closure eager,
@@ -164,7 +161,7 @@ impl ModuleGraph {
         imports
     }
 
-    /// Modules reachable from `seeds` over edges with at least one symbol
+    /// Modules reachable from `seeds` over edges with at least one value symbol
     /// that `follows` accepts. The seeds are part of the result.
     ///
     /// A declaration file is never a target: even a value import of one
@@ -172,7 +169,7 @@ impl ModuleGraph {
     fn symbol_closure(
         &self,
         seeds: &[FileId],
-        follows: impl Fn(&ImportedSymbol) -> bool,
+        follows: impl Fn(ImportLoadKind) -> bool,
     ) -> FixedBitSet {
         let capacity = self.modules.len();
         let mut visited = FixedBitSet::with_capacity(capacity);
@@ -190,7 +187,11 @@ impl ModuleGraph {
                 let idx = edge.target.0 as usize;
                 if idx < capacity
                     && !visited.contains(idx)
-                    && edge.symbols.iter().any(&follows)
+                    && edge
+                        .symbols
+                        .bindings
+                        .iter()
+                        .any(|s| !s.is_type_only() && follows(s.load_kind()))
                     && !is_declaration_file_path(&self.modules[idx].path)
                 {
                     visited.insert(idx);

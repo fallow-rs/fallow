@@ -14,10 +14,10 @@
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use fallow_types::extract::{ImportedName, ModuleInfo};
+use fallow_types::extract::ModuleInfo;
 
 use crate::discover::FileId;
-use crate::graph::{ExportNamespace, ModuleGraph};
+use crate::graph::{ExportNamespace, ImportedNameRef, ModuleGraph};
 
 /// For each module that declares a base class, the modules that declare a
 /// class extending it in another file.
@@ -104,10 +104,10 @@ fn base_class_files(graph: &ModuleGraph, child: FileId, super_name: &str) -> Vec
             if symbol.local_name != local {
                 continue;
             }
-            let export_name = match (&symbol.imported_name, member) {
-                (ImportedName::Named(name), None) => name.as_str(),
-                (ImportedName::Default, None) => "default",
-                (ImportedName::Namespace, Some(member)) => member,
+            let export_name = match (symbol.imported_name, member) {
+                (ImportedNameRef::Named(name), None) => name,
+                (ImportedNameRef::Default, None) => "default",
+                (ImportedNameRef::Namespace, Some(member)) => member,
                 _ => continue,
             };
             out.push(target);

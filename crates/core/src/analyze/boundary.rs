@@ -1,12 +1,11 @@
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use fallow_config::ResolvedConfig;
-use fallow_types::extract::ImportedName;
 
 use crate::discover::FileId;
 use crate::graph::{
-    EffectiveExportBinding, EffectiveExportResolution, ExportNamespace, ImportedSymbol,
-    ModuleGraph, ModuleNode,
+    EdgeSymbols, EffectiveExportBinding, EffectiveExportResolution, ExportNamespace,
+    ImportedNameRef, ModuleGraph, ModuleNode,
 };
 use crate::suppress::{IssueKind, SuppressionContext};
 use fallow_types::results::{BoundaryViolation, BoundaryViolationReason};
@@ -147,7 +146,7 @@ fn collect_node_boundary_violations(
     }
 
     let mut judged_targets: FxHashSet<FileId> = FxHashSet::default();
-    let mut barrel_edges: Vec<(FileId, &[ImportedSymbol])> = Vec::new();
+    let mut barrel_edges: Vec<(FileId, EdgeSymbols<'_>)> = Vec::new();
     // Only edges that run their target cross a boundary. A
     // `require.resolve('./x')` path or an asset loader request loads nothing.
     for summary in ctx.graph.outgoing_edge_summaries(node.file_id) {
@@ -194,7 +193,7 @@ struct BoundaryEdge {
 /// dropped, because that hop already gets its own finding.
 fn chain_origin_edges(
     node: &ModuleNode,
-    barrel_edges: &[(FileId, &[ImportedSymbol])],
+    barrel_edges: &[(FileId, EdgeSymbols<'_>)],
     zone_cache: &mut FxHashMap<FileId, Option<String>>,
     ctx: &BoundaryContext<'_>,
 ) -> Vec<BoundaryEdge> {
@@ -203,10 +202,10 @@ fn chain_origin_edges(
             .iter()
             .filter(|symbol| symbol.loads_target())
             .filter_map(move |symbol| {
-                let name = match &symbol.imported_name {
-                    ImportedName::Named(name) => name.as_str(),
-                    ImportedName::Default => "default",
-                    ImportedName::Namespace | ImportedName::SideEffect => return None,
+                let name = match symbol.imported_name {
+                    ImportedNameRef::Named(name) => name,
+                    ImportedNameRef::Default => "default",
+                    ImportedNameRef::Namespace | ImportedNameRef::SideEffect => return None,
                 };
                 Some((
                     barrel_id,

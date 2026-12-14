@@ -2,12 +2,12 @@
 
 use std::path::{Component, Path, PathBuf};
 
+use crate::graph::ImportedNameRef;
 use fallow_config::{
     PackageEntryField, PackageJson, ResolvedConfig, TsconfigOutputMap, TsconfigOutputResolution,
     WorkspaceInfo,
 };
 use fallow_types::discover::FileId;
-use fallow_types::extract::ImportedName;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use fallow_graph::resolve::{OUTPUT_DIRS, directory_index_entry, output_entry_to_source_path};
@@ -267,10 +267,10 @@ pub fn public_export_consumers_for_graph(
                 .outgoing_edge_summaries(*importer)
                 .filter(|edge| edge.target == *entry)
                 .flat_map(|edge| edge.symbols)
-                .filter_map(|symbol| match &symbol.imported_name {
-                    ImportedName::Named(name) => Some(name.as_str()),
-                    ImportedName::Default => Some("default"),
-                    ImportedName::Namespace | ImportedName::SideEffect => None,
+                .filter_map(|symbol| match symbol.imported_name {
+                    ImportedNameRef::Named(name) => Some(name),
+                    ImportedNameRef::Default => Some("default"),
+                    ImportedNameRef::Namespace | ImportedNameRef::SideEffect => None,
                 });
             for name in names {
                 let key = format!("{entry_rel}::{name}");

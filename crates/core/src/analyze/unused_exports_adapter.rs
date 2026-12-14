@@ -1,10 +1,9 @@
 //! Star re-export overlays in duplicate-export groups.
 
-use fallow_types::extract::ImportedName;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::discover::FileId;
-use crate::graph::{EffectiveExportResolution, ModuleGraph};
+use crate::graph::{EffectiveExportResolution, ImportedNameRef, ModuleGraph};
 
 use super::ExportEntry;
 
@@ -84,7 +83,7 @@ fn wrapped_group_origins<'a>(
         .filter(move |(target, symbols)| {
             star_re_exports(graph, entry.module_idx, *target)
                 && symbols.iter().any(|symbol| {
-                    matches!(&symbol.imported_name, ImportedName::Named(imported) if imported == export_name)
+                    matches!(symbol.imported_name, ImportedNameRef::Named(imported) if imported == export_name)
                         && symbol.local_name != export_name
                         && !symbol.import_span.is_empty()
                 })

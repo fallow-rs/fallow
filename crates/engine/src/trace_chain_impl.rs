@@ -13,7 +13,7 @@
 //!
 //! - **Callers (UP):** for a symbol `S` defined in module `M`, every module that
 //!   imports `S` from `M` (via [`ModuleGraph::importers_of`] + the per-edge
-//!   `ImportedSymbol` set), recursed through the importer's own binding up to
+//!   set of import bindings), recursed through the importer's own binding up to
 //!   `depth`.
 //! - **Callees (DOWN):** the import-symbol edges OUT of `M` (resolved callees,
 //!   each a `(local, imported, target_module)` triple), recursed into the target
@@ -29,7 +29,7 @@
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 
-use fallow_types::extract::{ImportedName, ModuleInfo};
+use fallow_types::extract::ModuleInfo;
 use fallow_types::semantic::SemanticNamespace;
 use fallow_types::trace_chain::{
     ChainHop, StarExportAmbiguity, SymbolChainQuery, SymbolChainTrace, UnresolvedCallee,
@@ -38,7 +38,7 @@ use fallow_types::trace_chain::{
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::discover::FileId;
-use crate::graph::{ExportNamespace, ImportedSymbol, ModuleGraph};
+use crate::graph::{ExportNamespace, ImportedNameRef, ImportedSymbolRef, ModuleGraph};
 use crate::trace::trace_impl::find_module;
 
 /// Trace the symbol-level call chain for `query.symbol` in `query.file`.
@@ -180,27 +180,27 @@ fn collect_callers(
     depth: u32,
 ) -> Vec<ChainHop> {
     let mut hops = Vec::new();
-    let mut visited: FxHashSet<(FileId, String)> = FxHashSet::default();
-    let mut queue: VecDeque<(FileId, String, u32)> = VecDeque::new();
-    queue.push_back((target, symbol.to_owned(), 1));
+    let mut visited: FxHashSet<(FileId, &str)> = FxHashSet::default();
+    let mut queue: VecDeque<(FileId, &str, u32)> = VecDeque::new();
+    queue.push_back((target, symbol, 1));
     while let Some((target, symbol, current_depth)) = queue.pop_front() {
         if current_depth > depth {
             continue;
         }
-        for (importer, sym) in importing_symbols(graph, target, &symbol) {
-            if !visited.insert((importer, sym.local_name.clone())) {
+        for (importer, sym) in importing_symbols(graph, target, symbol) {
+            if !visited.insert((importer, sym.local_name)) {
                 continue;
             }
             hops.push(ChainHop {
                 file: module_path(graph, importer, root),
-                imported_as: imported_name_label(&sym.imported_name).to_owned(),
-                local_name: sym.local_name.clone(),
+                imported_as: sym.imported_name.label().to_owned(),
+                local_name: sym.local_name.to_owned(),
                 type_only: sym.is_type_only,
                 depth: current_depth,
             });
             // The importer's local binding is the next symbol whose callers
             // the walk follows (a re-exported symbol).
-            queue.push_back((importer, sym.local_name.clone(), current_depth + 1));
+            queue.push_back((importer, sym.local_name, current_depth + 1));
         }
     }
     sort_hops(&mut hops);
@@ -285,12 +285,12 @@ fn direct_callee_bindings(
         .flat_map(|(target, symbols)| {
             symbols
                 .iter()
-                .filter(|symbol| !matches!(symbol.imported_name, ImportedName::SideEffect))
+                .filter(|symbol| !matches!(symbol.imported_name, ImportedNameRef::SideEffect))
                 .map(move |symbol| {
                     (
                         target,
-                        imported_name_label(&symbol.imported_name),
-                        symbol.local_name.as_str(),
+                        symbol.imported_name.label(),
+                        symbol.local_name,
                         symbol.is_type_only,
                     )
                 })
@@ -302,7 +302,7 @@ fn importing_symbols<'g>(
     graph: &'g ModuleGraph,
     target: FileId,
     symbol: &'g str,
-) -> impl Iterator<Item = (FileId, &'g ImportedSymbol)> + 'g {
+) -> impl Iterator<Item = (FileId, ImportedSymbolRef<'g>)> + 'g {
     graph
         .importers_of(target)
         .iter()
@@ -311,7 +311,7 @@ fn importing_symbols<'g>(
                 .outgoing_symbol_edges(importer)
                 .filter(move |(edge_target, _)| *edge_target == target)
                 .flat_map(|(_, symbols)| symbols.iter())
-                .filter(move |sym| imported_name_matches(&sym.imported_name, symbol))
+                .filter(move |sym| imported_name_matches(sym.imported_name, symbol))
                 .map(move |sym| (importer, sym))
         })
 }
@@ -397,23 +397,14 @@ fn build_reason(
     format!("best-effort syntactic chain: {}", parts.join(", "))
 }
 
-/// True when an [`ImportedName`] refers to `symbol`. A namespace import (`*`)
+/// True when an [`ImportedNameRef`] refers to `symbol`. A namespace import (`*`)
 /// brings every export of the target into scope, so it matches any symbol.
-fn imported_name_matches(name: &ImportedName, symbol: &str) -> bool {
+fn imported_name_matches(name: ImportedNameRef<'_>, symbol: &str) -> bool {
     match name {
-        ImportedName::Named(n) => n == symbol,
-        ImportedName::Default => symbol == "default",
-        ImportedName::Namespace => true,
-        ImportedName::SideEffect => false,
-    }
-}
-
-fn imported_name_label(name: &ImportedName) -> &str {
-    match name {
-        ImportedName::Named(name) => name,
-        ImportedName::Default => "default",
-        ImportedName::Namespace => "*",
-        ImportedName::SideEffect => "side-effect",
+        ImportedNameRef::Named(n) => n == symbol,
+        ImportedNameRef::Default => symbol == "default",
+        ImportedNameRef::Namespace => true,
+        ImportedNameRef::SideEffect => false,
     }
 }
 
@@ -427,19 +418,16 @@ mod tests {
 
     #[test]
     fn imported_name_matches_named_default_namespace() {
-        assert!(imported_name_matches(
-            &ImportedName::Named("foo".to_string()),
-            "foo"
-        ));
-        assert!(!imported_name_matches(
-            &ImportedName::Named("bar".to_string()),
-            "foo"
-        ));
-        assert!(imported_name_matches(&ImportedName::Default, "default"));
-        assert!(!imported_name_matches(&ImportedName::Default, "foo"));
+        assert!(imported_name_matches(ImportedNameRef::Named("foo"), "foo"));
+        assert!(!imported_name_matches(ImportedNameRef::Named("bar"), "foo"));
+        assert!(imported_name_matches(ImportedNameRef::Default, "default"));
+        assert!(!imported_name_matches(ImportedNameRef::Default, "foo"));
         // A namespace import brings every export into scope.
-        assert!(imported_name_matches(&ImportedName::Namespace, "anything"));
-        assert!(!imported_name_matches(&ImportedName::SideEffect, "foo"));
+        assert!(imported_name_matches(
+            ImportedNameRef::Namespace,
+            "anything"
+        ));
+        assert!(!imported_name_matches(ImportedNameRef::SideEffect, "foo"));
     }
 
     #[test]
