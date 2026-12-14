@@ -3,6 +3,7 @@ use std::path::PathBuf;
 use oxc_span::Span;
 use rustc_hash::FxHashMap;
 
+use super::concatenation::SuffixIndex;
 use super::*;
 use crate::duplicates::normalize::HashedToken;
 use crate::duplicates::tokenize::{FileTokens, SourceToken, TokenKind};
@@ -65,6 +66,7 @@ fn make_boundary_test_file(path: &str, has_boundary: bool) -> FileData {
         )
     };
     FileData {
+        exact: None,
         path: PathBuf::from(path),
         hashed_tokens: vec![HashedToken { hash: 1 }],
         file_tokens: FileTokens {
@@ -79,7 +81,6 @@ fn make_boundary_test_file(path: &str, has_boundary: bool) -> FileData {
             source: "x".to_string(),
             line_count: 1,
         },
-        atomic_invocation_spans: Vec::new(),
     }
 }
 
@@ -166,10 +167,19 @@ fn make_two_section_file(path: &str) -> (PathBuf, Vec<HashedToken>, FileTokens) 
 #[test]
 fn identical_component_files_report_each_section() {
     let detector = CloneDetector::new(5, 1, false);
-    let report = detector.detect(vec![
+    let files = vec![
         make_two_section_file("a.vue"),
         make_two_section_file("b.vue"),
-    ]);
+    ];
+    let report = detector.detect(files.clone());
+    let mut mixed: Vec<_> = files.into_iter().map(FileData::from).collect();
+    let tokens = std::mem::take(&mut mixed[0].file_tokens.tokens);
+    mixed[0].exact = Some(tokens.into_exact());
+    let projected = detector.detect_inner(mixed, None, None);
+    assert_eq!(
+        serde_json::to_value(&projected).expect("projected report"),
+        serde_json::to_value(&report).expect("full report")
+    );
 
     let mut groups: Vec<(usize, usize, usize)> = report
         .clone_groups
@@ -384,16 +394,16 @@ fn lcp_stops_at_sentinels() {
 fn rank_reduction_maps_correctly() {
     let files = vec![
         FileData {
+            exact: None,
             path: PathBuf::from("a.ts"),
             hashed_tokens: make_hashed_tokens(&[100, 200, 300]),
             file_tokens: make_file_tokens("a b c", 3),
-            atomic_invocation_spans: Vec::new(),
         },
         FileData {
+            exact: None,
             path: PathBuf::from("b.ts"),
             hashed_tokens: make_hashed_tokens(&[200, 300, 400]),
             file_tokens: make_file_tokens("d e f", 3),
-            atomic_invocation_spans: Vec::new(),
         },
     ];
 
@@ -639,10 +649,10 @@ fn concat_empty_file_in_middle() {
 
 fn make_file_data(path: &str, source: &str, num_tokens: usize) -> FileData {
     FileData {
+        exact: None,
         path: PathBuf::from(path),
         hashed_tokens: make_hashed_tokens(&(0..num_tokens as u64).collect::<Vec<_>>()),
         file_tokens: make_file_tokens(source, num_tokens),
-        atomic_invocation_spans: Vec::new(),
     }
 }
 
@@ -667,26 +677,23 @@ fn extract_clone_groups_for_test(
         .iter()
         .map(|&v| u32::try_from(v).expect("test lcp fits u32"))
         .collect();
-    let file_of_u32: Vec<u32> = file_of
-        .iter()
-        .map(|&fid| {
-            if fid == usize::MAX {
-                u32::MAX
-            } else {
-                u32::try_from(fid).expect("test file_id fits u32")
-            }
-        })
-        .collect();
+    let index = concatenation::FileIndex::new(
+        file_offsets.iter().copied().map(u32::from_usize).collect(),
+        sa.len(),
+    );
+    for (pos, &file) in file_of.iter().enumerate() {
+        assert_eq!(index.resolve(pos).map_or(usize::MAX, |(fid, _)| fid), file);
+    }
     extraction::extract_clone_groups(&extraction::CloneGroupExtractionInput {
         sa: &sa_u32,
         lcp: &lcp_u32,
-        file_of: &file_of_u32,
-        file_offsets,
+        index: &index,
         min_tokens,
         files,
         focus_file_ids,
         may_have_boundaries: files_may_have_boundaries(files),
     })
+    .to_groups()
 }
 
 #[test]
@@ -779,10 +786,10 @@ fn extraction_produces_valid_offsets() {
 fn extraction_removes_overlapping_same_file() {
     let hashed = make_hashed_tokens(&[1, 2, 1, 2, 1]);
     let file = FileData {
+        exact: None,
         path: PathBuf::from("a.ts"),
         hashed_tokens: hashed,
         file_tokens: make_file_tokens("aa\nbb\ncc\ndd\nee", 5),
-        atomic_invocation_spans: Vec::new(),
     };
     let files = vec![file];
     let ranked = ranking::rank_reduce(&files);
@@ -823,10 +830,10 @@ fn rank_reduce_empty_files() {
 #[test]
 fn rank_reduce_single_empty_file() {
     let files = vec![FileData {
+        exact: None,
         path: PathBuf::from("a.ts"),
         hashed_tokens: vec![],
         file_tokens: make_file_tokens("", 0),
-        atomic_invocation_spans: Vec::new(),
     }];
     let ranked = ranking::rank_reduce(&files);
     assert_eq!(ranked.len(), 1);
@@ -836,10 +843,10 @@ fn rank_reduce_single_empty_file() {
 #[test]
 fn rank_reduce_all_same_hash() {
     let files = vec![FileData {
+        exact: None,
         path: PathBuf::from("a.ts"),
         hashed_tokens: make_hashed_tokens(&[42, 42, 42]),
         file_tokens: make_file_tokens("a b c", 3),
-        atomic_invocation_spans: Vec::new(),
     }];
     let ranked = ranking::rank_reduce(&files);
     assert_eq!(ranked[0][0], ranked[0][1]);
@@ -1052,16 +1059,16 @@ fn byte_offset_to_line_col_inside_multibyte() {
 fn pipeline_rank_concat_sa_lcp_roundtrip() {
     let files = vec![
         FileData {
+            exact: None,
             path: PathBuf::from("a.ts"),
             hashed_tokens: make_hashed_tokens(&[10, 20, 30, 40]),
             file_tokens: make_file_tokens("a\nb\nc\nd", 4),
-            atomic_invocation_spans: Vec::new(),
         },
         FileData {
+            exact: None,
             path: PathBuf::from("b.ts"),
             hashed_tokens: make_hashed_tokens(&[10, 20, 30, 50]),
             file_tokens: make_file_tokens("e\nf\ng\nh", 4),
-            atomic_invocation_spans: Vec::new(),
         },
     ];
 
@@ -1092,16 +1099,16 @@ fn pipeline_rank_concat_sa_lcp_roundtrip() {
 fn pipeline_no_false_positives_with_different_files() {
     let files = vec![
         FileData {
+            exact: None,
             path: PathBuf::from("a.ts"),
             hashed_tokens: make_hashed_tokens(&[1, 2, 3, 4, 5]),
             file_tokens: make_file_tokens("a\nb\nc\nd\ne", 5),
-            atomic_invocation_spans: Vec::new(),
         },
         FileData {
+            exact: None,
             path: PathBuf::from("b.ts"),
             hashed_tokens: make_hashed_tokens(&[6, 7, 8, 9, 10]),
             file_tokens: make_file_tokens("f\ng\nh\ni\nj", 5),
-            atomic_invocation_spans: Vec::new(),
         },
     ];
 
@@ -1509,6 +1516,24 @@ fn stats_duplication_percentage_within_bounds() {
 }
 
 #[test]
+fn file_index_matches_dense_map_across_empty_files_and_block_edges() {
+    let mut ranked = vec![vec![7; 255]];
+    ranked.extend(std::iter::repeat_n(Vec::new(), 257));
+    ranked.extend([vec![8; 511], vec![], vec![9], vec![]]);
+    let (text, dense, starts) = concatenation::concatenate_with_sentinels(&ranked);
+    let compact = concatenation::FileIndex::new(
+        starts.iter().copied().map(u32::from_usize).collect(),
+        text.len(),
+    );
+    let wide = concatenation::FileIndex::new(starts.clone(), text.len());
+    for (pos, file) in dense.into_iter().enumerate() {
+        let expected = (file != usize::MAX).then(|| (file, pos - starts[file]));
+        assert_eq!(compact.resolve(pos), expected, "compact position {pos}");
+        assert_eq!(wide.resolve(pos), expected, "wide position {pos}");
+    }
+}
+
+#[test]
 fn compact_index_capacity_falls_back_to_wide_above_limit() {
     assert!(concatenation::total_len_fits_compact(
         concatenation::COMPACT_MAX_LEN,
@@ -1531,35 +1556,37 @@ fn compact_and_wide_detection_cores_produce_identical_raw_groups() {
     let shared: Vec<u64> = vec![10, 20, 30, 40, 10, 20, 30, 40];
     let files = vec![
         FileData {
+            exact: None,
             path: PathBuf::from("a.ts"),
             hashed_tokens: make_hashed_tokens(&shared),
             file_tokens: make_file_tokens("a\nb\nc\nd\ne\nf\ng\nh", shared.len()),
-            atomic_invocation_spans: Vec::new(),
         },
         FileData {
+            exact: None,
             path: PathBuf::from("b.ts"),
             hashed_tokens: make_hashed_tokens(&shared),
             file_tokens: make_file_tokens("a\nb\nc\nd\ne\nf\ng\nh", shared.len()),
-            atomic_invocation_spans: Vec::new(),
         },
         make_boundary_test_file("c.vue", true),
     ];
 
     for focus in [None, Some([true, false, false].as_slice())] {
         let compact = detector
-            .extract_raw_groups_typed::<i32, u32>(&files, focus)
+            .extract_raw_groups_typed::<u32>(&mut files.clone(), focus)
             .expect("compact core produces groups");
         let wide = detector
-            .extract_raw_groups_typed::<i64, usize>(&files, focus)
+            .extract_raw_groups_typed::<usize>(&mut files.clone(), focus)
             .expect("wide core produces groups");
 
         let compact_groups: Vec<(usize, Vec<(usize, usize)>)> = compact
             .0
+            .to_groups()
             .into_iter()
             .map(|g| (g.length, g.instances))
             .collect();
         let wide_groups: Vec<(usize, Vec<(usize, usize)>)> = wide
             .0
+            .to_groups()
             .into_iter()
             .map(|g| (g.length, g.instances))
             .collect();

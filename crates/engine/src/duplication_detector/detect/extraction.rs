@@ -2,7 +2,8 @@ use std::collections::BTreeSet;
 
 use super::FileData;
 use super::boundary::{build_boundary_prefixes, range_contains_boundary};
-use super::concatenation::SuffixIndex;
+use super::candidates::Candidates;
+use super::concatenation::{FileIndex, SuffixIndex};
 
 /// A raw clone group before conversion to `CloneGroup`.
 pub(super) struct RawGroup {
@@ -21,8 +22,7 @@ pub(super) struct RawGroup {
 pub(super) struct CloneGroupExtractionInput<'a, I> {
     pub(super) sa: &'a [I],
     pub(super) lcp: &'a [I],
-    pub(super) file_of: &'a [I],
-    pub(super) file_offsets: &'a [usize],
+    pub(super) index: &'a FileIndex<I>,
     pub(super) min_tokens: usize,
     pub(super) files: &'a [FileData],
     pub(super) focus_file_ids: Option<&'a [bool]>,
@@ -31,12 +31,12 @@ pub(super) struct CloneGroupExtractionInput<'a, I> {
 
 pub(super) fn extract_clone_groups<I: SuffixIndex>(
     input: &CloneGroupExtractionInput<'_, I>,
-) -> Vec<RawGroup> {
+) -> Candidates<I> {
     let sa = input.sa;
     let lcp = input.lcp;
     let n = sa.len();
     if n < 2 {
-        return vec![];
+        return Candidates::new();
     }
 
     let context = CloneGroupScanContext::new(input);
@@ -45,7 +45,7 @@ pub(super) fn extract_clone_groups<I: SuffixIndex>(
     // disjoint and in suffix array order.
     let mut large_intervals: Vec<LargeInterval<I>> = Vec::new();
     let mut scratch: Vec<(usize, usize)> = Vec::new();
-    let mut groups: Vec<RawGroup> = Vec::new();
+    let mut groups = Candidates::new();
 
     #[expect(
         clippy::needless_range_loop,
@@ -62,24 +62,24 @@ pub(super) fn extract_clone_groups<I: SuffixIndex>(
             stack.pop();
             start = top_start;
 
-            if top_lcp >= input.min_tokens {
-                let interval = CloneInterval {
-                    begin: start - 1,
-                    end: i,
-                    length: top_lcp,
-                };
-                if interval.end - interval.begin > LARGE_INTERVAL_MIN_POSITIONS {
-                    let children_from =
-                        large_intervals.partition_point(|child| child.begin < interval.begin);
-                    let children = large_intervals.split_off(children_from);
-                    let large = LargeInterval::collect(sa, interval, children);
-                    if let Some(group) = context.build_large_group(interval, &large.positions) {
-                        groups.push(group);
-                    }
-                    large_intervals.push(large);
-                } else if let Some(group) = context.build_group(interval, &mut scratch) {
-                    groups.push(group);
-                }
+            // Only prefixes of at least min_tokens enter the stack.
+            let interval = CloneInterval {
+                begin: start - 1,
+                end: i,
+                length: top_lcp,
+            };
+            if interval.end - interval.begin > LARGE_INTERVAL_MIN_POSITIONS {
+                let children_from =
+                    large_intervals.partition_point(|child| child.begin < interval.begin);
+                let children = large_intervals.split_off(children_from);
+                let large = LargeInterval::collect(sa, interval, children);
+                context.build_large_group(interval, &large.positions, &mut scratch);
+                large_intervals.push(large);
+            } else {
+                context.build_group(interval, &mut scratch);
+            }
+            if scratch.len() >= 2 {
+                groups.push(interval.length, &scratch);
             }
         }
 
@@ -148,8 +148,7 @@ impl<I: SuffixIndex> LargeInterval<I> {
 
 struct CloneGroupScanContext<'a, I> {
     sa: &'a [I],
-    file_of: &'a [I],
-    file_offsets: &'a [usize],
+    index: &'a FileIndex<I>,
     files: &'a [FileData],
     focus_prefix: Option<Vec<I>>,
     boundary_prefixes: Vec<Option<Vec<u32>>>,
@@ -168,12 +167,11 @@ impl<'a, I: SuffixIndex> CloneGroupScanContext<'a, I> {
 
         Self {
             sa: input.sa,
-            file_of: input.file_of,
-            file_offsets: input.file_offsets,
+            index: input.index,
             files: input.files,
             focus_prefix: input
                 .focus_file_ids
-                .map(|ids| build_focus_prefix(input.sa, input.file_of, ids)),
+                .map(|ids| build_focus_prefix(input.sa, input.index, ids)),
             boundary_prefixes,
             has_boundaries,
         }
@@ -181,13 +179,8 @@ impl<'a, I: SuffixIndex> CloneGroupScanContext<'a, I> {
 
     #[inline]
     fn resolve_instance(&self, pos: usize, length: usize) -> Option<(usize, usize)> {
-        let fid_raw = self.file_of[pos];
-        if fid_raw == I::EMPTY {
-            return None;
-        }
-        let fid = fid_raw.as_usize();
-        let offset = pos - self.file_offsets[fid];
-        if offset + length > self.files[fid].hashed_tokens.len() {
+        let (fid, offset) = self.index.resolve(pos)?;
+        if offset + length > self.files[fid].token_count() {
             return None;
         }
         if self.has_boundaries
@@ -198,56 +191,21 @@ impl<'a, I: SuffixIndex> CloneGroupScanContext<'a, I> {
         Some((fid, offset))
     }
 
-    fn build_group(
-        &self,
-        interval: CloneInterval,
-        scratch: &mut Vec<(usize, usize)>,
-    ) -> Option<RawGroup> {
+    fn build_group(&self, interval: CloneInterval, scratch: &mut Vec<(usize, usize)>) {
+        scratch.clear();
         if let Some(prefix) = self.focus_prefix.as_deref()
             && !interval_has_focus(prefix, interval.begin, interval.end)
         {
-            return None;
+            return;
         }
 
-        let length = interval.length;
-        // Stack fast path for pair intervals avoids touching the heap on rejected pairs.
-        if interval.end - interval.begin == 2 {
-            let a = self.resolve_instance(self.sa[interval.begin].as_usize(), length)?;
-            let b = self.resolve_instance(self.sa[interval.begin + 1].as_usize(), length)?;
-            let (first, second) = if b < a { (b, a) } else { (a, b) };
-            return (first.0 != second.0 || second.1 >= first.1 + length).then(|| RawGroup {
-                instances: vec![first, second],
-                length,
-            });
-        }
-
-        scratch.clear();
         for &pos in &self.sa[interval.begin..interval.end] {
-            if let Some(inst) = self.resolve_instance(pos.as_usize(), length) {
+            if let Some(inst) = self.resolve_instance(pos.as_usize(), interval.length) {
                 scratch.push(inst);
             }
         }
-        if scratch.len() < 2 {
-            return None;
-        }
-        if scratch.len() == 2 {
-            let (first, second) = if scratch[1] < scratch[0] {
-                (scratch[1], scratch[0])
-            } else {
-                (scratch[0], scratch[1])
-            };
-            return (first.0 != second.0 || second.1 >= first.1 + length).then(|| RawGroup {
-                instances: vec![first, second],
-                length,
-            });
-        }
-
         scratch.sort_unstable();
-        dedupe_overlapping_in_place(scratch, length);
-        (scratch.len() >= 2).then(|| RawGroup {
-            instances: scratch.clone(),
-            length,
-        })
+        dedupe_overlapping_in_place(scratch, interval.length);
     }
 
     /// Build the group of a large interval from its ordered position set.
@@ -263,15 +221,16 @@ impl<'a, I: SuffixIndex> CloneGroupScanContext<'a, I> {
         &self,
         interval: CloneInterval,
         positions: &BTreeSet<I>,
-    ) -> Option<RawGroup> {
+        instances: &mut Vec<(usize, usize)>,
+    ) {
+        instances.clear();
         if let Some(prefix) = self.focus_prefix.as_deref()
             && !interval_has_focus(prefix, interval.begin, interval.end)
         {
-            return None;
+            return;
         }
 
         let length = interval.length;
-        let mut instances = Vec::new();
         let mut from = I::ZERO;
         while let Some(&pos_raw) = positions.range(from..).next() {
             let pos = pos_raw.as_usize();
@@ -287,19 +246,13 @@ impl<'a, I: SuffixIndex> CloneGroupScanContext<'a, I> {
             };
 
             instances.push((fid, offset));
-            let next_file_start = self
-                .file_offsets
-                .get(fid + 1)
-                .copied()
-                .unwrap_or(usize::MAX);
-            let jump = pos.saturating_add(length).min(next_file_start);
+            // The instance fits in this file, so the jump cannot skip the next file.
+            let jump = pos + length;
             if jump >= I::EMPTY.as_usize() {
                 break;
             }
             from = I::from_usize(jump);
         }
-
-        (instances.len() >= 2).then_some(RawGroup { instances, length })
     }
 }
 
@@ -310,18 +263,18 @@ struct CloneInterval {
     length: usize,
 }
 
-fn build_focus_prefix<I: SuffixIndex>(sa: &[I], file_of: &[I], focus_file_ids: &[bool]) -> Vec<I> {
+fn build_focus_prefix<I: SuffixIndex>(
+    sa: &[I],
+    index: &FileIndex<I>,
+    focus_file_ids: &[bool],
+) -> Vec<I> {
     let mut prefix = Vec::with_capacity(sa.len() + 1);
     let mut running = I::ZERO;
     prefix.push(running);
     for &pos in sa {
-        let focused = file_of
-            .get(pos.as_usize())
-            .copied()
-            .filter(|&file_id| file_id != I::EMPTY)
-            .and_then(|file_id| focus_file_ids.get(file_id.as_usize()))
-            .copied()
-            .unwrap_or(false);
+        let focused = index
+            .resolve(pos.as_usize())
+            .is_some_and(|(file, _)| focus_file_ids[file]);
         if focused {
             running.inc();
         }
@@ -383,6 +336,7 @@ mod tests {
             })
             .collect();
         FileData {
+            exact: None,
             path: PathBuf::from("file.ts"),
             hashed_tokens: tokens
                 .iter()
@@ -398,23 +352,17 @@ mod tests {
                 source: String::new(),
                 line_count: 1,
             },
-            atomic_invocation_spans: Vec::new(),
         }
     }
 
-    /// The extractor before the ordered-set rewrite: every interval copies
-    /// and sorts its suffix positions again. The tests use it as the oracle.
+    /// The test oracle uses a dense file map and sorts each interval independently.
     fn reference_extract<I: SuffixIndex>(
         input: &CloneGroupExtractionInput<'_, I>,
+        file_of: &[usize],
+        file_offsets: &[usize],
     ) -> Vec<RawGroup> {
         let (sa, lcp, n) = (input.sa, input.lcp, input.sa.len());
-        if n < 2 {
-            return vec![];
-        }
         let boundary_prefixes = build_boundary_prefixes(input.files);
-        let focus_prefix = input
-            .focus_file_ids
-            .map(|ids| build_focus_prefix(sa, input.file_of, ids));
         let mut stack: Vec<(usize, usize)> = Vec::new();
         let mut groups = Vec::new();
         #[expect(
@@ -431,22 +379,19 @@ mod tests {
                 stack.pop();
                 start = top_start;
                 let (begin, end, length) = (start - 1, i, top_lcp);
-                if focus_prefix
-                    .as_deref()
-                    .is_some_and(|prefix| !interval_has_focus(prefix, begin, end))
-                {
+                if input.focus_file_ids.is_some_and(|ids| {
+                    !sa[begin..end]
+                        .iter()
+                        .any(|&p| ids.get(file_of[p.as_usize()]) == Some(&true))
+                }) {
                     continue;
                 }
                 let mut instances: Vec<(usize, usize)> = sa[begin..end]
                     .iter()
                     .filter_map(|&pos_raw| {
                         let pos = pos_raw.as_usize();
-                        let fid_raw = input.file_of[pos];
-                        if fid_raw == I::EMPTY {
-                            return None;
-                        }
-                        let fid = fid_raw.as_usize();
-                        let offset = pos - input.file_offsets[fid];
+                        let fid = file_of[pos];
+                        let offset = pos - file_offsets.get(fid)?;
                         let fits = offset + length <= input.files[fid].hashed_tokens.len();
                         (fits
                             && !range_contains_boundary(
@@ -512,29 +457,22 @@ mod tests {
             .into_iter()
             .map(|v| u32::try_from(v).expect("test lcp fits u32"))
             .collect();
-        let file_of_u32: Vec<u32> = file_of
-            .into_iter()
-            .map(|fid| {
-                if fid == usize::MAX {
-                    u32::EMPTY
-                } else {
-                    u32::try_from(fid).expect("test file_id fits u32")
-                }
-            })
-            .collect();
+        let index = FileIndex::new(
+            file_offsets.iter().copied().map(u32::from_usize).collect(),
+            sa.len(),
+        );
         let input = CloneGroupExtractionInput {
             sa: &sa,
             lcp: &lcp,
-            file_of: &file_of_u32,
-            file_offsets: &file_offsets,
+            index: &index,
             min_tokens,
             files: &files,
             focus_file_ids: focus,
             may_have_boundaries: true,
         };
         (
-            as_tuples(&extract_clone_groups(&input)),
-            as_tuples(&reference_extract(&input)),
+            as_tuples(&extract_clone_groups(&input).to_groups()),
+            as_tuples(&reference_extract(&input, &file_of, &file_offsets)),
         )
     }
 

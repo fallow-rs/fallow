@@ -260,7 +260,7 @@ pub(super) fn tokenized_file_from_entry(
         suppressions,
         range_problems,
         file_suppressed,
-        deferred_tokens: false,
+        detail: super::TokenDetail::Full,
     })))
 }
 
@@ -296,7 +296,7 @@ pub(super) fn tokenized_file_from_shared(
                 suppressions: Vec::new(),
                 range_problems: Vec::new(),
                 file_suppressed: false,
-                deferred_tokens: true,
+                detail: super::TokenDetail::Deferred,
             })))
         }
         SharedParseEntry::Full(entry) => {
@@ -317,12 +317,15 @@ pub(super) fn hydrate_deferred_files(
     skip_imports: bool,
     normalization: NormalizationPlan,
 ) {
-    let deferred_count = files.iter().filter(|file| file.deferred_tokens).count();
+    let deferred_count = files
+        .iter()
+        .filter(|file| matches!(file.detail, super::TokenDetail::Deferred))
+        .count();
     if deferred_count == 0 {
         return;
     }
     let hydrate_one = |file: &mut TokenizedFile| -> bool {
-        if !file.deferred_tokens {
+        if !matches!(file.detail, super::TokenDetail::Deferred) {
             return true;
         }
         let Ok(raw) = std::fs::read_to_string(&file.path) else {
@@ -333,7 +336,7 @@ pub(super) fn hydrate_deferred_files(
             tokenize_file_with_options(&file.path, source, type_stripping, skip_imports);
         file.hashed_tokens = normalize_and_hash_plan(&file_tokens.tokens, normalization);
         file.file_tokens = file_tokens;
-        file.deferred_tokens = false;
+        file.detail = super::TokenDetail::Full;
         !file.file_tokens.tokens.is_empty()
     };
     if deferred_count == 1 {
@@ -343,24 +346,6 @@ pub(super) fn hydrate_deferred_files(
     let keep: Vec<bool> = files.par_iter_mut().map(hydrate_one).collect();
     let mut keep = keep.into_iter();
     files.retain(|_| keep.next().unwrap_or(false));
-}
-
-/// Hydrate any remaining deferred files and convert them into detector inputs.
-pub(super) fn into_detector_data(
-    mut file_data: Vec<TokenizedFile>,
-    config: &DuplicatesConfig,
-    normalization: NormalizationPlan,
-) -> Vec<(PathBuf, Vec<HashedToken>, FileTokens)> {
-    hydrate_deferred_files(
-        &mut file_data,
-        TypeStripping::from_cross_language(config.cross_language),
-        config.ignore_imports,
-        normalization,
-    );
-    file_data
-        .into_iter()
-        .map(|file| (file.path, file.hashed_tokens, file.file_tokens))
-        .collect()
 }
 
 #[cfg(test)]

@@ -343,10 +343,6 @@ fn run_check_pass(
             .collect();
         usage.record(&groups);
     }
-    let detector_data = corpus
-        .into_iter()
-        .map(|file| (file.path, file.hashed_tokens, file.file_tokens))
-        .collect();
-    let report = detector.detect_touching_files(detector_data, focus);
+    let report = detector.detect_tokenized(corpus, Some(focus), None);
     usage.record(&report.clone_groups);
 }

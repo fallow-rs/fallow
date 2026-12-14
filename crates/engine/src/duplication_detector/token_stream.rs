@@ -30,6 +30,31 @@ struct PackedToken {
     span: Span,
 }
 
+/// After normalization, an exact match needs the source spans, the section
+/// boundaries and the semicolons. Only identifier checks need the names.
+#[derive(Clone)]
+pub(super) struct ExactTokens {
+    pub(super) spans: Vec<Span>,
+    pub(super) kinds: Vec<ExactKind>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum ExactKind {
+    Boundary,
+    Semicolon,
+    Other,
+}
+
+impl PackedKind {
+    const fn exact_kind(self) -> ExactKind {
+        match self {
+            Self::Boundary(_) => ExactKind::Boundary,
+            Self::Punctuation(PunctuationType::Semicolon) => ExactKind::Semicolon,
+            _ => ExactKind::Other,
+        }
+    }
+}
+
 /// The kinds, the spans as `(start, end)`, the text and the text ends of a
 /// [`TokenStream`].
 pub(super) type StreamParts<'a> = (Vec<PackedKind>, Vec<(u32, u32)>, &'a str, &'a [u32]);
@@ -237,6 +262,20 @@ impl TokenStream {
     /// The tokens in order.
     pub fn iter(&self) -> impl ExactSizeIterator<Item = TokenRef<'_>> + '_ {
         self.tokens.iter().map(|token| self.token_ref(*token))
+    }
+
+    pub(super) fn exact_kind(&self, index: usize) -> Option<ExactKind> {
+        self.tokens.get(index).map(|token| token.kind.exact_kind())
+    }
+
+    pub(super) fn into_exact(self) -> ExactTokens {
+        let spans = self.tokens.iter().map(|token| token.span).collect();
+        let kinds = self
+            .tokens
+            .iter()
+            .map(|token| token.kind.exact_kind())
+            .collect();
+        ExactTokens { spans, kinds }
     }
 
     /// The byte spans of all tokens in order, without decoding token text.
