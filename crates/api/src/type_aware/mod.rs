@@ -17,7 +17,7 @@ use fallow_types::envelope::TypeAwareMeta;
 use fallow_types::results::AnalysisResults;
 use fallow_types::semantic::SemanticCompleteness;
 
-use crate::{DeadCodeFilters, ProgrammaticError, TypeAwareOptions};
+use crate::{ProgrammaticError, Selection, Selector, SelectorSet, TypeAwareOptions};
 
 pub use client::{
     SemanticCouplingOutcome, SemanticDeadCodeOutcome, SemanticInspectOutcome,
@@ -44,7 +44,7 @@ pub const DEFAULT_BACKEND_FAMILY: &str = manifest::BACKEND_FAMILY;
 /// their exit policy afterwards.
 pub fn refine_programmatic_dead_code(
     options: &TypeAwareOptions,
-    filters: &DeadCodeFilters,
+    filters: &Selection<SelectorSet>,
     session: &AnalysisSession,
     results: &mut AnalysisResults,
 ) -> Result<Option<TypeAwareMeta>, ProgrammaticError> {
@@ -121,7 +121,7 @@ pub fn refine_programmatic_dead_code_in_session(
     semantic_session: &mut TypeAwareSession,
     changes: Option<&TypeAwareFileChanges>,
     options: &TypeAwareOptions,
-    filters: &DeadCodeFilters,
+    filters: &Selection<SelectorSet>,
     session: &AnalysisSession,
     results: &mut AnalysisResults,
 ) -> Result<Option<TypeAwareMeta>, ProgrammaticError> {
@@ -318,19 +318,23 @@ struct DeadCodeCapabilityScope {
 /// requests `ApiSurface` regardless of severity because hosts activate the
 /// opt-in rule for that filter.
 fn dead_code_capability_scope(
-    filters: &DeadCodeFilters,
+    filters: &Selection<SelectorSet>,
     rules: &fallow_config::RulesConfig,
 ) -> DeadCodeCapabilityScope {
-    let include_all = !filters.any_active();
+    let selected = filters.selected();
     DeadCodeCapabilityScope {
-        include_symbol_use: include_all
-            || filters.unused_exports
-            || filters.unused_types
-            || filters.unused_class_members
-            || filters.test_only_exports
-            || filters.stale_suppressions,
-        include_api_surface: filters.private_type_leaks
-            || (include_all && rules.private_type_leaks != fallow_config::Severity::Off),
+        include_symbol_use: [
+            Selector::UnusedExports,
+            Selector::UnusedTypes,
+            Selector::UnusedClassMembers,
+            Selector::TestOnlyExports,
+            Selector::StaleSuppressions,
+        ]
+        .into_iter()
+        .any(|selector| selected.contains(selector)),
+        include_api_surface: selected.contains(Selector::PrivateTypeLeaks)
+            && (matches!(filters, Selection::Only(_))
+                || rules.private_type_leaks != fallow_config::Severity::Off),
     }
 }
 
@@ -339,7 +343,7 @@ mod tests {
     use fallow_config::{RulesConfig, Severity};
 
     use super::{dead_code_capability_scope, refine_configured_dead_code_results};
-    use crate::DeadCodeFilters;
+    use crate::{Selection, Selector, SelectorSet};
 
     fn config_with_api_entry_points(
         root: &std::path::Path,
@@ -429,7 +433,7 @@ mod tests {
 
     #[test]
     fn rule_off_without_filters_skips_api_surface() {
-        let filters = DeadCodeFilters::default();
+        let filters = Selection::Default;
         let rules = RulesConfig::default();
         assert_eq!(rules.private_type_leaks, Severity::Off);
 
@@ -441,7 +445,7 @@ mod tests {
 
     #[test]
     fn active_rule_without_filters_requests_api_surface() {
-        let filters = DeadCodeFilters::default();
+        let filters = Selection::Default;
         let rules = RulesConfig {
             private_type_leaks: Severity::Warn,
             ..RulesConfig::default()
@@ -455,10 +459,7 @@ mod tests {
 
     #[test]
     fn explicit_private_type_leaks_filter_requests_api_surface() {
-        let filters = DeadCodeFilters {
-            private_type_leaks: true,
-            ..DeadCodeFilters::default()
-        };
+        let filters = Selection::Only(SelectorSet::empty().with(Selector::PrivateTypeLeaks));
         let rules = RulesConfig::default();
 
         let scope = dead_code_capability_scope(&filters, &rules);
@@ -468,10 +469,7 @@ mod tests {
 
     #[test]
     fn unrelated_filter_skips_api_surface_even_with_active_rule() {
-        let filters = DeadCodeFilters {
-            unused_exports: true,
-            ..DeadCodeFilters::default()
-        };
+        let filters = Selection::Only(SelectorSet::empty().with(Selector::UnusedExports));
         let rules = RulesConfig {
             private_type_leaks: Severity::Warn,
             ..RulesConfig::default()

@@ -15,8 +15,8 @@ use rustc_hash::FxHashSet;
 
 use crate::{
     AnalysisOptions, AuditAttribution, AuditOptions, AuditProgrammaticOutput, AuditSummary,
-    AuditVerdict, ComplexityOptions, DeadCodeFilters, DeadCodeOptions, DuplicationOptions,
-    ProgrammaticError,
+    AuditVerdict, ComplexityOptions, DeadCodeOptions, DuplicationOptions, ProgrammaticError,
+    Selection,
     analysis_context::{
         ProgrammaticAnalysisContext, changed_files_for_run, resolve_programmatic_analysis_context,
     },
@@ -626,7 +626,7 @@ fn audit_subanalysis_options(
         dead_code: DeadCodeOptions {
             finding_ids: Vec::new(),
             analysis: analysis.clone(),
-            filters: DeadCodeFilters::default(),
+            selection: Selection::Default,
             files: Vec::new(),
             include_entry_exports: options.include_entry_exports,
             show_cascade: options.show_cascade,

@@ -13,8 +13,8 @@ use crate::runtime_json::{
 };
 use crate::runtime_output::HEALTH_SCHEMA_VERSION;
 use crate::{
-    AnalysisOptions, CombinedOptions, DeadCodeFilters, DeadCodeOptions, DuplicationOptions,
-    FeatureFlagsOptions,
+    AnalysisOptions, CombinedOptions, DeadCodeOptions, DuplicationOptions, FeatureFlagsOptions,
+    Selection, Selector, SelectorSet,
 };
 
 struct FakeHealthRunner {
@@ -855,10 +855,7 @@ fn serialized_dead_code_carries_workspace_diagnostics_and_next_steps() {
 
     let json = dead_code_json(&DeadCodeOptions {
         analysis: analysis_at(root),
-        filters: DeadCodeFilters {
-            unused_exports: true,
-            ..DeadCodeFilters::default()
-        },
+        selection: Selection::Only(SelectorSet::empty().with(Selector::UnusedExports)),
         ..DeadCodeOptions::default()
     })
     .expect("dead-code succeeds");
@@ -1026,10 +1023,7 @@ fn run_dead_code_returns_typed_output_before_json() {
 
     let run = run_dead_code(&DeadCodeOptions {
         analysis: analysis_at(root),
-        filters: DeadCodeFilters {
-            unused_exports: true,
-            ..DeadCodeFilters::default()
-        },
+        selection: Selection::Only(SelectorSet::empty().with(Selector::UnusedExports)),
         ..DeadCodeOptions::default()
     })
     .expect("dead-code succeeds");
@@ -1071,23 +1065,22 @@ fn cascade_project() -> tempfile::TempDir {
 #[test]
 fn run_dead_code_hides_cascade_findings_only_when_the_file_is_reported() {
     let project = cascade_project();
-    let run = |filters: DeadCodeFilters| {
+    let run = |selection: Selection<SelectorSet>| {
         run_dead_code(&DeadCodeOptions {
             analysis: analysis_at(project.path()),
-            filters,
+            selection,
             ..DeadCodeOptions::default()
         })
         .expect("dead-code succeeds")
     };
 
-    let all = run(DeadCodeFilters::default());
+    let all = run(Selection::Default);
     assert!(all.results().unused_exports.is_empty());
     assert_eq!(all.results().cascade_hidden, 2);
 
-    let exports_only = run(DeadCodeFilters {
-        unused_exports: true,
-        ..DeadCodeFilters::default()
-    });
+    let exports_only = run(Selection::Only(
+        SelectorSet::empty().with(Selector::UnusedExports),
+    ));
     assert_eq!(exports_only.results().unused_exports.len(), 2);
     assert_eq!(exports_only.results().cascade_hidden, 0);
 }
@@ -1135,10 +1128,10 @@ fn programmatic_dead_code_reports_ineffective_overrides_like_the_cli() {
             "private-type-leaks":"error","unused-dependencies":"off"}}]}"#,
     )
     .expect("write config");
-    let entries = |filters: DeadCodeFilters| -> Vec<(String, String)> {
+    let entries = |selection: Selection<SelectorSet>| -> Vec<(String, String)> {
         let json = dead_code_json(&DeadCodeOptions {
             analysis: analysis_at(root),
-            filters,
+            selection,
             ..DeadCodeOptions::default()
         })
         .expect("dead-code succeeds");
@@ -1157,17 +1150,16 @@ fn programmatic_dead_code_reports_ineffective_overrides_like_the_cli() {
     };
 
     assert_eq!(
-        entries(DeadCodeFilters::default()),
+        entries(Selection::Default),
         vec![
             ("unused-dependencies".to_owned(), "project-level".to_owned()),
             ("private-type-leaks".to_owned(), "base-rule-off".to_owned()),
         ]
     );
     assert!(
-        entries(DeadCodeFilters {
-            private_type_leaks: true,
-            ..DeadCodeFilters::default()
-        })
+        entries(Selection::Only(
+            SelectorSet::empty().with(Selector::PrivateTypeLeaks)
+        ))
         .is_empty(),
         "the filter starts the detector and removes the dependency row"
     );
@@ -1189,10 +1181,10 @@ fn programmatic_dead_code_reports_unmatched_config_patterns_like_the_cli() {
             "ignoreDependencies":["@acme/*","@acm/*"]}"#,
     )
     .expect("write config");
-    let unmatched = |filters: DeadCodeFilters| -> Vec<(String, String)> {
+    let unmatched = |selection: Selection<SelectorSet>| -> Vec<(String, String)> {
         let json = dead_code_json(&DeadCodeOptions {
             analysis: analysis_at(root),
-            filters,
+            selection,
             ..DeadCodeOptions::default()
         })
         .expect("dead-code succeeds");
@@ -1215,7 +1207,7 @@ fn programmatic_dead_code_reports_unmatched_config_patterns_like_the_cli() {
     };
 
     assert_eq!(
-        unmatched(DeadCodeFilters::default()),
+        unmatched(Selection::Default),
         vec![
             (
                 "ignore-findings-pattern-unmatched".to_owned(),
@@ -1228,10 +1220,9 @@ fn programmatic_dead_code_reports_unmatched_config_patterns_like_the_cli() {
         ]
     );
     assert_eq!(
-        unmatched(DeadCodeFilters {
-            unused_files: true,
-            ..DeadCodeFilters::default()
-        }),
+        unmatched(Selection::Only(
+            SelectorSet::empty().with(Selector::UnusedFiles)
+        )),
         vec![(
             "ignore-findings-pattern-unmatched".to_owned(),
             "src/hiden.ts".to_owned()
@@ -1263,7 +1254,7 @@ fn programmatic_dead_code_reports_unmatched_config_patterns_like_the_cli() {
         .collect();
     assert_eq!(
         combined_unmatched,
-        unmatched(DeadCodeFilters::default()),
+        unmatched(Selection::Default),
         "the combined route reports the same entries as dead-code: {}",
         combined["workspace_diagnostics"]
     );
@@ -1332,10 +1323,7 @@ fn serialized_dead_code_explain_includes_output_owned_meta() {
             explain: true,
             ..analysis_at(root)
         },
-        filters: DeadCodeFilters {
-            unused_exports: true,
-            ..DeadCodeFilters::default()
-        },
+        selection: Selection::Only(SelectorSet::empty().with(Selector::UnusedExports)),
         ..DeadCodeOptions::default()
     })
     .expect("dead-code succeeds");
@@ -1355,10 +1343,7 @@ fn serialized_dead_code_marks_duplicate_export_config_action_fixable() {
 
     let json = dead_code_json(&DeadCodeOptions {
         analysis: analysis_at(root),
-        filters: DeadCodeFilters {
-            duplicate_exports: true,
-            ..DeadCodeFilters::default()
-        },
+        selection: Selection::Only(SelectorSet::empty().with(Selector::DuplicateExports)),
         ..DeadCodeOptions::default()
     })
     .expect("dead-code succeeds");
@@ -1405,10 +1390,7 @@ fn serialized_dead_code_keeps_duplicate_export_config_action_blocked_in_subpacka
 
     let json = dead_code_json(&DeadCodeOptions {
         analysis: analysis_at(&root),
-        filters: DeadCodeFilters {
-            duplicate_exports: true,
-            ..DeadCodeFilters::default()
-        },
+        selection: Selection::Only(SelectorSet::empty().with(Selector::DuplicateExports)),
         ..DeadCodeOptions::default()
     })
     .expect("dead-code succeeds");
@@ -1425,10 +1407,7 @@ fn serialized_dead_code_file_filter_scopes_source_findings() {
 
     let json = dead_code_json(&DeadCodeOptions {
         analysis: analysis_at(root),
-        filters: DeadCodeFilters {
-            unused_exports: true,
-            ..DeadCodeFilters::default()
-        },
+        selection: Selection::Only(SelectorSet::empty().with(Selector::UnusedExports)),
         files: vec![PathBuf::from("src/a.ts")],
         ..DeadCodeOptions::default()
     })
@@ -1452,10 +1431,7 @@ fn serialized_dead_code_diff_file_filters_source_findings() {
             diff_file: Some(PathBuf::from("a.diff")),
             ..analysis_at(root)
         },
-        filters: DeadCodeFilters {
-            unused_exports: true,
-            ..DeadCodeFilters::default()
-        },
+        selection: Selection::Only(SelectorSet::empty().with(Selector::UnusedExports)),
         ..DeadCodeOptions::default()
     })
     .expect("dead-code succeeds");
@@ -1479,10 +1455,7 @@ fn an_unreadable_ambient_diff_stands_down_with_the_cli_outcome() {
             ambient_diff_file: Some(PathBuf::from("missing.diff")),
             ..analysis_at(root)
         },
-        filters: DeadCodeFilters {
-            unused_exports: true,
-            ..DeadCodeFilters::default()
-        },
+        selection: Selection::Only(SelectorSet::empty().with(Selector::UnusedExports)),
         ..DeadCodeOptions::default()
     })
     .expect("an inherited bad diff must not fail the call");
@@ -1544,10 +1517,7 @@ fn a_readable_ambient_diff_applies_and_states_its_scope() {
             ambient_diff_file: Some(PathBuf::from("a.diff")),
             ..analysis_at(root)
         },
-        filters: DeadCodeFilters {
-            unused_exports: true,
-            ..DeadCodeFilters::default()
-        },
+        selection: Selection::Only(SelectorSet::empty().with(Selector::UnusedExports)),
         ..DeadCodeOptions::default()
     })
     .expect("dead-code succeeds");
@@ -2001,17 +1971,28 @@ fn run_architecture_keeps_only_architecture_findings_and_its_own_envelope() {
 #[test]
 fn architecture_selectors_map_onto_the_dead_code_filters() {
     let all = crate::ArchitectureOptions::default().dead_code_filters();
-    assert!(all.circular_deps && all.re_export_cycles && all.package_cycles);
-    assert!(all.boundary_violations && all.policy_violations);
-    assert!(!all.unused_exports && !all.unused_files);
+    assert!(
+        all.contains(Selector::CircularDeps)
+            && all.contains(Selector::ReExportCycles)
+            && all.contains(Selector::PackageCycles)
+    );
+    assert!(all.contains(Selector::BoundaryViolations) && all.contains(Selector::PolicyViolations));
+    assert!(!all.contains(Selector::UnusedExports) && !all.contains(Selector::UnusedFiles));
 
     let cycles = crate::ArchitectureOptions {
         cycles: true,
         ..crate::ArchitectureOptions::default()
     }
     .dead_code_filters();
-    assert!(cycles.circular_deps && cycles.re_export_cycles && cycles.package_cycles);
-    assert!(!cycles.boundary_violations && !cycles.policy_violations);
+    assert!(
+        cycles.contains(Selector::CircularDeps)
+            && cycles.contains(Selector::ReExportCycles)
+            && cycles.contains(Selector::PackageCycles)
+    );
+    assert!(
+        !cycles.contains(Selector::BoundaryViolations)
+            && !cycles.contains(Selector::PolicyViolations)
+    );
 }
 
 fn requested_rule_off_project(config: &str) -> tempfile::TempDir {
@@ -2066,7 +2047,7 @@ fn programmatic_dead_code_reports_a_requested_rule_that_is_off_like_the_cli() {
             "private-type-leaks":"off","require-suppression-reason":"error"}}"#,
     );
     let root = project.path();
-    let entries = |filters: DeadCodeFilters, production: bool| {
+    let entries = |selection: Selection<SelectorSet>, production: bool| {
         requested_rule_off_entries(
             &dead_code_json(&DeadCodeOptions {
                 analysis: AnalysisOptions {
@@ -2074,29 +2055,23 @@ fn programmatic_dead_code_reports_a_requested_rule_that_is_off_like_the_cli() {
                     production_override: production.then_some(true),
                     ..analysis_at(root)
                 },
-                filters,
+                selection,
                 ..DeadCodeOptions::default()
             })
             .expect("dead-code succeeds"),
         )
     };
-    assert!(entries(DeadCodeFilters::default(), false).is_empty());
+    assert!(entries(Selection::Default, false).is_empty());
     assert_eq!(
         entries(
-            DeadCodeFilters {
-                unused_deps: true,
-                ..DeadCodeFilters::default()
-            },
+            Selection::Only(SelectorSet::empty().with(Selector::UnusedDeps)),
             false,
         ),
         requested("unused-dependencies", "--unused-deps")
     );
     assert_eq!(
         entries(
-            DeadCodeFilters {
-                unused_deps: true,
-                ..DeadCodeFilters::default()
-            },
+            Selection::Only(SelectorSet::empty().with(Selector::UnusedDeps)),
             true,
         ),
         requested("unused-dependencies", "--unused-deps"),
@@ -2104,20 +2079,14 @@ fn programmatic_dead_code_reports_a_requested_rule_that_is_off_like_the_cli() {
     );
     assert_eq!(
         entries(
-            DeadCodeFilters {
-                stale_suppressions: true,
-                ..DeadCodeFilters::default()
-            },
+            Selection::Only(SelectorSet::empty().with(Selector::StaleSuppressions)),
             false,
         ),
         requested("stale-suppressions", "--stale-suppressions")
     );
     assert!(
         entries(
-            DeadCodeFilters {
-                private_type_leaks: true,
-                ..DeadCodeFilters::default()
-            },
+            Selection::Only(SelectorSet::empty().with(Selector::PrivateTypeLeaks)),
             false,
         )
         .is_empty(),
@@ -2135,11 +2104,9 @@ fn every_registered_filter_flag_maps_to_itself_on_the_typed_route() {
             .iter()
             .find_map(|&(name, mapped)| (mapped == flag).then_some(name))
             .unwrap_or_else(|| panic!("{flag} has no registry selector"));
-        let mut filters = DeadCodeFilters::default();
-        assert!(filters.enable_registry_selector(selector), "{selector}");
-        assert_eq!(filters.requested_flags(), vec![flag]);
+        let selected = Selector::from_registry_selector(selector).expect(selector);
+        assert_eq!(selected.filter_flag(), Some(flag));
     }
-    assert!(DeadCodeFilters::default().requested_flags().is_empty());
 }
 
 #[test]
@@ -2151,10 +2118,7 @@ fn programmatic_family_runners_keep_a_requested_rule_that_is_off() {
     let circular = serialize_circular_dependencies_programmatic_json(
         run_circular_dependencies(&DeadCodeOptions {
             analysis: analysis_at(root),
-            filters: DeadCodeFilters {
-                circular_deps: true,
-                ..DeadCodeFilters::default()
-            },
+            selection: Selection::Only(SelectorSet::empty().with(Selector::CircularDeps)),
             ..DeadCodeOptions::default()
         })
         .expect("circular run"),
@@ -2167,10 +2131,7 @@ fn programmatic_family_runners_keep_a_requested_rule_that_is_off() {
     let boundary = serialize_boundary_violations_programmatic_json(
         run_boundary_violations(&DeadCodeOptions {
             analysis: analysis_at(root),
-            filters: DeadCodeFilters {
-                boundary_violations: true,
-                ..DeadCodeFilters::default()
-            },
+            selection: Selection::Only(SelectorSet::empty().with(Selector::BoundaryViolations)),
             ..DeadCodeOptions::default()
         })
         .expect("boundary run"),
@@ -2207,38 +2168,10 @@ fn programmatic_architecture_reads_the_selectors_not_the_filters() {
 }
 
 #[test]
-fn dead_code_fields_match_the_host_matrix() {
-    use fallow_types::rules::{RULES, Selector};
-    use std::collections::BTreeMap;
-
-    macro_rules! fields {
-        (
-            registered { $($variant:ident $field:ident $selector:literal,)* }
-            inventory { $inventory:ident $inventory_field:ident $inventory_code:literal }
-            baseline { $($local:tt)* }
-        ) => {
-            BTreeMap::from([
-                $((stringify!($field), DeadCodeFilters { $field: true, ..DeadCodeFilters::default() }),)*
-                (stringify!($inventory_field), DeadCodeFilters { $inventory_field: true, ..DeadCodeFilters::default() }),
-            ])
-        };
-    }
-
-    let fields = fallow_types::dead_code_filter_fields!(fields);
-    let mut declared = std::collections::BTreeSet::new();
-    for row in &RULES {
-        if let Some(field) = row.hosts.api.binding() {
-            declared.insert(field);
-            let expected = match row.filter_flag() {
-                Some(flag) => Selector::from_cli_flag(flag).expect(flag),
-                None => Selector::SharedState,
-            };
-            assert!(
-                fields[field].to_filter_set().iter().eq([expected]),
-                "{}",
-                row.code
-            );
+fn dead_code_selectors_match_the_host_matrix() {
+    for row in &fallow_types::rules::RULES {
+        if let Some(id) = row.hosts.api.binding() {
+            assert_eq!(Selector::from_id(id), row.selector, "{}", row.code);
         }
     }
-    assert!(fields.keys().copied().eq(declared));
 }

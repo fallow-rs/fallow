@@ -4,7 +4,9 @@
 use fallow_config::{
     ResolvedConfig, RulesConfig, Severity, WorkspaceDiagnostic, WorkspaceDiagnosticKind,
 };
+#[cfg(test)]
 use fallow_types::issue_meta::DEAD_CODE_FILTER_FLAGS;
+use fallow_types::rules::SELECTORS;
 
 type RuleSeverity = fn(&RulesConfig) -> Severity;
 type RequestedRule = (&'static str, RuleSeverity);
@@ -239,9 +241,9 @@ pub fn architecture_requested_flags(
 /// registry reaches both.
 #[must_use]
 pub fn explicit_filter_flags(is_active: impl Fn(&str) -> bool) -> Vec<&'static str> {
-    DEAD_CODE_FILTER_FLAGS
+    SELECTORS
         .iter()
-        .copied()
+        .filter_map(|row| row.selector.filter_flag())
         .filter(|flag| is_active(flag))
         .collect()
 }

@@ -80,3 +80,9 @@ pub fn issue_meta_matches_contract_token(meta: &RuleDescriptor, token: &str) -> 
 pub fn issue_result_meta_by_code(code: &str) -> Option<&'static IssueResultMeta> {
     ISSUE_RESULT_META.iter().find(|meta| meta.code == code)
 }
+
+/// The rule that owns a saved result array.
+pub fn rule_for_result_key(key: &str) -> Option<Rule> {
+    let meta = ISSUE_RESULT_META.iter().find(|row| row.result_key == key)?;
+    Rule::from_code(meta.code)
+}

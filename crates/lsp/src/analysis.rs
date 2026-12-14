@@ -566,7 +566,7 @@ fn refine_type_aware_project(
         semantic_session,
         changes,
         options,
-        &fallow_api::DeadCodeFilters::default(),
+        &fallow_api::Selection::Default,
         output,
     );
     if let Err(error) = result {

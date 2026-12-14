@@ -1,4 +1,4 @@
-use fallow_types::suppress::Rule;
+use fallow_types::rules::{Rule, SelectorSet};
 use serde::{Deserialize, Serialize};
 
 /// Severity level for a rule.
@@ -733,6 +733,105 @@ macro_rules! apply_partial_rules {
     };
 }
 
+// Keep reads and explicit opt-in writes on the same exhaustive field mapping.
+macro_rules! rule_severities {
+    ($($rule:pat => $field:ident,)*) => {
+        impl RulesConfig {
+            /// The configured severity. Complexity and duplication use command gates.
+            #[must_use]
+            pub const fn severity_for_kind(&self, rule: Rule) -> Severity {
+                match rule {
+                    Rule::SharedState => Severity::Off,
+                    Rule::Complexity | Rule::CodeDuplication => Severity::Error,
+                    $($rule => self.$field,)*
+                }
+            }
+
+            fn severity_mut(&mut self, rule: Rule) -> Option<&mut Severity> {
+                match rule {
+                    Rule::SharedState | Rule::Complexity | Rule::CodeDuplication => None,
+                    $($rule => Some(&mut self.$field),)*
+                }
+            }
+        }
+    };
+}
+
+rule_severities! {
+    Rule::UnusedFile => unused_files,
+    Rule::UnusedExport => unused_exports,
+    Rule::UnusedType => unused_types,
+    Rule::PrivateTypeLeak => private_type_leaks,
+    Rule::DeprecatedExportInUse => deprecated_exports_in_use,
+    Rule::UnusedDependency => unused_dependencies,
+    Rule::UnusedDevDependency => unused_dev_dependencies,
+    Rule::UnusedOptionalDependency => unused_optional_dependencies,
+    Rule::MissingSuppressionReason => require_suppression_reason,
+    Rule::UnusedEnumMember => unused_enum_members,
+    Rule::UnusedClassMember => unused_class_members,
+    Rule::UnusedNamespaceMember => unused_namespace_members,
+    Rule::UnusedProtectedClassMember => unused_protected_class_members,
+    Rule::NamespaceEscape => namespace_escapes,
+    Rule::TestOnlyExport => test_only_exports,
+    Rule::LowSignalTest => low_signal_tests,
+    Rule::UnusedStoreMember => unused_store_members,
+    Rule::UnprovidedInject => unprovided_injects,
+    Rule::UnresolvedImport => unresolved_imports,
+    Rule::UnlistedDependency => unlisted_dependencies,
+    Rule::UnlistedBinary => unlisted_binaries,
+    Rule::DuplicateExport => duplicate_exports,
+    Rule::DuplicateExportAlias => duplicate_export_aliases,
+    Rule::CircularDependency => circular_dependencies,
+    Rule::ReExportCycle => re_export_cycle,
+    Rule::PackageCycle => package_cycle,
+    Rule::TypeOnlyDependency => type_only_dependencies,
+    Rule::TestOnlyDependency => test_only_dependencies,
+    Rule::DevDependencyInProduction => dev_dependencies_in_production,
+    Rule::BoundaryViolation | Rule::BoundaryCallViolation | Rule::BoundaryCoverage => boundary_violation,
+    Rule::CoverageGaps => coverage_gaps,
+    Rule::FeatureFlag => feature_flags,
+    Rule::StaleSuppression => stale_suppressions,
+    Rule::UnusedCatalogEntry => unused_catalog_entries,
+    Rule::EmptyCatalogGroup => empty_catalog_groups,
+    Rule::UnresolvedCatalogReference => unresolved_catalog_references,
+    Rule::UnusedDependencyOverride => unused_dependency_overrides,
+    Rule::MisconfiguredDependencyOverride => misconfigured_dependency_overrides,
+    Rule::SecurityClientServerLeak => security_client_server_leak,
+    Rule::SecuritySink => security_sink,
+    Rule::PolicyViolation => policy_violation,
+    Rule::InvalidClientExport => invalid_client_export,
+    Rule::MixedClientServerBarrel => mixed_client_server_barrel,
+    Rule::MisplacedDirective => misplaced_directive,
+    Rule::RouteCollision => route_collision,
+    Rule::DynamicSegmentNameConflict => dynamic_segment_name_conflict,
+    Rule::UnrenderedComponent => unrendered_components,
+    Rule::UnusedComponentProp => unused_component_props,
+    Rule::AbsentComponentProp => absent_component_props,
+    Rule::ConstantParameter => constant_parameters,
+    Rule::UnusedComponentEmit => unused_component_emits,
+    Rule::UnusedComponentInput => unused_component_inputs,
+    Rule::UnusedComponentOutput => unused_component_outputs,
+    Rule::UnusedSvelteEvent => unused_svelte_events,
+    Rule::UnusedEffectLayer => unused_effect_layers,
+    Rule::UnusedTaggedError => unused_tagged_errors,
+    Rule::UnproducedCatchTag => unproduced_catch_tags,
+    Rule::UnusedServerAction => unused_server_actions,
+    Rule::UnusedLoadDataKey => unused_load_data_keys,
+    Rule::PropDrilling => prop_drilling,
+    Rule::ThinWrapper => thin_wrapper,
+    Rule::DuplicatePropShape => duplicate_prop_shape,
+    Rule::CssTokenDrift => css_token_drift,
+    Rule::CssDuplicateBlock => css_duplicate_block,
+    Rule::CssSelectorComplexity => css_selector_complexity,
+    Rule::CssDeadSurface => css_dead_surface,
+    Rule::CssBrokenReference => css_broken_reference,
+    Rule::WeakenedTests => weakened_tests,
+    Rule::AddedSuppression => added_suppression,
+    Rule::TestOnlyBranch => test_only_branch,
+    Rule::DivergedCloneSibling => diverged_clone_sibling,
+    Rule::AddedDependency => added_dependency,
+}
+
 impl RulesConfig {
     /// Default severity of the `namespace-escapes` rule.
     pub const NAMESPACE_ESCAPES_DEFAULT: Severity = Severity::Off;
@@ -755,96 +854,14 @@ impl RulesConfig {
         Self::LOW_SIGNAL_TESTS_DEFAULT
     }
 
-    /// Map a [`Rule`] to its configured [`Severity`] in this config.
-    ///
-    /// Single source of truth for the kind-to-severity mapping, shared by core
-    /// suppression gating (`severity_for_kind`) and the agent capability
-    /// manifest (`fallow schema`'s per-rule `default_severity`). Exhaustive by
-    /// design: a new `Rule` variant is a compile error here, forcing the
-    /// implementer to decide which `RulesConfig` field (if any) gates emission.
-    /// Kinds with no matching field (`Complexity`, `CodeDuplication`, gated by
-    /// their own command rather than a rule) return the non-`Off`
-    /// `Severity::Error`; in core these short-circuit earlier via
-    /// `NON_CORE_KINDS` so the value is unobservable there.
-    #[must_use]
-    pub const fn severity_for_kind(&self, kind: Rule) -> Severity {
-        match kind {
-            Rule::SharedState => Severity::Off,
-            Rule::UnusedFile => self.unused_files,
-            Rule::UnusedExport => self.unused_exports,
-            Rule::UnusedType => self.unused_types,
-            Rule::PrivateTypeLeak => self.private_type_leaks,
-            Rule::DeprecatedExportInUse => self.deprecated_exports_in_use,
-            Rule::UnusedDependency => self.unused_dependencies,
-            Rule::UnusedDevDependency => self.unused_dev_dependencies,
-            Rule::UnusedOptionalDependency => self.unused_optional_dependencies,
-            Rule::MissingSuppressionReason => self.require_suppression_reason,
-            Rule::UnusedEnumMember => self.unused_enum_members,
-            Rule::UnusedClassMember => self.unused_class_members,
-            Rule::UnusedNamespaceMember => self.unused_namespace_members,
-            Rule::UnusedProtectedClassMember => self.unused_protected_class_members,
-            Rule::NamespaceEscape => self.namespace_escapes,
-            Rule::TestOnlyExport => self.test_only_exports,
-            Rule::LowSignalTest => self.low_signal_tests,
-            Rule::UnusedStoreMember => self.unused_store_members,
-            Rule::UnprovidedInject => self.unprovided_injects,
-            Rule::UnresolvedImport => self.unresolved_imports,
-            Rule::UnlistedDependency => self.unlisted_dependencies,
-            Rule::UnlistedBinary => self.unlisted_binaries,
-            Rule::DuplicateExport => self.duplicate_exports,
-            Rule::DuplicateExportAlias => self.duplicate_export_aliases,
-            Rule::CircularDependency => self.circular_dependencies,
-            Rule::ReExportCycle => self.re_export_cycle,
-            Rule::PackageCycle => self.package_cycle,
-            Rule::TypeOnlyDependency => self.type_only_dependencies,
-            Rule::TestOnlyDependency => self.test_only_dependencies,
-            Rule::DevDependencyInProduction => self.dev_dependencies_in_production,
-            Rule::BoundaryViolation | Rule::BoundaryCallViolation | Rule::BoundaryCoverage => {
-                self.boundary_violation
+    /// Raise explicitly requested opt-in rules without lowering configured errors.
+    pub fn activate_explicit_opt_ins(&mut self, selected: SelectorSet) {
+        for selector in selected.iter().filter(|s| s.descriptor().opt_in) {
+            for rule in selector.rules().iter() {
+                if let Some(level @ Severity::Off) = self.severity_mut(rule) {
+                    *level = Severity::Warn;
+                }
             }
-            Rule::CoverageGaps => self.coverage_gaps,
-            Rule::FeatureFlag => self.feature_flags,
-            Rule::StaleSuppression => self.stale_suppressions,
-            Rule::UnusedCatalogEntry => self.unused_catalog_entries,
-            Rule::EmptyCatalogGroup => self.empty_catalog_groups,
-            Rule::UnresolvedCatalogReference => self.unresolved_catalog_references,
-            Rule::UnusedDependencyOverride => self.unused_dependency_overrides,
-            Rule::MisconfiguredDependencyOverride => self.misconfigured_dependency_overrides,
-            Rule::SecurityClientServerLeak => self.security_client_server_leak,
-            Rule::SecuritySink => self.security_sink,
-            Rule::PolicyViolation => self.policy_violation,
-            Rule::InvalidClientExport => self.invalid_client_export,
-            Rule::MixedClientServerBarrel => self.mixed_client_server_barrel,
-            Rule::MisplacedDirective => self.misplaced_directive,
-            Rule::RouteCollision => self.route_collision,
-            Rule::DynamicSegmentNameConflict => self.dynamic_segment_name_conflict,
-            Rule::UnrenderedComponent => self.unrendered_components,
-            Rule::UnusedComponentProp => self.unused_component_props,
-            Rule::AbsentComponentProp => self.absent_component_props,
-            Rule::ConstantParameter => self.constant_parameters,
-            Rule::UnusedComponentEmit => self.unused_component_emits,
-            Rule::UnusedComponentInput => self.unused_component_inputs,
-            Rule::UnusedComponentOutput => self.unused_component_outputs,
-            Rule::UnusedSvelteEvent => self.unused_svelte_events,
-            Rule::UnusedEffectLayer => self.unused_effect_layers,
-            Rule::UnusedTaggedError => self.unused_tagged_errors,
-            Rule::UnproducedCatchTag => self.unproduced_catch_tags,
-            Rule::UnusedServerAction => self.unused_server_actions,
-            Rule::UnusedLoadDataKey => self.unused_load_data_keys,
-            Rule::PropDrilling => self.prop_drilling,
-            Rule::ThinWrapper => self.thin_wrapper,
-            Rule::DuplicatePropShape => self.duplicate_prop_shape,
-            Rule::CssTokenDrift => self.css_token_drift,
-            Rule::CssDuplicateBlock => self.css_duplicate_block,
-            Rule::CssSelectorComplexity => self.css_selector_complexity,
-            Rule::CssDeadSurface => self.css_dead_surface,
-            Rule::CssBrokenReference => self.css_broken_reference,
-            Rule::WeakenedTests => self.weakened_tests,
-            Rule::AddedSuppression => self.added_suppression,
-            Rule::TestOnlyBranch => self.test_only_branch,
-            Rule::DivergedCloneSibling => self.diverged_clone_sibling,
-            Rule::AddedDependency => self.added_dependency,
-            Rule::Complexity | Rule::CodeDuplication => Severity::Error,
         }
     }
 

@@ -454,17 +454,16 @@ macro_rules! impl_node_filters {
         baseline { $($local:tt)* }
     ) => {
         impl DeadCodeOptions {
-            fn filters(&self) -> api::DeadCodeFilters {
-                api::DeadCodeFilters {
-                    $inventory_field: false,
-                    $($field: self.$field.unwrap_or(false),)*
-                }
+            fn selection(&self) -> api::Selection<api::SelectorSet> {
+                let mut selected = api::SelectorSet::empty();
+                $(selected.insert_if(api::Selector::$variant, self.$field.unwrap_or(false));)*
+                api::Selection::from_flags(selected)
             }
         }
     };
 }
 
-api::dead_code_filter_fields!(impl_node_filters);
+fallow_types::dead_code_filter_fields!(impl_node_filters);
 
 impl ToApiOptions for DeadCodeOptions {
     type Api = api::DeadCodeOptions;
@@ -472,7 +471,7 @@ impl ToApiOptions for DeadCodeOptions {
     fn to_api(self, env: EnvSnapshot) -> napi::Result<api::DeadCodeOptions> {
         let value = self;
         Ok(api::DeadCodeOptions {
-            filters: value.filters(),
+            selection: value.selection(),
             finding_ids: value.finding_ids.unwrap_or_default(),
             analysis: map_common_options(
                 CommonOptionsInput {
@@ -1029,10 +1028,10 @@ mod tests {
         }
     }
 
-    fn assert_every_filter_on(filters: &api::DeadCodeFilters) {
+    fn assert_every_filter_on(filters: &api::Selection<api::SelectorSet>) {
         use fallow_types::rules::{Selector, SelectorSurface};
 
-        let selected = filters.to_filter_set();
+        let selected = filters.explicit();
         for &filter in Selector::ALL {
             assert_eq!(
                 selected.contains(filter),
@@ -1049,10 +1048,25 @@ mod tests {
             ..DeadCodeOptions::default()
         })
         .expect("options");
-        assert!(options.filters.absent_component_props);
-        assert!(!options.filters.unused_component_props);
+        assert!(
+            options
+                .selection
+                .explicit()
+                .contains(api::Selector::AbsentComponentProps)
+        );
+        assert!(
+            !options
+                .selection
+                .explicit()
+                .contains(api::Selector::UnusedComponentProps)
+        );
         let defaults = to_api(DeadCodeOptions::default()).expect("defaults");
-        assert!(!defaults.filters.absent_component_props);
+        assert!(
+            !defaults
+                .selection
+                .explicit()
+                .contains(api::Selector::AbsentComponentProps)
+        );
     }
 
     #[test]
@@ -1062,9 +1076,19 @@ mod tests {
             ..DeadCodeOptions::default()
         })
         .expect("options");
-        assert!(options.filters.constant_parameters);
+        assert!(
+            options
+                .selection
+                .explicit()
+                .contains(api::Selector::ConstantParameters)
+        );
         let defaults = to_api(DeadCodeOptions::default()).expect("defaults");
-        assert!(!defaults.filters.constant_parameters);
+        assert!(
+            !defaults
+                .selection
+                .explicit()
+                .contains(api::Selector::ConstantParameters)
+        );
     }
 
     #[test]
@@ -1162,7 +1186,7 @@ mod tests {
             Some(vec!["apps/web".to_string()])
         );
         assert!(options.analysis.explain);
-        assert_every_filter_on(&options.filters);
+        assert_every_filter_on(&options.selection);
         assert_eq!(
             options.files,
             vec![Path::new("src/app.ts"), Path::new("src/lib.ts")]
@@ -1430,11 +1454,9 @@ mod tests {
                 threads: Some(1),
                 ..api::AnalysisOptions::default()
             },
-            filters: api::DeadCodeFilters {
-                shared_state: false,
-                unused_exports: true,
-                ..api::DeadCodeFilters::default()
-            },
+            selection: api::Selection::Only(
+                api::SelectorSet::empty().with(api::Selector::UnusedExports),
+            ),
             ..api::DeadCodeOptions::default()
         };
         let mut task = ProgrammaticTask::new(move || {

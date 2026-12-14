@@ -39,10 +39,8 @@ fn options(root: &std::path::Path, selected: bool) -> DeadCodeOptions {
         ..Default::default()
     };
     if selected {
-        assert!(
-            options
-                .filters
-                .enable_registry_selector("absent-component-props")
+        options.selection = fallow_api::Selection::Only(
+            fallow_api::SelectorSet::empty().with(fallow_api::Selector::AbsentComponentProps),
         );
     }
     options

@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
 use fallow_api::{
-    AnalysisOptions, DeadCodeFilters, DeadCodeOptions, run_boundary_violations,
+    AnalysisOptions, DeadCodeOptions, Selection, Selector, SelectorSet, run_boundary_violations,
     run_circular_dependencies, run_dead_code, serialize_boundary_violations_programmatic_json,
     serialize_circular_dependencies_programmatic_json, serialize_dead_code_programmatic_json,
 };
@@ -229,7 +229,7 @@ pub(super) fn dead_code_options_from_params(
             no_baseline: params.no_baseline.unwrap_or(false),
             ..call.analysis
         },
-        filters: filters_from_params(params)?,
+        selection: Selection::from_flags(filters_from_params(params)?),
         files: params
             .file
             .as_deref()
@@ -243,25 +243,18 @@ pub(super) fn dead_code_options_from_params(
     })
 }
 
-fn filters_from_params(params: &AnalyzeParams) -> Result<DeadCodeFilters, String> {
-    let mut filters = DeadCodeFilters::default();
-    if params.boundary_violations == Some(true) {
-        filters.boundary_violations = true;
-    }
-    let Some(issue_types) = params.issue_types.as_ref() else {
-        return Ok(filters);
-    };
-    for issue_type in issue_types {
-        apply_issue_type_filter(&mut filters, issue_type)?;
+fn filters_from_params(params: &AnalyzeParams) -> Result<SelectorSet, String> {
+    let mut filters = SelectorSet::empty();
+    filters.insert_if(
+        Selector::BoundaryViolations,
+        params.boundary_violations == Some(true),
+    );
+    for name in params.issue_types.iter().flatten() {
+        let selector =
+            Selector::from_registry_selector(name).ok_or_else(|| unknown_issue_type_error(name))?;
+        filters.insert(selector);
     }
     Ok(filters)
-}
-
-fn apply_issue_type_filter(filters: &mut DeadCodeFilters, issue_type: &str) -> Result<(), String> {
-    if !filters.enable_registry_selector(issue_type) {
-        return Err(unknown_issue_type_error(issue_type));
-    }
-    Ok(())
 }
 
 /// Refusal for an issue-type selector the `analyze` tool does not accept.
@@ -290,12 +283,14 @@ fn push_analyze_issue_type_flags(
 ) -> Result<(), String> {
     let filters = filters_from_params(params)?;
     let cycles = [
-        filters.circular_deps,
-        filters.re_export_cycles,
-        filters.package_cycles,
+        filters.contains(Selector::CircularDeps),
+        filters.contains(Selector::ReExportCycles),
+        filters.contains(Selector::PackageCycles),
     ];
     let any_cycles = cycles.contains(&true);
-    let architecture = any_cycles || filters.boundary_violations || filters.policy_violations;
+    let architecture = any_cycles
+        || filters.contains(Selector::BoundaryViolations)
+        || filters.contains(Selector::PolicyViolations);
     let types = params.issue_types.as_deref().unwrap_or_default();
     if architecture {
         if (any_cycles && cycles.contains(&false))
@@ -315,8 +310,11 @@ fn push_analyze_issue_type_flags(
         "architecture".clone_into(&mut args[0]);
         for (flag, selected) in [
             ("--cycles", any_cycles),
-            ("--boundaries", filters.boundary_violations),
-            ("--policy", filters.policy_violations),
+            (
+                "--boundaries",
+                filters.contains(Selector::BoundaryViolations),
+            ),
+            ("--policy", filters.contains(Selector::PolicyViolations)),
         ] {
             if selected {
                 args.push(flag.to_owned());
@@ -346,8 +344,18 @@ mod tests {
         };
         let options =
             dead_code_options_from_params(&params, None, EnvSnapshot::capture()).expect("options");
-        assert!(options.filters.constant_parameters);
-        assert!(!options.filters.absent_component_props);
+        assert!(
+            options
+                .selection
+                .explicit()
+                .contains(Selector::ConstantParameters)
+        );
+        assert!(
+            !options
+                .selection
+                .explicit()
+                .contains(Selector::AbsentComponentProps)
+        );
         let fallback_params = AnalyzeParams {
             group_by: Some("directory".to_string()),
             ..params
@@ -364,8 +372,18 @@ mod tests {
         };
         let options =
             dead_code_options_from_params(&params, None, EnvSnapshot::capture()).expect("options");
-        assert!(options.filters.namespace_escapes);
-        assert!(!options.filters.constant_parameters);
+        assert!(
+            options
+                .selection
+                .explicit()
+                .contains(Selector::NamespaceEscapes)
+        );
+        assert!(
+            !options
+                .selection
+                .explicit()
+                .contains(Selector::ConstantParameters)
+        );
         let fallback_params = AnalyzeParams {
             group_by: Some("directory".to_string()),
             ..params
@@ -382,8 +400,18 @@ mod tests {
         };
         let options =
             dead_code_options_from_params(&params, None, EnvSnapshot::capture()).expect("options");
-        assert!(options.filters.test_only_exports);
-        assert!(!options.filters.namespace_escapes);
+        assert!(
+            options
+                .selection
+                .explicit()
+                .contains(Selector::TestOnlyExports)
+        );
+        assert!(
+            !options
+                .selection
+                .explicit()
+                .contains(Selector::NamespaceEscapes)
+        );
         let fallback_params = AnalyzeParams {
             group_by: Some("directory".to_string()),
             ..params
@@ -400,8 +428,18 @@ mod tests {
         };
         let options =
             dead_code_options_from_params(&params, None, EnvSnapshot::capture()).expect("options");
-        assert!(options.filters.low_signal_tests);
-        assert!(!options.filters.test_only_exports);
+        assert!(
+            options
+                .selection
+                .explicit()
+                .contains(Selector::LowSignalTests)
+        );
+        assert!(
+            !options
+                .selection
+                .explicit()
+                .contains(Selector::TestOnlyExports)
+        );
         let fallback_params = AnalyzeParams {
             group_by: Some("directory".to_string()),
             ..params
@@ -418,8 +456,18 @@ mod tests {
         };
         let options =
             dead_code_options_from_params(&params, None, EnvSnapshot::capture()).expect("options");
-        assert!(options.filters.absent_component_props);
-        assert!(!options.filters.unused_component_props);
+        assert!(
+            options
+                .selection
+                .explicit()
+                .contains(Selector::AbsentComponentProps)
+        );
+        assert!(
+            !options
+                .selection
+                .explicit()
+                .contains(Selector::UnusedComponentProps)
+        );
         assert!(!requires_cli_fallback(&params));
         let fallback_params = AnalyzeParams {
             group_by: Some("directory".to_string()),
@@ -509,8 +557,18 @@ mod tests {
         assert_eq!(options.analysis.production_override, Some(true));
         assert!(options.analysis.no_cache);
         assert_eq!(options.analysis.threads, Some(2));
-        assert!(options.filters.unused_exports);
-        assert!(options.filters.circular_deps);
+        assert!(
+            options
+                .selection
+                .explicit()
+                .contains(Selector::UnusedExports)
+        );
+        assert!(
+            options
+                .selection
+                .explicit()
+                .contains(Selector::CircularDeps)
+        );
         assert_eq!(options.files, vec![PathBuf::from("src/index.ts")]);
         assert!(options.include_entry_exports);
     }
@@ -672,7 +730,9 @@ mod tests {
             ..AnalyzeParams::default()
         };
         let filters = filters_from_params(&params).expect("typed selectors");
-        assert!(filters.unused_deps && filters.misplaced_deps);
+        assert!(
+            filters.contains(Selector::UnusedDeps) && filters.contains(Selector::MisplacedDeps)
+        );
         let mut args = Vec::new();
         push_analyze_issue_type_flags(&mut args, &params).expect("CLI selectors");
         assert_eq!(args, ["--unused-deps", "--misplaced-deps"]);

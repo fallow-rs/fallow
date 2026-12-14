@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 
 use fallow_api::run::{CommandKind, EnvSnapshot, SelectionInput, Surface};
 use fallow_api::{
-    DeadCodeFilters, EditorAnalysisSession, TypeAwareOptions, TypeAwareRequire, TypeAwareSession,
+    EditorAnalysisSession, Selection, TypeAwareOptions, TypeAwareRequire, TypeAwareSession,
 };
 use fallow_config::DuplicatesConfig;
 use fallow_types::semantic::SemanticCandidateDecisionKind;
@@ -109,7 +109,7 @@ fn changed_files_scope_after_type_aware_pass_keeps_real_finding() {
                 projects: Vec::new(),
                 require: TypeAwareRequire::Complete,
             },
-            &DeadCodeFilters::default(),
+            &Selection::Default,
             &mut output.dead_code,
         )
         .expect("type-aware pass completes");

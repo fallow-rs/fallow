@@ -681,7 +681,7 @@ impl EditorAnalysisSession {
     pub fn refine_type_aware_dead_code(
         &self,
         options: &crate::TypeAwareOptions,
-        filters: &crate::DeadCodeFilters,
+        filters: &crate::Selection<crate::SelectorSet>,
         output: &mut EditorDeadCodeAnalysisOutput,
     ) -> Result<Option<fallow_types::envelope::TypeAwareMeta>, crate::ProgrammaticError> {
         let meta = crate::type_aware::refine_programmatic_dead_code(
@@ -703,7 +703,7 @@ impl EditorAnalysisSession {
         semantic_session: &mut crate::TypeAwareSession,
         changes: Option<&crate::TypeAwareFileChanges>,
         options: &crate::TypeAwareOptions,
-        filters: &crate::DeadCodeFilters,
+        filters: &crate::Selection<crate::SelectorSet>,
         output: &mut EditorDeadCodeAnalysisOutput,
     ) -> Result<Option<fallow_types::envelope::TypeAwareMeta>, crate::ProgrammaticError> {
         let meta = crate::type_aware::refine_programmatic_dead_code_in_session(

@@ -14,7 +14,7 @@ use rustc_hash::FxHashSet;
 
 use crate::{
     AnalysisOptions, CombinedOptions, CombinedProgrammaticOutput, ComplexityOptions,
-    DeadCodeFilters, DeadCodeOptions, DuplicationOptions, ProgrammaticError,
+    DeadCodeOptions, DuplicationOptions, ProgrammaticError, Selection,
     analysis_context::{changed_files_for_run, resolve_programmatic_analysis_context},
     next_steps::{
         audit_changed_applicable, default_workspace_ref, default_workspace_ref_for_workspaces,
@@ -611,7 +611,7 @@ fn combined_dead_code_options(options: &CombinedOptions, production: bool) -> De
     DeadCodeOptions {
         finding_ids: Vec::new(),
         analysis: analysis_with_effective_production(&options.analysis, production),
-        filters: DeadCodeFilters::default(),
+        selection: Selection::Default,
         files: Vec::new(),
         include_entry_exports: options.include_entry_exports,
         show_cascade: options.show_cascade,

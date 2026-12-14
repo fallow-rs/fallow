@@ -3,7 +3,7 @@ use std::sync::atomic::AtomicBool;
 
 use fallow_api::run::EnvSnapshot;
 use fallow_api::{
-    AnalysisOptions, DeadCodeFilters, DeadCodeOptions, run_dead_code,
+    AnalysisOptions, DeadCodeOptions, Selection, run_dead_code,
     serialize_dead_code_programmatic_json,
 };
 use rmcp::ErrorData as McpError;
@@ -138,7 +138,7 @@ pub(super) fn check_changed_options_from_params(
             no_baseline: params.no_baseline.unwrap_or(false),
             ..call.analysis
         },
-        filters: DeadCodeFilters::default(),
+        selection: Selection::Default,
         files: Vec::new(),
         include_entry_exports: params.include_entry_exports.unwrap_or(false),
         show_cascade: params.show_cascade.unwrap_or(false),

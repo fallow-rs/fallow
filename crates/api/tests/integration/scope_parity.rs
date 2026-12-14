@@ -10,9 +10,10 @@
 use std::path::Path;
 
 use fallow_api::{
-    AnalysisOptions, CombinedOptions, DeadCodeFilters, DeadCodeOptions, DuplicationOptions,
-    run_combined, run_dead_code, run_duplication, serialize_combined_programmatic_json,
-    serialize_dead_code_programmatic_json, serialize_duplication_programmatic_json,
+    AnalysisOptions, CombinedOptions, DeadCodeOptions, DuplicationOptions, Selection, Selector,
+    SelectorSet, run_combined, run_dead_code, run_duplication,
+    serialize_combined_programmatic_json, serialize_dead_code_programmatic_json,
+    serialize_duplication_programmatic_json,
 };
 use serde_json::Value;
 
@@ -524,10 +525,7 @@ fn type_aware_leaks_follow_the_package_scope() {
             },
             ..analysis(root)
         },
-        filters: fallow_api::DeadCodeFilters {
-            private_type_leaks: true,
-            ..fallow_api::DeadCodeFilters::default()
-        },
+        selection: Selection::Only(SelectorSet::empty().with(Selector::PrivateTypeLeaks)),
         ..DeadCodeOptions::default()
     };
     let report = run_dead_code(&options)
@@ -678,10 +676,7 @@ fn nested_diff_repository() -> tempfile::TempDir {
 fn diff_exports(options: AnalysisOptions) -> Value {
     run_dead_code(&DeadCodeOptions {
         analysis: options,
-        filters: DeadCodeFilters {
-            unused_exports: true,
-            ..DeadCodeFilters::default()
-        },
+        selection: Selection::Only(SelectorSet::empty().with(Selector::UnusedExports)),
         ..DeadCodeOptions::default()
     })
     .and_then(serialize_dead_code_programmatic_json)

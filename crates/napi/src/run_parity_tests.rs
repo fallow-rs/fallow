@@ -275,12 +275,12 @@ fn native_dead_code_properties_match_the_host_matrix() {
                 (js_property(stringify!($field)), DeadCodeOptions {
                     $field: Some(true),
                     ..DeadCodeOptions::default()
-                }.to_api(EnvSnapshot::none()).unwrap().filters.to_filter_set()),
+                }.to_api(EnvSnapshot::none()).unwrap().selection.explicit()),
             )*])
         }};
     }
 
-    let fields = api::dead_code_filter_fields!(fields);
+    let fields = fallow_types::dead_code_filter_fields!(fields);
     let mut declared = BTreeSet::new();
     for row in &RULES {
         if let Some(property) = row.hosts.napi.binding() {

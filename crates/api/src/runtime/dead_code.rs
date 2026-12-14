@@ -15,8 +15,8 @@ use rustc_hash::FxHashSet;
 
 use crate::{
     AnalysisOptions, ArchitectureOptions, ArchitectureProgrammaticOutput,
-    BoundaryViolationsProgrammaticOutput, CircularDependenciesProgrammaticOutput, DeadCodeFilters,
-    DeadCodeOptions, DeadCodeProgrammaticOutput, ProgrammaticError,
+    BoundaryViolationsProgrammaticOutput, CircularDependenciesProgrammaticOutput, DeadCodeOptions,
+    DeadCodeProgrammaticOutput, ProgrammaticError, Selection, Selector, SelectorSet,
     analysis_context::{
         ProgrammaticAnalysisContext, changed_files_for_run, resolve_programmatic_analysis_context,
         workspace_roots_for_session,
@@ -192,7 +192,9 @@ pub(super) fn run_dead_code_in_context(
         } = finished;
         // Combined runs and explicit host selectors can request architecture.
         // Match the shared baseline before narrowing the default report.
-        if run.command() == fallow_config::CommandKind::DeadCode && !options.filters.any_active() {
+        if run.command() == fallow_config::CommandKind::DeadCode
+            && !matches!(options.selection, Selection::Only(_))
+        {
             results.exclude_architecture();
         }
         let finding_id_query = finding_id_trace.map(|mut trace| {
@@ -234,7 +236,7 @@ pub(super) fn run_dead_code_in_context(
 fn parse_finding_ids(
     options: &DeadCodeOptions,
 ) -> ProgrammaticResult<Option<fallow_engine::dead_code::FindingIdFilter>> {
-    if options.filters.shared_state {
+    if options.selection.explicit().contains(Selector::SharedState) {
         reject_finding_ids(options)?;
     }
     fallow_engine::dead_code::FindingIdFilter::parse(&options.finding_ids).map_err(|message| {
@@ -296,7 +298,7 @@ fn run_scope_reasons(
         )
         .insert_if(!options.files.is_empty(), ScopeReason::File)
         .insert_if(
-            options.filters.any_active() || family.narrows(),
+            options.selection != Selection::Default || family.narrows(),
             ScopeReason::IssueTypeFilter,
         )
         .insert_if(session.config().production, ScopeReason::Production)
@@ -755,7 +757,7 @@ fn finish_dead_code_results(
                 session.config(),
             );
         }
-        apply_dead_code_filters(&options.filters, results);
+        options.selection.apply(results);
         fallow_engine::dead_code::apply_rule_severities(results, session.config());
         family.keep(results);
         let keys = crate::audit_run::UnscopedKeys::from_results(results, session.root());
@@ -773,7 +775,7 @@ fn finish_dead_code_results(
         Some(keys)
     } else {
         apply_dead_code_scope(options, resolved, session, Some(&change_scope), results)?;
-        apply_dead_code_filters(&options.filters, results);
+        options.selection.apply(results);
         fallow_engine::dead_code::apply_rule_severities(results, session.config());
         family.keep(results);
         None
@@ -783,7 +785,7 @@ fn finish_dead_code_results(
     }
     let type_aware_meta = refine_with_unfiltered_unused_files(
         &options.analysis.type_aware,
-        &options.filters,
+        &options.selection,
         session,
         results,
         unfiltered_unused_files,
@@ -805,7 +807,7 @@ fn finish_dead_code_results(
         session,
         |category| {
             family.reports_baseline_category(category)
-                && reports_baseline_category(&options.filters, category)
+                && reports_baseline_category(&options.selection, category)
         },
         run_scope_reasons(options, resolved, session, change_reason, family),
         type_aware_meta.as_ref(),
@@ -822,7 +824,7 @@ fn finish_dead_code_results(
 
 fn refine_with_unfiltered_unused_files(
     options: &crate::TypeAwareOptions,
-    filters: &DeadCodeFilters,
+    filters: &Selection<SelectorSet>,
     session: &AnalysisSession,
     results: &mut AnalysisResults,
     unfiltered_unused_files: Vec<fallow_types::output_dead_code::UnusedFileFinding>,
@@ -907,11 +909,16 @@ fn build_dead_code_programmatic_output(
     // A `files` run drops dependency findings, like a filter without the
     // dependency issue types. The CLI applies the same rule.
     let reports_dependencies =
-        options.filters.reports_dependency_findings() && options.files.is_empty();
+        options.selection.selected().reports_dependency_findings() && options.files.is_empty();
     // The filters of an architecture run hold no request: no selector sets
     // every filter. `run_architecture` adds the entries of its own selectors.
     let requested_flags = match envelope {
-        CheckEnvelope::DeadCode => options.filters.requested_flags(),
+        CheckEnvelope::DeadCode => {
+            fallow_engine::requested_rule_off::explicit_filter_flags(|flag| {
+                Selector::from_cli_flag(flag)
+                    .is_some_and(|selector| options.selection.explicit().contains(selector))
+            })
+        }
         CheckEnvelope::Architecture => Vec::new(),
     };
     let (baseline_staleness, install_state) = baseline.map_or((None, None), |baseline| {
@@ -1040,7 +1047,7 @@ pub(super) fn load_dead_code_session(
     let dead_code = crate::run::runnable(run, PlannedAnalysis::DeadCode)?;
     let config = dead_code.config();
     let mut rules = config.rules.clone();
-    activate_explicit_dead_code_opt_ins(&options.filters, &mut rules);
+    rules.activate_explicit_opt_ins(options.selection.explicit());
     // Only an explicit choice changes how detection credits framework members.
     let type_aware =
         options
@@ -1053,10 +1060,10 @@ pub(super) fn load_dead_code_session(
             });
     let session = dead_code.open_session_adjusted(crate::run::SessionAdjustments {
         rules: Some(rules),
-        shared_state: options.filters.shared_state,
+        shared_state: options.selection.explicit().contains(Selector::SharedState),
         show_cascade: options.show_cascade,
         type_aware,
-        apply_type_aware_defaults: !options.filters.any_active(),
+        apply_type_aware_defaults: !matches!(options.selection, Selection::Only(_)),
         ..Default::default()
     });
     Ok(attach_cancellation(session, resolved))
@@ -1097,46 +1104,10 @@ pub(super) fn default_dead_code_options(analysis: &AnalysisOptions) -> DeadCodeO
     DeadCodeOptions {
         finding_ids: Vec::new(),
         analysis: analysis.clone(),
-        filters: DeadCodeFilters::default(),
+        selection: Selection::Default,
         files: Vec::new(),
         include_entry_exports: false,
         show_cascade: false,
-    }
-}
-
-fn activate_explicit_dead_code_opt_ins(
-    filters: &DeadCodeFilters,
-    rules: &mut fallow_config::RulesConfig,
-) {
-    if filters.absent_component_props
-        && rules.absent_component_props == fallow_config::Severity::Off
-    {
-        rules.absent_component_props = fallow_config::Severity::Warn;
-    }
-    if filters.constant_parameters && rules.constant_parameters == fallow_config::Severity::Off {
-        rules.constant_parameters = fallow_config::Severity::Warn;
-    }
-    if filters.private_type_leaks && rules.private_type_leaks == fallow_config::Severity::Off {
-        rules.private_type_leaks = fallow_config::Severity::Warn;
-    }
-    if filters.deprecated_exports_in_use
-        && rules.deprecated_exports_in_use == fallow_config::Severity::Off
-    {
-        rules.deprecated_exports_in_use = fallow_config::Severity::Warn;
-    }
-    if filters.unused_protected_class_members
-        && rules.unused_protected_class_members == fallow_config::Severity::Off
-    {
-        rules.unused_protected_class_members = fallow_config::Severity::Warn;
-    }
-    if filters.namespace_escapes && rules.namespace_escapes == fallow_config::Severity::Off {
-        rules.namespace_escapes = fallow_config::Severity::Warn;
-    }
-    if filters.test_only_exports && rules.test_only_exports == fallow_config::Severity::Off {
-        rules.test_only_exports = fallow_config::Severity::Warn;
-    }
-    if filters.low_signal_tests && rules.low_signal_tests == fallow_config::Severity::Off {
-        rules.low_signal_tests = fallow_config::Severity::Warn;
     }
 }
 
@@ -1180,165 +1151,4 @@ fn file_scope(options: &DeadCodeOptions, root: &Path) -> Option<FxHashSet<std::p
             })
             .collect(),
     )
-}
-
-fn apply_dead_code_filters(filters: &DeadCodeFilters, results: &mut AnalysisResults) {
-    let selected = filters.to_filter_set();
-    if selected.is_empty() {
-        return;
-    }
-    selected.apply_shared_filters(results);
-    apply_dead_code_core_filters(filters, results);
-    apply_dead_code_component_filters(filters, results);
-    apply_dead_code_graph_filters(filters, results);
-    apply_dead_code_policy_filters(filters, results);
-    apply_dead_code_catalog_filters(filters, results);
-}
-
-fn apply_dead_code_core_filters(filters: &DeadCodeFilters, results: &mut AnalysisResults) {
-    if !filters.unused_files {
-        results.unused_files.clear();
-        results.cascade.suppressed_unused_files.clear();
-    }
-    if !filters.unused_exports {
-        results.unused_exports.clear();
-    }
-    if !filters.unused_types {
-        results.unused_types.clear();
-    }
-    if !filters.private_type_leaks {
-        results.private_type_leaks.clear();
-    }
-    if !filters.deprecated_exports_in_use {
-        results.deprecated_exports_in_use.clear();
-    }
-    if !filters.unused_enum_members {
-        results.unused_enum_members.clear();
-    }
-    if !filters.unused_class_members {
-        results.unused_class_members.clear();
-    }
-    if !filters.unused_store_members {
-        results.unused_store_members.clear();
-    }
-    if !filters.unused_namespace_members {
-        results.unused_namespace_members.clear();
-    }
-    if !filters.unused_protected_class_members {
-        results.unused_protected_class_members.clear();
-    }
-    if !filters.namespace_escapes {
-        results.namespace_escapes.clear();
-    }
-    if !filters.test_only_exports {
-        results.test_only_exports.clear();
-    }
-    if !filters.low_signal_tests {
-        results.low_signal_tests.clear();
-    }
-    if !filters.unlisted_deps {
-        results.unlisted_dependencies.clear();
-    }
-    if !filters.unlisted_binaries {
-        results.unlisted_binaries.clear();
-    }
-}
-
-fn apply_dead_code_component_filters(filters: &DeadCodeFilters, results: &mut AnalysisResults) {
-    if !filters.unprovided_injects {
-        results.unprovided_injects.clear();
-    }
-    if !filters.unrendered_components {
-        results.unrendered_components.clear();
-    }
-    if !filters.absent_component_props {
-        results.absent_component_props.clear();
-    }
-    if !filters.constant_parameters {
-        results.constant_parameters.clear();
-    }
-    if !filters.unused_component_props {
-        results.unused_component_props.clear();
-    }
-    if !filters.unused_component_emits {
-        results.unused_component_emits.clear();
-    }
-    if !filters.unused_component_inputs {
-        results.unused_component_inputs.clear();
-    }
-    if !filters.unused_component_outputs {
-        results.unused_component_outputs.clear();
-    }
-    if !filters.unused_svelte_events {
-        results.unused_svelte_events.clear();
-    }
-    if !filters.unused_effect_layers {
-        results.unused_effect_layers.clear();
-    }
-    if !filters.unused_tagged_errors {
-        results.unused_tagged_errors.clear();
-    }
-    if !filters.unproduced_catch_tags {
-        results.unproduced_catch_tags.clear();
-    }
-    if !filters.unused_server_actions {
-        results.unused_server_actions.clear();
-    }
-    if !filters.unused_load_data_keys {
-        results.unused_load_data_keys.clear();
-    }
-    if !filters.unresolved_imports {
-        results.unresolved_imports.clear();
-    }
-}
-
-fn apply_dead_code_graph_filters(filters: &DeadCodeFilters, results: &mut AnalysisResults) {
-    if !filters.duplicate_exports {
-        results.duplicate_exports.clear();
-    }
-    if !filters.duplicate_export_aliases {
-        results.duplicate_export_aliases.clear();
-    }
-    if !filters.circular_deps {
-        results.circular_dependencies.clear();
-    }
-    if !filters.re_export_cycles {
-        results.re_export_cycles.clear();
-    }
-    if !filters.package_cycles {
-        results.package_cycles.clear();
-    }
-    if !filters.boundary_violations {
-        results.boundary_violations.clear();
-        results.boundary_coverage_violations.clear();
-        results.boundary_call_violations.clear();
-    }
-}
-
-fn apply_dead_code_policy_filters(filters: &DeadCodeFilters, results: &mut AnalysisResults) {
-    if !filters.policy_violations {
-        results.policy_violations.clear();
-    }
-    if !filters.stale_suppressions {
-        results.stale_suppressions.clear();
-        results.suppressed_semantic_groups.clear();
-    }
-}
-
-fn apply_dead_code_catalog_filters(filters: &DeadCodeFilters, results: &mut AnalysisResults) {
-    if !filters.unused_catalog_entries {
-        results.unused_catalog_entries.clear();
-    }
-    if !filters.empty_catalog_groups {
-        results.empty_catalog_groups.clear();
-    }
-    if !filters.unresolved_catalog_references {
-        results.unresolved_catalog_references.clear();
-    }
-    if !filters.unused_dependency_overrides {
-        results.unused_dependency_overrides.clear();
-    }
-    if !filters.misconfigured_dependency_overrides {
-        results.misconfigured_dependency_overrides.clear();
-    }
 }

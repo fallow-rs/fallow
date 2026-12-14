@@ -675,7 +675,7 @@ fn the_cli_and_the_typed_route_report_the_same_entries() {
             "circular-dependencies": "off",
         }}),
     );
-    let typed = |filters: fallow_api::DeadCodeFilters, production: bool| {
+    let typed = |selection: fallow_api::Selection<fallow_api::SelectorSet>, production: bool| {
         entries(
             &fallow_api::serialize_dead_code_programmatic_json(
                 fallow_api::run_dead_code(&fallow_api::DeadCodeOptions {
@@ -684,7 +684,7 @@ fn the_cli_and_the_typed_route_report_the_same_entries() {
                         production_override: production.then_some(true),
                         ..fallow_api::AnalysisOptions::default()
                     },
-                    filters,
+                    selection,
                     ..fallow_api::DeadCodeOptions::default()
                 })
                 .expect("typed run"),
@@ -692,10 +692,9 @@ fn the_cli_and_the_typed_route_report_the_same_entries() {
             .expect("typed JSON"),
         )
     };
-    let filters = |selector: &str| {
-        let mut filters = fallow_api::DeadCodeFilters::default();
-        assert!(filters.enable_registry_selector(selector), "{selector}");
-        filters
+    let filters = |name: &str| {
+        let selector = fallow_api::Selector::from_registry_selector(name).expect(name);
+        fallow_api::Selection::Only(fallow_api::SelectorSet::empty().with(selector))
     };
     for (selector, args, production) in [
         ("unused-deps", vec!["dead-code", "--unused-deps"], false),
@@ -714,7 +713,7 @@ fn the_cli_and_the_typed_route_report_the_same_entries() {
         assert!(!cli.is_empty(), "{args:?}: positive control");
         assert_eq!(typed(filters(selector), production), cli, "{args:?}");
     }
-    assert!(typed(fallow_api::DeadCodeFilters::default(), false).is_empty());
+    assert!(typed(fallow_api::Selection::Default, false).is_empty());
 
     let architecture = |cycles: bool| {
         entries(

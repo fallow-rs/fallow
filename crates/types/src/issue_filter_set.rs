@@ -1,6 +1,7 @@
 //! Dead-code selections shared by the CLI, Rust API and Node bindings.
 
-use crate::rules::{Selector, SelectorSet};
+use crate::results::AnalysisResults;
+use crate::rules::{RULES, Selector, SelectorSet};
 
 /// A caller can explicitly supply the default value, including `false`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -36,56 +37,11 @@ pub enum Selection<S> {
 }
 
 impl SelectorSet {
-    /// Apply the dependency and framework filters for all hosts.
-    pub fn apply_shared_filters(self, results: &mut crate::results::AnalysisResults) {
-        if self.is_empty() {
-            return;
-        }
-        self.apply_dependency_filters(results);
-        // No selector includes the React design rules.
-        results.prop_drilling_chains.clear();
-        results.thin_wrappers.clear();
-        results.duplicate_prop_shapes.clear();
-        // A saved CLI baseline can select these framework rules.
-        if !self.contains(Selector::InvalidClientExports) {
-            results.invalid_client_exports.clear();
-        }
-        if !self.contains(Selector::MixedClientServerBarrels) {
-            results.mixed_client_server_barrels.clear();
-        }
-        if !self.contains(Selector::MisplacedDirectives) {
-            results.misplaced_directives.clear();
-        }
-        if !self.contains(Selector::RouteCollisions) {
-            results.route_collisions.clear();
-        }
-        if !self.contains(Selector::DynamicSegmentNameConflicts) {
-            results.dynamic_segment_name_conflicts.clear();
-        }
-    }
-
-    /// Narrow the two dependency families after scope selection. The detectors
-    /// skip disabled placement rules. Count their findings before a baseline
-    /// or a finding ID query can hide additional results.
-    fn apply_dependency_filters(self, results: &mut crate::results::AnalysisResults) {
-        let unused = self.contains(Selector::UnusedDeps);
-        if !unused {
-            results.unused_dependencies.clear();
-            results.unused_dev_dependencies.clear();
-            results.unused_optional_dependencies.clear();
-        }
-        if !self.contains(Selector::MisplacedDeps) {
-            if unused {
-                results.misplaced_dependencies_hidden = Some(
-                    results.type_only_dependencies.len()
-                        + results.test_only_dependencies.len()
-                        + results.dev_dependencies_in_production.len(),
-                );
-            }
-            results.type_only_dependencies.clear();
-            results.test_only_dependencies.clear();
-            results.dev_dependencies_in_production.clear();
-        }
+    /// These selectors report the findings that ignoreDependencies controls.
+    pub const fn reports_dependency_findings(self) -> bool {
+        self.contains(Selector::UnusedDeps)
+            || self.contains(Selector::MisplacedDeps)
+            || self.contains(Selector::UnlistedDeps)
     }
 }
 
@@ -100,8 +56,58 @@ impl Selection<SelectorSet> {
         set
     };
 
-    /// Resolve the selection over all known filters. The result represents literal
-    /// membership. The v3 adapters interpret an empty filter set as unrestricted.
+    /// Convert a list of positive flags to a selection. No flags means defaults.
+    pub const fn from_flags(flags: SelectorSet) -> Self {
+        if flags.is_empty() {
+            Self::Default
+        } else {
+            Self::Only(flags)
+        }
+    }
+
+    /// Only positive requests start opt-in detectors and generate rule-off notes.
+    pub const fn explicit(self) -> SelectorSet {
+        match self {
+            Self::Only(set) => set,
+            Self::Default | Self::AllExcept(_) => SelectorSet::empty(),
+        }
+    }
+
+    /// Selectors whose findings survive the filter.
+    pub const fn selected(self) -> SelectorSet {
+        self.resolve(Self::ALL)
+    }
+
+    /// An exclusion leaves findings without a selector in the report.
+    pub const fn reports(self, selector: Option<Selector>) -> bool {
+        match selector {
+            Some(selector) => self.selected().contains(selector),
+            None => !matches!(self, Self::Only(_)),
+        }
+    }
+
+    /// Filter after scope selection and before a baseline or finding ID can
+    /// hide additional placement findings.
+    pub fn apply(self, results: &mut AnalysisResults) {
+        if self == Self::Default {
+            return;
+        }
+        let selected = self.selected();
+        if selected.contains(Selector::UnusedDeps) && !selected.contains(Selector::MisplacedDeps) {
+            results.misplaced_dependencies_hidden = Some(
+                results.type_only_dependencies.len()
+                    + results.test_only_dependencies.len()
+                    + results.dev_dependencies_in_production.len(),
+            );
+        }
+        for row in &RULES {
+            if !self.reports(row.selector) {
+                results.clear_rule(row.rule);
+            }
+        }
+    }
+
+    /// Resolve the selection over all known selectors.
     #[must_use]
     pub const fn resolve(self, defaults: SelectorSet) -> SelectorSet {
         match self {
