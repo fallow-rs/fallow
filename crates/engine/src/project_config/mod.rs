@@ -13,6 +13,7 @@ mod direct_load;
 mod loader;
 #[cfg(any(test, feature = "testing"))]
 mod production_flags;
+mod remote_extends;
 
 #[cfg(any(test, feature = "testing"))]
 pub(crate) use direct_load::default_project_config;

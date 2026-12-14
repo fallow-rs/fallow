@@ -1,5 +1,6 @@
 use std::net::Ipv6Addr;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -36,11 +37,21 @@ const HTTP_PREFIX: &str = "http://";
 /// Default timeout for fetching remote configs via URL extends.
 const DEFAULT_URL_TIMEOUT_SECS: u64 = 5;
 
+/// A host that supplies the JSON value of a remote `extends` entry.
+pub trait RemoteExtendsFetcher: Send + Sync + std::fmt::Debug {
+    /// Fetch one HTTPS config within `timeout`. Reject redirects to other schemes.
+    ///
+    /// # Errors
+    ///
+    /// Return a diagnostic without URL credentials, queries, or fragments on failure.
+    fn fetch(&self, url: &str, timeout: Duration) -> Result<serde_json::Value, String>;
+}
+
 /// Host-controlled trust policy and fetch limit for loading a fallow config.
 ///
 /// The default refuses remote `extends` entries and gives each fetch the
 /// default time limit.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct ConfigLoadOptions {
     /// Permit `https://` entries in the config inheritance graph.
@@ -49,6 +60,8 @@ pub struct ConfigLoadOptions {
     /// reads it from `FALLOW_EXTENDS_TIMEOUT_SECS` with
     /// [`extends_timeout_from_env_value`].
     pub extends_timeout: Duration,
+    /// The host transport. The resolver also requires [`Self::allow_remote_extends`].
+    pub remote_fetcher: Option<Arc<dyn RemoteExtendsFetcher>>,
 }
 
 impl ConfigLoadOptions {
@@ -58,8 +71,16 @@ impl ConfigLoadOptions {
     pub const fn new(allow_remote_extends: bool) -> Self {
         Self {
             allow_remote_extends,
+            remote_fetcher: None,
             extends_timeout: Duration::from_secs(DEFAULT_URL_TIMEOUT_SECS),
         }
+    }
+
+    /// Set the transport without a change to the trust policy.
+    #[must_use]
+    pub fn with_remote_fetcher(mut self, fetcher: Arc<dyn RemoteExtendsFetcher>) -> Self {
+        self.remote_fetcher = Some(fetcher);
+        self
     }
 
     /// The options with `timeout` as the time limit of a remote fetch.
@@ -485,7 +506,8 @@ fn normalize_url_authority(authority: &str, scheme: &str) -> String {
 }
 
 /// Format a remote config location for diagnostics without exposing URL secrets.
-fn remote_config_display(location: &str) -> String {
+#[must_use]
+pub fn remote_config_display(location: &str) -> String {
     let Some((scheme, rest)) = location.split_once("://") else {
         return location.to_string();
     };
@@ -499,20 +521,6 @@ fn remote_config_display(location: &str) -> String {
     let path = &tail[..path_end];
 
     format!("{scheme}://{authority}{path}")
-}
-
-/// Format a fetch error without trusting the HTTP client's URL rendering.
-fn remote_fetch_error_display(error: &ureq::Error, _url: &str) -> String {
-    match error {
-        ureq::Error::RequireHttpsOnly(redirect_target) => format!(
-            "configured for https only: {}",
-            remote_config_display(redirect_target)
-        ),
-        ureq::Error::StatusCode(code) => format!("http status {code}"),
-        ureq::Error::HostNotFound => "host not found".to_string(),
-        ureq::Error::Timeout(_) => "request timed out".to_string(),
-        _ => "request failed".to_string(),
-    }
 }
 
 fn starts_with_url_prefix(value: &str, prefix: &str) -> bool {
@@ -533,79 +541,6 @@ pub fn extends_timeout_from_env_value(raw: Option<&str>) -> Duration {
         )
 }
 
-/// Maximum response body size for fetched config files.
-const MAX_URL_CONFIG_BYTES: u64 = 1024 * 1024;
-
-fn remote_config_agent(timeout: Duration) -> ureq::Agent {
-    let tls_config = ureq::tls::TlsConfig::builder()
-        .unversioned_rustls_crypto_provider(std::sync::Arc::new(
-            rustls::crypto::aws_lc_rs::default_provider(),
-        ))
-        .build();
-    ureq::Agent::config_builder()
-        .tls_config(tls_config)
-        .timeout_global(Some(timeout))
-        .https_only(true)
-        .build()
-        .new_agent()
-}
-
-/// Fetch a remote JSON config from an HTTPS URL.
-fn fetch_url_config(
-    url: &str,
-    source: &str,
-    timeout: Duration,
-) -> Result<serde_json::Value, miette::Report> {
-    let url_display = remote_config_display(url);
-    let source_display = remote_config_display(source);
-    let agent = remote_config_agent(timeout);
-
-    let mut response = agent.get(url).call().map_err(|e| {
-        let error_display = remote_fetch_error_display(&e, url);
-        miette::miette!(
-            "Failed to fetch remote config from {url_display} \
-             (referenced from {source_display}): {error_display}. \
-             If this URL is unavailable, use a local path or npm: specifier instead"
-        )
-    })?;
-
-    let body = response
-        .body_mut()
-        .with_config()
-        .limit(MAX_URL_CONFIG_BYTES)
-        .read_to_string()
-        .map_err(|e| {
-            miette::miette!(
-                "Failed to read response body from {url_display} \
-                 (referenced from {source_display}): {e}"
-            )
-        })?;
-
-    crate::jsonc::parse_to_value(&body).map_err(|e| {
-        miette::miette!(
-            "Failed to parse remote config as JSON from {url_display} \
-             (referenced from {source_display}): {e}. \
-             Only JSON/JSONC is supported for URL-sourced configs"
-        )
-    })
-}
-
-trait RemoteConfigFetcher {
-    fn fetch(&mut self, url: &str, source: &str) -> Result<serde_json::Value, miette::Report>;
-}
-
-/// The fetcher of remote `extends` entries over HTTPS, with the time limit
-/// of one fetch.
-struct NetworkRemoteConfigFetcher {
-    timeout: Duration,
-}
-
-impl RemoteConfigFetcher for NetworkRemoteConfigFetcher {
-    fn fetch(&mut self, url: &str, source: &str) -> Result<serde_json::Value, miette::Report> {
-        fetch_url_config(url, source, self.timeout)
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 enum ConfigResourceId {
     Local(PathBuf),
@@ -614,15 +549,16 @@ enum ConfigResourceId {
 
 /// A fetcher for walks that list the local config files only. It reads no
 /// remote config and gives an empty one in its place.
+#[derive(Debug)]
 struct NoRemoteFetcher;
 
-impl RemoteConfigFetcher for NoRemoteFetcher {
-    fn fetch(&mut self, _url: &str, _source: &str) -> Result<serde_json::Value, miette::Report> {
+impl RemoteExtendsFetcher for NoRemoteFetcher {
+    fn fetch(&self, _url: &str, _timeout: Duration) -> Result<serde_json::Value, String> {
         Ok(serde_json::Value::Object(serde_json::Map::new()))
     }
 }
 
-struct ExtendsResolver<'a, Fetcher> {
+struct ExtendsResolver {
     options: ConfigLoadOptions,
     active: FxHashSet<ConfigResourceId>,
     resolved: FxHashMap<ConfigResourceId, ResolvedConfig>,
@@ -643,7 +579,6 @@ struct ExtendsResolver<'a, Fetcher> {
     /// Each local file of the walk with its own value, and whether it is
     /// inside `scope`.
     local_values: Vec<super::outside_root::LocalValue>,
-    fetcher: &'a mut Fetcher,
 }
 
 /// Config sources in the order that the load merges their own keys: the
@@ -679,8 +614,8 @@ struct ResolvedConfig {
     merge_order: MergeOrder,
 }
 
-impl<'a, Fetcher: RemoteConfigFetcher> ExtendsResolver<'a, Fetcher> {
-    fn new(options: ConfigLoadOptions, fetcher: &'a mut Fetcher) -> Self {
+impl ExtendsResolver {
+    fn new(options: ConfigLoadOptions) -> Self {
         Self {
             options,
             active: FxHashSet::default(),
@@ -691,7 +626,6 @@ impl<'a, Fetcher: RemoteConfigFetcher> ExtendsResolver<'a, Fetcher> {
             record_merge_order: false,
             scope: None,
             local_values: Vec::new(),
-            fetcher,
         }
     }
 
@@ -914,8 +848,16 @@ impl<'a, Fetcher: RemoteConfigFetcher> ExtendsResolver<'a, Fetcher> {
         url: &str,
         depth: usize,
     ) -> Result<serde_json::Value, miette::Report> {
-        let mut value = self.fetcher.fetch(url, url)?;
         let url_display = remote_config_display(url);
+        let fetcher = self.options.remote_fetcher.as_ref().ok_or_else(|| {
+            miette::miette!(
+                "Remote config extends '{url_display}' requires a fetcher. \
+                 Set it with ConfigLoadOptions::with_remote_fetcher"
+            )
+        })?;
+        let mut value = fetcher
+            .fetch(url, self.options.extends_timeout)
+            .map_err(|message| miette::miette!(message))?;
         let extends = extract_extends(&mut value, &url_display)?;
         super::banned_dependencies::canonicalize_remote_value(&mut value, &url_display)?;
         if extends.is_empty() {
@@ -973,10 +915,7 @@ fn resolve_url_extends(
     depth: usize,
 ) -> Result<serde_json::Value, miette::Report> {
     let options = ConfigLoadOptions::new(true);
-    let mut fetcher = NetworkRemoteConfigFetcher {
-        timeout: options.extends_timeout,
-    };
-    ExtendsResolver::new(options, &mut fetcher).resolve_remote(url, depth)
+    ExtendsResolver::new(options).resolve_remote(url, depth)
 }
 
 fn sealed_config_dir(config_dir: &Path, sealed: bool) -> Result<Option<PathBuf>, miette::Report> {
@@ -1001,10 +940,7 @@ fn resolve_extends(
     depth: usize,
 ) -> Result<serde_json::Value, miette::Report> {
     let options = ConfigLoadOptions::default();
-    let mut fetcher = NetworkRemoteConfigFetcher {
-        timeout: options.extends_timeout,
-    };
-    ExtendsResolver::new(options, &mut fetcher).resolve_local(path, depth)
+    ExtendsResolver::new(options).resolve_local(path, depth)
 }
 
 /// Collect every unknown key under `rules` or `overrides[].rules` in a merged
@@ -1321,16 +1257,6 @@ fn warn_on_coexisting_configs(chosen_path: &Path, shadowed: &[&str]) {
     );
 }
 
-fn load_with_fetcher<Fetcher: RemoteConfigFetcher>(
-    path: &Path,
-    options: ConfigLoadOptions,
-    fetcher: &mut Fetcher,
-) -> Result<FallowConfig, miette::Report> {
-    let mut resolver = ExtendsResolver::new(options, fetcher);
-    let merged = resolver.resolve_local(path, 0)?;
-    FallowConfig::from_merged(path, merged, &resolver.local_values)
-}
-
 impl FallowConfig {
     /// Load config from a fallow config file (TOML or JSON/JSONC).
     ///
@@ -1359,22 +1285,20 @@ impl FallowConfig {
 
     /// Load config with a host-controlled inheritance trust policy.
     ///
-    /// Remote `https://` extends are denied unless
-    /// [`ConfigLoadOptions::allow_remote_extends`] is explicitly enabled for
-    /// this call. Local and `npm:` extends are unaffected.
+    /// Remote `https://` entries require [`ConfigLoadOptions::allow_remote_extends`]
+    /// and a [`RemoteExtendsFetcher`]. Local and `npm:` entries need neither.
     ///
     /// # Errors
     ///
     /// Returns the same errors as [`Self::load`], plus a trust-policy error
-    /// when a remote extends target is encountered without opt-in.
+    /// for a remote entry without permission or a fetcher.
     pub fn load_with_options(
         path: &Path,
         options: ConfigLoadOptions,
     ) -> Result<Self, miette::Report> {
-        let mut fetcher = NetworkRemoteConfigFetcher {
-            timeout: options.extends_timeout,
-        };
-        load_with_fetcher(path, options, &mut fetcher)
+        let mut resolver = ExtendsResolver::new(options);
+        let merged = resolver.resolve_local(path, 0)?;
+        Self::from_merged(path, merged, &resolver.local_values)
     }
 
     /// The local files that a load of the config file at `path` reads.
@@ -1389,8 +1313,8 @@ impl FallowConfig {
     /// know when to load the config again.
     #[must_use]
     pub fn local_source_files(path: &Path) -> Vec<PathBuf> {
-        let mut fetcher = NoRemoteFetcher;
-        let mut resolver = ExtendsResolver::new(ConfigLoadOptions::new(true), &mut fetcher);
+        let options = ConfigLoadOptions::new(true).with_remote_fetcher(Arc::new(NoRemoteFetcher));
+        let mut resolver = ExtendsResolver::new(options);
         let _ = resolver.resolve_local(path, 0);
         resolver.local_files
     }
@@ -1399,9 +1323,8 @@ impl FallowConfig {
     /// when the extends chain does not resolve. A later entry overrides an
     /// earlier one. A remote `https://` source is `None` and is not fetched.
     pub(super) fn merge_order(path: &Path) -> Option<Vec<Option<PathBuf>>> {
-        let mut fetcher = NoRemoteFetcher;
-        let mut resolver = ExtendsResolver::new(ConfigLoadOptions::new(true), &mut fetcher)
-            .recording_merge_order();
+        let options = ConfigLoadOptions::new(true).with_remote_fetcher(Arc::new(NoRemoteFetcher));
+        let mut resolver = ExtendsResolver::new(options).recording_merge_order();
         resolver.resolve_local(path, 0).ok()?;
         let sources = resolver
             .merge_order

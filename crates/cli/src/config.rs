@@ -43,7 +43,7 @@ fn run_config(
         output,
         quiet,
         json_style: crate::json_style::JsonStyle::Compact,
-        load_options: fallow_config::ConfigLoadOptions::default(),
+        allow_remote_extends: false,
     })
 }
 
@@ -55,7 +55,7 @@ pub struct RunConfigInput<'a> {
     pub(crate) output: OutputFormat,
     pub(crate) quiet: bool,
     pub(crate) json_style: crate::json_style::JsonStyle,
-    pub(crate) load_options: fallow_config::ConfigLoadOptions,
+    pub(crate) allow_remote_extends: bool,
 }
 
 pub fn run_config_with_options(input: RunConfigInput<'_>) -> ExitCode {
@@ -64,7 +64,7 @@ pub fn run_config_with_options(input: RunConfigInput<'_>) -> ExitCode {
         input.root,
         input.explicit_config,
         fallow_engine::project_config::ConfigFileOptions::new(
-            input.load_options.allow_remote_extends,
+            input.allow_remote_extends,
             &fallow_config::EnvSnapshot::capture(),
         ),
     )
@@ -147,7 +147,7 @@ pub fn run_config_command(
         output: dispatch.output,
         quiet: dispatch.quiet,
         json_style: dispatch.json_style,
-        load_options: fallow_config::ConfigLoadOptions::new(dispatch.cli.allow_remote_extends),
+        allow_remote_extends: dispatch.cli.allow_remote_extends,
     })
 }
 
