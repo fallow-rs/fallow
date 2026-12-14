@@ -119,18 +119,18 @@ fn owner_dir(manifest: &str) -> &str {
 /// workspace keeps one lockfile at the repository root and can install a
 /// package into the `node_modules` of a workspace package.
 fn has_bun_lockfile(dir: &Path) -> bool {
-    fallow_types::audit_snapshot::lookup_ancestors(dir)
+    fallow_io::audit_snapshot::lookup_ancestors(dir)
         .any(|dir| BUN_LOCKFILES.iter().any(|name| dir.join(name).is_file()))
 }
 
 /// Read the manifest `manifest` (root-relative) when it is a regular file of
-/// at most [`fallow_types::read_guard::DEFAULT_MAX_READ_BYTES`] bytes. A
+/// at most [`fallow_io::read_guard::DEFAULT_MAX_READ_BYTES`] bytes. A
 /// package below `node_modules` can be a link out of the root, as a pnpm
 /// install makes, so the read has no root check.
 fn read_manifest(root: &Path, manifest: &str) -> Option<Vec<u8>> {
-    fallow_types::read_guard::read_bytes_bounded(
+    fallow_io::read_guard::read_bytes_bounded(
         &root.join(manifest),
-        fallow_types::read_guard::DEFAULT_MAX_READ_BYTES,
+        fallow_io::read_guard::DEFAULT_MAX_READ_BYTES,
     )
     .ok()
 }

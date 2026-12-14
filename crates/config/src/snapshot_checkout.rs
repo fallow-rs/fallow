@@ -1,7 +1,7 @@
 //! The checkout of an audit base snapshot.
 //!
 //! An audit analyzes its base in a snapshot directory below the temp dir
-//! (see [`fallow_types::audit_snapshot`]). The snapshot links its
+//! (see [`fallow_io::audit_snapshot`]). The snapshot links its
 //! `node_modules` directories (and copies or links its generated context) to
 //! the checkout of the user. A reader that follows such a link must read the
 //! link target in the checkout, and must see the target at its path in the
@@ -50,7 +50,7 @@ pub fn register_snapshot_checkout(dir: &Path, checkout: SnapshotCheckout) {
     let Ok(dir) = dunce::canonicalize(dir) else {
         return;
     };
-    if fallow_types::audit_snapshot::snapshot_root(&dir).is_none() {
+    if fallow_io::audit_snapshot::snapshot_root(&dir).is_none() {
         return;
     }
     if let Ok(mut checkouts) = CHECKOUTS.get_or_init(Mutex::default).lock() {
@@ -79,7 +79,7 @@ pub fn forget_snapshot_checkout(dir: &Path) {
 pub fn snapshot_checkout(root: &Path) -> Option<SnapshotCheckout> {
     let checkouts = CHECKOUTS.get()?;
     let root = dunce::canonicalize(root).ok()?;
-    let snapshot = fallow_types::audit_snapshot::snapshot_root(&root)?;
+    let snapshot = fallow_io::audit_snapshot::snapshot_root(&root)?;
     let checkouts = checkouts.lock().ok()?;
     root.ancestors()
         .take_while(|dir| dir.starts_with(snapshot))
@@ -112,16 +112,16 @@ mod tests {
         let temp = tempfile::tempdir().expect("temp dir");
         let snapshot = temp
             .path()
-            .join(fallow_types::audit_snapshot::snapshot_dir_name())
+            .join(fallow_io::audit_snapshot::snapshot_dir_name())
             .join(format!(
                 "{}relation-test",
-                fallow_types::audit_snapshot::SNAPSHOT_NAME_PREFIX
+                fallow_io::audit_snapshot::SNAPSHOT_NAME_PREFIX
             ));
         let package = snapshot.join("packages").join("app");
         std::fs::create_dir_all(&package).expect("snapshot");
         let other = snapshot.with_file_name(format!(
             "{}other",
-            fallow_types::audit_snapshot::SNAPSHOT_NAME_PREFIX
+            fallow_io::audit_snapshot::SNAPSHOT_NAME_PREFIX
         ));
         std::fs::create_dir_all(&other).expect("other snapshot");
         let expected = relation(Path::new("/checkout"));

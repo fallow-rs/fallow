@@ -405,7 +405,7 @@ fn input_files_digest(config: &ResolvedConfig) -> String {
 }
 
 /// The content of one fingerprint input file: a regular file inside `root`
-/// with at most [`fallow_types::read_guard::DEFAULT_MAX_READ_BYTES`] bytes.
+/// with at most [`fallow_io::read_guard::DEFAULT_MAX_READ_BYTES`] bytes.
 ///
 /// An ignore file passes the ignore file check of the walk instead, so a FIFO
 /// or a link to a device is never opened, and a link to a file elsewhere in
@@ -415,16 +415,16 @@ fn read_input_file(root: &Path, path: &Path, is_ignore_file: bool) -> Option<Vec
         if !fallow_config::readable_ignore_file(path, root) {
             return None;
         }
-        return fallow_types::read_guard::read_bytes_bounded(
+        return fallow_io::read_guard::read_bytes_bounded(
             path,
-            fallow_types::read_guard::DEFAULT_MAX_READ_BYTES,
+            fallow_io::read_guard::DEFAULT_MAX_READ_BYTES,
         )
         .ok();
     }
-    fallow_types::read_guard::read_bytes_inside(
+    fallow_io::read_guard::read_bytes_inside(
         root,
         path,
-        fallow_types::read_guard::DEFAULT_MAX_READ_BYTES,
+        fallow_io::read_guard::DEFAULT_MAX_READ_BYTES,
     )
     .ok()
 }
@@ -447,9 +447,9 @@ fn add_extends_chain(
             let Some(next) = resolve_extends_target(root, &current, &target) else {
                 continue;
             };
-            if let Ok(content) = fallow_types::read_guard::read_bytes_bounded(
+            if let Ok(content) = fallow_io::read_guard::read_bytes_bounded(
                 &next,
-                fallow_types::read_guard::DEFAULT_MAX_READ_BYTES,
+                fallow_io::read_guard::DEFAULT_MAX_READ_BYTES,
             ) {
                 files.insert(extends_key(root, &next), normalized_text(&content));
                 frontier.push((next, depth + 1));
@@ -461,9 +461,9 @@ fn add_extends_chain(
 /// The `extends` targets of a tsconfig or jsconfig file: one string or an
 /// array of strings.
 fn read_extends(path: &Path) -> Option<Vec<String>> {
-    let content = fallow_types::read_guard::read_to_string_bounded(
+    let content = fallow_io::read_guard::read_to_string_bounded(
         path,
-        fallow_types::read_guard::DEFAULT_MAX_READ_BYTES,
+        fallow_io::read_guard::DEFAULT_MAX_READ_BYTES,
     )
     .ok()?;
     let value: serde_json::Value = fallow_config::jsonc::parse_to_value(&content).ok()?;

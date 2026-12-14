@@ -375,7 +375,7 @@ impl ResultCache {
     #[must_use]
     pub fn open(mutation_cache: &Path, root: &Path, runner: &str, files: KeyFiles) -> Self {
         let cache = Self::keys_only(mutation_cache, root, runner, files);
-        let state = fallow_types::path_guard::CacheTarget::new(root, mutation_cache)
+        let state = fallow_io::path_guard::CacheTarget::new(root, mutation_cache)
             .read_file(RESULT_CACHE_FILE, MAX_RESULT_CACHE_BYTES)
             .ok()
             .and_then(|bytes| serde_json::from_slice::<CacheFile>(&bytes).ok())

@@ -259,7 +259,7 @@ fn assert_resolver_cache_hit_matches_cold(fixture: &str) {
 
     let cold = fallow_core::analyze_with_trace(&config).expect("cold analysis");
     let mut store = fallow_core::graph_cache::GraphCacheStore::load(
-        fallow_types::path_guard::CacheTarget::inside(&cache_dir),
+        fallow_io::path_guard::CacheTarget::inside(&cache_dir),
     )
     .expect("persisted graph cache exists after cold run");
     let current = current_manifest_with_cached_mode(&config, &store);
@@ -286,7 +286,7 @@ fn assert_resolver_cache_hit_matches_cold(fixture: &str) {
             .is_none(),
         "stable file keys and content hashes should still allow resolver reuse"
     );
-    store.save(fallow_types::path_guard::CacheTarget::inside(&cache_dir));
+    store.save(fallow_io::path_guard::CacheTarget::inside(&cache_dir));
 
     let warm = fallow_core::analyze_with_trace(&config).expect("resolver-cache analysis");
     let cold_json = serde_json::to_value(&cold.results).expect("serialize cold results");
@@ -323,13 +323,13 @@ fn exact_cache_hit_rebuilds_when_a_module_path_is_outside_the_root() {
     let config = create_config_with_cache(root, cache_dir.clone());
     let cold = fallow_core::analyze(&config).expect("cold analysis");
     let mut store = fallow_core::graph_cache::GraphCacheStore::load(
-        fallow_types::path_guard::CacheTarget::inside(&cache_dir),
+        fallow_io::path_guard::CacheTarget::inside(&cache_dir),
     )
     .expect("persisted graph cache exists after cold run");
     for module in store.graph.modules_mut() {
         module.path.clone_from(&outside);
     }
-    store.save(fallow_types::path_guard::CacheTarget::inside(&cache_dir));
+    store.save(fallow_io::path_guard::CacheTarget::inside(&cache_dir));
 
     let warm = fallow_core::analyze(&config).expect("warm analysis");
     let warm_json = serde_json::to_string(&warm).expect("serialize warm results");
@@ -354,11 +354,11 @@ fn assert_edited_cache_rebuilds(edit: impl FnOnce(&mut fallow_core::graph::Modul
     let config = create_config_with_cache(root, cache_dir.clone());
     let cold = fallow_core::analyze(&config).expect("cold analysis");
     let mut store = fallow_core::graph_cache::GraphCacheStore::load(
-        fallow_types::path_guard::CacheTarget::inside(&cache_dir),
+        fallow_io::path_guard::CacheTarget::inside(&cache_dir),
     )
     .expect("persisted graph cache exists after cold run");
     edit(&mut store.graph);
-    store.save(fallow_types::path_guard::CacheTarget::inside(&cache_dir));
+    store.save(fallow_io::path_guard::CacheTarget::inside(&cache_dir));
 
     let warm = fallow_core::analyze(&config).expect("warm analysis");
     assert_eq!(

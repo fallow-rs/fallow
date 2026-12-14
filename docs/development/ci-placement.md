@@ -293,7 +293,7 @@ The slowest `CI` jobs have parts that run in parallel:
 - `Windows path and subprocess handling` runs the Windows nextest selection
   and the platform Clippy pass. `Windows drift harness` runs the drift harness
   on Windows. The two Windows jobs have the same trigger.
-- `Miri` runs `cargo miri test` for `fallow-types`, `fallow-graph` and
+- `Miri` runs `cargo miri test` for `fallow-types`, `fallow-io`, `fallow-graph` and
   `fallow-extract` as parallel processes in one step. The Miri interpreter
   uses one core, so the job takes as long as the slowest process.
   `fallow-graph` runs as three shards with test name filters. The last shard

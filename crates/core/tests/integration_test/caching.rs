@@ -219,13 +219,13 @@ fn cache_roundtrip() {
 
     store
         .save(
-            fallow_types::path_guard::CacheTarget::inside(&temp_dir),
+            fallow_io::path_guard::CacheTarget::inside(&temp_dir),
             0,
             fallow_extract::cache::DEFAULT_CACHE_MAX_SIZE,
         )
         .unwrap();
     let loaded = CacheStore::load(
-        fallow_types::path_guard::CacheTarget::inside(&temp_dir),
+        fallow_io::path_guard::CacheTarget::inside(&temp_dir),
         std::path::Path::new(""),
         0,
         fallow_extract::cache::DEFAULT_CACHE_MAX_SIZE,

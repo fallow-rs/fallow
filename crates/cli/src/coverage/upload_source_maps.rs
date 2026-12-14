@@ -367,7 +367,7 @@ fn collect_source_maps(
         ))
     })?;
     let below_root = fallow_engine::saved_file::lies_below(repo_root, dir);
-    if below_root && !fallow_types::read_guard::is_inside_root(repo_root, dir) {
+    if below_root && !fallow_io::read_guard::is_inside_root(repo_root, dir) {
         return Err(UploadSourceMapsError::Validation(format!(
             "selected build directory {} resolves outside the repository root",
             dir.display()
@@ -849,7 +849,7 @@ fn map_too_large(candidate: &SourceMapCandidate, bytes: u64, max_bytes: u64) -> 
 }
 
 fn securely_open_source_map(candidate: &SourceMapCandidate) -> std::io::Result<std::fs::File> {
-    fallow_types::read_guard::open_file_inside_resolved(
+    fallow_io::read_guard::open_file_inside_resolved(
         &candidate.canonical_root,
         &candidate.resolved_path,
     )

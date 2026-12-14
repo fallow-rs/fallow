@@ -16,6 +16,7 @@ readme = "../../README.md"
 doctest = false
 
 [dependencies]
+fallow-io = { workspace = true }
 fallow-types = { workspace = true }
 fallow-config = { workspace = true }
 

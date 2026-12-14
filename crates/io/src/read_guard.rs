@@ -229,7 +229,7 @@ impl ReadRoot {
     /// # Errors
     ///
     /// Returns a [`ReadRefusal`] when a check fails or the read fails.
-    pub fn read_bytes(&self, path: &Path, max_bytes: u64) -> Result<Vec<u8>, ReadRefusal> {
+    fn read_bytes(&self, path: &Path, max_bytes: u64) -> Result<Vec<u8>, ReadRefusal> {
         let canonical_root = self.canonical.as_ref().map_err(|kind| ReadRefusal::Io {
             path: path.to_path_buf(),
             source: std::io::Error::from(*kind),

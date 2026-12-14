@@ -474,9 +474,9 @@ mod tests {
         write(&root, "package.json", r#"{"name":"app"}"#);
         // The search of the scope base runs once for each root and process.
         let _ = fallow_config::project_scope_base(&root);
-        let before = fallow_types::read_guard::canonicalize_calls();
+        let before = fallow_io::read_guard::canonicalize_calls();
         assert!(used(&root, &["eslint"]).is_empty());
-        let calls = fallow_types::read_guard::canonicalize_calls() - before;
+        let calls = fallow_io::read_guard::canonicalize_calls() - before;
         // The scope base, the directory of the candidates when its spelling
         // differs from the scope base, and the `package.json` that exists.
         assert!(calls <= 3, "{calls} path resolutions");

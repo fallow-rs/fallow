@@ -110,11 +110,8 @@ impl ConfigChainSnapshot {
 /// The bytes of a file of the `extends` chain: a regular file within the
 /// size limit of the config read, else `None`.
 fn read_chain_file(path: &Path) -> Option<Vec<u8>> {
-    fallow_types::read_guard::read_bytes_bounded(
-        path,
-        fallow_types::read_guard::DEFAULT_MAX_READ_BYTES,
-    )
-    .ok()
+    fallow_io::read_guard::read_bytes_bounded(path, fallow_io::read_guard::DEFAULT_MAX_READ_BYTES)
+        .ok()
 }
 
 /// The error of [`load_config_file`].

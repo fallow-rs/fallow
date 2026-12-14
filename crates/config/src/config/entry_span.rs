@@ -85,9 +85,9 @@ impl FallowConfig {
             if !sets_list {
                 continue;
             }
-            let content = fallow_types::read_guard::read_to_string_bounded(
+            let content = fallow_io::read_guard::read_to_string_bounded(
                 path,
-                fallow_types::read_guard::DEFAULT_MAX_READ_BYTES,
+                fallow_io::read_guard::DEFAULT_MAX_READ_BYTES,
             )
             .ok()?;
             let (start, end) = range_in(path, &content)?;
@@ -659,7 +659,7 @@ mod tests {
         let dir = tempfile::tempdir().expect("tempdir");
         let base = dir.path().join("base.json");
         let file = std::fs::File::create(&base).expect("create base");
-        file.set_len(fallow_types::read_guard::DEFAULT_MAX_READ_BYTES + 1)
+        file.set_len(fallow_io::read_guard::DEFAULT_MAX_READ_BYTES + 1)
             .expect("size base");
         let path = dir.path().join(".fallowrc.json");
         std::fs::write(

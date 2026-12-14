@@ -196,8 +196,7 @@ pub(super) fn owner_belongs_to_common_dir(owner: &Path, repo_common_dir: &Path) 
     let common = if meta.file_type().is_dir() {
         dunce::canonicalize(&dotgit).ok()
     } else if meta.file_type().is_file() {
-        let Ok(text) =
-            fallow_types::read_guard::read_to_string_bounded(&dotgit, GIT_FILE_MAX_BYTES)
+        let Ok(text) = fallow_io::read_guard::read_to_string_bounded(&dotgit, GIT_FILE_MAX_BYTES)
         else {
             return false;
         };
@@ -210,8 +209,7 @@ pub(super) fn owner_belongs_to_common_dir(owner: &Path, repo_common_dir: &Path) 
             top.join(gitdir)
         };
         let commondir_path = resolved_gitdir.join("commondir");
-        match fallow_types::read_guard::read_to_string_bounded(&commondir_path, GIT_FILE_MAX_BYTES)
-        {
+        match fallow_io::read_guard::read_to_string_bounded(&commondir_path, GIT_FILE_MAX_BYTES) {
             Ok(common_rel) => {
                 let trimmed = common_rel.trim();
                 if trimmed.is_empty() {

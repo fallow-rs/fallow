@@ -212,5 +212,5 @@ test("the script runs as a command and reports the result", () => {
     },
   );
   assert.equal(result.status, 0, result.stderr);
-  assert.match(result.stdout, /miri file system test check passed \(fallow-types/u);
+  assert.match(result.stdout, /miri file system test check passed \(fallow-types, fallow-io,/u);
 });

@@ -6,13 +6,13 @@ use std::time::{Duration, SystemTime};
 use fallow_api::public_signature_coverage::{
     EntryPointSignatures, PublicSignatureSide, SignatureGap,
 };
+use fallow_io::path_guard::CacheTarget;
+use fallow_io::read_guard::ReadRefusal;
 use fallow_output::{ExceededThreshold, FindingSeverity};
 use fallow_types::audit_cache::{
     AuditCacheKeyBuilder, AuditConfigFingerprint, AuditCoverageFileFingerprint,
     AuditCoverageFingerprint, AuditRulePackFingerprint, AuditTypeAwareFingerprint,
 };
-use fallow_types::path_guard::CacheTarget;
-use fallow_types::read_guard::ReadRefusal;
 use fallow_types::source_fingerprint::SourceFingerprint;
 use rustc_hash::{FxHashMap, FxHashSet};
 use xxhash_rust::xxh3::xxh3_64;
@@ -951,10 +951,10 @@ fn rule_pack_fingerprints(root: &Path, rule_packs: &[String]) -> Vec<AuditRulePa
         .iter()
         .map(|pack_path| {
             let full_path = root.join(pack_path);
-            let content_hash = fallow_types::read_guard::read_bytes_inside(
+            let content_hash = fallow_io::read_guard::read_bytes_inside(
                 root,
                 &full_path,
-                fallow_types::read_guard::DEFAULT_MAX_READ_BYTES,
+                fallow_io::read_guard::DEFAULT_MAX_READ_BYTES,
             )
             .ok()
             .map(|bytes| format!("{:016x}", xxh3_64(&bytes)));
@@ -1017,7 +1017,7 @@ fn coverage_fingerprint(path: &Path) -> AuditCoverageFingerprint {
 
 fn coverage_file_fingerprint(file: &Path) -> AuditCoverageFileFingerprint {
     let path = file.to_string_lossy().to_string();
-    match fallow_types::read_guard::read_bytes_bounded(file, MAX_COVERAGE_FILE_BYTES) {
+    match fallow_io::read_guard::read_bytes_bounded(file, MAX_COVERAGE_FILE_BYTES) {
         Ok(bytes) => AuditCoverageFileFingerprint {
             path,
             source: std::fs::metadata(file)

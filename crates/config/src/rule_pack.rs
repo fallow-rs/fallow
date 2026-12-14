@@ -717,13 +717,13 @@ fn load_one_rule_pack(
         }
         crate::project_read::ProjectEntry::Missing | crate::project_read::ProjectEntry::Inside => {}
     }
-    let content = match fallow_types::read_guard::read_to_string_inside(
+    let content = match fallow_io::read_guard::read_to_string_inside(
         canonical_root,
         &path,
-        fallow_types::read_guard::DEFAULT_MAX_READ_BYTES,
+        fallow_io::read_guard::DEFAULT_MAX_READ_BYTES,
     ) {
         Ok(content) => content,
-        Err(fallow_types::read_guard::ReadRefusal::OutsideRoot { .. }) => {
+        Err(fallow_io::read_guard::ReadRefusal::OutsideRoot { .. }) => {
             errors.push(outside());
             return;
         }

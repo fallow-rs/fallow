@@ -61,7 +61,7 @@ fn refuse_with(
     path: &Path,
     message: fn(&str, &str) -> String,
 ) -> Result<(), ExitCode> {
-    let Some(link) = fallow_types::path_guard::outside_link(root, path) else {
+    let Some(link) = fallow_io::path_guard::outside_link(root, path) else {
         return Ok(());
     };
     eprintln!(
@@ -81,7 +81,7 @@ fn refuse_with(
 /// the file is created).
 pub(super) fn ensure_gitignore(root: &Path) {
     let gitignore_path = root.join(".gitignore");
-    if let Some(link) = fallow_types::path_guard::outside_link(root, &gitignore_path) {
+    if let Some(link) = fallow_io::path_guard::outside_link(root, &gitignore_path) {
         eprintln!(
             "Warning: Did not update .gitignore: {} {}; {}.",
             display_hook_path(root, &link),

@@ -417,10 +417,10 @@ fn packages_from_lines(content: &str) -> Vec<String> {
 /// fit the size limit. A missing file gives `None`. Each other refusal gives
 /// `None` and a warning that names the path only.
 pub fn read_pnpm_workspace(dir: &std::path::Path) -> Option<String> {
-    match fallow_types::read_guard::read_to_string_inside(
+    match fallow_io::read_guard::read_to_string_inside(
         dir,
         std::path::Path::new("pnpm-workspace.yaml"),
-        fallow_types::read_guard::DEFAULT_MAX_READ_BYTES,
+        fallow_io::read_guard::DEFAULT_MAX_READ_BYTES,
     ) {
         Ok(content) => Some(content),
         Err(refusal) if refusal.is_not_found() => None,

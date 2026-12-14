@@ -162,10 +162,10 @@ fn has_git_entry(dir: &Path) -> bool {
 /// True when the `ignore` crate may apply the parent ignore files of a walk
 /// inside the repository at `top`: no directory above `top` holds a
 /// `.ignore` file, and only the current user or root can create a file in
-/// each of them (see [`fallow_types::read_scope::only_owner_writes`]).
+/// each of them (see [`fallow_io::read_scope::only_owner_writes`]).
 fn crate_may_read_parents(top: &Path, reads: DirReads) -> bool {
     top.ancestors().skip(1).all(|dir| {
-        fallow_types::read_scope::only_owner_writes(dir)
+        fallow_io::read_scope::only_owner_writes(dir)
             && !(reads.dot_ignore && std::fs::symlink_metadata(dir.join(".ignore")).is_ok())
     })
 }
@@ -247,7 +247,7 @@ fn git_exclude_refusal(dir: &Path, scope: Option<&Path>) -> Option<(PathBuf, Ref
 /// it. `None` when the file is absent or empty, or the line is not valid
 /// UTF-8, the cases in which the `ignore` crate reads no exclude file.
 fn first_line(path: &Path) -> Option<String> {
-    let bytes = fallow_types::read_guard::read_bytes_bounded(path, MAX_IGNORE_FILE_BYTES).ok()?;
+    let bytes = fallow_io::read_guard::read_bytes_bounded(path, MAX_IGNORE_FILE_BYTES).ok()?;
     if bytes.is_empty() {
         return None;
     }
@@ -430,7 +430,7 @@ pub mod test_bases {
         let base = dunce::canonicalize(directory.path())
             .map_err(|error| format!("the temp dir does not resolve: {error}"))?;
         let private = base.ancestors().all(|dir| {
-            fallow_types::read_scope::only_owner_writes(dir)
+            fallow_io::read_scope::only_owner_writes(dir)
                 && std::fs::symlink_metadata(dir.join(".ignore")).is_err()
         });
         if !private {

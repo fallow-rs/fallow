@@ -118,7 +118,7 @@ impl PeerDependencyResolver {
         &self,
         package_root: &'p Path,
     ) -> Vec<(&'p Path, Arc<NodeModulesLookups>)> {
-        fallow_types::audit_snapshot::lookup_ancestors(package_root)
+        fallow_io::audit_snapshot::lookup_ancestors(package_root)
             .filter_map(|base| {
                 let known = self
                     .bases

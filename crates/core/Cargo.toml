@@ -19,6 +19,7 @@ doctest = false
 fallow-config = { workspace = true }
 fallow-extract = { workspace = true }
 fallow-graph = { workspace = true }
+fallow-io = { workspace = true }
 fallow-security = { workspace = true }
 fallow-types = { workspace = true }
 
@@ -62,7 +63,7 @@ schema = ["fallow-types/schema"]
 [dev-dependencies]
 fallow-config = { workspace = true, features = ["testing"] }
 fallow-graph = { workspace = true, features = ["testing"] }
-fallow-types = { workspace = true, features = ["testing"] }
+fallow-io = { workspace = true, features = ["testing"] }
 criterion = { workspace = true }
 proptest = { workspace = true }
 postcard = { workspace = true }

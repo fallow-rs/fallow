@@ -7,7 +7,7 @@
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
-use fallow_types::path_guard::CacheTarget;
+use fallow_io::path_guard::CacheTarget;
 
 use super::{
     SECURITY_BASE_SNAPSHOT_CACHE_VERSION, SecurityBaseSnapshotCacheKey, SecurityKeySnapshot,

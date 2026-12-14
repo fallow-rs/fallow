@@ -69,10 +69,10 @@ impl ConfigInputs {
         let files = plugin_files
             .chain(pack_files)
             .map(|(guard_root, path)| {
-                let content = fallow_types::read_guard::read_bytes_inside(
+                let content = fallow_io::read_guard::read_bytes_inside(
                     guard_root,
                     &path,
-                    fallow_types::read_guard::DEFAULT_MAX_READ_BYTES,
+                    fallow_io::read_guard::DEFAULT_MAX_READ_BYTES,
                 )
                 .ok();
                 (path, content)

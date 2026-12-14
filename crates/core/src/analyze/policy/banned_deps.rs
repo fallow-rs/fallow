@@ -78,10 +78,10 @@ pub(super) fn collect_banned_dependencies(
 /// through the bounded project-root readers so `catalog:` references pointing
 /// at `npm:<banned>` aliases are detected safely.
 pub(in crate::analyze) fn load_root_catalogs(root: &Path) -> Option<PnpmCatalogData> {
-    match fallow_types::read_guard::read_to_string_inside(
+    match fallow_io::read_guard::read_to_string_inside(
         root,
         Path::new("pnpm-workspace.yaml"),
-        fallow_types::read_guard::DEFAULT_MAX_READ_BYTES,
+        fallow_io::read_guard::DEFAULT_MAX_READ_BYTES,
     ) {
         Ok(yaml) => {
             if let Ok(data) = parse_pnpm_catalog_data(&yaml)

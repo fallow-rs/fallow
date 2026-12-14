@@ -438,7 +438,7 @@ fn canonical_inside(project_root: &Path, path: &Path) -> Option<PathBuf> {
     let steps_up = path
         .components()
         .any(|component| component == std::path::Component::ParentDir);
-    if steps_up && !fallow_types::read_guard::is_inside_canonical_root(project_root, path) {
+    if steps_up && !fallow_io::read_guard::is_inside_canonical_root(project_root, path) {
         return None;
     }
     let canonical = crate::discover::project_read::canonicalize_cached(path)?;

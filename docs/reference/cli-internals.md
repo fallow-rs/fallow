@@ -1547,7 +1547,7 @@ Shared invariants (`crates/cli/src/base_worktree.rs`):
 - The `.sha`, `.last-used` and `.size` sidecars are read only when they are regular
   files of the effective user (`sidecar_metadata_is_trusted`).
 - An analysis of a snapshot reads nothing above the snapshot root.
-  `fallow_types::audit_snapshot::snapshot_root` finds the root by its
+  `fallow_io::audit_snapshot::snapshot_root` finds the root by its
   location: a `fallow-audit-base-*` directory in the snapshot directory.
   The upward lookups use `lookup_ancestors`, and the resolver file system
   (`resolver_for_root` in `crates/graph/src/read_trace.rs`) finds no lookup
@@ -1555,7 +1555,7 @@ Shared invariants (`crates/cli/src/base_worktree.rs`):
   repository top level, which the `.git` stub of the snapshot marks. The
   `ignore` crate keeps its own parent rules only when no `.ignore` is above
   the top level and only the user or root can create a file in each
-  directory there (`fallow_types::read_scope::only_owner_writes`), so no
+  directory there (`fallow_io::read_scope::only_owner_writes`), so no
   other user can add one between the check and the read. Otherwise the walk
   sets `parents(false)`, and for a root below the top level
   `crates/config/src/ignore_parent_rules.rs` applies the files between the

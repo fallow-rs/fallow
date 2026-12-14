@@ -1,7 +1,7 @@
 use crate::exit_codes::exit_invalid_input;
 use crate::setup_hooks::symlink_guard::refusal_message;
 use fallow_engine::saved_file::base_in_path_spelling;
-use fallow_types::path_guard::lexically_normalized;
+use fallow_io::path_guard::lexically_normalized;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -106,7 +106,7 @@ fn outside_link(root: &Path) -> Option<(PathBuf, PathBuf)> {
     };
     GITLAB_FILES.iter().find_map(|file| {
         let checked = vendor.join(file.path);
-        fallow_types::path_guard::outside_link(&base, &checked)
+        fallow_io::path_guard::outside_link(&base, &checked)
             .map(|link| (root.join(file.path), link))
     })
 }

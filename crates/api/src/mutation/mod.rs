@@ -58,7 +58,7 @@ mod ignore_file_tests;
 
 use std::path::{Path, PathBuf};
 
-use fallow_types::path_guard::CacheTarget;
+use fallow_io::path_guard::CacheTarget;
 use std::time::Duration;
 
 pub use authored::{

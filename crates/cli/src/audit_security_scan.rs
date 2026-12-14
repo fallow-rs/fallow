@@ -6,7 +6,7 @@
 use std::path::{Path, PathBuf};
 
 use fallow_api::audit_run::{BaseFileReader, BaseRead};
-use fallow_types::read_guard;
+use fallow_io::read_guard;
 use rustc_hash::FxHashSet;
 
 use super::weakening;

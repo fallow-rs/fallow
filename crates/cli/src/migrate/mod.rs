@@ -149,7 +149,7 @@ pub fn run_migrate(
     } else {
         let filename = format.filename();
         let output_path = root.join(filename);
-        if let Some(link) = fallow_types::path_guard::outside_link(root, &output_path) {
+        if let Some(link) = fallow_io::path_guard::outside_link(root, &output_path) {
             let link = link.strip_prefix(root).unwrap_or(&link);
             eprintln!(
                 "Error: {}",
@@ -180,7 +180,7 @@ fn reject_existing_fallow_config(root: &Path) -> Option<ExitCode> {
     // The link check comes before the exists check, so a link out of the
     // project gets the same answer whether its target exists or not.
     for name in &existing_names {
-        if let Some(link) = fallow_types::path_guard::outside_link(root, &root.join(name)) {
+        if let Some(link) = fallow_io::path_guard::outside_link(root, &root.join(name)) {
             let link = link.strip_prefix(root).unwrap_or(&link);
             eprintln!(
                 "Error: {}",
@@ -571,7 +571,7 @@ fn read_scope_base(root: &Path) -> std::path::PathBuf {
 
 /// Whether migrate can read the detected config file `path` under `root`. A
 /// file that resolves outside the read scope of the project (see
-/// [`fallow_types::read_scope`]), or that is not a regular file, is skipped
+/// [`fallow_io::read_scope`]), or that is not a regular file, is skipped
 /// with a warning, and the run goes on with the other files.
 fn detected_file_readable(
     root: &Path,
@@ -580,7 +580,7 @@ fn detected_file_readable(
     warnings: &mut Vec<MigrationWarning>,
 ) -> bool {
     let base = read_scope_base(root);
-    if path.is_file() && fallow_types::read_guard::is_inside_root(&base, path) {
+    if path.is_file() && fallow_io::read_guard::is_inside_root(&base, path) {
         return true;
     }
     let name = path.strip_prefix(root).unwrap_or(path);
@@ -600,13 +600,13 @@ fn detected_file_readable(
 /// inside the read scope of the project. A file that the user names has no root. Each file must be a
 /// regular file of a bounded size.
 fn read_config_text(root: Option<&Path>, path: &Path) -> Result<String, String> {
-    let max = fallow_types::read_guard::DEFAULT_MAX_READ_BYTES;
+    let max = fallow_io::read_guard::DEFAULT_MAX_READ_BYTES;
     match root {
         Some(root) => {
             let base = read_scope_base(root);
-            fallow_types::read_guard::read_to_string_inside(&base, path, max)
+            fallow_io::read_guard::read_to_string_inside(&base, path, max)
         }
-        None => fallow_types::read_guard::read_to_string_bounded(path, max),
+        None => fallow_io::read_guard::read_to_string_bounded(path, max),
     }
     .map_err(|e| format!("failed to read {}: {e}", path.display()))
 }

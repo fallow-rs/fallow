@@ -356,7 +356,7 @@ pub(super) fn exports_package_dirs(
         .iter()
         .map(|name| root.join(name))
         .filter(|dir| dir.is_dir())
-        .filter(|dir| fallow_types::read_guard::is_inside_root(canonical_root, dir))
+        .filter(|dir| fallow_io::read_guard::is_inside_root(canonical_root, dir))
         .collect()
 }
 

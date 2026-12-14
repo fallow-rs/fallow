@@ -10,7 +10,7 @@ const MAX_CHECKER_READ_BYTES = 64 * 1024 * 1024;
 /**
  * The environment variable that names the read scope base. fallow sets it to
  * the Git work tree of the analysis root, or to the root itself when that
- * work tree may not widen the scope (see `crates/types/src/read_scope.rs`).
+ * work tree may not widen the scope (see `crates/io/src/read_scope.rs`).
  */
 const SCOPE_ROOT_ENV = "FALLOW_TYPE_AWARE_SCOPE_ROOT";
 

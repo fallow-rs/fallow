@@ -99,6 +99,7 @@ test("fuzz workflow runs every harness with bounded scheduled coverage", () => {
     "crates/extract/**",
     "crates/core/**",
     "crates/types/**",
+    "crates/io/**",
     "crates/graph/**",
     "crates/config/**",
     "crates/security/**",
@@ -932,15 +933,14 @@ test("regular CI keeps affected checks on Ubuntu", () => {
     /^[ \t]+run: cargo test -p fallow-cli --test drift -- --include-ignored$/m,
   );
   assert.doesNotMatch(windowsRustJob, /--test drift|cargo build -p fallow-mcp/);
-  // Path rendering lives across both crates (`Display`, `join`, `components`),
-  // and a separator regression there is invisible until the weekly Release
-  // Validation runs the full suite on Windows.
+  // Check path separators on Windows before the weekly release validation.
   assert.ok(windowsRustPaths.includes("crates/config/**"));
   assert.ok(windowsRustPaths.includes("crates/types/**"));
+  assert.ok(windowsRustPaths.includes("crates/io/**"));
   // One nextest run selects the Windows-sensitive tests. Each filter group
   // must stay, or a platform regression is invisible until release validation.
   assert.match(windowsRustJob, /tool: cargo-nextest/);
-  assert.match(windowsRustJob, /cargo nextest run --profile ci/);
+  assert.match(windowsRustJob, /cargo nextest run --profile ci[\s\S]*-p fallow-io[\s\S]*-E /);
   for (const group of [
     "package(fallow-engine) & (test(changed_files::tests) | test(churn::tests) | test(repo_refs::tests) | test(write_guard::tests))",
     "binary_id(fallow-cli::integration) & test(/^exit_code_tests::.*null_device/)",
@@ -948,7 +948,7 @@ test("regular CI keeps affected checks on Ubuntu", () => {
     "package(fallow-lsp) & test(windows_initialization_publishes_uri_safe_diagnostics)",
     "package(fallow-mcp) & test(completed_success_cleans_descendant_process_tree)",
     "package(fallow-process) & test(windows_job_object_terminates_descendants_without_taskkill_lookup)",
-    "(package(fallow-config) | package(fallow-types)) & kind(lib)",
+    "(package(fallow-config) | package(fallow-types) | package(fallow-io)) & kind(lib)",
     "package(fallow-graph) & (test(package_source) | test(resolve_honors_) | test(static_dir_relative_path_safety))",
     "package(fallow-api) & (test(protocol_path_accepts_windows_verbatim_paths_within_root) | test(discovery_only_accepts_a_sibling_file))",
     "(binary_id(fallow-multicall::integration) & test(/^parity::/))",
@@ -958,7 +958,7 @@ test("regular CI keeps affected checks on Ubuntu", () => {
   assert.match(windowsRustJob, /name: nextest-junit-windows-rust/);
   assert.match(
     windowsRustJob,
-    /^[ \t]+run: cargo clippy -p fallow-cli -p fallow-core -p fallow-engine -p fallow-lsp -p fallow-mcp -p fallow-graph -p fallow-api -p fallow-multicall -p fallow-config -p fallow-process -p fallow-types --all-targets -- -D warnings$/m,
+    /^[ \t]+run: cargo clippy -p fallow-cli -p fallow-core -p fallow-engine -p fallow-lsp -p fallow-mcp -p fallow-graph -p fallow-api -p fallow-multicall -p fallow-config -p fallow-process -p fallow-types -p fallow-io --all-targets -- -D warnings$/m,
   );
   assert.match(windowsTypeAwareJob, /needs: changes/);
   assert.match(windowsTypeAwareJob, /if: "?needs\.changes\.outputs\.windows-type-aware == 'true'/);
@@ -3363,6 +3363,7 @@ test("Miri allocation uses a trusted optional helper and routing edits trigger M
   const miri = indentedBlock(workflow, "miri", 2);
   assert.doesNotMatch(miri, /continue-on-error/);
   const paths = listedPaths(indentedBlock(changes, "miri", 12));
+  assert.ok(paths.includes("crates/io/**"));
   const rustPaths = listedPaths(indentedBlock(changes, "rust", 12));
   for (const path of [
     ".github/workflows/ci.yml",
@@ -4072,7 +4073,7 @@ test("only the top-level env of a workflow sets GIT_CONFIG variables", () => {
   }
 });
 
-test("Miri runs the three crates in parallel with the same test selection", () => {
+test("Miri runs the selected tests of each crate in parallel", () => {
   const miri = indentedBlock(readWorkflow(".github/workflows/ci.yml"), "miri", 2);
   assert.match(miri, /^    name: Miri$/m, "Miri is a required status check name");
   // `cargo miri nextest run` starts one Miri process for each test, and each
@@ -4081,6 +4082,7 @@ test("Miri runs the three crates in parallel with the same test selection", () =
   const toolchain = 'cargo +"$MIRI_TOOLCHAIN" miri test';
   for (const command of [
     `${toolchain} -p fallow-types --lib --tests -- --skip proptests`,
+    `${toolchain} -p fallow-io --lib --tests`,
     `${toolchain} -p fallow-graph --lib --tests -- "\${graph_shard_1[@]}" --skip proptests`,
     `${toolchain} -p fallow-graph --lib --tests -- "\${graph_shard_2[@]}" --skip proptests`,
     `${toolchain} -p fallow-graph --lib --tests -- "\${graph_shard_3[@]}" --skip proptests`,
@@ -4092,7 +4094,7 @@ test("Miri runs the three crates in parallel with the same test selection", () =
   ]) {
     assert.equal(miri.split(`${command} || status=1`).length, 2, `Miri must run ${command} once`);
   }
-  for (const crate of ["fallow-types", "fallow-graph", "fallow-extract"]) {
+  for (const crate of ["fallow-types", "fallow-io", "fallow-graph", "fallow-extract"]) {
     assert.ok(miri.includes(`${toolchain} -p ${crate} --lib --tests --no-run`));
   }
   // Shard 3 skips every filter of shards 1 and 2, so each fallow-graph test
@@ -4115,7 +4117,7 @@ test("Miri runs the three crates in parallel with the same test selection", () =
   }
   assert.ok(
     miri.includes(
-      "crates=(fallow-types fallow-graph-1 fallow-graph-2 fallow-graph-3 fallow-extract)",
+      "crates=(fallow-types fallow-io fallow-graph-1 fallow-graph-2 fallow-graph-3 fallow-extract)",
     ),
     "Miri must start every unit",
   );
@@ -4124,7 +4126,7 @@ test("Miri runs the three crates in parallel with the same test selection", () =
     miri.indexOf(";;", miri.indexOf("fallow-extract)")),
   );
   assert.match(extract, /export MIRIFLAGS=-Zmiri-tree-borrows/);
-  assert.equal(miri.match(/MIRIFLAGS/g)?.length, 1, "types and graph stay on Stacked Borrows");
+  assert.equal(miri.match(/MIRIFLAGS/g)?.length, 1, "only extract uses Tree Borrows");
   // Each crate runs in the background and streams its output live, so a run
   // that hits the job timeout still shows the hung test. The step fails when
   // one crate fails or does not write its exit status.

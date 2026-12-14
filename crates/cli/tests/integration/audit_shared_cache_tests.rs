@@ -48,7 +48,7 @@ fn reusable_cache_dirs(tmp_dir: &Path) -> Vec<PathBuf> {
             let name = entry.file_name();
             if name
                 .to_str()
-                .is_some_and(|n| n.starts_with(fallow_types::audit_snapshot::SNAPSHOT_DIR_PREFIX))
+                .is_some_and(|n| n.starts_with(fallow_io::audit_snapshot::SNAPSHOT_DIR_PREFIX))
                 && entry.file_type().is_ok_and(|ft| ft.is_dir())
             {
                 scan_roots.push(entry.path());

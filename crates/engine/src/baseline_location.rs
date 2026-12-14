@@ -43,7 +43,7 @@ fn shown(given: &Path, resolved: &Path, root: &Path, root_resolved: &Path) -> St
     if resolved.starts_with(root_resolved) {
         return display_from(resolved, root_resolved);
     }
-    display_from(&fallow_types::path_guard::lexically_normalized(given), root)
+    display_from(&fallow_io::path_guard::lexically_normalized(given), root)
 }
 
 /// Print a warning to stderr when `baseline` is inside `cache_dir`. A relative

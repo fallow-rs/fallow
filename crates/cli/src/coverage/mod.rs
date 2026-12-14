@@ -1712,7 +1712,7 @@ fn detect_node_entry_path(root: &Path, package_json: Option<&PackageJson>) -> St
     // is skipped whether its file exists or not.
     let is_project_file = |relative: &Path| {
         fallow_config::may_probe_project_path(root, relative)
-            && fallow_types::read_guard::is_inside_root(root, relative)
+            && fallow_io::read_guard::is_inside_root(root, relative)
             && root.join(relative).is_file()
     };
     for candidate in [
@@ -1795,7 +1795,7 @@ fn recipe_path(root: &Path) -> PathBuf {
 /// symlink that resolves outside `root`. A cloned repository can commit such
 /// a link to make setup write a file outside the project.
 fn refuse_outside_link(root: &Path, path: &Path) -> Result<(), String> {
-    match fallow_types::path_guard::outside_link(root, path) {
+    match fallow_io::path_guard::outside_link(root, path) {
         Some(link) => Err(crate::setup_hooks::symlink_guard::refusal_message(
             &display_relative(root, path),
             &display_relative(root, &link),
@@ -1872,7 +1872,7 @@ fn recipe_contents(context: &CoverageSetupContext) -> String {
 /// The first coverage file or directory in a common location that resolves
 /// inside `root`.
 fn detect_coverage_artifact(root: &Path) -> Option<PathBuf> {
-    let inside = |path: &Path| fallow_types::read_guard::is_inside_root(root, path);
+    let inside = |path: &Path| fallow_io::read_guard::is_inside_root(root, path);
     for file in [
         root.join("coverage/coverage-final.json"),
         root.join(".nyc_output/coverage-final.json"),

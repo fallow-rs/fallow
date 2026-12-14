@@ -6,9 +6,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 #[cfg(test)]
 use std::cell::Cell;
 
+use fallow_io::path_guard::CacheTarget;
+use fallow_io::read_guard::ReadRefusal;
 use fallow_types::cache_rejection::CacheRejection;
-use fallow_types::path_guard::CacheTarget;
-use fallow_types::read_guard::ReadRefusal;
 use rustc_hash::FxHashMap;
 
 use bitcode::{Decode, Encode};

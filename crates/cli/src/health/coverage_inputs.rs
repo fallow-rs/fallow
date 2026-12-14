@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use fallow_cov_protocol::CoverageSource;
 use fallow_engine::health::coverage_v8::source_map_cache::file_url_to_path;
 use fallow_engine::saved_file::{json_error_position, lies_below};
-use fallow_types::read_guard::{is_inside_root, read_to_string_bounded, read_to_string_inside};
+use fallow_io::read_guard::{is_inside_root, read_to_string_bounded, read_to_string_inside};
 use fallow_v8_coverage::ScriptCoverage;
 
 /// The size limit for one coverage file. V8 dumps of large test suites reach

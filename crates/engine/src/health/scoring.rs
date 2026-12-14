@@ -1573,7 +1573,7 @@ pub fn auto_detect_coverage(root: &std::path::Path) -> Option<std::path::PathBuf
     ];
     candidates
         .into_iter()
-        .find(|p| p.is_file() && fallow_types::read_guard::is_inside_root(root, p))
+        .find(|p| p.is_file() && fallow_io::read_guard::is_inside_root(root, p))
 }
 
 /// Resolve a relative path against the fallow project root. Returns `path`
@@ -1696,7 +1696,7 @@ fn build_istanbul_coverage(
         // directory, or the whole map misses. A `..` applies by text, because
         // the file system applies it only when the directory before it exists.
         let joined = resolve_relative_to_root(std::path::Path::new(&file_cov.path), project_root);
-        let raw_path = fallow_types::path_guard::lexically_normalized(&joined);
+        let raw_path = fallow_io::path_guard::lexically_normalized(&joined);
         let file_path = if let (Some(cov_root), Some(proj_root)) = (coverage_root, project_root) {
             rebase_coverage_path(raw_path, cov_root, proj_root)
         } else {

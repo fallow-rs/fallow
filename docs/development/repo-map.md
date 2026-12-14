@@ -8,6 +8,7 @@ Use this file for a fast architectural map before editing or reviewing.
   metadata.
 - `crates/types/`: shared discovery, extraction, reporting, and suppression
   types.
+- `crates/io/`: file guards, audit snapshot paths, and atomic writes.
 - `crates/extract/`: Oxc parsing, AST extraction, caches, complexity, and
   component file handling.
 - `crates/graph/`: import resolution, module graph construction, reachability,

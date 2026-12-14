@@ -7,7 +7,7 @@
 use std::io::ErrorKind;
 use std::path::Path;
 
-use fallow_types::read_guard::{
+use fallow_io::read_guard::{
     DEFAULT_MAX_READ_BYTES, ReadRefusal, read_bytes_bounded, read_to_string_bounded,
     read_to_string_inside,
 };
@@ -15,7 +15,7 @@ use fallow_types::read_guard::{
 /// Read `path` as text. A missing file is `Ok(None)`. Each other read
 /// error, which includes invalid UTF-8, is `Err`. A file that is not a
 /// regular file, or that has more than
-/// [`fallow_types::read_guard::DEFAULT_MAX_READ_BYTES`] bytes, is a read
+/// [`fallow_io::read_guard::DEFAULT_MAX_READ_BYTES`] bytes, is a read
 /// error and is not opened or read.
 pub fn read_optional_text(path: &Path) -> std::io::Result<Option<String>> {
     optional(read_to_string_bounded(path, DEFAULT_MAX_READ_BYTES))

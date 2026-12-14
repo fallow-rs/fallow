@@ -1699,7 +1699,7 @@ fn discover_child_zones_in_dir(
     // linked directory can resolve outside the root. Both get the same
     // warning as a directory that does not exist.
     let inside = !fs_relative.starts_with('/')
-        && fallow_types::read_guard::is_inside_root(project_root, &absolute_dir);
+        && fallow_io::read_guard::is_inside_root(project_root, &absolute_dir);
     let entries = if inside {
         std::fs::read_dir(&absolute_dir).ok()
     } else {

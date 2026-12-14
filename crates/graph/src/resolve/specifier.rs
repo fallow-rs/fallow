@@ -172,7 +172,7 @@ const YARN_PNP_MANIFEST: &str = ".pnp.cjs";
 /// packages/app`, an editor workspace folder) still finds it. A directory
 /// named like the manifest is not an install, hence `is_file`.
 fn find_yarn_pnp_manifest_dir(root: &Path) -> Option<PathBuf> {
-    fallow_types::audit_snapshot::lookup_ancestors(root)
+    fallow_io::audit_snapshot::lookup_ancestors(root)
         .find(|dir| dir.join(YARN_PNP_MANIFEST).traced_is_file())
         .map(Path::to_path_buf)
 }

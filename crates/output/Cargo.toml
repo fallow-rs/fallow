@@ -17,6 +17,7 @@ doctest = false
 
 [dependencies]
 fallow-config = { workspace = true }
+fallow-io = { workspace = true }
 fallow-types = { workspace = true }
 memchr = { workspace = true }
 serde = { workspace = true }

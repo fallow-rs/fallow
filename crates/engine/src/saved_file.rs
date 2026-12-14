@@ -12,8 +12,8 @@
 
 use std::path::{Path, PathBuf};
 
-use fallow_types::path_guard::lexically_normalized;
-use fallow_types::read_guard::{
+use fallow_io::path_guard::lexically_normalized;
+use fallow_io::read_guard::{
     DEFAULT_MAX_READ_BYTES, ReadRefusal, is_inside_root, read_to_string_bounded,
     read_to_string_inside,
 };

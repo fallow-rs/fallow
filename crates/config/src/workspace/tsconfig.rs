@@ -412,9 +412,9 @@ pub(super) fn malformed_extends_parents(
         if depth > MAX_EXTENDS_DEPTH || !visited.insert(path.clone()) {
             continue;
         }
-        let Ok(content) = fallow_types::read_guard::read_to_string_bounded(
+        let Ok(content) = fallow_io::read_guard::read_to_string_bounded(
             &path,
-            fallow_types::read_guard::DEFAULT_MAX_READ_BYTES,
+            fallow_io::read_guard::DEFAULT_MAX_READ_BYTES,
         ) else {
             continue;
         };
@@ -449,9 +449,9 @@ pub fn tsconfig_linked_files(config_path: &Path) -> Vec<PathBuf> {
         if depth >= MAX_EXTENDS_DEPTH {
             continue;
         }
-        let Ok(content) = fallow_types::read_guard::read_to_string_bounded(
+        let Ok(content) = fallow_io::read_guard::read_to_string_bounded(
             &path,
-            fallow_types::read_guard::DEFAULT_MAX_READ_BYTES,
+            fallow_io::read_guard::DEFAULT_MAX_READ_BYTES,
         ) else {
             continue;
         };

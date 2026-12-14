@@ -339,10 +339,10 @@ fn entry_path_exists(root: &Path, entry: &str) -> bool {
             fallow_config::glob_validation::expand_disk_glob(root, pattern).is_some_and(|paths| {
                 paths
                     .filter_map(Result::ok)
-                    .any(|path| fallow_types::read_guard::is_inside_root(&base, &path))
+                    .any(|path| fallow_io::read_guard::is_inside_root(&base, &path))
             })
         } else {
-            fallow_types::read_guard::is_inside_root(&base, &root.join(pattern))
+            fallow_io::read_guard::is_inside_root(&base, &root.join(pattern))
         }
     })
 }

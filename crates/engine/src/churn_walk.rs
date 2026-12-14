@@ -182,7 +182,7 @@ mod tests {
         parse_since, read_churn_cache,
     };
     use super::is_unknown_cutoff_filter;
-    use fallow_types::path_guard::CacheTarget;
+    use fallow_io::path_guard::CacheTarget;
 
     fn git(root: &Path, args: &[&str]) {
         let status = crate::git_fixture::fixture_git_command_with_identity(

@@ -666,7 +666,7 @@ pub fn config_cache_dir(root: &Path, configured: Option<PathBuf>) -> PathBuf {
     };
     let absolute = |path: &Path| {
         let path = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
-        fallow_types::path_guard::lexically_normalized(&path)
+        fallow_io::path_guard::lexically_normalized(&path)
     };
     let dir = resolve_cache_dir(root, Some(configured.clone()));
     // The check uses absolute paths, so a relative root such as `.` cannot
@@ -1353,8 +1353,8 @@ impl ResolvedConfig {
 
     /// The cache directory with the base that its writes must stay in.
     #[must_use]
-    pub fn cache_target(&self) -> fallow_types::path_guard::CacheTarget<'_> {
-        fallow_types::path_guard::CacheTarget::new(&self.root, &self.cache_dir)
+    pub fn cache_target(&self) -> fallow_io::path_guard::CacheTarget<'_> {
+        fallow_io::path_guard::CacheTarget::new(&self.root, &self.cache_dir)
     }
 
     /// Give this project root its own subdirectory when the cache directory

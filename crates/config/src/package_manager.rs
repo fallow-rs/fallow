@@ -171,7 +171,7 @@ const LOCKFILE_HEADER_BYTES: u64 = 512;
 fn is_local_file(dir: &Path, path: &Path) -> bool {
     match path.symlink_metadata() {
         Ok(meta) if meta.file_type().is_symlink() => {
-            fallow_types::read_guard::is_inside_root(&crate::project_scope_base(dir), path)
+            fallow_io::read_guard::is_inside_root(&crate::project_scope_base(dir), path)
                 && path.is_file()
         }
         Ok(meta) => meta.is_file(),

@@ -44,10 +44,10 @@ fn read_finding_source(root: &Path, path: &Path) -> Option<String> {
     if !plain_relative {
         return None;
     }
-    fallow_types::read_guard::read_to_string_inside(
+    fallow_io::read_guard::read_to_string_inside(
         root,
         path,
-        fallow_types::read_guard::DEFAULT_MAX_READ_BYTES,
+        fallow_io::read_guard::DEFAULT_MAX_READ_BYTES,
     )
     .ok()
 }

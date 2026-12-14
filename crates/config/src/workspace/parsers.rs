@@ -84,7 +84,7 @@ pub(super) fn parse_tsconfig_references_with_diagnostics(
     // is not a problem of this project, so it gets no diagnostic.
     for (parent_path, error) in super::tsconfig::malformed_extends_parents(&tsconfig_path, &value)
         .into_iter()
-        .filter(|(parent_path, _)| fallow_types::read_guard::is_inside_root(root, parent_path))
+        .filter(|(parent_path, _)| fallow_io::read_guard::is_inside_root(root, parent_path))
     {
         diagnostics.push(WorkspaceDiagnostic::new(
             root,
@@ -108,7 +108,7 @@ pub(super) fn parse_tsconfig_references_with_diagnostics(
         // Each step must stay inside the root, so a reference that leaves
         // the root and comes back through `..` gets the same answer whether
         // the entry outside exists or not.
-        if fallow_types::read_guard::is_inside_root(root, &candidate) {
+        if fallow_io::read_guard::is_inside_root(root, &candidate) {
             if candidate.is_dir() {
                 results.push(candidate);
             }
@@ -148,10 +148,10 @@ pub(super) fn parse_tsconfig_references_with_diagnostics(
 /// a very large file give `None`. Each refusal except a missing file logs a
 /// warning that names the path only.
 fn read_root_tsconfig(root: &Path) -> Option<String> {
-    match fallow_types::read_guard::read_to_string_inside(
+    match fallow_io::read_guard::read_to_string_inside(
         root,
         Path::new("tsconfig.json"),
-        fallow_types::read_guard::DEFAULT_MAX_READ_BYTES,
+        fallow_io::read_guard::DEFAULT_MAX_READ_BYTES,
     ) {
         Ok(content) => Some(content),
         Err(refusal) if refusal.is_not_found() => None,

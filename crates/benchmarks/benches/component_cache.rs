@@ -376,7 +376,7 @@ fn component_cache_store_save(c: &mut Criterion) {
     let mut store = populated_store(&fixture);
     store
         .save(
-            fallow_types::path_guard::CacheTarget::inside(fixture.dir.path()),
+            fallow_io::path_guard::CacheTarget::inside(fixture.dir.path()),
             CONFIG_HASH,
             DEFAULT_CACHE_MAX_SIZE,
         )
@@ -390,7 +390,7 @@ fn component_cache_store_save(c: &mut Criterion) {
     c.bench_function("component_cache_store_save", |bencher| {
         bencher.iter(|| {
             store.save(
-                fallow_types::path_guard::CacheTarget::inside(fixture.dir.path()),
+                fallow_io::path_guard::CacheTarget::inside(fixture.dir.path()),
                 CONFIG_HASH,
                 DEFAULT_CACHE_MAX_SIZE,
             )
@@ -403,7 +403,7 @@ fn component_cache_store_load(c: &mut Criterion) {
     let mut store = populated_store(&fixture);
     store
         .save(
-            fallow_types::path_guard::CacheTarget::inside(fixture.dir.path()),
+            fallow_io::path_guard::CacheTarget::inside(fixture.dir.path()),
             CONFIG_HASH,
             DEFAULT_CACHE_MAX_SIZE,
         )
@@ -413,7 +413,7 @@ fn component_cache_store_load(c: &mut Criterion) {
     c.bench_function("component_cache_store_load", |bencher| {
         bencher.iter(|| {
             CacheStore::load(
-                fallow_types::path_guard::CacheTarget::inside(fixture.dir.path()),
+                fallow_io::path_guard::CacheTarget::inside(fixture.dir.path()),
                 fixture.dir.path(),
                 CONFIG_HASH,
                 DEFAULT_CACHE_MAX_SIZE,
@@ -428,7 +428,7 @@ fn component_cache_cached_to_module(c: &mut Criterion) {
     let mut store = populated_store(&fixture);
     store
         .save(
-            fallow_types::path_guard::CacheTarget::inside(fixture.dir.path()),
+            fallow_io::path_guard::CacheTarget::inside(fixture.dir.path()),
             CONFIG_HASH,
             DEFAULT_CACHE_MAX_SIZE,
         )
@@ -444,7 +444,7 @@ fn component_cache_cached_to_module(c: &mut Criterion) {
         bencher.iter_batched(
             || {
                 CacheStore::load(
-                    fallow_types::path_guard::CacheTarget::inside(fixture.dir.path()),
+                    fallow_io::path_guard::CacheTarget::inside(fixture.dir.path()),
                     fixture.dir.path(),
                     CONFIG_HASH,
                     DEFAULT_CACHE_MAX_SIZE,
