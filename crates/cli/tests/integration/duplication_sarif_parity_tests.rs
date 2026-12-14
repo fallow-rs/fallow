@@ -228,7 +228,7 @@ fn multi_run_sarif_writers_take_the_duplication_run_from_output() {
     for source_path in [
         "crates/cli/src/combined/output.rs",
         "crates/cli/src/report/sarif.rs",
-        "crates/api/src/audit_output.rs",
+        "crates/output/src/audit_output.rs",
     ] {
         let source = fs::read_to_string(workspace.join(source_path))
             .unwrap_or_else(|error| panic!("read {source_path}: {error}"));

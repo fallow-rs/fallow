@@ -5,7 +5,7 @@ use fallow_types::output_dead_code::{
 use fallow_types::results::TOTAL_ISSUE_RESULT_KEYS;
 
 fn owned_document(input: CheckJsonOutputInput<'_>) -> serde_json::Value {
-    let mut output = fallow_output::build_check_output(CheckOutputInput {
+    let mut output = crate::build_check_output(CheckOutputInput {
         schema_version: input.envelope.schema_version(),
         version: env!("CARGO_PKG_VERSION").to_owned(),
         elapsed: input.elapsed,
@@ -18,12 +18,11 @@ fn owned_document(input: CheckJsonOutputInput<'_>) -> serde_json::Value {
     input.extras.apply(&mut output);
     let mut document = match input.envelope {
         CheckEnvelope::DeadCode => {
-            fallow_output::serialize_check_json_output(output, input.telemetry_analysis_run_id)
+            crate::serialize_check_json_output(output, input.telemetry_analysis_run_id)
         }
-        CheckEnvelope::Architecture => fallow_output::serialize_architecture_json_output(
-            output,
-            input.telemetry_analysis_run_id,
-        ),
+        CheckEnvelope::Architecture => {
+            crate::serialize_architecture_json_output(output, input.telemetry_analysis_run_id)
+        }
     }
     .expect("owned JSON");
     strip_json_root_prefix(&mut document, input.root);
@@ -71,7 +70,7 @@ fn every_check_finding() -> AnalysisResults {
 }
 
 fn extras() -> CheckJsonExtraOutputs {
-    use fallow_output::{
+    use crate::{
         GateName, GateOutcome, GateOutcomes, GateStatus, RequestName, RequestOutcome,
         RequestOutcomes,
     };
@@ -93,7 +92,7 @@ fn extras() -> CheckJsonExtraOutputs {
         GateOutcome::measured(GateStatus::Pass, true, 0.0, 0.5),
     );
     CheckJsonExtraOutputs {
-        package_baselines: vec![fallow_output::PackageBaselineStatus {
+        package_baselines: vec![crate::PackageBaselineStatus {
             workspace_root: "/project/packages/ui".into(),
             reference: "main".into(),
         }],
@@ -122,7 +121,7 @@ fn extras() -> CheckJsonExtraOutputs {
             exceeded: false,
             reason: Some("See /project/baseline.json".into()),
         }),
-        finding_id_query: Some(fallow_output::FindingIdQuery::new(
+        finding_id_query: Some(crate::FindingIdQuery::new(
             vec!["dc1:unused-file:0123456789abcdef".into()],
             |_| true,
             |_| false,
@@ -154,7 +153,7 @@ fn direct_check_json_matches_the_owned_document_byte_for_byte() {
                 root,
                 elapsed: Duration::from_millis(17),
                 config_fixable: true,
-                meta: explain.then(fallow_output::check_meta),
+                meta: explain.then(crate::check_meta),
                 extras: extras(),
                 workspace_diagnostics: vec![diagnostic.clone(), diagnostic.clone()],
                 next_steps: vec![NextStep {
@@ -183,7 +182,7 @@ fn direct_check_json_matches_the_owned_document_byte_for_byte() {
                 for pretty in [false, true] {
                     let mut reference = expected.clone();
                     if lean {
-                        fallow_output::apply_lean_profile(&mut reference, None);
+                        crate::apply_lean_profile(&mut reference, None);
                     }
                     let reference = if pretty {
                         serde_json::to_string_pretty(&reference)
@@ -231,7 +230,7 @@ fn empty_check_omits_optional_arrays_and_preserves_existing_telemetry_order() {
         let mut expected = owned_document(input());
         for lean in [false, true] {
             if lean {
-                fallow_output::apply_lean_profile(&mut expected, None);
+                crate::apply_lean_profile(&mut expected, None);
             }
             assert_eq!(
                 render_check_json(input(), false, lean).expect("direct JSON"),

@@ -1,7 +1,7 @@
 //! Shared audit JSON payload contracts for programmatic consumers.
 
+use crate::{AuditCommand, CodeClimateIssue, codeclimate_issues_to_value};
 use fallow_config::{AuditGate, AuditWorsened};
-use fallow_output::{AuditCommand, CodeClimateIssue, codeclimate_issues_to_value};
 use fallow_types::envelope::{ElapsedMs, SchemaVersion, ToolVersion};
 use fallow_types::output::NextStep;
 use serde::Serialize;
@@ -123,7 +123,7 @@ pub struct AuditJsonHeaderInput {
 pub struct AuditJsonOutputInput<DeadCode, Duplication, Complexity> {
     /// Every gate this run evaluated, absent when it evaluated none. The
     /// programmatic route runs no CLI-layer gate and leaves this `None`.
-    pub gate_outcomes: Option<fallow_output::GateOutcomes>,
+    pub gate_outcomes: Option<crate::GateOutcomes>,
 
     /// Envelope header fields.
     pub header: AuditJsonHeaderInput,
@@ -136,12 +136,12 @@ pub struct AuditJsonOutputInput<DeadCode, Duplication, Complexity> {
     /// Complexity (health) section payload; `None` omits the section.
     pub complexity: Option<Complexity>,
     /// Diff-risk findings; an empty report omits the section.
-    pub diff_risk: fallow_output::DiffRiskReport,
+    pub diff_risk: crate::DiffRiskReport,
     /// Facts about the cleared complexity findings; `None` omits the member.
-    pub cleared_complexity: Option<fallow_output::ClearedComplexityReport>,
+    pub cleared_complexity: Option<crate::ClearedComplexityReport>,
     /// Advisory workspace changes; `None` or an empty report omits the
     /// member.
-    pub workspace_changes: Option<fallow_output::WorkspaceChangesReport>,
+    pub workspace_changes: Option<crate::WorkspaceChangesReport>,
     /// The run notices of the audit; an empty list omits the root member.
     /// See [`audit_run_notices`].
     pub workspace_diagnostics: Vec<fallow_types::workspace::WorkspaceDiagnostic>,
@@ -176,12 +176,12 @@ pub struct AuditSarifOutputInput<'a> {
     pub dead_code: Option<&'a serde_json::Value>,
     /// Duplication input of the dedicated SARIF run; skipped when the report
     /// has no clone groups.
-    pub duplication: Option<fallow_output::DuplicationSarifInput<'a>>,
+    pub duplication: Option<crate::DuplicationSarifInput<'a>>,
     /// Prebuilt health SARIF document whose runs are merged in.
     pub health: Option<&'a serde_json::Value>,
     /// Diff-risk findings, converted into a dedicated SARIF run; skipped when
     /// empty.
-    pub diff_risk: Option<&'a fallow_output::DiffRiskReport>,
+    pub diff_risk: Option<&'a crate::DiffRiskReport>,
 }
 
 /// Typed audit CodeClimate assembly input.
@@ -265,8 +265,8 @@ pub fn build_audit_header_map(
 #[must_use]
 pub fn build_review_brief_header(
     input: AuditJsonHeaderInput,
-) -> fallow_output::ReviewBriefHeader<AuditVerdict, AuditSummary, AuditAttribution> {
-    fallow_output::ReviewBriefHeader {
+) -> crate::ReviewBriefHeader<AuditVerdict, AuditSummary, AuditAttribution> {
+    crate::ReviewBriefHeader {
         version: input.version,
         verdict: input.verdict,
         changed_files_count: input.changed_files_count,
@@ -301,10 +301,7 @@ where
         .map(serde_json::to_value)
         .transpose()?
         .map(|mut section| {
-            fallow_output::insert_section_schema_version(
-                &mut section,
-                fallow_output::DUPES_SCHEMA_VERSION,
-            );
+            crate::insert_section_schema_version(&mut section, crate::DUPES_SCHEMA_VERSION);
             section
         });
     let complexity = input
@@ -312,13 +309,10 @@ where
         .map(serde_json::to_value)
         .transpose()?
         .map(|mut section| {
-            fallow_output::insert_section_schema_version(
-                &mut section,
-                fallow_output::HEALTH_SCHEMA_VERSION,
-            );
+            crate::insert_section_schema_version(&mut section, crate::HEALTH_SCHEMA_VERSION);
             section
         });
-    let output = fallow_output::AuditOutput {
+    let output = crate::AuditOutput {
         schema_version: header.schema_version,
         version: header.version,
         command: header.command,
@@ -344,7 +338,7 @@ where
         workspace_diagnostics: input.workspace_diagnostics,
         next_steps: input.next_steps,
     };
-    let mut value = fallow_output::serialize_audit_json_output(output, analysis_run_id)?;
+    let mut value = crate::serialize_audit_json_output(output, analysis_run_id)?;
     attach_audit_wire_attribution(&mut value);
     Ok(value)
 }
@@ -467,26 +461,26 @@ pub fn build_audit_sarif(input: AuditSarifOutputInput<'_>) -> serde_json::Value 
     let mut all_runs = Vec::new();
 
     if let Some(sarif) = input.dead_code {
-        fallow_output::extend_sarif_runs_with_category(
+        crate::extend_sarif_runs_with_category(
             &mut all_runs,
             sarif,
-            fallow_output::SARIF_CATEGORY_AUDIT_DEAD_CODE,
+            crate::SARIF_CATEGORY_AUDIT_DEAD_CODE,
         );
     }
 
     if let Some(duplication) = input.duplication {
-        fallow_output::extend_sarif_runs_with_duplication(
+        crate::extend_sarif_runs_with_duplication(
             &mut all_runs,
             duplication,
-            fallow_output::SARIF_CATEGORY_AUDIT_DUPES,
+            crate::SARIF_CATEGORY_AUDIT_DUPES,
         );
     }
 
     if let Some(sarif) = input.health {
-        fallow_output::extend_sarif_runs_with_category(
+        crate::extend_sarif_runs_with_category(
             &mut all_runs,
             sarif,
-            fallow_output::SARIF_CATEGORY_AUDIT_HEALTH,
+            crate::SARIF_CATEGORY_AUDIT_HEALTH,
         );
     }
 
@@ -503,8 +497,8 @@ pub fn build_audit_sarif(input: AuditSarifOutputInput<'_>) -> serde_json::Value 
     })
 }
 
-fn build_audit_diff_risk_sarif_run(report: &fallow_output::DiffRiskReport) -> serde_json::Value {
-    let mut rules: Vec<fallow_output::DiffRiskRule> =
+fn build_audit_diff_risk_sarif_run(report: &crate::DiffRiskReport) -> serde_json::Value {
+    let mut rules: Vec<crate::DiffRiskRule> =
         report.findings.iter().map(|finding| finding.rule).collect();
     rules.sort();
     rules.dedup();
@@ -514,7 +508,7 @@ fn build_audit_diff_risk_sarif_run(report: &fallow_output::DiffRiskReport) -> se
             serde_json::json!({
                 "id": rule.sarif_rule_id(),
                 "shortDescription": { "text": rule.description() },
-                "helpUri": fallow_output::rule_docs_url(&format!("rules/{}", rule.code())),
+                "helpUri": crate::rule_docs_url(&format!("rules/{}", rule.code())),
             })
         })
         .collect();
@@ -523,8 +517,8 @@ fn build_audit_diff_risk_sarif_run(report: &fallow_output::DiffRiskReport) -> se
         .iter()
         .map(|finding| {
             let level = match finding.severity {
-                fallow_output::DiffRiskSeverity::Error => "error",
-                fallow_output::DiffRiskSeverity::Warn => "warning",
+                crate::DiffRiskSeverity::Error => "error",
+                crate::DiffRiskSeverity::Warn => "warning",
             };
             let mut physical = serde_json::json!({
                 "artifactLocation": { "uri": finding.path },
@@ -564,7 +558,7 @@ fn build_audit_diff_risk_sarif_run(report: &fallow_output::DiffRiskReport) -> se
                 "rules": rule_defs,
             }
         },
-        "automationDetails": { "id": fallow_output::SARIF_CATEGORY_AUDIT_DIFF_RISK },
+        "automationDetails": { "id": crate::SARIF_CATEGORY_AUDIT_DIFF_RISK },
         "results": results,
     })
 }
@@ -582,31 +576,25 @@ pub fn build_audit_codeclimate_issues(input: AuditCodeClimateOutputInput) -> Vec
 /// Build CodeClimate issues for the diff-risk findings of an audit. Finding
 /// paths are already root-relative.
 #[must_use]
-pub fn build_diff_risk_codeclimate(
-    report: &fallow_output::DiffRiskReport,
-) -> Vec<CodeClimateIssue> {
+pub fn build_diff_risk_codeclimate(report: &crate::DiffRiskReport) -> Vec<CodeClimateIssue> {
     report
         .findings
         .iter()
         .map(|finding| {
             let check_name = finding.rule.sarif_rule_id();
             let line = finding.line.unwrap_or(1);
-            let fingerprint = fallow_output::codeclimate_fingerprint_hash(&[
+            let fingerprint = crate::codeclimate_fingerprint_hash(&[
                 &check_name,
                 &finding.path,
                 &line.to_string(),
                 &finding.evidence,
             ]);
-            fallow_output::build_codeclimate_issue(fallow_output::CodeClimateIssueInput {
+            crate::build_codeclimate_issue(crate::CodeClimateIssueInput {
                 check_name: &check_name,
                 description: &format!("{} ({})", finding.message, finding.evidence),
                 severity: match finding.severity {
-                    fallow_output::DiffRiskSeverity::Error => {
-                        fallow_output::CodeClimateSeverity::Major
-                    }
-                    fallow_output::DiffRiskSeverity::Warn => {
-                        fallow_output::CodeClimateSeverity::Minor
-                    }
+                    crate::DiffRiskSeverity::Error => crate::CodeClimateSeverity::Major,
+                    crate::DiffRiskSeverity::Warn => crate::CodeClimateSeverity::Minor,
                 },
                 category: "Bug Risk",
                 path: &finding.path,
@@ -686,7 +674,7 @@ mod tests {
                 dead_code: Some(serde_json::json!({"total_issues": 0})),
                 duplication: None::<serde_json::Value>,
                 complexity: None::<serde_json::Value>,
-                diff_risk: fallow_output::DiffRiskReport::default(),
+                diff_risk: crate::DiffRiskReport::default(),
                 cleared_complexity: None,
                 workspace_changes: None,
                 workspace_diagnostics: Vec::new(),
@@ -711,7 +699,7 @@ mod tests {
                 dead_code: None::<serde_json::Value>,
                 duplication: Some(serde_json::json!({"clone_groups": []})),
                 complexity: Some(serde_json::json!({"findings": []})),
-                diff_risk: fallow_output::DiffRiskReport::default(),
+                diff_risk: crate::DiffRiskReport::default(),
                 cleared_complexity: None,
                 workspace_changes: None,
                 workspace_diagnostics: Vec::new(),
@@ -723,11 +711,11 @@ mod tests {
 
         assert_eq!(
             value["duplication"]["schema_version"],
-            fallow_output::DUPES_SCHEMA_VERSION
+            crate::DUPES_SCHEMA_VERSION
         );
         assert_eq!(
             value["complexity"]["schema_version"],
-            fallow_output::HEALTH_SCHEMA_VERSION
+            crate::HEALTH_SCHEMA_VERSION
         );
         for section in ["duplication", "complexity"] {
             let first_key = value[section]
@@ -784,7 +772,7 @@ mod tests {
 
         let value = build_audit_sarif(AuditSarifOutputInput {
             dead_code: Some(&dead_code),
-            duplication: Some(fallow_output::DuplicationSarifInput {
+            duplication: Some(crate::DuplicationSarifInput {
                 report: &duplication,
                 root: std::path::Path::new(""),
                 rule_builder: &rule_builder,
@@ -799,7 +787,7 @@ mod tests {
         let run = &value["runs"][1];
         assert_eq!(
             run["automationDetails"]["id"],
-            fallow_output::SARIF_CATEGORY_AUDIT_DUPES
+            crate::SARIF_CATEGORY_AUDIT_DUPES
         );
         assert_eq!(
             run["tool"]["driver"]["rules"][0]["id"],
@@ -821,14 +809,14 @@ mod tests {
     #[test]
     fn audit_codeclimate_combines_issue_sections() {
         let issue = CodeClimateIssue {
-            kind: fallow_output::CodeClimateIssueKind::Issue,
+            kind: crate::CodeClimateIssueKind::Issue,
             check_name: "fallow/test".to_string(),
             description: "test".to_string(),
-            severity: fallow_output::CodeClimateSeverity::Minor,
+            severity: crate::CodeClimateSeverity::Minor,
             fingerprint: "abc".to_string(),
-            location: fallow_output::CodeClimateLocation {
+            location: crate::CodeClimateLocation {
                 path: "src/a.ts".to_string(),
-                lines: fallow_output::CodeClimateLines {
+                lines: crate::CodeClimateLines {
                     begin: 1,
                     end: None,
                 },
