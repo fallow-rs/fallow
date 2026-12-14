@@ -4617,6 +4617,11 @@ else
   fail "stale gate: fail-on-issues false does not disable the stale-baseline gate" "exit ${STALE_EXIT}"
 fi
 
+# The dependency issue types reach the command line as their own flags.
+run_stale_analyze INPUT_COMMAND="dead-code" INPUT_ISSUE_TYPES="unused-deps, misplaced-deps"
+assert_contains "$STALE_ANALYSIS_LOG" "--unused-deps --misplaced-deps" \
+  "issue-types forwards unused-deps and misplaced-deps"
+
 # 5. A pull-request run is narrowed, so the gate re-runs the comparison unscoped
 # and the second argv carries no narrowing and no writing flag.
 run_stale_analyze INPUT_COMMAND="dead-code" INPUT_BASELINE="baseline.json" \
@@ -5929,6 +5934,11 @@ assert_contains "$GATE_STDOUT" "have no effect: ignoreDependencies @typo/*." \
 run_gate_analyze "$(gate_envelope '' "$DEGRADED")" INPUT_COMMAND="dead-code" INPUT_FAIL_ON_ISSUES="false"
 assert_not_contains "$GATE_STDOUT" "matched nothing in this run" \
   "unmatched patterns: no warning without an unmatched entry"
+
+run_gate_analyze "$(gate_envelope '' '"misplaced_dependencies_hidden":2')" INPUT_COMMAND="dead-code"
+assert_contains "$GATE_STDOUT" "::warning::Fallow excluded 2 misplaced dependency findings" \
+  "unused-deps: a narrower gate warns in the job log"
+assert_contains "$GATE_STDOUT" "unused-deps,misplaced-deps" "unused-deps: the warning gives the v3 selection"
 
 # #4067: a requested check whose rule is off reaches the job log in one warning,
 # because this step runs fallow with `--quiet --format json`. Audit keeps the

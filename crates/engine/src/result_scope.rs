@@ -155,6 +155,7 @@ pub fn retain_in_scope(results: &mut AnalysisResults, scope: &impl ResultScope) 
         thin_wrappers,
         duplicate_prop_shapes,
         cascade_hidden: _,
+        misplaced_dependencies_hidden: _,
         cascade: _,
         suppression_count: _,
         unused_component_props_exempted: _,

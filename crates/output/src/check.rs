@@ -288,6 +288,9 @@ pub struct CheckGroupedOutput {
     /// zero, like the flat `CheckOutput` field.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub cascade_hidden: usize,
+    /// Placement findings hidden by `--unused-deps` across all groups before baselines.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub misplaced_dependencies_hidden: Option<usize>,
     /// This run's view of the loaded baseline, present only in baseline runs.
     /// Carries the staleness counts, the advisory verdict and `gate_trips`, the
     /// same boolean `--fail-on-stale-baseline` exits on, so a CI integration
@@ -1253,6 +1256,7 @@ mod tests {
             groups: Vec::new(),
             unused_load_data_keys_global_abstain: false,
             cascade_hidden: 0,
+            misplaced_dependencies_hidden: None,
             meta: None,
             workspace_diagnostics: vec![WorkspaceDiagnostic::new(
                 root,
@@ -1295,6 +1299,7 @@ mod tests {
             groups: Vec::new(),
             unused_load_data_keys_global_abstain: false,
             cascade_hidden: 0,
+            misplaced_dependencies_hidden: None,
             meta: None,
             workspace_diagnostics: Vec::new(),
             next_steps: Vec::new(),

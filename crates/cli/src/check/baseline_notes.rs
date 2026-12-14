@@ -42,12 +42,12 @@ impl IssueFilters {
             "unused_types" => &mut self.unused_types,
             "private_type_leaks" => &mut self.private_type_leaks,
             "deprecated_exports_in_use" => &mut self.deprecated_exports_in_use,
-            "unused_dependencies"
-            | "unused_dev_dependencies"
-            | "unused_optional_dependencies"
-            | "type_only_dependencies"
+            "unused_dependencies" | "unused_dev_dependencies" | "unused_optional_dependencies" => {
+                &mut self.unused_deps
+            }
+            "type_only_dependencies"
             | "test_only_dependencies"
-            | "dev_dependencies_in_production" => &mut self.unused_deps,
+            | "dev_dependencies_in_production" => &mut self.misplaced_deps,
             "unused_enum_members" => &mut self.unused_enum_members,
             "unused_class_members" => &mut self.unused_class_members,
             "unused_namespace_members" => &mut self.unused_namespace_members,
@@ -279,7 +279,7 @@ mod tests {
 
     #[test]
     fn one_filter_flag_can_cover_several_categories() {
-        let deps = filter("--unused-deps");
+        let mut deps = filter("--unused-deps");
         let filtered = run(&[ScopeReason::IssueTypeFilter]);
         let content = file(
             &[],
@@ -292,6 +292,8 @@ mod tests {
                 "dev_dependencies_in_production",
             ],
         );
+        assert_eq!(reasons(&content, filtered, &deps), "issue-type-filter");
+        deps.misplaced_deps = true;
         assert_eq!(reasons(&content, filtered, &deps), "");
     }
 

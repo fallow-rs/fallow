@@ -35,7 +35,10 @@ export interface DeadCodeOptions extends TypeAwareAnalysisOptions {
   noBaseline?: boolean;
   unusedFiles?: boolean;
   unusedExports?: boolean;
+  /** Packages that the project does not use. */
   unusedDeps?: boolean;
+  /** Type-only and test-only dependencies and dev dependencies used in production. */
+  misplacedDeps?: boolean;
   unusedTypes?: boolean;
   privateTypeLeaks?: boolean;
   deprecatedExportsInUse?: boolean;
@@ -419,6 +422,8 @@ export interface DeadCodeReport {
   version: string;
   elapsed_ms: number;
   total_issues: number;
+  /** Placement findings before baselines when unusedDeps is set without misplacedDeps. */
+  misplaced_dependencies_hidden?: number;
   summary: DeadCodeSummary;
   absent_component_props?: AbsentComponentPropFinding[];
   constant_parameters?: ConstantParameterFinding[];

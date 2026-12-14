@@ -43,6 +43,7 @@ macro_rules! dead_code_filter_fields {
                 UnusedFiles unused_files b"unused-files",
                 UnusedExports unused_exports b"unused-exports",
                 UnusedDeps unused_deps b"unused-deps",
+                MisplacedDeps misplaced_deps b"misplaced-deps",
                 UnusedTypes unused_types b"unused-types",
                 PrivateTypeLeaks private_type_leaks b"private-type-leaks",
                 DeprecatedExportsInUse deprecated_exports_in_use b"deprecated-exports-in-use",
@@ -199,6 +200,58 @@ impl DeadCodeFilterSet {
     pub const fn contains(self, filter: DeadCodeFilter) -> bool {
         let bit = filter as usize;
         self.0[bit / 64] & (1 << (bit % 64)) != 0
+    }
+
+    /// Apply the dependency and framework filters for all hosts.
+    pub fn apply_shared_filters(self, results: &mut crate::results::AnalysisResults) {
+        if self.is_empty() {
+            return;
+        }
+        self.apply_dependency_filters(results);
+        // No selector includes the React design rules.
+        results.prop_drilling_chains.clear();
+        results.thin_wrappers.clear();
+        results.duplicate_prop_shapes.clear();
+        // A saved CLI baseline can select these framework rules.
+        if !self.contains(DeadCodeFilter::InvalidClientExports) {
+            results.invalid_client_exports.clear();
+        }
+        if !self.contains(DeadCodeFilter::MixedClientServerBarrels) {
+            results.mixed_client_server_barrels.clear();
+        }
+        if !self.contains(DeadCodeFilter::MisplacedDirectives) {
+            results.misplaced_directives.clear();
+        }
+        if !self.contains(DeadCodeFilter::RouteCollisions) {
+            results.route_collisions.clear();
+        }
+        if !self.contains(DeadCodeFilter::DynamicSegmentNameConflicts) {
+            results.dynamic_segment_name_conflicts.clear();
+        }
+    }
+
+    /// Narrow the two dependency families after scope selection. The detectors
+    /// skip disabled placement rules. Count their findings before a baseline
+    /// or a finding ID query can hide additional results.
+    fn apply_dependency_filters(self, results: &mut crate::results::AnalysisResults) {
+        let unused = self.contains(DeadCodeFilter::UnusedDeps);
+        if !unused {
+            results.unused_dependencies.clear();
+            results.unused_dev_dependencies.clear();
+            results.unused_optional_dependencies.clear();
+        }
+        if !self.contains(DeadCodeFilter::MisplacedDeps) {
+            if unused {
+                results.misplaced_dependencies_hidden = Some(
+                    results.type_only_dependencies.len()
+                        + results.test_only_dependencies.len()
+                        + results.dev_dependencies_in_production.len(),
+                );
+            }
+            results.type_only_dependencies.clear();
+            results.test_only_dependencies.clear();
+            results.dev_dependencies_in_production.clear();
+        }
     }
 
     /// Select a filter.

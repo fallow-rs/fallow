@@ -65,6 +65,7 @@ pub(super) fn classify_introduced_dead_code_fields(
         // Non-finding fields: counts and metadata, not subject to base-keyed
         // filtering.
         cascade_hidden: _cascade_hidden,
+        misplaced_dependencies_hidden: _,
         cascade: _cascade,
         suppression_count: _suppression_count,
         unused_component_props_exempted: _unused_component_props_exempted,

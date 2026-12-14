@@ -533,6 +533,7 @@ fn visit_families<V: FamilyVisitor>(results: &mut AnalysisResults, visitor: &mut
         // The cascade filter runs after the ids are stamped, so a hidden
         // finding keeps the id it had in the report.
         cascade_hidden: _,
+        misplaced_dependencies_hidden: _,
         cascade: _,
         suppression_count: _,
         unused_component_props_exempted: _,

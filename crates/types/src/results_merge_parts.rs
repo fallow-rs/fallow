@@ -84,6 +84,7 @@ pub(super) fn split_merge_parts(
         thin_wrappers,
         duplicate_prop_shapes,
         cascade_hidden,
+        misplaced_dependencies_hidden,
         cascade,
         suppression_count,
         unused_component_props_exempted,
@@ -179,6 +180,7 @@ pub(super) fn split_merge_parts(
         AnalysisResultsMetadataMergeParts {
             shared_state,
             cascade_hidden,
+            misplaced_dependencies_hidden,
             cascade,
             suppression_count,
             unused_component_props_exempted,

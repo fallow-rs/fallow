@@ -36,3 +36,8 @@ const consumeConstantParameters = async (): Promise<void> => {
   }
 };
 void consumeConstantParameters;
+
+const dependencyOptions: DeadCodeOptions = { root: ".", unusedDeps: true, misplacedDeps: false };
+const hiddenCount = async (): Promise<number | undefined> =>
+  (await detectDeadCode(dependencyOptions)).misplaced_dependencies_hidden;
+void hiddenCount;

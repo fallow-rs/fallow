@@ -110,6 +110,7 @@ fn no_filters() -> IssueFilters {
         unused_files: false,
         unused_exports: false,
         unused_deps: false,
+        misplaced_deps: false,
         unused_types: false,
         private_type_leaks: false,
         deprecated_exports_in_use: false,
@@ -471,7 +472,7 @@ fn apply_unused_files_filter_keeps_only_unused_files() {
 }
 
 #[test]
-fn apply_unused_deps_filter_keeps_both_dep_types() {
+fn unused_deps_excludes_used_packages() {
     let mut results = make_results();
     let mut f = no_filters();
     f.unused_deps = true;
@@ -479,7 +480,7 @@ fn apply_unused_deps_filter_keeps_both_dep_types() {
 
     assert_eq!(results.unused_dependencies.len(), 1);
     assert_eq!(results.unused_dev_dependencies.len(), 1);
-    assert_eq!(results.test_only_dependencies.len(), 1);
+    assert!(results.test_only_dependencies.is_empty());
     assert!(results.unused_files.is_empty());
     assert!(results.unused_exports.is_empty());
 }
@@ -636,6 +637,7 @@ fn apply_all_filter_types_simultaneously() {
         unused_files: true,
         unused_exports: true,
         unused_deps: true,
+        misplaced_deps: true,
         unused_types: true,
         private_type_leaks: true,
         deprecated_exports_in_use: true,

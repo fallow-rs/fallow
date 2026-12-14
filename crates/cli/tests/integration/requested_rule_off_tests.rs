@@ -178,9 +178,8 @@ fn only_the_unused_rules_fire_for_unused_deps() {
     );
 }
 
-/// Setting a placement rule off is the documented way to narrow `--unused-deps`.
 #[test]
-fn the_narrowing_recipe_of_unused_deps_prints_no_note() {
+fn placement_diagnostics_follow_the_selector_and_production_mode() {
     let dir = issue_project();
     let root = dir.path();
     set_config(
@@ -200,12 +199,18 @@ fn the_narrowing_recipe_of_unused_deps_prints_no_note() {
     );
     assert!(entries(&json_run(root, &["dead-code", "--unused-deps"])).is_empty());
 
-    set_config(root, &json!({ "rules": { "unused-dependencies": "off" } }));
-    assert_eq!(
-        entries(&json_run(root, &["dead-code", "--unused-deps"])).len(),
-        1,
-        "positive control"
-    );
+    for (mode, key) in [
+        ("--production", "type-only-dependencies"),
+        ("--no-production", "test-only-dependencies"),
+    ] {
+        assert_eq!(
+            entries(&json_run(root, &["dead-code", "--misplaced-deps", mode])),
+            vec![
+                entry(key, "--misplaced-deps"),
+                entry("dev-dependencies-in-production", "--misplaced-deps")
+            ]
+        );
+    }
 }
 
 /// Production mode forces two rules off in the resolved config. The config

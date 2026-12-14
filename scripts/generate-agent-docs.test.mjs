@@ -89,7 +89,8 @@ const SCHEMA = {
       flags: [
         boolFlag("--unused-files", "Only report unused files"),
         boolFlag("--unused-exports", "Only report unused exports"),
-        boolFlag("--unused-deps", "Only report dependency findings"),
+        boolFlag("--unused-deps", "Only report unused dependencies"),
+        boolFlag("--misplaced-deps", "Only report misplaced dependencies"),
         boolFlag("--type-aware", "Type-aware semantic refinement"),
         stringFlag("--type-aware-project", "TypeScript project selection"),
         stringFlag("--type-aware-require", "Type-aware completeness policy"),
@@ -177,10 +178,20 @@ const SCHEMA = {
       license: "free",
     },
     {
+      id: "unused-dependency",
+      command: "dead-code",
+      description: "Unused dependency",
+      filter_flag: "--unused-deps",
+      fixable: true,
+      suppressible: false,
+      suppress_comment: null,
+      license: "free",
+    },
+    {
       id: "type-only-dependency",
       command: "dead-code",
       description: "Dependency only used via import type",
-      filter_flag: "--unused-deps",
+      filter_flag: "--misplaced-deps",
       fixable: false,
       suppressible: false,
       suppress_comment: null,
@@ -579,6 +590,7 @@ test("CLI reference keeps issue filters separate from command flags", () => {
   assert.match(deadCodeBlock, /--trace/);
   assert.match(filterBlock, /\| `--unused-files` \| Curated unused files prose \|/);
   assert.match(filterBlock, /\| `--unused-deps` \|/);
+  assert.match(filterBlock, /\| `--misplaced-deps` \|/);
 });
 
 test("CLI reference combined mode uses the explicit allow-list", () => {

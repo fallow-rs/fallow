@@ -605,6 +605,56 @@ mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn unused_deps_reports_hidden_findings_on_the_typed_path() {
+        let project = tempfile::tempdir().expect("project");
+        std::fs::write(
+            project.path().join("package.json"),
+            r#"{"name":"fixture","main":"index.ts","devDependencies":{"left-pad":"1"}}"#,
+        )
+        .expect("manifest");
+        std::fs::write(project.path().join("index.ts"), "import 'left-pad';").expect("entry");
+        let result = run_analyze(
+            "unused-binary-on-api-path",
+            AnalyzeParams {
+                root: Some(project.path().display().to_string()),
+                issue_types: Some(vec!["unused-deps".into()]),
+                no_cache: Some(true),
+                ..AnalyzeParams::default()
+            },
+        )
+        .await
+        .expect("typed result");
+        let ContentBlock::Text(text) = &result.content[0] else {
+            panic!("expected text content");
+        };
+        let report: serde_json::Value = serde_json::from_str(&text.text).expect("json");
+        assert_eq!(report["total_issues"], 0);
+        assert_eq!(report["misplaced_dependencies_hidden"], 1);
+        assert!(
+            report["warnings"]
+                .as_array()
+                .expect("warnings")
+                .iter()
+                .any(|warning| warning
+                    .as_str()
+                    .is_some_and(|s| s.contains("misplaced-deps")))
+        );
+    }
+
+    #[test]
+    fn dependency_selectors_combine_on_typed_and_cli_paths() {
+        let params = AnalyzeParams {
+            issue_types: Some(vec!["unused-deps".into(), "misplaced-deps".into()]),
+            ..AnalyzeParams::default()
+        };
+        let filters = filters_from_params(&params).expect("typed selectors");
+        assert!(filters.unused_deps && filters.misplaced_deps);
+        let mut args = Vec::new();
+        push_analyze_issue_type_flags(&mut args, &params).expect("CLI selectors");
+        assert_eq!(args, ["--unused-deps", "--misplaced-deps"]);
+    }
+
     #[test]
     fn api_path_accepts_every_registry_issue_type() {
         for (issue_type, _) in ISSUE_TYPE_FLAGS.iter() {

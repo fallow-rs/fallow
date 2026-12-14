@@ -510,18 +510,14 @@ fn apply_dependency_issue_meta(bare_id: &str, m: &mut IssueTypeMeta) -> bool {
     match bare_id {
         "unused-dependency" | "unused-dev-dependency" | "unused-optional-dependency" => {
             m.note = Some(
-                "--unused-deps controls unused-dependency, unused-dev-dependency, unused-optional-dependency, type-only-dependency, test-only-dependency, and dev-dependency-in-production",
+                "--unused-deps selects unused packages. Use --unused-deps --misplaced-deps for the v3 selection.",
             );
         }
         "type-only-dependency" => {
-            m.note = Some(
-                "Only reported in --production mode; --unused-deps scopes it together with the other dependency kinds",
-            );
+            m.note = Some("--misplaced-deps reports this kind only in --production mode");
         }
         "test-only-dependency" => {
-            m.note = Some(
-                "Not reported in --production mode (test files are excluded there); --unused-deps scopes it together with the other dependency kinds",
-            );
+            m.note = Some("--misplaced-deps excludes this kind in --production mode");
         }
         "unlisted-dependency" => {}
         "unlisted-binary" => {
@@ -1665,43 +1661,35 @@ mod tests {
         }
     }
 
-    /// The note on the unused-dependency rows says which kinds `--unused-deps`
-    /// selects, so a new kind on that flag must also appear in the note.
     #[test]
-    fn unused_deps_note_lists_every_row_of_the_flag() {
+    fn dependency_selectors_cover_distinct_kinds() {
         let schema = schema();
         let rows = schema["issue_types"].as_array().unwrap();
-        let note_of = |id: &str| -> &str {
-            rows.iter()
-                .find(|row| row["id"] == id)
-                .unwrap_or_else(|| panic!("no issue_types row for {id}"))["note"]
-                .as_str()
-                .unwrap_or_else(|| panic!("no note on {id}"))
+        let kinds = |flag: &str| {
+            let mut ids = rows
+                .iter()
+                .filter(|row| row["filter_flag"] == flag)
+                .map(|row| row["id"].as_str().unwrap())
+                .collect::<Vec<_>>();
+            ids.sort_unstable();
+            ids
         };
-        let note = note_of("unused-dependency");
-        assert_eq!(note, note_of("unused-dev-dependency"));
-        assert_eq!(note, note_of("unused-optional-dependency"));
-
-        let covered: Vec<&str> = rows
-            .iter()
-            .filter(|row| row["filter_flag"] == "--unused-deps")
-            .map(|row| row["id"].as_str().unwrap())
-            .collect();
-        assert!(
-            covered.contains(&"dev-dependency-in-production"),
-            "kinds on --unused-deps: {covered:?}"
+        assert_eq!(
+            kinds("--unused-deps"),
+            [
+                "unused-dependency",
+                "unused-dev-dependency",
+                "unused-optional-dependency"
+            ]
         );
-        let listed: Vec<&str> = note
-            .trim_start_matches("--unused-deps controls ")
-            .split(", ")
-            .map(|id| id.trim_start_matches("and "))
-            .collect();
-        for id in &covered {
-            assert!(
-                listed.contains(id),
-                "the --unused-deps note omits {id}: {note}"
-            );
-        }
+        assert_eq!(
+            kinds("--misplaced-deps"),
+            [
+                "dev-dependency-in-production",
+                "test-only-dependency",
+                "type-only-dependency"
+            ]
+        );
     }
 
     #[test]

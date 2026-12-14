@@ -148,6 +148,7 @@ fn append_warnings(root: &mut Map<String, Value>, warnings: Vec<String>) -> Opti
 /// text means this module has nothing to say about that response.
 const CARRIER_KEYS: &[&str] = &[
     "gate_outcomes",
+    "misplaced_dependencies_hidden",
     "baseline_staleness",
     "workspace_diagnostics",
     "request_outcomes",
@@ -171,6 +172,15 @@ fn verdict_warnings(root: &Map<String, Value>) -> Vec<String> {
     warnings.extend(gate_warnings(root, baseline_reported));
     warnings.extend(degraded_analysis_warning(root));
     warnings.extend(requested_rule_off_warning(root));
+    if let Some(hidden) = root
+        .get("misplaced_dependencies_hidden")
+        .and_then(Value::as_u64)
+        && hidden > 0
+    {
+        warnings.push(format!(
+            "unused-deps excluded {hidden} misplaced dependency findings before baselines. Add misplaced-deps to issue_types to keep the v3 selection."
+        ));
+    }
     warnings.extend(inert_flag_warning(root));
     warnings.extend(no_client_roots_warning(root));
     warnings.extend(unapplied_request_warning(root));

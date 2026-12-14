@@ -4557,6 +4557,12 @@ shared_state?: (SharedStateInventory | null)
  */
 cascade_hidden?: number
 /**
+ * Placement findings in scope before baselines and finding ID selection.
+ * Present when the run selects unused dependencies without misplaced dependencies.
+ * Use `--unused-deps --misplaced-deps` for the v3 selection.
+ */
+misplaced_dependencies_hidden?: (number | null)
+/**
  * Count deltas against the matched baseline, in baseline runs.
  */
 baseline_deltas?: (BaselineDeltas | null)
@@ -17508,6 +17514,10 @@ groups: CheckGroupedEntry[]
  */
 cascade_hidden?: number
 /**
+ * Placement findings hidden by `--unused-deps` across all groups before baselines.
+ */
+misplaced_dependencies_hidden?: (number | null)
+/**
  * This run's view of the loaded baseline, present only in baseline runs.
  * Carries the staleness counts, the advisory verdict and `gate_trips`, the
  * same boolean `--fail-on-stale-baseline` exits on, so a CI integration
@@ -17608,6 +17618,12 @@ shared_state?: (SharedStateInventory | null)
  * keeps its JSON.
  */
 cascade_hidden?: number
+/**
+ * Placement findings in scope before baselines and finding ID selection.
+ * Present when the run selects unused dependencies without misplaced dependencies.
+ * Use `--unused-deps --misplaced-deps` for the v3 selection.
+ */
+misplaced_dependencies_hidden?: (number | null)
 findings: CheckFinding[]
 }
 /**
@@ -17635,6 +17651,10 @@ groups: CheckGroupedEntry[]
  * zero, like the flat `CheckOutput` field.
  */
 cascade_hidden?: number
+/**
+ * Placement findings hidden by `--unused-deps` across all groups before baselines.
+ */
+misplaced_dependencies_hidden?: (number | null)
 /**
  * This run's view of the loaded baseline, present only in baseline runs.
  * Carries the staleness counts, the advisory verdict and `gate_trips`, the
@@ -19357,6 +19377,12 @@ shared_state?: (SharedStateInventory | null)
  */
 cascade_hidden?: number
 /**
+ * Placement findings in scope before baselines and finding ID selection.
+ * Present when the run selects unused dependencies without misplaced dependencies.
+ * Use `--unused-deps --misplaced-deps` for the v3 selection.
+ */
+misplaced_dependencies_hidden?: (number | null)
+/**
  * Count deltas against the matched baseline, in baseline runs.
  */
 baseline_deltas?: (BaselineDeltas | null)
@@ -19522,6 +19548,12 @@ shared_state?: (SharedStateInventory | null)
  * keeps its JSON.
  */
 cascade_hidden?: number
+/**
+ * Placement findings in scope before baselines and finding ID selection.
+ * Present when the run selects unused dependencies without misplaced dependencies.
+ * Use `--unused-deps --misplaced-deps` for the v3 selection.
+ */
+misplaced_dependencies_hidden?: (number | null)
 /**
  * Count deltas against the matched baseline, in baseline runs.
  */

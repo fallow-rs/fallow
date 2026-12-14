@@ -743,6 +743,7 @@ impl DeadCodeKeyCollector<'_> {
             dynamic_segment_name_conflicts,
             // Non-finding fields: counts and metadata, not attributable to a key.
             cascade_hidden: _cascade_hidden,
+            misplaced_dependencies_hidden: _,
             cascade: _cascade,
             suppression_count: _suppression_count,
             unused_component_props_exempted: _unused_component_props_exempted,

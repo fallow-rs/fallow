@@ -24,9 +24,6 @@ const CYCLE_RULES: &[RequestedRule] = &[
 ///   `--absent-component-props`, `--constant-parameters`,
 ///   `--deprecated-exports-in-use`, `--unused-protected-class-members`,
 ///   `--namespace-escapes`, `--test-only-exports` and `--low-signal-tests`.
-/// - `off` is the documented way to narrow the selector:
-///   `type-only-dependencies`, `test-only-dependencies` and
-///   `dev-dependencies-in-production` under `--unused-deps`.
 /// - The rule is opt-in and is not the subject of the selector:
 ///   `require-suppression-reason` under `--stale-suppressions`.
 const REQUESTED_RULES: &[(&str, &[RequestedRule])] = &[
@@ -42,6 +39,16 @@ const REQUESTED_RULES: &[(&str, &[RequestedRule])] = &[
             ("unused-dev-dependencies", |r| r.unused_dev_dependencies),
             ("unused-optional-dependencies", |r| {
                 r.unused_optional_dependencies
+            }),
+        ],
+    ),
+    (
+        "--misplaced-deps",
+        &[
+            ("type-only-dependencies", |r| r.type_only_dependencies),
+            ("test-only-dependencies", |r| r.test_only_dependencies),
+            ("dev-dependencies-in-production", |r| {
+                r.dev_dependencies_in_production
             }),
         ],
     ),
@@ -191,9 +198,6 @@ const REQUESTED_RULES: &[(&str, &[RequestedRule])] = &[
     ),
 ];
 
-/// The selector of the dependency rules, which a `--file` run never checks.
-const UNUSED_DEPS_FLAG: &str = "--unused-deps";
-
 const ARCHITECTURE_CYCLES: &str = "--cycles";
 const ARCHITECTURE_BOUNDARIES: &str = "--boundaries";
 const ARCHITECTURE_POLICY: &str = "--policy";
@@ -203,6 +207,14 @@ const ARCHITECTURE_POLICY: &str = "--policy";
 /// production mode, so a note about these keys is false.
 const PRODUCTION_FORCED_OFF: [&str; 2] =
     ["unused-dev-dependencies", "unused-optional-dependencies"];
+
+fn rule_applies(rule: &str, production: bool) -> bool {
+    match rule {
+        "type-only-dependencies" => production,
+        "test-only-dependencies" => !production,
+        _ => !production || !PRODUCTION_FORCED_OFF.contains(&rule),
+    }
+}
 
 /// The selector flags of `fallow architecture` that a caller set. An empty list
 /// means that the caller asked for no specific check.
@@ -239,7 +251,7 @@ pub fn explicit_filter_flags(is_active: impl Fn(&str) -> bool) -> Vec<&'static s
 ///
 /// Pass `reports_dependencies = false` when the run drops dependency findings,
 /// as a `--file` run does. A rule at `error` would then still check nothing,
-/// so the `--unused-deps` entries would give a false remedy.
+/// so a note about the dependency selectors would give a false remedy.
 ///
 /// Read `config` after CLI flags changed its rules: an opt-in flag starts its
 /// detector. The session stores nothing, so a long-lived process cannot keep an
@@ -256,12 +268,12 @@ pub fn requested_rule_off_diagnostics(
         let Some((flag, rules)) = REQUESTED_RULES.iter().find(|(flag, _)| flag == requested) else {
             continue;
         };
-        if !reports_dependencies && *flag == UNUSED_DEPS_FLAG {
+        if !reports_dependencies && matches!(*flag, "--unused-deps" | "--misplaced-deps") {
             continue;
         }
         for (rule, severity) in *rules {
             if severity(&config.rules) != Severity::Off
-                || (config.production && PRODUCTION_FORCED_OFF.contains(rule))
+                || !rule_applies(rule, config.production)
                 || seen.contains(rule)
             {
                 continue;
@@ -331,21 +343,6 @@ mod tests {
             "--low-signal-tests",
             "low-signal-tests",
             "the flag turns the rule on",
-        ),
-        (
-            "--unused-deps",
-            "type-only-dependencies",
-            "off is the documented way to narrow the flag",
-        ),
-        (
-            "--unused-deps",
-            "test-only-dependencies",
-            "off is the documented way to narrow the flag",
-        ),
-        (
-            "--unused-deps",
-            "dev-dependencies-in-production",
-            "off is the documented way to narrow the flag",
         ),
         (
             "--stale-suppressions",
@@ -434,6 +431,7 @@ mod tests {
                 .iter()
                 .filter(|row| row.filter_flag == Some(flag))
                 .filter_map(|row| row.config_key)
+                .filter(|key| *key != "type-only-dependencies")
                 .filter(|key| {
                     !EXCLUDED_ROWS
                         .iter()
@@ -499,7 +497,7 @@ mod tests {
         assert_eq!(
             rules_of(&requested_rule_off_diagnostics(
                 &all_off(false),
-                &["--unused-deps", "--unused-files"],
+                &["--unused-deps", "--misplaced-deps", "--unused-files"],
                 false,
             )),
             vec![("unused-files", "--unused-files")]

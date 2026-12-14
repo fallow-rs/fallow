@@ -87,6 +87,7 @@ pub(super) fn classify_ignore_findings_fields(results: &AnalysisResults) {
         // Not findings: counters, metadata, and descriptive carriers.
         unused_load_data_keys_global_abstain: _unused_load_data_keys_global_abstain,
         cascade_hidden: _cascade_hidden,
+        misplaced_dependencies_hidden: _,
         cascade: _cascade,
         suppression_count: _suppression_count,
         unused_component_props_exempted: _unused_component_props_exempted,

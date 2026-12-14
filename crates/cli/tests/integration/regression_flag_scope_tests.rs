@@ -536,3 +536,33 @@ fn recovery_keeps_the_selected_issue_types_and_entry_exports() {
         "dead-code --save-regression-baseline missing.json --max-file-size 2 --unused-exports --include-entry-exports"
     );
 }
+
+/// A v3 regression total can include used packages. That allowance can hide
+/// a new unused package even when the current run has no misplaced packages.
+#[test]
+fn unused_deps_rejects_regression_counts_that_include_misplaced_packages() {
+    let dir = crate::common::copy_fixture("type-only-deps");
+    let root = dir.path();
+    let both = [
+        "dead-code",
+        "--production",
+        "--unused-deps",
+        "--misplaced-deps",
+    ];
+    let save = run(root, &both, &["--save-regression-baseline", "counts.json"]);
+    assert_eq!(
+        parse_json(&save)["summary"]["by_rule"]["type-only-dependency"],
+        1
+    );
+    let gate = [
+        "--fail-on-regression",
+        "--regression-baseline",
+        "counts.json",
+    ];
+    let compatible = run(root, &both, &gate);
+    assert_eq!(compatible.code, 0, "{}", compatible.stdout);
+    std::fs::write(root.join("src/index.ts"), "import 'express';\n").unwrap();
+    let narrow = run(root, &both[..3], &gate);
+    assert_eq!(narrow.code, 2, "{}", narrow.stdout);
+    assert!(error_message(&narrow).contains("--unused-deps --misplaced-deps"));
+}

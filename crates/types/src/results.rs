@@ -471,6 +471,11 @@ pub struct AnalysisResults {
     /// keeps its JSON.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub cascade_hidden: usize,
+    /// Placement findings in scope before baselines and finding ID selection.
+    /// Present when the run selects unused dependencies without misplaced dependencies.
+    /// Use `--unused-deps --misplaced-deps` for the v3 selection.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub misplaced_dependencies_hidden: Option<usize>,
     /// In-process state of the unused-file cascade filter: the unused-file
     /// candidates of the detector and the findings that the filter removed.
     /// Skipped in machine output; [`Self::cascade_hidden`] is the public count.
@@ -739,6 +744,7 @@ struct AnalysisResultsFrameworkMergeParts {
 struct AnalysisResultsMetadataMergeParts {
     shared_state: Option<crate::shared_state::SharedStateInventory>,
     cascade_hidden: usize,
+    misplaced_dependencies_hidden: Option<usize>,
     cascade: CascadeState,
     suppression_count: usize,
     unused_component_props_exempted: usize,

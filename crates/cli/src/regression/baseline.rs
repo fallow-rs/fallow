@@ -451,6 +451,16 @@ pub fn compare_check_regression_with_identity(
         ));
     };
 
+    if results.misplaced_dependencies_hidden.is_some()
+        && (baseline_counts.type_only_dependencies > 0
+            || baseline_counts.test_only_dependencies > 0
+            || baseline_counts.dev_dependencies_in_production > 0)
+    {
+        return Err(emit_input_error(
+            "The regression baseline includes misplaced dependencies. Use --unused-deps --misplaced-deps for the v3 selection or save a new baseline with --unused-deps.",
+            opts.output,
+        ));
+    }
     let current_total = results.total_issues();
     let baseline_total = baseline_counts.total_issues;
 

@@ -369,6 +369,9 @@ impl<'a> Rows<'a> {
                 map.serialize_entry("unused_load_data_keys_global_abstain", &true)?;
             }
         );
+        if let Some(hidden) = results.misplaced_dependencies_hidden {
+            map.serialize_entry("misplaced_dependencies_hidden", &hidden)?;
+        }
         if results.cascade_hidden != 0 {
             map.serialize_entry("cascade_hidden", &results.cascade_hidden)?;
         }

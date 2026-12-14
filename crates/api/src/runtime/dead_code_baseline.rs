@@ -121,12 +121,12 @@ pub(super) fn reports_baseline_category(filters: &DeadCodeFilters, category: &st
         "unused_types" => filters.unused_types,
         "private_type_leaks" => filters.private_type_leaks,
         "deprecated_exports_in_use" => filters.deprecated_exports_in_use,
-        "unused_dependencies"
-        | "unused_dev_dependencies"
-        | "unused_optional_dependencies"
-        | "type_only_dependencies"
-        | "test_only_dependencies"
-        | "dev_dependencies_in_production" => filters.unused_deps,
+        "unused_dependencies" | "unused_dev_dependencies" | "unused_optional_dependencies" => {
+            filters.unused_deps
+        }
+        "type_only_dependencies" | "test_only_dependencies" | "dev_dependencies_in_production" => {
+            filters.misplaced_deps
+        }
         "unused_enum_members" => filters.unused_enum_members,
         "unused_class_members" => filters.unused_class_members,
         "unused_namespace_members" => filters.unused_namespace_members,

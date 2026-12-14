@@ -80,7 +80,7 @@ fn populate_type_only_dependency_findings(
     pkg: &PackageJson,
     results: &mut AnalysisResults,
 ) {
-    if input.config.production {
+    if input.config.production && input.config.rules.type_only_dependencies != Severity::Off {
         results.type_only_dependencies =
             find_type_only_dependencies(input.graph, pkg, input.config, input.workspaces)
                 .into_iter()
