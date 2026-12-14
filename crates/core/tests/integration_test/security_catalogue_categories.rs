@@ -965,6 +965,221 @@ fn unsafe_deserialization_literal_does_not_fire() {
     );
 }
 
+#[test]
+fn unsafe_deserialization_js_yaml_v4_default_and_safe_schemas_do_not_fire() {
+    let tmp = tempfile::tempdir().expect("create tempdir");
+    let root = tmp.path();
+    std::fs::write(
+        root.join("package.json"),
+        r#"{"name":"root","private":true,"workspaces":["packages/*"],"main":"packages/app/src/index.ts"}"#,
+    )
+    .expect("write root pkg");
+    std::fs::create_dir_all(root.join("packages/app/src")).expect("create workspace dir");
+    std::fs::write(
+        root.join("packages/app/package.json"),
+        r#"{"name":"app","version":"0.0.0","dependencies":{"js-yaml":"4.3.1"}}"#,
+    )
+    .expect("write workspace pkg");
+    std::fs::write(
+        root.join("packages/app/src/index.ts"),
+        r#"import yaml, { load, loadAll, DEFAULT_SCHEMA, JSON_SCHEMA } from "js-yaml";
+
+export function parseAll(input: string, opts: Record<string, unknown>): unknown[] {
+  return [
+    yaml.load(input),
+    yaml.loadAll(input),
+    yaml.loadAll(input, (doc) => doc),
+    yaml.load(input, { json: true }),
+    yaml.load(input, { schema: yaml.DEFAULT_SCHEMA }),
+    load(input, { schema: DEFAULT_SCHEMA }),
+    loadAll(input, undefined, { schema: JSON_SCHEMA }),
+    yaml.load(input, opts),
+  ];
+}
+"#,
+    )
+    .expect("write index.ts");
+
+    let config = create_config_with_rules(root.to_path_buf(), |rules| {
+        rules.security_sink = Severity::Warn;
+    });
+    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    assert_eq!(
+        category_count(&results, "unsafe-deserialization"),
+        0,
+        "js-yaml 4 load/loadAll without explicit unsafe schema must not fire: {:?}",
+        results.security_findings
+    );
+}
+
+#[test]
+fn unsafe_deserialization_js_yaml_v4_custom_schema_still_fires() {
+    let tmp = tempfile::tempdir().expect("create tempdir");
+    let root = tmp.path();
+    std::fs::write(
+        root.join("package.json"),
+        r#"{"name":"yaml-v4-custom","private":true,"main":"src/index.ts","dependencies":{"js-yaml":"^4.1.0"}}"#,
+    )
+    .expect("write pkg");
+    std::fs::create_dir_all(root.join("src")).expect("create src");
+    std::fs::write(
+        root.join("src/index.ts"),
+        r#"import * as yaml from "js-yaml";
+import * as jsyaml from "js-yaml";
+import { Type, Schema } from "js-yaml";
+
+const customType = new Type("!custom", { kind: "scalar" });
+const customSchema = yaml.DEFAULT_SCHEMA.extend([customType]);
+
+export function parseUnsafe(input: string, cb: (doc: unknown) => void): unknown[] {
+  return [
+    yaml.load(input, { schema: customSchema }),
+    yaml.load(input, { schema: yaml.DEFAULT_SCHEMA.extend([new Schema([customType])]) }),
+    jsyaml.load(input, { schema: customSchema }),
+    yaml.loadAll(input, { schema: customSchema }),
+    jsyaml.loadAll(input, cb, { schema: customSchema }),
+  ];
+}
+"#,
+    )
+    .expect("write index.ts");
+
+    let config = create_config_with_rules(root.to_path_buf(), |rules| {
+        rules.security_sink = Severity::Warn;
+    });
+    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    assert_eq!(
+        category_count(&results, "unsafe-deserialization"),
+        5,
+        "all 5 js-yaml v4 custom-schema calls must fire: {:?}",
+        results.security_findings
+    );
+}
+
+#[test]
+fn unsafe_deserialization_js_yaml_v3_and_safe_schema_behavior() {
+    let tmp = tempfile::tempdir().expect("create tempdir");
+    let root = tmp.path();
+    std::fs::write(
+        root.join("package.json"),
+        r#"{"name":"yaml-v3","private":true,"main":"src/index.ts","dependencies":{"js-yaml":"^3.14.1"}}"#,
+    )
+    .expect("write pkg");
+    std::fs::create_dir_all(root.join("src")).expect("create src");
+    std::fs::write(
+        root.join("src/index.ts"),
+        r#"import yaml from "js-yaml";
+
+export function parseV3(input: string): unknown[] {
+  return [
+    yaml.load(input),
+    yaml.load(input, { schema: yaml.DEFAULT_SCHEMA }),
+    yaml.load(input, { schema: yaml.SAFE_SCHEMA }),
+  ];
+}
+"#,
+    )
+    .expect("write index.ts");
+
+    let config = create_config_with_rules(root.to_path_buf(), |rules| {
+        rules.security_sink = Severity::Warn;
+    });
+    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let lines: Vec<u32> = results
+        .security_findings
+        .iter()
+        .filter(|f| f.category.as_deref() == Some("unsafe-deserialization"))
+        .map(|f| f.line)
+        .collect();
+    assert_eq!(
+        lines,
+        vec![5, 6],
+        "v3 default and explicit DEFAULT_SCHEMA fire, while SAFE_SCHEMA does not: {lines:?}"
+    );
+}
+
+#[test]
+fn unsafe_deserialization_js_yaml_pnpm_catalog_v4_does_not_fire() {
+    let tmp = tempfile::tempdir().expect("create tempdir");
+    let root = tmp.path();
+    std::fs::write(
+        root.join("pnpm-workspace.yaml"),
+        "packages:\n  - packages/*\ncatalog:\n  js-yaml: ^4.3.2\n",
+    )
+    .expect("write pnpm-workspace.yaml");
+    std::fs::write(
+        root.join("package.json"),
+        r#"{"name":"root","private":true,"main":"packages/app/src/index.ts"}"#,
+    )
+    .expect("write root pkg");
+    std::fs::create_dir_all(root.join("packages/app/src")).expect("create workspace src");
+    std::fs::write(
+        root.join("packages/app/package.json"),
+        r#"{"name":"app","version":"0.0.0","dependencies":{"js-yaml":"catalog:"}}"#,
+    )
+    .expect("write app pkg");
+    std::fs::write(
+        root.join("packages/app/src/index.ts"),
+        r#"import yaml from "js-yaml";
+
+export function parseCatalog(input: string): unknown {
+  return yaml.load(input);
+}
+"#,
+    )
+    .expect("write index.ts");
+
+    let config = create_config_with_rules(root.to_path_buf(), |rules| {
+        rules.security_sink = Severity::Warn;
+    });
+    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    assert_eq!(
+        category_count(&results, "unsafe-deserialization"),
+        0,
+        "pnpm catalog js-yaml ^4.3.2 load() must not fire: {:?}",
+        results.security_findings
+    );
+}
+
+#[test]
+fn unsafe_deserialization_js_yaml_resolved_node_modules_v4_does_not_fire() {
+    let tmp = tempfile::tempdir().expect("create tempdir");
+    let root = tmp.path();
+    std::fs::write(
+        root.join("package.json"),
+        r#"{"name":"yaml-node-modules","private":true,"main":"src/index.ts","dependencies":{"js-yaml":"*"}}"#,
+    )
+    .expect("write pkg");
+    std::fs::create_dir_all(root.join("node_modules/js-yaml")).expect("create node_modules");
+    std::fs::write(
+        root.join("node_modules/js-yaml/package.json"),
+        r#"{"name":"js-yaml","version":"4.3.2"}"#,
+    )
+    .expect("write installed pkg");
+    std::fs::create_dir_all(root.join("src")).expect("create src");
+    std::fs::write(
+        root.join("src/index.ts"),
+        r#"import yaml from "js-yaml";
+
+export function parseResolved(input: string): unknown {
+  return yaml.load(input);
+}
+"#,
+    )
+    .expect("write index.ts");
+
+    let config = create_config_with_rules(root.to_path_buf(), |rules| {
+        rules.security_sink = Severity::Warn;
+    });
+    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    assert_eq!(
+        category_count(&results, "unsafe-deserialization"),
+        0,
+        "resolved node_modules js-yaml 4.3.2 load() must not fire: {:?}",
+        results.security_findings
+    );
+}
+
 // ── prototype-pollution (CWE-1321), ungated (broad tier) ─────────────────────
 
 #[test]

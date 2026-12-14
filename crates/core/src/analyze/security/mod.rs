@@ -71,6 +71,7 @@ mod browser_only;
 mod export_reads;
 mod framework_roots;
 mod hardcoded_secret;
+mod js_yaml;
 mod rank;
 mod route_module_split;
 mod tainted_sink;

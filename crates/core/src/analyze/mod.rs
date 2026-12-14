@@ -174,6 +174,7 @@ struct SecurityDetectionContext<'a, 'm> {
     modules: &'a [ModuleInfo],
     resolved_modules: &'a [ResolvedModule],
     config: &'a ResolvedConfig,
+    workspaces: &'a [fallow_config::WorkspaceInfo],
     suppressions: &'a crate::suppress::SuppressionContext<'m>,
     line_offsets_by_file: &'a LineOffsetsMap<'m>,
     declared_deps: &'a FxHashSet<String>,
@@ -777,6 +778,7 @@ fn populate_configured_security_findings(input: &mut PostDetectionInput<'_, '_>)
             modules: input.modules,
             resolved_modules: input.resolved_modules,
             config: input.config,
+            workspaces: input.workspaces,
             suppressions: input.suppressions,
             line_offsets_by_file: input.line_offsets_by_file,
             declared_deps: input.declared_deps,
@@ -1738,6 +1740,7 @@ fn populate_tainted_sink_findings(
         category_filter: &filter,
         request_receivers: ctx.request_receivers,
         root: &ctx.config.root,
+        workspaces: ctx.workspaces,
         client_modules: &client_modules,
     };
     let (sink_findings, sink_stats) = security::find_tainted_sinks(

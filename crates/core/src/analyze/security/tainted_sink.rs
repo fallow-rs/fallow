@@ -436,6 +436,7 @@ pub struct TaintedSinkContext<'a> {
     pub category_filter: &'a CategoryFilter,
     pub request_receivers: &'a FxHashSet<String>,
     pub root: &'a std::path::Path,
+    pub workspaces: &'a [fallow_config::WorkspaceInfo],
     /// The React Router `.client` modules, which run only in the browser.
     pub client_modules: &'a FxHashSet<FileId>,
 }
@@ -679,12 +680,21 @@ pub fn find_tainted_sinks(
     let modules_by_id: FxHashMap<FileId, &ModuleInfo> =
         modules.iter().map(|m| (m.file_id, m)).collect();
 
+    let js_yaml = active
+        .iter()
+        .enumerate()
+        .any(|(idx, &on)| {
+            on && super::js_yaml::matcher_is_js_yaml_deserialization(&catalogue().matchers()[idx])
+        })
+        .then(|| super::js_yaml::JsYamlVersionResolver::load(context.root, context.workspaces));
+
     let browser_only = BrowserOnly::new(graph, &modules_by_id, context.client_modules);
     let run = TaintedSinkRun {
         active: &active,
         graph,
         modules_by_id: &modules_by_id,
         browser_only: &browser_only,
+        js_yaml: js_yaml.as_ref(),
         suppressions,
         line_offsets_by_file,
         declared_deps,
@@ -727,6 +737,7 @@ struct TaintedSinkRun<'a> {
     graph: &'a ModuleGraph,
     modules_by_id: &'a FxHashMap<FileId, &'a ModuleInfo>,
     browser_only: &'a BrowserOnly<'a>,
+    js_yaml: Option<&'a super::js_yaml::JsYamlVersionResolver>,
     suppressions: &'a SuppressionContext<'a>,
     line_offsets_by_file: &'a LineOffsetsMap<'a>,
     declared_deps: &'a FxHashSet<String>,
@@ -878,6 +889,7 @@ fn candidate_matchers<'r>(
 
 fn match_tainted_sink<'a>(
     run: &TaintedSinkRun<'_>,
+    node: &ModuleNode,
     module_kinds: &ModuleSourceKinds<'_>,
     sink: &SinkSite,
     tainted_locals: &FxHashMap<&str, (&'a str, &'a str, u32)>,
@@ -891,6 +903,14 @@ fn match_tainted_sink<'a>(
     );
     let alias = AliasedCallee::find(module, WrittenCallee::of_sink(sink));
     candidate_matchers(run.active, sink, alias.as_ref()).find_map(|m| {
+        if super::js_yaml::matcher_is_js_yaml_deserialization(m) {
+            let js_yaml_is_v4 = run
+                .js_yaml
+                .is_some_and(|resolver| resolver.module_uses_v4(&node.path));
+            if !super::js_yaml::js_yaml_sink_is_unsafe(sink, js_yaml_is_v4) {
+                return None;
+            }
+        }
         let identifier_only = is_identifier_safe_category(&m.id) && sink.arg_reads_only_identifiers;
         let source = sources
             .iter()
@@ -1012,7 +1032,8 @@ fn collect_module_tainted_sinks(
     let module_kinds = ModuleSourceKinds::new(module);
 
     for sink in &module.security_sinks {
-        let Some((matcher, source)) = match_tainted_sink(run, &module_kinds, sink, &tainted_locals)
+        let Some((matcher, source)) =
+            match_tainted_sink(run, node, &module_kinds, sink, &tainted_locals)
         else {
             continue;
         };
