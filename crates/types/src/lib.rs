@@ -59,6 +59,7 @@ mod extract_namespace_member_uses;
 pub mod flag_retirement;
 /// Guard output contracts for pre-edit architecture-rule lookup.
 pub mod guard;
+pub mod host_capabilities;
 /// Stable finding identity: the shared FNV-1a 64 hash and dead-code
 /// `finding_id` values.
 pub mod identity;
@@ -104,6 +105,7 @@ pub mod path_util;
 pub mod pipeline_spans;
 /// Analysis result types: unused files, exports, dependencies, and members.
 pub mod results;
+pub mod rule_id;
 /// The `Next:` step of a `client-server-leak` candidate, shared by the CLI
 /// and the LSP hover.
 pub mod security_next_step;

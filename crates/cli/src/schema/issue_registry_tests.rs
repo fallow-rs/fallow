@@ -134,3 +134,25 @@ fn filter_flags_exist_on_live_clap_commands() {
         );
     }
 }
+
+#[test]
+fn dead_code_selectors_match_the_host_matrix() {
+    use fallow_types::issue_meta::ISSUE_KIND_META;
+
+    let declared: FxHashSet<_> = ISSUE_KIND_META
+        .iter()
+        .filter_map(|row| row.hosts.cli.binding())
+        .map(str::to_owned)
+        .collect();
+    let command = Cli::command();
+    let mut flags: FxHashSet<_> = command
+        .find_subcommand("dead-code")
+        .unwrap()
+        .get_arguments()
+        .filter(|arg| arg.get_help_heading() == Some("Issue types"))
+        .map(|arg| format!("--{}", arg.get_long().unwrap()))
+        .collect();
+    // This switch adds a second analysis. It does not filter dead code.
+    assert!(flags.remove("--include-dupes"));
+    assert_eq!(flags, declared);
+}
