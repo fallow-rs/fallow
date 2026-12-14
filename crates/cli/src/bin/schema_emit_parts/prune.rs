@@ -14,14 +14,10 @@ pub fn is_hand_maintained(name: &str) -> bool {
         .any(|(kept, _)| *kept == name)
 }
 
-/// Remove each committed definition that the derived map does not produce and
-/// that the allow list does not name. Without this step a removed Rust type
-/// leaves a stale definition in `docs/output-schema.json`, and only the drift
-/// test finds it. Prints one line for each removed name.
-pub fn prune_and_report(definitions: &mut Map<String, Value>, derived: &Map<String, Value>) {
-    for name in prune_orphan_definitions(definitions, derived, is_hand_maintained) {
-        eprintln!("fallow-schema-emit: pruned stale definition `{name}`");
-    }
+/// Remove definitions without a Rust type before the wire projection.
+/// Report only names that the projection did not produce.
+pub fn prune(definitions: &mut Map<String, Value>, derived: &Map<String, Value>) -> Vec<String> {
+    prune_orphan_definitions(definitions, derived, is_hand_maintained)
 }
 
 /// Returns the removed names in sorted order.
@@ -85,9 +81,14 @@ mod tests {
             super::super::merge_with_committed(&source, &derived).expect("merge must succeed");
         let definitions = merged["definitions"].as_object().expect("definitions");
         assert!(!definitions.contains_key("ZzStaleDefinition"));
+        let mut projected = derived;
+        for schema in projected.values_mut() {
+            super::super::normalize_schema(schema);
+        }
+        super::super::wire::project(&mut projected).expect("derive wire schema");
         for name in definitions.keys() {
             assert!(
-                derived.contains_key(name) || is_hand_maintained(name),
+                projected.contains_key(name) || is_hand_maintained(name),
                 "orphan `{name}` survived the merge"
             );
         }

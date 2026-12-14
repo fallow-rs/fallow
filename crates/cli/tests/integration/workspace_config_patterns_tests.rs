@@ -7,7 +7,7 @@
 //! `workspaces.patterns`. The root `package.json` has no `workspaces` field,
 //! so a command that reads only the manifest finds no workspace.
 
-use crate::common::{CommandOutput, parse_json, run_fallow};
+use crate::common::{CommandOutput, parse_analysis, run_fallow};
 
 const FIXTURE: &str = "workspaces-config-patterns";
 const SELECTED_FILE: &str = "apps/deep/one/src/index.ts";
@@ -34,7 +34,7 @@ fn scoped_json(subcommand: &str) -> serde_json::Value {
         "`{subcommand} --workspace` must find the workspace that the config declares: {}",
         output.stderr
     );
-    parse_json(&output)
+    parse_analysis(&output)
 }
 
 fn paths(items: &serde_json::Value) -> Vec<&str> {
@@ -88,7 +88,7 @@ fn package_group_keys(subcommand: &str) -> Vec<String> {
         "`{subcommand} --group-by package` must use the workspaces that the config declares: {}",
         output.stderr
     );
-    let json = parse_json(&output);
+    let json = parse_analysis(&output);
     let mut keys: Vec<String> = json["groups"]
         .as_array()
         .expect("groups array")

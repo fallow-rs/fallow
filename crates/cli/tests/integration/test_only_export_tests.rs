@@ -8,14 +8,14 @@ use std::path::Path;
 
 use serde_json::Value;
 
-use crate::common::{copy_fixture, parse_json, run_fallow_in_root};
+use crate::common::{copy_fixture, parse_analysis, run_fallow_in_root};
 
 const FIXTURE: &str = "test-only-exports";
 
 fn dead_code(root: &Path, extra: &[&str]) -> Value {
     let mut args = vec!["--format", "json", "--quiet", "--no-cache"];
     args.extend_from_slice(extra);
-    parse_json(&run_fallow_in_root("dead-code", root, &args))
+    parse_analysis(&run_fallow_in_root("dead-code", root, &args))
 }
 
 fn names(json: &Value, key: &str) -> Vec<String> {
@@ -330,7 +330,7 @@ fn sarif_uses_the_rule_id() {
         dir.path(),
         &["--format", "sarif", "--quiet", "--no-cache"],
     );
-    let sarif = parse_json(&output);
+    let sarif = parse_analysis(&output);
     let rule_ids: Vec<&str> = sarif["runs"][0]["results"]
         .as_array()
         .unwrap()

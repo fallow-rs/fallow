@@ -18,7 +18,7 @@ use std::path::Path;
 
 use tempfile::TempDir;
 
-use crate::common::{commit_all, git, parse_json, run_fallow_raw_in_dir};
+use crate::common::{commit_all, git, parse_analysis, run_fallow_raw_in_dir};
 
 const BASE_INDEX: &str = "import { used, helper } from \"./lib\";\nimport { keyVault } from \"./keyvault\";\nconsole.log(used(), helper(), keyVault());\n";
 const HEAD_INDEX: &str = "import { used } from \"./lib\";\nconsole.log(used());\n";
@@ -91,7 +91,7 @@ fn audit_with_root(dir: &Path, root: &str, extra: &[&str]) -> Audit {
         output.stdout,
         output.stderr
     );
-    let json = parse_json(&output);
+    let json = parse_analysis(&output);
     let collect = |key: &str, label: &dyn Fn(&serde_json::Value) -> String| {
         let mut items: Vec<(String, bool)> = json["dead_code"][key]
             .as_array()

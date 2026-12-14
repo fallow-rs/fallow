@@ -1,9 +1,12 @@
 ---
 source: crates/cli/tests/integration/report_mutation_tests.rs
+assertion_line: 1289
 expression: body
 ---
 {
   "kind": "review-envelope",
+  "protocol_version": 1,
+  "schema_version": 1,
   "event": "COMMENT",
   "body": "### Fallow codebase report\n\n> Gates: failed error-severity-findings (2 at or above error).\n\n1 inline comment on the changed lines. Open the Files changed tab to review.\n\n<!-- fallow-review -->\n\n<!-- fallow-fingerprint:v3: 3c139c688d46ae07 -->",
   "summary": {
@@ -26,5 +29,9 @@ expression: body
     "schema": "fallow-review-envelope/v3",
     "provider": "github",
     "check_conclusion": "failure"
+  },
+  "type_aware": {
+    "enabled": false,
+    "version": null
   }
 }

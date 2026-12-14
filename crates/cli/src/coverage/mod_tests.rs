@@ -527,7 +527,7 @@ fn setup_json_is_deterministic_and_does_not_write_files() {
 
     let payload = build_setup_json(dir.path(), false);
 
-    assert_eq!(payload["schema_version"], "1");
+    assert_eq!(payload["schema_version"], 1);
     assert_eq!(payload["framework_detected"], "nextjs");
     assert_eq!(payload["package_manager"], "pnpm");
     assert_eq!(payload["config_written"], serde_json::Value::Null);
@@ -799,7 +799,7 @@ fn setup_json_explain_includes_meta_without_bumping_schema_version() {
 
     let payload = build_setup_json(dir.path(), true);
 
-    assert_eq!(payload["schema_version"], "1");
+    assert_eq!(payload["schema_version"], 1);
     assert_eq!(
         payload["_meta"]["docs_url"],
         "https://fallow.tools/docs/cli/coverage/#agent-readable-json"

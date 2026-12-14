@@ -168,7 +168,7 @@ fn direct_check_json_matches_the_owned_document_byte_for_byte() {
             let expected = owned_document(input());
             assert_eq!(
                 serialize_check_json(input()).expect("borrowed value"),
-                expected
+                crate::wire::into_report(expected.clone())
             );
             assert_eq!(
                 expected["shared_state"]["imported_writes"][0]["property"][0],
@@ -184,6 +184,7 @@ fn direct_check_json_matches_the_owned_document_byte_for_byte() {
                     if lean {
                         crate::apply_lean_profile(&mut reference, None);
                     }
+                    let reference = crate::wire::into_report(reference);
                     let reference = if pretty {
                         serde_json::to_string_pretty(&reference)
                     } else {
@@ -234,7 +235,7 @@ fn empty_check_omits_optional_arrays_and_preserves_existing_telemetry_order() {
             }
             assert_eq!(
                 render_check_json(input(), false, lean).expect("direct JSON"),
-                expected.to_string()
+                crate::wire::into_report(expected.clone()).to_string()
             );
         }
     }

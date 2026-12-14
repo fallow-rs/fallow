@@ -91,7 +91,9 @@ fallow security --gate newly-reachable --changed-since origin/main
 ```json
 {
   "kind": "security",
-  "schema_version": "8",
+  "protocol_version": 1,
+  "schema_version": 1,
+  "type_aware": { "enabled": false, "version": null },
   "version": "3.58.0",
   "elapsed_ms": 42,
   "config": {
@@ -108,7 +110,8 @@ fallow security --gate newly-reachable --changed-since origin/main
     "categories_include": null,
     "categories_exclude": null
   },
-  "security_findings": [],
+  "findings": [],
+  "summary": { "by_rule": {} },
   "unresolved_edge_files": 0,
   "unresolved_callee_sites": 0,
   "unresolved_callee_diagnostics": null
@@ -120,7 +123,9 @@ fallow security --gate newly-reachable --changed-since origin/main
 ```json
 {
   "kind": "security",
-  "schema_version": "8",
+  "protocol_version": 1,
+  "schema_version": 1,
+  "type_aware": { "enabled": false, "version": null },
   "version": "3.58.0",
   "elapsed_ms": 42,
   "config": {
@@ -238,7 +243,9 @@ The JSON output has `kind: "security-survivors"`. `survivors` and `needs_human_r
 ```json
 {
   "kind": "security-survivors",
-  "schema_version": "2",
+  "protocol_version": 1,
+  "schema_version": 1,
+  "type_aware": { "enabled": false, "version": null },
   "version": "3.58.0",
   "elapsed_ms": 3,
   "summary": {

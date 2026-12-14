@@ -13,7 +13,7 @@ import {
 } from "./workspacePicker-utils.js";
 import type { WorkspaceQuickPickItem } from "./workspacePicker-utils.js";
 import { setStatusBarWorkspace } from "./statusBar.js";
-import type { WorkspacesOutput } from "./types.js";
+import type { WorkspacesOutput } from "./workspacePicker-utils.js";
 
 export { parseWorkspacesOutput } from "./workspacePicker-utils.js";
 

@@ -530,7 +530,9 @@ fn compare(
 ) -> Result<Mismatch, String> {
     let found = match format {
         Format::Json => {
-            let value: Value = serde_json::from_str(report).map_err(|error| error.to_string())?;
+            let mut value: Value =
+                serde_json::from_str(report).map_err(|error| error.to_string())?;
+            fallow_output::wire::read_report(&mut value)?;
             json_found(&value, rule)?
         }
         Format::CodeClimate => {

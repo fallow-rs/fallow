@@ -212,7 +212,7 @@ fn prune_keeps_the_entries_of_an_opt_in_rule_that_the_save_filter_selected() {
             target.to_str().unwrap(),
         ],
     );
-    let json = parse_json(&pruned);
+    let json = crate::common::parse_analysis(&pruned);
     assert_eq!(dead_code_file(&json)["status"], "unchanged", "{json}");
 }
 

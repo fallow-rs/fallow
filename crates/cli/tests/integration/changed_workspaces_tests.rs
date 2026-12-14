@@ -4,7 +4,7 @@
     reason = "tests and benches use unwrap and expect to keep fixture setup concise"
 )]
 
-use crate::common::{git, parse_json, run_fallow_raw};
+use crate::common::{git, run_fallow_raw};
 use std::fs;
 use std::path::Path;
 use tempfile::TempDir;
@@ -106,7 +106,7 @@ fn changed_workspaces_scopes_to_workspaces_with_changes() {
         output.code,
         output.stderr
     );
-    let json = parse_json(&output);
+    let json = crate::common::parse_analysis(&output);
 
     let paths: Vec<String> = json["unused_exports"]
         .as_array()
@@ -163,7 +163,7 @@ fn changed_workspaces_scopes_to_workspace_with_untracked_file() {
         output.code,
         output.stderr
     );
-    let json = parse_json(&output);
+    let json = crate::common::parse_analysis(&output);
 
     let unused_types = json["unused_types"]
         .as_array()
@@ -343,7 +343,7 @@ fn changed_workspaces_root_only_diff_scopes_to_empty() {
         "root-only diff should not flag any workspace-scoped issues: stderr={}",
         output.stderr
     );
-    let json = parse_json(&output);
+    let json = crate::common::parse_analysis(&output);
     let exports = json["unused_exports"]
         .as_array()
         .cloned()

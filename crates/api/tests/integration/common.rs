@@ -83,3 +83,9 @@ pub fn rerun_with_type_aware_sidecar(test_name: &str) {
         String::from_utf8_lossy(&output.stderr)
     );
 }
+
+/// Read a programmatic report for assertions about analysis and scope.
+pub fn analysis(mut report: serde_json::Value) -> serde_json::Value {
+    fallow_output::wire::read_report(&mut report).expect("valid saved analysis report");
+    report
+}

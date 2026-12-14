@@ -194,8 +194,7 @@ fn duplication_agrees(seed: u64) {
         ),
         (
             "CLI `audit --base <base>` duplication",
-            surfaces::cli(&root, &["audit", "--no-cache", "--base", &base], &[])["duplication"]
-                .clone(),
+            surfaces::cli(&root, &["audit", "--no-cache", "--base", &base], &[])["dupes"].clone(),
         ),
         (
             "MCP `find_dupes`",
@@ -221,7 +220,7 @@ fn duplication_agrees(seed: u64) {
         (
             "MCP `audit` duplication",
             run.mcp
-                .call("audit", &root, &json!({ "no_cache": true, "base": base }))["duplication"]
+                .call("audit", &root, &json!({ "no_cache": true, "base": base }))["dupes"]
                 .clone(),
         ),
         (
@@ -402,7 +401,10 @@ fn check_dependency_trace(
             .filter(|(key, value)| {
                 !DEPENDENCY_VERDICT_FIELDS.contains(&key.as_str())
                     && !key.starts_with('_')
-                    && key.as_str() != "kind"
+                    && !matches!(
+                        key.as_str(),
+                        "kind" | "protocol_version" | "schema_version" | "type_aware"
+                    )
                     && !empty(value)
             })
             .collect();

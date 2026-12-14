@@ -462,7 +462,7 @@ pub fn benchmark_security_blind_spots_json(
     let output = SecurityOutput {
         gate_outcomes: None,
         request_outcomes: None,
-        schema_version: SecuritySchemaVersion::V8,
+        schema_version: SecuritySchemaVersion::V1,
         version: ToolVersion(env!("CARGO_PKG_VERSION").to_owned()),
         elapsed_ms: ElapsedMs(0),
         config: SecurityOutputConfig {
@@ -651,7 +651,7 @@ fn build_security_output(input: SecurityOutputInput<'_, '_>) -> SecurityOutput {
     SecurityOutput {
         gate_outcomes: None,
         request_outcomes: crate::requests::request_outcomes(),
-        schema_version: SecuritySchemaVersion::V8,
+        schema_version: SecuritySchemaVersion::V1,
         version: ToolVersion(env!("CARGO_PKG_VERSION").to_string()),
         elapsed_ms: ElapsedMs(input.started.elapsed().as_millis() as u64),
         config: security_output_config(
@@ -2032,7 +2032,7 @@ mod tests {
         SecurityOutput {
             gate_outcomes: None,
             request_outcomes: None,
-            schema_version: SecuritySchemaVersion::V8,
+            schema_version: SecuritySchemaVersion::V1,
             version: ToolVersion("test".to_string()),
             elapsed_ms: ElapsedMs(0),
             config: test_output_config(),
@@ -2051,7 +2051,7 @@ mod tests {
         SecurityOutput {
             gate_outcomes: None,
             request_outcomes: None,
-            schema_version: SecuritySchemaVersion::V8,
+            schema_version: SecuritySchemaVersion::V1,
             version: ToolVersion("test".to_string()),
             elapsed_ms: ElapsedMs(0),
             config: test_output_config(),
@@ -2079,7 +2079,7 @@ mod tests {
 
         let json: serde_json::Value =
             serde_json::from_str(&render_json(&output)).expect("valid JSON");
-        let json_id = json["security_findings"][0]["finding_id"]
+        let json_id = json["findings"][0]["finding_id"]
             .as_str()
             .expect("JSON finding_id");
         let sarif = build_security_sarif(&output.security_findings, None, root);
@@ -3151,7 +3151,7 @@ mod tests {
         let finding = relativize_finding(sample_finding(root), root);
         let rendered = render_json(&output_with(vec![finding], 1));
         let value: serde_json::Value = serde_json::from_str(&rendered).expect("valid JSON");
-        assert_eq!(value["schema_version"], "8");
+        assert_eq!(value["schema_version"], 1);
         assert_eq!(value["version"], "test");
         assert_eq!(value["elapsed_ms"], 0);
         assert_eq!(
@@ -3165,10 +3165,10 @@ mod tests {
         assert!(value["config"]["categories_include"].is_null());
         assert!(value["config"]["categories_exclude"].is_null());
         assert_eq!(value["unresolved_edge_files"], 1);
-        let findings = value["security_findings"].as_array().expect("array");
+        let findings = value["findings"].as_array().expect("array");
         assert_eq!(findings.len(), 1);
-        assert_eq!(findings[0]["kind"], "client-server-leak");
-        assert_eq!(findings[0]["path"], "src/app.tsx");
+        assert_eq!(findings[0]["details"]["kind"], "client-server-leak");
+        assert_eq!(findings[0]["location"]["path"], "src/app.tsx");
         assert_eq!(findings[0]["severity"], "high");
     }
 
@@ -3231,7 +3231,7 @@ mod tests {
         let value: serde_json::Value = serde_json::from_str(&rendered).expect("valid JSON");
 
         assert_eq!(value["kind"], "security");
-        assert_eq!(value["schema_version"], "8");
+        assert_eq!(value["schema_version"], 1);
         assert_eq!(value["version"], "test");
         assert_eq!(value["elapsed_ms"], 17);
         assert!(value.get("config").is_some());
@@ -3321,7 +3321,7 @@ mod tests {
         let finding = relativize_finding(sample_finding(root), root);
         let rendered = render_json(&output_with(vec![finding], 0));
         let value: serde_json::Value = serde_json::from_str(&rendered).expect("valid JSON");
-        let finding = &value["security_findings"][0];
+        let finding = &value["findings"][0]["details"];
 
         let candidate = &finding["candidate"];
         assert!(candidate.is_object(), "candidate record present");
@@ -3340,7 +3340,7 @@ mod tests {
             "no untrusted-source flow on a client-server-leak"
         );
         assert!(
-            finding.get("finding_id").is_some(),
+            value["findings"][0].get("finding_id").is_some(),
             "finding_id is on the wire"
         );
     }
@@ -3358,7 +3358,7 @@ mod tests {
         });
         let rendered = render_json(&output_with(vec![finding], 0));
         let value: serde_json::Value = serde_json::from_str(&rendered).expect("valid JSON");
-        let context = &value["security_findings"][0]["dead_code"];
+        let context = &value["findings"][0]["details"]["dead_code"];
         assert_eq!(context["kind"], "unused-export");
         assert_eq!(context["export_name"], "handler");
         assert_eq!(context["line"], 12);

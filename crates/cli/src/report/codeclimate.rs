@@ -607,7 +607,7 @@ fn validate_current_dead_code_section(section: &serde_json::Value) -> Result<(),
         .get("schema_version")
         .and_then(serde_json::Value::as_u64)
         .ok_or_else(|| "missing a numeric `schema_version`".to_owned())?;
-    let expected = u64::from(fallow_output::CHECK_SCHEMA_VERSION);
+    let expected = u64::from(fallow_output::wire::render_version("dead-code"));
     if !(u64::from(FIRST_STRICT_CHECK_SCHEMA_VERSION)..=expected).contains(&version) {
         return Err(format!(
             "schema version is {version}; expected {FIRST_STRICT_CHECK_SCHEMA_VERSION} through {expected}"
@@ -771,12 +771,12 @@ fn saved_section_is_legacy(section: SavedSection, envelope: &serde_json::Value) 
 
 fn current_schema_version(kind: EnvelopeKind) -> Option<u32> {
     match kind {
-        EnvelopeKind::DeadCode => Some(fallow_output::CHECK_SCHEMA_VERSION),
-        EnvelopeKind::Architecture => Some(fallow_output::ARCHITECTURE_SCHEMA_VERSION),
-        EnvelopeKind::Dupes => Some(fallow_output::DUPES_SCHEMA_VERSION),
-        EnvelopeKind::Health => Some(fallow_output::HEALTH_SCHEMA_VERSION),
-        EnvelopeKind::Audit => Some(fallow_output::AUDIT_SCHEMA_VERSION),
-        EnvelopeKind::Combined => Some(fallow_output::COMBINED_SCHEMA_VERSION),
+        EnvelopeKind::DeadCode => Some(fallow_output::wire::render_version("dead-code")),
+        EnvelopeKind::Architecture => Some(fallow_output::wire::render_version("architecture")),
+        EnvelopeKind::Dupes => Some(fallow_output::wire::render_version("dupes")),
+        EnvelopeKind::Health => Some(fallow_output::wire::render_version("health")),
+        EnvelopeKind::Audit => Some(fallow_output::wire::render_version("audit")),
+        EnvelopeKind::Combined => Some(fallow_output::wire::render_version("combined")),
         EnvelopeKind::Security | EnvelopeKind::Fix => None,
     }
 }

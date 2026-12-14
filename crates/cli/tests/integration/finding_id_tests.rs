@@ -11,7 +11,7 @@ use std::path::Path;
 
 use serde_json::Value;
 
-use crate::common::{copy_fixture, parse_json, run_fallow_raw};
+use crate::common::{copy_fixture, parse_analysis, run_fallow_raw};
 
 const BASIC: &str = "finding-ids-basic";
 const WORKSPACES: &str = "finding-ids-workspaces";
@@ -68,7 +68,7 @@ fn dead_code_json(root: &Path, extra: &[&str]) -> Value {
         output.code,
         output.stderr
     );
-    parse_json(&output)
+    parse_analysis(&output)
 }
 
 /// A readable subject key for one finding: array plus subject fields.
@@ -436,7 +436,7 @@ fn fallow_json(root: &Path, args: &[&str]) -> Value {
         output.code,
         output.stderr
     );
-    parse_json(&output)
+    parse_analysis(&output)
 }
 
 /// Pins real ids end to end: the fixture runs through the binary, so a move
@@ -525,7 +525,7 @@ fn type_aware_analysis_keeps_the_ids() {
         output.code,
         output.stderr
     );
-    let json = parse_json(&output);
+    let json = parse_analysis(&output);
     assert_eq!(
         json["_meta"]["type_aware"]["identity"]["mode"], "type-aware",
         "the type-aware path did not run: {}",
@@ -615,7 +615,7 @@ fn run_sarif(args: &[&str]) -> Value {
         output.code,
         output.stderr
     );
-    parse_json(&output)
+    parse_analysis(&output)
 }
 
 /// Remove `finding_id` from every object, as in an envelope that an older

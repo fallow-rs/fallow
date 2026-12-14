@@ -703,7 +703,7 @@ fn a_rename_only_diff_filter_keeps_a_non_empty_scope() {
          rename to src/orphan.ts\n",
     )
     .expect("rename-only diff");
-    let envelope = parse_json(&run(&[
+    let envelope = crate::common::parse_analysis(&run(&[
         "dead-code",
         "--root",
         root,

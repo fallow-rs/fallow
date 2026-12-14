@@ -75,10 +75,16 @@ fn json(root: &Path, config: &str, extra: &[&str]) -> serde_json::Value {
 }
 
 fn len(value: &serde_json::Value, key: &str) -> usize {
-    value
-        .get(key)
-        .and_then(|v| v.as_array())
-        .map_or(0, Vec::len)
+    let rule = fallow_types::issue_meta::result_issue_metas()
+        .find(|meta| meta.result_key == key)
+        .expect("rule for result key")
+        .code;
+    value["findings"]
+        .as_array()
+        .expect("findings")
+        .iter()
+        .filter(|row| row["rule"] == rule)
+        .count()
 }
 
 #[test]
@@ -274,13 +280,13 @@ fn grouped_header_names_the_health_signals_of_a_group() {
 }
 
 /// The load data key abstain is a project-wide fact with no file anchor. The
-/// grouped JSON carries it at the root, like the flat JSON does.
+/// grouped JSON carries it in the report metadata, like the flat JSON does.
 #[test]
 fn grouped_json_carries_the_load_data_key_abstain() {
     let root = crate::common::fixture_path("sveltekit-load-data-global-abstain");
     let flat = run_fallow_in_root("dead-code", &root, &["--format", "json", "--quiet"]);
     assert_eq!(
-        parse_json(&flat)["unused_load_data_keys_global_abstain"],
+        parse_json(&flat)["_meta"]["unused_load_data_keys_global_abstain"],
         true,
         "the fixture must abstain"
     );
@@ -292,13 +298,13 @@ fn grouped_json_carries_the_load_data_key_abstain() {
     );
     let grouped = parse_json(&grouped);
     assert_eq!(
-        grouped["unused_load_data_keys_global_abstain"], true,
-        "grouped JSON must carry the abstain at the root: {grouped}"
+        grouped["_meta"]["unused_load_data_keys_global_abstain"], true,
+        "grouped JSON must carry the abstain in metadata: {grouped}"
     );
     for group in grouped["groups"].as_array().expect("groups array") {
         assert!(
             group.get("unused_load_data_keys_global_abstain").is_none(),
-            "the abstain belongs to the root, not to a group: {group}"
+            "the flag belongs in report metadata: {group}"
         );
     }
 }

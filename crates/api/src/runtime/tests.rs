@@ -313,7 +313,7 @@ fn run_combined_returns_typed_sections_before_json() {
 
     let json = serialize_combined_programmatic_json(output).expect("combined json");
     assert_eq!(json["kind"], "combined");
-    assert!(json.get("check").is_some());
+    assert!(json.get("dead_code").is_some());
     assert!(json.get("dupes").is_some());
     assert!(json.get("health").is_some());
 }
@@ -578,7 +578,11 @@ fn combined_sections_follow_config_production_modes() {
         let json = serialize_combined_programmatic_json(output)
             .unwrap_or_else(|error| panic!("serialize mask {mask:03b}: {error}"));
 
-        for (section, production) in [("check", dead_code), ("health", health), ("dupes", dupes)] {
+        for (section, production) in [
+            ("dead_code", dead_code),
+            ("health", health),
+            ("dupes", dupes),
+        ] {
             let text = json[section].to_string();
             assert_eq!(
                 text.contains("mode-sentinel.test.ts"),
@@ -795,7 +799,7 @@ fn serialized_duplication_returns_dupes_envelope() {
     .expect("duplication succeeds");
 
     assert_eq!(json["kind"], "dupes");
-    assert!(json["clone_groups"].is_array());
+    assert!(json["findings"].is_array());
     assert!(json["stats"].is_object());
 }
 
@@ -862,7 +866,7 @@ fn serialized_dead_code_carries_workspace_diagnostics_and_next_steps() {
     // Findings exist, so the enrichment must be present (not the dropped
     // empties the crate-split regression produced).
     assert!(
-        !json["unused_exports"].as_array().expect("array").is_empty(),
+        !json["findings"].as_array().expect("array").is_empty(),
         "fixture must produce unused exports to drive next_steps"
     );
     assert!(
@@ -900,7 +904,7 @@ fn serialized_duplication_carries_meta_diagnostics_and_next_steps() {
     .expect("duplication succeeds");
 
     assert!(
-        !json["clone_groups"].as_array().expect("array").is_empty(),
+        !json["findings"].as_array().expect("array").is_empty(),
         "fixture must produce a clone to drive trace-clone next step"
     );
     assert!(
@@ -938,7 +942,7 @@ fn run_duplication_returns_typed_output_before_json() {
     let _: &crate::DuplicationOutput = &run.output;
     assert_eq!(
         run.output.schema_version.0,
-        fallow_output::DUPES_PROGRAMMATIC_SCHEMA_VERSION
+        fallow_output::DUPES_SCHEMA_VERSION
     );
     assert!(run.clone_groups().is_empty());
     assert!(run.clone_families().is_empty());
@@ -1359,7 +1363,7 @@ fn serialized_dead_code_marks_duplicate_export_config_action_fixable() {
     })
     .expect("dead-code succeeds");
 
-    let action = &json["duplicate_exports"][0]["actions"][0];
+    let action = &json["findings"][0]["actions"][0];
     assert_eq!(action["type"], "add-to-config");
     assert_eq!(action["auto_fixable"], true);
 }
@@ -1378,7 +1382,12 @@ fn serialized_combined_marks_duplicate_export_config_action_fixable() {
     .expect("combined succeeds");
     let json = serialize_combined_programmatic_json(output).expect("combined json");
 
-    let action = &json["check"]["duplicate_exports"][0]["actions"][0];
+    let action = &json["dead_code"]["findings"]
+        .as_array()
+        .expect("findings")
+        .iter()
+        .find(|row| row["rule"] == "duplicate-export")
+        .expect("duplicate export")["actions"][0];
     assert_eq!(action["type"], "add-to-config");
     assert_eq!(action["auto_fixable"], true);
 }
@@ -1404,7 +1413,7 @@ fn serialized_dead_code_keeps_duplicate_export_config_action_blocked_in_subpacka
     })
     .expect("dead-code succeeds");
 
-    let action = &json["duplicate_exports"][0]["actions"][0];
+    let action = &json["findings"][0]["actions"][0];
     assert_eq!(action["type"], "add-to-config");
     assert_eq!(action["auto_fixable"], false);
 }
@@ -1623,8 +1632,14 @@ fn serialized_circular_dependencies_keeps_dead_code_envelope_but_filters_other_f
 
     assert_eq!(json["kind"], "dead-code");
     assert_eq!(json["total_issues"], 0);
-    assert!(json["circular_dependencies"].as_array().is_some());
-    assert!(json["unused_exports"].as_array().is_none_or(Vec::is_empty));
+    assert!(json.get("circular_dependencies").is_none());
+    assert!(
+        !json["findings"]
+            .as_array()
+            .expect("findings")
+            .iter()
+            .any(|row| row["rule"] == "unused-export")
+    );
 }
 
 #[test]
@@ -1640,8 +1655,14 @@ fn serialized_boundary_violations_keeps_only_boundary_family() {
 
     assert_eq!(json["kind"], "dead-code");
     assert_eq!(json["total_issues"], 0);
-    assert!(json["boundary_violations"].as_array().is_some());
-    assert!(json["unused_exports"].as_array().is_none_or(Vec::is_empty));
+    assert!(json.get("boundary_violations").is_none());
+    assert!(
+        !json["findings"]
+            .as_array()
+            .expect("findings")
+            .iter()
+            .any(|row| row["rule"] == "unused-export")
+    );
 }
 
 #[test]
@@ -1788,10 +1809,12 @@ fn duplicate_export_project_at(root: &Path) {
 }
 
 fn unused_export_names(json: &serde_json::Value) -> Vec<&str> {
-    json["unused_exports"]
+    json["findings"]
         .as_array()
         .expect("unused exports array")
         .iter()
+        .filter(|row| row["rule"] == "unused-export")
+        .map(|row| &row["details"])
         .map(|item| {
             item["name"]
                 .as_str()

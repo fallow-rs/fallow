@@ -9,7 +9,7 @@
 
 use std::path::Path;
 
-use crate::common::{parse_json, run_fallow_in_root};
+use crate::common::{parse_analysis, run_fallow_in_root};
 use tempfile::TempDir;
 
 const TOOLS_FRAMEWORK: &str = r#"{
@@ -75,7 +75,7 @@ fn dead_code(root: &Path, extra: &[&str]) -> serde_json::Value {
         output.stdout,
         output.stderr
     );
-    parse_json(&output)
+    parse_analysis(&output)
 }
 
 fn unused_export_names(json: &serde_json::Value) -> Vec<String> {

@@ -7,7 +7,7 @@
     reason = "tests use unwrap and expect to keep fixture setup concise"
 )]
 
-use crate::common::{commit_all, git, parse_json, run_fallow_in_root, run_fallow_raw_with_env};
+use crate::common::{commit_all, git, parse_analysis, run_fallow_in_root, run_fallow_raw_with_env};
 use std::path::Path;
 use tempfile::tempdir;
 
@@ -91,7 +91,7 @@ fn issue_repro_keeps_the_neighbor_clones_and_cuts_them_at_the_range() {
     let dir = tempdir().unwrap();
     write_repro(dir.path());
 
-    let json = parse_json(&run_fallow_in_root("dupes", dir.path(), JSON_ARGS));
+    let json = parse_analysis(&run_fallow_in_root("dupes", dir.path(), JSON_ARGS));
 
     assert_eq!(group_lines(&json), expected_repro_groups());
     assert!(json.get("range_marker_problems").is_none());
@@ -105,7 +105,7 @@ fn rolling_detector_applies_the_range_too() {
     let mut args = vec!["dupes", "--root", root];
     args.extend_from_slice(JSON_ARGS);
 
-    let json = parse_json(&run_fallow_raw_with_env(
+    let json = parse_analysis(&run_fallow_raw_with_env(
         &args,
         &[("FALLOW_DUPES_ROLLING", "1")],
     ));
@@ -118,7 +118,7 @@ fn clone_groups_offer_a_suppress_range_action() {
     let dir = tempdir().unwrap();
     write_repro(dir.path());
 
-    let json = parse_json(&run_fallow_in_root("dupes", dir.path(), JSON_ARGS));
+    let json = parse_analysis(&run_fallow_in_root("dupes", dir.path(), JSON_ARGS));
 
     let actions = json["clone_groups"][0]["actions"].as_array().unwrap();
     let types: Vec<&str> = actions
@@ -163,7 +163,7 @@ fn dupes_reports_malformed_range_markers() {
     let dir = tempdir().unwrap();
     write_malformed(dir.path());
 
-    let json = parse_json(&run_fallow_in_root("dupes", dir.path(), JSON_ARGS));
+    let json = parse_analysis(&run_fallow_in_root("dupes", dir.path(), JSON_ARGS));
 
     assert_eq!(
         json["range_marker_problems"],
@@ -209,7 +209,7 @@ fn audit_carries_the_range_marker_problems_of_changed_files() {
     commit_all(dir.path(), "base");
     write_malformed(dir.path());
 
-    let json = parse_json(&run_fallow_in_root(
+    let json = parse_analysis(&run_fallow_in_root(
         "audit",
         dir.path(),
         &[
@@ -242,7 +242,7 @@ fn suppressions_inventory_lists_ranges_and_marks_malformed_markers() {
     )
     .unwrap();
 
-    let json = parse_json(&run_fallow_in_root(
+    let json = parse_analysis(&run_fallow_in_root(
         "suppressions",
         dir.path(),
         &["--format", "json", "--quiet", "--no-cache"],
@@ -311,7 +311,7 @@ fn require_suppression_reason_names_the_range_marker() {
     )
     .unwrap();
 
-    let json = parse_json(&run_fallow_in_root(
+    let json = parse_analysis(&run_fallow_in_root(
         "dead-code",
         dir.path(),
         &["--format", "json", "--quiet", "--no-cache"],

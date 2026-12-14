@@ -65,8 +65,6 @@ export type {
   FixAction as SuggestionFixAction,
   FallowOutput,
   HealthFinding,
-  HealthOutput,
-  HealthReport,
   HealthScore,
   HealthScorePenalties,
   HotspotFinding,
@@ -80,7 +78,6 @@ export type {
   RefactoringTargetFinding,
   SecurityFinding,
   SecurityFindingKind,
-  SecurityOutput,
   SecurityReachability,
   StaleSuppression,
   SuppressFileAction,
@@ -119,22 +116,16 @@ export type {
 
 import type { CombinedOutput, FallowOutput } from "./generated/output-contract.js";
 
-export type { CheckOutput as FallowCheckResult } from "./generated/output-contract.js";
+export type {
+  CheckResult as FallowCheckResult,
+  CombinedResult as FallowCombinedResult,
+  DupesResult as FallowDupesResult,
+  HealthReport,
+  HealthOutput,
+  SecurityOutput,
+} from "./report.js";
 export type FallowAnalysisScope = Pick<CombinedOutput, "request_outcomes" | "package_baselines">;
 export type FallowInspectResult = Extract<FallowOutput, { kind: "inspect_target" }>;
-// The VS Code extension reads dupes only via the combined invocation
-// (`fallow --format json`), where `combined.dupes` is the typed
-// `DupesReportPayload` body (introduced in #409), NOT the full
-// `DupesOutput` envelope with schema_version / version / elapsed_ms.
-// Aliasing `FallowDupesResult` to `DupesReportPayload` keeps every
-// downstream consumer's existing usage (clone_groups, clone_families,
-// stats, mirrored_directories) honest; the inner `clone_groups[]` and
-// `clone_families[]` items are now `CloneGroupFinding` /
-// `CloneFamilyFinding` (each carrying typed actions[]). If a future VS
-// Code feature calls `fallow dupes` standalone, switch its return type
-// to the full `DupesOutput` instead.
-export type { DupesReportPayload as FallowDupesResult } from "./generated/output-contract.js";
-export type { CombinedOutput as FallowCombinedResult } from "./generated/output-contract.js";
 
 export type {
   DiagnosticSeveritySetting,

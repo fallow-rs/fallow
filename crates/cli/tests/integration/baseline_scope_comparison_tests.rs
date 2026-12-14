@@ -606,10 +606,7 @@ fn health_compares_matching_production_settings() {
     save(&dir, "health", &["--production"]);
     let (output, json) = gate_command(&dir, "health", &["--production"]);
     assert_eq!(output.code, 0, "{json}");
-    assert_eq!(
-        json["summary"]["baseline_staleness"]["change_scoped"], false,
-        "{json}"
-    );
+    assert_eq!(json["baseline_staleness"]["change_scoped"], false, "{json}");
 }
 
 fn clone_source(name: &str) -> String {

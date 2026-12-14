@@ -6,7 +6,7 @@ use std::path::Path;
 
 use tempfile::TempDir;
 
-use crate::common::{commit_all, git, parse_json, run_fallow_raw};
+use crate::common::{commit_all, git, parse_analysis, run_fallow_raw};
 
 const RULE_PACK: &str = r#"{
   "version": 1,
@@ -49,7 +49,7 @@ fn audit_json(dir: &Path) -> (i32, serde_json::Value) {
     let output = run_fallow_raw(&[
         "audit", "--root", root, "--base", "main", "--format", "json", "--quiet",
     ]);
-    let json = parse_json(&output);
+    let json = parse_analysis(&output);
     (output.code, json)
 }
 

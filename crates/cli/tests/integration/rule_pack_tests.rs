@@ -287,7 +287,7 @@ fn rule_pack_test_explicit_pack_reports_policy_findings() {
     let output = run_rule_pack(dir.path(), &["test", "packs/p.jsonc", "--format", "json"]);
 
     assert_eq!(output.code, 0, "stderr: {}", output.stderr);
-    let json = parse_json(&output);
+    let json = crate::common::parse_analysis(&output);
     assert_eq!(json["kind"], "rule-pack-test");
     assert_eq!(json["packs"], serde_json::json!(["team-policy"]));
     assert_eq!(json["forced_severity"], false);
@@ -306,7 +306,7 @@ fn rule_pack_test_lists_zero_finding_rules() {
     let output = run_rule_pack(dir.path(), &["test", "packs/p.jsonc", "--format", "json"]);
 
     assert_eq!(output.code, 0, "stderr: {}", output.stderr);
-    let json = parse_json(&output);
+    let json = crate::common::parse_analysis(&output);
     assert_eq!(json["rules"][0]["findings"], 0);
     assert_eq!(json["findings"], serde_json::json!([]));
 }
@@ -335,7 +335,7 @@ fn rule_pack_test_traces_the_local_name_of_an_aliased_require() {
     );
 
     assert_eq!(output.code, 0, "stderr: {}", output.stderr);
-    let json = parse_json(&output);
+    let json = crate::common::parse_analysis(&output);
     let mut matched: Vec<(String, u64, String)> = json["findings"]
         .as_array()
         .expect("findings array")
@@ -389,7 +389,7 @@ fn rule_pack_banned_call_skips_a_constructor_that_hides_an_import() {
     );
 
     assert_eq!(output.code, 0, "stderr: {}", output.stderr);
-    let json = parse_json(&output);
+    let json = crate::common::parse_analysis(&output);
     let matched: Vec<(String, u64, String)> = json["findings"]
         .as_array()
         .expect("findings array")

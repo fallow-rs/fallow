@@ -56,9 +56,9 @@ fn a_deprecated_option_prints_one_warning_and_still_selects_its_findings() {
     );
     let json: serde_json::Value = serde_json::from_str(&output.stdout).expect("json stdout");
     assert!(
-        json["circular_dependencies"]
+        json["findings"]
             .as_array()
-            .is_some_and(|cycles| !cycles.is_empty()),
+            .is_some_and(|rows| rows.iter().any(|row| row["rule"] == "circular-dependency")),
         "{}",
         output.stdout
     );

@@ -618,7 +618,7 @@ fn every_envelope_reports_one_entry_per_directory_for_a_glob_in_two_manifests() 
         let output = run_fallow_combined_in_root(root, args);
         assert_eq!(output.code, 0, "stderr: {}", output.stderr);
 
-        let json = parse_json(&output);
+        let json = crate::common::parse_analysis(&output);
         // Restricted to the glob kind: a bare fixture also reports environment
         // and unconfigured-detector kinds, which carry no pattern and say
         // nothing about per-directory deduplication.
@@ -679,7 +679,7 @@ fn a_dotted_glob_declared_once_reports_the_undotted_spelling_everywhere() {
         let output = run_fallow_combined_in_root(root, args);
         assert_eq!(output.code, 0, "stderr: {}", output.stderr);
 
-        let json = parse_json(&output);
+        let json = crate::common::parse_analysis(&output);
         // Only the glob diagnostics are the subject here. A bare fixture also
         // reports environment and unconfigured-detector kinds, which carry no
         // pattern and are a separate channel.

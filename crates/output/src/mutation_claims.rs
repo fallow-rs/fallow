@@ -80,14 +80,7 @@ pub struct MutationClaimsInput {
     pub claims: Vec<MutationClaimInput>,
 }
 
-/// Version singleton for the verdicts of a claim document.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub enum MutationClaimsSchemaVersion {
-    /// The first version.
-    #[serde(rename = "1")]
-    V1,
-}
+crate::wire::report_version!(MutationClaimsSchemaVersion);
 
 /// The verdict of one claim. The first rule that matches decides, in this
 /// order.

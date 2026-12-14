@@ -36,6 +36,7 @@ fn audit_with_gate(root: &Path, gate: AuditGate) -> Value {
     };
     run_audit(&options)
         .and_then(serialize_audit_programmatic_json)
+        .map(crate::common::analysis)
         .expect("run the programmatic audit")
 }
 
@@ -254,7 +255,9 @@ fn the_typed_output_keeps_the_base_snapshot() {
     };
     let output = run_audit(&options).expect("run the programmatic audit");
     assert!(output.base_snapshot.is_some());
-    let report = serialize_audit_programmatic_json(output).expect("serialize the audit");
+    let report = serialize_audit_programmatic_json(output)
+        .map(crate::common::analysis)
+        .expect("serialize the audit");
 
     let stale = report["dead_code"]["stale_suppressions"]
         .as_array()

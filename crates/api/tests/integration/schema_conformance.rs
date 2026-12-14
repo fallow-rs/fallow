@@ -399,18 +399,8 @@ fn architecture_document_conforms_as_architecture() {
     EnvelopeSchema::load().assert_conforms("architecture", &json);
 }
 
-/// The programmatic trace serializers are a separate, un-enveloped contract:
-/// they emit no `kind` and are not a `FallowOutput` oneOf branch, so they are
-/// out of the published-envelope schema by design. This is distinct from the
-/// CLI `fallow trace <file:symbol>` surface, which IS a published
-/// `kind: "trace"` envelope (`SymbolChainTrace`, validated end-to-end in
-/// `crates/cli/tests/integration/schema_conformance.rs`). Decision (plan-028 follow-up,
-/// resolved): keep the api programmatic trace shapes programmatic-only; do NOT
-/// give them a root `kind` (that would be a wire change breaking the MCP trace
-/// tools). This guard fails loudly if a serializer ever grows a root `kind`, so
-/// the distinction cannot erode silently.
 #[test]
-fn trace_family_is_not_a_published_envelope() {
+fn programmatic_export_trace_has_a_report_header() {
     let project = small_project();
     let out = run_trace_export(&TraceExportOptions {
         analysis: analysis_at(project.path()),
@@ -420,9 +410,10 @@ fn trace_family_is_not_a_published_envelope() {
     .expect("trace export runs");
     let json = serialize_trace_export_programmatic_json(out).expect("serialize trace export");
 
-    assert!(
-        json.get("kind").is_none(),
-        "programmatic trace output must stay un-enveloped (no root kind); if this \
-         changes, schematize the trace shapes in docs/output-schema.json first. Got: {json}"
+    assert_eq!(json["kind"], "trace");
+    assert_eq!(json["schema_version"], 1);
+    assert_eq!(
+        json["protocol_version"],
+        fallow_output::wire::REPORT_PROTOCOL_VERSION
     );
 }

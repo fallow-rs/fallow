@@ -687,9 +687,11 @@ mod tests {
         let default_json: serde_json::Value =
             serde_json::from_str(&default_text.text).expect("json");
         assert!(
-            default_json
-                .get("absent_component_props")
-                .is_none_or(|value| value.as_array().is_some_and(Vec::is_empty))
+            default_json["findings"]
+                .as_array()
+                .expect("findings")
+                .iter()
+                .all(|row| row["rule"] != "absent-component-prop")
         );
         let result = run_analyze(
             "unused-binary-on-api-path",
@@ -707,14 +709,15 @@ mod tests {
             panic!("text")
         };
         let json: serde_json::Value = serde_json::from_str(&text.text).expect("json");
-        let findings = json["absent_component_props"]
-            .as_array()
-            .expect("candidate array");
+        let findings = json["findings"].as_array().expect("candidate array");
         assert_eq!(findings.len(), 1, "{json}");
         let finding = &findings[0];
-        assert_eq!(finding["prop_name"], "highlight");
-        assert_eq!(finding["path"], "Card.tsx");
-        assert_eq!(finding["inspected_call_sites"][0]["path"], "App.tsx");
+        assert_eq!(finding["details"]["prop_name"], "highlight");
+        assert_eq!(finding["location"]["path"], "Card.tsx");
+        assert_eq!(
+            finding["details"]["inspected_call_sites"][0]["path"],
+            "App.tsx"
+        );
         assert!(
             finding["finding_id"]
                 .as_str()
@@ -760,7 +763,7 @@ mod tests {
         };
         let json: serde_json::Value = serde_json::from_str(text).expect("json");
         assert_eq!(json["kind"], "dead-code");
-        assert!(json["unused_exports"].is_array());
+        assert!(json["findings"].is_array());
     }
 
     #[tokio::test]
@@ -794,8 +797,9 @@ mod tests {
         };
         let json: serde_json::Value = serde_json::from_str(text).expect("json");
         assert_eq!(json["kind"], "dead-code");
-        assert!(json["circular_dependencies"].is_array());
-        assert_eq!(json["unused_exports"].as_array().map(Vec::len), Some(0));
+        let rows = json["findings"].as_array().expect("findings");
+        assert!(!rows.is_empty());
+        assert!(rows.iter().all(|row| row["rule"] == "circular-dependency"));
     }
 
     fn requested_rule_off_project() -> tempfile::TempDir {

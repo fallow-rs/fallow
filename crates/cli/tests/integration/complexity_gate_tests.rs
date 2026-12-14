@@ -222,7 +222,7 @@ fn default_rules_give_a_blocking_moderate_finding_an_error_annotation() {
     let root = dir.path();
 
     let json = run("audit", root, "json", &[]);
-    let envelope = parse_json(&json);
+    let envelope = crate::common::parse_analysis(&json);
     assert_eq!(json.code, 1, "a default complexity rule fails the audit");
     assert_eq!(envelope["verdict"], "fail");
     let finding = health_finding(&envelope["complexity"]["findings"], CORE);
@@ -234,7 +234,7 @@ fn default_rules_give_a_blocking_moderate_finding_an_error_annotation() {
         annotation_level(&annotations, CORE, "High cyclomatic complexity (moderate)"),
         "error"
     );
-    let sarif = parse_json(&run("audit", root, "sarif", &[]));
+    let sarif = crate::common::parse_analysis(&run("audit", root, "sarif", &[]));
     assert_eq!(
         sarif_level(&sarif, "fallow/high-cyclomatic-complexity", CORE),
         "error"
@@ -247,7 +247,7 @@ fn a_warn_crap_rule_reports_without_failing_the_audit_or_health() {
     let root = dir.path();
 
     let json = run("audit", root, "json", &[]);
-    let envelope = parse_json(&json);
+    let envelope = crate::common::parse_analysis(&json);
     assert_eq!(json.code, 0, "a warn finding does not fail the audit");
     assert_eq!(envelope["verdict"], "warn");
     let finding = health_finding(&envelope["complexity"]["findings"], CORE);
@@ -259,12 +259,12 @@ fn a_warn_crap_rule_reports_without_failing_the_audit_or_health() {
         annotation_level(&annotations, CORE, "High CRAP score"),
         "warning"
     );
-    let sarif = parse_json(&run("audit", root, "sarif", &[]));
+    let sarif = crate::common::parse_analysis(&run("audit", root, "sarif", &[]));
     assert_eq!(
         sarif_level(&sarif, "fallow/high-crap-score", CORE),
         "warning"
     );
-    let issues = parse_json(&run("audit", root, "codeclimate", &[]));
+    let issues = crate::common::parse_analysis(&run("audit", root, "codeclimate", &[]));
     assert_eq!(
         codeclimate_severity(&issues, "fallow/high-crap-score", CORE),
         "minor"
@@ -273,7 +273,7 @@ fn a_warn_crap_rule_reports_without_failing_the_audit_or_health() {
     let health = run("health", root, "json", &[]);
     assert_eq!(health.code, 0, "a warn finding does not fail health");
     assert_eq!(
-        health_finding(&parse_json(&health)["findings"], CORE)["effective_severity"],
+        health_finding(&crate::common::parse_analysis(&health)["findings"], CORE)["effective_severity"],
         "warn"
     );
     let gated = run("health", root, "json", &["--min-severity", "moderate"]);
@@ -289,7 +289,7 @@ fn an_override_lowers_one_directory_while_another_stays_error() {
     let root = dir.path();
 
     let health = run("health", root, "json", &[]);
-    let envelope = parse_json(&health);
+    let envelope = crate::common::parse_analysis(&health);
     assert_eq!(health.code, 1, "the core finding stays blocking");
     assert_eq!(
         health_finding(&envelope["findings"], CORE)["effective_severity"],
@@ -322,7 +322,7 @@ fn an_override_lowers_one_directory_while_another_stays_error() {
 fn the_most_severe_contributing_rule_wins() {
     let dir = project(MIXED, &[(CORE, RISKY)]);
     let health = run("health", dir.path(), "json", &[]);
-    let envelope = parse_json(&health);
+    let envelope = crate::common::parse_analysis(&health);
     let finding = health_finding(&envelope["findings"], CORE);
 
     assert_eq!(finding["exceeded"], "cyclomatic_crap");
@@ -334,7 +334,7 @@ fn the_most_severe_contributing_rule_wins() {
 fn off_on_every_contributing_kind_drops_the_finding() {
     let dir = project(ALL_OFF, &[(CORE, RISKY)]);
     let health = run("health", dir.path(), "json", &[]);
-    let envelope = parse_json(&health);
+    let envelope = crate::common::parse_analysis(&health);
 
     assert_eq!(health.code, 0);
     assert_eq!(
@@ -377,7 +377,7 @@ fn saved_audit_reports_match_the_direct_run() {
 fn saved_json_without_the_field_keeps_the_band_levels() {
     let dir = project(DEFAULT_RULES, &[(CORE, BRANCHY)]);
     let root = dir.path();
-    let mut envelope = parse_json(&run("health", root, "json", &[]));
+    let mut envelope = crate::common::parse_analysis(&run("health", root, "json", &[]));
     for finding in envelope["findings"].as_array_mut().expect("findings") {
         finding
             .as_object_mut()
@@ -393,7 +393,7 @@ fn saved_json_without_the_field_keeps_the_band_levels() {
         annotation_level(&annotations, CORE, "High cyclomatic complexity (moderate)"),
         "warning"
     );
-    let sarif = parse_json(&report_from(root, &saved, "sarif"));
+    let sarif = crate::common::parse_analysis(&report_from(root, &saved, "sarif"));
     assert_eq!(
         sarif_level(&sarif, "fallow/high-cyclomatic-complexity", CORE),
         "note"

@@ -672,10 +672,12 @@ fn dead_code_json_carries_every_finding_regardless_of_top() {
         serde_json::from_str(&limited.stdout).expect("dead-code --top JSON should parse");
 
     assert!(
-        full_json["unused_exports"]
+        full_json["findings"]
             .as_array()
-            .expect("unused_exports should be an array")
-            .len()
+            .expect("findings should be an array")
+            .iter()
+            .filter(|row| row["rule"] == "unused-export")
+            .count()
             > 1,
         "fixture must report more than one unused export for --top to be able to truncate"
     );

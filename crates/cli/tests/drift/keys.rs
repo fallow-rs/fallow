@@ -499,8 +499,10 @@ pub fn mcp_result_envelope(result: &Value) -> Value {
     let text = result["content"][0]["text"]
         .as_str()
         .unwrap_or_else(|| panic!("MCP result has no text content: {result}"));
-    serde_json::from_str(text)
-        .unwrap_or_else(|err| panic!("MCP result text is not JSON ({err}): {text}"))
+    serde_json::from_str(text).map_or_else(
+        |err| panic!("MCP result text is not JSON ({err}): {text}"),
+        crate::common::analysis,
+    )
 }
 
 /// Render a key set, one key per line, for a failure message.

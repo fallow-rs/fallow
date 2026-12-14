@@ -107,7 +107,7 @@ fn security_json(root: &Path) -> (String, Vec<serde_json::Value>) {
         &["--no-cache", "--format", "json", "--quiet"],
     );
     assert_eq!(output.code, 0, "stderr: {}", output.stderr);
-    let findings = parse_json(&output)["security_findings"]
+    let findings = crate::common::parse_analysis(&output)["security_findings"]
         .as_array()
         .expect("findings array")
         .clone();
@@ -282,7 +282,7 @@ fn suppression_in_shared_module_keeps_the_blind_spot_count() {
             project.path(),
             &["--no-cache", "--format", "json", "--quiet"],
         );
-        let json = parse_json(&output);
+        let json = crate::common::parse_analysis(&output);
         (
             json["security_findings"]
                 .as_array()
@@ -327,7 +327,7 @@ fn shared_module_suppression_without_a_runnable_secret_is_stale() {
         project.path(),
         &["--no-cache", "--format", "json", "--quiet"],
     );
-    let stale = parse_json(&output)["stale_suppressions"].clone();
+    let stale = crate::common::parse_analysis(&output)["stale_suppressions"].clone();
     // The client file never runs `key()`, so the marker hides no candidate.
     assert!(
         stale
@@ -367,6 +367,6 @@ fn shared_module_suppression_with_a_self_import_terminates() {
         &["--no-cache", "--format", "json", "--quiet"],
     );
     assert_eq!(output.code, 0, "stderr: {}", output.stderr);
-    let findings = parse_json(&output)["security_findings"].clone();
+    let findings = crate::common::parse_analysis(&output)["security_findings"].clone();
     assert_eq!(findings, serde_json::json!([]), "findings: {findings}");
 }

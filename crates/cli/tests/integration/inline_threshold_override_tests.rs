@@ -6,7 +6,7 @@
     reason = "tests use unwrap and expect to keep fixture setup concise"
 )]
 
-use crate::common::{parse_json, run_fallow_in_root};
+use crate::common::run_fallow_in_root;
 use std::path::Path;
 use tempfile::tempdir;
 
@@ -47,7 +47,7 @@ fn health(root: &Path, extra: &[&str]) -> (i32, serde_json::Value, String) {
     args.extend_from_slice(extra);
     args.extend_from_slice(&["--format", "json", "--quiet"]);
     let output = run_fallow_in_root("health", root, &args);
-    let json = parse_json(&output);
+    let json = crate::common::parse_analysis(&output);
     (output.code, json, output.stdout)
 }
 
@@ -353,7 +353,7 @@ fn comment_sets_the_crap_ceiling() {
         "--quiet",
     ];
     let output = run_fallow_in_root("health", dir.path(), &args);
-    let json = parse_json(&output);
+    let json = crate::common::parse_analysis(&output);
     assert_eq!(output.code, 0, "{}", output.stdout);
     let rows = inline_rows(&json);
     let crap_row = rows
@@ -370,7 +370,7 @@ fn comment_sets_the_crap_ceiling() {
     let lowered = source.replace("maxCrap=100", "maxCrap=40");
     write_project(dir.path(), "{}", &lowered);
     let output = run_fallow_in_root("health", dir.path(), &args);
-    let json = parse_json(&output);
+    let json = crate::common::parse_analysis(&output);
     assert_eq!(output.code, 1, "{}", output.stdout);
     assert_eq!(
         json["findings"][0]["override_comment_line"], 1,

@@ -96,7 +96,7 @@ fn save_json(root: &Path, extra: &[&str], out: &Path) -> Value {
     args.extend_from_slice(extra);
     let output = run_ok(&args);
     std::fs::write(out, &output.stdout).expect("write saved report");
-    parse_json(&output)
+    crate::common::parse_analysis(&output)
 }
 
 /// Render a saved report. `--quiet` is not passed unless `extra` holds it,

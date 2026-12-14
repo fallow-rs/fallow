@@ -1,0 +1,135 @@
+//! Public report protocol and saved render parity.
+
+use crate::common::{fixture_path, parse_json, run_fallow, run_fallow_raw};
+use serde_json::Value;
+
+fn finding_ids(report: &Value, command: &str, grouped: bool) -> Vec<Value> {
+    let mut ids = Vec::new();
+    let rows = if grouped {
+        report["groups"]
+            .as_array()
+            .expect("groups")
+            .iter()
+            .collect::<Vec<_>>()
+    } else {
+        vec![report]
+    };
+    for section in rows {
+        for row in section["findings"].as_array().expect("findings") {
+            for key in ["rule", "finding_id", "severity"] {
+                assert!(
+                    row[key].as_str().is_some_and(|s| !s.is_empty()),
+                    "{command} {key}"
+                );
+            }
+            assert!(row["location"]["path"].is_string());
+            assert!(row["details"].is_object());
+            assert!(row["actions"].is_array());
+            ids.push(row["finding_id"].clone());
+        }
+    }
+    ids.sort_by(|a, b| a.as_str().cmp(&b.as_str()));
+    ids.dedup();
+    ids
+}
+
+#[test]
+fn report_protocol_preserves_findings_and_saved_rendering() {
+    let dir = tempfile::tempdir().expect("report directory");
+    let path = dir.path().join("report.json");
+    for (command, project) in [
+        ("dead-code", "basic-project"),
+        ("architecture", "boundary-violations"),
+        ("dupes", "duplicate-code"),
+        ("health", "complexity-project"),
+    ] {
+        let root = fixture_path(project);
+        let mut ungrouped = Vec::new();
+        for grouped in [false, true] {
+            let mut args = vec!["--format", "json", "--quiet"];
+            if grouped {
+                args.extend(["--group-by", "directory"]);
+            }
+            let run = run_fallow(command, project, &args);
+            assert!(run.code <= 1, "{command}: {}", run.stderr);
+            let report = parse_json(&run);
+            assert_eq!(
+                report["protocol_version"],
+                fallow_output::wire::REPORT_PROTOCOL_VERSION
+            );
+            assert_eq!(report["schema_version"], 1);
+            assert_eq!(
+                report["type_aware"],
+                serde_json::json!({"enabled":false,"version":null})
+            );
+            for key in [
+                "unused_files",
+                "unused_exports",
+                "clone_groups",
+                "unused_load_data_keys_global_abstain",
+            ] {
+                assert!(report.get(key).is_none(), "{key}");
+            }
+            let ids = finding_ids(&report, command, grouped);
+            if grouped {
+                assert_eq!(ids, ungrouped, "{command}");
+            } else {
+                assert_eq!(
+                    report["summary"]["by_rule"]
+                        .as_object()
+                        .expect("counts")
+                        .values()
+                        .filter_map(Value::as_u64)
+                        .sum::<u64>(),
+                    ids.len() as u64
+                );
+                ungrouped = ids;
+            }
+            std::fs::write(&path, &run.stdout).expect("save report");
+            args[1] = "codeclimate";
+            let live = run_fallow(command, project, &args);
+            let saved = run_fallow_raw(&[
+                "report",
+                "--from",
+                path.to_str().expect("path"),
+                "--root",
+                root.to_str().expect("root"),
+                "--format",
+                "codeclimate",
+                "--quiet",
+            ]);
+            assert_eq!(saved.code, 0, "{command}: {}", saved.stderr);
+            assert_eq!(
+                parse_json(&saved),
+                parse_json(&live),
+                "{command}, grouped={grouped}"
+            );
+        }
+    }
+}
+
+#[test]
+fn combined_report_cannot_lose_findings_through_legacy_fallback() {
+    let output =
+        crate::common::run_fallow_combined("basic-project", &["--format", "json", "--quiet"]);
+    let report = parse_json(&output);
+    assert!(
+        report["dead_code"]["findings"]
+            .as_array()
+            .is_some_and(|rows| !rows.is_empty())
+    );
+    assert!(report["architecture"]["findings"].is_array());
+    assert!(report.get("check").is_none());
+    let mut missing_header = report.clone();
+    let root = missing_header.as_object_mut().expect("combined report");
+    root.remove("protocol_version");
+    root.remove("summary");
+    root.remove("type_aware");
+    assert!(fallow_output::wire::read_report(&mut missing_header).is_err());
+    let mut missing_section = report;
+    missing_section
+        .as_object_mut()
+        .expect("combined report")
+        .remove("dead_code");
+    assert!(fallow_output::wire::read_report(&mut missing_section).is_err());
+}

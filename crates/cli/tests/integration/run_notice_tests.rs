@@ -105,7 +105,7 @@ fn inert_dupes_baseline_note_is_quiet_in_json() {
 }
 
 #[test]
-fn audit_json_has_root_workspace_diagnostics_only_when_not_empty() {
+fn audit_json_lists_analysis_and_environment_diagnostics_at_the_root() {
     let tmp = audited_project();
     let root = root_arg(&tmp);
     let args = [
@@ -114,10 +114,14 @@ fn audit_json_has_root_workspace_diagnostics_only_when_not_empty() {
 
     let clean = parse_json(&run_fallow_raw_with_env(&args, &[]));
     assert!(
-        clean.get("workspace_diagnostics").is_none(),
-        "a run without a notice has no root member: {clean:#}"
+        notices(&clean["workspace_diagnostics"], "env-value-ignored").is_empty(),
+        "a valid environment has no ignored value: {clean:#}"
     );
 
+    assert_eq!(
+        notices(&clean["workspace_diagnostics"], "node-modules-missing").len(),
+        1
+    );
     let noticed = parse_json(&run_fallow_raw_with_env(
         &args,
         &[("FALLOW_PRODUCTION", "maybe")],

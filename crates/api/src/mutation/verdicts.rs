@@ -403,7 +403,7 @@ mod tests {
             }
         }
         MutationReport {
-            schema_version: MutationSchemaVersion::V2,
+            schema_version: MutationSchemaVersion::V1,
             version: ToolVersion("0.0.0".to_owned()),
             elapsed_ms: ElapsedMs(0),
             completion: MutationCompletion::from_reasons(Vec::new()),

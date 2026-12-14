@@ -4,7 +4,7 @@
     reason = "tests and benches use unwrap and expect to keep fixture setup concise"
 )]
 
-use crate::common::{git, parse_json, run_fallow_raw};
+use crate::common::{git, run_fallow_raw};
 use std::fs;
 use tempfile::TempDir;
 
@@ -222,7 +222,7 @@ fn check_changed_since_keeps_added_file_findings() {
 
     assert_eq!(output.code, 1, "check should fail on added-file issues");
 
-    let json = parse_json(&output);
+    let json = crate::common::parse_analysis(&output);
     let unused_files = collect_paths(&json["unused_files"]);
 
     assert!(
@@ -256,7 +256,7 @@ fn check_changed_since_keeps_dirty_modified_file_type_findings() {
         "check should fail on dirty changed-file issues"
     );
 
-    let json = parse_json(&output);
+    let json = crate::common::parse_analysis(&output);
     let unused_types = json["unused_types"]
         .as_array()
         .expect("unused_types should be an array");
@@ -291,7 +291,7 @@ fn check_changed_since_keeps_staged_added_file_type_findings() {
         "check should fail on staged added-file issues"
     );
 
-    let json = parse_json(&output);
+    let json = crate::common::parse_analysis(&output);
     let unused_types = json["unused_types"]
         .as_array()
         .expect("unused_types should be an array");
@@ -326,7 +326,7 @@ fn check_changed_since_keeps_untracked_added_file_type_findings() {
         "check should fail on untracked added-file issues"
     );
 
-    let json = parse_json(&output);
+    let json = crate::common::parse_analysis(&output);
     let unused_types = json["unused_types"]
         .as_array()
         .expect("unused_types should be an array");
@@ -358,7 +358,7 @@ fn dupes_changed_since_keeps_groups_with_added_file_instances() {
 
     assert_eq!(output.code, 0, "dupes should exit 0 without a threshold");
 
-    let json = parse_json(&output);
+    let json = crate::common::parse_analysis(&output);
     let clone_groups = json["clone_groups"]
         .as_array()
         .expect("clone_groups should be an array");
@@ -405,7 +405,7 @@ fn combined_changed_since_keeps_added_file_findings() {
         output.code
     );
 
-    let json = parse_json(&output);
+    let json = crate::common::parse_analysis(&output);
     let unused_files = collect_paths(&json["check"]["unused_files"]);
     let clone_groups = json["dupes"]["clone_groups"]
         .as_array()

@@ -12,38 +12,9 @@ use fallow_types::workspace::WorkspaceDiagnostic;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 /// Current `fallow security --format json` schema version.
-pub const SECURITY_SCHEMA_VERSION: u32 = 8;
+pub const SECURITY_SCHEMA_VERSION: u32 = 1;
 
-/// The `fallow security --format json` schema version. Independently versioned
-/// from the main contract, mirroring `ImpactReportSchemaVersion`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub enum SecuritySchemaVersion {
-    /// First release of the `fallow security --format json` shape.
-    #[serde(rename = "1")]
-    V1,
-    /// Adds per-finding `severity` for verification-priority tiering.
-    #[serde(rename = "2")]
-    V2,
-    /// Adds version, elapsed time, explain metadata, and safe config metadata.
-    #[serde(rename = "3")]
-    V3,
-    /// Adds bounded diagnostics for unresolved callee blind spots.
-    #[serde(rename = "4")]
-    V4,
-    /// Adds summary metadata to security summary JSON.
-    #[serde(rename = "5")]
-    V5,
-    /// Adds `candidate.sink.url_shape` for URL-shaped security candidates.
-    #[serde(rename = "6")]
-    V6,
-    /// Adds the server-only-import category on client-server-leak findings.
-    #[serde(rename = "7")]
-    V7,
-    /// Expands the required semantic omission reason-code enum.
-    #[serde(rename = "8")]
-    V8,
-}
+crate::wire::report_version!(SecuritySchemaVersion);
 
 /// Gate verdict on the wire. `fail` is the CI-state token; human output renders
 /// it as "REVIEW REQUIRED" because these stay unverified candidates, never
@@ -335,7 +306,7 @@ pub fn validate_saved_security_envelope(value: &serde_json::Value) -> Result<(),
     let version = raw_version.parse::<u32>().map_err(|_| {
         format!("saved security envelope has invalid schema version `{raw_version}`")
     })?;
-    let current = SECURITY_SCHEMA_VERSION;
+    let current = crate::wire::render_version("security");
     if version == 0 || version > current {
         return Err(format!(
             "unsupported saved security schema version {version}; this Fallow version supports versions 1 through {current}"
@@ -499,7 +470,7 @@ where
     Config: Serialize,
     Gate: Serialize,
 {
-    let mut value = serialize_named_json_output(output, "security")?;
+    let mut value = crate::root_envelopes::render_model(output, "security")?;
     attach_telemetry_meta(&mut value, analysis_run_id);
     Ok(value)
 }
@@ -629,14 +600,7 @@ pub struct SecurityRuntimeStateCounts {
     pub not_collected: usize,
 }
 
-/// The `fallow security survivors --format json` schema version.
-#[derive(Debug, Clone, Copy, Serialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub enum SecuritySurvivorsSchemaVersion {
-    /// Adds `summary.unverdicted` for incomplete verdict files.
-    #[serde(rename = "2")]
-    V2,
-}
+crate::wire::report_version!(SecuritySurvivorsSchemaVersion);
 
 /// Verifier verdict status accepted by `fallow security survivors`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
@@ -750,14 +714,7 @@ pub struct SecuritySurvivor {
     pub candidate: SecurityFinding,
 }
 
-/// The `fallow security blind-spots --format json` schema version.
-#[derive(Debug, Clone, Copy, Serialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub enum SecurityBlindSpotsSchemaVersion {
-    /// Initial blind-spot grouping output contract.
-    #[serde(rename = "1")]
-    V1,
-}
+crate::wire::report_version!(SecurityBlindSpotsSchemaVersion);
 
 /// The `fallow security blind-spots --format json` envelope.
 #[derive(Debug, Clone, Serialize)]
@@ -851,7 +808,7 @@ mod tests {
         let output = SecurityOutput {
             gate_outcomes: None,
             request_outcomes: None,
-            schema_version: SecuritySchemaVersion::V8,
+            schema_version: SecuritySchemaVersion::V1,
             version: ToolVersion("test".to_string()),
             elapsed_ms: ElapsedMs(12),
             config: json!({"rules": {}}),
@@ -873,7 +830,7 @@ mod tests {
             .expect("security summary should serialize");
 
         assert_eq!(value["kind"], "security");
-        assert_eq!(value["schema_version"], "8");
+        assert_eq!(value["schema_version"], 1);
         assert_eq!(value["summary"]["security_findings"], 0);
         assert_eq!(value["summary"]["unresolved_edge_files"], 2);
         assert_eq!(value["summary"]["unresolved_callee_sites"], 3);

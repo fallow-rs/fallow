@@ -1,0 +1,686 @@
+//! The public JSON boundary. Live renderers use the same analysis model as
+//! saved reports. Apply the projection after attribution and path rewriting.
+
+use std::collections::BTreeMap;
+
+use fallow_types::identity::fnv1a64_parts;
+use fallow_types::issue_meta::{issue_meta_by_code, result_issue_metas};
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value, json};
+
+pub use fallow_report_protocol::REPORT_PROTOCOL_VERSION;
+
+// Separate schema names let each envelope evolve independently.
+macro_rules! report_version {
+    ($name:ident) => {
+        #[doc = "Integer schema version of this report."]
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+        #[serde(try_from = "u32", into = "u32")]
+        #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+        pub enum $name {
+            /// The first schema of the unified report protocol.
+            V1,
+        }
+        impl From<$name> for u32 {
+            fn from(version: $name) -> Self {
+                match version {
+                    $name::V1 => 1,
+                }
+            }
+        }
+        impl TryFrom<u32> for $name {
+            type Error = &'static str;
+
+            fn try_from(value: u32) -> Result<Self, Self::Error> {
+                match value {
+                    1 => Ok(Self::V1),
+                    _ => Err("unsupported schema version"),
+                }
+            }
+        }
+    };
+}
+pub(crate) use report_version;
+
+type Object = Map<String, Value>;
+type Counts = BTreeMap<String, usize>;
+
+/// A source anchor. A project-wide finding can name the project root.
+#[derive(Serialize, Deserialize)]
+struct Location {
+    path: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    line: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    col: Option<u64>,
+}
+
+/// The rule identifies the type of the details object. Audit classification
+/// stays in details, separate from optional change attribution.
+#[derive(Serialize, Deserialize)]
+struct ReportRow {
+    rule: String,
+    finding_id: String,
+    severity: String,
+    location: Location,
+    actions: Vec<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    attribution: Option<Object>,
+    details: Object,
+}
+
+fn anchor(row: &Value) -> Location {
+    let site = [
+        "/instances/0",
+        "/locations/0",
+        "/edges/0",
+        "/import_sites/0",
+        "/declarations/0",
+        "/imported_from/0",
+        "/used_in/0",
+        "/hops/0",
+        "/chain/hops/0",
+    ]
+    .into_iter()
+    .find_map(|key| row.pointer(key))
+    .unwrap_or(row);
+    let path = [
+        "path",
+        "file",
+        "package_json",
+        "package_json_path",
+        "source",
+        "from",
+        "manifest",
+        "from_path",
+    ]
+    .into_iter()
+    .find_map(|key| site[key].as_str().or_else(|| row[key].as_str()))
+    .or_else(|| row.pointer("/files/0")?.as_str())
+    .or_else(|| site.as_str())
+    .unwrap_or(".");
+    Location {
+        path: path.to_owned(),
+        line: site["line"]
+            .as_u64()
+            .or_else(|| site["start_line"].as_u64()),
+        col: site["col"].as_u64().or_else(|| site["start_col"].as_u64()),
+    }
+}
+
+fn finding(rule: &str, row: Value) -> Value {
+    let location = anchor(&row);
+    let Value::Object(mut details) = row else {
+        return row;
+    };
+    let severity = ["effective_severity", "severity"]
+        .into_iter()
+        .find_map(|key| details.get(key)?.as_str())
+        .unwrap_or("warn")
+        .to_owned();
+    let actions = match details.remove("actions") {
+        Some(Value::Array(actions)) => actions,
+        _ => Vec::new(),
+    };
+    let finding_id = details
+        .remove("finding_id")
+        .or_else(|| details.get("fingerprint").cloned())
+        .and_then(|id| id.as_str().filter(|s| !s.is_empty()).map(str::to_owned))
+        .unwrap_or_else(|| {
+            let name = [
+                "name",
+                "symbol",
+                "value",
+                "export_name",
+                "dependency",
+                "prop",
+                "prop_name",
+            ]
+            .into_iter()
+            .find_map(|key| details.get(key)?.as_str())
+            .unwrap_or_default();
+            let hash = fnv1a64_parts(&[
+                rule,
+                &location.path,
+                name,
+                &location.line.unwrap_or_default().to_string(),
+                &location.col.unwrap_or_default().to_string(),
+            ]);
+            format!("f1:{rule}:{hash}")
+        });
+    json!(ReportRow {
+        rule: rule.to_owned(),
+        finding_id,
+        severity,
+        location,
+        actions,
+        attribution: None,
+        details
+    })
+}
+
+fn rule_for<'a>(default: &'a str, row: &'a Value) -> &'a str {
+    match default {
+        "security" if row["kind"] == "client-server-leak" => "security-client-server-leak",
+        "security" => "security-sink",
+        "styling" => row["code"].as_str().unwrap_or(default),
+        "stale-suppression" if row["missing_reason"] == true => "missing-suppression-reason",
+        "complexity" if row["name"] == "<file>" => "file-lines",
+        _ => default,
+    }
+}
+
+const HEALTH: &[(&str, &str)] = &[
+    ("findings", "complexity"),
+    ("styling_findings", "styling"),
+    ("prop_drilling_chains", "prop-drilling"),
+];
+const DUPES: &[(&str, &str)] = &[
+    ("clone_groups", "code-duplication"),
+    ("stale_suppressions", "stale-suppression"),
+];
+const SECURITY: &[(&str, &str)] = &[("security_findings", "security")];
+
+fn families(kind: &str) -> impl Iterator<Item = (&'static str, &'static str)> {
+    let extra = match kind {
+        "health" => HEALTH,
+        "dupes" => DUPES,
+        "security" => SECURITY,
+        _ => &[],
+    };
+    let check = matches!(
+        kind,
+        "dead-code" | "architecture" | "dead-code-grouped" | "architecture-grouped"
+    );
+    result_issue_metas()
+        .filter(move |_| check)
+        .map(|meta| (meta.result_key, meta.code))
+        .chain(extra.iter().copied())
+}
+
+fn rename(map: &mut Object, from: &str, to: &str) {
+    if let Some(value) = map.shift_remove(from) {
+        map.insert(to.to_owned(), value);
+    }
+}
+
+fn move_abstention(body: &mut Object) {
+    if let Some(value) = body.remove("unused_load_data_keys_global_abstain") {
+        body.entry("_meta").or_insert_with(|| json!({}))["unused_load_data_keys_global_abstain"] =
+            value;
+    }
+}
+
+fn project_rows(body: &mut Object, kind: &str, counts: &mut Counts) {
+    let mut findings = Vec::new();
+    for (key, default) in families(kind) {
+        if let Some(Value::Array(rows)) = body.shift_remove(key) {
+            for row in rows {
+                let rule = rule_for(default, &row).to_owned();
+                *counts.entry(rule.clone()).or_default() += 1;
+                findings.push(finding(&rule, row));
+            }
+        }
+    }
+    move_abstention(body);
+    body.insert("findings".into(), Value::Array(findings));
+}
+
+fn project_section(body: &mut Object, kind: &str) -> Counts {
+    let mut counts = Counts::new();
+    let grouped = kind.ends_with("-grouped");
+    if grouped {
+        move_abstention(body);
+    } else {
+        project_rows(body, kind, &mut counts);
+    }
+    if let Some(Value::Array(groups)) = body.get_mut("groups") {
+        for group in groups.iter_mut().filter_map(Value::as_object_mut) {
+            let mut local = Counts::new();
+            project_rows(group, kind, &mut local);
+            if grouped {
+                for (rule, n) in local {
+                    *counts.entry(rule).or_default() += n;
+                }
+            }
+        }
+    }
+    if kind == "health"
+        && let Some(summary) = body.get_mut("summary").and_then(Value::as_object_mut)
+        && let Some(value) = summary.remove("baseline_staleness")
+    {
+        body.insert("baseline_staleness".into(), value);
+    }
+    body.entry("summary").or_insert_with(|| json!({}))["by_rule"] = json!(counts);
+    counts
+}
+
+const SECTIONS: &[(&str, &str)] = &[
+    ("dead_code", "dead-code"),
+    ("architecture", "architecture"),
+    ("dupes", "dupes"),
+    ("health", "health"),
+];
+
+// A combined run selects both families in one analysis. Keep the aggregate
+// gate and baseline on that run, and separate its rows for consumers.
+fn split_architecture(root: &mut Object) {
+    if root.contains_key("architecture") {
+        return;
+    }
+    let Some(check) = root.get_mut("dead_code").and_then(Value::as_object_mut) else {
+        return;
+    };
+    let mut section = Object::new();
+    for meta in result_issue_metas().filter(|m| {
+        issue_meta_by_code(m.code)
+            .and_then(|kind| kind.architecture_flag())
+            .is_some()
+    }) {
+        if let Some(rows) = check.shift_remove(meta.result_key) {
+            section.insert(meta.result_key.into(), rows);
+        }
+    }
+    root.insert("architecture".into(), Value::Object(section));
+}
+
+fn project_sections(root: &mut Object) {
+    rename(root, "check", "dead_code");
+    rename(root, "duplication", "dupes");
+    rename(root, "complexity", "health");
+    if let Some(meta) = root.get_mut("_meta").and_then(Value::as_object_mut) {
+        rename(meta, "check", "dead_code");
+    }
+    split_architecture(root);
+    let mut totals = Counts::new();
+    for &(key, kind) in SECTIONS {
+        let Some(section) = root.get_mut(key).and_then(Value::as_object_mut) else {
+            continue;
+        };
+        section.shift_insert(0, "schema_version".into(), json!(1));
+        for (rule, count) in project_section(section, kind) {
+            *totals.entry(rule).or_default() += count;
+        }
+        let baseline = section.remove("baseline_staleness");
+        let diagnostics = section.remove("workspace_diagnostics");
+        if let Some(value) = baseline {
+            root.entry("baseline_staleness")
+                .or_insert_with(|| json!({}))[key] = value;
+        }
+        if let Some(Value::Array(entries)) = diagnostics
+            && let Value::Array(all) = root
+                .entry("workspace_diagnostics")
+                .or_insert_with(|| json!([]))
+        {
+            for entry in entries {
+                if !all.contains(&entry) {
+                    all.push(entry);
+                }
+            }
+        }
+    }
+    root.entry("summary").or_insert_with(|| json!({}))["by_rule"] = json!(totals);
+}
+
+/// Convert a complete render model into a Fallow JSON report.
+#[must_use]
+pub fn into_report(mut value: Value) -> Value {
+    let Some(root) = value.as_object_mut() else {
+        return value;
+    };
+    if root.contains_key("protocol_version") {
+        return value;
+    }
+    let offset = usize::from(root.contains_key("kind"));
+    root.shift_insert(
+        offset,
+        "protocol_version".into(),
+        json!(REPORT_PROTOCOL_VERSION),
+    );
+    root.shift_insert(offset + 1, "schema_version".into(), json!(1));
+    let kind = root
+        .get("kind")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_owned();
+    match kind.as_str() {
+        "combined" | "audit" | "audit-brief" => project_sections(root),
+        "security" if !root.contains_key("security_findings") => {}
+        "dead-code"
+        | "architecture"
+        | "dead-code-grouped"
+        | "architecture-grouped"
+        | "health"
+        | "dupes"
+        | "security" => {
+            project_section(root, &kind);
+        }
+        _ => {}
+    }
+    let meta = root.get("_meta");
+    let semantic = meta
+        .and_then(|m| {
+            ["/type_aware", "/dead_code/type_aware", "/health/type_aware"]
+                .into_iter()
+                .find_map(|p| m.pointer(p))
+        })
+        .filter(|v| v.is_object());
+    let version = semantic.and_then(|s| {
+        s.get("backend_version")
+            .or_else(|| s.get("sidecar_version"))
+    });
+    let status = json!({"enabled":semantic.is_some(),"version":version});
+    root.entry("type_aware").or_insert(status);
+    value
+}
+
+/// The last schema versions that used the render model directly.
+#[must_use]
+pub fn render_version(kind: &str) -> u32 {
+    match kind {
+        "dead-code" | "dead-code-grouped" => 13,
+        "architecture" | "architecture-grouped" => 4,
+        "dupes" => 10,
+        "health" => 14,
+        "combined" => 16,
+        "audit" => 15,
+        "security" => 8,
+        _ => 1,
+    }
+}
+
+fn restore_rows(body: &mut Object, kind: &str) -> Result<Counts, String> {
+    let Some(Value::Array(rows)) = body.shift_remove("findings") else {
+        return Err(format!("saved {kind} report requires a findings array"));
+    };
+    let mut counts = Counts::new();
+    for (key, _) in families(kind) {
+        if body.contains_key(key) {
+            return Err(format!("unexpected legacy array {key}"));
+        }
+        body.insert(key.into(), json!([]));
+    }
+    for value in rows {
+        let ReportRow {
+            rule,
+            finding_id,
+            severity,
+            location,
+            actions,
+            mut details,
+            ..
+        } = serde_json::from_value(value).map_err(|e| format!("invalid {kind} finding: {e}"))?;
+        if finding_id.is_empty() || severity.is_empty() || location.path.is_empty() {
+            return Err(format!("incomplete finding for {rule}"));
+        }
+        let row = Value::Object(details);
+        let Some((key, _)) = families(kind).find(|(_, code)| rule_for(code, &row) == rule) else {
+            return Err(format!(
+                "unsupported {kind} rule {rule}. Use the Fallow version that wrote the report."
+            ));
+        };
+        let Value::Object(fields) = row else {
+            return Err("invalid finding details".into());
+        };
+        details = fields;
+        if !matches!(kind, "dupes" | "health") {
+            details.insert("finding_id".into(), Value::String(finding_id));
+        }
+        details.insert("actions".into(), Value::Array(actions));
+        if let Some(Value::Array(items)) = body.get_mut(key) {
+            items.push(Value::Object(details));
+        }
+        *counts.entry(rule).or_default() += 1;
+    }
+    Ok(counts)
+}
+
+fn restore_abstention(body: &mut Object) {
+    if let Some(meta) = body.get_mut("_meta").and_then(Value::as_object_mut)
+        && let Some(flag) = meta.remove("unused_load_data_keys_global_abstain")
+    {
+        body.insert("unused_load_data_keys_global_abstain".into(), flag);
+    }
+}
+
+fn restore_section(body: &mut Object, kind: &str) -> Result<Counts, String> {
+    if body.get("schema_version") != Some(&json!(1)) {
+        return Err(format!(
+            "unsupported {kind} schema version. Use the Fallow version that wrote the report."
+        ));
+    }
+    let version = render_version(kind);
+    body.insert(
+        "schema_version".into(),
+        if kind == "security" {
+            json!(version.to_string())
+        } else {
+            json!(version)
+        },
+    );
+    let grouped = kind.ends_with("-grouped");
+    let mut counts = if grouped {
+        Counts::new()
+    } else {
+        restore_rows(body, kind)?
+    };
+    if let Some(Value::Array(groups)) = body.get_mut("groups") {
+        for group in groups {
+            let group = group.as_object_mut().ok_or("invalid report group")?;
+            let group_counts = restore_rows(group, kind)?;
+            restore_abstention(group);
+            if grouped {
+                for (rule, n) in group_counts {
+                    *counts.entry(rule).or_default() += n;
+                }
+            }
+        }
+    }
+    restore_abstention(body);
+    let summary = body
+        .get_mut("summary")
+        .and_then(Value::as_object_mut)
+        .ok_or("missing summary")?;
+    if summary.remove("by_rule") != Some(json!(counts)) {
+        return Err(format!(
+            "saved {kind} summary.by_rule does not match the findings"
+        ));
+    }
+    if kind == "health"
+        && let Some(value) = body.remove("baseline_staleness")
+    {
+        body.entry("summary").or_insert_with(|| json!({}))["baseline_staleness"] = value;
+    }
+    Ok(counts)
+}
+
+fn restore_sections(root: &mut Object) -> Result<(), String> {
+    let baselines = root.remove("baseline_staleness").unwrap_or_default();
+    let mut totals = Counts::new();
+    for &(key, kind) in SECTIONS {
+        let Some(value) = root.get_mut(key).filter(|v| !v.is_null()) else {
+            continue;
+        };
+        let section = value
+            .as_object_mut()
+            .ok_or_else(|| format!("invalid {key} section"))?;
+        if let Some(baseline) = baselines.get(key) {
+            section.insert("baseline_staleness".into(), baseline.clone());
+        }
+        for (rule, n) in restore_section(section, kind)? {
+            *totals.entry(rule).or_default() += n;
+        }
+    }
+    let summary = root
+        .get_mut("summary")
+        .and_then(Value::as_object_mut)
+        .ok_or("missing summary")?;
+    if summary.remove("by_rule") != Some(json!(totals)) {
+        return Err("saved summary.by_rule does not match the sections".into());
+    }
+    if summary.is_empty() {
+        root.remove("summary");
+    }
+    if let Some(Value::Object(architecture)) = root.remove("architecture") {
+        let check = root
+            .get_mut("dead_code")
+            .and_then(Value::as_object_mut)
+            .ok_or("architecture section without analysis")?;
+        for meta in result_issue_metas() {
+            if let Some(Value::Array(rows)) = architecture.get(meta.result_key)
+                && !rows.is_empty()
+            {
+                if issue_meta_by_code(meta.code)
+                    .and_then(|kind| kind.architecture_flag())
+                    .is_none()
+                {
+                    return Err(format!("unexpected architecture rule {}", meta.code));
+                }
+                check.insert(meta.result_key.into(), Value::Array(rows.clone()));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn has_report_rows(section: &Object) -> bool {
+    section
+        .get("summary")
+        .is_some_and(|v| v.get("by_rule").is_some())
+        || section
+            .get("findings")
+            .and_then(Value::as_array)
+            .is_some_and(|rows| {
+                rows.iter()
+                    .any(|row| row.get("rule").is_some() && row.get("details").is_some())
+            })
+}
+
+/// Decode a saved candidate report for inspection or review.
+///
+/// # Errors
+/// Reject malformed JSON, unsupported versions and other document kinds.
+pub fn read_similar_code(bytes: &[u8]) -> Result<crate::SimilarCodeOutput, String> {
+    let mut value: Value = serde_json::from_slice(bytes)
+        .map_err(|error| format!("invalid similar-code candidate JSON: {error}"))?;
+    if value.get("protocol_version").is_none() && value["schema_version"] == "1" {
+        value["schema_version"] = Value::from(1);
+    }
+    read_report(&mut value)?;
+    let object = value
+        .as_object_mut()
+        .ok_or("similar-code candidate document must be a JSON object")?;
+    let kind = object
+        .remove("kind")
+        .ok_or("similar-code candidate document is missing kind")?;
+    if kind != "similar-code" {
+        return Err("candidate document kind must be `similar-code`".into());
+    }
+    serde_json::from_value(value)
+        .map_err(|error| format!("invalid similar-code candidate envelope: {error}"))
+}
+
+/// Read a saved report into the model shared by the live renderers.
+/// Reports without a protocol header go through the v3 reader unchanged.
+///
+/// # Errors
+/// Reject unknown versions, incomplete findings and inconsistent counts.
+pub fn read_report(value: &mut Value) -> Result<(), String> {
+    let Some(root) = value.as_object_mut() else {
+        return Ok(());
+    };
+    let Some(protocol) = root.remove("protocol_version") else {
+        if root
+            .get("type_aware")
+            .is_some_and(|v| v.get("enabled").is_some())
+            || has_report_rows(root)
+            || SECTIONS.iter().any(|(key, _)| {
+                root.get(*key)
+                    .and_then(Value::as_object)
+                    .is_some_and(has_report_rows)
+            })
+            || root
+                .get("groups")
+                .and_then(Value::as_array)
+                .is_some_and(|groups| {
+                    groups
+                        .iter()
+                        .filter_map(Value::as_object)
+                        .any(has_report_rows)
+                })
+        {
+            return Err("missing report protocol_version".into());
+        }
+        return Ok(());
+    };
+    if protocol != REPORT_PROTOCOL_VERSION || root.get("schema_version") != Some(&json!(1)) {
+        return Err("unsupported report protocol or schema version. Use the Fallow version that wrote the report.".into());
+    }
+    let kind = root
+        .get("kind")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_owned();
+    let semantic = root.remove("type_aware").ok_or("missing type_aware")?;
+    if !semantic["enabled"].is_boolean()
+        || !semantic
+            .get("version")
+            .is_some_and(|v| v.is_string() || v.is_null())
+    {
+        return Err("invalid type_aware status".into());
+    }
+    match kind.as_str() {
+        "security" if !root.contains_key("findings") => {
+            root.insert(
+                "schema_version".into(),
+                json!(render_version(&kind).to_string()),
+            );
+            crate::validate_saved_security_envelope(value)?;
+        }
+        "audit" | "audit-brief" | "combined" => {
+            restore_sections(root)?;
+            if kind == "combined" {
+                rename(root, "dead_code", "check");
+                if let Some(meta) = root.get_mut("_meta").and_then(Value::as_object_mut) {
+                    rename(meta, "dead_code", "check");
+                }
+            } else {
+                rename(root, "dupes", "duplication");
+                rename(root, "health", "complexity");
+            }
+            root.insert("schema_version".into(), json!(render_version(&kind)));
+        }
+        "dead-code"
+        | "architecture"
+        | "dead-code-grouped"
+        | "architecture-grouped"
+        | "dupes"
+        | "health"
+        | "security" => {
+            restore_section(root, &kind)?;
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+/// Publish the view of a loaded duplication baseline at the root of a
+/// `dupes` section, where the standalone `dupes` envelope carries the same
+/// key. The section payload is the report alone, so the key is inserted into
+/// the serialized value, as the CLI does.
+///
+/// # Errors
+/// Returns an error if the baseline cannot serialize.
+pub fn insert_baseline_staleness(
+    section: &mut serde_json::Value,
+    staleness: Option<&crate::BaselineStaleness>,
+) -> Result<(), serde_json::Error> {
+    let (Some(staleness), Some(object)) = (staleness, section.as_object_mut()) else {
+        return Ok(());
+    };
+    object.insert(
+        "baseline_staleness".into(),
+        serde_json::to_value(staleness)?,
+    );
+    Ok(())
+}

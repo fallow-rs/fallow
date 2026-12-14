@@ -41,6 +41,7 @@ fn audit_with(root: &Path, selection: AuditOptions) -> Value {
     };
     run_audit(&options)
         .and_then(serialize_audit_programmatic_json)
+        .map(crate::common::analysis)
         .expect("run the programmatic audit")
 }
 
@@ -220,6 +221,7 @@ fn audit_empty(root: &Path, selection: AuditOptions) -> Value {
     };
     run_audit(&options)
         .and_then(serialize_audit_programmatic_json)
+        .map(crate::common::analysis)
         .expect("run the programmatic audit")
 }
 

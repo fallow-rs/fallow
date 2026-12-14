@@ -116,7 +116,7 @@ fn audit(dir: &Path, extra: &[&str]) -> Run {
     );
     Run {
         code: output.code,
-        json: parse_json(&output),
+        json: crate::common::parse_analysis(&output),
     }
 }
 
@@ -409,7 +409,7 @@ fn growth_that_a_merge_brings_in_from_main_is_not_worsened() {
         ],
         &[("FALLOW_AUDIT_BASE", "")],
     );
-    let json = parse_json(&output);
+    let json = crate::common::parse_analysis(&output);
     assert_eq!(
         json["base_description"], "merge-base with origin/main",
         "{json:#}"

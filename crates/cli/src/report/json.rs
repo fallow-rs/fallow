@@ -23,7 +23,7 @@ use super::emit_report_json;
 use crate::json_style::JsonStyle;
 use crate::report::grouping::{OwnershipResolver, ResultGroup};
 use fallow_config::WorkspaceDiagnostic;
-use fallow_output::GroupByMode;
+use fallow_output::{GroupByMode, runtime_output::health_report_render_model};
 
 pub(super) struct PrintJsonInput<'a> {
     pub(super) package_baselines: &'a [fallow_api::PackageBaselineStatus],
@@ -209,7 +209,7 @@ pub(super) fn api_check_json_document_with_config_fixable_meta_and_extras(
     workspace_diagnostics: &[WorkspaceDiagnostic],
     envelope: fallow_output::CheckEnvelope,
 ) -> Result<serde_json::Value, serde_json::Error> {
-    fallow_api::serialize_check_json(CheckJsonOutputInput {
+    fallow_output::json_output::check_render_model(CheckJsonOutputInput {
         envelope,
         results,
         root,
@@ -403,7 +403,7 @@ pub(super) fn api_health_json_document(
     gate_outcomes: Option<fallow_output::GateOutcomes>,
 ) -> Result<serde_json::Value, serde_json::Error> {
     let loaded_baseline = crate::report::suggestions::loaded_health_baseline();
-    let output = fallow_api::serialize_health_report_json(fallow_api::HealthJsonReportInput {
+    health_report_render_model(fallow_api::HealthJsonReportInput {
         gate_outcomes,
         request_outcomes: crate::requests::request_outcomes(),
         report: report.clone(),
@@ -425,8 +425,7 @@ pub(super) fn api_health_json_document(
             ),
         ),
         telemetry_analysis_run_id: crate::output_runtime::telemetry_analysis_run_id().as_deref(),
-    })?;
-    Ok(output)
+    })
 }
 
 #[expect(
@@ -444,7 +443,7 @@ pub(super) fn api_grouped_health_json_document(
     gate_outcomes: Option<fallow_output::GateOutcomes>,
 ) -> Result<serde_json::Value, serde_json::Error> {
     let loaded_baseline = crate::report::suggestions::loaded_health_baseline();
-    fallow_api::serialize_health_report_json(fallow_api::HealthJsonReportInput {
+    health_report_render_model(fallow_api::HealthJsonReportInput {
         gate_outcomes,
         request_outcomes: crate::requests::request_outcomes(),
         report: report.clone(),
@@ -862,7 +861,7 @@ mod tests {
         let output = api_check_json_document(&results, &root, elapsed).expect("should serialize");
 
         assert_eq!(output["kind"], "dead-code");
-        assert_eq!(output["schema_version"], 13);
+        assert_eq!(output["schema_version"], 1);
         assert!(output["version"].is_string());
         assert_eq!(output["elapsed_ms"], 123);
         assert_eq!(output["total_issues"], 0);

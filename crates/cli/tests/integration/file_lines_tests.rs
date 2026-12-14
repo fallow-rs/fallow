@@ -13,7 +13,7 @@ use std::path::Path;
 
 use tempfile::TempDir;
 
-use crate::common::{commit_all, git, parse_json, run_fallow_raw};
+use crate::common::{commit_all, git, parse_analysis, run_fallow_raw};
 
 /// A module with `lines` physical lines and a final newline.
 fn module_of(lines: usize) -> String {
@@ -59,7 +59,7 @@ fn health_json(dir: &Path, extra: &[&str]) -> serde_json::Value {
         output.stdout,
         output.stderr
     );
-    parse_json(&output)
+    parse_analysis(&output)
 }
 
 fn file_findings(json: &serde_json::Value) -> Vec<&serde_json::Value> {
@@ -210,7 +210,7 @@ fn audit_json(dir: &Path, extra: &[&str]) -> (i32, serde_json::Value) {
         output.stdout,
         output.stderr
     );
-    (output.code, parse_json(&output))
+    (output.code, parse_analysis(&output))
 }
 
 fn audit_file_finding<'a>(json: &'a serde_json::Value, path: &str) -> &'a serde_json::Value {

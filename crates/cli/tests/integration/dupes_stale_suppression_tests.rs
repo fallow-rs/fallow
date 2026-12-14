@@ -7,7 +7,7 @@
     reason = "tests use unwrap and expect to keep fixture setup concise"
 )]
 
-use crate::common::{commit_all, git, parse_json, run_fallow_in_root};
+use crate::common::{commit_all, git, parse_analysis, run_fallow_in_root};
 use std::path::Path;
 use tempfile::tempdir;
 
@@ -83,7 +83,7 @@ fn issue_repro_reports_each_marker_as_stale_and_fails_at_error() {
     write_config(dir.path(), "error");
 
     let output = run_fallow_in_root("dupes", dir.path(), JSON_ARGS);
-    let json = parse_json(&output);
+    let json = parse_analysis(&output);
 
     assert_eq!(stale_markers(&json), issue_repro_markers());
     assert_eq!(
@@ -107,7 +107,7 @@ fn warn_severity_reports_and_fails_only_with_fail_on_issues() {
     write_issue_repro(dir.path());
 
     let output = run_fallow_in_root("dupes", dir.path(), JSON_ARGS);
-    let json = parse_json(&output);
+    let json = parse_analysis(&output);
     assert_eq!(stale_markers(&json), issue_repro_markers());
     assert_eq!(json["stale_suppressions"][0]["effective_severity"], "warn");
     assert!(
@@ -131,9 +131,15 @@ fn off_severity_reports_nothing() {
     let mut args = JSON_ARGS.to_vec();
     args.push("--fail-on-issues");
     let output = run_fallow_in_root("dupes", dir.path(), &args);
-    let json = parse_json(&output);
+    let json = parse_analysis(&output);
 
-    assert!(json.get("stale_suppressions").is_none(), "{json}");
+    assert!(
+        json["stale_suppressions"]
+            .as_array()
+            .expect("markers")
+            .is_empty(),
+        "{json}"
+    );
     assert_eq!(output.code, 0, "stderr: {}", output.stderr);
 }
 
@@ -173,7 +179,7 @@ fn markers_that_hide_a_clone_are_not_stale() {
     .unwrap();
 
     let output = run_fallow_in_root("dupes", root, JSON_ARGS);
-    let json = parse_json(&output);
+    let json = parse_analysis(&output);
 
     assert!(stale_markers(&json).is_empty(), "{json}");
     assert_eq!(output.code, 0, "stderr: {}", output.stderr);
@@ -202,7 +208,7 @@ fn range_that_a_clone_reaches_into_is_not_stale() {
     )
     .unwrap();
 
-    let json = parse_json(&run_fallow_in_root("dupes", root, JSON_ARGS));
+    let json = parse_analysis(&run_fallow_in_root("dupes", root, JSON_ARGS));
 
     assert!(stale_markers(&json).is_empty(), "{json}");
 }
@@ -224,7 +230,7 @@ fn stale_marker_names_the_code_duplication_token() {
     )
     .unwrap();
 
-    let json = parse_json(&run_fallow_in_root("dupes", root, JSON_ARGS));
+    let json = parse_analysis(&run_fallow_in_root("dupes", root, JSON_ARGS));
 
     assert_eq!(
         stale_markers(&json),
@@ -267,7 +273,7 @@ fn audit_reports_the_stale_markers_of_changed_files() {
             "--no-cache",
         ],
     );
-    let json = parse_json(&output);
+    let json = parse_analysis(&output);
 
     assert_eq!(
         stale_markers(&json["duplication"]),

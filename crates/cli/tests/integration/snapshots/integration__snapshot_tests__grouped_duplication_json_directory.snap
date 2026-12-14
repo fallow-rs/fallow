@@ -4,109 +4,10 @@ expression: "json_str.replace(&format!(\"\\\"version\\\": \\\"{}\\\"\", env!(\"C
 ---
 {
   "kind": "dupes",
-  "schema_version": 10,
+  "protocol_version": 1,
+  "schema_version": 1,
   "version": "[VERSION]",
   "elapsed_ms": 0,
-  "clone_groups": [
-    {
-      "instances": [
-        {
-          "file": "src/a.ts",
-          "start_line": 10,
-          "end_line": 20,
-          "start_col": 0,
-          "end_col": 1,
-          "fragment": "function a() { return 1; }"
-        },
-        {
-          "file": "src/b.ts",
-          "start_line": 5,
-          "end_line": 15,
-          "start_col": 0,
-          "end_col": 1,
-          "fragment": "function a() { return 1; }"
-        },
-        {
-          "file": "lib/c.ts",
-          "start_line": 30,
-          "end_line": 40,
-          "start_col": 0,
-          "end_col": 1,
-          "fragment": "function a() { return 1; }"
-        }
-      ],
-      "token_count": 25,
-      "line_count": 11,
-      "location": "source",
-      "fingerprint": "dup:77dc5951",
-      "spread": 2,
-      "actions": [
-        {
-          "type": "extract-shared",
-          "auto_fixable": false,
-          "description": "Extract duplicated code (11 lines, 3 instances) into a shared function"
-        },
-        {
-          "type": "suppress-line",
-          "auto_fixable": false,
-          "description": "Suppress with an inline comment above the duplicated code",
-          "comment": "// fallow-ignore-next-line code-duplication"
-        },
-        {
-          "type": "suppress-range",
-          "auto_fixable": false,
-          "description": "Suppress only this clone: put the start comment above the whole duplicated block or function and the end comment below it. Neighbor clones that reach into the range stop at its border",
-          "comment": "// fallow-ignore-start code-duplication -- <reason>",
-          "end_comment": "// fallow-ignore-end code-duplication"
-        }
-      ]
-    },
-    {
-      "instances": [
-        {
-          "file": "lib/x.ts",
-          "start_line": 1,
-          "end_line": 8,
-          "start_col": 0,
-          "end_col": 1,
-          "fragment": "const x = 1;"
-        },
-        {
-          "file": "lib/y.ts",
-          "start_line": 1,
-          "end_line": 8,
-          "start_col": 0,
-          "end_col": 1,
-          "fragment": "const x = 1;"
-        }
-      ],
-      "token_count": 18,
-      "line_count": 8,
-      "location": "source",
-      "fingerprint": "dup:58a0b88d",
-      "spread": 0,
-      "actions": [
-        {
-          "type": "extract-shared",
-          "auto_fixable": false,
-          "description": "Extract duplicated code (8 lines, 2 instances) into a shared function"
-        },
-        {
-          "type": "suppress-line",
-          "auto_fixable": false,
-          "description": "Suppress with an inline comment above the duplicated code",
-          "comment": "// fallow-ignore-next-line code-duplication"
-        },
-        {
-          "type": "suppress-range",
-          "auto_fixable": false,
-          "description": "Suppress only this clone: put the start comment above the whole duplicated block or function and the end comment below it. Neighbor clones that reach into the range stop at its border",
-          "comment": "// fallow-ignore-start code-duplication -- <reason>",
-          "end_comment": "// fallow-ignore-end code-duplication"
-        }
-      ]
-    }
-  ],
   "clone_families": [],
   "stats": {
     "total_files": 100,
@@ -148,34 +49,17 @@ expression: "json_str.replace(&format!(\"\\\"version\\\": \\\"{}\\\"\", env!(\"C
         "clone_instances": 2,
         "duplication_percentage": 0.32
       },
-      "clone_groups": [
+      "clone_families": [],
+      "findings": [
         {
-          "primary_owner": "lib",
-          "token_count": 18,
-          "line_count": 8,
-          "location": "source",
-          "instances": [
-            {
-              "file": "lib/x.ts",
-              "start_line": 1,
-              "end_line": 8,
-              "start_col": 0,
-              "end_col": 1,
-              "fragment": "const x = 1;",
-              "owner": "lib"
-            },
-            {
-              "file": "lib/y.ts",
-              "start_line": 1,
-              "end_line": 8,
-              "start_col": 0,
-              "end_col": 1,
-              "fragment": "const x = 1;",
-              "owner": "lib"
-            }
-          ],
-          "fingerprint": "dup:58a0b88d",
-          "spread": 0,
+          "rule": "code-duplication",
+          "finding_id": "dup:58a0b88d",
+          "severity": "warn",
+          "location": {
+            "path": "lib/x.ts",
+            "line": 1,
+            "col": 0
+          },
           "actions": [
             {
               "type": "extract-shared",
@@ -195,10 +79,37 @@ expression: "json_str.replace(&format!(\"\\\"version\\\": \\\"{}\\\"\", env!(\"C
               "comment": "// fallow-ignore-start code-duplication -- <reason>",
               "end_comment": "// fallow-ignore-end code-duplication"
             }
-          ]
+          ],
+          "details": {
+            "primary_owner": "lib",
+            "token_count": 18,
+            "line_count": 8,
+            "location": "source",
+            "instances": [
+              {
+                "file": "lib/x.ts",
+                "start_line": 1,
+                "end_line": 8,
+                "start_col": 0,
+                "end_col": 1,
+                "fragment": "const x = 1;",
+                "owner": "lib"
+              },
+              {
+                "file": "lib/y.ts",
+                "start_line": 1,
+                "end_line": 8,
+                "start_col": 0,
+                "end_col": 1,
+                "fragment": "const x = 1;",
+                "owner": "lib"
+              }
+            ],
+            "fingerprint": "dup:58a0b88d",
+            "spread": 0
+          }
         }
-      ],
-      "clone_families": []
+      ]
     },
     {
       "key": "src",
@@ -214,43 +125,17 @@ expression: "json_str.replace(&format!(\"\\\"version\\\": \\\"{}\\\"\", env!(\"C
         "clone_instances": 3,
         "duplication_percentage": 0.66
       },
-      "clone_groups": [
+      "clone_families": [],
+      "findings": [
         {
-          "primary_owner": "src",
-          "token_count": 25,
-          "line_count": 11,
-          "location": "source",
-          "instances": [
-            {
-              "file": "src/a.ts",
-              "start_line": 10,
-              "end_line": 20,
-              "start_col": 0,
-              "end_col": 1,
-              "fragment": "function a() { return 1; }",
-              "owner": "src"
-            },
-            {
-              "file": "src/b.ts",
-              "start_line": 5,
-              "end_line": 15,
-              "start_col": 0,
-              "end_col": 1,
-              "fragment": "function a() { return 1; }",
-              "owner": "src"
-            },
-            {
-              "file": "lib/c.ts",
-              "start_line": 30,
-              "end_line": 40,
-              "start_col": 0,
-              "end_col": 1,
-              "fragment": "function a() { return 1; }",
-              "owner": "lib"
-            }
-          ],
-          "fingerprint": "dup:77dc5951",
-          "spread": 2,
+          "rule": "code-duplication",
+          "finding_id": "dup:77dc5951",
+          "severity": "warn",
+          "location": {
+            "path": "src/a.ts",
+            "line": 10,
+            "col": 0
+          },
           "actions": [
             {
               "type": "extract-shared",
@@ -270,10 +155,175 @@ expression: "json_str.replace(&format!(\"\\\"version\\\": \\\"{}\\\"\", env!(\"C
               "comment": "// fallow-ignore-start code-duplication -- <reason>",
               "end_comment": "// fallow-ignore-end code-duplication"
             }
-          ]
+          ],
+          "details": {
+            "primary_owner": "src",
+            "token_count": 25,
+            "line_count": 11,
+            "location": "source",
+            "instances": [
+              {
+                "file": "src/a.ts",
+                "start_line": 10,
+                "end_line": 20,
+                "start_col": 0,
+                "end_col": 1,
+                "fragment": "function a() { return 1; }",
+                "owner": "src"
+              },
+              {
+                "file": "src/b.ts",
+                "start_line": 5,
+                "end_line": 15,
+                "start_col": 0,
+                "end_col": 1,
+                "fragment": "function a() { return 1; }",
+                "owner": "src"
+              },
+              {
+                "file": "lib/c.ts",
+                "start_line": 30,
+                "end_line": 40,
+                "start_col": 0,
+                "end_col": 1,
+                "fragment": "function a() { return 1; }",
+                "owner": "lib"
+              }
+            ],
+            "fingerprint": "dup:77dc5951",
+            "spread": 2
+          }
+        }
+      ]
+    }
+  ],
+  "findings": [
+    {
+      "rule": "code-duplication",
+      "finding_id": "dup:77dc5951",
+      "severity": "warn",
+      "location": {
+        "path": "src/a.ts",
+        "line": 10,
+        "col": 0
+      },
+      "actions": [
+        {
+          "type": "extract-shared",
+          "auto_fixable": false,
+          "description": "Extract duplicated code (11 lines, 3 instances) into a shared function"
+        },
+        {
+          "type": "suppress-line",
+          "auto_fixable": false,
+          "description": "Suppress with an inline comment above the duplicated code",
+          "comment": "// fallow-ignore-next-line code-duplication"
+        },
+        {
+          "type": "suppress-range",
+          "auto_fixable": false,
+          "description": "Suppress only this clone: put the start comment above the whole duplicated block or function and the end comment below it. Neighbor clones that reach into the range stop at its border",
+          "comment": "// fallow-ignore-start code-duplication -- <reason>",
+          "end_comment": "// fallow-ignore-end code-duplication"
         }
       ],
-      "clone_families": []
+      "details": {
+        "instances": [
+          {
+            "file": "src/a.ts",
+            "start_line": 10,
+            "end_line": 20,
+            "start_col": 0,
+            "end_col": 1,
+            "fragment": "function a() { return 1; }"
+          },
+          {
+            "file": "src/b.ts",
+            "start_line": 5,
+            "end_line": 15,
+            "start_col": 0,
+            "end_col": 1,
+            "fragment": "function a() { return 1; }"
+          },
+          {
+            "file": "lib/c.ts",
+            "start_line": 30,
+            "end_line": 40,
+            "start_col": 0,
+            "end_col": 1,
+            "fragment": "function a() { return 1; }"
+          }
+        ],
+        "token_count": 25,
+        "line_count": 11,
+        "location": "source",
+        "fingerprint": "dup:77dc5951",
+        "spread": 2
+      }
+    },
+    {
+      "rule": "code-duplication",
+      "finding_id": "dup:58a0b88d",
+      "severity": "warn",
+      "location": {
+        "path": "lib/x.ts",
+        "line": 1,
+        "col": 0
+      },
+      "actions": [
+        {
+          "type": "extract-shared",
+          "auto_fixable": false,
+          "description": "Extract duplicated code (8 lines, 2 instances) into a shared function"
+        },
+        {
+          "type": "suppress-line",
+          "auto_fixable": false,
+          "description": "Suppress with an inline comment above the duplicated code",
+          "comment": "// fallow-ignore-next-line code-duplication"
+        },
+        {
+          "type": "suppress-range",
+          "auto_fixable": false,
+          "description": "Suppress only this clone: put the start comment above the whole duplicated block or function and the end comment below it. Neighbor clones that reach into the range stop at its border",
+          "comment": "// fallow-ignore-start code-duplication -- <reason>",
+          "end_comment": "// fallow-ignore-end code-duplication"
+        }
+      ],
+      "details": {
+        "instances": [
+          {
+            "file": "lib/x.ts",
+            "start_line": 1,
+            "end_line": 8,
+            "start_col": 0,
+            "end_col": 1,
+            "fragment": "const x = 1;"
+          },
+          {
+            "file": "lib/y.ts",
+            "start_line": 1,
+            "end_line": 8,
+            "start_col": 0,
+            "end_col": 1,
+            "fragment": "const x = 1;"
+          }
+        ],
+        "token_count": 18,
+        "line_count": 8,
+        "location": "source",
+        "fingerprint": "dup:58a0b88d",
+        "spread": 0
+      }
     }
-  ]
+  ],
+  "summary": {
+    "by_rule": {
+      "code-duplication": 2
+    }
+  },
+  "type_aware": {
+    "enabled": false,
+    "version": null
+  }
 }

@@ -52,7 +52,7 @@ pub fn serialize_combined_programmatic_json(
     } = output;
     let workspace_diagnostics =
         combined_workspace_diagnostics(dead_code.as_ref(), health.as_ref(), duplication.as_ref());
-    crate::serialize_combined_json(crate::CombinedJsonOutputInput {
+    fallow_output::combined_output::combined_render_model(crate::CombinedJsonOutputInput {
         package_baselines: crate::first_package_baselines([
             dead_code
                 .as_ref()
@@ -92,7 +92,7 @@ pub fn serialize_combined_programmatic_json(
     })
     .and_then(|mut envelope| {
         if let Some(section) = envelope.get_mut("dupes") {
-            insert_baseline_staleness(
+            fallow_output::wire::insert_baseline_staleness(
                 section,
                 duplication
                     .as_ref()
@@ -106,6 +106,7 @@ pub fn serialize_combined_programmatic_json(
             .with_code("FALLOW_SERIALIZE_COMBINED_REPORT")
             .with_context("combined")
     })
+    .map(fallow_output::wire::into_report)
 }
 
 /// Union the combined run's workspace diagnostics across its typed sections.
@@ -155,13 +156,13 @@ pub fn serialize_decision_surface_programmatic_json(
         telemetry_analysis_run_id,
     } = output;
     let payload = build_decision_surface_output(&surface);
-    serialize_decision_surface_json_output(payload, telemetry_analysis_run_id.as_deref()).map_err(
-        |err| {
+    serialize_decision_surface_json_output(payload, telemetry_analysis_run_id.as_deref())
+        .map_err(|err| {
             ProgrammaticError::new(format!("failed to serialize decision surface: {err}"), 2)
                 .with_code("FALLOW_SERIALIZE_DECISION_SURFACE")
                 .with_context("decision-surface")
-        },
-    )
+        })
+        .map(fallow_output::wire::into_report)
 }
 
 /// Serialize typed audit output into the stable JSON compatibility contract.
@@ -189,7 +190,7 @@ pub fn serialize_audit_programmatic_json(
         .map(|complexity| serialize_audit_complexity(complexity, base_snapshot))
         .transpose()?;
 
-    crate::serialize_audit_json(
+    fallow_output::audit_output::audit_render_model(
         crate::AuditJsonOutputInput {
             gate_outcomes: None,
             header: crate::AuditJsonHeaderInput {
@@ -241,6 +242,7 @@ pub fn serialize_audit_programmatic_json(
             .with_code("FALLOW_SERIALIZE_AUDIT_REPORT")
             .with_context("audit")
     })
+    .map(fallow_output::wire::into_report)
 }
 
 /// Serialize the audit envelope's dead-code sub-result.
@@ -309,32 +311,16 @@ fn serialize_audit_duplication(
     {
         annotate_audit_duplication_json(&mut json, output, &base.dupes);
     }
-    insert_baseline_staleness(&mut json, output.output.baseline_staleness.as_ref()).map_err(
-        |err| {
-            ProgrammaticError::new(format!("failed to serialize audit duplication: {err}"), 2)
-                .with_code("FALLOW_SERIALIZE_AUDIT_DUPLICATION")
-                .with_context("audit.duplication")
-        },
-    )?;
+    fallow_output::wire::insert_baseline_staleness(
+        &mut json,
+        output.output.baseline_staleness.as_ref(),
+    )
+    .map_err(|err| {
+        ProgrammaticError::new(format!("failed to serialize audit duplication: {err}"), 2)
+            .with_code("FALLOW_SERIALIZE_AUDIT_DUPLICATION")
+            .with_context("audit.duplication")
+    })?;
     Ok(json)
-}
-
-/// Publish the view of a loaded duplication baseline at the root of a
-/// `dupes` section, where the standalone `dupes` envelope carries the same
-/// key. The section payload is the report alone, so the key is inserted into
-/// the serialized value, as the CLI does.
-fn insert_baseline_staleness(
-    section: &mut serde_json::Value,
-    staleness: Option<&fallow_output::BaselineStaleness>,
-) -> Result<(), serde_json::Error> {
-    let (Some(staleness), Some(object)) = (staleness, section.as_object_mut()) else {
-        return Ok(());
-    };
-    object.insert(
-        "baseline_staleness".into(),
-        serde_json::to_value(staleness)?,
-    );
-    Ok(())
 }
 
 fn serialize_audit_complexity(
@@ -412,6 +398,7 @@ pub fn serialize_dead_code_programmatic_json(
         "dead-code",
         "FALLOW_SERIALIZE_DEAD_CODE_REPORT",
     )
+    .map(fallow_output::wire::into_report)
 }
 
 /// Serialize typed circular-dependency output into the JSON compatibility contract.
@@ -434,6 +421,7 @@ pub fn serialize_circular_dependencies_programmatic_json(
         "circular-dependencies",
         "FALLOW_SERIALIZE_CIRCULAR_DEPENDENCIES_REPORT",
     )
+    .map(fallow_output::wire::into_report)
 }
 
 /// Serialize typed `fallow architecture` output into its JSON contract:
@@ -458,7 +446,7 @@ pub fn serialize_architecture_programmatic_json(
         })?;
     let root_prefix = format!("{}/", root.display());
     strip_root_prefix(&mut json, &root_prefix);
-    Ok(json)
+    Ok(fallow_output::wire::into_report(json))
 }
 
 /// Serialize typed boundary-family output into the JSON compatibility contract.
@@ -481,6 +469,7 @@ pub fn serialize_boundary_violations_programmatic_json(
         "boundary-violations",
         "FALLOW_SERIALIZE_BOUNDARY_VIOLATIONS_REPORT",
     )
+    .map(fallow_output::wire::into_report)
 }
 
 fn serialize_check_programmatic_output(
@@ -524,7 +513,7 @@ pub fn serialize_duplication_programmatic_json(
         })?;
     let root_prefix = format!("{}/", root.display());
     strip_root_prefix(&mut json, &root_prefix);
-    Ok(json)
+    Ok(fallow_output::wire::into_report(json))
 }
 
 /// Serialize typed feature-flag output into the JSON compatibility contract.
@@ -544,6 +533,7 @@ pub fn serialize_feature_flags_programmatic_json(
             .with_code("FALLOW_SERIALIZE_FEATURE_FLAGS_REPORT")
             .with_context("feature-flags")
         })
+        .map(fallow_output::wire::into_report)
 }
 
 /// Serialize typed export-trace output into the JSON compatibility contract.
@@ -648,7 +638,12 @@ fn serialize_trace_programmatic_output<T: Serialize>(
     code: &'static str,
     error_context: &'static str,
 ) -> ProgrammaticResult<serde_json::Value> {
-    serde_json::to_value(output).map_err(|err| {
+    let report = if error_context == "trace_error" {
+        fallow_output::serialize_trace_error_json_output(output, None)
+    } else {
+        fallow_output::serialize_trace_json_output(output, None)
+    };
+    report.map_err(|err| {
         ProgrammaticError::new(format!("failed to serialize {context}: {err}"), 2)
             .with_code(code)
             .with_context(error_context)
@@ -702,6 +697,7 @@ pub fn serialize_health_programmatic_json(
             .with_code("FALLOW_SERIALIZE_HEALTH_REPORT")
             .with_context("health")
     })
+    .map(fallow_output::wire::into_report)
 }
 
 fn group_by_mode_from_label(label: &str) -> Option<GroupByMode> {
@@ -908,11 +904,11 @@ mod tests {
         );
         assert_eq!(carried["workspace_diagnostics"][0]["path"], "package.json");
         assert!(
-            carried["check"].is_object(),
+            carried["dead_code"].is_object(),
             "the check section is present, so the absence check below is not vacuous: {carried}"
         );
         assert!(
-            carried["check"].get("workspace_diagnostics").is_none(),
+            carried["dead_code"].get("workspace_diagnostics").is_none(),
             "the check section is not a second carrier: {carried}"
         );
 

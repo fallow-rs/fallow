@@ -1,7 +1,7 @@
 //! The unmatched config pattern entries (`ignoreFindings`,
 //! `ignoreDependencies`) of `fallow_api::run_audit`, the audit behind the MCP
 //! typed route. They must agree with `fallow audit --format json`, which
-//! carries them in `dead_code.workspace_diagnostics[]`.
+//! carries them in `workspace_diagnostics[]`.
 
 #![expect(
     clippy::expect_used,
@@ -19,7 +19,7 @@ use crate::common::{commit, git, write};
 /// section of an audit envelope.
 fn unmatched_entries(report: &Value) -> Vec<(String, String)> {
     report
-        .pointer("/dead_code/workspace_diagnostics")
+        .pointer("/workspace_diagnostics")
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
@@ -92,6 +92,6 @@ fn programmatic_audit_reports_unmatched_config_patterns_like_the_cli() {
             ),
         ],
         "{:#}",
-        report["dead_code"]["workspace_diagnostics"]
+        report["workspace_diagnostics"]
     );
 }

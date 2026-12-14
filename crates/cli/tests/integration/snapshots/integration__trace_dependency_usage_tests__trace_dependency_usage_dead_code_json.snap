@@ -4,6 +4,8 @@ expression: "serde_json::to_string_pretty(&trace).unwrap()"
 ---
 {
   "kind": "trace",
+  "protocol_version": 1,
+  "schema_version": 1,
   "package_name": "react-redux",
   "imported_by": [
     "src/components/Alias.tsx",
@@ -20,5 +22,9 @@ expression: "serde_json::to_string_pretty(&trace).unwrap()"
   ],
   "used_in_scripts": false,
   "is_used": true,
-  "import_count": 8
+  "import_count": 8,
+  "type_aware": {
+    "enabled": false,
+    "version": null
+  }
 }

@@ -29,11 +29,11 @@ pub use crate::mutation_workers::{
 use crate::root_envelopes::serialize_named_json_output;
 
 /// Current mutation report schema version.
-pub const MUTATION_SCHEMA_VERSION: u32 = 2;
+pub const MUTATION_SCHEMA_VERSION: u32 = 1;
 /// Current mutation plan schema version.
 pub const MUTATION_PLAN_SCHEMA_VERSION: u32 = 1;
 /// Current mutation inspect schema version.
-pub const MUTATION_INSPECT_SCHEMA_VERSION: u32 = 2;
+pub const MUTATION_INSPECT_SCHEMA_VERSION: u32 = 1;
 /// Current mutation tasks schema version.
 pub const MUTATION_TASKS_SCHEMA_VERSION: u32 = 1;
 /// The code of the run issue for tests that share a test id in the dry run.
@@ -42,23 +42,9 @@ pub const DUPLICATE_TEST_IDS_CODE: &str = "duplicate-test-ids";
 /// todo, in a test file of the plan. Such a test checks nothing.
 pub const SKIPPED_TESTS_CODE: &str = "skipped-tests";
 
-/// Version singleton for a mutation report.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub enum MutationSchemaVersion {
-    /// Adds complete kill matrix evidence.
-    #[serde(rename = "2")]
-    V2,
-}
+crate::wire::report_version!(MutationSchemaVersion);
 
-/// Version singleton for a mutation plan.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub enum MutationPlanSchemaVersion {
-    /// Initial independent contract.
-    #[serde(rename = "1")]
-    V1,
-}
+crate::wire::report_version!(MutationPlanSchemaVersion);
 
 /// The result of one mutant.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -1684,14 +1670,7 @@ pub struct MutationPlanOutput {
     pub runner: MutationPlanRunner,
 }
 
-/// Version singleton for a mutation inspect packet.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub enum MutationInspectSchemaVersion {
-    /// Adds complete kill matrix evidence.
-    #[serde(rename = "2")]
-    V2,
-}
+crate::wire::report_version!(MutationInspectSchemaVersion);
 
 /// Whether the saved report still describes the current file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]

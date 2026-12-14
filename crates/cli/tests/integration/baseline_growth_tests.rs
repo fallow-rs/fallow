@@ -343,7 +343,7 @@ fn dupes_health_and_the_bare_run_publish_the_gate() {
             "main",
         ]);
         assert_eq!(output.code, 0, "{command}: {}", output.stderr);
-        let json = parse_json(&output);
+        let json = crate::common::parse_analysis(&output);
         assert_eq!(
             json["gate_outcomes"]["baseline-growth"]["status"], "pass",
             "{command}: {}",
@@ -370,7 +370,7 @@ fn dupes_health_and_the_bare_run_publish_the_gate() {
         "main",
     ]);
     assert_eq!(output.code, 1, "stderr: {}", output.stderr);
-    let json = parse_json(&output);
+    let json = crate::common::parse_analysis(&output);
     assert_eq!(
         json["gate_outcomes"]["baseline-growth"]["status"], "fail",
         "gates: {}",

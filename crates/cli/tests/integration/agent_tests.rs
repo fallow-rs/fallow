@@ -97,7 +97,7 @@ fn installed_agent_hooks_credit_the_fallow_dev_dependency() {
 
     let output =
         crate::common::run_fallow_in_root("dead-code", &dir, &["--format", "json", "--quiet"]);
-    let json = crate::common::parse_json(&output);
+    let json = crate::common::parse_analysis(&output);
     let unused: Vec<&str> = json["unused_dev_dependencies"]
         .as_array()
         .unwrap()

@@ -1,6 +1,6 @@
 //! Audit brief output contracts.
 
-use crate::root_envelopes::{attach_telemetry_meta, serialize_named_json_output};
+use crate::root_envelopes::{attach_telemetry_meta, render_model};
 use fallow_types::envelope::{ElapsedMs, Meta, ToolVersion};
 use serde::Serialize;
 use serde_json::Value;
@@ -9,7 +9,7 @@ use serde_json::Value;
 ///
 /// Version 17 tracks the embedded dead-code contract: `PolicyRuleKind` adds
 /// the value `proof-producer`.
-pub const REVIEW_BRIEF_SCHEMA_VERSION: u32 = 19;
+pub const REVIEW_BRIEF_SCHEMA_VERSION: u32 = 1;
 
 /// Maximum number of affected-but-not-in-diff paths sampled into
 /// [`ImpactClosureFacts::affected_not_shown`].
@@ -894,7 +894,7 @@ fn serialize_agent_contract_json_output<T: Serialize>(
     kind: &'static str,
     analysis_run_id: Option<&str>,
 ) -> Result<Value, serde_json::Error> {
-    let mut value = serialize_named_json_output(output, kind)?;
+    let mut value = render_model(output, kind)?;
     attach_telemetry_meta(&mut value, analysis_run_id);
     Ok(value)
 }

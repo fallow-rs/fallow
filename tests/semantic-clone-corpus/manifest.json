@@ -8,7 +8,7 @@
     "public_fixture": true
   },
   "deterministic_baseline": {
-    "schema_version": 10,
+    "schema_version": 1,
     "mode": "semantic",
     "near": true,
     "min_tokens": 10,

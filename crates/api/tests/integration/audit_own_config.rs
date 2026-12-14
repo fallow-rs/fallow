@@ -78,6 +78,7 @@ fn programmatic_audit_reads_the_base_copy_of_an_explicit_config() {
         ..AuditOptions::default()
     })
     .and_then(serialize_audit_programmatic_json)
+    .map(crate::common::analysis)
     .expect("run the programmatic audit");
 
     assert_eq!(

@@ -4,7 +4,7 @@
     reason = "tests use unwrap and expect to keep fixture setup concise"
 )]
 
-use crate::common::{copy_fixture, parse_json, run_fallow, run_fallow_in_root};
+use crate::common::{copy_fixture, parse_analysis, run_fallow, run_fallow_in_root};
 
 const FIXTURE: &str = "package-cycle-workspace";
 
@@ -24,7 +24,7 @@ fn reproduction_reports_package_cycle_as_json() {
         &["--format", "json", "--quiet", "--no-cache"],
     );
     assert_eq!(output.code, 0, "warn does not fail: {}", output.stderr);
-    let json = parse_json(&output);
+    let json = parse_analysis(&output);
     assert_eq!(json["summary"]["package_cycles"], 1);
     assert_eq!(json["circular_dependencies"].as_array().unwrap().len(), 0);
     let cycles = json["package_cycles"].as_array().unwrap();
@@ -52,7 +52,7 @@ fn error_severity_fails_the_run() {
         &["--format", "json", "--quiet", "--no-cache"],
     );
     assert_eq!(output.code, 1, "error severity fails: {}", output.stderr);
-    let json = parse_json(&output);
+    let json = parse_analysis(&output);
     assert_eq!(json["package_cycles"][0]["effective_severity"], "error");
 }
 
@@ -66,7 +66,7 @@ fn off_severity_hides_the_finding() {
         &["--format", "json", "--quiet", "--no-cache"],
     );
     assert_eq!(output.code, 0, "{}", output.stderr);
-    let json = parse_json(&output);
+    let json = parse_analysis(&output);
     assert_eq!(json["package_cycles"].as_array().map_or(0, Vec::len), 0);
 }
 
@@ -84,7 +84,7 @@ fn package_cycles_flag_scopes_the_report() {
         ],
     );
     assert_eq!(output.code, 0, "{}", output.stderr);
-    let json = parse_json(&output);
+    let json = parse_analysis(&output);
     assert_eq!(json["package_cycles"].as_array().unwrap().len(), 1);
     assert_eq!(json["total_issues"], 1);
 }
@@ -133,7 +133,7 @@ fn per_file_off_on_every_importing_file_hides_the_cycle() {
         &["--format", "json", "--quiet", "--no-cache"],
     );
     assert_eq!(output.code, 0, "{}", output.stderr);
-    let json = parse_json(&output);
+    let json = parse_analysis(&output);
     assert_eq!(json["package_cycles"].as_array().map_or(0, Vec::len), 0);
     assert_eq!(json["total_issues"], 0);
 }
@@ -151,7 +151,7 @@ fn per_file_off_on_the_only_import_of_a_hop_hides_the_cycle() {
         &["--format", "json", "--quiet", "--no-cache"],
     );
     assert_eq!(output.code, 0, "{}", output.stderr);
-    let json = parse_json(&output);
+    let json = parse_analysis(&output);
     assert_eq!(json["package_cycles"].as_array().map_or(0, Vec::len), 0);
 }
 
@@ -200,7 +200,7 @@ fn per_file_off_keeps_the_cycle_while_another_import_keeps_each_hop() {
         ],
     );
     assert_eq!(output.code, 0, "{}", output.stderr);
-    let json = parse_json(&output);
+    let json = parse_analysis(&output);
     assert_eq!(json["package_cycles"].as_array().map_or(0, Vec::len), 1);
     assert_eq!(
         example_paths(&json),
@@ -226,7 +226,7 @@ fn inline_suppression_keeps_the_cycle_while_another_import_keeps_each_hop() {
         ],
     );
     assert_eq!(output.code, 0, "{}", output.stderr);
-    let json = parse_json(&output);
+    let json = parse_analysis(&output);
     assert_eq!(json["package_cycles"].as_array().map_or(0, Vec::len), 1);
     assert_eq!(
         example_paths(&json),
@@ -252,7 +252,7 @@ fn group_by_directory_puts_the_cycle_in_a_group_as_json() {
         ],
     );
     assert_eq!(output.code, 0, "{}", output.stderr);
-    let json = parse_json(&output);
+    let json = parse_analysis(&output);
     assert_eq!(json["total_issues"], 1);
     let groups = json["groups"].as_array().unwrap();
     assert_eq!(groups.len(), 1, "{}", output.stdout);
@@ -303,7 +303,7 @@ fn group_by_directory_puts_the_re_export_cycle_in_a_group_as_json() {
             "--no-cache",
         ],
     );
-    let json = parse_json(&output);
+    let json = parse_analysis(&output);
     assert_eq!(json["total_issues"], 1, "{}", output.stdout);
     let groups = json["groups"].as_array().unwrap();
     assert_eq!(groups.len(), 1, "{}", output.stdout);
@@ -333,7 +333,7 @@ fn run_with_two_imports_in_one_file(first: &str, second: &str) -> serde_json::Va
         &["--format", "json", "--quiet", "--no-cache"],
     );
     assert_eq!(output.code, 0, "{}", output.stderr);
-    parse_json(&output)
+    parse_analysis(&output)
 }
 
 /// Lines of the stale suppressions in `packages/a/src/x.ts`.

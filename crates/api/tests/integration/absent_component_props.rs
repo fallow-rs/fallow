@@ -53,18 +53,30 @@ fn run(options: &DeadCodeOptions, baseline: Option<&std::path::Path>) -> Value {
         .unwrap()
 }
 
+fn candidates(report: &Value) -> Vec<&Value> {
+    report["findings"]
+        .as_array()
+        .unwrap_or_else(|| panic!("missing findings: {report}"))
+        .iter()
+        .filter(|row| row["rule"] == "absent-component-prop")
+        .collect()
+}
+
 #[test]
 fn explicit_selection_enables_candidates_with_root_relative_manual_evidence() {
     let dir = project("{}");
     let default = run(&options(dir.path(), false), None);
-    assert!(default.get("absent_component_props").is_none());
+    assert!(candidates(&default).is_empty());
     let report = run(&options(dir.path(), true), None);
-    let finding = &report["absent_component_props"][0];
-    assert_eq!(finding["path"], "src/Cards.tsx");
-    assert_eq!(finding["inspected_call_sites"][0]["path"], "src/main.tsx");
-    assert_eq!(finding["effective_severity"], "warn");
+    let finding = candidates(&report)[0];
+    assert_eq!(finding["location"]["path"], "src/Cards.tsx");
+    assert_eq!(
+        finding["details"]["inspected_call_sites"][0]["path"],
+        "src/main.tsx"
+    );
+    assert_eq!(finding["severity"], "warn");
     assert!(
-        finding["explanation"]
+        finding["details"]["explanation"]
             .as_str()
             .unwrap()
             .contains("static analysis does not prove runtime unreachability")
@@ -78,27 +90,20 @@ fn explicit_selection_enables_candidates_with_root_relative_manual_evidence() {
     );
     assert_eq!(report["summary"]["absent_component_props"], 2);
     assert_eq!(report["total_issues"], 2);
-    assert_eq!(report["unused_exports"], serde_json::json!([]));
+    assert!(report["summary"]["by_rule"].get("unused-export").is_none());
 }
 
 #[test]
 fn selection_respects_error_and_declaration_override() {
     let dir = project(r#"{"rules":{"absent-component-props":"error"}}"#);
     let report = run(&options(dir.path(), true), None);
-    assert_eq!(
-        report["absent_component_props"][0]["effective_severity"],
-        "error"
-    );
+    assert_eq!(candidates(&report)[0]["severity"], "error");
     write(
         dir.path(),
         ".fallowrc.json",
         r#"{"rules":{"absent-component-props":"error"},"overrides":[{"files":["src/Cards.tsx"],"rules":{"absent-component-props":"off"}}]}"#,
     );
-    assert!(
-        run(&options(dir.path(), true), None)
-            .get("absent_component_props")
-            .is_none()
-    );
+    assert!(candidates(&run(&options(dir.path(), true), None)).is_empty());
 }
 
 #[test]
@@ -114,18 +119,11 @@ fn baseline_preserves_other_component_with_same_prop_and_callers_do_not_own_scop
         file.to_string()
     });
     let report = run(&selected, Some(std::path::Path::new("baseline.json")));
-    assert_eq!(
-        report["absent_component_props"][0]["component_name"],
-        "Other"
-    );
+    assert_eq!(candidates(&report)[0]["details"]["component_name"], "Other");
     assert_eq!(report["summary"]["absent_component_props"], 1);
     let mut caller_only = options(dir.path(), true);
     caller_only.files = vec!["src/main.tsx".into()];
-    assert!(
-        run(&caller_only, None)
-            .get("absent_component_props")
-            .is_none()
-    );
+    assert!(candidates(&run(&caller_only, None)).is_empty());
 }
 
 #[test]
@@ -243,7 +241,8 @@ fn sarif_candidate_columns_use_utf16_for_unicode_declarations_and_callers() {
         &format!("import {{Card}} from './Cards';\n{caller}"),
     );
     let report = run(&options(dir.path(), true), None);
-    let results: fallow_types::results::AnalysisResults = serde_json::from_value(report).unwrap();
+    let results: fallow_types::results::AnalysisResults =
+        serde_json::from_value(crate::common::analysis(report)).unwrap();
     let sarif = fallow_api::build_sarif(
         &results,
         dir.path(),
@@ -334,6 +333,7 @@ fn audit_distinguishes_same_file_components_and_ignores_caller_default_line_chan
     };
     let report =
         fallow_api::serialize_audit_programmatic_json(fallow_api::run_audit(&options).unwrap())
+            .map(crate::common::analysis)
             .unwrap();
     let items = report["dead_code"]["absent_component_props"]
         .as_array()

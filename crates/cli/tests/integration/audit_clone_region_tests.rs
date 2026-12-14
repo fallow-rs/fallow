@@ -8,7 +8,7 @@
     reason = "tests and benches use unwrap and expect to keep fixture setup concise"
 )]
 
-use crate::common::{CommandOutput, commit_all, git, parse_json, run_fallow_raw};
+use crate::common::{CommandOutput, commit_all, git, parse_analysis, run_fallow_raw};
 use std::fs;
 use std::path::Path;
 use tempfile::TempDir;
@@ -48,7 +48,7 @@ fn audit(repo: &Path, base: &str) -> (CommandOutput, serde_json::Value) {
         "json",
         "--quiet",
     ]);
-    let json = parse_json(&output);
+    let json = parse_analysis(&output);
     (output, json)
 }
 
@@ -69,7 +69,7 @@ fn only_ignore_key(repo: &Path) -> String {
         "json",
         "--quiet",
     ]);
-    let json = parse_json(&output);
+    let json = parse_analysis(&output);
     let groups = json["clone_groups"].as_array().expect("clone groups");
     assert_eq!(groups.len(), 1, "expected one base clone group: {json}");
     format!(

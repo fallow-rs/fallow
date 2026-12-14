@@ -6,20 +6,10 @@ use fallow_types::workspace::WorkspaceDiagnostic;
 use serde::Serialize;
 
 /// Current schema version for `fallow audit --format json`.
-///
-/// The version covers the root fields only. Each embedded section
-/// (`dead_code`, `duplication`, `complexity`) carries the `schema_version` of
-/// its standalone envelope, so a section change does not move this version.
-/// Version 15 is the first version with this rule (#5767).
-pub const AUDIT_SCHEMA_VERSION: u32 = 15;
+pub const AUDIT_SCHEMA_VERSION: u32 = 1;
 
 /// Current schema version for bare combined JSON output.
-///
-/// The version covers the root fields only. Each embedded section (`check`,
-/// `dupes`, `health`) carries the `schema_version` of its standalone envelope,
-/// so a section change does not move this version. Version 16 is the first
-/// version with this rule (#5767).
-pub const COMBINED_SCHEMA_VERSION: u32 = 16;
+pub const COMBINED_SCHEMA_VERSION: u32 = 1;
 
 /// Schema projection for the audit envelope's exact version.
 #[cfg(feature = "schema")]
@@ -46,6 +36,14 @@ struct CombinedSchemaVersion(u32);
 /// Returns a serde error when the provided envelope cannot be converted to a
 /// JSON value.
 pub fn serialize_named_json_output<T: Serialize>(
+    output: T,
+    kind: &'static str,
+) -> Result<serde_json::Value, serde_json::Error> {
+    render_model(output, kind).map(crate::wire::into_report)
+}
+
+/// Build the internal input of the live formatters before the JSON projection.
+pub fn render_model<T: Serialize>(
     output: T,
     kind: &'static str,
 ) -> Result<serde_json::Value, serde_json::Error> {

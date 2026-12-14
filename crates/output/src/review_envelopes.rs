@@ -569,6 +569,7 @@ mod tests {
         let mut expected =
             serde_json::to_value(&output).expect("legacy review envelope should serialize");
         crate::root_envelopes::apply_root_kind(&mut expected, "review-envelope");
+        let expected = crate::wire::into_report(expected);
         let actual = serialize_review_envelope_json_output(output, None)
             .expect("review envelope should serialize");
 

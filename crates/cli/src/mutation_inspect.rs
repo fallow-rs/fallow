@@ -528,7 +528,7 @@ pub fn inspect(
     let mut killing_tests = mutant.killing_tests.clone();
     killing_tests.sort();
     Ok(MutationInspectOutput {
-        schema_version: MutationInspectSchemaVersion::V2,
+        schema_version: MutationInspectSchemaVersion::V1,
         version: ToolVersion(env!("CARGO_PKG_VERSION").to_owned()),
         status,
         stale_reason,
@@ -604,7 +604,7 @@ fn inspect_authored(
     let mut covering_tests = result.covering_tests.clone();
     covering_tests.sort();
     Ok(MutationInspectOutput {
-        schema_version: MutationInspectSchemaVersion::V2,
+        schema_version: MutationInspectSchemaVersion::V1,
         version: ToolVersion(env!("CARGO_PKG_VERSION").to_owned()),
         status,
         stale_reason,

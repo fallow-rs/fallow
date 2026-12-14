@@ -25,14 +25,11 @@ mod error_envelope;
 pub mod exit_code;
 mod gate;
 
-pub use error_envelope::ErrorOutput;
+pub use error_envelope::{ErrorOutput, TypeAwareStatus};
 pub use gate::{GateFile, GateFileReason, GateOutcome, GateOutcomes, GateStatus};
 
 /// The version of the wire contract that this crate describes.
 ///
 /// A change that removes a member or changes the type of a member increments
 /// this value. An additive optional member does not change it.
-///
-/// No fallow report writes this value yet. It is for tools that consume this
-/// crate.
 pub const REPORT_PROTOCOL_VERSION: u32 = 1;

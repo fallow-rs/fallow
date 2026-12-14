@@ -87,7 +87,7 @@ fn every_output_carries_the_hint_and_no_finding_changes() {
     let root = dir.path();
 
     let output = run(root, &["dead-code", "--format", "json", "--quiet"]);
-    let envelope = parse_json(&output);
+    let envelope = crate::common::parse_analysis(&output);
     let found = entries(&envelope);
     assert_eq!(found.len(), 1, "{envelope}");
     assert_eq!(found[0]["package"], "@x/sdk");
@@ -98,7 +98,8 @@ fn every_output_carries_the_hint_and_no_finding_changes() {
         Some(1)
     );
 
-    let sarif = parse_json(&run(root, &["dead-code", "--format", "sarif", "--quiet"]));
+    let sarif =
+        crate::common::parse_analysis(&run(root, &["dead-code", "--format", "sarif", "--quiet"]));
     let notes = notifications(&sarif);
     assert_eq!(notes.len(), 1, "{sarif}");
     assert_eq!(notes[0]["level"], "note");
@@ -129,7 +130,10 @@ fn every_output_carries_the_hint_and_no_finding_changes() {
             "--quiet",
         ],
     );
-    assert_eq!(notifications(&parse_json(&rendered)), notes);
+    assert_eq!(
+        notifications(&crate::common::parse_analysis(&rendered)),
+        notes
+    );
     let markdown = run(
         root,
         &[
@@ -156,7 +160,8 @@ fn a_listed_package_gets_no_hint() {
     let root = dir.path();
     write(root, ".fallowrc.json", r#"{"publicPackages":["@x/sdk"]}"#);
 
-    let envelope = parse_json(&run(root, &["dead-code", "--format", "json", "--quiet"]));
+    let envelope =
+        crate::common::parse_analysis(&run(root, &["dead-code", "--format", "json", "--quiet"]));
 
     assert!(entries(&envelope).is_empty(), "{envelope}");
     assert_eq!(

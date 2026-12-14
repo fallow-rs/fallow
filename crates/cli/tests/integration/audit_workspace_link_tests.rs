@@ -19,7 +19,7 @@ use std::path::Path;
 
 use tempfile::TempDir;
 
-use crate::common::{commit_all, git, parse_json, run_fallow_raw};
+use crate::common::{commit_all, git, parse_analysis, run_fallow_raw};
 
 /// An `app` zone that may import only the public entry of the `lib` zone.
 const BOUNDARIES: &str = r#"{
@@ -48,7 +48,7 @@ fn audit_against_head(dir: &Path) -> serde_json::Value {
         "json",
         "--quiet",
     ]);
-    parse_json(&output)
+    parse_analysis(&output)
 }
 
 /// The `lib` workspace package and an importer that reaches a private module

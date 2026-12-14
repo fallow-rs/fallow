@@ -9,7 +9,7 @@
 
 use std::fmt::Write as _;
 
-use crate::common::{parse_json, run_fallow_raw_with_type_aware_sidecar};
+use crate::common::{parse_analysis, run_fallow_raw_with_type_aware_sidecar};
 
 /// More coupled modules than the per-symbol evidence limit of 40.
 const MODULE_COUNT: usize = 45;
@@ -73,7 +73,7 @@ fn health_type_coupling_reports_every_edge_under_require_complete() {
         "stdout: {}\nstderr: {}",
         output.stdout, output.stderr
     );
-    let json = parse_json(&output);
+    let json = parse_analysis(&output);
     let coupling = &json["_meta"]["type_aware"]["type_coupling"];
     assert_eq!(coupling["status"], "complete", "coupling: {coupling}");
     assert!(
@@ -151,7 +151,7 @@ fn health_type_coupling_without_api_entry_point_fails_require_complete() {
         "stdout: {}\nstderr: {}",
         output.stdout, output.stderr
     );
-    let json = parse_json(&output);
+    let json = parse_analysis(&output);
     let coupling = &json["_meta"]["type_aware"]["type_coupling"];
     assert_eq!(coupling["status"], "partial", "coupling: {coupling}");
     assert_eq!(
@@ -207,7 +207,7 @@ fn combined_json(args: &[&str]) -> serde_json::Value {
     full.extend_from_slice(args);
     let output = run_fallow_raw_with_type_aware_sidecar(&full);
     assert!(output.code <= 1, "stderr: {}", output.stderr);
-    parse_json(&output)
+    parse_analysis(&output)
 }
 
 /// A combined run without dead code computes type coupling for health. The
@@ -291,7 +291,7 @@ fn combined_coupling_only_batch_passes_require_complete() {
     .unwrap();
     let output = crate::common::CommandOutput::from_process(output);
     assert_eq!(output.code, 0, "stderr: {}", output.stderr);
-    let json = parse_json(&output);
+    let json = parse_analysis(&output);
     assert_eq!(
         json["_meta"]["health"]["type_aware"]["type_coupling"]["status"], "complete",
         "{json}"
@@ -336,7 +336,7 @@ fn combined_dead_code_and_type_coupling_start_one_companion_process() {
     .unwrap();
     let output = crate::common::CommandOutput::from_process(output);
     assert!(output.code <= 1, "stderr: {}", output.stderr);
-    let json = parse_json(&output);
+    let json = parse_analysis(&output);
     assert_eq!(
         json["_meta"]["health"]["type_aware"]["type_coupling"]["status"], "complete",
         "{json}"
@@ -389,7 +389,7 @@ fn health_coupling_json(root: &std::path::Path, require: &str) -> (i32, serde_js
         output.stdout,
         output.stderr
     );
-    let json = parse_json(&output);
+    let json = parse_analysis(&output);
     (
         output.code,
         json["_meta"]["type_aware"]["type_coupling"].clone(),
@@ -475,7 +475,7 @@ fn combined_type_coupling_reads_api_entry_points_from_the_config() {
     ]);
 
     assert!(output.code <= 1, "stderr: {}", output.stderr);
-    let json = parse_json(&output);
+    let json = parse_analysis(&output);
     let coupling = &json["_meta"]["health"]["type_aware"]["type_coupling"];
     assert_eq!(coupling["status"], "complete", "{json}");
     assert_eq!(coupling["summary"]["api_entry_point_count"], 1, "{json}");

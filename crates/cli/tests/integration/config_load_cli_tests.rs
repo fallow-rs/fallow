@@ -117,7 +117,7 @@ fn with_args<'a>(command: &[&'a str], extra: &[&'a str]) -> Vec<&'a str> {
 }
 
 fn json_error(message: &str) -> String {
-    serde_json::json!({ "error": true, "message": message, "exit_code": 2 }).to_string()
+    serde_json::json!({ "protocol_version": 1, "schema_version": 1, "type_aware": {"enabled":false, "version":null}, "error": true, "message": message, "exit_code": 2 }).to_string()
 }
 
 /// Each analysis command prints `message` once and exits 2: on stderr in

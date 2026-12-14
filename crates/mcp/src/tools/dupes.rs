@@ -417,7 +417,7 @@ mod tests {
         };
         let json: serde_json::Value = serde_json::from_str(text).expect("json");
         assert_eq!(json["kind"], "dupes");
-        assert!(json["clone_groups"].is_array());
+        assert!(json["findings"].is_array());
     }
 
     /// `baselines.dupes` makes `fallow dupes` hide the clone groups of that

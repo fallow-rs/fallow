@@ -6,7 +6,7 @@
 
 use std::path::Path;
 
-use crate::common::{parse_json, run_fallow_in_root};
+use crate::common::{parse_analysis, run_fallow_in_root};
 
 fn write(root: &Path, relative: &str, content: &str) {
     let path = root.join(relative);
@@ -56,7 +56,7 @@ fn import_of_workspace_package_with_missing_main_credits_the_dependency() {
         root,
         &["--format", "json", "--quiet", "--no-cache"],
     );
-    let json = parse_json(&output);
+    let json = parse_analysis(&output);
 
     assert!(
         package_names(&json, "unused_dependencies", "package_name").is_empty(),

@@ -8,7 +8,7 @@
 
 use std::path::Path;
 
-use crate::common::{CommandOutput, commit_all, git, parse_json, run_fallow_in_root};
+use crate::common::{CommandOutput, commit_all, git, parse_analysis, run_fallow_in_root};
 use serde_json::Value;
 use tempfile::TempDir;
 
@@ -30,7 +30,7 @@ fn run_policy_json(root: &Path, extra: &[&str]) -> (CommandOutput, Value) {
     ];
     args.extend_from_slice(extra);
     let out = run_fallow_in_root("dead-code", root, &args);
-    let json = parse_json(&out);
+    let json = parse_analysis(&out);
     (out, json)
 }
 
@@ -547,7 +547,7 @@ fn guard_explain_architecture_human_and_audit_integration() {
         ],
     );
     assert_eq!(guard_out.code, 0, "stderr: {}", guard_out.stderr);
-    let guard_json = parse_json(&guard_out);
+    let guard_json = parse_analysis(&guard_out);
     let web_rules = guard_json["files"][0]["policy_rules"].as_array().unwrap();
     assert_eq!(
         web_rules.len(),
@@ -579,7 +579,7 @@ fn guard_explain_architecture_human_and_audit_integration() {
     // 3. `fallow explain banned-dependency` resolves to fallow/policy-violation
     let explain = run_fallow_in_root("explain", root, &["banned-dependency", "--format", "json"]);
     assert_eq!(explain.code, 0, "stderr: {}", explain.stderr);
-    let explain_json = parse_json(&explain);
+    let explain_json = parse_analysis(&explain);
     assert_eq!(explain_json["id"], "fallow/policy-violation");
 
     // 4. `fallow audit` attributes newly added banned dependency in package.json as introduced
@@ -613,7 +613,7 @@ fn guard_explain_architecture_human_and_audit_integration() {
         ],
     );
     assert_eq!(audit.code, 1, "audit must fail on newly added banned dep");
-    let audit_json = parse_json(&audit);
+    let audit_json = parse_analysis(&audit);
     assert_eq!(audit_json["verdict"], "fail");
     let audit_pv = audit_json["dead_code"]["policy_violations"]
         .as_array()
@@ -772,7 +772,7 @@ fn detects_resolve_subpaths_options_alias_severity_and_guard_non_workspace_manif
         ],
     );
     assert_eq!(guard_out.code, 0);
-    let guard_json = parse_json(&guard_out);
+    let guard_json = parse_analysis(&guard_out);
     let files = guard_json["files"].as_array().unwrap();
     assert!(
         !files[0]["policy_rules"].as_array().unwrap().is_empty(),

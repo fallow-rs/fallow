@@ -13,10 +13,10 @@ use fallow_types::workspace::WorkspaceDiagnostic;
 use serde::Serialize;
 
 use crate::HealthReport;
-use crate::root_envelopes::{attach_telemetry_meta, serialize_named_json_output};
+use crate::root_envelopes::{attach_telemetry_meta, render_model};
 
 /// Current schema version for the dead-code/check JSON envelope.
-pub const CHECK_SCHEMA_VERSION: u32 = 13;
+pub const CHECK_SCHEMA_VERSION: u32 = 1;
 
 /// Schema projection for the dead-code envelope's exact version.
 #[cfg(feature = "schema")]
@@ -29,7 +29,7 @@ struct CheckSchemaVersion(u32);
 ///
 /// The architecture body is the dead-code body, so a change to that shared
 /// body bumps this version and [`CHECK_SCHEMA_VERSION`] together.
-pub const ARCHITECTURE_SCHEMA_VERSION: u32 = 4;
+pub const ARCHITECTURE_SCHEMA_VERSION: u32 = 1;
 
 /// Schema projection for the architecture envelope's exact version.
 ///
@@ -452,7 +452,7 @@ fn serialize_check_family_json_output<T: Serialize>(
     kind: &'static str,
     analysis_run_id: Option<&str>,
 ) -> Result<serde_json::Value, serde_json::Error> {
-    let mut value = serialize_named_json_output(output, kind)?;
+    let mut value = render_model(output, kind)?;
     attach_telemetry_meta(&mut value, analysis_run_id);
     Ok(value)
 }

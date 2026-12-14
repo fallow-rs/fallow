@@ -823,7 +823,7 @@ fn health_severity_downgrade_trips_stale_gate_tightens_on_prune_and_passes_growt
         stale_out.stderr
     );
     let stale_json = parse_json(&stale_out);
-    let s = &stale_json["summary"]["baseline_staleness"];
+    let s = &stale_json["baseline_staleness"];
     assert_eq!(s["matched_entries"], 1);
     assert_eq!(s["stale_entries"], 0);
     assert_eq!(s["tightenable_entries"], 1);
@@ -845,14 +845,8 @@ fn health_severity_downgrade_trips_stale_gate_tightens_on_prune_and_passes_growt
     ]);
     assert_eq!(clean_stale.code, 0, "stderr: {}", clean_stale.stderr);
     let clean_json = parse_json(&clean_stale);
-    assert_eq!(
-        clean_json["summary"]["baseline_staleness"]["tightenable_entries"],
-        0
-    );
-    assert_eq!(
-        clean_json["summary"]["baseline_staleness"]["gate_trips"],
-        false
-    );
+    assert_eq!(clean_json["baseline_staleness"]["tightenable_entries"], 0);
+    assert_eq!(clean_json["baseline_staleness"]["gate_trips"], false);
     assert_eq!(
         clean_json["gate_outcomes"]["baseline-growth"]["status"],
         "pass"

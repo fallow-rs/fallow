@@ -12,7 +12,7 @@ use crate::common::{
 };
 
 /// `ARCHITECTURE_SCHEMA_VERSION` of the `architecture` envelope.
-const ARCHITECTURE_SCHEMA_VERSION: u64 = 4;
+const ARCHITECTURE_SCHEMA_VERSION: u64 = 1;
 
 const ARCHITECTURE_ARRAYS: [&str; 7] = [
     "circular_dependencies",
@@ -114,6 +114,13 @@ fn run(command: &str, root: &Path, args: &[&str]) -> CommandOutput {
 }
 
 fn array_len(json: &serde_json::Value, key: &str) -> usize {
+    if let Some(rows) = json["findings"].as_array() {
+        let rule = fallow_types::issue_meta::result_issue_metas()
+            .find(|m| m.result_key == key)
+            .expect("registered result")
+            .code;
+        return rows.iter().filter(|row| row["rule"] == rule).count();
+    }
     json[key].as_array().map_or(0, Vec::len)
 }
 
@@ -290,11 +297,16 @@ fn architecture_reports_only_architecture_findings() {
             "dead-code keeps reporting {key} by default"
         );
         let ids = |value: &serde_json::Value| -> Vec<String> {
-            value[key]
+            let rule = fallow_types::issue_meta::result_issue_metas()
+                .find(|m| m.result_key == key)
+                .expect("registered result")
+                .code;
+            value["findings"]
                 .as_array()
                 .map(|items| {
                     items
                         .iter()
+                        .filter(|item| item["rule"] == rule)
                         .map(|item| item["finding_id"].to_string())
                         .collect()
                 })
@@ -567,8 +579,8 @@ fn bare_only_architecture_reports_the_architecture_findings() {
         &["--only", "architecture", "--format", "json", "--quiet"],
     );
     let architecture = run("architecture", dir.path(), &["--format", "json", "--quiet"]);
-    let bare_json = parse_json(&bare);
-    let architecture_json = parse_json(&architecture);
+    let bare_json = crate::common::parse_analysis(&bare);
+    let architecture_json = crate::common::parse_analysis(&architecture);
     for key in ARCHITECTURE_ARRAYS {
         assert_eq!(
             bare_json["check"][key], architecture_json[key],
@@ -589,8 +601,8 @@ fn bare_skip_architecture_drops_only_the_architecture_findings() {
         dir.path(),
         &["--skip", "architecture", "--format", "json", "--quiet"],
     );
-    let full_json = parse_json(&full);
-    let skipped_json = parse_json(&skipped);
+    let full_json = crate::common::parse_analysis(&full);
+    let skipped_json = crate::common::parse_analysis(&skipped);
     assert!(array_len(&full_json["check"], "circular_dependencies") > 0);
     for key in ARCHITECTURE_ARRAYS {
         assert_eq!(
@@ -632,7 +644,7 @@ fn shared_state_regression_recovery_keeps_the_requested_architecture_checks() {
         }
         let output = crate::common::run_fallow_raw_in_dir(project.path(), &args);
         assert_eq!(output.code, 2, "{}", output.stderr);
-        let json = parse_json(&output);
+        let json = crate::common::parse_analysis(&output);
         let (_, hint) = json["message"]
             .as_str()
             .expect("error message")
@@ -680,7 +692,7 @@ fn shared_state_inventory_selection_and_format_refusal() {
         ],
     );
     assert_eq!(output.code, 0, "{}", output.stderr);
-    let json = parse_json(&output);
+    let json = crate::common::parse_analysis(&output);
     assert_eq!(json["shared_state"]["version"], 1);
     assert!(
         !json["shared_state"]["imported_writes"]
@@ -695,7 +707,7 @@ fn shared_state_inventory_selection_and_format_refusal() {
         &["--shared-state", "--cycles", "--format", "json", "--quiet"],
     );
     assert!(
-        !parse_json(&cycles)["circular_dependencies"]
+        !crate::common::parse_analysis(&cycles)["circular_dependencies"]
             .as_array()
             .unwrap()
             .is_empty()
@@ -954,7 +966,7 @@ fn prior_schema_saved_reports_preserve_strict_validation() {
                     .iter()
                     .any(|row| row["check_name"] == "fallow/circular-dependency")
             );
-            let mut archive = parse_json(&run(command, dir.path(), &args));
+            let mut archive = crate::common::parse_analysis(&run(command, dir.path(), &args));
             archive["schema_version"] = version.into();
             let saved = dir.path().join("prior-schema.json");
             let render = |value: &serde_json::Value| {

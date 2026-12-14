@@ -8,7 +8,7 @@ use std::path::Path;
 
 use serde_json::Value;
 
-use crate::common::{parse_json, run_fallow_in_root};
+use crate::common::{parse_analysis, run_fallow_in_root};
 
 const RULES: &str = r#"{ "version": 1, "name": "repro", "rules": [
   { "id": "no-eval", "kind": "banned-call", "callees": ["eval"], "message": "No eval." },
@@ -46,7 +46,7 @@ fn architecture(root: &Path) -> Value {
         root,
         &["--no-cache", "--quiet", "--policy", "--format", "json"],
     );
-    parse_json(&output)
+    parse_analysis(&output)
 }
 
 /// `(line, col, rule_id)` of each policy finding, sorted by line and column.
@@ -235,7 +235,7 @@ fn forbidden_call_in_a_vue_script_reports_the_file_line() {
   }
 }"#,
     );
-    let json = parse_json(&run_fallow_in_root(
+    let json = parse_analysis(&run_fallow_in_root(
         "architecture",
         root,
         &["--no-cache", "--quiet", "--boundaries", "--format", "json"],

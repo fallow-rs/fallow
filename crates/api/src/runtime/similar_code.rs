@@ -40,6 +40,7 @@ use fallow_output::{
 use fallow_types::envelope::{ElapsedMs, ToolVersion};
 use globset::{GlobSet, GlobSetBuilder};
 use rustc_hash::{FxHashMap, FxHashSet};
+#[cfg(test)]
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
@@ -1465,22 +1466,7 @@ fn enrichment_diagnostic(
 }
 
 fn parse_candidate_document(bytes: &[u8]) -> ProgrammaticResult<SimilarCodeOutput> {
-    let mut value: Value = serde_json::from_slice(bytes)
-        .map_err(|error| review_error(format!("invalid similar-code candidate JSON: {error}")))?;
-    let object = value
-        .as_object_mut()
-        .ok_or_else(|| review_error("similar-code candidate document must be a JSON object"))?;
-    let kind = object
-        .remove("kind")
-        .and_then(|kind| kind.as_str().map(str::to_owned))
-        .ok_or_else(|| review_error("similar-code candidate document is missing kind"))?;
-    if kind != "similar-code" {
-        return Err(review_error(
-            "candidate document kind must be `similar-code`",
-        ));
-    }
-    serde_json::from_value(value)
-        .map_err(|error| review_error(format!("invalid similar-code candidate envelope: {error}")))
+    fallow_output::wire::read_similar_code(bytes).map_err(review_error)
 }
 
 fn validate_verdict(verdict: &fallow_output::SimilarCodeVerdict) -> ProgrammaticResult<()> {

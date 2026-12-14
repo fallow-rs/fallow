@@ -2,7 +2,7 @@
 
 #![expect(clippy::expect_used, reason = "tests use expect for fixture setup")]
 
-use crate::common::{parse_json, run_fallow_raw, run_fallow_raw_with_type_aware_sidecar};
+use crate::common::{parse_analysis, run_fallow_raw, run_fallow_raw_with_type_aware_sidecar};
 
 fn project() -> tempfile::TempDir {
     let dir = tempfile::tempdir().expect("temporary project");
@@ -74,7 +74,7 @@ fn type_aware_mode_adds_findings_that_need_type_evidence() {
         "--quiet",
         "--no-cache",
     ];
-    let syntactic = parse_json(&run_fallow_raw(&args));
+    let syntactic = crate::common::parse_analysis(&run_fallow_raw(&args));
     assert!(
         findings(&syntactic).is_empty(),
         "the call facts alone prove no finding: {syntactic:#}"
@@ -83,7 +83,8 @@ fn type_aware_mode_adds_findings_that_need_type_evidence() {
 
     let mut type_aware = args.to_vec();
     type_aware.push("--type-aware");
-    let output = parse_json(&run_fallow_raw_with_type_aware_sidecar(&type_aware));
+    let output =
+        crate::common::parse_analysis(&run_fallow_raw_with_type_aware_sidecar(&type_aware));
     let evidence = Some("type-aware".to_string());
     assert_eq!(
         findings(&output),
@@ -123,7 +124,7 @@ fn a_suppression_hides_a_method_finding() {
     )
     .expect("fixture source");
     let root = dir.path().to_string_lossy();
-    let output = parse_json(&run_fallow_raw_with_type_aware_sidecar(&[
+    let output = parse_analysis(&run_fallow_raw_with_type_aware_sidecar(&[
         "dead-code",
         "--root",
         root.as_ref(),
@@ -151,7 +152,7 @@ fn an_overloaded_method_does_not_break_the_request() {
     )
     .expect("fixture source");
     let root = dir.path().to_string_lossy();
-    let output = parse_json(&run_fallow_raw_with_type_aware_sidecar(&[
+    let output = parse_analysis(&run_fallow_raw_with_type_aware_sidecar(&[
         "dead-code",
         "--root",
         root.as_ref(),

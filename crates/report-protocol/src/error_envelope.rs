@@ -11,6 +11,12 @@ use serde::Serialize;
 #[derive(Debug, Clone, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct ErrorOutput {
+    /// Shared Fallow protocol version.
+    pub protocol_version: u32,
+    /// Version of the error envelope.
+    pub schema_version: u32,
+    /// Type analysis status.
+    pub type_aware: TypeAwareStatus,
     /// Always `true`. The discriminator that separates an error document from a
     /// success envelope (which instead carries a `kind`).
     pub error: bool,
@@ -33,6 +39,9 @@ impl ErrorOutput {
     #[must_use]
     pub fn new(message: impl Into<String>, exit_code: u8) -> Self {
         Self {
+            protocol_version: crate::REPORT_PROTOCOL_VERSION,
+            schema_version: 1,
+            type_aware: TypeAwareStatus::default(),
             error: true,
             message: message.into(),
             exit_code,
@@ -54,4 +63,14 @@ impl ErrorOutput {
         self.help = help;
         self
     }
+}
+
+/// Type analysis status on the report root.
+#[derive(Debug, Clone, Default, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct TypeAwareStatus {
+    /// Whether this report uses type analysis.
+    pub enabled: bool,
+    /// Version of the analysis backend, when available.
+    pub version: Option<String>,
 }

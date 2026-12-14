@@ -187,7 +187,7 @@ fn reasons(row: &serde_json::Value) -> Vec<&str> {
 fn retirement_groups_sites_into_one_row_per_flag() {
     let json = retirement_json(&[]);
     assert_eq!(
-        json["schema_version"], 8,
+        json["schema_version"], 1,
         "the block moves no schema version"
     );
     assert_eq!(json["retirement"]["summary"]["distinct_flags"], 8);
