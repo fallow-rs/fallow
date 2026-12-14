@@ -36,7 +36,6 @@ mod audit_complexity;
 /// introduced-vs-pre-existing attribution.
 pub mod audit_keys;
 mod audit_moved;
-pub mod audit_output;
 pub mod audit_run;
 pub mod combined_output;
 /// One-line-per-finding compact text builders for dead-code, grouped, health,
@@ -82,10 +81,8 @@ pub mod sarif_output;
 /// JSON Schema documents and zero-config rule defaults re-exported from
 /// `fallow-config` for embedders such as the MCP resource surface.
 pub mod schemas;
-pub mod security_output;
 /// Local-only advisory similar-code discovery and provider status.
 pub mod similar_code;
-mod threshold_override_output;
 mod type_aware;
 pub use analysis_context::{ProgrammaticAnalysisContext, resolve_programmatic_analysis_context};
 pub use audit_output::{
@@ -189,7 +186,7 @@ pub use fallow_engine::validate::validate_root;
 pub use fallow_engine::warm_parse;
 /// Shared JSON and editor notification row for an applied package Git ref.
 pub use fallow_output::PackageBaselineStatus;
-pub use fallow_output::serialize_similar_code_json_output;
+pub use fallow_output::{audit_output, security_output, serialize_similar_code_json_output};
 #[doc(hidden)]
 pub use fallow_types::dead_code_filter_fields;
 use fallow_types::issue_filter_set::{DeadCodeFilter, DeadCodeFilterSet};

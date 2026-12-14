@@ -7,14 +7,14 @@ use fallow_types::results::{AnalysisResults, UnusedFile};
 use super::*;
 
 fn diff_risk_finding(
-    rule: fallow_output::DiffRiskRule,
-    kind: Option<fallow_output::WeakenedTestsKind>,
+    rule: crate::DiffRiskRule,
+    kind: Option<crate::WeakenedTestsKind>,
     path: &str,
     line: Option<u32>,
     evidence: &str,
-    severity: fallow_output::DiffRiskSeverity,
-) -> fallow_output::DiffRiskFinding {
-    fallow_output::DiffRiskFinding {
+    severity: crate::DiffRiskSeverity,
+) -> crate::DiffRiskFinding {
+    crate::DiffRiskFinding {
         rule,
         kind,
         path: path.to_owned(),
@@ -31,31 +31,31 @@ fn diff_risk_finding(
 
 #[test]
 fn diff_risk_compact_lines_follow_the_tag_path_line_subject_grammar() {
-    let report = fallow_output::DiffRiskReport {
+    let report = crate::DiffRiskReport {
         findings: vec![
             diff_risk_finding(
-                fallow_output::DiffRiskRule::WeakenedTests,
-                Some(fallow_output::WeakenedTestsKind::SkipOnly),
+                crate::DiffRiskRule::WeakenedTests,
+                Some(crate::WeakenedTestsKind::SkipOnly),
                 "src/a.test.ts",
                 Some(4),
                 "it.skip",
-                fallow_output::DiffRiskSeverity::Warn,
+                crate::DiffRiskSeverity::Warn,
             ),
             diff_risk_finding(
-                fallow_output::DiffRiskRule::WeakenedTests,
-                Some(fallow_output::WeakenedTestsKind::RemovedTests),
+                crate::DiffRiskRule::WeakenedTests,
+                Some(crate::WeakenedTestsKind::RemovedTests),
                 "src/b.test.ts",
                 None,
                 "test cases: 3 -> 1",
-                fallow_output::DiffRiskSeverity::Error,
+                crate::DiffRiskSeverity::Error,
             ),
             diff_risk_finding(
-                fallow_output::DiffRiskRule::AddedDependency,
+                crate::DiffRiskRule::AddedDependency,
                 None,
                 "package.json",
                 Some(7),
                 "left-pad@^1.3.0 (dependencies)",
-                fallow_output::DiffRiskSeverity::Warn,
+                crate::DiffRiskSeverity::Warn,
             ),
         ],
         ..Default::default()
@@ -299,10 +299,10 @@ fn duplication_compact_lines_include_stable_group_context() {
         stats: DuplicationStats::default(),
     };
 
-    let lines = build_duplication_compact_lines(&report, &root);
+    let lines = build_duplication_compact_lines(&report, &root, |_| "dup:12345678".to_owned());
 
     assert_eq!(lines.len(), 1);
-    assert!(lines[0].starts_with("code-duplication:src/a.ts:2-6:fingerprint="));
+    assert!(lines[0].starts_with("code-duplication:src/a.ts:2-6:fingerprint=dup:12345678,"));
     assert!(lines[0].contains(",group=1,tokens=12,lines=5,instances=1"));
     assert!(!lines[0].contains("symlink"));
 }
@@ -338,7 +338,7 @@ fn duplication_compact_lines_mark_symlinked_instances() {
         stats: DuplicationStats::default(),
     };
 
-    let lines = build_duplication_compact_lines(&report, &root);
+    let lines = build_duplication_compact_lines(&report, &root, |_| "dup:12345678".to_owned());
 
     assert!(lines[0].starts_with("code-duplication:src/link.ts:1-5:"));
     assert!(lines[0].ends_with(",instances=2,symlink=true"));
@@ -348,12 +348,12 @@ fn duplication_compact_lines_mark_symlinked_instances() {
 #[test]
 fn health_compact_lines_include_score_and_vital_signs() {
     let root = PathBuf::from("/project");
-    let report = fallow_output::HealthReport {
-        health_score: Some(fallow_output::HealthScore {
+    let report = crate::HealthReport {
+        health_score: Some(crate::HealthScore {
             formula_version: 1,
             score: 91.2,
             grade: "A",
-            penalties: fallow_output::HealthScorePenalties {
+            penalties: crate::HealthScorePenalties {
                 dead_files: None,
                 dead_exports: None,
                 complexity: 0.0,
@@ -368,7 +368,7 @@ fn health_compact_lines_include_score_and_vital_signs() {
                 prop_drilling: None,
             },
         }),
-        vital_signs: Some(fallow_output::VitalSigns {
+        vital_signs: Some(crate::VitalSigns {
             total_loc: 120,
             avg_cyclomatic: 3.4,
             p90_cyclomatic: 8,
@@ -394,32 +394,32 @@ fn health_compact_lines_include_score_and_vital_signs() {
 #[test]
 fn health_compact_population_rows_preserve_vital_signs_and_order() {
     let root = PathBuf::from("/project");
-    let vitals = fallow_output::VitalSigns {
+    let vitals = crate::VitalSigns {
         avg_cyclomatic: 16.0,
         p90_cyclomatic: 31,
         ..Default::default()
     };
     let legacy = build_health_compact_lines(
-        &fallow_output::HealthReport {
+        &crate::HealthReport {
             vital_signs: Some(vitals.clone()),
             ..Default::default()
         },
         &root,
     );
-    let report = fallow_output::HealthReport {
-        vital_signs: Some(fallow_output::VitalSigns {
-            cyclomatic_population: Some(fallow_output::CyclomaticPopulation {
-                functions: fallow_output::CyclomaticUnitPopulation {
+    let report = crate::HealthReport {
+        vital_signs: Some(crate::VitalSigns {
+            cyclomatic_population: Some(crate::CyclomaticPopulation {
+                functions: crate::CyclomaticUnitPopulation {
                     count: 1,
                     sum: 1,
                     max: Some(1),
                 },
-                modules: fallow_output::CyclomaticUnitPopulation {
+                modules: crate::CyclomaticUnitPopulation {
                     count: 1,
                     sum: 31,
                     max: Some(31),
                 },
-                templates: fallow_output::CyclomaticUnitPopulation::default(),
+                templates: crate::CyclomaticUnitPopulation::default(),
             }),
             ..vitals
         }),
@@ -439,9 +439,9 @@ fn health_compact_population_rows_preserve_vital_signs_and_order() {
 
 #[test]
 fn health_compact_measured_empty_populations_keep_null_maxima() {
-    let report = fallow_output::HealthReport {
-        vital_signs: Some(fallow_output::VitalSigns {
-            cyclomatic_population: Some(fallow_output::CyclomaticPopulation::default()),
+    let report = crate::HealthReport {
+        vital_signs: Some(crate::VitalSigns {
+            cyclomatic_population: Some(crate::CyclomaticPopulation::default()),
             ..Default::default()
         }),
         ..Default::default()
@@ -460,15 +460,15 @@ fn health_compact_measured_empty_populations_keep_null_maxima() {
 #[test]
 fn health_compact_lines_include_styling_findings() {
     let root = PathBuf::from("/project");
-    let report = fallow_output::HealthReport {
-        styling_findings: vec![fallow_output::StylingFinding {
-            internal: fallow_output::StylingFindingInternal::default(),
+    let report = crate::HealthReport {
+        styling_findings: vec![crate::StylingFinding {
+            internal: crate::StylingFindingInternal::default(),
             code: "css-token-drift".to_string(),
             sub_kind: "tailwind-arbitrary-value".to_string(),
             path: "/project/src/app.css".to_string(),
             line: 6,
             value: "--color-brand: rgb(240, 90, 41)".to_string(),
-            effective_severity: fallow_output::StylingFindingSeverity::Warn,
+            effective_severity: crate::StylingFindingSeverity::Warn,
             blast_radius: None,
             confidence: None,
             agent_disposition: None,

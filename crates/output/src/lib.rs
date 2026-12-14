@@ -1,11 +1,8 @@
 //! Reusable output contract types for fallow.
 //!
-//! This crate owns stable report DTOs that are not tied to CLI rendering.
-//! Higher-level output assemblers live above this crate in `fallow-api` or the
-//! CLI, while this crate remains the shared typed boundary those builders and
-//! non-CLI consumers can use. Shared selectors such as `OutputFormat` stay in
-//! `fallow-types`; this crate re-exports only the selectors needed to keep
-//! output builders on one contract surface.
+//! This crate owns report contracts and formatters. Callers supply analysis
+//! results and report-specific clone metadata. Shared selectors such as
+//! `OutputFormat` stay in `fallow-types`.
 //!
 //! User documentation for the output formats is on [fallow.tools](https://fallow.tools/docs/cli/global-flags/):
 //!
@@ -29,6 +26,7 @@ mod audit_critical_entries;
 mod audit_decision_surface;
 mod audit_diff_risk;
 mod audit_focus;
+pub mod audit_output;
 mod audit_ownership;
 mod audit_render;
 mod audit_routing;
@@ -39,20 +37,24 @@ mod audit_worsened;
 mod baseline_staleness;
 mod check;
 mod ci_output;
+mod clone_coverage;
 mod clone_sarif_grade;
 mod codeclimate;
+pub mod combined_output;
+pub mod compact_output;
 mod coverage_envelopes;
 mod dead_code_codeclimate;
 mod dead_code_sarif;
 mod diff;
 mod doctor;
 mod dupes;
+pub mod dupes_output;
 mod entry_weight;
 mod feature_flags;
 mod finding_id_query;
 mod fix;
 mod gate_outcomes;
-mod grouped_output;
+pub mod grouped_output;
 mod health;
 mod health_actions;
 mod health_change_coupling;
@@ -77,6 +79,7 @@ mod health_vital_signs;
 mod impact;
 mod inspect_envelopes;
 mod issue_contract;
+pub mod json_output;
 mod json_paths;
 mod json_paths_stream;
 mod lean_pass;
@@ -126,6 +129,7 @@ mod mutation_test_run;
 pub use mutation_test_run::{TEST_RUN_REASONS, TestRunReason, test_run_reason};
 mod mutation_workers;
 mod next_steps;
+pub mod output_contracts;
 mod package_baselines;
 mod pr_comment_envelope;
 mod pr_comment_post_plan;
@@ -138,9 +142,11 @@ mod request_outcomes;
 mod resolved_run_view;
 mod review_envelopes;
 mod root_envelopes;
+pub mod runtime_output;
 mod sarif;
 mod saved_health;
 mod security;
+pub mod security_output;
 mod similar_code;
 mod similar_code_runtime;
 mod static_str;
@@ -196,6 +202,7 @@ pub use audit_diff_risk::{
     PolicyWitness, WeakenedTestsKind,
 };
 pub use audit_focus::{ConfidenceFlag, FocusLabel, FocusMap, FocusScore, FocusUnit};
+pub use audit_output::{AuditAttribution, AuditSummary, AuditVerdict};
 pub use audit_ownership::{OWNER_GROUP_CAP, OwnerGroupFact, OwnershipFacts, OwnershipSliceFact};
 pub use audit_render::{
     AuditDisplayGate, AuditDisplaySeverity, AuditStylingContextLabelInput,
@@ -244,6 +251,7 @@ pub use ci_output::{
     render_review_envelope_with_conclusion, render_scoped_review_envelope,
     render_scoped_review_envelope_with_conclusion, summary_label,
 };
+pub use clone_coverage::{CarriedCounters, CloneCoverage, CorpusTotals, IgnoredCloneGroup};
 pub use clone_sarif_grade::{
     CloneGroupSarifGrade, audit_clone_sarif_grades, audit_gate_is_new_only,
 };
@@ -275,6 +283,11 @@ pub use dupes::{
     DUPES_PROGRAMMATIC_SCHEMA_VERSION, DUPES_SCHEMA_VERSION, DupesOutput, DupesOutputInput,
     build_dupes_output, clone_family_actions, clone_group_actions, serialize_dupes_json_output,
     write_dupes_json_output,
+};
+pub use dupes_output::{
+    AttributedCloneGroup, AttributedCloneGroupFinding, AttributedInstance, CloneFamilyFinding,
+    CloneGroupFinding, CombinedDupesSection, DupesReportPayload, DuplicationGroup,
+    DuplicationGrouping,
 };
 pub use entry_weight::{
     DominatingImportOutput, EagerPackageOutput, EntryWeightBaseComparison, EntryWeightDelta,
@@ -419,6 +432,7 @@ pub use issue_contract::{
     TsAliasMeta, architecture_meta, check_meta, issue_output_contract_by_code,
     issue_output_contracts, retain_reported_rules, rule_docs_url,
 };
+pub use json_output::{CheckJsonExtraOutputs, CheckJsonPayloadInput, serialize_check_json_payload};
 pub use json_paths::{normalize_uri, strip_root_prefix};
 pub use lean_pass::{LEAN_TABLE_CAP, apply_lean_profile};
 pub use lean_profile::{
@@ -557,6 +571,7 @@ pub use security::{
     serialize_security_summary_json_output, serialize_security_survivors_json_output,
     validate_saved_security_envelope,
 };
+pub use security_output::SecurityGateMode;
 pub use similar_code::{
     SIMILAR_CODE_CACHE_CLEAR_SCHEMA_VERSION, SIMILAR_CODE_INSPECT_SCHEMA_VERSION,
     SIMILAR_CODE_REVIEW_SCHEMA_VERSION, SIMILAR_CODE_SCHEMA_VERSION,
