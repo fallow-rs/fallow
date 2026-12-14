@@ -87,6 +87,16 @@ const rejectInsteadOfThrow =
 
 configureTypeAwareCompanion();
 const binding = require("./index.js");
+const { deprecate } = require("node:util");
+for (const [name, replacement] of [
+  ["detectCircularDependencies", "detectArchitecture"],
+  ["detectBoundaryViolations", "detectArchitecture"],
+  ["computeComplexity", "computeHealth"],
+]) {
+  if (typeof binding[name] === "function") {
+    binding[name] = deprecate(binding[name], `${name} is deprecated. Use ${replacement} in v4.`);
+  }
+}
 const nativeDetectSimilarCode = binding.detectSimilarCode;
 binding.detectSimilarCode = (options = {}) => {
   const companion = resolveSimilarCodeCompanion();

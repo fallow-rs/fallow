@@ -83,7 +83,7 @@ fn analyze(manifest: &Manifest<'_>) -> Outcome {
         true,
         None,
     );
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let relative = |path: &Path| -> String {
         path.strip_prefix(&config.root)
             .unwrap_or(path)

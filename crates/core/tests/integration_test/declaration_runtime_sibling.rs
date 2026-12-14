@@ -31,7 +31,7 @@ fn declaration_sibling_exports_are_credited_by_runtime_imports() {
     let mut config = create_config(root);
     config.include_entry_exports = true;
 
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     for (file, used, unused) in [
         (
@@ -122,7 +122,7 @@ fn used_exports_rule_on_runtime_module_credits_declaration_sibling() {
             None,
         );
 
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let mut declaration = unused_names_in(&results, "src/plugin.d.mts");
     declaration.sort();

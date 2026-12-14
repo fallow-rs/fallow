@@ -41,8 +41,8 @@ fn config_from_fixture_file() -> fallow_config::ResolvedConfig {
 
 #[test]
 fn namespace_re_exports_of_an_entry_file_stay_credited_by_default() {
-    let results = fallow_core::analyze(&create_config(fixture_path(FIXTURE)))
-        .expect("analysis should succeed");
+    let results =
+        crate::run(&create_config(fixture_path(FIXTURE))).expect("analysis should succeed");
 
     // The app reads `Local.Deep.deepRead` through a barrel that is not an
     // entry file, and hands `Handed` on as a value.
@@ -58,8 +58,7 @@ fn local_findings() -> Vec<(String, String)> {
 
 #[test]
 fn include_entry_exports_reports_unread_members_behind_an_entry_namespace() {
-    let results =
-        fallow_core::analyze(&config_from_fixture_file()).expect("analysis should succeed");
+    let results = crate::run(&config_from_fixture_file()).expect("analysis should succeed");
 
     // `escaped.ts` and `passed.ts` stay credited: the consumer reads
     // `Object.keys(Escaped)` and hands `Passed` on as a value. The handed-on
@@ -108,7 +107,7 @@ fn ignore_exports_rule_for_the_namespace_name_credits_its_module() {
         true,
         None,
     );
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let findings = sorted_findings(&results);
 
     // The rule covers the namespace objects `Home` and `Outer`, so each

@@ -9,7 +9,7 @@ fn unused_files() -> Vec<String> {
 
 fn unused_files_at(root: std::path::PathBuf) -> Vec<String> {
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let mut unused: Vec<String> = results
         .unused_files
         .iter()

@@ -23,7 +23,7 @@ fn assert_callback_files(source: &str, used: bool, files: &[(&str, &str)]) {
     }
     let mut config = create_config(root.to_path_buf());
     config.rules.unused_class_members = fallow_config::Severity::Error;
-    let result = fallow_core::analyze(&config).expect("analysis");
+    let result = crate::run(&config).expect("analysis");
     assert!(result.unresolved_imports.is_empty(), "unresolved imports");
     let mut unused: Vec<_> = result
         .unused_class_members
@@ -316,7 +316,7 @@ fn retained_callback_wrapper_callers() {
     ] {
         let mut config = create_config(super::common::fixture_path(fixture));
         config.rules.unused_class_members = fallow_config::Severity::Error;
-        let result = fallow_core::analyze(&config).expect("retained caller analysis");
+        let result = crate::run(&config).expect("retained caller analysis");
         assert!(
             result.unresolved_imports.is_empty(),
             "{fixture}: unresolved imports"

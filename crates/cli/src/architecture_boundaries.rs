@@ -1445,6 +1445,22 @@ fn core_legacy_orchestration_is_hidden_from_public_docs() {
     for item in [
         "pub struct AnalysisOutput",
         "pub struct AnalysisParseMetrics",
+        "pub fn config_for_project(",
+        "pub fn analyze_project(",
+        "pub fn analyze_with_usages_and_complexity(",
+        "pub fn analyze_with_file_hashes(",
+        "pub fn analyze_with_parse_result(",
+        "pub fn analyze(",
+        "pub fn analyze_with_usages(",
+        "pub fn analyze_with_trace(",
+        "pub fn analyze_retaining_modules(",
+    ] {
+        assert!(
+            !source.contains(item),
+            "The engine owns analysis. Remove {item} from fallow-core."
+        );
+    }
+    for item in [
         "pub struct AnalysisDiscovery",
         "pub struct DeadCodePreludeTimings",
         "pub struct DeadCodeBackendPrelude",
@@ -1452,33 +1468,9 @@ fn core_legacy_orchestration_is_hidden_from_public_docs() {
         "pub struct DeadCodeResolvedModules",
         "pub struct DeadCodeGraphRun",
         "pub struct DeadCodeDetectorRun",
-        "pub fn analyze(",
-        "pub fn analyze_with_usages(",
-        "pub fn analyze_with_trace(",
-        "pub fn analyze_retaining_modules(",
     ] {
         assert_doc_hidden_before(&source, item);
     }
-    assert!(
-        !source.contains("pub fn config_for_project("),
-        "fallow-core config_for_project must stay crate-private now that fallow-engine owns project config resolution"
-    );
-    assert!(
-        !source.contains("pub fn analyze_project("),
-        "fallow-core analyze_project must stay crate-private now that fallow-api owns the public project analysis surface"
-    );
-    assert!(
-        !source.contains("pub fn analyze_with_usages_and_complexity("),
-        "fallow-core analyze_with_usages_and_complexity must stay removed; LSP now composes typed API and health artifacts"
-    );
-    assert!(
-        !source.contains("pub fn analyze_with_file_hashes("),
-        "fallow-core analyze_with_file_hashes must stay removed; fix and CLI callers use AnalysisSession artifacts"
-    );
-    assert!(
-        !source.contains("pub fn analyze_with_parse_result("),
-        "fallow-core analyze_with_parse_result must stay removed; pre-parsed reuse stays behind fallow-engine AnalysisSession"
-    );
     assert!(
         !source.contains("pub fn public_api_package_entry_points("),
         "fallow-core public_api_package_entry_points must stay private; engine owns the public API entrypoint surface"

@@ -40,6 +40,11 @@ pub(super) fn apply_duplication_baseline(
     if !opts.quiet {
         let shown = fallow_output::display_path(path);
         eprintln!("Comparing against duplication baseline: {shown}");
+        if applied.used_legacy_fallback {
+            eprintln!(
+                "warning: This duplication baseline uses deprecated keys. Save a new baseline from the full project with fallow dupes --save-baseline."
+            );
+        }
         if applied.legacy_keys && matches!(opts.output, fallow_config::OutputFormat::Human) {
             eprintln!(
                 "Note: {shown} has clone keys that older versions shared between unrelated groups. Run --save-baseline to rewrite them."

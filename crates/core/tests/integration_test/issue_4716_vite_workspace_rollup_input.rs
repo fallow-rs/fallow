@@ -17,7 +17,7 @@ fn unused_file_paths(results: &fallow_types::results::AnalysisResults) -> Vec<St
 fn vite_workspace_rollup_inputs_are_entries_below_the_package() {
     let root = fixture_path("issue-4716-vite-workspace-rollup-input");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let paths = unused_file_paths(&results);
     for entry in ["packages/app/src/second.ts", "packages/app/src/third.ts"] {

@@ -192,6 +192,11 @@ pub(super) fn load_health_baseline(
     let overlap = compared.overlap;
     *findings = compared.new_findings;
     if !quiet {
+        if !unrecognised_format && baseline.lacks_identity_data() {
+            eprintln!(
+                "warning: This health baseline has no function identities. Save a new baseline from the full project with --baseline-mode identity before v4."
+            );
+        }
         eprintln!(
             "Comparing against health baseline: {}",
             display_path(baseline_path)

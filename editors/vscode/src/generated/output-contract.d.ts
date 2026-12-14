@@ -26979,6 +26979,7 @@ export type RefactoringTarget = Omit<RefactoringTargetFinding, "actions">;
  * wrapper shape is the byte-faithful continuation. Consumers that
  * imported `CloneGroup` from `fallow/types` pre-migration continue
  * to work via this alias; new code should prefer `CloneGroupFinding`.
+ * @deprecated Use CloneGroupFinding.
  */
 export type CloneGroup = CloneGroupFinding;
 
@@ -26992,6 +26993,7 @@ export type CloneGroup = CloneGroupFinding;
  * Consumers that imported `CloneFamily` from `fallow/types`
  * pre-migration continue to work via this alias; new code should
  * prefer `CloneFamilyFinding`.
+ * @deprecated Use CloneFamilyFinding.
  */
 export type CloneFamily = CloneFamilyFinding;
 
@@ -27001,6 +27003,7 @@ export type CloneFamily = CloneFamilyFinding;
  * Consumers that imported `AttributedCloneGroup` from `fallow/types`
  * pre-migration continue to work via this alias; new code should
  * prefer `AttributedCloneGroupFinding`.
+ * @deprecated Use AttributedCloneGroupFinding.
  */
 export type AttributedCloneGroup = AttributedCloneGroupFinding;
 
@@ -27015,6 +27018,7 @@ export type AttributedCloneGroup = AttributedCloneGroupFinding;
  * Consumers that imported `DuplicationReport` from `fallow/types`
  * pre-migration continue to work via this alias; new code should
  * prefer `DupesReportPayload`.
+ * @deprecated Use DupesReportPayload.
  */
 export type DuplicationReport = DupesReportPayload;
 
@@ -27025,6 +27029,7 @@ export type DuplicationReport = DupesReportPayload;
  * the optional audit-mode `introduced` flag. Consumers that imported
  * `BoundaryViolation` from `fallow/types` pre-migration continue to work via
  * this alias; new code should prefer `BoundaryViolationFinding`.
+ * @deprecated Use BoundaryViolationFinding.
  */
 export type BoundaryViolation = BoundaryViolationFinding;
 
@@ -27035,6 +27040,7 @@ export type BoundaryViolation = BoundaryViolationFinding;
  * the optional audit-mode `introduced` flag. Consumers that imported
  * `CircularDependency` from `fallow/types` pre-migration continue to work via
  * this alias; new code should prefer `CircularDependencyFinding`.
+ * @deprecated Use CircularDependencyFinding.
  */
 export type CircularDependency = CircularDependencyFinding;
 
@@ -27045,6 +27051,7 @@ export type CircularDependency = CircularDependencyFinding;
  * the optional audit-mode `introduced` flag. Consumers that imported
  * `DeprecatedExportInUse` from `fallow/types` pre-migration continue to work via
  * this alias; new code should prefer `DeprecatedExportInUseFinding`.
+ * @deprecated Use DeprecatedExportInUseFinding.
  */
 export type DeprecatedExportInUse = DeprecatedExportInUseFinding;
 
@@ -27055,6 +27062,7 @@ export type DeprecatedExportInUse = DeprecatedExportInUseFinding;
  * the optional audit-mode `introduced` flag. Consumers that imported
  * `DevDependencyInProduction` from `fallow/types` pre-migration continue to work via
  * this alias; new code should prefer `DevDependencyInProductionFinding`.
+ * @deprecated Use DevDependencyInProductionFinding.
  */
 export type DevDependencyInProduction = DevDependencyInProductionFinding;
 
@@ -27065,6 +27073,7 @@ export type DevDependencyInProduction = DevDependencyInProductionFinding;
  * the optional audit-mode `introduced` flag. Consumers that imported
  * `DuplicateExport` from `fallow/types` pre-migration continue to work via
  * this alias; new code should prefer `DuplicateExportFinding`.
+ * @deprecated Use DuplicateExportFinding.
  */
 export type DuplicateExport = DuplicateExportFinding;
 
@@ -27075,6 +27084,7 @@ export type DuplicateExport = DuplicateExportFinding;
  * the optional audit-mode `introduced` flag. Consumers that imported
  * `DuplicateExportAlias` from `fallow/types` pre-migration continue to work via
  * this alias; new code should prefer `DuplicateExportAliasFinding`.
+ * @deprecated Use DuplicateExportAliasFinding.
  */
 export type DuplicateExportAlias = DuplicateExportAliasFinding;
 
@@ -27085,6 +27095,7 @@ export type DuplicateExportAlias = DuplicateExportAliasFinding;
  * the optional audit-mode `introduced` flag. Consumers that imported
  * `EmptyCatalogGroup` from `fallow/types` pre-migration continue to work via
  * this alias; new code should prefer `EmptyCatalogGroupFinding`.
+ * @deprecated Use EmptyCatalogGroupFinding.
  */
 export type EmptyCatalogGroup = EmptyCatalogGroupFinding;
 
@@ -27095,6 +27106,7 @@ export type EmptyCatalogGroup = EmptyCatalogGroupFinding;
  * the optional audit-mode `introduced` flag. Consumers that imported
  * `LowSignalTest` from `fallow/types` pre-migration continue to work via
  * this alias; new code should prefer `LowSignalTestFinding`.
+ * @deprecated Use LowSignalTestFinding.
  */
 export type LowSignalTest = LowSignalTestFinding;
 
@@ -27105,6 +27117,7 @@ export type LowSignalTest = LowSignalTestFinding;
  * the optional audit-mode `introduced` flag. Consumers that imported
  * `MisconfiguredDependencyOverride` from `fallow/types` pre-migration continue to work via
  * this alias; new code should prefer `MisconfiguredDependencyOverrideFinding`.
+ * @deprecated Use MisconfiguredDependencyOverrideFinding.
  */
 export type MisconfiguredDependencyOverride = MisconfiguredDependencyOverrideFinding;
 
@@ -27115,6 +27128,7 @@ export type MisconfiguredDependencyOverride = MisconfiguredDependencyOverrideFin
  * the optional audit-mode `introduced` flag. Consumers that imported
  * `NamespaceEscape` from `fallow/types` pre-migration continue to work via
  * this alias; new code should prefer `NamespaceEscapeFinding`.
+ * @deprecated Use NamespaceEscapeFinding.
  */
 export type NamespaceEscape = NamespaceEscapeFinding;
 
@@ -27125,6 +27139,7 @@ export type NamespaceEscape = NamespaceEscapeFinding;
  * the optional audit-mode `introduced` flag. Consumers that imported
  * `PackageCycle` from `fallow/types` pre-migration continue to work via
  * this alias; new code should prefer `PackageCycleFinding`.
+ * @deprecated Use PackageCycleFinding.
  */
 export type PackageCycle = PackageCycleFinding;
 
@@ -27135,6 +27150,7 @@ export type PackageCycle = PackageCycleFinding;
  * the optional audit-mode `introduced` flag. Consumers that imported
  * `PrivateTypeLeak` from `fallow/types` pre-migration continue to work via
  * this alias; new code should prefer `PrivateTypeLeakFinding`.
+ * @deprecated Use PrivateTypeLeakFinding.
  */
 export type PrivateTypeLeak = PrivateTypeLeakFinding;
 
@@ -27145,6 +27161,7 @@ export type PrivateTypeLeak = PrivateTypeLeakFinding;
  * the optional audit-mode `introduced` flag. Consumers that imported
  * `ReExportCycle` from `fallow/types` pre-migration continue to work via
  * this alias; new code should prefer `ReExportCycleFinding`.
+ * @deprecated Use ReExportCycleFinding.
  */
 export type ReExportCycle = ReExportCycleFinding;
 
@@ -27155,6 +27172,7 @@ export type ReExportCycle = ReExportCycleFinding;
  * the optional audit-mode `introduced` flag. Consumers that imported
  * `TestOnlyDependency` from `fallow/types` pre-migration continue to work via
  * this alias; new code should prefer `TestOnlyDependencyFinding`.
+ * @deprecated Use TestOnlyDependencyFinding.
  */
 export type TestOnlyDependency = TestOnlyDependencyFinding;
 
@@ -27165,6 +27183,7 @@ export type TestOnlyDependency = TestOnlyDependencyFinding;
  * the optional audit-mode `introduced` flag. Consumers that imported
  * `TestOnlyExport` from `fallow/types` pre-migration continue to work via
  * this alias; new code should prefer `TestOnlyExportFinding`.
+ * @deprecated Use TestOnlyExportFinding.
  */
 export type TestOnlyExport = TestOnlyExportFinding;
 
@@ -27175,6 +27194,7 @@ export type TestOnlyExport = TestOnlyExportFinding;
  * the optional audit-mode `introduced` flag. Consumers that imported
  * `TypeOnlyDependency` from `fallow/types` pre-migration continue to work via
  * this alias; new code should prefer `TypeOnlyDependencyFinding`.
+ * @deprecated Use TypeOnlyDependencyFinding.
  */
 export type TypeOnlyDependency = TypeOnlyDependencyFinding;
 
@@ -27185,6 +27205,7 @@ export type TypeOnlyDependency = TypeOnlyDependencyFinding;
  * the optional audit-mode `introduced` flag. Consumers that imported
  * `UnlistedBinary` from `fallow/types` pre-migration continue to work via
  * this alias; new code should prefer `UnlistedBinaryFinding`.
+ * @deprecated Use UnlistedBinaryFinding.
  */
 export type UnlistedBinary = UnlistedBinaryFinding;
 
@@ -27195,6 +27216,7 @@ export type UnlistedBinary = UnlistedBinaryFinding;
  * the optional audit-mode `introduced` flag. Consumers that imported
  * `UnlistedDependency` from `fallow/types` pre-migration continue to work via
  * this alias; new code should prefer `UnlistedDependencyFinding`.
+ * @deprecated Use UnlistedDependencyFinding.
  */
 export type UnlistedDependency = UnlistedDependencyFinding;
 
@@ -27205,6 +27227,7 @@ export type UnlistedDependency = UnlistedDependencyFinding;
  * the optional audit-mode `introduced` flag. Consumers that imported
  * `UnresolvedCatalogReference` from `fallow/types` pre-migration continue to work via
  * this alias; new code should prefer `UnresolvedCatalogReferenceFinding`.
+ * @deprecated Use UnresolvedCatalogReferenceFinding.
  */
 export type UnresolvedCatalogReference = UnresolvedCatalogReferenceFinding;
 
@@ -27215,6 +27238,7 @@ export type UnresolvedCatalogReference = UnresolvedCatalogReferenceFinding;
  * the optional audit-mode `introduced` flag. Consumers that imported
  * `UnresolvedImport` from `fallow/types` pre-migration continue to work via
  * this alias; new code should prefer `UnresolvedImportFinding`.
+ * @deprecated Use UnresolvedImportFinding.
  */
 export type UnresolvedImport = UnresolvedImportFinding;
 
@@ -27225,6 +27249,7 @@ export type UnresolvedImport = UnresolvedImportFinding;
  * the optional audit-mode `introduced` flag. Consumers that imported
  * `UnusedCatalogEntry` from `fallow/types` pre-migration continue to work via
  * this alias; new code should prefer `UnusedCatalogEntryFinding`.
+ * @deprecated Use UnusedCatalogEntryFinding.
  */
 export type UnusedCatalogEntry = UnusedCatalogEntryFinding;
 
@@ -27235,6 +27260,7 @@ export type UnusedCatalogEntry = UnusedCatalogEntryFinding;
  * the optional audit-mode `introduced` flag. Consumers that imported
  * `UnusedDependencyOverride` from `fallow/types` pre-migration continue to work via
  * this alias; new code should prefer `UnusedDependencyOverrideFinding`.
+ * @deprecated Use UnusedDependencyOverrideFinding.
  */
 export type UnusedDependencyOverride = UnusedDependencyOverrideFinding;
 
@@ -27245,6 +27271,7 @@ export type UnusedDependencyOverride = UnusedDependencyOverrideFinding;
  * the optional audit-mode `introduced` flag. Consumers that imported
  * `UnusedExport` from `fallow/types` pre-migration continue to work via
  * this alias; new code should prefer `UnusedExportFinding`.
+ * @deprecated Use UnusedExportFinding.
  */
 export type UnusedExport = UnusedExportFinding;
 
@@ -27255,6 +27282,7 @@ export type UnusedExport = UnusedExportFinding;
  * the optional audit-mode `introduced` flag. Consumers that imported
  * `UnusedFile` from `fallow/types` pre-migration continue to work via
  * this alias; new code should prefer `UnusedFileFinding`.
+ * @deprecated Use UnusedFileFinding.
  */
 export type UnusedFile = UnusedFileFinding;
 
@@ -27266,6 +27294,7 @@ export type UnusedFile = UnusedFileFinding;
  * `actions[]` plus optional `introduced`). Consumers that imported
  * `UnusedDependency` from `fallow/types` pre-migration continue to work via
  * this alias; new code should narrow on the specific wrapper variant.
+ * @deprecated Use the specific finding type for each variant.
  */
 export type UnusedDependency = UnusedDependencyFinding | UnusedDevDependencyFinding | UnusedOptionalDependencyFinding;
 
@@ -27277,6 +27306,7 @@ export type UnusedDependency = UnusedDependencyFinding | UnusedDevDependencyFind
  * `actions[]` plus optional `introduced`). Consumers that imported
  * `UnusedMember` from `fallow/types` pre-migration continue to work via
  * this alias; new code should narrow on the specific wrapper variant.
+ * @deprecated Use the specific finding type for each variant.
  */
 export type UnusedMember = UnusedClassMemberFinding | UnusedEnumMemberFinding | UnusedNamespaceMemberFinding | UnusedProtectedClassMemberFinding | UnusedStoreMemberFinding;
 

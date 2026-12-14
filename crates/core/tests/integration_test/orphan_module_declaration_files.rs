@@ -32,7 +32,7 @@ fn unused_file_paths(results: &fallow_types::results::AnalysisResults) -> Vec<St
 #[test]
 fn orphan_module_declaration_file_is_reported_and_stops_seeding_its_imports() {
     let config = create_config(fixture_path(FIXTURE));
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let paths = unused_file_paths(&results);
 
     for reported in [
@@ -50,7 +50,7 @@ fn orphan_module_declaration_file_is_reported_and_stops_seeding_its_imports() {
 #[test]
 fn declaration_files_with_a_consumer_or_global_effect_stay_entry_points() {
     let config = create_config(fixture_path(FIXTURE));
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let paths = unused_file_paths(&results);
 
     for kept in [
@@ -101,7 +101,7 @@ fn a_tsconfig_change_misses_the_graph_cache() {
     copy_tree(&fixture_path(FIXTURE), &root);
     let config = super::common::create_config_with_cache(root.clone(), temp.path().join("cache"));
 
-    let cold = fallow_core::analyze(&config).expect("cold analysis succeeds");
+    let cold = crate::run(&config).expect("cold analysis succeeds");
     assert!(
         cold.unused_files
             .iter()
@@ -115,7 +115,7 @@ fn a_tsconfig_change_misses_the_graph_cache() {
         r#"{"include": ["src", "covered", "legacy"], "exclude": ["covered/excluded"]}"#,
     )
     .expect("rewrite tsconfig");
-    let warm = fallow_core::analyze(&config).expect("warm analysis succeeds");
+    let warm = crate::run(&config).expect("warm analysis succeeds");
     let warm_paths: Vec<_> = warm.unused_files.iter().map(|f| &f.file.path).collect();
     assert!(
         !warm_paths

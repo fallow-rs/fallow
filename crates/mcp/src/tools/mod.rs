@@ -267,12 +267,33 @@ fn push_regression(
 /// Valid detection modes for the `find_dupes` tool.
 pub const VALID_DUPES_MODES: &[&str] = &["strict", "mild", "weak", "semantic"];
 
+fn warn_duplication_mode(mode: Option<&str>) {
+    static NOTICE: std::sync::Once = std::sync::Once::new();
+    if mode.is_some_and(|value| VALID_DUPES_MODES.contains(&value)) {
+        NOTICE.call_once(|| {
+            use std::io::Write as _;
+            let _ = writeln!(std::io::stderr(), "warning: The v3 duplication mode names become deprecated aliases in v4. Review duplicates.mode before you upgrade.");
+        });
+    }
+}
+
+fn warn_baseline_mode(mode: Option<crate::params::BaselineModeParam>) {
+    static NOTICE: std::sync::Once = std::sync::Once::new();
+    if matches!(mode, Some(crate::params::BaselineModeParam::Count)) {
+        NOTICE.call_once(|| {
+            use std::io::Write as _;
+            let _ = writeln!(std::io::stderr(), "warning: Count matching is deprecated. Save an identity baseline and select identity.");
+        });
+    }
+}
+
 /// Map the `mode` parameter to a duplication mode. An absent or empty value
 /// keeps the configured default.
 fn duplication_mode_from_param(
     mode: Option<&str>,
 ) -> Result<Option<fallow_api::DuplicationMode>, String> {
     use fallow_api::DuplicationMode;
+    warn_duplication_mode(mode);
     match mode {
         None | Some("") => Ok(None),
         Some("strict") => Ok(Some(DuplicationMode::Strict)),

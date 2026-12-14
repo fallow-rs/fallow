@@ -68,8 +68,8 @@ fn assert_reported(unused: &[(String, String)], path: &str, name: &str, why: &st
 
 #[test]
 fn entry_namespace_chain_credits_nested_star_and_namespace_sources() {
-    let results = fallow_core::analyze(&create_config(fixture_path(FIXTURE)))
-        .expect("analysis should succeed");
+    let results =
+        crate::run(&create_config(fixture_path(FIXTURE))).expect("analysis should succeed");
     let unused = unused_export_pairs(&results);
 
     // index.ts `export * from './barrel'`; barrel.ts `export * as sub`: the
@@ -151,8 +151,8 @@ fn entry_named_re_export_of_a_namespace_credits_nested_star_and_namespace_source
     // from './named-sub'`. The entry exposes the namespace object by name
     // rather than through a plain star, so named-sub's own `export *` and
     // `export * as namedSub2` chains are reachable the same way.
-    let results = fallow_core::analyze(&create_config(fixture_path(FIXTURE)))
-        .expect("analysis should succeed");
+    let results =
+        crate::run(&create_config(fixture_path(FIXTURE))).expect("analysis should succeed");
     let unused = unused_export_pairs(&results);
 
     for name in ["namedSubOne", "namedSub2", "default"] {
@@ -218,8 +218,8 @@ fn entry_named_re_export_of_a_namespace_credits_nested_star_and_namespace_source
 fn namespace_re_exports_off_the_entry_surface_expose_nothing() {
     // Regression pin: shim.ts is reachable but not on the entry surface, and
     // nothing consumes `hidden`, so hidden.ts and its chain keep reporting.
-    let results = fallow_core::analyze(&create_config(fixture_path(FIXTURE)))
-        .expect("analysis should succeed");
+    let results =
+        crate::run(&create_config(fixture_path(FIXTURE))).expect("analysis should succeed");
     let unused = unused_export_pairs(&results);
 
     assert_credited(
@@ -257,8 +257,8 @@ fn entry_star_chains_that_re_export_themselves_terminate() {
     // Regression pin: index.ts `export * from './cycle-a'`; cycle-a.ts
     // `export * as cycleNs from './cycle-b'`; cycle-b.ts `export * from
     // './cycle-a'`. The closure terminates and the cycle stays fully credited.
-    let results = fallow_core::analyze(&create_config(fixture_path(FIXTURE)))
-        .expect("analysis should succeed");
+    let results =
+        crate::run(&create_config(fixture_path(FIXTURE))).expect("analysis should succeed");
     let unused = unused_export_pairs(&results);
 
     assert_credited(
@@ -279,12 +279,13 @@ fn entry_star_chains_that_re_export_themselves_terminate() {
 
 #[test]
 fn entry_namespace_credit_is_routed_through_the_chain() {
-    let output = fallow_core::analyze_with_trace(&create_config(fixture_path(FIXTURE)))
+    let output = crate::common::trace(&create_config(fixture_path(FIXTURE)))
         .expect("analysis should succeed");
     let graph = output
         .graph
         .as_ref()
-        .expect("analyze_with_trace retains the graph");
+        .expect("analyze_with_trace retains the graph")
+        .graph_for_test();
 
     // sub.ts's `export *` source is credited through sub.ts's star chain and
     // its `export * as sub2` source through the namespace object sub.ts
@@ -343,8 +344,8 @@ fn entry_namespace_credit_is_routed_through_the_chain() {
 
 #[test]
 fn a_default_named_namespace_reaches_the_surface_only_through_the_entry_itself() {
-    let results = fallow_core::analyze(&create_config(fixture_path(FIXTURE)))
-        .expect("analysis should succeed");
+    let results =
+        crate::run(&create_config(fixture_path(FIXTURE))).expect("analysis should succeed");
     let unused = unused_export_pairs(&results);
 
     // index.ts `export * as default from './entry-default-sub'`: the entry
@@ -412,8 +413,8 @@ fn a_default_named_namespace_reaches_the_surface_only_through_the_entry_itself()
 
 #[test]
 fn a_locally_shadowed_star_name_does_not_carry_a_namespace_to_the_surface() {
-    let results = fallow_core::analyze(&create_config(fixture_path(FIXTURE)))
-        .expect("analysis should succeed");
+    let results =
+        crate::run(&create_config(fixture_path(FIXTURE))).expect("analysis should succeed");
     let unused = unused_export_pairs(&results);
 
     // shadow-barrel.ts declares its own `shadowNs`, which shadows the one
@@ -435,8 +436,8 @@ fn a_locally_shadowed_star_name_does_not_carry_a_namespace_to_the_surface() {
 
 #[test]
 fn a_plain_star_hop_does_not_carry_a_shadowed_or_ambiguous_namespace_to_the_surface() {
-    let results = fallow_core::analyze(&create_config(fixture_path(FIXTURE)))
-        .expect("analysis should succeed");
+    let results =
+        crate::run(&create_config(fixture_path(FIXTURE))).expect("analysis should succeed");
     let unused = unused_export_pairs(&results);
 
     // index.ts `export * from './star-shadow-barrel'`: sitting on the entry's
@@ -478,8 +479,8 @@ fn a_plain_star_hop_does_not_carry_a_shadowed_or_ambiguous_namespace_to_the_surf
 
 #[test]
 fn an_entry_that_re_exports_a_namespace_binding_credits_its_chain() {
-    let results = fallow_core::analyze(&create_config(fixture_path(FIXTURE)))
-        .expect("analysis should succeed");
+    let results =
+        crate::run(&create_config(fixture_path(FIXTURE))).expect("analysis should succeed");
     let unused = unused_export_pairs(&results);
 
     // index.ts `import * as bindNs from './bind-barrel'` plus

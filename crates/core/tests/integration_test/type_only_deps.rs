@@ -4,7 +4,7 @@ use super::common::{create_production_config, fixture_path};
 fn type_only_import_detected_in_production_mode() {
     let root = fixture_path("type-only-deps");
     let config = create_production_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let type_only_names: Vec<&str> = results
         .type_only_dependencies
@@ -27,7 +27,7 @@ fn type_only_import_detected_in_production_mode() {
 fn type_only_deps_not_reported_outside_production_mode() {
     let root = fixture_path("type-only-deps");
     let config = super::common::create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     assert!(
         results.type_only_dependencies.is_empty(),
@@ -43,8 +43,7 @@ fn type_only_deps_not_reported_outside_production_mode() {
 #[test]
 fn reference_types_directive_uses_the_package() {
     let root = fixture_path("triple-slash-type-reference");
-    let results =
-        fallow_core::analyze(&super::common::create_config(root)).expect("analysis should succeed");
+    let results = crate::run(&super::common::create_config(root)).expect("analysis should succeed");
 
     let unused: Vec<&str> = results
         .unused_dependencies
@@ -64,8 +63,7 @@ fn reference_types_directive_uses_the_package() {
 #[test]
 fn reference_types_directive_is_a_type_only_use_in_production_mode() {
     let root = fixture_path("triple-slash-type-reference");
-    let results =
-        fallow_core::analyze(&create_production_config(root)).expect("analysis should succeed");
+    let results = crate::run(&create_production_config(root)).expect("analysis should succeed");
 
     let type_only: Vec<&str> = results
         .type_only_dependencies

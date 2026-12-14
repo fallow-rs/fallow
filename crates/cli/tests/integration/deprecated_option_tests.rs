@@ -63,3 +63,63 @@ fn a_deprecated_option_prints_one_warning_and_still_selects_its_findings() {
         output.stdout
     );
 }
+
+#[test]
+fn legacy_config_and_output_alias_warn_once_without_changing_json() {
+    let dir = cycle_project();
+    std::fs::write(dir.path().join(".fallowrc.json"), r#"{
+        "workspaces": {"packages":[]},
+        "duplicates": {"mode":"weak","ignoredClones":["dup:0123456789abcdef-1:2"]},
+        "audit": {"healthBaseline":"health.json","deadCodeBaseline":"dead.json","dupesBaseline":"dupes.json"},
+        "regression": {"baseline":{}}
+    }"#).unwrap();
+    let invoke = |quiet| {
+        let mut cmd = crate::common::fallow_command();
+        cmd.env_remove("RUST_LOG")
+            .arg("--root")
+            .arg(dir.path())
+            .args([
+                "--output=json",
+                "--no-baseline",
+                "--no-cache",
+                "--only",
+                "dupes,check,health",
+            ]);
+        if quiet {
+            cmd.arg("--quiet");
+        }
+        crate::common::execute_command(cmd)
+    };
+    let normal = invoke(false);
+    let quiet = invoke(true);
+    for marker in [
+        "--output is deprecated",
+        "check in --only is deprecated",
+        "workspaces.packages",
+        "duplicates.mode",
+        "duplicates.ignoredClones",
+        "audit.healthBaseline",
+        "audit.deadCodeBaseline",
+        "audit.dupesBaseline",
+        "regression.baseline",
+    ] {
+        assert_eq!(
+            normal.stderr.matches(marker).count(),
+            1,
+            "{}",
+            normal.stderr
+        );
+        assert!(!quiet.stderr.contains(marker), "{}", quiet.stderr);
+    }
+    for result in [normal, quiet] {
+        let json: serde_json::Value = serde_json::from_str(&result.stdout).expect("json stdout");
+        assert_eq!(json["kind"], "combined");
+        assert_eq!(
+            json["check"]["circular_dependencies"]
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
+    }
+}

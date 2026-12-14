@@ -36,7 +36,7 @@ fn relative(root: &Path, path: &Path) -> String {
 }
 
 fn unused_files(config: &fallow_config::ResolvedConfig) -> Vec<String> {
-    let mut files: Vec<String> = fallow_core::analyze(config)
+    let mut files: Vec<String> = crate::run(config)
         .expect("analysis")
         .unused_files
         .iter()
@@ -48,7 +48,7 @@ fn unused_files(config: &fallow_config::ResolvedConfig) -> Vec<String> {
 
 /// Return the files that report an unused `extra` export.
 fn unused_extra_export_files(config: &fallow_config::ResolvedConfig) -> Vec<String> {
-    let mut files: Vec<String> = fallow_core::analyze(config)
+    let mut files: Vec<String> = crate::run(config)
         .expect("analysis")
         .unused_exports
         .iter()

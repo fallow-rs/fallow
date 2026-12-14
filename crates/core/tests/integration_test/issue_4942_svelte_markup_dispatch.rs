@@ -9,7 +9,7 @@ use super::common::{create_config, fixture_path};
 fn markup_dispatch_of_unlistened_event_is_flagged() {
     let root = fixture_path("issue-4942-svelte-markup-dispatch");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let events = &results.unused_svelte_events;
 
     assert_eq!(

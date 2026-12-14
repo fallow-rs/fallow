@@ -12,7 +12,7 @@ use super::common::{create_config, fixture_path};
 fn script_binary_credits_the_npm_alias_that_installs_it() {
     let root = fixture_path("npm-alias-dependency-binaries");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused: Vec<&str> = results
         .unused_dev_dependencies
@@ -31,7 +31,7 @@ fn script_binary_credits_the_npm_alias_that_installs_it() {
 fn plain_declaration_in_another_workspace_keeps_the_alias_credit() {
     let root = fixture_path("npm-alias-workspace-binaries");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused: Vec<&str> = results
         .unused_dev_dependencies
@@ -49,7 +49,7 @@ fn plain_declaration_in_another_workspace_keeps_the_alias_credit() {
 fn script_binary_credits_the_npm_alias_from_a_pnpm_catalog() {
     let root = fixture_path("npm-alias-pnpm-catalog-binaries");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused: Vec<&str> = results
         .unused_dev_dependencies

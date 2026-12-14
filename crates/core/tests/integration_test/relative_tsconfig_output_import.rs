@@ -58,8 +58,7 @@ fn relative_imports_into_tsconfig_out_dir_resolve_to_source_files() {
     let root = directory.path();
     write_package(root);
 
-    let results =
-        fallow_core::analyze(&create_config(root.to_path_buf())).expect("analysis should succeed");
+    let results = crate::run(&create_config(root.to_path_buf())).expect("analysis should succeed");
 
     let unresolved: Vec<String> = results
         .unresolved_imports

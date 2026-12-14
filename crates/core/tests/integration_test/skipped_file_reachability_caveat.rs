@@ -82,7 +82,7 @@ fn a_file_only_a_skipped_file_imports_carries_the_caveat() {
     .expect("write entry module");
     let config = config_with_small_size_limit(root, temp.path().join("cache"));
 
-    let results = fallow_core::analyze(&config).expect("analysis succeeds");
+    let results = crate::run(&config).expect("analysis succeeds");
 
     let skipped = skipped_large_file_diagnostics(&config.root);
     assert_eq!(
@@ -140,7 +140,7 @@ fn an_export_only_a_skipped_file_imports_carries_the_caveat() {
     .expect("write entry module");
     let config = config_with_small_size_limit(root, temp.path().join("cache"));
 
-    let results = fallow_core::analyze(&config).expect("analysis succeeds");
+    let results = crate::run(&config).expect("analysis succeeds");
 
     let export = results
         .unused_exports

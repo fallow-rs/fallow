@@ -4,7 +4,7 @@ use super::common::{create_config, fixture_path};
 fn babel_module_prefix_credits_the_exact_package() {
     let root = fixture_path("babel-module-prefix");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_dev_dependencies: Vec<&str> = results
         .unused_dev_dependencies

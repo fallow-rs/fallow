@@ -10,7 +10,7 @@ use super::common::{create_config, fixture_path};
 fn vite_plus_dependency_reads_vite_build_inputs_and_aliases() {
     let root = fixture_path("issue-5386-vite-plus-build-inputs");
     let config = create_config(root.clone());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let mut unused: Vec<String> = results
         .unused_files

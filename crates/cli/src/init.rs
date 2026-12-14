@@ -863,7 +863,7 @@ pub fn run_git_hooks_install(opts: &GitHooksInstallOptions<'_>) -> ExitCode {
 
     if opts.branch.is_some() {
         eprintln!(
-            "Note: --branch has no effect: the pre-commit hook audits the staged changes against HEAD."
+            "Warning: --branch has no effect and is deprecated. Omit it. The pre-commit hook audits the staged changes against HEAD."
         );
     }
 

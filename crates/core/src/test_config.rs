@@ -133,3 +133,11 @@ pub fn default_config(root: &Path) -> ResolvedConfig {
 fn num_cpus() -> usize {
     std::thread::available_parallelism().map_or(4, std::num::NonZeroUsize::get)
 }
+
+pub fn analyze(config: ResolvedConfig) -> crate::results::AnalysisResults {
+    fallow_engine::session::AnalysisSession::from_resolved_config(config)
+        .expect("load session")
+        .analyze_dead_code()
+        .expect("analysis succeeds")
+        .results
+}

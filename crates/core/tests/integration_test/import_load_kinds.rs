@@ -37,12 +37,13 @@ fn edge_kinds(graph: &ModuleGraph, from: &str, to: &str) -> Vec<ImportLoadKind> 
 
 #[test]
 fn every_import_form_records_its_load_kind() {
-    let output = fallow_core::analyze_with_trace(&create_config(fixture_path(FIXTURE)))
+    let output = crate::common::trace(&create_config(fixture_path(FIXTURE)))
         .expect("analysis should succeed");
     let graph = output
         .graph
         .as_ref()
-        .expect("analyze_with_trace retains the graph");
+        .expect("analyze_with_trace retains the graph")
+        .graph_for_test();
 
     let cases: [(&str, &str, ImportLoadKind); 14] = [
         ("src/index.ts", "src/heavy/view.ts", ImportLoadKind::Static),

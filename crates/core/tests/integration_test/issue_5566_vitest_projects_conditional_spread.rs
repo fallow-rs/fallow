@@ -9,7 +9,7 @@ use super::common::{create_config, fixture_path};
 fn project_behind_a_conditional_spread_keeps_its_setup_and_test_files() {
     let root = fixture_path("issue-5566-vitest-projects-conditional-spread");
     let config = create_config(root.clone());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let mut unused: Vec<String> = results
         .unused_files

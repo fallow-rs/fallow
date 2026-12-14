@@ -1023,3 +1023,112 @@ mod tests {
         assert!(extract_hidden_dir_paths(".env").is_empty());
     }
 }
+
+#[cfg(test)]
+mod workspace_warning_tests {
+    use super::{format_undeclared_workspace_warning, warn_undeclared_workspaces};
+    use fallow_config::{WorkspaceDiagnostic, WorkspaceDiagnosticKind};
+    use std::path::{Path, PathBuf};
+
+    fn diag(root: &Path, relative: &str) -> WorkspaceDiagnostic {
+        WorkspaceDiagnostic::new(
+            root,
+            root.join(relative),
+            WorkspaceDiagnosticKind::UndeclaredWorkspace,
+        )
+    }
+
+    #[test]
+    fn undeclared_workspace_warning_is_singular_for_one_path() {
+        let root = Path::new("/repo");
+        let warning = format_undeclared_workspace_warning(root, &[diag(root, "packages/api")])
+            .expect("warning should be rendered");
+
+        assert_eq!(
+            warning,
+            "1 directory with package.json is not declared as a workspace: packages/api. Add that path to package.json workspaces or pnpm-workspace.yaml if it should be analyzed as a workspace."
+        );
+    }
+
+    #[test]
+    fn undeclared_workspace_warning_summarizes_many_paths() {
+        let root = PathBuf::from("/repo");
+        let diagnostics = [
+            "examples/a",
+            "examples/b",
+            "examples/c",
+            "examples/d",
+            "examples/e",
+            "examples/f",
+        ]
+        .into_iter()
+        .map(|path| diag(&root, path))
+        .collect::<Vec<_>>();
+
+        let warning = format_undeclared_workspace_warning(&root, &diagnostics)
+            .expect("warning should be rendered");
+
+        assert_eq!(
+            warning,
+            "6 directories with package.json are not declared as workspaces: examples/a, examples/b, examples/c, examples/d, examples/e (and 1 more). Add those paths to package.json workspaces or pnpm-workspace.yaml if they should be analyzed as workspaces."
+        );
+    }
+
+    #[test]
+    fn warn_undeclared_workspaces_suppresses_paths_already_flagged_as_malformed() {
+        let dir = tempfile::tempdir().expect("create temp dir");
+        let pkg_good = dir.path().join("packages").join("good");
+        let pkg_bad = dir.path().join("packages").join("bad");
+        std::fs::create_dir_all(&pkg_good).unwrap();
+        std::fs::create_dir_all(&pkg_bad).unwrap();
+        std::fs::write(
+            dir.path().join("package.json"),
+            r#"{"workspaces": ["packages/*"]}"#,
+        )
+        .unwrap();
+        std::fs::write(pkg_good.join("package.json"), r#"{"name": "good"}"#).unwrap();
+        std::fs::write(pkg_bad.join("package.json"), r"{,").unwrap();
+
+        let (workspaces, diagnostics) = fallow_config::discover_workspaces_with_diagnostics(
+            dir.path(),
+            &fallow_config::IgnorePatternSet::empty(),
+        )
+        .expect("root package.json is valid");
+        assert_eq!(workspaces.len(), 1, "only the valid workspace discovers");
+        fallow_config::stash_workspace_diagnostics(dir.path(), diagnostics);
+
+        warn_undeclared_workspaces(
+            dir.path(),
+            &workspaces,
+            &fallow_config::IgnorePatternSet::empty(),
+            false,
+        );
+
+        let diagnostics = fallow_config::workspace_diagnostics_for(dir.path());
+        let mut malformed = 0;
+        let mut undeclared_for_bad = 0;
+        for diag in &diagnostics {
+            if matches!(
+                diag.kind,
+                WorkspaceDiagnosticKind::MalformedPackageJson { .. }
+            ) && diag.path.ends_with("bad")
+            {
+                malformed += 1;
+            }
+            if matches!(diag.kind, WorkspaceDiagnosticKind::UndeclaredWorkspace)
+                && diag.path.ends_with("bad")
+            {
+                undeclared_for_bad += 1;
+            }
+        }
+        assert_eq!(
+            malformed, 1,
+            "expected one MalformedPackageJson for packages/bad: {diagnostics:?}"
+        );
+        assert_eq!(
+            undeclared_for_bad, 0,
+            "warn_undeclared_workspaces must NOT re-flag a path that already \
+             carries MalformedPackageJson; got duplicates: {diagnostics:?}"
+        );
+    }
+}

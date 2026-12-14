@@ -28,7 +28,7 @@ fn summarizes_render_props_and_hooks() {
     // react_component_intel is computed only on the editor/LSP `collect_usages`
     // path (gated off bare `fallow` / `audit`), so exercise it via the same
     // analyze entry the LSP uses.
-    let results = fallow_core::analyze_with_usages(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let card = intel_for(&results, "Card").expect("Card is in the intel set");
 
@@ -104,7 +104,7 @@ fn attributes_hooks_per_component_in_multi_component_file() {
     // react_component_intel is computed only on the editor/LSP `collect_usages`
     // path (gated off bare `fallow` / `audit`), so exercise it via the same
     // analyze entry the LSP uses.
-    let results = fallow_core::analyze_with_usages(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let a = intel_for(&results, "ComponentA").expect("ComponentA is in the intel set");
     assert_eq!(a.hooks.state, 1, "ComponentA owns the one useState");
@@ -134,7 +134,7 @@ fn carries_prop_drilling_trace_on_chain_source() {
     // react_component_intel is computed only on the editor/LSP `collect_usages`
     // path (gated off bare `fallow` / `audit`), so exercise it via the same
     // analyze entry the LSP uses.
-    let results = fallow_core::analyze_with_usages(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     // The rule is off by default, so no prop-drilling FINDINGS are emitted: the
     // descriptive trace must still be present.
@@ -192,7 +192,7 @@ fn no_intel_on_non_react_project() {
     // react_component_intel is computed only on the editor/LSP `collect_usages`
     // path (gated off bare `fallow` / `audit`), so exercise it via the same
     // analyze entry the LSP uses.
-    let results = fallow_core::analyze_with_usages(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     assert!(
         results.react_component_intel.is_empty(),
         "no React intel on a non-React project"

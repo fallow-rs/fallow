@@ -75,7 +75,7 @@ fn package_imports_alias_credits_target_workspace_dependency() {
         "import { hello } from \"#lib/hello\";\nconsole.log(hello());\n",
     );
 
-    let results = fallow_core::analyze(&create_config(root)).expect("analysis should succeed");
+    let results = crate::run(&create_config(root)).expect("analysis should succeed");
 
     let unused = unused_dependency_names(&results);
     assert!(
@@ -108,7 +108,7 @@ fn package_imports_alias_without_import_keeps_dependency_unused() {
     let root = dir.path().canonicalize().expect("canonical temp dir");
     create_project(&root, "console.log(\"no workspace import\");\n");
 
-    let results = fallow_core::analyze(&create_config(root)).expect("analysis should succeed");
+    let results = crate::run(&create_config(root)).expect("analysis should succeed");
 
     let unused = unused_dependency_names(&results);
     assert!(

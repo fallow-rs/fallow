@@ -35,7 +35,7 @@ fn railway_service_commands_credit_packages_and_files() {
     // `railway/iac`. The commands of a service run in its root directory.
     let root = fixture_path("railway-plugin");
     let config = create_config(root.clone());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_paths = unused_file_paths(&root, &results);
     for path in [

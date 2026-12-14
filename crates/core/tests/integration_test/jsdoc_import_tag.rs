@@ -12,7 +12,7 @@ use super::common::{create_config, fixture_path};
 fn analyze_fixture() -> AnalysisResults {
     let root = fixture_path("jsdoc-import-tag");
     let config = create_config(root);
-    fallow_core::analyze(&config).expect("analysis should succeed")
+    crate::run(&config).expect("analysis should succeed")
 }
 
 fn unused_file_paths(results: &AnalysisResults) -> Vec<String> {

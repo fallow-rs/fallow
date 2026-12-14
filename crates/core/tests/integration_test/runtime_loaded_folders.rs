@@ -10,7 +10,7 @@ use super::framework_convention_coverage_common::{
 #[test]
 fn kysely_file_migration_provider_loads_its_folder() {
     let root = fixture_path("kysely-migration-folder");
-    let results = fallow_core::analyze(&create_config(root.clone())).expect("analysis");
+    let results = crate::run(&create_config(root.clone())).expect("analysis");
 
     let unused_files = collect_unused_files(&root, &results);
     for used in [
@@ -56,7 +56,7 @@ fn kysely_file_migration_provider_loads_its_folder() {
 #[test]
 fn react_router_app_in_vite_root_of_script_config_is_used() {
     let root = fixture_path("react-router-nested-vite-root");
-    let results = fallow_core::analyze(&create_config(root.clone())).expect("analysis");
+    let results = crate::run(&create_config(root.clone())).expect("analysis");
 
     let unused_files = collect_unused_files(&root, &results);
     for used in [

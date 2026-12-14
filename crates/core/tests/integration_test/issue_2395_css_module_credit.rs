@@ -3,7 +3,7 @@ use super::common::{create_config, fixture_path};
 #[test]
 fn every_css_module_spelling_credits_exact_or_whole_class_maps() {
     let root = fixture_path("issue-2395-css-module-credit");
-    let results = fallow_core::analyze(&create_config(root)).expect("analysis should succeed");
+    let results = crate::run(&create_config(root)).expect("analysis should succeed");
     let unused: Vec<(String, String)> = results
         .unused_exports
         .iter()

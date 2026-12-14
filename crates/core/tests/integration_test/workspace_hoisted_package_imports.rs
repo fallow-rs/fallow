@@ -87,7 +87,7 @@ fn analyze(app: &AppManifest<'_>, app_source: &str, lib_source: &str) -> Analysi
     let dir = tempfile::tempdir().expect("temp dir");
     let root = dir.path().canonicalize().expect("canonical temp dir");
     create_project(&root, app, app_source, lib_source);
-    fallow_core::analyze(&create_config(root)).expect("analysis should succeed")
+    crate::run(&create_config(root)).expect("analysis should succeed")
 }
 
 /// Return `(package, file, line)` for each unlisted-dependency import site.
@@ -208,7 +208,7 @@ fn root_import_sites(layout: impl FnOnce(&Path)) -> Vec<(String, String, u32)> {
         "import { bye } from \"@repro/lib/bye\";\nconsole.log(bye());\n",
     );
     layout(&root);
-    let results = fallow_core::analyze(&create_config(root)).expect("analysis should succeed");
+    let results = crate::run(&create_config(root)).expect("analysis should succeed");
     unlisted_sites(&results)
 }
 
@@ -317,7 +317,7 @@ fn tsconfig_paths_sites(layout: impl FnOnce(&Path)) -> Vec<(String, String, u32)
         r#"{ "compilerOptions": { "baseUrl": ".", "paths": { "@repro/lib/*": ["packages/lib/src/*"] } } }"#,
     );
     layout(&root);
-    let results = fallow_core::analyze(&create_config(root)).expect("analysis should succeed");
+    let results = crate::run(&create_config(root)).expect("analysis should succeed");
     unlisted_sites(&results)
 }
 

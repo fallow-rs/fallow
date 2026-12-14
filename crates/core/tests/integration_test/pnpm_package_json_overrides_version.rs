@@ -61,7 +61,7 @@ fn analyze(package_manager: Option<&str>) -> (UnusedPairs, MisconfiguredPairs) {
         true,
         None,
     );
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let unused = results
         .unused_dependency_overrides
         .iter()

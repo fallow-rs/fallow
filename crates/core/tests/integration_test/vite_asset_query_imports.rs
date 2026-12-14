@@ -58,7 +58,7 @@ struct Findings {
 fn analyze(root: &Path) -> Findings {
     let mut config = create_config(root.to_path_buf());
     config.entry_patterns = vec!["src/index.ts".to_string()];
-    let results = fallow_core::analyze(&config).expect("analysis");
+    let results = crate::run(&config).expect("analysis");
     Findings {
         unresolved: results
             .unresolved_imports
@@ -186,7 +186,7 @@ fn workspace_project() -> tempfile::TempDir {
 fn assert_workspace_source_is_credited(root: &Path) {
     let mut config = create_config(root.to_path_buf());
     config.entry_patterns = vec!["apps/web/src/index.ts".to_string()];
-    let results = fallow_core::analyze(&config).expect("analysis");
+    let results = crate::run(&config).expect("analysis");
     let unused_files: Vec<String> = results
         .unused_files
         .iter()
@@ -236,7 +236,7 @@ fn install_after_a_cached_run_reports_a_missing_query_file() {
     );
     let mut config = create_config_with_cache(root.clone(), temp.path().join("cache"));
     config.entry_patterns = vec!["src/index.ts".to_string()];
-    let before = fallow_core::analyze(&config).expect("cold analysis");
+    let before = crate::run(&config).expect("cold analysis");
     assert!(before.unresolved_imports.is_empty());
 
     write(
@@ -249,7 +249,7 @@ fn install_after_a_cached_run_reports_a_missing_query_file() {
         "node_modules/plain-pkg/index.js",
         "module.exports = {};",
     );
-    let after = fallow_core::analyze(&config).expect("analysis after install");
+    let after = crate::run(&config).expect("analysis after install");
     let unresolved: Vec<&str> = after
         .unresolved_imports
         .iter()
@@ -290,7 +290,7 @@ fn assert_install_into_existing_node_modules_misses_cache(lockfile: &str, marker
     }
     let mut config = create_config_with_cache(root.clone(), temp.path().join("cache"));
     config.entry_patterns = vec!["src/index.ts".to_string()];
-    let before = fallow_core::analyze(&config).expect("cold analysis");
+    let before = crate::run(&config).expect("cold analysis");
     assert!(before.unresolved_imports.is_empty());
 
     write(
@@ -307,7 +307,7 @@ fn assert_install_into_existing_node_modules_misses_cache(lockfile: &str, marker
         write(&root, lockfile, installed);
         write(&root, marker, installed);
     }
-    let after = fallow_core::analyze(&config).expect("analysis after install");
+    let after = crate::run(&config).expect("analysis after install");
     let unresolved: Vec<&str> = after
         .unresolved_imports
         .iter()

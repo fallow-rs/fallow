@@ -36,6 +36,8 @@ pub struct AppliedDuplicationBaseline {
     /// True when the file has clone keys that older versions shared between
     /// unrelated groups.
     pub legacy_keys: bool,
+    /// The comparison used line ranges or raw fragments as keys.
+    pub used_legacy_fallback: bool,
 }
 
 /// Hide the clone groups of a saved duplication baseline in `report`.
@@ -73,6 +75,9 @@ pub fn apply_duplication_baseline(
         saved_by: classified.saved_by(),
         unrecognised_format: !matches!(classified, BaselineFileKind::Own),
         legacy_keys: data.has_unparsed_collision_keys(),
+        used_legacy_fallback: matches!(classified, BaselineFileKind::Own)
+            && data.normalized_clone_fingerprints.is_empty()
+            && data.entry_count() > 0,
     })
 }
 

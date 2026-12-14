@@ -27,7 +27,7 @@ fn has(found: &[(String, String)], file: &str, name: &str) -> bool {
 fn re_export_credits_names_on_every_platform_family_member() {
     let root = fixture_path("react-native-platform-family-re-export");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let found = unused_exports(&results);
 
     for file in ["x/x.tsx", "x/x.ios.tsx"] {

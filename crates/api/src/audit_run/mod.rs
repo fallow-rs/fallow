@@ -26,6 +26,7 @@ mod clone_regions;
 mod manifests;
 mod outcome;
 mod own_config;
+mod repository;
 mod scope;
 mod snapshot;
 #[cfg(test)]
@@ -57,6 +58,7 @@ pub use outcome::{
     realign_styling_introductions, styling_finding_gates,
 };
 pub use own_config::{config_path_under_root, own_config_unused_code_keys};
+pub use repository::{AuditShas, RepositoryAudit, RepositoryOutcome};
 use scope::inherited_renamed_files;
 pub use scope::{
     BaseCoverageInputs, base_coverage_inputs, base_focus_files, remap_focus_files, renamed_files,

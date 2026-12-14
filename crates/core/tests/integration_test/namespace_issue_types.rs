@@ -15,7 +15,7 @@ fn namespace_members_report_through_unused_exports_and_types() {
     let root = fixture_path("namespace-issue-types");
     let mut config = create_config(root);
     config.include_entry_exports = false;
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let name_of = |path: &std::path::Path, name: &str| {
         let path = path.to_string_lossy().replace('\\', "/");

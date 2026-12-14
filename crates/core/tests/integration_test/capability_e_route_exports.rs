@@ -27,7 +27,7 @@ fn typo_and_stray_route_exports_surface_while_valid_ones_are_credited() {
         None,
     );
 
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused: Vec<&str> = results
         .unused_exports

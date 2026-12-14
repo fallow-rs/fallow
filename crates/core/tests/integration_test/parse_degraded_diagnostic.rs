@@ -53,7 +53,7 @@ fn a_file_that_fails_to_parse_is_reported_as_degraded() {
     write_broken_project(&root);
     let config = create_config_with_cache(root, temp.path().join("cache"));
 
-    let results = fallow_core::analyze(&config).expect("analysis succeeds on a broken source");
+    let results = crate::run(&config).expect("analysis succeeds on a broken source");
 
     let degraded = degraded_diagnostics(&config.root);
     assert_eq!(
@@ -89,8 +89,8 @@ fn a_degraded_parse_is_still_reported_from_a_warm_cache() {
     write_broken_project(&root);
     let config = create_config_with_cache(root, temp.path().join("cache"));
 
-    let _ = fallow_core::analyze(&config).expect("cold analysis succeeds");
-    let _ = fallow_core::analyze(&config).expect("warm analysis succeeds");
+    let _ = crate::run(&config).expect("cold analysis succeeds");
+    let _ = crate::run(&config).expect("warm analysis succeeds");
 
     let degraded = degraded_diagnostics(&config.root);
     assert_eq!(
@@ -112,7 +112,7 @@ fn a_project_that_parses_cleanly_reports_no_degradation() {
     .expect("write valid entry module");
     let config = create_config_with_cache(root, temp.path().join("cache"));
 
-    let results = fallow_core::analyze(&config).expect("analysis succeeds");
+    let results = crate::run(&config).expect("analysis succeeds");
 
     assert!(
         degraded_diagnostics(&config.root).is_empty(),
@@ -141,7 +141,7 @@ fn a_finding_a_degraded_parse_can_distort_carries_the_caveat() {
     write_broken_project(&root);
     let config = create_config_with_cache(root, temp.path().join("cache"));
 
-    let results = fallow_core::analyze(&config).expect("analysis succeeds on a broken source");
+    let results = crate::run(&config).expect("analysis succeeds on a broken source");
 
     let helper = results
         .unused_files
@@ -186,7 +186,7 @@ fn a_dependency_only_the_broken_file_imports_carries_the_caveat() {
     .expect("write broken entry module");
     let config = create_config_with_cache(root, temp.path().join("cache"));
 
-    let results = fallow_core::analyze(&config).expect("analysis succeeds on a broken source");
+    let results = crate::run(&config).expect("analysis succeeds on a broken source");
 
     let lodash = results
         .unused_dependencies
@@ -242,7 +242,7 @@ fn ignore_findings_hides_the_degradation_of_a_covered_file() {
         fallow_config::FindingIgnoreMatcher::try_compile(&["test/fixtures/**".to_owned()])
             .expect("valid ignoreFindings pattern");
 
-    let results = fallow_core::analyze(&config).expect("analysis succeeds on a broken source");
+    let results = crate::run(&config).expect("analysis succeeds on a broken source");
 
     let degraded = degraded_diagnostics(&config.root);
     assert_eq!(
@@ -299,7 +299,7 @@ fn an_astro_page_with_top_level_frontmatter_return_reports_no_degradation() {
     .expect("write redirect page");
     let config = create_config_with_cache(root, temp.path().join("cache"));
 
-    let results = fallow_core::analyze(&config).expect("astro analysis succeeds");
+    let results = crate::run(&config).expect("astro analysis succeeds");
 
     let degraded = degraded_diagnostics(&config.root);
     assert!(

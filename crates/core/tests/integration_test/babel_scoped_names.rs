@@ -4,7 +4,7 @@ use super::common::{create_config, fixture_path};
 fn babel_scoped_names_follow_babel_name_normalization() {
     let root = fixture_path("babel-scoped-names");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_dev_dependencies: Vec<&str> = results
         .unused_dev_dependencies

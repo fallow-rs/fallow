@@ -27,6 +27,7 @@ use super::{
 /// Run `check_health` through the typed API when parameters map cleanly to the
 /// programmatic contract, falling back to the CLI for CLI-only surfaces.
 pub async fn run_health(binary: &str, params: HealthParams) -> Result<CallToolResult, McpError> {
+    super::warn_baseline_mode(params.baseline_mode);
     if !requires_cli_fallback(&params) {
         let cancellation = call_cancellation();
         let options = match health_options_from_params(

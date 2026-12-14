@@ -8,7 +8,7 @@ use crate::common::{create_config, fixture_path};
 fn nested_scope_local_does_not_hide_a_later_namespace_read() {
     let root = fixture_path("issue-5317-nested-scope-shadow");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused: Vec<&str> = results
         .unused_exports

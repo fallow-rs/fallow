@@ -6,7 +6,7 @@ use super::common::{create_config, fixture_path};
 fn analyze(public_packages: &[&str]) -> fallow_core::results::AnalysisResults {
     let mut config = create_config(fixture_path("public-package-reachable-surface"));
     config.public_packages = public_packages.iter().map(ToString::to_string).collect();
-    fallow_core::analyze(&config).expect("analysis should succeed")
+    crate::run(&config).expect("analysis should succeed")
 }
 
 fn unused_export_names(results: &fallow_core::results::AnalysisResults) -> Vec<String> {

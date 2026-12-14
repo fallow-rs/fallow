@@ -114,7 +114,7 @@ export default defineConfig({ build: { outDir: "dist/dead" } });
     // is reachable only through `vite.preview.config.ts`.
     for entry in [vec![], vec!["scripts/**".into()]] {
         let config = create_config_with_options(root.to_path_buf(), entry, true);
-        let results = fallow_core::analyze(&config).expect("analysis should succeed");
+        let results = crate::run(&config).expect("analysis should succeed");
 
         assert_eq!(
             unused_files(&results, root),
@@ -174,7 +174,7 @@ export default defineConfig({ build: { outDir: "dist/preview" } });
     );
 
     let config = create_config(root.to_path_buf());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     assert!(
         unused_files(&results, root).is_empty(),
@@ -220,7 +220,7 @@ export default defineConfig({ build: { outDir: "dist/orphan" } });
     );
 
     let config = create_config(root.to_path_buf());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     assert_eq!(
         unused_files(&results, root),
@@ -272,7 +272,7 @@ export default defineConfig({ build: { outDir: "dist/bound" } });
     );
 
     let config = create_config_with_options(root.to_path_buf(), vec![], true);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     assert!(unused_files(&results, root).is_empty());
     assert!(
@@ -305,7 +305,7 @@ await build({ configFile: "./generated/vite.runtime.config.ts" });
     );
 
     let config = create_config(root.to_path_buf());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     assert!(
         results.unresolved_imports.is_empty(),
@@ -351,7 +351,7 @@ export default defineConfig({ build: { outDir: "dist/preview" } });
     );
 
     let config = create_production_config(root.to_path_buf());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     assert!(
         results.dev_dependencies_in_production.is_empty(),

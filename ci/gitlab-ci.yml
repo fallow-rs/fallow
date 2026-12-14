@@ -524,6 +524,14 @@ variables:
         ""|dead-code|check|architecture|dupes|health|audit|security|fix) ;;
         *) echo "ERROR: Invalid command: ${FALLOW_COMMAND}. Must be dead-code, architecture, dupes, health, audit, security, fix, or empty (the combined run of dead-code, dupes and health)."; exit 2 ;;
       esac
+      if [ "$FALLOW_COMMAND" = "check" ]; then
+        echo "WARNING: The check command is deprecated. Use FALLOW_COMMAND=dead-code." >&2
+      fi
+      if [[ "$FALLOW_COMMAND" = "dead-code" || "$FALLOW_COMMAND" = "check" ]]; then
+        if [[ ",${FALLOW_ISSUE_TYPES:-}," =~ ,[[:space:]]*circular-deps[[:space:]]*, ]]; then
+          echo "WARNING: The circular-deps selector is deprecated. Use FALLOW_COMMAND=architecture with FALLOW_ISSUE_TYPES=cycles." >&2
+        fi
+      fi
       if [ "$FALLOW_COMMAND" = "audit" ] && { [ -n "$FALLOW_BASELINE" ] || [ -n "$FALLOW_SAVE_BASELINE" ]; }; then
         echo "ERROR: The audit command does not support FALLOW_BASELINE/FALLOW_SAVE_BASELINE. Use FALLOW_AUDIT_DEAD_CODE_BASELINE, FALLOW_AUDIT_HEALTH_BASELINE, or FALLOW_AUDIT_DUPES_BASELINE instead."
         exit 2

@@ -51,7 +51,7 @@ where
     Ok(values)
 }
 
-fn is_valid_ignored_clone_key(value: &str) -> bool {
+pub(super) fn is_valid_ignored_clone_key(value: &str) -> bool {
     let Some((fingerprint, count)) = value.rsplit_once(':') else {
         return false;
     };

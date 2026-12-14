@@ -24,7 +24,7 @@ fn unused_file_paths(results: &fallow_types::results::AnalysisResults) -> Vec<St
 fn vite_root_option_rebases_the_default_entries() {
     let root = fixture_path("vite-root-entries");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let paths = unused_file_paths(&results);
 

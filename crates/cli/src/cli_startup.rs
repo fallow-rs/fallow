@@ -438,6 +438,9 @@ fn parse_command_line() -> Result<ParsedCommandLine, clap::Error> {
     })
 }
 
+#[path = "v4_warnings.rs"]
+mod v4_warnings;
+
 fn warn_deprecated_options(entries: &[&crate::schema::deprecations::Deprecation], quiet: bool) {
     if quiet {
         return;
@@ -473,6 +476,9 @@ pub fn parse_cli_args() -> Result<(Cli, FormatConfig, Option<String>), ExitCode>
     }
 
     let fmt = resolve_format(&cli);
+    if !fmt.quiet {
+        v4_warnings::warn(&root, &matches);
+    }
     let rejected_option =
         crate::global_option_support::rejected_option(&root, &matches, fmt.output);
     Ok((cli, fmt, rejected_option))

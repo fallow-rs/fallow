@@ -23,7 +23,7 @@ fn analyze(root: &Path) -> fallow_types::results::AnalysisResults {
         true,
         None,
     );
-    fallow_core::analyze(&config).expect("analysis should succeed")
+    crate::run(&config).expect("analysis should succeed")
 }
 
 fn unused_dependency_names(results: &fallow_types::results::AnalysisResults) -> Vec<&str> {

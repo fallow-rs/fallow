@@ -12,7 +12,7 @@ fn unused_members(fixture: &str, rule_on: bool, production: bool) -> (Vec<String
     if rule_on {
         config.rules.unused_protected_class_members = Severity::Error;
     }
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let render = |member: &fallow_core::results::UnusedMember| {
         let path = member.path.strip_prefix(&root).unwrap_or(&member.path);
         format!(
@@ -126,7 +126,7 @@ export class CalendarComponent {
 
     let mut config = create_config(root.to_path_buf());
     config.rules.unused_protected_class_members = Severity::Error;
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let protected: Vec<(&str, &str)> = results
         .unused_protected_class_members

@@ -1397,9 +1397,11 @@ impl FallowConfig {
         if outside {
             for value in local_values.iter().filter(|value| value.inside) {
                 warn_on_unknown_rule_keys(path, &value.value);
+                super::deprecations::warn(&value.path, &value.value);
             }
         } else {
             warn_on_unknown_rule_keys(path, &merged);
+            super::deprecations::warn(path, &merged);
         }
 
         let private_type_leaks_configured = merged

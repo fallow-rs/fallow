@@ -31,8 +31,8 @@ fn is_reported(unused: &[(String, String)], path: &str, name: &str) -> bool {
 
 #[test]
 fn spy_call_with_static_member_credits_only_that_member() {
-    let results = fallow_core::analyze(&create_config(fixture_path(FIXTURE)))
-        .expect("analysis should succeed");
+    let results =
+        crate::run(&create_config(fixture_path(FIXTURE))).expect("analysis should succeed");
     let unused = unused_export_pairs(&results);
 
     for target in [
@@ -60,8 +60,8 @@ fn spy_call_with_static_member_credits_only_that_member() {
 
 #[test]
 fn spy_call_without_static_member_keeps_whole_namespace_credit() {
-    let results = fallow_core::analyze(&create_config(fixture_path(FIXTURE)))
-        .expect("analysis should succeed");
+    let results =
+        crate::run(&create_config(fixture_path(FIXTURE))).expect("analysis should succeed");
     let unused = unused_export_pairs(&results);
 
     for target in ["src/dynamic-target.ts", "src/local-target.ts"] {

@@ -90,8 +90,7 @@ fn entry_type_reexport_through_star_barrel_is_credited_across_spellings() {
     )
     .expect("write src/kit/named-types.ts");
 
-    let results =
-        fallow_core::analyze(&config_with_entry(root, "src/index.ts")).expect("analyze succeeds");
+    let results = crate::run(&config_with_entry(root, "src/index.ts")).expect("analyze succeeds");
     let unused_types = unused_type_pairs(&results);
 
     for credited in [
@@ -183,8 +182,7 @@ fn entry_reexport_handles_nested_type_only_and_cyclic_star_barrels_without_false
     )
     .expect("write dead/leaf.ts");
 
-    let results =
-        fallow_core::analyze(&config_with_entry(root, "src/index.ts")).expect("analyze succeeds");
+    let results = crate::run(&config_with_entry(root, "src/index.ts")).expect("analyze succeeds");
     let unused_types = unused_type_pairs(&results);
     let unused_exports = unused_export_pairs(&results);
 

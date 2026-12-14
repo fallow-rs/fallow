@@ -1277,6 +1277,7 @@ dependencies = [
  "dashmap",
  "dunce",
  "fallow-config",
+ "fallow-engine",
  "fallow-extract",
  "fallow-graph",
  "fallow-io",

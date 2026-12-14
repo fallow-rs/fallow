@@ -750,7 +750,8 @@ function appendDedupedFlattenAliases(contents, deadCodeAliases) {
       : `Omit<${alias.parent}, ${alias.wrapperOnlyFields
           .map((field) => `"${field}"`)
           .join(" | ")}>`;
-    out += `\n/**\n * ${alias.description}\n */\nexport type ${alias.name} = ${rhs};\n`;
+    const notice = isBackwardsCompat ? `\n * @deprecated Use ${alias.parent}.` : "";
+    out += `\n/**\n * ${alias.description}${notice}\n */\nexport type ${alias.name} = ${rhs};\n`;
   }
   // Emit the schema-derived dead-code aliases under the same
   // "Backwards-compat aliases" section header. If FLATTEN_DEDUPED_ALIASES had
@@ -762,14 +763,14 @@ function appendDedupedFlattenAliases(contents, deadCodeAliases) {
   }
   for (const alias of deadCodeAliases.singles) {
     const description = bareDeadCodeAliasDescription(alias.name, alias.parent);
-    out += `\n/**\n * ${description}\n */\nexport type ${alias.name} = ${alias.parent};\n`;
+    out += `\n/**\n * ${description}\n * @deprecated Use ${alias.parent}.\n */\nexport type ${alias.name} = ${alias.parent};\n`;
   }
   for (const alias of deadCodeAliases.unions) {
     const description = bareDeadCodeUnionAliasDescription(
       alias.name,
       alias.parents,
     );
-    out += `\n/**\n * ${description}\n */\nexport type ${alias.name} = ${alias.parents.join(" | ")};\n`;
+    out += `\n/**\n * ${description}\n * @deprecated Use the specific finding type for each variant.\n */\nexport type ${alias.name} = ${alias.parents.join(" | ")};\n`;
   }
   return out;
 }

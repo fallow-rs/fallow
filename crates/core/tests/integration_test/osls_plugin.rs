@@ -8,7 +8,7 @@ fn osls_reads_serverless_yml_handlers_and_plugins() {
     // `serverless.yml` config.
     let root = fixture_path("osls-plugin");
     let config = create_config(root.clone());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_paths: Vec<String> = results
         .unused_files

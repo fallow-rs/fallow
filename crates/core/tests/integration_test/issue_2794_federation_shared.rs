@@ -39,7 +39,7 @@ fn dependency_findings(dependencies: &str, files: &[(&str, &str)]) -> (Vec<Strin
         write(&root.join(path), contents);
     }
     let config = create_config(root.to_path_buf());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let unused = results
         .unused_dependencies
         .iter()
@@ -191,7 +191,7 @@ fn a_shared_entry_credits_only_the_package_that_owns_the_config() {
         ",
     );
     let config = create_config(root.to_path_buf());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let unused: Vec<String> = results
         .unused_dependencies
         .iter()

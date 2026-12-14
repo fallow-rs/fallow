@@ -51,6 +51,13 @@ impl RetainedModuleGraph {
         StaticTestCoverage::new(&self.inner)
     }
 
+    /// Read graph internals in detector integration tests.
+    #[cfg(feature = "testing")]
+    #[must_use]
+    pub const fn graph_for_test(&self) -> &ModuleGraph {
+        self.as_graph()
+    }
+
     /// Number of modules in the retained graph.
     #[must_use]
     pub fn module_count(&self) -> usize {

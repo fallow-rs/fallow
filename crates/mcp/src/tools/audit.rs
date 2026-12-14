@@ -30,6 +30,7 @@ use super::{
 /// type-aware analysis are CLI-only too; see
 /// [`super::api_runtime::typed_error_needs_cli`].
 pub async fn run_audit(binary: &str, params: AuditParams) -> Result<CallToolResult, McpError> {
+    super::warn_baseline_mode(params.health_baseline_mode);
     if !requires_cli_fallback(&params) {
         let cancellation = call_cancellation();
         let options = match audit_options_from_params(

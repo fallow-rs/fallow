@@ -28,7 +28,7 @@ fn spans_total(spans: EntryPointSpans) -> f64 {
 #[test]
 fn entry_point_spans_partition_the_stage_they_subdivide() {
     let config = create_config(fixture_path("workspace-project"));
-    let output = fallow_core::analyze_with_trace(&config).expect("workspace analysis");
+    let output = crate::common::trace(&config).expect("workspace analysis");
     let timings = output.timings.expect("trace timings retained");
     let spans = timings.entry_point_spans;
 
@@ -84,7 +84,7 @@ fn entry_point_spans_partition_the_stage_they_subdivide() {
 #[test]
 fn plugin_glob_work_is_split_into_compile_and_match() {
     let config = create_config(fixture_path("workspace-project"));
-    let output = fallow_core::analyze_with_trace(&config).expect("workspace analysis");
+    let output = crate::common::trace(&config).expect("workspace analysis");
     let spans = output
         .timings
         .expect("trace timings retained")
@@ -138,7 +138,7 @@ fn plugin_glob_match_time_is_reported_when_a_plugin_contributes_globs() {
     }
 
     let config = create_config(root.to_path_buf());
-    let output = fallow_core::analyze_with_trace(&config).expect("plugin glob analysis");
+    let output = crate::common::trace(&config).expect("plugin glob analysis");
     let spans = output
         .timings
         .expect("trace timings retained")
@@ -180,7 +180,7 @@ fn skipped_dynamic_discovery_does_not_absorb_the_section_before_it() {
         "fixture must not configure dynamically-loaded globs"
     );
 
-    let output = fallow_core::analyze_with_trace(&config).expect("workspace analysis");
+    let output = crate::common::trace(&config).expect("workspace analysis");
     let spans = output
         .timings
         .expect("trace timings retained")

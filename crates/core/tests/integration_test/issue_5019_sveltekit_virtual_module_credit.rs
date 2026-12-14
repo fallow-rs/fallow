@@ -28,7 +28,7 @@ fn unused_dev_dependencies(results: &fallow_core::results::AnalysisResults) -> V
 #[test]
 fn sveltekit_virtual_imports_credit_kit_without_config() {
     let config = create_config(fixture_path("sveltekit-project"));
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let names: Vec<&str> = results
         .unused_dev_dependencies
@@ -44,7 +44,7 @@ fn sveltekit_virtual_imports_credit_kit_without_config() {
 #[test]
 fn sveltekit_virtual_import_credit_stays_in_its_workspace() {
     let config = create_config(fixture_path("sveltekit-virtual-module-credit"));
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     assert_eq!(
         unused_dev_dependencies(&results),
@@ -57,7 +57,7 @@ fn sveltekit_virtual_import_credit_stays_in_its_workspace() {
 #[test]
 fn a_specifier_that_only_starts_with_service_worker_does_not_credit_kit() {
     let config = create_config(fixture_path("sveltekit-service-worker-prefix"));
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let names: Vec<&str> = results
         .unused_dev_dependencies

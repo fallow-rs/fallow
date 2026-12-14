@@ -27,7 +27,7 @@ fn pnpm_hook_files_are_used() {
     // the files that the `pnpmfile` setting names, so no import reaches them.
     let root = fixture_path("pnpmfile-hooks");
     let config = create_config(root.clone());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_paths = unused_file_paths(&root, &results);
     for used in [

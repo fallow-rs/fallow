@@ -18,7 +18,7 @@ fn unused_file_paths(results: &fallow_types::results::AnalysisResults) -> Vec<St
 fn ci_file_arguments_resolve_in_the_working_directory() {
     let root = fixture_path("ci-working-directory");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let paths = unused_file_paths(&results);
 
     for file in [
@@ -50,7 +50,7 @@ fn ci_file_arguments_resolve_in_the_working_directory() {
 fn ci_scripts_named_outside_run_values_are_entries() {
     let root = fixture_path("ci-working-directory");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let paths = unused_file_paths(&results);
 
     for file in [
@@ -81,7 +81,7 @@ fn ci_scripts_named_outside_run_values_are_entries() {
 fn composite_action_step_credits_its_binary() {
     let root = fixture_path("ci-working-directory");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let unused: Vec<&str> = results
         .unused_dev_dependencies
         .iter()
@@ -124,7 +124,7 @@ runs:
     }
 
     let config = create_config(root.to_path_buf());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let paths = unused_file_paths(&results);
 
     for used in ["lib/expr.mjs", "lib/envvar.mjs", "lib/from_subdir.mjs"] {

@@ -21,7 +21,7 @@ fn unused_script_names(results: &fallow_types::results::AnalysisResults) -> Vec<
 fn files_run_inside_command_substitutions_are_entry_points() {
     let root = fixture_path("shell-command-substitution");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     assert_eq!(
         unused_script_names(&results),

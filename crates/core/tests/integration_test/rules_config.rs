@@ -6,7 +6,7 @@ fn rules_off_disables_unused_files() {
     let root = fixture_path("detect-config");
     let mut config = create_config(root);
     config.rules.unused_files = fallow_config::Severity::Off;
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     assert!(
         results.unused_files.is_empty(),
@@ -19,7 +19,7 @@ fn rules_off_disables_unused_exports() {
     let root = fixture_path("detect-config");
     let mut config = create_config(root);
     config.rules.unused_exports = fallow_config::Severity::Off;
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     assert!(
         results.unused_exports.is_empty(),
@@ -32,7 +32,7 @@ fn rules_off_disables_unused_types() {
     let root = fixture_path("detect-config");
     let mut config = create_config(root);
     config.rules.unused_types = fallow_config::Severity::Off;
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     assert!(
         results.unused_types.is_empty(),
@@ -45,7 +45,7 @@ fn rules_off_disables_unused_dependencies() {
     let root = fixture_path("detect-config");
     let mut config = create_config(root);
     config.rules.unused_dependencies = fallow_config::Severity::Off;
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     assert!(
         results.unused_dependencies.is_empty(),
@@ -58,7 +58,7 @@ fn rules_off_disables_duplicate_exports() {
     let root = fixture_path("duplicate-exports");
     let mut config = create_config(root);
     config.rules.duplicate_exports = fallow_config::Severity::Off;
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     assert!(
         results.duplicate_exports.is_empty(),
@@ -132,7 +132,7 @@ fn ignore_exports_wildcard() {
     }
     .resolve(root, OutputFormat::Human, 4, true, true, None);
 
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_export_names: Vec<&str> = results
         .unused_exports
@@ -216,7 +216,7 @@ fn ignore_exports_specific() {
     }
     .resolve(root, OutputFormat::Human, 4, true, true, None);
 
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_export_names: Vec<&str> = results
         .unused_exports
@@ -239,7 +239,7 @@ fn exports_used_only_in_file_are_reported_by_default() {
     let root = fixture_path("ignore-exports-used-in-file");
     let config = create_config(root);
 
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     assert!(
         results
@@ -263,7 +263,7 @@ fn ignore_exports_used_in_file_boolean_suppresses_local_references() {
     let mut config = create_config(root);
     config.ignore_exports_used_in_file = true.into();
 
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_export_names: Vec<&str> = results
         .unused_exports
@@ -304,7 +304,7 @@ fn ignore_exports_used_in_file_kind_form_can_target_types_only() {
     }
     .into();
 
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     assert!(
         results
@@ -335,7 +335,7 @@ fn ignore_exports_used_in_file_separates_unused_and_test_only_exports() {
         ("false", true, true),
     ] {
         config.ignore_exports_used_in_file = serde_json::from_str(policy).unwrap();
-        let results = fallow_core::analyze(&config).unwrap();
+        let results = crate::run(&config).unwrap();
         let unused = results
             .unused_exports
             .iter()
@@ -360,7 +360,7 @@ fn ignore_exports_used_in_file_covers_vue_sfc_macro_type_arguments() {
     let mut config = create_config(root);
     config.ignore_exports_used_in_file = true.into();
 
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let unused_type_names: Vec<&str> = results
         .unused_types
         .iter()
@@ -392,7 +392,7 @@ fn ignore_exports_used_in_file_does_not_suppress_export_specifier_self_reference
     let mut config = create_config(root);
     config.ignore_exports_used_in_file = true.into();
 
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let unused_export_names: Vec<&str> = results
         .unused_exports
         .iter()
@@ -479,7 +479,7 @@ fn ignore_dependencies_config() {
     }
     .resolve(root, OutputFormat::Human, 4, true, true, None);
 
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     assert!(
         !results

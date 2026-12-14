@@ -127,7 +127,7 @@ fn detects_boundary_violation() {
         ],
     };
     let config = create_boundary_config(root, boundaries);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     assert_eq!(
         results.boundary_violations.len(),
@@ -167,7 +167,7 @@ fn detects_boundary_violation() {
 fn no_violations_when_boundaries_disabled() {
     let root = fixture_path("boundary-violations");
     let config = super::common::create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     assert!(
         results.boundary_violations.is_empty(),
@@ -193,7 +193,7 @@ fn reports_unmatched_files_when_boundary_coverage_is_required() {
         ..BoundaryConfig::default()
     };
     let config = create_boundary_config(root, boundaries);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let paths = results
         .boundary_coverage_violations
@@ -224,7 +224,7 @@ fn allow_unmatched_excludes_boundary_coverage_findings() {
         ..BoundaryConfig::default()
     };
     let config = create_boundary_config(root, boundaries);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     assert!(
         results.boundary_coverage_violations.iter().all(|v| !v
@@ -275,7 +275,7 @@ fn reports_forbidden_calls_from_zoned_files() {
         forbid_call("domain", "console.*"),
     ]);
     let config = create_boundary_config_with_entry(root, boundaries, "src/**/*.ts");
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let entries: Vec<(String, String, String, String)> = results
         .boundary_call_violations
@@ -344,7 +344,7 @@ fn no_forbidden_call_findings_without_calls_config() {
     let root = fixture_path("boundary-violations");
     let boundaries = calls_boundaries(vec![]);
     let config = create_boundary_config_with_entry(root, boundaries, "src/**/*.ts");
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     assert!(results.boundary_call_violations.is_empty());
 }
 
@@ -441,7 +441,7 @@ fn no_violations_when_rule_is_off() {
     }
     .resolve(root, OutputFormat::Human, 4, true, true, None);
 
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     assert!(
         results.boundary_violations.is_empty(),
         "boundary violations should be empty when rule is off"
@@ -521,7 +521,7 @@ fn preset_detects_boundary_violation() {
         outside_keys: fallow_config::OutsideKeys::default(),
     }
     .resolve(root, OutputFormat::Human, 4, true, true, None);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     assert_eq!(
         results.boundary_violations.len(),
@@ -629,7 +629,7 @@ fn root_field_genuinely_disambiguates_flat_patterns() {
         outside_keys: fallow_config::OutsideKeys::default(),
     }
     .resolve(root.clone(), OutputFormat::Human, 4, true, true, None);
-    let flat_results = fallow_core::analyze(&flat_config).expect("analysis should succeed");
+    let flat_results = crate::run(&flat_config).expect("analysis should succeed");
     assert!(
         flat_results.boundary_violations.is_empty(),
         "without root, both files share the same zone so self-imports are allowed"
@@ -724,7 +724,7 @@ fn root_field_genuinely_disambiguates_flat_patterns() {
         outside_keys: fallow_config::OutsideKeys::default(),
     }
     .resolve(root, OutputFormat::Human, 4, true, true, None);
-    let scoped_results = fallow_core::analyze(&scoped_config).expect("analysis should succeed");
+    let scoped_results = crate::run(&scoped_config).expect("analysis should succeed");
     assert_eq!(
         scoped_results.boundary_violations.len(),
         1,
@@ -780,7 +780,7 @@ fn auto_discover_isolates_child_boundary_zones() {
         ],
     };
     let config = create_boundary_config_with_entry(root, boundaries, "src/app/page.ts");
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     assert_eq!(
         results.boundary_violations.len(),
@@ -837,7 +837,7 @@ fn bulletproof_preset_detects_violation() {
         ..FallowConfig::default()
     }
     .resolve(root, OutputFormat::Human, 4, true, true, None);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     assert_eq!(
         results.boundary_violations.len(),
@@ -902,7 +902,7 @@ fn bulletproof_top_level_features_file_is_strict_without_barrel_false_positive()
         rules: vec![],
     };
     let config = create_boundary_config_with_entry(root, boundaries, "src/app/page.ts");
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     assert_eq!(
         results.boundary_violations.len(),
@@ -1020,7 +1020,7 @@ fn allow_type_only_admits_whole_decl_inline_and_namespace_type_imports() {
     let root = fixture_path("boundary-type-only");
     let boundaries = type_only_boundaries(vec!["db".to_string()]);
     let config = create_boundary_config_with_entry(root.clone(), boundaries, "src/ui/App.ts");
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let from_paths = collect_violation_from_paths(&results, &root);
 
@@ -1046,7 +1046,7 @@ fn mixed_edge_violation_anchors_on_the_value_import_line_not_the_type_only_one()
     let root = fixture_path("boundary-type-only");
     let boundaries = type_only_boundaries(vec!["db".to_string()]);
     let config = create_boundary_config_with_entry(root.clone(), boundaries, "src/ui/App.ts");
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let sibling = results
         .boundary_violations
@@ -1088,7 +1088,7 @@ fn empty_allow_type_only_flags_every_cross_zone_import() {
     let root = fixture_path("boundary-type-only");
     let boundaries = type_only_boundaries(vec![]);
     let config = create_boundary_config_with_entry(root.clone(), boundaries, "src/ui/App.ts");
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let from_paths = collect_violation_from_paths(&results, &root);
 
@@ -1118,7 +1118,7 @@ fn allow_type_only_with_unlisted_zone_does_not_admit_db_imports() {
     let root = fixture_path("boundary-type-only");
     let boundaries = type_only_boundaries(vec!["sandbox".to_string()]);
     let config = create_boundary_config_with_entry(root.clone(), boundaries, "src/ui/App.ts");
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let from_paths = collect_violation_from_paths(&results, &root);
 
@@ -1193,7 +1193,7 @@ fn boundary_checks_cover_files_that_no_entry_point_reaches() {
     let root = fixture_path("boundary-unreachable");
     let config =
         create_boundary_config_with_entry(root, unreachable_fixture_boundaries(), "src/index.ts");
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused: Vec<String> = results
         .unused_files
@@ -1300,7 +1300,7 @@ fn reexport_chain_pairs(
         reexport_chain_boundaries(ui_allow_type_only),
         "src/ui/App.ts",
     );
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     results
         .boundary_violations
         .iter()
@@ -1375,7 +1375,7 @@ fn re_export_chain_violations_name_the_barrel_in_via_path() {
         reexport_chain_boundaries(vec![]),
         "src/ui/App.ts",
     );
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let via_of = |from: &str, to: &str| -> Option<Option<String>> {
         results
             .boundary_violations
@@ -1451,7 +1451,7 @@ fn barrel_hop_uses_its_own_import_kind() {
         ..BoundaryConfig::default()
     };
     let config = create_boundary_config_with_entry(root.clone(), boundaries, "src/ui/App.ts");
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let pairs: std::collections::BTreeSet<(String, String)> = results
         .boundary_violations
         .iter()
@@ -1500,7 +1500,7 @@ fn re_export_violation_names_the_export_from_line() {
         ..BoundaryConfig::default()
     };
     let config = create_boundary_config_with_entry(root.clone(), boundaries, "src/index.ts");
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let lines: std::collections::BTreeSet<(String, u32)> = results
         .boundary_violations
@@ -1632,7 +1632,7 @@ fn barrel_reexport_findings(
         ..BoundaryConfig::default()
     };
     let config = create_boundary_config_with_entry(root.clone(), boundaries, "src/index.ts");
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     results
         .boundary_violations
         .iter()
@@ -1734,7 +1734,7 @@ fn multi_line_statement_violation_names_the_statement_line() {
         ..BoundaryConfig::default()
     };
     let config = create_boundary_config_with_entry(root.clone(), boundaries, "src/index.ts");
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let lines: std::collections::BTreeSet<(String, u32)> = results
         .boundary_violations

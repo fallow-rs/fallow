@@ -3,7 +3,7 @@
 use std::fs::{self, File, OpenOptions};
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::SystemTime;
 
@@ -15,6 +15,7 @@ use fallow_types::audit_cache::{
 use fallow_types::source_fingerprint::SourceFingerprint;
 use xxhash_rust::xxh3::xxh3_64;
 
+use crate::git_env::git_command;
 use crate::{EngineError, EngineResult};
 
 use crate::base_worktree_context::{AUDIT_CONTEXT_FILE_MAX_BYTES, context_markers};
@@ -1091,18 +1092,15 @@ fn base_worktree_name(nanos: u128) -> String {
     format!("fallow-audit-base-{}-{nanos}-{seq}", std::process::id())
 }
 
-/// Repository probes run in `root` through the shared engine Git wrapper.
-fn git_command(root: &Path) -> Command {
-    crate::git_env::git_command(root)
+/// Return the abbreviated commit ID at the start of the three-dot diff.
+#[must_use]
+pub fn short_merge_base(root: &Path, rev: &str) -> Option<String> {
+    let base = run_git(root, &["merge-base", "--end-of-options", rev, "HEAD"])?;
+    run_git(root, &["rev-parse", "--short", &base])
 }
 
-/// Run `git <args>` in `root` and return trimmed, non-empty stdout, or `None`
-/// on a non-zero exit, empty output, or non-UTF-8 output.
-///
-/// Trimming belongs to this contract: git terminates every line it prints, and
-/// callers feed these values straight back to git as refs and compare them as
-/// paths, where a trailing newline is rejected or silently mismatches. Non-UTF-8
-/// output stays `None` rather than becoming a mangled ref or path.
+/// Return trimmed, nonempty UTF-8 output on success. Callers use the result
+/// as a ref or path. Git line endings or lossy conversion can change it.
 pub(crate) fn run_git(root: &Path, args: &[&str]) -> Option<String> {
     let output = git_command(root).args(args).output().ok()?;
     if !output.status.success() {

@@ -88,7 +88,7 @@ fn unlisted_tsconfig_plugin_is_reported_at_the_config() {
     let (_dir, root) = temp_root();
     workspace_with_tsconfig(&root, "", "", "packages/app");
 
-    let results = fallow_core::analyze(&create_config(root.clone())).expect("analysis");
+    let results = crate::run(&create_config(root.clone())).expect("analysis");
 
     assert_eq!(
         unlisted_sites(&results, &root),
@@ -106,7 +106,7 @@ fn unlisted_root_tsconfig_plugin_is_reported() {
     let (_dir, root) = temp_root();
     workspace_with_tsconfig(&root, "", "", "");
 
-    let results = fallow_core::analyze(&create_config(root.clone())).expect("analysis");
+    let results = crate::run(&create_config(root.clone())).expect("analysis");
 
     assert_eq!(
         unlisted_sites(&results, &root),
@@ -123,7 +123,7 @@ fn tsconfig_plugin_listed_by_the_root_is_not_unlisted() {
     let (_dir, root) = temp_root();
     workspace_with_tsconfig(&root, r#", "@acme/ts-plugin": "1.0.0""#, "", "packages/app");
 
-    let results = fallow_core::analyze(&create_config(root.clone())).expect("analysis");
+    let results = crate::run(&create_config(root.clone())).expect("analysis");
 
     assert!(unlisted_sites(&results, &root).is_empty());
 }
@@ -133,7 +133,7 @@ fn tsconfig_plugin_listed_by_the_owning_workspace_is_not_unlisted() {
     let (_dir, root) = temp_root();
     workspace_with_tsconfig(&root, "", r#""@acme/ts-plugin": "1.0.0""#, "packages/app");
 
-    let results = fallow_core::analyze(&create_config(root.clone())).expect("analysis");
+    let results = crate::run(&create_config(root.clone())).expect("analysis");
 
     assert!(unlisted_sites(&results, &root).is_empty());
 }
@@ -151,7 +151,7 @@ fn tsconfig_plugin_listed_only_by_a_sibling_is_unlisted() {
         "export const other = 1;\n",
     );
 
-    let results = fallow_core::analyze(&create_config(root.clone())).expect("analysis");
+    let results = crate::run(&create_config(root.clone())).expect("analysis");
 
     let names: Vec<String> = unlisted_sites(&results, &root)
         .into_iter()
@@ -166,7 +166,7 @@ fn ignored_tsconfig_plugin_is_not_unlisted() {
     workspace_with_tsconfig(&root, "", "", "packages/app");
 
     let config = create_config_with_ignore_deps(root.clone(), &["@acme/ts-plugin"]);
-    let results = fallow_core::analyze(&config).expect("analysis");
+    let results = crate::run(&config).expect("analysis");
 
     assert!(unlisted_sites(&results, &root).is_empty());
 }
@@ -201,7 +201,7 @@ fn expo_user_interface_style_requires_system_ui() {
     let (_dir, root) = temp_root();
     expo_app(&root, "", EXPO_TOP_LEVEL_STYLE);
 
-    let results = fallow_core::analyze(&create_config(root.clone())).expect("analysis");
+    let results = crate::run(&create_config(root.clone())).expect("analysis");
 
     assert_eq!(
         unlisted_sites(&results, &root),
@@ -233,7 +233,7 @@ fn expo_platform_user_interface_style_requires_system_ui() {
 "#,
     );
 
-    let results = fallow_core::analyze(&create_config(root.clone())).expect("analysis");
+    let results = crate::run(&create_config(root.clone())).expect("analysis");
 
     assert_eq!(
         unlisted_sites(&results, &root),
@@ -250,7 +250,7 @@ fn expo_user_interface_style_with_listed_system_ui_is_clean() {
         EXPO_TOP_LEVEL_STYLE,
     );
 
-    let results = fallow_core::analyze(&create_config(root.clone())).expect("analysis");
+    let results = crate::run(&create_config(root.clone())).expect("analysis");
 
     assert!(unlisted_sites(&results, &root).is_empty());
 }
@@ -264,7 +264,7 @@ fn expo_config_without_user_interface_style_is_clean() {
         "export default { name: \"mobile\", slug: \"mobile\" };\n",
     );
 
-    let results = fallow_core::analyze(&create_config(root.clone())).expect("analysis");
+    let results = crate::run(&create_config(root.clone())).expect("analysis");
 
     assert!(unlisted_sites(&results, &root).is_empty());
 }
@@ -276,7 +276,7 @@ fn production_run_skips_a_development_tsconfig_plugin() {
 
     let mut config = create_config(root.clone());
     config.production = true;
-    let results = fallow_core::analyze(&config).expect("analysis");
+    let results = crate::run(&config).expect("analysis");
 
     assert!(unlisted_sites(&results, &root).is_empty());
 }
@@ -288,7 +288,7 @@ fn production_run_keeps_the_expo_system_ui_requirement() {
 
     let mut config = create_config(root.clone());
     config.production = true;
-    let results = fallow_core::analyze(&config).expect("analysis");
+    let results = crate::run(&config).expect("analysis");
 
     assert_eq!(
         unlisted_sites(&results, &root),
@@ -305,7 +305,7 @@ fn expo_ios_only_user_interface_style_needs_no_system_ui() {
         "export default { name: \"mobile\", ios: { userInterfaceStyle: \"dark\" } };\n",
     );
 
-    let results = fallow_core::analyze(&create_config(root.clone())).expect("analysis");
+    let results = crate::run(&create_config(root.clone())).expect("analysis");
 
     assert!(unlisted_sites(&results, &root).is_empty());
 }
@@ -323,7 +323,7 @@ fn editor_bundled_tsconfig_plugin_is_not_unlisted() {
         r#"{ "compilerOptions": { "plugins": [{ "name": "typescript-svelte-plugin" }] } }"#,
     );
 
-    let results = fallow_core::analyze(&create_config(root.clone())).expect("analysis");
+    let results = crate::run(&create_config(root.clone())).expect("analysis");
 
     assert!(unlisted_sites(&results, &root).is_empty());
 }
@@ -341,7 +341,7 @@ fn tsconfig_plugin_listed_by_a_manifest_without_analyzed_files_is_not_unlisted()
         TSCONFIG_WITH_PLUGINS,
     );
 
-    let results = fallow_core::analyze(&create_config(root.clone())).expect("analysis");
+    let results = crate::run(&create_config(root.clone())).expect("analysis");
 
     let files: Vec<String> = unlisted_sites(&results, &root)
         .into_iter()
@@ -356,7 +356,7 @@ fn tsconfig_plugin_in_an_ignored_path_is_not_unlisted() {
     workspace_with_tsconfig(&root, "", "", "packages/app");
 
     let config = create_config_with_ignore_patterns(root.clone(), &["packages/app/**"]);
-    let results = fallow_core::analyze(&config).expect("analysis");
+    let results = crate::run(&config).expect("analysis");
 
     assert!(unlisted_sites(&results, &root).is_empty());
 }
@@ -386,7 +386,7 @@ fn listed_expo_system_ui_that_the_config_requires_is_used() {
         r#"{ "expo": { "name": "c", "userInterfaceStyle": "automatic" } }"#,
     );
 
-    let results = fallow_core::analyze(&create_config(root.clone())).expect("analysis");
+    let results = crate::run(&create_config(root.clone())).expect("analysis");
 
     let unused = unused_dependency_names(&results);
     assert!(!unused.contains(&"expo-system-ui"), "unused: {unused:?}");
@@ -398,7 +398,7 @@ fn listed_expo_system_ui_without_user_interface_style_is_unused() {
     let (_dir, root) = temp_root();
     expo_json_app(&root, r#"{ "expo": { "name": "c" } }"#);
 
-    let results = fallow_core::analyze(&create_config(root)).expect("analysis");
+    let results = crate::run(&create_config(root)).expect("analysis");
 
     assert!(unused_dependency_names(&results).contains(&"expo-system-ui"));
 }
@@ -408,7 +408,7 @@ fn listed_tsconfig_plugin_is_used() {
     let (_dir, root) = temp_root();
     workspace_with_tsconfig(&root, "", r#""@acme/ts-plugin": "1.0.0""#, "packages/app");
 
-    let results = fallow_core::analyze(&create_config(root)).expect("analysis");
+    let results = crate::run(&create_config(root)).expect("analysis");
 
     let unused = unused_dependency_names(&results);
     assert!(!unused.contains(&"@acme/ts-plugin"), "unused: {unused:?}");
@@ -446,7 +446,7 @@ fn tsgo_package_provides_the_effect_plugin_name() {
     let (_dir, root) = temp_root();
     effect_plugin_project(&root, r#", "@effect/tsgo": "0.73.0""#);
 
-    let results = fallow_core::analyze(&create_config(root.clone())).expect("analysis");
+    let results = crate::run(&create_config(root.clone())).expect("analysis");
 
     assert!(unlisted_sites(&results, &root).is_empty());
     let unused = unused_dev_dependency_names(&results);
@@ -458,7 +458,7 @@ fn listed_effect_language_service_is_used() {
     let (_dir, root) = temp_root();
     effect_plugin_project(&root, r#", "@effect/language-service": "0.60.0""#);
 
-    let results = fallow_core::analyze(&create_config(root.clone())).expect("analysis");
+    let results = crate::run(&create_config(root.clone())).expect("analysis");
 
     assert!(unlisted_sites(&results, &root).is_empty());
     let unused = unused_dev_dependency_names(&results);
@@ -473,7 +473,7 @@ fn effect_plugin_without_a_provider_is_unlisted() {
     let (_dir, root) = temp_root();
     effect_plugin_project(&root, "");
 
-    let results = fallow_core::analyze(&create_config(root.clone())).expect("analysis");
+    let results = crate::run(&create_config(root.clone())).expect("analysis");
 
     assert_eq!(
         unlisted_sites(&results, &root),
@@ -502,7 +502,7 @@ fn tsgo_listed_only_by_a_sibling_does_not_provide_the_plugin() {
         "export const other = 1;\n",
     );
 
-    let results = fallow_core::analyze(&create_config(root.clone())).expect("analysis");
+    let results = crate::run(&create_config(root.clone())).expect("analysis");
 
     let names: Vec<String> = unlisted_sites(&results, &root)
         .into_iter()

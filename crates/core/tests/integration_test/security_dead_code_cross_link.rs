@@ -15,7 +15,7 @@ fn analyze_with_security_and_dead_code() -> AnalysisResults {
         rules.unused_files = Severity::Warn;
         rules.unused_exports = Severity::Warn;
     });
-    fallow_core::analyze(&config).expect("analysis should succeed")
+    crate::run(&config).expect("analysis should succeed")
 }
 
 fn sink_for<'a>(results: &'a AnalysisResults, suffix: &str) -> &'a SecurityFinding {

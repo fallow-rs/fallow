@@ -19,7 +19,7 @@ struct Findings {
 fn analyze(fixture: &str) -> Findings {
     let root = fixture_path(fixture);
     let config = create_config(root.clone());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let relative = |path: &Path| {
         path.strip_prefix(&root)
             .unwrap_or(path)

@@ -17,7 +17,7 @@ fn analyze_with_security_sink() -> AnalysisResults {
     let config = create_config_with_rules(root, |rules| {
         rules.security_sink = Severity::Warn;
     });
-    fallow_core::analyze(&config).expect("analysis should succeed")
+    crate::run(&config).expect("analysis should succeed")
 }
 
 fn anchored_on(results: &AnalysisResults, suffix: &str) -> bool {
@@ -178,7 +178,7 @@ fn default_off_emits_no_tainted_sink_findings() {
     let root = fixture_path("security-dangerous-html");
     let config = create_config(root);
     assert_eq!(config.rules.security_sink, Severity::Off);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     assert!(
         results
             .security_findings

@@ -10,7 +10,7 @@ use super::common::{create_config, fixture_path};
 fn sdk_interface_methods_are_credited_but_other_members_survive() {
     let root = fixture_path("opentelemetry-plugin");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let mut unused_members: Vec<String> = results
         .unused_class_members

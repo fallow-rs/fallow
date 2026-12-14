@@ -38,7 +38,7 @@ fn skipped_source_dotdir_is_reported_once_with_both_real_remedies() {
     let root = fixture_path(FIXTURE);
     let config = create_config(root.clone());
 
-    let _ = fallow_core::analyze(&config).expect("analysis should succeed");
+    let _ = crate::run(&config).expect("analysis should succeed");
 
     let diagnostics = skip_diagnostics(&root);
     assert_eq!(
@@ -74,7 +74,7 @@ fn skipped_source_dotdir_is_reported_once_with_both_real_remedies() {
 
     // Watch-mode and combined-mode reruns analyze the same root again; the
     // registry must keep a single entry.
-    let _ = fallow_core::analyze(&config).expect("second analysis should succeed");
+    let _ = crate::run(&config).expect("second analysis should succeed");
     assert_eq!(
         skip_diagnostics(&root).len(),
         1,

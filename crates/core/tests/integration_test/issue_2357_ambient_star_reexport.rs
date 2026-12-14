@@ -95,8 +95,8 @@ fn unused_type_names(results: &fallow_core::results::AnalysisResults) -> Vec<&st
 
 #[test]
 fn ambient_star_re_exports_credit_every_target_export() {
-    let results = fallow_core::analyze(&create_config(fixture_path(FIXTURE)))
-        .expect("analysis should succeed");
+    let results =
+        crate::run(&create_config(fixture_path(FIXTURE))).expect("analysis should succeed");
     let unused_exports = unused_export_pairs(&results);
     let unused_export_names: Vec<&str> = unused_exports.iter().map(|(_, n)| n.as_str()).collect();
     let unused_type_names = unused_type_names(&results);
@@ -168,8 +168,8 @@ fn ambient_star_re_exports_credit_every_target_export() {
 
 #[test]
 fn ambient_star_forms_follow_es_default_semantics() {
-    let results = fallow_core::analyze(&create_config(fixture_path(FIXTURE)))
-        .expect("analysis should succeed");
+    let results =
+        crate::run(&create_config(fixture_path(FIXTURE))).expect("analysis should succeed");
     let unused_default_files: Vec<String> = unused_export_pairs(&results)
         .into_iter()
         .filter(|(_, name)| name == "default")
@@ -206,12 +206,13 @@ fn ambient_star_forms_follow_es_default_semantics() {
 
 #[test]
 fn ambient_named_and_type_only_forms_keep_type_space_credit() {
-    let output = fallow_core::analyze_with_trace(&create_config(fixture_path(FIXTURE)))
+    let output = crate::common::trace(&create_config(fixture_path(FIXTURE)))
         .expect("analysis should succeed");
     let graph = output
         .graph
         .as_ref()
-        .expect("analyze_with_trace retains the graph");
+        .expect("analyze_with_trace retains the graph")
+        .graph_for_test();
     let unused_exports = unused_export_pairs(&output.results);
     let unused_type_names = unused_type_names(&output.results);
 
@@ -262,12 +263,13 @@ fn ambient_named_and_type_only_forms_keep_type_space_credit() {
 
 #[test]
 fn ambient_star_re_exports_leave_no_surface_on_the_declaring_file() {
-    let output = fallow_core::analyze_with_trace(&create_config(fixture_path(FIXTURE)))
+    let output = crate::common::trace(&create_config(fixture_path(FIXTURE)))
         .expect("analysis should succeed");
     let graph = output
         .graph
         .as_ref()
-        .expect("analyze_with_trace retains the graph");
+        .expect("analyze_with_trace retains the graph")
+        .graph_for_test();
 
     let ambient = module_named(graph.modules(), "src/ambient.d.ts");
     assert!(
@@ -341,12 +343,13 @@ fn ambient_star_re_exports_leave_no_surface_on_the_declaring_file() {
 
 #[test]
 fn ambient_star_chain_covers_the_targets_namespace_re_exports() {
-    let output = fallow_core::analyze_with_trace(&create_config(fixture_path(FIXTURE)))
+    let output = crate::common::trace(&create_config(fixture_path(FIXTURE)))
         .expect("analysis should succeed");
     let graph = output
         .graph
         .as_ref()
-        .expect("analyze_with_trace retains the graph");
+        .expect("analyze_with_trace retains the graph")
+        .graph_for_test();
 
     let credited_from = |module: &ModuleNode, name: &str, from: &ModuleNode| {
         let export = export_named(module, name);
@@ -409,12 +412,13 @@ fn ambient_star_chain_covers_the_targets_namespace_re_exports() {
 
 #[test]
 fn ambient_star_forms_credit_both_declarations_of_a_type_value_pair() {
-    let output = fallow_core::analyze_with_trace(&create_config(fixture_path(FIXTURE)))
+    let output = crate::common::trace(&create_config(fixture_path(FIXTURE)))
         .expect("analysis should succeed");
     let graph = output
         .graph
         .as_ref()
-        .expect("analyze_with_trace retains the graph");
+        .expect("analyze_with_trace retains the graph")
+        .graph_for_test();
 
     // Each pair has two export slots: the type declaration is credited in
     // the type namespace and the value declaration in the value namespace.
@@ -470,7 +474,7 @@ fn ambient_bare_specifier_re_exports_are_type_only_dependency_usage() {
     // deps.d.ts re-exports `Named` from `named-dep` and `*` from `star-dep`
     // inside a `declare module 'typed-shim'` body. Both are the only usages of
     // those production dependencies.
-    let production = fallow_core::analyze(&create_production_config(root.clone()))
+    let production = crate::run(&create_production_config(root.clone()))
         .expect("production analysis should succeed");
     let type_only_names: Vec<&str> = production
         .type_only_dependencies
@@ -496,7 +500,7 @@ fn ambient_bare_specifier_re_exports_are_type_only_dependency_usage() {
 
     // Outside production mode the finding is not emitted, and the package
     // usage still keeps the dependency out of the unused list.
-    let default = fallow_core::analyze(&create_config(root)).expect("analysis should succeed");
+    let default = crate::run(&create_config(root)).expect("analysis should succeed");
     assert!(
         default.type_only_dependencies.is_empty(),
         "type-only dependency findings are production-mode only: {:?}",

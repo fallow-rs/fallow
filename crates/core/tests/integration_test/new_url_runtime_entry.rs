@@ -11,7 +11,7 @@ use super::common::{create_config, fixture_path};
 fn new_url_module_path_credits_the_default_export() {
     let root = fixture_path("new-url-runtime-entry");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let mut unused: Vec<String> = results
         .unused_exports

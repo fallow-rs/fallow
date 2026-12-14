@@ -68,7 +68,7 @@ fn issue_2005_jsdom_environment_credits_optional_canvas_peer() {
     create_project(dir.path(), "jsdom");
 
     let config = create_config(dir.path().to_path_buf());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused = unused_dev_dependencies(&results);
     assert!(
@@ -118,8 +118,8 @@ fn issue_2005_jest_jsdom_environment_credits_optional_canvas_peer() {
                it("renders", () => { render(); });"#,
         );
 
-        let results = fallow_core::analyze(&create_config(root.to_path_buf()))
-            .expect("analysis should succeed");
+        let results =
+            crate::run(&create_config(root.to_path_buf())).expect("analysis should succeed");
         let unused = unused_dev_dependencies(&results);
         assert!(
             !unused.contains(&"canvas"),
@@ -165,8 +165,7 @@ fn issue_2005_jest_node_environment_does_not_credit_canvas() {
            it("renders", () => { render(); });"#,
     );
 
-    let results =
-        fallow_core::analyze(&create_config(root.to_path_buf())).expect("analysis should succeed");
+    let results = crate::run(&create_config(root.to_path_buf())).expect("analysis should succeed");
     let unused = unused_dev_dependencies(&results);
     assert!(
         unused.contains(&"canvas"),
@@ -183,7 +182,7 @@ fn issue_2005_happy_dom_environment_does_not_credit_canvas() {
     create_project(dir.path(), "happy-dom");
 
     let config = create_config(dir.path().to_path_buf());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused = unused_dev_dependencies(&results);
     assert!(

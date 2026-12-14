@@ -9,7 +9,7 @@ use super::common::{create_config, fixture_path};
 fn flags_barrel_masked_astro_component_but_credits_rendered() {
     let root = fixture_path("astro-unrendered");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let flagged: Vec<(&str, &str)> = results
         .unrendered_components

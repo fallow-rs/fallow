@@ -8,7 +8,7 @@ use crate::common::{create_config, fixture_path};
 fn shadowing_catch_parameter_does_not_credit_every_export() {
     let root = fixture_path("issue-5064-shadowed-namespace-import");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused: Vec<&str> = results
         .unused_exports

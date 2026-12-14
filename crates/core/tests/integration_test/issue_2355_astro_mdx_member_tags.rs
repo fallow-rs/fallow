@@ -9,7 +9,7 @@ use crate::common::{create_config, create_config_with_rules, fixture_path};
 fn reported_unused_exports() -> Vec<(String, String)> {
     let root = fixture_path("issue-2355-astro-mdx-member-tags");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     results
         .unused_exports
         .iter()
@@ -231,7 +231,7 @@ fn mdx_prose_env_mention_is_not_a_secret_source() {
     let config = create_config_with_rules(root, |rules| {
         rules.security_client_server_leak = Severity::Warn;
     });
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let anchors: Vec<String> = results
         .security_findings
         .iter()

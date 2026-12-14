@@ -3,7 +3,7 @@ use super::common::{create_config, fixture_path};
 #[test]
 fn quoted_wrapper_option_does_not_credit_a_dependency_named_inside_it() {
     let config = create_config(fixture_path("varlock-quoted-args"));
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let unused: Vec<&str> = results
         .unused_dev_dependencies
         .iter()
@@ -27,7 +27,7 @@ fn quoted_wrapper_option_does_not_credit_a_dependency_named_inside_it() {
 fn divergent_binary_name_not_flagged_as_unused() {
     let root = fixture_path("bin-script-deps");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_dev_dep_names: Vec<&str> = results
         .unused_dev_dependencies
@@ -64,7 +64,7 @@ fn divergent_binary_name_not_flagged_as_unused() {
 #[test]
 fn workspace_bin_credits_declaring_package_without_node_modules() {
     let config = create_config(fixture_path("workspace-bin-without-node-modules"));
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let unused: Vec<String> = results
         .unused_dependencies
         .iter()

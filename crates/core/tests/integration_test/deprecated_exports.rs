@@ -3,7 +3,7 @@ use super::common::{create_config, fixture_path};
 fn analyze_with_rule(severity: fallow_config::Severity) -> fallow_core::results::AnalysisResults {
     let mut config = create_config(fixture_path("deprecated-export-in-use"));
     config.rules.deprecated_exports_in_use = severity;
-    fallow_core::analyze(&config).expect("analysis should succeed")
+    crate::run(&config).expect("analysis should succeed")
 }
 
 fn finding<'a>(
@@ -32,7 +32,7 @@ fn rule_defaults_to_off() {
         config.rules.deprecated_exports_in_use,
         fallow_config::Severity::Off
     );
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     assert!(
         results.deprecated_exports_in_use.is_empty(),
         "an off rule reports nothing: {:?}",

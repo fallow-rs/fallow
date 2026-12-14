@@ -76,7 +76,7 @@ fn eleventy_config_data_files_and_templates_stay_used() {
     write(root, "content/orphan.js", "export const orphan = 1;\n");
 
     let config = create_config(root.to_path_buf());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_files = unused_file_paths(root, &results);
     for used in [
@@ -177,7 +177,7 @@ fn eleventy_template_includes_credit_files_and_packages() {
     );
 
     let config = create_config(root.to_path_buf());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_files = unused_file_paths(root, &results);
     for used in [
@@ -233,7 +233,7 @@ fn eleventy_template_includes_without_a_config_file_use_the_default_dirs() {
     write(root, "orphan.css", "a { color: blue; }\n");
 
     let config = create_config(root.to_path_buf());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let unused_files = unused_file_paths(root, &results);
     assert!(
         !unused_files
@@ -265,7 +265,7 @@ fn eleventy_includes_dir_outside_the_project_keeps_the_data_files() {
     write(root, "src/meta/site.js", "export default { title: 'x' };\n");
 
     let config = create_config(root.to_path_buf());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let unused_files = unused_file_paths(root, &results);
     assert!(
         !unused_files.iter().any(|path| path == "src/meta/site.js"),

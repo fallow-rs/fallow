@@ -10,7 +10,7 @@ fn analyze_fixture(name: &str) -> AnalysisResults {
     let config = create_config_with_rules(root, |rules| {
         rules.security_sink = Severity::Warn;
     });
-    fallow_core::analyze(&config).expect("analysis should succeed")
+    crate::run(&config).expect("analysis should succeed")
 }
 
 #[test]
@@ -65,9 +65,9 @@ fn origin_observations_preserve_candidates_taint_and_severity() {
     let config = create_config_with_rules(project.path().to_path_buf(), |rules| {
         rules.security_sink = Severity::Warn;
     });
-    let before = fallow_core::analyze(&config).expect("baseline analysis");
+    let before = crate::run(&config).expect("baseline analysis");
     std::fs::write(&target, &source).expect("guarded source");
-    let after = fallow_core::analyze(&config).expect("guarded analysis");
+    let after = crate::run(&config).expect("guarded analysis");
     assert!(!before.security_findings.is_empty());
     assert_eq!(
         before.security_findings.len(),

@@ -283,7 +283,7 @@ mod snapshot_hash;
 #[path = "audit_test_fixture.rs"]
 pub mod test_fixture;
 
-use base_ref::{audit_changed_files, resolve_base_ref};
+use base_ref::resolve_base_ref;
 pub use cache::sweep_base_snapshot_cache;
 #[cfg(test)]
 use cache::{
@@ -295,7 +295,7 @@ use cache::{
     AuditBaseSnapshotCacheKey, audit_base_snapshot_cache_key, audit_workspace_patterns,
     load_cached_base_snapshot, save_cached_base_snapshot, sorted_keys,
 };
-use fallow_engine::repo_refs::short_head_sha;
+use fallow_api::audit_run::{AuditShas, RepositoryAudit, RepositoryOutcome};
 use snapshot_hash::compute_graph_snapshot_hash;
 
 #[cfg(test)]
@@ -904,77 +904,54 @@ fn execute_audit_for_host(
 ) -> Result<AuditResult, ExitCode> {
     let start = Instant::now();
 
-    let fallow_engine::repo_refs::ResolvedAuditBase {
-        git_ref: base_ref,
-        description: base_description,
-        inherited_refs,
-    } = resolve_base_ref(opts)?;
-
-    let mut changed_files = audit_changed_files(opts, &base_ref)?;
-    if let Some(walkthrough_file) = opts.walkthrough_file
-        && let Ok(walkthrough_file) = dunce::canonicalize(walkthrough_file)
-    {
-        changed_files.remove(&walkthrough_file);
-    }
-    if let Some(scope) = opts.scope.as_deref() {
-        changed_files.retain(|file| crate::scope_path::scope_covers(scope, file));
-    }
-    let changed_files_count = changed_files.len();
-
-    if changed_files.is_empty() {
+    let base = resolve_base_ref(opts)?;
+    let request = RepositoryAudit {
+        root: opts.root,
+        base: &base,
+        scope: opts.scope.as_deref(),
+        walkthrough_file: opts.walkthrough_file,
+        cache_dir: opts.cache_dir,
+        gate: opts.gate,
+        worsened: opts.worsened,
+        fail_on_warnings: opts.fail_on_warnings.is_on(),
+        gate_test_files: opts.gate_test_files,
+        compare_line_counts: opts.file_lines_check,
+    };
+    let mut staged = None;
+    let slot = &mut staged;
+    let base_ref = &base.git_ref;
+    let RepositoryOutcome { run, shas } = request.execute(
+        move || {
+            *slot = (host_root != opts.root)
+                .then(|| runs::staged_run(head, opts.root, opts))
+                .transpose()?;
+            let head = slot.as_ref().unwrap_or(head);
+            validate_audit_type_aware_options(opts, type_aware, head)?;
+            Ok(CliAuditBackend {
+                opts,
+                head,
+                host_root,
+                type_aware,
+                base_ref,
+                workspace_patterns: OnceLock::new(),
+                base_run: OnceLock::new(),
+            })
+        },
+        |err| base_ref::diff_error(opts, base_ref, &err),
+    )?;
+    let base_ref = base.git_ref;
+    let base_description = base.description;
+    let Some(run) = run else {
         return Ok(empty_audit_result(
             base_ref,
             base_description,
             opts,
-            start.elapsed(),
-        ));
-    }
-    let staged = (host_root != opts.root)
-        .then(|| runs::staged_run(head, opts.root, opts))
-        .transpose()?;
-    let active_head = staged.as_ref().unwrap_or(head);
-    validate_audit_type_aware_options(opts, type_aware, active_head)?;
-    let rule_packs = weakening::rule_pack_config(active_head);
-    let backend = CliAuditBackend {
-        opts,
-        head: active_head,
-        host_root,
-        type_aware,
-        base_ref: &base_ref,
-        workspace_patterns: OnceLock::new(),
-        base_run: OnceLock::new(),
-    };
-    let (run, (base_sha, head_sha)) = std::thread::scope(|scope| {
-        let base_sha_handle =
-            scope.spawn(|| crate::base_worktree::git_short_merge_base(opts.root, &base_ref));
-        let head_sha_handle = scope.spawn(|| short_head_sha(opts.root));
-        let run = fallow_api::audit_run::run(
-            &backend,
-            AuditRunInput {
-                root: opts.root,
-                gate: opts.gate,
-                worsened: opts.worsened,
-                fail_on_warnings: opts.fail_on_warnings.is_on(),
-                gate_test_files: opts.gate_test_files,
-                base_ref: &base_ref,
-                cache_dir: Some(opts.cache_dir),
-                changed_files,
-                inherited_base_refs: &inherited_refs,
-                compare_line_counts: opts.file_lines_check,
-            },
-        );
-        let base_sha = base_sha_handle.join().unwrap_or(None);
-        let head_sha = head_sha_handle.join().unwrap_or(None);
-        (run, (base_sha, head_sha))
-    });
-    let Some(run) = run? else {
-        return Ok(empty_audit_result(
-            base_ref,
-            base_description,
-            opts,
+            shas,
             start.elapsed(),
         ));
     };
+    let changed_files_count = run.changed_files.len();
+    let rule_packs = weakening::rule_pack_config(staged.as_ref().unwrap_or(head));
     Ok(finish_audit_result(
         AuditFinishInput {
             opts,
@@ -982,7 +959,7 @@ fn execute_audit_for_host(
             changed_files_count,
             base_ref,
             base_description,
-            shas: AuditShas { base_sha, head_sha },
+            shas,
             start,
         },
         run,
@@ -1000,11 +977,6 @@ struct AuditFinishInput<'a> {
     base_description: Option<String>,
     shas: AuditShas,
     start: Instant,
-}
-
-struct AuditShas {
-    base_sha: Option<String>,
-    head_sha: Option<String>,
 }
 
 /// Build the final `AuditResult` from a completed audit run: report a degraded

@@ -4,7 +4,7 @@ use super::common::{create_config, fixture_path};
 fn dynamic_import_makes_module_reachable() {
     let root = fixture_path("dynamic-imports");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_file_names: Vec<String> = results
         .unused_files
@@ -34,7 +34,7 @@ fn dynamic_import_makes_module_reachable() {
 fn dynamic_import_literal_edges_match_static_imports() {
     let root = fixture_path("dynamic-import-literals");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_file_names: Vec<String> = results
         .unused_files
@@ -93,7 +93,7 @@ fn dynamic_import_literal_edges_match_static_imports() {
 fn vitest_vi_mock_makes_auto_mock_reachable() {
     let root = fixture_path("vitest-auto-mocks");
     let config = create_config(root.clone());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_files: Vec<String> = results
         .unused_files
@@ -145,7 +145,7 @@ fn vitest_vi_mock_makes_auto_mock_reachable() {
 fn vitest_vi_do_mock_credits_manual_mock_sibling() {
     let root = fixture_path("vitest-do-mocks");
     let config = create_config(root.clone());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_files: Vec<String> = results
         .unused_files
@@ -178,7 +178,7 @@ fn vitest_vi_do_mock_credits_manual_mock_sibling() {
 fn vitest_vi_mock_factory_credits_target_and_skips_auto_mock_synthesis() {
     let root = fixture_path("issue-311-vi-mock-factory-target");
     let config = create_config(root.clone());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_files: Vec<String> = results
         .unused_files
@@ -239,7 +239,7 @@ fn vitest_vi_mock_factory_credits_target_and_skips_auto_mock_synthesis() {
 fn vitest_vi_mock_without_sibling_does_not_surface_unresolved_import() {
     let root = fixture_path("issue-378-vi-mock-no-sibling");
     let config = create_config(root.clone());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unresolved: Vec<&str> = results
         .unresolved_imports
@@ -281,7 +281,7 @@ fn vitest_vi_mock_without_sibling_does_not_surface_unresolved_import() {
 fn manual_mock_and_its_module_are_not_duplicate_exports() {
     let root = fixture_path("vitest-manual-mock-duplicate-exports");
     let config = create_config(root.clone());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let mut groups: Vec<(String, Vec<String>)> = results
         .duplicate_exports
@@ -325,7 +325,7 @@ fn manual_mock_and_its_module_are_not_duplicate_exports() {
 fn dynamic_import_pattern_makes_files_reachable() {
     let root = fixture_path("dynamic-import-patterns");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_file_names: Vec<String> = results
         .unused_files
@@ -373,7 +373,7 @@ fn dynamic_import_pattern_makes_files_reachable() {
 fn conditional_dynamic_import_reaches_both_branches() {
     let root = fixture_path("dynamic-import-conditional");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_file_names: Vec<String> = results
         .unused_files
@@ -428,7 +428,7 @@ fn conditional_dynamic_import_reaches_both_branches() {
 fn fully_dynamic_import_does_not_fabricate_reachability() {
     let root = fixture_path("dynamic-import-runtime-var");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_file_names: Vec<String> = results
         .unused_files
@@ -453,7 +453,7 @@ fn fully_dynamic_import_does_not_fabricate_reachability() {
 fn vite_glob_makes_files_reachable() {
     let root = fixture_path("vite-glob");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_file_names: Vec<String> = results
         .unused_files
@@ -487,7 +487,7 @@ fn vite_glob_makes_files_reachable() {
 fn webpack_context_makes_files_reachable() {
     let root = fixture_path("webpack-context");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_file_names: Vec<String> = results
         .unused_files
@@ -521,7 +521,7 @@ fn webpack_context_makes_files_reachable() {
 fn member_read_on_awaited_dynamic_import_credits_that_export() {
     let root = fixture_path("dynamic-import-direct-member");
     let config = create_config(root.clone());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let mut unused_exports: Vec<String> = results
         .unused_exports
@@ -555,7 +555,7 @@ fn member_read_on_awaited_dynamic_import_credits_that_export() {
 fn promise_all_array_destructuring_credits_each_dynamic_import() {
     let root = fixture_path("dynamic-import-promise-all");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let mut unused: Vec<String> = results
         .unused_exports
@@ -584,7 +584,7 @@ fn promise_all_array_destructuring_credits_each_dynamic_import() {
 fn dynamic_import_assigned_to_outer_binding_credits_member_reads() {
     let root = fixture_path("dynamic-import-assigned-binding");
     let config = create_config(root.clone());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_exports: Vec<String> = results
         .unused_exports
@@ -612,7 +612,7 @@ fn dynamic_import_assigned_to_outer_binding_credits_member_reads() {
 fn escaping_dynamic_import_namespace_credits_whole_module() {
     let root = fixture_path("dynamic-import-escaping-namespace");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let mut unused: Vec<(String, String)> = results
         .unused_exports
@@ -654,7 +654,7 @@ fn escaping_dynamic_import_namespace_credits_whole_module() {
 #[test]
 fn higher_order_dynamic_import_loader_preserves_named_exports() {
     let root = fixture_path("dynamic-import-higher-order-loader");
-    let results = fallow_core::analyze(&create_config(root)).expect("analysis should succeed");
+    let results = crate::run(&create_config(root)).expect("analysis should succeed");
     let mut unused: Vec<(String, String)> = results
         .unused_exports
         .iter()

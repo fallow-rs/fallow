@@ -7,7 +7,7 @@ use super::common::{create_config, fixture_path};
 #[test]
 fn macro_import_target_is_build_time() {
     let config = create_config(fixture_path("macro-import-build-time"));
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let flagged: Vec<&str> = results
         .dev_dependencies_in_production
@@ -60,10 +60,13 @@ fn macro_import_target_is_build_time() {
 /// it is not runtime reachable and no load closure of the entry holds it.
 #[test]
 fn macro_import_target_is_not_runtime_reachable() {
-    let output =
-        fallow_core::analyze_with_trace(&create_config(fixture_path("macro-import-build-time")))
-            .expect("analysis should succeed");
-    let graph = output.graph.as_ref().expect("graph is retained");
+    let output = crate::common::trace(&create_config(fixture_path("macro-import-build-time")))
+        .expect("analysis should succeed");
+    let graph = output
+        .graph
+        .as_ref()
+        .expect("graph is retained")
+        .graph_for_test();
     let module = |suffix: &str| {
         graph
             .modules()
