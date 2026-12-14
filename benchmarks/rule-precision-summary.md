@@ -19,7 +19,7 @@ Reviews is the count of independent reviews; the percentage is how often the fir
 | `dead-code` | `duplicate-export` | 20 | 20 | 17 | 3 | 0 | 85% (36 to 98) | 2 (100% agree) | 3.48.0, 2026-11-25 |
 | `dead-code` | `duplicate-export-alias` | 71 | 52 | 52 | 0 | 0 | 100% (77 to 100) | 1 | 3.58.0, 2026-12-13 |
 | `dead-code --enable-rules=duplicate-prop-shape` | `duplicate-prop-shape` | 20 | 20 | 20 | 0 | 0 | 100% (69 to 100) | 1 | 3.58.0, 2026-12-13 |
-| `dead-code --low-signal-tests` | `low-signal-test` | 1059 | 120 | 66 | 54 | 0 | 81% (61 to 92) | 1 | 3.58.0, 2026-12-13 |
+| `dead-code --low-signal-tests` | `low-signal-test` | 1027 | 105 | 75 | 30 | 0 | 92% (75 to 96) | 1 | 3.58.0, 2026-12-14 |
 | `dead-code --namespace-escapes` | `namespace-escape` | 2 | 2 | 2 | 0 | 0 | 100% (16 to 100) | 1 | 3.58.0, 2026-12-13 |
 | `dead-code` | `package-cycle` | 20 | 20 | 18 | 2 | 0 | 90% (68 to 99) | 1 | 3.48.0, 2026-11-25 |
 | `dead-code --type-aware --private-type-leaks` | `private-type-leak` | 1836 | 103 | 103 | 0 | 0 | 100% (84 to 100) | 1 | 3.58.0, 2026-12-14 |
@@ -81,7 +81,7 @@ Reviews is the count of independent reviews; the percentage is how often the fir
 
 - `circular-dependency`: elided unused import (1)
 - `duplicate-export`: Svelte component instance method (3)
-- `low-signal-test`: Testing Library query (28), boolean result check (11), assertion in helper (6), test-supplied callback (6), Playwright state check (3)
+- `low-signal-test`: boolean result check (17), assertion in helper (4), Testing Library query (4), Playwright state check (3), test-supplied callback (2)
 - `package-cycle`: Playwright fixture import (2)
 - `test-only-export`: dynamic Prisma seed script (2), generated Prisma schema import (1)
 - `unlisted-binary`: Mise-managed binary (1)

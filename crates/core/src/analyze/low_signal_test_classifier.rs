@@ -15,6 +15,9 @@ use oxc_span::{GetSpan, SourceType};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use doubles::{double_factory_names, is_function_double, received_in_body, received_in_program};
+use queries::{
+    QueryBindings, TestingLibraryImports, collect_file_query_bindings, is_throwing_query_call,
+};
 
 use super::low_signal_test_ids::{NameTree, Rows, TestName, TitleText};
 
@@ -175,6 +178,10 @@ struct FileFacts {
     /// Local names that the file imports from an assertion module, see
     /// [`assertion_import_names`].
     assert_imports: FxHashSet<String>,
+    /// File-level Testing Library imports for throwing query resolution.
+    tl_imports: TestingLibraryImports,
+    /// File-, suite-, and hook-scoped Testing Library query bindings.
+    file_query_bindings: QueryBindings,
     /// The spans of all comments, as `(start, end)`.
     comments: Vec<(u32, u32)>,
     /// Start offsets of the `@ts-expect-error` comments. A type test asserts
@@ -184,6 +191,18 @@ struct FileFacts {
 
 fn collect_file_facts(program: &Program<'_>, categories: CategorySet) -> FileFacts {
     let assert_imports = assertion_import_names(program);
+    let track_queries = categories.contains(LowSignalTestCategory::Smoke)
+        || categories.contains(LowSignalTestCategory::MockCallMirror);
+    let tl_imports = if track_queries {
+        TestingLibraryImports::from_program(program)
+    } else {
+        TestingLibraryImports::default()
+    };
+    let file_query_bindings = if track_queries {
+        collect_file_query_bindings(program, &tl_imports)
+    } else {
+        QueryBindings::default()
+    };
     // Only `mock-call-mirror` reads the doubles of the file.
     let mirror = categories.contains(LowSignalTestCategory::MockCallMirror);
     let double_factories = if mirror {
@@ -197,6 +216,9 @@ fn collect_file_facts(program: &Program<'_>, categories: CategorySet) -> FileFac
         assertion_helpers: FxHashSet::default(),
         callback_doubles: FxHashSet::default(),
         assert_imports: &assert_imports,
+        tl_imports: &tl_imports,
+        file_query_bindings: &file_query_bindings,
+        track_queries,
         double_factories: &double_factories,
     };
     scanner.visit_program(program);
@@ -213,6 +235,8 @@ fn collect_file_facts(program: &Program<'_>, categories: CategorySet) -> FileFac
         double_factories,
         received,
         assert_imports,
+        tl_imports,
+        file_query_bindings,
         comments: Vec::new(),
         type_assertion_comments: Vec::new(),
     }
@@ -252,6 +276,9 @@ struct FileFactScanner<'f> {
     assertion_helpers: FxHashSet<String>,
     callback_doubles: FxHashSet<String>,
     assert_imports: &'f FxHashSet<String>,
+    tl_imports: &'f TestingLibraryImports,
+    file_query_bindings: &'f QueryBindings,
+    track_queries: bool,
     double_factories: &'f FxHashSet<String>,
 }
 
@@ -274,7 +301,14 @@ impl<'a> Visit<'a> for FileFactScanner<'_> {
     ) {
         if let Some(id) = &func.id
             && let Some(body) = &func.body
-            && callback_has_direct_assertion(CallbackBody::Function(body), self.assert_imports)
+            && callback_has_direct_assertion(
+                CallbackBody::Function(body),
+                Some(&func.params),
+                self.assert_imports,
+                self.tl_imports,
+                self.file_query_bindings,
+                self.track_queries,
+            )
         {
             self.assertion_helpers.insert(id.name.to_string());
         }
@@ -285,7 +319,13 @@ impl<'a> Visit<'a> for FileFactScanner<'_> {
         if let BindingPattern::BindingIdentifier(id) = &decl.id
             && let Some(init) = &decl.init
         {
-            if expr_function_has_direct_assertion(init, self.assert_imports) {
+            if expr_function_has_direct_assertion(
+                init,
+                self.assert_imports,
+                self.tl_imports,
+                self.file_query_bindings,
+                self.track_queries,
+            ) {
                 self.assertion_helpers.insert(id.name.to_string());
             }
             if is_function_double(init, self.double_factories) {
@@ -314,13 +354,28 @@ enum CallbackBody<'b, 'a> {
 fn expr_function_has_direct_assertion(
     expr: &Expression<'_>,
     assert_imports: &FxHashSet<String>,
+    tl_imports: &TestingLibraryImports,
+    file_query_bindings: &QueryBindings,
+    track_queries: bool,
 ) -> bool {
     match expr.without_parentheses() {
-        Expression::ArrowFunctionExpression(arrow) => {
-            callback_has_direct_assertion(CallbackBody::Arrow(&arrow.body), assert_imports)
-        }
+        Expression::ArrowFunctionExpression(arrow) => callback_has_direct_assertion(
+            CallbackBody::Arrow(&arrow.body),
+            Some(&arrow.params),
+            assert_imports,
+            tl_imports,
+            file_query_bindings,
+            track_queries,
+        ),
         Expression::FunctionExpression(func) => func.body.as_deref().is_some_and(|b| {
-            callback_has_direct_assertion(CallbackBody::Function(b), assert_imports)
+            callback_has_direct_assertion(
+                CallbackBody::Function(b),
+                Some(&func.params),
+                assert_imports,
+                tl_imports,
+                file_query_bindings,
+                track_queries,
+            )
         }),
         _ => false,
     }
@@ -328,11 +383,23 @@ fn expr_function_has_direct_assertion(
 
 fn callback_has_direct_assertion(
     body: CallbackBody<'_, '_>,
+    params: Option<&oxc_ast::ast::FormalParameters<'_>>,
     assert_imports: &FxHashSet<String>,
+    tl_imports: &TestingLibraryImports,
+    file_query_bindings: &QueryBindings,
+    track_queries: bool,
 ) -> bool {
+    let mut local_query_bindings = QueryBindings::default();
+    if track_queries && let Some(params) = params {
+        local_query_bindings.record_params(params);
+    }
     let mut finder = DirectAssertionFinder {
         found: false,
         assert_imports,
+        tl_imports,
+        file_query_bindings,
+        local_query_bindings,
+        track_queries,
     };
     match body {
         CallbackBody::Function(f) => finder.visit_function_body(f),
@@ -344,9 +411,32 @@ fn callback_has_direct_assertion(
 struct DirectAssertionFinder<'f> {
     found: bool,
     assert_imports: &'f FxHashSet<String>,
+    tl_imports: &'f TestingLibraryImports,
+    file_query_bindings: &'f QueryBindings,
+    local_query_bindings: QueryBindings,
+    track_queries: bool,
 }
 
 impl<'a> Visit<'a> for DirectAssertionFinder<'_> {
+    fn visit_variable_declarator(&mut self, decl: &oxc_ast::ast::VariableDeclarator<'a>) {
+        if self.track_queries {
+            self.local_query_bindings.record_declarator(
+                decl,
+                self.tl_imports,
+                Some(self.file_query_bindings),
+            );
+        }
+        walk::walk_variable_declarator(self, decl);
+    }
+
+    fn visit_assignment_expression(&mut self, assign: &oxc_ast::ast::AssignmentExpression<'a>) {
+        if self.track_queries {
+            self.local_query_bindings
+                .record_assignment(assign, self.tl_imports);
+        }
+        walk::walk_assignment_expression(self, assign);
+    }
+
     fn visit_call_expression(&mut self, call: &CallExpression<'a>) {
         if self.found {
             return;
@@ -356,6 +446,13 @@ impl<'a> Visit<'a> for DirectAssertionFinder<'_> {
             || is_should_call(call)
             || is_custom_assertion_helper_call(call)
             || is_imported_assertion_call(call, self.assert_imports)
+            || (self.track_queries
+                && is_throwing_query_call(
+                    call,
+                    self.tl_imports,
+                    &self.local_query_bindings,
+                    Some(self.file_query_bindings),
+                ))
         {
             self.found = true;
             return;
@@ -649,16 +746,20 @@ fn well_formed(value: oxc_str::JSStr<'_>) -> String {
 }
 
 fn extract_callback<'b, 'a>(call: &'b CallExpression<'a>) -> Option<CallbackBody<'b, 'a>> {
-    extract_callback_with_context(call).map(|(body, _)| body)
+    extract_callback_with_context(call).map(|(body, _, _)| body)
 }
 
-/// The callback of a test or suite call, and the name of its first
-/// parameter when that parameter is a plain identifier. Test runners such as
-/// `node:test` pass a context object there that carries the assertions
-/// (`t.assert.equal`, `t.is`).
+/// The callback of a test or suite call, its formal parameters, and the name
+/// of its first parameter when that parameter is a plain identifier. Test
+/// runners such as `node:test` pass a context object there that carries the
+/// assertions (`t.assert.equal`, `t.is`).
 fn extract_callback_with_context<'b, 'a>(
     call: &'b CallExpression<'a>,
-) -> Option<(CallbackBody<'b, 'a>, Option<&'b str>)> {
+) -> Option<(
+    CallbackBody<'b, 'a>,
+    &'b oxc_ast::ast::FormalParameters<'a>,
+    Option<&'b str>,
+)> {
     for arg in call.arguments.iter().rev() {
         let Some(expr) = arg.as_expression() else {
             continue;
@@ -666,14 +767,14 @@ fn extract_callback_with_context<'b, 'a>(
         match expr.without_parentheses() {
             Expression::ArrowFunctionExpression(arrow) => {
                 let context = first_param_name(&arrow.params);
-                return Some((CallbackBody::Arrow(&arrow.body), context));
+                return Some((CallbackBody::Arrow(&arrow.body), &arrow.params, context));
             }
             Expression::FunctionExpression(func) => {
                 let context = first_param_name(&func.params);
                 return func
                     .body
                     .as_deref()
-                    .map(|body| (CallbackBody::Function(body), context));
+                    .map(|body| (CallbackBody::Function(body), func.params.as_ref(), context));
             }
             _ => {}
         }
@@ -775,17 +876,29 @@ impl<'a> FileCollector<'a> {
     }
 
     fn analyze_test_body(&mut self, call: &CallExpression<'a>, each: Each<'_, 'a>) {
-        let Some((body, context_param)) = extract_callback_with_context(call) else {
+        let Some((body, params, context_param)) = extract_callback_with_context(call) else {
             return;
         };
         let title = extract_title(call);
         let mut title_path = self.suite_titles.clone();
         title_path.push(title);
 
+        let track_queries = self.categories.contains(LowSignalTestCategory::Smoke)
+            || self
+                .categories
+                .contains(LowSignalTestCategory::MockCallMirror);
+        let mut local_query_bindings = QueryBindings::default();
+        if track_queries {
+            local_query_bindings.record_params(params);
+        }
+
         let mut analyzer = TestBodyAnalyzer {
             source: self.source,
             assertion_helpers: &self.file_facts.assertion_helpers,
             assert_imports: &self.file_facts.assert_imports,
+            tl_imports: &self.file_facts.tl_imports,
+            file_query_bindings: &self.file_facts.file_query_bindings,
+            track_queries,
             callback_doubles: &self.file_facts.callback_doubles,
             double_factories: &self.file_facts.double_factories,
             file_received: &self.file_facts.received,
@@ -802,6 +915,7 @@ impl<'a> FileCollector<'a> {
             has_subtests: false,
             local_doubles: FxHashSet::default(),
             local_values: FxHashSet::default(),
+            local_query_bindings,
             real_timer_wait: None,
             advances_timers: false,
             wall_clock_perf: None,
@@ -1087,6 +1201,9 @@ struct TestBodyAnalyzer<'a> {
     source: &'a str,
     assertion_helpers: &'a FxHashSet<String>,
     assert_imports: &'a FxHashSet<String>,
+    tl_imports: &'a TestingLibraryImports,
+    file_query_bindings: &'a QueryBindings,
+    track_queries: bool,
     /// File-wide names bound to a function double, see [`is_function_double`].
     callback_doubles: &'a FxHashSet<String>,
     double_factories: &'a FxHashSet<String>,
@@ -1105,6 +1222,8 @@ struct TestBodyAnalyzer<'a> {
     /// Names that the test declares with another value. Such a declaration
     /// shadows a file-wide callback double of the same name.
     local_values: FxHashSet<String>,
+    /// Test-scoped Testing Library query bindings.
+    local_query_bindings: QueryBindings,
     real_timer_wait: Option<String>,
     advances_timers: bool,
     wall_clock_perf: Option<String>,
@@ -1124,11 +1243,33 @@ impl TestBodyAnalyzer<'_> {
             && self.callback_doubles.contains(name)
             && (self.file_received.contains(name) || self.body_received.contains(name))
     }
+
+    fn is_other_assertion_call(&self, call: &CallExpression<'_>) -> bool {
+        is_should_call(call)
+            || is_custom_assertion_helper_call(call)
+            || is_same_file_helper_call(call, self.assertion_helpers)
+            || is_context_method_call(call, self.context_param.as_deref())
+            || is_imported_assertion_call(call, self.assert_imports)
+            || (self.track_queries
+                && is_throwing_query_call(
+                    call,
+                    self.tl_imports,
+                    &self.local_query_bindings,
+                    Some(self.file_query_bindings),
+                ))
+    }
 }
 
 impl<'a> Visit<'a> for TestBodyAnalyzer<'a> {
     fn visit_variable_declaration(&mut self, decl: &VariableDeclaration<'a>) {
         for declarator in &decl.declarations {
+            if self.track_queries {
+                self.local_query_bindings.record_declarator(
+                    declarator,
+                    self.tl_imports,
+                    Some(self.file_query_bindings),
+                );
+            }
             if let BindingPattern::BindingIdentifier(id) = &declarator.id
                 && let Some(init) = &declarator.init
             {
@@ -1145,6 +1286,14 @@ impl<'a> Visit<'a> for TestBodyAnalyzer<'a> {
             }
         }
         walk::walk_variable_declaration(self, decl);
+    }
+
+    fn visit_assignment_expression(&mut self, assign: &oxc_ast::ast::AssignmentExpression<'a>) {
+        if self.track_queries {
+            self.local_query_bindings
+                .record_assignment(assign, self.tl_imports);
+        }
+        walk::walk_assignment_expression(self, assign);
     }
 
     fn visit_await_expression(&mut self, await_expr: &AwaitExpression<'a>) {
@@ -1221,12 +1370,7 @@ impl<'a> Visit<'a> for TestBodyAnalyzer<'a> {
             return;
         }
 
-        if is_should_call(call)
-            || is_custom_assertion_helper_call(call)
-            || is_same_file_helper_call(call, self.assertion_helpers)
-            || is_context_method_call(call, self.context_param.as_deref())
-            || is_imported_assertion_call(call, self.assert_imports)
-        {
+        if self.is_other_assertion_call(call) {
             self.assertions.push(AssertionKind::Other);
         }
 
@@ -1825,6 +1969,9 @@ impl<'a> Visit<'a> for LiteralSpans {
 
 #[path = "low_signal_test_doubles.rs"]
 mod doubles;
+
+#[path = "low_signal_test_queries.rs"]
+mod queries;
 
 #[cfg(test)]
 #[path = "low_signal_test_classifier_tests.rs"]

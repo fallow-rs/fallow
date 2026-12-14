@@ -1069,3 +1069,164 @@ fn an_uncertain_test_id_is_never_exact() {
     assert_eq!(exact, vec!["plain".to_owned()]);
     assert!(expected.contains(&exact[0]));
 }
+
+#[test]
+fn smoke_negative_testing_library_throwing_queries() {
+    let src = r"
+import { render, screen, within, getByAltText } from '@testing-library/react';
+import * as rtl from '@testing-library/react';
+
+function verifyDialogVisible() {
+  screen.getByRole('dialog');
+}
+
+const topView = renderWithApp(<App />);
+function checkTopViewCustomQuery() {
+  topView.getByCustomId('x');
+}
+
+let sharedView;
+beforeEach(() => {
+  sharedView = render(<App />);
+});
+
+it('uses screen.getBy*', () => {
+  render(<App />);
+  screen.getByText('Hello');
+});
+
+it('uses screen.getAllBy*', () => {
+  render(<App />);
+  screen.getAllByRole('listitem');
+});
+
+it('uses screen.findBy*', async () => {
+  render(<App />);
+  await screen.findByLabelText('Email');
+});
+
+it('uses screen.findAllBy*', async () => {
+  render(<App />);
+  await screen.findAllByTestId('row');
+});
+
+it('uses destructured render getBy*', () => {
+  const { getByPlaceholderText } = render(<App />);
+  getByPlaceholderText('Search');
+});
+
+it('uses destructured render getAllBy*', () => {
+  const { getAllByDisplayValue } = render(<App />);
+  getAllByDisplayValue('abc');
+});
+
+it('uses destructured render findBy* with alias', async () => {
+  const { findByRole: findDialog } = render(<App />);
+  await findDialog('dialog');
+});
+
+it('uses destructured render findAllBy*', async () => {
+  const { findAllByTitle } = render(<App />);
+  await findAllByTitle('Info');
+});
+
+it('uses direct imported throwing query', () => {
+  getByAltText(document.body, 'Logo');
+});
+
+it('uses namespace screen query', () => {
+  rtl.render(<App />);
+  rtl.screen.getByRole('dialog');
+});
+
+it('uses inline render query', () => {
+  render(<App />).getByTestId('root');
+});
+
+it('uses inline within query', () => {
+  within(document.body).getByText('Inside');
+});
+
+it('uses custom render result variable', () => {
+  const view = renderWithProviders(<App />);
+  view.getByRole('heading');
+});
+
+it('uses shared render result variable from beforeEach', () => {
+  sharedView.getByText('Ready');
+});
+
+it('uses helper calling screen query', () => {
+  render(<App />);
+  verifyDialogVisible();
+});
+
+it('uses helper calling outer render binding', () => {
+  checkTopViewCustomQuery();
+});
+
+it('wraps throwing query in weak expect', () => {
+  render(<App />);
+  expect(screen.getByText('Hello')).toBeDefined();
+});
+";
+    let findings = classify(src, Path::new("src/example.test.tsx"), CategorySet::all());
+    assert!(findings.is_empty(), "{findings:?}");
+}
+
+#[test]
+fn smoke_still_flags_non_throwing_queries_and_non_testing_library_receivers() {
+    let src = r"
+import '@testing-library/jest-dom';
+
+function getByText(label: string) {
+  return label;
+}
+
+it('calls queryBy without assertion', () => {
+  render(<App />);
+  screen.queryByText('Hello');
+  screen.queryAllByRole('button');
+});
+
+it('calls Playwright page locator without assertion', async ({ page }) => {
+  await page.goto('/home');
+  page.getByText('Hello');
+  page.getByRole('button');
+});
+
+it('calls Playwright nested locator without assertion', async ({ page }) => {
+  const panel = page.locator('main');
+  panel.getByRole('button');
+});
+
+it('calls backend repository findBy without assertion', async () => {
+  await userRepo.findByTitle('Admin');
+  await roleRepo.getByRole('owner');
+});
+
+it('calls unrelated local getByText without assertion', () => {
+  getByText('Hello');
+});
+
+it('invalidates render binding after reassignment', async () => {
+  let view = render(<App />);
+  view = repo;
+  await view.findById(1);
+});
+
+it('does not leak local render binding into another test fixture', () => {
+  const fixtureView = render(<App />);
+  expect(fixtureView).toBeDefined();
+});
+
+it('flags fixture parameter with same name as another test render variable', ({ fixtureView }) => {
+  fixtureView.getByRole('button');
+});
+";
+    let findings = classify(src, Path::new("src/example.test.tsx"), CategorySet::all());
+    assert_eq!(findings.len(), 8, "{findings:?}");
+    for finding in &findings {
+        assert_eq!(finding.category, LowSignalTestCategory::Smoke);
+    }
+}
