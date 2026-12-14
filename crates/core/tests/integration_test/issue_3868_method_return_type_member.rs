@@ -10,7 +10,7 @@ fn member_access_on_declared_method_return_type_credits_target() {
     let root = fixture_path("issue-3868-method-return-type-member");
     let mut config = create_config(root);
     config.rules.unused_class_members = fallow_config::Severity::Error;
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let unused: Vec<String> = results
         .unused_class_members
         .iter()

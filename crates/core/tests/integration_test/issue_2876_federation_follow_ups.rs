@@ -47,7 +47,7 @@ fn analyze(files: &[(&str, &str)]) -> Outcome {
         write(&root.join(path), contents);
     }
     let config = create_config(root.clone());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let unused = results
         .unused_dependencies
         .iter()

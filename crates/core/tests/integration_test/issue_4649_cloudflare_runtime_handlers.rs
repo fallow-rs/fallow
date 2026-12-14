@@ -12,7 +12,7 @@ fn cloudflare_runtime_handlers_are_credited() {
     let root = fixture_path("issue-4649-cloudflare-runtime-handlers");
     let mut config = create_config(root);
     config.rules.unused_protected_class_members = Severity::Error;
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let render =
         |m: &fallow_core::results::UnusedMember| format!("{}.{}", m.parent_name, m.member_name);

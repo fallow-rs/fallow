@@ -36,7 +36,7 @@ fn config_for_fixture(ignore: Vec<IgnoreDependencyOverrideRule>) -> fallow_confi
 fn bun_resolutions_entries_are_reported_as_unused_overrides() {
     let root = fixture_path(FIXTURE);
     let config = config_for_fixture(vec![]);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let mut flagged: Vec<(&str, &str, u32)> = results
         .unused_dependency_overrides
@@ -103,7 +103,7 @@ fn ignore_rule_suppresses_bun_resolutions_entry() {
         package: "left-pad".to_string(),
         source: Some("package.json".to_string()),
     }]);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let flagged: Vec<&str> = results
         .unused_dependency_overrides

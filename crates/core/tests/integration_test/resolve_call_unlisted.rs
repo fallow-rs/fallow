@@ -21,7 +21,7 @@ fn file_name(path: &std::path::Path) -> String {
 #[test]
 fn literal_resolve_call_reports_an_unlisted_package() {
     let config = create_config(fixture_path("resolve-call-unlisted"));
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let mut unlisted: Vec<(String, Vec<(String, u32)>)> = results
         .unlisted_dependencies

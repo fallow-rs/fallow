@@ -6,7 +6,7 @@ use super::common::{create_config, fixture_path};
 fn css_module_global_classes_are_not_exports() {
     let root = fixture_path("issue-3311-css-module-global-classes");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let mut unused: Vec<&str> = results
         .unused_exports

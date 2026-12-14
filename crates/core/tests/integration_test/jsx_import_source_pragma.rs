@@ -11,7 +11,7 @@ use super::common::{create_config, fixture_path};
 fn relative_pragma_makes_local_jsx_runtime_reachable() {
     let root = fixture_path("jsx-import-source-pragma");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_files: Vec<String> = results
         .unused_files
@@ -53,7 +53,7 @@ fn relative_pragma_makes_local_jsx_runtime_reachable() {
 fn package_pragma_uses_the_jsx_runtime_package() {
     let root = fixture_path("jsx-import-source-pragma");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_deps: Vec<&str> = results
         .unused_dependencies

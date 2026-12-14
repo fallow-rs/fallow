@@ -27,7 +27,7 @@ use crate::common::{create_config, fixture_path};
 fn computed_member_call_credits_literal_key_members() {
     let root = fixture_path("issue-4799-computed-literal-key");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let mut unused: Vec<String> = results
         .unused_class_members

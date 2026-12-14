@@ -23,7 +23,7 @@ fn analyze_fixture(fixture: &str, allow: Vec<Vec<String>>) -> (Vec<Vec<String>>,
     let root = fixture_path(fixture);
     let mut config = create_config(root.clone());
     config.circular_dependencies.allow = allow;
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let mut cycles: Vec<Vec<String>> = results
         .circular_dependencies
         .iter()

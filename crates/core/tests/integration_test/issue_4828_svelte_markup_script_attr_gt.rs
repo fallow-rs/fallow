@@ -11,7 +11,7 @@ use super::common::{create_config, fixture_path};
 #[test]
 fn a_gt_in_a_markup_script_attribute_parses_without_degradation() {
     let config = create_config(fixture_path("issue-4828-svelte-markup-script-attr-gt"));
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let degraded: Vec<_> = fallow_config::workspace_diagnostics_for(&config.root)
         .into_iter()

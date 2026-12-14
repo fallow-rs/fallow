@@ -4,7 +4,7 @@ use super::common::{create_config, fixture_path};
 fn barrel_exports_resolves_through_barrel() {
     let root = fixture_path("barrel-exports");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_export_names: Vec<&str> = results
         .unused_exports
@@ -26,7 +26,7 @@ fn barrel_exports_resolves_through_barrel() {
 fn barrel_unused_re_exports_detected() {
     let root = fixture_path("barrel-unused-reexports");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_export_names: Vec<&str> = results
         .unused_exports
@@ -49,7 +49,7 @@ fn barrel_unused_re_exports_detected() {
 fn barrel_unused_type_re_exports_detected() {
     let root = fixture_path("barrel-unused-reexports");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_type_names: Vec<&str> = results
         .unused_types
@@ -72,7 +72,7 @@ fn barrel_unused_type_re_exports_detected() {
 fn barrel_type_usage_credits_legal_declaration_merges_only() {
     let root = fixture_path("declaration-merge");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let unused_exports: Vec<_> = results
         .unused_exports
         .iter()
@@ -97,7 +97,7 @@ fn barrel_type_usage_credits_legal_declaration_merges_only() {
 fn renamed_exports_route_through_star_only_surfaces() {
     let root = fixture_path("renamed-star-surface");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let unused_exports: Vec<_> = results
         .unused_exports
         .iter()
@@ -119,7 +119,7 @@ fn renamed_exports_route_through_star_only_surfaces() {
 fn source_order_independent_import_forwarding_is_re_export() {
     let root = fixture_path("source-order-re-export");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     assert!(
         results.duplicate_exports.is_empty(),
@@ -151,7 +151,7 @@ fn source_order_independent_import_forwarding_is_re_export() {
 fn explicit_re_export_shadows_star_export_with_the_same_name() {
     let root = fixture_path("effective-export-explicit-shadow");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_exports: Vec<_> = results
         .unused_exports
@@ -182,7 +182,7 @@ fn explicit_re_export_shadows_star_export_with_the_same_name() {
 fn shadowed_star_export_does_not_form_a_duplicate_export_group() {
     let root = fixture_path("effective-export-explicit-shadow");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     assert!(
         results.duplicate_exports.is_empty(),
@@ -207,7 +207,7 @@ fn unused_export_paths(
 fn conflicting_star_exports_suppress_unused_findings_for_contributors() {
     let root = fixture_path("effective-export-ambiguous-star");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_foo_paths = unused_export_paths(&results, "foo");
 
@@ -221,7 +221,7 @@ fn conflicting_star_exports_suppress_unused_findings_for_contributors() {
 fn conflicting_star_exports_suppress_only_the_colliding_name() {
     let root = fixture_path("effective-export-ambiguous-star-partial");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     assert!(
         unused_export_paths(&results, "foo").is_empty(),
@@ -244,7 +244,7 @@ fn conflicting_star_exports_suppress_only_the_colliding_name() {
 fn nested_star_barrels_suppress_findings_for_transitive_contributors() {
     let root = fixture_path("effective-export-ambiguous-star-nested");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     assert!(
         unused_export_paths(&results, "foo").is_empty(),
@@ -260,7 +260,7 @@ fn nested_star_barrels_suppress_findings_for_transitive_contributors() {
 fn conflicting_type_only_star_exports_suppress_unused_findings_for_contributors() {
     let root = fixture_path("effective-export-ambiguous-type-only-star");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     assert!(
         unused_export_paths(&results, "Foo").is_empty(),
@@ -283,7 +283,7 @@ fn conflicting_type_only_star_exports_suppress_unused_findings_for_contributors(
 fn convergent_star_exports_resolve_the_shared_original_binding() {
     let root = fixture_path("effective-export-convergent-star");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     assert!(
         !results
@@ -299,7 +299,7 @@ fn convergent_star_exports_resolve_the_shared_original_binding() {
 fn barrel_exports_detects_unused_re_export_bar() {
     let root = fixture_path("barrel-exports");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_export_names: Vec<&str> = results
         .unused_exports
@@ -322,7 +322,7 @@ fn barrel_exports_detects_unused_re_export_bar() {
 fn multi_hop_barrel_used_propagates() {
     let root = fixture_path("multi-hop-barrel");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     assert!(
         !results
@@ -337,7 +337,7 @@ fn multi_hop_barrel_used_propagates() {
 fn multi_hop_barrel_unused_detected() {
     let root = fixture_path("multi-hop-barrel");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_export_names: Vec<&str> = results
         .unused_exports
@@ -355,7 +355,7 @@ fn multi_hop_barrel_unused_detected() {
 fn star_re_export_chain_used_propagates() {
     let root = fixture_path("star-re-export-chain");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_export_names: Vec<&str> = results
         .unused_exports
@@ -373,7 +373,7 @@ fn star_re_export_chain_used_propagates() {
 fn star_re_export_chain_unused_detected() {
     let root = fixture_path("star-re-export-chain");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_export_names: Vec<&str> = results
         .unused_exports
@@ -391,7 +391,7 @@ fn star_re_export_chain_unused_detected() {
 fn multi_level_chain_used_exports_propagate() {
     let root = fixture_path("multi-level-barrel-chain");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_export_names: Vec<&str> = results
         .unused_exports
@@ -413,7 +413,7 @@ fn multi_level_chain_used_exports_propagate() {
 fn multi_level_chain_partially_re_exported_detected() {
     let root = fixture_path("multi-level-barrel-chain");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_export_names: Vec<&str> = results
         .unused_exports
@@ -441,7 +441,7 @@ fn multi_level_chain_partially_re_exported_detected() {
 fn star_selective_usage_used_propagates() {
     let root = fixture_path("star-selective-usage");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_export_names: Vec<&str> = results
         .unused_exports
@@ -463,7 +463,7 @@ fn star_selective_usage_used_propagates() {
 fn star_selective_usage_unused_detected() {
     let root = fixture_path("star-selective-usage");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_export_names: Vec<&str> = results
         .unused_exports
@@ -485,7 +485,7 @@ fn star_selective_usage_unused_detected() {
 fn mixed_named_star_used_propagates() {
     let root = fixture_path("mixed-named-star-reexports");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_export_names: Vec<&str> = results
         .unused_exports
@@ -507,7 +507,7 @@ fn mixed_named_star_used_propagates() {
 fn mixed_named_star_unused_detected() {
     let root = fixture_path("mixed-named-star-reexports");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_export_names: Vec<&str> = results
         .unused_exports
@@ -530,7 +530,7 @@ fn mixed_named_star_unused_detected() {
 fn alias_chain_used_exports_propagate() {
     let root = fixture_path("re-export-alias-chain");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_export_names: Vec<&str> = results
         .unused_exports
@@ -553,7 +553,7 @@ fn alias_chain_used_exports_propagate() {
 fn alias_chain_unused_detected() {
     let root = fixture_path("re-export-alias-chain");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_export_names: Vec<&str> = results
         .unused_exports
@@ -576,8 +576,7 @@ fn alias_chain_unused_detected() {
 fn circular_re_export_completes_without_infinite_loop() {
     let root = fixture_path("circular-re-export");
     let config = create_config(root);
-    let results =
-        fallow_core::analyze(&config).expect("analysis should succeed with circular re-exports");
+    let results = crate::run(&config).expect("analysis should succeed with circular re-exports");
 
     assert!(
         !results
@@ -614,7 +613,7 @@ fn circular_re_export_completes_without_infinite_loop() {
 fn circular_re_export_no_unused_files() {
     let root = fixture_path("circular-re-export");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     assert!(
         results.unused_files.is_empty(),
@@ -631,7 +630,7 @@ fn circular_re_export_no_unused_files() {
 fn barrel_default_reexport_unused_detected() {
     let root = fixture_path("barrel-default-reexport");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_export_names: Vec<&str> = results
         .unused_exports
@@ -654,7 +653,7 @@ fn barrel_default_reexport_unused_detected() {
 fn barrel_default_reexport_no_unused_files() {
     let root = fixture_path("barrel-default-reexport");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_file_paths: Vec<String> = results
         .unused_files
@@ -679,7 +678,7 @@ fn barrel_default_reexport_no_unused_files() {
 fn star_barrel_does_not_forward_or_credit_default_export() {
     let root = fixture_path("star-barrel-default-isolation");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     assert!(
         results.unused_exports.iter().any(|finding| {
@@ -704,7 +703,7 @@ fn star_barrel_does_not_forward_or_credit_default_export() {
 fn star_barrel_namespace_default_access_does_not_credit_source_default() {
     let root = fixture_path("star-barrel-namespace-default-isolation");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     assert!(
         results.unused_exports.iter().any(|finding| {
@@ -724,7 +723,7 @@ fn star_barrel_namespace_default_access_does_not_credit_source_default() {
 fn explicit_default_reexport_alongside_star_still_credits_source_default() {
     let root = fixture_path("explicit-default-with-star");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     assert!(
         !results.unused_exports.iter().any(|finding| {
@@ -747,7 +746,7 @@ fn explicit_default_reexport_alongside_star_still_credits_source_default() {
 fn star_barrel_companion_type_and_value_are_both_credited() {
     let root = fixture_path("barrel-star-companion-type");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_types: Vec<&str> = results
         .unused_types

@@ -14,7 +14,7 @@ use crate::common::{create_config, fixture_path};
 fn whole_object_use_survives_same_name_local_in_sibling_function() {
     let root = fixture_path("issue-4824-whole-object-same-name-local");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let mut unused: Vec<String> = results
         .unused_class_members

@@ -55,7 +55,7 @@ fn a_file_past_the_nesting_cap_is_reported_as_too_deep() {
     write_deep_project(&root);
     let config = create_config_with_cache(root, temp.path().join("cache"));
 
-    let _ = fallow_core::analyze(&config).expect("analysis succeeds on a deep source");
+    let _ = crate::run(&config).expect("analysis succeeds on a deep source");
 
     let diagnostics = kinds_for(&config.root);
     assert_eq!(diagnostics.len(), 1, "got {diagnostics:?}");
@@ -76,8 +76,8 @@ fn the_too_deep_kind_survives_a_warm_cache() {
     write_deep_project(&root);
     let config = create_config_with_cache(root, temp.path().join("cache"));
 
-    let _ = fallow_core::analyze(&config).expect("cold analysis succeeds");
-    let _ = fallow_core::analyze(&config).expect("warm analysis succeeds");
+    let _ = crate::run(&config).expect("cold analysis succeeds");
+    let _ = crate::run(&config).expect("warm analysis succeeds");
 
     let diagnostics = kinds_for(&config.root);
     assert_eq!(diagnostics.len(), 1, "got {diagnostics:?}");

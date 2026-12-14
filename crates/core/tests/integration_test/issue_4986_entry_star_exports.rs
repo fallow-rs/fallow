@@ -38,7 +38,7 @@ fn config_from_fixture_file() -> fallow_config::ResolvedConfig {
 #[test]
 fn star_re_exports_of_an_entry_file_stay_credited_by_default() {
     let config = create_config(fixture_path(FIXTURE));
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     // A local export of the entry file hides the `shadowed` of `a.ts`, so
     // that declaration does not reach the entry file with or without the
@@ -59,7 +59,7 @@ fn star_re_exports_of_an_entry_file_stay_credited_by_default() {
 #[test]
 fn workspace_setting_reports_unused_names_behind_an_entry_star() {
     let config = config_from_fixture_file();
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     // `subUnused` is behind the `export *` of a subpath entry (`@p/lib/sub`).
     // `shadowed` is a local export of the entry file and an export of
@@ -106,7 +106,7 @@ fn root_option_reports_unused_names_behind_every_entry_star() {
     // This config does not read the fixture file, so no package is public.
     let mut config = create_config(fixture_path(FIXTURE));
     config.include_entry_exports = true;
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     assert_eq!(
         sorted_names(&results.unused_exports),
@@ -151,7 +151,7 @@ fn ignore_exports_rule_on_the_entry_file_covers_names_behind_its_star() {
         true,
         None,
     );
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     // The rule names the local `shadowed` of the entry file. The `shadowed`
     // of `a.ts` does not reach the entry file, so it stays reported.

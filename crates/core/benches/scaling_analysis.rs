@@ -7,10 +7,6 @@
     clippy::significant_drop_tightening,
     reason = "the external Criterion macro owns the benchmark lifecycle"
 )]
-#![expect(
-    deprecated,
-    reason = "Core-internal policy: benchmark exercises the workspace path-dep fallow_core::analyze surface"
-)]
 
 use criterion::{BatchSize, Criterion, criterion_group, criterion_main};
 use tempfile::TempDir;
@@ -36,7 +32,7 @@ fn bench_scaling_analysis(c: &mut Criterion) {
     group.bench_function("scaling_full_pipeline_2000_files", |bencher| {
         bencher.iter_batched_ref(
             || create_config_input("2000", 2000),
-            |input| fallow_core::analyze(&input.config),
+            |input| helpers::analyze(&input.config),
             BatchSize::LargeInput,
         );
     });

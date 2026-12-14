@@ -33,7 +33,7 @@ fn store_members(results: &AnalysisResults, root: &Path) -> Vec<(String, String)
 fn flags_unused_option_and_setup_store_members() {
     let root = fixture_path("pinia-store-members");
     let config = create_config(root.clone());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let members = store_members(&results, &root);
     let names: Vec<&str> = members.iter().map(|(_, m)| m.as_str()).collect();
 
@@ -69,7 +69,7 @@ fn flags_unused_option_and_setup_store_members() {
 fn credits_consumed_store_members() {
     let root = fixture_path("pinia-store-members");
     let config = create_config(root.clone());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let names: Vec<String> = store_members(&results, &root)
         .into_iter()
         .map(|(_, m)| m)
@@ -102,7 +102,7 @@ fn credits_inline_store_call_members_and_flags_dead_ones() {
     // genuinely unaccessed member on the same store still flags.
     let root = fixture_path("pinia-inline-store-member");
     let config = create_config(root.clone());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let names: Vec<String> = store_members(&results, &root)
         .into_iter()
         .map(|(_, m)| m)
@@ -126,7 +126,7 @@ fn credits_inline_store_call_members_and_flags_dead_ones() {
 fn abstains_on_whole_object_dynamic_and_map_helpers() {
     let root = fixture_path("pinia-store-members-abstain");
     let config = create_config(root.clone());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let members = store_members(&results, &root);
 
     // Spread (`{...store}`), `Object.keys(store)`, dynamic `store[key]()`, and
@@ -145,7 +145,7 @@ fn flags_dead_members_in_a_workspace_store_package() {
     // is dead, while cross-package consumers credit the used members.
     let root = fixture_path("pinia-store-members-monorepo");
     let config = create_config(root.clone());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let names: Vec<String> = store_members(&results, &root)
         .into_iter()
         .map(|(_, m)| m)
@@ -171,7 +171,7 @@ fn flags_dead_members_in_a_workspace_store_package() {
 fn dep_gate_suppresses_without_pinia() {
     let root = fixture_path("pinia-store-members-no-dep");
     let config = create_config(root.clone());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let members = store_members(&results, &root);
 
     // A local `defineStore`-named helper in a project that does NOT declare
@@ -190,7 +190,7 @@ fn credits_typed_param_store_members_and_flags_dead_ones() {
     // unused member on the same store still flags (non-vacuous control).
     let root = fixture_path("pinia-typed-param-store-member");
     let config = create_config(root.clone());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let names: Vec<String> = store_members(&results, &root)
         .into_iter()
         .map(|(_, m)| m)
@@ -216,7 +216,7 @@ fn credits_setup_store_members_read_by_typed_helpers_and_setup_body() {
     // the setup body. `deadFlag` is returned and never read (control).
     let root = fixture_path("pinia-setup-store-helper-reads");
     let config = create_config(root.clone());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let members = store_members(&results, &root);
 
     assert_eq!(
@@ -236,7 +236,7 @@ fn credits_store_members_read_through_imported_and_later_declared_aliases() {
     // `deadFlag` is the control.
     let root = fixture_path("pinia-store-return-type-alias");
     let config = create_config(root.clone());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let members = store_members(&results, &root);
 
     assert_eq!(
@@ -256,7 +256,7 @@ fn credits_state_keys_read_through_the_state_object() {
     // `deadGetter` still flag.
     let root = fixture_path("pinia-state-object-reads");
     let config = create_config(root.clone());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let members = store_members(&results, &root);
 
     assert_eq!(
@@ -278,7 +278,7 @@ fn credits_state_keys_read_through_this_state_in_an_option_store() {
     // flag. `$state` holds no getter, so the unread `length` getter flags.
     let root = fixture_path("pinia-this-state-reads");
     let config = create_config(root.clone());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let members = store_members(&results, &root);
 
     assert_eq!(
@@ -299,7 +299,7 @@ fn credits_reads_through_a_property_typed_with_an_inline_store_return_type() {
     // never-read `deadState` flags.
     let root = fixture_path("pinia-inline-return-type-property");
     let config = create_config(root.clone());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let members = store_members(&results, &root);
 
     assert_eq!(

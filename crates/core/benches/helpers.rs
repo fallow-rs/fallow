@@ -239,3 +239,11 @@ pub fn create_plugin_workspace_project(
     let config = make_config(root, true);
     (temp_dir, config)
 }
+
+pub fn analyze(
+    config: &fallow_config::ResolvedConfig,
+) -> fallow_engine::EngineResult<fallow_core::results::AnalysisResults> {
+    fallow_engine::session::AnalysisSession::from_resolved_config(config.clone())?
+        .analyze_dead_code()
+        .map(|analysis| analysis.results)
+}

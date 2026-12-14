@@ -31,7 +31,7 @@ fn unused_files(root: &Path, entry: Vec<String>, dynamically_loaded: Vec<String>
     let mut config = create_config(root.to_path_buf());
     config.entry_patterns = entry;
     config.dynamically_loaded = dynamically_loaded;
-    let mut files: Vec<String> = fallow_core::analyze(&config)
+    let mut files: Vec<String> = crate::run(&config)
         .expect("analysis")
         .unused_files
         .iter()

@@ -30,7 +30,7 @@ fn unused_dev_dependency_names(results: &fallow_types::results::AnalysisResults)
 fn assert_config_plugins_credited(fixture: &str, local_plugin: &str) {
     let root = fixture_path(fixture);
     let config = create_config(root.clone());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     // Expo loads each `plugins` entry by name at prebuild time, so a package
     // listed there has no import anywhere in the source.

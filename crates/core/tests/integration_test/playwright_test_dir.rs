@@ -8,7 +8,7 @@ struct Findings {
 fn analyze_fixture(name: &str) -> Findings {
     let root = fixture_path(name);
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     Findings {
         unused_exports: results
             .unused_exports

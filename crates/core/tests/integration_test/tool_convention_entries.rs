@@ -30,7 +30,7 @@ fn unused_files(
 fn coderabbit_config_and_gnome_extension_files_are_entry_points() {
     let root = fixture_path("tool-convention-entries");
     let config = create_config(root.clone());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     assert_eq!(
         unused_files(&results, &root),
@@ -53,7 +53,7 @@ fn coderabbit_config_and_gnome_extension_files_are_entry_points() {
 fn expo_credits_font_packages_and_native_only_modules() {
     let root = fixture_path("expo-installed-package-credits");
     let config = create_config(root.clone());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     assert!(
         unused_files(&results, &root).is_empty(),

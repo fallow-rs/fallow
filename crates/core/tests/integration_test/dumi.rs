@@ -12,7 +12,7 @@ fn dumi_markdown_demos_and_local_theme_are_reachable() {
 
     let mut config = create_config(root.to_path_buf());
     config.include_entry_exports = true;
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let unused_files = unused_file_paths(&results, root);
     let unused_exports = unused_export_names(&results, root);
     let unused_dev_deps: Vec<&str> = results

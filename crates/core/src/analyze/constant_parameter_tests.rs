@@ -1,5 +1,3 @@
-#![expect(deprecated, reason = "the rule tests run the full in-crate pipeline")]
-
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -138,7 +136,7 @@ fn analyze_with(
     config["rules"] = serde_json::json!({ "constant-parameters": "warn" });
     let config: FallowConfig = serde_json::from_value(config).expect("valid config");
     let config = config.resolve(root.clone(), OutputFormat::Human, 2, true, true, None);
-    let results = crate::analyze(&config).expect("analysis succeeds");
+    let results = crate::test_config::analyze(config);
     Project {
         _directory: directory,
         root,
@@ -1017,7 +1015,7 @@ fn the_rule_is_off_by_default() {
     );
     let config: FallowConfig = serde_json::from_value(entry_config()).expect("config");
     let config = config.resolve(root, OutputFormat::Human, 2, true, true, None);
-    let results = crate::analyze(&config).expect("analysis succeeds");
+    let results = crate::test_config::analyze(config);
     assert!(results.constant_parameters.is_empty());
 }
 

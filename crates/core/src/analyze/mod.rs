@@ -3,7 +3,6 @@ mod constant_parameter;
 mod cycle_allow;
 mod cycle_finding;
 mod structural_cycle_detectors;
-pub(crate) use constant_parameter::release_resolution_payloads;
 use structural_cycle_detectors::{run_package_cycle_detector, run_re_export_cycle_detector};
 mod boundary;
 mod boundary_calls;

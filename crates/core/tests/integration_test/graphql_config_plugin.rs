@@ -27,7 +27,7 @@ fn graphql_config_schema_and_documents_are_used() {
     // graphql-config file, so no import reaches them.
     let root = fixture_path("graphql-config-documents");
     let config = create_config(root.clone());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_paths = unused_file_paths(&root, &results);
     for used in [

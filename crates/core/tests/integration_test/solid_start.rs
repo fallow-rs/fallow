@@ -21,7 +21,7 @@ fn solid_start_entries_and_routes_are_reachable() {
 
     let mut config = create_config(root.to_path_buf());
     config.include_entry_exports = true;
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let unused_files = unused_file_paths(&results, root);
     let unused_exports = unused_export_names(&results, root);
 
@@ -94,8 +94,7 @@ fn solid_start_options_move_the_app_root_and_route_dir() {
         "export default function Stale() { return null; }\n",
     );
 
-    let results =
-        fallow_core::analyze(&create_config(root.to_path_buf())).expect("analysis should succeed");
+    let results = crate::run(&create_config(root.to_path_buf())).expect("analysis should succeed");
     let unused_files = unused_file_paths(&results, root);
 
     for reachable in [
@@ -131,8 +130,7 @@ fn solid_start_v1_app_config_sets_the_app_root() {
         "#,
     );
 
-    let results =
-        fallow_core::analyze(&create_config(root.to_path_buf())).expect("analysis should succeed");
+    let results = crate::run(&create_config(root.to_path_buf())).expect("analysis should succeed");
     let unused_files = unused_file_paths(&results, root);
 
     for reachable in [

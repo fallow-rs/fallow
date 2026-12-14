@@ -37,7 +37,7 @@ fn unused_files(files: &[(&str, &str)]) -> Vec<String> {
         write(&root.join(path), contents);
     }
     let config = create_config(root.to_path_buf());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     results
         .unused_files
         .iter()
@@ -219,7 +219,7 @@ fn a_config_under_the_config_directory_anchors_to_the_package_root() {
         r#"export default (): string => "button";"#,
     );
     let config = create_config(root.to_path_buf());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let unused: Vec<String> = results
         .unused_files
         .iter()
@@ -301,7 +301,7 @@ fn a_standalone_config_credits_the_build_plugin() {
         r#"export default (): string => "button";"#,
     );
     let config = create_config(root.to_path_buf());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let unused: Vec<&str> = results
         .unused_dev_dependencies
         .iter()
@@ -360,7 +360,7 @@ fn an_exposes_target_in_a_sibling_workspace_is_credited() {
         "export const y = 1;",
     );
     let config = create_config(root.to_path_buf());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let unused: Vec<String> = results
         .unused_files
         .iter()
@@ -408,7 +408,7 @@ fn a_storybook_parent_pattern_does_not_climb_out_of_its_workspace() {
         "export const stray = 1;",
     );
     let config = create_config(root.to_path_buf());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let unused: Vec<String> = results
         .unused_files
         .iter()

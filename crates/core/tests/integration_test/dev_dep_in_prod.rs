@@ -7,7 +7,7 @@ use super::common::{create_config, fixture_path};
 fn dev_dependency_used_in_production_detected() {
     let root = fixture_path("dev-dep-in-prod");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let flagged: Vec<&str> = results
         .dev_dependencies_in_production

@@ -93,7 +93,7 @@ fn analyze(manifest: &str, workspace_yaml: &str, lockfile: Option<&str>) -> Outc
         true,
         None,
     );
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     Outcome {
         unused: results
             .unused_dependency_overrides
@@ -197,7 +197,7 @@ fn npm_overrides_keep_literal_names_and_removals() {
         true,
         None,
     );
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let unused: FxHashSet<String> = results
         .unused_dependency_overrides
         .iter()
@@ -248,7 +248,7 @@ fn unused_finding_reports_the_package_name_without_the_selector() {
         true,
         None,
     );
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let [finding] = results.unused_dependency_overrides.as_slice() else {
         panic!(
             "expected one finding, got {:?}",

@@ -9,7 +9,7 @@ use super::common::{create_config, fixture_path};
 fn inline_projects_keep_a_tests_dir_helper_out_of_the_entry_points() {
     let root = fixture_path("issue-5554-vitest-inline-projects-tests-dir");
     let config = create_config(root.clone());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_exports: Vec<String> = results
         .unused_exports

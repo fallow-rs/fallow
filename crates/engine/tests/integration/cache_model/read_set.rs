@@ -145,12 +145,11 @@ fn sorted(kinds: &FxHashSet<ReadKind>) -> Vec<ReadKind> {
     kinds
 }
 
-#[expect(
-    deprecated,
-    reason = "the graph cache lives behind fallow_core::analyze, the path that the cache oracle must drive"
-)]
 fn run_analysis(project: &Project) {
-    fallow_core::analyze(&project.config(false)).expect("analysis succeeds");
+    fallow_engine::session::AnalysisSession::from_resolved_config(project.config(false))
+        .unwrap()
+        .analyze_dead_code()
+        .expect("analysis succeeds");
 }
 
 /// Group the events by path, spelled below the non-canonical scope, and drop
@@ -422,10 +421,6 @@ fn graph_cache_key_covers_reads_of_files_that_discovery_does_not_list() {
 }
 
 #[test]
-#[expect(
-    deprecated,
-    reason = "the cache oracle needs the resolver counters from analyze_with_trace"
-)]
 fn parent_probe_reuses_the_graph_until_the_missing_target_appears() {
     let mut project = Project::new(&[
         ("package.json", r#"{"main":"index.ts"}"#),
@@ -433,7 +428,11 @@ fn parent_probe_reuses_the_graph_until_the_missing_target_appears() {
         ("bin/keep", ""),
     ]);
     let run = |project: &Project| {
-        let output = fallow_core::analyze_with_trace(&project.config(false)).unwrap();
+        let output =
+            fallow_engine::session::AnalysisSession::from_resolved_config(project.config(false))
+                .unwrap()
+                .analyze_dead_code_with_artifacts(false, true)
+                .unwrap();
         let timings = output.timings.unwrap();
         let work = (
             timings.counters.resolve_specifier_calls,

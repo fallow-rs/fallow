@@ -8,7 +8,7 @@ use super::common::{create_config, fixture_path};
 fn css_url_package_subpath_credits_declared_dependency() {
     let root = fixture_path("css-url-package-credit");
     let config = create_config(root.clone());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused: Vec<&str> = results
         .unused_dependencies

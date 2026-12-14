@@ -4,7 +4,7 @@ use super::common::{create_config, fixture_path};
 fn oxlint_imported_preset_credits_its_js_plugins() {
     let root = fixture_path("issue-5101-oxlint-imported-preset");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_dev_dependencies: Vec<&str> = results
         .unused_dev_dependencies

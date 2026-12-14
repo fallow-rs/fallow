@@ -16,7 +16,7 @@ fn analyze_fixture() -> AnalysisResults {
     let config = create_config_with_rules(root, |rules| {
         rules.security_client_server_leak = Severity::Warn;
     });
-    fallow_core::analyze(&config).expect("analysis should succeed")
+    crate::run(&config).expect("analysis should succeed")
 }
 
 fn leak_on<'a>(results: &'a AnalysisResults, file: &str) -> Option<&'a SecurityFinding> {

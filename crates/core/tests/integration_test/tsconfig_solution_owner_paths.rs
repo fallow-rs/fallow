@@ -4,7 +4,7 @@ use super::common::{create_config, fixture_path};
 /// resolves and that neither aliased file is unused.
 fn assert_aliases_resolve(fixture: &str) {
     let config = create_config(fixture_path(fixture));
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unresolved: Vec<&str> = results
         .unresolved_imports

@@ -35,7 +35,7 @@ fn unused_exports(
 fn ssr_load_module_literal_path_reaches_the_module() {
     let root = fixture_path("ssr-load-module");
     let config = create_config(root.clone());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_files = unused_file_paths(&results, &root);
     assert!(
@@ -54,7 +54,7 @@ fn ssr_load_module_literal_path_reaches_the_module() {
 fn ssr_load_module_credits_only_the_members_in_use() {
     let root = fixture_path("ssr-load-module");
     let config = create_config(root.clone());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     assert_eq!(
         unused_exports(&results, &root),
@@ -72,7 +72,7 @@ fn ssr_load_module_credits_only_the_members_in_use() {
 fn ssr_load_module_type_wrappers_preserve_consumed_exports() {
     let root = fixture_path("vite-ssr-assertions");
     let config = create_config(root.clone());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     assert_eq!(
         unused_file_paths(&results, &root),

@@ -1,8 +1,8 @@
 # Migrating from fallow-core analyzer functions
 
-`fallow-core` is an internal implementation crate. Starting with 2.76.0, the
-top-level `fallow_core::analyze*` entry points plus the detector helpers under
-`fallow_core::analyze::*` emit deprecation warnings. `fallow-core` is published
+`fallow-core` is an internal implementation crate. The top-level
+`fallow_core::analyze*` functions are no longer available. The detector
+helpers under `fallow_core::analyze::*` remain internal. `fallow-core` is published
 only because `fallow-engine` uses it as a private detector backend. Within the
 workspace, use the `fallow-api` facade or the typed `fallow-engine` layer
 instead. These Rust crate APIs are integration seams for Fallow's own adapters,

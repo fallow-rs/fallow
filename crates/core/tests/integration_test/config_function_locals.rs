@@ -105,7 +105,7 @@ fn webpack_function_multi_config_reads_entries_and_aliases_of_each_config() {
     write(&root.join("src/orphan.ts"), "export const orphan = 1;\n");
 
     let config = create_config(root.to_path_buf());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     assert_eq!(
         unused_file_keys(&results, root),
@@ -152,7 +152,7 @@ export default defineConfig(({ mode }) => {
     );
 
     let config = create_config(root.to_path_buf());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     assert!(
         unused_file_keys(&results, root).is_empty(),

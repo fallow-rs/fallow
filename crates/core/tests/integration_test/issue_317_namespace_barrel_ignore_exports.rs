@@ -75,7 +75,7 @@ fn make_config(
 fn duplicate_exports_flagged_without_ignore_exports() {
     let root = fixture_path("issue-317-namespace-barrel-ignore-exports");
     let config = make_config(root, vec![]);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let dupe_names: Vec<&str> = results
         .duplicate_exports
@@ -106,7 +106,7 @@ fn ignore_exports_wildcard_clears_duplicate_exports() {
             exports: vec!["*".to_owned()],
         }],
     );
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     assert!(
         results.duplicate_exports.is_empty(),
@@ -129,7 +129,7 @@ fn ignore_exports_named_clears_only_listed_names() {
             exports: vec!["Root".to_owned()],
         }],
     );
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let dupe_names: Vec<&str> = results
         .duplicate_exports

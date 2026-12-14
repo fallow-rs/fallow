@@ -476,3 +476,41 @@ pub fn copy_fixture_tree(src: &std::path::Path, dst: &std::path::Path) {
         }
     }
 }
+
+pub fn analyze(
+    config: &fallow_config::ResolvedConfig,
+) -> fallow_engine::EngineResult<fallow_core::results::AnalysisResults> {
+    fallow_engine::session::AnalysisSession::from_resolved_config(config.clone())?
+        .analyze_dead_code()
+        .map(|analysis| analysis.results)
+}
+
+pub fn analyze_with_diagnostics(
+    config: fallow_config::ResolvedConfig,
+) -> (
+    fallow_core::results::AnalysisResults,
+    Vec<fallow_config::WorkspaceDiagnostic>,
+) {
+    let session = fallow_engine::session::AnalysisSession::from_resolved_config(config)
+        .expect("load session");
+    let results = session
+        .analyze_dead_code()
+        .expect("analysis succeeds")
+        .results;
+    (results, session.current_workspace_diagnostics())
+}
+
+pub fn trace(
+    config: &fallow_config::ResolvedConfig,
+) -> fallow_engine::EngineResult<fallow_engine::dead_code::DeadCodeAnalysisArtifacts> {
+    artifacts(config, false, true)
+}
+
+pub fn artifacts(
+    config: &fallow_config::ResolvedConfig,
+    complexity: bool,
+    graph: bool,
+) -> fallow_engine::EngineResult<fallow_engine::dead_code::DeadCodeAnalysisArtifacts> {
+    fallow_engine::session::AnalysisSession::from_resolved_config(config.clone())?
+        .analyze_dead_code_with_artifacts(complexity, graph)
+}

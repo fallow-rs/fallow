@@ -554,7 +554,6 @@ mod tests {
         }
     }
 
-    #[expect(deprecated, reason = "runs the full in-crate analysis pipeline")]
     fn analyze_sveltekit_fixture(files: &[(&str, &str)]) -> Vec<(String, String)> {
         let dir = tempfile::tempdir().expect("temp dir");
         let root = dunce::canonicalize(dir.path()).expect("canonical root");
@@ -572,7 +571,7 @@ mod tests {
             true,
             None,
         );
-        let results = crate::analyze(&config).expect("analysis should succeed");
+        let results = crate::test_config::analyze(config);
         results
             .unused_exports
             .into_iter()

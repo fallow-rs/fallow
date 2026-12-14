@@ -4,7 +4,7 @@ use super::common::{create_config, fixture_path};
 fn issue_2075_sass_partials_resolve_after_tsconfig_alias_expansion() {
     let root = fixture_path("issue-2075-sass-alias-partial");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     assert!(
         results.unresolved_imports.is_empty(),
@@ -49,7 +49,7 @@ fn issue_2075_sass_partials_resolve_after_tsconfig_alias_expansion() {
 fn issue_2075_ts_imports_do_not_use_sass_partial_alias_fallback() {
     let root = fixture_path("issue-2075-ts-alias-control");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     assert!(
         results
@@ -70,7 +70,7 @@ fn issue_2075_ts_imports_do_not_use_sass_partial_alias_fallback() {
 fn scss_partial_files_resolved_via_underscore_convention() {
     let root = fixture_path("scss-partial-project");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_file_names: Vec<String> = results
         .unused_files
@@ -126,7 +126,7 @@ fn scss_partial_files_resolved_via_underscore_convention() {
 fn angular_style_preprocessor_include_paths_resolve_bare_scss_imports() {
     let root = fixture_path("angular-scss-include-paths");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unresolved_specs: Vec<&str> = results
         .unresolved_imports
@@ -164,7 +164,7 @@ fn angular_style_preprocessor_include_paths_resolve_bare_scss_imports() {
 fn scss_bare_specifiers_resolve_from_node_modules() {
     let root = fixture_path("scss-node-modules-resolution");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unresolved_specs: Vec<&str> = results
         .unresolved_imports
@@ -217,7 +217,7 @@ fn scss_bare_specifiers_resolve_from_node_modules() {
 fn external_package_scss_subpaths_credit_nested_style_dependencies() {
     let root = fixture_path("external-style-package-deps");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_dep_names: Vec<&str> = results
         .unused_dependencies
@@ -247,7 +247,7 @@ fn external_package_scss_subpaths_credit_nested_style_dependencies() {
 fn angular_material_scss_package_entrypoint_resolves_external_relative_graph() {
     let root = fixture_path("angular-material-scss-entrypoint");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unresolved_specs: Vec<&str> = results
         .unresolved_imports
@@ -288,7 +288,7 @@ fn angular_material_scss_package_entrypoint_resolves_external_relative_graph() {
 fn scss_bare_import_does_not_collide_with_sibling_tsx() {
     let root = fixture_path("scss-bare-import-tsx-collision");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     assert!(
         results.circular_dependencies.is_empty(),

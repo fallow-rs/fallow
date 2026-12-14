@@ -4,7 +4,7 @@ use super::common::{create_config, fixture_path};
 fn dotenv_cli_packages_are_credited_when_scripts_run_the_wrappers() {
     let root = fixture_path("dotenv-plugin");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_dev_dependencies: Vec<&str> = results
         .unused_dev_dependencies

@@ -57,7 +57,7 @@ fn unused_dev_dependencies_by_manifest(
 fn project_runtimes_follow_vitest_project_scopes() {
     let root = fixture_path("vitest-jsx-project-scopes");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let unused_files = unused_file_paths(&results);
 
     for used in [
@@ -87,7 +87,7 @@ fn project_runtimes_follow_vitest_project_scopes() {
 fn default_react_runtime_credits_react_for_jsx_test_files() {
     let root = fixture_path("vitest-jsx-default-react/with-jsx");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let unused = unused_dev_dependency_names(&results);
     assert!(
         !unused.contains(&"react".to_string()),
@@ -99,7 +99,7 @@ fn default_react_runtime_credits_react_for_jsx_test_files() {
 fn default_react_runtime_needs_a_jsx_test_file() {
     let root = fixture_path("vitest-jsx-default-react/no-jsx");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let unused = unused_dev_dependency_names(&results);
     assert!(
         unused.contains(&"react".to_string()),
@@ -111,7 +111,7 @@ fn default_react_runtime_needs_a_jsx_test_file() {
 fn tsconfig_jsx_import_source_replaces_the_default_react_runtime() {
     let root = fixture_path("vitest-jsx-default-react/tsconfig-preact");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let unused = unused_dev_dependency_names(&results);
     assert!(
         unused.contains(&"react".to_string()),
@@ -127,7 +127,7 @@ fn tsconfig_jsx_import_source_replaces_the_default_react_runtime() {
 fn default_react_runtime_credits_only_the_workspace_of_the_test_file() {
     let root = fixture_path("vitest-jsx-default-react/workspaces");
     let config = create_config(root.clone());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let unused = unused_dev_dependencies_by_manifest(&results, &root);
     assert!(
         !unused.contains(&("packages/a/package.json".to_string(), "react".to_string())),
@@ -143,7 +143,7 @@ fn default_react_runtime_credits_only_the_workspace_of_the_test_file() {
 fn vite_config_next_to_a_vitest_config_gives_no_runtime_credit() {
     let root = fixture_path("vitest-jsx-default-react/shadowed-vite-config");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let unused = unused_dev_dependency_names(&results);
     assert!(
         unused.contains(&"react".to_string()),
@@ -159,7 +159,7 @@ fn vite_config_next_to_a_vitest_config_gives_no_runtime_credit() {
 fn vitest4_inline_project_without_extends_does_not_inherit_the_runtime() {
     let root = fixture_path("vitest-jsx-vitest4-projects");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let unused_files = unused_file_paths(&results);
     assert!(
         unused_files

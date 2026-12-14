@@ -12,7 +12,7 @@ use super::common::{create_config, fixture_path};
 fn platform_variant_import_of_its_base_is_not_a_self_loop() {
     let root = fixture_path("react-native-platform-self-import");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let cycles: Vec<_> = results
         .re_export_cycles

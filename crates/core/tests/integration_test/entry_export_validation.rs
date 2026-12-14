@@ -4,7 +4,7 @@ use super::common::{create_config, fixture_path};
 fn entry_exports_skipped_by_default() {
     let root = fixture_path("entry-export-validation");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_export_names: Vec<&str> = results
         .unused_exports
@@ -27,7 +27,7 @@ fn entry_exports_detected_when_include_entry_exports_enabled() {
     let root = fixture_path("entry-export-validation");
     let mut config = create_config(root);
     config.include_entry_exports = true;
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_export_names: Vec<&str> = results
         .unused_exports
@@ -65,7 +65,7 @@ fn entry_exports_detected_via_config_file_include_entry_exports() {
         true,
         None,
     );
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_export_names: Vec<&str> = results
         .unused_exports
@@ -92,7 +92,7 @@ fn vitest_config_default_export_is_framework_used_with_include_entry_exports() {
     let root = fixture_path("vitest-include-entry-exports-workspace");
     let mut config = create_config(root);
     config.include_entry_exports = true;
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_exports: Vec<(String, String)> = results
         .unused_exports
@@ -124,7 +124,7 @@ fn vite_config_default_export_is_framework_used_with_include_entry_exports() {
     let root = fixture_path("vite-include-entry-exports-workspace");
     let mut config = create_config(root);
     config.include_entry_exports = true;
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_exports: Vec<(String, String)> = results
         .unused_exports
@@ -158,7 +158,7 @@ fn postcss_config_default_export_is_framework_used_with_include_entry_exports() 
     let root = fixture_path("postcss-include-entry-exports");
     let mut config = create_config(root);
     config.include_entry_exports = true;
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_exports: Vec<(String, String)> = results
         .unused_exports
@@ -198,7 +198,7 @@ fn commonjs_postcss_config_keys_are_credited_through_the_default_export() {
     for include_entry_exports in [false, true] {
         let mut config = create_config(fixture_path("postcss-cjs-config"));
         config.include_entry_exports = include_entry_exports;
-        let results = fallow_core::analyze(&config).expect("analysis should succeed");
+        let results = crate::run(&config).expect("analysis should succeed");
 
         let config_exports: Vec<&str> = results
             .unused_exports
@@ -226,7 +226,7 @@ fn config_default_credit_findings(include_entry_exports: bool) -> Vec<(String, S
     let root = fixture_path("config-default-export-credit");
     let mut config = create_config(root);
     config.include_entry_exports = include_entry_exports;
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let mut findings: Vec<(String, String)> = results
         .unused_exports
@@ -252,7 +252,7 @@ fn config_file_exports_findings(include_entry_exports: bool) -> Vec<(String, Str
     let root = fixture_path("config-file-exports-credit");
     let mut config = create_config(root);
     config.include_entry_exports = include_entry_exports;
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let mut findings: Vec<(String, String)> = results
         .unused_exports
@@ -430,7 +430,7 @@ fn storybook_exports_are_framework_used_with_include_entry_exports() {
     let root = fixture_path("storybook-include-entry-exports");
     let mut config = create_config(root);
     config.include_entry_exports = true;
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_exports: Vec<(String, String)> = results
         .unused_exports

@@ -7,7 +7,7 @@ use super::framework_convention_coverage_common::{
 fn electron_vite_rollup_input_entries_keep_renderer_and_preload_trees_alive() {
     let root = fixture_path("issue-600-electron-vite-rollup-input");
     let config = create_config(root.clone());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_files = collect_unused_files(&root, &results);
 
@@ -41,7 +41,7 @@ fn electron_vite_rollup_input_entries_keep_renderer_and_preload_trees_alive() {
 fn electron_vite_empty_sections_use_default_entries_only() {
     let root = fixture_path("electron-vite-default-entries");
     let config = create_config(root.clone());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_files = collect_unused_files(&root, &results);
     for entry in ["src/main/index.ts", "src/preload/index.ts"] {
@@ -66,7 +66,7 @@ fn electron_vite_empty_sections_use_default_entries_only() {
 fn electron_vite_renderer_without_input_uses_default_html_entry() {
     let root = fixture_path("electron-vite-renderer-default-entry");
     let config = create_config(root.clone());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_files = collect_unused_files(&root, &results);
     for reachable in ["src/renderer/main.ts", "src/renderer/view.ts"] {
@@ -86,7 +86,7 @@ fn electron_vite_renderer_without_input_uses_default_html_entry() {
 fn assert_declared_main_entry_replaces_default(fixture: &str) {
     let root = fixture_path(fixture);
     let config = create_config(root.clone());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_files = collect_unused_files(&root, &results);
     for reachable in [
@@ -119,7 +119,7 @@ fn electron_vite_main_lib_entry_replaces_default_entry() {
 fn electron_builder_default_script_config_files_stay_used() {
     let root = fixture_path("electron-builder-script-config");
     let config = create_config(root.clone());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_files = collect_unused_files(&root, &results);
 
@@ -146,7 +146,7 @@ fn electron_builder_default_script_config_files_stay_used() {
 fn electron_forge_vite_plugin_configs_and_entries_stay_used() {
     let root = fixture_path("electron-forge-vite-plugin");
     let config = create_config(root.clone());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_files = collect_unused_files(&root, &results);
     for credited in [

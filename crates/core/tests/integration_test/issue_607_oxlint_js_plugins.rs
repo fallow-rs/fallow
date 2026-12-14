@@ -4,7 +4,7 @@ use super::common::{create_config, fixture_path};
 fn oxlint_js_plugins_credit_dev_dependencies() {
     let root = fixture_path("issue-607-oxlint-js-plugins");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_dev_dependencies: Vec<&str> = results
         .unused_dev_dependencies
@@ -33,7 +33,7 @@ fn oxlint_js_plugins_credit_dev_dependencies() {
 fn oxlint_ts_config_credits_object_specifiers_and_local_plugins() {
     let root = fixture_path("issue-607-oxlint-ts-config");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_dev_dependencies: Vec<&str> = results
         .unused_dev_dependencies
@@ -77,7 +77,7 @@ fn local_js_plugin_default_export_is_used_with_include_entry_exports() {
     let root = fixture_path("issue-607-oxlint-ts-config");
     let mut config = create_config(root);
     config.include_entry_exports = true;
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let plugin_exports: Vec<&str> = results
         .unused_exports
@@ -105,7 +105,7 @@ fn local_js_plugin_directory_and_extensionless_specifiers_credit_the_resolved_fi
     let root = fixture_path("issue-3961-oxlint-js-plugin-directory");
     let mut config = create_config(root.clone());
     config.include_entry_exports = true;
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let mut unused_exports: Vec<String> = results
         .unused_exports
@@ -153,7 +153,7 @@ fn local_js_plugin_directory_with_build_output_main_credits_the_source_file() {
     let root = fixture_path("issue-4034-oxlint-js-plugin-dist");
     let mut config = create_config(root.clone());
     config.include_entry_exports = true;
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let mut unused_exports: Vec<String> = results
         .unused_exports
@@ -185,7 +185,7 @@ fn local_js_plugin_directory_with_build_output_main_credits_the_source_file() {
 fn ultracite_selected_js_plugins_credit_only_selected_dependencies() {
     let root = fixture_path("ultracite-oxlint-js-plugins");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_dev_dependencies: Vec<&str> = results
         .unused_dev_dependencies

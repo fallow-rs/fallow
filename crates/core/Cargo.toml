@@ -61,6 +61,8 @@ codspeed = []
 schema = ["fallow-types/schema"]
 
 [dev-dependencies]
+# The integration tests and benchmarks use the same session as the CLI.
+fallow-engine = { path = "../engine", default-features = false, features = ["testing"] }
 fallow-config = { workspace = true, features = ["testing"] }
 fallow-graph = { workspace = true, features = ["testing"] }
 fallow-io = { workspace = true, features = ["testing"] }

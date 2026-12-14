@@ -22,7 +22,7 @@ use crate::common::{create_config, fixture_path};
 fn whole_object_namespace_pass_credits_every_export() {
     let root = fixture_path("issue-2377-whole-object-use");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_export_names: Vec<&str> = results
         .unused_exports

@@ -36,7 +36,7 @@ fn jasmine_config_spec_files_helpers_and_requires_are_credited() {
     // project root.
     let root = fixture_path("jasmine-plugin");
     let config = create_config(root.clone());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_paths = unused_file_paths(&root, &results);
     for path in [

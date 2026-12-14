@@ -17,7 +17,7 @@ use crate::common::{create_config, fixture_path};
 fn jsx_namespace_member_render_credits_export() {
     let root = fixture_path("issue-2348-jsx-namespace-member");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_export_names: Vec<&str> = results
         .unused_exports

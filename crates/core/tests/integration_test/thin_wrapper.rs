@@ -16,7 +16,7 @@ fn detects_genuine_thin_wrapper() {
     let root = fixture_path("thin-wrapper");
     let mut config = create_config(root);
     config.rules.thin_wrapper = fallow_config::Severity::Warn;
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let wrappers = &results.thin_wrappers;
     assert_eq!(
@@ -53,7 +53,7 @@ fn abstains_on_every_ladder_case() {
     let root = fixture_path("thin-wrapper-abstain");
     let mut config = create_config(root);
     config.rules.thin_wrapper = fallow_config::Severity::Warn;
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     assert!(
         results.thin_wrappers.is_empty(),
@@ -75,7 +75,7 @@ fn abstains_on_every_ladder_case() {
 fn dormant_when_rule_off() {
     let root = fixture_path("thin-wrapper");
     let config = create_config(root); // rule defaults to off
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     assert!(
         results.thin_wrappers.is_empty(),
         "the thin-wrapper rule is off by default: {}",
@@ -91,7 +91,7 @@ fn dep_gated_to_react() {
     let root = fixture_path("unused-component-prop");
     let mut config = create_config(root);
     config.rules.thin_wrapper = fallow_config::Severity::Warn;
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     assert!(
         results.thin_wrappers.is_empty(),
         "thin-wrapper must not fire on a non-React project"

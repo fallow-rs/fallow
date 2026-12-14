@@ -5,7 +5,7 @@ fn class_owned_array_interface_dispatch_preserves_uncalled_members_and_origins()
     let root = fixture_path("issue-3326-class-array-interface-dispatch");
     let mut config = create_config(root);
     config.rules.unused_class_members = fallow_config::Severity::Error;
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let unused: Vec<String> = results
         .unused_class_members
         .iter()
@@ -51,7 +51,7 @@ fn interface_typed_property_dispatch_credits_implementer_member() {
     let root = fixture_path("issue-1863-interface-property-dispatch");
     let mut config = create_config(root);
     config.rules.unused_class_members = fallow_config::Severity::Error;
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused: Vec<String> = results
         .unused_class_members
@@ -82,7 +82,7 @@ fn interface_property_hop_credits_every_implementer_cross_file() {
     let root = fixture_path("issue-1863-multi-implementer");
     let mut config = create_config(root);
     config.rules.unused_class_members = fallow_config::Severity::Error;
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused: Vec<String> = results
         .unused_class_members

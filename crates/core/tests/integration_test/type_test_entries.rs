@@ -35,8 +35,7 @@ fn expect_type_convention_reaches_test_d_without_crediting_runtime_dependencies(
     std::fs::write(root.join("source/orphan.ts"), "export const unused = 1;\n")
         .expect("unreachable source file");
 
-    let results =
-        fallow_core::analyze(&create_config(root.to_path_buf())).expect("analysis should succeed");
+    let results = crate::run(&create_config(root.to_path_buf())).expect("analysis should succeed");
     assert!(
         !results
             .unused_files
@@ -71,7 +70,7 @@ fn expect_type_convention_reaches_test_d_without_crediting_runtime_dependencies(
         );
     }
 
-    let production_results = fallow_core::analyze(&create_production_config(root.to_path_buf()))
+    let production_results = crate::run(&create_production_config(root.to_path_buf()))
         .expect("production analysis should succeed");
     assert!(
         !production_results
@@ -82,7 +81,7 @@ fn expect_type_convention_reaches_test_d_without_crediting_runtime_dependencies(
     );
 
     write_type_test_project(root, true);
-    let production_misuse = fallow_core::analyze(&create_production_config(root.to_path_buf()))
+    let production_misuse = crate::run(&create_production_config(root.to_path_buf()))
         .expect("production analysis should succeed");
     assert!(
         production_misuse

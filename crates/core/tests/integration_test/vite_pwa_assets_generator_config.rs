@@ -5,7 +5,7 @@ use super::framework_convention_coverage_common::collect_unused_files;
 fn pwa_assets_config_is_used_when_the_generator_is_a_dependency() {
     let root = fixture_path("vite-pwa-assets-generator-config");
     let config = create_config(root.clone());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_files = collect_unused_files(&root, &results);
     assert!(

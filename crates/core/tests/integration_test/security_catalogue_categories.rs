@@ -22,7 +22,7 @@ fn analyze_with_security_sink(fixture: &str) -> AnalysisResults {
     let config = create_config_with_rules(root, |rules| {
         rules.security_sink = Severity::Warn;
     });
-    fallow_core::analyze(&config).expect("analysis should succeed")
+    crate::run(&config).expect("analysis should succeed")
 }
 
 /// Find a tainted-sink candidate anchored on a path suffix and assert it carries
@@ -1003,7 +1003,7 @@ export function parseAll(input: string, opts: Record<string, unknown>): unknown[
     let config = create_config_with_rules(root.to_path_buf(), |rules| {
         rules.security_sink = Severity::Warn;
     });
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     assert_eq!(
         category_count(&results, "unsafe-deserialization"),
         0,
@@ -1047,7 +1047,7 @@ export function parseUnsafe(input: string, cb: (doc: unknown) => void): unknown[
     let config = create_config_with_rules(root.to_path_buf(), |rules| {
         rules.security_sink = Severity::Warn;
     });
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     assert_eq!(
         category_count(&results, "unsafe-deserialization"),
         5,
@@ -1084,7 +1084,7 @@ export function parseV3(input: string): unknown[] {
     let config = create_config_with_rules(root.to_path_buf(), |rules| {
         rules.security_sink = Severity::Warn;
     });
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let lines: Vec<u32> = results
         .security_findings
         .iter()
@@ -1132,7 +1132,7 @@ export function parseCatalog(input: string): unknown {
     let config = create_config_with_rules(root.to_path_buf(), |rules| {
         rules.security_sink = Severity::Warn;
     });
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     assert_eq!(
         category_count(&results, "unsafe-deserialization"),
         0,
@@ -1171,7 +1171,7 @@ export function parseResolved(input: string): unknown {
     let config = create_config_with_rules(root.to_path_buf(), |rules| {
         rules.security_sink = Severity::Warn;
     });
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     assert_eq!(
         category_count(&results, "unsafe-deserialization"),
         0,
@@ -1215,7 +1215,7 @@ export function parseLegacy(input: string): unknown {
     let config = create_config_with_rules(root.to_path_buf(), |rules| {
         rules.security_sink = Severity::Warn;
     });
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     assert_eq!(
         category_count(&results, "unsafe-deserialization"),
         1,

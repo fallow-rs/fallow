@@ -53,7 +53,7 @@ fn local_path_dependency_of_a_workspace_package_is_a_workspace() {
         "export const NativeText = \"text\";\n",
     );
 
-    let results = fallow_core::analyze(&create_config(root.to_path_buf())).expect("analysis");
+    let results = crate::run(&create_config(root.to_path_buf())).expect("analysis");
     let unused: Vec<String> = results
         .unused_files
         .iter()
@@ -108,7 +108,7 @@ fn local_path_dependency_checks_imports_against_its_own_manifest() {
         "import shared from \"shared-lib\";\nexport const helper = shared;\n",
     );
 
-    let results = fallow_core::analyze(&create_config(root.to_path_buf())).expect("analysis");
+    let results = crate::run(&create_config(root.to_path_buf())).expect("analysis");
     let unlisted: Vec<&str> = results
         .unlisted_dependencies
         .iter()

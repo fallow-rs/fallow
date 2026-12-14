@@ -36,7 +36,7 @@ fn css_package_subpath_imports_credit_uninstalled_declared_dependencies() {
     .expect("button.css");
 
     let config = create_config(root.to_path_buf());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unresolved_specs: Vec<&str> = results
         .unresolved_imports
@@ -145,7 +145,7 @@ fn css_package_subpath_imports_report_missing_subpath_in_installed_package() {
     .expect("styles.css");
 
     let config = create_config(root.to_path_buf());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unresolved_specs: Vec<&str> = results
         .unresolved_imports
@@ -252,7 +252,7 @@ fn css_workspace_package_subpath_imports_resolve_without_node_modules() {
     .expect("web styles.css");
 
     let config = create_config(root.to_path_buf());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unresolved_specs: Vec<&str> = results
         .unresolved_imports

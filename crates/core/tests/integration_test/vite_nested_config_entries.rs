@@ -27,7 +27,7 @@ fn unused_files(
 fn assert_nested_config_helper_is_used(fixture: &str, helper: &str) {
     let root = fixture_path(fixture);
     let config = create_config(root.clone());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let files = unused_files(&results, &root);
     assert!(

@@ -7,7 +7,7 @@ use crate::common::{create_config, fixture_path};
 fn reported() -> (Vec<String>, Vec<(String, String)>) {
     let root = fixture_path("issue-2376-mdx-import-prose");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let files = results
         .unused_files
         .iter()

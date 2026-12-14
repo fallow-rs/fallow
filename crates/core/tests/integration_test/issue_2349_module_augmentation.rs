@@ -10,7 +10,7 @@ use super::common::{create_config, fixture_path};
 fn module_augmentation_interface_is_not_reported_unused() {
     let root = fixture_path("issue-2349-module-augmentation");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_type_names: Vec<&str> = results
         .unused_types

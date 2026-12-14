@@ -3,7 +3,7 @@ use super::common::{create_config, fixture_path};
 fn unused_member_names(root: std::path::PathBuf) -> Vec<String> {
     let mut config = create_config(root);
     config.rules.unused_class_members = fallow_config::Severity::Error;
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     results
         .unused_class_members
         .iter()

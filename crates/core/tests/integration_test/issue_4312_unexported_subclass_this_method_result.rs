@@ -10,7 +10,7 @@ fn unexported_subclass_this_method_result_credits_return_type_member() {
     let root = fixture_path("issue-4312-unexported-subclass-this-method-result");
     let mut config = create_config(root);
     config.rules.unused_class_members = fallow_config::Severity::Error;
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let unused: Vec<String> = results
         .unused_class_members
         .iter()

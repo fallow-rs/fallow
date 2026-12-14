@@ -21,7 +21,7 @@ fn relative_paths(root: &std::path::Path, paths: &[&std::path::Path]) -> Vec<Str
 fn bare_node_test_script_uses_node_default_test_patterns() {
     let root = fixture_path("node-test-bare-default-patterns");
     let config = create_config(root.clone());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_files: Vec<&std::path::Path> = results
         .unused_files

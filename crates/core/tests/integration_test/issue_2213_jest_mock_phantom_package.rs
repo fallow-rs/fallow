@@ -73,7 +73,7 @@ fn issue_2213_jest_mock_does_not_fabricate_phantom_unlisted_dependency() {
     create_project(dir.path());
 
     let config = create_config(dir.path().to_path_buf());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unlisted: Vec<&str> = results
         .unlisted_dependencies

@@ -38,7 +38,7 @@ fn config_for_fixture(
 fn detects_unresolved_named_and_default_catalog_references() {
     let root = fixture_path("issue-334-unresolved-catalog-ref");
     let config = config_for_fixture(root, vec![]);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let strip = |p: &std::path::Path| -> String {
         p.strip_prefix(&config.root)
@@ -96,7 +96,7 @@ fn detects_unresolved_named_and_default_catalog_references() {
 fn unresolved_findings_carry_line_numbers_and_available_alternatives() {
     let root = fixture_path("issue-334-unresolved-catalog-ref");
     let config = config_for_fixture(root, vec![]);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let old_react = results
         .unresolved_catalog_references
@@ -148,7 +148,7 @@ fn ignore_catalog_references_filters_by_package_and_catalog_and_consumer() {
         consumer: Some("packages/placeholder/package.json".to_string()),
     }];
     let config = config_for_fixture(root.clone(), ignore);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     assert!(
         !results
@@ -171,7 +171,7 @@ fn ignore_catalog_references_filters_by_package_and_catalog_and_consumer() {
         consumer: Some("packages/**/package.json".to_string()),
     }];
     let config = config_for_fixture(root, glob_ignore);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     assert!(
         !results
             .unresolved_catalog_references
@@ -193,7 +193,7 @@ fn detector_skipped_when_severity_is_off() {
         ..Default::default()
     }
     .resolve(root, OutputFormat::Human, 4, true, true, None);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     assert!(
         results.unresolved_catalog_references.is_empty(),
         "severity off must short-circuit the detector",
@@ -208,7 +208,7 @@ fn malformed_pnpm_workspace_yaml_skips_catalog_findings() {
     for shape in ["quoted", "flow"] {
         let root = fixture_path("malformed-pnpm-workspace-catalog").join(shape);
         let config = config_for_fixture(root.clone(), vec![]);
-        let results = fallow_core::analyze(&config).expect("analysis should succeed");
+        let results = crate::run(&config).expect("analysis should succeed");
 
         assert!(
             results.unresolved_catalog_references.is_empty(),

@@ -8,7 +8,7 @@ use super::common::{create_config, fixture_path};
 fn merge_config_override_setup_files_are_used() {
     let root = fixture_path("vitest-merge-config-setup-files");
     let config = create_config(root.clone());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused: Vec<String> = results
         .unused_files

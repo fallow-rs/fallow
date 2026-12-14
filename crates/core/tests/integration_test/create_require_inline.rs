@@ -16,7 +16,7 @@ fn file_name(path: &std::path::Path) -> String {
 
 fn analyze_fixture() -> fallow_core::results::AnalysisResults {
     let config = create_config(fixture_path("create-require-inline"));
-    fallow_core::analyze(&config).expect("analysis should succeed")
+    crate::run(&config).expect("analysis should succeed")
 }
 
 #[cfg_attr(miri, ignore)]

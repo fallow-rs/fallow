@@ -17,7 +17,7 @@ fn inherited_this_method_result_credits_through_unexported_bases_and_arguments()
     let root = fixture_path("issue-4199-class-member-unexported-base");
     let mut config = create_config(root);
     config.rules.unused_class_members = fallow_config::Severity::Error;
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let unused: Vec<String> = results
         .unused_class_members
         .iter()
@@ -59,7 +59,7 @@ fn scoped_rule_matches_declared_unexported_base() {
         implements: None,
         members: vec!["onTick".to_string()],
     })];
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let unused: Vec<String> = results
         .unused_class_members
         .iter()
