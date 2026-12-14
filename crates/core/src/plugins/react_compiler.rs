@@ -31,7 +31,8 @@ struct ReactCompilerLocals {
 /// The reader accepts plain plugin arrays and `lazyPlugins(...)` callbacks
 /// from `vite-plus`. The Vite plugin passes `&[&["plugins"]]`, and the
 /// Electron plugin passes each `<section>.plugins` path.
-pub(super) fn extract_dependencies(
+#[cfg(test)]
+fn extract_dependencies(
     source: &str,
     path: &std::path::Path,
     plugin_array_paths: &[&[&str]],

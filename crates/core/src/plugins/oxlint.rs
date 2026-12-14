@@ -51,20 +51,23 @@ define_plugin! {
     always_used: ALWAYS_USED,
     tooling_dependencies: TOOLING_DEPENDENCIES,
     resolve_config(config_path, source, root) {
-        let mut result = PluginResult::default();
+        config_parser::with_config_ast(source, config_path, |ast| {
+            let mut result = PluginResult::default();
 
-        let imports = config_parser::extract_imports(source, config_path);
-        for imp in &imports {
-            let dep = crate::resolve::extract_package_name(imp);
-            result.referenced_dependencies.push(dep);
-        }
+            let imports = ast.imports();
+            for imp in &imports {
+                let dep = crate::resolve::extract_package_name(imp);
+                result.referenced_dependencies.push(dep);
+            }
 
-        credit_oxlint_config(&mut result, source, config_path, root, &[]);
-        result.referenced_dependencies.extend(
-            extract_ultracite_selected_js_plugin_dependencies(source, config_path),
-        );
+            credit_parsed_config(&mut result, ast, root, &[]);
+            result
+                .referenced_dependencies
+                .extend(extract_ultracite_selected_js_plugin_dependencies(ast));
 
-        result
+            result
+        })
+        .unwrap_or_default()
     }
 }
 
@@ -79,76 +82,97 @@ pub(super) fn credit_oxlint_config(
     root: &Path,
     base: &[&str],
 ) {
-    let (specifiers, presets) =
-        config_parser::extract_from_source(source, config_path, |program| {
-            let mut config = config_parser::find_config_object(program)?;
-            for key in base {
-                config = config_parser::property_object(config, key)?;
-            }
-            Some((
-                oxlint_config_specifiers(config),
-                imported_extends_sources(program, config),
-            ))
-        })
-        .unwrap_or_default();
+    config_parser::with_config_ast(source, config_path, |ast| {
+        credit_parsed_config(result, ast, root, base);
+    });
+}
+
+fn credit_parsed_config(
+    result: &mut PluginResult,
+    ast: &config_parser::ParsedConfigAst<'_, '_>,
+    root: &Path,
+    base: &[&str],
+) {
+    let config_path = ast.path;
+    let (specifiers, presets) = read_config(ast, base).unwrap_or_default();
     for specifier in specifiers {
         credit_config_specifier(result, config_path, root, &specifier);
     }
     let importer = absolute_config_path(config_path, root);
-    let mut visited = FxHashSet::default();
-    credit_imported_presets(
-        result,
-        &importer,
+    let mut reader = PresetReader {
         root,
-        &presets,
-        MAX_IMPORTED_PRESET_DEPTH,
-        &mut visited,
-    );
+        primary: ast,
+        primary_path: &importer,
+        visited: FxHashSet::default(),
+    };
+    reader.credit_imported_presets(result, &importer, &presets, MAX_IMPORTED_PRESET_DEPTH);
 }
 
-/// Credit the plugin specifiers of the presets that an `extends` array names
-/// as imported values (issue #5101). Each preset is the default export of the
-/// imported module. A preset that is not a static object gives no credit.
-fn credit_imported_presets(
-    result: &mut PluginResult,
-    importer: &Path,
-    root: &Path,
-    sources: &[String],
-    depth: usize,
-    visited: &mut FxHashSet<PathBuf>,
-) {
-    if depth == 0 {
-        return;
-    }
-    for source in sources {
-        let Some(file) = resolve_preset_file(importer, root, source) else {
-            continue;
-        };
-        if !visited.insert(file.clone()) {
-            continue;
+fn read_config(
+    ast: &config_parser::ParsedConfigAst<'_, '_>,
+    base: &[&str],
+) -> Option<(Vec<String>, Vec<String>)> {
+    ast.read(|program| {
+        let mut config = config_parser::find_config_object(program)?;
+        for key in base {
+            config = config_parser::property_object(config, key)?;
         }
-        let Some(text) = crate::discover::project_read::read_project_file(root, &file) else {
-            continue;
-        };
-        let Some((specifiers, nested)) =
-            config_parser::extract_from_source(&text, &file, |program| {
-                let config = config_parser::find_config_object(program)?;
-                Some((
-                    oxlint_config_specifiers(config),
-                    imported_extends_sources(program, config),
-                ))
-            })
-        else {
-            continue;
-        };
-        // A path inside a dependency is not a file of the project.
-        let in_dependency = super::project_glob::is_in_node_modules(&file, root);
-        for specifier in specifiers {
-            if !in_dependency || is_package_specifier(&specifier) {
-                credit_config_specifier(result, &file, root, &specifier);
+        Some((
+            oxlint_config_specifiers(config),
+            imported_extends_sources(program, config),
+        ))
+    })
+}
+
+struct PresetReader<'p, 'a> {
+    root: &'p Path,
+    primary: &'p config_parser::ParsedConfigAst<'p, 'a>,
+    primary_path: &'p Path,
+    visited: FxHashSet<PathBuf>,
+}
+
+impl PresetReader<'_, '_> {
+    /// Credit the plugin specifiers of the presets that an `extends` array names
+    /// as imported values (issue #5101). Each preset is the default export of the
+    /// imported module. A preset that is not a static object gives no credit.
+    fn credit_imported_presets(
+        &mut self,
+        result: &mut PluginResult,
+        importer: &Path,
+        sources: &[String],
+        depth: usize,
+    ) {
+        let root = self.root;
+        if depth == 0 {
+            return;
+        }
+        for source in sources {
+            let Some(file) = resolve_preset_file(importer, root, source) else {
+                continue;
+            };
+            if !self.visited.insert(file.clone()) {
+                continue;
             }
+            let Some(text) = crate::discover::project_read::read_project_file(root, &file) else {
+                continue;
+            };
+            let preset = if file == self.primary_path && text == self.primary.source {
+                read_config(self.primary, &[])
+            } else {
+                config_parser::with_config_ast(&text, &file, |ast| read_config(ast, &[])).flatten()
+            };
+            let Some((specifiers, nested)) = preset else {
+                continue;
+            };
+            // A path inside a dependency is not a file of the project.
+            let in_dependency = super::project_glob::is_in_node_modules(&file, root);
+            for specifier in specifiers {
+                if !in_dependency || is_package_specifier(&specifier) {
+                    credit_config_specifier(result, &file, root, &specifier);
+                }
+            }
+            self.credit_imported_presets(result, &file, &nested, depth - 1);
         }
-        credit_imported_presets(result, &file, root, &nested, depth - 1, visited);
     }
 }
 
@@ -251,10 +275,9 @@ fn oxlint_config_specifiers(config: &ObjectExpression<'_>) -> Vec<String> {
 }
 
 fn extract_ultracite_selected_js_plugin_dependencies(
-    source: &str,
-    config_path: &Path,
+    ast: &config_parser::ParsedConfigAst<'_, '_>,
 ) -> Vec<String> {
-    config_parser::extract_from_source(source, config_path, |program| {
+    ast.read(|program| {
         let helper_binding = ultracite_selector_binding(program)?;
         let selected_plugins_binding = wired_js_plugins_binding(program)?;
 

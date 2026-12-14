@@ -63,57 +63,52 @@ impl Plugin for JasminePlugin {
     }
 
     fn resolve_config(&self, config_path: &Path, source: &str, root: &Path) -> PluginResult {
-        let mut result = PluginResult::default();
-        let spec_dir = config_parser::extract_config_string(source, config_path, &["spec_dir"])
-            .unwrap_or_default();
-        let spec_files =
-            config_parser::extract_config_string_array(source, config_path, &["spec_files"]);
-        let helpers = config_parser::extract_config_string_array(source, config_path, &["helpers"]);
+        config_parser::with_config_or_empty(source, config_path, |ast| {
+            let mut result = PluginResult::default();
+            let spec_dir = ast.string(&["spec_dir"]).unwrap_or_default();
+            let spec_files = ast.string_array(&["spec_files"]);
+            let helpers = ast.string_array(&["helpers"]);
 
-        let mut includes = Vec::new();
-        let mut excludes = Vec::new();
-        // The default is relative to the project root, not to `spec_dir`.
-        if spec_files.is_empty() {
-            includes.push(DEFAULT_SPEC_FILES.to_string());
-        }
-        for pattern in spec_files.iter().chain(&helpers) {
-            match pattern.strip_prefix('!') {
-                Some(excluded) => excludes.extend(spec_dir_pattern(&spec_dir, excluded, root)),
-                None => includes.extend(spec_dir_pattern(&spec_dir, pattern, root)),
+            let mut includes = Vec::new();
+            let mut excludes = Vec::new();
+            // The default is relative to the project root, not to `spec_dir`.
+            if spec_files.is_empty() {
+                includes.push(DEFAULT_SPEC_FILES.to_string());
             }
-        }
+            for pattern in spec_files.iter().chain(&helpers) {
+                match pattern.strip_prefix('!') {
+                    Some(excluded) => excludes.extend(spec_dir_pattern(&spec_dir, excluded, root)),
+                    None => includes.extend(spec_dir_pattern(&spec_dir, pattern, root)),
+                }
+            }
 
-        // The config lists every spec and helper file, so the static
-        // defaults do not apply.
-        result.replace_entry_patterns = true;
-        result.accumulate_config_entry_patterns = true;
-        for include in includes {
-            result
-                .entry_patterns
-                .push(PathRule::from_extglob(&include).with_excluded_extglobs(&excludes));
-        }
-
-        // Jasmine resolves `requires` and `loader` from the working directory,
-        // not from the config file.
-        let mut modules =
-            config_parser::extract_config_string_or_array(source, config_path, &["requires"]);
-        modules.extend(config_parser::extract_config_string(
-            source,
-            config_path,
-            &["loader"],
-        ));
-        for module in modules {
-            if config_parser::is_package_specifier(&module) {
+            // The config lists every spec and helper file, so the static
+            // defaults do not apply.
+            result.replace_entry_patterns = true;
+            result.accumulate_config_entry_patterns = true;
+            for include in includes {
                 result
-                    .referenced_dependencies
-                    .push(crate::resolve::extract_package_name(&module));
-            } else {
-                result.setup_files.push(config_parser::lexical_normalize(
-                    &root.join(config_parser::path_from_config_string(&module)),
-                ));
+                    .entry_patterns
+                    .push(PathRule::from_extglob(&include).with_excluded_extglobs(&excludes));
             }
-        }
-        result
+
+            // Jasmine resolves `requires` and `loader` from the working directory,
+            // not from the config file.
+            let mut modules = ast.string_or_array(&["requires"]);
+            modules.extend(ast.string(&["loader"]));
+            for module in modules {
+                if config_parser::is_package_specifier(&module) {
+                    result
+                        .referenced_dependencies
+                        .push(crate::resolve::extract_package_name(&module));
+                } else {
+                    result.setup_files.push(config_parser::lexical_normalize(
+                        &root.join(config_parser::path_from_config_string(&module)),
+                    ));
+                }
+            }
+            result
+        })
     }
 }
 

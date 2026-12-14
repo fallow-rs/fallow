@@ -131,8 +131,15 @@ pub(super) fn resolve_serverless_config(
     let references = if is_yaml_config(config_path) {
         yaml_references(config_path, source, root)
     } else {
-        super::add_import_referenced_dependencies(&mut result, source, config_path);
-        script_references(config_path, source)
+        config_parser::with_config_ast(source, config_path, |ast| {
+            for import in ast.imports() {
+                result
+                    .referenced_dependencies
+                    .push(crate::resolve::extract_package_name(&import));
+            }
+            script_references(ast)
+        })
+        .unwrap_or_default()
     };
     references.apply(config_path, root, &mut result);
     result
@@ -258,29 +265,16 @@ fn credit_plugin(plugin: &str, config_path: &Path, root: &Path, result: &mut Plu
 ///
 /// The reader takes static values only. A `${file(...)}` variable in a script
 /// config is not resolved.
-fn script_references(config_path: &Path, source: &str) -> References {
+fn script_references(ast: &config_parser::ParsedConfigAst<'_, '_>) -> References {
     let mut injects = Vec::new();
     let mut uses_esbuild = false;
     for section in ["custom", "build"] {
-        injects.extend(config_parser::extract_config_string_or_array(
-            source,
-            config_path,
-            &[section, "esbuild", "inject"],
-        ));
-        uses_esbuild |= config_parser::extract_config_truthy_bool_or_object(
-            source,
-            config_path,
-            &[section, "esbuild"],
-        );
+        injects.extend(ast.string_or_array(&[section, "esbuild", "inject"]));
+        uses_esbuild |= ast.truthy_bool_or_object(&[section, "esbuild"]);
     }
     References {
-        handlers: config_parser::extract_config_object_nested_strings(
-            source,
-            config_path,
-            &["functions"],
-            &["handler"],
-        ),
-        plugins: config_parser::extract_config_string_array(source, config_path, &["plugins"]),
+        handlers: ast.object_nested_strings(&["functions"], &["handler"]),
+        plugins: ast.string_array(&["plugins"]),
         injects,
         uses_esbuild,
     }

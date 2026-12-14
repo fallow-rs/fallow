@@ -30,44 +30,46 @@ define_plugin! {
     always_used: ALWAYS_USED,
     tooling_dependencies: TOOLING_DEPENDENCIES,
     resolve_config(config_path, source, _root) {
-        let mut result = PluginResult::default();
+        config_parser::with_config_ast(source, config_path, |ast| {
+            let mut result = PluginResult::default();
 
-        for specifier in config_parser::extract_imports_and_requires(source, config_path) {
-            result
-                .referenced_dependencies
-                .push(crate::resolve::extract_package_name(&specifier));
-        }
+            for specifier in ast.imports_and_requires() {
+                result
+                    .referenced_dependencies
+                    .push(crate::resolve::extract_package_name(&specifier));
+            }
 
-        for key in ["plugins", "appendPlugins"] {
-            for plugin in config_parser::extract_config_shallow_strings(source, config_path, key) {
-                if is_explicit_package_name(&plugin) {
-                    result
-                        .referenced_dependencies
-                        .push(crate::resolve::extract_package_name(&plugin));
+            for key in ["plugins", "appendPlugins"] {
+                for plugin in ast.shallow_strings(key) {
+                    if is_explicit_package_name(&plugin) {
+                        result
+                            .referenced_dependencies
+                            .push(crate::resolve::extract_package_name(&plugin));
+                    }
                 }
             }
-        }
 
-        for checker in config_parser::extract_config_shallow_strings(source, config_path, "checkers") {
-            if checker == "typescript" {
-                result
-                    .referenced_dependencies
-                    .push("@stryker-mutator/typescript-checker".to_string());
-            } else if is_explicit_package_name(&checker) {
-                result
-                    .referenced_dependencies
-                    .push(crate::resolve::extract_package_name(&checker));
+            for checker in ast.shallow_strings("checkers") {
+                if checker == "typescript" {
+                    result
+                        .referenced_dependencies
+                        .push("@stryker-mutator/typescript-checker".to_string());
+                } else if is_explicit_package_name(&checker) {
+                    result
+                        .referenced_dependencies
+                        .push(crate::resolve::extract_package_name(&checker));
+                }
             }
-        }
 
-        if let Some(test_runner) =
-            config_parser::extract_config_string(source, config_path, &["testRunner"])
-            && let Some(dep) = runner_package_for(&test_runner)
-        {
-            result.referenced_dependencies.push(dep.to_string());
-        }
+            if let Some(test_runner) = ast.string(&["testRunner"])
+                && let Some(dep) = runner_package_for(&test_runner)
+            {
+                result.referenced_dependencies.push(dep.to_string());
+            }
 
-        result
+            result
+        })
+        .unwrap_or_default()
     }
 }
 

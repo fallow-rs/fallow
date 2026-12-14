@@ -31,49 +31,51 @@ define_plugin! {
     tooling_dependencies: TOOLING_DEPENDENCIES,
     package_json_config_key: "babel",
     resolve_config(config_path, source, _root) {
-        let mut result = PluginResult::default();
-
         let is_json = config_path.extension().is_some_and(|ext| ext == "json")
             || config_path
                 .file_name()
                 .is_some_and(|name| name == ".babelrc");
         let (parse_source, parse_path_buf) = if is_json {
-            (config_parser::wrap_json_as_expression(source), config_path.with_extension("js"))
+            (
+                config_parser::wrap_json_as_expression(source),
+                config_path.with_extension("js"),
+            )
         } else {
             (source.to_string(), config_path.to_path_buf())
         };
         let parse_path: &std::path::Path = &parse_path_buf;
 
-        let imports = config_parser::extract_imports(&parse_source, parse_path);
-        for imp in &imports {
-            let dep = crate::resolve::extract_package_name(imp);
-            result.referenced_dependencies.push(dep);
-        }
+        config_parser::with_config_ast(&parse_source, parse_path, |ast| {
+            let mut result = PluginResult::default();
 
-        let presets =
-            config_parser::extract_config_shallow_strings(&parse_source, parse_path, "presets");
-        for preset in &presets {
+            let imports = ast.imports();
+            for imp in &imports {
+                let dep = crate::resolve::extract_package_name(imp);
+                result.referenced_dependencies.push(dep);
+            }
+
+            let presets = ast.shallow_strings("presets");
+            for preset in &presets {
+                result
+                    .referenced_dependencies
+                    .extend(resolve_babel_preset_name(preset));
+            }
+
+            let plugins = ast.shallow_strings("plugins");
+            for plugin in &plugins {
+                result
+                    .referenced_dependencies
+                    .extend(resolve_babel_plugin_name(plugin));
+            }
+
+            if let Some(extends) = ast.string(&["extends"]) {
+                let dep = crate::resolve::extract_package_name(&extends);
+                result.referenced_dependencies.push(dep);
+            }
+
             result
-                .referenced_dependencies
-                .extend(resolve_babel_preset_name(preset));
-        }
-
-        let plugins =
-            config_parser::extract_config_shallow_strings(&parse_source, parse_path, "plugins");
-        for plugin in &plugins {
-            result
-                .referenced_dependencies
-                .extend(resolve_babel_plugin_name(plugin));
-        }
-
-        if let Some(extends) =
-            config_parser::extract_config_string(&parse_source, parse_path, &["extends"])
-        {
-            let dep = crate::resolve::extract_package_name(&extends);
-            result.referenced_dependencies.push(dep);
-        }
-
-        result
+        })
+        .unwrap_or_default()
     }
 }
 

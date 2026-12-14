@@ -93,10 +93,9 @@ enum SectionEntries {
 /// Classify the entry declaration of each Node section, or `None` when the
 /// config has no statically readable config object.
 fn classify_node_sections(
-    source: &str,
-    config_path: &std::path::Path,
+    ast: &config_parser::ParsedConfigAst<'_, '_>,
 ) -> Option<Vec<(&'static str, SectionEntries)>> {
-    config_parser::extract_from_source(source, config_path, |program| {
+    ast.read(|program| {
         let config = config_parser::find_config_object(program)?;
         Some(
             NODE_SECTIONS
@@ -108,10 +107,9 @@ fn classify_node_sections(
 }
 
 fn classify_renderer_section(
-    source: &str,
-    config_path: &std::path::Path,
+    ast: &config_parser::ParsedConfigAst<'_, '_>,
 ) -> Option<SectionEntries> {
-    config_parser::extract_from_source(source, config_path, |program| {
+    ast.read(|program| {
         config_parser::find_config_object(program)
             .map(|config| classify_section_object(config, "renderer"))
     })
@@ -211,18 +209,18 @@ fn push_config_entries(
 /// for the section when its declaration cannot be read.
 fn push_node_section_entries(
     result: &mut PluginResult,
-    source: &str,
-    config_path: &std::path::Path,
+    ast: &config_parser::ParsedConfigAst<'_, '_>,
     root: &std::path::Path,
     section: &str,
     kind: &SectionEntries,
 ) {
+    let config_path = ast.path;
     let declared = SECTION_ENTRY_PATHS
         .iter()
         .flat_map(|path| {
             let mut full = vec![section];
             full.extend_from_slice(path);
-            config_parser::extract_config_string_or_array(source, config_path, &full)
+            ast.string_or_array(&full)
         })
         .collect::<Vec<_>>();
     if push_config_entries(result, declared, config_path, root) {
@@ -289,48 +287,58 @@ define_plugin! {
         if is_forge_config(config_path) {
             return resolve_forge_config(config_path, source, root);
         }
-        let mut result = PluginResult::default();
+        config_parser::with_config_ast(source, config_path, |ast| {
+            let mut result = PluginResult::default();
 
-        // A config with a main or preload section names the Node entries that
-        // electron-vite builds, so they replace the broad static globs. A config
-        // that cannot be read, or that has neither section, keeps the globs.
-        let node_sections = classify_node_sections(source, config_path).filter(|sections| {
-            sections.iter().any(|(_, kind)| *kind != SectionEntries::Absent)
-        });
-        if let Some(node_sections) = &node_sections {
-            result.replace_entry_patterns = true;
-            for (section, kind) in node_sections {
-                push_node_section_entries(&mut result, source, config_path, root, section, kind);
+            // A config with a main or preload section names the Node entries that
+            // electron-vite builds, so they replace the broad static globs. A config
+            // that cannot be read, or that has neither section, keeps the globs.
+            let node_sections = classify_node_sections(ast).filter(|sections| {
+                sections
+                    .iter()
+                    .any(|(_, kind)| *kind != SectionEntries::Absent)
+            });
+            if let Some(node_sections) = &node_sections {
+                result.replace_entry_patterns = true;
+                for (section, kind) in node_sections {
+                    push_node_section_entries(&mut result, ast, root, section, kind);
+                }
             }
-        }
 
-        let input_sections: &[&str] = if node_sections.is_some() { &["renderer"] } else { VITE_SECTIONS };
-        for &section in input_sections {
-            for options_key in super::vite::BUNDLER_OPTIONS_KEYS {
-                let inputs = config_parser::extract_config_string_or_array(
-                    source,
+            let input_sections: &[&str] = if node_sections.is_some() {
+                &["renderer"]
+            } else {
+                VITE_SECTIONS
+            };
+            for &section in input_sections {
+                for options_key in super::vite::BUNDLER_OPTIONS_KEYS {
+                    let inputs = ast.string_or_array(&[section, "build", options_key, "input"]);
+                    push_config_entries(&mut result, inputs, config_path, root);
+                }
+            }
+            if classify_renderer_section(ast) == Some(SectionEntries::Default) {
+                push_config_entries(
+                    &mut result,
+                    vec![RENDERER_DEFAULT_ENTRY.to_string()],
                     config_path,
-                    &[section, "build", options_key, "input"],
+                    root,
                 );
-                push_config_entries(&mut result, inputs, config_path, root);
             }
-        }
-        if classify_renderer_section(source, config_path) == Some(SectionEntries::Default) {
-            push_config_entries(
-                &mut result,
-                vec![RENDERER_DEFAULT_ENTRY.to_string()],
-                config_path,
-                root,
-            );
-        }
 
-        result.referenced_dependencies.extend(super::react_compiler::extract_dependencies(
-            source,
-            config_path,
-            &[&["main", "plugins"], &["preload", "plugins"], &["renderer", "plugins"]],
-        ));
+            result
+                .referenced_dependencies
+                .extend(super::react_compiler::dependencies(
+                    ast,
+                    &[
+                        &["main", "plugins"],
+                        &["preload", "plugins"],
+                        &["renderer", "plugins"],
+                    ],
+                ));
 
-        result
+            result
+        })
+        .unwrap_or_default()
     },
 }
 

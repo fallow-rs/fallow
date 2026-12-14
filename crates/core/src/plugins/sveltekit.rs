@@ -204,53 +204,52 @@ impl Plugin for SvelteKitPlugin {
     }
 
     fn resolve_config(&self, config_path: &Path, source: &str, root: &Path) -> PluginResult {
-        let mut result = PluginResult::default();
+        config_parser::with_config_ast(source, config_path, |ast| {
+            let mut result = PluginResult::default();
 
-        let imports = config_parser::extract_imports(source, config_path);
-        for imp in &imports {
-            let dep = crate::resolve::extract_package_name(imp);
-            result.referenced_dependencies.push(dep);
-        }
-
-        // `kit.files.lib` moves the directory that `$lib` names. An explicit
-        // `kit.alias` entry for `$lib` comes later and wins.
-        if let Some(lib) =
-            config_parser::extract_config_string(source, config_path, &["kit", "files", "lib"])
-            && let Some(normalized) = config_parser::normalize_config_path(&lib, config_path, root)
-        {
-            result
-                .path_aliases
-                .push(("$lib/".to_string(), normalized.clone()));
-            result.path_aliases.push(("$lib".to_string(), normalized));
-        }
-
-        for (find, replacement) in
-            config_parser::extract_config_path_aliases(source, config_path, &["kit", "alias"])
-        {
-            if let Some(normalized) =
-                config_parser::normalize_config_path(&replacement, config_path, root)
-            {
-                result.path_aliases.push((find, normalized));
+            let imports = ast.imports();
+            for imp in &imports {
+                let dep = crate::resolve::extract_package_name(imp);
+                result.referenced_dependencies.push(dep);
             }
-        }
 
-        let require_deps =
-            config_parser::extract_config_require_strings(source, config_path, "adapter");
-        for dep in &require_deps {
+            // `kit.files.lib` moves the directory that `$lib` names. An explicit
+            // `kit.alias` entry for `$lib` comes later and wins.
+            if let Some(lib) = ast.string(&["kit", "files", "lib"])
+                && let Some(normalized) =
+                    config_parser::normalize_config_path(&lib, config_path, root)
+            {
+                result
+                    .path_aliases
+                    .push(("$lib/".to_string(), normalized.clone()));
+                result.path_aliases.push(("$lib".to_string(), normalized));
+            }
+
+            for (find, replacement) in ast.path_aliases(&["kit", "alias"]) {
+                if let Some(normalized) =
+                    config_parser::normalize_config_path(&replacement, config_path, root)
+                {
+                    result.path_aliases.push((find, normalized));
+                }
+            }
+
+            let require_deps = ast.require_strings("adapter");
+            for dep in &require_deps {
+                result
+                    .referenced_dependencies
+                    .push(crate::resolve::extract_package_name(dep));
+            }
+
+            let preprocess_deps = ast.require_strings("preprocess");
+            for dep in &preprocess_deps {
+                result
+                    .referenced_dependencies
+                    .push(crate::resolve::extract_package_name(dep));
+            }
+
             result
-                .referenced_dependencies
-                .push(crate::resolve::extract_package_name(dep));
-        }
-
-        let preprocess_deps =
-            config_parser::extract_config_require_strings(source, config_path, "preprocess");
-        for dep in &preprocess_deps {
-            result
-                .referenced_dependencies
-                .push(crate::resolve::extract_package_name(dep));
-        }
-
-        result
+        })
+        .unwrap_or_default()
     }
 }
 

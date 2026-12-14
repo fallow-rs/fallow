@@ -161,15 +161,23 @@ fn is_local_rc_path(spec: &str) -> bool {
 
 /// Collect string entries from an rc array field, supporting both the plain
 /// string form and the `{ file: "..." }` object form used by v5.
-fn rc_path_entries(source: &str, config_path: &Path, key: &str) -> Vec<String> {
-    let mut entries = config_parser::extract_config_string_array(source, config_path, &[key]);
-    entries.extend(config_parser::extract_config_array_object_strings(
-        source,
-        config_path,
-        &[key],
-        "file",
-    ));
+fn rc_path_entries(ast: &config_parser::ParsedConfigAst<'_, '_>, key: &str) -> Vec<String> {
+    let mut entries = ast.string_array(&[key]);
+    entries.extend(ast.array_object_strings(&[key], "file"));
     entries
+}
+
+fn credit_v5_entry(entry: &str, result: &mut PluginResult) {
+    if is_local_rc_path(entry) {
+        for glob in local_path_to_entry_patterns(entry) {
+            result.entry_patterns.push(PathRule::new(glob));
+        }
+    } else {
+        let pkg = crate::resolve::extract_package_name(entry);
+        if !pkg.is_empty() {
+            result.referenced_dependencies.push(pkg);
+        }
+    }
 }
 
 /// Apply `.adonisrc.json` entries to the plugin result.
@@ -190,57 +198,44 @@ fn rc_path_entries(source: &str, config_path: &Path, key: &str) -> Vec<String> {
 ///   `always_used_files` so they aren't flagged as orphans.
 /// - `types`: extra `.ts` declaration files loaded at boot.
 fn resolve_v5_adonisrc(config_path: &Path, source: &str) -> PluginResult {
-    let mut result = PluginResult::default();
+    config_parser::with_config_ast(source, config_path, |ast| {
+        let mut result = PluginResult::default();
 
-    for key in V5_PATH_ARRAY_KEYS {
-        for entry in rc_path_entries(source, config_path, key) {
-            if is_local_rc_path(&entry) {
-                for glob in local_path_to_entry_patterns(&entry) {
-                    result.entry_patterns.push(PathRule::new(glob));
-                }
-            } else {
-                let pkg = crate::resolve::extract_package_name(&entry);
-                if !pkg.is_empty() {
-                    result.referenced_dependencies.push(pkg);
-                }
+        for key in V5_PATH_ARRAY_KEYS {
+            for entry in rc_path_entries(ast, key) {
+                credit_v5_entry(&entry, &mut result);
             }
         }
-    }
 
-    for (find, replacement) in
-        config_parser::extract_config_aliases(source, config_path, &["aliases"])
-    {
-        let prefix = if find.ends_with('/') {
-            find
-        } else {
-            format!("{find}/")
-        };
-        let stripped = replacement.trim_start_matches("./").trim_end_matches('/');
-        let target = if stripped.is_empty() {
-            String::from("./")
-        } else {
-            format!("{stripped}/")
-        };
-        result.path_aliases.push((prefix, target));
-    }
-
-    for pattern in config_parser::extract_config_array_object_strings(
-        source,
-        config_path,
-        &["metaFiles"],
-        "pattern",
-    ) {
-        result.always_used_files.push(pattern);
-    }
-
-    for raw in config_parser::extract_config_string_array(source, config_path, &["types"]) {
-        let normalized = raw.trim_start_matches("./").to_string();
-        if !normalized.is_empty() {
-            result.always_used_files.push(normalized);
+        for (find, replacement, _) in ast.aliases_kinded(&["aliases"]) {
+            let prefix = if find.ends_with('/') {
+                find
+            } else {
+                format!("{find}/")
+            };
+            let stripped = replacement.trim_start_matches("./").trim_end_matches('/');
+            let target = if stripped.is_empty() {
+                String::from("./")
+            } else {
+                format!("{stripped}/")
+            };
+            result.path_aliases.push((prefix, target));
         }
-    }
 
-    result
+        for pattern in ast.array_object_strings(&["metaFiles"], "pattern") {
+            result.always_used_files.push(pattern);
+        }
+
+        for raw in ast.string_array(&["types"]) {
+            let normalized = raw.trim_start_matches("./").to_string();
+            if !normalized.is_empty() {
+                result.always_used_files.push(normalized);
+            }
+        }
+
+        result
+    })
+    .unwrap_or_default()
 }
 
 /// Top-level keys in `adonisrc.ts` whose array elements register modules via
@@ -297,54 +292,48 @@ const V6_LAZY_IMPORT_NESTED_ARRAY_PATHS: &[&[&str]] = &[
 ///   whatever mapping the project actually uses without us hardcoding
 ///   conventional layouts that may diverge.
 fn resolve_v6_adonisrc(config_path: &Path, source: &str, root: &Path) -> PluginResult {
-    let mut result = PluginResult::default();
+    config_parser::with_config_or_empty(source, config_path, |ast| {
+        let mut result = PluginResult::default();
 
-    for key in V6_LAZY_IMPORT_ARRAY_KEYS {
-        for spec in config_parser::extract_lazy_imports_in_array(source, config_path, &[key]) {
-            classify_v6_specifier(&spec, &mut result);
-        }
-    }
-
-    for path in V6_LAZY_IMPORT_NESTED_ARRAY_PATHS {
-        for spec in config_parser::extract_lazy_imports_in_array(source, config_path, path) {
-            classify_v6_specifier(&spec, &mut result);
-        }
-    }
-
-    let directory_keys =
-        config_parser::extract_config_object_keys(source, config_path, &["directories"]);
-    for key in &directory_keys {
-        let Some(dir_path) =
-            config_parser::extract_config_string(source, config_path, &["directories", key])
-        else {
-            continue;
-        };
-        let trimmed = dir_path.trim_start_matches("./").trim_end_matches('/');
-        if !trimmed.is_empty() {
-            result
-                .entry_patterns
-                .push(PathRule::new(format!("{trimmed}/**/*.{{ts,js}}")));
-        }
-    }
-
-    for pattern in config_parser::extract_config_array_object_strings(
-        source,
-        config_path,
-        &["metaFiles"],
-        "pattern",
-    ) {
-        result.always_used_files.push(pattern);
-    }
-
-    if let Some(pairs) = read_subpath_imports(root) {
-        for (find, replacement) in pairs {
-            if let Some(alias) = subpath_import_to_path_alias(&find, &replacement) {
-                result.path_aliases.push(alias);
+        for key in V6_LAZY_IMPORT_ARRAY_KEYS {
+            for spec in ast.lazy_imports_in_array(&[key]) {
+                classify_v6_specifier(&spec, &mut result);
             }
         }
-    }
 
-    result
+        for path in V6_LAZY_IMPORT_NESTED_ARRAY_PATHS {
+            for spec in ast.lazy_imports_in_array(path) {
+                classify_v6_specifier(&spec, &mut result);
+            }
+        }
+
+        let directory_keys = ast.object_keys(&["directories"]);
+        for key in &directory_keys {
+            let Some(dir_path) = ast.string(&["directories", key]) else {
+                continue;
+            };
+            let trimmed = dir_path.trim_start_matches("./").trim_end_matches('/');
+            if !trimmed.is_empty() {
+                result
+                    .entry_patterns
+                    .push(PathRule::new(format!("{trimmed}/**/*.{{ts,js}}")));
+            }
+        }
+
+        for pattern in ast.array_object_strings(&["metaFiles"], "pattern") {
+            result.always_used_files.push(pattern);
+        }
+
+        if let Some(pairs) = read_subpath_imports(root) {
+            for (find, replacement) in pairs {
+                if let Some(alias) = subpath_import_to_path_alias(&find, &replacement) {
+                    result.path_aliases.push(alias);
+                }
+            }
+        }
+
+        result
+    })
 }
 
 /// Route a single v6 lazy-import specifier to the correct result bucket.
