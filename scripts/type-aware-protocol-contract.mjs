@@ -46,7 +46,8 @@ const methodOf = (pin) => pin.hash_method ?? 1;
  * - `module`: a whole JavaScript module of the companion, without comments.
  * - `serde`: every item with a serde derive in a Rust file, without comments
  *   and without the test module. `exclude` names public API items that never
- *   cross the wire.
+ *   cross the wire. `typeSources` lists the request types that form part of
+ *   this module's contract, in wire order before the request itself.
  */
 const CONTRACT_SOURCES = [
   { path: MANIFEST_PATH, kind: "json" },
@@ -61,7 +62,11 @@ const CONTRACT_SOURCES = [
   { path: "crates/api/src/type_aware/transport/session.rs", kind: "serde" },
   { path: "crates/api/src/type_aware/client/mod.rs", kind: "serde" },
   { path: "crates/api/src/type_aware/client/call_evidence.rs", kind: "serde" },
-  { path: "crates/api/src/type_aware/mutant_typecheck.rs", kind: "serde" },
+  {
+    path: "crates/api/src/type_aware/mutant_typecheck.rs",
+    kind: "serde",
+    typeSources: ["crates/mutation-runner/src/type_aware.rs"],
+  },
 ];
 
 /** Shared type files. Their serde items count when a contract item uses them,
@@ -220,7 +225,10 @@ const sourceText = (root, source) => {
   if (source.kind === "module") {
     return { text: normalizeSpace(stripComments(text, "js")), items: [] };
   }
-  const items = serdeItems(text).filter((item) => !(source.exclude ?? []).includes(item.name));
+  const types = (source.typeSources ?? []).flatMap((path) => serdeItems(readSource(root, path)));
+  const items = [...types, ...serdeItems(text)].filter(
+    (item) => !(source.exclude ?? []).includes(item.name),
+  );
   return { text: items.map((item) => item.text).join("\n"), items };
 };
 

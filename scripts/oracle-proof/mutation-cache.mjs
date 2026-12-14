@@ -1,4 +1,4 @@
-// The result cache oracle of crates/api/src/mutation/cache_model, ported
+// The result cache oracle of crates/mutation-runner/src/mutation/cache_model, ported
 // onto commits from before it existed.
 
 import { cpSync, existsSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
@@ -17,7 +17,9 @@ const MODULE_LINE = "#[cfg(all(test, unix))]\nmod cache_model;\n";
  */
 const port = (tree, source) => {
   const notes = [`copied ${TESTS} from the source checkout`];
-  cpSync(join(source, TESTS), join(tree, TESTS), { recursive: true });
+  cpSync(join(source, "crates/mutation-runner/src/mutation/cache_model"), join(tree, TESTS), {
+    recursive: true,
+  });
   const modPath = join(tree, MUTATION_MOD);
   const text = readFileSync(modPath, "utf8");
   if (!/^mod cache_model;$/m.test(text)) {

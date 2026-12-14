@@ -8,8 +8,8 @@ use std::process::ExitCode;
 use clap::Subcommand;
 use fallow_api::{
     AnalysisOptions, SimilarCodeCandidateSnapshot, SimilarCodeInspectOptions, SimilarCodeOptions,
-    check_similar_code_review_runtime, inspect_similar_code, parse_similar_code_candidate_snapshot,
-    review_similar_code, run_similar_code, select_similar_code_candidate_snapshot,
+    inspect_similar_code, parse_similar_code_candidate_snapshot, review_similar_code,
+    run_similar_code, select_similar_code_candidate_snapshot,
 };
 use fallow_config::OutputFormat;
 use fallow_output::{
@@ -475,13 +475,22 @@ fn run_review(
             );
         }
     };
-    let reviewed =
-        review_similar_code(&candidate_json, &verdict_json, require_all).map(|mut review| {
-            if let Some(analysis) = runtime_check {
-                check_similar_code_review_runtime(&mut review, analysis);
-            }
-            review
-        });
+    #[cfg(not(feature = "mutation"))]
+    if runtime_check.is_some() {
+        return crate::error::emit_input_error_with_style(
+            "--check-runtime requires a build with --features mutation",
+            output,
+            json_style,
+        );
+    }
+    let reviewed = review_similar_code(&candidate_json, &verdict_json, require_all);
+    #[cfg(feature = "mutation")]
+    let reviewed = reviewed.map(|mut review| {
+        if let Some(analysis) = runtime_check {
+            fallow_api::check_similar_code_review_runtime(&mut review, analysis);
+        }
+        review
+    });
     match reviewed {
         Ok(review) => emit_review(review, output, json_style),
         Err(error) => failure(

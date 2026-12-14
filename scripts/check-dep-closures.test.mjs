@@ -61,6 +61,30 @@ test("default consumers exclude schema derives and minimal roots exclude transpo
   ]);
 });
 
+test("the minimal CLI allows Ed25519 for Wire v1 and excludes ring and ML-DSA", () => {
+  const tree = treeWith(
+    { "fallow-process": "ed25519-dalek v3.0.0" },
+    { "fallow-cli": "ed25519-dalek v3.0.0\nring v0.17.14\nml-dsa v0.1.0" },
+  );
+  assert.deepEqual(checkClosures(tree), [
+    "fallow-process depends on ed25519-dalek",
+    "fallow-cli --no-default-features depends on ring",
+    "fallow-cli --no-default-features depends on ml-dsa",
+  ]);
+});
+
+test("minimal CLI builds exclude mutation and the AST mutator stays independent", () => {
+  const tree = treeWith(
+    { "fallow-mutation": "fallow-config v1.0.0" },
+    { "fallow-cli": "fallow-mutation v1.0.0\nfallow-mutation-runner v1.0.0" },
+  );
+  assert.deepEqual(checkClosures(tree), [
+    "fallow-mutation depends on fallow-config",
+    "fallow-cli --no-default-features depends on fallow-mutation",
+    "fallow-cli --no-default-features depends on fallow-mutation-runner",
+  ]);
+});
+
 test("a successful dev-only inverse query supplies no package evidence", () => {
   const inverse = { status: 0, stdout: "", stderr: "warning: nothing to print.\n" };
   assert.deepEqual(packageNames(inverse.stdout), []);

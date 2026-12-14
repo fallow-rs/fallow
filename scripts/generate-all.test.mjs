@@ -100,7 +100,7 @@ const withStagingRoot = async (body) => {
 
 const readRepoJson = (path) => JSON.parse(readFileSync(join(REPO_ROOT, path), "utf8"));
 
-const MUTATION_RUNNER_MANIFEST = "crates/api/mutation-runner-protocol.json";
+const MUTATION_RUNNER_MANIFEST = "crates/mutation-runner/mutation-runner-protocol.json";
 const RUNNER_PROTOCOL_FILE = "generated-protocol.mjs";
 
 test("parseArgs reads the check and help flags", () => {

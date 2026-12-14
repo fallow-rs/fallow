@@ -21,7 +21,6 @@
 //!   findings.
 
 mod base_files;
-mod base_ref;
 mod clone_regions;
 mod manifests;
 mod outcome;
@@ -45,11 +44,11 @@ pub use base_files::{
     BaseFileReader, BaseRead, InMemoryBaseFiles, can_reuse_current_as_base, export_names_at_base,
     inspect_base_files_for_in_memory, is_git_ancestor, is_in_memory_base_path_candidate,
 };
-pub use base_ref::{
+pub use clone_regions::{CloneChange, CloneRegion, CloneRegions, edits_base_clone};
+pub use fallow_engine::programmatic::audit_base::{
     AuditBaseError, AuditBaseOrigin, audit_base_override, parse_audit_base_override,
     resolve_audit_base, resolve_audit_base_decided,
 };
-pub use clone_regions::{CloneChange, CloneRegion, CloneRegions, edits_base_clone};
 pub use manifests::{AuditManifestDeltas, ManifestReadInput};
 pub use outcome::{
     ComparisonOutcome, DupeBase, DupeDemotionDiffSource, RunChange, SharedDiff, VerdictPolicy,

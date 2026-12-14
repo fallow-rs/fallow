@@ -6,7 +6,7 @@ use fallow_engine::repo_refs::ResolvedAuditBase;
 
 use super::ProgrammaticResult;
 use crate::audit_run::{AuditBaseError, AuditBaseOrigin};
-use crate::run::{NamedAuditBase, ProgrammaticEntry, RouteSettings};
+use crate::run::{ProgrammaticEntry, RouteSettings, named_audit_base};
 use crate::{AuditOptions, ProgrammaticError};
 
 /// Resolve the base ref of `options`: the base that the caller names, then
@@ -29,7 +29,7 @@ pub(super) fn resolve_audit_base_ref(
         },
         RouteSettings {
             include_entry_exports: options.include_entry_exports,
-            audit_base: NamedAuditBase::of(options),
+            audit_base: named_audit_base(options),
         },
     );
     let decision = fallow_engine::resolved_run::decide_audit_base(&inputs);

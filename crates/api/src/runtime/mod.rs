@@ -25,28 +25,9 @@ mod dead_code_baseline;
 mod decision_surface;
 mod duplication;
 mod feature_flags;
+#[cfg(feature = "mutation")]
 mod mutation;
-mod mutation_after_run;
-mod mutation_authored;
-mod mutation_cache;
-mod mutation_claims;
-mod mutation_divergence;
-mod mutation_laws;
-mod mutation_observe;
-mod mutation_reach;
-mod mutation_record;
-mod mutation_replay;
-mod mutation_runner_options;
-mod mutation_scope;
-mod mutation_test_run;
-mod mutation_test_run_facts;
-mod mutation_test_run_read;
-mod mutation_test_sides;
-mod mutation_verify_tests;
-mod mutation_witness;
-mod mutation_workers;
 mod similar_code;
-mod similar_code_runtime;
 mod trace;
 mod type_aware_config;
 
@@ -75,20 +56,19 @@ pub use dead_code::{
 };
 pub use decision_surface::run_decision_surface;
 pub use duplication::run_duplication;
-pub use feature_flags::run_feature_flags;
-pub use mutation::{plan_mutation, run_mutation, run_mutation_with_progress};
-pub use mutation_claims::validate_mutation_claims;
-pub use mutation_laws::validate_mutation_laws;
-pub use mutation_replay::replay_mutation;
-pub use mutation_test_run::{
-    MutationTestRunPreparation, TEST_RUN_PLAN_ENV, prepare_mutation_test_run,
+#[cfg(feature = "mutation")]
+pub use fallow_mutation_runner::{
+    MutationTestRunPreparation, TEST_RUN_PLAN_ENV, check_similar_code_review_runtime,
+    plan_mutation, prepare_mutation_test_run, replay_mutation, validate_mutation_claims,
+    validate_mutation_laws, verify_mutation_tests,
 };
-pub use mutation_verify_tests::verify_mutation_tests;
+pub use feature_flags::run_feature_flags;
+#[cfg(feature = "mutation")]
+pub use mutation::{run_mutation, run_mutation_with_progress};
 pub use similar_code::{
     inspect_similar_code, parse_similar_code_candidate_snapshot, review_similar_code,
     run_similar_code, select_similar_code_candidate_snapshot,
 };
-pub use similar_code_runtime::check_similar_code_review_runtime;
 pub use trace::{
     TraceCloneBenchmarkResult, benchmark_trace_clone_compact_json,
     benchmark_trace_graph_family_compact_json, run_trace_clone, run_trace_dependency,
@@ -664,9 +644,5 @@ pub fn run_health_with_runner(
 
 #[cfg(test)]
 mod cancellation_tests;
-#[cfg(all(test, unix))]
-mod mutation_cache_tests;
-#[cfg(test)]
-mod mutation_data_key_tests;
 #[cfg(test)]
 mod tests;

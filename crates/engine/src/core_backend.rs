@@ -681,16 +681,19 @@ pub fn bun_preload_files(root: &Path) -> Vec<PathBuf> {
 }
 
 /// Extract Vitest `globalSetup` paths from a config source file.
+#[cfg(feature = "mutation")]
 pub fn vitest_global_setup_files(source: &str, config_path: &Path, run_dir: &Path) -> Vec<PathBuf> {
     fallow_core::plugins::PluginRegistry::vitest_global_setup_files(source, config_path, run_dir)
 }
 
 /// Extract Vitest `setupFiles` paths from a config source file.
+#[cfg(feature = "mutation")]
 pub fn vitest_setup_files(source: &str, config_path: &Path, run_dir: &Path) -> Vec<PathBuf> {
     fallow_core::plugins::PluginRegistry::vitest_setup_files(source, config_path, run_dir)
 }
 
 /// Extract non-default Vite `.env*` file paths from a config source file.
+#[cfg(feature = "mutation")]
 pub fn vitest_env_files(source: &str, config_path: &Path, run_dir: &Path) -> Vec<PathBuf> {
     fallow_core::plugins::PluginRegistry::vitest_env_files(source, config_path, run_dir)
 }

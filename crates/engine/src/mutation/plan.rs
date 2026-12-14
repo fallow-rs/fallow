@@ -1464,7 +1464,7 @@ fn database_files(graph: &ModuleGraph) -> FxHashSet<FileId> {
         .package_usage
         .iter()
         .filter(|(package, _)| {
-            super::DATABASE_PACKAGES
+            crate::runner_entry::DATABASE_PACKAGES
                 .iter()
                 .any(|database| fallow_security::import_source_matches(package, database))
         })
@@ -1609,7 +1609,7 @@ fn runner_entries(inputs: &MutationPlanInputs<'_>) -> FxHashSet<FileId> {
 /// but `vitest run`, `node --test` and `bun test` do not run them, so they
 /// never cover a mutant and the runner never lists them.
 fn is_runner_test_entry(inputs: &MutationPlanInputs<'_>, entry: FileId) -> bool {
-    super::runner_entry::runner_runs_test_entry(
+    crate::runner_entry::runner_runs_test_entry(
         inputs.graph.as_graph(),
         inputs.root,
         inputs.test_includes,

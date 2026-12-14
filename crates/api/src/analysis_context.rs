@@ -8,9 +8,12 @@ use fallow_config::{ResolvedConfig, WorkspaceInfo};
 use fallow_engine::change_scope::{
     ChangeScope, ChangeScopeOwner, ChangeScopeRequest, PackageBaselineCache,
 };
+use fallow_engine::programmatic::context::{AnalysisContext, resolve_context};
+pub use fallow_engine::programmatic::context::{
+    resolve_analysis_root, validate_analysis_config_path,
+};
 use fallow_engine::workspace_scope::{WorkspaceScope, WorkspaceScopeError, WorkspaceScopeMode};
-use fallow_output::{DiffIndex, MAX_DIFF_BYTES, RequestName, RequestOutcome, RequestOutcomes};
-use fallow_types::path_util::is_absolute_path_any_platform;
+use fallow_output::{DiffIndex, RequestName, RequestOutcome, RequestOutcomes};
 use rustc_hash::FxHashSet;
 
 use crate::{AnalysisOptions, ProgrammaticError};
@@ -78,18 +81,14 @@ pub struct ProgrammaticAnalysisContext {
 pub fn resolve_programmatic_analysis_context(
     options: &AnalysisOptions,
 ) -> ProgrammaticResult<ProgrammaticAnalysisContext> {
-    validate_analysis_option_shape(options)?;
-    let root = resolve_analysis_root(options.root.as_deref())?;
-    validate_analysis_config_path(options.config_path.as_deref())?;
-    let threads = options.threads.unwrap_or_else(default_threads);
-    let pool = fallow_engine::thread_pool::worker_pool_builder(threads)
-        .build()
-        .map_err(|err| {
-            ProgrammaticError::new(format!("failed to build analysis thread pool: {err}"), 2)
-                .with_code("FALLOW_THREAD_POOL_INIT_FAILED")
-                .with_context("analysis.threads")
-        })?;
-    let (diff, diff_request) = resolve_diff(options, &root)?;
+    let AnalysisContext {
+        root,
+        pool,
+        diff,
+        diff_request,
+        ..
+    } = resolve_context(options)?;
+    let threads = pool.current_num_threads();
     let changed_since_request = OnceLock::new();
     let changed_since_files = OnceLock::new();
     let changed_since =
@@ -120,64 +119,6 @@ pub fn resolve_programmatic_analysis_context(
         explain: options.explain,
         cancellation: options.cancellation.clone(),
     })
-}
-
-fn validate_analysis_option_shape(options: &AnalysisOptions) -> ProgrammaticResult<()> {
-    if options.threads == Some(0) {
-        return Err(
-            ProgrammaticError::new("`threads` must be greater than 0", 2)
-                .with_code("FALLOW_INVALID_THREADS")
-                .with_context("analysis.threads"),
-        );
-    }
-    if options.workspace.is_some() && options.changed_workspaces.is_some() {
-        return Err(ProgrammaticError::new(
-            "`workspace` and `changed_workspaces` are mutually exclusive",
-            2,
-        )
-        .with_code("FALLOW_MUTUALLY_EXCLUSIVE_SCOPE")
-        .with_context("analysis.workspace"));
-    }
-    Ok(())
-}
-
-pub fn resolve_analysis_root(root: Option<&Path>) -> ProgrammaticResult<PathBuf> {
-    let given = root.is_some();
-    let root = match root {
-        Some(root) => root.to_path_buf(),
-        None => std::env::current_dir().map_err(|err| {
-            ProgrammaticError::new(
-                format!("failed to resolve current working directory: {err}"),
-                2,
-            )
-            .with_code("FALLOW_CWD_UNAVAILABLE")
-            .with_context("analysis.root")
-        })?,
-    };
-    let validated = if given {
-        fallow_engine::validate::validate_root(&root)
-    } else {
-        fallow_engine::validate::validate_current_dir_root(&root)
-    };
-    validated.map_err(|err| {
-        ProgrammaticError::new(err, 2)
-            .with_code("FALLOW_INVALID_ROOT")
-            .with_context("analysis.root")
-    })
-}
-
-pub fn validate_analysis_config_path(config_path: Option<&Path>) -> ProgrammaticResult<()> {
-    if let Some(config_path) = config_path
-        && !config_path.exists()
-    {
-        return Err(ProgrammaticError::new(
-            format!("config file does not exist: {}", config_path.display()),
-            2,
-        )
-        .with_code("FALLOW_INVALID_CONFIG_PATH")
-        .with_context("analysis.configPath"));
-    }
-    Ok(())
 }
 
 impl ProgrammaticAnalysisContext {
@@ -493,152 +434,6 @@ pub fn cancelled_error_message(message: &str) -> ProgrammaticError {
     ProgrammaticError::new(message, 2)
         .with_code("FALLOW_CANCELLED")
         .with_context("analysis.cancellation")
-}
-
-fn default_threads() -> usize {
-    std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get)
-}
-
-/// Resolve the call's diff from its two sources, which fail differently.
-///
-/// An explicit `diff_file` is the caller's own argument, so a bad file is a
-/// `FALLOW_INVALID_DIFF_FILE` error. An ambient `FALLOW_DIFF_FILE` comes from
-/// the environment the caller inherited, so a bad file stands down: no diff,
-/// full scope, and a `not-applied` outcome with the CLI's reason token and
-/// sentence. A readable patch from either source stands down when its paths
-/// cannot be placed. An explicit source remains authoritative in that case.
-fn resolve_diff(
-    options: &AnalysisOptions,
-    root: &Path,
-) -> ProgrammaticResult<(Option<DiffIndex>, Option<RequestOutcome>)> {
-    if let Some(path) = options.diff_file.as_deref() {
-        let index = load_explicit_diff_file(path, root)?;
-        let label = format!("diffFile {}", path.display());
-        return Ok(
-            match fallow_engine::diff_source::place_diff(
-                index,
-                root,
-                &fallow_engine::diff_source::diff_base_candidates(root),
-                &label,
-            ) {
-                Ok(index) => {
-                    let request = diff_applied(label, &index);
-                    (Some(index), Some(request))
-                }
-                Err(stand_down) => {
-                    let (reason, message) = stand_down.into_parts();
-                    let request = RequestOutcome::not_applied(
-                        RequestName::DiffFilter,
-                        label,
-                        reason,
-                        message,
-                    );
-                    (None, Some(request))
-                }
-            },
-        );
-    }
-    let Some(path) = options.ambient_diff_file.as_deref() else {
-        return Ok((None, None));
-    };
-    Ok(load_ambient_diff_file(path, root))
-}
-
-/// Load and place an ambient diff the way the CLI loads `$FALLOW_DIFF_FILE`,
-/// with the same label, so both routes publish the same outcome object.
-fn load_ambient_diff_file(path: &Path, root: &Path) -> (Option<DiffIndex>, Option<RequestOutcome>) {
-    let abs = if path.is_absolute() {
-        path.to_path_buf()
-    } else {
-        root.join(path)
-    };
-    let label = format!("$FALLOW_DIFF_FILE {}", abs.display());
-    let placed = fallow_engine::diff_source::read_diff_file(&abs, &label).and_then(|text| {
-        fallow_engine::diff_source::place_diff(
-            DiffIndex::from_unified_diff(&text),
-            root,
-            &fallow_engine::diff_source::diff_base_candidates(root),
-            &label,
-        )
-    });
-    match placed {
-        Ok(index) => {
-            let request = diff_applied(label, &index);
-            (Some(index), Some(request))
-        }
-        Err(stand_down) => {
-            let (reason, message) = stand_down.into_parts();
-            let request =
-                RequestOutcome::not_applied(RequestName::DiffFilter, label, reason, message);
-            (None, Some(request))
-        }
-    }
-}
-
-/// An applied diff filter, sized like the CLI's (see
-/// [`DiffIndex::filter_scope_size`]).
-fn diff_applied(label: String, index: &DiffIndex) -> RequestOutcome {
-    RequestOutcome::applied_with_scope_size(
-        RequestName::DiffFilter,
-        label,
-        index.filter_scope_size() as u64,
-    )
-}
-
-fn load_explicit_diff_file(path: &Path, root: &Path) -> ProgrammaticResult<DiffIndex> {
-    if path == Path::new("-") {
-        return Err(ProgrammaticError::new(
-            "`diff_file` does not support stdin; pass a file path",
-            2,
-        )
-        .with_code("FALLOW_INVALID_DIFF_FILE")
-        .with_context("analysis.diffFile"));
-    }
-    let abs = if is_absolute_path_any_platform(path) {
-        path.to_path_buf()
-    } else {
-        root.join(path)
-    };
-    let meta = std::fs::metadata(&abs).map_err(|err| {
-        ProgrammaticError::new(
-            format!(
-                "diff file does not exist or cannot be read: {} ({err})",
-                abs.display()
-            ),
-            2,
-        )
-        .with_code("FALLOW_INVALID_DIFF_FILE")
-        .with_context("analysis.diffFile")
-    })?;
-    if !meta.is_file() {
-        return Err(ProgrammaticError::new(
-            format!("diff path is not a file: {}", abs.display()),
-            2,
-        )
-        .with_code("FALLOW_INVALID_DIFF_FILE")
-        .with_context("analysis.diffFile"));
-    }
-    if meta.len() > MAX_DIFF_BYTES {
-        return Err(ProgrammaticError::new(
-            format!(
-                "diff file is {} bytes, above the {MAX_DIFF_BYTES} byte limit: {}",
-                meta.len(),
-                abs.display()
-            ),
-            2,
-        )
-        .with_code("FALLOW_INVALID_DIFF_FILE")
-        .with_context("analysis.diffFile"));
-    }
-    let text = std::fs::read_to_string(&abs).map_err(|err| {
-        ProgrammaticError::new(
-            format!("failed to read diff file {}: {err}", abs.display()),
-            2,
-        )
-        .with_code("FALLOW_INVALID_DIFF_FILE")
-        .with_context("analysis.diffFile")
-    })?;
-    Ok(DiffIndex::from_unified_diff(&text))
 }
 
 /// Resolve the call's changed-since ref once, when it comes from the

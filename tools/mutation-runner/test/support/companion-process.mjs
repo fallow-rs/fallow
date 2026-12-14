@@ -11,7 +11,7 @@ import { SESSION_TOKEN_ENV } from "../../src/generated-protocol.mjs";
 const COMPANION = fileURLToPath(new URL("../../src/companion.mjs", import.meta.url));
 
 // The API gives each companion a private temp directory and deletes it after
-// the companion ends (`crates/api/src/mutation/companion_temp.rs`). A test
+// the companion ends (`crates/mutation-runner/src/mutation/companion_temp.rs`). A test
 // often kills the companion before `shutdown`, so the adapter never removes
 // its work directory. The same private directory keeps those leftovers out of
 // the system temp directory. A worker of a killed companion can still write

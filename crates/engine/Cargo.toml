@@ -22,7 +22,7 @@ fallow-core = { workspace = true }
 fallow-extract = { workspace = true }
 fallow-graph = { workspace = true }
 fallow-io = { workspace = true }
-fallow-mutation = { workspace = true }
+fallow-mutation = { workspace = true, optional = true }
 fallow-process = { workspace = true }
 fallow-output = { workspace = true }
 fallow-security = { workspace = true }
@@ -64,7 +64,8 @@ rustix = { workspace = true }
 windows-sys = { workspace = true }
 
 [features]
-default = ["remote-extends", "coverage"]
+default = ["remote-extends", "coverage", "mutation"]
+mutation = ["dep:fallow-mutation"]
 coverage = ["dep:oxc_coverage_instrument", "dep:srcmap-sourcemap"]
 remote-extends = ["dep:ureq", "dep:rustls"]
 codspeed = []

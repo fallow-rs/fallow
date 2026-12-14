@@ -14,12 +14,16 @@ pub use client::{
     ExtensionExit, STDERR_TAIL_CAP,
 };
 pub use discovery::{VerifiedExtension, discover};
-pub use manifest::{ExtensionManifest, ExtensionTrustError, ManifestSignatureVerifier};
+pub use manifest::{
+    Ed25519Verifier, ExtensionManifest, ExtensionTrustError, ManifestSignatureVerifier,
+};
 
 /// The only protocol version that this host accepts.
 pub const PROTOCOL_VERSION: u32 = 1;
 
-fn digest_hex(digest: sha2::Sha256) -> String {
+/// The lowercase SHA-256 digest that closes a Wire v1 binary stream.
+#[must_use]
+pub fn digest_hex(digest: sha2::Sha256) -> String {
     use sha2::Digest;
     use std::fmt::Write;
 

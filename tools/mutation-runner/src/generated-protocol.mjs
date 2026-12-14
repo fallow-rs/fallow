@@ -1,4 +1,4 @@
-// Generated from crates/api/mutation-runner-protocol.json. Do not edit.
+// Generated from crates/mutation-runner/mutation-runner-protocol.json. Do not edit.
 const deepFreeze = (value) => {
   if (value !== null && typeof value === "object") {
     for (const entry of Object.values(value)) deepFreeze(entry);

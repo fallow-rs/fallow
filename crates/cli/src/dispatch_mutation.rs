@@ -30,6 +30,13 @@ pub(super) fn dispatch_mutation_command(
             dispatch.json_style,
         );
     }
+    #[cfg(not(feature = "mutation"))]
+    let extension = match mutation_cli::installed() {
+        Ok(extension) => extension,
+        Err(error) => {
+            return error::emit_programmatic_error(&error, dispatch.output, dispatch.json_style);
+        }
+    };
     let config = if matches!(
         subcommand,
         Some(mutation_cli::MutationSubcommand::Inspect { .. })
@@ -53,9 +60,18 @@ pub(super) fn dispatch_mutation_command(
     }) = subcommand
     {
         let input = mutation_input(dispatch, config, *run_args, None);
-        return crate::mutation_test_run::run(&input, &command);
+        return crate::mutation_test_run::run(
+            &input,
+            &command,
+            #[cfg(not(feature = "mutation"))]
+            &extension,
+        );
     }
-    mutation_cli::run(&mutation_input(dispatch, config, args, subcommand))
+    mutation_cli::run(
+        &mutation_input(dispatch, config, args, subcommand),
+        #[cfg(not(feature = "mutation"))]
+        &extension,
+    )
 }
 
 /// The input of `fallow mutation` for the command line of `dispatch`.
@@ -69,6 +85,7 @@ fn mutation_input<'a>(
     mutation_cli::MutationCliInput {
         root: dispatch.root,
         config_path: cli.config.as_deref(),
+        #[cfg(feature = "mutation")]
         root_flag: cli.root.as_deref(),
         output_file: cli.output_file.as_deref(),
         allow_remote_extends: cli.allow_remote_extends,

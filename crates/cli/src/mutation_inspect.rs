@@ -10,11 +10,15 @@
 use std::fmt::Write as _;
 use std::path::Path;
 
+#[cfg(feature = "mutation")]
 use fallow_mutation::MutationOptions;
+use fallow_output::{MutantChange, MutantStatus};
+#[cfg(feature = "mutation")]
 use fallow_output::{
-    MutantChange, MutantLocation, MutantStatus, MutationInspectCode, MutationInspectOutput,
-    MutationInspectSchemaVersion, MutationInspectStatus, MutationStaleReason,
+    MutantLocation, MutationInspectCode, MutationInspectOutput, MutationInspectSchemaVersion,
+    MutationInspectStatus, MutationStaleReason,
 };
+#[cfg(feature = "mutation")]
 use fallow_types::envelope::ToolVersion;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
@@ -26,6 +30,13 @@ const MAX_REPORT_BYTES: u64 = 64 * 1024 * 1024;
 /// document that inspect and the CI render read. Unknown fields are ignored,
 /// so a report of a later minor version still reads.
 #[derive(Debug, Deserialize)]
+#[cfg_attr(
+    not(feature = "mutation"),
+    expect(
+        dead_code,
+        reason = "CI validates the full saved report but reads only its evidence fields"
+    )
+)]
 pub struct SavedReport {
     #[serde(default)]
     pub kind: Option<String>,
@@ -52,6 +63,7 @@ pub struct SavedReport {
     pub retry_scope: Option<fallow_output::MutationRetryScopeOutput>,
     /// The authored mutants of a `--mutants` run.
     #[serde(default)]
+    #[cfg(feature = "mutation")]
     pub authored: Option<crate::mutation_authored_saved::SavedAuthored>,
 }
 
@@ -77,6 +89,13 @@ pub struct SavedSummary {
 }
 
 #[derive(Debug, Deserialize)]
+#[cfg_attr(
+    not(feature = "mutation"),
+    expect(
+        dead_code,
+        reason = "CI validates the full saved report but reads only its evidence fields"
+    )
+)]
 pub struct SavedScope {
     /// The wire name of the scope kind, for example `changed`.
     pub kind: String,
@@ -96,6 +115,13 @@ pub struct SavedCache {
 }
 
 #[derive(Debug, Deserialize)]
+#[cfg_attr(
+    not(feature = "mutation"),
+    expect(
+        dead_code,
+        reason = "CI validates the full saved report but reads only its evidence fields"
+    )
+)]
 pub struct SavedMutant {
     pub mutant_id: String,
     pub file: String,
@@ -163,6 +189,13 @@ fn lenient<'de, D: serde::Deserializer<'de>, T: serde::de::DeserializeOwned>(
 
 /// The witness reference of a saved mutant. It holds no value.
 #[derive(Debug, Clone, Deserialize)]
+#[cfg_attr(
+    not(feature = "mutation"),
+    expect(
+        dead_code,
+        reason = "CI validates the full saved report but reads only its evidence fields"
+    )
+)]
 pub struct SavedWitness {
     pub verdict: fallow_output::MutationReplayVerdict,
     #[serde(default)]
@@ -174,6 +207,13 @@ pub struct SavedWitness {
 }
 
 #[derive(Debug, Deserialize)]
+#[cfg_attr(
+    not(feature = "mutation"),
+    expect(
+        dead_code,
+        reason = "CI validates the full saved report but reads only its evidence fields"
+    )
+)]
 pub struct SavedFile {
     pub path: String,
     pub source_sha256: String,
@@ -194,6 +234,7 @@ pub fn report_input_error(message: impl Into<String>) -> fallow_api::Programmati
 ///
 /// Returns an error when the file cannot be read, is too large, is not a
 /// mutation report or plan, or does not parse.
+#[cfg(feature = "mutation")]
 pub fn read_saved_report(
     root: &Path,
     path: &Path,
@@ -233,6 +274,7 @@ fn read_report_bytes_in(
 /// # Errors
 ///
 /// Returns an error when the bytes are not a mutation report or plan.
+#[cfg(feature = "mutation")]
 pub fn parse_saved_report(bytes: &[u8]) -> Result<SavedReport, fallow_api::ProgrammaticError> {
     let report: SavedReport = serde_json::from_slice(bytes).map_err(|error| {
         report_input_error(format!(
@@ -263,6 +305,7 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
 
 /// The code of one mutant, reproduced from a source text.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg(feature = "mutation")]
 pub struct Reproduced {
     pub original: String,
     pub replacement: String,
@@ -281,6 +324,7 @@ pub struct Reproduced {
 /// unknown name selects every operator. The mutant id can depend on the
 /// other mutants of the file when two mutants have the same inputs, so a
 /// second pass keeps only the mutants that overlap `span`.
+#[cfg(feature = "mutation")]
 pub fn reproduce(
     source: &str,
     file: &str,
@@ -325,6 +369,7 @@ pub fn reproduce(
 
 /// The text of the source lines around `span`: the part before the span on
 /// its first line, and the part after the span on its last line.
+#[cfg(feature = "mutation")]
 pub fn line_context(source: &str, span: (u32, u32)) -> (&str, &str) {
     let (start, end) = (span.0 as usize, span.1 as usize);
     let line_start = source[..start].rfind('\n').map_or(0, |index| index + 1);
@@ -339,6 +384,7 @@ pub fn line_context(source: &str, span: (u32, u32)) -> (&str, &str) {
 
 /// The whole source lines that contain `span`, before and after the
 /// replacement.
+#[cfg(feature = "mutation")]
 pub fn mutated_lines(source: &str, span: (u32, u32), replacement: &str) -> (String, String) {
     let (before, after) = line_context(source, span);
     let original = &source[span.0 as usize..span.1 as usize];
@@ -385,6 +431,7 @@ pub fn report_relative_path(file: &str) -> Result<&Path, fallow_api::Programmati
 /// file that is missing, that resolves outside the root, that is not a
 /// regular file, or that is too large.
 #[must_use]
+#[cfg(feature = "mutation")]
 pub fn read_report_source(root: &Path, relative: &Path) -> Option<Vec<u8>> {
     fallow_io::read_guard::read_bytes_inside(
         root,
@@ -397,6 +444,7 @@ pub fn read_report_source(root: &Path, relative: &Path) -> Option<Vec<u8>> {
 /// The source without its leading UTF-8 byte order mark. The run strips the
 /// mark before it instruments a file, so the report spans count from the end
 /// of the mark.
+#[cfg(feature = "mutation")]
 pub fn without_byte_order_mark(source: &str) -> &str {
     source.strip_prefix('\u{feff}').unwrap_or(source)
 }
@@ -404,6 +452,7 @@ pub fn without_byte_order_mark(source: &str) -> &str {
 /// The code of `mutant` from the current file bytes, and whether the mutant
 /// is logger noise. The file must have the digest of the report, and its
 /// instrumentation must give the mutant.
+#[cfg(feature = "mutation")]
 pub fn mutant_code_and_logger(
     current: Option<&[u8]>,
     current_sha256: Option<&str>,
@@ -441,6 +490,7 @@ pub fn mutant_code_and_logger(
 
 /// The code of `mutant` from the current file bytes. The file must have the
 /// digest of the report, and its instrumentation must give the mutant.
+#[cfg(feature = "mutation")]
 pub fn mutant_code(
     current: Option<&[u8]>,
     current_sha256: Option<&str>,
@@ -450,6 +500,7 @@ pub fn mutant_code(
     mutant_code_and_logger(current, current_sha256, report_sha256, mutant).map(|(code, _)| code)
 }
 
+#[cfg(feature = "mutation")]
 fn location(mutant: &SavedMutant) -> MutantLocation {
     MutantLocation {
         mutant_id: mutant.mutant_id.clone(),
@@ -475,6 +526,7 @@ fn location(mutant: &SavedMutant) -> MutantLocation {
 ///
 /// Returns an error when the report has no mutant with this id, or when its
 /// file path leaves the project root.
+#[cfg(feature = "mutation")]
 pub fn inspect(
     report: &SavedReport,
     mutant_id: &str,
@@ -552,6 +604,7 @@ pub fn inspect(
 
 /// The inspect packet of an authored mutant. The span comes from the report,
 /// or from the document entry for a report of version 3.56.
+#[cfg(feature = "mutation")]
 fn inspect_authored(
     report: &SavedReport,
     entry: &fallow_output::AuthoredMutantResult,
@@ -639,7 +692,7 @@ fn inspect_authored(
     })
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "mutation"))]
 #[expect(clippy::unwrap_used, reason = "tests unwrap to keep assertions short")]
 mod tests {
     use super::*;

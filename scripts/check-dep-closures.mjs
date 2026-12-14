@@ -35,8 +35,12 @@ const minimalRules = {
     "http",
     "httpdate",
     "httparse",
-    "ed25519-dalek",
+    // The minimal CLI verifies Wire v1 manifests with pure-Rust ed25519-dalek.
+    // Keep BoringSSL code from ring and post-quantum ml-dsa out of that build.
+    "ring",
     "ml-dsa",
+    "fallow-mutation",
+    "fallow-mutation-runner",
     "fallow-license",
     "fallow-v8-coverage",
     "fallow-cov-protocol",

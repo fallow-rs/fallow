@@ -687,47 +687,8 @@ pub fn health_gate_outcomes(input: &HealthGateInputs<'_>) -> Option<GateOutcomes
     gates.into_option()
 }
 
-/// One percent-threshold mutation gate, `None` when no minimum applies.
-fn mutation_percent_gate(measured: Option<f64>, minimum: Option<f64>) -> Option<GateOutcome> {
-    let minimum = minimum?;
-    Some(measured.map_or_else(
-        || GateOutcome {
-            threshold: Some(minimum),
-            ..GateOutcome::new(GateStatus::Skipped, true)
-        },
-        |fraction| {
-            let percent = fraction * 100.0;
-            GateOutcome::measured(status_of(percent < minimum), true, percent, minimum)
-        },
-    ))
-}
-
-/// The gates of a `fallow mutation` run, `None` when no minimum applies.
-///
-/// `score` is the fraction of `summary.score`, `coverage` is the fraction of
-/// `summary.coverage`, and `min_score` / `min_coverage` are the minimums in
-/// percent. Each gate compares `fraction * 100` with its minimum, which is the
-/// rule that `run_exit_code` of the mutation command reads off these entries.
-/// A run with no measured value reports `skipped` and keeps the minimum as its
-/// `threshold`. Each gate is always enforced: a recheck drops the minimums and
-/// gets no entries.
-pub fn mutation_gate_outcomes(
-    score: Option<f64>,
-    min_score: Option<f64>,
-    coverage: Option<f64>,
-    min_coverage: Option<f64>,
-) -> Option<GateOutcomes> {
-    let mut gates = GateOutcomes::new();
-    gates.insert_if(
-        GateName::MutationMinScore,
-        mutation_percent_gate(score, min_score),
-    );
-    gates.insert_if(
-        GateName::MutationMinCoverage,
-        mutation_percent_gate(coverage, min_coverage),
-    );
-    gates.into_option()
-}
+#[cfg(any(feature = "mutation", test))]
+pub use fallow_engine::programmatic::mutation::mutation_gate_outcomes;
 
 /// The wire spelling of a severity floor, for `threshold_label`.
 const fn severity_floor_label(severity: fallow_output::FindingSeverity) -> &'static str {

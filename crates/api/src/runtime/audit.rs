@@ -533,7 +533,7 @@ pub fn resolve_audit_run(
         },
         RouteSettings {
             include_entry_exports: options.include_entry_exports,
-            audit_base: crate::run::NamedAuditBase::of(options),
+            audit_base: crate::run::named_audit_base(options),
         },
     )
 }

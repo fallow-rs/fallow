@@ -36,6 +36,8 @@ Use this file for a fast architectural map before editing or reviewing.
 - `crates/mutation/`: pure mutant site discovery, mutant ids, and
   mutation-switching instrumentation by text splice. It depends only on Oxc
   crates, not on other workspace crates.
+- `crates/mutation-runner/` owns mutation test execution, the embedded
+  JavaScript companion and the `fallow-mutation` Wire v1 extension.
 - `crates/v8-coverage/`: V8 coverage parsing and normalization.
 - `tools/similar-code-sidecar/`: pinned local Candle inference and model setup
   for opt-in semantic similar-code discovery.

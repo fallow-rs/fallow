@@ -21,6 +21,7 @@ fallow-extract = { version = "3.58.0", path = "crates/extract" }
 fallow-engine = { version = "3.58.0", path = "crates/engine", default-features = false }
 fallow-graph = { version = "3.58.0", path = "crates/graph" }
 fallow-io = { version = "3.58.0", path = "crates/io" }
+fallow-mutation-runner = { version = "3.58.0", path = "crates/mutation-runner" }
 fallow-mutation = { version = "3.58.0", path = "crates/mutation" }
 fallow-output = { version = "3.58.0", path = "crates/output" }
 fallow-process = { version = "3.58.0", path = "crates/process" }
@@ -273,6 +274,7 @@ foundation = [
     "fallow-output",
     "fallow-process",
     "fallow-mutation",
+    "fallow-mutation-runner",
     "fallow-api",
 ]
 protocol = ["fallow-cli", "fallow-lsp", "fallow-mcp", "fallow-node"]
@@ -539,6 +541,7 @@ unify-features = ["fallow-cli"]
 [workspace.metadata.fallow.visibility]
 production = [
     "fallow-cli:fallow",
+    "fallow-mutation-runner:fallow-mutation",
     "fallow-lsp:fallow-lsp",
     "fallow-mcp:fallow-mcp",
     "fallow-multicall:fallow-multicall",

@@ -212,7 +212,10 @@ test("the oracle seeds workflow runs the wide seed range on a schedule, outside 
 
 test("the oracle seeds workflow runs the mutation result cache seeds with the real runners", () => {
   const workflow = readWorkflow(".github/workflows/oracle-seeds.yml");
-  const sequences = readFileSync("crates/api/src/mutation/cache_model/sequences.rs", "utf8");
+  const sequences = readFileSync(
+    "crates/mutation-runner/src/mutation/cache_model/sequences.rs",
+    "utf8",
+  );
   const job = indentedBlock(workflow, "mutation-cache-model-seeds", 2);
 
   assert.match(job, /permissions:\n      contents: read/);
@@ -245,7 +248,10 @@ test("the oracle seeds workflow runs the mutation result cache seeds with the re
 
 test("the oracle seeds workflow runs the reach selection differential seeds", () => {
   const workflow = readWorkflow(".github/workflows/oracle-seeds.yml");
-  const oracle = readFileSync("crates/api/src/mutation/cache_model/reach_differential.rs", "utf8");
+  const oracle = readFileSync(
+    "crates/mutation-runner/src/mutation/cache_model/reach_differential.rs",
+    "utf8",
+  );
   const job = indentedBlock(workflow, "mutation-cache-model-seeds", 2);
   const step = job.slice(
     job.indexOf("Run the wide seed range of the reach selection differential"),
@@ -958,7 +964,7 @@ test("regular CI keeps affected checks on Ubuntu", () => {
   assert.match(windowsRustJob, /name: nextest-junit-windows-rust/);
   assert.match(
     windowsRustJob,
-    /^[ \t]+run: cargo clippy -p fallow-cli -p fallow-core -p fallow-engine -p fallow-lsp -p fallow-mcp -p fallow-graph -p fallow-api -p fallow-multicall -p fallow-config -p fallow-process -p fallow-types -p fallow-io --all-targets -- -D warnings$/m,
+    /^[ \t]+run: cargo clippy -p fallow-cli -p fallow-core -p fallow-engine -p fallow-lsp -p fallow-mcp -p fallow-graph -p fallow-api -p fallow-multicall -p fallow-mutation-runner -p fallow-config -p fallow-process -p fallow-types -p fallow-io --all-targets -- -D warnings$/m,
   );
   assert.match(windowsTypeAwareJob, /needs: changes/);
   assert.match(windowsTypeAwareJob, /if: "?needs\.changes\.outputs\.windows-type-aware == 'true'/);
@@ -2400,7 +2406,9 @@ test("the release checks the release commit subject that concurrency exempts", (
 test("CI runs the mutation runner tests at the declared runtime floors", () => {
   const workflow = readWorkflow(".github/workflows/ci.yml");
   const job = indentedBlock(workflow, "mutation-runner-floor", 2);
-  const protocol = JSON.parse(readFileSync("crates/api/mutation-runner-protocol.json", "utf8"));
+  const protocol = JSON.parse(
+    readFileSync("crates/mutation-runner/mutation-runner-protocol.json", "utf8"),
+  );
   const runners = new Set(protocol.runners.map((runner) => runner.name));
 
   // The job reads each floor from the protocol, so a floor change needs no
@@ -2556,7 +2564,7 @@ test("the check job runs the end-to-end mutation tests instead of a skip", () =>
     "tools/mutation-runner/package.json",
     "tools/mutation-runner/package-lock.json",
     "tools/mutation-runner/test/fixtures/vitest-basic/vitest.config.mjs",
-    "crates/api/src/mutation/e2e_tests.rs",
+    "crates/mutation-runner/src/mutation/e2e_tests.rs",
   ]) {
     assert.ok(matchesListedPath(rustPaths, file), `the rust filter must include ${file}`);
   }

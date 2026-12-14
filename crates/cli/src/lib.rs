@@ -92,11 +92,19 @@ mod license;
 mod list;
 mod log_writer;
 mod migrate;
+#[cfg(feature = "mutation")]
 mod mutation_authored_saved;
+#[cfg(feature = "mutation")]
 mod mutation_cli;
+#[cfg(not(feature = "mutation"))]
+#[path = "mutation_extension.rs"]
+mod mutation_cli;
+#[cfg(feature = "mutation")]
 mod mutation_human;
+#[cfg(feature = "mutation")]
 mod mutation_human_revert;
 mod mutation_inspect;
+#[cfg(feature = "mutation")]
 mod mutation_progress;
 mod mutation_test_run;
 mod onboarding;

@@ -7,6 +7,7 @@
 
 mod client;
 mod manifest;
+#[cfg(feature = "mutation")]
 mod mutant_typecheck;
 pub mod setup_store;
 mod transport;
@@ -24,7 +25,8 @@ pub use client::{
     merge_type_aware_meta, refine_dead_code_results, refine_dead_code_results_in_session,
     symbol_impact, trace_symbol, type_coupling,
 };
-pub use mutant_typecheck::{TypecheckFile, TypecheckMutant, TypecheckOutcome, typecheck_mutants};
+#[cfg(feature = "mutation")]
+pub use mutant_typecheck::typecheck_mutants;
 pub use transport::{
     TypeAwareError, TypeAwareFileChanges, TypeAwareOutcome, TypeAwareSession, TypeAwareStatus,
     discover_companion, shutdown_type_aware_sidecars, status, terminate_active_type_aware_sidecars,

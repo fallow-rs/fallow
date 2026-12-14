@@ -6,6 +6,39 @@ source, runs the project tests against each mutant, and reports which mutants
 no test detects. Fallow stays an evidence engine: it reports facts and
 read-only next steps. It never writes a test and never proposes a code change.
 
+## Runner and extension
+
+The default `mutation` feature of `fallow-cli`, `fallow-api` and `fallow-engine`
+runs mutation tests in process. The engine selects and instruments the source.
+The API exports the runner and supplies its TypeScript companion for
+`--typecheck`. The `fallow-mutation` library is the independent AST mutator.
+
+Build the standalone executable with
+`cargo build --release -p fallow-mutation-runner --bin fallow-mutation`.
+A CLI built with `--no-default-features` looks beside its own executable for
+a `*.fallow-extension.json` manifest. The manifest must name
+`fallow-mutation`, reserve the command `mutation`, and bind the relative
+executable path and SHA-256 digest. Sign `ExtensionManifest::canonical_payload()`
+with the Fallow Ed25519 release key. Encode the signature as 128 lowercase
+hex digits.
+The host checks the installation directory, files, signature and digest
+before it starts the extension. A missing or invalid installation exits 2.
+The host passes the executable search path to the extension for Git and
+the project test runtime.
+
+The private pipes use Wire v1. The host sends `Hello`, waits for `Ready`,
+then sends one `Request` with an id and an explicit operation. The options
+include an absolute project root. The extension returns a `Response` with the
+same id and either a document and exit code or a programmatic error. For a
+large response it sends the result as a checked binary stream first. The
+host sends `Cancel` to stop the session, including during a test.
+
+The extension supports plans, runs, claims, laws, verification of changed
+tests and preparation of `test-run`. Saved report commands, rechecks,
+comparisons and survivor type checks require the in-process feature.
+Audit, health and CI report rendering can read mutation evidence in either
+build.
+
 ## Command surface
 
 | Invocation | Runs project code | Output kind |
@@ -681,9 +714,9 @@ shows as `pending`.
 
 A run gets the runner version from the `ready` response of the companion.
 It stops with `FALLOW_MUTATION_RUNNER_UNSUPPORTED` when the version is
-outside the range of `crates/api/mutation-runner-protocol.json`. `--plan` and
+outside the range of `crates/mutation-runner/mutation-runner-protocol.json`. `--plan` and
 `fallow doctor` start no companion. They read the `package.json` of the
-installed Vitest (`crates/api/src/mutation/runner_version.rs`). The lookup
+installed Vitest (`crates/mutation-runner/src/mutation/runner_version.rs`). The lookup
 follows the Node resolution of the companion: the `node_modules` directory of
 the project root, then the `node_modules` directory of each ancestor. It runs
 no project code.
@@ -2393,7 +2426,7 @@ itself, so the next mutant run gets the same process.
   of the project test script. The API reads the `package.json` scripts at
   the root: the `test` script first, then the other scripts in name order.
   The first `node ... --test` command gives the flags
-  (`crates/api/src/mutation/node_args.rs`). The init request carries them
+  (`crates/mutation-runner/src/mutation/node_args.rs`). The init request carries them
   in `options.node_args`, each flag with a value as two entries.
 - These flags pass: `--experimental-transform-types`,
   `--experimental-strip-types`, `--no-experimental-strip-types`,
@@ -2832,8 +2865,8 @@ invalidate a stored result. Each cache entry records this limit in
 - A failed write of the file adds a `cache-write-failed` error and keeps the
   run result.
 - The scheduler talks to the cache through the `ResultLookup` trait in
-  `crates/api/src/mutation/scheduler`. The key and the file live in
-  `crates/api/src/mutation/result_cache`.
+  `crates/mutation-runner/src/mutation/scheduler`. The key and the file live in
+  `crates/mutation-runner/src/mutation/result_cache`.
 
 ## Dry-run cache
 
@@ -2905,8 +2938,8 @@ equal to the result of a `--no-cache` run.
   test file, and at most 20000 entries. A file that does not parse, or that
   has another format version, gives an empty cache.
 - The scheduler talks to the store through the `DryRunLookup` trait in
-  `crates/api/src/mutation/scheduler/dry_store.rs`. The key and the file live
-  in `crates/api/src/mutation/dry_run_cache`.
+  `crates/mutation-runner/src/mutation/scheduler/dry_store.rs`. The key and the file live
+  in `crates/mutation-runner/src/mutation/dry_run_cache`.
 
 ## Test run facts
 
@@ -3815,8 +3848,8 @@ reports a wrong drop. Run it in a scheduled job.
 
 The probes live in `crates/mutation/src/reach.rs`, the plan part in
 `crates/engine/src/mutation/probes.rs`, the record and the rule in
-`crates/api/src/mutation/dry_run_cache/reach/mod.rs`, and the scheduler part in
-`crates/api/src/mutation/scheduler/reach_select.rs`.
+`crates/mutation-runner/src/mutation/dry_run_cache/reach/mod.rs`, and the scheduler part in
+`crates/mutation-runner/src/mutation/scheduler/reach_select.rs`.
 
 ## Outcome journal and resume
 
@@ -3918,8 +3951,8 @@ The lifecycle of the journal:
 - Two concurrent runs on one project write the same journal file, so the
   journal of one run can replace the journal of the other.
 - The scheduler talks to the journal through the `OutcomeJournal` trait in
-  `crates/api/src/mutation/scheduler`. The file lives in
-  `crates/api/src/mutation/journal`. The CLI removes a finished journal
+  `crates/mutation-runner/src/mutation/scheduler`. The file lives in
+  `crates/mutation-runner/src/mutation/journal`. The CLI removes a finished journal
   through `fallow_api::mutation::remove_finished_mutation_journal`. MCP does
   not run mutants, so it has no resume option.
 
@@ -4729,7 +4762,7 @@ mutant after a review.
 ### Replay contract
 
 The runner companion owns the replay contract. Its version is
-`replay.contract_version` in `crates/api/mutation-runner-protocol.json`, and
+`replay.contract_version` in `crates/mutation-runner/mutation-runner-protocol.json`, and
 the output gives it as `replay.contract_version`. Version 1 has these rules:
 
 - The API sends one `replay` request with the file, the export, the mutant
@@ -6093,7 +6126,7 @@ Fallow 3.55.0 on 2026-12-09. Each rate has a Wilson 95% interval.
 | Mutant sites and instrumentation | `crates/mutation` |
 | Component script blocks | `crates/mutation/src/blocks.rs`, `crates/engine/src/mutation/layout.rs` |
 | Selection, test map, prune and rank | `crates/engine/src/mutation` |
-| Runner protocol, companion, scheduler, report, verdict join, survivor type check, outcome journal | `crates/api/src/mutation` |
+| Runner protocol, companion, scheduler, report, verdict join, survivor type check, outcome journal | `crates/mutation-runner/src/mutation` |
 | Type check request and response | `crates/api/src/type_aware/mutant_typecheck.rs` |
 | Type check in the companion | `tools/type-aware-sidecar/src/mutant-typecheck.mjs` |
 | Envelopes | `crates/output/src/mutation.rs` |
@@ -6102,7 +6135,7 @@ Fallow 3.55.0 on 2026-12-09. Each rate has a Wilson 95% interval.
 | Health join | `crates/cli/src/health/mutation_report.rs`, `crates/output/src/health_mutation.rs` |
 | MCP plan and inspect tools | `crates/mcp/src/tools/mutation.rs` |
 | Node companion and runner adapters | `tools/mutation-runner` |
-| Runner selection | `crates/api/src/mutation/runner_select.rs` |
+| Runner selection | `crates/mutation-runner/src/mutation/runner_select.rs` |
 | Score gate entry | `crates/cli/src/gates.rs` (`mutation_gate_outcomes`) |
 | Rule `fallow/mutation-survived` | `crates/api/src/explain.rs` (`MUTATION_RULES`) |
 | CI section, decision row and survivor text | `crates/output/src/mutation_ci.rs` |
