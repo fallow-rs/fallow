@@ -21,7 +21,7 @@ export type CheckResult = Omit<Wire.DeadCodeSection, "findings" | "summary"> &
   CheckRows & { summary: CheckSummary };
 
 export function visibleRuleCounts(result: CheckResult) {
-  const counts = result.summary.by_rule;
+  const counts = result.summary?.by_rule;
   if (!counts) return {};
   const visible = Object.entries(counts).filter(([rule]) => {
     const key =

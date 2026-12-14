@@ -15,13 +15,13 @@ import { DIAGNOSTIC_CATEGORIES } from "../src/diagnosticFilter.js";
 import { ISSUE_CATEGORY_LABELS, type IssueCategory } from "../src/labels.js";
 import { buildParamsFromCli } from "../src/statusBar-utils.js";
 import { DeadCodeTreeProvider } from "../src/treeView.js";
-import type { CheckOutput, FallowCheckResult } from "../src/types.js";
+import type { FallowCheckResult } from "../src/types.js";
 import { emptyCheck } from "./checkFixtures.js";
 import type { TestTreeItem } from "./vscodeTreeMock.js";
 
 /**
  * Diagnostic codes in `DIAGNOSTIC_CATEGORIES` that are NOT dead-code findings
- * and therefore have no `CheckOutput` result array, no `countCheckIssues`
+ * and therefore have no `FallowCheckResult` result array, no `countCheckIssues`
  * branch, and no `DeadCodeTreeProvider` category node. They are surfaced through
  * other counters/providers (duplication groups, the security tree, the health
  * view) or other pipelines entirely. This mirrors the way the LSP/CI guard
@@ -30,7 +30,7 @@ import type { TestTreeItem } from "./vscodeTreeMock.js";
  * Documented reasons:
  * - `code-duplication`: counted by `countDuplicationGroups`, rendered by
  *   `DuplicatesTreeProvider` (clone families), not the dead-code tree. There is
- *   no `CheckOutput` field for it (it lives in `DupesOutput`).
+ *   no `FallowCheckResult` field for it (it lives in `DupesOutput`).
  *
  * Security (`security-sink`, `security-client-server-leak`), coverage-gap, and
  * feature-flag codes are not present in `DIAGNOSTIC_CATEGORIES` (the bundled
@@ -49,9 +49,9 @@ const ADVISORY_CODES = new Set<string>(["prop-drilling", "thin-wrapper", "duplic
 
 /**
  * One synthetic dead-code finding plus the wiring it must light up:
- * - `field` is the `CheckOutput` result array that carries findings of this
- *   kind. Typing it as `keyof CheckOutput` makes TypeScript compilation FAIL if
- *   a `CheckOutput` field is renamed in the generated contract, so this map can
+ * - `field` is the `FallowCheckResult` result array that carries findings of this
+ *   kind. Typing it as `keyof FallowCheckResult` makes TypeScript compilation FAIL if
+ *   a `FallowCheckResult` field is renamed in the generated contract, so this map can
  *   never silently drift away from the schema (compile-time auto-sync).
  * - `category` is the `IssueCategory` (label/tree key). Typing it as
  *   `IssueCategory` makes compilation FAIL if a label key is renamed.
@@ -60,7 +60,7 @@ const ADVISORY_CODES = new Set<string>(["prop-drilling", "thin-wrapper", "duplic
  *   path / line / col accessors) are populated.
  */
 interface KindWiring {
-  readonly field: keyof CheckOutput;
+  readonly field: keyof FallowCheckResult;
   readonly category: IssueCategory;
   readonly diagnosticCode?: string;
   readonly finding: unknown;
@@ -119,7 +119,7 @@ const constantParameter = {
 /**
  * Code -> wiring. Keyed by the dead-code subset of `DIAGNOSTIC_CATEGORIES`
  * codes. The `satisfies` clause keeps each value typed without widening, so the
- * `keyof CheckOutput` / `IssueCategory` guarantees above stay live. A new
+ * `keyof FallowCheckResult` / `IssueCategory` guarantees above stay live. A new
  * dead-code code added to `DIAGNOSTIC_CATEGORIES` will trip the runtime
  * completeness assertion (it is neither here nor in `NON_DEAD_CODE_CODES`).
  */
@@ -562,8 +562,8 @@ const DEAD_CODE_WIRING = {
 
 type MappedCode = keyof typeof DEAD_CODE_WIRING;
 
-/** Build a `CheckOutput` with exactly one finding in `field`. */
-const checkWith = (field: keyof CheckOutput, finding: unknown): FallowCheckResult =>
+/** Build a `FallowCheckResult` with exactly one finding in `field`. */
+const checkWith = (field: keyof FallowCheckResult, finding: unknown): FallowCheckResult =>
   ({
     ...emptyCheck(),
     [field]: [finding],

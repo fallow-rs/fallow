@@ -532,7 +532,7 @@ pub(crate) fn extract_from_source<T: Send>(
     ParsedConfigAst::with(source, path, move |ast| ast.read(&extractor))
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 pub(crate) fn extract_config_aliases(
     source: &str,
     path: &Path,

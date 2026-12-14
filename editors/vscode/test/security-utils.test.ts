@@ -72,7 +72,9 @@ describe("buildSecurityArgs", () => {
 describe("countSecurityFindings", () => {
   it("counts the findings array", () => {
     const result: SecurityOutput = {
-      schema_version: "3",
+      schema_version: 1,
+      protocol_version: 1,
+      type_aware: { enabled: false, version: null },
       version: "test",
       elapsed_ms: 0,
       config: {
@@ -83,6 +85,8 @@ describe("countSecurityFindings", () => {
         categories_include: null,
         categories_exclude: null,
       },
+      summary: { by_rule: {} },
+      findings: [],
       security_findings: [finding({}), finding({})],
       unresolved_edge_files: 0,
       unresolved_callee_sites: 0,

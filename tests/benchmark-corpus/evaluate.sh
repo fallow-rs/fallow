@@ -77,11 +77,6 @@ run_mode() {
         echo "Error: fallow dupes --mode ${mode} did not produce valid JSON" >&2
         exit 2
     fi
-
-    local groups
-    groups=$(python3 -c "import json,sys; print(len(json.load(open(sys.argv[1]))['clone_groups']))" "${output_file}")
-    echo "  Clone groups found: ${groups}"
-    echo ""
 }
 
 run_mode strict 30 3

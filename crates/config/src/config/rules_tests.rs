@@ -154,6 +154,17 @@ fn package_cycle_aliases_round_trip_to_the_same_field() {
 }
 
 #[test]
+fn plural_component_rules_set_the_severity_in_both_maps() {
+    let json = r#"{"thin-wrappers":"error","duplicate-prop-shapes":"warn"}"#;
+    let rules: RulesConfig = serde_json::from_str(json).unwrap();
+    let partial: PartialRulesConfig = serde_json::from_str(json).unwrap();
+    assert_eq!(rules.thin_wrapper, Severity::Error);
+    assert_eq!(rules.duplicate_prop_shape, Severity::Warn);
+    assert_eq!(partial.thin_wrapper, Some(Severity::Error));
+    assert_eq!(partial.duplicate_prop_shape, Some(Severity::Warn));
+}
+
+#[test]
 fn rules_deserialize_singular_aliases_for_every_plural_rule() {
     let json_str = r#"{
             "unused-file": "off",
@@ -477,7 +488,7 @@ fn severity_from_str_invalid_returns_error() {
 /// more. See the note on [`KNOWN_RULE_NAMES`].
 #[test]
 fn known_rule_names_list_length_is_pinned() {
-    assert_eq!(KNOWN_RULE_NAMES.len(), 141);
+    assert_eq!(KNOWN_RULE_NAMES.len(), 143);
 }
 
 /// The reverse of `known_rule_names_covers_every_struct_field`. That one
@@ -505,6 +516,20 @@ fn known_rule_names_holds_no_unreachable_entry() {
              serde alias: {unreachable:?}. closest_known_rule_name suggests from this list, \
              so each one can be offered to a user as a rule that does not exist."
     );
+}
+
+#[test]
+fn rule_schemas_accept_aliases_and_reject_unknown_names() {
+    let schema = crate::FallowConfig::json_schema();
+    for section in ["RulesConfig", "PartialRulesConfig"] {
+        let rules = &schema["$defs"][section];
+        assert_eq!(rules["additionalProperties"], false, "{section}");
+        let properties = rules["properties"].as_object().unwrap();
+        assert_eq!(properties.len(), KNOWN_RULE_NAMES.len(), "{section}");
+        for name in KNOWN_RULE_NAMES {
+            assert!(properties.contains_key(*name), "{section} omits {name}");
+        }
+    }
 }
 
 #[test]

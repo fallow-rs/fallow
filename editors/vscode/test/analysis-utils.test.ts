@@ -11,6 +11,7 @@ import {
 } from "../src/analysis-utils.js";
 import { compareVersions } from "../src/cli-args-utils.js";
 import type { FallowCheckResult, FallowDupesResult } from "../src/types.js";
+import { emptyCheck } from "./checkFixtures.js";
 
 const baseOptions = {
   // `undefined` is the "auto"/defer state: no production flag is forwarded.
@@ -32,55 +33,6 @@ const baseOptions = {
   dupesIgnoreSymlinks: undefined,
   cliVersion: null,
 };
-
-const emptyCheck = (): FallowCheckResult => ({
-  schema_version: 13,
-  version: "0.0.0-test",
-  elapsed_ms: 0,
-  total_issues: 0,
-  unused_files: [],
-  unused_exports: [],
-  unused_types: [],
-  private_type_leaks: [],
-  unused_dependencies: [],
-  unused_dev_dependencies: [],
-  unused_optional_dependencies: [],
-  unused_enum_members: [],
-  unused_class_members: [],
-  unresolved_imports: [],
-  unlisted_dependencies: [],
-  duplicate_exports: [],
-  type_only_dependencies: [],
-  test_only_dependencies: [],
-  circular_dependencies: [],
-  boundary_violations: [],
-  stale_suppressions: [],
-  summary: {
-    total_issues: 0,
-    unused_files: 0,
-    unused_exports: 0,
-    unused_types: 0,
-    private_type_leaks: 0,
-    deprecated_exports_in_use: 0,
-    unused_dependencies: 0,
-    unused_enum_members: 0,
-    unused_class_members: 0,
-    unresolved_imports: 0,
-    unlisted_dependencies: 0,
-    duplicate_exports: 0,
-    type_only_dependencies: 0,
-    test_only_dependencies: 0,
-    dev_dependencies_in_production: 0,
-    circular_dependencies: 0,
-    boundary_violations: 0,
-    stale_suppressions: 0,
-    unused_catalog_entries: 0,
-    empty_catalog_groups: 0,
-    unresolved_catalog_references: 0,
-    unused_dependency_overrides: 0,
-    misconfigured_dependency_overrides: 0,
-  },
-});
 
 const dupesResult = (
   cloneGroups: number,

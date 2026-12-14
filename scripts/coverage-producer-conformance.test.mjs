@@ -37,12 +37,14 @@ const replayInvoke =
     const row = loaded.census.get(request.label.replace(" (perturbed)", ""));
     return {
       findings: transform(row.units, request).map((unit) => ({
-        col: unit.col,
-        coverage_pct: unit.coverage_pct,
-        coverage_source: unit.coverage_source,
-        cyclomatic: unit.cyclomatic ?? MIN_PROBE_CYCLOMATIC,
-        line: unit.line,
-        name: unit.name,
+        details: {
+          col: unit.col,
+          coverage_pct: unit.coverage_pct,
+          coverage_source: unit.coverage_source,
+          cyclomatic: unit.cyclomatic ?? MIN_PROBE_CYCLOMATIC,
+          line: unit.line,
+          name: unit.name,
+        },
       })),
     };
   };
@@ -312,7 +314,7 @@ test("census derived from a report keeps identity and provenance only", () => {
         name: "beta",
       },
       { col: 0, cyclomatic: 2, line: 1, name: "alpha" },
-    ],
+    ].map((details) => ({ details })),
   });
 
   assert.deepEqual(

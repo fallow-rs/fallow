@@ -837,6 +837,10 @@ fn audit_options_control_files() -> Materialized {
             r#"{"name":"audit-opts-root","private":true,"workspaces":["packages/*"]}"#,
         ),
         (
+            ".fallowrc.json",
+            r#"{"rules":{"complexity-cyclomatic":"error","complexity-cognitive":"error"}}"#,
+        ),
+        (
             "packages/a/package.json",
             r#"{"name":"pkg-a","private":true,"type":"module","main":"src/index.ts"}"#,
         ),

@@ -400,7 +400,8 @@ test("the oracle seeds workflow runs the platform oracle seeds outside pull requ
   );
 });
 
-test("public skill PR parity uses the exact base while push and candidate checks stay strict", () => {
+test("public skill parity checks the published main contract for v4 and the exact base for main PRs", async () => {
+  const { runInNewContext } = await import("node:vm");
   const workflow = readWorkflow(".github/workflows/ci.yml");
   const job = indentedBlock(workflow, "skills-vendor", 2);
   const lintJob = indentedBlock(workflow, "check-lint", 2);
@@ -408,13 +409,23 @@ test("public skill PR parity uses the exact base while push and candidate checks
   const aggregate = indentedBlock(workflow, "ci-ok", 2);
   const rustPaths = listedPaths(indentedBlock(workflow, "rust", 12));
 
+  const base = job.match(/^ +SKILLS_BASE: \$\{\{ (.+) \}\}$/mu)[1];
+  for (const [ref, base_ref, expected] of [
+    ["refs/heads/main", "", ""],
+    ["refs/heads/v4", "", "refs/heads/main"],
+    ["refs/pull/1/merge", "main", "base-sha"],
+    ["refs/pull/1/merge", "v4", "refs/heads/main"],
+  ]) {
+    const event = { pull_request: { base: { sha: base_ref ? "base-sha" : "" } } };
+    assert.equal(runInNewContext(base, { github: { ref, base_ref, event } }), expected);
+  }
   assert.match(
     job,
-    /name: Check out public base skill contract\n\s+if: github\.event_name == 'pull_request'\n\s+uses: actions\/checkout@[^\n]+\n\s+with:\n\s+repository: \$\{\{ github\.repository \}\}\n\s+ref: \$\{\{ github\.event\.pull_request\.base\.sha \}\}\n\s+path: \.fallow-skills-base\n\s+persist-credentials: false/u,
+    /name: Check out public base skill contract\n\s+if: env\.SKILLS_BASE != ''\n\s+uses: actions\/checkout@[^\n]+\n\s+with:\n\s+repository: \$\{\{ github\.repository \}\}\n\s+ref: \$\{\{ env\.SKILLS_BASE \}\}\n\s+path: \.fallow-skills-base\n\s+persist-credentials: false/u,
   );
   assert.match(
     job,
-    /working-directory: \$\{\{ github\.event_name == 'pull_request' && '\.fallow-skills-base' \|\| '\.' \}\}/u,
+    /working-directory: \$\{\{ env\.SKILLS_BASE && '\.fallow-skills-base' \|\| '\.' \}\}/u,
   );
   assert.match(job, /run: node scripts\/vendor-skills\.mjs --check/u);
   const headWarning = job.match(
@@ -673,6 +684,7 @@ test("CI runs the checked-in Action against the current Rust binary", () => {
     /FALLOW_BIN: \$\{\{ github\.workspace \}\}\/target\/debug\/fallow[\s\S]*bash action\/tests\/run\.sh/,
   );
   assert.match(actionJob, /uses: \.\//);
+  assert.match(actionJob, /FALLOW_INSTALL_DRY_RUN: "true"/);
   assert.match(actionJob, /format: json/);
   assert.match(actionJob, /jq empty "\$RESULTS_PATH"/);
   assert.match(aggregateJob, /action-current/);

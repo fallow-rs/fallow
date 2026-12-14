@@ -23,7 +23,9 @@ const params = (overrides: Partial<AnalysisCompleteParams> = {}): AnalysisComple
 });
 
 const audit = (verdict: AuditOutput["verdict"], introduced = 0): AuditOutput => ({
-  schema_version: 15,
+  schema_version: 1,
+  protocol_version: 1,
+  type_aware: { enabled: false, version: null },
   version: "3.43.2",
   command: "audit",
   verdict,
@@ -31,6 +33,7 @@ const audit = (verdict: AuditOutput["verdict"], introduced = 0): AuditOutput => 
   base_ref: "main",
   elapsed_ms: 10,
   summary: {
+    by_rule: {},
     dead_code_issues: introduced,
     dead_code_has_errors: false,
     complexity_findings: 0,

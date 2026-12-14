@@ -2468,8 +2468,207 @@
           "description": "Clone groups attributed to the change by `fallow audit`.\n\n`error` fails the audit verdict, `warn` produces a `warn` verdict, and\n`off` excludes clone groups from the verdict. Under `--gate all`, every\nclone group in the changed files uses this rule. Per-file overrides\nresolve per instance file, and the highest severity applies. Applies to\n`fallow audit` only. Defaults to `warn`.",
           "$ref": "#/$defs/Severity",
           "default": "warn"
+        },
+        "thin-wrappers": {
+          "$ref": "#/$defs/Severity"
+        },
+        "duplicate-prop-shapes": {
+          "$ref": "#/$defs/Severity"
+        },
+        "suppression-reason": {
+          "$ref": "#/$defs/Severity"
+        },
+        "policy-violations": {
+          "$ref": "#/$defs/Severity"
+        },
+        "unused-file": {
+          "$ref": "#/$defs/Severity"
+        },
+        "unused-export": {
+          "$ref": "#/$defs/Severity"
+        },
+        "unused-type": {
+          "$ref": "#/$defs/Severity"
+        },
+        "private-type-leak": {
+          "$ref": "#/$defs/Severity"
+        },
+        "deprecated-export-in-use": {
+          "$ref": "#/$defs/Severity"
+        },
+        "unused-dependency": {
+          "$ref": "#/$defs/Severity"
+        },
+        "unused-dev-dependency": {
+          "$ref": "#/$defs/Severity"
+        },
+        "unused-optional-dependency": {
+          "$ref": "#/$defs/Severity"
+        },
+        "unused-enum-member": {
+          "$ref": "#/$defs/Severity"
+        },
+        "unused-class-member": {
+          "$ref": "#/$defs/Severity"
+        },
+        "unused-namespace-member": {
+          "$ref": "#/$defs/Severity"
+        },
+        "unused-protected-class-member": {
+          "$ref": "#/$defs/Severity"
+        },
+        "namespace-escape": {
+          "$ref": "#/$defs/Severity"
+        },
+        "test-only-export": {
+          "$ref": "#/$defs/Severity"
+        },
+        "low-signal-test": {
+          "$ref": "#/$defs/Severity"
+        },
+        "unused-store-member": {
+          "$ref": "#/$defs/Severity"
+        },
+        "unprovided-inject": {
+          "$ref": "#/$defs/Severity"
+        },
+        "unrendered-component": {
+          "$ref": "#/$defs/Severity"
+        },
+        "unused-component-prop": {
+          "$ref": "#/$defs/Severity"
+        },
+        "absent-component-prop": {
+          "$ref": "#/$defs/Severity"
+        },
+        "constant-parameter": {
+          "$ref": "#/$defs/Severity"
+        },
+        "unused-component-emit": {
+          "$ref": "#/$defs/Severity"
+        },
+        "unused-component-input": {
+          "$ref": "#/$defs/Severity"
+        },
+        "unused-component-output": {
+          "$ref": "#/$defs/Severity"
+        },
+        "unused-svelte-event": {
+          "$ref": "#/$defs/Severity"
+        },
+        "unused-effect-layer": {
+          "$ref": "#/$defs/Severity"
+        },
+        "unused-tagged-error": {
+          "$ref": "#/$defs/Severity"
+        },
+        "unproduced-catch-tag": {
+          "$ref": "#/$defs/Severity"
+        },
+        "unused-server-action": {
+          "$ref": "#/$defs/Severity"
+        },
+        "unused-load-data-key": {
+          "$ref": "#/$defs/Severity"
+        },
+        "unresolved-import": {
+          "$ref": "#/$defs/Severity"
+        },
+        "unlisted-dependency": {
+          "$ref": "#/$defs/Severity"
+        },
+        "unlisted-binary": {
+          "$ref": "#/$defs/Severity"
+        },
+        "duplicate-export": {
+          "$ref": "#/$defs/Severity"
+        },
+        "duplicate-export-alias": {
+          "$ref": "#/$defs/Severity"
+        },
+        "type-only-dependency": {
+          "$ref": "#/$defs/Severity"
+        },
+        "test-only-dependency": {
+          "$ref": "#/$defs/Severity"
+        },
+        "dev-dependency-in-production": {
+          "$ref": "#/$defs/Severity"
+        },
+        "circular-dependency": {
+          "$ref": "#/$defs/Severity"
+        },
+        "re-export-cycles": {
+          "$ref": "#/$defs/Severity"
+        },
+        "reexport-cycle": {
+          "$ref": "#/$defs/Severity"
+        },
+        "reexport-cycles": {
+          "$ref": "#/$defs/Severity"
+        },
+        "package-cycles": {
+          "$ref": "#/$defs/Severity"
+        },
+        "boundary-violations": {
+          "$ref": "#/$defs/Severity"
+        },
+        "coverage-gap": {
+          "$ref": "#/$defs/Severity"
+        },
+        "feature-flag": {
+          "$ref": "#/$defs/Severity"
+        },
+        "stale-suppression": {
+          "$ref": "#/$defs/Severity"
+        },
+        "unused-catalog-entry": {
+          "$ref": "#/$defs/Severity"
+        },
+        "empty-catalog-group": {
+          "$ref": "#/$defs/Severity"
+        },
+        "unresolved-catalog-reference": {
+          "$ref": "#/$defs/Severity"
+        },
+        "unused-dependency-override": {
+          "$ref": "#/$defs/Severity"
+        },
+        "misconfigured-dependency-override": {
+          "$ref": "#/$defs/Severity"
+        },
+        "invalid-client-exports": {
+          "$ref": "#/$defs/Severity"
+        },
+        "mixed-client-server-barrels": {
+          "$ref": "#/$defs/Severity"
+        },
+        "misplaced-directives": {
+          "$ref": "#/$defs/Severity"
+        },
+        "route-collisions": {
+          "$ref": "#/$defs/Severity"
+        },
+        "dynamic-segment-name-conflicts": {
+          "$ref": "#/$defs/Severity"
+        },
+        "added-suppressions": {
+          "$ref": "#/$defs/Severity"
+        },
+        "test-only-branches": {
+          "$ref": "#/$defs/Severity"
+        },
+        "diverged-clone-siblings": {
+          "$ref": "#/$defs/Severity"
+        },
+        "added-dependencies": {
+          "$ref": "#/$defs/Severity"
+        },
+        "introduced-clone-groups": {
+          "$ref": "#/$defs/Severity"
         }
-      }
+      },
+      "additionalProperties": false
     },
     "Severity": {
       "description": "Severity level for a rule.\n\nControls whether findings of an issue type fail the run with a non-zero\nexit code (`error`), are reported without failing the run (`warn`), or are\ndisabled (`off`). Passing `--fail-on-issues` promotes `warn` to `error`.\nThe GitHub Action's dead-code count gate also counts `warn` findings unless\nits `fail-on-issues` input is `false`.",
@@ -4028,8 +4227,669 @@
               "type": "null"
             }
           ]
+        },
+        "thin-wrappers": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "duplicate-prop-shapes": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "suppression-reason": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "policy-violations": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "unused-file": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "unused-export": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "unused-type": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "private-type-leak": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "deprecated-export-in-use": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "unused-dependency": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "unused-dev-dependency": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "unused-optional-dependency": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "unused-enum-member": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "unused-class-member": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "unused-namespace-member": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "unused-protected-class-member": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "namespace-escape": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "test-only-export": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "low-signal-test": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "unused-store-member": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "unprovided-inject": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "unrendered-component": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "unused-component-prop": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "absent-component-prop": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "constant-parameter": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "unused-component-emit": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "unused-component-input": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "unused-component-output": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "unused-svelte-event": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "unused-effect-layer": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "unused-tagged-error": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "unproduced-catch-tag": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "unused-server-action": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "unused-load-data-key": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "unresolved-import": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "unlisted-dependency": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "unlisted-binary": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "duplicate-export": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "duplicate-export-alias": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "type-only-dependency": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "test-only-dependency": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "dev-dependency-in-production": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "circular-dependency": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "re-export-cycles": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "reexport-cycle": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "reexport-cycles": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "package-cycles": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "boundary-violations": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "coverage-gap": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "feature-flag": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "stale-suppression": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "unused-catalog-entry": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "empty-catalog-group": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "unresolved-catalog-reference": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "unused-dependency-override": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "misconfigured-dependency-override": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "invalid-client-exports": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "mixed-client-server-barrels": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "misplaced-directives": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "route-collisions": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "dynamic-segment-name-conflicts": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "added-suppressions": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "test-only-branches": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "diverged-clone-siblings": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "added-dependencies": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "introduced-clone-groups": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
-      }
+      },
+      "additionalProperties": false
     },
     "AuditConfig": {
       "description": "In-repo defaults for `fallow audit`. The matching CLI flag overrides each field.",

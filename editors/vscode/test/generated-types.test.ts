@@ -106,41 +106,31 @@ describe("generated/output-contract.d.ts", () => {
     expect(sample.mutedCategories).toEqual(["code-duplication"]);
   });
 
-  it("exposes CombinedOutput with optional check/dupes/health branches", () => {
+  it("exposes CombinedOutput with optional dead_code/dupes/health branches", () => {
     const sample: CombinedOutput = {
+      protocol_version: 1,
+      type_aware: { enabled: false, version: null },
       schema_version: schemaVersion<CombinedSchemaVersion>(),
+      summary: { by_rule: {} },
       version: "0.0.0-test",
       elapsed_ms: 0,
     };
-    expect(sample.check).toBeUndefined();
+    expect(sample.dead_code).toBeUndefined();
     expect(sample.dupes).toBeUndefined();
     expect(sample.health).toBeUndefined();
   });
 
   it("requires the schema_version / version / elapsed_ms / total_issues envelope on CheckOutput", () => {
     const sample: CheckOutput = {
+      protocol_version: 1,
+      type_aware: { enabled: false, version: null },
       schema_version: schemaVersion<CheckSchemaVersion>(),
       version: "0.0.0-test",
       elapsed_ms: 0,
       total_issues: 0,
-      unused_files: [],
-      unused_exports: [],
-      unused_types: [],
-      private_type_leaks: [],
-      unused_dependencies: [],
-      unused_dev_dependencies: [],
-      unused_optional_dependencies: [],
-      unused_enum_members: [],
-      unused_class_members: [],
-      unresolved_imports: [],
-      unlisted_dependencies: [],
-      duplicate_exports: [],
-      type_only_dependencies: [],
-      test_only_dependencies: [],
-      circular_dependencies: [],
-      boundary_violations: [],
-      stale_suppressions: [],
+      findings: [],
       summary: {
+        by_rule: {},
         total_issues: 0,
         unused_files: 0,
         unused_exports: 0,
@@ -222,7 +212,9 @@ describe("generated/output-contract.d.ts", () => {
       },
     };
     const sample: SecurityOutput = {
-      schema_version: "3",
+      schema_version: 1,
+      protocol_version: 1,
+      type_aware: { enabled: false, version: null },
       version: "test",
       elapsed_ms: 0,
       config: {
@@ -233,6 +225,8 @@ describe("generated/output-contract.d.ts", () => {
         categories_include: null,
         categories_exclude: null,
       },
+      summary: { by_rule: {} },
+      findings: [],
       security_findings: [finding],
       unresolved_edge_files: 0,
       unresolved_callee_sites: 0,

@@ -168,6 +168,9 @@ describe("clearedScopeToast", () => {
 
 describe("shouldShowWorkspacePicker", () => {
   const output = (count: number): WorkspacesOutput => ({
+    schema_version: 1,
+    protocol_version: 1,
+    type_aware: { enabled: false, version: null },
     workspace_count: count,
     workspaces: Array.from({ length: count }, (_unused, i) => ({
       name: `pkg-${i}`,

@@ -1024,8 +1024,8 @@ incomparable scopes. A valid empty diff passes.
   `build_tracing_filter` in `crates/cli/src/cli_startup.rs` turns that target
   off when the run is quiet (`--quiet`, `--ci` or `FALLOW_QUIET`) and
   `RUST_LOG` is not set. Use the target for a new warning of this type. Do not
-  use it for a config-load warning, such as an unknown rule key, because a
-  quiet run must still show those.
+  use it for a config warning. A quiet run must still show a warning for
+  an unknown key under `workspaces`.
 - `ignoreFindings` also covers parse degradations.
   `record_source_parse_degradations` drops the degradation of a covered file
   before the registry write and the stderr warning, so the envelope, the

@@ -55,7 +55,9 @@ struct WorkspaceIndex {
 
 impl WorkspaceIndex {
     fn build(project_root: &Path) -> Self {
-        let workspaces = fallow_config::discover_workspaces(project_root);
+        // Config files run in parallel. Each Rayon worker can be waiting
+        // for its parser, so the parser must not queue work on that pool.
+        let workspaces = fallow_config::discover_workspaces_serial(project_root);
         let mut stamped: Vec<PathBuf> = ROOT_MANIFESTS
             .iter()
             .map(|name| project_root.join(name))
