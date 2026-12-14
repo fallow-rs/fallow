@@ -74,6 +74,21 @@ pub struct RangeMarker {
 }
 
 impl ParsedSuppressions {
+    /// Keep diagnostic storage out of modules without problems or overrides.
+    pub(crate) fn into_module_parts(
+        self,
+    ) -> (
+        Vec<Suppression>,
+        Option<Box<fallow_types::extract::SuppressionExtras>>,
+    ) {
+        let extras = fallow_types::extract::SuppressionExtras {
+            unknown_suppression_kinds: self.unknown_kinds,
+            range_marker_problems: self.range_problems,
+            inline_threshold_overrides: self.inline_thresholds,
+        };
+        (self.suppressions, extras.into_option())
+    }
+
     /// Pair the range markers and move the result into `suppressions` and
     /// `range_problems`.
     ///

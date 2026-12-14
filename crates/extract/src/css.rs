@@ -1123,8 +1123,10 @@ pub(crate) fn parse_css_to_module(
             imports,
             exports,
         });
-    info.package_path_references =
-        crate::css_url::package_url_references(&stripped).into_boxed_slice();
+    info.update_package_facts(|facts| {
+        facts.package_path_references =
+            crate::css_url::package_url_references(&stripped).into_boxed_slice();
+    });
     info
 }
 

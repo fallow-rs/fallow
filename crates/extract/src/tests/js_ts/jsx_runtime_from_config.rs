@@ -5,11 +5,11 @@ use crate::tests::{parse_ts, parse_tsx};
 
 #[test]
 fn jsx_without_pragma_takes_the_runtime_from_config() {
-    assert!(parse_tsx("export const A = () => <div />;\n").jsx_runtime_from_config);
-    assert!(parse_tsx("export const A = () => <></>;\n").jsx_runtime_from_config);
+    assert!(parse_tsx("export const A = () => <div />;\n").jsx_runtime_from_config());
+    assert!(parse_tsx("export const A = () => <></>;\n").jsx_runtime_from_config());
     assert!(
         parse_tsx("/** @jsxRuntime automatic */\nexport const A = () => <div />;\n")
-            .jsx_runtime_from_config
+            .jsx_runtime_from_config()
     );
 }
 
@@ -21,9 +21,9 @@ fn pragma_or_missing_jsx_clears_the_flag() {
         "export const a = 1;\n",
     ] {
         assert!(
-            !parse_tsx(source).jsx_runtime_from_config,
+            !parse_tsx(source).jsx_runtime_from_config(),
             "flag must be false for: {source}"
         );
     }
-    assert!(!parse_ts("export const a = 1;\n").jsx_runtime_from_config);
+    assert!(!parse_ts("export const a = 1;\n").jsx_runtime_from_config());
 }

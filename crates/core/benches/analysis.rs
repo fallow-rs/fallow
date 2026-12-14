@@ -1667,11 +1667,6 @@ fn create_cache_round_trip_input() -> fallow_core::extract::ModuleInfo {
             source_span: oxc_span::Span::default(),
             is_type_only: false,
         }],
-        package_path_references: Box::default(),
-        type_package_references: Box::default(),
-        bin_path_references: Box::default(),
-        package_resolve_sites: Box::default(),
-        package_resolve_specifiers: Box::default(),
         member_accesses: vec![
             MemberAccess {
                 object: "Status".to_string(),
@@ -1688,7 +1683,7 @@ fn create_cache_round_trip_input() -> fallow_core::extract::ModuleInfo {
         ]
         .into(),
         content_hash: 0xDEAD_BEEF_CAFE_1234,
-        line_offsets: vec![0],
+        line_offsets: vec![0].into(),
         ..ModuleInfo::empty(FileId(0))
     }
 }

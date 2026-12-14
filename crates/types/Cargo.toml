@@ -22,9 +22,8 @@ oxc_span = { workspace = true }
 bitcode = { workspace = true }
 
 # JSON Schema generation for the public JSON output contract.
-# Gated by the `schema` feature. fallow-config enables it for every build,
-# because the config schema embeds `SemanticAnalysisIdentity` through
-# `RegressionBaseline`, so in practice the derives always compile.
+# The config schema includes `SemanticAnalysisIdentity` through
+# `RegressionBaseline`, so `fallow-config/schema` enables these derives too.
 schemars = { workspace = true, optional = true }
 # `serde_json` carries the free-form rule-object payload on
 # `AddToConfigValue::RuleObject` in the `output` module. The module is no

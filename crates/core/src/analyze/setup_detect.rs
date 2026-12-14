@@ -26,7 +26,7 @@ pub(super) fn build_dead_code_run_context<'a>(
     let line_offsets_by_file: LineOffsetsMap<'a> = modules
         .iter()
         .filter(|m| !m.line_offsets.is_empty())
-        .map(|m| (m.file_id, m.line_offsets.as_slice()))
+        .map(|m| (m.file_id, m.line_offsets.as_ref()))
         .collect();
 
     let pkg = fallow_config::load_dir_package_json(&config.root);

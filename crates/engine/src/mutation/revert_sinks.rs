@@ -24,7 +24,7 @@ pub(super) fn base_sink_starts(
 ) -> Vec<u32> {
     let module = fallow_extract::parse_source_to_module(FileId(0), path, base, 0, false);
     let mut starts: Vec<u32> = module
-        .security_sinks
+        .security_sinks()
         .iter()
         .filter(|site| super::plan::is_side_effect_sink(&module, site))
         .map(|site| site.span_start)

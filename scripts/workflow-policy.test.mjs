@@ -483,8 +483,11 @@ test("the skills companion sync opens the companion pull request after a skill m
   assert.match(workflow, /^permissions: \{\}$/mu);
   assert.match(
     workflow,
-    /^concurrency:\n  group: skills-companion-sync-\$\{\{ github\.ref \}\}\n  cancel-in-progress: false$/mu,
+    /skills-companion-release-sync[\s\S]*skills-companion-sync-\{0\}[\s\S]*cancel-in-progress: false/mu,
   );
+  assert.match(workflow, /^  SYNC_BRANCH: sync-fallow-skills$/mu);
+  assert.match(workflow, /^  RELEASE_SYNC_BRANCH: sync-fallow-release$/mu);
+  assert.match(triggers, /^  workflow_call:/mu);
   assert.deepEqual(
     Array.from(indentedBlock(workflow, "jobs", 0).matchAll(/^ {2}([\w-]+):$/gmu), (m) => m[1]),
     ["prepare", "publish"],
@@ -504,7 +507,7 @@ test("the skills companion sync opens the companion pull request after a skill m
   assert.doesNotMatch(indentedBlock(workflow, "env", 0), /secrets\.|steps\./u);
   assert.match(
     prepare,
-    /if: github\.repository == 'fallow-rs\/fallow' && github\.ref == 'refs\/heads\/main'/u,
+    /if: github\.repository == 'fallow-rs\/fallow' && \(github\.ref == 'refs\/heads\/main' \|\| github\.event_name == 'release'\)/u,
   );
 
   const credential = step(prepare, "Select the cross-repository credential");
@@ -523,7 +526,7 @@ test("the skills companion sync opens the companion pull request after a skill m
   assert.doesNotMatch(prepare, /GH_TOKEN|create-github-app-token/u);
   assert.match(
     step(prepare, "Prepare the companion commit"),
-    /sync-skills-companion\.mjs --pin "\$GITHUB_SHA" --no-gpg-sign[\s\S]*bundle create "\$RUNNER_TEMP\/sync\.bundle" HEAD "\^\$before"/u,
+    /sync_args=\(--pin "\$target_pin" --no-gpg-sign\)[\s\S]*sync-skills-companion\.mjs "\$\{sync_args\[@\]\}"[\s\S]*bundle create "\$RUNNER_TEMP\/sync\.bundle" HEAD "\^\$before"/u,
   );
 
   // The publish job runs no repository code: no setup action, no node, python or npm.
@@ -2093,6 +2096,18 @@ test("publication runs the Action on Linux with binary verification on", () => {
     .join("\n");
   assert.doesNotMatch(runBlocks, /\$\{\{ github\.event/u);
   assert.doesNotMatch(job, /^\s+ref:/mu);
+
+  const syncJob = indentedBlock(workflow, "sync-skills-release", 2);
+  assert.match(syncJob, /needs: \[action-smoke\]/u);
+  assert.match(syncJob, /permissions:\n\s+contents: read/u);
+  assert.match(syncJob, /!github\.event\.release\.draft/u);
+  assert.match(syncJob, /!github\.event\.release\.prerelease/u);
+  assert.match(syncJob, /uses: \.\/\.github\/workflows\/skills-companion-sync\.yml/u);
+  assert.match(
+    syncJob,
+    /fallow_version: \$\{\{ needs\.action-smoke\.outputs\.fallow_version \}\}/u,
+  );
+  assert.doesNotMatch(syncJob, /secrets:\s+inherit/u);
 });
 
 test("release verifies committed signing-key parity before signing", () => {

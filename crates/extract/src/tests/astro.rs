@@ -148,12 +148,12 @@ const { title } = Astro.props;
         false,
     );
     let title = info
-        .component_props
+        .component_props()
         .iter()
         .find(|p| p.name == "title")
         .expect("title harvested");
     let unused = info
-        .component_props
+        .component_props()
         .iter()
         .find(|p| p.name == "unused")
         .expect("unused harvested");
@@ -162,8 +162,8 @@ const { title } = Astro.props;
         !unused.used_in_script && !unused.used_in_template,
         "unused prop must be dead: {unused:?}"
     );
-    assert!(!info.has_unharvestable_props);
-    assert!(!info.has_props_attrs_fallthrough);
+    assert!(!info.has_unharvestable_props());
+    assert!(!info.has_props_attrs_fallthrough());
 }
 
 #[test]
@@ -181,7 +181,7 @@ const heading = Astro.props.title;
         false,
     );
     let title = info
-        .component_props
+        .component_props()
         .iter()
         .find(|p| p.name == "title")
         .expect("title harvested");
@@ -206,7 +206,7 @@ const { a, ...rest } = Astro.props;
         false,
     );
     assert!(
-        info.has_props_attrs_fallthrough,
+        info.has_props_attrs_fallthrough(),
         "a rest element in the Astro.props destructure must abstain"
     );
 }
@@ -227,7 +227,7 @@ const { title } = Astro.props;
         false,
     );
     assert!(
-        info.has_unharvestable_props,
+        info.has_unharvestable_props(),
         "interface Props extends Base must abstain (names unresolvable)"
     );
 }
@@ -248,7 +248,7 @@ doSomething(all);
         false,
     );
     assert!(
-        info.has_props_attrs_fallthrough,
+        info.has_props_attrs_fallthrough(),
         "a whole-object Astro.props binding use must abstain"
     );
 }
@@ -268,7 +268,7 @@ const { a } = Astro.props;
         false,
     );
     assert!(
-        info.has_props_attrs_fallthrough,
+        info.has_props_attrs_fallthrough(),
         "a {{...Astro.props}} template spread must abstain"
     );
 }

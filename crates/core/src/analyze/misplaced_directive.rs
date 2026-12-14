@@ -74,7 +74,7 @@ pub fn find_misplaced_directives(
 
     let mut findings = Vec::new();
     for module in modules {
-        if module.misplaced_directives.is_empty() {
+        if module.misplaced_directives().is_empty() {
             continue;
         }
         let Some(path) = path_by_id.get(&module.file_id) else {
@@ -107,7 +107,7 @@ fn append_misplaced_directives_for_module(
     line_offsets_by_file: &LineOffsetsMap<'_>,
     findings: &mut Vec<MisplacedDirective>,
 ) {
-    for site in &module.misplaced_directives {
+    for site in module.misplaced_directives() {
         let (line, col) =
             byte_offset_to_line_col(line_offsets_by_file, module.file_id, site.span_start);
         if suppressions.is_suppressed(module.file_id, line, IssueKind::MisplacedDirective) {

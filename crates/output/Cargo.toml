@@ -31,7 +31,7 @@ proptest = { workspace = true }
 tempfile = { workspace = true }
 
 [features]
-schema = ["dep:schemars", "fallow-types/schema", "fallow-report-protocol/schema"]
+schema = ["dep:schemars", "fallow-config/schema", "fallow-types/schema", "fallow-report-protocol/schema"]
 
 [lints]
 workspace = true

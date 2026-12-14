@@ -70,13 +70,19 @@ Public examples must be generic or come from an explicitly public fixture.
 
 The public docs archive records a complete content digest and source commit.
 Private consumers pin both values. The portable skill repository records the
-exact Fallow source commit, source root, target root, and declared transform.
-The vendor step also pins each download-and-run form of the fallow package,
-such as `npx fallow`, to the version in `npm/fallow/package.json` of the source
-commit. The Claude plugin directory refuses skill text that runs an unpinned
-package, so the source text stays unpinned and only the published copy carries
-a version. Both checks ignore the pinned version and refuse an unpinned
-launcher, so a release does not make the published copy drift.
+exact Fallow source commit, the published `fallowVersion`, source root, target
+root, and declared transform in `source-lock.json`. The vendor step pins each
+download-and-run form of the fallow package, such as `npx fallow`, to
+`source-lock.json`'s published `fallowVersion` (falling back to
+`npm/fallow/package.json` only when a companion predates `fallowVersion`). The
+Claude plugin directory refuses skill text that runs an unpinned package, so the
+source text stays unpinned and only the published copy carries a version.
+Mid-cycle skill syncs keep pinning the already-published `fallowVersion` so the
+companion never references an unpublished npm release before publication. When a
+new Fallow release is published and `release-published.yml`'s `action-smoke`
+proves the npm package is live, `release-published.yml` calls
+`skills-companion-sync.yml` with `fallow_version` to update `fallowVersion`,
+re-pin every launcher, and rebuild `codex-app` in one companion pull request.
 After a skill change lands on `main`, `node scripts/sync-skills-companion.mjs`
 prepares the companion commit. The companion `main` branch is protected, so
 the commit lands through a fallow-skills pull request. The
@@ -94,23 +100,29 @@ sidecar parity.
 ## Skills companion sync
 
 `.github/workflows/skills-companion-sync.yml` runs on each push to `main` that
-changes `npm/fallow/skills/**` or the sync scripts. A maintainer can also start
-it with `workflow_dispatch` on `main`. It has two jobs:
+changes `npm/fallow/skills/**` or the sync scripts, on `workflow_call` from
+`release-published.yml` after a new stable release is verified on npm, and on
+`workflow_dispatch` on `main`. It has two jobs:
 
 1. The `prepare` job runs `node scripts/sync-skills-companion.mjs --pin
-   "$GITHUB_SHA" --no-gpg-sign` against a fresh checkout of the companion
-   `main` branch. The script runs the companion checks before it commits. The
-   job uploads the commit as a git bundle.
+   "$target_pin" --no-gpg-sign` (adding `--fallow-version "$INPUT_FALLOW_VERSION"`
+   on release syncs) against a fresh checkout of the companion `main` branch.
+   On a release sync, the script delegates `set-fallow-version` and
+   `set-version` to `fallow-skills/scripts/plugin_release.py`, rebuilds
+   `codex-app` and `claude-directory/`, and runs the companion checks before it
+   commits. The job uploads the commit as a git bundle.
 2. The `publish` job checks the bundle against the companion `main` branch.
-   It force-pushes the commit to the `sync-fallow-skills` branch of
-   `fallow-rs/fallow-skills`. Then it opens a pull request from that branch,
-   or updates the title and body of the open one.
+   It force-pushes the commit to the `sync-fallow-skills` branch (or
+   `sync-fallow-release` for Fallow release syncs) of `fallow-rs/fallow-skills`.
+   Then it opens a pull request from that branch, or updates the title and body
+   of the open one. Separate concurrency groups and branches keep skill prose
+   syncs from cancelling or overwriting an open release sync pull request.
 3. When the companion already matches the pin, the `publish` job closes an
    open sync pull request, because that pull request holds an older pin.
 
 When the companion `main` branch moves during the run, the job pushes nothing
 and gives a warning. Start the workflow again on `main` with
-`workflow_dispatch`. A queued run that a newer run replaces ends as
+`workflow_dispatch` (passing `fallow_version` when recovering a release sync). A queued run that a newer run replaces ends as
 `cancelled`. The release CI gate counts that as a failure, so do not merge a
 skill change while release validation runs.
 

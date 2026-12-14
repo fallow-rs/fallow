@@ -12,6 +12,7 @@ use rustc_hash::FxHashMap;
 use sha2::{Digest, Sha256};
 
 use super::class_member_boundary::boundary_edits;
+use super::plan::SkipMessage;
 use super::plan::{CapturedHashes, FixPlan, SkipReason, skip_generated_source};
 use super::source_edits::{QueueOutcome, SourceEdit, read_source_snapshot};
 

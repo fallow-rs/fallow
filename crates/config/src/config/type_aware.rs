@@ -1,10 +1,10 @@
 //! Opt-in type-aware analysis settings: the `typeAware` config section.
 
-use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 /// Completeness policy for opt-in type-aware analysis.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "kebab-case")]
 pub enum TypeAwareRequire {
     /// Keep conservative findings and report type-aware analysis gaps without failing the gate (default).
@@ -36,7 +36,8 @@ impl From<TypeAwareRequire> for fallow_types::semantic::SemanticCompletenessRequ
 }
 
 /// Shared opt-in configuration for type-aware analysis.
-#[derive(Debug, Default, Clone, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[derive(Debug, Default, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct TypeAwareConfig {
     /// Enable opt-in type-aware analysis (default: `false`).

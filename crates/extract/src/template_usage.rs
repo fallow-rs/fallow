@@ -93,8 +93,10 @@ impl MarkupFactSink {
     /// with no literal event name.
     fn abstain_on_unparsed(&mut self, snippet: &str) {
         let (dispatch, emit) = self.context.names_event_binding(snippet);
-        self.module.has_dynamic_dispatch |= dispatch;
-        self.module.has_dynamic_emit |= emit;
+        self.module.update_sfc_facts(|facts| {
+            facts.has_dynamic_dispatch |= dispatch;
+            facts.has_dynamic_emit |= emit;
+        });
     }
 
     /// Whether the snippet `text` at the current anchor merges for the first time.
@@ -106,13 +108,15 @@ impl MarkupFactSink {
         extractor.clear_script_only_facts();
         let anchor = self.anchor;
         extractor.remap_spans_with(|_| oxc_span::Span::new(anchor, anchor));
-        let dispatch_base = self.module.svelte_dispatched_events.len();
+        let dispatch_base = self.module.svelte_dispatched_events().len();
         self.html_template_assets
             .append(&mut extractor.take_html_template_assets());
         extractor.merge_into(&mut self.module);
-        for event in &mut self.module.svelte_dispatched_events[dispatch_base..] {
-            event.span_start = anchor;
-        }
+        self.module.update_sfc_facts(|facts| {
+            for event in &mut facts.svelte_dispatched_events[dispatch_base..] {
+                event.span_start = anchor;
+            }
+        });
     }
 }
 

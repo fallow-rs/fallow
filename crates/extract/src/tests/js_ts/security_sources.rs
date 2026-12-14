@@ -8,7 +8,7 @@ fn sink_captures_arg_idents_for_bare_identifier() {
     // `eval(userInput)` -> the sink argument references `userInput`.
     let info = parse_ts("const userInput = getInput();\neval(userInput);");
     let sink = info
-        .security_sinks
+        .security_sinks()
         .iter()
         .find(|s| s.callee_path == "eval")
         .expect("eval sink captured");
@@ -21,7 +21,7 @@ fn sink_captures_arg_idents_through_member_and_concat() {
     // (the member-access root), not the static property name.
     let info = parse_ts("el.innerHTML = \"<b>\" + data.value;");
     let sink = info
-        .security_sinks
+        .security_sinks()
         .iter()
         .find(|s| s.callee_path == "el.innerHTML")
         .expect("innerHTML sink captured");
@@ -33,7 +33,7 @@ fn sink_captures_arg_idents_through_member_and_concat() {
 fn sink_captures_direct_arg_source_paths() {
     let info = parse_ts("logger.error(process.env.SECRET_KEY);");
     let sink = info
-        .security_sinks
+        .security_sinks()
         .iter()
         .find(|s| s.callee_path == "logger.error")
         .expect("logger sink captured");
@@ -55,14 +55,14 @@ fn sink_captures_typed_arg_idents_and_source_paths() {
         "logger.error(secret as string);\nlogger.warn(process.env.API_TOKEN satisfies string);",
     );
     let error_sink = info
-        .security_sinks
+        .security_sinks()
         .iter()
         .find(|s| s.callee_path == "logger.error")
         .expect("logger error sink captured");
     assert!(error_sink.arg_idents.iter().any(|n| n == "secret"));
 
     let warn_sink = info
-        .security_sinks
+        .security_sinks()
         .iter()
         .find(|s| s.callee_path == "logger.warn")
         .expect("logger warn sink captured");
@@ -80,7 +80,7 @@ fn sink_captures_arg_idents_in_call_argument() {
     // the nested argument `userId`.
     let info = parse_ts("db.query(buildSql(userId));");
     let sink = info
-        .security_sinks
+        .security_sinks()
         .iter()
         .find(|s| s.callee_path == "db.query")
         .expect("query sink captured");
@@ -93,7 +93,7 @@ fn sink_captures_arg_idents_in_tagged_template() {
     // ``sql`SELECT ${id}` `` -> references the substitution `id`.
     let info = parse_ts("const q = sql`SELECT * FROM t WHERE id = ${id}`;");
     let sink = info
-        .security_sinks
+        .security_sinks()
         .iter()
         .find(|s| s.callee_path == "sql")
         .expect("tagged-template sink captured");
@@ -104,7 +104,7 @@ fn sink_captures_arg_idents_in_tagged_template() {
 fn sink_captures_arg_idents_in_jsx_attr() {
     let info = parse_tsx("const C = () => <div dangerouslySetInnerHTML={markup} />;");
     let sink = info
-        .security_sinks
+        .security_sinks()
         .iter()
         .find(|s| s.callee_path == "dangerouslySetInnerHTML")
         .expect("jsx-attr sink captured");
@@ -116,7 +116,7 @@ fn direct_binding_records_object_path_as_source() {
     // `const id = req.query.id` -> { local: "id", source_path: "req.query" }.
     let info = parse_ts("const id = req.query.id;");
     assert!(
-        info.tainted_bindings
+        info.tainted_bindings()
             .iter()
             .any(|b| b.local == "id" && b.source_path == "req.query")
     );
@@ -126,12 +126,12 @@ fn direct_binding_records_object_path_as_source() {
 fn direct_binding_records_exact_dom_source_path() {
     let info = parse_ts("const ref = document.referrer;\nconst name = window.name;");
     assert!(
-        info.tainted_bindings
+        info.tainted_bindings()
             .iter()
             .any(|b| b.local == "ref" && b.source_path == "document.referrer")
     );
     assert!(
-        info.tainted_bindings
+        info.tainted_bindings()
             .iter()
             .any(|b| b.local == "name" && b.source_path == "window.name")
     );
@@ -148,7 +148,7 @@ fn helper_call_binding_records_returned_param_source() {
         ",
     );
     assert!(
-        info.tainted_bindings
+        info.tainted_bindings()
             .iter()
             .any(|b| b.local == "id" && b.source_path == "request.query")
     );
@@ -165,7 +165,7 @@ fn helper_call_binding_records_hoisted_function_source() {
         ",
     );
     assert!(
-        info.tainted_bindings
+        info.tainted_bindings()
             .iter()
             .any(|b| b.local == "id" && b.source_path == "request.query")
     );
@@ -180,7 +180,7 @@ fn helper_call_binding_records_arrow_helper_source() {
         ",
     );
     assert!(
-        info.tainted_bindings
+        info.tainted_bindings()
             .iter()
             .any(|b| b.local == "id" && b.source_path == "request.query")
     );
@@ -197,7 +197,7 @@ fn helper_call_binding_records_function_expression_source() {
         ",
     );
     assert!(
-        info.tainted_bindings
+        info.tainted_bindings()
             .iter()
             .any(|b| b.local == "id" && b.source_path == "request.query")
     );
@@ -217,7 +217,7 @@ fn helper_call_binding_does_not_follow_shadowed_helper_name() {
         ",
     );
     assert!(
-        info.tainted_bindings.iter().all(|b| b.local != "id"),
+        info.tainted_bindings().iter().all(|b| b.local != "id"),
         "a local parameter named userId must shadow the module helper"
     );
 }
@@ -236,7 +236,7 @@ fn helper_call_binding_is_one_hop_only() {
         ",
     );
     assert!(
-        info.tainted_bindings.iter().all(|b| b.local != "id"),
+        info.tainted_bindings().iter().all(|b| b.local != "id"),
         "helper calls returning another helper call are out of scope"
     );
 }
@@ -255,7 +255,7 @@ fn helper_call_binding_does_not_keep_stale_overridden_function_summary() {
         "#,
     );
     assert!(
-        info.tainted_bindings.iter().all(|b| b.local != "id"),
+        info.tainted_bindings().iter().all(|b| b.local != "id"),
         "a later same-module declaration must replace the helper summary"
     );
 }
@@ -266,7 +266,7 @@ fn destructure_binding_records_full_init_path_as_source() {
     let info = parse_ts("const { id, name } = req.body;");
     for local in ["id", "name"] {
         let binding = info
-            .tainted_bindings
+            .tainted_bindings()
             .iter()
             .find(|b| b.local == local)
             .unwrap_or_else(|| panic!("tainted binding for {local}"));
@@ -279,20 +279,20 @@ fn await_init_unwraps_to_member_object_path() {
     // `const body = await ctx.req.json()` is a call result (no member-object to
     // drop), so it records nothing: a conservative miss, never a wrong link.
     let info = parse_ts("async function h() { const body = await ctx.req.json(); }");
-    assert!(info.tainted_bindings.iter().all(|b| b.local != "body"));
+    assert!(info.tainted_bindings().iter().all(|b| b.local != "body"));
 }
 
 #[test]
 fn literal_init_records_no_source_binding() {
     let info = parse_ts("const x = 1;\nconst y = \"hello\";");
-    assert!(info.tainted_bindings.is_empty());
+    assert!(info.tainted_bindings().is_empty());
 }
 
 #[test]
 fn route_callback_param_records_framework_source() {
     let info = parse_ts("app.post('/run', (req) => { eval(req); });");
     let binding = info
-        .tainted_bindings
+        .tainted_bindings()
         .iter()
         .find(|b| b.local == "req")
         .expect("route callback request param source");
@@ -303,7 +303,7 @@ fn route_callback_param_records_framework_source() {
 fn route_callback_destructured_param_records_framework_source() {
     let info = parse_ts("app.post('/run', ({ body }) => { eval(body); });");
     let binding = info
-        .tainted_bindings
+        .tainted_bindings()
         .iter()
         .find(|b| b.local == "body")
         .expect("route callback destructured request param source");
@@ -314,7 +314,7 @@ fn route_callback_destructured_param_records_framework_source() {
 fn next_route_handler_param_records_next_request_source() {
     let info = parse_ts("export async function POST(request: Request) { eval(request); }");
     let binding = info
-        .tainted_bindings
+        .tainted_bindings()
         .iter()
         .find(|b| b.local == "request")
         .expect("Next route request param source");
@@ -326,7 +326,7 @@ fn server_action_form_data_param_records_next_source() {
     let info =
         parse_ts("const action = async (formData: FormData) => { 'use server'; eval(formData); };");
     let binding = info
-        .tainted_bindings
+        .tainted_bindings()
         .iter()
         .find(|b| b.local == "formData")
         .expect("server action FormData param source");
@@ -337,7 +337,7 @@ fn server_action_form_data_param_records_next_source() {
 fn queue_process_callback_param_records_job_source() {
     let info = parse_ts("queue.process(async (job) => { eval(job); });");
     let binding = info
-        .tainted_bindings
+        .tainted_bindings()
         .iter()
         .find(|b| b.local == "job")
         .expect("queue process job param source");
@@ -348,7 +348,7 @@ fn queue_process_callback_param_records_job_source() {
 fn queue_worker_constructor_param_records_job_source() {
     let info = parse_ts("new Worker('email', async ({ data }) => { eval(data); });");
     let binding = info
-        .tainted_bindings
+        .tainted_bindings()
         .iter()
         .find(|b| b.local == "data")
         .expect("BullMQ worker destructured job param source");
@@ -359,7 +359,7 @@ fn queue_worker_constructor_param_records_job_source() {
 fn mcp_tool_callback_param_records_input_source() {
     let info = parse_ts("server.tool('lookup', schema, async ({ city }) => { eval(city); });");
     let binding = info
-        .tainted_bindings
+        .tainted_bindings()
         .iter()
         .find(|b| b.local == "city")
         .expect("MCP tool input param source");
@@ -380,7 +380,7 @@ fn graphql_resolver_second_args_param_records_source() {
         ",
     );
     let binding = info
-        .tainted_bindings
+        .tainted_bindings()
         .iter()
         .find(|b| b.local == "args")
         .expect("GraphQL resolver args param source");
@@ -401,7 +401,7 @@ fn graphql_resolver_destructured_args_param_records_source() {
         ",
     );
     let binding = info
-        .tainted_bindings
+        .tainted_bindings()
         .iter()
         .find(|b| b.local == "id")
         .expect("GraphQL resolver destructured args source");
@@ -427,7 +427,7 @@ fn graphql_type_resolver_args_param_records_source() {
         ",
     );
     let binding = info
-        .tainted_bindings
+        .tainted_bindings()
         .iter()
         .find(|b| b.local == "filter")
         .expect("GraphQL type resolver args source");
@@ -436,7 +436,7 @@ fn graphql_type_resolver_args_param_records_source() {
 
 fn graphql_args_locals(source: &str) -> Vec<String> {
     parse_ts(source)
-        .tainted_bindings
+        .tainted_bindings()
         .iter()
         .filter(|b| b.source_path == "graphql.args")
         .map(|b| b.local.clone())
@@ -539,11 +539,11 @@ fn plain_object_method_with_destructured_second_param_is_not_a_resolver() {
         ",
     );
     assert!(
-        info.tainted_bindings
+        info.tainted_bindings()
             .iter()
             .all(|b| b.source_path != "graphql.args"),
         "{:?}",
-        info.tainted_bindings
+        info.tainted_bindings()
     );
 }
 
@@ -561,7 +561,7 @@ fn trpc_procedure_destructured_input_records_source() {
         ",
     );
     let binding = info
-        .tainted_bindings
+        .tainted_bindings()
         .iter()
         .find(|b| b.local == "input")
         .expect("tRPC input source");
@@ -572,7 +572,7 @@ fn trpc_procedure_destructured_input_records_source() {
 fn non_trpc_query_callback_does_not_record_input_source() {
     let info = parse_ts("db.query(({ input }) => { eval(input.id); });");
     assert!(
-        info.tainted_bindings
+        info.tainted_bindings()
             .iter()
             .all(|b| b.source_path != "trpc.input")
     );
@@ -607,17 +607,17 @@ fn tainted_binding_recording_is_bounded_on_dense_source() {
     let info = parse_ts(&source);
 
     assert!(
-        !info.tainted_bindings.is_empty(),
+        !info.tainted_bindings().is_empty(),
         "the cap must not zero out taint recording on smaller inputs"
     );
     // `MAX_TAINTED_BINDINGS_PER_MODULE` is a hard ceiling in `push_tainted_binding`,
     // so the count can never exceed it (this dense input deterministically
     // saturates to exactly the cap). Without the cap this input records ~36000.
     assert!(
-        info.tainted_bindings.len() <= 4096,
+        info.tainted_bindings().len() <= 4096,
         "tainted binding recording must stay bounded at the per-module cap on \
          dense minified-style source (got {})",
-        info.tainted_bindings.len()
+        info.tainted_bindings().len()
     );
 }
 
@@ -669,7 +669,7 @@ fn sink_flags_identifier_only_arguments() {
          db.query({ id });",
     );
     let flag = |callee: &str| {
-        info.security_sinks
+        info.security_sinks()
             .iter()
             .find(|s| s.callee_path == callee && s.arg_index == 0)
             .unwrap_or_else(|| panic!("{callee} sink captured"))

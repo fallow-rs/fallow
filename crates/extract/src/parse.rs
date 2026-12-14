@@ -88,14 +88,18 @@ pub fn parse_source_to_module_unbounded(
             crate::glimmer::apply_template_contracts(&mut module, source);
         }
     }
-    module.iconify_prefixes = crate::iconify::extract_iconify_prefixes(path, source);
-    module.iconify_icon_names = crate::iconify::extract_iconify_icon_names(path, source);
+    module.update_template_facts(|facts| {
+        facts.iconify_prefixes = crate::iconify::extract_iconify_prefixes(path, source);
+        facts.iconify_icon_names = crate::iconify::extract_iconify_icon_names(path, source);
+    });
     // Keep this post-parse guard as defense in depth. The extractor is also
     // mode-gated before the AST walk, so incompatible route producer names never
     // enter the shared cached field in the first place.
     if route_load_harvest_mode_for_path(path) == RouteLoadHarvestMode::None {
-        module.load_return_keys = Vec::new();
-        module.has_unharvestable_load = false;
+        module.update_loader_facts(|facts| {
+            facts.load_return_keys = Vec::new();
+            facts.has_unharvestable_load = false;
+        });
     }
     module
 }
@@ -440,11 +444,14 @@ fn assemble_module_info(input: ModuleAssemblyInput) -> ModuleInfo {
     info.unused_import_bindings = semantic_usage.import_binding_usage.unused;
     info.type_referenced_import_bindings = semantic_usage.import_binding_usage.type_referenced;
     info.value_referenced_import_bindings = semantic_usage.import_binding_usage.value_referenced;
-    info.auto_import_candidates
-        .extend(semantic_usage.auto_import_candidates);
-    info.auto_import_candidates.sort_unstable();
-    info.auto_import_candidates.dedup();
-    info.line_offsets = line_offsets;
+    info.update_resolver_facts(|facts| {
+        facts
+            .auto_import_candidates
+            .extend(semantic_usage.auto_import_candidates);
+        facts.auto_import_candidates.sort_unstable();
+        facts.auto_import_candidates.dedup();
+    });
+    info.line_offsets = line_offsets.into();
     info.complexity = complexity;
     info.flag_uses = flags.flag_uses;
     info.flag_registry_facts = flags.registry_facts;

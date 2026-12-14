@@ -359,7 +359,7 @@
         "--low-signal-tests"
       ],
       "fallow_version": "3.58.0",
-      "reviewed_on": "2026-12-13",
+      "reviewed_on": "2026-12-14",
       "sample_size": 30,
       "reviews": 1,
       "agreement_percent": null,
@@ -376,51 +376,51 @@
         {
           "project": "plane",
           "commit": "723bb178f97b87e80a23df9eed134eb1388d7465",
-          "findings": 36,
-          "sampled": 30,
-          "real": 5,
-          "noise": 25,
+          "findings": 15,
+          "sampled": 15,
+          "real": 9,
+          "noise": 6,
           "unsure": 0
         },
         {
           "project": "immich",
           "commit": "7b27863b13d7ec52340e87637d71a39aa8d7efc0",
-          "findings": 785,
+          "findings": 818,
           "sampled": 30,
-          "real": 28,
-          "noise": 2,
+          "real": 30,
+          "noise": 0,
           "unsure": 0
         },
         {
           "project": "react-hook-form",
           "commit": "f3fd1bf4a3cb1265171adfc778f279a3c7e06fc5",
-          "findings": 142,
+          "findings": 98,
           "sampled": 30,
-          "real": 11,
-          "noise": 19,
+          "real": 14,
+          "noise": 16,
           "unsure": 0
         }
       ],
       "noise_classes": [
         {
-          "class": "Testing Library query",
-          "count": 28
-        },
-        {
           "class": "boolean result check",
-          "count": 11
+          "count": 17
         },
         {
           "class": "assertion in helper",
-          "count": 6
+          "count": 4
         },
         {
-          "class": "test-supplied callback",
-          "count": 6
+          "class": "Testing Library query",
+          "count": 4
         },
         {
           "class": "Playwright state check",
           "count": 3
+        },
+        {
+          "class": "test-supplied callback",
+          "count": 2
         }
       ]
     },
@@ -483,7 +483,7 @@
         "--private-type-leaks"
       ],
       "fallow_version": "3.58.0",
-      "reviewed_on": "2026-12-13",
+      "reviewed_on": "2026-12-14",
       "sample_size": 30,
       "reviews": 1,
       "agreement_percent": null,
@@ -518,27 +518,14 @@
         {
           "project": "react-hook-form",
           "commit": "f3fd1bf4a3cb1265171adfc778f279a3c7e06fc5",
-          "findings": 37,
-          "sampled": 30,
-          "real": 11,
-          "noise": 19,
+          "findings": 13,
+          "sampled": 13,
+          "real": 13,
+          "noise": 0,
           "unsure": 0
         }
       ],
-      "noise_classes": [
-        {
-          "class": "type already exported in the same file",
-          "count": 11
-        },
-        {
-          "class": "exported type imported from another file",
-          "count": 6
-        },
-        {
-          "class": "indirect reference to a private type in another file",
-          "count": 2
-        }
-      ]
+      "noise_classes": []
     },
     {
       "rule": "test-only-dependency",

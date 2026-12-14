@@ -9,28 +9,28 @@ use crate::tests::{parse_ts, parse_tsx};
 // ---------------------------------------------------------------------------
 
 fn component_names(info: &crate::ModuleInfo) -> Vec<&str> {
-    info.component_functions
+    info.component_functions()
         .iter()
         .map(|c| c.name.as_str())
         .collect()
 }
 
 fn render_child_names(info: &crate::ModuleInfo) -> Vec<&str> {
-    info.render_edges
+    info.render_edges()
         .iter()
         .map(|e| e.child_component_name.as_str())
         .collect()
 }
 
 fn hook_kinds(info: &crate::ModuleInfo) -> Vec<HookUseKind> {
-    info.hook_uses.iter().map(|h| h.kind).collect()
+    info.hook_uses().iter().map(|h| h.kind).collect()
 }
 
 #[test]
 fn capitalized_tag_records_render_edge() {
     let info = parse_tsx("export const App = () => <Child name=\"x\" id=\"y\" />;");
-    assert_eq!(info.render_edges.len(), 1);
-    let edge = &info.render_edges[0];
+    assert_eq!(info.render_edges().len(), 1);
+    let edge = &info.render_edges()[0];
     assert_eq!(edge.parent_component, "App");
     assert_eq!(edge.child_component_name, "Child");
     assert_eq!(edge.attr_names, vec!["name".to_string(), "id".to_string()]);
@@ -41,16 +41,16 @@ fn capitalized_tag_records_render_edge() {
 fn lowercase_host_element_is_not_a_render_edge() {
     let info = parse_tsx("export const App = () => <div className=\"a\"><span>hi</span></div>;");
     assert!(
-        info.render_edges.is_empty(),
+        info.render_edges().is_empty(),
         "host elements must not be render edges, got {:?}",
-        info.render_edges
+        info.render_edges()
     );
 }
 
 #[test]
 fn jsx_spread_is_recorded() {
     let info = parse_tsx("export const App = (props) => <Child {...props} extra=\"z\" />;");
-    let edge = &info.render_edges[0];
+    let edge = &info.render_edges()[0];
     assert!(edge.has_spread);
     assert_eq!(edge.attr_names, vec!["extra".to_string()]);
 }
@@ -58,17 +58,17 @@ fn jsx_spread_is_recorded() {
 #[test]
 fn bare_props_passthrough_marks_thin_wrapper_candidate() {
     let info = parse_tsx("const App = (props) => <Child {...props} />;");
-    let component = &info.component_functions[0];
+    let component = &info.component_functions()[0];
     assert!(component.is_pure_passthrough);
     assert!(component.has_unharvestable_props);
-    assert!(info.react_props.is_empty());
+    assert!(info.react_props().is_empty());
 }
 
 #[test]
 fn arrow_component_is_identified() {
     let info = parse_tsx("export const App = () => <div />;");
-    assert_eq!(info.component_functions.len(), 1);
-    let component = &info.component_functions[0];
+    assert_eq!(info.component_functions().len(), 1);
+    let component = &info.component_functions()[0];
     assert_eq!(component.name, "App");
     assert_eq!(component.kind, ComponentFunctionKind::Arrow);
     assert!(component.is_exported);
@@ -77,7 +77,7 @@ fn arrow_component_is_identified() {
 #[test]
 fn function_declaration_component_is_identified() {
     let info = parse_tsx("export function App() { return <div />; }");
-    let component = &info.component_functions[0];
+    let component = &info.component_functions()[0];
     assert_eq!(component.name, "App");
     assert_eq!(component.kind, ComponentFunctionKind::FnDecl);
     assert!(component.is_exported);
@@ -87,7 +87,7 @@ fn function_declaration_component_is_identified() {
 fn non_exported_component_is_marked_not_exported() {
     let info = parse_tsx("const App = () => <div />;\nfunction render() { return App; }");
     let component = info
-        .component_functions
+        .component_functions()
         .iter()
         .find(|c| c.name == "App")
         .expect("App component");
@@ -100,7 +100,7 @@ fn forward_ref_wrapper_is_identified() {
         "import { forwardRef } from 'react';\nexport const Input = forwardRef((props, ref) => <input ref={ref} />);",
     );
     let component = info
-        .component_functions
+        .component_functions()
         .iter()
         .find(|c| c.name == "Input")
         .expect("Input component");
@@ -112,7 +112,7 @@ fn memo_wrapper_is_identified() {
     let info =
         parse_tsx("import { memo } from 'react';\nexport const Card = memo((props) => <div />);");
     let component = info
-        .component_functions
+        .component_functions()
         .iter()
         .find(|c| c.name == "Card")
         .expect("Card component");
@@ -125,7 +125,7 @@ fn react_member_wrapper_is_identified() {
         "import React from 'react';\nexport const Card = React.memo((props) => <div />);",
     );
     let component = info
-        .component_functions
+        .component_functions()
         .iter()
         .find(|c| c.name == "Card")
         .expect("Card component");
@@ -135,10 +135,10 @@ fn react_member_wrapper_is_identified() {
 #[test]
 fn destructured_props_are_harvested() {
     let info = parse_tsx("export const App = ({ name, count }) => <div>{name}{count}</div>;");
-    let names: Vec<_> = info.react_props.iter().map(|p| p.name.as_str()).collect();
+    let names: Vec<_> = info.react_props().iter().map(|p| p.name.as_str()).collect();
     assert!(names.contains(&"name"));
     assert!(names.contains(&"count"));
-    let component = &info.component_functions[0];
+    let component = &info.component_functions()[0];
     assert!(!component.has_unharvestable_props);
 }
 
@@ -146,7 +146,7 @@ fn destructured_props_are_harvested() {
 fn renamed_destructured_prop_records_local_alias() {
     let info = parse_tsx("export const App = ({ name: label }) => <div>{label}</div>;");
     let prop = info
-        .react_props
+        .react_props()
         .iter()
         .find(|p| p.name == "name")
         .expect("name prop");
@@ -158,8 +158,8 @@ fn renamed_destructured_prop_records_local_alias() {
 #[test]
 fn bare_props_identifier_abstains() {
     let info = parse_tsx("export const App = (props) => <div>{props.name}</div>;");
-    assert!(info.react_props.is_empty());
-    assert!(info.component_functions[0].has_unharvestable_props);
+    assert!(info.react_props().is_empty());
+    assert!(info.component_functions()[0].has_unharvestable_props);
 }
 
 #[test]
@@ -167,7 +167,7 @@ fn hooks_are_recorded_with_kinds() {
     let info = parse_tsx(
         "import { useState, useEffect } from 'react';\nexport const App = () => { const [n] = useState(0); useEffect(() => {}, [n]); return <div />; };",
     );
-    let kinds: Vec<_> = info.hook_uses.iter().map(|h| h.kind).collect();
+    let kinds: Vec<_> = info.hook_uses().iter().map(|h| h.kind).collect();
     assert!(kinds.contains(&HookUseKind::UseState));
     assert!(kinds.contains(&HookUseKind::UseEffect));
 }
@@ -178,7 +178,7 @@ fn use_effect_dep_array_arity_is_captured_only_when_literal() {
         "import { useEffect } from 'react';\nexport const App = () => { useEffect(() => {}, [a, b]); return <div />; };",
     );
     let hook = info
-        .hook_uses
+        .hook_uses()
         .iter()
         .find(|h| h.kind == HookUseKind::UseEffect)
         .expect("useEffect");
@@ -191,7 +191,7 @@ fn use_effect_without_dep_array_has_no_arity() {
         "import { useEffect } from 'react';\nexport const App = () => { useEffect(() => {}); return <div />; };",
     );
     let hook = info
-        .hook_uses
+        .hook_uses()
         .iter()
         .find(|h| h.kind == HookUseKind::UseEffect)
         .expect("useEffect");
@@ -204,7 +204,7 @@ fn use_state_has_no_dep_arity() {
         "import { useState } from 'react';\nexport const App = () => { const [n] = useState(0); return <div>{n}</div>; };",
     );
     let hook = info
-        .hook_uses
+        .hook_uses()
         .iter()
         .find(|h| h.kind == HookUseKind::UseState)
         .expect("useState");
@@ -218,10 +218,10 @@ fn non_jsx_file_is_a_no_op() {
     // bindings).
     let info =
         parse_ts("export const App = () => 42;\nexport function helper() { return useState; }");
-    assert!(info.component_functions.is_empty());
-    assert!(info.render_edges.is_empty());
-    assert!(info.hook_uses.is_empty());
-    assert!(info.react_props.is_empty());
+    assert!(info.component_functions().is_empty());
+    assert!(info.render_edges().is_empty());
+    assert!(info.hook_uses().is_empty());
+    assert!(info.react_props().is_empty());
 }
 
 #[test]
@@ -230,13 +230,13 @@ fn nested_render_edges_carry_correct_parent() {
         "export const Outer = () => <div><Inner /></div>;\nexport const Other = () => <Sibling />;",
     );
     let inner = info
-        .render_edges
+        .render_edges()
         .iter()
         .find(|e| e.child_component_name == "Inner")
         .expect("Inner edge");
     assert_eq!(inner.parent_component, "Outer");
     let sibling = info
-        .render_edges
+        .render_edges()
         .iter()
         .find(|e| e.child_component_name == "Sibling")
         .expect("Sibling edge");
@@ -249,7 +249,7 @@ fn hook_outside_component_is_not_recorded() {
     // component hook, so it must not be recorded.
     let info = parse_tsx("const x = useThing();\nexport const App = () => <div />;");
     assert!(
-        info.hook_uses.is_empty(),
+        info.hook_uses().is_empty(),
         "module-scope hook call should not be recorded as a component hook"
     );
 }
@@ -257,9 +257,9 @@ fn hook_outside_component_is_not_recorded() {
 #[test]
 fn jsx_fragment_returning_arrow_is_a_component() {
     let info = parse_tsx("export const App = () => <><Child /></>;");
-    assert_eq!(info.component_functions[0].name, "App");
+    assert_eq!(info.component_functions()[0].name, "App");
     assert!(
-        info.render_edges
+        info.render_edges()
             .iter()
             .any(|e| e.child_component_name == "Child")
     );
@@ -276,7 +276,7 @@ fn parenthesized_arrow_init_is_identified_as_arrow_component() {
     // into the inner expression; the result must still be `Arrow`.
     let info = parse_tsx("export const App = (() => <div />);");
     let component = info
-        .component_functions
+        .component_functions()
         .iter()
         .find(|c| c.name == "App")
         .expect("App should be detected through the parenthesized wrapper");
@@ -314,7 +314,7 @@ fn forward_ref_with_parenthesized_function_expression_is_classified() {
          export const Input = forwardRef((function(props, ref) { return <input ref={ref} />; }));",
     );
     let component = info
-        .component_functions
+        .component_functions()
         .iter()
         .find(|c| c.name == "Input")
         .expect("Input should be detected through parenthesized function in forwardRef");
@@ -330,7 +330,7 @@ fn memo_with_parenthesized_arrow_is_classified() {
          export const Card = memo(((props) => <div />));",
     );
     let component = info
-        .component_functions
+        .component_functions()
         .iter()
         .find(|c| c.name == "Card")
         .expect("Card should be detected through double-parenthesized arrow in memo");
@@ -355,9 +355,9 @@ fn classify_wrapper_call_rejects_unknown_wrapper_name() {
     // component; this keeps the component list clean.
     let info = parse_tsx("export const App = withSomething(() => <div />);");
     assert!(
-        info.component_functions.is_empty(),
+        info.component_functions().is_empty(),
         "unknown wrapper must not classify as a component; got {:?}",
-        info.component_functions,
+        info.component_functions(),
     );
 }
 
@@ -538,7 +538,7 @@ fn fragment_wrapping_single_child_is_pure_passthrough() {
     // containing exactly one JSX element child is unwrapped.
     let info = parse_tsx("const Wrap = (props) => <><Child {...props} /></>;");
     let component = info
-        .component_functions
+        .component_functions()
         .iter()
         .find(|c| c.name == "Wrap")
         .expect("Wrap component");
@@ -554,7 +554,7 @@ fn fragment_with_multiple_children_is_not_pure_passthrough() {
     // child; the passthrough mark must NOT fire.
     let info = parse_tsx("const Wrap = (props) => <><A {...props} /><B /></>;");
     let component = info
-        .component_functions
+        .component_functions()
         .iter()
         .find(|c| c.name == "Wrap")
         .expect("Wrap component");
@@ -569,7 +569,7 @@ fn passthrough_detected_through_parenthesized_element() {
     // `unwrap_single_passthrough_element` ParenthesizedExpression branch.
     let info = parse_tsx("const Wrap = (props) => (<Child {...props} />);");
     let component = info
-        .component_functions
+        .component_functions()
         .iter()
         .find(|c| c.name == "Wrap")
         .expect("Wrap component");
@@ -584,7 +584,7 @@ fn passthrough_detected_through_ts_as_expression() {
     // `unwrap_single_passthrough_element` TSAsExpression branch.
     let info = parse_tsx("const Wrap = (props) => (<Child {...props} />) as JSX.Element;");
     let component = info
-        .component_functions
+        .component_functions()
         .iter()
         .find(|c| c.name == "Wrap")
         .expect("Wrap component");
@@ -599,7 +599,7 @@ fn passthrough_detected_through_ts_satisfies_expression() {
     // `unwrap_single_passthrough_element` TSSatisfiesExpression branch.
     let info = parse_tsx("const Wrap = (props) => (<Child {...props} />) satisfies JSX.Element;");
     let component = info
-        .component_functions
+        .component_functions()
         .iter()
         .find(|c| c.name == "Wrap")
         .expect("Wrap component");
@@ -614,7 +614,7 @@ fn passthrough_detected_through_ts_non_null_expression() {
     // `unwrap_single_passthrough_element` TSNonNullExpression branch.
     let info = parse_tsx("const Wrap = (props) => (<Child {...props} />)!;");
     let component = info
-        .component_functions
+        .component_functions()
         .iter()
         .find(|c| c.name == "Wrap")
         .expect("Wrap component");
@@ -642,7 +642,7 @@ fn forward_ref_with_function_expression_inner_harvests_props() {
          });",
     );
     let component = info
-        .component_functions
+        .component_functions()
         .iter()
         .find(|c| c.name == "Input")
         .expect("Input component via forwardRef function expression");
@@ -667,7 +667,7 @@ fn provider_tag_marks_renders_provider_on_enclosing_component() {
         "export const App = () => <MyContext.Provider value={42}><Child /></MyContext.Provider>;",
     );
     let component = info
-        .component_functions
+        .component_functions()
         .iter()
         .find(|c| c.name == "App")
         .expect("App component");
@@ -683,7 +683,7 @@ fn render_prop_attribute_marks_has_children_as_function() {
     // arrow function; this must set `has_children_as_function`.
     let info = parse_tsx("export const App = () => <List render={() => <Item />} />;");
     let component = info
-        .component_functions
+        .component_functions()
         .iter()
         .find(|c| c.name == "App")
         .expect("App component");
@@ -699,7 +699,7 @@ fn children_as_function_in_jsx_body_marks_flag() {
     // arrow function expression container.
     let info = parse_tsx("export const App = () => <List>{() => <Item />}</List>;");
     let component = info
-        .component_functions
+        .component_functions()
         .iter()
         .find(|c| c.name == "App")
         .expect("App component");
@@ -719,7 +719,7 @@ fn clone_element_call_marks_uses_clone_element() {
          };",
     );
     let component = info
-        .component_functions
+        .component_functions()
         .iter()
         .find(|c| c.name == "App")
         .expect("App component");
@@ -739,7 +739,7 @@ fn react_clone_element_member_call_marks_uses_clone_element() {
          };",
     );
     let component = info
-        .component_functions
+        .component_functions()
         .iter()
         .find(|c| c.name == "App")
         .expect("App component");
@@ -761,7 +761,7 @@ fn identifier_valued_attribute_records_forward_attr() {
     // `forward_attrs`.
     let info = parse_tsx("export const App = ({ label }) => <Child text={label} />;");
     let edge = info
-        .render_edges
+        .render_edges()
         .iter()
         .find(|e| e.child_component_name == "Child")
         .expect("render edge to Child");
@@ -779,7 +779,7 @@ fn member_expression_attribute_value_records_forward_attr_with_root() {
     // `classify_attr_value` member-expression branch: `{x.y.z}` records root `x`.
     let info = parse_tsx("export const App = ({ data }) => <Child value={data.count} />;");
     let edge = info
-        .render_edges
+        .render_edges()
         .iter()
         .find(|e| e.child_component_name == "Child")
         .expect("render edge to Child");
@@ -797,7 +797,7 @@ fn call_expression_attribute_value_sets_has_complex_forward() {
     // `classify_attr_value`: a call expression sets `has_complex_forward`.
     let info = parse_tsx("export const App = ({ fn }) => <Child handler={fn()} />;");
     let edge = info
-        .render_edges
+        .render_edges()
         .iter()
         .find(|e| e.child_component_name == "Child")
         .expect("render edge to Child");
@@ -814,7 +814,7 @@ fn element_as_prop_sets_has_complex_forward() {
     // (`icon={<Icon />}`) is treated as complex forward.
     let info = parse_tsx("export const App = () => <Button icon={<Icon />} />;");
     let edge = info
-        .render_edges
+        .render_edges()
         .iter()
         .find(|e| e.child_component_name == "Button")
         .expect("render edge to Button");
@@ -829,7 +829,7 @@ fn namespaced_attribute_name_is_collected() {
     // `collect_jsx_attributes` NamespacedName branch: `xmlns:xl` -> `"xmlns:xl"`.
     let info = parse_tsx("export const App = () => <Svg xmlns:xl=\"http://example.com\" />;");
     let edge = info
-        .render_edges
+        .render_edges()
         .iter()
         .find(|e| e.child_component_name == "Svg")
         .expect("render edge to Svg");
@@ -860,7 +860,7 @@ fn unused_prop_has_used_in_script_false() {
     // A declared prop that is never referenced must have `used_in_script = false`.
     let info = parse_tsx("export const App = ({ dead }) => <div />;");
     let prop = info
-        .react_props
+        .react_props()
         .iter()
         .find(|p| p.name == "dead")
         .expect("dead prop");
@@ -876,7 +876,7 @@ fn prop_used_only_as_forwarded_attribute_is_used_but_not_outside_forward() {
     // but `used_outside_forward = false` (a pure forward signal).
     let info = parse_tsx("export const App = ({ label }) => <Child text={label} />;");
     let prop = info
-        .react_props
+        .react_props()
         .iter()
         .find(|p| p.name == "label")
         .expect("label prop");
@@ -896,7 +896,7 @@ fn prop_used_in_text_body_is_used_outside_forward() {
     // `used_outside_forward = true`.
     let info = parse_tsx("export const App = ({ title }) => <div><span>{title}</span></div>;");
     let prop = info
-        .react_props
+        .react_props()
         .iter()
         .find(|p| p.name == "title")
         .expect("title prop");
@@ -921,7 +921,7 @@ fn renamed_prop_with_default_value_is_harvested() {
     // `{ value: v = 0 }` harvests name=`value`, local=`v`.
     let info = parse_tsx("export const App = ({ value: v = 0 }) => <div>{v}</div>;");
     let prop = info
-        .react_props
+        .react_props()
         .iter()
         .find(|p| p.name == "value")
         .expect("value prop");
@@ -934,7 +934,7 @@ fn string_key_prop_is_harvested() {
     // `harvest_destructured_props` StringLiteral key branch.
     let info = parse_tsx("export const App = ({ 'data-id': dataId }) => <div id={dataId} />;");
     let prop = info
-        .react_props
+        .react_props()
         .iter()
         .find(|p| p.name == "data-id")
         .expect("data-id prop");
@@ -947,11 +947,11 @@ fn nested_destructured_prop_abstains() {
     // destructure); the whole component must mark has_unharvestable_props.
     let info = parse_tsx("export const App = ({ user: { name } }) => <div>{name}</div>;");
     assert!(
-        info.component_functions[0].has_unharvestable_props,
+        info.component_functions()[0].has_unharvestable_props,
         "nested destructure must mark has_unharvestable_props",
     );
     assert!(
-        info.react_props.is_empty(),
+        info.react_props().is_empty(),
         "nested destructure must yield no harvested props",
     );
 }
@@ -963,7 +963,7 @@ fn computed_key_prop_abstains() {
     let info =
         parse_tsx("const KEY = 'x';\nexport const App = ({ [KEY]: val }) => <div>{val}</div>;");
     assert!(
-        info.component_functions[0].has_unharvestable_props,
+        info.component_functions()[0].has_unharvestable_props,
         "computed key must mark has_unharvestable_props",
     );
 }
@@ -983,7 +983,7 @@ fn use_memo_dep_array_arity_is_captured() {
          };",
     );
     let hook = info
-        .hook_uses
+        .hook_uses()
         .iter()
         .find(|h| h.kind == HookUseKind::UseMemo)
         .expect("useMemo hook");
@@ -1004,7 +1004,7 @@ fn use_callback_dep_array_arity_is_captured() {
          };",
     );
     let hook = info
-        .hook_uses
+        .hook_uses()
         .iter()
         .find(|h| h.kind == HookUseKind::UseCallback)
         .expect("useCallback hook");
@@ -1025,7 +1025,7 @@ fn custom_hook_has_no_dep_array_arity() {
          };",
     );
     let hook = info
-        .hook_uses
+        .hook_uses()
         .iter()
         .find(|h| h.kind == HookUseKind::Custom)
         .expect("custom hook");
@@ -1066,7 +1066,7 @@ fn object_rest_spread_root_is_detected_as_passthrough_candidate() {
     // spread root IS extracted and used for the is_pure_passthrough test.
     let info = parse_tsx("const Wrap = ({ className, ...rest }) => <Child {...rest} />;");
     let component = info
-        .component_functions
+        .component_functions()
         .iter()
         .find(|c| c.name == "Wrap")
         .expect("Wrap component");
@@ -1088,7 +1088,7 @@ fn non_identifier_child_in_passthrough_is_not_pure() {
     // props root is `props` but the spread is `{...other}`, it must not fire.
     let info = parse_tsx("const Wrap = (props) => <Child {...other} />;");
     let component = info
-        .component_functions
+        .component_functions()
         .iter()
         .find(|c| c.name == "Wrap")
         .expect("Wrap component");
@@ -1109,7 +1109,7 @@ fn component_with_extra_local_statement_is_not_pure_passthrough() {
          };",
     );
     let component = info
-        .component_functions
+        .component_functions()
         .iter()
         .find(|c| c.name == "Wrap")
         .expect("Wrap component");
@@ -1125,7 +1125,7 @@ fn named_attribute_alongside_spread_is_not_pure_passthrough() {
     // named attribute alongside the spread.
     let info = parse_tsx("const Wrap = (props) => <Child {...props} extra=\"x\" />;");
     let component = info
-        .component_functions
+        .component_functions()
         .iter()
         .find(|c| c.name == "Wrap")
         .expect("Wrap component");
@@ -1141,7 +1141,7 @@ fn host_element_child_in_passthrough_is_not_pure() {
     // host element (`div`) must NOT qualify.
     let info = parse_tsx("const Wrap = (props) => <div {...props} />;");
     let component = info
-        .component_functions
+        .component_functions()
         .iter()
         .find(|c| c.name == "Wrap")
         .expect("Wrap component");
@@ -1161,13 +1161,13 @@ fn typed_prop<'a>(
     info: &'a crate::ModuleInfo,
     name: &str,
 ) -> &'a fallow_types::extract::ComponentProp {
-    info.react_props
+    info.react_props()
         .iter()
         .find(|p| p.name == name)
         .unwrap_or_else(|| {
             panic!(
                 "expected harvested prop `{name}`, got {:?}",
-                info.react_props
+                info.react_props()
             )
         })
 }
@@ -1183,7 +1183,7 @@ fn matrix_a_member_access_credits_prop() {
         prop.used_in_script,
         "props.size member access must credit `size` as used",
     );
-    assert!(!info.component_functions[0].has_unharvestable_props);
+    assert!(!info.component_functions()[0].has_unharvestable_props);
 }
 
 #[test]
@@ -1222,10 +1222,10 @@ fn matrix_d_rest_after_named_typed_destructure_abstains() {
         "interface Props { size: number }\nexport const App = ({ size, ...rest }: Props) => <div {...rest}>{size}</div>;",
     );
     assert!(
-        info.component_functions[0].has_unharvestable_props,
+        info.component_functions()[0].has_unharvestable_props,
         "rest after named must abstain",
     );
-    assert!(info.react_props.is_empty());
+    assert!(info.react_props().is_empty());
 }
 
 #[test]
@@ -1235,10 +1235,10 @@ fn matrix_e_props_spread_into_child_abstains() {
         "interface Props { size: number }\nexport const App = (props: Props) => <Child {...props} />;",
     );
     assert!(
-        info.component_functions[0].has_unharvestable_props,
+        info.component_functions()[0].has_unharvestable_props,
         "spreading props into a child is a whole-object use; must abstain",
     );
-    assert!(info.react_props.is_empty());
+    assert!(info.react_props().is_empty());
 }
 
 #[test]
@@ -1248,10 +1248,10 @@ fn matrix_e_props_passed_to_hook_abstains() {
         "interface Props { size: number }\nexport const App = (props: Props) => { const v = useFoo(props); return <div>{v}</div>; };",
     );
     assert!(
-        info.component_functions[0].has_unharvestable_props,
+        info.component_functions()[0].has_unharvestable_props,
         "passing props to a hook is a whole-object use; must abstain",
     );
-    assert!(info.react_props.is_empty());
+    assert!(info.react_props().is_empty());
 }
 
 #[test]
@@ -1266,7 +1266,7 @@ fn matrix_f_genuinely_unused_typed_prop_is_harvested_unused() {
         !prop.used_in_script,
         "a typed prop read nowhere must be harvested with used_in_script=false",
     );
-    assert!(!info.component_functions[0].has_unharvestable_props);
+    assert!(!info.component_functions()[0].has_unharvestable_props);
 }
 
 #[test]
@@ -1277,10 +1277,10 @@ fn matrix_g_imported_interface_abstains() {
         "import { Props } from './types';\nexport const App = (props: Props) => <div>{props.size}</div>;",
     );
     assert!(
-        info.component_functions[0].has_unharvestable_props,
+        info.component_functions()[0].has_unharvestable_props,
         "an imported props interface must abstain in v1",
     );
-    assert!(info.react_props.is_empty());
+    assert!(info.react_props().is_empty());
 }
 
 #[test]
@@ -1301,7 +1301,7 @@ fn typed_interface_hoists_after_component() {
         "export const App = (props: Props) => <div>{props.size}</div>;\ninterface Props { size: string }",
     );
     assert!(typed_prop(&info, "size").used_in_script);
-    assert!(!info.component_functions[0].has_unharvestable_props);
+    assert!(!info.component_functions()[0].has_unharvestable_props);
 }
 
 #[test]
@@ -1311,10 +1311,10 @@ fn interface_extends_abstains() {
         "interface Base { x: number }\ninterface Props extends Base { size: string }\nexport const App = (props: Props) => <div>{props.size}</div>;",
     );
     assert!(
-        info.component_functions[0].has_unharvestable_props,
+        info.component_functions()[0].has_unharvestable_props,
         "interface extends must abstain (cannot expand parent members)",
     );
-    assert!(info.react_props.is_empty());
+    assert!(info.react_props().is_empty());
 }
 
 #[test]
@@ -1324,10 +1324,10 @@ fn generic_props_type_abstains() {
         "interface Props<T> { value: T }\nexport const App = (props: Props<string>) => <div>{props.value}</div>;",
     );
     assert!(
-        info.component_functions[0].has_unharvestable_props,
+        info.component_functions()[0].has_unharvestable_props,
         "a generic props type reference with args must abstain",
     );
-    assert!(info.react_props.is_empty());
+    assert!(info.react_props().is_empty());
 }
 
 #[test]
@@ -1337,10 +1337,10 @@ fn props_with_children_wrapper_abstains() {
         "interface Own { size: number }\nexport const App = (props: React.PropsWithChildren<Own>) => <div>{props.size}</div>;",
     );
     assert!(
-        info.component_functions[0].has_unharvestable_props,
+        info.component_functions()[0].has_unharvestable_props,
         "a React.PropsWithChildren wrapper must abstain",
     );
-    assert!(info.react_props.is_empty());
+    assert!(info.react_props().is_empty());
 }
 
 #[test]
@@ -1359,7 +1359,7 @@ fn computed_member_access_on_props_abstains() {
         "interface Props { size: number }\nexport const App = (props: Props) => <div>{props[key]}</div>;",
     );
     assert!(
-        info.component_functions[0].has_unharvestable_props,
+        info.component_functions()[0].has_unharvestable_props,
         "computed member access on props must abstain",
     );
 }
@@ -1388,7 +1388,7 @@ fn forwardref_inline_destructure_used_and_unused() {
         !typed_prop(&info, "label").used_in_script,
         "destructured `label` read nowhere must be unused",
     );
-    assert!(!info.component_functions[0].has_unharvestable_props);
+    assert!(!info.component_functions()[0].has_unharvestable_props);
 }
 
 #[test]
@@ -1402,7 +1402,7 @@ fn forwardref_bare_typed_param_same_file_used_and_unused() {
     );
     assert!(typed_prop(&info, "size").used_in_script);
     assert!(!typed_prop(&info, "label").used_in_script);
-    assert!(!info.component_functions[0].has_unharvestable_props);
+    assert!(!info.component_functions()[0].has_unharvestable_props);
 }
 
 #[test]
@@ -1423,7 +1423,7 @@ fn forwardref_generic_type_arg_same_file_used_and_unused() {
         !typed_prop(&info, "label").used_in_script,
         "unread `label` from the generic type arg must be harvested unused",
     );
-    assert!(!info.component_functions[0].has_unharvestable_props);
+    assert!(!info.component_functions()[0].has_unharvestable_props);
 }
 
 #[test]
@@ -1439,7 +1439,7 @@ fn forwardref_generic_inner_annotation_wins_over_generic() {
     // `b` (from B, the inner annotation) is harvested; `a` (from A) is not.
     assert!(typed_prop(&info, "b").used_in_script);
     assert!(
-        info.react_props.iter().all(|p| p.name != "a"),
+        info.react_props().iter().all(|p| p.name != "a"),
         "the wrapper generic `A` must not back the harvest when the inner param is annotated",
     );
 }
@@ -1453,10 +1453,10 @@ fn forwardref_generic_single_type_arg_abstains() {
          export const Input = forwardRef<HTMLInputElement>((props, ref) => <input ref={ref}>{props.size}</input>);",
     );
     assert!(
-        info.component_functions[0].has_unharvestable_props,
+        info.component_functions()[0].has_unharvestable_props,
         "a single ref-only generic arg leaves the bare props param unharvestable",
     );
-    assert!(info.react_props.is_empty());
+    assert!(info.react_props().is_empty());
 }
 
 #[test]
@@ -1468,10 +1468,10 @@ fn forwardref_generic_inline_object_type_arg_abstains() {
          export const Input = forwardRef<HTMLInputElement, { size: number }>((props, ref) => <input ref={ref}>{props.size}</input>);",
     );
     assert!(
-        info.component_functions[0].has_unharvestable_props,
+        info.component_functions()[0].has_unharvestable_props,
         "an inline object-literal generic type arg must abstain",
     );
-    assert!(info.react_props.is_empty());
+    assert!(info.react_props().is_empty());
 }
 
 #[test]
@@ -1484,7 +1484,7 @@ fn memo_bare_typed_param_same_file() {
     );
     assert!(typed_prop(&info, "size").used_in_script);
     assert!(!typed_prop(&info, "label").used_in_script);
-    assert!(!info.component_functions[0].has_unharvestable_props);
+    assert!(!info.component_functions()[0].has_unharvestable_props);
 }
 
 #[test]
@@ -1643,7 +1643,7 @@ fn component_contract_namespace_members_and_export_aliases() {
 }
 
 fn unharvestable_components(info: &crate::ModuleInfo) -> Vec<&str> {
-    info.component_functions
+    info.component_functions()
         .iter()
         .filter(|c| c.has_unharvestable_props)
         .map(|c| c.name.as_str())

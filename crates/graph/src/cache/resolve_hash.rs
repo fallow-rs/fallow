@@ -37,7 +37,7 @@ pub(super) const NO_MODULE_RESOLVE_HASH: u64 = 0;
 pub(super) fn resolve_inputs_hash(module: &ModuleInfo) -> u64 {
     let mut hasher = Xxh3::new();
     hash_list(&mut hasher, &module.imports, hash_import);
-    module.runtime_stylesheet_urls.hash(&mut hasher);
+    module.runtime_stylesheet_urls().hash(&mut hasher);
     hash_list(&mut hasher, &module.require_calls, hash_require_call);
     hash_list(&mut hasher, &module.dynamic_imports, hash_dynamic_import);
     hash_list(
@@ -46,7 +46,7 @@ pub(super) fn resolve_inputs_hash(module: &ModuleInfo) -> u64 {
         hash_dynamic_pattern,
     );
     hash_list(&mut hasher, &module.re_exports, hash_re_export);
-    module.jsx_runtime_from_config.hash(&mut hasher);
+    module.jsx_runtime_from_config().hash(&mut hasher);
     let mut mock_operations = 0usize;
     let mut worker_script_urls = 0usize;
     for fact in module.semantic_facts.iter() {
@@ -305,32 +305,34 @@ mod tests {
     /// reads must join [`resolve_inputs_hash`], and any other field joins the
     /// second list.
     #[test]
-    #[expect(
-        clippy::too_many_lines,
-        reason = "exhaustive ModuleInfo field match with one line per field"
-    )]
     fn each_module_field_is_hashed_or_not_a_resolver_input() {
         let ModuleInfo {
+            // The resolver hashes stylesheet URLs and the JSX runtime flag.
+            resolver_facts: _,
+            module_flags: _,
             // Hashed by `resolve_inputs_hash`.
             imports: _,
-            runtime_stylesheet_urls: _,
             require_calls: _,
             dynamic_imports: _,
             dynamic_import_patterns: _,
             re_exports: _,
-            jsx_runtime_from_config: _,
             semantic_facts: _,
             // Not read by import resolution. The auto-import pass reads
             // `auto_import_candidates`, `exports`, `member_accesses`,
             // `whole_object_uses` and `unused_import_bindings`, and a project
             // with auto-import rules does not use this hash.
             file_id: _,
+            security_facts: _,
+            boundary_facts: _,
+            angular_facts: _,
+            sfc_facts: _,
+            template_facts: _,
+            loader_facts: _,
+            react_facts: _,
+            suppression_extras: _,
+            package_facts: _,
+
             exports: _,
-            package_path_references: _,
-            type_package_references: _,
-            bin_path_references: _,
-            package_resolve_sites: _,
-            package_resolve_specifiers: _,
             member_accesses: _,
             whole_object_uses: _,
             has_cjs_exports: _,
@@ -340,9 +342,6 @@ mod tests {
             parse_panicked: _,
             parse_nesting_too_deep: _,
             suppressions: _,
-            unknown_suppression_kinds: _,
-            range_marker_problems: _,
-            inline_threshold_overrides: _,
             unused_import_bindings: _,
             type_referenced_import_bindings: _,
             value_referenced_import_bindings: _,
@@ -354,67 +353,19 @@ mod tests {
             exported_factory_returns: _,
             exported_factory_return_object_shapes: _,
             type_member_types: _,
-            injection_tokens: _,
             local_type_declarations: _,
             public_signature_type_references: _,
             namespace_object_aliases: _,
-            iconify_prefixes: _,
-            iconify_icon_names: _,
-            auto_import_candidates: _,
-            directives: _,
-            client_only_dynamic_import_spans: _,
-            env_reads: _,
-            security_sinks: _,
-            security_sinks_skipped: _,
-            security_unresolved_callee_sites: _,
-            inert_function_exports: _,
-            tainted_bindings: _,
-            sanitized_sink_args: _,
-            security_control_sites: _,
             callee_uses: _,
-            command_invocations: _,
             imported_call_sites: _,
             import_binding_references: _,
             proof_facts: _,
-            misplaced_directives: _,
-            inline_server_action_exports: _,
-            di_key_sites: _,
-            has_dynamic_provide: _,
             has_global_declarations: _,
             triple_slash_reference_paths: _,
             referenced_import_bindings: _,
-            component_props: _,
             component_contracts: _,
             effect_facts: _,
             function_contracts: _,
-            has_props_attrs_fallthrough: _,
-            has_define_expose: _,
-            has_define_model: _,
-            has_unharvestable_props: _,
-            component_emits: _,
-            angular_inputs: _,
-            angular_outputs: _,
-            angular_component_selectors: _,
-            registered_custom_elements: _,
-            used_custom_element_tags: _,
-            angular_used_selectors: _,
-            angular_entry_component_refs: _,
-            has_dynamic_component_render: _,
-            has_unharvestable_emits: _,
-            has_dynamic_emit: _,
-            has_emit_whole_object_use: _,
-            load_return_keys: _,
-            has_unharvestable_load: _,
-            has_load_data_whole_use: _,
-            has_page_data_store_whole_use: _,
-            has_route_loader_data_whole_use: _,
-            component_functions: _,
-            react_props: _,
-            hook_uses: _,
-            render_edges: _,
-            svelte_dispatched_events: _,
-            svelte_listened_events: _,
-            has_dynamic_dispatch: _,
         } = module();
     }
 
@@ -439,8 +390,10 @@ mod tests {
             module.content_hash = 7;
             module.whole_object_uses = vec!["alpha".to_string()].into();
             module.unused_import_bindings.push("alpha".to_string());
-            module.auto_import_candidates.push("useThing".to_string());
-            module.line_offsets.push(12);
+            module.update_resolver_facts(|facts| {
+                facts.auto_import_candidates.push("useThing".to_string());
+            });
+            module.line_offsets = vec![12].into();
         }));
     }
 
@@ -572,13 +525,17 @@ mod tests {
 
     #[test]
     fn the_jsx_runtime_flag_changes_the_hash() {
-        assert!(changes_hash(|m| m.jsx_runtime_from_config = true));
+        assert!(changes_hash(
+            |m| m.module_flags = fallow_types::extract::ModuleFlags::from_script(true)
+        ));
     }
 
     #[test]
     fn the_runtime_stylesheet_urls_change_the_hash() {
         assert!(changes_hash(|m| {
-            m.runtime_stylesheet_urls = vec!["/custom.css".to_string()];
+            m.update_resolver_facts(|facts| {
+                facts.runtime_stylesheet_urls = vec!["/custom.css".to_string()];
+            });
         }));
     }
 

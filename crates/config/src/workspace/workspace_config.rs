@@ -2,11 +2,11 @@
 
 use std::collections::BTreeMap;
 
-use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 /// Monorepo workspace settings.
-#[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct WorkspaceConfig {
     /// Extra workspace package globs in addition to those declared in the root
     /// `package.json` or workspace manifest. Also accepts the alias `packages`.
@@ -49,12 +49,13 @@ pub struct WorkspaceConfig {
     /// Keys under `workspaces` that fallow does not know. Config load warns
     /// about each one, so that a misspelled key does not do nothing in silence.
     #[serde(flatten, default, skip_serializing)]
-    #[schemars(skip)]
+    #[cfg_attr(feature = "schema", schemars(skip))]
     pub unknown_keys: BTreeMap<String, serde_json::Value>,
 }
 
 /// Settings for one entry in `workspaces.settings`.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct WorkspaceSettings {
     /// Package names or globs ignored by `unused-dependencies` and

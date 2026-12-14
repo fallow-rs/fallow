@@ -6,6 +6,9 @@ use fallow_config::OutputFormat;
 use super::enum_helpers::{EnumDeclarationRange, enum_statement_range};
 use super::export_list::{ExportListIndex, ExportListStatement, ListRewrite, ListRewriteOutcome};
 use super::list_imports::ImportRemoval;
+use fallow_engine::fix_plan::exports::{
+    batch_keyword_edits, resolve_export_statement, shared_declaration_in_use,
+};
 use fallow_engine::module_graph::{NamedImport, NamedReExport};
 use fallow_engine::source_edits::{ExportStatement, ExportStatementKind, SourceEditIndex};
 use fallow_types::output_dead_code::ReachabilityCaveat;
@@ -14,6 +17,7 @@ use importers::{
     queue_import_removals, queue_importer_removals, unremovable_imports,
 };
 
+use super::plan::SkipMessage;
 use super::plan::{CapturedHashes, FixPlan, SkipReason, skip_generated_source};
 use super::source_edits::{
     QueueOutcome, SourceEdit, line_deletions, line_edit, read_source_snapshot,
@@ -435,11 +439,7 @@ fn withhold_partial_shared_declarations(file_plan: &mut FileExportPlan<'_>) -> b
         })
         .filter(|start| {
             index.statement_at(*start).is_some_and(|statement| {
-                statement.names.len() > 1
-                    && !statement
-                        .names
-                        .iter()
-                        .all(|name| planned.contains(name.as_str()))
+                shared_declaration_in_use(statement, |name| planned.contains(name))
             })
         })
         .collect();
@@ -630,11 +630,7 @@ fn export_line_fix(
     if after_export.is_some_and(is_export_list) {
         return list_fix(lists);
     }
-    let statement = index.and_then(|index| {
-        index
-            .export_statement(&export.export_name, export.line, export.col)
-            .ok()
-    });
+    let statement = index.and_then(|index| resolve_export_statement(index, export));
     let (Some(index), Some(statement)) = (index, statement) else {
         // The specifier of a list over several lines is on its own line, so
         // the reported line does not start with `export`.
@@ -668,32 +664,6 @@ fn statement_edit(
     Some(ExportEdit::Keyword {
         start: statement.start,
         line: index.line_range(statement.start, statement.start + 1).0,
-    })
-}
-
-/// `statement`, and each other statement that exports only the one name of
-/// `statement` with a declaration that TypeScript merges with it, such as
-/// the overload signatures of a function or the namespace of a class.
-/// TypeScript requires all declarations of one merge to be exported, or
-/// none, so the fixer removes the `export` of each of them. A value and a
-/// type of one name, such as `const Foo` and `type Foo`, do not merge, so
-/// the type keeps its `export`.
-fn same_name_statements<'i>(
-    index: &'i SourceEditIndex,
-    statement: &'i ExportStatement,
-) -> impl Iterator<Item = &'i ExportStatement> {
-    let merge = match (statement.names.as_slice(), statement.merge) {
-        ([name], Some(kind)) => Some((name.as_str(), kind)),
-        _ => None,
-    };
-    index.statements().iter().filter(move |other| {
-        other.start == statement.start
-            || merge.is_some_and(|(name, kind)| {
-                matches!(other.names.as_slice(), [other_name] if other_name == name)
-                    && other
-                        .merge
-                        .is_some_and(|other_kind| kind.merges_with(other_kind))
-            })
     })
 }
 
@@ -744,15 +714,7 @@ fn export_source_edits(
                 && let Some(index) = index
                 && let Some(statement) = index.statement_at(start)
             {
-                edits.extend(
-                    same_name_statements(index, statement)
-                        .filter_map(ExportStatement::keyword_edit)
-                        .map(|edit| SourceEdit {
-                            start: edit.start as usize,
-                            end: edit.end as usize,
-                            replacement: edit.replacement,
-                        }),
-                );
+                edits.extend(batch_keyword_edits(index, statement));
             }
         }
         let Some(edit) = on_line()

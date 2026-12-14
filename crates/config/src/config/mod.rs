@@ -123,7 +123,6 @@ pub use type_aware::{TypeAwareConfig, TypeAwareRequire};
 pub use used_class_members::{ScopedUsedClassMemberRule, UsedClassMemberRule};
 pub use workspace_settings::ResolvedWorkspaceSettings;
 
-use schemars::JsonSchema;
 use serde::{Deserialize, Deserializer, Serialize};
 use std::ops::Not;
 use std::path::PathBuf;
@@ -132,7 +131,8 @@ use crate::external_plugin::ExternalPluginDef;
 use crate::workspace::WorkspaceConfig;
 
 /// Configuration for `ignoreExportsUsedInFile`: whether an export referenced elsewhere in its own file is excluded from `unused-export` findings.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(untagged, rename_all = "camelCase")]
 pub enum IgnoreExportsUsedInFileConfig {
     /// Blanket toggle: `true` ignores any export referenced in its own file, regardless of kind (default: `false`).
@@ -217,7 +217,8 @@ impl IgnoreExportsUsedInFileConfig {
 }
 
 /// Object form of `ignoreExportsUsedInFile` (`{ "type": ..., "interface": ... }`), restricting same-file-use suppression to type-only exports.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct IgnoreExportsUsedInFileByKind {
     /// If `true`, ignore type-only exports that are referenced in their own file (default: `false`). Because fallow groups type aliases and interfaces under one issue type, setting either `type` or `interface` enables the same type-only suppression.
@@ -231,7 +232,8 @@ pub struct IgnoreExportsUsedInFileByKind {
 /// Options for the `unused-component-props` rule.
 ///
 /// Exempts component props whose local destructured binding name matches a regex, following the leading-underscore convention for intentionally unused props (for example in Svelte 5 `$props()` or React destructuring, matching TypeScript `noUnusedParameters` and ESLint `varsIgnorePattern` or `argsIgnorePattern`). Leave `ignorePattern` unset to keep default behavior.
-#[derive(Debug, Default, Clone, Deserialize, Serialize, JsonSchema)]
+#[derive(Debug, Default, Clone, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(default, deny_unknown_fields, rename_all = "camelCase")]
 pub struct UnusedComponentPropsConfig {
     /// Regex matched against each declared prop's local destructured binding name (such as `_stage` in `let { stage: _stage } = $props()`), falling back to the public prop name if there is no alias. Matching props are treated as intentionally unused and are not reported by `unused-component-props`.
@@ -252,7 +254,8 @@ impl UnusedComponentPropsConfig {
 /// Options for the `circular-dependencies` rule.
 ///
 /// By default, every runtime import edge participates in cycle detection and only type-only edges are skipped.
-#[derive(Debug, Default, Clone, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[derive(Debug, Default, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(default, deny_unknown_fields, rename_all = "camelCase")]
 pub struct CircularDependenciesConfig {
     /// Skip import edges that load on demand or on another thread during cycle detection (default: `false`).
@@ -268,7 +271,7 @@ pub struct CircularDependenciesConfig {
     ///
     /// If a `fallow-ignore-next-line circular-dependency` comment sits on an accepted cycle, it becomes a stale suppression; remove the comment when adding the entry here.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    #[schemars(inner(length(min = 2)))]
+    #[cfg_attr(feature = "schema", schemars(inner(length(min = 2))))]
     pub allow: Vec<Vec<String>>,
 }
 
@@ -310,12 +313,16 @@ impl CircularDependenciesConfig {
 }
 
 /// Options for the `low-signal-tests` rule.
-#[derive(Debug, Default, Clone, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[derive(Debug, Default, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(default, deny_unknown_fields, rename_all = "camelCase")]
 pub struct LowSignalTestsConfig {
     /// Categories to enable. When omitted, all five categories run.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(with = "Option<Vec<fallow_types::results::LowSignalTestCategory>>")]
+    #[cfg_attr(
+        feature = "schema",
+        schemars(with = "Option<Vec<fallow_types::results::LowSignalTestCategory>>")
+    )]
     pub categories: Option<Vec<String>>,
     /// Root-relative source globs. A test file whose static import reach
     /// includes a matching file produces no findings.
@@ -395,7 +402,8 @@ impl FallowConfig {
 /// Options for projects that use the Effect library.
 ///
 /// By default, Effect exports are reported like any other export.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(default, deny_unknown_fields, rename_all = "camelCase")]
 pub struct EffectConfig {
     /// Report unused exported Effect schemas under `unused-types` instead of `unused-exports` (default: `false`). Because an Effect schema defines both a runtime value and a type (`typeof User.Type`), teams that keep exported types as contracts can hide unused schemas with `"unused-types": "off"`.
@@ -404,7 +412,7 @@ pub struct EffectConfig {
     ///
     /// Fallow also recognizes `const` calls to local or imported functions whose every `return` statement produces a schema (`const makeUser = () => Schema.Struct({...}); export const User = makeUser()`, while the exported function itself remains an unused export), conditional expressions where both branches are schemas, namespace-import members, calls to functions that return a schema argument, members of local `const` object or array literals and destructured exports of them, and calls to lowercase `Schema` members whose declared return type in Effect 3 or Effect 4 is a schema (`Schema.optional(...)`, `Schema.mutable(...)`). Decoders, encoders, guards, filters, and annotation IDs do not count. `Schema` must be imported from `effect`, `effect/Schema`, or `@effect/schema`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    #[schemars(extend("default" = false))]
+    #[cfg_attr(feature = "schema", schemars(extend("default" = false)))]
     pub schema_exports_as_types: bool,
 }
 
@@ -417,7 +425,8 @@ impl EffectConfig {
 }
 
 /// Settings for `fallow fix` behavior.
-#[derive(Debug, Default, Clone, Deserialize, Serialize, JsonSchema)]
+#[derive(Debug, Default, Clone, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct FixConfig {
     /// Settings for `fallow fix` cleanup of unused `pnpm-workspace.yaml` catalog entries. Contains `deletePrecedingComments` (`auto` default, `always`, or `never`).
@@ -426,7 +435,8 @@ pub struct FixConfig {
 }
 
 /// Settings for how `fallow fix` removes unused `pnpm-workspace.yaml` catalog entries.
-#[derive(Debug, Default, Clone, Deserialize, Serialize, JsonSchema)]
+#[derive(Debug, Default, Clone, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct CatalogFixConfig {
     /// Controls whether `fallow fix` deletes comment lines immediately above a removed unused `pnpm-workspace.yaml` catalog entry (default: `auto`).
@@ -437,7 +447,8 @@ pub struct CatalogFixConfig {
 }
 
 /// Policy for comment lines directly above a `pnpm-workspace.yaml` catalog entry that `fallow fix` removes. A `fallow-keep` marker in the comment block always preserves it regardless of this setting.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "lowercase")]
 pub enum CatalogPrecedingCommentPolicy {
     /// Delete the adjacent comment block only if it is preceded by a blank line or sits directly under the catalog header, and is not a section banner (default).
@@ -450,6 +461,7 @@ pub enum CatalogPrecedingCommentPolicy {
 }
 
 /// Schema for `extends`. The loader accepts one string or an array of strings and normalizes both to a list before it deserializes the config (#3351).
+#[cfg(feature = "schema")]
 fn extends_schema(_generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
     schemars::json_schema!({
         "anyOf": [
@@ -462,14 +474,15 @@ fn extends_schema(_generator: &mut schemars::SchemaGenerator) -> schemars::Schem
 /// Configuration file schema for `.fallowrc.json`, `.fallowrc.jsonc`, `fallow.toml`, and `.fallow.toml`.
 ///
 /// Each field documents its default and how it interacts with CLI flags and environment variables. Fallow validates globs, regexes, plugins, and rule packs at load and rejects unknown keys so typos fail immediately.
-#[derive(Debug, Clone, Default, Deserialize, Serialize, JsonSchema)]
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 // Both `.fallowrc.json` and `.fallowrc.jsonc` are read with the JSONC dialect
 // from `crate::jsonc::parse_options`, so the schema declares the same dialect.
 // JSON language service clients (VS Code, Zed) read these two keywords off the
 // root object and otherwise flag syntax the loader accepts. They are
 // annotations only: nothing in fallow reads them back.
-#[schemars(extend("allowComments" = true, "allowTrailingCommas" = true))]
+#[cfg_attr(feature = "schema", schemars(extend("allowComments" = true, "allowTrailingCommas" = true)))]
 pub struct FallowConfig {
     /// JSON Schema URL used by editors for autocomplete and validation in the config file. Has no effect on analysis, and fallow omits it when saving a config file.
     ///
@@ -491,7 +504,7 @@ pub struct FallowConfig {
     ///
     /// Remote `https://` sources require `--allow-remote-extends`. Fallow times out after 5 seconds (override with `FALLOW_EXTENDS_TIMEOUT_SECS`) and rejects responses larger than 1 MB.
     #[serde(default, skip_serializing)]
-    #[schemars(schema_with = "extends_schema")]
+    #[cfg_attr(feature = "schema", schemars(schema_with = "extends_schema"))]
     pub extends: Vec<String>,
 
     /// Project-root-relative glob patterns for manual entry points, added on top of the framework and `package.json` entry points fallow discovers automatically. Matching files and their transitive imports stay reachable.
@@ -510,7 +523,7 @@ pub struct FallowConfig {
     ///
     /// In normal runs, a support entry point keeps its file and imports reachable, just like `entry`. In production mode (`--production` or `production` for dead-code analysis), files matched only by `supportEntry` are excluded so their imports do not mark exports, files, or dependencies as used. Files that also match `entry`, a plugin, or `package.json` stay entry points, and any support file imported by production code remains a normal module. A single `*` matches within one path segment; use `**` to match across directories.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    #[schemars(extend("default" = []))]
+    #[cfg_attr(feature = "schema", schemars(extend("default" = [])))]
     pub support_entry: Vec<String>,
 
     /// Project-root-relative glob patterns for hiding source-owned dead-code findings after analysis without excluding matching files from discovery, parsing, resolution, or the module graph (default: `[]`). Use `/` as the path separator on all platforms. A single `*` matches within one path segment; use `**` to match across directories.
@@ -519,7 +532,7 @@ pub struct FallowConfig {
     ///
     /// Architecture, policy, suppression-hygiene, framework-correctness, and manifest-owned findings (unused, dev, and optional dependencies, catalog entries, and dependency overrides) always stay visible. Matching files with syntax errors suppress `source-parse-degraded` diagnostics and do not mark other findings incomplete, so reserve this for intentionally broken files like syntax-error test fixtures. Use `ignorePatterns` instead to skip analyzing generated or vendored files altogether.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    #[schemars(extend("default" = []))]
+    #[cfg_attr(feature = "schema", schemars(extend("default" = [])))]
     pub ignore_findings: Vec<String>,
 
     /// Inline external framework plugins defined as JSON or TOML data. Each entry has a `name` and either `enablers` (package names that activate it) or `detection` (dependency, file-existence, `all`, or `any` checks, which take precedence over `enablers`). An entry with neither never activates and triggers a config-load warning.
@@ -542,7 +555,7 @@ pub struct FallowConfig {
     ///
     /// Entries without glob characters match exact binary names; entries with `*`, `?`, `[`, or `{` match as globs, so `xcrun*` matches every binary starting with `xcrun`. Fallow already skips shell builtins and common OS tools such as `git`, `ssh-keygen`, `curl`, and `ffmpeg`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    #[schemars(extend("default" = []))]
+    #[cfg_attr(feature = "schema", schemars(extend("default" = [])))]
     pub ignore_binaries: Vec<String>,
 
     /// Command names whose file arguments fallow should not treat as entry points (default: `[]`). Fallow inspects commands in `package.json` scripts (root and workspaces), GitHub Actions, GitLab CI, Dockerfiles, Procfiles, and `fly.toml` files, normally treating referenced files (like `node scripts/seed.ts`) as entry points.
@@ -551,7 +564,7 @@ pub struct FallowConfig {
     ///
     /// Use this for commands whose file arguments are data rather than executable code (for example, `["my-codegen"]`), or set `["*"]` to disable command entry-point discovery entirely and declare entries in `entry`. Names match the exact command filename after stripping environment variables and wrapper prefixes (`npx`, `pnpm exec`, `yarn run`, `varlock run --`); `*` is the only wildcard.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    #[schemars(extend("default" = []))]
+    #[cfg_attr(feature = "schema", schemars(extend("default" = [])))]
     pub ignore_command_entries: Vec<String>,
 
     /// Glob patterns that suppress `unresolved-import` findings for matching raw import specifiers without affecting dependency usage tracking or module resolution.
@@ -570,14 +583,14 @@ pub struct FallowConfig {
     ///
     /// Each entry requires an exact `package` name and accepts optional `catalog` (exact catalog name) and `consumer` (glob on the consuming `package.json` path). Useful during staged catalog migrations where the catalog update happens separately. An invalid `consumer` glob fails config load.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    #[schemars(extend("default" = []))]
+    #[cfg_attr(feature = "schema", schemars(extend("default" = [])))]
     pub ignore_catalog_references: Vec<IgnoreCatalogReferenceRule>,
 
     /// Rules that suppress `unused-dependency-override` and `misconfigured-dependency-override` findings for pnpm `overrides` in `pnpm-workspace.yaml` or `package.json`, npm and bun `overrides`, and bun `resolutions` (default: `[]`).
     ///
     /// Each entry matches the override's target `package` exactly and accepts an optional `source` (`"pnpm-workspace.yaml"` or `"package.json"`) to limit the suppression to one file.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    #[schemars(extend("default" = []))]
+    #[cfg_attr(feature = "schema", schemars(extend("default" = [])))]
     pub ignore_dependency_overrides: Vec<IgnoreDependencyOverrideRule>,
 
     /// Controls whether exports referenced only within their own file are treated as used and suppressed from `unused-exports` findings. References inside export specifiers (`export { foo }`, `export default foo`) do not count as same-file uses.
@@ -596,7 +609,7 @@ pub struct FallowConfig {
     ///
     /// A member is checked normally if every decorator on it appears in this list; a member with any unlisted decorator stays skipped. Dotted entries match the full decorator path (`ns.foo`), and bare entries match the leftmost segment (`"decorators"` matches every `@decorators.*`). Leading `@` is optional (`"@step"` and `"step"` are equivalent). An unmatched entry emits a one-time warning.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    #[schemars(extend("default" = []))]
+    #[cfg_attr(feature = "schema", schemars(extend("default" = [])))]
     pub ignore_decorators: Vec<String>,
 
     /// Class-member names or glob patterns treated as used by a framework, preventing `unused-class-member` findings on methods invoked reflectively (such as ag-Grid `agInit` and `refresh`, or Web Component `connectedCallback`). Applies to class members only, not enum members.
@@ -682,7 +695,7 @@ pub struct FallowConfig {
     pub flags: FlagsConfig,
     /// Global slots excluded from `fallow architecture --shared-state` (default: `[]`). Each entry is an exact pair of a global root (`window`, `globalThis`, `self`, or `global`) and a direct property name, for example `["window", "analyticsQueue"]`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    #[schemars(extend("default" = []))]
+    #[cfg_attr(feature = "schema", schemars(extend("default" = [])))]
     pub shared_state_allowlist: Vec<[String; 2]>,
 
     /// Settings for the opt-in `fallow security` candidate catalogue.
@@ -715,7 +728,7 @@ pub struct FallowConfig {
 
     /// Project-root-relative paths to declarative rule-pack files (JSON or JSONC) (default: `[]`). Each pack declares `banned-call`, `banned-import`, `banned-effect`, `banned-export`, `proof-producer`, or `gdp-proof-producer` rules reported as `policy-violation` findings. Packs are data-only and execute no project code; invalid or missing packs fail config load.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    #[schemars(extend("default" = []))]
+    #[cfg_attr(feature = "schema", schemars(extend("default" = [])))]
     pub rule_packs: Vec<String>,
 
     /// Packages banned in `package.json` manifests and source imports, re-exports, `require()`, literal `import()`, `require.resolve()`, and `import.meta.resolve()` calls, reported as `policy-violation` findings (`kind: "banned-dependency"`). Accepts either a list of package patterns (`["moment", "@legacy/*"]`) or an object map from package pattern to a reason string or structured rule object (`reason`, `replacement`, `severity`, `files`, `exclude`, `zones`, `workspaces`, `allowWorkspaces`, `sections`, `ignoreTypeOnly`).
@@ -738,7 +751,7 @@ pub struct FallowConfig {
         skip_serializing_if = "Vec::is_empty",
         deserialize_with = "markup_extensions::deserialize_markup_extensions"
     )]
-    #[schemars(extend("default" = []))]
+    #[cfg_attr(feature = "schema", schemars(extend("default" = [])))]
     pub markup_extensions: Vec<String>,
 
     /// Ordered list of per-file rule severity overrides layered on top of top-level `rules`. Each entry specifies `files` (glob patterns) and `rules` (partial map of issue types to `error`, `warn`, or `off`). Entries apply in order, and later entries win if multiple entries match the same file. A single `*` matches within one path segment; use `**` to match across directories.
@@ -805,7 +818,7 @@ pub struct FallowConfig {
 
     /// The keys whose value can come from a local config file outside the project, set by the load. Checks after the load name these keys without their values. It is not part of the config file format.
     #[serde(skip)]
-    #[schemars(skip)]
+    #[cfg_attr(feature = "schema", schemars(skip))]
     #[doc(hidden)]
     pub outside_keys: OutsideKeys,
 }
@@ -813,7 +826,8 @@ pub struct FallowConfig {
 /// Configuration for the opt-in `fallow security` candidate catalogue.
 ///
 /// Leaving `categories` unset enables all standard categories. `hardcoded-secret` and `secret-to-network` run only if explicitly listed in `security.categories.include`.
-#[derive(Debug, Default, Clone, Deserialize, Serialize, JsonSchema)]
+#[derive(Debug, Default, Clone, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct SecurityConfig {
     /// Include and exclude filters over security category IDs (for example, `dangerous-html`).
@@ -850,7 +864,8 @@ impl SecurityConfig {
 /// Include and exclude lists for active security categories.
 ///
 /// If `include` is set, only listed categories run; `exclude` removes categories from the active set. Leaving both unset enables all standard categories. `hardcoded-secret` and `secret-to-network` always require explicit inclusion.
-#[derive(Debug, Default, Clone, Deserialize, Serialize, JsonSchema)]
+#[derive(Debug, Default, Clone, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct SecurityCategories {
     /// Category IDs to enable. If set, all unlisted categories are excluded.
@@ -862,7 +877,8 @@ pub struct SecurityCategories {
 }
 
 /// Location and size limit for fallow's persistent analysis caches (default directory: `<root>/.fallow`).
-#[derive(Debug, Default, Clone, Deserialize, Serialize, JsonSchema)]
+#[derive(Debug, Default, Clone, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct CacheConfig {
     /// Directory for fallow's persistent analysis cache, resolved relative to the project root. Must stay inside the project root; an absolute path or one that escapes the root is ignored with a warning. Use `FALLOW_CACHE_DIR` to store the cache outside the project.
@@ -870,7 +886,7 @@ pub struct CacheConfig {
     pub dir: Option<PathBuf>,
     /// Maximum size of the persistent analysis cache in megabytes (default: `256`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(extend("default" = 256))]
+    #[cfg_attr(feature = "schema", schemars(extend("default" = 256)))]
     pub max_size_mb: Option<u32>,
 }
 
@@ -894,7 +910,8 @@ pub enum ProductionAnalysis {
 }
 
 /// Configuration for `production`: excludes test, spec, story, and dev files from discovery, either globally or per analysis.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(untagged)]
 pub enum ProductionConfig {
     /// Boolean applied to every analysis (default: `false`).
@@ -1025,7 +1042,8 @@ impl ProductionConfig {
 }
 
 /// Object form of `production`, enabling production mode independently for each analysis in bare `fallow` and `fallow audit`.
-#[derive(Debug, Default, Clone, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[derive(Debug, Default, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(default, deny_unknown_fields, rename_all = "camelCase")]
 pub struct PerAnalysisProductionConfig {
     /// Enable production mode for dead-code analysis only (default: `false`). Excludes test, spec, story, and dev files and sets `unused-dev-dependencies` and `unused-optional-dependencies` to `off`, while health and duplication still analyze the full project.
@@ -1042,7 +1060,8 @@ pub struct PerAnalysisProductionConfig {
 }
 
 /// In-repo defaults for `fallow audit`. The matching CLI flag overrides each field.
-#[derive(Debug, Default, Clone, Deserialize, Serialize, JsonSchema)]
+#[derive(Debug, Default, Clone, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct AuditConfig {
     /// Selects which findings determine the `fallow audit` verdict (default: `new-only`; CLI override: `--gate`).
@@ -1177,7 +1196,8 @@ impl AuditConfig {
 }
 
 /// Value of `audit.gate`: which findings determine the `fallow audit` verdict.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "kebab-case")]
 pub enum AuditGate {
     /// Fail only on findings introduced by the current change, determined by comparing against a base snapshot (default). Unused files or exports outside the changed files still count if the base snapshot did not report them.
@@ -1196,7 +1216,8 @@ impl AuditGate {
 }
 
 /// Value of `audit.worsened`: how a worsened complexity finding affects the `fallow audit` verdict.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "kebab-case")]
 pub enum AuditWorsened {
     /// Set the verdict to at least `warn` without failing the run (default).
@@ -1217,7 +1238,8 @@ impl AuditWorsened {
 }
 
 /// Configuration for `regression`, storing the saved finding-count baseline for `--fail-on-regression`.
-#[derive(Debug, Default, Clone, Deserialize, Serialize, JsonSchema)]
+#[derive(Debug, Default, Clone, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct RegressionConfig {
     /// Saved per-issue-type finding counts compared by `--fail-on-regression`, which fails only if counts grow past the configured tolerance.
@@ -1236,7 +1258,8 @@ const fn is_zero_count(count: &usize) -> bool {
 }
 
 /// Saved per-issue-type finding counts written by `--save-regression-baseline` and compared by `--fail-on-regression`. Missing fields default to `0` so trimmed baselines remain valid.
-#[derive(Debug, Default, Clone, Deserialize, Serialize, JsonSchema)]
+#[derive(Debug, Default, Clone, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct RegressionBaseline {
     /// Baseline count of optional component prop review candidates.

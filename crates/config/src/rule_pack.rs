@@ -2,7 +2,6 @@ use std::path::{Path, PathBuf};
 
 use fallow_types::suppress::is_valid_policy_identifier;
 use rustc_hash::FxHashSet;
-use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::config::glob_validation::compile_user_glob;
@@ -17,7 +16,8 @@ const RULE_PACK_EXTENSIONS: &[&str] = &["json", "jsonc"];
 const SUPPORTED_PACK_VERSION: u32 = 1;
 
 /// Which check a rule-pack rule performs.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "kebab-case")]
 pub enum RulePackRuleKind {
     /// Ban call sites whose callee path matches one of `callees`.
@@ -70,7 +70,8 @@ const GDP_PROOF_TYPES: [&str; 2] = ["Proof", "Named"];
 
 /// One exported symbol named by a rule: an export of an npm package or of a
 /// project module. Set exactly one of `package` and `module`.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct RulePackSymbol {
     /// Import specifier of an npm package, matched exactly against the
@@ -123,7 +124,8 @@ impl RulePackSymbol {
 }
 
 /// Internal side-effect taxonomy derived from security catalogue rows.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Deserialize, Serialize, JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "kebab-case")]
 pub enum EffectKind {
     /// No observable side effect.
@@ -188,7 +190,8 @@ impl EffectKind {
 /// applies only to `proof-producer` rules. `zones` can scope any rule kind to files classified into one of the
 /// named boundary zones. Setting a field on the wrong kind is a load error
 /// (fail loud, never silently ignore policy).
-#[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct RulePackRule {
     /// Rule id, unique within the pack. Must use only ASCII letters, digits,
@@ -445,12 +448,13 @@ impl RulePackRule {
 ///   ]
 /// }
 /// ```
-#[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct RulePackDef {
     /// JSON Schema reference (ignored during deserialization).
     #[serde(rename = "$schema", default, skip_serializing)]
-    #[schemars(skip)]
+    #[cfg_attr(feature = "schema", schemars(skip))]
     pub schema: Option<String>,
     /// Pack format version. Must be `1`; the field exists so future rule
     /// kinds can be added without breaking older fallow builds silently.
@@ -471,6 +475,7 @@ impl RulePackDef {
     /// Generate JSON Schema for the rule-pack format (consumed by
     /// `fallow rule-pack-schema` for editor autocomplete).
     #[must_use]
+    #[cfg(feature = "schema")]
     pub fn json_schema() -> serde_json::Value {
         serde_json::to_value(schemars::schema_for!(RulePackDef)).unwrap_or_default()
     }
@@ -1975,19 +1980,14 @@ mod tests {
         assert_eq!(existing[0].message, missing[0].message);
     }
 
+    #[cfg(feature = "schema")]
     #[test]
     fn schema_validates_doc_example_shape() {
         let schema = RulePackDef::json_schema();
-        let properties = schema
-            .get("properties")
-            .and_then(|p| p.as_object())
-            .expect("schema should expose properties");
-        assert!(properties.contains_key("version"));
-        assert!(properties.contains_key("name"));
-        assert!(properties.contains_key("rules"));
+        for key in ["version", "name", "rules"] {
+            assert!(schema["properties"].get(key).is_some(), "missing {key}");
+        }
 
-        // The doc-comment example must parse with the same serde shape the
-        // schema is generated from.
         let pack: RulePackDef = serde_json::from_str(valid_pack_json()).unwrap();
         assert_eq!(pack.version, 1);
     }

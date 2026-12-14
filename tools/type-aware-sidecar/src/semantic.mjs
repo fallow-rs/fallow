@@ -95,6 +95,7 @@ import {
   projectsNamed,
   graphProjects,
 } from "./semantic-input.mjs";
+import { confirmedPrivateLeakIds, isPrivateTypeLeakTarget } from "./private-type-leaks.mjs";
 import { actionForReason } from "./gap-reasons.mjs";
 
 const { SignatureKind } = sync;
@@ -1303,7 +1304,7 @@ const publicApiEdge = (root, exported, declaration, evidence) => ({
   evidence,
 });
 
-const recordPublicApiEdge = (root, state, exported, declaration, evidence) => {
+const recordPublicApiEdge = (root, project, state, exported, declaration, evidence) => {
   const targetKey = stableDeclarationKey(declaration, "type");
   if (targetKey === exported.key) return;
   const edgeKey = `${exported.key}\0${targetKey}`;
@@ -1311,7 +1312,7 @@ const recordPublicApiEdge = (root, state, exported, declaration, evidence) => {
   state.seenEdges.add(edgeKey);
   const edge = publicApiEdge(root, exported, declaration, evidence);
   state.edges.push(edge);
-  if (!state.publicKeys.has(targetKey)) {
+  if (isPrivateTypeLeakTarget(project, state, exported, declaration, targetKey)) {
     state.leaks.push({
       exposed_symbol: edge.source,
       private_declaration: edge.target,
@@ -1345,7 +1346,7 @@ const scanCheckerType = (root, project, state, exported) => {
       isProjectSource(project, declaration.getSourceFile()),
     );
     declarations.forEach((declaration) =>
-      recordPublicApiEdge(root, state, exported, declaration, evidence),
+      recordPublicApiEdge(root, project, state, exported, declaration, evidence),
     );
     pending.push(
       ...checkerTypeChildren(project, type, exported.declaration, namedDeclarations.length > 0),
@@ -1361,14 +1362,20 @@ const scanPublicExport = (root, project, state, exported) => {
     declarationsForSymbol(project, target)
       .filter((declaration) => publicTypeDeclaration(project, declaration))
       .forEach((declaration) =>
-        recordPublicApiEdge(root, state, exported, declaration, location(root, node)),
+        recordPublicApiEdge(root, project, state, exported, declaration, location(root, node)),
       );
   });
   scanCheckerType(root, project, state, exported);
 };
 
 const collectPublicApiEdges = (root, project, exports, publicKeys) => {
-  const state = { edges: [], leaks: [], seenEdges: new Set(), publicKeys };
+  const state = {
+    edges: [],
+    leaks: [],
+    seenEdges: new Set(),
+    publicKeys,
+    moduleExportsCache: new Map(),
+  };
   exports.forEach((exported) => scanPublicExport(root, project, state, exported));
   return state;
 };
@@ -1474,26 +1481,6 @@ const missingEntryPoints = (query, resolvedEntryPoints) =>
   query.entryPoints.filter(
     (entryPoint) => !resolvedEntryPoints.has(canonicalFileIdentity(entryPoint.absolutePath)),
   ).length;
-
-const confirmedPrivateLeakIds = (query, leaks) => {
-  const confirmedLeakKeys = new Set(
-    leaks.map((leak) =>
-      JSON.stringify([
-        leak.evidence.path,
-        leak.exposed_symbol.exported_name,
-        leak.private_declaration.local_name,
-      ]),
-    ),
-  );
-  return query.privateLeakCandidates
-    .filter((candidate) =>
-      confirmedLeakKeys.has(
-        JSON.stringify([candidate.path, candidate.exportName, candidate.typeName]),
-      ),
-    )
-    .map((candidate) => candidate.id)
-    .toSorted((left, right) => left - right);
-};
 
 const boundedApiEntries = (entries, evidenceLimit) => {
   let omissionCount = 0;

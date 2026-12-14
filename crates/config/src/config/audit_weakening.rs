@@ -1,12 +1,10 @@
 //! The weakening kinds of `fallow audit` and the `audit.failOnWeakening` key.
 
-use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 /// The kind of guardrail that a change weakened.
-#[derive(
-    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize, Serialize, JsonSchema,
-)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "kebab-case")]
 pub enum WeakeningKind {
     /// A test was removed or skipped.
@@ -57,7 +55,8 @@ impl WeakeningKind {
 
 /// Value of `audit.failOnWeakening`: `true` gates every weakening kind,
 /// `false` gates none, and a list gates the listed kinds.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(untagged)]
 pub enum FailOnWeakening {
     /// `true` for every kind, `false` for none.

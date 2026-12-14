@@ -6,7 +6,7 @@
 use crate::tests::parse_ts as parse_source;
 
 fn bin_references(source: &str) -> Vec<String> {
-    parse_source(source).bin_path_references.to_vec()
+    parse_source(source).bin_path_references().to_vec()
 }
 
 #[test]

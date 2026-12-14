@@ -108,7 +108,7 @@ pub(super) fn collect_implicit_package_credits<'a>(
     let rules = compile_jsx_credit_rules(&plugin_result.jsx_package_credits);
     let packages_of = |module: &ModuleInfo, path: &Path| -> FxHashSet<&str> {
         let mut packages: FxHashSet<&str> = FxHashSet::default();
-        if module.jsx_runtime_from_config {
+        if module.jsx_runtime_from_config() {
             for (package, _) in
                 jsx_runtime_selections(plugin_result, &framework_scopes, &rules, path)
             {
@@ -130,7 +130,7 @@ pub(super) fn collect_implicit_package_credits<'a>(
     };
     let candidates: Vec<&ModuleInfo> = modules
         .into_iter()
-        .filter(|module| module.jsx_runtime_from_config || has_virtual_module_providers)
+        .filter(|module| module.jsx_runtime_from_config() || has_virtual_module_providers)
         .collect();
     // The packages of each module come from read-only rules, so the modules
     // run in parallel. The manifest lookup below keeps a cache and runs in
@@ -176,7 +176,7 @@ pub fn push_jsx_runtime_trace_credits<'a>(
     let rules = compile_jsx_credit_rules(&plugin_result.jsx_package_credits);
     let mut paths: Vec<&Path> = modules
         .into_iter()
-        .filter(|module| module.jsx_runtime_from_config)
+        .filter(|module| module.jsx_runtime_from_config())
         .filter_map(|module| Some(files.get(module.file_id.0 as usize)?.path.as_path()))
         .collect();
     paths.sort_unstable();

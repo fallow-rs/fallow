@@ -52,6 +52,8 @@ pub mod clock;
 pub mod code_routes;
 pub mod codeowners;
 mod core_backend;
+#[doc(hidden)]
+pub use core_backend::{ProgressReporter, set_progress_factory};
 pub mod critical_entries;
 pub mod cross_reference;
 pub mod dead_code;
@@ -64,6 +66,7 @@ mod effective_severity;
 pub mod entry_weight;
 pub mod error_severity;
 mod feature_flags;
+pub mod fix_plan;
 pub mod flag_age;
 mod flag_registry;
 pub mod flag_report;

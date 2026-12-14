@@ -98,7 +98,7 @@ impl MergeKind {
     /// `other`, so that both must have the same export. A value and a type
     /// of one name, such as `const Foo` and `type Foo`, do not merge.
     #[must_use]
-    pub fn merges_with(self, other: Self) -> bool {
+    pub(crate) fn merges_with(self, other: Self) -> bool {
         use MergeKind::{Class, Enum, Function, Interface, Namespace};
         matches!(
             (self, other),
@@ -603,7 +603,7 @@ impl SourceEditIndex {
     /// [`EditRefusal::NameNotFound`] when no statement of the line exports
     /// `name`, and [`EditRefusal::Ambiguous`] when the column does not select
     /// one of several such statements.
-    pub fn export_statement(
+    pub(crate) fn export_statement(
         &self,
         name: &str,
         line: u32,

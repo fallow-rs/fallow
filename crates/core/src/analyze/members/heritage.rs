@@ -236,7 +236,7 @@ pub(super) fn build_member_heritage_context<'a>(
                 (heritage.super_class.clone(), heritage.implements.clone()),
             )
         }));
-        for (token_name, interface_name) in &module.injection_tokens {
+        for (token_name, interface_name) in module.injection_tokens() {
             token_to_interface.insert(
                 ExportKey::new(module.file_id, token_name.clone()),
                 interface_name.as_str(),

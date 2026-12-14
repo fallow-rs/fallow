@@ -32,7 +32,8 @@ pub struct TypeAwareInputs {
 }
 
 /// The surface that starts a run.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "kebab-case")]
 pub enum Surface {
     /// The `fallow` command line.
@@ -49,7 +50,8 @@ pub enum Surface {
 
 /// The command of a run. There is one variant per distinct rule for the
 /// environment variables and for the selection of analyses.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "kebab-case")]
 pub enum CommandKind {
     /// The bare `fallow` run and the combined API route.

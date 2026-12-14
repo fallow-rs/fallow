@@ -1,4 +1,3 @@
-use schemars::JsonSchema;
 use serde::{Deserialize, Deserializer, Serialize};
 
 const fn default_true() -> bool {
@@ -102,7 +101,8 @@ const fn default_min_corpus_size_for_token_cache() -> usize {
 }
 
 /// Configuration for code duplication detection.
-#[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct DuplicatesConfig {
     /// Enable duplication detection by default (default: `true`).
@@ -141,7 +141,7 @@ pub struct DuplicatesConfig {
         default = "default_min_occurrences",
         deserialize_with = "deserialize_min_occurrences"
     )]
-    #[schemars(range(min = 2))]
+    #[cfg_attr(feature = "schema", schemars(range(min = 2)))]
     pub min_occurrences: usize,
 
     /// Maximum allowed duplication percentage before the gate fails. The
@@ -163,9 +163,12 @@ pub struct DuplicatesConfig {
     /// `dup:6f12ab34:2`. If the duplicated code or its instance count changes,
     /// its key changes and the clone group is reported again.
     #[serde(default, deserialize_with = "deserialize_ignored_clones")]
-    #[schemars(inner(regex(
-        pattern = r"^dup:(?:[0-9a-f]{8}|[0-9a-f]{16}(?:-r?[1-9][0-9]*)?):(?:[2-9]|[1-9][0-9]+)$"
-    )))]
+    #[cfg_attr(
+        feature = "schema",
+        schemars(inner(regex(
+            pattern = r"^dup:(?:[0-9a-f]{8}|[0-9a-f]{16}(?:-r?[1-9][0-9]*)?):(?:[2-9]|[1-9][0-9]+)$"
+        )))
+    )]
     pub ignored_clones: Vec<String>,
 
     /// Test-file settings for clone groups. Each clone group has a
@@ -243,7 +246,7 @@ pub struct DuplicatesConfig {
     /// when the `stale-suppressions` rule is `off`, so the run skips the
     /// check pass.
     #[serde(skip, default = "default_true")]
-    #[schemars(skip)]
+    #[cfg_attr(feature = "schema", schemars(skip))]
     pub check_stale_markers: bool,
 }
 
@@ -324,7 +327,8 @@ impl Default for DuplicatesConfig {
 /// `**/*.spec.*`, `**/__tests__/**`, `**/test/**`, `**/tests/**` and
 /// others) or a glob in `patterns` matches its path. A clone group is `test`
 /// when every instance is in a test file.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct DuplicatesTestsConfig {
     /// More glob patterns for test files, relative to the project root (for
@@ -349,7 +353,8 @@ pub struct DuplicatesTestsConfig {
 /// Setting an option to `true` enables that normalization regardless of `mode`.
 /// Setting it to `false` preserves those tokens. Leaving it unset uses the
 /// active `mode` default.
-#[derive(Debug, Clone, Default, Deserialize, Serialize, JsonSchema)]
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct NormalizationConfig {
     /// Treat all identifiers (variable, function, and member names) as
@@ -418,7 +423,8 @@ impl ResolvedNormalization {
 /// ignored, so `strict` and `mild` produce the same results. `weak` ignores
 /// string literal values. `semantic` ignores all identifiers and literal values
 /// to detect renamed-variable (Type-2) clone groups.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "lowercase")]
 pub enum DetectionMode {
     /// Preserve all tokens, including identifier names and literal values

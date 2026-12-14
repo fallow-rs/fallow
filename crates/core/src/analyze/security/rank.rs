@@ -539,7 +539,7 @@ fn defensive_controls_for_path(
         let Some(module) = modules_by_path.get(hop.path.as_path()).copied() else {
             continue;
         };
-        for control in &module.security_control_sites {
+        for control in module.security_control_sites() {
             let (line, col) =
                 byte_offset_to_line_col(line_offsets_by_file, module.file_id, control.span_start);
             controls.push(SecurityDefensiveControl {
@@ -794,10 +794,10 @@ pub(super) fn module_input_source_kinds(
             kinds.insert(id);
         }
     };
-    for binding in &module.tainted_bindings {
+    for binding in module.tainted_bindings() {
         record(&binding.source_path);
     }
-    for sink in &module.security_sinks {
+    for sink in module.security_sinks() {
         for path in &sink.arg_source_paths {
             record(path);
         }
@@ -1002,21 +1002,25 @@ mod tests {
 
     fn tainted_binding_source_module(file_id: u32) -> ModuleInfo {
         let mut module = module(file_id);
-        module.tainted_bindings.push(TaintedBinding {
-            local: "body".to_string(),
-            source_path: "req.body".to_string(),
-            source_span_start: 0,
+        module.update_security_facts(|facts| {
+            facts.tainted_bindings.push(TaintedBinding {
+                local: "body".to_string(),
+                source_path: "req.body".to_string(),
+                source_span_start: 0,
+            });
         });
         module
     }
 
     fn validation_control_module(file_id: u32) -> ModuleInfo {
         let mut module = module(file_id);
-        module.security_control_sites.push(SecurityControlSite {
-            kind: SecurityControlKind::Validation,
-            callee_path: "schema.parse".to_string(),
-            span_start: 0,
-            span_end: 12,
+        module.update_security_facts(|facts| {
+            facts.security_control_sites.push(SecurityControlSite {
+                kind: SecurityControlKind::Validation,
+                callee_path: "schema.parse".to_string(),
+                span_start: 0,
+                span_end: 12,
+            });
         });
         module
     }

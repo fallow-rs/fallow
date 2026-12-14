@@ -1195,6 +1195,7 @@ dependencies = [
  "httparse",
  "httpdate",
  "ignore",
+ "indicatif",
  "insta",
  "jsonc-parser",
  "jsonschema",
@@ -1282,7 +1283,6 @@ dependencies = [
  "glob",
  "globset",
  "ignore",
- "indicatif",
  "oxc_allocator",
  "oxc_ast",
  "oxc_ast_visit",
@@ -1320,7 +1320,6 @@ version = "3.58.0"
 dependencies = [
  "bitcode",
  "codspeed-criterion-compat",
- "colored 3.1.1",
  "dunce",
  "fallow-config",
  "fallow-core",

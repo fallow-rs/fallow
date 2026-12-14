@@ -15,6 +15,7 @@
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+mod analysis_progress;
 mod api;
 mod api_retry;
 #[cfg(test)]
@@ -400,6 +401,7 @@ fn run_command() -> ExitCode {
     install_signal_handlers();
     signal::install_panic_drain();
     install_spawn_hooks();
+    fallow_engine::set_progress_factory(analysis_progress::start);
     fallow_engine::project_config::register_tracked_link_probe();
     if std::env::var_os("FALLOW_TEST_SIGNAL_HELPER").is_some() {
         return signal_test_helper();

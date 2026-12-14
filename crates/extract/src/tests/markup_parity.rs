@@ -87,19 +87,13 @@ fn canonical(info: &ModuleInfo) -> ModuleInfo {
     info
 }
 
-#[expect(clippy::too_many_lines, reason = "one line per ModuleInfo field")]
 fn facts(info: &ModuleInfo) -> FactView {
     let info = &canonical(info);
-    fact_view!(info;
+    let mut view = fact_view!(info;
         compared: [
             dynamic_imports,
             dynamic_import_patterns,
             require_calls,
-            package_path_references,
-            type_package_references,
-            bin_path_references,
-            package_resolve_sites,
-            package_resolve_specifiers,
             member_accesses,
             semantic_facts,
             whole_object_uses,
@@ -111,55 +105,25 @@ fn facts(info: &ModuleInfo) -> FactView {
             exported_factory_returns,
             exported_factory_return_object_shapes,
             type_member_types,
-            injection_tokens,
             namespace_object_aliases,
-            iconify_prefixes,
-            iconify_icon_names,
-            client_only_dynamic_import_spans,
-            env_reads,
-            security_sinks,
-            security_sinks_skipped,
-            security_unresolved_callee_sites,
-            tainted_bindings,
-            sanitized_sink_args,
-            security_control_sites,
             callee_uses,
-            command_invocations,
-            di_key_sites,
-            has_dynamic_provide,
             has_global_declarations,
             triple_slash_reference_paths,
-            jsx_runtime_from_config,
-            component_props,
             effect_facts,
-            has_props_attrs_fallthrough,
-            has_define_expose,
-            has_define_model,
-            has_unharvestable_props,
-            component_emits,
-            angular_inputs,
-            angular_outputs,
-            angular_component_selectors,
-            registered_custom_elements,
-            used_custom_element_tags,
-            angular_used_selectors,
-            angular_entry_component_refs,
-            has_dynamic_component_render,
-            has_unharvestable_emits,
-            has_dynamic_emit,
-            has_emit_whole_object_use,
-            has_load_data_whole_use,
-            has_page_data_store_whole_use,
-            has_route_loader_data_whole_use,
-            component_functions,
-            react_props,
-            hook_uses,
-            render_edges,
-            svelte_dispatched_events,
-            svelte_listened_events,
-            has_dynamic_dispatch,
         ];
         ignored: [
+            // The checks below compare shared fields within each group.
+            security_facts,
+            boundary_facts,
+            angular_facts,
+            sfc_facts,
+            template_facts,
+            loader_facts,
+            react_facts,
+            resolver_facts,
+            suppression_extras,
+            package_facts,
+            module_flags,
             // Host facts: the two sources differ in text and layout.
             file_id,
             content_hash,
@@ -169,14 +133,9 @@ fn facts(info: &ModuleInfo) -> FactView {
             parse_panicked,
             parse_nesting_too_deep,
             suppressions,
-            unknown_suppression_kinds,
-            range_marker_problems,
-            inline_threshold_overrides,
             // A markup snippet has no import declarations, and an HTML page
             // adds its asset references.
             imports,
-            // Only an HTML page has stylesheet links.
-            runtime_stylesheet_urls,
             // Script-only facts (`ModuleInfoExtractor::clear_script_only_facts`).
             exports,
             re_exports,
@@ -184,18 +143,11 @@ fn facts(info: &ModuleInfo) -> FactView {
             public_signature_type_references,
             function_contracts,
             class_heritage,
-            directives,
-            misplaced_directives,
-            inline_server_action_exports,
-            load_return_keys,
-            has_unharvestable_load,
-            inert_function_exports,
             proof_facts,
             // Facts of the semantic pass over a whole script: the import
             // references and the unresolved names. A markup snippet has no
             // import declarations, so the template credit goes through the
             // `unused_import_bindings` list that is compared above.
-            auto_import_candidates,
             component_contracts,
             type_referenced_import_bindings,
             value_referenced_import_bindings,
@@ -203,7 +155,67 @@ fn facts(info: &ModuleInfo) -> FactView {
             imported_call_sites,
             import_binding_references,
         ];
-    )
+    );
+    add_shared_facts(info, &mut view);
+    view
+}
+
+fn add_shared_facts(info: &ModuleInfo, view: &mut FactView) {
+    // Some groups also contain facts that only scripts can supply.
+    macro_rules! compare_facts {
+        ($($field:ident),* $(,)?) => {
+            $(view.insert(stringify!($field), normalize(&info.$field()));)*
+        };
+    }
+    compare_facts!(
+        security_sinks,
+        security_sinks_skipped,
+        security_unresolved_callee_sites,
+        tainted_bindings,
+        sanitized_sink_args,
+        security_control_sites,
+        env_reads,
+        client_only_dynamic_import_spans,
+        angular_inputs,
+        angular_outputs,
+        angular_component_selectors,
+        angular_used_selectors,
+        angular_entry_component_refs,
+        injection_tokens,
+        has_dynamic_component_render,
+        component_props,
+        component_emits,
+        di_key_sites,
+        has_dynamic_provide,
+        has_props_attrs_fallthrough,
+        has_define_expose,
+        has_define_model,
+        has_unharvestable_props,
+        has_unharvestable_emits,
+        has_dynamic_emit,
+        has_emit_whole_object_use,
+        svelte_dispatched_events,
+        svelte_listened_events,
+        has_dynamic_dispatch,
+        registered_custom_elements,
+        used_custom_element_tags,
+        iconify_prefixes,
+        iconify_icon_names,
+        has_load_data_whole_use,
+        component_functions,
+        react_props,
+        hook_uses,
+        render_edges,
+        package_path_references,
+        type_package_references,
+        bin_path_references,
+        package_resolve_sites,
+        package_resolve_specifiers,
+        command_invocations,
+        jsx_runtime_from_config,
+        has_page_data_store_whole_use,
+        has_route_loader_data_whole_use,
+    );
 }
 
 struct Shape {
@@ -460,14 +472,14 @@ fn markup_local_shadows_a_script_binding() {
     let script = parse_at_path("Component.svelte", &script);
     let markup = parse_at_path("Component.svelte", &markup);
     assert!(
-        markup.svelte_dispatched_events.is_empty() && !markup.has_dynamic_dispatch,
+        markup.svelte_dispatched_events().is_empty() && !markup.has_dynamic_dispatch(),
         "a shadowed dispatch is no dispatcher: {:?}",
-        markup.svelte_dispatched_events
+        markup.svelte_dispatched_events()
     );
-    assert!(!script.security_sinks.is_empty());
+    assert!(!script.security_sinks().is_empty());
     assert_eq!(
-        normalize(&script.security_sinks),
-        normalize(&markup.security_sinks),
+        normalize(&script.security_sinks()),
+        normalize(&markup.security_sinks()),
         "a shadowed script literal is no literal in markup either"
     );
 }
@@ -480,7 +492,7 @@ fn non_html_template_never_loses_an_emit_that_script_marks_used() {
     let script = parse_at_path("Component.vue", &vue_script("emit('close')"));
     assert!(
         script
-            .component_emits
+            .component_emits()
             .iter()
             .any(|emit| emit.name == "close" && emit.used)
     );
@@ -493,11 +505,11 @@ fn non_html_template_never_loses_an_emit_that_script_marks_used() {
             ),
         );
         let close_used = markup
-            .component_emits
+            .component_emits()
             .iter()
             .any(|emit| emit.name == "close" && emit.used);
         assert!(
-            close_used || markup.has_dynamic_emit,
+            close_used || markup.has_dynamic_emit(),
             "lang=\"{lang}\": `close` would be reported as unused"
         );
     }

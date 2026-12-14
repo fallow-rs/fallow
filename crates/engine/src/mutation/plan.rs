@@ -1112,7 +1112,7 @@ impl<'a> FileFacts<'a> {
             Vec::new()
         } else {
             let mut starts: Vec<u32> = module
-                .security_sinks
+                .security_sinks()
                 .iter()
                 .filter(|site| is_side_effect_sink(module, site))
                 .map(|site| site.span_start)

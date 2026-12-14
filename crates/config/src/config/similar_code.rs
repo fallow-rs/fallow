@@ -1,4 +1,3 @@
-use schemars::JsonSchema;
 use serde::{Deserialize, Deserializer, Serialize};
 
 const fn default_threshold() -> f64 {
@@ -40,7 +39,8 @@ where
 /// Provider selection, executable discovery, model setup, credentials, and
 /// consent are intentionally excluded: the config file cannot choose external
 /// endpoints or authorize model downloads.
-#[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SimilarCodeConfig {
     /// Minimum cosine similarity (0 to 1) required to report a pair as an
@@ -52,7 +52,7 @@ pub struct SimilarCodeConfig {
         default = "default_threshold",
         deserialize_with = "deserialize_threshold"
     )]
-    #[schemars(range(min = 0.0, max = 1.0))]
+    #[cfg_attr(feature = "schema", schemars(range(min = 0.0, max = 1.0)))]
     pub threshold: f64,
 
     /// Minimum number of source lines a function must have to be included in
@@ -61,7 +61,7 @@ pub struct SimilarCodeConfig {
         default = "default_min_lines",
         deserialize_with = "deserialize_min_lines"
     )]
-    #[schemars(range(min = 1))]
+    #[cfg_attr(feature = "schema", schemars(range(min = 1)))]
     pub min_lines: usize,
 
     /// Extra project-root-relative globs excluded from similar-code analysis

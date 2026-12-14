@@ -141,7 +141,7 @@ fn path_by_file_id(graph: &ModuleGraph) -> FxHashMap<FileId, &Path> {
 
 fn module_uses_client_directive(module: &ModuleInfo) -> bool {
     module
-        .directives
+        .directives()
         .iter()
         .any(|directive| directive == USE_CLIENT_DIRECTIVE)
 }

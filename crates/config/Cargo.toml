@@ -17,7 +17,7 @@ doctest = false
 
 [dependencies]
 dunce = { workspace = true }
-fallow-types = { workspace = true, features = ["schema"] }
+fallow-types = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 deser-core = { workspace = true }
@@ -27,7 +27,7 @@ jsonc-parser = { workspace = true }
 toml = { workspace = true }
 toml_edit = { workspace = true }
 toml_parser = { workspace = true }
-schemars = { workspace = true }
+schemars = { workspace = true, optional = true }
 glob = { workspace = true }
 globset = { workspace = true }
 ignore = { workspace = true }
@@ -40,6 +40,8 @@ tracing = { workspace = true }
 xxhash-rust = { workspace = true }
 
 [features]
+default = []
+schema = ["dep:schemars", "fallow-types/schema"]
 # Test-only hook that permutes the discovery lists with the seed in
 # FALLOW_PERMUTATION_SEED. See src/permutation.rs. Release builds leave it off.
 permutation-hook = []

@@ -1042,7 +1042,13 @@ runs. The gate fails when these conditions occur:
     The same workflow runs the Action on a glibc Linux runner with binary
     verification on, against the release that npm now serves as `latest`. A
     failure of that job means that the Action is broken for users: repair it
-    with a patch release.
+    with a patch release. After `action-smoke` passes on a stable release,
+    `sync-skills-release` opens or updates the `sync-fallow-release` pull
+    request in `fallow-rs/fallow-skills` with the new `fallowVersion`, rebuilt
+    `codex-app` bundle, and bumped plugin version. Merge that pull request to
+    update the Claude marketplace, Claude Plugin Directory, Codex marketplace,
+    and Cursor plugin and to publish the `fallow-skills` GitHub Release with
+    the OpenAI submission ZIP and Claude Desktop `.mcpb` extension.
     Then verify every published crate, npm package, editor package, MCP
     Registry entry, binary, schema, documentation deployment, and companion
     contract from its real public endpoint.

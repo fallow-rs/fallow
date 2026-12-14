@@ -772,8 +772,8 @@ pub(crate) fn parse_astro_to_module_with_mode(
         &region_context,
         &mut html_template_assets,
     );
-    info.runtime_stylesheet_urls =
-        crate::html::runtime_stylesheet_urls_of_links(&html_template_assets, &info.imports);
+    let urls = crate::html::runtime_stylesheet_urls_of_links(&html_template_assets, &info.imports);
+    info.update_resolver_facts(|facts| facts.runtime_stylesheet_urls = urls);
     // Every mention the two passes above did not classify keeps its binding on
     // the mark-all path (issue #2355), in the markup and in the frontmatter.
     extend_unexplained_template_mentions(&mut info, template, &masked, parsed_regions);
@@ -802,7 +802,7 @@ pub(crate) fn parse_astro_to_module_with_mode(
         complexity.extend(crate::template_complexity::compute_astro_template_complexity(source));
     }
     info.complexity = complexity;
-    info.line_offsets = line_offsets;
+    info.line_offsets = line_offsets.into();
     crate::component_contracts::attach_sfc_default_export(&mut info);
     info
 }
@@ -875,11 +875,12 @@ fn apply_astro_props(
     frontmatter_offset: usize,
 ) {
     if harvest.has_unharvestable_props {
-        info.has_unharvestable_props = true;
+        info.update_sfc_facts(|facts| facts.has_unharvestable_props = true);
     }
     if harvest.has_props_attrs_fallthrough || template.contains("...Astro.props") {
-        info.has_props_attrs_fallthrough = true;
+        info.update_sfc_facts(|facts| facts.has_props_attrs_fallthrough = true);
     }
+    let incomplete = info.has_props_attrs_fallthrough();
     for mut prop in harvest.props {
         prop.span_start = prop
             .span_start
@@ -893,10 +894,10 @@ fn apply_astro_props(
                 .filter(|declaration| declaration.name == prop.name)
             {
                 declaration.is_used |= prop.used_in_script || prop.used_in_template;
-                declaration.incomplete |= info.has_props_attrs_fallthrough;
+                declaration.incomplete |= incomplete;
             }
         }
-        info.component_props.push(prop);
+        info.update_sfc_facts(|facts| facts.component_props.push(prop));
     }
 }
 
