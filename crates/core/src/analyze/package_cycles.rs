@@ -134,7 +134,7 @@ pub fn find_package_cycles(
                 .map(|cycle| hops.package_cycle(cycle, listed.truncated, &packages, graph)),
         );
     }
-    findings.sort_by(|a, b| {
+    fallow_types::sort_rows(&mut findings, |a, b| {
         a.length
             .cmp(&b.length)
             .then_with(|| a.packages.cmp(&b.packages))

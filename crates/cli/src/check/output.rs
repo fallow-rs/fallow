@@ -483,7 +483,7 @@ fn write_sarif_document(input: &SarifFileInput<'_>) -> Result<(), SarifWriteFail
         error: e.to_string(),
     })?;
     let mut writer = BufWriter::new(file);
-    serde_json::to_writer_pretty(&mut writer, &sarif).map_err(|e| {
+    fallow_output::write_json(&mut writer, &sarif, true).map_err(|e| {
         SarifWriteFailure::Serialize {
             error: e.to_string(),
         }

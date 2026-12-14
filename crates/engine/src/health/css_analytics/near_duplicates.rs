@@ -1,4 +1,5 @@
 use super::*;
+use fallow_types::sort_rows;
 
 const NEAR_DUPLICATE_COLOR_DISTANCE: f64 = 2.0;
 const NEAR_DUPLICATE_LENGTH_DISTANCE_PX: f64 = 0.5;
@@ -131,7 +132,7 @@ pub(super) fn scan_near_duplicate_theme_tokens(
             nearest_token,
         });
     }
-    out.sort_by(|a, b| {
+    sort_rows(&mut out, |a, b| {
         a.path
             .cmp(&b.path)
             .then_with(|| a.line.cmp(&b.line))
@@ -198,7 +199,7 @@ pub(super) fn scan_near_duplicate_css_in_js_tokens(
             nearest_token,
         });
     }
-    out.sort_by(|a, b| {
+    sort_rows(&mut out, |a, b| {
         a.path
             .cmp(&b.path)
             .then_with(|| a.line.cmp(&b.line))

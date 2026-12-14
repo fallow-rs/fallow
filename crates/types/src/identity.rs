@@ -429,7 +429,13 @@ struct StampPass<'a> {
 
 impl FamilyVisitor for StampPass<'_> {
     fn visit<T: IdentifiedFinding>(&mut self, findings: &mut Vec<T>) {
-        apply(findings, &self.paths, self.mode);
+        if findings.is_empty() {
+            return;
+        }
+        match self.mode {
+            StampMode::All => stamp(findings, &self.paths),
+            StampMode::Missing => stamp_missing(findings, &self.paths),
+        }
     }
 }
 
@@ -613,68 +619,90 @@ fn visit_families<V: FamilyVisitor>(results: &mut AnalysisResults, visitor: &mut
     visitor.visit(duplicate_prop_shapes);
 }
 
-fn apply<T: IdentifiedFinding>(findings: &mut [T], paths: &IdentityPaths<'_>, mode: StampMode) {
-    match mode {
-        StampMode::All => stamp(findings, paths),
-        StampMode::Missing => stamp_missing(findings, paths),
-    }
-}
-
 fn base_id<T: IdentifiedFinding>(finding: &T, paths: &IdentityPaths<'_>) -> String {
     let parts = finding.identity_parts(paths);
     let parts: Vec<&str> = parts.iter().map(String::as_str).collect();
     dead_code_finding_id(finding.rule_token(), &parts)
 }
 
-/// The order of findings that share a base id: position first, then the
-/// serialized finding, so the order does not depend on the input order.
-fn tiebreak_key<T: IdentifiedFinding>(finding: &T) -> ((u32, u32, u32), String) {
-    (
-        finding.tiebreak_position(),
-        serde_json::to_string(finding).unwrap_or_default(),
-    )
+// Keep the grouping and suffix rules in one place for all finding types.
+// Only access to a row and its identity fields depends on the type.
+trait StampFamily {
+    fn len(&self) -> usize;
+    fn id(&self, index: usize) -> Option<&str>;
+    fn set_id(&mut self, index: usize, id: Option<String>);
+    fn base_id(&self, index: usize, paths: &IdentityPaths<'_>) -> String;
+    fn tiebreak_key(&self, index: usize) -> ((u32, u32, u32), String);
+}
+
+impl<T: IdentifiedFinding> StampFamily for Vec<T> {
+    fn len(&self) -> usize {
+        self.len()
+    }
+
+    fn id(&self, index: usize) -> Option<&str> {
+        self[index].finding_id()
+    }
+
+    fn set_id(&mut self, index: usize, id: Option<String>) {
+        self[index].set_finding_id(id);
+    }
+
+    fn base_id(&self, index: usize, paths: &IdentityPaths<'_>) -> String {
+        base_id(&self[index], paths)
+    }
+
+    // Position first, then the serialized finding to resolve equal positions.
+    fn tiebreak_key(&self, index: usize) -> ((u32, u32, u32), String) {
+        let finding = &self[index];
+        (
+            finding.tiebreak_position(),
+            serde_json::to_string(finding).unwrap_or_default(),
+        )
+    }
 }
 
 /// Stamp one finding family. The result does not depend on the input order.
-fn stamp<T: IdentifiedFinding>(findings: &mut [T], paths: &IdentityPaths<'_>) {
-    let mut groups: FxHashMap<String, Vec<usize>> = FxHashMap::default();
-    for (index, finding) in findings.iter_mut().enumerate() {
-        finding.set_finding_id(None);
+#[inline(never)]
+fn stamp(findings: &mut dyn StampFamily, paths: &IdentityPaths<'_>) {
+    let mut groups: FxHashMap<String, (usize, Vec<usize>)> = FxHashMap::default();
+    for index in 0..findings.len() {
+        findings.set_id(index, None);
         groups
-            .entry(base_id(finding, paths))
-            .or_default()
-            .push(index);
+            .entry(findings.base_id(index, paths))
+            .and_modify(|(_, rest)| rest.push(index))
+            .or_insert_with(|| (index, Vec::new()));
     }
-    for (base, mut members) in groups {
-        if members.len() > 1 {
-            members.sort_by_cached_key(|&index| tiebreak_key(&findings[index]));
+    for (base, (first, mut rest)) in groups {
+        if rest.is_empty() {
+            findings.set_id(first, Some(base));
+            continue;
         }
-        for (position, index) in members.into_iter().enumerate() {
-            let id = if position == 0 {
-                base.clone()
-            } else {
-                format!("{base}~{position}")
-            };
-            findings[index].set_finding_id(Some(id));
+        // Keep the first occurrence first when all tiebreak fields match.
+        rest.insert(0, first);
+        rest.sort_by_cached_key(|&index| findings.tiebreak_key(index));
+        for (position, &index) in rest.iter().enumerate().skip(1) {
+            findings.set_id(index, Some(format!("{base}~{position}")));
         }
+        findings.set_id(rest[0], Some(base));
     }
 }
 
 /// Give an id to each finding of one family that has none.
-fn stamp_missing<T: IdentifiedFinding>(findings: &mut [T], paths: &IdentityPaths<'_>) {
+#[inline(never)]
+fn stamp_missing(findings: &mut dyn StampFamily, paths: &IdentityPaths<'_>) {
     let mut missing: Vec<usize> = (0..findings.len())
-        .filter(|&index| findings[index].finding_id().is_none())
+        .filter(|&index| findings.id(index).is_none())
         .collect();
     if missing.is_empty() {
         return;
     }
-    let mut taken: FxHashSet<String> = findings
-        .iter()
-        .filter_map(|finding| finding.finding_id().map(str::to_owned))
+    let mut taken: FxHashSet<String> = (0..findings.len())
+        .filter_map(|index| findings.id(index).map(str::to_owned))
         .collect();
-    missing.sort_by_cached_key(|&index| tiebreak_key(&findings[index]));
+    missing.sort_by_cached_key(|&index| findings.tiebreak_key(index));
     for index in missing {
-        let base = base_id(&findings[index], paths);
+        let base = findings.base_id(index, paths);
         let mut id = base.clone();
         let mut suffix = 0_usize;
         while taken.contains(&id) {
@@ -682,7 +710,7 @@ fn stamp_missing<T: IdentifiedFinding>(findings: &mut [T], paths: &IdentityPaths
             id = format!("{base}~{suffix}");
         }
         taken.insert(id.clone());
-        findings[index].set_finding_id(Some(id));
+        findings.set_id(index, Some(id));
     }
 }
 

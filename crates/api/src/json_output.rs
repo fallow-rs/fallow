@@ -61,12 +61,17 @@ pub fn serialize_duplication_json_with_payload(
 ///
 /// Returns a serde error when serialization or writing to `writer` fails.
 pub fn write_duplication_json_with_payload<W: std::io::Write>(
-    writer: W,
+    mut writer: W,
     input: DuplicationJsonOutputInput<'_>,
     payload: DupesReportPayload,
     pretty: bool,
 ) -> Result<(), serde_json::Error> {
-    fallow_output::json_output::write_duplication_json_with_payload(writer, input, payload, pretty)
+    fallow_output::json_output::write_duplication_json_with_payload(
+        &mut writer as &mut dyn std::io::Write,
+        input,
+        payload,
+        pretty,
+    )
 }
 
 /// Serialize grouped duplication JSON from a prebuilt [`DupesReportPayload`].

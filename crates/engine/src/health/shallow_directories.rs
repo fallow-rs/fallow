@@ -11,6 +11,7 @@
 //! reported child claimed. Without this rule one wide child makes each of
 //! its parents shallow too.
 
+use fallow_types::sort_rows;
 use std::path::{Path, PathBuf};
 
 use fallow_config::ShallowDirectoriesConfig;
@@ -610,7 +611,7 @@ fn evaluate_directories(
             relative_paths,
         ));
     }
-    findings.sort_by(|a, b| {
+    sort_rows(&mut findings, |a, b| {
         b.shown_count
             .cmp(&a.shown_count)
             .then_with(|| a.path.cmp(&b.path))
@@ -641,7 +642,7 @@ fn build_finding(
             }
         })
         .collect();
-    listed.sort_by(|a, b| {
+    sort_rows(&mut listed, |a, b| {
         b.outside_files
             .cmp(&a.outside_files)
             .then_with(|| a.name.cmp(&b.name))

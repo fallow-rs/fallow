@@ -1,6 +1,7 @@
 //! Binaries that package.json scripts or process calls run, but that no
 //! installed or listed package provides (`unlisted-binaries`).
 
+use fallow_types::sort_rows;
 use std::path::{Path, PathBuf};
 
 use fallow_config::{PackageJson, ResolvedConfig};
@@ -399,7 +400,7 @@ pub fn find_unlisted_binaries(input: UnlistedBinaryInput<'_>) -> Vec<UnlistedBin
     let mut binaries: Vec<UnlistedBinary> = found
         .into_iter()
         .map(|(binary_name, mut used_in)| {
-            used_in.sort_by(|a, b| {
+            sort_rows(&mut used_in, |a, b| {
                 a.path
                     .cmp(&b.path)
                     .then(a.line.cmp(&b.line))
@@ -418,7 +419,7 @@ pub fn find_unlisted_binaries(input: UnlistedBinaryInput<'_>) -> Vec<UnlistedBin
             }
         })
         .collect();
-    binaries.sort_by(|a, b| a.binary_name.cmp(&b.binary_name));
+    sort_rows(&mut binaries, |a, b| a.binary_name.cmp(&b.binary_name));
     binaries
 }
 

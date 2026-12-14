@@ -107,7 +107,7 @@ fn apply_render_fan_in_metrics(
         .iter()
         .filter(|c| c.distinct_parents > 0)
         .collect();
-    top.sort_by(|a, b| {
+    fallow_types::sort_rows(&mut top, |a, b| {
         b.distinct_parents
             .cmp(&a.distinct_parents)
             .then_with(|| b.render_sites.cmp(&a.render_sites))

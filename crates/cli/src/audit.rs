@@ -356,7 +356,11 @@ use fallow_api::audit_run::{
     BaseCheckout, DeadCodeView, SharedDiff,
 };
 
-struct HeadAnalyses {
+// Move one pointer through each audit branch and Rayon join. Moving the
+// reports by value generates long sequences of stack loads and stores.
+type HeadAnalyses = Box<AuditReports>;
+
+struct AuditReports {
     check: Option<CheckResult>,
     dupes: Option<DupesResult>,
     health: Option<HealthResult>,
@@ -542,13 +546,13 @@ fn run_audit_base_analyses(
             focus,
             base_check: check.as_ref(),
         });
-    Ok(HeadAnalyses {
+    Ok(Box::new(AuditReports {
         check,
         dupes,
         health,
         brief_diff_evidence: None,
         own_config_unused_code,
-    })
+    }))
 }
 
 struct AuditResultParts {
@@ -1072,13 +1076,13 @@ fn finish_audit_result(
         summary.dead_code_issues + summary.complexity_findings + summary.duplication_clone_groups,
     );
     let AuditShas { base_sha, head_sha } = input.shas;
-    let HeadAnalyses {
+    let AuditReports {
         check,
         dupes,
         health,
         brief_diff_evidence,
         own_config_unused_code: _,
-    } = analyses;
+    } = *analyses;
     let critical_entries = critical_entries::report(
         opts,
         check.as_ref(),
@@ -1450,13 +1454,13 @@ fn benchmark_audit_review_brief_started_at(
     };
     let changed_files: FxHashSet<PathBuf> = result.changed_files.drain(..).collect();
     corpus.state = Some(AuditReviewBenchmarkState {
-        head: HeadAnalyses {
+        head: Box::new(AuditReports {
             check: result.check.take(),
             dupes: result.dupes.take(),
             health: result.health.take(),
             brief_diff_evidence: None,
             own_config_unused_code: None,
-        },
+        }),
         base_snapshot: result.base_snapshot.take().ok_or_else(exit_invalid_input)?,
         changed_files,
         external: AuditBriefExternalData {

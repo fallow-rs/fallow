@@ -80,7 +80,7 @@ pub fn compute_ownership_facts(
             affected_count,
         })
         .collect();
-    groups.sort_by(|a, b| {
+    fallow_types::sort_rows(&mut groups, |a, b| {
         b.direct_count
             .cmp(&a.direct_count)
             .then_with(|| b.affected_count.cmp(&a.affected_count))

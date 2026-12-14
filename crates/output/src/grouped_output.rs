@@ -1,5 +1,6 @@
 //! Shared grouped-output builders for programmatic and CLI consumers.
 
+use fallow_types::sort_rows;
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -504,7 +505,7 @@ fn finalize_groups(
             }
         })
         .collect();
-    sorted.sort_by(|a, b| {
+    sort_rows(&mut sorted, |a, b| {
         let a_unowned = a.key == UNOWNED_GROUP_LABEL;
         let b_unowned = b.key == UNOWNED_GROUP_LABEL;
         match (a_unowned, b_unowned) {
@@ -676,7 +677,7 @@ fn clone_families_for_bucket<M: CloneMetadata>(
 }
 
 fn sort_duplication_groups<M: CloneMetadata>(groups: &mut [DuplicationGroup<M>]) {
-    groups.sort_by(|a, b| {
+    sort_rows(groups, |a, b| {
         let a_unowned = a.key == UNOWNED_GROUP_LABEL;
         let b_unowned = b.key == UNOWNED_GROUP_LABEL;
         match (a_unowned, b_unowned) {

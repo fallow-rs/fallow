@@ -118,13 +118,13 @@ fn run_audit_head_analyses_with_delta(
     if let Some(check) = check.as_mut() {
         check.shared_parse = None;
     }
-    Ok(HeadAnalyses {
+    Ok(Box::new(super::AuditReports {
         check,
         dupes,
         health,
         brief_diff_evidence,
         own_config_unused_code: None,
-    })
+    }))
 }
 
 fn populate_head_brief_facts(
@@ -303,7 +303,7 @@ fn config_file_in_changed(config_path: Option<&Path>, changed_files: &FxHashSet<
 
 fn head_config_allows_in_memory(
     backend: &CliAuditBackend<'_>,
-    analyses: &HeadAnalyses,
+    analyses: &super::AuditReports,
     changed_files: &FxHashSet<PathBuf>,
 ) -> bool {
     let Some(check) = analyses.check.as_ref() else {
@@ -478,7 +478,7 @@ fn finish_in_memory_base(
 fn try_compute_in_memory_base(
     backend: &CliAuditBackend<'_>,
     input: &AuditRunInput<'_>,
-    analyses: &HeadAnalyses,
+    analyses: &super::AuditReports,
     renames: &[RenamedFile],
     focus: &FxHashSet<PathBuf>,
     base_is_ancestor: bool,

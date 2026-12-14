@@ -115,7 +115,7 @@ pub(crate) fn render_annotation(annotation: &Annotation) -> String {
 /// visible 10 per type would be the lexicographically first paths, not the
 /// worst findings.
 pub(crate) fn sort_annotations(annotations: &mut [Annotation]) {
-    annotations.sort_by(|a, b| {
+    fallow_types::sort_rows(annotations, |a, b| {
         a.level
             .cmp(&b.level)
             .then_with(|| a.path.cmp(&b.path))

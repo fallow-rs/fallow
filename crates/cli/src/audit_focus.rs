@@ -60,6 +60,7 @@ pub mod mutation;
 
 use fallow_engine::module_graph::FocusFileFactsPaths;
 pub use fallow_output::{ConfidenceFlag, FocusLabel, FocusMap, FocusScore, FocusUnit};
+use fallow_types::sort_rows;
 
 /// A unit's score at or above this threshold is labeled [`FocusLabel::ReviewHere`];
 /// below it, [`FocusLabel::NotPrioritized`]. Tuned so a unit with any non-trivial
@@ -522,7 +523,7 @@ pub fn build_focus_map(inputs: &FocusInputs<'_>) -> FocusMap {
         .collect();
 
     // Rank by score descending, ties broken by path for determinism.
-    units.sort_by(|a, b| {
+    sort_rows(&mut units, |a, b| {
         b.score
             .total
             .cmp(&a.score.total)
@@ -540,7 +541,7 @@ pub fn build_focus_map(inputs: &FocusInputs<'_>) -> FocusMap {
         }
     }
     // The deprioritized escape hatch is path-sorted (stable enumeration order).
-    deprioritized.sort_by(|a, b| a.file.cmp(&b.file));
+    sort_rows(&mut deprioritized, |a, b| a.file.cmp(&b.file));
 
     FocusMap {
         review_here,

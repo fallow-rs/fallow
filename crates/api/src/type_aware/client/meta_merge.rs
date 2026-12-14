@@ -4,6 +4,7 @@ use fallow_types::envelope::{TypeAwareMeta, TypeAwareProjectStatus};
 use fallow_types::semantic::{
     DEFERRED_PROJECT_CONFIG_HASH, SemanticAnalysisIdentity, SemanticCompleteness,
 };
+use fallow_types::sort_rows;
 
 /// Merge a second semantic capability batch into one run-level metadata block.
 /// This preserves the conservative completeness state and keeps every query
@@ -19,7 +20,7 @@ pub fn merge_type_aware_meta(base: &mut TypeAwareMeta, overlay: TypeAwareMeta) {
     base.queries.extend(overlay.queries);
     base.queries.sort_by_key(|query| query.query_id);
     base.candidate_decisions.extend(overlay.candidate_decisions);
-    base.candidate_decisions.sort_by(|left, right| {
+    sort_rows(&mut base.candidate_decisions, |left, right| {
         left.subject
             .path
             .cmp(&right.subject.path)
@@ -67,8 +68,9 @@ pub fn merge_type_aware_meta(base: &mut TypeAwareMeta, overlay: TypeAwareMeta) {
             base.projects.push(overlay_project);
         }
     }
-    base.projects
-        .sort_by(|left, right| left.config.cmp(&right.config));
+    sort_rows(&mut base.projects, |left, right| {
+        left.config.cmp(&right.config)
+    });
     base.warning_count += overlay.warning_count;
     base.candidate_count += overlay.candidate_count;
     base.confirmed_used_count += overlay.confirmed_used_count;

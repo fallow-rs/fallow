@@ -831,7 +831,7 @@ pub fn extract_decision_surface(inputs: &DecisionInputs<'_>) -> DecisionSurface 
     // Rank by consequence, then by the category's reversibility weight, then by
     // anchor path, so a tie is broken by a stated policy a reviewer can predict
     // across runs rather than by hash order. The id is the final, total order.
-    classified.sort_by(|a, b| {
+    fallow_types::sort_rows(&mut classified, |a, b| {
         b.consequence
             .cmp(&a.consequence)
             .then_with(|| {

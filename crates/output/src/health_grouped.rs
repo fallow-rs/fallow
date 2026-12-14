@@ -147,7 +147,7 @@ const UNOWNED_GROUP_KEY: &str = "(unowned)";
 pub fn health_groups_in_display_order(groups: &[HealthGroup]) -> Vec<&HealthGroup> {
     let mut ordered: Vec<&HealthGroup> = groups.iter().collect();
     if groups.iter().any(|group| group.health_score.is_some()) {
-        ordered.sort_by(|a, b| {
+        fallow_types::sort_rows(&mut ordered, |a, b| {
             let unowned = (a.key == UNOWNED_GROUP_KEY).cmp(&(b.key == UNOWNED_GROUP_KEY));
             let a_score = a.health_score.as_ref().map_or(f64::INFINITY, |hs| hs.score);
             let b_score = b.health_score.as_ref().map_or(f64::INFINITY, |hs| hs.score);

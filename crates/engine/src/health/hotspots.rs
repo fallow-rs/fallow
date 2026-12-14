@@ -430,7 +430,7 @@ pub(super) fn compute_hotspots(
         dispersion,
     });
 
-    hotspot_entries.sort_by(|a, b| {
+    fallow_types::sort_rows(&mut hotspot_entries, |a, b| {
         b.score
             .partial_cmp(&a.score)
             .unwrap_or(std::cmp::Ordering::Equal)

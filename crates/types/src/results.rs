@@ -1,5 +1,6 @@
 //! Analysis result types for all issue categories.
 
+use crate::sort_rows;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -1299,10 +1300,9 @@ impl AnalysisResults {
     }
 
     fn sort_core_declaration_findings(&mut self) {
-        self.unused_files
-            .sort_by(|a, b| a.file.path.cmp(&b.file.path));
+        sort_rows(&mut self.unused_files, |a, b| a.file.path.cmp(&b.file.path));
 
-        self.unused_exports.sort_by(|a, b| {
+        sort_rows(&mut self.unused_exports, |a, b| {
             a.export
                 .path
                 .cmp(&b.export.path)
@@ -1310,7 +1310,7 @@ impl AnalysisResults {
                 .then(a.export.export_name.cmp(&b.export.export_name))
         });
 
-        self.unused_types.sort_by(|a, b| {
+        sort_rows(&mut self.unused_types, |a, b| {
             a.export
                 .path
                 .cmp(&b.export.path)
@@ -1318,7 +1318,7 @@ impl AnalysisResults {
                 .then(a.export.export_name.cmp(&b.export.export_name))
         });
 
-        self.private_type_leaks.sort_by(|a, b| {
+        sort_rows(&mut self.private_type_leaks, |a, b| {
             a.leak
                 .path
                 .cmp(&b.leak.path)
@@ -1327,7 +1327,7 @@ impl AnalysisResults {
                 .then(a.leak.type_name.cmp(&b.leak.type_name))
         });
 
-        self.deprecated_exports_in_use.sort_by(|a, b| {
+        sort_rows(&mut self.deprecated_exports_in_use, |a, b| {
             a.export
                 .path
                 .cmp(&b.export.path)
@@ -1335,7 +1335,7 @@ impl AnalysisResults {
                 .then(a.export.export_name.cmp(&b.export.export_name))
         });
 
-        self.unused_dependencies.sort_by(|a, b| {
+        sort_rows(&mut self.unused_dependencies, |a, b| {
             a.dep
                 .path
                 .cmp(&b.dep.path)
@@ -1343,7 +1343,7 @@ impl AnalysisResults {
                 .then(a.dep.package_name.cmp(&b.dep.package_name))
         });
 
-        self.unused_dev_dependencies.sort_by(|a, b| {
+        sort_rows(&mut self.unused_dev_dependencies, |a, b| {
             a.dep
                 .path
                 .cmp(&b.dep.path)
@@ -1351,7 +1351,7 @@ impl AnalysisResults {
                 .then(a.dep.package_name.cmp(&b.dep.package_name))
         });
 
-        self.unused_optional_dependencies.sort_by(|a, b| {
+        sort_rows(&mut self.unused_optional_dependencies, |a, b| {
             a.dep
                 .path
                 .cmp(&b.dep.path)
@@ -1361,7 +1361,7 @@ impl AnalysisResults {
     }
 
     fn sort_core_member_findings(&mut self) {
-        self.unused_enum_members.sort_by(|a, b| {
+        sort_rows(&mut self.unused_enum_members, |a, b| {
             a.member
                 .path
                 .cmp(&b.member.path)
@@ -1370,7 +1370,7 @@ impl AnalysisResults {
                 .then(a.member.member_name.cmp(&b.member.member_name))
         });
 
-        self.unused_class_members.sort_by(|a, b| {
+        sort_rows(&mut self.unused_class_members, |a, b| {
             a.member
                 .path
                 .cmp(&b.member.path)
@@ -1379,7 +1379,7 @@ impl AnalysisResults {
                 .then(a.member.member_name.cmp(&b.member.member_name))
         });
 
-        self.namespace_escapes.sort_by(|a, b| {
+        sort_rows(&mut self.namespace_escapes, |a, b| {
             (
                 &a.escape.path,
                 a.escape.line,
@@ -1394,7 +1394,7 @@ impl AnalysisResults {
                 ))
         });
 
-        self.test_only_exports.sort_by(|a, b| {
+        sort_rows(&mut self.test_only_exports, |a, b| {
             (
                 &a.export.path,
                 a.export.line,
@@ -1409,7 +1409,7 @@ impl AnalysisResults {
                 ))
         });
 
-        self.low_signal_tests.sort_by(|a, b| {
+        sort_rows(&mut self.low_signal_tests, |a, b| {
             (
                 &a.test.path,
                 a.test.line,
@@ -1426,7 +1426,7 @@ impl AnalysisResults {
                 ))
         });
 
-        self.unused_protected_class_members.sort_by(|a, b| {
+        sort_rows(&mut self.unused_protected_class_members, |a, b| {
             a.member
                 .path
                 .cmp(&b.member.path)
@@ -1435,7 +1435,7 @@ impl AnalysisResults {
                 .then(a.member.member_name.cmp(&b.member.member_name))
         });
 
-        self.unused_namespace_members.sort_by(|a, b| {
+        sort_rows(&mut self.unused_namespace_members, |a, b| {
             a.member
                 .path
                 .cmp(&b.member.path)
@@ -1444,7 +1444,7 @@ impl AnalysisResults {
                 .then(a.member.member_name.cmp(&b.member.member_name))
         });
 
-        self.unused_store_members.sort_by(|a, b| {
+        sort_rows(&mut self.unused_store_members, |a, b| {
             a.member
                 .path
                 .cmp(&b.member.path)
@@ -1453,7 +1453,7 @@ impl AnalysisResults {
                 .then(a.member.member_name.cmp(&b.member.member_name))
         });
 
-        self.unresolved_imports.sort_by(|a, b| {
+        sort_rows(&mut self.unresolved_imports, |a, b| {
             a.import
                 .path
                 .cmp(&b.import.path)
@@ -1464,7 +1464,7 @@ impl AnalysisResults {
     }
 
     fn sort_core_framework_findings(&mut self) {
-        self.invalid_client_exports.sort_by(|a, b| {
+        sort_rows(&mut self.invalid_client_exports, |a, b| {
             a.export
                 .path
                 .cmp(&b.export.path)
@@ -1472,7 +1472,7 @@ impl AnalysisResults {
                 .then(a.export.export_name.cmp(&b.export.export_name))
         });
 
-        self.mixed_client_server_barrels.sort_by(|a, b| {
+        sort_rows(&mut self.mixed_client_server_barrels, |a, b| {
             a.barrel
                 .path
                 .cmp(&b.barrel.path)
@@ -1481,7 +1481,7 @@ impl AnalysisResults {
                 .then(a.barrel.server_origin.cmp(&b.barrel.server_origin))
         });
 
-        self.misplaced_directives.sort_by(|a, b| {
+        sort_rows(&mut self.misplaced_directives, |a, b| {
             a.directive_site
                 .path
                 .cmp(&b.directive_site.path)
@@ -1490,7 +1490,7 @@ impl AnalysisResults {
                 .then(a.directive_site.directive.cmp(&b.directive_site.directive))
         });
 
-        self.unprovided_injects.sort_by(|a, b| {
+        sort_rows(&mut self.unprovided_injects, |a, b| {
             a.inject
                 .path
                 .cmp(&b.inject.path)
@@ -1499,7 +1499,7 @@ impl AnalysisResults {
                 .then(a.inject.key_name.cmp(&b.inject.key_name))
         });
 
-        self.unrendered_components.sort_by(|a, b| {
+        sort_rows(&mut self.unrendered_components, |a, b| {
             a.component
                 .path
                 .cmp(&b.component.path)
@@ -1517,14 +1517,14 @@ impl AnalysisResults {
     }
 
     fn sort_core_route_findings(&mut self) {
-        self.route_collisions.sort_by(|a, b| {
+        sort_rows(&mut self.route_collisions, |a, b| {
             a.collision
                 .path
                 .cmp(&b.collision.path)
                 .then(a.collision.url.cmp(&b.collision.url))
         });
 
-        self.dynamic_segment_name_conflicts.sort_by(|a, b| {
+        sort_rows(&mut self.dynamic_segment_name_conflicts, |a, b| {
             a.conflict
                 .path
                 .cmp(&b.conflict.path)
@@ -1534,14 +1534,14 @@ impl AnalysisResults {
 
     fn sort_core_component_prop_and_emit_findings(&mut self) {
         sort_constant_parameters(&mut self.constant_parameters);
-        self.absent_component_props.sort_by(|a, b| {
+        sort_rows(&mut self.absent_component_props, |a, b| {
             a.prop
                 .path
                 .cmp(&b.prop.path)
                 .then(a.prop.line.cmp(&b.prop.line))
                 .then(a.prop.prop_name.cmp(&b.prop.prop_name))
         });
-        self.unused_component_props.sort_by(|a, b| {
+        sort_rows(&mut self.unused_component_props, |a, b| {
             a.prop
                 .path
                 .cmp(&b.prop.path)
@@ -1549,7 +1549,7 @@ impl AnalysisResults {
                 .then(a.prop.prop_name.cmp(&b.prop.prop_name))
         });
 
-        self.unused_component_emits.sort_by(|a, b| {
+        sort_rows(&mut self.unused_component_emits, |a, b| {
             a.emit
                 .path
                 .cmp(&b.emit.path)
@@ -1557,7 +1557,7 @@ impl AnalysisResults {
                 .then(a.emit.emit_name.cmp(&b.emit.emit_name))
         });
 
-        self.unused_svelte_events.sort_by(|a, b| {
+        sort_rows(&mut self.unused_svelte_events, |a, b| {
             a.event
                 .path
                 .cmp(&b.event.path)
@@ -1568,21 +1568,21 @@ impl AnalysisResults {
     }
 
     fn sort_effect_findings(&mut self) {
-        self.unused_effect_layers.sort_by(|a, b| {
+        sort_rows(&mut self.unused_effect_layers, |a, b| {
             a.layer
                 .path
                 .cmp(&b.layer.path)
                 .then(a.layer.line.cmp(&b.layer.line))
                 .then(a.layer.name.cmp(&b.layer.name))
         });
-        self.unused_tagged_errors.sort_by(|a, b| {
+        sort_rows(&mut self.unused_tagged_errors, |a, b| {
             a.error
                 .path
                 .cmp(&b.error.path)
                 .then(a.error.line.cmp(&b.error.line))
                 .then(a.error.name.cmp(&b.error.name))
         });
-        self.unproduced_catch_tags.sort_by(|a, b| {
+        sort_rows(&mut self.unproduced_catch_tags, |a, b| {
             a.catch_tag
                 .path
                 .cmp(&b.catch_tag.path)
@@ -1593,7 +1593,7 @@ impl AnalysisResults {
     }
 
     fn sort_core_component_io_findings(&mut self) {
-        self.unused_component_inputs.sort_by(|a, b| {
+        sort_rows(&mut self.unused_component_inputs, |a, b| {
             a.input
                 .path
                 .cmp(&b.input.path)
@@ -1601,7 +1601,7 @@ impl AnalysisResults {
                 .then(a.input.input_name.cmp(&b.input.input_name))
         });
 
-        self.unused_component_outputs.sort_by(|a, b| {
+        sort_rows(&mut self.unused_component_outputs, |a, b| {
             a.output
                 .path
                 .cmp(&b.output.path)
@@ -1611,7 +1611,7 @@ impl AnalysisResults {
     }
 
     fn sort_core_server_load_findings(&mut self) {
-        self.unused_server_actions.sort_by(|a, b| {
+        sort_rows(&mut self.unused_server_actions, |a, b| {
             a.action
                 .path
                 .cmp(&b.action.path)
@@ -1620,7 +1620,7 @@ impl AnalysisResults {
                 .then(a.action.action_name.cmp(&b.action.action_name))
         });
 
-        self.unused_load_data_keys.sort_by(|a, b| {
+        sort_rows(&mut self.unused_load_data_keys, |a, b| {
             a.key
                 .path
                 .cmp(&b.key.path)
@@ -1634,7 +1634,7 @@ impl AnalysisResults {
     /// prop, depth, for deterministic output. Split out of `sort_core_findings`
     /// to keep that function under the unit-size ceiling.
     fn sort_prop_drilling_chains(&mut self) {
-        self.prop_drilling_chains.sort_by(|a, b| {
+        sort_rows(&mut self.prop_drilling_chains, |a, b| {
             let a_src = a.chain.hops.first();
             let b_src = b.chain.hops.first();
             let a_file = a_src.map(|h| &h.file);
@@ -1650,7 +1650,7 @@ impl AnalysisResults {
     /// Sort thin-wrapper findings by file, line, then component for
     /// deterministic output.
     fn sort_thin_wrappers(&mut self) {
-        self.thin_wrappers.sort_by(|a, b| {
+        sort_rows(&mut self.thin_wrappers, |a, b| {
             a.wrapper
                 .file
                 .cmp(&b.wrapper.file)
@@ -1663,7 +1663,7 @@ impl AnalysisResults {
     /// group's members stay adjacent), then file, line, and component, for
     /// deterministic output.
     fn sort_duplicate_prop_shapes(&mut self) {
-        self.duplicate_prop_shapes.sort_by(|a, b| {
+        sort_rows(&mut self.duplicate_prop_shapes, |a, b| {
             a.shape
                 .shape
                 .cmp(&b.shape.shape)
@@ -1674,18 +1674,20 @@ impl AnalysisResults {
     }
 
     fn sort_dependency_findings(&mut self) {
-        self.unlisted_dependencies
-            .sort_by(|a, b| a.dep.package_name.cmp(&b.dep.package_name));
+        sort_rows(&mut self.unlisted_dependencies, |a, b| {
+            a.dep.package_name.cmp(&b.dep.package_name)
+        });
         for dep in &mut self.unlisted_dependencies {
-            dep.dep
-                .imported_from
-                .sort_by(|a, b| a.path.cmp(&b.path).then(a.line.cmp(&b.line)));
+            sort_rows(&mut dep.dep.imported_from, |a, b| {
+                a.path.cmp(&b.path).then(a.line.cmp(&b.line))
+            });
         }
 
-        self.unlisted_binaries
-            .sort_by(|a, b| a.binary.binary_name.cmp(&b.binary.binary_name));
+        sort_rows(&mut self.unlisted_binaries, |a, b| {
+            a.binary.binary_name.cmp(&b.binary.binary_name)
+        });
         for binary in &mut self.unlisted_binaries {
-            binary.binary.used_in.sort_by(|a, b| {
+            sort_rows(&mut binary.binary.used_in, |a, b| {
                 a.path
                     .cmp(&b.path)
                     .then(a.line.cmp(&b.line))
@@ -1693,14 +1695,15 @@ impl AnalysisResults {
             });
         }
 
-        self.duplicate_exports
-            .sort_by(|a, b| a.export.export_name.cmp(&b.export.export_name));
+        sort_rows(&mut self.duplicate_exports, |a, b| {
+            a.export.export_name.cmp(&b.export.export_name)
+        });
         for dup in &mut self.duplicate_exports {
-            dup.export
-                .locations
-                .sort_by(|a, b| a.path.cmp(&b.path).then(a.line.cmp(&b.line)));
+            sort_rows(&mut dup.export.locations, |a, b| {
+                a.path.cmp(&b.path).then(a.line.cmp(&b.line))
+            });
         }
-        self.duplicate_export_aliases.sort_by(|a, b| {
+        sort_rows(&mut self.duplicate_export_aliases, |a, b| {
             a.alias
                 .path
                 .cmp(&b.alias.path)
@@ -1709,7 +1712,7 @@ impl AnalysisResults {
                 .then_with(|| a.alias.export_names.cmp(&b.alias.export_names))
         });
 
-        self.type_only_dependencies.sort_by(|a, b| {
+        sort_rows(&mut self.type_only_dependencies, |a, b| {
             a.dep
                 .path
                 .cmp(&b.dep.path)
@@ -1717,7 +1720,7 @@ impl AnalysisResults {
                 .then(a.dep.package_name.cmp(&b.dep.package_name))
         });
 
-        self.test_only_dependencies.sort_by(|a, b| {
+        sort_rows(&mut self.test_only_dependencies, |a, b| {
             a.dep
                 .path
                 .cmp(&b.dep.path)
@@ -1725,7 +1728,7 @@ impl AnalysisResults {
                 .then(a.dep.package_name.cmp(&b.dep.package_name))
         });
 
-        self.dev_dependencies_in_production.sort_by(|a, b| {
+        sort_rows(&mut self.dev_dependencies_in_production, |a, b| {
             a.dep
                 .path
                 .cmp(&b.dep.path)
@@ -1735,24 +1738,25 @@ impl AnalysisResults {
     }
 
     fn sort_graph_findings(&mut self) {
-        self.circular_dependencies.sort_by(|a, b| {
+        sort_rows(&mut self.circular_dependencies, |a, b| {
             a.cycle
                 .files
                 .cmp(&b.cycle.files)
                 .then(a.cycle.length.cmp(&b.cycle.length))
         });
 
-        self.re_export_cycles
-            .sort_by(|a, b| a.cycle.files.cmp(&b.cycle.files));
+        sort_rows(&mut self.re_export_cycles, |a, b| {
+            a.cycle.files.cmp(&b.cycle.files)
+        });
 
-        self.package_cycles.sort_by(|a, b| {
+        sort_rows(&mut self.package_cycles, |a, b| {
             a.cycle
                 .length
                 .cmp(&b.cycle.length)
                 .then_with(|| a.cycle.packages.cmp(&b.cycle.packages))
         });
 
-        self.boundary_violations.sort_by(|a, b| {
+        sort_rows(&mut self.boundary_violations, |a, b| {
             a.violation
                 .from_path
                 .cmp(&b.violation.from_path)
@@ -1761,7 +1765,7 @@ impl AnalysisResults {
                 .then(a.violation.to_path.cmp(&b.violation.to_path))
         });
 
-        self.boundary_coverage_violations.sort_by(|a, b| {
+        sort_rows(&mut self.boundary_coverage_violations, |a, b| {
             a.violation
                 .path
                 .cmp(&b.violation.path)
@@ -1769,7 +1773,7 @@ impl AnalysisResults {
                 .then(a.violation.col.cmp(&b.violation.col))
         });
 
-        self.boundary_call_violations.sort_by(|a, b| {
+        sort_rows(&mut self.boundary_call_violations, |a, b| {
             a.violation
                 .path
                 .cmp(&b.violation.path)
@@ -1778,7 +1782,7 @@ impl AnalysisResults {
                 .then(a.violation.callee.cmp(&b.violation.callee))
         });
 
-        self.policy_violations.sort_by(|a, b| {
+        sort_rows(&mut self.policy_violations, |a, b| {
             a.violation
                 .path
                 .cmp(&b.violation.path)
@@ -1798,7 +1802,7 @@ impl AnalysisResults {
 
     /// Sort stale-suppression findings deterministically by path, line, and column.
     pub fn sort_stale_suppressions(&mut self) {
-        self.stale_suppressions.sort_by(|a, b| {
+        sort_rows(&mut self.stale_suppressions, |a, b| {
             a.path
                 .cmp(&b.path)
                 .then(a.line.cmp(&b.line))
@@ -1807,7 +1811,7 @@ impl AnalysisResults {
     }
 
     fn sort_unused_catalog_entries(&mut self) {
-        self.unused_catalog_entries.sort_by(|a, b| {
+        sort_rows(&mut self.unused_catalog_entries, |a, b| {
             a.entry
                 .path
                 .cmp(&b.entry.path)
@@ -1825,7 +1829,7 @@ impl AnalysisResults {
     }
 
     fn sort_empty_catalog_groups(&mut self) {
-        self.empty_catalog_groups.sort_by(|a, b| {
+        sort_rows(&mut self.empty_catalog_groups, |a, b| {
             a.group
                 .path
                 .cmp(&b.group.path)
@@ -1839,7 +1843,7 @@ impl AnalysisResults {
     }
 
     fn sort_unresolved_catalog_references(&mut self) {
-        self.unresolved_catalog_references.sort_by(|a, b| {
+        sort_rows(&mut self.unresolved_catalog_references, |a, b| {
             a.reference
                 .path
                 .cmp(&b.reference.path)
@@ -1858,7 +1862,7 @@ impl AnalysisResults {
     }
 
     fn sort_unused_dependency_overrides(&mut self) {
-        self.unused_dependency_overrides.sort_by(|a, b| {
+        sort_rows(&mut self.unused_dependency_overrides, |a, b| {
             a.entry
                 .path
                 .cmp(&b.entry.path)
@@ -1872,7 +1876,7 @@ impl AnalysisResults {
         self.sort_thin_wrappers();
         self.sort_duplicate_prop_shapes();
 
-        self.misconfigured_dependency_overrides.sort_by(|a, b| {
+        sort_rows(&mut self.misconfigured_dependency_overrides, |a, b| {
             a.entry
                 .path
                 .cmp(&b.entry.path)
@@ -1880,14 +1884,14 @@ impl AnalysisResults {
                 .then(a.entry.raw_key.cmp(&b.entry.raw_key))
         });
 
-        self.feature_flags.sort_by(|a, b| {
+        sort_rows(&mut self.feature_flags, |a, b| {
             a.path
                 .cmp(&b.path)
                 .then(a.line.cmp(&b.line))
                 .then(a.flag_name.cmp(&b.flag_name))
         });
 
-        self.security_unresolved_callee_diagnostics.sort_by(|a, b| {
+        sort_rows(&mut self.security_unresolved_callee_diagnostics, |a, b| {
             a.path
                 .cmp(&b.path)
                 .then(a.line.cmp(&b.line))
@@ -1899,14 +1903,14 @@ impl AnalysisResults {
 
     fn sort_export_usages(&mut self) {
         for usage in &mut self.export_usages {
-            usage.reference_locations.sort_by(|a, b| {
+            sort_rows(&mut usage.reference_locations, |a, b| {
                 a.path
                     .cmp(&b.path)
                     .then(a.line.cmp(&b.line))
                     .then(a.col.cmp(&b.col))
             });
         }
-        self.export_usages.sort_by(|a, b| {
+        sort_rows(&mut self.export_usages, |a, b| {
             a.path
                 .cmp(&b.path)
                 .then(a.line.cmp(&b.line))

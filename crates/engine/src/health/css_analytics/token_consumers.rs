@@ -1,4 +1,5 @@
 use super::*;
+use fallow_types::sort_rows;
 
 /// Input for the location-aware reverse index of Tailwind v4 `@theme` token
 /// consumers. The index is descriptive only and sets no summary count.
@@ -64,7 +65,7 @@ pub(super) fn build_token_consumers_from_located(
         .map(|candidate| build_token_consumer(tokens, candidate, utility_located))
         .collect();
 
-    out.sort_by(|a, b| a.token.cmp(&b.token));
+    sort_rows(&mut out, |a, b| a.token.cmp(&b.token));
     out
 }
 
@@ -172,7 +173,7 @@ fn append_suffix_token_consumers<P: AsRef<str>>(
 }
 
 fn sort_token_consumer_locations(consumers: &mut [fallow_output::TokenConsumerLocation]) {
-    consumers.sort_by(|a, b| {
+    sort_rows(consumers, |a, b| {
         a.path
             .cmp(&b.path)
             .then_with(|| a.line.cmp(&b.line))
@@ -1016,7 +1017,7 @@ pub(super) fn build_css_in_js_token_consumers(
     // (`compute_css_analytics_report`) applies a final sort over the COMBINED
     // Tailwind + CSS-in-JS list, so the emitted `token_consumers` is globally
     // ordered by `(token, definition_path)`.
-    out.sort_by(|a, b| {
+    sort_rows(&mut out, |a, b| {
         a.token
             .cmp(&b.token)
             .then_with(|| a.definition_path.cmp(&b.definition_path))

@@ -864,7 +864,7 @@ pub fn build_duplication_codeclimate(
                     },
                 })
                 .collect();
-            issue.other_locations.sort_by(|a, b| {
+            fallow_types::sort_rows(&mut issue.other_locations, |a, b| {
                 (&a.path, a.lines.begin, a.lines.end).cmp(&(&b.path, b.lines.begin, b.lines.end))
             });
             issues.push(issue);

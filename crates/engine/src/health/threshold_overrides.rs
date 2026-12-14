@@ -1,5 +1,6 @@
 //! Health threshold override resolution and reporting state.
 
+use fallow_types::sort_rows;
 use std::path::{Path, PathBuf};
 
 use fallow_output::ThresholdOverrideDimension;
@@ -1081,14 +1082,16 @@ impl ThresholdOverrideStateTracker {
     /// The config rows and the comment rows, each in a stable order.
     pub(super) fn into_rows(mut self) -> ThresholdOverrideRows {
         let mut inline = std::mem::take(&mut self.inline_states);
-        inline.sort_by(|a, b| {
+        sort_rows(&mut inline, |a, b| {
             a.path
                 .cmp(&b.path)
                 .then(a.comment_line.cmp(&b.comment_line))
                 .then(a.dimension.cmp(&b.dimension))
         });
         let mut inline_problems = std::mem::take(&mut self.inline_problems);
-        inline_problems.sort_by(|a, b| a.path.cmp(&b.path).then(a.line.cmp(&b.line)));
+        sort_rows(&mut inline_problems, |a, b| {
+            a.path.cmp(&b.path).then(a.line.cmp(&b.line))
+        });
         ThresholdOverrideRows {
             config: self.into_states(),
             inline,
@@ -1098,7 +1101,7 @@ impl ThresholdOverrideStateTracker {
     }
 
     pub(super) fn into_states(mut self) -> Vec<fallow_output::ThresholdOverrideState> {
-        self.states.sort_by(|a, b| {
+        sort_rows(&mut self.states, |a, b| {
             a.override_index
                 .cmp(&b.override_index)
                 .then(a.path.cmp(&b.path))

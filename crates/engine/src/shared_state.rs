@@ -63,7 +63,7 @@ pub fn inventory(
         );
     }
     output.globals = globals.into_values().filter_map(finish_global).collect();
-    output.imported_writes.sort_by(|left, right| {
+    fallow_types::sort_rows(&mut output.imported_writes, |left, right| {
         left.writer
             .cmp(&right.writer)
             .then_with(|| left.id.cmp(&right.id))

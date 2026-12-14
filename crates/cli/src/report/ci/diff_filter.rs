@@ -1,3 +1,4 @@
+use fallow_types::sort_rows;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
@@ -505,7 +506,9 @@ where
         .partition(|issue| fallow_output::is_project_level_rule(&issue.rule_id));
     let mut kept = source_filter(diff_relevant);
     kept.extend(project_level);
-    kept.sort_by(|a, b| (&a.path, a.line, &a.fingerprint).cmp(&(&b.path, b.line, &b.fingerprint)));
+    sort_rows(&mut kept, |a, b| {
+        (&a.path, a.line, &a.fingerprint).cmp(&(&b.path, b.line, &b.fingerprint))
+    });
     kept
 }
 
@@ -590,7 +593,7 @@ fn filter_issues_with_index(
         })
         .collect::<Vec<_>>();
     if mode == DiffFilterMode::Added {
-        kept.sort_by(|a, b| {
+        sort_rows(&mut kept, |a, b| {
             (&a.path, a.line, &a.fingerprint).cmp(&(&b.path, b.line, &b.fingerprint))
         });
     }

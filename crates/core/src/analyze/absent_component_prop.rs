@@ -12,6 +12,7 @@ use fallow_types::extract::{
     ComponentFramework, ComponentPropDeclaration, ComponentReference, ExportName, ImportedName,
     ModuleInfo, angular_template_member_names,
 };
+use fallow_types::sort_rows;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 const EXPLANATION: &str = "Known reachable callers do not supply this optional prop. Review defaults and API intent before changing the component; static analysis does not prove runtime unreachability.";
@@ -705,7 +706,7 @@ fn emit_findings(
                     })
                 })
                 .collect();
-            inspected_call_sites.sort_by(|a, b| {
+            sort_rows(&mut inspected_call_sites, |a, b| {
                 a.path
                     .cmp(&b.path)
                     .then(a.line.cmp(&b.line))
@@ -734,7 +735,7 @@ fn emit_findings(
             });
         }
     }
-    findings.sort_by(|a, b| {
+    sort_rows(&mut findings, |a, b| {
         a.path
             .cmp(&b.path)
             .then(a.line.cmp(&b.line))

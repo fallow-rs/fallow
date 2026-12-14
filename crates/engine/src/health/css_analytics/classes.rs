@@ -1,4 +1,5 @@
 use super::*;
+use fallow_types::sort_rows;
 
 /// Shortest authored CSS class that can be a credible typo target. Below this a
 /// one-edit near miss is too likely to be a coincidental collision between two
@@ -121,7 +122,7 @@ pub(super) fn collect_unresolved_class_refs_from_tokens(
 pub(super) fn sort_unresolved_class_references(
     out: &mut [fallow_output::UnresolvedClassReference],
 ) {
-    out.sort_by(|a, b| {
+    sort_rows(out, |a, b| {
         a.path
             .cmp(&b.path)
             .then_with(|| a.line.cmp(&b.line))
@@ -733,7 +734,7 @@ pub(super) fn finalize_unreferenced_css_classes(
             reference_surface,
         );
     }
-    out.sort_by(|a, b| {
+    sort_rows(&mut out, |a, b| {
         a.path
             .cmp(&b.path)
             .then_with(|| a.line.cmp(&b.line))

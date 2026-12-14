@@ -660,7 +660,9 @@ where
     } = input;
 
     let mut file_groups = group_item_indices_by_file(items, root, get_path);
-    file_groups.sort_by(|a, b| b.1.len().cmp(&a.1.len()).then_with(|| a.0.cmp(&b.0)));
+    fallow_types::sort_rows(&mut file_groups, |a, b| {
+        b.1.len().cmp(&a.1.len()).then_with(|| a.0.cmp(&b.0))
+    });
 
     let total_files = file_groups.len();
     let shown_files = total_files.min(max_files);

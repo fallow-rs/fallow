@@ -26,6 +26,7 @@
 //! with no import-symbol edge. The walk is MODULE-scoped, not per-function: a
 //! true intra-function dataflow is beyond ADR-001 syntactic scope.
 
+use fallow_types::sort_rows;
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 
@@ -324,7 +325,7 @@ fn module_path(graph: &ModuleGraph, file_id: FileId, root: &Path) -> PathBuf {
 }
 
 fn sort_hops(hops: &mut [ChainHop]) {
-    hops.sort_by(|a, b| {
+    sort_rows(hops, |a, b| {
         a.depth
             .cmp(&b.depth)
             .then_with(|| a.file.cmp(&b.file))
@@ -356,7 +357,7 @@ fn collect_unresolved_callees(
             reason,
         });
     }
-    out.sort_by(|a, b| a.callee.cmp(&b.callee));
+    sort_rows(&mut out, |a, b| a.callee.cmp(&b.callee));
     out
 }
 

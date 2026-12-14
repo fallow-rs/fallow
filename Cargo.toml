@@ -787,3 +787,16 @@ opt-level = "z"
 opt-level = "z"
 [profile.release.package.similar]
 opt-level = "z"
+
+# Report assembly and configuration. The JavaScript and CSS parsers,
+# module graph and analysis engine retain the release optimization level.
+[profile.release.package.fallow-api]
+opt-level = "z"
+[profile.release.package.fallow-types]
+opt-level = "z"
+[profile.release.package.fallow-config]
+opt-level = "z"
+[profile.release.package.clap_lex]
+opt-level = "z"
+[profile.release.package.deser-yaml]
+opt-level = "z"

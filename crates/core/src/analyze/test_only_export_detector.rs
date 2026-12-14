@@ -87,7 +87,7 @@ pub(super) fn run_test_only_export_detector(
             }))
         })
         .collect();
-    findings.sort_by(|a, b| {
+    fallow_types::sort_rows(&mut findings, |a, b| {
         (&a.export.path, a.export.line, a.export.col).cmp(&(
             &b.export.path,
             b.export.line,

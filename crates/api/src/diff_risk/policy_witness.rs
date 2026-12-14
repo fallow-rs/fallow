@@ -798,7 +798,7 @@ fn records(
             Some(_) => None,
         })
         .collect();
-    lost.sort_by(|(a, _), (b, _)| {
+    fallow_types::sort_rows(&mut lost, |(a, _), (b, _)| {
         (a.key(), a.family, !a.error).cmp(&(b.key(), b.family, !b.error))
     });
     lost.dedup_by(|(a, _), (b, _)| a.key() == b.key());

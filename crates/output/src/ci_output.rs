@@ -322,8 +322,9 @@ const fn codeclimate_severity_label(severity: CodeClimateSeverity) -> &'static s
 }
 
 fn sort_ci_issues(issues: &mut [CiIssue]) {
-    issues
-        .sort_by(|a, b| (&a.path, a.line, &a.fingerprint).cmp(&(&b.path, b.line, &b.fingerprint)));
+    fallow_types::sort_rows(issues, |a, b| {
+        (&a.path, a.line, &a.fingerprint).cmp(&(&b.path, b.line, &b.fingerprint))
+    });
 }
 
 fn fingerprint_hash(parts: &[&str]) -> String {

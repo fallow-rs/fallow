@@ -591,7 +591,7 @@ pub struct MethodClassCandidate {
 /// Sort findings by path, line, column and reason, so two findings of one
 /// parameter keep one order.
 pub fn sort_constant_parameters(findings: &mut [ConstantParameterFinding]) {
-    findings.sort_by(|a, b| {
+    crate::sort_rows(findings, |a, b| {
         a.parameter
             .path
             .cmp(&b.parameter.path)

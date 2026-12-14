@@ -1,5 +1,6 @@
 //! Shared duplicate-code output contracts.
 
+use crate::sort_rows;
 use std::cmp::{Ordering, Reverse};
 use std::collections::hash_map::Entry;
 use std::path::{Component, Path, PathBuf};
@@ -526,9 +527,9 @@ fn sort_clone_groups(groups: &mut [CloneGroup]) {
 /// every surface.
 pub fn sort_clone_groups_in_report_order(groups: &mut [CloneGroup]) {
     for group in groups.iter_mut() {
-        group
-            .instances
-            .sort_by(|a, b| a.file.cmp(&b.file).then(a.start_line.cmp(&b.start_line)));
+        sort_rows(&mut group.instances, |a, b| {
+            a.file.cmp(&b.file).then(a.start_line.cmp(&b.start_line))
+        });
     }
     sort_clone_groups(groups);
 }
@@ -669,7 +670,7 @@ impl DuplicationReport {
         for family in &mut self.clone_families {
             sort_clone_groups_in_report_order(&mut family.groups);
         }
-        self.clone_families.sort_by(|a, b| a.files.cmp(&b.files));
+        sort_rows(&mut self.clone_families, |a, b| a.files.cmp(&b.files));
     }
 
     /// Number of clone groups actually carried in `clone_groups[]`.

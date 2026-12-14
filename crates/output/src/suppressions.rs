@@ -1,5 +1,6 @@
 //! Suppression inventory output contracts (`fallow suppressions`).
 
+use fallow_types::sort_rows;
 use std::path::{Path, PathBuf};
 
 use fallow_types::results::{ActiveSuppression, StaleSuppression, SuppressionOrigin};
@@ -187,7 +188,7 @@ pub fn build_suppression_inventory_output(
     input: SuppressionInventoryOutputInput<'_>,
 ) -> SuppressionInventoryOutput {
     let mut sorted: Vec<&ActiveSuppression> = input.active.iter().collect();
-    sorted.sort_by(|a, b| {
+    sort_rows(&mut sorted, |a, b| {
         a.path
             .cmp(&b.path)
             .then(a.comment_line.cmp(&b.comment_line))
@@ -266,7 +267,9 @@ fn build_summary(
             count,
         })
         .collect();
-    by_kind.sort_by(|a, b| b.count.cmp(&a.count).then(a.kind.cmp(&b.kind)));
+    sort_rows(&mut by_kind, |a, b| {
+        b.count.cmp(&a.count).then(a.kind.cmp(&b.kind))
+    });
     extend_non_core_unchecked_kinds(sorted, &mut stale_unchecked_kinds);
     stale_unchecked_kinds.sort_unstable();
     stale_unchecked_kinds.dedup();
