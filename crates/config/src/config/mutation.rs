@@ -1,8 +1,8 @@
-use schemars::JsonSchema;
 use serde::{Deserialize, Deserializer, Serialize};
 
 /// Controls whether `fallow mutation` filters dry-run test files using recorded function reach.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "kebab-case")]
 pub enum MutationReachSelection {
     /// Do not record function reach or skip test files.
@@ -17,7 +17,8 @@ pub enum MutationReachSelection {
 }
 
 /// Which tests re-run to confirm a surviving mutant.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "kebab-case")]
 pub enum MutationRetryScope {
     /// Re-run every test in the test files containing the covering tests.
@@ -30,7 +31,8 @@ pub enum MutationRetryScope {
 }
 
 /// Test runner used by `fallow mutation`.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "kebab-case")]
 pub enum MutationRunner {
     /// Auto-detect the runner from the project: a `vitest` dependency, test
@@ -49,7 +51,8 @@ pub enum MutationRunner {
 }
 
 /// Mutation operator name (kebab-case).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "kebab-case")]
 pub enum MutationOperatorName {
     /// Swaps arithmetic operators (for example `a + b` to `a - b`).
@@ -200,7 +203,8 @@ where
 /// Settings in the config file cannot widen what a run executes. Keeping
 /// mutants near file system, process, network, or database sinks requires the
 /// `--allow-side-effects` CLI flag, and no config key starts a mutation run.
-#[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize, JsonSchema)]
+#[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct MutationConfig {
     /// Test runner to use (`auto`, `vitest`, `node-test`, or `bun-test`).
@@ -217,7 +221,7 @@ pub struct MutationConfig {
     /// A single `*` matches within one path segment; use `**` to match across
     /// directories.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    #[schemars(extend("default" = []))]
+    #[cfg_attr(feature = "schema", schemars(extend("default" = [])))]
     pub include: Vec<String>,
 
     /// Project-root-relative glob patterns for files to exclude from mutation
@@ -229,7 +233,7 @@ pub struct MutationConfig {
     /// A single `*` matches within one path segment; use `**` to match across
     /// directories.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    #[schemars(extend("default" = []))]
+    #[cfg_attr(feature = "schema", schemars(extend("default" = [])))]
     pub ignore: Vec<String>,
 
     /// Mutation operators to run. Omit to use the default operator set.
@@ -248,7 +252,7 @@ pub struct MutationConfig {
         skip_serializing_if = "Option::is_none",
         deserialize_with = "deserialize_min_score"
     )]
-    #[schemars(range(min = 0.0, max = 100.0))]
+    #[cfg_attr(feature = "schema", schemars(range(min = 0.0, max = 100.0)))]
     pub min_score: Option<f64>,
 
     /// Minimum mutant coverage (0 to 100). If the share of mutants reached by
@@ -263,7 +267,7 @@ pub struct MutationConfig {
         skip_serializing_if = "Option::is_none",
         deserialize_with = "deserialize_min_coverage"
     )]
-    #[schemars(range(min = 0.0, max = 100.0))]
+    #[cfg_attr(feature = "schema", schemars(range(min = 0.0, max = 100.0)))]
     pub min_coverage: Option<f64>,
 
     /// Number of parallel mutation runner processes.
@@ -277,7 +281,7 @@ pub struct MutationConfig {
         skip_serializing_if = "Option::is_none",
         deserialize_with = "deserialize_concurrency"
     )]
-    #[schemars(range(min = 1))]
+    #[cfg_attr(feature = "schema", schemars(range(min = 1)))]
     pub concurrency: Option<usize>,
 
     /// Maximum number of mutants tested on a single source line.
@@ -292,7 +296,7 @@ pub struct MutationConfig {
         skip_serializing_if = "Option::is_none",
         deserialize_with = "deserialize_mutants_per_line"
     )]
-    #[schemars(range(min = 1))]
+    #[cfg_attr(feature = "schema", schemars(range(min = 1)))]
     pub mutants_per_line: Option<usize>,
 
     /// Expand each changed line to its enclosing function so parameter or

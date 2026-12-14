@@ -1,13 +1,13 @@
 //! Approved dependency additions for `fallow audit`'s `added-dependency` rule.
 
-use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use super::banned_dependencies::BannedDependencySection;
 use super::glob_validation::validate_user_path;
 
 /// One reviewed dependency addition exempted from the `added-dependency` diff-risk rule.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct ApprovedDependencyRule {
     /// Exact package name to approve (for example `"zod"` or `"@acme/ui"`).

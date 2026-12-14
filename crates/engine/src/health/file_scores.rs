@@ -5,7 +5,6 @@
 
 use std::time::Instant;
 
-use colored::Colorize;
 use fallow_config::ResolvedConfig;
 use fallow_output::FileHealthScore;
 
@@ -103,12 +102,8 @@ pub fn print_slow_churn_note(
         && cf.git_log_ms > 500.0
     {
         eprintln!(
-            "{}",
-            format!(
-                "  note: git churn analysis took {:.1}s (cached for next run at same HEAD)",
-                cf.git_log_ms / 1000.0
-            )
-            .dimmed()
+            "  note: git churn analysis took {:.1}s (cached for next run at same HEAD)",
+            cf.git_log_ms / 1000.0
         );
     }
 }

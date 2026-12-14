@@ -4,7 +4,6 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 
 use super::glob_validation::{compile_config_matcher, literal_dir_glob};
-use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 #[expect(
@@ -140,7 +139,8 @@ impl fmt::Display for ZoneValidationError {
 impl std::error::Error for ZoneValidationError {}
 
 /// Built-in architecture presets.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "kebab-case")]
 pub enum BoundaryPreset {
     /// Classic layered architecture.
@@ -460,7 +460,8 @@ impl BoundaryPreset {
 }
 
 /// Architecture boundary configuration.
-#[derive(Debug, Default, Clone, Deserialize, Serialize, JsonSchema)]
+#[derive(Debug, Default, Clone, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct BoundaryConfig {
     /// Optional built-in architecture preset.
@@ -489,7 +490,8 @@ pub struct BoundaryConfig {
 }
 
 /// Boundary zone coverage policy.
-#[derive(Debug, Default, Clone, Deserialize, Serialize, JsonSchema)]
+#[derive(Debug, Default, Clone, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct BoundaryCoverageConfig {
     /// Report every analyzed source file that matches no boundary zone,
@@ -512,7 +514,8 @@ impl BoundaryCoverageConfig {
 
 /// Forbidden-call policy for zoned files. Applies only to files in a zone;
 /// unzoned files are unrestricted, matching import rules.
-#[derive(Debug, Default, Clone, Deserialize, Serialize, JsonSchema)]
+#[derive(Debug, Default, Clone, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct BoundaryCallsConfig {
     /// Callee patterns that files in a zone may not call.
@@ -533,7 +536,8 @@ impl BoundaryCallsConfig {
 }
 
 /// Forbidden-call rule banning matching callees inside a zone.
-#[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct ForbiddenCallRule {
     /// Zone whose files may not make matching calls.
@@ -549,7 +553,8 @@ pub struct ForbiddenCallRule {
 }
 
 /// Single callee pattern or list of patterns for a `from` zone.
-#[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(untagged)]
 pub enum ForbiddenCallee {
     /// A single callee pattern.
@@ -571,7 +576,8 @@ impl ForbiddenCallee {
 }
 
 /// Boundary zone that groups files by path pattern.
-#[derive(Debug, Clone, Default, Deserialize, Serialize, JsonSchema)]
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct BoundaryZone {
     /// Zone name.
@@ -597,7 +603,8 @@ pub struct BoundaryZone {
 }
 
 /// Import rule between boundary zones.
-#[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct BoundaryRule {
     /// Source zone.
@@ -645,7 +652,8 @@ pub struct ResolvedBoundaryCoverageConfig {
 }
 
 /// A user-declared zone that fanned out via `autoDiscover`.
-#[derive(Debug, Clone, Serialize, JsonSchema)]
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub struct LogicalGroup {
     /// Parent zone name.
@@ -676,7 +684,8 @@ pub struct LogicalGroup {
 }
 
 /// Discovery outcome for a [`LogicalGroup`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum LogicalGroupStatus {
     /// Children were discovered.
@@ -688,7 +697,8 @@ pub enum LogicalGroupStatus {
 }
 
 /// Pre-expansion rule preserved on a [`LogicalGroup`].
-#[derive(Debug, Clone, Serialize, JsonSchema)]
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct AuthoredRule {
     /// Authored `allow` list.
     pub allow: Vec<String>,

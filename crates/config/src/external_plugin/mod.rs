@@ -5,7 +5,6 @@ use std::str::FromStr;
 use std::sync::{Mutex, OnceLock};
 
 use rustc_hash::FxHashSet;
-use schemars::JsonSchema;
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error as _};
 
 use crate::config::UsedClassMemberRule;
@@ -15,7 +14,8 @@ use crate::config::UsedClassMemberRule;
 pub const PLUGIN_EXTENSIONS: &[&str] = &["toml", "json", "jsonc"];
 
 /// How a plugin's discovered entry points contribute to coverage reachability.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, JsonSchema, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, Default)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub enum EntryPointRole {
     /// Runtime/application roots that should count toward runtime reachability.
@@ -108,7 +108,8 @@ pub struct JsxImportSourceRule {
 ///
 /// When set on an `ExternalPluginDef`, this takes priority over `enablers`.
 /// Supports dependency checks, file existence checks, and boolean combinators.
-#[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum PluginDetection {
     /// Plugin detected if this package is in dependencies.
@@ -162,12 +163,13 @@ pub enum PluginDetection {
 ///   ]
 /// }
 /// ```
-#[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct ExternalPluginDef {
     /// JSON Schema reference (ignored during deserialization).
     #[serde(rename = "$schema", default, skip_serializing)]
-    #[schemars(skip)]
+    #[cfg_attr(feature = "schema", schemars(skip))]
     pub schema: Option<String>,
 
     /// Unique name for this plugin.
@@ -196,7 +198,10 @@ pub struct ExternalPluginDef {
     /// that only entries with an explicit `support` role match takes no part
     /// in dead-code analysis.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(with = "EntryPointRole", default = "schema_default_entry_point_role")]
+    #[cfg_attr(
+        feature = "schema",
+        schemars(with = "EntryPointRole", default = "schema_default_entry_point_role")
+    )]
     pub entry_point_role: Option<EntryPointRole>,
 
     /// Entry points derived from framework manifest files.
@@ -248,7 +253,8 @@ pub struct ExternalPluginDef {
 }
 
 /// Exports considered used for files matching a pattern.
-#[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct ExternalUsedExport {
     /// Glob pattern for files.
     /// A single `*` stays within one path segment; use `**` to match across directories.
@@ -260,7 +266,8 @@ pub struct ExternalUsedExport {
 /// Format of the manifest files a [`ManifestEntryRule`] reads.
 ///
 /// `jsonc` (the default) also parses plain JSON, so it is the tolerant choice.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, JsonSchema, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, Default)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "lowercase")]
 pub enum ManifestFormat {
     /// JSONC (comments + trailing commas). Also accepts plain JSON.
@@ -484,7 +491,8 @@ impl<'de> Deserialize<'de> for ManifestPathTemplate {
 ///
 /// Plain JSON values retain strict equality semantics. The reserved
 /// `{ "exists": bool }` object tests field presence without truthiness.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(untagged)]
 pub enum ManifestCondition {
     /// Require the field path to resolve (`true`) or not resolve (`false`).
@@ -494,7 +502,8 @@ pub enum ManifestCondition {
 }
 
 /// The explicit field-presence predicate accepted by [`ManifestCondition`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct ManifestExistsPredicate {
     /// Whether the field path must resolve to at least one value.
@@ -519,7 +528,8 @@ pub struct ManifestExistsPredicate {
 ///   ]
 /// }
 /// ```
-#[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct ManifestEntryRule {
     /// Recursive glob selecting the manifest files to read (e.g. `**/kibana.jsonc`).
@@ -536,7 +546,10 @@ pub struct ManifestEntryRule {
     /// matches when any yielded value equals the expectation. An empty map
     /// matches every manifest.
     #[serde(default)]
-    #[schemars(with = "BTreeMap<String, ManifestCondition>")]
+    #[cfg_attr(
+        feature = "schema",
+        schemars(with = "BTreeMap<String, ManifestCondition>")
+    )]
     pub when: BTreeMap<ManifestFieldPath, ManifestCondition>,
 
     /// Entry rules seeded per matching manifest.
@@ -545,7 +558,8 @@ pub struct ManifestEntryRule {
 
 /// A single entry seeded by a [`ManifestEntryRule`], resolved relative to the
 /// manifest's directory.
-#[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct ManifestSeedRule {
     /// Entry glob relative to the manifest directory. May contain
@@ -555,13 +569,16 @@ pub struct ManifestSeedRule {
     /// `public/index.{ts,tsx}`. Glob entry patterns are matched literally
     /// against discovered files without
     /// source-extension probing.
-    #[schemars(with = "String")]
+    #[cfg_attr(feature = "schema", schemars(with = "String"))]
     pub path: ManifestPathTemplate,
 
     /// Per-entry gate, using the same strict equality and `[*]` traversal as the
     /// manifest-level gate. An empty map always passes.
     #[serde(default)]
-    #[schemars(with = "BTreeMap<String, ManifestCondition>")]
+    #[cfg_attr(
+        feature = "schema",
+        schemars(with = "BTreeMap<String, ManifestCondition>")
+    )]
     pub when: BTreeMap<ManifestFieldPath, ManifestCondition>,
 }
 
@@ -569,6 +586,7 @@ fn default_external_entry_point_role() -> EntryPointRole {
     EntryPointRole::Support
 }
 
+#[cfg(feature = "schema")]
 #[expect(
     clippy::unnecessary_wraps,
     reason = "the schema default must have the field type"
@@ -606,6 +624,7 @@ impl ExternalPluginDef {
 
     /// Generate JSON Schema for the external plugin format.
     #[must_use]
+    #[cfg(feature = "schema")]
     pub fn json_schema() -> serde_json::Value {
         serde_json::to_value(schemars::schema_for!(ExternalPluginDef)).unwrap_or_default()
     }

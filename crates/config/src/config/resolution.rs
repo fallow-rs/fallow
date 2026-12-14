@@ -5,7 +5,6 @@ use std::path::{Path, PathBuf};
 use globset::Glob;
 
 use crate::PathMatcher;
-use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use super::boundaries::ResolvedBoundaryConfig;
@@ -30,7 +29,8 @@ use super::{
 };
 
 /// Rule for ignoring specific exports in matching files.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct IgnoreExportRule {
     /// Glob pattern matching the files to apply this rule to.
@@ -50,7 +50,8 @@ pub struct CompiledIgnoreExportRule {
 }
 
 /// Rule for suppressing an `unresolved-catalog-reference` finding.
-#[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct IgnoreCatalogReferenceRule {
     /// Exact package name whose `unresolved-catalog-reference` finding to
@@ -112,7 +113,8 @@ impl CompiledIgnoreCatalogReferenceRule {
 }
 
 /// Rule for suppressing dependency-override findings.
-#[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct IgnoreDependencyOverrideRule {
     /// Exact package name whose `unused-dependency-override` or
@@ -159,7 +161,8 @@ impl CompiledIgnoreDependencyOverrideRule {
 }
 
 /// Per-file rule severity override.
-#[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ConfigOverride {
     /// File globs selecting which source files this override applies to (for

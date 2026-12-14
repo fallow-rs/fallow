@@ -1,6 +1,5 @@
 use std::path::PathBuf;
 
-use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 const fn default_max_cyclomatic() -> u16 {
@@ -82,7 +81,8 @@ const fn default_email_mode() -> EmailMode {
 ///
 /// Defaults to `handle` (local part only, without domain) so SARIF and JSON
 /// reports do not expose raw email addresses in CI logs or artifacts.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "kebab-case")]
 pub enum EmailMode {
     /// Show the raw email address from git history. Suitable for public
@@ -104,7 +104,8 @@ pub enum EmailMode {
 }
 
 /// Configuration for ownership analysis (`fallow health --hotspots --ownership`).
-#[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct OwnershipConfig {
     /// Glob patterns for bot and service-account commits to exclude from
@@ -135,7 +136,8 @@ impl Default for OwnershipConfig {
 /// has at least `minRevisions` commits, both files change together in at least
 /// `minSharedRevisions` commits, their coupling degree is at least `minDegree`,
 /// and no import or re-export chain connects them.
-#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct ChangeCouplingConfig {
     /// Skip commits that touch more analyzed files than this limit (default:
@@ -143,7 +145,7 @@ pub struct ChangeCouplingConfig {
     /// formatting passes that create false pairs and keeps per-commit pair
     /// counts bounded.
     #[serde(default = "default_coupling_max_files_per_commit")]
-    #[schemars(range(min = 2, max = 1000))]
+    #[cfg_attr(feature = "schema", schemars(range(min = 2, max = 1000)))]
     pub max_files_per_commit: usize,
     /// Minimum number of commits for each file in a pair (default: `5`).
     #[serde(default = "default_coupling_min_revisions")]
@@ -155,7 +157,7 @@ pub struct ChangeCouplingConfig {
     /// Minimum coupling degree between `0` and `1` (default: `0.3`), calculated
     /// as shared commits divided by the mean commit count of the two files.
     #[serde(default = "default_coupling_min_degree")]
-    #[schemars(range(min = 0.0, max = 1.0))]
+    #[cfg_attr(feature = "schema", schemars(range(min = 0.0, max = 1.0)))]
     pub min_degree: f64,
 }
 
@@ -222,13 +224,14 @@ impl Default for ChangeCouplingConfig {
 /// A directory is reported as shallow if external files use at least as many of
 /// its exported interface items as it keeps internal, and its external
 /// interface has at least `minInterface` items.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct ShallowDirectoriesConfig {
     /// Minimum number of exported interface items used by files outside the
     /// directory before it is reported as shallow (default: `8`, minimum: `1`).
     #[serde(default = "default_shallow_min_interface")]
-    #[schemars(range(min = 1))]
+    #[cfg_attr(feature = "schema", schemars(range(min = 1)))]
     pub min_interface: u32,
     /// Project-root-relative glob patterns for directories to exclude from
     /// shallow directory detection (for example, `src/generated` or
@@ -268,7 +271,8 @@ impl ShallowDirectoriesConfig {
 /// Applies to the `maxCyclomatic` gate and to CRAP scores. The health score,
 /// complexity density, and hotspot ranking always use the standard count so
 /// grades stay comparable across projects.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "kebab-case")]
 pub enum CyclomaticPolicy {
     /// Count every decision point, including `&&`, `||`, and `??` operators
@@ -290,7 +294,8 @@ pub enum CyclomaticPolicy {
 /// Applies when a coverage map is loaded (`--coverage`, `FALLOW_COVERAGE`,
 /// `health.coverage`, or an auto-detected file). Without a map, every CRAP
 /// score is a static estimate and this setting has no effect.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "kebab-case")]
 pub enum CrapCoverage {
     /// A function that the coverage map does not match uses the static
@@ -319,7 +324,8 @@ impl CyclomaticPolicy {
 }
 
 /// Configuration for complexity health metrics (`fallow health`).
-#[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct HealthConfig {
     /// Maximum cyclomatic complexity per function before it is reported
@@ -530,7 +536,8 @@ pub struct HealthConfig {
 
 /// Value of `health.failOnStaleThresholdOverride`: `true` is the same as
 /// `"no-match"`, and `false` turns the gate off.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(untagged)]
 pub enum FailOnStaleThresholdOverride {
     /// `true` for the `no-match` level, `false` for no gate.
@@ -553,7 +560,8 @@ impl FailOnStaleThresholdOverride {
 
 /// Which `thresholdOverrides` entries fail the `stale-threshold-override`
 /// gate.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "kebab-case")]
 pub enum StaleThresholdOverrideLevel {
     /// An entry that matches no analyzed file or function.
@@ -603,7 +611,8 @@ impl Default for HealthConfig {
 }
 
 /// Per-file or per-function health threshold override.
-#[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct HealthThresholdOverride {
     /// Project-root-relative file globs this override applies to. A single `*`

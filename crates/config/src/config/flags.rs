@@ -1,11 +1,11 @@
-use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 /// Custom SDK call pattern for feature flag detection.
 ///
 /// Describes a function call that evaluates a feature flag, such as
 /// `useFlag('new-checkout')` or `client.getFeatureValue('parser', false)`.
-#[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct SdkPattern {
     /// Function name to match (for example, `"useFlag"` or `"variation"`).
@@ -38,7 +38,8 @@ pub struct SdkPattern {
 ///   }
 /// }
 /// ```
-#[derive(Debug, Clone, Default, Deserialize, Serialize, JsonSchema)]
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct FlagsConfig {
     /// Additional SDK call patterns to detect as feature flags. Merged with the

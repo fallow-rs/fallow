@@ -1,4 +1,3 @@
-use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 /// Entry in `usedClassMembers` (in the config file or an external plugin).
@@ -6,7 +5,8 @@ use serde::{Deserialize, Serialize};
 /// Accepts either a plain member name or glob pattern (such as `"agInit"` or
 /// `"enter*"`) that applies to every class, or a scoped object that applies
 /// only to classes matching `extends` or `implements`.
-#[derive(Debug, Clone, Deserialize, Serialize, JsonSchema, PartialEq, Eq)]
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(untagged)]
 pub enum UsedClassMemberRule {
     /// Exempt this class member name or glob pattern across all classes.
@@ -31,7 +31,8 @@ impl From<String> for UsedClassMemberRule {
 /// Scoped `usedClassMembers` rule that applies only to classes matching
 /// `extends`, `implements`, or both. At least one of `extends` or `implements`
 /// must be set.
-#[derive(Debug, Clone, Serialize, JsonSchema, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ScopedUsedClassMemberRule {
     /// Match only classes that extend this parent class name, directly or
