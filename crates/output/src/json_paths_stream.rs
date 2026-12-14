@@ -38,6 +38,7 @@ where
     if pretty {
         let mut inner = serde_json::Serializer::pretty(writer);
         value.serialize(StrippingSerializer {
+            actions: None,
             inner: &mut inner,
             prefix: &prefix,
             verbatim: false,
@@ -45,6 +46,7 @@ where
     } else {
         let mut inner = serde_json::Serializer::new(writer);
         value.serialize(StrippingSerializer {
+            actions: None,
             inner: &mut inner,
             prefix: &prefix,
             verbatim: false,
@@ -52,7 +54,36 @@ where
     }
 }
 
+/// Apply the same path rules to a field of a larger document.
+pub fn relative<'a, T: Serialize + ?Sized>(
+    value: &'a T,
+    prefix: &'a RootPrefix<'a>,
+) -> impl Serialize + 'a {
+    StrippingValue {
+        value,
+        prefix,
+        verbatim: false,
+    }
+}
+
+/// Replace the top-level `actions` field of a finding with its report actions.
+/// The caller has already normalized the strings in those actions.
+pub fn serialize_finding<S: Serializer, T: Serialize>(
+    value: &T,
+    prefix: &RootPrefix<'_>,
+    actions: &serde_json::Value,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    value.serialize(StrippingSerializer {
+        inner: serializer,
+        prefix,
+        verbatim: false,
+        actions: Some(actions),
+    })
+}
+
 struct StrippingSerializer<'p, S> {
+    actions: Option<&'p serde_json::Value>,
     inner: S,
     prefix: &'p RootPrefix<'p>,
     verbatim: bool,
@@ -287,6 +318,7 @@ impl<'p, S: Serializer> Serializer for StrippingSerializer<'p, S> {
         let prefix = self.prefix;
         let verbatim = self.verbatim;
         Ok(StrippingMap {
+            actions: self.actions,
             inner: self.inner.serialize_map(len)?,
             prefix,
             verbatim,
@@ -302,6 +334,7 @@ impl<'p, S: Serializer> Serializer for StrippingSerializer<'p, S> {
         let prefix = self.prefix;
         let verbatim = self.verbatim;
         Ok(StrippingStruct {
+            actions: self.actions,
             inner: self.inner.serialize_struct(name, len)?,
             prefix,
             verbatim,
@@ -336,6 +369,7 @@ struct StrippingValue<'p, T: ?Sized> {
 impl<T: Serialize + ?Sized> Serialize for StrippingValue<'_, T> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         self.value.serialize(StrippingSerializer {
+            actions: None,
             inner: serializer,
             prefix: self.prefix,
             verbatim: self.verbatim,
@@ -436,6 +470,7 @@ impl<S: SerializeTupleVariant> SerializeTupleVariant for StrippingTupleVariant<'
 }
 
 struct StrippingMap<'p, S> {
+    actions: Option<&'p serde_json::Value>,
     inner: S,
     prefix: &'p RootPrefix<'p>,
     verbatim: bool,
@@ -447,7 +482,7 @@ impl<S: SerializeMap> SerializeMap for StrippingMap<'_, S> {
     type Error = S::Error;
 
     fn serialize_key<T: Serialize + ?Sized>(&mut self, key: &T) -> Result<(), Self::Error> {
-        self.next_value_verbatim = key.serialize(KeyMatcher).unwrap_or(false);
+        self.next_value_verbatim = key.serialize(KeyMatcher::Verbatim).unwrap_or(false);
         self.inner.serialize_key(key)
     }
 
@@ -466,7 +501,12 @@ impl<S: SerializeMap> SerializeMap for StrippingMap<'_, S> {
         key: &K,
         value: &V,
     ) -> Result<(), Self::Error> {
-        let is_verbatim = key.serialize(KeyMatcher).unwrap_or(false);
+        if let Some(actions) = self.actions
+            && key.serialize(KeyMatcher::Actions).unwrap_or(false)
+        {
+            return self.inner.serialize_entry(key, actions);
+        }
+        let is_verbatim = key.serialize(KeyMatcher::Verbatim).unwrap_or(false);
         self.inner.serialize_entry(
             key,
             &StrippingValue {
@@ -483,6 +523,7 @@ impl<S: SerializeMap> SerializeMap for StrippingMap<'_, S> {
 }
 
 struct StrippingStruct<'p, S> {
+    actions: Option<&'p serde_json::Value>,
     inner: S,
     prefix: &'p RootPrefix<'p>,
     verbatim: bool,
@@ -497,6 +538,11 @@ impl<S: SerializeStruct> SerializeStruct for StrippingStruct<'_, S> {
         key: &'static str,
         value: &T,
     ) -> Result<(), Self::Error> {
+        if key == "actions"
+            && let Some(actions) = self.actions
+        {
+            return self.inner.serialize_field(key, actions);
+        }
         self.inner.serialize_field(
             key,
             &StrippingValue {
@@ -542,7 +588,10 @@ impl<S: SerializeStructVariant> SerializeStructVariant for StrippingStructVarian
     }
 }
 
-struct KeyMatcher;
+enum KeyMatcher {
+    Verbatim,
+    Actions,
+}
 
 impl Serializer for KeyMatcher {
     type Ok = bool;
@@ -592,7 +641,12 @@ impl Serializer for KeyMatcher {
         Ok(false)
     }
     fn serialize_str(self, v: &str) -> Result<bool, KeyMatchError> {
-        Ok(v == VERBATIM_KEY)
+        // The check serializer handles the typed inventory separately.
+        // Other map values named `shared_state` keep their literal strings.
+        Ok(match self {
+            Self::Verbatim => matches!(v, VERBATIM_KEY | "shared_state"),
+            Self::Actions => v == "actions",
+        })
     }
     fn serialize_bytes(self, _: &[u8]) -> Result<bool, KeyMatchError> {
         Ok(false)
@@ -615,7 +669,7 @@ impl Serializer for KeyMatcher {
         _: u32,
         variant: &'static str,
     ) -> Result<bool, KeyMatchError> {
-        Ok(variant == VERBATIM_KEY)
+        self.serialize_str(variant)
     }
     fn serialize_newtype_struct<T: Serialize + ?Sized>(
         self,

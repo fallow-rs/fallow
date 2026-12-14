@@ -20,6 +20,7 @@ use fallow_types::envelope::{
 };
 
 use super::emit_report_json;
+use crate::json_style::JsonStyle;
 use crate::report::grouping::{OwnershipResolver, ResultGroup};
 use fallow_config::WorkspaceDiagnostic;
 use fallow_output::GroupByMode;
@@ -70,17 +71,25 @@ pub(super) fn render_json(input: &PrintJsonInput<'_>) -> Result<String, serde_js
             crate::requests::request_outcomes(),
         )
     };
-    let output = api_check_json_document_with_config_fixable_meta_and_extras(
-        input.results,
-        input.root,
-        input.elapsed,
-        input.config_fixable,
-        check_output_meta(input.explain, input.type_aware, input.envelope),
+    let run_id = crate::output_runtime::telemetry_analysis_run_id();
+    let document = CheckJsonOutputInput {
+        envelope: input.envelope,
+        results: input.results,
+        root: input.root,
+        elapsed: input.elapsed,
+        config_fixable: input.config_fixable,
+        meta: check_output_meta(input.explain, input.type_aware, input.envelope),
         extras,
-        input.workspace_diagnostics,
-        input.envelope,
-    )?;
-    input.json_style.serialize(&output)
+        workspace_diagnostics: input.workspace_diagnostics.to_vec(),
+        next_steps: check_steps(input.results, input.root, input.envelope),
+        telemetry_analysis_run_id: run_id.as_deref(),
+    };
+    let (pretty, lean) = match input.json_style {
+        JsonStyle::Compact => (false, false),
+        JsonStyle::Pretty => (true, false),
+        JsonStyle::Lean(style) => (style.pretty, true),
+    };
+    fallow_api::json_output::render_check_json(document, pretty, lean)
 }
 
 #[must_use]
@@ -174,44 +183,12 @@ fn api_check_json_document(
     root: &Path,
     elapsed: Duration,
 ) -> Result<serde_json::Value, serde_json::Error> {
-    api_check_json_document_with_config_fixable(
-        results,
-        root,
-        elapsed,
-        crate::fix::is_config_fixable(root, None),
-    )
-}
-
-#[cfg(test)]
-fn api_check_json_document_with_config_fixable(
-    results: &AnalysisResults,
-    root: &Path,
-    elapsed: Duration,
-    config_fixable: bool,
-) -> Result<serde_json::Value, serde_json::Error> {
-    api_check_json_document_with_config_fixable_and_meta(
-        results,
-        root,
-        elapsed,
-        config_fixable,
-        None,
-    )
-}
-
-#[cfg(test)]
-fn api_check_json_document_with_config_fixable_and_meta(
-    results: &AnalysisResults,
-    root: &Path,
-    elapsed: Duration,
-    config_fixable: bool,
-    meta: Option<fallow_types::envelope::Meta>,
-) -> Result<serde_json::Value, serde_json::Error> {
     api_check_json_document_with_config_fixable_meta_and_extras(
         results,
         root,
         elapsed,
-        config_fixable,
-        meta,
+        crate::fix::is_config_fixable(root, None),
+        None,
         CheckJsonExtraOutputs::default(),
         &[],
         fallow_output::CheckEnvelope::DeadCode,
@@ -241,15 +218,26 @@ pub(super) fn api_check_json_document_with_config_fixable_meta_and_extras(
         meta,
         extras,
         workspace_diagnostics: workspace_diagnostics.to_vec(),
-        next_steps: crate::report::suggestions::build_check_next_steps(
-            results,
-            root,
-            crate::report::suggestions::setup_pointer_applicable(root),
-            crate::report::suggestions::due_impact_digest(root),
-            envelope.command(),
-        ),
+        next_steps: check_steps(results, root, envelope),
         telemetry_analysis_run_id: crate::output_runtime::telemetry_analysis_run_id().as_deref(),
     })
+}
+
+fn check_steps(
+    results: &AnalysisResults,
+    root: &Path,
+    envelope: fallow_output::CheckEnvelope,
+) -> Vec<fallow_types::output::NextStep> {
+    use crate::report::suggestions::{
+        build_check_next_steps, due_impact_digest, setup_pointer_applicable,
+    };
+    build_check_next_steps(
+        results,
+        root,
+        setup_pointer_applicable(root),
+        due_impact_digest(root),
+        envelope.command(),
+    )
 }
 
 /// Build the `CheckOutput` body the audit family embeds as its `dead_code`
@@ -1758,12 +1746,15 @@ mod tests {
         let root = PathBuf::from("/project");
         let results = AnalysisResults::default();
         let elapsed = Duration::from_millis(0);
-        let output = api_check_json_document_with_config_fixable_and_meta(
+        let output = api_check_json_document_with_config_fixable_meta_and_extras(
             &results,
             &root,
             elapsed,
             false,
             Some(fallow_output::check_meta()),
+            CheckJsonExtraOutputs::default(),
+            &[],
+            fallow_output::CheckEnvelope::DeadCode,
         )
         .expect("should serialize");
 

@@ -7,7 +7,7 @@ use std::time::Duration;
 use fallow_output::{
     CHECK_SCHEMA_VERSION, CheckEnvelope, CheckGroupedEntry, CheckGroupedOutput, CheckOutput,
     CheckOutputInput, DUPES_SCHEMA_VERSION, DupesOutput, DupesOutputInput, GroupByMode,
-    apply_config_fixable_to_duplicate_exports, build_check_output, build_dupes_output,
+    apply_config_fixable_to_duplicate_exports, build_dupes_output,
     harmonize_multi_kind_suppress_line_actions as harmonize_typed_suppress_line_actions,
     strip_root_prefix,
 };
@@ -94,17 +94,6 @@ pub struct CheckJsonExtraOutputs {
     /// The answer to a finding-id query, present only when the run received
     /// one or more finding ids. See [`fallow_output::FindingIdQuery`].
     pub finding_id_query: Option<fallow_output::FindingIdQuery>,
-}
-
-struct CheckJsonEnvelopeInput<'a> {
-    schema_version: u32,
-    results: &'a AnalysisResults,
-    elapsed: Duration,
-    config_fixable: bool,
-    meta: Option<Meta>,
-    extras: CheckJsonExtraOutputs,
-    workspace_diagnostics: Vec<WorkspaceDiagnostic>,
-    next_steps: Vec<NextStep>,
 }
 
 /// Inputs for grouped dead-code and architecture JSON output assembly.
@@ -232,25 +221,25 @@ pub struct GroupedDuplicationJsonOutputInput<'a> {
 pub fn serialize_check_json(
     input: CheckJsonOutputInput<'_>,
 ) -> Result<serde_json::Value, serde_json::Error> {
-    let envelope = build_check_json_envelope(CheckJsonEnvelopeInput {
-        schema_version: input.envelope.schema_version(),
-        results: input.results,
-        elapsed: input.elapsed,
-        config_fixable: input.config_fixable,
-        meta: input.meta,
-        extras: input.extras,
-        workspace_diagnostics: input.workspace_diagnostics,
-        next_steps: input.next_steps,
-    });
-    let run_id = input.telemetry_analysis_run_id;
-    let mut output = match input.envelope {
-        CheckEnvelope::DeadCode => fallow_output::serialize_check_json_output(envelope, run_id)?,
-        CheckEnvelope::Architecture => {
-            fallow_output::serialize_architecture_json_output(envelope, run_id)?
-        }
-    };
-    strip_json_root_prefix(&mut output, input.root);
-    Ok(output)
+    serde_json::to_value(check_document(input, false))
+}
+
+/// Render a complete flat JSON report before the CLI writes to its sink.
+///
+/// # Errors
+///
+/// Returns a serde error if any part of the report cannot serialize.
+pub fn render_check_json(
+    input: CheckJsonOutputInput<'_>,
+    pretty: bool,
+    lean: bool,
+) -> Result<String, serde_json::Error> {
+    let document = check_document(input, lean);
+    if pretty {
+        serde_json::to_string_pretty(&document)
+    } else {
+        serde_json::to_string(&document)
+    }
 }
 
 /// Build a dead-code JSON payload without adding a root envelope.
@@ -261,19 +250,19 @@ pub fn serialize_check_json(
 pub fn serialize_check_json_payload(
     input: CheckJsonPayloadInput<'_>,
 ) -> Result<serde_json::Value, serde_json::Error> {
-    let envelope = build_check_json_envelope(CheckJsonEnvelopeInput {
+    let output = CheckOutputInput {
         schema_version: CHECK_SCHEMA_VERSION,
+        version: env!("CARGO_PKG_VERSION").to_owned(),
         results: input.results,
         elapsed: input.elapsed,
         config_fixable: input.config_fixable,
         meta: None,
-        extras: input.extras,
         workspace_diagnostics: input.workspace_diagnostics,
         next_steps: Vec::new(),
-    });
-    let mut output = serde_json::to_value(envelope)?;
-    strip_json_root_prefix(&mut output, input.root);
-    Ok(output)
+    };
+    serde_json::to_value(output.json(None, None, input.root, false, |body| {
+        input.extras.apply(body);
+    }))
 }
 
 /// Build and serialize grouped dead-code JSON through the API output boundary.
@@ -496,26 +485,37 @@ pub fn serialize_grouped_duplication_json_with_payload(
     Ok(output)
 }
 
-fn build_check_json_envelope(input: CheckJsonEnvelopeInput<'_>) -> CheckOutput {
-    let mut output = build_check_output(CheckOutputInput {
-        schema_version: input.schema_version,
-        version: env!("CARGO_PKG_VERSION").to_string(),
+fn check_document(input: CheckJsonOutputInput<'_>, lean: bool) -> impl serde::Serialize + '_ {
+    let output = CheckOutputInput {
+        schema_version: input.envelope.schema_version(),
+        version: env!("CARGO_PKG_VERSION").to_owned(),
+        results: input.results,
         elapsed: input.elapsed,
-        results: input.results.clone(),
         config_fixable: input.config_fixable,
         meta: input.meta,
         workspace_diagnostics: input.workspace_diagnostics,
         next_steps: input.next_steps,
-    });
-    output.baseline_deltas = input.extras.baseline_deltas;
-    output.baseline = input.extras.baseline;
-    output.baseline_staleness = input.extras.baseline_staleness;
-    output.regression = input.extras.regression;
-    output.gate_outcomes = input.extras.gate_outcomes;
-    output.request_outcomes = input.extras.request_outcomes;
-    output.package_baselines = input.extras.package_baselines;
-    output.finding_id_query = input.extras.finding_id_query;
-    output
+    };
+    output.json(
+        Some(input.envelope),
+        input.telemetry_analysis_run_id,
+        input.root,
+        lean,
+        |body| input.extras.apply(body),
+    )
+}
+
+impl CheckJsonExtraOutputs {
+    fn apply<R>(self, output: &mut CheckOutput<R>) {
+        output.baseline_deltas = self.baseline_deltas;
+        output.baseline = self.baseline;
+        output.baseline_staleness = self.baseline_staleness;
+        output.regression = self.regression;
+        output.gate_outcomes = self.gate_outcomes;
+        output.request_outcomes = self.request_outcomes;
+        output.package_baselines = self.package_baselines;
+        output.finding_id_query = self.finding_id_query;
+    }
 }
 
 fn strip_json_root_prefix(output: &mut serde_json::Value, root: &Path) {
@@ -714,3 +714,7 @@ mod tests {
         assert_eq!(String::from_utf8(streamed).expect("utf8"), expected);
     }
 }
+
+#[cfg(test)]
+#[path = "check_json_tests.rs"]
+mod check_json_tests;

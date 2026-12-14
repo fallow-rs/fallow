@@ -136,7 +136,7 @@ fn cap_table(body: &mut Map<String, Value>, table: &str, cap: usize) {
 /// Replace the diagnostics array with one entry per `kind`, in first-seen
 /// order. Each entry is the first diagnostic of its kind plus a `count`, and
 /// `degrades_analysis` is true when any diagnostic of the kind degrades it.
-fn group_workspace_diagnostics(object: &mut Map<String, Value>) {
+pub fn group_workspace_diagnostics(object: &mut Map<String, Value>) {
     let Some(Value::Array(entries)) = object.get_mut("workspace_diagnostics") else {
         return;
     };
@@ -182,7 +182,7 @@ struct FieldTally {
     values: Vec<(String, usize)>,
 }
 
-struct TypeTally {
+pub struct TypeTally {
     action_type: String,
     /// All actions of the type.
     actions: usize,
@@ -200,8 +200,23 @@ fn move_shared_action_text(root: &mut Map<String, Value>) {
     let mut tallies: Vec<TypeTally> = Vec::new();
     for_each_action(root, &mut |action| tally_action(&mut tallies, action));
 
+    let shared = shared_action_text(&tallies);
+    if shared.is_empty() {
+        return;
+    }
+    for_each_action(root, &mut |action| remove_shared_text(action, &shared));
+
+    let meta = root
+        .entry("_meta")
+        .or_insert_with(|| Value::Object(Map::new()));
+    if let Value::Object(meta) = meta {
+        meta.insert("actions".to_string(), Value::Object(shared));
+    }
+}
+
+pub fn shared_action_text(tallies: &[TypeTally]) -> Map<String, Value> {
     let mut shared = Map::new();
-    for tally in &tallies {
+    for tally in tallies {
         let mut fields = Map::new();
         for (field, field_tally) in ACTION_TEXT_FIELDS.iter().zip(&tally.fields) {
             if field_tally.present != tally.actions {
@@ -215,36 +230,27 @@ fn move_shared_action_text(root: &mut Map<String, Value>) {
             shared.insert(tally.action_type.clone(), Value::Object(fields));
         }
     }
-    if shared.is_empty() {
+    shared
+}
+
+pub fn remove_shared_text(action: &mut Map<String, Value>, shared: &Map<String, Value>) {
+    let Some(action_type) = action.get("type").and_then(Value::as_str) else {
         return;
-    }
-
-    for_each_action(root, &mut |action| {
-        let Some(action_type) = action.get("type").and_then(Value::as_str) else {
-            return;
-        };
-        let Some(Value::Object(defaults)) = shared.get(action_type) else {
-            return;
-        };
-        let moved: Vec<String> = defaults
-            .iter()
-            .filter(|(field, text)| action.get(field.as_str()) == Some(*text))
-            .map(|(field, _)| field.clone())
-            .collect();
-        for field in moved {
-            action.shift_remove(&field);
-        }
-    });
-
-    let meta = root
-        .entry("_meta")
-        .or_insert_with(|| Value::Object(Map::new()));
-    if let Value::Object(meta) = meta {
-        meta.insert("actions".to_string(), Value::Object(shared));
+    };
+    let Some(Value::Object(defaults)) = shared.get(action_type) else {
+        return;
+    };
+    let moved: Vec<String> = defaults
+        .iter()
+        .filter(|(field, text)| action.get(field.as_str()) == Some(*text))
+        .map(|(field, _)| field.clone())
+        .collect();
+    for field in moved {
+        action.shift_remove(&field);
     }
 }
 
-fn tally_action(tallies: &mut Vec<TypeTally>, action: &Map<String, Value>) {
+pub fn tally_action(tallies: &mut Vec<TypeTally>, action: &Map<String, Value>) {
     let Some(action_type) = action.get("type").and_then(Value::as_str) else {
         return;
     };
