@@ -27,10 +27,8 @@ const REACT_ROUTER_SERVER_STEP: &str = "Next: move the call into loader, action,
 
 const SERVER_ONLY_STEP: &str = "Next: check whether this server-only code is meant to run on \
     the client. If it is pulled in only through next/dynamic(..., { ssr: false }), type-only, \
-    or removed at build time, mark it as a false positive. fallow already excludes a \"use \
-    server\" module whose value exports are all async functions. If the sink is a \"use \
-    server\" module, move its non-action export (a top-level const, a re-export, or a default \
-    value) to a server-only file.";
+    or removed at build time, mark it as a false positive. fallow excludes modules with a \
+    top-level \"use server\" directive.";
 
 const DIRECT_READ_STEP: &str = "Next: check whether the env read on this line runs in code \
     that ships to the browser. If only server code runs it, or a build step removes it, mark \

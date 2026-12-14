@@ -114,8 +114,6 @@ mod visit_security_routes;
 mod visit_security_sanitizers;
 #[path = "visit_impl_security_sinks.rs"]
 mod visit_security_sinks;
-#[path = "visit_impl_server_actions.rs"]
-mod visit_server_actions;
 #[path = "visit_impl_signature.rs"]
 pub(super) mod visit_signature;
 #[path = "visit_impl_sink_value_reads.rs"]
@@ -226,7 +224,6 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
         self.record_top_level_runtime_statement(program);
         self.record_program_directives(program);
         self.record_html_tag_provenance(program);
-        self.is_server_action_module = visit_server_actions::is_server_action_module(program);
         self.is_module_file = program_has_module_syntax(program);
         self.has_global_declarations =
             program_has_global_declarations(program, self.is_module_file);

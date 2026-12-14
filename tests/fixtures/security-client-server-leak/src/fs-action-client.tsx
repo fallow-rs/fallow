@@ -1,6 +1,6 @@
 "use client";
-import { auditTemplate } from "./fs-action-mod";
+import { saveAudit } from "./fs-action-mod";
 
 export function AuditView() {
-  return <pre>{auditTemplate}</pre>;
+  return <button onClick={() => void saveAudit("open")}>Save</button>;
 }

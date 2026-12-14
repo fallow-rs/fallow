@@ -1226,8 +1226,6 @@ pub(crate) struct ModuleInfoExtractor {
     /// non-identifier, a spread, or a transient nested-scope local) was seen.
     /// Forces the `unprovided-inject` detector to abstain project-wide.
     has_dynamic_provide: bool,
-    /// All-action `"use server"` module flag, set in `visit_program`.
-    is_server_action_module: bool,
     /// Global-scope declaration flag, set in `visit_program`.
     has_global_declarations: bool,
     /// `/// <reference path>` values, set in `visit_program`.

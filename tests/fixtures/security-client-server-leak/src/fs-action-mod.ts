@@ -1,11 +1,15 @@
 "use server";
 import { readFileSync } from "node:fs";
 
-// Control for issues #2074 and #2941: a "use server" file that ALSO imports
-// node:fs. The non-action export below ships to the client, so this module is
-// not a Server Action boundary and its server-only import stays a sink.
-export async function saveAudit(entry: string): Promise<string> {
-  return entry;
+function createAction<T extends (...args: never[]) => Promise<unknown>>(fn: T): T {
+  return fn;
 }
 
-export const auditTemplate = readFileSync("/etc/audit.tmpl", "utf8");
+// A top-level "use server" module with a wrapped action export (as in
+// next-safe-action) that imports node:fs and reads a secret env var. Next.js
+// replaces client imports of "use server" modules with RPC stubs, so this
+// module stops both server-only-import and client-server-leak reachability.
+export const saveAudit = createAction(async (entry: string): Promise<string> => {
+  const template = readFileSync("/etc/audit.tmpl", "utf8");
+  return `${template}:${entry}:${process.env.AUDIT_SECRET ?? ""}`;
+});
