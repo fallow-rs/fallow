@@ -27,10 +27,18 @@ const OPEN_BLOCK_KINDS = new Set(["start", "continue"]);
 const TABLE_ROW = /^\|/u;
 const LIST_ITEM = /^[ \t]*(?:[-*+]|\d+[.)])[ \t]/u;
 
+const stripHtmlComments = (text) => {
+  let current = text;
+  let previous = "";
+  while (current !== previous) {
+    previous = current;
+    current = current.replace(/<!--[\s\S]*?-->/gu, "");
+  }
+  return current;
+};
+
 const stripNonProse = (body) =>
-  (body ?? "")
-    .replace(/<!--[\s\S]*?-->/gu, "")
-    .replace(/^(`{3,}|~{3,})[^\n]*\n[\s\S]*?^\1[^\n]*$/gmu, "");
+  stripHtmlComments(body ?? "").replace(/^(`{3,}|~{3,})[^\n]*\n[\s\S]*?^\1[^\n]*$/gmu, "");
 
 const normalizeHeading = (line) => {
   const bold = BOLD_HEADING.exec(line.trim());
