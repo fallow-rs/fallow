@@ -10,6 +10,7 @@
 //! verdict.
 
 use fallow_types::extract::{FileSplitFacts, SplitFunction};
+use fallow_types::sort_rows;
 use rustc_hash::{FxHashMap, FxHashSet};
 use serde::Serialize;
 
@@ -183,7 +184,9 @@ impl ClearedComplexityReport {
                 }
             }
         }
-        functions.sort_by(|a, b| a.path.cmp(&b.path).then_with(|| a.line.cmp(&b.line)));
+        sort_rows(&mut functions, |a, b| {
+            a.path.cmp(&b.path).then_with(|| a.line.cmp(&b.line))
+        });
         Self {
             functions,
             not_compared,
@@ -287,7 +290,9 @@ fn new_helpers(
             }
         }
     }
-    helpers.sort_by(|a, b| a.line.cmp(&b.line).then_with(|| a.name.cmp(&b.name)));
+    sort_rows(&mut helpers, |a, b| {
+        a.line.cmp(&b.line).then_with(|| a.name.cmp(&b.name))
+    });
     helpers
 }
 

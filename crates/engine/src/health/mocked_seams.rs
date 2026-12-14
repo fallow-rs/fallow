@@ -165,7 +165,7 @@ pub(super) fn collect(
             ))
         })
         .collect();
-    findings.sort_by(|a, b| {
+    fallow_types::sort_rows(&mut findings, |a, b| {
         a.seam
             .importer
             .cmp(&b.seam.importer)

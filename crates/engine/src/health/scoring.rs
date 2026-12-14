@@ -2639,13 +2639,13 @@ fn accumulate_file_scores(
 fn finalize_file_score_list(
     mut scores: Vec<FileHealthScore>,
     changed_files: Option<&rustc_hash::FxHashSet<std::path::PathBuf>>,
-    max_crap_threshold: f64,
+    limit: f64,
 ) -> Vec<FileHealthScore> {
     if let Some(changed) = changed_files {
         scores.retain(|s| changed.contains(&s.path));
     }
     scores.retain(|s| s.function_count > 0);
-    scores.sort_by(|a, b| compare_file_score_triage(a, b, max_crap_threshold));
+    fallow_types::sort_rows(&mut scores, |a, b| compare_file_score_triage(a, b, limit));
     scores
 }
 

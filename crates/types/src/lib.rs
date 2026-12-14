@@ -103,6 +103,8 @@ pub mod output_health;
 pub mod path_util;
 /// The `--performance` span tree and the process-level clock.
 pub mod pipeline_spans;
+mod report_sort;
+pub use report_sort::sort_rows;
 /// Analysis result types: unused files, exports, dependencies, and members.
 pub mod results;
 pub mod rule_id;

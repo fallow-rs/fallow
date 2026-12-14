@@ -69,7 +69,7 @@ pub fn find_unused_component_emits(
         collect_module_unused_component_emits(node, module, line_offsets_by_file, &mut findings);
     }
 
-    findings.sort_by(|a, b| {
+    fallow_types::sort_rows(&mut findings, |a, b| {
         a.path
             .cmp(&b.path)
             .then(a.line.cmp(&b.line))

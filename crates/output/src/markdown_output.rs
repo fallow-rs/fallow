@@ -1191,13 +1191,12 @@ fn markdown_grouped_section<'a, T>(
     }
     let _ = write!(out, "### {title} ({})\n\n", items.len());
 
-    let mut indices: Vec<usize> = (0..items.len()).collect();
-    indices.sort_by(|&a, &b| get_path(&items[a]).cmp(get_path(&items[b])));
+    let mut rows: Vec<_> = items.iter().collect();
+    fallow_types::sort_rows(&mut rows, |a, b| get_path(a).cmp(get_path(b)));
 
     let rel = |p: &Path| normalize_uri(&relative_path(p, root).display().to_string());
     let mut last_file = String::new();
-    for &i in &indices {
-        let item = &items[i];
+    for item in rows {
         let file_str = rel(get_path(item));
         if file_str != last_file {
             let _ = writeln!(out, "- {}", markdown_code_span(&file_str));

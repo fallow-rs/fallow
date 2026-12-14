@@ -521,7 +521,7 @@ fn method_finding(
             col: call.col,
         })
         .collect();
-    sites.sort_by(|a, b| {
+    fallow_types::sort_rows(&mut sites, |a, b| {
         a.path
             .cmp(&b.path)
             .then(a.line.cmp(&b.line))

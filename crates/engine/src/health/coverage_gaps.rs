@@ -5,6 +5,7 @@ use fallow_graph::graph::{
 };
 use fallow_output::{CoverageGapSummary, CoverageGaps, UntestedExport, UntestedFile};
 use fallow_types::extract::{ExportName, ImportedName, SemanticFact};
+use fallow_types::sort_rows;
 
 use crate::module_graph::StaticTestCoverage;
 
@@ -272,8 +273,8 @@ fn build_coverage_gap_data(
         mut exports,
     } = scan;
 
-    files.sort_by(|a, b| a.path.cmp(&b.path));
-    exports.sort_by(|(a, _), (b, _)| {
+    sort_rows(&mut files, |a, b| a.path.cmp(&b.path));
+    sort_rows(&mut exports, |(a, _), (b, _)| {
         a.path
             .cmp(&b.path)
             .then_with(|| a.export_name.cmp(&b.export_name))

@@ -915,7 +915,7 @@ pub fn registry_diagnostics_to_fold(root: &Path) -> Vec<WorkspaceDiagnostic> {
         .into_iter()
         .filter(|diagnostic| !diagnostic.kind.is_source_walk_recorded())
         .collect();
-    diagnostics.sort_by(|left, right| {
+    fallow_types::sort_rows(&mut diagnostics, |left, right| {
         left.path
             .cmp(&right.path)
             .then_with(|| left.kind.id().cmp(right.kind.id()))

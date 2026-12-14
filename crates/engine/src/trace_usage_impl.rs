@@ -6,6 +6,7 @@
 //! wrapper. Each use that it cannot resolve to a call gets a named reason, so
 //! the counts never hide a gap.
 
+use fallow_types::sort_rows;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
@@ -930,11 +931,11 @@ impl Scan {
         }
         let mut usages: Vec<SpecifierUsage> = usages.into_values().collect();
         for usage in &mut usages {
-            usage
-                .wrappers
-                .sort_by(|a, b| a.file.cmp(&b.file).then_with(|| a.export.cmp(&b.export)));
+            sort_rows(&mut usage.wrappers, |a, b| {
+                a.file.cmp(&b.file).then_with(|| a.export.cmp(&b.export))
+            });
         }
-        usages.sort_by(|a, b| a.name.cmp(&b.name));
+        sort_rows(&mut usages, |a, b| a.name.cmp(&b.name));
         usages
     }
 }
@@ -1224,7 +1225,7 @@ fn site_page(
                 .is_some_and(|name| names.iter().any(|n| n == name)),
         })
         .collect();
-    matching.sort_by(|a, b| site_key(a).cmp(&site_key(b)));
+    sort_rows(&mut matching, |a, b| site_key(a).cmp(&site_key(b)));
     let total = matching.len();
     let start = match cursor {
         Some(token) => {
@@ -1426,7 +1427,9 @@ fn consumer_closure(
             })
         })
         .collect();
-    files.sort_by(|a, b| a.depth.cmp(&b.depth).then_with(|| a.file.cmp(&b.file)));
+    sort_rows(&mut files, |a, b| {
+        a.depth.cmp(&b.depth).then_with(|| a.file.cmp(&b.file))
+    });
     ConsumerClosure {
         depth,
         file_count: files.len(),

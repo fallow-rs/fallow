@@ -1,6 +1,7 @@
 //! `diverged-clone-sibling`: the change edited one copy of a base clone group,
 //! that copy no longer matches, and no sibling changed.
 
+use fallow_types::sort_rows;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 /// One clone instance location, root-relative with forward slashes.
@@ -158,14 +159,16 @@ fn merge_same_copy(found: Vec<DivergedClone>) -> Vec<DivergedClone> {
         }
     }
     for diverged in &mut merged {
-        diverged
-            .siblings
-            .sort_by(|a, b| a.path.cmp(&b.path).then(a.start_line.cmp(&b.start_line)));
+        sort_rows(&mut diverged.siblings, |a, b| {
+            a.path.cmp(&b.path).then(a.start_line.cmp(&b.start_line))
+        });
         diverged
             .siblings
             .dedup_by(|a, b| a.path == b.path && a.start_line == b.start_line);
     }
-    merged.sort_by(|a, b| a.path.cmp(&b.path).then(a.line.cmp(&b.line)));
+    sort_rows(&mut merged, |a, b| {
+        a.path.cmp(&b.path).then(a.line.cmp(&b.line))
+    });
     merged
 }
 

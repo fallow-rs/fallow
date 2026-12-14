@@ -364,7 +364,7 @@ fn walk_chains(
         }
     }
 
-    chains.sort_by(|a, b| {
+    fallow_types::sort_rows(&mut chains, |a, b| {
         let a_src = a.hops.first();
         let b_src = b.hops.first();
         a_src

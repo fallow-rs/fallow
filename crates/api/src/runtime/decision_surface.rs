@@ -588,7 +588,7 @@ fn coordination_anchors(
             }
         })
         .collect::<Vec<_>>();
-    anchors.sort_by(|a, b| a.changed_file.cmp(&b.changed_file));
+    fallow_types::sort_rows(&mut anchors, |a, b| a.changed_file.cmp(&b.changed_file));
     anchors
 }
 

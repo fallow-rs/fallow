@@ -226,8 +226,9 @@ fn merge_survivor_issues(mut issues: Vec<CiIssue>, survivors: Vec<CiIssue>) -> V
         return issues;
     }
     issues.extend(survivors);
-    issues
-        .sort_by(|a, b| (&a.path, a.line, &a.fingerprint).cmp(&(&b.path, b.line, &b.fingerprint)));
+    fallow_types::sort_rows(&mut issues, |a, b| {
+        (&a.path, a.line, &a.fingerprint).cmp(&(&b.path, b.line, &b.fingerprint))
+    });
     issues
 }
 

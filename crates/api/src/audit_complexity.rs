@@ -659,7 +659,7 @@ fn match_moved_functions<'a>(
         let Some(mut bases) = bases_by_name.remove(name) else {
             continue;
         };
-        heads.sort_by(|&left, &right| {
+        fallow_types::sort_rows(&mut heads, |&left, &right| {
             let (left, right) = (&findings[left], &findings[right]);
             (&left.path, left.line, left.col).cmp(&(&right.path, right.line, right.col))
         });

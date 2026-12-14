@@ -888,6 +888,12 @@ pub(super) fn config_file_fingerprint(
     config_identity(opts).map(|(fingerprint, _)| fingerprint)
 }
 
+// Use the same config serializer as the CLI. The preserve_order feature
+// keeps the field order in the bytes that we hash for the cache.
+fn config_bytes(config: &fallow_config::FallowConfig) -> serde_json::Result<Vec<u8>> {
+    serde_json::to_vec(&serde_json::to_value(config)?)
+}
+
 fn config_identity(
     opts: &AuditOptions<'_>,
 ) -> Result<(AuditConfigFingerprint, fallow_config::TypeAwareConfig), ExitCode> {
@@ -913,7 +919,7 @@ fn config_identity(
             section,
         ));
     };
-    let bytes = serde_json::to_vec(&config).map_err(|e| {
+    let bytes = config_bytes(&config).map_err(|e| {
         emit_input_error(
             &format!("failed to serialize resolved config for audit cache key: {e}"),
             opts.output,
@@ -1163,6 +1169,18 @@ pub(super) fn audit_base_snapshot_cache_key(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn config_bytes_match_the_audit_cache_key_input() {
+        let config: fallow_config::FallowConfig = serde_json::from_str(
+            r#"{"entry":["z.ts","a.ts"],"duplicates":{"threshold":5.5},"minimumVersion":"3.34.0"}"#,
+        )
+        .expect("config");
+        assert_eq!(
+            config_bytes(&config).expect("cache key input"),
+            serde_json::to_vec(&config).expect("direct serialization")
+        );
+    }
 
     /// A coverage input that is a named pipe gets an error fingerprint and
     /// does not wait for a writer.

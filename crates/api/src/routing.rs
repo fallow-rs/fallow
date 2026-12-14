@@ -103,7 +103,7 @@ pub fn compute_routing_from_churn(
         .iter()
         .filter_map(|abs| route_one(abs, root, churn_result, &ctx, &reviewer))
         .collect();
-    units.sort_by(|a, b| a.file.cmp(&b.file));
+    fallow_types::sort_rows(&mut units, |a, b| a.file.cmp(&b.file));
     RoutingFacts { units }
 }
 

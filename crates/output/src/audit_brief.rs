@@ -328,7 +328,9 @@ fn roll_up_by_directory(affected: &[String]) -> (Vec<AffectedDirectory>, usize) 
             count,
         })
         .collect();
-    rows.sort_by(|a, b| b.count.cmp(&a.count).then_with(|| a.dir.cmp(&b.dir)));
+    fallow_types::sort_rows(&mut rows, |a, b| {
+        b.count.cmp(&a.count).then_with(|| a.dir.cmp(&b.dir))
+    });
     let omitted = rows.len().saturating_sub(AFFECTED_DIR_CAP);
     rows.truncate(AFFECTED_DIR_CAP);
     (rows, omitted)

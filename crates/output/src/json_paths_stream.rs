@@ -25,7 +25,7 @@ use crate::json_paths::{RootPrefix, VERBATIM_KEY, strip_root_prefix_str};
 ///
 /// Returns a `serde_json::Error` if serialization or writing to `writer` fails.
 pub fn serialize_json_stripping_root_prefix<T, W>(
-    writer: W,
+    mut writer: W,
     value: &T,
     root_prefix: &str,
     pretty: bool,
@@ -35,23 +35,7 @@ where
     W: io::Write,
 {
     let prefix = RootPrefix::new(root_prefix);
-    if pretty {
-        let mut inner = serde_json::Serializer::pretty(writer);
-        value.serialize(StrippingSerializer {
-            actions: None,
-            inner: &mut inner,
-            prefix: &prefix,
-            verbatim: false,
-        })
-    } else {
-        let mut inner = serde_json::Serializer::new(writer);
-        value.serialize(StrippingSerializer {
-            actions: None,
-            inner: &mut inner,
-            prefix: &prefix,
-            verbatim: false,
-        })
-    }
+    crate::write_json(&mut writer, &relative(value, &prefix), pretty)
 }
 
 /// Apply the same path rules to a field of a larger document.

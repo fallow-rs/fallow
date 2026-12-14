@@ -64,7 +64,7 @@ pub(super) fn run_namespace_escape_detector(
             ))
         })
         .collect();
-    findings.sort_by(|a, b| {
+    fallow_types::sort_rows(&mut findings, |a, b| {
         (&a.escape.path, a.escape.line, a.escape.col).cmp(&(
             &b.escape.path,
             b.escape.line,

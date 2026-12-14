@@ -70,7 +70,7 @@ pub fn build_health_groups_markdown(envelope: &Value, root_prefix: &str) -> Stri
 fn groups_in_display_order(groups: &[Value]) -> Vec<&Value> {
     let mut ordered: Vec<&Value> = groups.iter().collect();
     if groups.iter().any(|group| group_score(group).is_some()) {
-        ordered.sort_by(|a, b| {
+        fallow_types::sort_rows(&mut ordered, |a, b| {
             let unowned =
                 (group_key(a) == UNOWNED_GROUP_KEY).cmp(&(group_key(b) == UNOWNED_GROUP_KEY));
             let a_score = group_score(a).unwrap_or(f64::INFINITY);

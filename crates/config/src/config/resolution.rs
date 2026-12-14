@@ -1,3 +1,4 @@
+use fallow_types::sort_rows;
 use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
@@ -501,7 +502,7 @@ fn canonical_json(value: serde_json::Value) -> serde_json::Value {
     match value {
         serde_json::Value::Object(map) => {
             let mut entries: Vec<(String, serde_json::Value)> = map.into_iter().collect();
-            entries.sort_by(|a, b| a.0.cmp(&b.0));
+            sort_rows(&mut entries, |a, b| a.0.cmp(&b.0));
             serde_json::Value::Object(
                 entries
                     .into_iter()
@@ -1273,7 +1274,7 @@ fn with_plugin_legacy_glob_groups(
 /// the discovery order.
 fn sorted_by_name(plugins: &[ExternalPluginDef]) -> Vec<&ExternalPluginDef> {
     let mut sorted: Vec<&ExternalPluginDef> = plugins.iter().collect();
-    sorted.sort_by(|a, b| a.name.cmp(&b.name));
+    sort_rows(&mut sorted, |a, b| a.name.cmp(&b.name));
     sorted
 }
 

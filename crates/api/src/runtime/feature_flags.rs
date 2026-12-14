@@ -225,7 +225,7 @@ fn flag_state_error(error: FlagStateError) -> ProgrammaticError {
 }
 
 fn sort_and_limit_feature_flags(flags: &mut Vec<FeatureFlag>, top: Option<usize>) {
-    flags.sort_by(|a, b| {
+    fallow_types::sort_rows(flags, |a, b| {
         a.path
             .cmp(&b.path)
             .then(a.line.cmp(&b.line))

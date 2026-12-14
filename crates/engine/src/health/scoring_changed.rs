@@ -216,7 +216,9 @@ fn score_changed_modules(
             scores.push(score);
         }
     }
-    scores.sort_by(|a, b| compare_file_score_triage(a, b, global_crap));
+    fallow_types::sort_rows(&mut scores, |a, b| {
+        compare_file_score_triage(a, b, global_crap)
+    });
 
     ChangedModuleScores {
         scores,
