@@ -1548,6 +1548,9 @@ version = "3.58.0"
 dependencies = [
  "libc",
  "rustc-hash",
+ "serde",
+ "serde_json",
+ "sha2",
  "tempfile",
  "tokio",
  "windows-sys 0.101.0",

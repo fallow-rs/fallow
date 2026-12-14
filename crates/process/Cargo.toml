@@ -16,10 +16,14 @@ readme = "../../README.md"
 doctest = false
 
 [features]
+extension = ["dep:serde", "dep:serde_json", "dep:sha2"]
 tokio = ["dep:tokio"]
 
 [dependencies]
 rustc-hash = { workspace = true }
+serde = { workspace = true, optional = true }
+serde_json = { workspace = true, optional = true }
+sha2 = { workspace = true, optional = true }
 tokio = { workspace = true, optional = true }
 
 [target.'cfg(unix)'.dependencies]
