@@ -17,7 +17,7 @@ path = "src/main.rs"
 
 [dependencies]
 dunce = { workspace = true }
-fallow-api = { workspace = true }
+fallow-api = { workspace = true, default-features = true }
 fallow-config = { workspace = true }
 fallow-types = { workspace = true }
 ls-types = { workspace = true }
@@ -33,7 +33,7 @@ mimalloc = { workspace = true }
 
 [dev-dependencies]
 # The parity harness of the resolved run and the test counters.
-fallow-api = { workspace = true, features = ["testing"] }
+fallow-api = { workspace = true, default-features = true, features = ["testing"] }
 proptest = { workspace = true }
 # The runtime stack probe drives the global Rayon pool that analysis uses.
 rayon = { workspace = true }

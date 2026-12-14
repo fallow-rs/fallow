@@ -39,13 +39,14 @@ oxc_parser = { workspace = true }
 oxc_semantic = { workspace = true }
 oxc_span = { workspace = true }
 oxc_syntax = { workspace = true }
-oxc_coverage_instrument = { workspace = true }
+oxc_coverage_types = "0.4.2"
+oxc_coverage_instrument = { workspace = true, optional = true }
 percent-encoding = "2"
 rayon = { workspace = true }
 rustc-hash = { workspace = true }
 rustls = { workspace = true, optional = true }
 sha2 = { workspace = true }
-srcmap-sourcemap = "0.6.0"
+srcmap-sourcemap = { version = "0.6.0", optional = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 tempfile = { workspace = true }
@@ -63,7 +64,8 @@ rustix = { workspace = true }
 windows-sys = { workspace = true }
 
 [features]
-default = ["remote-extends"]
+default = ["remote-extends", "coverage"]
+coverage = ["dep:oxc_coverage_instrument", "dep:srcmap-sourcemap"]
 remote-extends = ["dep:ureq", "dep:rustls"]
 codspeed = []
 # Test constructors of the resolved run for the tests of this crate and of

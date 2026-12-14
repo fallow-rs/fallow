@@ -23,7 +23,7 @@ path = "src/main.rs"
 [dependencies]
 rmcp = { version = "3.10", features = ["transport-io", "elicitation"] }
 rquickjs = { version = "0.15", features = ["allocator"] }
-fallow-api.workspace = true
+fallow-api = { workspace = true, default-features = true }
 fallow-output.workspace = true
 fallow-process = { workspace = true, features = ["tokio"] }
 fallow-types.workspace = true
@@ -44,7 +44,7 @@ mimalloc = { workspace = true }
 libc = { workspace = true }
 
 [dev-dependencies]
-fallow-api = { workspace = true, features = ["testing"] }
+fallow-api = { workspace = true, default-features = true, features = ["testing"] }
 regex.workspace = true
 
 [target.'cfg(windows)'.dev-dependencies]

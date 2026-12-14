@@ -339,6 +339,7 @@ fn audit_cache_prune_ignores_a_config_that_does_not_load() {
 
 /// A config with a remote `extends` entry: no server listens on port 1, so
 /// the fetch fails at once and offline.
+#[cfg(feature = "network")]
 fn remote_extends_config(root: &Path) -> PathBuf {
     let config = root.join("remote.json");
     std::fs::write(&config, r#"{"extends":"https://127.0.0.1:1/fallow.json"}"#).unwrap();
@@ -349,6 +350,7 @@ fn remote_extends_config(root: &Path) -> PathBuf {
 /// `--allow-remote-extends`: without the flag the load refuses the remote
 /// entry, with the flag it fetches it.
 #[test]
+#[cfg(feature = "network")]
 fn report_from_a_saved_file_fetches_remote_extends_only_with_the_flag() {
     let dir = project();
     let root = canonical_root(&dir);
@@ -427,6 +429,7 @@ fn plugin_check_reads_the_explicit_config() {
 /// `plugin-check` loads the config with the trust policy of
 /// `--allow-remote-extends`.
 #[test]
+#[cfg(feature = "network")]
 fn plugin_check_fetches_remote_extends_only_with_the_flag() {
     let dir = project();
     let root = canonical_root(&dir);
@@ -455,6 +458,7 @@ fn plugin_check_fetches_remote_extends_only_with_the_flag() {
 }
 
 /// The arguments of a dry-run `coverage upload-static-findings`.
+#[cfg(feature = "coverage")]
 const UPLOAD_DRY_RUN: &[&str] = &[
     "coverage",
     "upload-static-findings",
@@ -469,6 +473,7 @@ const UPLOAD_DRY_RUN: &[&str] = &[
 /// A coverage upload names an explicit config that does not load once, with
 /// the cause of the parser.
 #[test]
+#[cfg(feature = "coverage")]
 fn coverage_upload_names_a_broken_explicit_config_once() {
     let dir = project();
     let root = canonical_root(&dir);
@@ -498,6 +503,7 @@ fn coverage_upload_names_a_broken_explicit_config_once() {
 /// A coverage upload reads the project as the config file gives it. A rule
 /// pack that does not exist does not stop the upload.
 #[test]
+#[cfg(feature = "coverage")]
 fn coverage_upload_does_not_validate_the_config() {
     let dir = project();
     let root = canonical_root(&dir);
@@ -513,6 +519,7 @@ fn coverage_upload_does_not_validate_the_config() {
 /// A coverage upload validates the globs of the external plugins, because
 /// those globs reach the disk.
 #[test]
+#[cfg(feature = "coverage")]
 fn coverage_upload_refuses_a_plugin_with_an_invalid_glob() {
     let dir = project();
     let root = canonical_root(&dir);

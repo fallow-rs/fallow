@@ -1344,6 +1344,7 @@ dependencies = [
  "oxc_ast",
  "oxc_ast_visit",
  "oxc_coverage_instrument",
+ "oxc_coverage_types",
  "oxc_parser",
  "oxc_semantic",
  "oxc_span",

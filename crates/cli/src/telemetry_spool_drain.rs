@@ -4,9 +4,59 @@
 use std::path::{Path, PathBuf};
 
 use super::{
-    SPOOL_LOCK_NAME, SPOOL_MAX_EVENTS, SpoolLock, parse_spool_line, post_telemetry_payload,
-    resolve_install_id_for_send, rewrite_spool,
+    SPOOL_LOCK_NAME, SPOOL_MAX_EVENTS, SpoolLock, parse_spool_line, resolve_install_id_for_send,
+    rewrite_spool,
 };
+
+#[cfg(feature = "network")]
+use super::{INSTALL_HEADER, PARENT_RUN_HEADER};
+#[cfg(feature = "network")]
+use crate::api::{SendCompactJson, api_url, try_api_agent_with_timeout, without_redirects};
+
+#[cfg(feature = "network")]
+const CONNECT_TIMEOUT_SECS: u64 = 1;
+#[cfg(feature = "network")]
+const TOTAL_TIMEOUT_SECS: u64 = 1;
+#[cfg(feature = "network")]
+const TELEMETRY_PATH: &str = "/v1/telemetry/events";
+
+#[cfg(not(feature = "network"))]
+pub(super) fn post_telemetry_payload(
+    _: &serde_json::Value,
+    _: Option<&str>,
+    _: Option<&str>,
+) -> Result<(), String> {
+    Err("Telemetry upload requires the network feature.".to_owned())
+}
+
+/// POST one already-serialized telemetry payload to the events endpoint.
+#[cfg(feature = "network")]
+pub(super) fn post_telemetry_payload(
+    payload: &serde_json::Value,
+    parent_run: Option<&str>,
+    install_id: Option<&str>,
+) -> Result<(), String> {
+    let agent = try_api_agent_with_timeout(CONNECT_TIMEOUT_SECS, TOTAL_TIMEOUT_SECS)
+        .map_err(|err| err.to_string())?;
+    let url = api_url(TELEMETRY_PATH);
+    let request = without_redirects(agent.post(&url));
+    let request = if let Some(parent_run) = parent_run {
+        request.header(PARENT_RUN_HEADER, parent_run)
+    } else {
+        request
+    };
+    let request = if let Some(install_id) = install_id {
+        request.header(INSTALL_HEADER, install_id)
+    } else {
+        request
+    };
+    let response = request.send_compact_json(payload);
+    let status = response.map_err(|err| err.to_string())?.status();
+    status
+        .is_success()
+        .then_some(())
+        .ok_or_else(|| format!("telemetry endpoint returned {status}"))
+}
 
 /// Spawn the background spool drain thread under [`crate::signal::BackgroundTlsGuard`].
 pub(super) fn spawn_background_drain(spool: PathBuf) {

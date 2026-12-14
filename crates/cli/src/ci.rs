@@ -4,22 +4,22 @@ use std::process::ExitCode;
 
 use fallow_config::OutputFormat;
 use fallow_output::ReviewId;
+#[cfg(test)]
 use serde::Serialize;
 use serde_json::Value;
 
+use crate::api::url_encode_path_segment;
 use crate::api::{
     RETRY_MAX_WAIT_SECONDS, ResponseBodyReader, SendCompactJson, sanitize_network_error,
     should_retry_status, try_api_agent,
 };
-use crate::api_retry::RetryPolicy;
-use crate::coverage::upload_common::url_encode_path_segment;
+use crate::ci_input_file::{read_envelope, read_text_file};
 use crate::error::{emit_coded_error_with_style, emit_input_error_with_style};
 use crate::exit_codes::NETWORK_FAILURE;
-use input_file::{read_envelope, read_text_file};
+use crate::retry_policy::RetryPolicy;
 #[path = "ci_check_run.rs"]
 mod check_run;
-#[path = "ci_input_file.rs"]
-mod input_file;
+use crate::ci_plan::{emit_ci_command_json, emit_pr_comment_post_plan};
 #[path = "ci_markers.rs"]
 mod markers;
 #[path = "ci_pr_comment_post.rs"]
@@ -36,13 +36,6 @@ use provider_state::{ProviderStateError, github_graphql_url, load_provider_state
 use review_post::{PostReviewInput, post_review};
 
 pub enum CiCommand {
-    PlanPrComment {
-        body: PathBuf,
-        marker_id: String,
-        clean: bool,
-        existing_comment_id: Option<String>,
-        existing_body: Option<PathBuf>,
-    },
     PostPrComment {
         provider: CiProvider,
         target: Option<String>,
@@ -96,9 +89,6 @@ pub fn run(
     json_style: crate::json_style::JsonStyle,
 ) -> ExitCode {
     match command {
-        command @ CiCommand::PlanPrComment { .. } => {
-            run_plan_pr_comment(command, output, json_style)
-        }
         command @ CiCommand::PostPrComment { .. } => {
             run_post_pr_comment(command, output, json_style)
         }
@@ -110,33 +100,6 @@ pub fn run(
             run_reconcile_review(command, output, json_style)
         }
     }
-}
-
-fn run_plan_pr_comment(
-    command: CiCommand,
-    output: OutputFormat,
-    json_style: crate::json_style::JsonStyle,
-) -> ExitCode {
-    let CiCommand::PlanPrComment {
-        body,
-        marker_id,
-        clean,
-        existing_comment_id,
-        existing_body,
-    } = command
-    else {
-        unreachable!("ci plan-pr-comment runner called with different variant");
-    };
-
-    plan_pr_comment(
-        &body,
-        marker_id,
-        clean,
-        existing_comment_id,
-        existing_body.as_deref(),
-        output,
-        json_style,
-    )
 }
 
 fn run_post_review(
@@ -291,91 +254,12 @@ fn run_post_check_run(
     }
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "PR comment planning keeps provider inputs explicit and now also carries JSON presentation"
-)]
-fn plan_pr_comment(
-    body: &Path,
-    marker_id: String,
-    clean: bool,
-    existing_comment_id: Option<String>,
-    existing_body: Option<&Path>,
-    output: OutputFormat,
-    json_style: crate::json_style::JsonStyle,
-) -> ExitCode {
-    let body = match read_text_file(body, "PR comment body") {
-        Ok(body) => body,
-        Err(e) => return emit_input_error_with_style(&e, output, json_style),
-    };
-    let existing = match existing_comment(existing_comment_id, existing_body) {
-        Ok(existing) => existing,
-        Err(e) => return emit_input_error_with_style(&e, output, json_style),
-    };
-    let envelope = fallow_output::PrCommentEnvelope {
-        marker_id,
-        body,
-        is_clean: clean,
-        details_url: None,
-        check_summary: None,
-        truncation: fallow_output::PrCommentTruncation::default(),
-    };
-    let plan = fallow_output::plan_pr_comment_post(&fallow_output::PrCommentPostPlanInput {
-        envelope: &envelope,
-        existing: existing.as_ref(),
-    });
-    emit_pr_comment_post_plan(&plan, output, json_style)
-}
-
-fn existing_comment(
-    id: Option<String>,
-    body: Option<&Path>,
-) -> Result<Option<fallow_output::ExistingPrComment>, String> {
-    let Some(id) = id else {
-        return Ok(None);
-    };
-    let Some(body_path) = body else {
-        return Ok(Some(fallow_output::ExistingPrComment {
-            id,
-            body: String::new(),
-        }));
-    };
-    Ok(Some(fallow_output::ExistingPrComment {
-        id,
-        body: read_text_file(body_path, "existing PR comment body")?,
-    }))
-}
-
-fn emit_pr_comment_post_plan(
-    plan: &fallow_output::PrCommentPostPlan,
-    output: OutputFormat,
-    json_style: crate::json_style::JsonStyle,
-) -> ExitCode {
-    emit_ci_command_json(plan, "PR comment post plan", output, json_style)
-}
-
 #[cfg(test)]
 fn serialize_ci_command_json<T: Serialize + ?Sized>(
     value: &T,
     json_style: crate::json_style::JsonStyle,
 ) -> Result<String, serde_json::Error> {
     json_style.serialize(value)
-}
-
-fn emit_ci_command_json<T: Serialize + ?Sized>(
-    value: &T,
-    kind: &str,
-    output: OutputFormat,
-    json_style: crate::json_style::JsonStyle,
-) -> ExitCode {
-    match serde_json::to_value(value) {
-        Ok(value) => crate::report::emit_report_json(&value, kind, json_style),
-        Err(e) => emit_input_error_with_style(
-            &format!("JSON serialization error: {e}"),
-            output,
-            json_style,
-        ),
-    }
 }
 
 #[derive(Clone, Copy)]

@@ -26,6 +26,8 @@ pub fn exit_invalid_input() -> ExitCode {
     ExitCode::from(EXIT_INVALID_INPUT)
 }
 
+pub const WAIT_TIMEOUT_EXIT_CODE: u8 = EXIT_GATE_FAILED;
+pub const UPLOAD_INCOMPLETE_EXIT_CODE: u8 = EXIT_GATE_FAILED;
 pub const RESOURCE_UNAVAILABLE_EXIT_CODE: u8 = 3;
 pub const RUNTIME_COVERAGE_SIDECAR_EXIT_CODE: u8 = 4;
 pub const RUNTIME_COVERAGE_INPUT_EXIT_CODE: u8 = 5;
@@ -53,14 +55,18 @@ pub const INVALID_INPUT: ErrorExitCode = ErrorExitCode(EXIT_INVALID_INPUT);
 /// Exit code 3: a required resource, license or account is not available.
 pub const RESOURCE_UNAVAILABLE: ErrorExitCode = ErrorExitCode(RESOURCE_UNAVAILABLE_EXIT_CODE);
 /// Exit code 4: the runtime coverage sidecar is missing or did not start.
+#[cfg(any(feature = "coverage", test))]
 pub const RUNTIME_COVERAGE_SIDECAR: ErrorExitCode =
     ErrorExitCode(RUNTIME_COVERAGE_SIDECAR_EXIT_CODE);
 /// Exit code 5: the runtime coverage sidecar rejected its input.
+#[cfg(any(feature = "coverage", test))]
 pub const RUNTIME_COVERAGE_INPUT: ErrorExitCode = ErrorExitCode(RUNTIME_COVERAGE_INPUT_EXIT_CODE);
 /// Exit code 6: the runtime coverage sidecar failed internally.
+#[cfg(any(feature = "coverage", test))]
 pub const RUNTIME_COVERAGE_INTERNAL: ErrorExitCode =
     ErrorExitCode(RUNTIME_COVERAGE_INTERNAL_EXIT_CODE);
 /// Exit code 7: a network request failed.
+#[cfg(any(feature = "network", test))]
 pub const NETWORK_FAILURE: ErrorExitCode = ErrorExitCode(NETWORK_EXIT_CODE);
 
 impl ErrorExitCode {

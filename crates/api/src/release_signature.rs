@@ -5,7 +5,9 @@
 //! in `<file>.mldsa65.sig`. Fallow holds both public keys and checks a
 //! companion with them before the companion is trusted.
 
+#[cfg(any(feature = "release-signatures", test))]
 use ed25519_dalek::{Signature, VerifyingKey};
+#[cfg(any(feature = "release-signatures", test))]
 use ml_dsa::{EncodedSignature, EncodedVerifyingKey, MlDsa65};
 
 /// Ed25519 public key of the release signatures. It must equal
@@ -25,6 +27,7 @@ pub const SIGNATURE_BYTES: usize = 64;
 ///
 /// Returns a message when the key is invalid, the signature has the wrong
 /// length, or the signature does not match `data`.
+#[cfg(any(feature = "release-signatures", test))]
 pub fn verify_detached(data: &[u8], signature: &[u8], key: &[u8; 32]) -> Result<(), String> {
     let signature: [u8; SIGNATURE_BYTES] = signature.try_into().map_err(|_| {
         format!(
@@ -173,6 +176,7 @@ const fn decode_hex<const N: usize>(hex: &str) -> [u8; N] {
 ///
 /// Returns a message when the signature has the wrong length, is not a valid
 /// encoding, or does not match `data`.
+#[cfg(any(feature = "release-signatures", test))]
 pub fn verify_mldsa65_detached(
     data: &[u8],
     signature: &[u8],
@@ -192,6 +196,25 @@ pub fn verify_mldsa65_detached(
     } else {
         Err(mismatch())
     }
+}
+
+#[cfg(not(any(feature = "release-signatures", test)))]
+const NO_VERIFIER: &str = "This build cannot verify release signatures. Rebuild fallow-api with `--features release-signatures`.";
+
+/// Reject every artifact when the build has no Ed25519 verifier.
+#[cfg(not(any(feature = "release-signatures", test)))]
+pub fn verify_detached(_: &[u8], _: &[u8], _: &[u8; 32]) -> Result<(), String> {
+    Err(NO_VERIFIER.to_owned())
+}
+
+/// Reject every artifact when the build has no ML-DSA verifier.
+#[cfg(not(any(feature = "release-signatures", test)))]
+pub fn verify_mldsa65_detached(
+    _: &[u8],
+    _: &[u8],
+    _: &[u8; MLDSA65_PUBLIC_KEY_BYTES],
+) -> Result<(), String> {
+    Err(NO_VERIFIER.to_owned())
 }
 
 /// True when an artifact of `version` must carry an ML-DSA-65 signature.

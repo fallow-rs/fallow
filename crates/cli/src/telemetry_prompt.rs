@@ -38,7 +38,8 @@ struct PromptState {
 /// Answer whether the MCP server may ask now, and record the ask when it
 /// may. Prints `{"ask": <bool>}` and always exits 0.
 pub(super) fn claim_prompt() -> ExitCode {
-    let ask = config_path().is_some_and(|path| claim_at(&path, now_secs()));
+    let ask =
+        cfg!(feature = "network") && config_path().is_some_and(|path| claim_at(&path, now_secs()));
     println!("{}", serde_json::json!({ "ask": ask }));
     ExitCode::SUCCESS
 }

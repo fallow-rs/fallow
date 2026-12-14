@@ -819,7 +819,7 @@ struct IstanbulSpan {
 
 impl IstanbulSpan {
     fn from_entry(
-        fn_entry: &oxc_coverage_instrument::FnEntry,
+        fn_entry: &oxc_coverage_types::FnEntry,
         source_index: Option<&IstanbulSourceIndex<'_>>,
     ) -> Option<Self> {
         let start = normalized_istanbul_position(
@@ -836,7 +836,7 @@ impl IstanbulSpan {
     }
 
     fn header_from_entry(
-        fn_entry: &oxc_coverage_instrument::FnEntry,
+        fn_entry: &oxc_coverage_types::FnEntry,
         source_index: Option<&IstanbulSourceIndex<'_>>,
     ) -> Option<Self> {
         let start = normalized_istanbul_position(
@@ -1627,7 +1627,7 @@ pub(super) fn load_istanbul_coverage_for_sources(
 ) -> Result<IstanbulCoverage, String> {
     super::validate_coverage_root_absolute(coverage_root)?;
     let resolved = resolve_relative_to_root(path, project_root);
-    match read_coverage_input(&resolved, project_root)? {
+    let (raw, coverage_root, format) = match read_coverage_input(&resolved, project_root)? {
         CoverageInput::Istanbul { file_path, json } => {
             let raw = parse_coverage_map_tolerantly(&json).map_err(|e| {
                 format!(
@@ -1635,18 +1635,20 @@ pub(super) fn load_istanbul_coverage_for_sources(
                     file_path.display()
                 )
             })?;
-            let sources = CoverageMapSources {
+            (
+                raw,
                 coverage_root,
-                project_root,
-                discovered_sources,
-                relocated,
-            };
-            Ok(build_istanbul_coverage(
-                &raw,
-                &sources,
                 fallow_output::CoverageInputFormat::Istanbul,
-            ))
+            )
         }
+        #[cfg(not(feature = "coverage"))]
+        CoverageInput::V8 { dump_files } => {
+            return Err(format!(
+                "Cannot read V8 coverage from '{}'. Rebuild with `--features coverage`.",
+                dump_files.first().unwrap_or(&resolved).display()
+            ));
+        }
+        #[cfg(feature = "coverage")]
         CoverageInput::V8 { dump_files } => {
             let scope = super::coverage_v8::V8ScriptScope {
                 coverage_root,
@@ -1655,19 +1657,16 @@ pub(super) fn load_istanbul_coverage_for_sources(
             };
             let raw = super::coverage_v8::load_v8_coverage_map(&dump_files, &scope)?;
             // The V8 records already carry rebased canonical paths.
-            let sources = CoverageMapSources {
-                coverage_root: None,
-                project_root,
-                discovered_sources,
-                relocated,
-            };
-            Ok(build_istanbul_coverage(
-                &raw,
-                &sources,
-                fallow_output::CoverageInputFormat::V8,
-            ))
+            (raw, None, fallow_output::CoverageInputFormat::V8)
         }
-    }
+    };
+    let sources = CoverageMapSources {
+        coverage_root,
+        project_root,
+        discovered_sources,
+        relocated,
+    };
+    Ok(build_istanbul_coverage(&raw, &sources, format))
 }
 
 /// How the file paths of a coverage map relate to the analyzed project.
@@ -1680,7 +1679,7 @@ struct CoverageMapSources<'a> {
 }
 
 fn build_istanbul_coverage(
-    raw: &std::collections::BTreeMap<String, oxc_coverage_instrument::FileCoverage>,
+    raw: &std::collections::BTreeMap<String, oxc_coverage_types::FileCoverage>,
     sources: &CoverageMapSources<'_>,
     format: fallow_output::CoverageInputFormat,
 ) -> IstanbulCoverage {
@@ -1759,8 +1758,8 @@ fn read_discovered_source(
 /// the strict one has already failed.
 fn parse_coverage_map_tolerantly(
     json: &str,
-) -> Result<std::collections::BTreeMap<String, oxc_coverage_instrument::FileCoverage>, String> {
-    match oxc_coverage_instrument::parse_coverage_map(json) {
+) -> Result<std::collections::BTreeMap<String, oxc_coverage_types::FileCoverage>, String> {
+    match oxc_coverage_types::parse_coverage_map(json) {
         Ok(raw) => Ok(raw),
         Err(strict_error) => {
             let mut value: serde_json::Value =
@@ -1881,7 +1880,7 @@ fn rebase_coverage_path(
 }
 
 fn istanbul_function_coverage(
-    fn_entry: &oxc_coverage_instrument::FnEntry,
+    fn_entry: &oxc_coverage_types::FnEntry,
     coverage_pct: f64,
     source_index: Option<&IstanbulSourceIndex<'_>>,
 ) -> Option<IstanbulFunctionCoverage> {
@@ -2017,7 +2016,7 @@ impl<'a> IstanbulSourceIndex<'a> {
 
     fn named_function_start(
         &self,
-        fn_entry: &oxc_coverage_instrument::FnEntry,
+        fn_entry: &oxc_coverage_types::FnEntry,
     ) -> Option<IstanbulPosition> {
         let declaration_offset =
             self.absolute_offset(fn_entry.decl.start.line, fn_entry.decl.start.column)?;
@@ -2171,7 +2170,7 @@ fn normalized_istanbul_position(
 /// the containing `function` or `async` keyword. Parser tokens distinguish
 /// that real syntax across legal trivia from unrelated same-width text.
 fn named_function_syntax_alias(
-    fn_entry: &oxc_coverage_instrument::FnEntry,
+    fn_entry: &oxc_coverage_types::FnEntry,
     source_index: Option<&IstanbulSourceIndex<'_>>,
 ) -> Option<IstanbulAlias> {
     if is_anonymous_istanbul_name(&fn_entry.name) {
@@ -2183,7 +2182,7 @@ fn named_function_syntax_alias(
     })
 }
 
-fn effective_istanbul_fn_line(fn_entry: &oxc_coverage_instrument::FnEntry) -> u32 {
+fn effective_istanbul_fn_line(fn_entry: &oxc_coverage_types::FnEntry) -> u32 {
     if fn_entry.line > 0 {
         fn_entry.line
     } else {
@@ -2204,8 +2203,8 @@ struct StatementTally {
 /// which statements a function can claim is unchanged; only how a contested
 /// statement is awarded moved.
 fn istanbul_range_contains(
-    outer: &oxc_coverage_instrument::Location,
-    inner: &oxc_coverage_instrument::Location,
+    outer: &oxc_coverage_types::Location,
+    inner: &oxc_coverage_types::Location,
 ) -> bool {
     let after_start = inner.start.line > outer.start.line
         || (inner.start.line == outer.start.line && inner.start.column >= outer.start.column);
@@ -2234,12 +2233,12 @@ fn istanbul_range_contains(
 /// [`mark_headers_holding_other_fns`]: every record needs the answer, and the
 /// alternative rescans the whole statement map once per record.
 fn tally_statements_by_owner(
-    file_cov: &oxc_coverage_instrument::FileCoverage,
+    file_cov: &oxc_coverage_types::FileCoverage,
 ) -> rustc_hash::FxHashMap<&str, StatementTally> {
     let mut owners: rustc_hash::FxHashMap<&str, StatementTally> = rustc_hash::FxHashMap::default();
 
     for (stmt_id, stmt_loc) in &file_cov.statement_map {
-        let mut owner: Option<(&str, &oxc_coverage_instrument::Location)> = None;
+        let mut owner: Option<(&str, &oxc_coverage_types::Location)> = None;
 
         for (fn_id, fn_entry) in &file_cov.fn_map {
             if !istanbul_range_contains(&fn_entry.loc, stmt_loc) {
@@ -2283,7 +2282,7 @@ fn tally_statements_by_owner(
 /// whose whole body is a nested declaration, or a producer that emits an empty
 /// `statementMap`), falls back to the function hit count as a binary signal.
 fn compute_function_statement_coverage(
-    file_cov: &oxc_coverage_instrument::FileCoverage,
+    file_cov: &oxc_coverage_types::FileCoverage,
     fn_id: &str,
     owned: Option<&StatementTally>,
 ) -> f64 {

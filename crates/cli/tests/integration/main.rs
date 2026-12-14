@@ -15,6 +15,7 @@
 #[path = "../common/mod.rs"]
 mod common;
 #[path = "../common/http_stub.rs"]
+#[cfg(feature = "network")]
 mod http_stub;
 #[cfg(unix)]
 mod linked_cwd_root_tests;
@@ -91,14 +92,17 @@ mod check_tests;
 mod ci_command_routing_tests;
 mod ci_format_tests;
 mod ci_input_file_tests;
+#[cfg(feature = "network")]
 mod ci_provider_auth_tests;
 mod ci_template_tests;
 mod circular_dependencies_allow_tests;
 mod circular_dependency_edge_tests;
 mod claude_code_hint_tests;
 mod cli_small_defects_tests;
+#[cfg(feature = "coverage")]
 mod cloud_login_key_type_tests;
 #[cfg(target_os = "linux")]
+#[cfg(feature = "coverage")]
 mod cloud_login_linux_keychain_tests;
 mod codeowners_tests;
 mod combined_coverage_tests;
@@ -113,10 +117,15 @@ mod config_resolved_tests;
 mod config_string_package_names_tests;
 mod config_unknown_keys_tests;
 mod constant_parameter_tests;
+#[cfg(feature = "coverage")]
 mod coverage_analyze_tests;
+#[cfg(feature = "coverage")]
 mod coverage_cloud_reads_tests;
+#[cfg(feature = "coverage")]
 mod coverage_setup_cloud_tests;
+#[cfg(feature = "coverage")]
 mod coverage_upload_binding_tests;
+#[cfg(feature = "coverage")]
 mod coverage_upload_retry_tests;
 mod deep_nesting_tests;
 mod deprecated_export_tests;
@@ -135,6 +144,7 @@ mod entry_point_field_tests;
 mod entry_point_script_tests;
 mod exit_code_tests;
 mod export_assignment_forward_tests;
+#[cfg(feature = "network")]
 mod feedback_tests;
 mod file_lines_tests;
 mod finding_id_filter_tests;
@@ -180,6 +190,7 @@ mod health_mutation_report_tests;
 mod health_production_crap_tests;
 mod health_score_baseline_summary_tests;
 mod health_tests;
+#[cfg(feature = "coverage")]
 mod health_v8_private_method_tests;
 mod health_web_server_app_tests;
 mod hook_native_json_tests;
@@ -190,6 +201,7 @@ mod impact_store_schema_tests;
 mod inert_plugin_warning_tests;
 mod init_tests;
 mod inline_threshold_override_tests;
+#[cfg(feature = "coverage")]
 mod inspect_cloud_tests;
 mod inspect_tests;
 mod json_file_tests;
@@ -197,6 +209,7 @@ mod json_format_tests;
 mod keep_export_tags_tests;
 mod lean_json_tests;
 mod legacy_glob_warning_tests;
+#[cfg(feature = "coverage")]
 mod license_refresh_tests;
 mod line_free_baseline_tests;
 mod list_affected_tests_tests;
@@ -232,6 +245,7 @@ mod production_support_entries_tests;
 mod production_workspace_tests;
 mod public_package_candidate_tests;
 mod quiet_stderr_tests;
+#[cfg(feature = "network")]
 mod reconcile_review_tests;
 mod regression_flag_scope_tests;
 mod release_publish_list;
@@ -261,6 +275,7 @@ mod security_workflow_tests;
 mod setup_link_order_tests;
 mod sfc_callee_line_tests;
 mod shallow_directory_tests;
+#[cfg(feature = "coverage")]
 mod sidecar_discovery_spawn_tests;
 mod signal_tests;
 mod signature_backing_trace_tests;

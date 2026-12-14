@@ -411,6 +411,7 @@ fn schema_commands_use_the_selected_presentation_style() {
 }
 
 #[test]
+#[cfg(feature = "coverage")]
 fn always_json_commands_accept_pretty_without_a_format_override() {
     let root = fixture_path("basic-project");
     let coverage = run_fallow_raw(&[

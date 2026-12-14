@@ -16,7 +16,9 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 mod analysis_progress;
+#[cfg(feature = "network")]
 mod api;
+#[cfg(feature = "coverage")]
 mod api_retry;
 #[cfg(test)]
 mod architecture_boundaries;
@@ -28,6 +30,8 @@ mod audit_focus;
 mod audit_walkthrough;
 mod base_worktree;
 mod baselines;
+#[cfg(feature = "network")]
+mod retry_policy;
 /// Re-exported for integration tests so they hash reusable-cache roots through
 /// the exact production path (`dunce` canonicalization + platform path-identity
 /// bytes) rather than an approximation that diverges on Windows.
@@ -39,7 +43,10 @@ mod baseline_gate;
 mod baseline_growth;
 mod cache_notice;
 mod check;
+#[cfg(feature = "network")]
 mod ci;
+mod ci_input_file;
+mod ci_plan;
 mod ci_template;
 mod claude_code_hint;
 mod cli_agent;
@@ -55,6 +62,7 @@ pub use fallow_engine::codeowners;
 mod combined;
 mod config;
 mod count_delta;
+#[cfg(feature = "coverage")]
 mod coverage;
 mod discovery_note;
 mod dispatch;
@@ -62,6 +70,10 @@ mod doctor;
 mod dupes;
 mod exit_codes;
 pub mod explain;
+#[cfg(feature = "network")]
+mod feedback;
+#[cfg(not(feature = "network"))]
+#[path = "feedback/args.rs"]
 mod feedback;
 mod fix;
 mod flags;
@@ -75,6 +87,7 @@ mod init;
 mod inspect;
 mod json_file;
 mod json_style;
+#[cfg(feature = "coverage")]
 mod license;
 mod list;
 mod log_writer;
@@ -105,6 +118,8 @@ mod scope_path;
 mod security;
 mod security_help;
 mod selector;
+#[path = "coverage/setup_cli.rs"]
+mod setup_cli;
 mod setup_hooks;
 mod signal;
 mod similar_code_cli;
@@ -118,6 +133,7 @@ mod trace_dependency;
 mod trace_error;
 mod trace_path;
 mod type_aware_degrade;
+#[cfg(feature = "network")]
 mod update_check;
 use fallow_engine::vital_signs;
 mod cli_telemetry;
@@ -400,6 +416,54 @@ pub fn run() -> ExitCode {
     ))
 }
 
+fn dispatch_before_analysis(
+    cli: &mut Cli,
+    fmt: &FormatConfig,
+    rejected_option: Option<&str>,
+) -> Option<ExitCode> {
+    #[cfg(not(feature = "coverage"))]
+    if matches!(
+        cli.command,
+        Some(
+            Command::Health {
+                runtime_coverage: Some(_),
+                ..
+            } | Command::Audit {
+                runtime_coverage: Some(_),
+                ..
+            } | Command::Security {
+                subcommand: None,
+                runtime_coverage: Some(_),
+                ..
+            }
+        )
+    ) {
+        return Some(error::coverage_required(fmt.output));
+    }
+    if let Some(message) = rejected_option {
+        return Some(cli_startup::reject_global_option(cli, fmt, message));
+    }
+
+    if let Some(code) = run_schema_command_if_requested(cli, fmt.json_style) {
+        return Some(code);
+    }
+
+    if let Some(code) =
+        cli_telemetry::run_telemetry_command_if_requested(cli, fmt.output, fmt.json_style)
+    {
+        return Some(code);
+    }
+    #[cfg(not(feature = "network"))]
+    if cli.allow_remote_extends || matches!(cli.command, Some(Command::Feedback(_))) {
+        return Some(error::network_required(fmt.output));
+    }
+    #[cfg(feature = "network")]
+    if let Some(Command::Feedback(args)) = &cli.command {
+        return Some(feedback::run(args, fmt.output, fmt.json_style));
+    }
+    run_doctor_command_if_requested(cli, fmt)
+}
+
 fn run_command() -> ExitCode {
     process_clock::mark_process_start();
     install_signal_handlers();
@@ -418,23 +482,7 @@ fn run_command() -> ExitCode {
     if let Some(message) = cli_format::json_presentation_error(&cli, &fmt) {
         return error::emit_input_error_with_style(message, fmt.output, fmt.json_style);
     }
-    if let Some(message) = rejected_option {
-        return cli_startup::reject_global_option(&cli, &fmt, &message);
-    }
-
-    if let Some(code) = run_schema_command_if_requested(&cli, fmt.json_style) {
-        return code;
-    }
-
-    if let Some(code) =
-        cli_telemetry::run_telemetry_command_if_requested(&mut cli, fmt.output, fmt.json_style)
-    {
-        return code;
-    }
-    if let Some(Command::Feedback(args)) = &cli.command {
-        return feedback::run(args, fmt.output, fmt.json_style);
-    }
-    if let Some(code) = run_doctor_command_if_requested(&cli, &fmt) {
+    if let Some(code) = dispatch_before_analysis(&mut cli, &fmt, rejected_option.as_deref()) {
         return code;
     }
     if is_impact_statusline(&cli) {
@@ -783,6 +831,7 @@ pub fn benchmark_recommend_json(root: &Path) -> (ExitCode, usize, usize, bool, u
 /// Benchmark hook for local runtime coverage analysis and compact JSON
 /// rendering with an in-process sidecar response. This is not a supported API.
 #[doc(hidden)]
+#[cfg(feature = "coverage")]
 pub fn benchmark_runtime_coverage_analyze_json(
     root: &Path,
     runtime_coverage_path: &Path,
@@ -1713,7 +1762,7 @@ mod tests {
         let cloud_run = telemetry_run_for_mode(telemetry::AnalysisMode::ProductionCoverage);
 
         assert_eq!(
-            fallback_failure_reason_for(&static_run, ExitCode::from(api::NETWORK_EXIT_CODE)),
+            fallback_failure_reason_for(&static_run, ExitCode::from(exit_codes::NETWORK_EXIT_CODE)),
             Some(telemetry::FailureReason::Network),
         );
         assert_eq!(

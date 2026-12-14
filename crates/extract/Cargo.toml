@@ -18,7 +18,6 @@ doctest = false
 [dependencies]
 fallow-io = { workspace = true }
 fallow-types = { workspace = true }
-fallow-cov-protocol = "0.9"
 
 # Parsing & analysis
 oxc_allocator = { workspace = true }
@@ -53,6 +52,7 @@ bitcode = { workspace = true }
 tracing = { workspace = true }
 
 [dev-dependencies]
+fallow-cov-protocol = "0.9"
 proptest = { workspace = true }
 tempfile = { workspace = true }
 

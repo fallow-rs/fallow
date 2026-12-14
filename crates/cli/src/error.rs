@@ -142,3 +142,23 @@ pub fn emit_coded_error_with_style(
     }
     ExitCode::from(exit_code)
 }
+
+#[cfg(not(feature = "network"))]
+pub fn network_required(output: OutputFormat) -> ExitCode {
+    emit_error_with_hint(
+        "This build does not support network operations.",
+        "Rebuild `fallow-cli` with `--features network`.",
+        crate::exit_codes::INVALID_INPUT,
+        output,
+    )
+}
+
+#[cfg(not(feature = "coverage"))]
+pub fn coverage_required(output: OutputFormat) -> ExitCode {
+    emit_error_with_hint(
+        "This build does not support runtime coverage, licenses or Fallow Cloud.",
+        "Rebuild `fallow-cli` with `--features coverage`.",
+        crate::exit_codes::INVALID_INPUT,
+        output,
+    )
+}

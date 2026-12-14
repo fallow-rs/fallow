@@ -58,35 +58,8 @@ struct V8Script {
     functions: Vec<V8FunctionCoverage>,
 }
 
-/// Cheap shape probe: a V8 dump is an object whose `result` is an array.
-#[derive(Deserialize)]
-struct V8DumpProbe {
-    result: Option<Vec<serde::de::IgnoredAny>>,
-}
-
-/// Whether `json` has the top-level shape of a V8 coverage dump.
-pub(super) fn is_v8_dump(json: &str) -> bool {
-    serde_json::from_str::<V8DumpProbe>(json).is_ok_and(|probe| probe.result.is_some())
-}
-
-/// The `*.json` files of a directory, sorted for a deterministic merge order.
-/// An entry below `project_root` that resolves outside it, such as a
-/// committed link, is skipped.
-pub(super) fn dump_files_in(
-    dir: &Path,
-    project_root: Option<&Path>,
-) -> Result<Vec<PathBuf>, String> {
-    let entries = std::fs::read_dir(dir)
-        .map_err(|e| format!("failed to read coverage directory {}: {e}", dir.display()))?;
-    let mut files: Vec<PathBuf> = entries
-        .filter_map(Result::ok)
-        .map(|entry| entry.path())
-        .filter(|path| path.extension().is_some_and(|ext| ext == "json") && path.is_file())
-        .filter(|path| !super::coverage_input::leaves_the_root(project_root, path))
-        .collect();
-    files.sort();
-    Ok(files)
-}
+mod probe;
+pub(super) use probe::{dump_files_in, is_v8_dump};
 
 /// Where the V8 scripts of a run may map to.
 pub(super) struct V8ScriptScope<'a> {

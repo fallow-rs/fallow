@@ -42,20 +42,7 @@ const FALLBACK_MACHINE_NAME: &str = "fallow-cli";
 /// Longest key name the cloud accepts, in UTF-16 code units.
 const MAX_KEY_NAME_UNITS: usize = 64;
 
-/// The type of the API key that `fallow cloud login` asks for.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, clap::ValueEnum)]
-pub enum KeyType {
-    /// A read-only key for `fallow inspect --cloud` and coding agents.
-    #[default]
-    Read,
-    /// A full-access key for uploads (inventory, source maps, deployments).
-    Live,
-    /// A publishable key for the browser beacon.
-    Ingest,
-    /// A secret key for a server beacon.
-    #[value(name = "server_ingest")]
-    ServerIngest,
-}
+use crate::cli_args::KeyType;
 
 impl KeyType {
     /// The `keyType` value of the device flow request.

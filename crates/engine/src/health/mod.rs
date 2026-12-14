@@ -35,7 +35,11 @@ mod coverage_gaps;
 pub mod coverage_input;
 mod coverage_intelligence;
 mod coverage_settings;
+#[cfg(feature = "coverage")]
 pub mod coverage_v8;
+#[cfg(not(feature = "coverage"))]
+#[path = "coverage_v8/probe.rs"]
+mod coverage_v8;
 mod css_analytics;
 mod cycle_files;
 mod cyclomatic_policy;

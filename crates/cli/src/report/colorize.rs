@@ -46,6 +46,7 @@ pub trait Colorize: Sized {
         colored::Colorize::blue(self.escaped())
     }
 
+    #[cfg(feature = "coverage")]
     fn bright_black(self) -> ColoredString {
         colored::Colorize::bright_black(self.escaped())
     }

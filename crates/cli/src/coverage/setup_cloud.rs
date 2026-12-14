@@ -26,7 +26,7 @@ use super::{
     detect_setup_members, display_member_path, member_path_prefix, prefixed_member_path,
 };
 use crate::api::{DEFAULT_API_URL, api_url};
-use crate::exit_codes::exit_invalid_input;
+use crate::exit_codes::{WAIT_TIMEOUT_EXIT_CODE, exit_invalid_input};
 
 /// Environment variable that holds the full API key in CI and on the server.
 const API_KEY_ENV: &str = "FALLOW_API_KEY";
@@ -48,8 +48,6 @@ const COMMIT_SHA_ENV: [&str; 4] = [
 const PROJECT_ID_PLACEHOLDER: &str = "OWNER/REPO";
 const POLL_INTERVAL: Duration = Duration::from_secs(10);
 const ACTIVATION_OPERATION: &str = "activation";
-/// Exit code when `--wait` times out before every step is done.
-pub const WAIT_TIMEOUT_EXIT_CODE: u8 = 1;
 
 /// Arguments for `fallow coverage setup --cloud`.
 #[derive(Debug, Clone, Default)]

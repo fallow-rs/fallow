@@ -38,7 +38,11 @@ pub fn record_candidate(
         quiet,
         stdout_tty: std::io::stdout().is_terminal(),
         stderr_tty: std::io::stderr().is_terminal(),
+        #[cfg(feature = "network")]
         env_disabled: crate::update_check::env_disabled(),
+        #[cfg(not(feature = "network"))]
+        env_disabled: fallow_types::telemetry_opt_out::telemetry_opted_out()
+            || fallow_engine::ci_env::is_ci(),
     };
     if !should_consider_notice(context) {
         return;
