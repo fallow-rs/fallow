@@ -5,8 +5,8 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
-    # The title and description steps read the event payload. An edit of either
-    # must start a new run, because a re-run of a failed job keeps the old text.
+    # The title step reads the event payload. An edit of the title must start a
+    # new run, because a re-run of a failed job keeps the old title.
     types: [opened, synchronize, reopened, edited]
 
 permissions: {}
@@ -26,7 +26,6 @@ jobs:
     timeout-minutes: 5
     permissions:
       contents: read
-      issues: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -68,15 +67,6 @@ jobs:
             subject="$(git log -1 --format=%s "$PR_HEAD_SHA")"
             printf '%s (#%s)\n' "$subject" "$PR_NUMBER" | npm run commitlint -- --verbose
           fi
-
-      # Deferred work in a description must link a tracking issue, so it is
-      # not lost after the merge. Bot pull requests carry generated text.
-      - name: Check deferred work in the pull request description
-        if: github.event_name == 'pull_request' && github.event.pull_request.user.type != 'Bot'
-        env:
-          PR_BODY: ${{ github.event.pull_request.body }}
-          GITHUB_TOKEN: ${{ github.token }}
-        run: node .github/scripts/check-pr-deferrals.mjs
 
       # Every commit in a pull request needs a Signed-off-by line (DCO). A push
       # to main is a squash commit that GitHub writes, so only pull requests

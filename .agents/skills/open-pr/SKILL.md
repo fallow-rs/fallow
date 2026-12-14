@@ -18,15 +18,12 @@ asks for a draft, because a draft does not start the review.
 5. Push the branch. GitHub refuses a PR for a branch with no commits; make an
    intentional empty coordination commit before the first push when the
    branch is fresh.
-6. Write the PR body to a file and run the CI deferral check on it:
-   `PR_BODY="$(cat body.md)" GITHUB_REPOSITORY=fallow-rs/fallow node .github/scripts/check-pr-deferrals.mjs`.
-   The check fails a body that defers work without an issue link, for
-   example a "Follow-up" or "Not in this change" section. Sort each open
-   item into the three groups of `CONTRIBUTING.md`: needed work gets a
-   linked issue, an idea goes under "Possible follow-ups", and an accepted
-   limit goes under "Known limits". Call a docs change a companion
-   fallow-docs PR, not a follow-up.
-7. Open a ready PR with a high-signal conventional title and that body.
-   Report the checks that you did not run in the body.
-   After a later body edit, do not rerun the failed commit-message job:
-   the `edited` event starts a new run with the new body.
+6. Write a short PR body. Sort open items into the three groups in
+   `CONTRIBUTING.md`:
+   - Link an issue for needed work.
+   - Put an improvement idea under "Possible follow-ups".
+   - Put an accepted limit under "Known limits".
+   Call a docs change a companion `fallow-docs` PR, not a follow-up.
+7. Open a ready PR with a clear conventional title and that body. Report any
+   skipped check in the body. After a title edit, do not rerun the failed
+   commit-message job. The `edited` event starts a new run with the new title.

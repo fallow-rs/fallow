@@ -12,13 +12,94 @@ import process from "node:process";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
-import { findPossibleFollowUps } from "../.github/scripts/check-pr-deferrals.mjs";
-
 const DEFAULT_REPOSITORY = "fallow-rs/fallow";
 const DEFAULT_LIMIT = 100;
 const DATE = /^\d{4}-\d{2}-\d{2}$/u;
 const POSITIVE_INTEGER = /^[1-9]\d*$/u;
 const FORMATS = new Set(["text", "json"]);
+const ANY_HEADING = /^#{1,6}\s/u;
+const BOLD_HEADING = /^(?:\*\*(.+?)\*\*|__(.+?)__):?$/u;
+const EXCLUDED_HEADING =
+  /^#{1,6}\s*(?:not in this (?:change|pr)\b|(?:what (?:is|was) )?not (?:yet )?(?:covered|in scope|handled|addressed|done|fixed|included|implemented)\b|follow-?ups?\b(?! after review)(?!.*\bin this (?:change|pr)\b)|out of scope\b|deferred\b|(?:remaining|future) work\b|left out\b)/iu;
+const OUTSIDE_CHANGE_HEADING = /^#{1,6}\s.*\b(?:not in|outside(?: of)?) this (?:change|pr)\b/iu;
+const POSSIBLE_HEADING = /^#{1,6}\s*possible follow-?ups?\b/iu;
+const OPEN_BLOCK_KINDS = new Set(["start", "continue"]);
+const TABLE_ROW = /^\|/u;
+const LIST_ITEM = /^[ \t]*(?:[-*+]|\d+[.)])[ \t]/u;
+
+const stripNonProse = (body) =>
+  (body ?? "")
+    .replace(/<!--[\s\S]*?-->/gu, "")
+    .replace(/^(`{3,}|~{3,})[^\n]*\n[\s\S]*?^\1[^\n]*$/gmu, "");
+
+const normalizeHeading = (line) => {
+  const bold = BOLD_HEADING.exec(line.trim());
+  return bold ? `## ${bold[1] ?? bold[2]}` : line;
+};
+
+const lineKind = (line, headingLine, open) => {
+  if (line.trim() === "") return "blank";
+  if (ANY_HEADING.test(headingLine)) return "heading";
+  if (LIST_ITEM.test(line) || !open) return "start";
+  return "continue";
+};
+
+const toBlock = (kind, line, headingLine) =>
+  kind === "heading"
+    ? { text: headingLine.trim(), heading: true }
+    : { text: line.trim(), heading: false };
+
+const splitBlocks = (body) => {
+  const blocks = [];
+  let open = false;
+  for (const line of body.split(/\r?\n/u)) {
+    const headingLine = normalizeHeading(line);
+    const kind = lineKind(line, headingLine, open);
+    if (kind === "continue") blocks.at(-1).text += ` ${line.trim()}`;
+    else if (kind !== "blank") blocks.push(toBlock(kind, line, headingLine));
+    open = OPEN_BLOCK_KINDS.has(kind);
+  }
+  return blocks;
+};
+
+const sectionKind = (heading) => {
+  if (EXCLUDED_HEADING.test(heading) || OUTSIDE_CHANGE_HEADING.test(heading)) return "excluded";
+  if (POSSIBLE_HEADING.test(heading)) return "possible";
+  return null;
+};
+
+const nextSections = (heading, sections) => {
+  const level = /^#+/u.exec(heading)[0].length;
+  const open = sections.filter((section) => section.level < level);
+  const kind = sectionKind(heading);
+  return kind === null ? open : [...open, { kind, level }];
+};
+
+// An excluded section wins over an enclosing or nested "Possible follow-ups"
+// section, so historical PR descriptions with needed-work subsections do not
+// show up as optional ideas.
+const effectiveKind = (sections) => {
+  const kinds = new Set(sections.map((section) => section.kind));
+  if (kinds.has("excluded")) return "excluded";
+  return sections.at(-1)?.kind ?? null;
+};
+
+/**
+ * Returns the items of every "Possible follow-ups" section of a description.
+ * @param {string | undefined} body
+ * @returns {string[]}
+ */
+export const findPossibleFollowUps = (body) => {
+  const items = [];
+  let sections = [];
+  for (const block of splitBlocks(stripNonProse(body))) {
+    if (block.heading) sections = nextSections(block.text, sections);
+    else if (effectiveKind(sections) === "possible" && !TABLE_ROW.test(block.text)) {
+      items.push(block.text);
+    }
+  }
+  return items;
+};
 
 /**
  * Returns one entry for each pull request that has possible follow-ups,
