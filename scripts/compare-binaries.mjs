@@ -16,7 +16,37 @@ const DEFAULT_PROJECTS = ["fastify", "vue-core", "svelte", "next.js"];
 const DEFAULT_COMMANDS = ["bare", "security", "health", "dupes"];
 const BARE_COMMAND = "bare";
 const FIXED_ARGS = ["--format", "json", "--quiet", "--no-cache"];
-const VOLATILE_KEY_PARTS = ["elapsed", "_ms", "timing", "duration", "run_id", "generated_at"];
+// JSON Pointers from docs/output-schema.json. A "*" selects array elements only.
+// Keep deadlines, clock inputs, estimates and historical timestamps comparable.
+const RUN_ID = "/_meta/telemetry/analysis_run_id";
+const TIMINGS = [
+  "/elapsed_ms",
+  "/check/elapsed_ms",
+  "/dead_code/elapsed_ms",
+  ...["/_meta", "/_meta/check", "/_meta/health"].flatMap((meta) => [
+    `${meta}/type_aware/elapsed_ms`,
+    `${meta}/type_aware/call_evidence/elapsed_ms`,
+    `${meta}/type_aware/phase_timings_ms/project_setup`,
+    `${meta}/type_aware/phase_timings_ms/diagnostics`,
+    `${meta}/type_aware/phase_timings_ms/symbol_scan`,
+  ]),
+  "/completion/provider_inference_ms",
+  "/replay/duration_ms",
+  "/mutants/*/duration_ms",
+  "/mutants/*/attempts/*/duration_ms",
+  "/runner/worker_modes/checks/duration_ms",
+  "/runner/worker_modes/isolated/duration_ms",
+  "/runner/worker_modes/reused/duration_ms",
+  "/runner/worker_modes/shared/duration_ms",
+  "/timings/plan_ms",
+  "/timings/setup_ms",
+  "/timings/dry_run_ms",
+  "/timings/mutants_ms",
+  "/timings/retry_ms",
+  "/timings/retry_wide_worker_ms",
+  "/timings/overlay_ms",
+  "/timings/typecheck_ms",
+];
 const DEFAULT_TIMEOUT_MS = 600_000;
 const MAX_BUFFER = 512 * 1024 * 1024;
 const TIME_BIN = "/usr/bin/time";
@@ -24,7 +54,7 @@ const TIME_BIN = "/usr/bin/time";
 const usage = () => `Usage: node scripts/compare-binaries.mjs --base BIN --head BIN [options]
 
 Runs two fallow binaries on the same projects and compares the JSON output.
-Volatile keys (${VOLATILE_KEY_PARTS.join(", ")}) are removed before the compare.
+Only known run times and the telemetry run ID are normalized.
 
 Options:
   --base BIN        Baseline fallow binary. Required.
@@ -39,7 +69,7 @@ Options:
 
 Each run uses: --root <project> ${FIXED_ARGS.join(" ")}
 SKIP_FALLOW_AGENT_GUARD=1 and FALLOW_SUGGESTIONS=off. The exit code is 1 on
-any DIFF, exit-code mismatch or ERROR (output that is not JSON).
+any DIFF, stderr or exit-code mismatch, tool error or missing report.
 `;
 
 const OPTION_SPEC = {
@@ -56,6 +86,12 @@ const OPTION_SPEC = {
 const applyDefaults = (opts) => {
   if (!opts.base || !opts.head) {
     throw new Error("--base and --head are required");
+  }
+  if (opts.projects.some((project) => !project.trim())) {
+    throw new Error("--project must not be empty");
+  }
+  if (opts.commands.some((command) => !command.trim())) {
+    throw new Error("--command must not be empty");
   }
   opts.base = resolve(opts.base);
   opts.head = resolve(opts.head);
@@ -109,29 +145,89 @@ export const commandArgs = (command) => {
   return parts.length === 1 && parts[0] === BARE_COMMAND ? [] : parts;
 };
 
-const isVolatileKey = (key) => VOLATILE_KEY_PARTS.some((part) => key.includes(part));
-
-/** Remove volatile keys at every depth and sort object keys. */
-export const normalize = (value) => {
+const sortKeys = (value) => {
   if (Array.isArray(value)) {
-    return value.map(normalize);
+    return value.map(sortKeys);
   }
   if (value === null || typeof value !== "object") {
     return value;
   }
-  const out = {};
-  for (const key of Object.keys(value).toSorted()) {
-    if (!isVolatileKey(key)) {
-      out[key] = normalize(value[key]);
+  return Object.fromEntries(
+    Object.keys(value)
+      .toSorted()
+      .map((key) => [key, sortKeys(value[key])]),
+  );
+};
+
+const mask = (value, [key, ...rest], replace) => {
+  if (key === "*") {
+    if (Array.isArray(value)) {
+      for (const item of value) mask(item, rest, replace);
     }
+    return;
   }
+  if (!value || typeof value !== "object" || !Object.hasOwn(value, key)) return;
+  if (rest.length) mask(value[key], rest, replace);
+  else value[key] = replace(value[key]);
+};
+
+const maskRunId = (id) => (typeof id === "string" && id.length > 0 ? "<run-id>" : id);
+const maskTime = (ms) => (Number.isFinite(ms) && ms >= 0 ? 0 : ms);
+
+/** Preserve missing fields, nulls and changes to the type of a measurement. */
+export const normalize = (value) => {
+  const out = sortKeys(value);
+  mask(out, RUN_ID.slice(1).split("/"), maskRunId);
+  for (const pointer of TIMINGS) mask(out, pointer.slice(1).split("/"), maskTime);
   return out;
 };
 
-/** Read the user CPU seconds from the stderr of `/usr/bin/time -p`. */
+// Only the final time -p block belongs to the wrapper. The tool can write
+// similar lines or omit its final newline.
+const TIME_SUFFIX = /real[ \t]+[\d.]+\r?\nuser[ \t]+([\d.]+)\r?\nsys[ \t]+[\d.]+\r?\n?$/;
 export const parseUserCpu = (stderr) => {
-  const matches = [...stderr.matchAll(/^user\s+([\d.]+)\s*$/gm)];
-  return matches.length > 0 ? Number(matches.at(-1)[1]) : null;
+  const match = TIME_SUFFIX.exec(stderr);
+  return match ? Number(match[1]) : null;
+};
+
+const HEADER_KEYS = new Set([
+  "kind",
+  "schema_version",
+  "version",
+  "_meta",
+  "elapsed_ms",
+  "skipped",
+]);
+
+const checkReport = (report) => {
+  if (report.error || report.status === "error") {
+    throw new Error(report.message ?? "tool returned an error report");
+  }
+  if (report.skipped === true || report.status === "skipped") {
+    throw new Error("tool skipped the analysis");
+  }
+  if (!Object.keys(report).some((key) => !HEADER_KEYS.has(key))) {
+    throw new Error("empty report");
+  }
+};
+
+// Findings can fail a gate with exit 1, or exit 8 for security --gate.
+const isReportExit = (status, report) =>
+  status === 0 ||
+  status === 1 ||
+  (status === 8 && report.kind === "security" && report.gate?.verdict === "fail");
+
+const readReport = (proc) => {
+  if (proc.error) throw proc.error;
+  const report = JSON.parse(proc.stdout);
+  if (!report || typeof report !== "object" || Array.isArray(report)) {
+    throw new Error("expected a JSON report object");
+  }
+  checkReport(report);
+  if (!isReportExit(proc.status, report)) {
+    throw new Error(`unexpected tool exit: ${proc.signal ?? proc.status}`);
+  }
+  return `${JSON.stringify(normalize(report), null, 2)}\n`;
 };
 
 const runOnce = (bin, project, args, timeoutMs) => {
@@ -147,30 +243,25 @@ const runOnce = (bin, project, args, timeoutMs) => {
     env: { ...process.env, SKIP_FALLOW_AGENT_GUARD: "1", FALLOW_SUGGESTIONS: "off" },
   });
   const wallMs = Number(process.hrtime.bigint() - started) / 1e6;
-  const stderr = proc.stderr ?? "";
-  let normalized = null;
-  let error = proc.error ? proc.error.message : null;
-  if (!error) {
-    try {
-      normalized = `${JSON.stringify(normalize(JSON.parse(proc.stdout)), null, 2)}\n`;
-    } catch (parseError) {
-      error = `output is not JSON: ${parseError.message}`;
-    }
-  }
-  return {
+  const rawStderr = proc.stderr ?? "";
+  const stderr = timed ? rawStderr.replace(TIME_SUFFIX, "") : rawStderr;
+  const run = {
     status: proc.status,
-    userCpu: timed ? parseUserCpu(stderr) : null,
+    userCpu: timed ? parseUserCpu(rawStderr) : null,
     wallMs,
-    normalized,
     raw: proc.stdout ?? "",
     stderr,
-    error,
   };
+  try {
+    return { ...run, normalized: readReport(proc), error: null };
+  } catch (error) {
+    return { ...run, normalized: null, error: `invalid report: ${error.message}` };
+  }
 };
 
 /** Classify one base/head pair. */
 export const verdict = (base, head) => {
-  if (base.error || head.error) {
+  if (base.error || head.error || !base.normalized || !head.normalized) {
     return "ERROR";
   }
   return base.normalized === head.normalized ? "IDENTICAL" : "DIFF";
@@ -182,7 +273,8 @@ const formatLine = (project, command, result) => {
   const exits = `exit ${result.base.status}/${result.head.status}`;
   const cpu = `user ${formatCpu(result.base.userCpu)} -> ${formatCpu(result.head.userCpu)}`;
   const mismatch = result.exitMismatch ? " EXIT-MISMATCH" : "";
-  return `${result.verdict.padEnd(9)} ${project.padEnd(12)} ${command.padEnd(10)} ${exits}${mismatch}  ${cpu}`;
+  const stderr = result.stderrMismatch ? " STDERR-MISMATCH" : "";
+  return `${result.verdict.padEnd(9)} ${project.padEnd(12)} ${command.padEnd(10)} ${exits}${mismatch}${stderr}  ${cpu}`;
 };
 
 const slug = (command) => command.trim().replace(/[^A-Za-z0-9._-]+/g, "_");
@@ -194,19 +286,22 @@ const writeArtifacts = (dir, name, result) => {
     const run = result[side];
     files[side] = join(dir, `${name}.${side}.json`);
     writeFileSync(files[side], run.normalized ?? run.raw);
-    if (run.error) {
+    if (run.error || result.stderrMismatch) {
       writeFileSync(join(dir, `${name}.${side}.stderr.txt`), run.stderr);
     }
   }
-  if (result.verdict !== "DIFF") {
-    return null;
-  }
+  return result.verdict === "DIFF" ? writeDiff(files, join(dir, `${name}.diff`)) : null;
+};
+
+const writeDiff = (files, diffPath) => {
   const diff = spawnSync("diff", ["-u", files.base, files.head], {
     encoding: "utf8",
     maxBuffer: MAX_BUFFER,
   });
-  const diffPath = join(dir, `${name}.diff`);
-  writeFileSync(diffPath, diff.stdout ?? "");
+  if (diff.status !== 1 || !diff.stdout) {
+    throw new Error(`diff failed: ${diff.error?.message ?? (diff.stderr || diff.status)}`);
+  }
+  writeFileSync(diffPath, diff.stdout);
   return diffPath;
 };
 
@@ -219,9 +314,14 @@ const comparePair = (opts, project, command) => {
     head,
     verdict: verdict(base, head),
     exitMismatch: base.status !== head.status,
+    stderrMismatch: base.stderr !== head.stderr,
   };
   const diffPath = writeArtifacts(join(opts.outDir, basename(project)), slug(command), result);
-  return { ...result, diffPath };
+  console.log(formatLine(basename(project), command, result));
+  if (base.error) console.error(`  base: ${base.error}`);
+  if (head.error) console.error(`  head: ${head.error}`);
+  if (diffPath) console.log(`  diff: ${diffPath}`);
+  return result.verdict === "IDENTICAL" && !result.exitMismatch && !result.stderrMismatch;
 };
 
 const assertInputsExist = (opts) => {
@@ -239,15 +339,13 @@ const assertInputsExist = (opts) => {
 
 /** Compare every project and command pair. Returns true when all pairs match. */
 const compareAll = (opts) => {
+  if (!opts.projects.length || !opts.commands.length) {
+    throw new Error("no comparisons selected");
+  }
   let ok = true;
   for (const project of opts.projects) {
     for (const command of opts.commands) {
-      const result = comparePair(opts, project, command);
-      console.log(formatLine(basename(project), command, result));
-      if (result.diffPath) {
-        console.log(`  diff: ${result.diffPath}`);
-      }
-      ok &&= result.verdict === "IDENTICAL" && !result.exitMismatch;
+      if (!comparePair(opts, project, command)) ok = false;
     }
   }
   console.log(`output: ${opts.outDir}`);
