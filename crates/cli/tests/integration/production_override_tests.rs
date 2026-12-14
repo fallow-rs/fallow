@@ -141,6 +141,7 @@ fn suppressions_lists_the_test_file(root: &Path, extra: &[&str], env: &[(&str, &
         .any(|file| file["path"] == TEST_FILE)
 }
 
+#[cfg(feature = "viz")]
 fn viz_draws_the_test_file(root: &Path, extra: &[&str], env: &[(&str, &str)]) -> bool {
     let mut args = vec!["viz", "--viz-format", "dot", "--no-open", "--quiet"];
     args.extend_from_slice(extra);
@@ -149,11 +150,12 @@ fn viz_draws_the_test_file(root: &Path, extra: &[&str], env: &[(&str, &str)]) ->
     output.stdout.contains(TEST_FILE)
 }
 
-const PROBES: [(&str, Probe); 5] = [
+const PROBES: &[(&str, Probe)] = &[
     ("list", lists_the_test_file),
     ("fix", fix_keeps_the_export_of_the_test_file),
     ("flags", flags_finds_the_flag_of_the_test_file),
     ("suppressions", suppressions_lists_the_test_file),
+    #[cfg(feature = "viz")]
     ("viz", viz_draws_the_test_file),
 ];
 
@@ -218,6 +220,7 @@ off_beats_config!(
     suppressions_env_off_beats_config_production,
     suppressions_lists_the_test_file
 );
+#[cfg(feature = "viz")]
 off_beats_config!(
     viz_no_production_beats_config_production,
     viz_env_off_beats_config_production,
@@ -258,6 +261,7 @@ fn fix_applies_include_entry_exports() {
 }
 
 /// The duplicated lines of `path` in the data of a viz page.
+#[cfg(feature = "viz")]
 fn viz_dup_lines(page: &str, path: &str) -> u64 {
     let start = page
         .find(r#"id="fallow-data""#)
@@ -283,6 +287,7 @@ fn viz_dup_lines(page: &str, path: &str) -> u64 {
 /// outside production mode and duplication in it. The map shows the files
 /// of the dead-code mode, and production mode does not analyze `tests/`, so
 /// the files have no duplicated lines.
+#[cfg(feature = "viz")]
 #[test]
 fn viz_duplication_uses_the_dupes_mode() {
     let dir = tempfile::tempdir().expect("tempdir");

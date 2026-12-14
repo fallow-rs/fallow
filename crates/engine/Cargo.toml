@@ -43,7 +43,7 @@ oxc_coverage_instrument = { workspace = true }
 percent-encoding = "2"
 rayon = { workspace = true }
 rustc-hash = { workspace = true }
-rustls = { workspace = true }
+rustls = { workspace = true, optional = true }
 sha2 = { workspace = true }
 srcmap-sourcemap = "0.6.0"
 serde = { workspace = true }
@@ -51,7 +51,7 @@ serde_json = { workspace = true }
 tempfile = { workspace = true }
 toml = { workspace = true }
 tracing = { workspace = true }
-ureq = { workspace = true }
+ureq = { workspace = true, optional = true }
 url = "2"
 xxhash-rust = { workspace = true }
 
@@ -63,6 +63,8 @@ rustix = { workspace = true }
 windows-sys = { workspace = true }
 
 [features]
+default = ["remote-extends"]
+remote-extends = ["dep:ureq", "dep:rustls"]
 codspeed = []
 # Test constructors of the resolved run for the tests of this crate and of
 # other crates. Release builds leave it off.
@@ -73,7 +75,7 @@ schema = ["fallow-output/schema", "fallow-types/schema"]
 # The integration tests build their Git fixtures with `git_fixture`, which
 # only the `testing` feature exports. The entry has no version, so
 # `cargo publish` drops it from the published manifest.
-fallow-engine = { path = ".", features = ["testing"] }
+fallow-engine = { path = ".", default-features = false, features = ["testing"] }
 fallow-config = { workspace = true, features = ["schema", "testing"] }
 fallow-graph = { workspace = true, features = ["read-trace", "testing"] }
 criterion = { workspace = true }

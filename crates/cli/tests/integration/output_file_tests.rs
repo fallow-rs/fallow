@@ -538,7 +538,7 @@ fn report_from_a_saved_file_writes_a_separate_output_file() {
 
 /// `viz --out` through a project folder that is a symlink to a place outside
 /// the project is refused, and no map is written there.
-#[cfg(unix)]
+#[cfg(all(unix, feature = "viz"))]
 #[test]
 fn viz_out_through_a_project_link_is_refused() {
     let dir = tempfile::tempdir().expect("tempdir");

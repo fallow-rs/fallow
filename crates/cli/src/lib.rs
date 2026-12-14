@@ -121,6 +121,10 @@ mod type_aware_degrade;
 mod update_check;
 use fallow_engine::vital_signs;
 mod cli_telemetry;
+#[cfg(feature = "viz")]
+mod viz;
+#[cfg(not(feature = "viz"))]
+#[path = "viz/format.rs"]
 mod viz;
 mod watch;
 mod write_scope;
@@ -739,6 +743,7 @@ pub fn benchmark_watch_filter_initialization(
 
 /// Benchmark hook for the production Viz analysis, payload, and HTML
 /// rendering pipeline. This is not a supported API.
+#[cfg(feature = "viz")]
 #[doc(hidden)]
 pub fn benchmark_viz_html(root: &Path, threads: usize) -> (ExitCode, usize, usize, usize) {
     match viz::benchmark_viz_html(root, threads) {
@@ -1088,6 +1093,32 @@ mod tests {
     fn cli_definition_has_no_flag_collisions() {
         use clap::CommandFactory;
         Cli::command().debug_assert();
+    }
+
+    #[cfg(not(feature = "viz"))]
+    #[test]
+    fn viz_without_the_feature_rejects_a_valid_command() {
+        let mut cli = Cli::try_parse_from(["fallow", "viz", "--no-open", "--viz-format", "dot"])
+            .expect("viz arguments parse");
+        let inputs = run_inputs::command_run_inputs(&cli, fallow_config::EnvSnapshot::none());
+        let command = cli.command.take().expect("viz command");
+        let dispatch = DispatchContext {
+            cli: &cli,
+            root: Path::new("."),
+            output: fallow_config::OutputFormat::Human,
+            quiet: true,
+            fail_on_issues: false,
+            json_style: json_style::JsonStyle::default(),
+            threads: 1,
+            tolerance: regression::Tolerance::Absolute(0),
+            save_regression_file: None,
+            save_to_config: false,
+            run_inputs: inputs.as_ref(),
+        };
+        assert_eq!(
+            dispatch_subcommand(command, &dispatch),
+            exit_codes::exit_invalid_input()
+        );
     }
 
     #[test]
