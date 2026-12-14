@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 
 import {
   collectPossibleFollowUps,
+  findPossibleFollowUps,
   formatText,
   parseOptions,
   searchQuery,
@@ -71,6 +72,60 @@ test("invalid options give an error, not a gh call", () => {
     ok: true,
     data: { repo: "fallow-rs/fallow", since: undefined, limit: 100, format: "text" },
   });
+});
+
+test("findPossibleFollowUps parses markdown sections and ignores comments and code fences", () => {
+  const body = [
+    "## What",
+    "",
+    "- Fix a bug.",
+    "",
+    "## Possible follow-ups",
+    "",
+    "<!-- template hint -->",
+    "",
+    "- Cache the config",
+    "  across runs.",
+    "",
+    "### Ideas",
+    "",
+    "- Share the resolver.",
+    "",
+    "```md",
+    "- Not a follow-up.",
+    "```",
+    "",
+    "## Known limits",
+    "",
+    "- Intended behavior.",
+    "",
+    "**Possible follow-up:**",
+    "",
+    "- Add a flag.",
+  ].join("\n");
+  assert.deepEqual(findPossibleFollowUps(body), [
+    "- Cache the config across runs.",
+    "- Share the resolver.",
+    "- Add a flag.",
+  ]);
+  assert.deepEqual(findPossibleFollowUps("## What\n\n- Fix it."), []);
+  assert.deepEqual(findPossibleFollowUps(undefined), []);
+});
+
+test("findPossibleFollowUps excludes needed-work headings nested inside or enclosing it", () => {
+  const item = "- Fix the broken build.";
+  const excludedBodies = [
+    `## Possible follow-ups\n\n### Not in this change\n\n${item}`,
+    `## Possible follow-ups\n\n### Follow-ups\n\n${item}`,
+    `# Possible follow-ups\n\n- An idea.\n\n## Not in this change\n\n${item}`,
+    `## Not in this change\n\n### Possible follow-ups\n\n${item}`,
+  ];
+  for (const body of excludedBodies) {
+    assert.ok(!findPossibleFollowUps(body).includes(item), body);
+  }
+  const reopened =
+    "# Possible follow-ups\n\n## Not in this change\n\n- A (#1).\n\n## Ideas\n\n- B.";
+  assert.deepEqual(findPossibleFollowUps(reopened), ["- B."]);
 });
 
 test("the CLI exits 2 for an unknown option", () => {
