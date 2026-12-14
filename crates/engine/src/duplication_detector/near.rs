@@ -344,7 +344,7 @@ fn build_candidates<'a>(input: &'a NearDetectionInput<'a>) -> Vec<FunctionCandid
     });
     let build_config = CandidateBuildConfig {
         semantic: ResolvedNormalization::resolve(
-            DetectionMode::Semantic,
+            DetectionMode::Loose,
             &NormalizationConfig::default(),
         ),
         min_tokens: input.min_tokens,
@@ -731,7 +731,7 @@ pub(super) fn refresh_near_group_metrics(group: &mut CloneGroup) {
     }
 
     let semantic =
-        ResolvedNormalization::resolve(DetectionMode::Semantic, &NormalizationConfig::default());
+        ResolvedNormalization::resolve(DetectionMode::Loose, &NormalizationConfig::default());
     let token_sequences = group
         .instances
         .iter()
@@ -911,9 +911,9 @@ mod tests {
     fn tokenized(path: &str, source: &str, exact_semantic: bool) -> TokenizedFile {
         let file_tokens = tokenize_file(Path::new(path), source, false);
         let mode = if exact_semantic {
-            DetectionMode::Semantic
+            DetectionMode::Loose
         } else {
-            DetectionMode::Mild
+            DetectionMode::Exact
         };
         let normalization = ResolvedNormalization::resolve(mode, &NormalizationConfig::default());
         let hashed_tokens = normalize_and_hash_resolved(&file_tokens.tokens, normalization);

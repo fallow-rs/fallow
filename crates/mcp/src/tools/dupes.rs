@@ -279,7 +279,7 @@ mod tests {
         assert_eq!(options.analysis.changed_since.as_deref(), Some("main"));
         assert!(options.analysis.no_cache);
         assert_eq!(options.analysis.threads, Some(2));
-        assert!(matches!(options.mode, Some(DuplicationMode::Semantic)));
+        assert!(matches!(options.mode, Some(DuplicationMode::Loose)));
         assert_eq!(options.near, Some(true));
         assert_eq!(options.min_tokens, Some(12));
         assert_eq!(options.min_lines, Some(3));

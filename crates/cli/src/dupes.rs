@@ -15,19 +15,22 @@ use fallow_engine::workspace_scope::WorkspaceScope;
 
 #[derive(Clone, Copy, clap::ValueEnum)]
 pub enum DupesMode {
-    Strict,
-    Mild,
+    #[value(alias = "strict", alias = "mild")]
+    Exact,
+    Structural,
+    #[value(alias = "semantic")]
+    Loose,
+    #[value(hide = true)]
     Weak,
-    Semantic,
 }
 
 impl From<DupesMode> for fallow_config::DetectionMode {
     fn from(mode: DupesMode) -> Self {
         match mode {
-            DupesMode::Strict => Self::Strict,
-            DupesMode::Mild => Self::Mild,
+            DupesMode::Exact => Self::Exact,
+            DupesMode::Structural => Self::Structural,
+            DupesMode::Loose => Self::Loose,
             DupesMode::Weak => Self::Weak,
-            DupesMode::Semantic => Self::Semantic,
         }
     }
 }
@@ -35,10 +38,10 @@ impl From<DupesMode> for fallow_config::DetectionMode {
 impl From<fallow_config::DetectionMode> for DupesMode {
     fn from(mode: fallow_config::DetectionMode) -> Self {
         match mode {
-            fallow_config::DetectionMode::Strict => Self::Strict,
-            fallow_config::DetectionMode::Mild => Self::Mild,
+            fallow_config::DetectionMode::Exact => Self::Exact,
+            fallow_config::DetectionMode::Structural => Self::Structural,
+            fallow_config::DetectionMode::Loose => Self::Loose,
             fallow_config::DetectionMode::Weak => Self::Weak,
-            fallow_config::DetectionMode::Semantic => Self::Semantic,
         }
     }
 }
@@ -55,8 +58,7 @@ pub struct DupesOverrides {
     pub mode: Option<DupesMode>,
     /// Enable function-scoped near-miss clone detection.
     pub near: bool,
-    /// Failure threshold percentage. `None` falls back to config (where `0.0`
-    /// disables the gate).
+    /// Failure threshold percentage. `None` falls back to config.
     pub threshold: Option<f64>,
     /// Minimum token count. `None` falls back to config.
     pub min_tokens: Option<usize>,
@@ -256,12 +258,8 @@ fn build_dupes_config(
 
 /// Check whether duplication percentage exceeds the configured threshold.
 ///
-/// Returns `true` if the threshold is positive and the duplication percentage exceeds it.
-/// The duplication threshold rule, shared by the standalone exit path, the
-/// combined exit path and the `gate_outcomes` entry, so one comparison decides
-/// all three. A threshold of zero is the CLI's spelling of "no limit".
 pub fn exceeds_threshold(threshold: f64, duplication_percentage: f64) -> bool {
-    threshold > 0.0 && duplication_percentage > threshold
+    duplication_percentage > threshold
 }
 
 /// Result of executing duplication analysis without printing.
@@ -273,7 +271,7 @@ pub struct DupesResult {
     pub ignored_clone_groups: Vec<fallow_engine::duplicates::IgnoredCloneGroup>,
     pub config: ResolvedConfig,
     pub elapsed: Duration,
-    pub threshold: f64,
+    pub threshold: Option<f64>,
     /// Effective `minOccurrences` (CLI override merged with config). Used by
     /// the human-format note to display the value that was actually applied;
     /// `config.duplicates.min_occurrences` only carries the toml value.
@@ -499,9 +497,14 @@ fn execute_dupes_inner(
     // A global ref narrows detection itself, so the baseline sees the scoped
     // report and records the scope. The package map scopes only the report
     // below: the baseline compares the full report and nothing is hidden.
-    save_duplication_baseline(&report, &config, opts)?;
-    let baseline_staleness =
-        apply_duplication_baseline(&mut report, &config, opts, effective_changed_files)?;
+    save_duplication_baseline(&report, &config, &dupes_config, opts)?;
+    let baseline_staleness = apply_duplication_baseline(
+        &mut report,
+        &config,
+        &dupes_config,
+        opts,
+        effective_changed_files,
+    )?;
     filter_dupes_report(&mut report, opts, &config, &change_scope)?;
 
     let elapsed = start.elapsed();
@@ -535,6 +538,7 @@ fn execute_dupes_inner(
 fn save_duplication_baseline(
     report: &DuplicationReport,
     config: &ResolvedConfig,
+    detection: &fallow_config::DuplicatesConfig,
     opts: &DupesOptions<'_>,
 ) -> Result<(), ExitCode> {
     let Some(path) = opts.save_baseline_path else {
@@ -547,7 +551,7 @@ fn save_duplication_baseline(
     ) {
         return Err(emit_input_error(&refusal, opts.output));
     }
-    let json = serialize_duplication_baseline(report, config, opts.output)?;
+    let json = serialize_duplication_baseline(report, config, detection, opts.output)?;
     match fallow_engine::write_guard::replace_file(
         path,
         json.as_bytes(),
@@ -577,10 +581,11 @@ fn save_duplication_baseline(
 fn serialize_duplication_baseline(
     report: &DuplicationReport,
     config: &ResolvedConfig,
+    detection: &fallow_config::DuplicatesConfig,
     output: OutputFormat,
 ) -> Result<String, ExitCode> {
-    let baseline_data = DuplicationBaselineData::from_report(report, &config.root)
-        .with_production(config.production);
+    let baseline_data =
+        DuplicationBaselineData::from_report(report, detection).with_production(config.production);
     serde_json::to_string_pretty(&baseline_data).map_err(|e| {
         emit_input_error(
             &format!("failed to serialize duplication baseline: {e}"),
@@ -845,12 +850,14 @@ fn print_dupes_result_with_grouping(input: DupesResultGroupingInput<'_>) -> Exit
     }
 
     // Standalone and combined output share this gate so both enforce `--threshold` (#2009).
-    let threshold_exceeded =
-        exceeds_threshold(result.threshold, result.report.stats.duplication_percentage);
-    if threshold_exceeded {
+    let exceeded = result
+        .threshold
+        .filter(|&limit| exceeds_threshold(limit, result.report.stats.duplication_percentage));
+    let threshold_exceeded = exceeded.is_some();
+    if let Some(limit) = exceeded {
         eprintln!(
             "Duplication ({:.1}%) exceeds threshold ({:.1}%)",
-            result.report.stats.duplication_percentage, result.threshold
+            result.report.stats.duplication_percentage, limit
         );
     }
 
@@ -1259,7 +1266,7 @@ mod tests {
     #[test]
     fn top_with_group_by_is_refused_as_invalid_input() {
         let root = Path::new("/project");
-        let mut opts = default_opts_for_config(root, DupesMode::Mild);
+        let mut opts = default_opts_for_config(root, DupesMode::Exact);
         opts.top = Some(1);
         opts.group_by = Some(crate::GroupBy::Directory);
 
@@ -1286,15 +1293,15 @@ mod tests {
     #[test]
     fn either_flag_on_its_own_is_accepted() {
         let root = Path::new("/project");
-        let mut top_only = default_opts_for_config(root, DupesMode::Mild);
+        let mut top_only = default_opts_for_config(root, DupesMode::Exact);
         top_only.top = Some(1);
         assert!(validate_dupes_flag_combination(&top_only).is_ok());
 
-        let mut grouped_only = default_opts_for_config(root, DupesMode::Mild);
+        let mut grouped_only = default_opts_for_config(root, DupesMode::Exact);
         grouped_only.group_by = Some(crate::GroupBy::Directory);
         assert!(validate_dupes_flag_combination(&grouped_only).is_ok());
 
-        let neither = default_opts_for_config(root, DupesMode::Mild);
+        let neither = default_opts_for_config(root, DupesMode::Exact);
         assert!(validate_dupes_flag_combination(&neither).is_ok());
     }
 
@@ -1486,8 +1493,8 @@ mod tests {
     }
 
     #[test]
-    fn threshold_zero_never_fails() {
-        assert!(!exceeds_threshold(0.0, 100.0));
+    fn threshold_zero_rejects_positive_duplication() {
+        assert!(exceeds_threshold(0.0, 100.0));
     }
 
     #[test]
@@ -1698,10 +1705,10 @@ mod tests {
         let root = PathBuf::from("/project");
         let toml = DuplicatesConfig::default();
         for (cli_mode, expected) in [
-            (DupesMode::Strict, DetectionMode::Strict),
-            (DupesMode::Mild, DetectionMode::Mild),
+            (DupesMode::Exact, DetectionMode::Exact),
+            (DupesMode::Structural, DetectionMode::Structural),
             (DupesMode::Weak, DetectionMode::Weak),
-            (DupesMode::Semantic, DetectionMode::Semantic),
+            (DupesMode::Loose, DetectionMode::Loose),
         ] {
             let opts = default_opts_for_config(&root, cli_mode);
             let config = build_dupes_config(&opts, &toml);
@@ -1712,7 +1719,7 @@ mod tests {
     #[test]
     fn build_config_always_enabled() {
         let root = PathBuf::from("/project");
-        let opts = default_opts_for_config(&root, DupesMode::Mild);
+        let opts = default_opts_for_config(&root, DupesMode::Exact);
         let toml = DuplicatesConfig {
             enabled: false,
             ..DuplicatesConfig::default()
@@ -1724,7 +1731,7 @@ mod tests {
     #[test]
     fn build_config_merges_near_and_preserves_reviewed_clones() {
         let root = PathBuf::from("/project");
-        let opts = default_opts_for_config(&root, DupesMode::Mild);
+        let opts = default_opts_for_config(&root, DupesMode::Exact);
         let toml = DuplicatesConfig {
             near: true,
             ignored_clones: vec!["dup:12345678:2".to_string()],
@@ -1740,7 +1747,7 @@ mod tests {
     #[test]
     fn build_config_cross_language_cli_true_overrides_toml_false() {
         let root = PathBuf::from("/project");
-        let mut opts = default_opts_for_config(&root, DupesMode::Mild);
+        let mut opts = default_opts_for_config(&root, DupesMode::Exact);
         opts.overrides.cross_language = true;
         let toml = DuplicatesConfig::default(); // cross_language = false
         let config = build_dupes_config(&opts, &toml);
@@ -1750,7 +1757,7 @@ mod tests {
     #[test]
     fn build_config_cross_language_toml_true_with_cli_false() {
         let root = PathBuf::from("/project");
-        let opts = default_opts_for_config(&root, DupesMode::Mild); // cross_language = false
+        let opts = default_opts_for_config(&root, DupesMode::Exact); // cross_language = false
         let toml = DuplicatesConfig {
             cross_language: true,
             ..DuplicatesConfig::default()
@@ -1762,7 +1769,7 @@ mod tests {
     #[test]
     fn build_config_cross_language_both_false() {
         let root = PathBuf::from("/project");
-        let opts = default_opts_for_config(&root, DupesMode::Mild);
+        let opts = default_opts_for_config(&root, DupesMode::Exact);
         let toml = DuplicatesConfig::default();
         let config = build_dupes_config(&opts, &toml);
         assert!(!config.cross_language);
@@ -1771,7 +1778,7 @@ mod tests {
     #[test]
     fn build_config_inherits_ignore_from_toml() {
         let root = PathBuf::from("/project");
-        let opts = default_opts_for_config(&root, DupesMode::Mild);
+        let opts = default_opts_for_config(&root, DupesMode::Exact);
         let toml = DuplicatesConfig {
             ignore: vec!["**/*.generated.ts".to_string()],
             ..DuplicatesConfig::default()
@@ -1783,7 +1790,7 @@ mod tests {
     #[test]
     fn build_config_inherits_normalization_from_toml() {
         let root = PathBuf::from("/project");
-        let opts = default_opts_for_config(&root, DupesMode::Mild);
+        let opts = default_opts_for_config(&root, DupesMode::Exact);
         let toml = DuplicatesConfig {
             normalization: NormalizationConfig {
                 ignore_identifiers: Some(true),
@@ -1801,7 +1808,7 @@ mod tests {
     #[test]
     fn build_config_uses_cli_min_tokens_and_lines() {
         let root = PathBuf::from("/project");
-        let mut opts = default_opts_for_config(&root, DupesMode::Mild);
+        let mut opts = default_opts_for_config(&root, DupesMode::Exact);
         opts.overrides.min_tokens = Some(100);
         opts.overrides.min_lines = Some(10);
         let toml = DuplicatesConfig::default();
@@ -1813,17 +1820,17 @@ mod tests {
     #[test]
     fn build_config_uses_cli_threshold() {
         let root = PathBuf::from("/project");
-        let mut opts = default_opts_for_config(&root, DupesMode::Mild);
+        let mut opts = default_opts_for_config(&root, DupesMode::Exact);
         opts.overrides.threshold = Some(7.5);
         let toml = DuplicatesConfig::default();
         let config = build_dupes_config(&opts, &toml);
-        assert!((config.threshold - 7.5).abs() < f64::EPSILON);
+        assert!((config.threshold.unwrap() - 7.5).abs() < f64::EPSILON);
     }
 
     #[test]
     fn build_config_falls_back_to_toml_min_lines_when_cli_unset() {
         let root = PathBuf::from("/project");
-        let mut opts = default_opts_for_config(&root, DupesMode::Mild);
+        let mut opts = default_opts_for_config(&root, DupesMode::Exact);
         opts.overrides.min_lines = None;
         let toml = DuplicatesConfig {
             min_lines: 8,
@@ -1839,7 +1846,7 @@ mod tests {
     #[test]
     fn build_config_falls_back_to_toml_min_tokens_when_cli_unset() {
         let root = PathBuf::from("/project");
-        let mut opts = default_opts_for_config(&root, DupesMode::Mild);
+        let mut opts = default_opts_for_config(&root, DupesMode::Exact);
         opts.overrides.min_tokens = None;
         let toml = DuplicatesConfig {
             min_tokens: 200,
@@ -1855,15 +1862,15 @@ mod tests {
     #[test]
     fn build_config_falls_back_to_toml_threshold_when_cli_unset() {
         let root = PathBuf::from("/project");
-        let mut opts = default_opts_for_config(&root, DupesMode::Mild);
+        let mut opts = default_opts_for_config(&root, DupesMode::Exact);
         opts.overrides.threshold = None;
         let toml = DuplicatesConfig {
-            threshold: 12.5,
+            threshold: Some(12.5),
             ..DuplicatesConfig::default()
         };
         let config = build_dupes_config(&opts, &toml);
         assert!(
-            (config.threshold - 12.5).abs() < f64::EPSILON,
+            (config.threshold.unwrap() - 12.5).abs() < f64::EPSILON,
             "config threshold must win when --threshold is omitted"
         );
     }
@@ -1871,15 +1878,15 @@ mod tests {
     #[test]
     fn build_config_falls_back_to_toml_mode_when_cli_unset() {
         let root = PathBuf::from("/project");
-        let mut opts = default_opts_for_config(&root, DupesMode::Mild);
+        let mut opts = default_opts_for_config(&root, DupesMode::Exact);
         opts.overrides.mode = None;
         let toml = DuplicatesConfig {
-            mode: fallow_config::DetectionMode::Strict,
+            mode: fallow_config::DetectionMode::Exact,
             ..DuplicatesConfig::default()
         };
         let config = build_dupes_config(&opts, &toml);
         assert!(
-            matches!(config.mode, fallow_config::DetectionMode::Strict),
+            matches!(config.mode, fallow_config::DetectionMode::Exact),
             "config mode must win when --mode is omitted"
         );
     }
@@ -1887,7 +1894,7 @@ mod tests {
     #[test]
     fn build_config_cli_min_lines_overrides_toml() {
         let root = PathBuf::from("/project");
-        let mut opts = default_opts_for_config(&root, DupesMode::Mild);
+        let mut opts = default_opts_for_config(&root, DupesMode::Exact);
         opts.overrides.min_lines = Some(3);
         let toml = DuplicatesConfig {
             min_lines: 8,
@@ -1903,7 +1910,7 @@ mod tests {
     #[test]
     fn build_config_skip_local_or_merges_with_toml() {
         let root = PathBuf::from("/project");
-        let opts = default_opts_for_config(&root, DupesMode::Mild);
+        let opts = default_opts_for_config(&root, DupesMode::Exact);
         let toml = DuplicatesConfig {
             skip_local: true,
             ..DuplicatesConfig::default()
@@ -1919,7 +1926,7 @@ mod tests {
     fn build_config_ignore_imports_cli_none_defers_to_config_default_true() {
         // No CLI override: the config default (now true) flows through.
         let root = PathBuf::from("/project");
-        let opts = default_opts_for_config(&root, DupesMode::Mild);
+        let opts = default_opts_for_config(&root, DupesMode::Exact);
         let toml = DuplicatesConfig::default();
         let config = build_dupes_config(&opts, &toml);
         assert!(config.ignore_imports);
@@ -1929,7 +1936,7 @@ mod tests {
     fn build_config_ignore_imports_cli_opt_out_overrides_config_true() {
         // `--no-ignore-imports` (Some(false)) wins over a config `ignoreImports: true`.
         let root = PathBuf::from("/project");
-        let mut opts = default_opts_for_config(&root, DupesMode::Mild);
+        let mut opts = default_opts_for_config(&root, DupesMode::Exact);
         opts.overrides.ignore_imports = Some(false);
         let toml = DuplicatesConfig {
             ignore_imports: true,
@@ -1943,7 +1950,7 @@ mod tests {
     fn build_config_ignore_imports_cli_opt_in_overrides_config_false() {
         // `--ignore-imports` (Some(true)) wins over a config `ignoreImports: false`.
         let root = PathBuf::from("/project");
-        let mut opts = default_opts_for_config(&root, DupesMode::Mild);
+        let mut opts = default_opts_for_config(&root, DupesMode::Exact);
         opts.overrides.ignore_imports = Some(true);
         let toml = DuplicatesConfig {
             ignore_imports: false,
@@ -1956,13 +1963,13 @@ mod tests {
     #[test]
     fn build_config_ignore_symlinks_cli_overrides_config_both_ways() {
         let root = PathBuf::from("/project");
-        let mut opts = default_opts_for_config(&root, DupesMode::Mild);
+        let mut opts = default_opts_for_config(&root, DupesMode::Exact);
         let config_on = DuplicatesConfig {
             ignore_symlinks: true,
             ..DuplicatesConfig::default()
         };
         assert!(build_dupes_config(&opts, &config_on).ignore_symlinks);
-        assert!(!build_dupes_config(&opts, &DuplicatesConfig::default()).ignore_symlinks);
+        assert!(build_dupes_config(&opts, &DuplicatesConfig::default()).ignore_symlinks);
 
         opts.overrides.ignore_symlinks = Some(false);
         assert!(
@@ -1978,7 +1985,6 @@ mod tests {
 
     #[test]
     fn baseline_save_load_round_trip() {
-        let root = Path::new("/project");
         let group = make_group(
             vec![
                 instance("/project/src/a.ts", 1, 10),
@@ -1988,11 +1994,25 @@ mod tests {
             10,
         );
         let report = make_report(vec![group], 10, 1000);
-        let baseline = DuplicationBaselineData::from_report(&report, root);
+        let baseline = DuplicationBaselineData::from_report(
+            &report,
+            &fallow_config::DuplicatesConfig::default(),
+        );
 
         let json = serde_json::to_string_pretty(&baseline).unwrap();
         let loaded: DuplicationBaselineData = serde_json::from_str(&json).unwrap();
-        assert_eq!(loaded.clone_groups, baseline.clone_groups);
+        assert_eq!(loaded.entry_count(), 1);
+        let value: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(value["settings"]["mode"], "exact");
+        assert_eq!(
+            value["normalized_clone_fingerprints"][0]
+                .as_str()
+                .unwrap()
+                .len(),
+            "dup:0123456789abcdef:2".len()
+        );
+        assert!(value.get("clone_groups").is_none());
+        assert!(value.get("clone_fingerprints").is_none());
     }
 
     #[test]
@@ -2007,7 +2027,10 @@ mod tests {
             10,
         );
         let report = make_report(vec![group], 10, 1000);
-        let baseline = DuplicationBaselineData::from_report(&report, root);
+        let baseline = DuplicationBaselineData::from_report(
+            &report,
+            &fallow_config::DuplicatesConfig::default(),
+        );
 
         let filtered = filter_new_clone_groups(report, &baseline, root);
         assert!(filtered.clone_groups.is_empty());
@@ -2036,7 +2059,10 @@ mod tests {
         );
 
         let baseline_report = make_report(vec![old_group.clone()], 10, 1000);
-        let baseline = DuplicationBaselineData::from_report(&baseline_report, root);
+        let baseline = DuplicationBaselineData::from_report(
+            &baseline_report,
+            &fallow_config::DuplicatesConfig::default(),
+        );
 
         let report = make_report(vec![old_group, new_group], 10, 1000);
         let filtered = filter_new_clone_groups(report, &baseline, root);
@@ -2376,36 +2402,6 @@ mod tests {
     }
 
     #[test]
-    fn baseline_empty_json_object_uses_defaults() {
-        let result = serde_json::from_str::<DuplicationBaselineData>(r#"{"clone_groups": []}"#);
-        assert!(result.is_ok());
-        let baseline = result.unwrap();
-        assert!(baseline.clone_groups.is_empty());
-        assert!(baseline.clone_fingerprints.is_empty());
-        assert_eq!(baseline.entry_count(), 0);
-    }
-
-    #[test]
-    fn baseline_entry_count_prefers_fingerprints() {
-        let root = Path::new("/project");
-        let report = make_report(
-            vec![make_group(
-                vec![
-                    instance("/project/src/a.ts", 1, 10),
-                    instance("/project/src/b.ts", 1, 10),
-                ],
-                50,
-                10,
-            )],
-            10,
-            1000,
-        );
-        let baseline = DuplicationBaselineData::from_report(&report, root);
-        assert_eq!(baseline.clone_fingerprints.len(), 1);
-        assert_eq!(baseline.entry_count(), 1);
-    }
-
-    #[test]
     fn families_rebuilt_after_baseline_filter() {
         let root = Path::new("/project");
         let group1 = make_group(
@@ -2426,7 +2422,10 @@ mod tests {
         );
 
         let baseline_report = make_report(vec![group1.clone()], 10, 1000);
-        let baseline = DuplicationBaselineData::from_report(&baseline_report, root);
+        let baseline = DuplicationBaselineData::from_report(
+            &baseline_report,
+            &fallow_config::DuplicatesConfig::default(),
+        );
 
         let report = make_report(vec![group1, group2], 10, 1000);
         let filtered = filter_new_clone_groups(report, &baseline, root);

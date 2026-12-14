@@ -346,7 +346,7 @@ fn dead_code_prune_refuses_another_kind() {
     ])]);
     let content = serde_json::to_string(&DuplicationBaselineData::from_report(
         &report,
-        Path::new(ROOT),
+        &fallow_config::DuplicatesConfig::default(),
     ))
     .unwrap();
     assert_eq!(
@@ -378,28 +378,27 @@ fn three_clone_groups() -> Vec<crate::duplicates::CloneGroup> {
 fn dupes_prune_removes_whole_rows() {
     let root = Path::new(ROOT);
     let saved = make_duplication_report(three_clone_groups());
-    let content =
-        serde_json::to_string_pretty(&DuplicationBaselineData::from_report(&saved, root)).unwrap();
+    let content = serde_json::to_string_pretty(&DuplicationBaselineData::from_report(
+        &saved,
+        &fallow_config::DuplicatesConfig::default(),
+    ))
+    .unwrap();
     let mut groups = three_clone_groups();
     groups.remove(1);
     let current = make_duplication_report(groups);
 
-    let pruned = prune_dupes_baseline(&content, &current, false).unwrap();
+    let pruned = prune_dupes_baseline(
+        &content,
+        &current,
+        &fallow_config::DuplicatesConfig::default(),
+        false,
+    )
+    .unwrap();
     assert_eq!(pruned.removed.len(), 1);
     assert_eq!((pruned.entries_before, pruned.entries_after), (3, 2));
     let rewritten: DuplicationBaselineData =
         serde_json::from_str(&pruned.content.expect("rows were removed")).unwrap();
     assert_eq!(rewritten.normalized_clone_fingerprints.len(), 2);
-    assert_eq!(rewritten.clone_fingerprints.len(), 2);
-    assert_eq!(rewritten.clone_groups.len(), 2);
-    assert!(
-        rewritten
-            .clone_groups
-            .iter()
-            .all(|key| !key.contains("src/c.ts")),
-        "{:?}",
-        rewritten.clone_groups
-    );
     assert!(
         filter_new_clone_groups(current, &rewritten, root)
             .clone_groups
@@ -412,10 +411,16 @@ fn dupes_prune_leaves_a_fresh_save_unchanged() {
     let report = make_duplication_report(three_clone_groups());
     let content = serde_json::to_string(&DuplicationBaselineData::from_report(
         &report,
-        Path::new(ROOT),
+        &fallow_config::DuplicatesConfig::default(),
     ))
     .unwrap();
-    let pruned = prune_dupes_baseline(&content, &report, false).unwrap();
+    let pruned = prune_dupes_baseline(
+        &content,
+        &report,
+        &fallow_config::DuplicatesConfig::default(),
+        false,
+    )
+    .unwrap();
     assert!(pruned.removed.is_empty());
     assert_eq!(pruned.content, None);
 }
@@ -425,7 +430,12 @@ fn dupes_prune_refuses_shared_clone_keys() {
     let content =
         r#"{"kind":"dupes","normalized_clone_fingerprints":["dup:c77b3abb6f87acd9-r1:2"]}"#;
     assert_eq!(
-        prune_dupes_baseline(content, &make_duplication_report(Vec::new()), false),
+        prune_dupes_baseline(
+            content,
+            &make_duplication_report(Vec::new()),
+            &fallow_config::DuplicatesConfig::default(),
+            false
+        ),
         Err(BaselinePruneRefusal::SharedCloneKeys)
     );
 }

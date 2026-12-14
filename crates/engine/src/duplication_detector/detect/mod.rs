@@ -301,6 +301,7 @@ impl CloneDetector {
 
         DuplicationReport {
             clone_groups,
+            near_clone_groups: Vec::new(),
             clone_families: vec![], // Populated by the caller after suppression filtering
             mirrored_directories: vec![],
             range_marker_problems: Vec::new(),
@@ -506,6 +507,7 @@ fn trace_clone_detection_complete(
 const fn empty_report(totals: CorpusTotals) -> DuplicationReport {
     DuplicationReport {
         clone_groups: Vec::new(),
+        near_clone_groups: Vec::new(),
         clone_families: Vec::new(),
         mirrored_directories: Vec::new(),
         range_marker_problems: Vec::new(),

@@ -153,29 +153,14 @@ fn health_baseline(report: &Value) -> String {
 /// The location key of each clone group: `path:start-end` per instance,
 /// sorted and joined with `|`.
 fn dupes_baseline(report: &Value) -> String {
-    let keys: Vec<String> = report["clone_groups"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .map(|group| {
-            let mut parts: Vec<String> = group["instances"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|instance| {
-                    format!(
-                        "{}:{}-{}",
-                        instance["file"].as_str().unwrap(),
-                        instance["start_line"],
-                        instance["end_line"]
-                    )
-                })
-                .collect();
-            parts.sort();
-            parts.join("|")
-        })
-        .collect();
-    serde_json::json!({ "clone_groups": keys }).to_string()
+    let report = serde_json::from_value(report.clone()).expect("read clone groups");
+    serde_json::to_string(
+        &fallow_engine::baseline::DuplicationBaselineData::from_report(
+            &report,
+            &fallow_config::DuplicatesConfig::default(),
+        ),
+    )
+    .unwrap()
 }
 
 fn assert_config_source(staleness: &Value, matched: u64) {

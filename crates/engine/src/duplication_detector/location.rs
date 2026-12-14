@@ -10,6 +10,18 @@ use rustc_hash::FxHashMap;
 
 use crate::duplicates::DuplicationReport;
 
+pub(super) fn add_test_patterns(builder: &mut GlobSetBuilder, config: &DuplicatesConfig) {
+    let mut add = |pattern: &str| {
+        if let Ok(glob) = fallow_config::compile_path_glob(pattern) {
+            builder.add(glob);
+        }
+    };
+    crate::core_backend::test_file_patterns().for_each(&mut add);
+    for pattern in &config.tests.patterns {
+        add(pattern);
+    }
+}
+
 /// Decides which files are test files: the built-in test patterns and the
 /// `duplicates.tests.patterns` globs.
 struct TestFileMatcher<'a> {
@@ -20,19 +32,7 @@ struct TestFileMatcher<'a> {
 impl<'a> TestFileMatcher<'a> {
     fn new(root: &'a Path, config: &DuplicatesConfig) -> Self {
         let mut builder = GlobSetBuilder::new();
-        // Config load validates the user patterns, and a unit test of
-        // fallow-core compiles each built-in pattern.
-        let mut add = |pattern: &str| {
-            if let Ok(glob) = fallow_config::compile_path_glob(pattern) {
-                builder.add(glob);
-            }
-        };
-        crate::core_backend::test_file_patterns().for_each(&mut add);
-        config
-            .tests
-            .patterns
-            .iter()
-            .for_each(|pattern| add(pattern));
+        add_test_patterns(&mut builder, config);
         Self {
             root,
             globs: builder.build().unwrap_or_else(|_| GlobSet::empty()),

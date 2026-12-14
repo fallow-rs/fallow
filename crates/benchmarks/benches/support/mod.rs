@@ -223,7 +223,7 @@ pub fn create_warm_hash_workspace_project() -> ExtractCacheInput {
 
 pub fn run_programmatic_combined_session(input: &CommandInput) {
     let duplication = DuplicationOptions {
-        mode: Some(DuplicationMode::Mild),
+        mode: Some(DuplicationMode::Exact),
         min_tokens: Some(35),
         min_lines: Some(5),
         min_occurrences: Some(2),

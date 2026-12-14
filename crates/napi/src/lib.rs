@@ -363,14 +363,22 @@ fn parse_duplication_mode(value: Option<String>) -> napi::Result<Option<api::Dup
         return Ok(None);
     };
     match normalize_enum_literal(&value).as_str() {
-        "strict" => Ok(Some(api::DuplicationMode::Strict)),
-        "mild" => Ok(Some(api::DuplicationMode::Mild)),
+        "exact" | "strict" | "mild" => Ok(Some(api::DuplicationMode::Exact)),
+        "structural" => Ok(Some(api::DuplicationMode::Structural)),
         "weak" => Ok(Some(api::DuplicationMode::Weak)),
-        "semantic" => Ok(Some(api::DuplicationMode::Semantic)),
+        "loose" | "semantic" => Ok(Some(api::DuplicationMode::Loose)),
         _ => Err(invalid_enum_value(
             "mode",
             &value,
-            &["strict", "mild", "weak", "semantic"],
+            &[
+                "exact",
+                "structural",
+                "loose",
+                "strict",
+                "mild",
+                "weak",
+                "semantic",
+            ],
         )),
     }
 }
@@ -1194,7 +1202,7 @@ mod tests {
         assert_eq!(error.status, Status::InvalidArg);
         assert_eq!(
             error.reason,
-            "invalid `mode` value `strictest`; expected one of: strict, mild, weak, semantic"
+            "invalid `mode` value `strictest`; expected one of: exact, structural, loose, strict, mild, weak, semantic"
         );
     }
 
@@ -1289,7 +1297,7 @@ mod tests {
         })
         .expect("options should map");
 
-        assert!(matches!(options.mode, Some(api::DuplicationMode::Semantic)));
+        assert!(matches!(options.mode, Some(api::DuplicationMode::Loose)));
         assert_eq!(options.near, Some(true));
         assert_eq!(options.min_tokens, Some(30));
         assert_eq!(options.min_lines, Some(4));
@@ -1518,7 +1526,8 @@ mod tests {
         let real = vec!["src/a.ts".to_owned(), "src/b.ts".to_owned()];
         let linked = vec!["src/link.ts".to_owned(), "src/real.ts".to_owned()];
 
-        assert_eq!(clone_files(None), vec![real.clone(), linked]);
+        assert_eq!(clone_files(None), vec![real.clone()]);
+        assert_eq!(clone_files(Some(false)), vec![real.clone(), linked]);
         assert_eq!(clone_files(Some(true)), vec![real]);
     }
 

@@ -123,7 +123,7 @@ fn duplicate_code_semantic_mode_detects_type2_clones() {
     let dupes_config = fallow_config::DuplicatesConfig {
         min_tokens: 20,
         min_lines: 3,
-        mode: fallow_config::DetectionMode::Semantic,
+        mode: fallow_config::DetectionMode::Loose,
         ..fallow_config::DuplicatesConfig::default()
     };
 

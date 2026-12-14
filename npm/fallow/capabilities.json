@@ -2255,10 +2255,10 @@
       "required": false,
       "description": "Override duplication detection mode in combined mode",
       "possible_values": [
-        "strict",
-        "mild",
-        "weak",
-        "semantic"
+        "exact",
+        "structural",
+        "loose",
+        "weak"
       ],
       "command_support": {
         "default": {
@@ -4558,12 +4558,12 @@
           "name": "--mode",
           "type": "string",
           "required": false,
-          "description": "Detection mode: `strict`, `mild`, `weak`, or `semantic`. Defaults to the config file value, or `mild` if unset",
+          "description": "Match exact tokens (default), local renames (structural) or all names and literals (loose). The v3 aliases strict, mild, weak and semantic are deprecated",
           "possible_values": [
-            "strict",
-            "mild",
-            "weak",
-            "semantic"
+            "exact",
+            "structural",
+            "loose",
+            "weak"
           ]
         },
         {
@@ -4638,7 +4638,7 @@
           "name": "--ignore-symlinks",
           "type": "bool",
           "required": false,
-          "description": "Exclude clone instances whose path is a symlink or inside a symlinked directory. Clone groups with fewer than two remaining instances are omitted; without this flag, JSON output marks them with `is_symlink: true`",
+          "description": "Exclude files and directories reached through symlinks (default). Use --no-ignore-symlinks to include them with is_symlink set to true",
           "possible_values": [
             "true",
             "false"
@@ -4674,14 +4674,14 @@
           "name": "--trace",
           "type": "string",
           "required": false,
-          "description": "Trace clone groups at a file location (`FILE:LINE`, such as `src/utils.ts:42`) or by handle (`dup:<fingerprint>`, such as `dup:f42424e8`)",
-          "long_description": "Trace clone groups at a file location (`FILE:LINE`, such as `src/utils.ts:42`) or by handle (`dup:<fingerprint>`, such as `dup:f42424e8`).\n\nThe trace of each group adds an extract-function suggestion and the estimated savings. A proposed function name is added when fallow can derive one."
+          "description": "Trace clone groups at a file location (`FILE:LINE`, such as `src/utils.ts:42`) or by handle (`dup:<fingerprint>`, such as `dup:ebed5872f42424e8`)",
+          "long_description": "Trace clone groups at a file location (`FILE:LINE`, such as `src/utils.ts:42`) or by handle (`dup:<fingerprint>`, such as `dup:ebed5872f42424e8`).\n\nThe trace of each group adds an extract-function suggestion and the estimated savings. A proposed function name is added when fallow can derive one."
         },
         {
           "name": "--threshold",
           "type": "string",
           "required": false,
-          "description": "Fail if duplication exceeds this percentage. `0` disables the gate (use `--fail-on-issues` to fail on any clone group). Defaults to the config file value, or `0` if unset"
+          "description": "Fail if duplication exceeds this percentage. Zero permits no duplication. The gate is off when neither the command nor the config sets a limit"
         },
         {
           "name": "path",
@@ -5749,7 +5749,7 @@
     },
     {
       "name": "migrate",
-      "description": "Migrate a knip, jscpd, or stylelint config file to fallow",
+      "description": "Migrate a v3 Fallow, knip, jscpd, or stylelint config file",
       "flags": [
         {
           "name": "--toml",

@@ -746,7 +746,7 @@ fn prune_refuses_a_dupes_baseline_without_a_production_record() {
     let path = save(&dir, "dupes", &[]);
     let before = std::fs::read_to_string(&path).unwrap();
     assert!(
-        before.contains("a.stories.js"),
+        before.contains("dup:"),
         "the fixture needs a clone group: {before}"
     );
 

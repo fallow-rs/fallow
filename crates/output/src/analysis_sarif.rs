@@ -912,6 +912,7 @@ mod tests {
                 similarity: None,
                 location: fallow_types::duplicates::CloneLocation::Source,
             }],
+            near_clone_groups: Vec::new(),
             clone_families: Vec::new(),
             mirrored_directories: Vec::new(),
             range_marker_problems: Vec::new(),

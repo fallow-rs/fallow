@@ -94,7 +94,9 @@ fn dupes_near_reports_gapped_function_similarity() {
         &[
             "--near",
             "--min-tokens",
-            "20",
+            "130",
+            "--threshold",
+            "0",
             "--min-lines",
             "3",
             "--format",
@@ -105,7 +107,11 @@ fn dupes_near_reports_gapped_function_similarity() {
     );
     let json = parse_json(&output);
 
-    assert!(json["clone_groups"].as_array().is_some_and(|groups| {
+    assert_eq!(output.code, 0, "{}", output.stderr);
+    assert_eq!(json["clone_groups"], serde_json::json!([]));
+    assert_eq!(json["stats"]["clone_groups"], 0);
+    assert_eq!(json["stats"]["duplication_percentage"], 0.0);
+    assert!(json["near_clone_groups"].as_array().is_some_and(|groups| {
         groups
             .iter()
             .any(|group| group["similarity"].as_f64().is_some())
@@ -1325,6 +1331,33 @@ fn dupes_human_output_snapshot() {
     insta::assert_snapshot!("dupes_human_output", redacted);
 }
 
+#[test]
+fn dupes_rejects_incompatible_detection_settings_before_comparison() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("dupes.json");
+    let path = path.to_str().unwrap();
+    let save = run_fallow(
+        "dupes",
+        "duplicate-code",
+        &["--mode", "weak", "--save-baseline", path, "--quiet"],
+    );
+    assert_eq!(save.code, 0, "{}", save.stderr);
+    let saved: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    assert_eq!(saved["settings"]["mode"], "exact");
+    assert_eq!(
+        saved["settings"]["normalization"]["ignoreStringValues"],
+        true
+    );
+    let compare = run_fallow("dupes", "duplicate-code", &["--baseline", path, "--quiet"]);
+    assert_eq!(compare.code, 2);
+    assert!(
+        compare.stderr.contains("settings mismatch"),
+        "{}",
+        compare.stderr
+    );
+}
+
 /// Standalone `fallow dupes` must include React Router's `.client` / `.server`
 /// folders in its file walk. The threshold is dropped to the minimum so the
 /// small fixture files survive dupes' token / line filters and surface in
@@ -1839,34 +1872,40 @@ fn dupes_marks_symlinked_instances_and_ignore_symlinks_omits_them() {
     ];
     let json_args = ["--format", "json", "--quiet"];
 
-    let default = parse_json(&run_fallow_in_root("dupes", dir.path(), &json_args));
+    let include_links = |format: &str| {
+        run_fallow_in_root(
+            "dupes",
+            dir.path(),
+            &["--format", format, "--quiet", "--no-ignore-symlinks"],
+        )
+    };
+    let included = parse_json(&include_links("json"));
     assert_eq!(
-        clone_group_files(&default),
+        clone_group_files(&included),
         vec![real.clone(), linked.clone()]
     );
-    let real_instance = &default["clone_groups"][0]["instances"][0];
+    let real_instance = &included["clone_groups"][0]["instances"][0];
     assert!(
         real_instance.get("is_symlink").is_none(),
         "is_symlink is omitted for a real file: {real_instance}"
     );
     assert_eq!(
-        clone_family_symlink_files(&default),
+        clone_family_symlink_files(&included),
         vec!["src/link.ts".to_owned()],
         "clone families carry the symlink mark"
     );
     assert_eq!(
-        default["stats"]["total_files"], 4,
+        included["stats"]["total_files"], 4,
         "discovery does not walk the linked_src directory symlink"
     );
 
-    let sarif = run_fallow_in_root("dupes", dir.path(), &["--format", "sarif", "--quiet"]);
+    let sarif = include_links("sarif");
     assert!(
         sarif.stdout.contains("\"uri\": \"src/link.ts\"") && !sarif.stdout.contains("linked_src/"),
         "SARIF reports the symlinked instance as a location: {}",
         sarif.stdout
     );
-    let codeclimate =
-        run_fallow_in_root("dupes", dir.path(), &["--format", "codeclimate", "--quiet"]);
+    let codeclimate = include_links("codeclimate");
     assert!(
         codeclimate.stdout.contains("\"path\": \"src/link.ts\"")
             && !codeclimate.stdout.contains("linked_src/"),
@@ -1874,7 +1913,7 @@ fn dupes_marks_symlinked_instances_and_ignore_symlinks_omits_them() {
         codeclimate.stdout
     );
 
-    let human = run_fallow_in_root("dupes", dir.path(), &["--quiet"]);
+    let human = run_fallow_in_root("dupes", dir.path(), &["--quiet", "--no-ignore-symlinks"]);
     assert!(
         human
             .stdout
@@ -1884,7 +1923,7 @@ fn dupes_marks_symlinked_instances_and_ignore_symlinks_omits_them() {
         "human output marks the symlinked instance: {}",
         human.stdout
     );
-    let compact = run_fallow_in_root("dupes", dir.path(), &["--format", "compact", "--quiet"]);
+    let compact = include_links("compact");
     assert!(
         compact
             .stdout
@@ -1895,9 +1934,7 @@ fn dupes_marks_symlinked_instances_and_ignore_symlinks_omits_them() {
         compact.stdout
     );
 
-    let mut ignore_args = json_args.to_vec();
-    ignore_args.push("--ignore-symlinks");
-    let ignored = parse_json(&run_fallow_in_root("dupes", dir.path(), &ignore_args));
+    let ignored = parse_json(&run_fallow_in_root("dupes", dir.path(), &json_args));
     assert_eq!(clone_group_files(&ignored), vec![real.clone()]);
     assert!(clone_family_symlink_files(&ignored).is_empty());
     assert_eq!(
@@ -1926,9 +1963,7 @@ fn dupes_marks_symlinked_instances_and_ignore_symlinks_omits_them() {
     let from_config = parse_json(&run_fallow_in_root("dupes", dir.path(), &json_args));
     assert_eq!(clone_group_files(&from_config), vec![real.clone()]);
 
-    let mut opt_out_args = json_args.to_vec();
-    opt_out_args.push("--no-ignore-symlinks");
-    let opted_out = parse_json(&run_fallow_in_root("dupes", dir.path(), &opt_out_args));
+    let opted_out = parse_json(&include_links("json"));
     assert_eq!(clone_group_files(&opted_out), vec![real, linked]);
 }
 

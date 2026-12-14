@@ -43,7 +43,7 @@ impl DuplicatesConfig {
             min_tokens: inputs.min_tokens.unwrap_or(self.min_tokens),
             min_lines: inputs.min_lines.unwrap_or(self.min_lines),
             min_occurrences: inputs.min_occurrences.unwrap_or(self.min_occurrences),
-            threshold: inputs.threshold.unwrap_or(self.threshold),
+            threshold: inputs.threshold.or(self.threshold),
             skip_local: inputs.skip_local.unwrap_or(self.skip_local),
             cross_language: inputs.cross_language.unwrap_or(self.cross_language),
             ignore_imports: inputs.ignore_imports.unwrap_or(self.ignore_imports),

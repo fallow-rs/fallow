@@ -70,8 +70,7 @@ impl BaselineGrowth {
 ///   unambiguous translation (a key with a line, a bare package name, a key
 ///   that lacks a part of the canonical key) is compared by its entry count.
 ///   Two legacy files compare as key sets.
-/// - `dupes`: the content fingerprints of the clone groups. A base file saved
-///   before fingerprints existed is compared by its `clone_groups` keys.
+/// - `dupes`: the normalized content fingerprints of the clone groups.
 /// - `health`: the legacy `findings` keys, the finding counts per file and
 ///   category (a higher count is growth), the runtime-coverage finding IDs and
 ///   the refactoring target keys. When both files carry per-function counts,
@@ -104,12 +103,7 @@ pub fn baseline_growth(kind: BaselineKind, base: &Value, head: &Value) -> Baseli
             }
         }
         BaselineKind::Dupes => {
-            let category = if base.contains_key(DUPES_FINGERPRINTS) {
-                DUPES_FINGERPRINTS
-            } else {
-                DUPES_LEGACY_GROUPS
-            };
-            add_new_keys(&mut grown, category, base, head);
+            add_new_keys(&mut grown, DUPES_FINGERPRINTS, base, head);
         }
         BaselineKind::Health => {
             for category in HEALTH_KEY_CATEGORIES {
@@ -156,7 +150,6 @@ pub fn baseline_growth_note(
 
 const DEAD_CODE_IDENTITY: &str = "identity";
 const DUPES_FINGERPRINTS: &str = "normalized_clone_fingerprints";
-const DUPES_LEGACY_GROUPS: &str = "clone_groups";
 const HEALTH_KEY_CATEGORIES: [&str; 3] = ["findings", "runtime_coverage_findings", "target_keys"];
 const HEALTH_FILE_COUNTS: &str = "finding_counts";
 const HEALTH_IDENTITY_COUNTS: &str = "identity_finding_counts";
@@ -881,13 +874,13 @@ mod tests {
     }
 
     #[test]
-    fn a_legacy_dupes_base_is_compared_by_clone_group_keys() {
+    fn a_legacy_dupes_base_cannot_hide_new_fingerprints() {
         let base = json!({ "clone_groups": ["a.ts:1-9|b.ts:1-9"] });
         let head = json!({
             "clone_groups": ["a.ts:1-9|b.ts:1-9"],
             "normalized_clone_fingerprints": ["n1"],
         });
-        assert!(baseline_growth(BaselineKind::Dupes, &base, &head).is_empty());
+        assert!(!baseline_growth(BaselineKind::Dupes, &base, &head).is_empty());
     }
 
     #[test]

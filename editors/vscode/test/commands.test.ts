@@ -251,6 +251,7 @@ const emptyCheck = {
 
 const emptyDupes = {
   clone_groups: [],
+  near_clone_groups: [],
   clone_families: [],
   stats: {
     total_files: 1,

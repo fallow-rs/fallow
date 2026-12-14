@@ -45,7 +45,8 @@ pub fn is_saved_baseline(json: &str) -> bool {
                         .all(|key| key == "scope_reasons" || declared.contains(&key.as_str()))
             };
             loads_as(BaselineKind::DeadCode)
-                || (only_keys_of(DuplicationBaselineData::DECLARED_KEYS)
+                || (object.contains_key("normalized_clone_fingerprints")
+                    && only_keys_of(DuplicationBaselineData::DECLARED_KEYS)
                     && loads_as(BaselineKind::Dupes))
                 || (only_keys_of(HealthBaselineData::DECLARED_KEYS)
                     && loads_as(BaselineKind::Health))
@@ -66,7 +67,7 @@ mod tests {
         .expect("baseline serializes");
         let dupes = serde_json::to_string(&DuplicationBaselineData {
             kind: Some(BaselineKind::Dupes),
-            clone_groups: vec!["src/a.ts:1-10".to_owned()],
+            normalized_clone_fingerprints: vec!["dup:0123456789abcdef:2".to_owned()],
             ..DuplicationBaselineData::default()
         })
         .expect("baseline serializes");
@@ -80,7 +81,7 @@ mod tests {
             dead_code.as_str(),
             dupes.as_str(),
             health.as_str(),
-            r#"{"clone_groups":[]}"#,
+            r#"{"normalized_clone_fingerprints":[]}"#,
             r#"{"findings":["src/a.ts:run:1"],"target_keys":[]}"#,
         ] {
             assert!(is_saved_baseline(saved), "{saved}");
@@ -91,6 +92,7 @@ mod tests {
             r#"{"findings":5}"#,
             r#"{"kind":"health","findings":5}"#,
             r#"{"kind":"security"}"#,
+            r#"{"settings":null}"#,
             r#"{"kind":7,"clone_groups":[]}"#,
             "{}",
             "[]",

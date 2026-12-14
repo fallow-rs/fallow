@@ -650,7 +650,11 @@ mod tests {
             r#"{"kind":"dupes","clone_groups":[]}"#,
         )
         .unwrap();
-        std::fs::write(cwd.join("old.json"), r#"{"clone_groups":[]}"#).unwrap();
+        std::fs::write(
+            cwd.join("old.json"),
+            r#"{"normalized_clone_fingerprints":[]}"#,
+        )
+        .unwrap();
         std::fs::write(
             cwd.join("regression.json"),
             r#"{"schema_version":1,"fallow_version":"3.0.0","timestamp":"2026-01-01T00:00:00Z","check":{}}"#,

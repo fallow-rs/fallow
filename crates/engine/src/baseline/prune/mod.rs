@@ -374,6 +374,7 @@ pub fn prune_dead_code_baseline(
 pub fn prune_dupes_baseline(
     content: &str,
     report: &DuplicationReport,
+    config: &fallow_config::DuplicatesConfig,
     production: bool,
 ) -> Result<BaselinePrune, BaselinePruneRefusal> {
     let mut baseline: DuplicationBaselineData =
@@ -381,19 +382,10 @@ pub fn prune_dupes_baseline(
     if baseline.has_unparsed_collision_keys() {
         return Err(BaselinePruneRefusal::SharedCloneKeys);
     }
+    baseline
+        .check_settings(config)
+        .map_err(BaselinePruneRefusal::Parse)?;
     let entries_before = baseline.entry_count();
-    if baseline.normalized_clone_fingerprints.is_empty() {
-        if entries_before == 0 {
-            return Ok(BaselinePrune {
-                entries_before,
-                entries_after: 0,
-                removed: Vec::new(),
-                tightened: Vec::new(),
-                content: None,
-            });
-        }
-        return Err(BaselinePruneRefusal::LegacyKeys);
-    }
     check_saved_mode(
         content,
         entries_before,
@@ -439,16 +431,7 @@ pub fn prune_dupes_baseline(
         });
     }
 
-    let rows = keep.len();
     retain_rows(&mut baseline.normalized_clone_fingerprints, &keep);
-    // A hand-edited file can break the row alignment. Older binaries read the
-    // older arrays only, so leave a misaligned array as it is.
-    if baseline.clone_groups.len() == rows {
-        retain_rows(&mut baseline.clone_groups, &keep);
-    }
-    if baseline.clone_fingerprints.len() == rows {
-        retain_rows(&mut baseline.clone_fingerprints, &keep);
-    }
     baseline.kind = Some(BaselineKind::Dupes);
     Ok(BaselinePrune {
         entries_before,

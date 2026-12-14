@@ -316,6 +316,7 @@ describe("buildParamsFromCli", () => {
   it("propagates duplication stats from the dupes result so the tooltip matches the status bar text", () => {
     const dupes: FallowDupesResult = {
       clone_groups: [],
+      near_clone_groups: [],
       clone_families: [],
       stats: {
         total_files: 10,

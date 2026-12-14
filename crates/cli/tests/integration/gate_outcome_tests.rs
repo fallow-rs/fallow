@@ -305,7 +305,7 @@ fn bare_fallow_names_the_writer_of_each_foreign_baseline() {
 }
 
 /// A baseline the previous release saved carries no `kind`, so the keys decide,
-/// and all three commands must read their own exactly as they do today.
+/// and health and dead-code can still read their own formats.
 #[test]
 fn a_baseline_saved_before_the_kind_member_still_loads_on_its_own_command() {
     let project = cloned_project();
@@ -313,10 +313,6 @@ fn a_baseline_saved_before_the_kind_member_still_loads_on_its_own_command() {
         (
             "dead-code",
             r#"{"unused_files":[],"unused_exports":[],"unused_types":[],"unused_dependencies":[],"unused_dev_dependencies":[]}"#,
-        ),
-        (
-            "dupes",
-            r#"{"clone_groups":[],"clone_fingerprints":[],"normalized_clone_fingerprints":[]}"#,
         ),
         (
             "health",

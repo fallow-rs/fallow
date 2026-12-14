@@ -196,7 +196,7 @@ Annotations appear as inline warnings on the PR diff. They work with all command
 
 ```yaml
 - name: Duplication check
-  run: npx fallow dupes --format json --quiet --threshold 5 --mode mild
+  run: npx fallow dupes --format json --quiet --threshold 5 --mode exact
 ```
 
 Fails if overall duplication exceeds 5%.
@@ -501,10 +501,9 @@ fallow dupes --format json --quiet
 
 | jscpd | fallow |
 |-------|--------|
-| Default (exact tokens) | `strict` |
-| n/a | `mild` (fallow default, syntax normalized) |
-| n/a | `weak` (literal normalization) |
-| n/a | `semantic` (variable rename detection) |
+| Default (exact tokens) | `exact` (default) |
+| n/a | `structural` (local renames) |
+| n/a | `loose` (all names and literals) |
 
 ---
 

@@ -409,8 +409,11 @@ Ties use ascending project-relative path, line, column, then function name, so
 discovery order and checkout location do not change which tied finding `--top`
 selects.
 
-Ordinary `dup:<8hex>` handles and widened `dup:<16hex>` handles retain their
-content identity. Groups sharing the full content hash use report-scoped
+Each group uses the full `dup:<16hex>` handle. To replace an eight-digit
+suppression, remove it and run `fallow dupes --format json`. Review the group
+before you save its full key. Regenerate duplication baselines with
+`--save-baseline` to record the detection settings. Groups that share the
+full content hash use report-scoped
 `dup:<16hex>-rN` handles. Their ordinal is assigned from canonical fragment,
 location and metric ordering, independent of the checkout's common path prefix.
 Changing the collision bucket can still change its report-scoped ordinals.
@@ -420,7 +423,7 @@ but are not aliases for the corrected handles. Old collision suppressions and
 baseline keys therefore resurface their findings rather than silently selecting
 a different group. Regenerate the report, review the affected group, and refresh
 its `ignoredClones` key or baseline; obtain a current handle before tracing it.
-Unsuffixed handles are unaffected. Update all analyzer installations before
+Update all analyzer installations before
 storing `-rN` suppression keys, because older versions reject that config syntax.
 Use `minimumVersion` to pin a shared config's required released version.
 

@@ -3240,7 +3240,14 @@
           "items": {
             "$ref": "#/definitions/CloneGroup"
           },
-          "description": "All detected clone groups. Each group contains 2+ instances of identical\nor near-identical code."
+          "description": "Type-1 and Type-2 groups used for duplication statistics."
+        },
+        "near_clone_groups": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/CloneGroup"
+          },
+          "description": "Advisory Type-3 matches, outside the duplication gates and statistics."
         },
         "clone_families": {
           "type": "array",
@@ -3580,6 +3587,13 @@
           },
           "description": "All detected clone groups, each wrapped with typed actions."
         },
+        "near_clone_groups": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/CloneGroupFinding"
+          },
+          "description": "Advisory Type-3 matches. These groups do not count toward the gate."
+        },
         "clone_families": {
           "type": "array",
           "items": {
@@ -3739,6 +3753,7 @@
         "version",
         "elapsed_ms",
         "clone_groups",
+        "near_clone_groups",
         "clone_families",
         "stats",
         "clone_groups_shown",
@@ -13477,7 +13492,7 @@
         },
         "fingerprint": {
           "type": "string",
-          "description": "Stable content fingerprint, usually `dup:<8hex>` and widened on rare\nreport collisions. Addressable via `fallow dupes --trace dup:<fp>`.\nComputed from the group's instances, so it matches the top-level\n`clone_groups[].fingerprint` for the same clone."
+          "description": "Stable content fingerprint, with 16 hex digits and an optional collision suffix. Addressable via `fallow dupes --trace dup:<fp>`.\nComputed from the group's instances, so it matches the top-level\n`clone_groups[].fingerprint` for the same clone."
         },
         "spread": {
           "type": "integer",
@@ -13621,7 +13636,7 @@
         },
         "fingerprint": {
           "type": "string",
-          "description": "Stable content fingerprint, usually `dup:<8hex>` and widened on rare\nreport collisions. Addressable via `fallow dupes --trace dup:<fp>` (and\nthe `trace_clone` MCP tool) to deep-dive this group; shown alongside\neach group in the human listing."
+          "description": "Stable content fingerprint, with 16 hex digits and an optional collision suffix. Addressable via `fallow dupes --trace dup:<fp>` (and\nthe `trace_clone` MCP tool) to deep-dive this group; shown alongside\neach group in the human listing."
         },
         "spread": {
           "type": "integer",
@@ -13702,6 +13717,13 @@
           },
           "description": "All detected clone groups, each wrapped with typed actions."
         },
+        "near_clone_groups": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/CloneGroupFinding"
+          },
+          "description": "Advisory Type-3 matches. These groups do not count toward the gate."
+        },
         "clone_families": {
           "type": "array",
           "items": {
@@ -13744,6 +13766,7 @@
       },
       "required": [
         "clone_groups",
+        "near_clone_groups",
         "clone_families",
         "stats"
       ],
@@ -27070,7 +27093,7 @@
       "properties": {
         "fingerprint": {
           "type": "string",
-          "description": "Stable content fingerprint, usually `dup:<8hex>` and widened on rare\nreport collisions."
+          "description": "Content fingerprint with 16 hex digits and an optional collision suffix."
         },
         "token_count": {
           "type": "integer",
@@ -27560,8 +27583,8 @@
     "DupesSchemaVersion": {
       "type": "integer",
       "enum": [
-        4,
-        10
+        5,
+        11
       ],
       "description": "Schema projection for the duplication envelope's CLI and programmatic\nversion lineages."
     },
@@ -30859,6 +30882,13 @@
           },
           "description": "All detected clone groups, each wrapped with typed actions."
         },
+        "near_clone_groups": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/CloneGroupFinding"
+          },
+          "description": "Advisory Type-3 matches. These groups do not count toward the gate."
+        },
         "clone_families": {
           "type": "array",
           "items": {
@@ -30913,6 +30943,7 @@
       "required": [
         "schema_version",
         "clone_groups",
+        "near_clone_groups",
         "clone_families",
         "stats"
       ],
@@ -42420,7 +42451,7 @@
     },
     "DupesSectionSchemaVersion": {
       "type": "integer",
-      "const": 10,
+      "const": 11,
       "description": "Schema projection for the duplication section of the audit and combined\nenvelopes. The section always carries the CLI version lineage."
     },
     "HealthReportSection": {

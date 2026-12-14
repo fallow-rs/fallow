@@ -301,8 +301,8 @@ pub struct DuplicationProgrammaticOutput<M: CloneMetadata> {
     /// Project root used when serializing stable JSON paths.
     pub root: PathBuf,
     /// Maximum allowed duplication percentage from the resolved config;
-    /// 0 disables the percentage gate.
-    pub threshold: f64,
+    /// An absent threshold disables the percentage gate.
+    pub threshold: Option<f64>,
     /// The clone groups that `duplicates.ignoredClones` hid from the report.
     /// The audit reads them, so an accepted clone stays accepted.
     pub ignored_clone_groups: Vec<crate::IgnoredCloneGroup>,

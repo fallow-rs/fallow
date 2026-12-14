@@ -1794,10 +1794,6 @@ pub fn apply_dead_code_baseline(
 /// `normalized_clone_fingerprints`. The fingerprint hashes normalized clone
 /// content, so an unrelated line shift or formatting-only edit keeps it matched,
 /// while a token edit or extra copy reports a new finding.
-///
-/// `clone_groups` keeps the oldest location keys, while `clone_fingerprints`
-/// keeps the raw-fragment keys expected by older binaries. New readers prefer
-/// the normalized field. This makes baselines readable in both directions.
 #[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct DuplicationBaselineData {
     /// The command that saved this file. See [`BaselineData::kind`] for why it
@@ -1807,42 +1803,89 @@ pub struct DuplicationBaselineData {
     /// `production` when the saving run used production mode, absent otherwise.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     scope_reasons: Vec<String>,
-    /// Legacy clone group keys: sorted list of `file:start-end` per group.
+    /// Effective detection settings at the time of the save.
     #[serde(default)]
-    pub clone_groups: Vec<String>,
-    /// Legacy raw-fragment keys expected by older binaries.
-    #[serde(default)]
-    pub clone_fingerprints: Vec<String>,
+    settings: Option<DuplicationSettings>,
     /// Normalized content keys used by current binaries.
     #[serde(default)]
     pub(crate) normalized_clone_fingerprints: Vec<String>,
 }
 
+#[derive(Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct DuplicationSettings {
+    mode: fallow_config::DetectionMode,
+    normalization: fallow_config::ResolvedNormalization,
+    min_tokens: usize,
+    min_lines: usize,
+    min_occurrences: usize,
+    cross_language: bool,
+    ignore_imports: bool,
+    ignore_symlinks: bool,
+    skip_local: bool,
+    tests: fallow_config::DuplicatesTestsConfig,
+}
+
+impl From<&fallow_config::DuplicatesConfig> for DuplicationSettings {
+    fn from(config: &fallow_config::DuplicatesConfig) -> Self {
+        Self {
+            mode: match config.mode {
+                fallow_config::DetectionMode::Weak => fallow_config::DetectionMode::Exact,
+                mode => mode,
+            },
+            normalization: fallow_config::ResolvedNormalization::resolve(
+                config.mode,
+                &config.normalization,
+            ),
+            min_tokens: config.min_tokens,
+            min_lines: config.min_lines,
+            min_occurrences: config.min_occurrences,
+            cross_language: config.cross_language,
+            ignore_imports: config.ignore_imports,
+            ignore_symlinks: config.ignore_symlinks,
+            skip_local: config.skip_local,
+            tests: config.tests.clone(),
+        }
+    }
+}
+
 impl DuplicationBaselineData {
-    /// The keys this format writes, for [`declares_baseline_format`].
-    const DECLARED_KEYS: &'static [&'static str] = &[
-        "clone_groups",
-        "clone_fingerprints",
-        "normalized_clone_fingerprints",
-    ];
+    const DECLARED_KEYS: &'static [&'static str] = &["settings", "normalized_clone_fingerprints"];
+
+    fn check_settings(&self, config: &fallow_config::DuplicatesConfig) -> Result<(), String> {
+        let Some(saved) = &self.settings else {
+            return Err("duplication baseline has no detection settings. Run fallow dupes --save-baseline to regenerate it".to_owned());
+        };
+        let current = DuplicationSettings::from(config);
+        if *saved != current {
+            let saved = serde_json::json!(saved);
+            let current = serde_json::json!(current);
+            let changes = saved
+                .as_object()
+                .into_iter()
+                .flatten()
+                .filter(|(key, value)| current[*key] != **value)
+                .map(|(key, value)| format!("{key} was {value}, now {}", current[key]))
+                .collect::<Vec<_>>()
+                .join(". ");
+            return Err(format!(
+                "duplication baseline settings mismatch. {changes}. Restore the saved settings or run fallow dupes --save-baseline <path>"
+            ));
+        }
+        Ok(())
+    }
 
     /// Build a duplication baseline from the current report.
-    pub fn from_report(report: &DuplicationReport, root: &Path) -> Self {
+    pub fn from_report(
+        report: &DuplicationReport,
+        config: &fallow_config::DuplicatesConfig,
+    ) -> Self {
         let fingerprints =
             crate::duplicates::CloneFingerprintSet::from_groups(&report.clone_groups);
         Self {
             kind: Some(BaselineKind::Dupes),
             scope_reasons: Vec::new(),
-            clone_groups: report
-                .clone_groups
-                .iter()
-                .map(|g| clone_group_key(g, root))
-                .collect(),
-            clone_fingerprints: report
-                .clone_groups
-                .iter()
-                .map(legacy_clone_group_fingerprint_key)
-                .collect(),
+            settings: Some(config.into()),
             normalized_clone_fingerprints: report
                 .clone_groups
                 .iter()
@@ -1863,32 +1906,8 @@ impl DuplicationBaselineData {
     /// Number of baseline entries actually used for comparison.
     #[must_use]
     pub fn entry_count(&self) -> usize {
-        if !self.normalized_clone_fingerprints.is_empty() {
-            self.normalized_clone_fingerprints.len()
-        } else if !self.clone_fingerprints.is_empty() {
-            self.clone_fingerprints.len()
-        } else {
-            self.clone_groups.len()
-        }
+        self.normalized_clone_fingerprints.len()
     }
-}
-
-/// Generate a stable key for a clone group based on its instance locations.
-fn clone_group_key(group: &crate::duplicates::CloneGroup, root: &Path) -> String {
-    let mut parts: Vec<String> = group
-        .instances
-        .iter()
-        .map(|i| {
-            format!(
-                "{}:{}-{}",
-                relative_path(&i.file, root),
-                i.start_line,
-                i.end_line
-            )
-        })
-        .collect();
-    parts.sort();
-    parts.join("|")
 }
 
 /// Generate the normalized, location-independent key written by new baselines.
@@ -1897,27 +1916,6 @@ fn clone_group_fingerprint_key(
     fingerprints: &crate::duplicates::CloneFingerprintSet,
 ) -> String {
     fingerprints.ignored_clone_key_for_group(group)
-}
-
-/// Recreate the raw-fragment key written by baseline versions before normalized
-/// clone identity. Kept only as a read fallback during migration.
-fn legacy_clone_group_fingerprint_key(group: &crate::duplicates::CloneGroup) -> String {
-    let representative = group
-        .instances
-        .iter()
-        .min_by(|a, b| (a.file.as_path(), a.start_line).cmp(&(b.file.as_path(), b.start_line)))
-        .map_or("", |i| i.fragment.as_str());
-    let hash = if representative.as_bytes().contains(&b'\r') {
-        xxhash_rust::xxh3::xxh3_64(representative.replace('\r', "").as_bytes())
-    } else {
-        xxhash_rust::xxh3::xxh3_64(representative.as_bytes())
-    };
-    format!(
-        "{}{:08x}:{}",
-        crate::duplicates::FINGERPRINT_PREFIX,
-        hash as u32,
-        group.instances.len()
-    )
 }
 
 fn consume_baseline_key(remaining: &mut FxHashMap<&str, usize>, key: &str) -> bool {

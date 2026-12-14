@@ -27,6 +27,7 @@ fn test_root() -> PathBuf {
 fn empty_duplication() -> DuplicationReport {
     DuplicationReport {
         clone_groups: vec![],
+        near_clone_groups: Vec::new(),
         clone_families: vec![],
         mirrored_directories: vec![],
         range_marker_problems: Vec::new(),

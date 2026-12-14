@@ -434,6 +434,7 @@ fn prune_one(
             fallow_engine::baseline::prune_dupes_baseline(
                 content,
                 &dupes.report,
+                &dupes.config.duplicates,
                 opts.production.dupes,
             )
         }

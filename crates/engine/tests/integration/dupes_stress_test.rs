@@ -259,8 +259,8 @@ function handlePayload(payload) {
     let ft_a = tokenize_file(&PathBuf::from("a.ts"), code_a, false);
     let ft_b = tokenize_file(&PathBuf::from("b.ts"), code_b, false);
 
-    let hashed_a = normalize_and_hash(&ft_a.tokens, DetectionMode::Semantic);
-    let hashed_b = normalize_and_hash(&ft_b.tokens, DetectionMode::Semantic);
+    let hashed_a = normalize_and_hash(&ft_a.tokens, DetectionMode::Loose);
+    let hashed_b = normalize_and_hash(&ft_b.tokens, DetectionMode::Loose);
 
     assert!(
         !hashed_a.is_empty() && !hashed_b.is_empty(),
@@ -280,8 +280,8 @@ function handlePayload(payload) {
 
     let ft_a2 = tokenize_file(&PathBuf::from("a.ts"), code_a, false);
     let ft_b2 = tokenize_file(&PathBuf::from("b.ts"), code_b, false);
-    let hashed_a2 = normalize_and_hash(&ft_a2.tokens, DetectionMode::Strict);
-    let hashed_b2 = normalize_and_hash(&ft_b2.tokens, DetectionMode::Strict);
+    let hashed_a2 = normalize_and_hash(&ft_a2.tokens, DetectionMode::Exact);
+    let hashed_b2 = normalize_and_hash(&ft_b2.tokens, DetectionMode::Exact);
 
     let report_strict = detector.detect(vec![
         (PathBuf::from("a.ts"), hashed_a2, ft_a2),

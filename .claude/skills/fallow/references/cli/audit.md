@@ -189,7 +189,7 @@ fallow audit \
     "findings": [...]
   },
   "duplication": {
-    "schema_version": 10,
+    "schema_version": 11,
     "clone_groups": []
   }
 }

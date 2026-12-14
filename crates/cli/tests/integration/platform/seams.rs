@@ -209,8 +209,8 @@ proptest! {
         let root_path = Path::new(&root);
         let unix = clone_report(&root, &files, false, lines, false);
         let windows = clone_report(&root, &files, true, lines, true);
-        let unix_baseline = DuplicationBaselineData::from_report(&unix, root_path);
-        let windows_baseline = DuplicationBaselineData::from_report(&windows, root_path);
+        let unix_baseline = DuplicationBaselineData::from_report(&unix, &fallow_config::DuplicatesConfig::default());
+        let windows_baseline = DuplicationBaselineData::from_report(&windows, &fallow_config::DuplicatesConfig::default());
         prop_assert_eq!(
             serde_json::to_string(&unix_baseline).expect("serialize baseline"),
             serde_json::to_string(&windows_baseline).expect("serialize baseline")

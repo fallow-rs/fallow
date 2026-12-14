@@ -904,20 +904,7 @@ pub struct FeatureFlagsRetirementOptions {
 }
 
 /// Programmatic duplication mode selection.
-#[derive(Debug, Clone, Copy, Default)]
-pub enum DuplicationMode {
-    /// Preserve all tokens, including identifier names and literal values
-    /// (Type-1 clones only).
-    Strict,
-    /// Default mode, equivalent to strict for AST-based tokenization.
-    #[default]
-    Mild,
-    /// Blind string literal values while preserving structure.
-    Weak,
-    /// Blind all identifiers and literal values for structural (Type-2)
-    /// detection.
-    Semantic,
-}
+pub use fallow_config::DetectionMode as DuplicationMode;
 
 /// Options for duplication analysis.
 #[derive(Debug, Clone, Default)]

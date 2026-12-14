@@ -636,10 +636,10 @@ fn combined_options_from_params(
 fn combined_duplication_mode(value: Option<&str>) -> Result<Option<DuplicationMode>, String> {
     match value {
         None | Some("") => Ok(None),
-        Some("strict") => Ok(Some(DuplicationMode::Strict)),
-        Some("mild") => Ok(Some(DuplicationMode::Mild)),
+        Some("exact" | "strict" | "mild") => Ok(Some(DuplicationMode::Exact)),
+        Some("structural") => Ok(Some(DuplicationMode::Structural)),
         Some("weak") => Ok(Some(DuplicationMode::Weak)),
-        Some("semantic") => Ok(Some(DuplicationMode::Semantic)),
+        Some("loose" | "semantic") => Ok(Some(DuplicationMode::Loose)),
         Some(value) => Err(format!(
             "Invalid dupes_mode '{value}'. Valid values: {}",
             VALID_DUPES_MODES.join(", ")

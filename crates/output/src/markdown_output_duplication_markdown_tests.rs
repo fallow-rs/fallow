@@ -32,6 +32,7 @@ fn capped_report(shown: usize, corpus_groups: usize, corpus_families: usize) -> 
     };
     DuplicationReport {
         clone_groups: (0..shown).map(group).collect(),
+        near_clone_groups: Vec::new(),
         clone_families: (0..shown.min(corpus_families)).map(family).collect(),
         mirrored_directories: Vec::new(),
         range_marker_problems: Vec::new(),

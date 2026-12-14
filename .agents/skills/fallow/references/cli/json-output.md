@@ -167,7 +167,7 @@ When `--baseline` is used in combined output, the JSON includes a `baseline_delt
 ```json
 {
   "kind": "dupes",
-  "schema_version": 10,
+  "schema_version": 11,
   "version": "3.58.0",
   "elapsed_ms": 82,
   "total_clones": 15,
@@ -243,7 +243,7 @@ When running `fallow` with no subcommand (all analyses), the JSON output combine
     "stale_suppressions": []
   },
   "dupes": {
-    "schema_version": 10,
+    "schema_version": 11,
     "total_clones": 15,
     "total_lines_duplicated": 230,
     "duplication_percentage": 4.2,

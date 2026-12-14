@@ -88,6 +88,7 @@ const dupesResult = (
   duplicationPercentage: number,
 ): FallowDupesResult => ({
   clone_groups: [],
+  near_clone_groups: [],
   clone_families: [],
   stats: {
     total_files: totalFiles,

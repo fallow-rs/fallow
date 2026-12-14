@@ -171,7 +171,7 @@ build_command_args() {
       [ -n "${INPUT_SAVE_REGRESSION_BASELINE:-}" ] && ARGS+=(--save-regression-baseline "$INPUT_SAVE_REGRESSION_BASELINE")
       ;;
     dupes)
-      ARGS+=(--mode "${INPUT_DUPES_MODE:-mild}")
+      ARGS+=(--mode "${INPUT_DUPES_MODE:-exact}")
       [ -n "${INPUT_MIN_TOKENS:-}" ] && ARGS+=(--min-tokens "$INPUT_MIN_TOKENS")
       [ -n "${INPUT_MIN_LINES:-}" ] && ARGS+=(--min-lines "$INPUT_MIN_LINES")
       [ -n "${INPUT_THRESHOLD:-}" ] && ARGS+=(--threshold "$INPUT_THRESHOLD")

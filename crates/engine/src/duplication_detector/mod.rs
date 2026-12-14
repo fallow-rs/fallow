@@ -1,9 +1,9 @@
 //! Code duplication / clone detection module.
 //!
 //! This module implements suffix array + LCP based clone detection
-//! for TypeScript/JavaScript source files. It supports multiple detection
-//! modes from strict (exact matches only) to semantic (structure-aware
-//! matching that ignores identifier names and literal values).
+//! for TypeScript and JavaScript. Exact mode compares names and literals.
+//! Structural mode permits local renames. Loose mode also normalizes API
+//! names and literal values.
 
 mod cache;
 #[cfg(test)]
@@ -64,7 +64,7 @@ use crate::discover::DiscoveredFile;
 use crate::results::DuplicationAnalysis;
 use crate::suppress::{self, IssueKind, Suppression};
 
-/// Built-in duplicates ignores for generated framework, tool, and test output.
+/// Built-in duplicates ignores for generated framework and tool output.
 ///
 /// These are engine policy defaults, not config-file defaults: `duplicates.ignore`
 /// stays empty in round-tripped configs, while the analyzer merges these patterns
@@ -79,10 +79,6 @@ pub const DUPES_DEFAULT_IGNORES: &[&str] = &[
     "**/.cache/**",
     "**/out/**",
     "**/storybook-static/**",
-    "**/*.test.*",
-    "**/*.spec.*",
-    "**/__tests__/**",
-    "**/__mocks__/**",
 ];
 
 #[derive(Clone)]
@@ -191,45 +187,6 @@ pub fn find_duplicates(
     detect_duplicates(root, files, config, None, None).report
 }
 
-#[cfg(test)]
-fn find_duplicates_with_plan(
-    root: &Path,
-    files: &[DiscoveredFile],
-    config: &DuplicatesConfig,
-    normalization: NormalizationPlan,
-    type_stripping: TypeStripping,
-) -> DuplicationReport {
-    let extra_ignores = build_ignore_set(config);
-    let default_skip_counts = extra_ignores
-        .as_ref()
-        .map(|ignores| {
-            std::iter::repeat_with(|| AtomicUsize::new(0))
-                .take(ignores.defaults.len())
-                .collect::<Vec<_>>()
-        })
-        .unwrap_or_default();
-
-    let symlinks = SymlinkMemo::new(root);
-    let corpus = tokenize_corpus_for_duplicates_with_plan(
-        TokenizeCorpusInput {
-            root,
-            files,
-            config,
-            extra_ignores: extra_ignores.as_ref(),
-            default_skip_counts: &default_skip_counts,
-            cache_root: None,
-            shared_parse: None,
-            focus_files: None,
-            retain_full_corpus: false,
-            symlinks: &symlinks,
-        },
-        normalization,
-        type_stripping,
-    );
-
-    detect_and_postprocess_with_plan(root, config, corpus, None, &symlinks, normalization).0
-}
-
 /// Tokenize the corpus for duplication detection: resolves normalization and
 /// cache config, tokenizes files (writing the token cache when enabled), and
 /// returns the per-file token data alongside the corpus totals.
@@ -241,7 +198,7 @@ fn tokenize_corpus_for_duplicates(input: TokenizeCorpusInput<'_>) -> TokenizedCo
         config.mode,
         &config.normalization,
     ));
-    let type_stripping = TypeStripping::from_cross_language(config.cross_language);
+    let type_stripping = TypeStripping::for_config(config);
     tokenize_corpus_for_duplicates_with_plan(input, normalization, type_stripping)
 }
 
@@ -391,6 +348,30 @@ fn detect_and_postprocess_with_plan(
     })
 }
 
+fn detect_near_matches(
+    files: &mut Vec<TokenizedFile>,
+    config: &DuplicatesConfig,
+    normalization: NormalizationPlan,
+    focus_files: Option<&FxHashSet<PathBuf>>,
+) -> Option<near::NearDetectionResult> {
+    if !config.near {
+        return None;
+    }
+    shared_parse::hydrate_deferred_files(
+        files,
+        TypeStripping::for_config(config),
+        config.ignore_imports,
+        normalization,
+    );
+    Some(near::detect_near_clones(&near::NearDetectionInput {
+        files,
+        min_tokens: config.min_tokens,
+        min_lines: config.min_lines,
+        skip_local: config.skip_local,
+        focus_files,
+    }))
+}
+
 fn detect_and_postprocess_prepared(
     input: PreparedDetectionInput<'_>,
 ) -> (DuplicationReport, Vec<crate::duplicates::IgnoredCloneGroup>) {
@@ -419,23 +400,7 @@ fn detect_and_postprocess_prepared(
             .range_marker_problems
             .retain(|finding| focus_files.contains(&finding.path));
     }
-    if config.near {
-        shared_parse::hydrate_deferred_files(
-            &mut file_data,
-            TypeStripping::from_cross_language(config.cross_language),
-            config.ignore_imports,
-            normalization,
-        );
-    }
-    let mut near_result = config.near.then(|| {
-        near::detect_near_clones(&near::NearDetectionInput {
-            files: &file_data,
-            min_tokens: config.min_tokens,
-            min_lines: config.min_lines,
-            skip_local: config.skip_local,
-            focus_files,
-        })
-    });
+    let near_result = detect_near_matches(&mut file_data, config, normalization, focus_files);
 
     if file_data.len() >= config.min_corpus_size_for_shingle_filter {
         if let Some(focus_files) = focus_files {
@@ -453,7 +418,7 @@ fn detect_and_postprocess_prepared(
 
     shared_parse::hydrate_deferred_files(
         &mut file_data,
-        TypeStripping::from_cross_language(config.cross_language),
+        TypeStripping::for_config(config),
         config.ignore_imports,
         normalization,
     );
@@ -461,45 +426,53 @@ fn detect_and_postprocess_prepared(
         .with_identifier_consistency(consistency_scope_for_plan(normalization));
     let mut report = detector.detect_tokenized(file_data, focus_files, Some(corpus_totals));
 
-    if let Some(result) = near_result.as_mut() {
+    let counted = report.clone_groups.len();
+    if let Some(mut result) = near_result {
         near::suppress_exact_covered_near_groups(&mut result.clone_groups, &report.clone_groups);
         report.clone_groups.extend(
             result
                 .clone_groups
-                .drain(..)
+                .into_iter()
                 .map(near::NearCloneGroup::into_clone_group),
         );
         report.stats.near_candidates_skipped = result.skipped_candidates;
-        report.stats = crate::duplicates::recompute_stats(&report);
     }
 
     report.stale_suppressions = stale_check.finish(&report.clone_groups, &detector, config);
 
-    if !ranges_by_file.is_empty() {
-        range_mask::drop_instances_in_ranges(&mut report, &ranges_by_file);
-        report.stats = crate::duplicates::recompute_stats(&report);
+    // A suppression can cover either kind of match. Only counted groups
+    // contribute to the report statistics and audit attribution.
+    let filter = |report: &mut DuplicationReport| {
+        if !ranges_by_file.is_empty() {
+            range_mask::drop_instances_in_ranges(report, &ranges_by_file);
+        }
+        if !suppressions_by_file.is_empty() {
+            apply_line_suppressions(report, &suppressions_by_file);
+        }
+        location::tag_locations(report, root, config);
+        let ignored = apply_ignored_clones_filter(report, &config.ignored_clones);
+        if location::apply_test_minimums(report, config)
+            || !ranges_by_file.is_empty()
+            || !suppressions_by_file.is_empty()
+        {
+            report.stats = crate::duplicates::recompute_stats(report);
+        }
+        apply_min_occurrences_filter(report, config.min_occurrences);
+        if !config.ignore_symlinks {
+            mark_symlinked_instances(report, symlinks);
+        }
+        ignored
+    };
+    if report.clone_groups.len() > counted {
+        let mut advisory = DuplicationReport {
+            clone_groups: report.clone_groups.split_off(counted),
+            ..DuplicationReport::default()
+        };
+        filter(&mut advisory);
+        report.near_clone_groups = advisory.clone_groups;
     }
     report.range_marker_problems = range_report.range_marker_problems;
-
-    if !suppressions_by_file.is_empty() {
-        apply_line_suppressions(&mut report, &suppressions_by_file);
-        report.stats = crate::duplicates::recompute_stats(&report);
-    }
-
-    // Before the `ignoredClones` filter, so a hidden group keeps its tag.
-    location::tag_locations(&mut report, root, config);
-    let ignored = apply_ignored_clones_filter(&mut report, &config.ignored_clones);
-    if location::apply_test_minimums(&mut report, config) {
-        report.stats = crate::duplicates::recompute_stats(&report);
-    }
-    apply_min_occurrences_filter(&mut report, config.min_occurrences);
-    // Families copy their groups, so mark the instances before the copy.
-    // When `ignore_symlinks` is enabled, symlinked files were already skipped
-    // during tokenization, so every surviving instance has `is_symlink == false`.
-    if !config.ignore_symlinks {
-        mark_symlinked_instances(&mut report, symlinks);
-    }
-
+    let ignored = filter(&mut report);
     report.clone_families = families::group_into_families(&report.clone_groups, root);
     report.mirrored_directories =
         families::detect_mirrored_directories(&report.clone_families, root);
@@ -894,7 +867,7 @@ fn apply_line_suppressions(
     reason = "duplicate ignore globs are validated before clone detection"
 )]
 fn build_ignore_set(config: &DuplicatesConfig) -> Option<IgnoreSet> {
-    if !config.ignore_defaults && config.ignore.is_empty() {
+    if !config.ignore_defaults && !config.tests.ignore && config.ignore.is_empty() {
         return None;
     }
 
@@ -910,6 +883,9 @@ fn build_ignore_set(config: &DuplicatesConfig) -> Option<IgnoreSet> {
         }
     }
 
+    if config.tests.ignore {
+        location::add_test_patterns(&mut builder, config);
+    }
     for pattern in &config.ignore {
         builder.add(
             fallow_config::compile_path_glob(pattern)
@@ -1138,10 +1114,10 @@ mod tests {
         };
         let set = build_ignore_set(&config).expect("ignore set");
         assert!(ignore_set_matches(&set, ".next/static/chunks/app.js"));
-        assert!(ignore_set_matches(&set, "src/foo.test.ts"));
-        assert!(ignore_set_matches(&set, "src/foo.spec.tsx"));
-        assert!(ignore_set_matches(&set, "src/__tests__/foo.ts"));
-        assert!(ignore_set_matches(&set, "src/__mocks__/foo.ts"));
+        assert!(!ignore_set_matches(&set, "src/foo.test.ts"));
+        assert!(!ignore_set_matches(&set, "src/foo.spec.tsx"));
+        assert!(!ignore_set_matches(&set, "src/__tests__/foo.ts"));
+        assert!(!ignore_set_matches(&set, "src/__mocks__/foo.ts"));
         assert!(ignore_set_matches(&set, "src/foo/generated.js"));
     }
 
@@ -1162,7 +1138,7 @@ mod tests {
     }
 
     #[test]
-    fn default_ignores_skip_duplicate_test_files() {
+    fn test_exclusion_skips_duplicate_test_files() {
         let dir = tempfile::tempdir().expect("create temp dir");
         let tests_dir = dir.path().join("src").join("__tests__");
         std::fs::create_dir_all(&tests_dir).expect("create tests dir");
@@ -1193,6 +1169,10 @@ export function repeatedTestHelper(input: string): string {
             },
         ];
         let config = DuplicatesConfig {
+            tests: fallow_config::DuplicatesTestsConfig {
+                ignore: true,
+                ..Default::default()
+            },
             min_tokens: 5,
             min_lines: 2,
             ..DuplicatesConfig::default()
@@ -1201,7 +1181,7 @@ export function repeatedTestHelper(input: string): string {
         let run = detect_duplicates(dir.path(), &files, &config, None, None);
 
         assert!(run.report.clone_groups.is_empty());
-        assert_eq!(run.default_ignore_skips.total, 2);
+        assert_eq!(run.default_ignore_skips.total, 0);
     }
 
     #[test]
@@ -1459,7 +1439,7 @@ export function untouched(input: string): string {
             .collect();
 
         let config_for = |min_corpus_size_for_shingle_filter| DuplicatesConfig {
-            mode: DetectionMode::Strict,
+            mode: DetectionMode::Exact,
             min_tokens: 5,
             min_lines: 2,
             min_corpus_size_for_shingle_filter,
@@ -1543,7 +1523,7 @@ export function untouched(input: string): string {
         ];
 
         let config = DuplicatesConfig {
-            mode: DetectionMode::Strict,
+            mode: DetectionMode::Exact,
             min_tokens: 5,
             min_lines: 2,
             min_corpus_size_for_shingle_filter: 1,
@@ -1914,7 +1894,7 @@ export function shared(input: string): string {
     }
 
     #[test]
-    fn find_duplicates_with_plan_matches_renamed_locals_and_strips_body_types() {
+    fn structural_mode_matches_renamed_locals_and_strips_body_types() {
         let dir = tempfile::tempdir().expect("tempdir");
         let a_src = "import { formatDate } from './fmt';
 export function renderInvoice(order: Order, locale: string): string {
@@ -1954,23 +1934,12 @@ export function renderReceipt(cart, lang) {
             },
         ];
         let config = DuplicatesConfig {
+            mode: fallow_config::DetectionMode::Structural,
             min_tokens: 30,
             min_lines: 4,
             ..DuplicatesConfig::default()
         };
-        let plan = NormalizationPlan {
-            identifiers: IdentifierBlinding::LocalsOnly,
-            ignore_string_values: false,
-            ignore_numeric_values: false,
-            consistent_identifiers: true,
-        };
-        let report = find_duplicates_with_plan(
-            dir.path(),
-            &files,
-            &config,
-            plan,
-            TypeStripping::FunctionBodies,
-        );
+        let report = find_duplicates(dir.path(), &files, &config);
         assert_eq!(
             report.clone_groups.len(),
             1,

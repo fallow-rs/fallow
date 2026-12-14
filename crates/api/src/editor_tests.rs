@@ -33,6 +33,7 @@ fn merges_duplication_stats_and_recomputes_percentage() {
                 similarity: None,
                 location: fallow_types::duplicates::CloneLocation::Source,
             }],
+            near_clone_groups: Vec::new(),
             clone_families: Vec::new(),
             mirrored_directories: Vec::new(),
             range_marker_problems: Vec::new(),
@@ -59,6 +60,7 @@ fn merges_duplication_stats_and_recomputes_percentage() {
 
     output.merge_duplication(EditorDuplicationReport {
         clone_groups: Vec::new(),
+        near_clone_groups: Vec::new(),
         clone_families: Vec::new(),
         mirrored_directories: Vec::new(),
         range_marker_problems: Vec::new(),
@@ -103,6 +105,7 @@ fn merging_duplication_keeps_the_family_corpus_count_aligned() {
     };
     let report = |path: &str, families: usize| EditorDuplicationReport {
         clone_groups: Vec::new(),
+        near_clone_groups: Vec::new(),
         clone_families: vec![family(path)],
         mirrored_directories: Vec::new(),
         range_marker_problems: Vec::new(),
@@ -533,6 +536,7 @@ fn merge_results_covers_all_fields() {
 fn merge_duplication_recomputes_percentage() {
     let target = EditorDuplicationReport {
         clone_groups: vec![],
+        near_clone_groups: Vec::new(),
         clone_families: vec![],
         mirrored_directories: vec![],
         range_marker_problems: Vec::new(),
@@ -556,6 +560,7 @@ fn merge_duplication_recomputes_percentage() {
     };
     let source = EditorDuplicationReport {
         clone_groups: vec![],
+        near_clone_groups: Vec::new(),
         clone_families: vec![],
         mirrored_directories: vec![],
         range_marker_problems: Vec::new(),

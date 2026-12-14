@@ -53,7 +53,7 @@ Available on all commands:
 | `--save-regression-baseline` | `string` | - | Save the current finding counts as a regression baseline. Omit PATH to update regression.baseline in the discovered fallow config (or create .fallowrc.json when none exists), or pass PATH to write a standalone file. PATH must resolve inside the project root, its Git work tree, the CI workspace, or a temp directory |
 | `--only` | `dead-code\|dupes\|health\|architecture` | - | Run only the specified analyses in bare combined mode (comma-separated). Values: `dead-code` (alias `check`), `dupes`, `health`, `architecture`. `--only architecture` runs the dead-code analysis and reports only import cycles, boundary violations and policy violations. |
 | `--skip` | `dead-code\|dupes\|health\|architecture` | - | Skip the specified analyses in bare combined mode (comma-separated). Values: `dead-code` (alias `check`), `dupes`, `health`, `architecture`. `--skip architecture` removes import cycles, boundary violations and policy violations from the dead-code section. |
-| `--dupes-mode` | `strict\|mild\|weak\|semantic` | - | Override duplication detection mode in combined mode |
+| `--dupes-mode` | `exact\|structural\|loose\|weak` | - | Override duplication detection mode in combined mode |
 | `--dupes-near` | `bool` | `false` | Enable function-scoped near-miss clone detection in combined mode |
 | `--dupes-threshold` | `string` | - | Override duplication threshold percentage in combined mode |
 | `--dupes-min-tokens` | `string` | - | Override the minimum token count for a clone group in combined mode |
@@ -105,7 +105,7 @@ guarded edits.
 | `--production-dead-code` | `bool` | `false` | Run dead-code analysis in production mode during a bare combined run. `FALLOW_PRODUCTION_DEAD_CODE` sets the same mode and takes precedence over `FALLOW_PRODUCTION`. |
 | `--production-health` | `bool` | `false` | Run health analysis in production mode during a bare combined run. `FALLOW_PRODUCTION_HEALTH` sets the same mode and takes precedence over `FALLOW_PRODUCTION`. |
 | `--production-dupes` | `bool` | `false` | Run duplication analysis in production mode during a bare combined run. `FALLOW_PRODUCTION_DUPES` sets the same mode and takes precedence over `FALLOW_PRODUCTION`. |
-| `--dupes-mode` | `strict\|mild\|weak\|semantic` | - | Override duplication detection mode in combined mode |
+| `--dupes-mode` | `exact\|structural\|loose\|weak` | - | Override duplication detection mode in combined mode |
 | `--dupes-threshold` | `string` | - | Override duplication threshold percentage in combined mode |
 | `--dupes-min-tokens` | `string` | - | Override the minimum token count for a clone group in combined mode |
 | `--dupes-min-lines` | `string` | - | Override the minimum line count for a clone group in combined mode |

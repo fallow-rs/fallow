@@ -149,9 +149,9 @@ inputs:
     default: '2'
   # Dupes-specific inputs
   dupes-mode:
-    description: 'Detection mode for dupes command (strict, mild, weak, semantic)'
+    description: 'Detection mode for dupes command (exact, structural, loose)'
     required: false
-    default: 'mild'
+    default: 'exact'
   min-tokens:
     description: 'Minimum token count for a clone group (dupes command)'
     required: false
@@ -159,7 +159,7 @@ inputs:
     description: 'Minimum line count for a clone group (dupes command)'
     required: false
   threshold:
-    description: 'Fail if duplication exceeds this percentage (dupes command, 0 = no limit)'
+    description: 'Fail if duplication exceeds this percentage (dupes command, 0 permits no duplication)'
     required: false
   skip-local:
     description: 'Only report clone groups with instances in different directories (dupes command). `true` passes `--skip-local`. `false` keeps the config value `duplicates.skipLocal`, which is off by default.'

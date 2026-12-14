@@ -126,7 +126,7 @@ impl AuditDupeDeltaState {
             config.mode,
             &config.normalization,
         ));
-        let type_stripping = TypeStripping::from_cross_language(config.cross_language);
+        let type_stripping = TypeStripping::for_config(config);
         let skip_imports = config.ignore_imports;
         let ctx = DuplicationTokenizeContext {
             root,
@@ -301,7 +301,7 @@ export function unrelated(text: string): string {
             .collect();
 
         let config = DuplicatesConfig {
-            mode: DetectionMode::Strict,
+            mode: DetectionMode::Exact,
             min_tokens: 5,
             min_lines: 2,
             min_corpus_size_for_shingle_filter: 1,
@@ -384,7 +384,7 @@ export function unrelated(text: string): string {
             .collect();
         let focus = FxHashSet::from_iter([focus_path]);
         let config_for = |min_corpus_size_for_shingle_filter| DuplicatesConfig {
-            mode: DetectionMode::Strict,
+            mode: DetectionMode::Exact,
             min_tokens: 3,
             min_lines: 1,
             min_corpus_size_for_shingle_filter,

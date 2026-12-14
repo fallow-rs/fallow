@@ -1,6 +1,6 @@
 use std::time::Instant;
 
-use fallow_config::{DetectionMode, DuplicatesConfig, PlannedAnalysis};
+use fallow_config::{DuplicatesConfig, PlannedAnalysis};
 use fallow_engine::{change_scope::ChangeScope, session::AnalysisSession};
 use fallow_output::{
     DUPES_PROGRAMMATIC_SCHEMA_VERSION, DupesNextStepsInput, DupesOutput, DupesOutputInput,
@@ -9,8 +9,7 @@ use fallow_output::{
 use rustc_hash::FxHashSet;
 
 use crate::{
-    DupesReportPayload, DuplicationGroup, DuplicationMode, DuplicationOptions,
-    DuplicationProgrammaticOutput,
+    DupesReportPayload, DuplicationGroup, DuplicationOptions, DuplicationProgrammaticOutput,
     analysis_context::{
         ProgrammaticAnalysisContext, changed_files_for_run, resolve_programmatic_analysis_context,
         workspace_roots_for_session,
@@ -158,9 +157,14 @@ pub(super) fn run_duplication_report_with_session(
     } = run_report;
     // The baseline compares with the whole detector result, before the scope
     // and `top` narrow the report, as in `fallow dupes`.
-    let baseline_staleness =
-        apply_run_dupes_baseline(&mut report, resolved, session, focused_on_changed_files)?;
     let dupes_config = build_dupes_config(options, &session.config().duplicates);
+    let baseline_staleness = apply_run_dupes_baseline(
+        &mut report,
+        resolved,
+        session,
+        focused_on_changed_files,
+        &dupes_config,
+    )?;
     let workspace_roots = workspace_roots_for_session(resolved, session.workspaces())?;
     fallow_engine::duplicates::apply_scope(
         &mut report,
@@ -230,6 +234,7 @@ fn apply_run_dupes_baseline(
     resolved: &ProgrammaticAnalysisContext,
     session: &AnalysisSession,
     focused_on_changed_files: bool,
+    detection: &DuplicatesConfig,
 ) -> ProgrammaticResult<Option<fallow_output::BaselineStaleness>> {
     use fallow_engine::baseline::{BaselineKind, LoadedBaselineFacts};
 
@@ -258,11 +263,12 @@ fn apply_run_dupes_baseline(
         &content,
         session.root(),
         scope_reasons,
+        detection,
     )
     .map_err(|position| {
         crate::ProgrammaticError::new(
             format!(
-                "failed to parse duplication baseline {}: {position}",
+                "failed to apply duplication baseline {}: {position}",
                 path.display()
             ),
             2,
@@ -307,7 +313,7 @@ pub(super) fn build_dupes_config(
     config: &DuplicatesConfig,
 ) -> DuplicatesConfig {
     config.merged_for_selected_run(&fallow_config::DupesInputs {
-        mode: options.mode.map(duplication_mode_to_config),
+        mode: options.mode,
         near: options.near,
         min_tokens: options.min_tokens,
         min_lines: options.min_lines,
@@ -318,15 +324,6 @@ pub(super) fn build_dupes_config(
         ignore_imports: options.ignore_imports,
         ignore_symlinks: options.ignore_symlinks,
     })
-}
-
-const fn duplication_mode_to_config(mode: DuplicationMode) -> DetectionMode {
-    match mode {
-        DuplicationMode::Strict => DetectionMode::Strict,
-        DuplicationMode::Mild => DetectionMode::Mild,
-        DuplicationMode::Weak => DetectionMode::Weak,
-        DuplicationMode::Semantic => DetectionMode::Semantic,
-    }
 }
 
 #[cfg(test)]

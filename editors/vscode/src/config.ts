@@ -112,6 +112,9 @@ export const getDuplicationMinLinesOverride = (): number | undefined => {
 };
 
 const DUPLICATION_MODES: ReadonlySet<string> = new Set<DuplicationMode>([
+  "exact",
+  "structural",
+  "loose",
   "strict",
   "mild",
   "weak",

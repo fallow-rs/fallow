@@ -472,6 +472,7 @@ mod tests {
         };
         DupesReportPayload::from_report(&DuplicationReport {
             clone_groups: vec![group],
+            near_clone_groups: Vec::new(),
             clone_families: Vec::new(),
             mirrored_directories: Vec::new(),
             range_marker_problems: Vec::new(),

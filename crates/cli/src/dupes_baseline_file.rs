@@ -15,6 +15,7 @@ use crate::error::emit_input_error;
 pub(super) fn apply_duplication_baseline(
     report: &mut DuplicationReport,
     config: &ResolvedConfig,
+    detection: &fallow_config::DuplicatesConfig,
     opts: &super::DupesOptions<'_>,
     effective_changed_files: Option<&rustc_hash::FxHashSet<std::path::PathBuf>>,
 ) -> Result<Option<crate::baseline_gate::LoadedBaselineStaleness>, ExitCode> {
@@ -32,9 +33,9 @@ pub(super) fn apply_duplication_baseline(
         config,
         effective_changed_files.is_some(),
     );
-    let applied =
-        apply_saved_baseline(report, &json, &config.root, scope_reasons).map_err(|position| {
-            let message = format!("failed to parse duplication baseline: {position}");
+    let applied = apply_saved_baseline(report, &json, &config.root, scope_reasons, detection)
+        .map_err(|position| {
+            let message = format!("failed to apply duplication baseline: {position}");
             emit_input_error(&message, opts.output)
         })?;
     if !opts.quiet {

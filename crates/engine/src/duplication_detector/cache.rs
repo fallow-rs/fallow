@@ -529,7 +529,7 @@ mod tests {
     fn mode() -> TokenCacheMode {
         TokenCacheMode::new(
             NormalizationPlan::from(ResolvedNormalization::resolve(
-                DetectionMode::Mild,
+                DetectionMode::Exact,
                 &fallow_config::NormalizationConfig::default(),
             )),
             TypeStripping::None,
@@ -732,7 +732,7 @@ mod tests {
 
         let changed_mode = TokenCacheMode::new(
             NormalizationPlan::from(ResolvedNormalization::resolve(
-                DetectionMode::Semantic,
+                DetectionMode::Loose,
                 &fallow_config::NormalizationConfig::default(),
             )),
             TypeStripping::None,

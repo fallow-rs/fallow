@@ -828,7 +828,7 @@ mod tests {
                 next_steps: Vec::new(),
             }),
             root: root.to_path_buf(),
-            threshold: 0.0,
+            threshold: None,
             ignored_clone_groups: Vec::new(),
             telemetry_analysis_run_id: None,
         }

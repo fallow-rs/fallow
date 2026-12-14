@@ -892,6 +892,9 @@ impl EditorAnalysisOutput {
     pub fn merge_duplication(&mut self, source: EditorDuplicationReport) {
         self.duplication.clone_groups.extend(source.clone_groups);
         self.duplication
+            .near_clone_groups
+            .extend(source.near_clone_groups);
+        self.duplication
             .clone_families
             .extend(source.clone_families);
         self.duplication

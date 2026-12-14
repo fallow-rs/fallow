@@ -770,7 +770,7 @@ fn run_programmatic_combined(input: &CommandInput) {
     };
     let duplication = DuplicationOptions {
         analysis: analysis_options(&input.root, true),
-        mode: Some(DuplicationMode::Mild),
+        mode: Some(DuplicationMode::Exact),
         min_tokens: Some(35),
         min_lines: Some(5),
         min_occurrences: Some(2),
@@ -956,7 +956,7 @@ fn duplication_next_route_callbacks_repeated_auth(c: &mut Criterion) {
                 |input| {
                     let options = DuplicationOptions {
                         analysis: analysis_options(&input.root, true),
-                        mode: Some(DuplicationMode::Mild),
+                        mode: Some(DuplicationMode::Exact),
                         min_tokens: Some(35),
                         min_lines: Some(5),
                         min_occurrences: Some(2),

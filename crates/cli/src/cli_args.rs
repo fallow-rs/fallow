@@ -785,8 +785,9 @@ pub enum Command {
 
     /// Find code duplication and clone groups across the project.
     Dupes {
-        /// Detection mode: `strict`, `mild`, `weak`, or `semantic`. Defaults to
-        /// the config file value, or `mild` if unset.
+        /// Match exact tokens (default), local renames (structural) or all names
+        /// and literals (loose). The v3 aliases strict, mild, weak and semantic
+        /// are deprecated.
         #[arg(long, help_heading = "Detection")]
         mode: Option<DupesMode>,
 
@@ -830,10 +831,8 @@ pub enum Command {
         #[arg(long, help_heading = "Detection", conflicts_with = "ignore_imports")]
         no_ignore_imports: bool,
 
-        /// Exclude clone instances whose path is a symlink or inside a
-        /// symlinked directory. Clone groups with fewer than two remaining
-        /// instances are omitted; without this flag, JSON output marks them
-        /// with `is_symlink: true`.
+        /// Exclude files and directories reached through symlinks (default).
+        /// Use --no-ignore-symlinks to include them with is_symlink set to true.
         #[arg(long, help_heading = "Detection")]
         ignore_symlinks: bool,
 
@@ -859,7 +858,7 @@ pub enum Command {
 
         /// Trace clone groups at a file location (`FILE:LINE`, such as
         /// `src/utils.ts:42`) or by handle (`dup:<fingerprint>`, such as
-        /// `dup:f42424e8`).
+        /// `dup:ebed5872f42424e8`).
         ///
         /// The trace of each group adds an extract-function suggestion and the
         /// estimated savings. A proposed function name is added when fallow can
@@ -868,9 +867,8 @@ pub enum Command {
         #[arg(value_name = "FILE:LINE|dup:<fingerprint>")]
         trace: Option<String>,
 
-        /// Fail if duplication exceeds this percentage. `0` disables the gate
-        /// (use `--fail-on-issues` to fail on any clone group). Defaults to the
-        /// config file value, or `0` if unset.
+        /// Fail if duplication exceeds this percentage. Zero permits no duplication.
+        /// The gate is off when neither the command nor the config sets a limit.
         #[arg(long, help_heading = "Gates")]
         threshold: Option<f64>,
 
@@ -1741,7 +1739,7 @@ pub enum Command {
         subcommand: CiTemplateCli,
     },
 
-    /// Migrate a knip, jscpd, or stylelint config file to fallow.
+    /// Migrate a v3 Fallow, knip, jscpd, or stylelint config file.
     Migrate {
         /// Generate `fallow.toml` instead of JSONC.
         #[arg(long, conflicts_with = "jsonc")]

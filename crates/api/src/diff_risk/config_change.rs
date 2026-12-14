@@ -951,14 +951,14 @@ mod tests {
 
     #[test]
     fn a_duplicates_entry_that_a_default_covers_reports_only_without_defaults() {
-        let head = r#"{"duplicates": {"ignore": ["src/**/*.test.ts"]}}"#;
+        let head = r#"{"duplicates": {"ignore": ["src/.next/**"]}}"#;
         assert!(single_file_hits("{}", head).is_empty());
         assert_eq!(
             single_file_hits(
                 r#"{"duplicates": {"ignoreDefaults": false}}"#,
-                r#"{"duplicates": {"ignoreDefaults": false, "ignore": ["src/**/*.test.ts"]}}"#
+                r#"{"duplicates": {"ignoreDefaults": false, "ignore": ["src/.next/**"]}}"#
             ),
-            vec![(1, "duplicates.ignore: + src/**/*.test.ts".to_owned())]
+            vec![(1, "duplicates.ignore: + src/.next/**".to_owned())]
         );
         assert!(single_file_hits("{}", r#"{"ignoreFindings": []}"#).is_empty());
     }

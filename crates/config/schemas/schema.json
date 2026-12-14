@@ -174,22 +174,23 @@
       "default": []
     },
     "duplicates": {
-      "description": "Configuration for code duplication detection (`fallow dupes`, bare `fallow`, `fallow audit`, and the health score).\n\nKey options include `enabled` (default `true`), `mode` (`strict`, `mild` default, `weak`, or `semantic`: `strict` and `mild` match under AST tokenization, `weak` ignores string literals, and `semantic` ignores all identifiers and literals for Type-2 clone groups), `near` (default `false`, adds bounded function-scoped near-miss detection), `minTokens` (`50`), `minLines` (`5`), `minOccurrences` (integer >= `2`; lower values fail config load), and `threshold` (maximum duplication percentage; the default `0` disables the gate rather than enforcing zero tolerance).\n\nFiltering and normalization options include `ignore` globs, `ignoredClones` (reviewed clone groups hidden until their code or instance count changes), `ignoreDefaults` (`true`, merges built-in ignores for generated output, tests, and mocks), `skipLocal` (report only the clone groups with instances in two or more directories), `ignoreSymlinks` (`false`, exclude symlinked paths and directories), `crossLanguage` (strip TypeScript type annotations to match `.ts` against `.js`), `ignoreImports` (`true`, strip ES imports, re-exports, and top-level static `require` bindings), and `normalization` (`ignoreIdentifiers`, `ignoreStringValues`, `ignoreNumericValues`, and `consistentIdentifiers` for one-to-one identifier mapping when `ignoreIdentifiers` is active).",
+      "description": "Configuration for code duplication detection (`fallow dupes`, bare `fallow`, `fallow audit`, and the health score).\n\nThe default mode matches exact AST tokens. Structural mode permits local\nrenames. Loose mode also normalizes API names and literals. The minimum\nis 50 tokens, 5 lines and 2 instances. Near matches are opt-in and do\nnot count toward the optional percentage threshold.\nGenerated output, symlinked paths and imports are excluded by default.\nUse duplicates.tests.ignore to exclude test files.",
       "$ref": "#/$defs/DuplicatesConfig",
       "default": {
         "enabled": true,
-        "mode": "mild",
+        "mode": "exact",
         "near": false,
         "minTokens": 50,
         "minLines": 5,
         "minOccurrences": 2,
-        "threshold": 0.0,
         "ignore": [],
         "ignoredClones": [],
-        "tests": {},
+        "tests": {
+          "ignore": false
+        },
         "ignoreDefaults": true,
         "skipLocal": false,
-        "ignoreSymlinks": false,
+        "ignoreSymlinks": true,
         "crossLanguage": false,
         "ignoreImports": true,
         "normalization": {},
@@ -1068,9 +1069,40 @@
           "default": true
         },
         "mode": {
-          "description": "Token normalization mode: `strict`, `mild` (default), `weak`, or\n`semantic`.",
-          "$ref": "#/$defs/DetectionMode",
-          "default": "mild"
+          "description": "Token matching mode. Defaults to `exact`. The v3 names `strict`,\n`mild`, `weak` and `semantic` are deprecated aliases.",
+          "oneOf": [
+            {
+              "description": "Compare AST tokens, names and literals.",
+              "const": "exact"
+            },
+            {
+              "description": "Allow consistent local renames and strip annotations in functions with bodies.",
+              "const": "structural"
+            },
+            {
+              "description": "Normalize all identifiers and literal values.",
+              "const": "loose"
+            },
+            {
+              "description": "Use exact.",
+              "enum": [
+                "strict",
+                "mild"
+              ],
+              "deprecated": true
+            },
+            {
+              "description": "Use exact with ignoreStringValues.",
+              "const": "weak",
+              "deprecated": true
+            },
+            {
+              "description": "Use loose.",
+              "const": "semantic",
+              "deprecated": true
+            }
+          ],
+          "default": "exact"
         },
         "near": {
           "description": "Detect structurally similar function bodies with small edits (default:\n`false`).",
@@ -1099,10 +1131,12 @@
           "default": 2
         },
         "threshold": {
-          "description": "Maximum allowed duplication percentage before the gate fails. The\ndefault `0` disables the percentage gate rather than enforcing zero\ntolerance. To fail if fallow finds any clone group, use\n`--fail-on-issues`.",
-          "type": "number",
-          "format": "double",
-          "default": 0.0
+          "description": "Maximum duplication percentage. Omit or set to null to disable the gate.\nZero fails the gate for any positive percentage.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
         },
         "ignore": {
           "description": "Additional glob patterns to exclude from duplication analysis. A single\n`*` matches within one path segment; use `**` to match across\ndirectories.",
@@ -1113,21 +1147,23 @@
           "default": []
         },
         "ignoredClones": {
-          "description": "Reviewed clone groups to hide from duplication results.\n\nEach entry has the form `<fingerprint>:<instance_count>`, for example\n`dup:6f12ab34:2`. If the duplicated code or its instance count changes,\nits key changes and the clone group is reported again.",
+          "description": "Reviewed clone groups to hide from duplication results.\n\nEach entry has the form `<fingerprint>:<instance_count>`, for example\n`dup:6f12ab341234abcd:2`. If the duplicated code or its instance count changes,\nits key changes and the clone group is reported again.",
           "type": "array",
           "items": {
             "type": "string",
-            "pattern": "^dup:(?:[0-9a-f]{8}|[0-9a-f]{16}(?:-r?[1-9][0-9]*)?):(?:[2-9]|[1-9][0-9]+)$"
+            "pattern": "^dup:[0-9a-f]{16}(?:-r?[1-9][0-9]*)?:(?:[2-9]|[1-9][0-9]+)$"
           },
           "default": []
         },
         "tests": {
-          "description": "Test-file settings for clone groups. Each clone group has a\n`location`: `source`, `test` (every instance is in a test file) or\n`mixed`. These settings change only the `test` groups.",
+          "description": "Test-file settings for clone groups. Each clone group has a\n`location`: `source`, `test` (every instance is in a test file) or\n`mixed`. The minimums apply only to `test` groups.",
           "$ref": "#/$defs/DuplicatesTestsConfig",
-          "default": {}
+          "default": {
+            "ignore": false
+          }
         },
         "ignoreDefaults": {
-          "description": "Merge built-in ignore patterns with `ignore` (default: `true`).\n\nBuilt-in patterns exclude generated build output (`**/.next/**`,\n`**/.nuxt/**`, `**/.svelte-kit/**`, `**/.turbo/**`,\n`**/.parcel-cache/**`, `**/.vite/**`, `**/.cache/**`, `**/out/**`,\n`**/storybook-static/**`) and test or mock files (`**/*.test.*`,\n`**/*.spec.*`, `**/__tests__/**`, `**/__mocks__/**`). Set to `false` to\nuse only the patterns in `ignore`.",
+          "description": "Merge built-in ignore patterns with `ignore` (default: `true`).\n\nBuilt-in patterns exclude generated build output (`**/.next/**`,\n`**/.nuxt/**`, `**/.svelte-kit/**`, `**/.turbo/**`,\n`**/.parcel-cache/**`, `**/.vite/**`, `**/.cache/**`, `**/out/**`,\n`**/storybook-static/**`). Use `tests.ignore` to exclude tests.",
           "type": "boolean",
           "default": true
         },
@@ -1137,9 +1173,9 @@
           "default": false
         },
         "ignoreSymlinks": {
-          "description": "Exclude instances whose file path is a symlink, or lies under a\nsymlinked directory, inside the project root (default: `false`).\n\nWhen `false`, symlinked instances remain in the report with\n`is_symlink: true` in JSON output. Set to `true` to report duplication\nonly between real files; any clone group left with fewer than two\ninstances is dropped, and `stats` (file, line, and token counts, plus\nthe duplication percentage checked by `threshold`) count only real\nfiles.",
+          "description": "Exclude instances whose file path is a symlink, or lies under a\nsymlinked directory, inside the project root (default: `true`).\n\nWhen `false`, symlinked instances remain in the report with\n`is_symlink: true` in JSON output. Set to `true` to report duplication\nonly between real files; any clone group left with fewer than two\ninstances is dropped, and `stats` (file, line, and token counts, plus\nthe duplication percentage checked by `threshold`) count only real\nfiles.",
           "type": "boolean",
-          "default": false
+          "default": true
         },
         "crossLanguage": {
           "description": "Strip TypeScript type annotations so fallow can detect clone groups\nacross `.ts` and `.js` files (default: `false`).\n\nWhen `true`, fallow removes parameter types, return types, generics,\ninterfaces, and type aliases from the token stream before matching.",
@@ -1173,35 +1209,15 @@
       },
       "additionalProperties": false
     },
-    "DetectionMode": {
-      "description": "Token normalization mode for duplication detection.\n\nBecause fallow tokenizes from the AST, whitespace and comments are always\nignored, so `strict` and `mild` produce the same results. `weak` ignores\nstring literal values. `semantic` ignores all identifiers and literal values\nto detect renamed-variable (Type-2) clone groups.",
-      "oneOf": [
-        {
-          "description": "Preserve all tokens, including identifier names and literal values\n(Type-1 exact matches only).",
-          "type": "string",
-          "const": "strict"
-        },
-        {
-          "description": "Default mode, equivalent to `strict` under AST-based tokenization.",
-          "type": "string",
-          "const": "mild"
-        },
-        {
-          "description": "Ignore string literal values while keeping identifiers and numeric\nliterals.",
-          "type": "string",
-          "const": "weak"
-        },
-        {
-          "description": "Ignore all identifiers and literal values for Type-2 structural clone\ndetection.",
-          "type": "string",
-          "const": "semantic"
-        }
-      ]
-    },
     "DuplicatesTestsConfig": {
       "description": "Test-file settings for duplication detection (`duplicates.tests`).\n\nA file is a test file when a built-in test pattern (`**/*.test.*`,\n`**/*.spec.*`, `**/__tests__/**`, `**/test/**`, `**/tests/**` and\nothers) or a glob in `patterns` matches its path. A clone group is `test`\nwhen every instance is in a test file.",
       "type": "object",
       "properties": {
+        "ignore": {
+          "description": "Exclude all test files, including those matched by patterns, before detection.",
+          "type": "boolean",
+          "default": false
+        },
         "patterns": {
           "description": "More glob patterns for test files, relative to the project root (for\nexample `src/**/*.test-prop.ts`). A single `*` matches within one path\nsegment; use `**` to match across directories.",
           "type": "array",
@@ -1235,28 +1251,28 @@
       "type": "object",
       "properties": {
         "ignoreIdentifiers": {
-          "description": "Treat all identifiers (variable, function, and member names) as\nidentical. Enabled by default in `semantic` mode.",
+          "description": "Treat all identifiers (variable, function, and member names) as\nidentical. Enabled by default in `loose` mode.",
           "type": [
             "boolean",
             "null"
           ]
         },
         "ignoreStringValues": {
-          "description": "Treat all string literal values as identical. Enabled by default in\n`weak` and `semantic` modes.",
+          "description": "Treat all string literal values as identical. Enabled by default in\n`weak` and `loose` modes.",
           "type": [
             "boolean",
             "null"
           ]
         },
         "ignoreNumericValues": {
-          "description": "Treat all numeric literal values as identical. Enabled by default in\n`semantic` mode.",
+          "description": "Treat all numeric literal values as identical. Enabled by default in\n`loose` mode.",
           "type": [
             "boolean",
             "null"
           ]
         },
         "consistentIdentifiers": {
-          "description": "Require a one-to-one mapping between identifier names across instances\nof a clone group (default: `false` in every mode).\n\nApplies only if `ignoreIdentifiers` is active: `a = b + c` matches\n`x = y + z`, but not `x = x + x`. If a match breaks the one-to-one\nmapping, fallow splits it into the largest spans that preserve it.",
+          "description": "Require a one-to-one mapping between identifier names across instances\nof a clone group (default: true with identifier normalization).\n\nApplies only if `ignoreIdentifiers` is active: `a = b + c` matches\n`x = y + z`, but not `x = x + x`. If a match breaks the one-to-one\nmapping, fallow splits it into the largest spans that preserve it.",
           "type": [
             "boolean",
             "null"

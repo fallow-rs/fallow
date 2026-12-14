@@ -1134,7 +1134,7 @@ export type NodeModulesState = ("present" | "missing")
  * Schema projection for the duplication section of the audit and combined
  * envelopes. The section always carries the CLI version lineage.
  */
-export type DupesSectionSchemaVersion = 10
+export type DupesSectionSchemaVersion = 11
 /**
  * Where the instances of a clone group are.
  *
@@ -1753,7 +1753,7 @@ export type GroupTrendStatus = ("compared" | "new_group" | "no_group_baseline")
  * Schema projection for the duplication envelope's CLI and programmatic
  * version lineages.
  */
-export type DupesSchemaVersion = (4 | 10)
+export type DupesSchemaVersion = (5 | 11)
 /**
  * Schema projection for the architecture envelope's exact version.
  *
@@ -9154,6 +9154,10 @@ schema_version: DupesSectionSchemaVersion
  */
 clone_groups: CloneGroupFinding[]
 /**
+ * Advisory Type-3 matches. These groups do not count toward the gate.
+ */
+near_clone_groups: CloneGroupFinding[]
+/**
  * Clone families, each wrapped with typed actions. Inner `groups`
  * inside each `CloneFamilyFinding` are themselves wrapped as
  * `CloneGroupFinding` entries carrying their own `actions[]` (and
@@ -9219,8 +9223,7 @@ line_count: number
 similarity?: number
 location?: CloneLocation
 /**
- * Stable content fingerprint, usually `dup:<8hex>` and widened on rare
- * report collisions. Addressable via `fallow dupes --trace dup:<fp>` (and
+ * Stable content fingerprint, with 16 hex digits and an optional collision suffix. Addressable via `fallow dupes --trace dup:<fp>` (and
  * the `trace_clone` MCP tool) to deep-dive this group; shown alongside
  * each group in the human listing.
  */
@@ -15873,8 +15876,7 @@ kind?: "trace"
  */
 export interface TracedCloneGroup {
 /**
- * Stable content fingerprint, usually `dup:<8hex>` and widened on rare
- * report collisions.
+ * Content fingerprint with 16 hex digits and an optional collision suffix.
  */
 fingerprint: string
 /**
@@ -17410,6 +17412,10 @@ elapsed_ms: ElapsedMs
  */
 clone_groups: CloneGroupFinding[]
 /**
+ * Advisory Type-3 matches. These groups do not count toward the gate.
+ */
+near_clone_groups: CloneGroupFinding[]
+/**
  * Clone families, each wrapped with typed actions. Inner `groups`
  * inside each `CloneFamilyFinding` are themselves wrapped as
  * `CloneGroupFinding` entries carrying their own `actions[]` (and
@@ -17590,8 +17596,7 @@ location: CloneLocation
  */
 instances: AttributedInstance[]
 /**
- * Stable content fingerprint, usually `dup:<8hex>` and widened on rare
- * report collisions. Addressable via `fallow dupes --trace dup:<fp>`.
+ * Stable content fingerprint, with 16 hex digits and an optional collision suffix. Addressable via `fallow dupes --trace dup:<fp>`.
  * Computed from the group's instances, so it matches the top-level
  * `clone_groups[].fingerprint` for the same clone.
  */
@@ -21784,6 +21789,10 @@ export interface DupesReportPayload {
  * All detected clone groups, each wrapped with typed actions.
  */
 clone_groups: CloneGroupFinding[]
+/**
+ * Advisory Type-3 matches. These groups do not count toward the gate.
+ */
+near_clone_groups: CloneGroupFinding[]
 /**
  * Clone families, each wrapped with typed actions. Inner `groups`
  * inside each `CloneFamilyFinding` are themselves wrapped as

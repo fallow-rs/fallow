@@ -324,7 +324,7 @@ fn run_check_pass(
     );
     super::shared_parse::hydrate_deferred_files(
         &mut corpus,
-        super::tokenize::TypeStripping::from_cross_language(config.cross_language),
+        super::tokenize::TypeStripping::for_config(config),
         config.ignore_imports,
         normalization,
     );

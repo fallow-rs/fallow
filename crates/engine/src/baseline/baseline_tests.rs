@@ -503,6 +503,7 @@ fn make_clone_group_with_fragment(
 pub(super) fn make_duplication_report(groups: Vec<CloneGroup>) -> DuplicationReport {
     DuplicationReport {
         clone_groups: groups,
+        near_clone_groups: Vec::new(),
         clone_families: vec![],
         mirrored_directories: vec![],
         range_marker_problems: Vec::new(),
@@ -532,24 +533,6 @@ fn normalized_clone_group_key(group: &CloneGroup) -> String {
     clone_group_fingerprint_key(group, &fingerprints)
 }
 
-#[test]
-fn clone_group_key_is_sorted() {
-    let root = Path::new("/project");
-    let group_ab = make_clone_group(vec![
-        ("/project/src/a.ts", 1, 10),
-        ("/project/src/b.ts", 5, 15),
-    ]);
-    let group_ba = make_clone_group(vec![
-        ("/project/src/b.ts", 5, 15),
-        ("/project/src/a.ts", 1, 10),
-    ]);
-    assert_eq!(
-        clone_group_key(&group_ab, root),
-        clone_group_key(&group_ba, root),
-        "key should be stable regardless of instance order"
-    );
-}
-
 /// The key list is what separates a foreign file from a legitimately empty
 /// baseline, so a field added to the format without a key here would make
 /// its own saved baseline read as foreign.
@@ -562,8 +545,7 @@ fn the_declared_keys_are_every_key_each_format_writes() {
     let duplication = DuplicationBaselineData {
         scope_reasons: Vec::new(),
         kind: Some(BaselineKind::Dupes),
-        clone_groups: vec!["src/a.ts:1-10".to_owned()],
-        clone_fingerprints: vec!["abc".to_owned()],
+        settings: Some((&fallow_config::DuplicatesConfig::default()).into()),
         normalized_clone_fingerprints: vec!["def".to_owned()],
     };
     assert_eq!(
@@ -644,7 +626,7 @@ fn every_saved_baseline_names_the_command_that_wrote_it() {
     .expect("baseline serializes");
     let dupes = serde_json::to_string(&DuplicationBaselineData::from_report(
         &make_duplication_report(Vec::new()),
-        Path::new("/project"),
+        &fallow_config::DuplicatesConfig::default(),
     ))
     .expect("baseline serializes");
     let health = serde_json::to_string(&HealthBaselineData::from_findings(
@@ -725,7 +707,10 @@ fn an_unreadable_kind_never_becomes_a_parse_error() {
         BaselineFileKind::Foreign("security".to_owned())
     );
     assert_eq!(
-        classify_baseline_file(r#"{"kind":7,"clone_groups":[]}"#, BaselineKind::Dupes),
+        classify_baseline_file(
+            r#"{"kind":7,"normalized_clone_fingerprints":[]}"#,
+            BaselineKind::Dupes
+        ),
         BaselineFileKind::Own
     );
     assert_eq!(
@@ -756,7 +741,7 @@ fn a_save_is_refused_only_over_another_commands_baseline() {
         &path,
         serde_json::to_string(&DuplicationBaselineData::from_report(
             &make_duplication_report(Vec::new()),
-            Path::new("/project"),
+            &fallow_config::DuplicatesConfig::default(),
         ))
         .expect("baseline serializes"),
     )
@@ -825,7 +810,10 @@ fn filter_new_clone_groups_matches_shifted_clone() {
         "const total = a + b;",
         vec![("/project/src/a.ts", 10, 20), ("/project/src/b.ts", 30, 40)],
     )]);
-    let baseline = DuplicationBaselineData::from_report(&baseline_report, root);
+    let baseline = DuplicationBaselineData::from_report(
+        &baseline_report,
+        &fallow_config::DuplicatesConfig::default(),
+    );
 
     let shifted = make_duplication_report(vec![make_clone_group_with_fragment(
         "const total = a + b;",
@@ -844,7 +832,10 @@ fn filter_new_clone_groups_matches_shifted_clone() {
 #[test]
 fn filter_new_clone_groups_orders_families_by_file_set() {
     let root = Path::new("/project");
-    let baseline = DuplicationBaselineData::from_report(&make_duplication_report(vec![]), root);
+    let baseline = DuplicationBaselineData::from_report(
+        &make_duplication_report(vec![]),
+        &fallow_config::DuplicatesConfig::default(),
+    );
     let mut large = make_clone_group_with_fragment(
         "const large = 1;",
         vec![("/project/src/y.ts", 1, 46), ("/project/src/z.ts", 1, 46)],
@@ -879,7 +870,10 @@ fn filter_new_clone_groups_reports_extra_copy() {
         "const total = a + b;",
         vec![("/project/src/a.ts", 10, 20), ("/project/src/b.ts", 30, 40)],
     )]);
-    let baseline = DuplicationBaselineData::from_report(&baseline_report, root);
+    let baseline = DuplicationBaselineData::from_report(
+        &baseline_report,
+        &fallow_config::DuplicatesConfig::default(),
+    );
 
     let with_third_copy = make_duplication_report(vec![make_clone_group_with_fragment(
         "const total = a + b;",
@@ -894,37 +888,6 @@ fn filter_new_clone_groups_reports_extra_copy() {
         filtered.clone_groups.len(),
         1,
         "a fresh copy in a third file is a new finding"
-    );
-}
-
-#[test]
-fn filter_new_clone_groups_reads_legacy_baseline() {
-    let root = Path::new("/project");
-    let legacy_json = r#"{"clone_groups":["src/a.ts:10-20|src/b.ts:30-40"]}"#;
-    let baseline: DuplicationBaselineData = serde_json::from_str(legacy_json).unwrap();
-    assert_eq!(baseline.entry_count(), 1);
-
-    let unchanged = make_duplication_report(vec![make_clone_group_with_fragment(
-        "const total = a + b;",
-        vec![("/project/src/a.ts", 10, 20), ("/project/src/b.ts", 30, 40)],
-    )]);
-    assert!(
-        filter_new_clone_groups(unchanged, &baseline, root)
-            .clone_groups
-            .is_empty(),
-        "a legacy baseline still matches on locations"
-    );
-
-    let shifted = make_duplication_report(vec![make_clone_group_with_fragment(
-        "const total = a + b;",
-        vec![("/project/src/a.ts", 18, 28), ("/project/src/b.ts", 30, 40)],
-    )]);
-    assert_eq!(
-        filter_new_clone_groups(shifted, &baseline, root)
-            .clone_groups
-            .len(),
-        1,
-        "legacy behavior is unchanged: a shift stops matching"
     );
 }
 
@@ -967,44 +930,16 @@ fn clone_group_fingerprint_key_does_not_follow_representative_order() {
 }
 
 #[test]
-fn filter_new_clone_groups_matches_legacy_raw_fingerprint_key() {
-    let root = Path::new("/project");
-    let group = make_clone_group_with_fragment(
-        "const total = a + b;",
-        vec![("/project/src/a.ts", 10, 20), ("/project/src/b.ts", 30, 40)],
-    );
-    let legacy_key = legacy_clone_group_fingerprint_key(&group);
-    let baseline = DuplicationBaselineData {
-        scope_reasons: Vec::new(),
-        kind: None,
-        clone_groups: Vec::new(),
-        clone_fingerprints: vec![legacy_key.clone()],
-        normalized_clone_fingerprints: Vec::new(),
-    };
-
-    let filtered = filter_new_clone_groups(
-        make_duplication_report(vec![group.clone()]),
-        &baseline,
-        root,
-    );
-    assert!(filtered.clone_groups.is_empty());
-
-    let current = DuplicationBaselineData::from_report(&make_duplication_report(vec![group]), root);
-    assert_eq!(current.clone_fingerprints, vec![legacy_key]);
-    assert_ne!(
-        current.normalized_clone_fingerprints,
-        current.clone_fingerprints
-    );
-}
-
-#[test]
 fn normalized_baseline_survives_formatting_only_edits() {
     let root = Path::new("/project");
     let baseline_report = make_duplication_report(vec![make_clone_group_with_fragment(
         "const total = left + right;",
         vec![("/project/src/a.ts", 10, 20), ("/project/src/b.ts", 30, 40)],
     )]);
-    let baseline = DuplicationBaselineData::from_report(&baseline_report, root);
+    let baseline = DuplicationBaselineData::from_report(
+        &baseline_report,
+        &fallow_config::DuplicatesConfig::default(),
+    );
 
     let formatted = make_duplication_report(vec![make_clone_group_with_fragment(
         "/* reviewed */\r\nconst  total=left + right;",
@@ -1029,7 +964,10 @@ fn filter_new_clone_groups_keeps_new_groups() {
         ("/project/src/d.ts", 25, 35),
     ]);
     let baseline_report = make_duplication_report(vec![baseline_group]);
-    let baseline = DuplicationBaselineData::from_report(&baseline_report, root);
+    let baseline = DuplicationBaselineData::from_report(
+        &baseline_report,
+        &fallow_config::DuplicatesConfig::default(),
+    );
 
     let report = make_duplication_report(vec![
         make_clone_group(vec![
@@ -1054,7 +992,8 @@ fn recompute_stats_after_filtering() {
         ("/project/src/b.ts", 5, 15),
     ]);
     let report = make_duplication_report(vec![group]);
-    let baseline = DuplicationBaselineData::from_report(&report, root);
+    let baseline =
+        DuplicationBaselineData::from_report(&report, &fallow_config::DuplicatesConfig::default());
     let filtered = filter_new_clone_groups(report, &baseline, root);
     assert_eq!(filtered.stats.clone_groups, 0);
     assert_eq!(filtered.stats.clone_instances, 0);

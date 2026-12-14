@@ -64,7 +64,7 @@ pub(in crate::report) fn print_duplication_human(
     // `stats.clone_groups` still counts every group the run found, and testing
     // the array printed "no duplication" over a report that had just measured
     // dozens of clone groups.
-    if report.clone_groups_total() == 0 {
+    if report.clone_groups_total() == 0 && report.near_clone_groups.is_empty() {
         if !quiet {
             eprintln!(
                 "{}",
@@ -156,7 +156,10 @@ impl DuplicationHumanBuilder<'_> {
         // Corpus counts, not array lengths: a report whose arrays a display cap
         // emptied still has a header and a footer to render, and returning no
         // lines at all is what let `--top 0` reach the clean-state branch.
-        if self.report.clone_groups_total() == 0 && self.report.clone_families_total() == 0 {
+        if self.report.clone_groups_total() == 0
+            && self.report.clone_families_total() == 0
+            && self.report.near_clone_groups.is_empty()
+        {
             return self.lines;
         }
 
@@ -164,9 +167,22 @@ impl DuplicationHumanBuilder<'_> {
         let fingerprints = CloneFingerprintSet::from_groups(&self.report.clone_groups);
 
         let corpus_groups = self.report.clone_groups_total();
-        self.push_clone_header(corpus_groups);
-        self.push_clone_groups(&sorted_groups, &fingerprints);
-        self.push_clone_footer(sorted_groups.len(), corpus_groups);
+        if corpus_groups > 0 {
+            self.push_clone_header(corpus_groups);
+            self.push_clone_groups(&sorted_groups, &fingerprints);
+            self.push_clone_footer(sorted_groups.len(), corpus_groups);
+        }
+        let near = &self.report.near_clone_groups;
+        if !near.is_empty() {
+            self.lines.push(format!(
+                "Near matches ({}, excluded from duplication percentage)",
+                near.len()
+            ));
+            self.push_clone_groups(
+                &near.iter().collect::<Vec<_>>(),
+                &CloneFingerprintSet::from_groups(near),
+            );
+        }
 
         let (mirrored, non_mirrored) = detect_mirrored_families(
             &self.report.mirrored_directories,
@@ -912,6 +928,7 @@ mod tests {
         let root = PathBuf::from("/project");
         let report = DuplicationReport {
             clone_groups: (0..3).map(truncated_group).collect(),
+            near_clone_groups: Vec::new(),
             clone_families: vec![CloneFamily {
                 files: vec![root.join("src/a0.ts"), root.join("src/b0.ts")],
                 groups: vec![truncated_group(0)],
@@ -957,6 +974,7 @@ mod tests {
         let root = PathBuf::from("/project");
         let report = DuplicationReport {
             clone_groups: vec![],
+            near_clone_groups: Vec::new(),
             clone_families: vec![],
             mirrored_directories: vec![],
             range_marker_problems: Vec::new(),
@@ -992,6 +1010,7 @@ mod tests {
         let groups: Vec<CloneGroup> = (0..MAX_CLONE_GROUPS + 2).map(truncated_group).collect();
         let report = DuplicationReport {
             clone_groups: groups,
+            near_clone_groups: Vec::new(),
             clone_families: vec![],
             mirrored_directories: vec![],
             range_marker_problems: Vec::new(),
@@ -1065,6 +1084,7 @@ mod tests {
                 similarity: None,
                 location: fallow_types::duplicates::CloneLocation::Source,
             }],
+            near_clone_groups: Vec::new(),
             clone_families: vec![],
             mirrored_directories: vec![],
             range_marker_problems: Vec::new(),
@@ -1106,6 +1126,7 @@ mod tests {
                 similarity: None,
                 location: fallow_types::duplicates::CloneLocation::Source,
             }],
+            near_clone_groups: Vec::new(),
             clone_families: vec![],
             mirrored_directories: vec![],
             range_marker_problems: Vec::new(),
@@ -1146,6 +1167,7 @@ mod tests {
                 similarity: None,
                 location: fallow_types::duplicates::CloneLocation::Source,
             }],
+            near_clone_groups: Vec::new(),
             clone_families: vec![CloneFamily {
                 files: vec![root.join("src/a.ts"), root.join("src/b.ts")],
                 groups: vec![dummy_group.clone(), dummy_group],
@@ -1189,6 +1211,7 @@ mod tests {
                 similarity: None,
                 location: fallow_types::duplicates::CloneLocation::Source,
             }],
+            near_clone_groups: Vec::new(),
             clone_families: vec![CloneFamily {
                 files: vec![root.join("src/a.ts")],
                 groups: vec![CloneGroup {
@@ -1239,6 +1262,7 @@ mod tests {
                 similarity: None,
                 location: fallow_types::duplicates::CloneLocation::Source,
             }],
+            near_clone_groups: Vec::new(),
             clone_families: vec![CloneFamily {
                 files: vec![root.join("src/a.ts")],
                 groups: vec![dummy_group.clone(), dummy_group],
@@ -1286,6 +1310,7 @@ mod tests {
                     location: fallow_types::duplicates::CloneLocation::Source,
                 },
             ],
+            near_clone_groups: Vec::new(),
             clone_families: Vec::new(),
             mirrored_directories: Vec::new(),
             range_marker_problems: Vec::new(),
@@ -1333,6 +1358,7 @@ mod tests {
             clone_groups: (0..12)
                 .map(|idx| group(idx, if idx == 0 { 1_500 } else { 150 }))
                 .collect(),
+            near_clone_groups: Vec::new(),
             clone_families: vec![
                 mirror_family("a.ts"),
                 mirror_family("b.ts"),

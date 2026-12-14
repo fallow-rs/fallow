@@ -826,7 +826,7 @@ fn build_combined_dupes_options<'a>(
             min_tokens: Some(merged.min_tokens),
             min_lines: Some(merged.min_lines),
             min_occurrences: Some(merged.min_occurrences),
-            threshold: Some(merged.threshold),
+            threshold: merged.threshold,
             skip_local: merged.skip_local,
             ignore_symlinks: opts.dupes.ignore_symlinks,
             cross_language: merged.cross_language,
