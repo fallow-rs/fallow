@@ -9,7 +9,7 @@ use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
 use std::cell::Cell;
 
 use fallow_types::discover::FileId;
-use fallow_types::extract::{ExportName, ModuleLoadMechanism, VisibilityTag};
+use fallow_types::extract::{ExportName, ModuleLoadMechanism};
 
 use crate::graph::effective_exports::{
     DeclarationSlotQuery, EffectiveExportBinding, EffectiveExportIndex, EffectiveExportResolution,
@@ -957,19 +957,7 @@ fn create_synthetic_export(input: CreateSyntheticExport<'_>) -> bool {
         return false;
     }
 
-    let mut export = ExportSymbol {
-        name: export_name,
-        is_type_only,
-        is_side_effect_used: false,
-        visibility: VisibilityTag::None,
-        expected_unused_reason: None,
-        span: oxc_span::Span::new(0, 0),
-        references: Vec::new(),
-        reference_paths: Vec::new(),
-        members: Vec::new(),
-        deprecated: false,
-        deprecated_reason: None,
-    };
+    let mut export = ExportSymbol::new(export_name, is_type_only, oxc_span::Span::new(0, 0));
     for routed in references {
         export.push_reference(routed.reference, routed.path);
     }
@@ -1706,29 +1694,17 @@ mod star_index_tests {
     }
 
     fn export_symbol(name: ExportName) -> ExportSymbol {
-        ExportSymbol {
-            name,
-            is_type_only: false,
-            is_side_effect_used: false,
-            visibility: VisibilityTag::None,
-            expected_unused_reason: None,
-            span: oxc_span::Span::new(0, 0),
-            references: Vec::new(),
-            reference_paths: Vec::new(),
-            members: Vec::new(),
-            deprecated: false,
-            deprecated_reason: None,
-        }
+        ExportSymbol::new(name, false, oxc_span::Span::new(0, 0))
     }
 
     fn module_with(exports: Vec<ExportSymbol>) -> ModuleNode {
         ModuleNode {
             file_id: FileId(0),
             path: PathBuf::from("/project/source.ts"),
-            edge_range: 0..0,
+            edge_start: 0,
+            edge_end: 0,
             exports,
             re_exports: Vec::new(),
-            statement_spans: Box::default(),
             flags: 0,
         }
     }

@@ -271,7 +271,7 @@ impl ProfileWorklist {
             let Some(module) = graph.modules.get(file_index) else {
                 continue;
             };
-            for edge in graph.edges.range(module.edge_range.clone()) {
+            for edge in graph.edges.range(module.edge_range()) {
                 let target_idx = edge.target.0 as usize;
                 if target_idx >= self.all_reachable.len() || !edge.runs_target_code_in_tests() {
                     continue;
@@ -357,7 +357,7 @@ impl ModuleGraph {
                 continue;
             }
             let module = &self.modules[file_id.0 as usize];
-            for edge in self.edges.range(module.edge_range.clone()) {
+            for edge in self.edges.range(module.edge_range()) {
                 // An asset reference keeps its target in use through
                 // `has_reachable_importer`, but the target never runs, so its
                 // own imports stay out of reach.
@@ -1885,7 +1885,7 @@ pub(super) mod tests {
 
         assert_eq!(graph.test_reachability_index.profile_count, 0);
         assert!(
-            export.reference_paths.is_empty(),
+            export.reference_paths().is_empty(),
             "the provenance side table must stay unallocated on the fast path"
         );
         assert!(graph.reference_paths.is_empty());

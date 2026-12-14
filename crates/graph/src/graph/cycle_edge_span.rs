@@ -4,22 +4,24 @@ use fallow_types::discover::FileId;
 
 use super::{ModuleGraph, ModuleNode};
 
-impl ModuleNode {
+impl ModuleGraph {
     /// Start of the multi-line import or `export ... from` statement that
     /// holds the binding at `offset`. An offset outside every recorded
     /// statement, such as a binding of a one-line statement, a dynamic
     /// `import()` or a `require()` call, stays unchanged.
-    pub(super) fn statement_start(&self, offset: u32) -> u32 {
+    pub(super) fn statement_start(&self, file: FileId, offset: u32) -> u32 {
         let after = self
             .statement_spans
-            .partition_point(|span| span.start <= offset);
+            .partition_point(|entry| (entry.file.0, entry.span.start) <= (file.0, offset));
         after
             .checked_sub(1)
-            .map(|idx| self.statement_spans[idx])
-            .filter(|span| offset < span.end)
-            .map_or(offset, |span| span.start)
+            .map(|idx| &self.statement_spans[idx])
+            .filter(|entry| entry.file == file && offset < entry.span.end)
+            .map_or(offset, |entry| entry.span.start)
     }
+}
 
+impl ModuleNode {
     pub(super) fn re_export_span_start(&self, target: FileId, type_only: bool) -> Option<u32> {
         self.re_exports
             .iter()
@@ -48,7 +50,7 @@ impl ModuleGraph {
             return None;
         }
         let module = &self.modules[idx];
-        for edge in self.edges.range(module.edge_range.clone()) {
+        for edge in self.edges.range(module.edge_range()) {
             if edge.target == target {
                 let symbol = edge
                     .symbols
@@ -63,7 +65,7 @@ impl ModuleGraph {
                 } else {
                     symbol.import_span.start
                 };
-                return Some(module.statement_start(start));
+                return Some(self.statement_start(source, start));
             }
         }
         None

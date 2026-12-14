@@ -3809,7 +3809,7 @@ fn assert_single_merged_barrel_stub(graph: &ModuleGraph, namespaces: &[ExportNam
         .collect();
     assert_eq!(stubs.len(), 1);
     assert_eq!(reference_namespaces(stubs[0]), namespaces);
-    assert!(stubs[0].reference_paths.is_empty());
+    assert!(stubs[0].reference_paths().is_empty());
 }
 
 #[test]

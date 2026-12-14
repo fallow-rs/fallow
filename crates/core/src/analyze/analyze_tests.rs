@@ -243,7 +243,7 @@ mod orchestration {
     /// `lib.ts` with one export that no module imports.
     fn graph_with_unused_export() -> ModuleGraph {
         use crate::discover::{DiscoveredFile, EntryPoint, EntryPointSource, FileId};
-        use crate::extract::{ExportName, VisibilityTag};
+        use crate::extract::ExportName;
         use crate::graph::ExportSymbol;
         use crate::resolve::ResolvedModule;
         use oxc_span::Span;
@@ -295,19 +295,11 @@ mod orchestration {
             .collect();
         let mut graph = ModuleGraph::build(&resolved, &entry_points, &files);
         graph.modules_mut()[1].set_reachable(true);
-        graph.modules_mut()[1].exports = vec![ExportSymbol {
-            name: ExportName::Named("unusedHelper".to_string()),
-            is_type_only: false,
-            is_side_effect_used: false,
-            visibility: VisibilityTag::None,
-            expected_unused_reason: None,
-            span: Span::new(10, 30),
-            references: vec![],
-            reference_paths: Vec::new(),
-            members: vec![],
-            deprecated: false,
-            deprecated_reason: None,
-        }];
+        graph.modules_mut()[1].exports = vec![ExportSymbol::new(
+            ExportName::Named("unusedHelper".to_string()),
+            false,
+            Span::new(10, 30),
+        )];
         graph
     }
 
@@ -343,7 +335,7 @@ mod orchestration {
     #[test]
     fn find_dead_code_full_collect_usages_flag() {
         use crate::discover::{DiscoveredFile, EntryPoint, EntryPointSource, FileId};
-        use crate::extract::{ExportName, VisibilityTag};
+        use crate::extract::ExportName;
         use crate::graph::{ExportSymbol, ModuleGraph};
         use crate::resolve::ResolvedModule;
         use oxc_span::Span;
@@ -383,19 +375,11 @@ mod orchestration {
             multiline_statement_spans: Box::default(),
         }];
         let mut graph = ModuleGraph::build(&resolved, &entry_points, &files);
-        graph.modules_mut()[0].exports = vec![ExportSymbol {
-            name: ExportName::Named("myExport".to_string()),
-            is_type_only: false,
-            is_side_effect_used: false,
-            visibility: VisibilityTag::None,
-            expected_unused_reason: None,
-            span: Span::new(10, 30),
-            references: vec![],
-            reference_paths: Vec::new(),
-            members: vec![],
-            deprecated: false,
-            deprecated_reason: None,
-        }];
+        graph.modules_mut()[0].exports = vec![ExportSymbol::new(
+            ExportName::Named("myExport".to_string()),
+            false,
+            Span::new(10, 30),
+        )];
 
         let rules = RulesConfig::default();
         let config = make_config_with_rules(rules);

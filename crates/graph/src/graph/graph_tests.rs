@@ -755,6 +755,18 @@ fn graph_postcard_round_trip_is_lossless() {
 }
 
 #[test]
+fn graph_decode_rejects_invalid_module_edge_ranges() {
+    for (start, end) in [(1, 0), (0, u32::MAX), (1, 1), (0, 0)] {
+        let mut graph = build_simple_graph();
+        graph.modules[0].edge_start = start;
+        graph.modules[0].edge_end = end;
+        assert!(!graph.has_valid_structure());
+        let bytes = postcard::to_allocvec(&graph).expect("encode invalid graph");
+        assert!(postcard::from_bytes::<ModuleGraph>(&bytes).is_err());
+    }
+}
+
+#[test]
 fn graph_decode_rejects_invalid_symbol_offsets_before_namespace_reconstruction() {
     for ends in [vec![u32::MAX], vec![0], vec![2, 1], vec![1, 1], vec![]] {
         let mut graph = build_simple_graph();
@@ -978,6 +990,10 @@ fn graph_find_import_span_start_names_the_statement_start() {
     let graph = ModuleGraph::build(&resolved_modules, &entry_points, &files);
     assert_eq!(graph.find_import_span_start(FileId(0), FileId(1)), Some(3));
     assert_eq!(graph.find_import_span_start(FileId(0), FileId(2)), Some(60));
+    let bytes = postcard::to_allocvec(&graph).expect("encode statements");
+    let decoded: ModuleGraph = postcard::from_bytes(&bytes).expect("decode statements");
+    assert_eq!(decoded.statement_start(FileId(0), 12), 3);
+    assert_eq!(decoded.statement_start(FileId(1), 12), 12);
 }
 
 #[test]
@@ -1305,7 +1321,9 @@ fn a_file_id_out_of_bounds_in_a_side_table_breaks_the_structure() {
         .flat_map(|module| module.exports.iter_mut())
         .find(|export| !export.references.is_empty())
         .expect("an export with a reference");
-    export.references[0].from_file = outside;
+    let mut invalid = export.references[0];
+    invalid.from_file = outside;
+    export.references = SymbolReferences::One(invalid);
     assert!(!reference.has_valid_structure());
 }
 

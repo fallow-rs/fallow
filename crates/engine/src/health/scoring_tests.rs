@@ -332,58 +332,26 @@ fn dead_code_ratio_mix() {
     let path = std::path::Path::new("/src/foo.ts");
 
     let exports = vec![
-        fallow_graph::graph::ExportSymbol {
-            name: crate::source::ExportName::Named("a".into()),
-            is_type_only: false,
-            is_side_effect_used: false,
-            visibility: crate::source::VisibilityTag::None,
-            expected_unused_reason: None,
-            span: oxc_span::Span::empty(0),
-            references: vec![],
-            reference_paths: Vec::new(),
-            members: vec![],
-            deprecated: false,
-            deprecated_reason: None,
-        },
-        fallow_graph::graph::ExportSymbol {
-            name: crate::source::ExportName::Named("b".into()),
-            is_type_only: false,
-            is_side_effect_used: false,
-            visibility: crate::source::VisibilityTag::None,
-            expected_unused_reason: None,
-            span: oxc_span::Span::empty(0),
-            references: vec![],
-            reference_paths: Vec::new(),
-            members: vec![],
-            deprecated: false,
-            deprecated_reason: None,
-        },
-        fallow_graph::graph::ExportSymbol {
-            name: crate::source::ExportName::Named("c".into()),
-            is_type_only: false,
-            is_side_effect_used: false,
-            visibility: crate::source::VisibilityTag::None,
-            expected_unused_reason: None,
-            span: oxc_span::Span::empty(0),
-            references: vec![],
-            reference_paths: Vec::new(),
-            members: vec![],
-            deprecated: false,
-            deprecated_reason: None,
-        },
-        fallow_graph::graph::ExportSymbol {
-            name: crate::source::ExportName::Named("MyType".into()),
-            is_type_only: true,
-            is_side_effect_used: false,
-            visibility: crate::source::VisibilityTag::None,
-            expected_unused_reason: None,
-            span: oxc_span::Span::empty(0),
-            references: vec![],
-            reference_paths: Vec::new(),
-            members: vec![],
-            deprecated: false,
-            deprecated_reason: None,
-        },
+        fallow_graph::graph::ExportSymbol::new(
+            crate::source::ExportName::Named("a".into()),
+            false,
+            oxc_span::Span::empty(0),
+        ),
+        fallow_graph::graph::ExportSymbol::new(
+            crate::source::ExportName::Named("b".into()),
+            false,
+            oxc_span::Span::empty(0),
+        ),
+        fallow_graph::graph::ExportSymbol::new(
+            crate::source::ExportName::Named("c".into()),
+            false,
+            oxc_span::Span::empty(0),
+        ),
+        fallow_graph::graph::ExportSymbol::new(
+            crate::source::ExportName::Named("MyType".into()),
+            true,
+            oxc_span::Span::empty(0),
+        ),
     ];
 
     let mut unused_map: rustc_hash::FxHashMap<&std::path::Path, usize> =
@@ -502,19 +470,11 @@ fn dead_code_ratio_clamped_when_unused_exceeds_value_exports() {
     let unused_files = rustc_hash::FxHashSet::default();
     let path = std::path::Path::new("/src/foo.ts");
 
-    let exports = vec![fallow_graph::graph::ExportSymbol {
-        name: crate::source::ExportName::Named("a".into()),
-        is_type_only: false,
-        is_side_effect_used: false,
-        visibility: crate::source::VisibilityTag::None,
-        expected_unused_reason: None,
-        span: oxc_span::Span::empty(0),
-        references: vec![],
-        reference_paths: Vec::new(),
-        members: vec![],
-        deprecated: false,
-        deprecated_reason: None,
-    }];
+    let exports = vec![fallow_graph::graph::ExportSymbol::new(
+        crate::source::ExportName::Named("a".into()),
+        false,
+        oxc_span::Span::empty(0),
+    )];
 
     let mut unused_map: rustc_hash::FxHashMap<&std::path::Path, usize> =
         rustc_hash::FxHashMap::default();
@@ -2659,19 +2619,11 @@ fn estimated_crap_indirect_test_reachable() {
 }
 
 fn make_export(name: &str, is_type_only: bool) -> fallow_graph::graph::ExportSymbol {
-    fallow_graph::graph::ExportSymbol {
-        name: fallow_types::extract::ExportName::Named(name.into()),
+    fallow_graph::graph::ExportSymbol::new(
+        fallow_types::extract::ExportName::Named(name.into()),
         is_type_only,
-        is_side_effect_used: false,
-        visibility: crate::source::VisibilityTag::None,
-        expected_unused_reason: None,
-        span: oxc_span::Span::default(),
-        references: vec![],
-        reference_paths: Vec::new(),
-        members: vec![],
-        deprecated: false,
-        deprecated_reason: None,
-    }
+        oxc_span::Span::default(),
+    )
 }
 
 #[test]

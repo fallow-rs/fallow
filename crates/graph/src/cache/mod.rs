@@ -48,7 +48,7 @@ pub use store::{GRAPH_CACHE_FILE, GraphCacheStore};
 /// Never reuse a version number that a published build wrote, even from a
 /// development commit. Git history and the CHANGELOG record the reason for
 /// each bump.
-pub const GRAPH_CACHE_VERSION: u32 = 154;
+pub const GRAPH_CACHE_VERSION: u32 = 155;
 
 /// Cached form of a resolved target.
 ///
@@ -808,27 +808,7 @@ pub(crate) mod span_serde {
     }
 }
 
-/// Cache (de)serialization for a boxed slice of spans, as `[start, end]` pairs.
-pub(crate) mod span_slice_serde {
-    use oxc_span::Span;
-    use serde::{Deserialize, Deserializer, Serializer};
-
-    pub fn serialize<S: Serializer>(spans: &[Span], serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.collect_seq(spans.iter().map(|span| [span.start, span.end]))
-    }
-
-    pub fn deserialize<'de, D: Deserializer<'de>>(
-        deserializer: D,
-    ) -> Result<Box<[Span]>, D::Error> {
-        let pairs = Vec::<[u32; 2]>::deserialize(deserializer)?;
-        Ok(pairs
-            .into_iter()
-            .map(|[start, end]| Span::new(start, end))
-            .collect())
-    }
-}
-
-/// Lossless cache (de)serialization for `Vec<MemberInfo>`.
+/// Lossless cache format for the members of an export.
 ///
 /// `fallow_types::extract::MemberInfo` derives only `serde::Serialize`, and its
 /// `span` field uses `serialize_with` with no matching deserializer, so it
@@ -850,6 +830,7 @@ pub(crate) mod member_serde {
         decorator_names: Vec<String>,
         is_instance_returning_static: bool,
         is_self_returning: bool,
+        override_base: Option<String>,
         #[serde(default)]
         is_protected: bool,
         #[serde(default)]
@@ -868,6 +849,7 @@ pub(crate) mod member_serde {
                 decorator_names: member.decorator_names.clone(),
                 is_instance_returning_static: member.is_instance_returning_static,
                 is_self_returning: member.is_self_returning,
+                override_base: member.override_base.clone(),
                 is_protected: member.is_protected,
                 is_static: member.is_static,
                 pairs_with_symbol_dispose: member.pairs_with_symbol_dispose,
@@ -885,7 +867,7 @@ pub(crate) mod member_serde {
                 decorator_names: cached.decorator_names,
                 is_instance_returning_static: cached.is_instance_returning_static,
                 is_self_returning: cached.is_self_returning,
-                override_base: None,
+                override_base: cached.override_base,
                 is_protected: cached.is_protected,
                 is_static: cached.is_static,
                 pairs_with_symbol_dispose: cached.pairs_with_symbol_dispose,
@@ -903,7 +885,7 @@ pub(crate) mod member_serde {
 
     pub fn deserialize<'de, D: Deserializer<'de>>(
         deserializer: D,
-    ) -> Result<Vec<MemberInfo>, D::Error> {
+    ) -> Result<Box<[MemberInfo]>, D::Error> {
         let mirror = Vec::<CachedMemberInfo>::deserialize(deserializer)?;
         Ok(mirror.into_iter().map(MemberInfo::from).collect())
     }

@@ -330,28 +330,16 @@ mod tests {
         ModuleNode {
             file_id,
             path: PathBuf::from(path),
-            edge_range: 0..0,
+            edge_start: 0,
+            edge_end: 0,
             exports,
             re_exports,
-            statement_spans: Box::default(),
             flags: 0,
         }
     }
 
     fn source_symbol() -> ExportSymbol {
-        ExportSymbol {
-            name: ExportName::Named("foo".to_string()),
-            is_type_only: false,
-            is_side_effect_used: false,
-            visibility: VisibilityTag::None,
-            expected_unused_reason: None,
-            span: Span::new(0, 3),
-            references: Vec::new(),
-            reference_paths: Vec::new(),
-            members: Vec::new(),
-            deprecated: false,
-            deprecated_reason: None,
-        }
+        ExportSymbol::new(ExportName::Named("foo".to_string()), false, Span::new(0, 3))
     }
 
     #[test]

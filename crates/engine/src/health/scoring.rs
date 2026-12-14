@@ -2658,7 +2658,7 @@ fn compute_one_file_score(
     path: &std::path::Path,
 ) -> FileHealthScore {
     let fan_in = ctx.graph.reverse_deps(node.file_id).len();
-    let fan_out = node.edge_range.len();
+    let fan_out = node.edge_range().len();
 
     let (total_cyclomatic, total_cognitive, function_count, lines) = ctx
         .module_by_id

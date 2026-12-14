@@ -314,7 +314,7 @@ fn credit_whole_module_namespaces(
         };
         for export in &module.exports {
             if export
-                .members
+                .members()
                 .iter()
                 .any(|member| member.kind == MemberKind::NamespaceMember)
             {

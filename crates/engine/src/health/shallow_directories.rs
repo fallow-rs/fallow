@@ -338,7 +338,7 @@ fn collect_file_items(
         }
         let members = (kind == ShallowDirectoryItemKind::Class).then(|| {
             let count = symbol
-                .members
+                .members()
                 .iter()
                 .filter(|member| is_public_class_member(member.kind, member.is_protected))
                 .count();
@@ -435,14 +435,14 @@ fn item_kind(
 ) -> Option<ShallowDirectoryItemKind> {
     // A class without a method holds data only, like a constant.
     if symbol
-        .members
+        .members()
         .iter()
         .any(|member| member.kind == MemberKind::ClassMethod)
     {
         return Some(ShallowDirectoryItemKind::Class);
     }
     if symbol
-        .members
+        .members()
         .iter()
         .any(|member| member.kind == MemberKind::ClassProperty)
     {

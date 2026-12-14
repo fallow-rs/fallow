@@ -34,7 +34,7 @@ pub(super) fn propagate_member_name_probe_accesses(
             continue;
         };
         for export in &module.exports {
-            for member in &export.members {
+            for member in export.members() {
                 if matches!(
                     member.kind,
                     MemberKind::ClassMethod | MemberKind::ClassProperty
