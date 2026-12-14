@@ -1,60 +1,51 @@
 //! The selection and the activation of the issue types that `--<issue-type>`
 //! flags request.
 
+use fallow_types::issue_filter_set::{DeadCodeFilter, DeadCodeFilterSet};
+
 use super::*;
 
-impl IssueFilters {
-    pub fn enable_cli_filter_flag(&mut self, flag: &str) -> bool {
-        match flag {
-            "--unused-files" => self.unused_files = true,
-            "--unused-exports" => self.unused_exports = true,
-            "--unused-deps" => self.unused_deps = true,
-            "--unused-types" => self.unused_types = true,
-            "--private-type-leaks" => self.private_type_leaks = true,
-            "--deprecated-exports-in-use" => self.deprecated_exports_in_use = true,
-            "--unused-enum-members" => self.unused_enum_members = true,
-            "--unused-class-members" => self.unused_class_members = true,
-            "--unused-namespace-members" => self.unused_namespace_members = true,
-            "--unused-protected-class-members" => self.unused_protected_class_members = true,
-            "--namespace-escapes" => self.namespace_escapes = true,
-            "--test-only-exports" => self.test_only_exports = true,
-            "--low-signal-tests" => self.low_signal_tests = true,
-            "--unused-store-members" => self.unused_store_members = true,
-            "--unprovided-injects" => self.unprovided_injects = true,
-            "--unrendered-components" => self.unrendered_components = true,
-            "--unused-component-props" => self.unused_component_props = true,
-            "--absent-component-props" => self.absent_component_props = true,
-            "--constant-parameters" => self.constant_parameters = true,
-            "--unused-component-emits" => self.unused_component_emits = true,
-            "--unused-component-inputs" => self.unused_component_inputs = true,
-            "--unused-component-outputs" => self.unused_component_outputs = true,
-            "--unused-svelte-events" => self.unused_svelte_events = true,
-            "--unused-effect-layers" => self.unused_effect_layers = true,
-            "--unused-tagged-errors" => self.unused_tagged_errors = true,
-            "--unproduced-catch-tags" => self.unproduced_catch_tags = true,
-            "--unused-server-actions" => self.unused_server_actions = true,
-            "--unused-load-data-keys" => self.unused_load_data_keys = true,
-            "--unresolved-imports" => self.unresolved_imports = true,
-            "--unlisted-deps" => self.unlisted_deps = true,
-            "--unlisted-binaries" => self.unlisted_binaries = true,
-            "--duplicate-exports" => self.duplicate_exports = true,
-            "--duplicate-export-aliases" => self.duplicate_export_aliases = true,
-            "--circular-deps" => self.circular_deps = true,
-            "--re-export-cycles" => self.re_export_cycles = true,
-            "--package-cycles" => self.package_cycles = true,
-            "--boundary-violations" => self.boundary_violations = true,
-            "--policy-violations" => self.policy_violations = true,
-            "--stale-suppressions" => self.stale_suppressions = true,
-            "--unused-catalog-entries" => self.unused_catalog_entries = true,
-            "--empty-catalog-groups" => self.empty_catalog_groups = true,
-            "--unresolved-catalog-references" => self.unresolved_catalog_references = true,
-            "--unused-dependency-overrides" => self.unused_dependency_overrides = true,
-            "--misconfigured-dependency-overrides" => {
-                self.misconfigured_dependency_overrides = true;
-            }
-            _ => return false,
+// Baseline replay needs mutable fields for each category. Architecture selection
+// narrows the report after the baseline and does not activate a filter.
+macro_rules! define_issue_filters {
+    (
+        registered { $($variant:ident $field:ident $selector:literal,)* }
+        inventory { $inventory:ident $inventory_field:ident $inventory_code:literal }
+        baseline { $($local:ident $local_field:ident $code:literal,)* }
+    ) => {
+        #[derive(Debug, Default, Clone, PartialEq, Eq)]
+        pub struct IssueFilters {
+            pub $inventory_field: bool,
+            $(pub $field: bool,)*
+            $(pub $local_field: bool,)*
+            pub architecture_selection: ArchitectureSelection,
         }
-        true
+
+        impl IssueFilters {
+            const fn to_filter_set(&self) -> DeadCodeFilterSet {
+                let mut set = DeadCodeFilterSet::empty();
+                set.insert_if(DeadCodeFilter::$inventory, self.$inventory_field);
+                $(set.insert_if(DeadCodeFilter::$variant, self.$field);)*
+                $(set.insert_if(DeadCodeFilter::$local, self.$local_field);)*
+                set
+            }
+
+            pub fn enable_cli_filter_flag(&mut self, flag: &str) -> bool {
+                match DeadCodeFilter::from_cli_flag(flag) {
+                    $(Some(DeadCodeFilter::$variant) => self.$field = true,)*
+                    Some(DeadCodeFilter::$inventory $(| DeadCodeFilter::$local)*) | None => return false,
+                }
+                true
+            }
+        }
+    };
+}
+
+fallow_types::dead_code_filter_fields!(define_issue_filters);
+
+impl IssueFilters {
+    pub const fn any_active(&self) -> bool {
+        !self.to_filter_set().is_empty()
     }
 
     /// Whether the report keeps dependency findings: no filter is active, or
@@ -280,4 +271,40 @@ impl IssueFilters {
             results.misconfigured_dependency_overrides.clear();
         }
     }
+}
+
+#[test]
+fn dispatch_and_baseline_replay_reach_each_filter() {
+    use crate::cli_args::Cli;
+    use clap::Parser as _;
+
+    let mut reached = DeadCodeFilterSet::empty();
+    for &flag in fallow_types::issue_meta::DEAD_CODE_FILTER_FLAGS.iter() {
+        let cli = Cli::try_parse_from(["fallow", "dead-code", flag]).expect(flag);
+        let filters = crate::dispatch::check_issue_filters(&cli.command.expect(flag));
+        let filter = DeadCodeFilter::from_cli_flag(flag).expect(flag);
+        assert_eq!(
+            filters.to_filter_set(),
+            DeadCodeFilterSet::empty().with(filter),
+            "{flag}"
+        );
+        reached.insert(filter);
+    }
+
+    for category in [
+        "invalid_client_exports",
+        "mixed_client_server_barrels",
+        "misplaced_directives",
+        "route_collisions",
+        "dynamic_segment_name_conflicts",
+    ] {
+        let filters = IssueFilters::for_saved_categories(&[category.to_owned()]).expect(category);
+        reached = reached.union(filters.to_filter_set());
+    }
+    let inventory = IssueFilters {
+        shared_state: true,
+        ..IssueFilters::default()
+    };
+    reached = reached.union(inventory.to_filter_set());
+    assert!(reached.iter().eq(DeadCodeFilter::ALL.iter().copied()));
 }

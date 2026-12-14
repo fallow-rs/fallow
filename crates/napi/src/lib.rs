@@ -436,12 +436,32 @@ fn parse_target_effort(value: Option<String>) -> napi::Result<Option<api::Target
     }
 }
 
+macro_rules! impl_node_filters {
+    (
+        registered { $($variant:ident $field:ident $selector:literal,)* }
+        inventory { $inventory:ident $inventory_field:ident $inventory_code:literal }
+        baseline { $($local:tt)* }
+    ) => {
+        impl DeadCodeOptions {
+            fn filters(&self) -> api::DeadCodeFilters {
+                api::DeadCodeFilters {
+                    $inventory_field: false,
+                    $($field: self.$field.unwrap_or(false),)*
+                }
+            }
+        }
+    };
+}
+
+api::dead_code_filter_fields!(impl_node_filters);
+
 impl ToApiOptions for DeadCodeOptions {
     type Api = api::DeadCodeOptions;
 
     fn to_api(self, env: EnvSnapshot) -> napi::Result<api::DeadCodeOptions> {
         let value = self;
         Ok(api::DeadCodeOptions {
+            filters: value.filters(),
             finding_ids: value.finding_ids.unwrap_or_default(),
             analysis: map_common_options(
                 CommonOptionsInput {
@@ -462,57 +482,6 @@ impl ToApiOptions for DeadCodeOptions {
                 },
                 env,
             )?,
-            filters: api::DeadCodeFilters {
-                shared_state: false,
-                unused_files: value.unused_files.unwrap_or(false),
-                unused_exports: value.unused_exports.unwrap_or(false),
-                unused_deps: value.unused_deps.unwrap_or(false),
-                unused_types: value.unused_types.unwrap_or(false),
-                private_type_leaks: value.private_type_leaks.unwrap_or(false),
-                deprecated_exports_in_use: value.deprecated_exports_in_use.unwrap_or(false),
-                unused_enum_members: value.unused_enum_members.unwrap_or(false),
-                unused_class_members: value.unused_class_members.unwrap_or(false),
-                unused_namespace_members: value.unused_namespace_members.unwrap_or(false),
-                unused_protected_class_members: value
-                    .unused_protected_class_members
-                    .unwrap_or(false),
-                namespace_escapes: value.namespace_escapes.unwrap_or(false),
-                test_only_exports: value.test_only_exports.unwrap_or(false),
-                low_signal_tests: value.low_signal_tests.unwrap_or(false),
-                unused_store_members: value.unused_store_members.unwrap_or(false),
-                unprovided_injects: value.unprovided_injects.unwrap_or(false),
-                unrendered_components: value.unrendered_components.unwrap_or(false),
-                unused_component_props: value.unused_component_props.unwrap_or(false),
-                absent_component_props: value.absent_component_props.unwrap_or(false),
-                constant_parameters: value.constant_parameters.unwrap_or(false),
-                unused_component_emits: value.unused_component_emits.unwrap_or(false),
-                unused_component_inputs: value.unused_component_inputs.unwrap_or(false),
-                unused_component_outputs: value.unused_component_outputs.unwrap_or(false),
-                unused_svelte_events: value.unused_svelte_events.unwrap_or(false),
-                unused_effect_layers: value.unused_effect_layers.unwrap_or(false),
-                unused_tagged_errors: value.unused_tagged_errors.unwrap_or(false),
-                unproduced_catch_tags: value.unproduced_catch_tags.unwrap_or(false),
-                unused_server_actions: value.unused_server_actions.unwrap_or(false),
-                unused_load_data_keys: value.unused_load_data_keys.unwrap_or(false),
-                unresolved_imports: value.unresolved_imports.unwrap_or(false),
-                unlisted_deps: value.unlisted_deps.unwrap_or(false),
-                unlisted_binaries: value.unlisted_binaries.unwrap_or(false),
-                duplicate_exports: value.duplicate_exports.unwrap_or(false),
-                duplicate_export_aliases: value.duplicate_export_aliases.unwrap_or(false),
-                circular_deps: value.circular_deps.unwrap_or(false),
-                re_export_cycles: value.re_export_cycles.unwrap_or(false),
-                package_cycles: value.package_cycles.unwrap_or(false),
-                boundary_violations: value.boundary_violations.unwrap_or(false),
-                policy_violations: value.policy_violations.unwrap_or(false),
-                stale_suppressions: value.stale_suppressions.unwrap_or(false),
-                unused_catalog_entries: value.unused_catalog_entries.unwrap_or(false),
-                empty_catalog_groups: value.empty_catalog_groups.unwrap_or(false),
-                unresolved_catalog_references: value.unresolved_catalog_references.unwrap_or(false),
-                unused_dependency_overrides: value.unused_dependency_overrides.unwrap_or(false),
-                misconfigured_dependency_overrides: value
-                    .misconfigured_dependency_overrides
-                    .unwrap_or(false),
-            },
             files: value
                 .files
                 .unwrap_or_default()
@@ -1050,30 +1019,16 @@ mod tests {
     }
 
     fn assert_every_filter_on(filters: &api::DeadCodeFilters) {
-        assert!(filters.unused_files);
-        assert!(filters.unused_exports);
-        assert!(filters.unused_deps);
-        assert!(filters.unused_types);
-        assert!(filters.private_type_leaks);
-        assert!(filters.deprecated_exports_in_use);
-        assert!(filters.unused_enum_members);
-        assert!(filters.unused_class_members);
-        assert!(filters.unused_store_members);
-        assert!(filters.absent_component_props);
-        assert!(filters.constant_parameters);
-        assert!(filters.unresolved_imports);
-        assert!(filters.unlisted_deps);
-        assert!(filters.duplicate_exports);
-        assert!(filters.circular_deps);
-        assert!(filters.re_export_cycles);
-        assert!(filters.package_cycles);
-        assert!(filters.boundary_violations);
-        assert!(filters.stale_suppressions);
-        assert!(filters.unused_catalog_entries);
-        assert!(filters.empty_catalog_groups);
-        assert!(filters.unresolved_catalog_references);
-        assert!(filters.unused_dependency_overrides);
-        assert!(filters.misconfigured_dependency_overrides);
+        use fallow_types::issue_filter_set::{DeadCodeFilter, DeadCodeFilterSurface};
+
+        let selected = filters.to_filter_set();
+        for &filter in DeadCodeFilter::ALL {
+            assert_eq!(
+                selected.contains(filter),
+                filter.surface() == DeadCodeFilterSurface::Registered,
+                "{filter:?}"
+            );
+        }
     }
 
     #[test]
@@ -1152,7 +1107,7 @@ mod tests {
             unused_load_data_keys: Some(true),
             unresolved_imports: Some(true),
             unlisted_deps: Some(true),
-            unlisted_binaries: None,
+            unlisted_binaries: Some(true),
             duplicate_exports: Some(true),
             duplicate_export_aliases: Some(true),
             circular_deps: Some(true),

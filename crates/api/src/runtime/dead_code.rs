@@ -1179,7 +1179,7 @@ fn file_scope(options: &DeadCodeOptions, root: &Path) -> Option<FxHashSet<std::p
 }
 
 fn apply_dead_code_filters(filters: &DeadCodeFilters, results: &mut AnalysisResults) {
-    if !dead_code_filters_active(filters) {
+    if !filters.any_active() {
         return;
     }
     apply_dead_code_core_filters(filters, results);
@@ -1187,54 +1187,6 @@ fn apply_dead_code_filters(filters: &DeadCodeFilters, results: &mut AnalysisResu
     apply_dead_code_graph_filters(filters, results);
     apply_dead_code_policy_filters(filters, results);
     apply_dead_code_catalog_filters(filters, results);
-}
-
-fn dead_code_filters_active(filters: &DeadCodeFilters) -> bool {
-    filters.shared_state
-        || filters.unused_files
-        || filters.unused_exports
-        || filters.unused_deps
-        || filters.unused_types
-        || filters.private_type_leaks
-        || filters.deprecated_exports_in_use
-        || filters.unused_enum_members
-        || filters.unused_class_members
-        || filters.unused_namespace_members
-        || filters.unused_protected_class_members
-        || filters.namespace_escapes
-        || filters.test_only_exports
-        || filters.low_signal_tests
-        || filters.unused_store_members
-        || filters.unprovided_injects
-        || filters.unrendered_components
-        || filters.unused_component_props
-        || filters.absent_component_props
-        || filters.constant_parameters
-        || filters.unused_component_emits
-        || filters.unused_component_inputs
-        || filters.unused_component_outputs
-        || filters.unused_svelte_events
-        || filters.unused_effect_layers
-        || filters.unused_tagged_errors
-        || filters.unproduced_catch_tags
-        || filters.unused_server_actions
-        || filters.unused_load_data_keys
-        || filters.unresolved_imports
-        || filters.unlisted_deps
-        || filters.unlisted_binaries
-        || filters.duplicate_exports
-        || filters.duplicate_export_aliases
-        || filters.circular_deps
-        || filters.re_export_cycles
-        || filters.package_cycles
-        || filters.boundary_violations
-        || filters.policy_violations
-        || filters.stale_suppressions
-        || filters.unused_catalog_entries
-        || filters.empty_catalog_groups
-        || filters.unresolved_catalog_references
-        || filters.unused_dependency_overrides
-        || filters.misconfigured_dependency_overrides
 }
 
 fn apply_dead_code_core_filters(filters: &DeadCodeFilters, results: &mut AnalysisResults) {
