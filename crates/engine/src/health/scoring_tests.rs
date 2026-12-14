@@ -408,7 +408,7 @@ fn aggregate_complexity_empty_module() {
 #[test]
 fn aggregate_complexity_multiple_functions() {
     let module = crate::source::ModuleInfo {
-        line_offsets: vec![0, 10, 20], // 3 lines
+        line_offsets: vec![0, 10, 20].into(), // 3 lines
         complexity: vec![
             fallow_types::extract::FunctionComplexity {
                 name: "a".into(),

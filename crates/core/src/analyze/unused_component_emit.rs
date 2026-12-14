@@ -84,12 +84,12 @@ fn collect_module_unused_component_emits(
     line_offsets_by_file: &LineOffsetsMap<'_>,
     findings: &mut Vec<UnusedComponentEmit>,
 ) {
-    if module.component_emits.is_empty() || component_abstains_emits(module) {
+    if module.component_emits().is_empty() || component_abstains_emits(module) {
         return;
     }
 
     let component_name = component_name_for(&node.path);
-    for emit in &module.component_emits {
+    for emit in module.component_emits() {
         if emit.used {
             continue;
         }
@@ -107,10 +107,10 @@ fn collect_module_unused_component_emits(
 
 fn component_abstains_emits(module: &ModuleInfo) -> bool {
     // Any signal that an event could be emitted indirectly skips the file.
-    module.has_unharvestable_emits
-        || module.has_dynamic_emit
-        || module.has_emit_whole_object_use
-        || module.has_define_model
+    module.has_unharvestable_emits()
+        || module.has_dynamic_emit()
+        || module.has_emit_whole_object_use()
+        || module.has_define_model()
 }
 
 /// Whether the path is a Vue SFC (`.vue`).

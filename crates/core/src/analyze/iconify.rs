@@ -153,10 +153,10 @@ fn iconify_packages_for_modules<'a>(
     let collections = declared_iconify_collection_names(declared);
     let mut packages = icon_imports;
     for module in modules {
-        for prefix in &module.iconify_prefixes {
+        for prefix in module.iconify_prefixes() {
             packages.insert(format!("@iconify-json/{prefix}"));
         }
-        for icon_name in &module.iconify_icon_names {
+        for icon_name in module.iconify_icon_names() {
             if let Some(collection) = collections
                 .iter()
                 .find(|collection| icon_name_matches_collection(icon_name, collection))
@@ -228,8 +228,12 @@ mod tests {
     #[test]
     fn maps_prefixes_to_sorted_deduped_packages() {
         let module = ModuleInfo {
-            iconify_prefixes: vec!["jam".to_string(), "ic".to_string(), "jam".to_string()],
-            iconify_icon_names: vec!["simple-icons-github".to_string()],
+            template_facts: fallow_types::extract::TemplateFacts {
+                iconify_prefixes: vec!["jam".to_string(), "ic".to_string(), "jam".to_string()],
+                iconify_icon_names: vec!["simple-icons-github".to_string()],
+                ..Default::default()
+            }
+            .into_option(),
             ..empty_module()
         };
         let declared = [
@@ -253,7 +257,11 @@ mod tests {
     #[test]
     fn nuxt_icon_names_use_longest_declared_collection_match() {
         let module = ModuleInfo {
-            iconify_icon_names: vec!["simple-icons-github".to_string()],
+            template_facts: fallow_types::extract::TemplateFacts {
+                iconify_icon_names: vec!["simple-icons-github".to_string()],
+                ..Default::default()
+            }
+            .into_option(),
             ..empty_module()
         };
         let declared = [

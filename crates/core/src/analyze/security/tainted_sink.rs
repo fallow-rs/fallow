@@ -324,7 +324,7 @@ fn has_direct_sanitizer(sink: &SinkSite, args: &[SanitizedSinkArg], scope: Sanit
 }
 
 fn sink_has_sanitizer(module: &ModuleInfo, sink: &SinkSite, scope: SanitizerScope) -> bool {
-    has_direct_sanitizer(sink, &module.sanitized_sink_args, scope)
+    has_direct_sanitizer(sink, module.sanitized_sink_args(), scope)
 }
 
 fn has_direct_html_sanitizer(sink: &SinkSite, args: &[SanitizedSinkArg]) -> bool {
@@ -336,7 +336,7 @@ fn has_direct_html_sanitizer(sink: &SinkSite, args: &[SanitizedSinkArg]) -> bool
 }
 
 fn sink_has_html_sanitizer(module: &ModuleInfo, sink: &SinkSite) -> bool {
-    has_direct_html_sanitizer(sink, &module.sanitized_sink_args)
+    has_direct_html_sanitizer(sink, module.sanitized_sink_args())
 }
 
 /// The first matched source `(id, title)` of a sink's captured arguments, else
@@ -475,20 +475,23 @@ fn record_unresolved_callee_diagnostics(
     node: &ModuleNode,
     line_offsets_by_file: &LineOffsetsMap<'_>,
 ) {
-    stats.sinks_skipped_dynamic_callee += module.security_sinks_skipped as usize;
-    stats
-        .unresolved_callee_diagnostics
-        .extend(module.security_unresolved_callee_sites.iter().map(|site| {
-            let (line, col) =
-                byte_offset_to_line_col(line_offsets_by_file, node.file_id, site.span_start);
-            SecurityUnresolvedCalleeDiagnostic {
-                path: node.path.clone(),
-                line,
-                col,
-                reason: site.reason,
-                expression_kind: site.expression_kind,
-            }
-        }));
+    stats.sinks_skipped_dynamic_callee += module.security_sinks_skipped() as usize;
+    stats.unresolved_callee_diagnostics.extend(
+        module
+            .security_unresolved_callee_sites()
+            .iter()
+            .map(|site| {
+                let (line, col) =
+                    byte_offset_to_line_col(line_offsets_by_file, node.file_id, site.span_start);
+                SecurityUnresolvedCalleeDiagnostic {
+                    path: node.path.clone(),
+                    line,
+                    col,
+                    reason: site.reason,
+                    expression_kind: site.expression_kind,
+                }
+            }),
+    );
 }
 
 fn sink_is_sanitized_for_matcher(matcher: &Matcher, module: &ModuleInfo, sink: &SinkSite) -> bool {
@@ -741,7 +744,7 @@ fn module_allows_tainted_sink_scan(
     node: &ModuleNode,
     module: &ModuleInfo,
 ) -> bool {
-    if module.security_sinks.is_empty() {
+    if module.security_sinks().is_empty() {
         return false;
     }
 
@@ -959,7 +962,7 @@ fn calls_imported_inert_function(
         .any(|(target, _)| {
             run.modules_by_id.get(&target).is_some_and(|target| {
                 target
-                    .inert_function_exports
+                    .inert_function_exports()
                     .iter()
                     .any(|name| name == export)
             })
@@ -997,7 +1000,7 @@ fn collect_module_tainted_sinks(
     // Source-tainted local names for this module (issue #859). Computed once
     // per module; empty for modules with no source-shaped bindings.
     let tainted_locals = source_tainted_locals(
-        &module.tainted_bindings,
+        module.tainted_bindings(),
         run.declared_deps,
         run.context.request_receivers,
     );
@@ -1011,7 +1014,7 @@ fn collect_module_tainted_sinks(
 
     let module_kinds = ModuleSourceKinds::new(module);
 
-    for sink in &module.security_sinks {
+    for sink in module.security_sinks() {
         let Some((matcher, source)) = match_tainted_sink(run, &module_kinds, sink, &tainted_locals)
         else {
             continue;

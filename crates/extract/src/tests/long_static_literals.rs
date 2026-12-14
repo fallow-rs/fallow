@@ -39,7 +39,7 @@ fn quoted(value: &str) -> String {
 /// The sink sites of `info` without their literal text.
 fn sink_shapes(info: &ModuleInfo) -> Vec<String> {
     let mut shapes: Vec<String> = info
-        .security_sinks
+        .security_sinks()
         .iter()
         .map(|sink| {
             format!(

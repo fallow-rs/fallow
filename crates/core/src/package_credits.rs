@@ -100,13 +100,13 @@ pub fn credit_package_path_references(
     excluded: &FxHashSet<FileId>,
 ) {
     for module in modules.iter().filter(|m| !excluded.contains(&m.file_id)) {
-        for package_name in &module.package_path_references {
+        for package_name in module.package_path_references() {
             record_graph_package_usage(graph, package_name, module.file_id, false);
         }
         // A module augmentation credits the package as a type-only use. The
         // unlisted-dependency check reports a package only at a resolved
         // import site, so an undeclared augmented package stays unreported.
-        for package_name in &module.type_package_references {
+        for package_name in module.type_package_references() {
             record_graph_package_usage(graph, package_name, module.file_id, true);
         }
     }
@@ -124,7 +124,7 @@ pub fn credit_bin_path_references(
     excluded: &FxHashSet<FileId>,
 ) {
     for module in modules.iter().filter(|m| !excluded.contains(&m.file_id)) {
-        for binary in &module.bin_path_references {
+        for binary in module.bin_path_references() {
             if let Some(package_name) = binaries.package_for(binary) {
                 record_graph_package_usage(graph, &package_name, module.file_id, false);
             }

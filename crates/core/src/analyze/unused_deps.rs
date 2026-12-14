@@ -2274,7 +2274,7 @@ fn import_spans_by_file<'a>(
     // location, so it is an unlisted-dependency site like an import. The
     // package name stands in for the specifier.
     for module in modules {
-        for (package_name, span_start) in &module.package_resolve_sites {
+        for (package_name, span_start) in module.package_resolve_sites() {
             import_spans_by_file
                 .entry(module.file_id)
                 .or_default()

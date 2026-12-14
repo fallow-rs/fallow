@@ -113,14 +113,14 @@ mod tests {
             "defineOgImage('Docs.takumi', {});\ndefineOgImageComponent(`Blog`);\ndefineOgImage(name);\ndefineOgImage(`A${x}`);\nog.defineOgImage('Member');\n",
         );
         let og: Vec<&str> = info
-            .auto_import_candidates
+            .auto_import_candidates()
             .iter()
             .map(String::as_str)
             .filter(|name| name.starts_with(OG_IMAGE_CANDIDATE_PREFIX))
             .collect();
         assert_eq!(og, ["og-image:Blog", "og-image:Docs"]);
         assert!(
-            info.auto_import_candidates
+            info.auto_import_candidates()
                 .iter()
                 .any(|name| name == "defineOgImage"),
             "the call itself stays a candidate"

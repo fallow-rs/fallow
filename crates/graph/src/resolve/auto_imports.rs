@@ -118,8 +118,8 @@ pub(super) fn synthesize_auto_import_edges(
 
     let candidates: FxHashMap<FileId, &[String]> = modules
         .iter()
-        .filter(|module| !module.auto_import_candidates.is_empty())
-        .map(|module| (module.file_id, module.auto_import_candidates.as_slice()))
+        .filter(|module| !module.auto_import_candidates().is_empty())
+        .map(|module| (module.file_id, module.auto_import_candidates()))
         .collect();
     for module in resolved.iter_mut() {
         if let Some(names) = candidates.get(&module.file_id) {

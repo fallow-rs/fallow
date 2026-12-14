@@ -157,7 +157,7 @@ mod tests {
 
     fn module_with(source: &str) -> crate::source::ModuleInfo {
         crate::source::ModuleInfo {
-            line_offsets: fallow_types::extract::compute_line_offsets(source),
+            line_offsets: fallow_types::extract::compute_line_offsets(source).into(),
             ..crate::source::ModuleInfo::empty(FileId(0))
         }
     }

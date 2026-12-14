@@ -16,15 +16,14 @@ pub struct NonJsModuleInfoInput<'a> {
 /// else stays empty because CSS, SFC shells, and other non-JS wrappers do not
 /// directly contribute JS AST-level facts.
 pub fn non_js_module_info(input: NonJsModuleInfoInput<'_>) -> ModuleInfo {
+    let (suppressions, suppression_extras) = input.parsed_suppressions.into_module_parts();
     ModuleInfo {
+        suppression_extras,
         exports: input.exports.into(),
         imports: input.imports,
         content_hash: input.content_hash,
-        suppressions: input.parsed_suppressions.suppressions,
-        unknown_suppression_kinds: input.parsed_suppressions.unknown_kinds,
-        range_marker_problems: input.parsed_suppressions.range_problems,
-        inline_threshold_overrides: input.parsed_suppressions.inline_thresholds,
-        line_offsets: fallow_types::extract::compute_line_offsets(input.source),
+        suppressions,
+        line_offsets: fallow_types::extract::compute_line_offsets(input.source).into(),
         ..ModuleInfo::empty(input.file_id)
     }
 }

@@ -85,7 +85,7 @@ pub fn find_unused_svelte_events(
 fn collect_listened_events(modules: &[ModuleInfo]) -> FxHashSet<&str> {
     modules
         .iter()
-        .flat_map(|module| module.svelte_listened_events.iter().map(String::as_str))
+        .flat_map(|module| module.svelte_listened_events().iter().map(String::as_str))
         .collect()
 }
 
@@ -100,11 +100,11 @@ fn flag_unlistened_events(
     line_offsets_by_file: &LineOffsetsMap<'_>,
     findings: &mut Vec<UnusedSvelteEvent>,
 ) {
-    if module.svelte_dispatched_events.is_empty() || module.has_dynamic_dispatch {
+    if module.svelte_dispatched_events().is_empty() || module.has_dynamic_dispatch() {
         return;
     }
     let component_name = component_name_for(path);
-    for dispatched in &module.svelte_dispatched_events {
+    for dispatched in module.svelte_dispatched_events() {
         if listened.contains(dispatched.name.as_str()) {
             continue;
         }
@@ -137,21 +137,25 @@ mod tests {
     /// A `.svelte` `ModuleInfo` with the given dispatched/listened events.
     fn svelte_module(id: u32, dispatched: &[&str], listened: &[&str], dynamic: bool) -> ModuleInfo {
         ModuleInfo {
+            sfc_facts: fallow_types::extract::SfcComponentFacts {
+                svelte_dispatched_events: dispatched
+                    .iter()
+                    .enumerate()
+                    .map(|(i, name)| DispatchedEvent {
+                        name: (*name).to_string(),
+                        span_start: i as u32,
+                    })
+                    .collect(),
+                svelte_listened_events: listened.iter().map(|s| (*s).to_string()).collect(),
+                has_dynamic_dispatch: dynamic,
+                ..Default::default()
+            }
+            .into_option(),
             file_id: FileId(id),
             // A single line-offset entry (start of line 1) so the
             // byte-offset-to-line-col helper resolves without panicking on the
             // synthetic spans.
-            line_offsets: vec![0],
-            svelte_dispatched_events: dispatched
-                .iter()
-                .enumerate()
-                .map(|(i, name)| DispatchedEvent {
-                    name: (*name).to_string(),
-                    span_start: i as u32,
-                })
-                .collect(),
-            svelte_listened_events: listened.iter().map(|s| (*s).to_string()).collect(),
-            has_dynamic_dispatch: dynamic,
+            line_offsets: vec![0].into(),
             ..empty_module()
         }
     }
@@ -165,7 +169,7 @@ mod tests {
         let listened = collect_listened_events(modules);
         let offsets: LineOffsetsMap<'_> = modules
             .iter()
-            .map(|m| (m.file_id, m.line_offsets.as_slice()))
+            .map(|m| (m.file_id, m.line_offsets.as_ref()))
             .collect();
         let mut findings = Vec::new();
         for module in modules {
@@ -244,7 +248,7 @@ mod tests {
         let modules = [child];
         let offsets: LineOffsetsMap<'_> = modules
             .iter()
-            .map(|m| (m.file_id, m.line_offsets.as_slice()))
+            .map(|m| (m.file_id, m.line_offsets.as_ref()))
             .collect();
         let findings = find_unused_svelte_events(&graph, &modules, &FxHashSet::default(), &offsets);
         assert!(

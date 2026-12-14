@@ -575,26 +575,34 @@ fn html_module_info(
             ..Default::default()
         })
     });
+    let (suppressions, suppression_extras) = parsed_suppressions.into_module_parts();
     let mut info = ModuleInfo {
+        security_facts: fallow_types::extract::SecurityFacts {
+            security_sinks,
+            ..Default::default()
+        }
+        .into_option(),
+        angular_facts: fallow_types::extract::AngularFacts {
+            angular_used_selectors,
+            has_dynamic_component_render,
+            ..Default::default()
+        }
+        .into_option(),
+        // Standalone pages can render a custom element that no script references.
+        template_facts: fallow_types::extract::TemplateFacts {
+            used_custom_element_tags: collect_custom_element_tags(source),
+            ..Default::default()
+        }
+        .into_option(),
+        suppression_extras,
         function_contracts,
         imports,
         member_accesses: member_accesses.into(),
         semantic_facts: semantic_facts.into(),
         content_hash,
-        suppressions: parsed_suppressions.suppressions,
-        unknown_suppression_kinds: parsed_suppressions.unknown_kinds,
-        range_marker_problems: parsed_suppressions.range_problems,
-        inline_threshold_overrides: parsed_suppressions.inline_thresholds,
-        line_offsets: fallow_types::extract::compute_line_offsets(source),
+        suppressions,
+        line_offsets: fallow_types::extract::compute_line_offsets(source).into(),
         complexity,
-        security_sinks,
-        // Custom-element tags rendered in a standalone `.html` document (an app
-        // shell, demo, or dev page) feed the Lit `unrendered-component` arm's
-        // project-wide rendered-tag union, so an element rendered only from HTML
-        // (e.g. a root `<my-app>` in `index.html`) is not falsely flagged.
-        used_custom_element_tags: collect_custom_element_tags(source),
-        angular_used_selectors,
-        has_dynamic_component_render,
         ..ModuleInfo::empty(file_id)
     };
     // The page gives one import per URL, so each page stylesheet URL counts
@@ -607,7 +615,8 @@ fn html_module_info(
         links.append(&mut extractor.take_html_template_assets());
         extractor.merge_into(&mut info);
     }
-    info.runtime_stylesheet_urls = runtime_stylesheet_urls_of_links(&links, &info.imports);
+    let urls = runtime_stylesheet_urls_of_links(&links, &info.imports);
+    info.update_resolver_facts(|facts| facts.runtime_stylesheet_urls = urls);
     let contracts = crate::sfc_template::component_contracts::collect(
         source,
         &info.imports,
@@ -1152,7 +1161,9 @@ mod tests {
     }
 
     fn runtime_stylesheet_urls_of(source: &str) -> Vec<String> {
-        parse_html_to_module(FileId(0), source, 0).runtime_stylesheet_urls
+        parse_html_to_module(FileId(0), source, 0)
+            .runtime_stylesheet_urls()
+            .to_vec()
     }
 
     #[test]

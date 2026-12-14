@@ -199,14 +199,14 @@ fn parse_with_security(path: &str, source: &str, security: bool) -> ModuleInfo {
     )
 }
 
-const fn has_security_facts(module: &ModuleInfo) -> bool {
-    !module.security_sinks.is_empty()
-        || module.security_sinks_skipped != 0
-        || !module.security_unresolved_callee_sites.is_empty()
-        || !module.inert_function_exports.is_empty()
-        || !module.tainted_bindings.is_empty()
-        || !module.sanitized_sink_args.is_empty()
-        || !module.security_control_sites.is_empty()
+fn has_security_facts(module: &ModuleInfo) -> bool {
+    !module.security_sinks().is_empty()
+        || module.security_sinks_skipped() != 0
+        || !module.security_unresolved_callee_sites().is_empty()
+        || !module.inert_function_exports().is_empty()
+        || !module.tainted_bindings().is_empty()
+        || !module.sanitized_sink_args().is_empty()
+        || !module.security_control_sites().is_empty()
 }
 
 const SECURITY_SOURCES: [(&str, &str); 4] = [
@@ -289,9 +289,9 @@ fn an_entry_without_security_facts_is_not_served_to_a_security_run() {
     assert_eq!(
         format!(
             "{:?}",
-            third.modules.first().expect("module").security_sinks
+            third.modules.first().expect("module").security_sinks()
         ),
-        format!("{:?}", with_facts.security_sinks)
+        format!("{:?}", with_facts.security_sinks())
     );
 
     let blind = parse(&files, &store, NO_FACTS);
@@ -349,7 +349,7 @@ fn the_security_capture_changes_no_other_fact() {
         let mut on = walk_with_security(path, source, true);
         let mut off = walk_with_security(path, source, false);
         if path == extra.0 {
-            assert!(!on.callee_uses.is_empty() && !on.command_invocations.is_empty());
+            assert!(!on.callee_uses.is_empty() && !on.command_invocations().is_empty());
         }
         for module in [&mut on, &mut off] {
             crate::module_parse::clear_security_facts(module);

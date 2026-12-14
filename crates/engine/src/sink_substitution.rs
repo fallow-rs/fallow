@@ -292,7 +292,7 @@ fn sink_counts(path: &Path, source: &str) -> SinkCounts {
     let mut seen: FxHashSet<(usize, u32)> = FxHashSet::default();
     let mut counts = SinkCounts::new();
     for site in module
-        .security_sinks
+        .security_sinks()
         .iter()
         .filter(|site| site.arg_is_non_literal)
     {

@@ -119,7 +119,7 @@ impl ThresholdOverrideResolver {
             return self;
         }
         for module in modules {
-            if module.inline_threshold_overrides.entries.is_empty() {
+            if module.inline_threshold_overrides().entries.is_empty() {
                 continue;
             }
             let Some(path) = file_paths.get(&module.file_id) else {
@@ -127,7 +127,7 @@ impl ThresholdOverrideResolver {
             };
             let relative = path.strip_prefix(root).unwrap_or(path).to_path_buf();
             let by_line = self.inline.entry(relative).or_default();
-            for entry in &module.inline_threshold_overrides.entries {
+            for entry in &module.inline_threshold_overrides().entries {
                 by_line.insert(
                     entry.line,
                     CompiledInlineOverride {
@@ -873,7 +873,7 @@ impl ThresholdOverrideStateTracker {
         module: &crate::source::ModuleInfo,
         resolver: &ThresholdOverrideResolver,
     ) {
-        let comments = &module.inline_threshold_overrides;
+        let comments = module.inline_threshold_overrides();
         if comments.is_empty() {
             return;
         }

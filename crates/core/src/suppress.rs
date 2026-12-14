@@ -83,14 +83,14 @@ impl<'a> SuppressionContext<'a> {
 
         let unknown_kinds: FxHashMap<FileId, &[UnknownSuppressionKind]> = modules
             .iter()
-            .filter(|m| !m.unknown_suppression_kinds.is_empty())
-            .map(|m| (m.file_id, m.unknown_suppression_kinds.as_slice()))
+            .filter(|m| !m.unknown_suppression_kinds().is_empty())
+            .map(|m| (m.file_id, m.unknown_suppression_kinds()))
             .collect();
 
         let range_problems: FxHashMap<FileId, &[RangeMarkerProblem]> = modules
             .iter()
-            .filter(|m| !m.range_marker_problems.is_empty())
-            .map(|m| (m.file_id, m.range_marker_problems.as_slice()))
+            .filter(|m| !m.range_marker_problems().is_empty())
+            .map(|m| (m.file_id, m.range_marker_problems()))
             .collect();
 
         Self {

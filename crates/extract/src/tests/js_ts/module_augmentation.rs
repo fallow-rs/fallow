@@ -5,7 +5,7 @@
 use crate::tests::parse_ts as parse_source;
 
 fn type_package_references(source: &str) -> Vec<String> {
-    parse_source(source).type_package_references.to_vec()
+    parse_source(source).type_package_references().to_vec()
 }
 
 #[test]

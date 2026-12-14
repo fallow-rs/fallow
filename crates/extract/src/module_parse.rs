@@ -161,13 +161,7 @@ pub fn parse_source_without_bom(
 /// Drop the security facts of `module`, so that a run without a security
 /// reader holds none of them in memory and a cache hit equals a fresh parse.
 pub fn clear_security_facts(module: &mut ModuleInfo) {
-    module.security_sinks = Vec::new();
-    module.security_sinks_skipped = 0;
-    module.security_unresolved_callee_sites = Vec::new();
-    module.inert_function_exports = Vec::new();
-    module.tainted_bindings = Vec::new();
-    module.sanitized_sink_args = Vec::new();
-    module.security_control_sites = Vec::new();
+    module.security_facts = None;
 }
 
 fn parse_source_bounded(

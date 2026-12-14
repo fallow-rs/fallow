@@ -555,7 +555,7 @@ pub fn find_unrendered_lit_elements(input: &LitUnrenderedInput<'_>) -> Vec<Unren
         let Some(module) = modules_by_id.get(&node.file_id).copied() else {
             continue;
         };
-        if module.registered_custom_elements.is_empty() {
+        if module.registered_custom_elements().is_empty() {
             continue;
         }
         if public_api.contains(&node.file_id) || public_api_entry_points.contains(&node.file_id) {
@@ -592,7 +592,7 @@ fn collect_module_lit_findings<'a>(
     instantiation_index: &mut Option<LitInstantiationIndex<'a>>,
 ) -> Vec<UnrenderedComponent> {
     let mut findings = Vec::new();
-    for reg in &module.registered_custom_elements {
+    for reg in module.registered_custom_elements() {
         if rendered_tags.contains(reg.tag.as_str()) {
             continue;
         }
@@ -984,7 +984,7 @@ fn rendered_custom_element_tags(modules: &[ModuleInfo]) -> Option<FxHashSet<&str
         if has_dynamic_custom_element_render(module) {
             return None;
         }
-        for tag in &module.used_custom_element_tags {
+        for tag in module.used_custom_element_tags() {
             rendered_tags.insert(tag.as_str());
         }
     }
@@ -1074,7 +1074,7 @@ fn angular_component_scan_target<'a>(
         return None;
     }
     let module = modules_by_id.get(&node.file_id).copied()?;
-    if module.angular_component_selectors.is_empty() {
+    if module.angular_component_selectors().is_empty() {
         return None;
     }
     if public_api.contains(&node.file_id) || public_api_entry_points.contains(&node.file_id) {
@@ -1097,13 +1097,13 @@ fn build_angular_render_signals(modules: &[ModuleInfo]) -> Option<AngularRenderS
     let mut used_selectors: FxHashSet<String> = FxHashSet::default();
     let mut entry_classes: FxHashSet<&str> = FxHashSet::default();
     for module in modules {
-        for selector in &module.angular_used_selectors {
+        for selector in module.angular_used_selectors() {
             used_selectors.insert(selector.clone());
         }
-        for class_name in &module.angular_entry_component_refs {
+        for class_name in module.angular_entry_component_refs() {
             entry_classes.insert(class_name.as_str());
         }
-        if module.has_dynamic_component_render {
+        if module.has_dynamic_component_render() {
             return None;
         }
     }
@@ -1137,7 +1137,7 @@ fn emit_angular_component_findings(
     // import, the dead case this rule catches), so a referenced NAMED export does
     // NOT suppress it; only the default-export signal does.
     let default_export_referenced = angular_default_export_referenced(node);
-    for component in &module.angular_component_selectors {
+    for component in module.angular_component_selectors() {
         if angular_component_render_abstains(component, signals, default_export_referenced) {
             continue;
         }

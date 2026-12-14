@@ -17,6 +17,10 @@ use playwright_facts::{
     playwright_fixture_type_facts, playwright_fixture_use_facts,
 };
 
+#[path = "extract_sparse.rs"]
+mod sparse;
+pub use sparse::*;
+
 /// Extracted module information from a single file.
 ///
 /// The `Arc<[T]>` fields are immutable after extraction and are shared by
@@ -30,14 +34,6 @@ pub struct ModuleInfo {
     pub exports: Arc<[ExportInfo]>,
     /// All import declarations in this module.
     pub imports: Vec<ImportInfo>,
-    /// The root-absolute `href` values of the `<link rel="stylesheet">` tags
-    /// of an HTML document, or of the `` html`...` `` templates of a JS or TS
-    /// module, sorted. A value that a script `src`, a `modulepreload` link or
-    /// another import of the file also names is not in the list. The build
-    /// keeps such a URL when no file holds it, and the server serves it at
-    /// runtime, so the resolver drops the import when it does not resolve.
-    /// Empty for every other file.
-    pub runtime_stylesheet_urls: Vec<String>,
     /// All re-export declarations (e.g., `export { foo } from './bar'`).
     pub re_exports: Vec<ReExportInfo>,
     /// All dynamic `import()` calls with string literal sources.
@@ -46,25 +42,6 @@ pub struct ModuleInfo {
     pub dynamic_import_patterns: Vec<DynamicImportPattern>,
     /// All `require()` calls.
     pub require_calls: Vec<RequireCallInfo>,
-    /// Package names statically referenced through package path resolution.
-    pub package_path_references: Box<[String]>,
-    /// Package names that a module augmentation (`declare module 'pkg'` in a
-    /// module file) names. They credit the package as a type-only use.
-    pub type_package_references: Box<[String]>,
-    /// Binary names found in `node_modules/.bin/<name>` paths in string
-    /// literals and template quasis. The analysis maps each name to the
-    /// package that declares the binary.
-    pub bin_path_references: Box<[String]>,
-    /// Package names from direct `require.resolve('pkg')` calls, each with the
-    /// byte offset of its call. A name from a resolver function, a loop
-    /// binding or a static table has no site, because it is a heuristic
-    /// credit. The unlisted-dependency check reports a site like an import.
-    pub package_resolve_sites: Box<[(String, u32)]>,
-    /// Raw non-relative specifiers from direct `require.resolve(...)` and
-    /// `import.meta.resolve(...)` calls, each with the byte offset of its call.
-    /// Preserves subpaths and calls with a second options argument so policy
-    /// checks match package and subpath rules accurately.
-    pub package_resolve_specifiers: Box<[(String, u32)]>,
     /// Static member access expressions (e.g., `Status.Active`).
     pub member_accesses: Arc<[MemberAccess]>,
     /// Typed semantic facts produced by extraction for cross-layer analysis.
@@ -89,12 +66,6 @@ pub struct ModuleInfo {
     pub parse_nesting_too_deep: bool,
     /// Inline suppression directives parsed from comments.
     pub suppressions: Vec<Suppression>,
-    /// Suppression tokens that parse to no `IssueKind`, reported as stale (issue #449).
-    pub unknown_suppression_kinds: Vec<crate::suppress::UnknownSuppressionKind>,
-    /// Range suppression markers with a problem. They have no effect.
-    pub range_marker_problems: Vec<crate::suppress::RangeMarkerProblem>,
-    /// `fallow-override-threshold-next-line` comments and their problems.
-    pub inline_threshold_overrides: InlineThresholdOverrides,
     /// Local names of import bindings that are never referenced in this file.
     /// Populated via `oxc_semantic` scope analysis. Used at graph-build time
     /// to skip adding references for imports whose binding is never read,
@@ -107,7 +78,7 @@ pub struct ModuleInfo {
     /// Local import bindings referenced from runtime/value positions.
     pub value_referenced_import_bindings: Vec<String>,
     /// Pre-computed byte offsets where each line starts.
-    pub line_offsets: Vec<u32>,
+    pub line_offsets: Arc<[u32]>,
     /// Per-function complexity metrics.
     pub complexity: Vec<FunctionComplexity>,
     /// Feature flag use sites.
@@ -137,88 +108,18 @@ pub struct ModuleInfo {
     /// by the `unused-class-member` typed-property-hop join and the Playwright
     /// fixture-type resolution. See issue #1785.
     pub type_member_types: Arc<[TypeMemberTypeEntry]>,
-    /// Angular `InjectionToken<Interface>` declarations, as
-    /// `(token_export_name, interface_name)` pairs. Recorded only for
-    /// `new InjectionToken<I>(...)` initializers whose `InjectionToken` is
-    /// imported from `@angular/core`. The analyze layer follows the token's
-    /// interface type argument to the classes that `implement` it so a template
-    /// member call through `inject(TOKEN)` credits the concrete implementation.
-    /// See issue #920 (follow-up to #911 / #913).
-    pub injection_tokens: Vec<(String, String)>,
     /// Local type-capable declarations.
     pub local_type_declarations: Vec<LocalTypeDeclaration>,
     /// Type references in exported public signatures.
     pub public_signature_type_references: Vec<PublicSignatureTypeReference>,
     /// Aliases of namespace imports re-exported through an object literal.
     pub namespace_object_aliases: Vec<NamespaceObjectAlias>,
-    /// Deduped Iconify collection prefixes found in static icon props.
-    pub iconify_prefixes: Vec<String>,
-    /// Deduped Nuxt UI `i-<collection>-<icon>` icon class suffixes found in
-    /// static script-side icon properties.
-    pub iconify_icon_names: Vec<String>,
-    /// Bare identifiers that may be resolved by framework auto-imports.
-    pub auto_import_candidates: Vec<String>,
-    /// File-level string directives in source order (e.g. `"use client"`,
-    /// `"use server"`, `"use strict"`). Captured from `Program::directives`.
-    /// Consumed by the security `client-server-leak` detector to identify
-    /// React Server Component client boundaries.
-    pub directives: Vec<String>,
-    /// Byte-offset starts of dynamic `import()` expressions wrapped in
-    /// `next/dynamic(() => import('./X'), { ssr: false })`. The ssr:false option
-    /// is Next.js's sanctioned way to pull a client-only module, so a server-only
-    /// module reached ONLY through such an import is NOT a client-server leak. The
-    /// security `client-server-leak` BFS resolves each dynamic import to a graph
-    /// edge; these span starts let the BFS exclude exactly those edges (matched
-    /// against the edge's `import_span`). Empty for files with no ssr:false
-    /// dynamic import. Captured only by JS/TS extraction.
-    pub client_only_dynamic_import_spans: Vec<u32>,
-    /// The non-public env reads in source order, for the `client-server-leak` rule.
-    pub env_reads: Vec<EnvRead>,
-    /// Captured security sink sites (category-blind). Consumed by the
-    /// catalogue-driven `tainted_sink` detector. Captured only by JS/TS
-    /// extraction; empty for CSS/MDX/etc. See `security_matchers.toml`.
-    pub security_sinks: Vec<SinkSite>,
-    /// Count of sink-shaped nodes whose callee could not be flattened to a
-    /// static path (dynamic dispatch, computed members, aliased bindings).
-    /// Surfaced in-band so an empty catalogue result with a non-zero count is
-    /// not a clean bill.
-    pub security_sinks_skipped: u32,
-    /// Compact span-level diagnostics for skipped security sink callees. Kept
-    /// next to `security_sinks_skipped` so warm-cache and cold-cache security
-    /// output can explain where the blind spots are concentrated without source
-    /// snippets.
-    pub security_unresolved_callee_sites: Vec<SkippedSecurityCalleeSite>,
-    /// Export names (`default` for a default export) of the module-scope
-    /// functions whose body is shallow-safe: it calls only shallow `Object`
-    /// builtins and writes only one level deep into a fresh local object. The
-    /// security analysis follows a direct import of such a function one hop
-    /// and does not report its call as a name-only library sink.
-    pub inert_function_exports: Vec<String>,
-    /// Local bindings whose initializer (or destructured object) is a flattened
-    /// member-access path. Used by the security `tainted_sink` detector to
-    /// back-trace a sink argument to a known untrusted source: the analyze layer
-    /// matches each binding's `source_path` against the data-driven source
-    /// catalogue (`security_matchers.toml` `[[source]]` rows) and treats the
-    /// matching `local` names as source-tainted. Intra-module and name-based
-    /// (no scope analysis); a conservative association, never a taint proof.
-    pub tainted_bindings: Vec<TaintedBinding>,
-    /// Sink arguments that were recognized as sanitizer calls at extraction
-    /// time. Used for direct sink calls such as
-    /// `el.innerHTML = DOMPurify.sanitize(input)`.
-    pub sanitized_sink_args: Vec<SanitizedSinkArg>,
-    /// Control patterns observed in this module. Surface context only: their
-    /// presence does not establish input identity, execution order, or protection.
-    pub security_control_sites: Vec<SecurityControlSite>,
     /// Statically flattenable callee paths invoked in this module, one entry
     /// per path and form with the start of every site. Consumed by
     /// `boundaries.calls.forbidden`, `banned-call` and `banned-effect`.
     /// Captured unconditionally because extraction is config-blind; each path
     /// string is stored once, and each extra site costs 4 bytes.
     pub callee_uses: Vec<CalleeUse>,
-    /// Literal commands that process-spawning calls run (`spawn("git")`,
-    /// `execSync("make build")`, `` $`ffmpeg -i a` ``). Read by the
-    /// `unlisted-binaries` detector.
-    pub command_invocations: Vec<CommandInvocation>,
     /// Per-call references to actual runtime ESM import bindings.
     pub imported_call_sites: Arc<[ImportedCallSite]>,
     /// Value references to runtime ESM import bindings that are not admitted
@@ -229,31 +130,6 @@ pub struct ModuleInfo {
     /// references that can forge a proof. Read by proof producer rules.
     /// `None` when the module has none of these facts.
     pub proof_facts: Option<Box<ProofFacts>>,
-    /// `"use client"` / `"use server"` directive strings written as expression
-    /// statements in `program.body` (misplaced, NOT in the leading
-    /// prologue), so the RSC bundler silently ignores them. One entry per
-    /// occurrence. Consumed by the `misplaced-directive` detector. Captured
-    /// only by JS/TS extraction.
-    pub misplaced_directives: Vec<MisplacedDirectiveSite>,
-    /// Export LOCAL NAMES of exported functions / const-arrows whose body has an
-    /// inline `"use server"` directive (`export async function f() { "use server"
-    /// }`), captured in a NON-`"use server"` file. Consumed by the
-    /// `unused-server-action` detector to reclassify an unused inline Server
-    /// Action export out of `unused-export`. Captured only by JS/TS extraction.
-    pub inline_server_action_exports: Vec<String>,
-    /// Vue `provide`/`inject` and Svelte `setContext`/`getContext` call sites
-    /// keyed by an identifier symbol. Consumed by the `unprovided-inject`
-    /// detector to find an inject/getContext whose key is provided nowhere
-    /// project-wide. Only identifier-keyed sites are recorded (string-literal
-    /// and computed keys abstain). Captured by JS/TS and SFC extraction.
-    pub di_key_sites: Vec<DiKeySite>,
-    /// `true` when this module contains a `provide(...)` / `*.provide(...)` /
-    /// `setContext(...)` call whose key argument is NOT a plain identifier
-    /// (spread, computed, member, loop variable). Such a call can provide an
-    /// unknowable key, so the `unprovided-inject` detector abstains on ALL
-    /// inject findings project-wide when any reachable module sets this flag.
-    /// Mirrors the spread-return whole-object abstain used for Pinia stores.
-    pub has_dynamic_provide: bool,
     /// `true` when TypeScript reads this file as adding to the global scope:
     /// a script file (no top-level import or export), or a module file with a
     /// top-level `declare global` block or string-named `declare module`
@@ -266,12 +142,6 @@ pub struct ModuleInfo {
     /// file, in source order. A declaration file named by one stays an entry
     /// point. Captured only by JS/TS extraction.
     pub triple_slash_reference_paths: Box<[String]>,
-    /// `true` when the file has a JSX element or fragment and no
-    /// `@jsxImportSource` or `@jsxRuntime classic` pragma. A bundler or test
-    /// config can then select the automatic JSX runtime for the file, so the
-    /// resolver adds the runtime edge from a plugin rule. Captured only by
-    /// JS/TS extraction; `false` for every other module.
-    pub jsx_runtime_from_config: bool,
     /// Local names of import bindings that ARE referenced somewhere in this file
     /// (script value/type position OR template/markup). The complement of
     /// `unused_import_bindings` among `imports`. Derived by
@@ -282,11 +152,6 @@ pub struct ModuleInfo {
     /// Vue/Svelte SFC that some file actually imports-and-uses, distinguishing it
     /// from a component reachable only through a barrel re-export.
     pub referenced_import_bindings: Vec<String>,
-    /// Vue `<script setup>` `defineProps` and Svelte 5 `$props()` declared
-    /// props. Consumed by the `unused-component-prop` detector to flag a prop
-    /// referenced nowhere in its own SFC. Each entry carries `used_in_script` /
-    /// `used_in_template`.
-    pub component_props: Vec<ComponentProp>,
     /// Cached framework-neutral component input contracts and inspected callers.
     pub component_contracts: Option<Box<ComponentContractFacts>>,
     /// Effect layer, tagged error and `catchTag` facts. Set only for a module
@@ -296,157 +161,28 @@ pub struct ModuleInfo {
     /// admitted callees and escapes of local functions. `None` when the
     /// module has none of these facts.
     pub function_contracts: Option<Box<FunctionContractFacts>>,
-    /// `true` when the template spreads the whole props/attrs object
-    /// (`v-bind="$attrs"` / `v-bind="$props"` / `v-bind="props"`) or the props
-    /// return is destructured with a rest element. Either form can consume a prop
-    /// indirectly, so the detector abstains on the whole file.
-    pub has_props_attrs_fallthrough: bool,
-    /// `true` when the SFC calls `defineExpose(...)`. A prop may be re-exposed,
-    /// so the detector conservatively abstains on the whole file.
-    pub has_define_expose: bool,
-    /// `true` when the SFC calls `defineModel(...)`. Two-way model props are out
-    /// of scope for v1, so the detector abstains on the whole file.
-    pub has_define_model: bool,
-    /// `true` when props were declared through an unharvestable shape, such as a
-    /// Vue type-reference argument or an opaque Svelte `$props()` destructure.
-    /// The detector abstains on the whole file so a prop is never falsely
-    /// flagged.
-    pub has_unharvestable_props: bool,
-    /// Vue `<script setup>` `defineEmits` declared events. Consumed by the
-    /// `unused-component-emit` detector to flag an event emitted nowhere in its
-    /// own SFC. Each entry carries `used`.
-    pub component_emits: Vec<ComponentEmit>,
-    /// Angular component/directive inputs declared via `@Input()` decorators or
-    /// signal `input()` / `input.required()` / `model()` initializers. Consumed
-    /// by the `unused-component-input` detector to flag an input read nowhere in
-    /// its own component. Empty for every non-Angular class.
-    pub angular_inputs: Vec<AngularInputMember>,
-    /// Angular component/directive outputs declared via `@Output()` decorators or
-    /// signal `output()` / `outputFromObservable()` initializers. Consumed by the
-    /// `unused-component-output` detector to flag an output emitted nowhere in its
-    /// own component. A `model()` is recorded as an input only (see
-    /// `AngularOutputMember`). Empty for every non-Angular class.
-    pub angular_outputs: Vec<AngularOutputMember>,
-    /// Angular `@Component` declarations with their `selector` value(s), harvested
-    /// from `@Component({ selector: '...' })` decorators. Consumed by the Angular
-    /// arm of the `unrendered-component` detector. Empty for every non-Angular
-    /// class and for `@Directive`. See `AngularComponentSelector`.
-    pub angular_component_selectors: Vec<AngularComponentSelector>,
-    /// Lit / web-component custom elements REGISTERED in this file via
-    /// `@customElement('x-foo')` or `customElements.define('x-foo', C)`. Consumed
-    /// by the Lit arm of the `unrendered-component` detector, which flags a
-    /// registered element whose tag is rendered in NO `html` template
-    /// project-wide. Empty for non-Lit / non-web-component files. See
-    /// `RegisteredCustomElement`.
-    pub registered_custom_elements: Vec<RegisteredCustomElement>,
-    /// Custom-element tag names USED (rendered) in this file's `html` tagged
-    /// templates, e.g. `` html`<x-foo></x-foo>` `` -> `x-foo`. Only hyphenated
-    /// (custom-element) tags are recorded; native HTML tags are excluded by the
-    /// hyphen requirement. The detector unions these project-wide into the
-    /// rendered-tag set. Empty for files with no `html` templates.
-    pub used_custom_element_tags: Vec<String>,
-    /// Custom element selector tag names referenced in this file's Angular
-    /// templates (inline `@Component({ template })` and the linked external
-    /// `templateUrl` `.html` module), e.g. `<app-foo>` -> `app-foo`. Native HTML
-    /// tag names are excluded at harvest. The detector unions these project-wide
-    /// into the used-selector set. Empty for non-Angular files.
-    pub angular_used_selectors: Vec<String>,
-    /// Angular component class names referenced as a route entry or bootstrap
-    /// target: a route `component: Foo` / `loadComponent: () => import().then(m =>
-    /// m.Foo)` value, a `bootstrapApplication(Foo)` argument, or a
-    /// `bootstrap: [Foo]` NgModule entry. These are render-equivalent entry points
-    /// (Angular instantiates them without a template `<tag>`), so the Angular
-    /// `unrendered-component` detector abstains on a component whose class name is
-    /// in the project-wide union. A plain `declarations: [...]` / `imports: [...]`
-    /// registration is intentionally NOT harvested here (that is the dead case the
-    /// rule catches). Empty for non-Angular files.
-    pub angular_entry_component_refs: Vec<String>,
-    /// `true` when this file dynamically renders an Angular component fallow
-    /// cannot attribute to a literal class reference: a
-    /// `ViewContainerRef.createComponent(...)` / `*.createComponent(<ident>)`
-    /// call, or an `*ngComponentOutlet` template binding. The Angular
-    /// `unrendered-component` detector abstains project-wide when ANY reachable
-    /// module sets this (mirroring `unprovided-inject`'s `has_dynamic_provide`),
-    /// since a component could be rendered by a non-literal class reference.
-    pub has_dynamic_component_render: bool,
-    /// `true` when `defineEmits` was called with an unharvestable argument (a
-    /// type-reference type argument such as `defineEmits<MyEmits>()`, a
-    /// non-literal runtime form, or an unbound `defineEmits([...])`). The
-    /// detector abstains on the whole file so an emit is never falsely flagged.
-    pub has_unharvestable_emits: bool,
-    /// `true` when an `emit(<nonLiteral>)` call was seen (the emitted event name
-    /// cannot be known statically). The detector abstains on the whole file.
-    pub has_dynamic_emit: bool,
-    /// `true` when the `defineEmits` return binding was used as a WHOLE value
-    /// (passed to a function, returned, or spread), which can emit any event
-    /// opaquely. The detector abstains on the whole file.
-    pub has_emit_whole_object_use: bool,
-    /// SvelteKit `load()` return-object keys harvested from a
-    /// `+page.{ts,server.ts,js,server.js}` file's terminal return literal.
-    /// Consumed by the `unused-load-data-key` detector. Empty for every file
-    /// that is not a page-load producer (gated by basename at harvest time).
-    pub load_return_keys: Vec<LoadReturnKey>,
-    /// `true` when this file's `load()` body could not be harvested safely (a
-    /// spread return, a non-object/non-literal return, more than one top-level
-    /// `return`, a computed key, or a wrapped/re-exported `load`). The detector
-    /// abstains on the whole file so a key is never falsely flagged.
-    pub has_unharvestable_load: bool,
-    /// `true` when this file passes the whole `data` object opaquely (script
-    /// `const X = data`, `fn(data)` / `fn(...data)`, or template `data={data}` /
-    /// `{...data}` in a route component), so a child can read arbitrary keys the
-    /// detector cannot see. Name-gated on the `data` binding. Read ONLY by the
-    /// `unused-load-data-key` detector, so capturing it for all files is
-    /// byte-identity-safe. See FP-1 in the plan.
-    pub has_load_data_whole_use: bool,
-    /// `true` when this file uses the whole `page.data` / `$page.data` store
-    /// object opaquely (e.g. `Object.values(page.data)`, `{...$page.data}`), so a
-    /// reflective read could consume any route's key. Drives the
-    /// `unused-load-data-key` detector's project-wide abstain. Derived by
-    /// `prepare_analysis_facts` from `whole_object_uses` before the owned release
-    /// path clears that vector. It is never cached and is recomputed each run from
-    /// the cached `whole_object_uses`. Reassignment forms
-    /// (`const all = $page.data`) are not whole-object-tracked and stay out of
-    /// scope, matching the syntactic analyzer's conservative posture.
-    pub has_page_data_store_whole_use: bool,
-    /// `true` when a React Router or Remix route consumes the whole
-    /// `useLoaderData()` result opaquely. Derived by `prepare_analysis_facts`
-    /// from the synthetic route-loader marker before the owned release path
-    /// clears `whole_object_uses`. It is recomputed from cached extraction data.
-    pub has_route_loader_data_whole_use: bool,
-    /// React/JSX component definitions: functions/arrows whose body returns JSX.
-    /// Captured only for `.jsx`/`.tsx` files when a React/Preact dependency is
-    /// plausible. Consumed by the React `unused-component-prop` arm and the
-    /// complexity-fold phase. Empty for non-React files.
-    pub component_functions: Vec<ComponentFunction>,
-    /// React component props (reuses the shared `ComponentProp` struct). For
-    /// React, `used_in_template` is always false and `used_in_script` means
-    /// used-in-body. Empty for non-React files.
-    pub react_props: Vec<ComponentProp>,
-    /// React hook call sites (`useState` / `useEffect` / `useMemo` /
-    /// `useCallback` / custom `use*`). Drives hook-density complexity context.
-    /// Empty for non-React files.
-    pub hook_uses: Vec<HookUse>,
-    /// React render edges: one component rendering another. Captured with the
-    /// child's written name; child-to-`FileId` resolution is deferred to graph
-    /// build. Empty for non-React files.
-    pub render_edges: Vec<RenderEdge>,
-    /// Svelte custom events dispatched via `dispatch('<name>')` where `dispatch`
-    /// is the binding from `const dispatch = createEventDispatcher()`. Consumed
-    /// by the `unused-svelte-event` detector to flag an event dispatched here but
-    /// listened to nowhere project-wide. Each entry carries the literal event
-    /// name and its span. Empty for every non-Svelte file.
-    pub svelte_dispatched_events: Vec<DispatchedEvent>,
-    /// Svelte custom-event listener names harvested from template `on:<name>`
-    /// bindings on COMPONENT tags (PascalCase tag names). Lowercase DOM-element
-    /// `on:click` is a DOM event, not a custom event, and is excluded. Unioned
-    /// project-wide by the `unused-svelte-event` detector to build the liberal
-    /// "listened" set. Empty for every non-Svelte file.
-    pub svelte_listened_events: Vec<String>,
-    /// `true` when a `dispatch(<nonLiteral>)` call was seen (the dispatched event
-    /// name cannot be known statically), or the `dispatch` binding was used as a
-    /// whole value (passed / returned). The `unused-svelte-event` detector
-    /// abstains on the whole component so an event is never falsely flagged.
-    pub has_dynamic_dispatch: bool,
+    /// Optional sink and taint analysis data.
+    pub security_facts: Option<Box<SecurityFacts>>,
+    /// Directives and client or server boundary data.
+    pub boundary_facts: Option<Box<BoundaryFacts>>,
+    /// Angular declarations and template references.
+    pub angular_facts: Option<Box<AngularFacts>>,
+    /// Component declarations, injection keys and Svelte events.
+    pub sfc_facts: Option<Box<SfcComponentFacts>>,
+    /// Custom elements and icon references.
+    pub template_facts: Option<Box<TemplateFacts>>,
+    /// Route loader keys and access patterns.
+    pub loader_facts: Option<Box<RouteLoaderFacts>>,
+    /// React components, hooks and render edges.
+    pub react_facts: Option<Box<ReactFacts>>,
+    /// Stylesheet URLs and auto-import candidates.
+    pub resolver_facts: Option<Box<ResolverExtras>>,
+    /// Suppression diagnostics and threshold overrides.
+    pub suppression_extras: Option<Box<SuppressionExtras>>,
+    /// Package references and command invocations.
+    pub package_facts: Option<Box<PackageFacts>>,
+    /// Script properties and derived loader access flags.
+    pub module_flags: ModuleFlags,
 }
 
 impl ModuleInfo {
@@ -456,25 +192,15 @@ impl ModuleInfo {
     /// only the fields they care about via struct-update syntax:
     /// `ModuleInfo { exports: vec![..], ..ModuleInfo::empty(file_id) }`.
     #[must_use]
-    #[expect(
-        clippy::too_many_lines,
-        reason = "struct initializer with one line per ModuleInfo field"
-    )]
     pub fn empty(file_id: FileId) -> Self {
         Self {
             file_id,
             exports: Arc::default(),
             imports: Vec::new(),
-            runtime_stylesheet_urls: Vec::new(),
             re_exports: Vec::new(),
             dynamic_imports: Vec::new(),
             dynamic_import_patterns: Vec::new(),
             require_calls: Vec::new(),
-            package_path_references: Box::default(),
-            type_package_references: Box::default(),
-            bin_path_references: Box::default(),
-            package_resolve_sites: Box::default(),
-            package_resolve_specifiers: Box::default(),
             member_accesses: Arc::default(),
             semantic_facts: Arc::default(),
             whole_object_uses: Arc::default(),
@@ -485,13 +211,21 @@ impl ModuleInfo {
             parse_panicked: false,
             parse_nesting_too_deep: false,
             suppressions: Vec::new(),
-            unknown_suppression_kinds: Vec::new(),
-            range_marker_problems: Vec::new(),
-            inline_threshold_overrides: InlineThresholdOverrides::default(),
             unused_import_bindings: Vec::new(),
             type_referenced_import_bindings: Vec::new(),
             value_referenced_import_bindings: Vec::new(),
-            line_offsets: Vec::new(),
+            line_offsets: Arc::default(),
+            module_flags: ModuleFlags::default(),
+            security_facts: None,
+            boundary_facts: None,
+            angular_facts: None,
+            sfc_facts: None,
+            template_facts: None,
+            loader_facts: None,
+            react_facts: None,
+            resolver_facts: None,
+            suppression_extras: None,
+            package_facts: None,
             complexity: Vec::new(),
             flag_uses: Vec::new(),
             flag_registry_facts: None,
@@ -499,68 +233,19 @@ impl ModuleInfo {
             exported_factory_returns: Arc::default(),
             exported_factory_return_object_shapes: Arc::default(),
             type_member_types: Arc::default(),
-            injection_tokens: Vec::new(),
             local_type_declarations: Vec::new(),
             public_signature_type_references: Vec::new(),
             namespace_object_aliases: Vec::new(),
-            iconify_prefixes: Vec::new(),
-            iconify_icon_names: Vec::new(),
-            auto_import_candidates: Vec::new(),
-            directives: Vec::new(),
-            client_only_dynamic_import_spans: Vec::new(),
-            env_reads: Vec::new(),
-            security_sinks: Vec::new(),
-            security_sinks_skipped: 0,
-            security_unresolved_callee_sites: Vec::new(),
-            inert_function_exports: Vec::new(),
-            tainted_bindings: Vec::new(),
-            sanitized_sink_args: Vec::new(),
-            security_control_sites: Vec::new(),
             callee_uses: Vec::new(),
-            command_invocations: Vec::new(),
             imported_call_sites: Arc::default(),
             import_binding_references: Arc::default(),
             proof_facts: None,
-            misplaced_directives: Vec::new(),
-            inline_server_action_exports: Vec::new(),
-            di_key_sites: Vec::new(),
-            has_dynamic_provide: false,
             has_global_declarations: false,
             triple_slash_reference_paths: Box::default(),
-            jsx_runtime_from_config: false,
             referenced_import_bindings: Vec::new(),
-            component_props: Vec::new(),
             component_contracts: None,
             effect_facts: None,
             function_contracts: None,
-            has_props_attrs_fallthrough: false,
-            has_define_expose: false,
-            has_define_model: false,
-            has_unharvestable_props: false,
-            component_emits: Vec::new(),
-            angular_inputs: Vec::new(),
-            angular_outputs: Vec::new(),
-            has_unharvestable_emits: false,
-            has_dynamic_emit: false,
-            has_emit_whole_object_use: false,
-            load_return_keys: Vec::new(),
-            has_unharvestable_load: false,
-            has_load_data_whole_use: false,
-            has_page_data_store_whole_use: false,
-            has_route_loader_data_whole_use: false,
-            component_functions: Vec::new(),
-            react_props: Vec::new(),
-            hook_uses: Vec::new(),
-            render_edges: Vec::new(),
-            svelte_dispatched_events: Vec::new(),
-            svelte_listened_events: Vec::new(),
-            angular_component_selectors: Vec::new(),
-            registered_custom_elements: Vec::new(),
-            used_custom_element_tags: Vec::new(),
-            angular_used_selectors: Vec::new(),
-            angular_entry_component_refs: Vec::new(),
-            has_dynamic_component_render: false,
-            has_dynamic_dispatch: false,
         }
     }
 
@@ -584,14 +269,15 @@ impl ModuleInfo {
 
         // The `unused-load-data-key` detector needs the project-wide signal
         // after `whole_object_uses` is released from owned artifacts.
-        self.has_page_data_store_whole_use = self
+        let page_store = self
             .whole_object_uses
             .iter()
             .any(|name| name == "page.data" || name == "$page.data");
-        self.has_route_loader_data_whole_use = self
+        let route_loader = self
             .whole_object_uses
             .iter()
             .any(|name| name == "$fallow.routeLoaderData");
+        self.module_flags.set_loader_uses(page_store, route_loader);
     }
 
     /// Release extraction payload that resolution has already copied into the graph.
@@ -603,9 +289,11 @@ impl ModuleInfo {
         self.prepare_analysis_facts();
         Self::release_vec(&mut self.dynamic_imports);
         Self::release_vec(&mut self.require_calls);
-        Self::release_boxed_slice(&mut self.package_path_references);
-        Self::release_boxed_slice(&mut self.type_package_references);
-        Self::release_boxed_slice(&mut self.bin_path_references);
+        self.update_package_facts(|facts| {
+            facts.package_path_references = Box::default();
+            facts.type_package_references = Box::default();
+            facts.bin_path_references = Box::default();
+        });
         Self::release_arc_slice(&mut self.whole_object_uses);
         Self::release_arc_slice(&mut self.import_binding_references);
         self.proof_facts = None;
@@ -613,15 +301,11 @@ impl ModuleInfo {
         Self::release_vec(&mut self.type_referenced_import_bindings);
         Self::release_vec(&mut self.value_referenced_import_bindings);
         Self::release_vec(&mut self.namespace_object_aliases);
-        Self::release_vec(&mut self.auto_import_candidates);
+        self.update_resolver_facts(|facts| Self::release_vec(&mut facts.auto_import_candidates));
     }
 
     fn release_vec<T>(values: &mut Vec<T>) {
         *values = Vec::new();
-    }
-
-    fn release_boxed_slice<T>(values: &mut Box<[T]>) {
-        *values = Box::default();
     }
 
     /// Drop this module's refcount; the allocation itself is freed only once
@@ -1312,7 +996,7 @@ const _: () = assert!(std::mem::size_of::<SemanticFact>() == 80);
 #[cfg(target_pointer_width = "64")]
 const _: () = assert!(std::mem::size_of::<SinkSite>() == 224);
 #[cfg(target_pointer_width = "64")]
-const _: () = assert!(std::mem::size_of::<ModuleInfo>() == 1664);
+const _: () = assert!(std::mem::size_of::<ModuleInfo>() == 728);
 #[cfg(target_pointer_width = "64")]
 const _: () = assert!(std::mem::size_of::<ImportBindingReference>() == 64);
 #[cfg(target_pointer_width = "64")]

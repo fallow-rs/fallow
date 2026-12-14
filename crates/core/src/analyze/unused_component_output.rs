@@ -101,7 +101,7 @@ fn collect_module_unused_component_outputs(
     module: &ModuleInfo,
     findings: &mut Vec<UnusedComponentOutput>,
 ) {
-    if module.angular_outputs.is_empty() || component_abstains_outputs(module) {
+    if module.angular_outputs().is_empty() || component_abstains_outputs(module) {
         return;
     }
 
@@ -123,7 +123,7 @@ fn collect_module_unused_component_outputs(
     }
 
     let component_name = component_name_for(&node.path);
-    for output in &module.angular_outputs {
+    for output in module.angular_outputs() {
         if emitting_modules
             .iter()
             .any(|emitter| output_is_emitted(emitter, &output.name))
@@ -233,19 +233,23 @@ fn component_has_extends(module: &ModuleInfo) -> bool {
 #[cfg(test)]
 mod tests {
     use fallow_types::extract::{
-        AngularOutputMember, AngularTemplateMemberAccessFact, ClassHeritageInfo, MemberAccess,
-        SemanticFact,
+        AngularFacts, AngularOutputMember, AngularTemplateMemberAccessFact, ClassHeritageInfo,
+        MemberAccess, SemanticFact,
     };
     use rustc_hash::FxHashSet;
 
     use super::*;
     use crate::analyze::test_support::empty_module;
 
-    fn output(name: &str, span: u32) -> AngularOutputMember {
-        AngularOutputMember {
-            name: name.to_string(),
-            span_start: span,
+    fn facts_with_output(name: &str, span: u32) -> Option<Box<AngularFacts>> {
+        AngularFacts {
+            angular_outputs: vec![AngularOutputMember {
+                name: name.to_string(),
+                span_start: span,
+            }],
+            ..Default::default()
         }
+        .into_option()
     }
 
     fn access(object: &str, member: &str) -> MemberAccess {
@@ -264,7 +268,7 @@ mod tests {
     #[test]
     fn unemitted_output_is_not_emitted() {
         let component = ModuleInfo {
-            angular_outputs: vec![output("changed", 10)],
+            angular_facts: facts_with_output("changed", 10),
             ..empty_module()
         };
         assert!(
@@ -276,7 +280,7 @@ mod tests {
     #[test]
     fn emitted_output_is_credited() {
         let component = ModuleInfo {
-            angular_outputs: vec![output("changed", 10)],
+            angular_facts: facts_with_output("changed", 10),
             member_accesses: vec![access("this.changed", "emit")].into(),
             ..empty_module()
         };
@@ -289,7 +293,7 @@ mod tests {
     #[test]
     fn inline_template_emit_credits_output() {
         let component = ModuleInfo {
-            angular_outputs: vec![output("changed", 10)],
+            angular_facts: facts_with_output("changed", 10),
             semantic_facts: vec![tpl_fact("changed")].into(),
             ..empty_module()
         };
@@ -307,7 +311,7 @@ mod tests {
     #[test]
     fn typed_template_fact_credits_output() {
         let component = ModuleInfo {
-            angular_outputs: vec![output("changed", 10)],
+            angular_facts: facts_with_output("changed", 10),
             semantic_facts: vec![tpl_fact("changed")].into(),
             ..empty_module()
         };
@@ -321,7 +325,7 @@ mod tests {
     #[test]
     fn forwarded_output_value_read_is_credited() {
         let component = ModuleInfo {
-            angular_outputs: vec![output("changed", 10)],
+            angular_facts: facts_with_output("changed", 10),
             member_accesses: vec![access("this", "changed")].into(),
             ..empty_module()
         };
@@ -334,7 +338,7 @@ mod tests {
     #[test]
     fn extends_abstain_holds() {
         let component = ModuleInfo {
-            angular_outputs: vec![output("changed", 10)],
+            angular_facts: facts_with_output("changed", 10),
             class_heritage: vec![ClassHeritageInfo {
                 export_name: "Foo".to_string(),
                 super_class: Some("Base".to_string()),

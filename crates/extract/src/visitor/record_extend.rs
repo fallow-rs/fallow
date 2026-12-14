@@ -94,16 +94,18 @@ impl ModuleInfoExtractor {
 
     /// Mark each declared emit that a markup snippet calls as used.
     pub(crate) fn merge_template_emits(&mut self, info: &mut ModuleInfo) {
-        info.has_dynamic_emit |= self.markup.dynamic;
-        if self.markup.emitted.is_empty() {
-            return;
-        }
-        for emit in &mut info.component_emits {
-            if self.markup.emitted.contains(&emit.name) {
-                emit.used = true;
+        info.update_sfc_facts(|facts| {
+            facts.has_dynamic_emit |= self.markup.dynamic;
+            if self.markup.emitted.is_empty() {
+                return;
             }
-        }
-        self.markup.emitted.clear();
+            for emit in &mut facts.component_emits {
+                if self.markup.emitted.contains(&emit.name) {
+                    emit.used = true;
+                }
+            }
+            self.markup.emitted.clear();
+        });
     }
 
     /// Keep only the imports whose specifier passes `keep`. Without

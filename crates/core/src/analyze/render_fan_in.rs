@@ -106,7 +106,7 @@ fn seed_component_population(
         let Some(module) = modules_by_id.get(&node.file_id) else {
             continue;
         };
-        for func in &module.component_functions {
+        for func in module.component_functions() {
             counts
                 .entry(CompKey {
                     file: node.file_id,
@@ -144,7 +144,7 @@ fn credit_render_edges(
         let Some(module) = modules_by_id.get(&node.file_id) else {
             continue;
         };
-        for edge in &module.render_edges {
+        for edge in module.render_edges() {
             let Some(child_key) = resolver.resolve(node.file_id, &edge.child_component_name) else {
                 // Spread-only / dynamic / member-expression child: undercount
                 // (the safe direction). This site credits nothing.

@@ -77,7 +77,7 @@ impl ProfileAccumulator {
 #[must_use]
 pub fn build_module_hook_profiles(module: &ModuleInfo) -> Vec<Option<ReactHookProfile>> {
     let frame_count = module.complexity.len();
-    if module.hook_uses.is_empty() || frame_count == 0 {
+    if module.hook_uses().is_empty() || frame_count == 0 {
         return vec![None; frame_count];
     }
 
@@ -90,7 +90,7 @@ pub fn build_module_hook_profiles(module: &ModuleInfo) -> Vec<Option<ReactHookPr
 
     let mut accumulators: Vec<ProfileAccumulator> =
         vec![ProfileAccumulator::default(); frame_count];
-    for hook in &module.hook_uses {
+    for hook in module.hook_uses() {
         if let Some(frame_idx) = innermost_enclosing_frame(&frame_spans, hook.span_start) {
             accumulators[frame_idx].add(hook);
         }
@@ -201,9 +201,13 @@ mod tests {
         hook_uses: Vec<HookUse>,
     ) -> ModuleInfo {
         ModuleInfo {
-            line_offsets: compute_line_offsets(source),
+            react_facts: fallow_types::extract::ReactFacts {
+                hook_uses,
+                ..Default::default()
+            }
+            .into_option(),
+            line_offsets: compute_line_offsets(source).into(),
             complexity,
-            hook_uses,
             ..ModuleInfo::empty(crate::discover::FileId(0))
         }
     }

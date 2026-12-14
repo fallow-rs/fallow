@@ -26,6 +26,7 @@ pub(super) fn append_template_asset_imports(
             statement_span: oxc_span::Span::default(),
         });
     }
-    combined.runtime_stylesheet_urls =
+    let urls =
         crate::html::runtime_stylesheet_urls_of_links(html_template_assets, &combined.imports);
+    combined.update_resolver_facts(|facts| facts.runtime_stylesheet_urls = urls);
 }

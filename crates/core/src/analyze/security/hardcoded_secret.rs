@@ -106,7 +106,7 @@ fn collect_module_secret_candidates(
     module: &ModuleInfo,
     ctx: &HardcodedSecretContext<'_>,
 ) {
-    if module.security_sinks.is_empty() {
+    if module.security_sinks().is_empty() {
         return;
     }
     let rel_path = node.path.strip_prefix(ctx.root).unwrap_or(&node.path);
@@ -121,7 +121,7 @@ fn collect_module_secret_candidates(
         return;
     }
 
-    for sink in &module.security_sinks {
+    for sink in module.security_sinks() {
         let Some(finding) = build_hardcoded_secret_finding(node, file_id, sink, ctx) else {
             continue;
         };

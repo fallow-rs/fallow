@@ -65,14 +65,14 @@ fn server_action_indexes<'a>(
 ) -> Option<ServerActionIndexes<'a>> {
     let use_server_ids: FxHashSet<FileId> = modules
         .iter()
-        .filter(|m| m.directives.iter().any(|d| d == "use server"))
+        .filter(|m| m.directives().iter().any(|d| d == "use server"))
         .map(|m| m.file_id)
         .collect();
 
     let inline_actions_by_id: FxHashMap<FileId, &[String]> = modules
         .iter()
-        .filter(|m| !m.inline_server_action_exports.is_empty())
-        .map(|m| (m.file_id, m.inline_server_action_exports.as_slice()))
+        .filter(|m| !m.inline_server_action_exports().is_empty())
+        .map(|m| (m.file_id, m.inline_server_action_exports()))
         .collect();
 
     if use_server_ids.is_empty() && inline_actions_by_id.is_empty() {

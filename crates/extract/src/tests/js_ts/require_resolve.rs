@@ -23,7 +23,7 @@ fn relative_references(source: &str) -> Vec<String> {
 }
 
 fn package_references(source: &str) -> Vec<String> {
-    parse_source(source).package_path_references.to_vec()
+    parse_source(source).package_path_references().to_vec()
 }
 
 #[test]
@@ -157,7 +157,7 @@ fn a_local_meta_binding_is_not_import_meta() {
 }
 
 fn package_resolve_sites(source: &str) -> Vec<(String, u32)> {
-    parse_source(source).package_resolve_sites.to_vec()
+    parse_source(source).package_resolve_sites().to_vec()
 }
 
 #[test]

@@ -32,7 +32,7 @@ fn records_the_dotted_the_computed_and_the_destructured_form() {
                   }\n";
     let info = parse_ts(source);
     assert_eq!(
-        reads(source, &info.env_reads),
+        reads(source, info.env_reads()),
         [
             (
                 "process.env.DOTTED_KEY".to_owned(),
@@ -78,7 +78,7 @@ fn skips_public_vars_dynamic_keys_and_rest_elements() {
          const env = process.env\n\
          export default function Page() { return [a, b, NODE_ENV, rest, env] }\n",
     );
-    assert!(info.env_reads.is_empty(), "{:?}", info.env_reads);
+    assert!(info.env_reads().is_empty(), "{:?}", info.env_reads());
 }
 
 #[test]
@@ -88,7 +88,7 @@ fn skips_vite_built_ins_only_on_import_meta_env() {
          import.meta.env.SSR, import.meta.env.BASE_URL, process.env.SSR]\n",
     );
     let names: Vec<&str> = info
-        .env_reads
+        .env_reads()
         .iter()
         .map(|read| read.name.as_str())
         .collect();

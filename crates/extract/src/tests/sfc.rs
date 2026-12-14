@@ -92,8 +92,8 @@ const load = async (url: string) => {
 </script>
 "#;
     let info = parse_sfc(source, "App.vue");
-    assert_eq!(info.security_sinks.len(), 1);
-    let sink = &info.security_sinks[0];
+    assert_eq!(info.security_sinks().len(), 1);
+    let sink = &info.security_sinks()[0];
     let (line, _) =
         fallow_types::extract::byte_offset_to_line_col(&info.line_offsets, sink.span_start);
     assert_eq!(line, 5);
@@ -414,7 +414,7 @@ const { open, someProp } = defineProps<{ open: boolean; someProp: string }>();
 
     for name in ["open", "someProp"] {
         let prop = info
-            .component_props
+            .component_props()
             .iter()
             .find(|prop| prop.name == name)
             .unwrap_or_else(|| panic!("prop {name} should be harvested"));
@@ -440,7 +440,7 @@ const { open } = defineProps<{ open: boolean }>();
     );
 
     let prop = info
-        .component_props
+        .component_props()
         .iter()
         .find(|prop| prop.name == "open")
         .expect("open prop should be harvested");
@@ -467,7 +467,7 @@ const text = 'hi';
     );
 
     let prop = info
-        .component_props
+        .component_props()
         .iter()
         .find(|prop| prop.name == "label")
         .expect("label prop should be harvested");
@@ -496,7 +496,7 @@ const { accent, gap } = defineProps<{ accent: string; gap: string }>();
     );
 
     let accent = info
-        .component_props
+        .component_props()
         .iter()
         .find(|prop| prop.name == "accent")
         .expect("accent prop should be harvested");
@@ -505,7 +505,7 @@ const { accent, gap } = defineProps<{ accent: string; gap: string }>();
         "accent is referenced via <style> v-bind(accent), so used_in_template should be true",
     );
     let gap = info
-        .component_props
+        .component_props()
         .iter()
         .find(|prop| prop.name == "gap")
         .expect("gap prop should be harvested");
@@ -535,7 +535,7 @@ const props = defineProps<{ color: string; size: string }>();
 
     for name in ["color", "size"] {
         let prop = info
-            .component_props
+            .component_props()
             .iter()
             .find(|prop| prop.name == name)
             .unwrap_or_else(|| panic!("prop {name} should be harvested"));
@@ -564,7 +564,7 @@ const { accent } = defineProps<{ accent: string }>();
     );
 
     let accent = info
-        .component_props
+        .component_props()
         .iter()
         .find(|prop| prop.name == "accent")
         .expect("accent prop should be harvested");
@@ -593,7 +593,7 @@ const { accent } = defineProps<{ accent: string }>();
     );
 
     let accent = info
-        .component_props
+        .component_props()
         .iter()
         .find(|prop| prop.name == "accent")
         .expect("accent prop should be harvested");
@@ -846,7 +846,7 @@ let { open = $bindable(), height = '200px', active = false } = $props();
 
     for name in ["open", "height", "active"] {
         let prop = info
-            .component_props
+            .component_props()
             .iter()
             .find(|prop| prop.name == name)
             .unwrap_or_else(|| panic!("prop {name} should be harvested"));
@@ -874,7 +874,7 @@ let h = '300px';
     );
 
     let prop = info
-        .component_props
+        .component_props()
         .iter()
         .find(|prop| prop.name == "height")
         .expect("height prop should be harvested");
@@ -1613,13 +1613,16 @@ fn captures_unresolved_pascal_tags_with_zero_imports() {
         "pages/index.vue",
     );
     assert!(info.imports.is_empty(), "fixture has no imports");
-    assert!(info.auto_import_candidates.contains(&"Card001".to_string()));
     assert!(
-        info.auto_import_candidates
+        info.auto_import_candidates()
+            .contains(&"Card001".to_string())
+    );
+    assert!(
+        info.auto_import_candidates()
             .contains(&"BaseButton".to_string())
     );
-    assert!(!info.auto_import_candidates.contains(&"div".to_string()));
-    assert!(!info.auto_import_candidates.contains(&"span".to_string()));
+    assert!(!info.auto_import_candidates().contains(&"div".to_string()));
+    assert!(!info.auto_import_candidates().contains(&"span".to_string()));
 }
 
 #[test]
@@ -1632,17 +1635,17 @@ fn captures_kebab_tag_as_pascal_candidate() {
         "pages/about.vue",
     );
     assert!(
-        info.auto_import_candidates
+        info.auto_import_candidates()
             .contains(&"BaseButton".to_string())
     );
     assert!(
         !info
-            .auto_import_candidates
+            .auto_import_candidates()
             .contains(&"base-button".to_string())
     );
     assert!(
         !info
-            .auto_import_candidates
+            .auto_import_candidates()
             .contains(&"baseButton".to_string())
     );
 }
@@ -1658,7 +1661,11 @@ import Card001 from './Card001.vue';
 "#,
         "pages/index.vue",
     );
-    assert!(!info.auto_import_candidates.contains(&"Card001".to_string()));
+    assert!(
+        !info
+            .auto_import_candidates()
+            .contains(&"Card001".to_string())
+    );
 }
 
 #[test]
@@ -1678,22 +1685,25 @@ type Local = UseTypeOnly;
     );
 
     assert!(
-        info.auto_import_candidates
+        info.auto_import_candidates()
             .contains(&"useCounter".to_string())
     );
     assert!(
-        info.auto_import_candidates
+        info.auto_import_candidates()
             .contains(&"formatPrice".to_string())
     );
-    assert!(info.auto_import_candidates.contains(&"Card001".to_string()));
+    assert!(
+        info.auto_import_candidates()
+            .contains(&"Card001".to_string())
+    );
     assert!(
         !info
-            .auto_import_candidates
+            .auto_import_candidates()
             .contains(&"UseTypeOnly".to_string())
     );
     assert!(
         !info
-            .auto_import_candidates
+            .auto_import_candidates()
             .contains(&"localOnly".to_string())
     );
 }
@@ -1916,7 +1926,7 @@ let { data } = $props();
     // The SvelteKit load-data-specific whole-`data` abstain signal must NOT fire on
     // a non-route component (it is gated to route components via `credit_load_data`).
     assert!(
-        !info.has_load_data_whole_use,
+        !info.has_load_data_whole_use(),
         "non-route `Card.svelte` must not set the load-data whole-use signal"
     );
 }
@@ -1962,7 +1972,7 @@ fn route_component_template_bind_data_shorthand_is_whole_use() {
     let source = "<script lang=\"ts\">\n  let { data } = $props();\n</script>\n<Child bind:data />";
     let info = parse_sfc(source, "+page.svelte");
     assert!(
-        info.has_load_data_whole_use,
+        info.has_load_data_whole_use(),
         "bind:data shorthand is a whole-data use"
     );
 }
@@ -1975,7 +1985,7 @@ fn route_component_template_data_call_argument_is_whole_use() {
         "<script lang=\"ts\">\n  let { data } = $props();\n</script>\n<p>{format(data)}</p>";
     let info = parse_sfc(source, "+page.svelte");
     assert!(
-        info.has_load_data_whole_use,
+        info.has_load_data_whole_use(),
         "a template call argument is a whole-data use"
     );
 }
@@ -1997,7 +2007,7 @@ fn route_component_template_whole_data_forms_are_whole_use() {
             format!("<script lang=\"ts\">\n  let {{ data }} = $props();\n</script>\n{markup}");
         let info = parse_sfc(&source, "+page.svelte");
         assert!(
-            info.has_load_data_whole_use,
+            info.has_load_data_whole_use(),
             "{markup} must set the whole-data-use flag"
         );
     }
@@ -2010,7 +2020,7 @@ fn route_component_template_data_text_and_shadowed_shorthand_are_not_whole_use()
     let source = "<script lang=\"ts\">\n  let { data } = $props();\n</script>\n<p>{data.title}</p>\n{#each data.items as data}<Child {data} />{/each}";
     let info = parse_sfc(source, "+page.svelte");
     assert!(
-        !info.has_load_data_whole_use,
+        !info.has_load_data_whole_use(),
         "a shadowed {{data}} shorthand must not set the whole-data-use flag"
     );
 }
@@ -2185,7 +2195,7 @@ fn sfc_script_callee_use_offset_points_at_the_call() {
 #[test]
 fn sfc_script_di_key_site_offset_points_at_the_call() {
     let info = parse_sfc(SCRIPT_AFTER_MARKUP, "Comp.vue");
-    let site = info.di_key_sites.first().expect("inject site");
+    let site = info.di_key_sites().first().expect("inject site");
     assert!(text_at(SCRIPT_AFTER_MARKUP, site.span_start).starts_with("inject(KEY)"));
 }
 
@@ -2193,7 +2203,7 @@ fn sfc_script_di_key_site_offset_points_at_the_call() {
 fn sfc_script_misplaced_directive_offset_points_at_the_directive() {
     let info = parse_sfc(SCRIPT_AFTER_MARKUP, "Comp.vue");
     let site = info
-        .misplaced_directives
+        .misplaced_directives()
         .first()
         .expect("misplaced directive");
     assert!(text_at(SCRIPT_AFTER_MARKUP, site.span_start).starts_with("\"use client\""));
@@ -2203,7 +2213,7 @@ fn sfc_script_misplaced_directive_offset_points_at_the_directive() {
 fn sfc_script_tainted_binding_offset_points_at_the_read() {
     let info = parse_sfc(SCRIPT_AFTER_MARKUP, "Comp.vue");
     let binding = info
-        .tainted_bindings
+        .tainted_bindings()
         .iter()
         .find(|binding| binding.local == "id")
         .expect("tainted binding");
@@ -2219,7 +2229,7 @@ fn sfc_script_client_only_import_offset_matches_the_dynamic_import() {
         .find(|import| import.source == "./lazy")
         .expect("dynamic import");
     assert_eq!(
-        info.client_only_dynamic_import_spans,
+        info.client_only_dynamic_import_spans(),
         vec![import.span.start]
     );
 }

@@ -104,21 +104,21 @@ fn collect_module_unused_sfc_props(
     ignore_pattern: Option<&regex::Regex>,
     scan: &mut SfcPropScan,
 ) {
-    if module.component_props.is_empty() {
+    if module.component_props().is_empty() {
         return;
     }
     // Whole-file abstain ladder: any signal that a prop could be consumed
     // indirectly skips the file (zero-FP doctrine).
-    if module.has_unharvestable_props
-        || module.has_props_attrs_fallthrough
-        || module.has_define_expose
-        || module.has_define_model
+    if module.has_unharvestable_props()
+        || module.has_props_attrs_fallthrough()
+        || module.has_define_expose()
+        || module.has_define_model()
     {
         return;
     }
 
     let component_name = component_name_for(&node.path);
-    for prop in &module.component_props {
+    for prop in module.component_props() {
         if prop.used_in_script || prop.used_in_template {
             continue;
         }
@@ -254,16 +254,16 @@ fn collect_module_unused_react_props(
     ignore_pattern: Option<&regex::Regex>,
     scan: &mut ReactPropScan,
 ) {
-    if module.component_functions.is_empty() {
+    if module.component_functions().is_empty() {
         return;
     }
-    scan.components_scanned += module.component_functions.len();
-    if module.react_props.is_empty() {
+    scan.components_scanned += module.component_functions().len();
+    if module.react_props().is_empty() {
         return;
     }
 
     let abstained = react_prop_abstained_components(module);
-    for prop in &module.react_props {
+    for prop in module.react_props() {
         if prop.used_in_script {
             continue;
         }
@@ -294,7 +294,7 @@ fn react_prop_abstained_components(module: &ModuleInfo) -> FxHashSet<&str> {
     // (rest/spread, bare props param, computed/nested key) or that is exported
     // (public contract) flags no props. Built once per file.
     module
-        .component_functions
+        .component_functions()
         .iter()
         .filter(|c| c.has_unharvestable_props || c.is_exported)
         .map(|c| c.name.as_str())

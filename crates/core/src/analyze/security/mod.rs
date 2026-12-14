@@ -375,10 +375,10 @@ struct LeakSources<'a> {
 fn compute_secret_source_set(modules_by_id: &FxHashMap<FileId, &ModuleInfo>) -> SecretSources {
     let mut sources = SecretSources::default();
     for (&file_id, module) in modules_by_id {
-        if module.env_reads.is_empty() {
+        if module.env_reads().is_empty() {
             continue;
         }
-        let mut reads = module.env_reads.clone();
+        let mut reads = module.env_reads().to_vec();
         reads.sort_by_key(|read| read.span_start);
         sources.insert(file_id, reads);
     }
@@ -482,7 +482,7 @@ fn compute_server_only_source_set(
 ) -> FxHashSet<FileId> {
     let mut server_only: FxHashSet<FileId> = FxHashSet::default();
     for (&file_id, module) in modules_by_id {
-        let client_only = &module.client_only_dynamic_import_spans;
+        let client_only = module.client_only_dynamic_import_spans();
         if server_only_loads_of(module, dynamic_imports_by_id)
             .any(|load| !client_only.contains(&load.edge_span_start))
         {
@@ -678,7 +678,7 @@ fn enqueue_client_cone_edges(
             && scan
                 .modules_by_id
                 .get(&target)
-                .is_some_and(|m| m.directives.iter().any(|d| d == USE_SERVER))
+                .is_some_and(|m| m.directives().iter().any(|d| d == USE_SERVER))
         {
             // A top-level "use server" module: Next.js and RSC bundlers
             // replace client imports with RPC stubs, so the module body and
@@ -748,11 +748,14 @@ fn find_client_server_leaks(
     let mut excluded_spans: FxHashMap<FileId, FxHashSet<u32>> = sources
         .modules_by_id
         .iter()
-        .filter(|(_, m)| !m.client_only_dynamic_import_spans.is_empty())
+        .filter(|(_, m)| !m.client_only_dynamic_import_spans().is_empty())
         .map(|(&id, m)| {
             (
                 id,
-                m.client_only_dynamic_import_spans.iter().copied().collect(),
+                m.client_only_dynamic_import_spans()
+                    .iter()
+                    .copied()
+                    .collect(),
             )
         })
         .collect();
@@ -823,7 +826,7 @@ fn scan_client_file_for_leaks(
     let Some(module) = scan.modules_by_id.get(&node.file_id) else {
         return;
     };
-    let kind = if module.directives.iter().any(|d| d == USE_CLIENT) {
+    let kind = if module.directives().iter().any(|d| d == USE_CLIENT) {
         ClientRootKind::UseClient
     } else if let Some(kind) = scan.framework_roots.root_kind(node.file_id) {
         kind

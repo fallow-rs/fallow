@@ -110,7 +110,7 @@ pub(super) fn resolve_config_jsx_runtime_imports(
     module: &ModuleInfo,
     rules: &[CompiledJsxRule<'_>],
 ) -> Vec<ResolvedImport> {
-    if !module.jsx_runtime_from_config || rules.is_empty() {
+    if !module.jsx_runtime_from_config() || rules.is_empty() {
         return Vec::new();
     }
     let mut seen: FxHashSet<&str> = FxHashSet::default();

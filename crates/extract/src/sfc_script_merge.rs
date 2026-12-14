@@ -126,15 +126,17 @@ pub(super) fn merge_script_into_module(input: &mut SfcScriptMergeInput<'_>) {
         .shared_scope_references
         .proof_wrappers
         .extend(extractor.take_proof_block_wrappers(), alias_base);
-    let dispatch_base = input.combined.svelte_dispatched_events.len();
+    let dispatch_base = input.combined.svelte_dispatched_events().len();
     input
         .html_template_assets
         .append(&mut extractor.take_html_template_assets());
     extractor.merge_into(input.combined);
     crate::visitor::mark_template_callers(input.combined);
-    for event in &mut input.combined.svelte_dispatched_events[dispatch_base..] {
-        event.span_start += input.script.byte_offset as u32;
-    }
+    input.combined.update_sfc_facts(|facts| {
+        for event in &mut facts.svelte_dispatched_events[dispatch_base..] {
+            event.span_start += input.script.byte_offset as u32;
+        }
+    });
 }
 
 /// Parse the script block, record its parse degradation on the merged
