@@ -8,3 +8,9 @@ pub enum VizFormat {
     /// Mermaid diagram format
     Mermaid,
 }
+
+#[cfg(not(feature = "viz"))]
+#[path = "command.rs"]
+mod command;
+#[cfg(not(feature = "viz"))]
+pub use command::dispatch;

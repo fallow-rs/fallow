@@ -236,14 +236,6 @@ pub fn dispatch_subcommand(command: Command, dispatch: &DispatchContext<'_>) -> 
             ImpactCrossRepoOpts { all, sort, limit },
         ),
         security @ Command::Security { .. } => dispatch_security_command(security, dispatch),
-        #[cfg(not(feature = "viz"))]
-        Command::Viz { .. } => crate::error::emit_error_with_hint(
-            "Minimal builds do not include interactive visualization.",
-            "Rebuild `fallow-cli` with `--features viz`.",
-            crate::exit_codes::INVALID_INPUT,
-            output,
-        ),
-        #[cfg(feature = "viz")]
         Command::Viz {
             output: viz_output,
             no_open,

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { decodeTables, hydratePayload } from "./payload";
 import type { LazySection } from "./payload";
 
-// The same literal is pinned in `crates/cli/src/viz/payload.rs`
+// The same literal is pinned in `crates/viz/src/payload.rs`
 // (`encoded_table_matches_the_frontend_fixture`), so the Rust encoder and
 // this decoder cannot drift apart.
 const PINNED_TABLE = '{"$k":["line","name","props"],"$r":[[1,"a",2],[2,"b"],[3,null,4]]}';

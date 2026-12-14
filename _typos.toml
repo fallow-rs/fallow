@@ -1,7 +1,7 @@
 [files]
 extend-exclude = [
     "editors/vscode/dist/",
-    "crates/cli/viz-assets/",
+    "crates/viz/assets/",
     "tools/viz-frontend/package-lock.json",
     "*.js.map",
     "tests/fixtures/",
