@@ -69,6 +69,7 @@ pub mod guard;
 pub mod identity;
 /// Inline health threshold override comments.
 pub mod inline_threshold;
+pub mod issue_filter_set;
 /// Shared issue-type contract metadata used by CLI, LSP, MCP, and suppression
 /// helpers.
 pub mod issue_meta;

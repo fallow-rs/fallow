@@ -188,6 +188,9 @@ pub use fallow_engine::warm_parse;
 /// Shared JSON and editor notification row for an applied package Git ref.
 pub use fallow_output::PackageBaselineStatus;
 pub use fallow_output::serialize_similar_code_json_output;
+#[doc(hidden)]
+pub use fallow_types::dead_code_filter_fields;
+use fallow_types::issue_filter_set::{DeadCodeFilter, DeadCodeFilterSet};
 pub use fallow_types::trace::{
     CloneTrace, DependencyTrace, ExportReference, ExportTrace, FileTrace, ReExportChain,
     TracedCloneGroup, TracedExport, TracedReExport,
@@ -616,137 +619,54 @@ pub struct DeadCodeFilters {
     pub misconfigured_dependency_overrides: bool,
 }
 
+macro_rules! impl_dead_code_filters {
+    (
+        registered { $($variant:ident $field:ident $selector:literal,)* }
+        inventory { $inventory:ident $inventory_field:ident $inventory_code:literal }
+        baseline { $($local:ident $local_field:ident $code:literal,)* }
+    ) => {
+        impl DeadCodeFilters {
+            /// Collect the selected families without a second copy of the input state.
+            pub const fn to_filter_set(&self) -> DeadCodeFilterSet {
+                let Self { $inventory_field, $($field,)* } = *self;
+                let mut set = DeadCodeFilterSet::empty();
+                set.insert_if(DeadCodeFilter::$inventory, $inventory_field);
+                $(set.insert_if(DeadCodeFilter::$variant, $field);)*
+                set
+            }
+
+            /// Enable a registry selector. Return false for an unknown name.
+            pub fn enable_registry_selector(&mut self, selector: &str) -> bool {
+                match DeadCodeFilterSet::from_registry_selector(selector) {
+                    $(Some(DeadCodeFilter::$variant) => self.$field = true,)*
+                    Some(DeadCodeFilter::$inventory $(| DeadCodeFilter::$local)*) | None => return false,
+                }
+                true
+            }
+        }
+    };
+}
+
+dead_code_filter_fields!(impl_dead_code_filters);
+
 impl DeadCodeFilters {
     /// Whether the report keeps dependency findings: no filter is active, or
     /// `unused_deps` or `unlisted_deps` is one of the active filters. The CLI
     /// applies the same rule to its `--unused-deps` and `--unlisted-deps`.
-    pub(crate) fn reports_dependency_findings(&self) -> bool {
+    pub(crate) const fn reports_dependency_findings(&self) -> bool {
         !self.any_active() || self.unused_deps || self.unlisted_deps
     }
 
-    fn any_active(&self) -> bool {
-        self.shared_state
-            || self.unused_files
-            || self.unused_exports
-            || self.unused_deps
-            || self.unused_types
-            || self.private_type_leaks
-            || self.deprecated_exports_in_use
-            || self.unused_enum_members
-            || self.unused_class_members
-            || self.unused_namespace_members
-            || self.unused_protected_class_members
-            || self.namespace_escapes
-            || self.test_only_exports
-            || self.low_signal_tests
-            || self.unused_store_members
-            || self.unprovided_injects
-            || self.unrendered_components
-            || self.unused_component_props
-            || self.absent_component_props
-            || self.constant_parameters
-            || self.unused_component_emits
-            || self.unused_component_inputs
-            || self.unused_component_outputs
-            || self.unused_svelte_events
-            || self.unused_effect_layers
-            || self.unused_tagged_errors
-            || self.unproduced_catch_tags
-            || self.unused_server_actions
-            || self.unused_load_data_keys
-            || self.unresolved_imports
-            || self.unlisted_deps
-            || self.unlisted_binaries
-            || self.duplicate_exports
-            || self.duplicate_export_aliases
-            || self.circular_deps
-            || self.re_export_cycles
-            || self.package_cycles
-            || self.boundary_violations
-            || self.policy_violations
-            || self.stale_suppressions
-            || self.unused_catalog_entries
-            || self.empty_catalog_groups
-            || self.unresolved_catalog_references
-            || self.unused_dependency_overrides
-            || self.misconfigured_dependency_overrides
-    }
-
-    /// Enable the issue filter addressed by a shared registry selector.
-    ///
-    /// Returns `false` when the selector is not registered for dead-code
-    /// filtering. Callers that expose user input should surface their own
-    /// validation error with the accepted registry values.
-    pub fn enable_registry_selector(&mut self, selector: &str) -> bool {
-        let Some(flag) = fallow_types::issue_meta::MCP_ISSUE_TYPE_FLAGS
-            .iter()
-            .find_map(|&(name, flag)| (name == selector).then_some(flag))
-        else {
-            return false;
-        };
-        self.enable_cli_filter_flag(flag);
-        true
+    const fn any_active(&self) -> bool {
+        !self.to_filter_set().is_empty()
     }
 
     /// The canonical CLI selector of each active filter.
     pub(crate) fn requested_flags(&self) -> Vec<&'static str> {
+        let selected = self.to_filter_set();
         fallow_engine::requested_rule_off::explicit_filter_flags(|flag| {
-            let mut enabled = self.clone();
-            enabled.enable_cli_filter_flag(flag);
-            enabled == *self
+            DeadCodeFilter::from_cli_flag(flag).is_some_and(|filter| selected.contains(filter))
         })
-    }
-
-    fn enable_cli_filter_flag(&mut self, flag: &str) {
-        match flag {
-            "--unused-files" => self.unused_files = true,
-            "--unused-exports" => self.unused_exports = true,
-            "--unused-types" => self.unused_types = true,
-            "--private-type-leaks" => self.private_type_leaks = true,
-            "--deprecated-exports-in-use" => self.deprecated_exports_in_use = true,
-            "--unused-deps" => self.unused_deps = true,
-            "--unused-enum-members" => self.unused_enum_members = true,
-            "--unused-class-members" => self.unused_class_members = true,
-            "--unused-namespace-members" => self.unused_namespace_members = true,
-            "--unused-protected-class-members" => self.unused_protected_class_members = true,
-            "--namespace-escapes" => self.namespace_escapes = true,
-            "--test-only-exports" => self.test_only_exports = true,
-            "--low-signal-tests" => self.low_signal_tests = true,
-            "--unused-store-members" => self.unused_store_members = true,
-            "--unprovided-injects" => self.unprovided_injects = true,
-            "--unrendered-components" => self.unrendered_components = true,
-            "--unused-component-props" => self.unused_component_props = true,
-            "--absent-component-props" => self.absent_component_props = true,
-            "--constant-parameters" => self.constant_parameters = true,
-            "--unused-component-emits" => self.unused_component_emits = true,
-            "--unused-component-inputs" => self.unused_component_inputs = true,
-            "--unused-component-outputs" => self.unused_component_outputs = true,
-            "--unused-svelte-events" => self.unused_svelte_events = true,
-            "--unused-effect-layers" => self.unused_effect_layers = true,
-            "--unused-tagged-errors" => self.unused_tagged_errors = true,
-            "--unproduced-catch-tags" => self.unproduced_catch_tags = true,
-            "--unused-server-actions" => self.unused_server_actions = true,
-            "--unused-load-data-keys" => self.unused_load_data_keys = true,
-            "--unresolved-imports" => self.unresolved_imports = true,
-            "--unlisted-deps" => self.unlisted_deps = true,
-            "--unlisted-binaries" => self.unlisted_binaries = true,
-            "--duplicate-exports" => self.duplicate_exports = true,
-            "--duplicate-export-aliases" => self.duplicate_export_aliases = true,
-            "--circular-deps" => self.circular_deps = true,
-            "--re-export-cycles" => self.re_export_cycles = true,
-            "--package-cycles" => self.package_cycles = true,
-            "--boundary-violations" => self.boundary_violations = true,
-            "--policy-violations" => self.policy_violations = true,
-            "--stale-suppressions" => self.stale_suppressions = true,
-            "--unused-catalog-entries" => self.unused_catalog_entries = true,
-            "--empty-catalog-groups" => self.empty_catalog_groups = true,
-            "--unresolved-catalog-references" => self.unresolved_catalog_references = true,
-            "--unused-dependency-overrides" => self.unused_dependency_overrides = true,
-            "--misconfigured-dependency-overrides" => {
-                self.misconfigured_dependency_overrides = true;
-            }
-            _ => unreachable!("registry emitted unsupported dead-code filter flag: {flag}"),
-        }
     }
 }
 
@@ -1667,6 +1587,7 @@ mod tests {
                 filters.enable_registry_selector(selector),
                 "{selector} should be accepted"
             );
+            assert!(filters.any_active());
         }
 
         let mut filters = DeadCodeFilters::default();
