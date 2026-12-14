@@ -524,6 +524,68 @@ test('shared double that no code receives', () => {
 }
 
 #[test]
+fn mock_call_mirror_recognizes_conditional_and_fallback_double_factories() {
+    let src = r"
+function makeConditionalDouble(implementation) {
+  return implementation === undefined ? vi.fn() : vi.fn(implementation);
+}
+const makeConditionalArrow = (flag) => (flag ? vi.fn() : jest.fn());
+function makeNullishFallbackDouble(existing) {
+  return existing ?? vi.fn();
+}
+function makeOrFallbackDouble(existing) {
+  return existing || vi.fn();
+}
+function makeMaybeReal(flag) {
+  return flag ? vi.fn() : realHandler;
+}
+test('conditional factory double handed to the code', () => {
+  const onSave = makeConditionalDouble();
+  render({ onSave });
+  expect(onSave).toHaveBeenCalledWith('saved');
+});
+test('conditional arrow double handed to the code', () => {
+  const onSave = makeConditionalArrow(true);
+  render({ onSave });
+  expect(onSave).toHaveBeenCalledWith('saved');
+});
+test('nullish fallback factory double handed to the code', () => {
+  const onSave = makeNullishFallbackDouble();
+  render({ onSave });
+  expect(onSave).toHaveBeenCalledWith('saved');
+});
+test('logical or fallback factory double handed to the code', () => {
+  const onSave = makeOrFallbackDouble();
+  render({ onSave });
+  expect(onSave).toHaveBeenCalledWith('saved');
+});
+test('conditional factory double that only the test calls', () => {
+  const onSave = makeConditionalDouble();
+  onSave('saved');
+  expect(onSave).toHaveBeenCalledWith('saved');
+});
+test('fallback factory double that only the test calls', () => {
+  const onSave = makeNullishFallbackDouble();
+  onSave('saved');
+  expect(onSave).toHaveBeenCalledWith('saved');
+});
+test('mixed conditional branch is not treated as a double factory', () => {
+  const onSave = makeMaybeReal(true);
+  render({ onSave });
+  expect(onSave).toHaveBeenCalledWith('saved');
+});
+";
+    assert_eq!(
+        mirror_titles(&run(src)),
+        vec![
+            "conditional factory double that only the test calls",
+            "fallback factory double that only the test calls",
+            "mixed conditional branch is not treated as a double factory",
+        ]
+    );
+}
+
+#[test]
 fn mock_call_mirror_reports_a_double_that_the_test_only_calls_itself() {
     let src = r"
 const shared = vi.fn();
