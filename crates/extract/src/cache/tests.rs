@@ -12,6 +12,13 @@ use fallow_types::extract::{SkippedSecurityCalleeExpressionKind, SkippedSecurity
 
 use super::*;
 
+// A hit in memory shares the native rows. Exercise the wire format too.
+fn restore_from_disk(cached: &CachedModule, file_id: FileId) -> ModuleInfo {
+    let bytes = bitcode::encode(cached);
+    let entry = bitcode::decode(&bytes).expect("decode cached module");
+    cached_to_module(&entry, file_id)
+}
+
 /// A `CachedModule` with every field empty or zero. Tests set only the fields
 /// that they check and take the other fields from this value.
 fn empty_cached_module() -> CachedModule {
@@ -94,7 +101,7 @@ fn cache_roundtrip_preserves_unresolved_callee_diagnostics() {
     module.semantic_facts = Arc::default();
     let cached = module_to_cached_from_parts(&module, 10, 20);
     assert!(cached.semantic_facts.is_none());
-    let restored = cached_to_module(&cached, FileId(7));
+    let restored = restore_from_disk(&cached, FileId(7));
     let diagnostic = restored
         .security_unresolved_callee_sites()
         .first()
@@ -153,7 +160,7 @@ fn cache_omits_empty_exported_factory_returns_but_roundtrips_non_empty() {
     assert_eq!(module.exported_factory_returns.len(), 1);
     let cached = module_to_cached_from_parts(&module, 10, 20);
     assert!(cached.exported_factory_returns.is_some());
-    let restored = cached_to_module(&cached, FileId(8));
+    let restored = restore_from_disk(&cached, FileId(8));
 
     assert_eq!(
         restored.exported_factory_returns,
@@ -183,7 +190,7 @@ fn cache_omits_empty_object_shapes_but_roundtrips_non_empty() {
     assert_eq!(module.exported_factory_return_object_shapes.len(), 1);
     let cached = module_to_cached_from_parts(&module, 10, 20);
     assert!(cached.exported_factory_return_object_shapes.is_some());
-    let restored = cached_to_module(&cached, FileId(8));
+    let restored = restore_from_disk(&cached, FileId(8));
 
     assert_eq!(
         restored.exported_factory_return_object_shapes,
@@ -210,7 +217,7 @@ fn cache_omits_empty_type_member_types_but_roundtrips_non_empty() {
     assert_eq!(module.type_member_types.len(), 1);
     let cached = module_to_cached_from_parts(&module, 10, 20);
     assert!(cached.type_member_types.is_some());
-    let restored = cached_to_module(&cached, FileId(8));
+    let restored = restore_from_disk(&cached, FileId(8));
 
     assert_eq!(restored.type_member_types, module.type_member_types);
 }
@@ -321,7 +328,7 @@ fn module_to_cached_roundtrip_named_export() {
 
     let cached = module_to_cached_from_parts(&module, 0, 0);
     assert!(cached.semantic_facts.is_none());
-    let restored = cached_to_module(&cached, FileId(0));
+    let restored = restore_from_disk(&cached, FileId(0));
 
     assert_eq!(
         restored.iconify_prefixes(),
@@ -369,7 +376,7 @@ fn module_to_cached_roundtrip_default_export() {
 
     let cached = module_to_cached_from_parts(&module, 0, 0);
     assert!(cached.semantic_facts.is_none());
-    let restored = cached_to_module(&cached, FileId(0));
+    let restored = restore_from_disk(&cached, FileId(0));
 
     assert_eq!(restored.exports[0].name, ExportName::Default);
 }
@@ -428,7 +435,7 @@ fn module_to_cached_roundtrip_imports() {
     };
 
     let cached = module_to_cached_from_parts(&module, 0, 0);
-    let restored = cached_to_module(&cached, FileId(0));
+    let restored = restore_from_disk(&cached, FileId(0));
 
     assert_eq!(restored.imports.len(), 4);
     assert_eq!(
@@ -466,7 +473,7 @@ fn module_to_cached_roundtrip_re_exports() {
     };
 
     let cached = module_to_cached_from_parts(&module, 0, 0);
-    let restored = cached_to_module(&cached, FileId(0));
+    let restored = restore_from_disk(&cached, FileId(0));
 
     assert_eq!(restored.re_exports.len(), 1);
     assert_eq!(restored.re_exports[0].source, "./module");
@@ -595,7 +602,7 @@ fn module_to_cached_roundtrip_dynamic_imports() {
 
     let cached = module_to_cached_from_parts(&module, 0, 0);
     assert!(cached.semantic_facts.is_some());
-    let restored = cached_to_module(&cached, FileId(0));
+    let restored = restore_from_disk(&cached, FileId(0));
 
     assert_eq!(restored.dynamic_imports.len(), 1);
     assert_eq!(restored.dynamic_imports[0].source, "./lazy");
@@ -746,7 +753,7 @@ fn module_to_cached_roundtrip_members() {
     };
 
     let cached = module_to_cached_from_parts(&module, 0, 0);
-    let restored = cached_to_module(&cached, FileId(0));
+    let restored = restore_from_disk(&cached, FileId(0));
 
     assert_eq!(restored.exports[0].members.len(), 3);
     assert_eq!(restored.exports[0].members[0].kind, MemberKind::EnumMember);
@@ -926,7 +933,7 @@ fn module_to_cached_roundtrip_suppressions_with_kinds() {
     };
 
     let cached = module_to_cached_from_parts(&module, 0, 0);
-    let restored = cached_to_module(&cached, FileId(0));
+    let restored = restore_from_disk(&cached, FileId(0));
 
     assert_eq!(restored.suppressions.len(), 4);
     assert_eq!(restored.suppressions[0].line, 0);
@@ -976,7 +983,7 @@ fn module_to_cached_roundtrip_unknown_suppression_kinds() {
     };
 
     let cached = module_to_cached_from_parts(&module, 0, 0);
-    let restored = cached_to_module(&cached, FileId(0));
+    let restored = restore_from_disk(&cached, FileId(0));
 
     assert_eq!(restored.unknown_suppression_kinds().len(), 2);
     assert_eq!(restored.unknown_suppression_kinds()[0].comment_line, 3);
@@ -1023,15 +1030,10 @@ fn module_to_cached_roundtrip_visibility() {
         };
 
         let cached = module_to_cached_from_parts(&module, 0, 0);
-        assert_eq!(
-            bitcode::decode::<super::conversion::Payload>(&cached.payload)
-                .unwrap()
-                .exports[0]
-                .visibility,
-            encoded,
-            "{visibility:?}"
-        );
-        let restored = cached_to_module(&cached, FileId(0));
+        let bytes = bitcode::encode(&cached.payload.rows);
+        let rows: super::conversion::DecodedRows = bitcode::decode(&bytes).unwrap();
+        assert_eq!(rows.exports[0].visibility, encoded, "{visibility:?}");
+        let restored = restore_from_disk(&cached, FileId(0));
         assert_eq!(restored.exports[0].visibility, visibility);
     }
 }
@@ -1061,7 +1063,7 @@ fn module_to_cached_roundtrip_dynamic_import_patterns() {
     };
 
     let cached = module_to_cached_from_parts(&module, 0, 0);
-    let restored = cached_to_module(&cached, FileId(0));
+    let restored = restore_from_disk(&cached, FileId(0));
 
     assert_eq!(restored.dynamic_import_patterns.len(), 2);
     assert_eq!(
@@ -1162,7 +1164,7 @@ fn module_to_cached_roundtrip_complexity() {
     };
 
     let cached = module_to_cached_from_parts(&module, 0, 0);
-    let restored = cached_to_module(&cached, FileId(0));
+    let restored = restore_from_disk(&cached, FileId(0));
 
     assert_eq!(restored.complexity.len(), 2);
     assert_eq!(restored.complexity[0].name, "complex");
@@ -2628,6 +2630,7 @@ fn a_cache_hit_shares_offsets_and_keeps_sparse_groups_absent() {
     let module = parse_from_content(FileId(0), path, "export type Name = string;\n");
     let cached = module_to_cached(&module, fingerprint(), crate::ParseNeeds::ALL);
     let restored = cached_hit_to_module(&cached, FileId(1), crate::ParseNeeds::ALL).unwrap();
+    assert!(Arc::ptr_eq(&module.exports, &restored.exports));
     assert!(Arc::ptr_eq(&module.line_offsets, &cached.line_offsets));
     assert!(Arc::ptr_eq(&cached.line_offsets, &restored.line_offsets));
     assert!(Arc::ptr_eq(
@@ -2647,12 +2650,42 @@ fn a_cache_hit_shares_offsets_and_keeps_sparse_groups_absent() {
 }
 
 #[test]
-fn a_failed_payload_read_replaces_the_entry_even_with_the_same_fingerprint() {
+fn a_cache_hit_skips_flag_and_component_scans_without_losing_their_facts() {
+    let module = parse_from_content(
+        FileId(0),
+        Path::new("Card.tsx"),
+        "export function Card({ title }: { title: string }) { return <p>{title}</p>; }\n\
+         export const enabled = process.env.FEATURE_CHECKOUT === '1';",
+    );
+    let all = crate::ParseNeeds::ALL;
+    let cached = module_to_cached(&module, fingerprint(), all);
+    let bytes = bitcode::encode(&cached);
+    let mut entry = bitcode::decode(&bytes).unwrap();
+    let lean = crate::ParseNeeds {
+        flags: false,
+        component_contracts: false,
+        ..all
+    };
+    let first = cached_hit_to_module(&entry, FileId(1), lean).unwrap();
+    assert!(first.flag_uses.is_empty());
+    assert!(first.component_contracts.is_none());
+    let next = cached_hit_to_module(&entry, FileId(2), all).unwrap();
+    assert!(!next.flag_uses.is_empty());
+    assert!(next.component_contracts.is_some());
+    assert!(Arc::ptr_eq(&first.exports, &next.exports));
+
+    entry.component_contracts.as_mut().unwrap()[0] ^= 1;
+    assert!(cached_hit_to_module(&entry, FileId(3), lean).is_none());
+    assert!(entry.rejected.get().is_some());
+}
+
+#[test]
+fn a_failed_block_read_replaces_the_entry_even_with_the_same_fingerprint() {
     let path = Path::new("src/data.ts");
     let module = parse_from_content(FileId(0), path, "export const data = 1;");
     let needs = crate::ParseNeeds::ALL;
     let mut cached = module_to_cached(&module, fingerprint(), needs);
-    cached.payload = Box::default();
+    cached.complexity = Some(vec![0xff; 3].into_boxed_slice());
     let mut store = CacheStore::new(Path::new(""));
     store.insert(path, cached);
     let read = |cache: &CacheStore| {
