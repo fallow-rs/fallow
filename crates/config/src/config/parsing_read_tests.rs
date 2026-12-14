@@ -44,6 +44,7 @@ fn type_error_of_an_extended_file_omits_the_value() {
 fn an_extended_file_outside_the_project_shows_no_field_name_or_own_message() {
     for content in [
         format!(r#"{{"{MARKER}": true}}"#),
+        format!(r#"{{"rules": {{"{MARKER}": "off"}}}}"#),
         format!(r#"{{"keepExportTags": ["{MARKER}"]}}"#),
         format!("{{\n  \"{MARKER}\": ,\n}}"),
     ] {

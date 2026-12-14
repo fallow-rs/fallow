@@ -90,10 +90,12 @@ the commit lands through a fallow-skills pull request. The
 [Skills companion sync](#skills-companion-sync)). Without its credential, the
 maintainer runs the script by hand. The script then signs the commit and prints
 the publish commands.
-Pull requests compare the published companion with their exact public base
-commit, while required generation checks validate the candidate contracts and
-adapters. Pushes compare the current source and keep failing on landed drift
-until the companion is synchronized.
+Pull requests to `main` compare the published companion with the exact base
+commit. Pushes to `main` compare it with the pushed commit. For pull requests
+and pushes to `v4`, CI compares the companion with `main` because only `main`
+publishes the skill. On `v4`, CI also checks the public audit example against
+the schema versions on `main`. The generation checks validate the proposed
+contracts and adapters on both branches.
 Protocol consumers pin the public crate in their lockfile and verify published
 sidecar parity.
 

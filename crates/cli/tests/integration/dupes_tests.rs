@@ -4,7 +4,6 @@
     reason = "tests and benches use unwrap and expect to keep fixture setup concise"
 )]
 
-#[cfg(unix)]
 use crate::common::{
     CommandOutput, canonical_report_without_gate_outcomes, fallow_bin, fixture_path, git,
     parse_analysis, redact_all, run_fallow, run_fallow_combined, run_fallow_in_root,

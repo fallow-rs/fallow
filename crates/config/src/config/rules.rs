@@ -84,7 +84,8 @@ impl std::str::FromStr for Severity {
 /// Rule keys use kebab-case in config files (for example, `"unused-files": "error"`).
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(rename_all = "kebab-case")]
+#[cfg_attr(feature = "schema", schemars(transform = include_rule_aliases))]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
 pub struct RulesConfig {
     /// Files not reachable from any entry point. Defaults to `error`.
     #[serde(default, alias = "unused-file")]
@@ -345,13 +346,13 @@ pub struct RulesConfig {
     /// React or Preact components whose entire body forwards props straight to
     /// a single child (`return <Child {...props} />`), making them candidates
     /// for inlining. Opt-in; defaults to `off`.
-    #[serde(default = "Severity::default_off", alias = "thin-wrapper")]
+    #[serde(default = "Severity::default_off", alias = "thin-wrappers")]
     pub thin_wrapper: Severity,
     /// Three or more React or Preact components across two or more files that
     /// declare the exact same set of prop names after stripping common DOM and
     /// passthrough props, suggesting a missing shared `Props` type or base
     /// component. Opt-in; defaults to `off`.
-    #[serde(default = "Severity::default_off", alias = "duplicate-prop-shape")]
+    #[serde(default = "Severity::default_off", alias = "duplicate-prop-shapes")]
     pub duplicate_prop_shape: Severity,
     /// Hardcoded CSS or CSS-in-JS values where a design token exists (for
     /// example a Tailwind arbitrary value). Reported by `fallow audit`.
@@ -1080,7 +1081,8 @@ impl PartialRulesConfig {
 /// rules inherit their top-level severity from `rules`.
 #[derive(Debug, Default, Clone, Deserialize, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(rename_all = "kebab-case")]
+#[cfg_attr(feature = "schema", schemars(transform = include_rule_aliases))]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
 pub struct PartialRulesConfig {
     /// Override severity for `unused-files` on matching files. Omit to inherit from top-level `rules`.
     #[serde(
@@ -1302,14 +1304,14 @@ pub struct PartialRulesConfig {
     /// Override severity for `thin-wrapper` on matching files. Omit to inherit from top-level `rules`.
     #[serde(
         default,
-        alias = "thin-wrapper",
+        alias = "thin-wrappers",
         skip_serializing_if = "Option::is_none"
     )]
     pub thin_wrapper: Option<Severity>,
     /// Override severity for `duplicate-prop-shape` on matching files. Omit to inherit from top-level `rules`.
     #[serde(
         default,
-        alias = "duplicate-prop-shape",
+        alias = "duplicate-prop-shapes",
         skip_serializing_if = "Option::is_none"
     )]
     pub duplicate_prop_shape: Option<Severity>,
@@ -1597,20 +1599,34 @@ pub struct PartialRulesConfig {
     pub introduced_clone_group: Option<Severity>,
 }
 
-/// Every rule name accepted by `RulesConfig` deserialization, in kebab-case.
-///
-/// Includes both the canonical name produced by `#[serde(rename_all = "kebab-case")]`
-/// and every `#[serde(alias = ...)]` value. Used by
-/// `find_unknown_rule_keys` to detect typos in user-supplied configs and
-/// emit a `tracing::warn!` suggestion at config load time.
-///
-/// Keep in sync with the `#[serde]` attributes on `RulesConfig` and
-/// `PartialRulesConfig`. Nothing enforces that: the only guard here pins the
-/// list's length to a literal, so adding a rule to the struct and forgetting
-/// this list leaves every test green while the new name warns as an unknown
-/// key in user configs. A real pin needs the provenance of each entry, because
-/// the list also covers rule names that no `RulesConfig` field produces, so a
-/// field-count comparison would not even be correct.
+/// Schemars lists only canonical names. Each alias accepts the same severity
+/// values as the other fields in its map, including null in an override.
+#[cfg(feature = "schema")]
+fn include_rule_aliases(schema: &mut schemars::Schema) {
+    let Some(properties) = schema
+        .get_mut("properties")
+        .and_then(serde_json::Value::as_object_mut)
+    else {
+        return;
+    };
+    let Some(mut severity) = properties
+        .values()
+        .find_map(serde_json::Value::as_object)
+        .cloned()
+    else {
+        return;
+    };
+    severity.remove("description");
+    severity.remove("default");
+    for &name in KNOWN_RULE_NAMES {
+        properties
+            .entry(name)
+            .or_insert_with(|| serde_json::Value::Object(severity.clone()));
+    }
+}
+
+/// All canonical names and aliases that `RulesConfig` and `PartialRulesConfig`
+/// accept. The loader uses this list to suggest a correction for a typo.
 pub const KNOWN_RULE_NAMES: &[&str] = &[
     "unused-files",
     "unused-exports",
@@ -1645,6 +1661,8 @@ pub const KNOWN_RULE_NAMES: &[&str] = &[
     "prop-drilling",
     "thin-wrapper",
     "duplicate-prop-shape",
+    "thin-wrappers",
+    "duplicate-prop-shapes",
     "css-token-drift",
     "css-duplicate-block",
     "css-selector-complexity",
@@ -1759,7 +1777,7 @@ pub const KNOWN_RULE_NAMES: &[&str] = &[
 ///
 /// Thin wrapper over [`crate::levenshtein::closest_match`] that scopes the
 /// candidate set to [`KNOWN_RULE_NAMES`]. The `'static` lifetime comes from that
-/// slice, so the suggestion can be embedded in tracing warnings without
+/// slice, so the suggestion can be embedded in an error without
 /// allocation. `closest_match` lowercases `input` itself.
 #[must_use]
 pub fn closest_known_rule_name(input: &str) -> Option<&'static str> {
@@ -1767,10 +1785,6 @@ pub fn closest_known_rule_name(input: &str) -> Option<&'static str> {
 }
 
 /// An unknown key found inside a `rules` (or `overrides[].rules`) object.
-///
-/// Surfaced by [`find_unknown_rule_keys`] so the caller (config loader) can
-/// emit one `tracing::warn!` per entry without coupling the detection logic
-/// to a tracing subscriber.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UnknownRuleKey {
     /// Human-readable source label, e.g. `"rules"` or `"overrides[2].rules"`.
@@ -1786,8 +1800,7 @@ pub struct UnknownRuleKey {
 /// Returns an empty `Vec` when `value` is not an object or every key is
 /// recognized (canonical kebab-case or a documented alias). Called from
 /// [`crate::config::parsing`] after `extends` merge and before
-/// `serde_json::from_value::<FallowConfig>`, so the warning lists keys from
-/// the final merged config rather than per-file partials.
+/// `serde_json::from_value::<FallowConfig>` so the error can name the section.
 #[must_use]
 pub fn find_unknown_rule_keys(value: &serde_json::Value, context: &str) -> Vec<UnknownRuleKey> {
     let Some(map) = value.as_object() else {

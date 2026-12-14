@@ -943,20 +943,8 @@ fn resolve_extends(
     ExtendsResolver::new(options).resolve_local(path, depth)
 }
 
-/// Collect every unknown key under `rules` or `overrides[].rules` in a merged
-/// config value (issue #467, phase 1).
-///
-/// Today `RulesConfig` / `PartialRulesConfig` carry serde aliases but NOT
-/// `deny_unknown_fields`, so typos like `unsued-files` are silently dropped and
-/// the user's intent is lost. This pass walks the merged value before
-/// deserialization and surfaces every unknown key, with a Levenshtein-distance
-/// suggestion when the typo is close to a known name.
-///
-/// Returns the findings so the caller can render them; tests can assert
-/// against the list without subscribing to tracing output.
-///
-/// Phase 2 (a future minor release) flips both structs to
-/// `#[serde(deny_unknown_fields)]` and the warning becomes a hard error.
+/// Check the effective rule names after inheritance. An override array in
+/// the child replaces the entire array in the parent.
 fn collect_unknown_rule_keys(merged: &serde_json::Value) -> Vec<super::rules::UnknownRuleKey> {
     use super::rules::find_unknown_rule_keys;
 
@@ -978,42 +966,6 @@ fn collect_unknown_rule_keys(merged: &serde_json::Value) -> Vec<super::rules::Un
     findings
 }
 
-thread_local! {
-    /// Per-thread capture of unknown-rule findings, for the wiring regression
-    /// test in this module. Each test installs a fresh capture via
-    /// [`capture_unknown_rule_warnings`], runs `FallowConfig::load`, and reads
-    /// back the findings. Thread-local so parallel test execution does not
-    /// race; bypassed entirely in production code (`UnknownRuleCapture::None`).
-    #[cfg(test)]
-    static UNKNOWN_RULE_CAPTURE: std::cell::RefCell<Option<Vec<super::rules::UnknownRuleKey>>> =
-        const { std::cell::RefCell::new(None) };
-}
-
-/// Install a thread-local capture buffer and run `body`. Returns the findings
-/// emitted by every `warn_on_unknown_rule_keys` call within `body`'s call tree
-/// on the current thread, in order. Test-only.
-#[cfg(test)]
-fn capture_unknown_rule_warnings<F: FnOnce() -> R, R>(
-    body: F,
-) -> (R, Vec<super::rules::UnknownRuleKey>) {
-    UNKNOWN_RULE_CAPTURE.with(|cell| {
-        *cell.borrow_mut() = Some(Vec::new());
-    });
-    let result = body();
-    let findings = UNKNOWN_RULE_CAPTURE.with(|cell| cell.borrow_mut().take().unwrap_or_default());
-    (result, findings)
-}
-
-/// Emit a `tracing::warn!` per finding from [`collect_unknown_rule_keys`].
-///
-/// `config_path` is the file the merged value originated from; it appears in
-/// the warning text AND in the dedupe key so two different config files with
-/// the same typo each warn once instead of the second one being silenced.
-///
-/// Deduplicates within the process: `FallowConfig::load` runs multiple times
-/// per analysis (combined mode runs check + dupes + health, each through the
-/// same config load path), so without a dedupe the same typo emits 3+ warnings
-/// per run.
 /// `MAJOR.MINOR.PATCH` as a comparable triple. Deliberately not a full semver
 /// parser: the config field mirrors the release tag format, which the release
 /// workflow already constrains to exactly three numbers.
@@ -1070,47 +1022,51 @@ fn assert_binary_meets_minimum_version(
     ))
 }
 
-fn warn_on_unknown_rule_keys(config_path: &Path, merged: &serde_json::Value) {
-    use std::sync::{Mutex, OnceLock};
+fn validate_rule_names(
+    path: &Path,
+    merged: &serde_json::Value,
+    local_values: &[super::outside_root::LocalValue],
+) -> Result<(), miette::Report> {
+    let Some(finding) = collect_unknown_rule_keys(merged).into_iter().next() else {
+        return Ok(());
+    };
 
-    static WARNED: OnceLock<Mutex<FxHashSet<String>>> = OnceLock::new();
-    let warned = WARNED.get_or_init(|| Mutex::new(FxHashSet::default()));
-
-    let path_display = config_path.display().to_string();
-
-    for finding in collect_unknown_rule_keys(merged) {
-        let dedupe_key = format!("{path_display}::{}::{}", finding.context, finding.key);
-        if let Ok(mut set) = warned.lock()
-            && !set.insert(dedupe_key)
-        {
-            continue;
-        }
-
-        #[cfg(test)]
-        UNKNOWN_RULE_CAPTURE.with(|cell| {
-            if let Some(buf) = cell.borrow_mut().as_mut() {
-                buf.push(finding.clone());
+    // Top-level rules merge by name. An override index belongs to the file
+    // that supplied the entire array. Only show keys from project files.
+    let mut sources = local_values
+        .iter()
+        .filter(|value| value.inside)
+        .filter(|value| {
+            if finding.context == "rules" {
+                value
+                    .value
+                    .get("rules")
+                    .is_some_and(|rules| rules.get(&finding.key).is_some())
+            } else {
+                value.value.get("overrides") == merged.get("overrides")
             }
         });
-
-        if let Some(suggestion) = finding.suggestion {
-            tracing::warn!(
-                "unknown rule '{key}' in {context} of {path} (did you mean '{suggestion}'?); \
-                 the rule will be ignored. A future release will reject unknown rule names.",
-                key = finding.key,
-                context = finding.context,
-                path = path_display,
-            );
-        } else {
-            tracing::warn!(
-                "unknown rule '{key}' in {context} of {path}; the rule will be ignored. \
-                 A future release will reject unknown rule names.",
-                key = finding.key,
-                context = finding.context,
-                path = path_display,
-            );
+    let path = match (sources.next(), sources.next()) {
+        (Some(value), None) => &value.path,
+        (None, _) if super::outside_root::has_outside(local_values) => {
+            return Err(super::outside_root::merged_error(path, local_values));
         }
-    }
+        _ => path,
+    };
+    let hint = finding.suggestion.map_or_else(
+        || {
+            ". Correct or remove the rule. If the rule needs a newer version of fallow, \
+             set minimumVersion and upgrade fallow."
+                .to_owned()
+        },
+        |name| format!(" (did you mean '{name}'?)"),
+    );
+    Err(miette::miette!(
+        "unknown rule '{}' in {} of {}{hint}",
+        finding.key.escape_debug(),
+        finding.context,
+        path.display()
+    ))
 }
 
 /// Return the lower-precedence config names from [`CONFIG_NAMES`] that ALSO
@@ -1361,14 +1317,7 @@ impl FallowConfig {
                 ));
             }
         }
-        let outside = super::outside_root::has_outside(local_values);
-        if outside {
-            for value in local_values.iter().filter(|value| value.inside) {
-                warn_on_unknown_rule_keys(path, &value.value);
-            }
-        } else {
-            warn_on_unknown_rule_keys(path, &merged);
-        }
+        validate_rule_names(path, &merged, local_values)?;
 
         let private_type_leaks_configured = merged
             .get("rules")
@@ -1377,7 +1326,7 @@ impl FallowConfig {
                 rules.contains_key("private-type-leaks") || rules.contains_key("private-type-leak")
             });
         let mut config: Self = serde_json::from_value(merged).map_err(|e| {
-            if outside {
+            if super::outside_root::has_outside(local_values) {
                 return super::outside_root::merged_error(path, local_values);
             }
             let reason = crate::parse_error::describe_json(&e);

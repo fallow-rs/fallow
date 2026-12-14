@@ -459,7 +459,7 @@ mod gated {
         let json: serde_json::Value =
             serde_json::from_str(&stdout).expect("security output should be JSON");
         let first = json
-            .pointer("/security_findings/0")
+            .pointer("/findings/0/details")
             .expect("first security finding");
 
         assert_eq!(

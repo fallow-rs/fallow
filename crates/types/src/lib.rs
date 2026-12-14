@@ -154,8 +154,8 @@ pub mod workspace;
 /// carries, or that describes the quality of the analysis inputs.
 ///
 /// `--quiet`, `--ci` and `FALLOW_QUIET` hide this target on stderr. An explicit
-/// `RUST_LOG` shows it again. Config-load warnings, such as an unknown rule
-/// key, do not use this target, so they stay visible in a quiet run.
+/// `RUST_LOG` shows it again. Config-load warnings, such as an unknown
+/// key under `workspaces`, do not use this target, so they stay visible in a quiet run.
 pub const ANALYSIS_DIAGNOSTIC_LOG_TARGET: &str = "fallow::analysis_diagnostic";
 
 /// Optional architecture shared-state facts and inventory.

@@ -361,7 +361,7 @@ fn surface_keys(analysis: Analysis, envelopes: &[(String, Value)]) -> Vec<(Strin
         .collect()
 }
 
-/// The dead-code findings with their ids of each labelled envelope.
+/// The dead-code or architecture findings with their ids for each surface.
 fn surface_ids(envelopes: &[(String, Value)]) -> Vec<(String, Vec<IdentifiedFinding>)> {
     envelopes
         .iter()
@@ -369,7 +369,7 @@ fn surface_ids(envelopes: &[(String, Value)]) -> Vec<(String, Vec<IdentifiedFind
         .collect()
 }
 
-/// I10 on one set of dead-code envelopes: each run has an id on every finding
+/// I10 on one set of envelopes. Each run has an id on every finding
 /// and no duplicate id, and every surface reports the ids of the first one.
 fn ids_sound_and_equal(context: &str, results: &[(String, Vec<IdentifiedFinding>)]) -> Verdict {
     for (label, findings) in results {
@@ -470,8 +470,9 @@ fn i2_architecture_finding_sets_agree_across_surfaces() {
     run_invariant("I2", |model| {
         let project = Project::new_without_git(model, true);
         let empty_baseline = write_empty_dead_code_baseline(&project.scratch);
-        let envelopes =
-            with_server(|server| architecture_envelopes(server, &project.root, &empty_baseline));
+        let envelopes = with_server(|server| {
+            architecture_envelopes(server, &project.root, &empty_baseline, None)
+        });
         project.explain(invariants::surfaces_agree(
             "architecture finding sets differ",
             &architecture_keys(&envelopes),
@@ -654,15 +655,14 @@ const CYCLE_WORKSPACE: &str = "@drift/a";
 fn i10_control_covers_package_cycles() {
     mcp_bin();
     let project = Project::from_head_files(package_cycle_files());
-    let unscoped = Scope::default();
-    let scoped = Scope {
-        workspace: Some(CYCLE_WORKSPACE.to_string()),
-        ..Scope::default()
-    };
+    let empty_baseline = write_empty_dead_code_baseline(&project.scratch);
     let mut unscoped_ids = Vec::new();
-    for scope in [&unscoped, &scoped] {
-        let context = format!("package cycle control with {scope:?}");
-        let ids = surface_ids(&surface_envelopes(Analysis::DeadCode, &project, scope));
+    for workspace in [None, Some(CYCLE_WORKSPACE)] {
+        let context = format!("package cycle control with workspace {workspace:?}");
+        let envelopes = with_server(|server| {
+            architecture_envelopes(server, &project.root, &empty_baseline, workspace)
+        });
+        let ids = surface_ids(&envelopes);
         project
             .explain(ids_sound_and_equal(&context, &ids))
             .unwrap_or_else(|err| panic!("{err}"));
@@ -680,7 +680,7 @@ fn i10_control_covers_package_cycles() {
             "{context}: no package cycle with a dc1:package-cycle id: {:?}",
             ids[0].1
         );
-        if scope.workspace.is_none() {
+        if workspace.is_none() {
             unscoped_ids = ids[0].1.clone();
         } else {
             project

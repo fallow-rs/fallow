@@ -15,10 +15,6 @@
 //! pattern instead of one line per directory (issue #637). The structured
 //! `Vec<WorkspaceDiagnostic>` returned to callers stays full; only the stderr
 //! surface is bounded.
-//!
-//! Mirrors the dedupe + capture pattern in
-//! `crates/config/src/config/parsing.rs::warn_on_unknown_rule_keys` (issue
-//! #467).
 
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
@@ -92,8 +88,7 @@ fn warned_keys() -> &'static Mutex<FxHashSet<String>> {
 
 /// Insert `key` and return `true` when it was newly inserted (caller should
 /// emit). On a poisoned mutex returns `true` so over-warning beats swallowing
-/// a typo. Mirrors `parsing::warn_on_unknown_rule_keys` and
-/// `plugins::registry::should_warn`.
+/// a typo.
 fn should_emit(key: String) -> bool {
     warned_keys().lock().map_or(true, |mut set| set.insert(key))
 }

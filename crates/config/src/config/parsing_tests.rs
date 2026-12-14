@@ -108,7 +108,7 @@ fn a_floor_declared_by_an_extended_base_config_still_applies() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(
         dir.path().join("base.json"),
-        r#"{"minimumVersion": "999.0.0"}"#,
+        r#"{"minimumVersion": "999.0.0", "rules": {"new-check": "off"}}"#,
     )
     .unwrap();
     let path = dir.path().join(".fallowrc.json");
@@ -2007,32 +2007,27 @@ fn collect_unknown_rule_keys_empty_for_valid_config() {
 }
 
 #[test]
-fn load_wires_warn_on_unknown_rule_keys_into_load_path() {
-    let dir = test_dir("wiring");
+fn load_names_the_file_that_supplies_the_effective_override() {
+    let dir = test_dir("override-rule");
     let path = dir.path().join(".fallowrc.json");
-    let typo = format!(
-        "wiring-probe-{}-{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| d.as_nanos())
-    );
-    std::fs::write(&path, format!(r#"{{"rules": {{"{typo}": "warn"}}}}"#)).unwrap();
-
-    let (config_res, captured) = capture_unknown_rule_warnings(|| FallowConfig::load(&path));
-
+    std::fs::write(&path, r#"{"extends":["./base.json","./project.json"]}"#).unwrap();
+    for (name, glob) in [("base.json", "src/**"), ("project.json", "test/**")] {
+        let config = serde_json::json!({
+            "rules": {"unused-export": "off", "package-cycles": "warn"},
+            "overrides": [
+                {"files": ["src/**"], "rules": {"unused-exports": "warn"}},
+                {"files": [glob], "rules": {"new-check": "off"}}
+            ]
+        });
+        std::fs::write(dir.path().join(name), config.to_string()).unwrap();
+    }
+    let message = FallowConfig::load(&path).unwrap_err().to_string();
     assert!(
-        config_res.is_ok(),
-        "load should succeed in phase 1: {:?}",
-        config_res.err()
+        message.contains("unknown rule 'new-check' in overrides[1].rules"),
+        "{message}"
     );
-    assert_eq!(
-        captured.len(),
-        1,
-        "FallowConfig::load must invoke warn_on_unknown_rule_keys exactly once for one new unknown key, got: {captured:?}"
-    );
-    assert_eq!(captured[0].key, typo);
-    assert_eq!(captured[0].context, "rules");
+    assert!(message.contains("project.json"), "{message}");
+    assert!(message.contains("minimumVersion"), "{message}");
 }
 
 #[test]

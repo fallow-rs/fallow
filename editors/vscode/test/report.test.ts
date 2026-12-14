@@ -18,6 +18,6 @@ it("counts only visible rules in the combined check view", () => {
   expect(visibleRuleCounts(result.check)).toEqual({
     by_rule: { "unused-export": 1, "boundary-violation": 1 },
   });
-  result.check.unused_exports = [];
+  result.check.unused_exports.length = 0;
   expect(visibleRuleCounts(result.check)).toEqual({ by_rule: { "boundary-violation": 1 } });
 });

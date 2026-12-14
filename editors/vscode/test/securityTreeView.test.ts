@@ -38,7 +38,9 @@ const result = (
     Pick<SecurityOutput, "unresolved_edge_files" | "unresolved_callee_sites">
   > = {},
 ): SecurityOutput => ({
-  schema_version: "3",
+  schema_version: 1,
+  protocol_version: 1,
+  type_aware: { enabled: false, version: null },
   version: "test",
   elapsed_ms: 0,
   config: {
@@ -49,6 +51,8 @@ const result = (
     categories_include: null,
     categories_exclude: null,
   },
+  summary: { by_rule: {} },
+  findings: [],
   security_findings: findings.map(finding),
   unresolved_edge_files: overrides.unresolved_edge_files ?? 0,
   unresolved_callee_sites: overrides.unresolved_callee_sites ?? 0,

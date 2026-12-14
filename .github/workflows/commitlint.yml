@@ -2,9 +2,9 @@ name: Commitlint
 
 on:
   push:
-    branches: [main]
+    branches: [main, v4]
   pull_request:
-    branches: [main]
+    branches: [main, v4]
     # The title step reads the event payload. An edit of the title must start a
     # new run, because a re-run of a failed job keeps the old title.
     types: [opened, synchronize, reopened, edited]

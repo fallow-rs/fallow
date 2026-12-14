@@ -28,7 +28,7 @@ use crate::{
 /// A quiet run (`--quiet`, `--ci` or `FALLOW_QUIET`) also hides the warnings
 /// under [`ANALYSIS_DIAGNOSTIC_LOG_TARGET`]. The JSON envelope carries those
 /// facts, and the stderr lines only add noise to a quiet run. Other warnings,
-/// such as an unknown rule key in the config, stay visible. An explicit
+/// such as an unknown key under `workspaces`, stay visible. An explicit
 /// `RUST_LOG` always wins.
 pub fn build_tracing_filter(rust_log: Option<&str>, quiet: bool) -> Targets {
     match rust_log.map(str::trim) {

@@ -2,9 +2,9 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, v4]
   pull_request:
-    branches: [main]
+    branches: [main, v4]
 
 # Deny all permissions by default, grant per-job as needed
 permissions: {}
@@ -983,17 +983,20 @@ jobs:
     timeout-minutes: 5
     permissions:
       contents: read
+    # The companion publishes from main. The v4 branch can differ from
+    # that contract until it merges into main.
+    env:
+      SKILLS_BASE: ${{ (github.base_ref == 'v4' || github.ref == 'refs/heads/v4') && 'refs/heads/main' || github.event.pull_request.base.sha }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # The companion can pin a skill change only after main contains it.
       - name: Check out public base skill contract
-        if: github.event_name == 'pull_request'
+        if: env.SKILLS_BASE != ''
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ${{ github.repository }}
-          ref: ${{ github.event.pull_request.base.sha }}
+          ref: ${{ env.SKILLS_BASE }}
           path: .fallow-skills-base
           persist-credentials: false
       # The released product contract lives in this repository. The companion
@@ -1017,12 +1020,12 @@ jobs:
           status=0
           node scripts/vendor-skills.mjs --check || status=$?
           if [ "$status" -eq 1 ]; then
-            echo "::warning title=Public skills contract::This pull request changes the public skill contract. The merge needs the companion sync. After the merge, the Skills companion sync workflow opens the fallow-skills pull request. Without its credential, run node scripts/sync-skills-companion.mjs --pin <merge commit> and publish its commit with the commands that it prints."
+            echo "::warning title=Public skills contract::The branch skill differs from the public companion. After a skill change merges into main, the Skills companion sync workflow opens the fallow-skills pull request. Without its credential, run node scripts/sync-skills-companion.mjs --pin <merge commit> and publish its commit with the commands that it prints."
           elif [ "$status" -ne 0 ]; then
             echo "::warning title=Public skills contract::The drift check of the pull request head could not run (exit $status)."
           fi
       - name: Check public skill matches the Fallow source contract
-        working-directory: ${{ github.event_name == 'pull_request' && '.fallow-skills-base' || '.' }}
+        working-directory: ${{ env.SKILLS_BASE && '.fallow-skills-base' || '.' }}
         env:
           FALLOW_SKILLS_DIR: ${{ github.workspace }}/.fallow-skills-src
         run: node scripts/vendor-skills.mjs --check
@@ -1167,7 +1170,16 @@ jobs:
           FALLOW_DOCS_DIR: ${{ github.workspace }}/.companion/fallow-docs
           FALLOW_SKILLS_DIR: ${{ github.workspace }}/.companion/fallow-skills
         run: python3 scripts/check_telemetry_doc_sync.py
+      # The public docs describe the main branch until v4 ships.
+      - name: Check out the published audit contract for v4
+        if: github.base_ref == 'v4' || github.ref == 'refs/heads/v4'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/heads/main
+          path: .companion/fallow-main
+          persist-credentials: false
       - name: Audit schema documentation parity
+        working-directory: ${{ (github.base_ref == 'v4' || github.ref == 'refs/heads/v4') && '.companion/fallow-main' || '.' }}
         env:
           FALLOW_DOCS_DIR: ${{ github.workspace }}/.companion/fallow-docs
         run: node scripts/check-audit-schema-doc-sync.mjs
@@ -1413,8 +1425,8 @@ jobs:
         id: current_action
         uses: ./
         env:
-          FALLOW_BIN: ${{ github.workspace }}/target/debug/fallow
-          FALLOW_SKIP_BINARY_VERIFY: "1"
+          # Keep the binary on PATH. The installer would put the npm release first.
+          FALLOW_INSTALL_DRY_RUN: "true"
         with:
           command: dead-code
           root: tests/fixtures/basic-project

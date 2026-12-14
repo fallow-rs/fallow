@@ -48,7 +48,9 @@ describe("buildAuditArgs remote extends", () => {
  * dropped; nothing under test reads them.
  */
 const passAudit: AuditOutput = {
-  schema_version: 15,
+  schema_version: 1,
+  protocol_version: 1,
+  type_aware: { enabled: false, version: null },
   version: "2.88.3",
   command: "audit",
   verdict: "pass",
@@ -56,6 +58,7 @@ const passAudit: AuditOutput = {
   base_ref: "main",
   elapsed_ms: 56,
   summary: {
+    by_rule: {},
     dead_code_issues: 0,
     dead_code_has_errors: false,
     complexity_findings: 0,
@@ -82,7 +85,9 @@ const passAudit: AuditOutput = {
  * (one changed file with a dead-code finding, exit code 1).
  */
 const failAudit: AuditOutput = {
-  schema_version: 15,
+  schema_version: 1,
+  protocol_version: 1,
+  type_aware: { enabled: false, version: null },
   version: "2.88.3",
   command: "audit",
   verdict: "fail",
@@ -90,6 +95,7 @@ const failAudit: AuditOutput = {
   base_ref: "main",
   elapsed_ms: 94,
   summary: {
+    by_rule: {},
     dead_code_issues: 1,
     dead_code_has_errors: true,
     complexity_findings: 0,
@@ -114,10 +120,10 @@ const failAudit: AuditOutput = {
 const stylingHealth = (
   effectiveSeverity: "warn" | "error",
   introduced?: boolean,
-): NonNullable<AuditOutput["complexity"]> => ({
-  schema_version: 14,
-  findings: [],
+): NonNullable<AuditOutput["health"]> => ({
+  schema_version: 1,
   summary: {
+    by_rule: { "css-selector-complexity": 1 },
     files_analyzed: 1,
     functions_analyzed: 0,
     functions_above_threshold: 0,
@@ -129,16 +135,22 @@ const stylingHealth = (
     severity_high_count: 0,
     severity_moderate_count: 0,
   },
-  styling_findings: [
+  findings: [
     {
-      code: "css-selector-complexity",
-      sub_kind: "high-specificity",
-      path: "src/styles.css",
-      line: 1,
-      value: "#app .card .title",
-      effective_severity: effectiveSeverity,
-      introduced,
+      rule: "css-selector-complexity",
+      severity: effectiveSeverity,
+      finding_id: "css-selector-complexity:1",
+      location: { path: "src/styles.css", line: 1 },
       actions: [],
+      details: {
+        code: "css-selector-complexity",
+        sub_kind: "high-specificity",
+        path: "src/styles.css",
+        line: 1,
+        value: "#app .card .title",
+        effective_severity: effectiveSeverity,
+        introduced,
+      },
     },
   ],
 });
@@ -281,6 +293,7 @@ describe("gatingCount", () => {
     const audit: AuditOutput = {
       ...failAudit,
       summary: {
+        by_rule: {},
         dead_code_issues: 4,
         dead_code_has_errors: true,
         complexity_findings: 2,
@@ -295,7 +308,7 @@ describe("gatingCount", () => {
     const audit: AuditOutput = {
       ...passAudit,
       verdict: "warn",
-      complexity: stylingHealth("warn", true),
+      health: stylingHealth("warn", true),
       attribution: {
         ...passAudit.attribution,
         styling_introduced: 1,
@@ -307,7 +320,7 @@ describe("gatingCount", () => {
   it("gates an introduced error-severity styling finding under new-only", () => {
     const audit: AuditOutput = {
       ...failAudit,
-      complexity: stylingHealth("error", true),
+      health: stylingHealth("error", true),
       attribution: {
         ...passAudit.attribution,
         styling_introduced: 1,
@@ -324,7 +337,7 @@ describe("gatingCount", () => {
         dead_code_issues: 0,
         dead_code_has_errors: false,
       },
-      complexity: stylingHealth("error"),
+      health: stylingHealth("error"),
     };
     expect(gatingCount(audit)).toBe(1);
   });
@@ -398,6 +411,7 @@ describe("buildAuditSummaryLines", () => {
     const audit: AuditOutput = {
       ...failAudit,
       summary: {
+        by_rule: {},
         dead_code_issues: 3,
         dead_code_has_errors: true,
         complexity_findings: 0,
@@ -420,7 +434,7 @@ describe("buildAuditSummaryLines", () => {
         dead_code_issues: 0,
         dead_code_has_errors: false,
       },
-      complexity: stylingHealth("error"),
+      health: stylingHealth("error"),
     };
     const md = auditSummary(audit);
     expect(md).toContain("1 styling candidate");

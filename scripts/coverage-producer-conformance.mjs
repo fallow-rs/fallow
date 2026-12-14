@@ -410,7 +410,7 @@ export const buildCensus = (report) => {
     fail("fallow health report must contain findings[]");
   }
   return sortCensus(
-    report.findings.map((finding) => {
+    report.findings.map(({ details: finding }) => {
       const unit = {
         col: finding.col,
         coverage_source: finding.coverage_source ?? "estimated",
