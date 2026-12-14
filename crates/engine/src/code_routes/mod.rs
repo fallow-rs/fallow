@@ -15,9 +15,10 @@
 use std::path::Path;
 
 use fallow_extract::JsText as _;
-use fallow_graph::graph::{EffectiveExportResolution, ExportNamespace, ModuleGraph};
+use fallow_graph::graph::{
+    EffectiveExportResolution, ExportNamespace, ImportedNameRef, ModuleGraph,
+};
 use fallow_types::discover::FileId;
-use fallow_types::extract::ImportedName;
 use oxc_ast::ast::{
     Argument, ArrowFunctionBody, ArrowFunctionExpression, BindingPattern, CallExpression,
     Declaration, ExportDefaultDeclaration, Expression, Function, ImportDeclaration,
@@ -629,7 +630,7 @@ fn resolve_elysia_routes(
     graph: &ModuleGraph,
     files: &FxHashMap<FileId, ElysiaFile>,
 ) -> Vec<CodeRoute> {
-    let imports: FxHashMap<FileId, FxHashMap<String, (FileId, ImportedName)>> = files
+    let imports: FxHashMap<_, _> = files
         .keys()
         .map(|&file_id| (file_id, import_bindings(graph, file_id)))
         .collect();
@@ -637,12 +638,12 @@ fn resolve_elysia_routes(
         let Reference::Name { local, member } = reference else {
             return None;
         };
-        let (target, imported) = imports.get(&file_id)?.get(local)?;
-        let name = match imported {
-            ImportedName::Named(name) => name.clone(),
-            ImportedName::Default => "default".to_owned(),
-            ImportedName::Namespace => member.clone()?,
-            ImportedName::SideEffect => return None,
+        let (target, imported) = imports.get(&file_id)?.get(local.as_str())?;
+        let name = match *imported {
+            ImportedNameRef::Named(name) => name.to_owned(),
+            ImportedNameRef::Default => "default".to_owned(),
+            ImportedNameRef::Namespace => member.clone()?,
+            ImportedNameRef::SideEffect => return None,
         };
         let origin = match graph.resolve_export(*target, &name, ExportNamespace::Value) {
             EffectiveExportResolution::Unique(binding) => binding.origin_file(),
@@ -759,12 +760,12 @@ fn mount_prefixes(
 fn import_bindings(
     graph: &ModuleGraph,
     file_id: FileId,
-) -> FxHashMap<String, (FileId, ImportedName)> {
+) -> FxHashMap<&str, (FileId, ImportedNameRef<'_>)> {
     let mut out = FxHashMap::default();
     for (target, symbols) in graph.outgoing_symbol_edges(file_id) {
         for symbol in symbols.iter().filter(|symbol| !symbol.is_type_only) {
-            out.entry(symbol.local_name.clone())
-                .or_insert_with(|| (target, symbol.imported_name.clone()));
+            out.entry(symbol.local_name)
+                .or_insert((target, symbol.imported_name));
         }
     }
     out

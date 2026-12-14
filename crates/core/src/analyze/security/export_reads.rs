@@ -28,7 +28,8 @@ use oxc_semantic::{Semantic, SemanticBuilder};
 use oxc_span::{GetSpan, SourceType, Span};
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use fallow_types::extract::{EnvRead, ImportedName};
+use crate::graph::ImportedNameRef;
+use fallow_types::extract::EnvRead;
 
 /// The UTF-8 byte order mark. Extraction measures offsets after it.
 const BOM: char = '\u{FEFF}';
@@ -57,18 +58,18 @@ pub(super) struct ConeImports {
 
 impl ConeImports {
     /// Add the names of one cone edge into the module.
-    pub(super) fn add<'a>(&mut self, names: impl Iterator<Item = Option<&'a ImportedName>>) {
+    pub(super) fn add<'a>(&mut self, names: impl Iterator<Item = Option<ImportedNameRef<'a>>>) {
         for name in names {
             match name {
-                Some(ImportedName::Named(name)) => {
-                    self.names.insert(name.clone());
+                Some(ImportedNameRef::Named(name)) => {
+                    self.names.insert(name.to_owned());
                 }
-                Some(ImportedName::Default) => {
+                Some(ImportedNameRef::Default) => {
                     self.names.insert(DEFAULT_EXPORT.to_owned());
                 }
                 // A side-effect import runs only the top-level code.
-                Some(ImportedName::SideEffect) => {}
-                Some(ImportedName::Namespace) | None => self.whole_module = true,
+                Some(ImportedNameRef::SideEffect) => {}
+                Some(ImportedNameRef::Namespace) | None => self.whole_module = true,
             }
         }
     }
@@ -457,9 +458,9 @@ mod tests {
     fn cone_imports_match_the_reach() {
         let reach = exports(&["f"]);
         let mut imports = ConeImports::default();
-        imports.add(std::iter::once(Some(&ImportedName::Named("g".to_owned()))));
+        imports.add(std::iter::once(Some(ImportedNameRef::Named("g"))));
         assert!(!imports.runs(&reach));
-        imports.add(std::iter::once(Some(&ImportedName::SideEffect)));
+        imports.add(std::iter::once(Some(ImportedNameRef::SideEffect)));
         assert!(!imports.runs(&reach));
         assert!(imports.runs(&ReadReach::OnLoad));
         imports.add(std::iter::once(None));

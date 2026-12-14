@@ -17,10 +17,10 @@ use std::path::{Path, PathBuf};
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use fallow_types::extract::{ImportedName, ModuleInfo};
+use fallow_types::extract::ModuleInfo;
 
 use crate::discover::FileId;
-use crate::graph::{ModuleGraph, ModuleNode};
+use crate::graph::{ImportedNameRef, ModuleGraph, ModuleNode};
 
 use super::{ReferenceView, export_has_reachable_reference, export_name_str};
 
@@ -102,19 +102,19 @@ fn used_names_of(
                 continue;
             }
             for symbol in symbols {
-                match &symbol.imported_name {
-                    ImportedName::Named(name) => {
-                        names.insert(name.clone());
+                match symbol.imported_name {
+                    ImportedNameRef::Named(name) => {
+                        names.insert(name.to_owned());
                     }
-                    ImportedName::Default => {
+                    ImportedNameRef::Default => {
                         names.insert("default".to_string());
                     }
-                    ImportedName::Namespace => {
+                    ImportedNameRef::Namespace => {
                         if let Some(info) = infos.get(&importer) {
-                            names.extend(namespace_members_read(info, &symbol.local_name));
+                            names.extend(namespace_members_read(info, symbol.local_name));
                         }
                     }
-                    ImportedName::SideEffect => {}
+                    ImportedNameRef::SideEffect => {}
                 }
             }
         }

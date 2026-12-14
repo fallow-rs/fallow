@@ -32,6 +32,7 @@ mod reachability;
 mod reverse_deps;
 mod shortest_import_path;
 mod support_reach;
+mod symbols;
 mod test_reach;
 pub mod types;
 
@@ -42,7 +43,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::resolve::{ResolvedModule, ResolvedReplacedModuleTarget};
 use fallow_types::discover::{DiscoveredFile, EntryPoint, FileId};
-use fallow_types::extract::{ImportLoadKind, ImportedName, ModuleLoadMechanism};
+use fallow_types::extract::{ImportLoadKind, ModuleLoadMechanism};
 use types::{ReferencePathInterner, ReferencePathNode, ReferenceRouteNodeId, ReferenceRoutes};
 
 /// Strip `root` and forward-slash-normalize a module path so report keys match
@@ -57,7 +58,7 @@ pub(super) fn relativize(path: &Path, root: &Path) -> String {
 
 pub use ambiguity::{AmbiguityParticipants, AmbiguousStarExport};
 pub use cycles::{CycleOptions, CycleSearch, MAX_CYCLE_LENGTH, MAX_CYCLES_PER_SCC};
-pub use edges::Edge;
+pub use edges::{Edge, EdgeSymbolIter, EdgeSymbols};
 use edges::{EdgeRef, EdgeTable};
 pub use effective_exports::{EffectiveExportBinding, EffectiveExportResolution, ExportNamespace};
 pub use effective_re_exports::EffectiveReExportRoute;
@@ -74,6 +75,7 @@ pub use partition_order::{PartitionOrder, PartitionOrderPaths, ReviewUnit, Revie
 pub use public_exports::PublicExportOrigin;
 pub use re_exports::GraphReExportCycle;
 pub use shortest_import_path::ImportPathHop;
+pub use symbols::ImportedNameRef;
 pub use test_reach::{ExportTestReach, ExportTestReachResult, TestMaskingState};
 pub use types::{
     ExportSymbol, ModuleNode, ReExportEdge, ReachabilityRoots, ReferenceKind, ReferencePathId,
@@ -226,7 +228,7 @@ pub struct ModuleGraph {
     /// Precomputed: which modules have namespace imports (import * as ns).
     ///
     /// Derived entirely from the edge set (a module is namespace-imported iff
-    /// some edge to it carries an `ImportedName::Namespace` symbol), so it is
+    /// some edge to it carries an `ImportedNameRef::Namespace` symbol), so it is
     /// not persisted: on cache load it is rebuilt by
     /// [`ModuleGraph::reconstruct_namespace_imported`], which replicates the
     /// exact insertion logic from `build.rs`.
@@ -262,8 +264,9 @@ impl EdgeRef<'_> {
         self.symbols.is_empty()
             || self
                 .symbols
+                .bindings
                 .iter()
-                .any(|symbol| symbol.load_kind.runs_target_code())
+                .any(|symbol| symbol.load_kind().runs_target_code())
     }
 
     /// Whether the target can run as code in the shipped program through this
@@ -275,8 +278,9 @@ impl EdgeRef<'_> {
         self.symbols.is_empty()
             || self
                 .symbols
+                .bindings
                 .iter()
-                .any(|symbol| symbol.load_kind.runs_at_runtime())
+                .any(|symbol| symbol.load_kind().runs_at_runtime())
     }
 
     /// Whether a test that loads the target through this edge runs target
@@ -288,8 +292,9 @@ impl EdgeRef<'_> {
         self.symbols.is_empty()
             || self
                 .symbols
+                .bindings
                 .iter()
-                .any(|symbol| !symbol.is_type_only && symbol.load_kind.runs_target_code())
+                .any(|symbol| !symbol.is_type_only() && symbol.load_kind().runs_target_code())
     }
 }
 
@@ -302,16 +307,15 @@ pub struct EagerPackageImport {
     pub specifier: String,
 }
 
-/// A symbol imported across an edge.
-#[derive(Debug, serde::Serialize, serde::Deserialize)]
-pub struct ImportedSymbol {
+/// One import binding with names that borrow the graph's symbol buffer.
+#[derive(Debug, Clone, Copy)]
+pub struct ImportedSymbolRef<'a> {
     /// The name as imported from the target (`Named`, `Default`, `Namespace`,
     /// `SideEffect`).
-    pub imported_name: ImportedName,
+    pub imported_name: ImportedNameRef<'a>,
     /// Local binding name in the importing file.
-    pub local_name: String,
+    pub local_name: &'a str,
     /// Byte span of the import statement in the source file.
-    #[serde(with = "crate::cache::span_serde")]
     pub import_span: oxc_span::Span,
     /// Whether this import is type-only (`import type { ... }`).
     /// Used to skip type-only edges in circular dependency detection.
@@ -327,12 +331,11 @@ pub struct ImportedSymbol {
     /// removes one that the file never reads as a value (issue #5309).
     binding_use: import_elision::BindingUse,
     /// When the target loads relative to the importer, and whether it runs
-    /// at all. Fits in the padding after the flags, so the 64-byte size
-    /// assertion holds.
+    /// at all.
     load_kind: ImportLoadKind,
 }
 
-impl ImportedSymbol {
+impl ImportedSymbolRef<'_> {
     /// How the decorator metadata of the importer emits this binding, when
     /// the importer uses it only in type positions. TypeScript always erases
     /// an `import type`, so its binding never reaches the metadata.
@@ -343,7 +346,7 @@ impl ImportedSymbol {
         }
     }
 
-    /// When the target of this symbol edge loads, relative to the importer.
+    /// When the target loads. Use [`ImportLoadKind::runs_target_code`] to check if it can run.
     #[must_use]
     pub const fn load_kind(&self) -> ImportLoadKind {
         self.load_kind
@@ -381,7 +384,7 @@ impl ImportedSymbol {
             && self.local_name.is_empty()
             && matches!(
                 self.imported_name,
-                ImportedName::Namespace | ImportedName::Default
+                ImportedNameRef::Namespace | ImportedNameRef::Default
             )
     }
 
@@ -687,8 +690,8 @@ pub struct OutgoingEdgeSummary<'a> {
     /// multi-line statement gives the start of the statement.
     pub span_start: Option<u32>,
     /// Every symbol of the edge, also the symbols that do not load the
-    /// target. Filter with [`ImportedSymbol::loads_target`].
-    pub symbols: &'a [ImportedSymbol],
+    /// target. Filter with [`ImportedSymbolRef::loads_target`].
+    pub symbols: EdgeSymbols<'a>,
 }
 
 /// Importer details for one file that directly imports a target module.
@@ -711,9 +714,6 @@ pub struct ImportedSymbolSummary {
     /// Whether this symbol came from a type-only import.
     pub type_only: bool,
 }
-
-#[cfg(target_pointer_width = "64")]
-const _: () = assert!(std::mem::size_of::<ImportedSymbol>() == 64);
 
 #[cold]
 #[inline(never)]
@@ -1114,8 +1114,9 @@ impl ModuleGraph {
         for edge in self.edges.iter() {
             if edge
                 .symbols
+                .bindings
                 .iter()
-                .any(|sym| matches!(sym.imported_name, ImportedName::Namespace))
+                .any(|symbol| symbol.is_namespace())
             {
                 let idx = edge.target.0 as usize;
                 if idx < capacity {
@@ -1321,11 +1322,11 @@ impl ModuleGraph {
                         && (namespace == ExportNamespace::Type
                             || !symbol.is_type_only
                             || symbol.is_value_bearing_ambient_star())
-                        && match &symbol.imported_name {
-                            ImportedName::Named(imported) => names.contains(imported.as_str()),
-                            ImportedName::Default => names.contains("default"),
-                            ImportedName::Namespace => true,
-                            ImportedName::SideEffect => false,
+                        && match symbol.imported_name {
+                            ImportedNameRef::Named(imported) => names.contains(imported),
+                            ImportedNameRef::Default => names.contains("default"),
+                            ImportedNameRef::Namespace => true,
+                            ImportedNameRef::SideEffect => false,
                         }
                 })
             })
@@ -1469,13 +1470,13 @@ impl ModuleGraph {
 
     /// Iterate the outgoing edges of `file_id` with full per-symbol data.
     ///
-    /// `fallow trace` needs the raw `ImportedSymbol` set on each edge in
+    /// `fallow trace` needs the full set of import bindings on each edge in
     /// both directions, which the flattened summary structs cannot express.
     /// Returns an empty iterator for out-of-range file ids.
     pub fn outgoing_symbol_edges(
         &self,
         file_id: FileId,
-    ) -> impl Iterator<Item = (FileId, &[ImportedSymbol])> + '_ {
+    ) -> impl Iterator<Item = (FileId, EdgeSymbols<'_>)> + '_ {
         let idx = file_id.0 as usize;
         let range = if idx < self.modules.len() {
             self.modules[idx].edge_range.clone()
@@ -1529,8 +1530,8 @@ impl ModuleGraph {
                     continue;
                 }
                 symbols.extend(edge.symbols.iter().map(|symbol| ImportedSymbolSummary {
-                    imported: imported_name_label(&symbol.imported_name),
-                    local: symbol.local_name.clone(),
+                    imported: symbol.imported_name.label().to_owned(),
+                    local: symbol.local_name.to_owned(),
                     type_only: symbol.is_type_only,
                 }));
             }
@@ -1552,7 +1553,7 @@ impl ModuleGraph {
     /// pass.
     ///
     /// Only symbols that load the target count (see
-    /// [`ImportedSymbol::loads_target`]). A `require.resolve('./x')` path
+    /// [`ImportedSymbolRef::loads_target`]). A `require.resolve('./x')` path
     /// reference and an asset loader request (`raw-loader!./x.js`) keep the
     /// target in use but do not run it, so they cannot cross an architecture
     /// boundary or carry code into a bundle. An edge without such a symbol is
@@ -1603,7 +1604,7 @@ impl ModuleGraph {
         &self,
         source: FileId,
         target: FileId,
-        anchor: &ImportedSymbol,
+        anchor: ImportedSymbolRef<'_>,
     ) -> u32 {
         let Some(node) = self.modules.get(source.0 as usize) else {
             return anchor.import_span.start;
@@ -1630,7 +1631,7 @@ impl ModuleGraph {
     pub fn outgoing_edge_symbols(
         &self,
         file_id: FileId,
-    ) -> impl Iterator<Item = (FileId, &[ImportedSymbol])> + '_ {
+    ) -> impl Iterator<Item = (FileId, EdgeSymbols<'_>)> + '_ {
         self.outgoing_symbol_edges(file_id)
     }
 
@@ -1670,8 +1671,8 @@ impl ModuleGraph {
         self.edges.range(range).filter_map(move |edge| {
             let loading = || edge.symbols.iter().filter(|s| s.loads_target());
             let first = loading().next()?;
-            let erased = |s: &&ImportedSymbol| {
-                s.is_type_only || self.names_only_type_exports(edge.target, &s.imported_name)
+            let erased = |s: &ImportedSymbolRef<'_>| {
+                s.is_type_only || self.names_only_type_exports(edge.target, s.imported_name)
             };
             let all_type_only = loading().all(|s| erased(&s));
             let anchor = loading().find(|s| !erased(s)).unwrap_or(first);
@@ -1695,7 +1696,7 @@ impl ModuleGraph {
         file_id: FileId,
         target: FileId,
         excluded_span_starts: &'a FxHashSet<u32>,
-    ) -> impl Iterator<Item = Option<&'a ImportedName>> + 'a {
+    ) -> impl Iterator<Item = Option<ImportedNameRef<'a>>> + 'a {
         let range = self
             .modules
             .get(file_id.0 as usize)
@@ -1707,13 +1708,13 @@ impl ModuleGraph {
             .filter(move |symbol| {
                 symbol.loads_target()
                     && !symbol.is_type_only
-                    && !self.names_only_type_exports(target, &symbol.imported_name)
+                    && !self.names_only_type_exports(target, symbol.imported_name)
                     && !excluded_span_starts.contains(&symbol.import_span.start)
             })
             .map(|symbol| {
                 let re_export = symbol.import_span.is_empty()
-                    && matches!(symbol.imported_name, ImportedName::SideEffect);
-                (!re_export).then_some(&symbol.imported_name)
+                    && matches!(symbol.imported_name, ImportedNameRef::SideEffect);
+                (!re_export).then_some(symbol.imported_name)
             })
     }
 }
@@ -1723,8 +1724,8 @@ impl ModuleGraph {
     /// to a type declaration and to no value declaration. Default, namespace,
     /// and side-effect imports return `false`, and so does a name that the
     /// graph cannot resolve in the type namespace.
-    fn names_only_type_exports(&self, target: FileId, name: &ImportedName) -> bool {
-        let ImportedName::Named(name) = name else {
+    fn names_only_type_exports(&self, target: FileId, name: ImportedNameRef<'_>) -> bool {
+        let ImportedNameRef::Named(name) = name else {
             return false;
         };
         matches!(
@@ -1743,7 +1744,7 @@ impl ModuleGraph {
         self.edges
             .edge_symbols
             .iter()
-            .any(|symbol| symbol.load_kind == ImportLoadKind::BuildTime)
+            .any(|symbol| symbol.load_kind() == ImportLoadKind::BuildTime)
     }
 
     /// BFS from `entry_points` over the edges that run their target in the
@@ -1758,15 +1759,6 @@ impl ModuleGraph {
             total_capacity,
             EdgeRef::runs_target_code_at_runtime,
         )
-    }
-}
-
-fn imported_name_label(name: &ImportedName) -> String {
-    match name {
-        ImportedName::Named(name) => name.clone(),
-        ImportedName::Default => "default".to_string(),
-        ImportedName::Namespace => "*".to_string(),
-        ImportedName::SideEffect => "side-effect".to_string(),
     }
 }
 

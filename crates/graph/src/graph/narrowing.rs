@@ -15,7 +15,7 @@ use super::types::{
     ExportSymbol, ReExportEdge, ReferenceKind, ReferencePathId, ReferencePathInterner,
     SymbolReference,
 };
-use super::{ExportNamespace, ImportedSymbol, ModuleNode};
+use super::{ExportNamespace, ImportedNameRef, ImportedSymbolRef, ModuleNode};
 
 use super::build::{ExportNameIndex, is_css_module_path};
 
@@ -135,7 +135,7 @@ impl ReferenceSite {
     fn from_symbol(
         source_id: FileId,
         target_id: FileId,
-        symbol: &ImportedSymbol,
+        symbol: &ImportedSymbolRef<'_>,
         reference_paths: &mut ReferencePathInterner,
     ) -> Self {
         Self {
@@ -152,16 +152,16 @@ impl ReferenceSite {
 /// Returns `true` if the binding should be skipped (unused).
 fn is_unused_import_binding(
     sym_local_name: &str,
-    sym_imported_name: &ImportedName,
+    sym_imported_name: ImportedNameRef<'_>,
     source_mod: Option<&&ResolvedModule>,
 ) -> bool {
     !sym_local_name.is_empty()
-        && !matches!(sym_imported_name, ImportedName::SideEffect)
+        && !matches!(sym_imported_name, ImportedNameRef::SideEffect)
         && source_mod.is_some_and(|m| m.unused_import_bindings.contains(sym_local_name))
 }
 
 fn ambient_star_observes_namespace_object(
-    sym: &ImportedSymbol,
+    sym: &ImportedSymbolRef<'_>,
     source_mod: Option<&&ResolvedModule>,
 ) -> bool {
     source_mod.is_some_and(|module| {
@@ -229,7 +229,7 @@ fn mark_exports_referenced_at_site(
 ) {
     for idx in 0..exports.len() {
         let name = match &exports[idx].name {
-            fallow_types::extract::ExportName::Named(name) => name.as_str(),
+            fallow_types::extract::ExportName::Named(name) => name,
             fallow_types::extract::ExportName::Default if include_default => "default",
             fallow_types::extract::ExportName::Default => continue,
         };
@@ -607,12 +607,12 @@ fn narrow_css_module_references(
 }
 
 /// Determine the `ReferenceKind` for an imported name.
-const fn reference_kind_for(imported_name: &ImportedName) -> ReferenceKind {
+const fn reference_kind_for(imported_name: ImportedNameRef<'_>) -> ReferenceKind {
     match imported_name {
-        ImportedName::Named(_) => ReferenceKind::NamedImport,
-        ImportedName::Default => ReferenceKind::DefaultImport,
-        ImportedName::Namespace => ReferenceKind::NamespaceImport,
-        ImportedName::SideEffect => ReferenceKind::SideEffectImport,
+        ImportedNameRef::Named(_) => ReferenceKind::NamedImport,
+        ImportedNameRef::Default => ReferenceKind::DefaultImport,
+        ImportedNameRef::Namespace => ReferenceKind::NamespaceImport,
+        ImportedNameRef::SideEffect => ReferenceKind::SideEffectImport,
     }
 }
 
@@ -637,8 +637,8 @@ fn import_binding_has_value_usage(source_mod: Option<&&ResolvedModule>, local_na
 fn attach_direct_export_references(
     target_module: &mut ModuleNode,
     site: ReferenceSite,
-    sym: &ImportedSymbol,
-    target_name: &ImportedName,
+    sym: &ImportedSymbolRef<'_>,
+    target_name: ImportedNameRef<'_>,
     ref_kind: ReferenceKind,
     ctx: AttachContext<'_>,
 ) {
@@ -669,9 +669,9 @@ fn attach_direct_export_references(
 
     let usage = desired_import_namespaces(sym, source_mod);
     let imported_name = match target_name {
-        ImportedName::Named(name) => name.as_str(),
-        ImportedName::Default => "default",
-        ImportedName::Namespace | ImportedName::SideEffect => return,
+        ImportedNameRef::Named(name) => name,
+        ImportedNameRef::Default => "default",
+        ImportedNameRef::Namespace | ImportedNameRef::SideEffect => return,
     };
     let (uses_type, uses_value) = resolved_import_namespaces(
         usage,
@@ -746,7 +746,7 @@ impl ImportNamespaceUse {
 /// `export type *` spelling (issue #2375) forwards the same names with every
 /// value meaning erased, so it stays in type space with the rest.
 fn desired_import_namespaces(
-    sym: &ImportedSymbol,
+    sym: &ImportedSymbolRef<'_>,
     source_mod: Option<&&ResolvedModule>,
 ) -> ImportNamespaceUse {
     if sym.is_type_only {
@@ -756,8 +756,8 @@ fn desired_import_namespaces(
             classified: true,
         };
     }
-    let uses_type = import_binding_has_type_usage(source_mod, &sym.local_name);
-    let uses_value = import_binding_has_value_usage(source_mod, &sym.local_name);
+    let uses_type = import_binding_has_type_usage(source_mod, sym.local_name);
+    let uses_value = import_binding_has_value_usage(source_mod, sym.local_name);
     if uses_type || uses_value {
         return ImportNamespaceUse {
             uses_type,
@@ -803,10 +803,10 @@ fn resolved_import_namespaces(
 /// (issue #3392). A name that the module exports itself resolves directly.
 fn reads_member_of_forwarded_default(
     target_module: &ModuleNode,
-    imported_name: &ImportedName,
+    imported_name: ImportedNameRef<'_>,
     ctx: &AttachContext<'_>,
 ) -> bool {
-    matches!(imported_name, ImportedName::Named(name) if name != "default")
+    matches!(imported_name, ImportedNameRef::Named(name) if name != "default")
         && target_module.forwards_default_as_module_object()
         && ctx.export_index.matches(imported_name).is_empty()
 }
@@ -817,20 +817,22 @@ fn reads_member_of_forwarded_default(
 pub(super) fn attach_symbol_reference(
     target_module: &mut ModuleNode,
     source_id: FileId,
-    sym: &ImportedSymbol,
+    sym: &ImportedSymbolRef<'_>,
     reference_paths: &mut ReferencePathInterner,
     mut ctx: AttachContext<'_>,
 ) {
-    let ref_kind = reference_kind_for(&sym.imported_name);
+    let ref_kind = reference_kind_for(sym.imported_name);
     let source_mod = ctx.module_by_id.get(&source_id);
 
-    if is_unused_import_binding(&sym.local_name, &sym.imported_name, source_mod) {
+    if is_unused_import_binding(sym.local_name, sym.imported_name, source_mod) {
         return;
     }
 
     let site = ReferenceSite::from_symbol(source_id, target_module.file_id, sym, reference_paths);
-    let is_default_import = matches!(sym.imported_name, ImportedName::Default)
-        || matches!(&sym.imported_name, ImportedName::Named(name) if name == "default");
+    let is_default_import = matches!(
+        sym.imported_name,
+        ImportedNameRef::Default | ImportedNameRef::Named("default")
+    );
     let narrows_default_object_map = is_default_import
         && !sym.local_name.is_empty()
         && ctx
@@ -842,23 +844,23 @@ pub(super) fn attach_symbol_reference(
             target_module,
             site,
             sym,
-            &sym.imported_name,
+            sym.imported_name,
             ref_kind,
             ctx.reborrow(),
         );
     }
-    if reads_member_of_forwarded_default(target_module, &sym.imported_name, &ctx) {
+    if reads_member_of_forwarded_default(target_module, sym.imported_name, &ctx) {
         attach_direct_export_references(
             target_module,
             site,
             sym,
-            &ImportedName::Default,
+            ImportedNameRef::Default,
             ref_kind,
             ctx.reborrow(),
         );
     }
 
-    if matches!(sym.imported_name, ImportedName::Namespace) {
+    if matches!(sym.imported_name, ImportedNameRef::Namespace) {
         if sym.local_name.is_empty() {
             // A runtime whole-module edge (a dynamic-import pattern) hands the
             // consumer the module namespace object, `default` included. The
@@ -910,7 +912,7 @@ pub(super) fn attach_symbol_reference(
             narrow_namespace_references(
                 target_module,
                 site,
-                &sym.local_name,
+                sym.local_name,
                 desired_import_namespaces(sym, source_mod).namespaces(),
                 &mut ctx,
             );
@@ -925,7 +927,7 @@ pub(super) fn attach_symbol_reference(
             &mut target_module.exports,
             target_module.file_id,
             site,
-            &sym.local_name,
+            sym.local_name,
             &mut ctx,
         );
     }

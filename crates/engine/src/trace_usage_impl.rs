@@ -22,7 +22,7 @@ use fallow_types::trace_usage::{
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::trace_impl::relativize;
-use crate::graph::ModuleGraph;
+use crate::graph::{ImportedNameRef, ModuleGraph};
 
 /// The name of a bare namespace use.
 const NAMESPACE_SPECIFIER: &str = "*";
@@ -1136,14 +1136,14 @@ fn wrapper_consumers(
                 if symbol.is_type_only {
                     continue;
                 }
-                let prefix = match &symbol.imported_name {
-                    ImportedName::Named(name) if *name == wrapper.export => None,
-                    ImportedName::Default if wrapper.export == DEFAULT_SPECIFIER => None,
-                    ImportedName::Namespace => Some(wrapper.export.clone()),
+                let prefix = match symbol.imported_name {
+                    ImportedNameRef::Named(name) if name == wrapper.export => None,
+                    ImportedNameRef::Default if wrapper.export == DEFAULT_SPECIFIER => None,
+                    ImportedNameRef::Namespace => Some(wrapper.export.clone()),
                     _ => continue,
                 };
-                if seen.insert((importer, symbol.local_name.as_str())) {
-                    consumers.push((importer, symbol.local_name.clone(), prefix));
+                if seen.insert((importer, symbol.local_name)) {
+                    consumers.push((importer, symbol.local_name.to_owned(), prefix));
                 }
             }
         }

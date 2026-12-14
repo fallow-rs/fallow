@@ -11,7 +11,7 @@ use fallow_types::discover::FileId;
 
 use super::import_elision::{DecoratorMetadata, ImportElision, ImporterElision};
 use super::types::ModuleNode;
-use super::{ImportedSymbol, ModuleGraph};
+use super::{ImportedSymbolRef, ModuleGraph};
 
 /// Options for [`ModuleGraph::find_cycles_with`].
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -135,12 +135,12 @@ impl ModuleGraph {
             seen_set.clear();
             let mut elision = ImporterElision::new(&module.path);
             for edge in self.edges.range(module.edge_range.clone()) {
-                let mut is_runtime = |s: &ImportedSymbol| {
+                let mut is_runtime = |s: ImportedSymbolRef<'_>| {
                     !s.is_type_only
                         && s.loads_target()
                         && !self.is_removed_import(
                             edge.target,
-                            s,
+                            &s,
                             module,
                             elision.get(&module.path, elision_of),
                         )

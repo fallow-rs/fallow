@@ -110,7 +110,7 @@ fn is_unused_binding_false_for_side_effect() {
     };
     assert!(!is_unused_import_binding(
         "x",
-        &ImportedName::SideEffect,
+        ImportedNameRef::SideEffect,
         Some(&&resolved),
     ));
 }
@@ -123,7 +123,7 @@ fn is_unused_binding_false_for_empty_local_name() {
     };
     assert!(!is_unused_import_binding(
         "",
-        &ImportedName::Named("x".to_string()),
+        ImportedNameRef::Named("x"),
         Some(&&resolved),
     ));
 }
@@ -132,7 +132,7 @@ fn is_unused_binding_false_for_empty_local_name() {
 fn is_unused_binding_false_for_no_source_module() {
     assert!(!is_unused_import_binding(
         "x",
-        &ImportedName::Named("x".to_string()),
+        ImportedNameRef::Named("x"),
         None,
     ));
 }
@@ -475,7 +475,7 @@ fn create_synthetic_exports_no_star_re_exports() {
 #[test]
 fn reference_kind_for_side_effect() {
     assert_eq!(
-        reference_kind_for(&ImportedName::SideEffect),
+        reference_kind_for(ImportedNameRef::SideEffect),
         ReferenceKind::SideEffectImport,
     );
 }
@@ -741,10 +741,10 @@ fn attach_ref_namespace_whole_object_marks_all() {
 
 /// A type-only import with no local binding: the shape of a re-export
 /// inside a `declare module '...'` body (issue #2357).
-fn unbound_type_only_symbol(imported_name: ImportedName) -> ImportedSymbol {
-    ImportedSymbol {
+fn unbound_type_only_symbol(imported_name: ImportedNameRef<'_>) -> ImportedSymbolRef<'_> {
+    ImportedSymbolRef {
         imported_name,
-        local_name: String::new(),
+        local_name: "",
         import_span: oxc_span::Span::new(0, 10),
         is_type_only: true,
         is_type_only_star: false,
@@ -756,8 +756,8 @@ fn unbound_type_only_symbol(imported_name: ImportedName) -> ImportedSymbol {
 
 #[test]
 fn desired_import_namespaces_credits_both_lanes_only_for_the_ambient_star() {
-    for imported_name in [ImportedName::Namespace, ImportedName::Default] {
-        let star = unbound_type_only_symbol(imported_name.clone());
+    for imported_name in [ImportedNameRef::Namespace, ImportedNameRef::Default] {
+        let star = unbound_type_only_symbol(imported_name);
         assert_eq!(
             desired_import_namespaces(&star, None).namespaces(),
             (true, true),
@@ -765,16 +765,16 @@ fn desired_import_namespaces_credits_both_lanes_only_for_the_ambient_star() {
         );
     }
 
-    let named = unbound_type_only_symbol(ImportedName::Named("Foo".to_string()));
+    let named = unbound_type_only_symbol(ImportedNameRef::Named("Foo"));
     assert_eq!(
         desired_import_namespaces(&named, None).namespaces(),
         (true, false),
         "an ambient named re-export or an `import()` type reference stays in type space"
     );
 
-    let bound = ImportedSymbol {
-        local_name: "Foo".to_string(),
-        ..unbound_type_only_symbol(ImportedName::Named("Foo".to_string()))
+    let bound = ImportedSymbolRef {
+        local_name: "Foo",
+        ..unbound_type_only_symbol(ImportedNameRef::Named("Foo"))
     };
     assert_eq!(
         desired_import_namespaces(&bound, None).namespaces(),
@@ -782,10 +782,10 @@ fn desired_import_namespaces_credits_both_lanes_only_for_the_ambient_star() {
         "`import type {{ Foo }}` restricts its binding to type space"
     );
 
-    for imported_name in [ImportedName::Namespace, ImportedName::Default] {
-        let type_star = ImportedSymbol {
+    for imported_name in [ImportedNameRef::Namespace, ImportedNameRef::Default] {
+        let type_star = ImportedSymbolRef {
             is_type_only_star: true,
-            ..unbound_type_only_symbol(imported_name.clone())
+            ..unbound_type_only_symbol(imported_name)
         };
         assert_eq!(
             desired_import_namespaces(&type_star, None).namespaces(),

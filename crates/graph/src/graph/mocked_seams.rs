@@ -126,8 +126,9 @@ impl ModuleGraph {
             .find(|edge| edge.target == collaborator)?;
         let esm_only = edge
             .symbols
+            .bindings
             .iter()
-            .all(|symbol| !matches!(symbol.mechanism, ModuleLoadMechanism::CommonJsRequire));
+            .all(|symbol| !matches!(symbol.mechanism(), ModuleLoadMechanism::CommonJsRequire));
         if !esm_only || !edge.runs_target_code_in_tests() {
             return None;
         }

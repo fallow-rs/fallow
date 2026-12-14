@@ -18,7 +18,7 @@ use fallow_types::discover::FileId;
 use rustc_hash::FxHashMap;
 
 use super::RUNNER_CONFIG_MODULES;
-use crate::graph::{ImportedSymbol, ModuleGraph};
+use crate::graph::{ImportedSymbolRef, ModuleGraph};
 use crate::module_graph::relative_key_path;
 use crate::source::ModuleInfo;
 
@@ -713,7 +713,7 @@ pub(super) fn config_files(
 /// no re-export with an inline `type` name. A span that does not hold the
 /// local name (the text moved) counts as kept.
 fn is_removed_type_import(
-    symbol: &ImportedSymbol,
+    symbol: ImportedSymbolRef<'_>,
     source: &str,
     info: Option<&ModuleInfo>,
 ) -> bool {
@@ -732,7 +732,7 @@ fn is_removed_type_import(
     let Some(text) = source.get(span.start as usize..span.end as usize) else {
         return false;
     };
-    if symbol.local_name.is_empty() || !text.ends_with(symbol.local_name.as_str()) {
+    if symbol.local_name.is_empty() || !text.ends_with(symbol.local_name) {
         // An `import()` type has no local name and no specifier.
         return symbol.local_name.is_empty() && text.trim_start().starts_with("import");
     }

@@ -1036,12 +1036,7 @@ impl ModuleGraph {
             .edges
             .edge_symbols
             .iter()
-            .filter(|symbol| {
-                matches!(
-                    &symbol.imported_name,
-                    fallow_types::extract::ImportedName::Named(_)
-                )
-            })
+            .filter(|symbol| symbol.is_named())
             .count()
             .saturating_add(initial_exports)
             .saturating_add(re_export_info.len());
