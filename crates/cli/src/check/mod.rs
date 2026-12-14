@@ -670,6 +670,13 @@ fn apply_rules_and_filters(
     // The issue-type filter runs first, as in the programmatic runtime, so the
     // rule pass counts `cascade_hidden` over the same selected kinds there.
     opts.filters.apply(results);
+    if let Some(hidden) = results.misplaced_dependencies_hidden
+        && (hidden > 0 || opts.regression_opts.fail_on_regression)
+    {
+        eprintln!(
+            "Note: --unused-deps excludes misplaced dependencies ({hidden} before baseline comparison). Use --unused-deps --misplaced-deps to keep the v3 selection."
+        );
+    }
     rules::apply_rules(results, config);
     if opts.fail_on_issues {
         rules::promote_finding_warns(results, config);

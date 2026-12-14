@@ -40,9 +40,13 @@ pub enum Command {
         #[arg(long, help_heading = "Issue types")]
         unused_exports: bool,
 
-        /// Only report dependency findings: unused, dev, optional, type-only, test-only, and dev-in-production dependencies.
+        /// Report unused production, development and optional dependencies. Add --misplaced-deps for the v3 selection.
         #[arg(long, help_heading = "Issue types")]
         unused_deps: bool,
+
+        /// Report type-only and test-only dependencies and devDependencies used in production.
+        #[arg(long, help_heading = "Issue types")]
+        misplaced_deps: bool,
 
         /// Only report unused type exports.
         #[arg(long, help_heading = "Issue types")]

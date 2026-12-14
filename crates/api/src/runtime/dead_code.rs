@@ -1166,9 +1166,11 @@ fn file_scope(options: &DeadCodeOptions, root: &Path) -> Option<FxHashSet<std::p
 }
 
 fn apply_dead_code_filters(filters: &DeadCodeFilters, results: &mut AnalysisResults) {
-    if !filters.any_active() {
+    let selected = filters.to_filter_set();
+    if selected.is_empty() {
         return;
     }
+    selected.apply_shared_filters(results);
     apply_dead_code_core_filters(filters, results);
     apply_dead_code_component_filters(filters, results);
     apply_dead_code_graph_filters(filters, results);
@@ -1192,9 +1194,6 @@ fn apply_dead_code_core_filters(filters: &DeadCodeFilters, results: &mut Analysi
     }
     if !filters.deprecated_exports_in_use {
         results.deprecated_exports_in_use.clear();
-    }
-    if !filters.unused_deps {
-        clear_dead_code_dependency_findings(results);
     }
     if !filters.unused_enum_members {
         results.unused_enum_members.clear();
@@ -1226,15 +1225,6 @@ fn apply_dead_code_core_filters(filters: &DeadCodeFilters, results: &mut Analysi
     if !filters.unlisted_binaries {
         results.unlisted_binaries.clear();
     }
-}
-
-fn clear_dead_code_dependency_findings(results: &mut AnalysisResults) {
-    results.unused_dependencies.clear();
-    results.unused_dev_dependencies.clear();
-    results.unused_optional_dependencies.clear();
-    results.type_only_dependencies.clear();
-    results.test_only_dependencies.clear();
-    results.dev_dependencies_in_production.clear();
 }
 
 fn apply_dead_code_component_filters(filters: &DeadCodeFilters, results: &mut AnalysisResults) {

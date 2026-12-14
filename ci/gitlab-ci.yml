@@ -166,7 +166,7 @@ variables:
   FALLOW_CHANGED_WORKSPACES: ""  # Git-derived monorepo scoping: set to a git ref (e.g. "origin/main") to scope analysis to workspaces containing any changed file. Requires full git history. Mutually exclusive with FALLOW_WORKSPACE.
 
   # Dead-code specific
-  FALLOW_ISSUE_TYPES: ""        # Comma-separated. dead-code: unused-files,unused-exports,... architecture: cycles,boundaries,policy
+  FALLOW_ISSUE_TYPES: ""        # Comma-separated. dead-code: unused-deps,misplaced-deps,... architecture: cycles,boundaries,policy
   FALLOW_FAIL_ON_REGRESSION: "false"   # Exit with code 1 if the total finding count is higher than the regression baseline by more than FALLOW_TOLERANCE (dead-code and architecture commands)
   FALLOW_TOLERANCE: "0"                # Allowed regression tolerance before failing (e.g. "2%" or "5")
   FALLOW_REGRESSION_BASELINE: ""       # Path to a regression baseline file for comparison

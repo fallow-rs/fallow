@@ -1794,6 +1794,11 @@ if [ -n "$DEGRADED_SUMMARY" ]; then
   ANALYSIS_DEGRADED=true
   echo "::warning::Fallow ran with degraded inputs: ${DEGRADED_SUMMARY}. Some findings or scores were computed over less than the whole project, or from an input that did not load."
 fi
+# The CLI migration note goes to the debug log. Show it in the job log too.
+HIDDEN_MISPLACED=$(jq_debug -r '.misplaced_dependencies_hidden | numbers | select(. > 0)' "$RESULTS_FILE" || true)
+if [ -n "$HIDDEN_MISPLACED" ]; then
+  echo "::warning::Fallow excluded ${HIDDEN_MISPLACED} misplaced dependency findings before baselines. Set issue-types to unused-deps,misplaced-deps to keep the v3 selection."
+fi
 # --- Requested checks whose rule is off (issue #4067) ---
 #
 # This step runs fallow with `--quiet --format json`, so the stderr note never

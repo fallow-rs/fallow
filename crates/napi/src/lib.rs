@@ -43,7 +43,10 @@ pub struct DeadCodeOptions {
     pub type_aware: Option<TypeAwareOptions>,
     pub unused_files: Option<bool>,
     pub unused_exports: Option<bool>,
+    /// Packages that the project does not use.
     pub unused_deps: Option<bool>,
+    /// Type-only and test-only dependencies and dev dependencies used in production.
+    pub misplaced_deps: Option<bool>,
     pub unused_types: Option<bool>,
     pub private_type_leaks: Option<bool>,
     pub deprecated_exports_in_use: Option<bool>,
@@ -1088,6 +1091,7 @@ mod tests {
             unused_files: Some(true),
             unused_exports: Some(true),
             unused_deps: Some(true),
+            misplaced_deps: Some(true),
             unused_types: Some(true),
             private_type_leaks: Some(true),
             deprecated_exports_in_use: Some(true),

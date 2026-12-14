@@ -49,14 +49,14 @@ impl IssueFilters {
     }
 
     /// Whether the report keeps dependency findings: no filter is active, or
-    /// `--unused-deps` or `--unlisted-deps` is one of the active filters, and
+    /// `--unused-deps`, `--misplaced-deps` or `--unlisted-deps` is active, and
     /// the run does not report only the architecture findings.
     ///
     /// These are the issue types `ignoreDependencies` controls, so an
     /// unmatched `ignoreDependencies` glob is reported only when this is true.
     pub fn reports_dependency_findings(&self) -> bool {
         self.architecture_selection != ArchitectureSelection::Only
-            && (!self.any_active() || self.unused_deps || self.unlisted_deps)
+            && (!self.any_active() || self.unused_deps || self.misplaced_deps || self.unlisted_deps)
     }
 
     /// Enable off-by-default issue types when explicitly requested as filters.
@@ -91,9 +91,11 @@ impl IssueFilters {
 
     /// When any filter is active, clear issue types that were NOT requested.
     pub fn apply(&self, results: &mut fallow_types::results::AnalysisResults) {
-        if !self.any_active() {
+        let selected = self.to_filter_set();
+        if selected.is_empty() {
             return;
         }
+        selected.apply_shared_filters(results);
         self.apply_core_filters(results);
         self.apply_component_filters(results);
         self.apply_graph_filters(results);
@@ -120,14 +122,6 @@ impl IssueFilters {
         }
         if !self.deprecated_exports_in_use {
             results.deprecated_exports_in_use.clear();
-        }
-        if !self.unused_deps {
-            results.unused_dependencies.clear();
-            results.unused_dev_dependencies.clear();
-            results.unused_optional_dependencies.clear();
-            results.type_only_dependencies.clear();
-            results.test_only_dependencies.clear();
-            results.dev_dependencies_in_production.clear();
         }
         if !self.unused_enum_members {
             results.unused_enum_members.clear();
@@ -203,21 +197,6 @@ impl IssueFilters {
         }
         if !self.unresolved_imports {
             results.unresolved_imports.clear();
-        }
-        if !self.invalid_client_exports {
-            results.invalid_client_exports.clear();
-        }
-        if !self.mixed_client_server_barrels {
-            results.mixed_client_server_barrels.clear();
-        }
-        if !self.misplaced_directives {
-            results.misplaced_directives.clear();
-        }
-        if !self.route_collisions {
-            results.route_collisions.clear();
-        }
-        if !self.dynamic_segment_name_conflicts {
-            results.dynamic_segment_name_conflicts.clear();
         }
     }
 

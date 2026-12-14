@@ -21,12 +21,15 @@ Common global flags for this command: [`--format`](global-flags.md), [`--quiet`]
 <!-- generated:flags:dead-code:end -->
 ## Issue Type Filters
 
+Use `--unused-deps --misplaced-deps` for the v3 selection. With `--unused-deps` and no `--misplaced-deps`, JSON includes `misplaced_dependencies_hidden`. This counts enabled placement findings in scope before baselines and finding ID selection. The count can be zero. It does not contribute to `total_issues`. If a regression baseline includes placement findings, use both flags or save a new baseline for unused packages alone.
+
 <!-- generated:flags:dead-code-filters:start -->
 | Flag | Issue Type |
 |---|---|
 | `--unused-files` | Unused files |
 | `--unused-exports` | Unused exports |
-| `--unused-deps` | Dependency findings: unused dependencies, dev dependencies and optional dependencies, plus type-only, test-only and dev-in-production dependencies |
+| `--unused-deps` | Unused packages in `dependencies`, `devDependencies` and `optionalDependencies` |
+| `--misplaced-deps` | Type-only and test-only dependencies and dev dependencies used in production |
 | `--unused-types` | Unused types |
 | `--private-type-leaks` | Opt-in API hygiene check (default `off`) for exported signatures that reference same-file private types. Storybook `*.stories.*` story files and framework routing convention files (Next.js App + Pages Router, Gatsby, Remix v2, TanStack Router, Expo Router) are skipped to avoid noise. Enable via this flag or `private-type-leaks: "warn"` / `"error"` in [`rules`](configuration.md). |
 | `--deprecated-exports-in-use` | Export marked @deprecated is still referenced |

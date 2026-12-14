@@ -24,6 +24,9 @@ impl AnalysisResults {
         self.active_suppressions.extend(parts.active_suppressions);
         self.suppression_count += parts.suppression_count;
         self.cascade_hidden += parts.cascade_hidden;
+        if let Some(hidden) = parts.misplaced_dependencies_hidden {
+            *self.misplaced_dependencies_hidden.get_or_insert(0) += hidden;
+        }
         self.cascade
             .suppressed_unused_files
             .extend(parts.cascade.suppressed_unused_files);

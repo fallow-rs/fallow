@@ -68,6 +68,7 @@ macro_rules! for_each_ledger_collection {
                 route_collisions,
                 dynamic_segment_name_conflicts,
                 cascade_hidden: _cascade_hidden,
+                misplaced_dependencies_hidden: _,
                 cascade: _cascade,
                 suppression_count: _suppression_count,
                 unused_component_props_exempted: _unused_component_props_exempted,

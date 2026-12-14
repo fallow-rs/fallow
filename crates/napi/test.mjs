@@ -1,4 +1,12 @@
-import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  cpSync,
+  existsSync,
+  mkdtempSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { strict as assert } from "node:assert";
@@ -565,6 +573,23 @@ writeFileSync(
     findingsFor(report, "unused-export").some((item) => item.details.export_name === "unusedThing"),
   );
   console.log("  [PASS] detectDeadCode");
+}
+
+const depsRoot = mkdtempSync(join(tmpdir(), "fallow-node-deps-"));
+try {
+  cpSync(join(napiRoot, "../../tests/fixtures/type-only-deps"), depsRoot, { recursive: true });
+  const options = { root: depsRoot, production: true, noCache: true };
+  const unused = await detectDeadCode({ ...options, unusedDeps: true });
+  assert.equal(unused.total_issues, 0);
+  assert.equal(unused.misplaced_dependencies_hidden, 1);
+  const misplaced = await detectDeadCode({ ...options, misplacedDeps: true });
+  assert.deepEqual(
+    misplaced.findings.map((row) => row.rule),
+    ["type-only-dependency"],
+  );
+  assert.equal(misplaced.misplaced_dependencies_hidden, undefined);
+} finally {
+  rmSync(depsRoot, { recursive: true, force: true });
 }
 
 {

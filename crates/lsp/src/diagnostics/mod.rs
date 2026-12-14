@@ -596,6 +596,7 @@ mod severity_gate {
             // Suppression bookkeeping: counts, not diagnostics.
             // Cascade bookkeeping: the hidden findings get no diagnostic.
             cascade_hidden: _,
+            misplaced_dependencies_hidden: _,
             cascade: _,
             suppression_count: _,
             unused_component_props_exempted: _,

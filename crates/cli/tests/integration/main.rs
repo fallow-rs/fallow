@@ -128,6 +128,7 @@ mod coverage_upload_binding_tests;
 #[cfg(feature = "coverage")]
 mod coverage_upload_retry_tests;
 mod deep_nesting_tests;
+mod dependency_filter_tests;
 mod deprecated_export_tests;
 mod deprecated_option_tests;
 mod diff_filter_warning_tests;

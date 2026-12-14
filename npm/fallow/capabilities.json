@@ -3199,7 +3199,17 @@
           "name": "--unused-deps",
           "type": "bool",
           "required": false,
-          "description": "Only report dependency findings: unused, dev, optional, type-only, test-only, and dev-in-production dependencies",
+          "description": "Report unused production, development and optional dependencies. Add --misplaced-deps for the v3 selection",
+          "possible_values": [
+            "true",
+            "false"
+          ]
+        },
+        {
+          "name": "--misplaced-deps",
+          "type": "bool",
+          "required": false,
+          "description": "Report type-only and test-only dependencies and devDependencies used in production",
           "possible_values": [
             "true",
             "false"
@@ -6215,7 +6225,7 @@
       "default_severity": "error",
       "opt_in": false,
       "frameworks": [],
-      "note": "--unused-deps controls unused-dependency, unused-dev-dependency, unused-optional-dependency, type-only-dependency, test-only-dependency, and dev-dependency-in-production",
+      "note": "--unused-deps selects unused packages. Use --unused-deps --misplaced-deps for the v3 selection.",
       "license": "free",
       "license_note": null,
       "docs_url": "https://fallow.tools/docs/rules/unused-dependency/"
@@ -6256,7 +6266,7 @@
       "default_severity": "warn",
       "opt_in": false,
       "frameworks": [],
-      "note": "--unused-deps controls unused-dependency, unused-dev-dependency, unused-optional-dependency, type-only-dependency, test-only-dependency, and dev-dependency-in-production",
+      "note": "--unused-deps selects unused packages. Use --unused-deps --misplaced-deps for the v3 selection.",
       "license": "free",
       "license_note": null,
       "docs_url": "https://fallow.tools/docs/rules/unused-dev-dependency/"
@@ -6297,7 +6307,7 @@
       "default_severity": "warn",
       "opt_in": false,
       "frameworks": [],
-      "note": "--unused-deps controls unused-dependency, unused-dev-dependency, unused-optional-dependency, type-only-dependency, test-only-dependency, and dev-dependency-in-production",
+      "note": "--unused-deps selects unused packages. Use --unused-deps --misplaced-deps for the v3 selection.",
       "license": "free",
       "license_note": null,
       "docs_url": "https://fallow.tools/docs/rules/unused-optional-dependency/"
@@ -6313,7 +6323,7 @@
       "registry_index": 22,
       "aliases": [],
       "lsp": true,
-      "filter_flag": "--unused-deps",
+      "filter_flag": "--misplaced-deps",
       "deprecated_filter_flag": null,
       "result_key": "type_only_dependencies",
       "summary_label": "Type-only dependencies",
@@ -6335,7 +6345,7 @@
       "default_severity": "warn",
       "opt_in": false,
       "frameworks": [],
-      "note": "Only reported in --production mode; --unused-deps scopes it together with the other dependency kinds",
+      "note": "--misplaced-deps reports this kind only in --production mode",
       "license": "free",
       "license_note": null,
       "docs_url": "https://fallow.tools/docs/rules/type-only-dependency/"
@@ -6351,7 +6361,7 @@
       "registry_index": 23,
       "aliases": [],
       "lsp": true,
-      "filter_flag": "--unused-deps",
+      "filter_flag": "--misplaced-deps",
       "deprecated_filter_flag": null,
       "result_key": "test_only_dependencies",
       "summary_label": "Test-only dependencies",
@@ -6373,7 +6383,7 @@
       "default_severity": "warn",
       "opt_in": false,
       "frameworks": [],
-      "note": "Not reported in --production mode (test files are excluded there); --unused-deps scopes it together with the other dependency kinds",
+      "note": "--misplaced-deps excludes this kind in --production mode",
       "license": "free",
       "license_note": null,
       "docs_url": "https://fallow.tools/docs/rules/test-only-dependency/"
@@ -6389,7 +6399,7 @@
       "registry_index": 24,
       "aliases": [],
       "lsp": true,
-      "filter_flag": "--unused-deps",
+      "filter_flag": "--misplaced-deps",
       "deprecated_filter_flag": null,
       "result_key": "dev_dependencies_in_production",
       "summary_label": "Dev dependencies used in production",

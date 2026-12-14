@@ -345,6 +345,8 @@ pub struct DeadCodeFilters {
     pub unused_exports: bool,
     /// Declared dependencies never imported.
     pub unused_deps: bool,
+    /// Type-only and test-only dependencies and dev dependencies used in production.
+    pub misplaced_deps: bool,
     /// Exported types never referenced.
     pub unused_types: bool,
     /// Exported APIs that expose non-exported types.
@@ -462,10 +464,9 @@ dead_code_filter_fields!(impl_dead_code_filters);
 
 impl DeadCodeFilters {
     /// Whether the report keeps dependency findings: no filter is active, or
-    /// `unused_deps` or `unlisted_deps` is one of the active filters. The CLI
-    /// applies the same rule to its `--unused-deps` and `--unlisted-deps`.
+    /// `unused_deps`, `misplaced_deps` or `unlisted_deps` is active.
     pub(crate) const fn reports_dependency_findings(&self) -> bool {
-        !self.any_active() || self.unused_deps || self.unlisted_deps
+        !self.any_active() || self.unused_deps || self.misplaced_deps || self.unlisted_deps
     }
 
     const fn any_active(&self) -> bool {

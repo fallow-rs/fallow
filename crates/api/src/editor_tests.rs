@@ -479,6 +479,7 @@ fn merge_results_covers_all_fields() {
     assert_eq!(target.security_unresolved_callee_diagnostics.len(), 1);
     assert_eq!(target.suppression_count, 1);
     assert_eq!(target.cascade_hidden, 1);
+    assert_eq!(target.misplaced_dependencies_hidden, Some(1));
     assert_eq!(target.cascade.suppressed_unused_files.len(), 1);
     assert!(target.entry_point_summary.is_some());
     assert_eq!(
@@ -1292,6 +1293,7 @@ pub fn merge_test_source_with_all_fields() -> EditorAnalysisResults {
             ),
         ],
         cascade_hidden: 1,
+        misplaced_dependencies_hidden: Some(1),
         cascade: fallow_types::results::CascadeState {
             suppressed_unused_files: vec!["/f.ts".into()],
             ..fallow_types::results::CascadeState::default()

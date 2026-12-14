@@ -8,6 +8,8 @@ The `generated:mcp-tools` and `generated:mcp-resources` tables below are regener
 
 When using fallow via MCP (`fallow-mcp`), the following tools are available:
 
+In `analyze.issue_types`, use `unused-deps` for unused packages and `misplaced-deps` for used packages in the wrong section. Use both for the v3 selection. With only `unused-deps`, read `misplaced_dependencies_hidden` for the count before baselines.
+
 <!-- generated:mcp-tools:start -->
 | Tool | Kind | License | CLI fallback | Key params | Description |
 |---|---|---|---|---|---|
