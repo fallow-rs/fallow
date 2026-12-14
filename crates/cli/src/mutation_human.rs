@@ -12,6 +12,7 @@ use std::fmt::Write as _;
 use crate::mutation_authored_saved::printable;
 use crate::report::colorize::Colorize as _;
 use fallow_api::mutation::split_control_run_failure;
+use fallow_output::mutation_headline::{MutationHeadline, headline};
 use fallow_output::{
     DUPLICATE_TEST_IDS_CODE, MutantEquivalenceHint, MutantResult, MutantStatus, MutantTestReach,
     MutationCacheOutput, MutationCompletionStatus, MutationInspectOutput, MutationInspectStatus,
@@ -336,6 +337,11 @@ fn summary_line(report: &MutationReport, min_score: Option<f64>) -> String {
         );
     }
     for (label, count) in [
+        ("crash", report.summary.crashes),
+        (
+            "unreliable",
+            counts.flaky.saturating_add(counts.runtime_error),
+        ),
         ("pending", counts.pending),
         ("equivalent", counts.equivalent),
         ("ignored static", report.summary.ignored_static),
@@ -838,6 +844,14 @@ fn render_status_lines(out: &mut String, report: &MutationReport, options: &RunR
             .is_none_or(|section| section.changes.is_empty())
     {
         out.push_str(&no_data_line(&report.scope));
+    } else if counts.total > 0
+        && report.kill_matrix.target_mode != Some(MutationKillMatrixTargetMode::TargetFirst)
+    {
+        let result = headline(counts, &report.summary);
+        // The survivor section has its own heading and count.
+        if !matches!(result, MutationHeadline::Survivors { .. }) {
+            let _ = writeln!(out, "{}", result.text(counts));
+        }
     }
     if let Some(min_score) = min_score {
         write_minimum_line(out, "Minimum score", report.summary.score, min_score);

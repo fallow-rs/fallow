@@ -211,6 +211,7 @@ impl MutationEvidence {
         let mut survivors = Vec::new();
         let mut no_coverage = Vec::new();
         let mut stale_hidden = 0;
+        let mut crashes = 0;
         // A `reverted-change` mutant reports a change that no test detects,
         // not a weak test. It stays out of the CI findings, as it stays out
         // of the score.
@@ -220,6 +221,9 @@ impl MutationEvidence {
             .filter(|mutant| mutant.operator != fallow_output::REVERTED_CHANGE_OPERATOR)
         {
             match mutant.status {
+                Some(MutantStatus::Killed) if mutant.failure_kind.as_deref() == Some("crash") => {
+                    crashes += 1;
+                }
                 Some(MutantStatus::Survived) if digests.is_fresh(&mutant.file) => {
                     survivors.push(SurvivorFinding::from_saved(mutant));
                 }
@@ -243,6 +247,8 @@ impl MutationEvidence {
                     .as_ref()
                     .and_then(|scope| scope_kind(&scope.kind)),
                 counts: summary.counts,
+                clock_timeouts: summary.clock_timeouts,
+                crashes,
                 score: summary.score,
                 coverage: summary.coverage,
                 completion: report.completion.as_ref().map(|completion| {
@@ -633,6 +639,34 @@ mod tests {
             MutationCiState::Unreadable { reason } => reason,
             other => panic!("expected the unreadable state, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn saved_detections_keep_the_clock_share_and_crash_count() {
+        let dir = project();
+        let mut crash = mutant("m1", "src/a.ts", 1, 1, "killed");
+        crash["failure_kind"] = json!("crash");
+        let mut saved = report(&[
+            crash,
+            mutant("m2", "src/a.ts", 2, 1, "timeout"),
+            mutant("m3", "src/a.ts", 3, 1, "timeout"),
+        ]);
+        saved["summary"] = json!({
+            "counts": MutationStatusCounts {
+                total: 3, killed: 1, timeout: 2, ..MutationStatusCounts::default()
+            },
+            "score": 1.0, "clock_timeouts": 1
+        });
+        saved["gate_outcomes"] = json!({});
+        let evidence = parse(&saved, dir.path()).unwrap();
+        let view = evidence.view();
+        assert_eq!(view.crashes, 1);
+        let text =
+            fallow_output::render_mutation_section(view, fallow_output::MutationHeading::Summary);
+        assert!(
+            text.contains("| 1 | 2 (1 by the clock) | 0 | 0 | 100.0% |"),
+            "{text}"
+        );
     }
 
     #[test]

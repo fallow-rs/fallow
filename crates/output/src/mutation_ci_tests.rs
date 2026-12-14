@@ -237,6 +237,30 @@ fn headline_follows_the_first_matching_rule() {
             ran(counts(3, 1, 0, 0), Some(0.75)),
             "**1 mutant survived.** Score 75.0%.",
         ),
+        (
+            ran(
+                MutationStatusCounts {
+                    total: 2,
+                    killed: 1,
+                    runtime_error: 1,
+                    ..MutationStatusCounts::default()
+                },
+                Some(1.0),
+            ),
+            "No mutant survived. 1 result is not settled: 0 flaky, 1 runner error.",
+        ),
+        (
+            ran(
+                MutationStatusCounts {
+                    total: 2,
+                    killed: 1,
+                    compile_error: 1,
+                    ..MutationStatusCounts::default()
+                },
+                Some(1.0),
+            ),
+            "The tests detected each mutant that counted toward the score.",
+        ),
         (clean(), "The tests detected each mutant that ran."),
     ];
     for (view, headline) in cases {
@@ -334,7 +358,15 @@ fn not_measured_counts_pending_runtime_errors_flaky_and_compile_errors() {
         Some(1.0),
     );
     let out = render_mutation_section(&view, MutationHeading::Comment);
-    assert!(out.contains("| 4 | 0 | 0 | 10 | 100.0% |"), "{out}");
+    assert!(
+        out.contains("No mutant survived. 7 results are not settled: 4 flaky, 3 runner errors."),
+        "{out}"
+    );
+    assert!(
+        out.contains("| Killed | Timed out | Survived | No coverage | Not measured | Score |"),
+        "{out}"
+    );
+    assert!(out.contains("| 3 | 1 | 0 | 0 | 10 | 100.0% |"), "{out}");
 }
 
 #[test]
