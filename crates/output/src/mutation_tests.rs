@@ -63,6 +63,7 @@ fn result(status: MutantStatus, covering_tests: &[&str]) -> MutantResult {
             .iter()
             .map(|test| (*test).to_owned())
             .collect(),
+        reliability_notes: Vec::new(),
         static_mutant: false,
         duration_ms: None,
         test_reach: None,
@@ -217,6 +218,7 @@ fn a_mutant_result_serializes_flat_with_snake_case_status_and_no_source_text() {
         kill_matrix_complete: false,
         killed_by: None,
         covering_tests: Vec::new(),
+        reliability_notes: Vec::new(),
         static_mutant: false,
         duration_ms: None,
         test_reach: None,
@@ -289,6 +291,7 @@ fn a_retried_mutant_serializes_each_attempt_in_run_order() {
         kill_matrix_complete: false,
         killed_by: None,
         covering_tests: Vec::new(),
+        reliability_notes: Vec::new(),
         static_mutant: false,
         duration_ms: Some(5000),
         test_reach: None,

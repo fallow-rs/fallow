@@ -564,3 +564,24 @@ fn a_loop_timeout_on_stored_dry_run_durations_stays_final() {
         1
     );
 }
+
+#[test]
+fn reach_audit_runs_stored_and_unmapped_files_and_reports_only_new_paths() {
+    let store = Arc::new(MemoryStore::default());
+    stored_run(&store, &["m3"], 1);
+    let config = ScheduleConfig {
+        dry_run_scope: DryRunScope::AllListed,
+        ..stored_config(&store, 1)
+    };
+    let spawner = shard_spawner(None);
+    let plan = plan(&["m3"]);
+    let outcome = run_schedule(&spawner, &plan, &config).expect("audit");
+    assert_eq!(first_dry_run(&spawner), FILES);
+    assert_eq!(outcome.dry_run_reused, 0);
+    assert!(outcome.dry_run_entries.is_empty());
+    let audit = outcome.reach_audit.expect("audit");
+    assert_eq!(audit.test_files, FILES);
+    assert_eq!(audit.unplanned_edges.len(), 1);
+    assert_eq!(audit.unplanned_edges[0].test_file, FILES[1]);
+    assert_eq!(audit.unplanned_edges[0].mutants, ["m3"]);
+}

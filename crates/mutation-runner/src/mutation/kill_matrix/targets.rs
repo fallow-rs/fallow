@@ -382,6 +382,7 @@ mod tests {
             killing_tests: killers.iter().map(|s| (*s).to_owned()).collect(),
             kill_matrix_complete: true,
             covering_tests: vec![A.to_owned(), B.to_owned(), OTHER.to_owned()],
+            reliability_notes: Vec::new(),
             static_mutant: false,
             duration_ms: None,
             test_reach: None,

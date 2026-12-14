@@ -53,6 +53,7 @@ fn current(id: &str, line: u32, status: MutantStatus) -> MutantResult {
         killing_tests: Vec::new(),
         kill_matrix_complete: false,
         covering_tests: Vec::new(),
+        reliability_notes: Vec::new(),
         static_mutant: false,
         duration_ms: None,
         test_reach: None,

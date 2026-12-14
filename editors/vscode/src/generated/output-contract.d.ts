@@ -23694,6 +23694,10 @@ scope: MutationScopeOutput
  */
 runner?: (MutationRunnerOutput | null)
 /**
+ * Test paths outside the static map. Present only with `--reach-audit`.
+ */
+reach_audit?: (MutationReachAudit | null)
+/**
  * The result cache. Absent with `--no-cache`, and when no companion
  * started.
  */
@@ -24047,6 +24051,36 @@ duration_ms: number
  * ended. Such a check counts as a failed check.
  */
 timeouts: number
+}
+/**
+ * Test reach observed during a dry run of all listed test files.
+ */
+export interface MutationReachAudit {
+/**
+ * The test files in the dry run, sorted by project-relative path.
+ */
+test_files: string[]
+/**
+ * Paths absent from the static map, sorted by test file and source file.
+ */
+unplanned_edges: MutationUnplannedEdge[]
+}
+/**
+ * A test file that hit mutants outside its static reach.
+ */
+export interface MutationUnplannedEdge {
+/**
+ * The project-relative test file path.
+ */
+test_file: string
+/**
+ * The project-relative source file path.
+ */
+file: string
+/**
+ * The distinct mutant IDs that the test file hit, sorted by ID.
+ */
+mutants: string[]
 }
 /**
  * The result cache facts of a run.
@@ -24422,6 +24456,11 @@ change?: (MutantChange | null)
  */
 in_logger_call?: boolean
 status: MutantStatus
+/**
+ * Evidence about this result. `unplanned-reach` means that a test file
+ * hit the mutant without a path in the static test map.
+ */
+reliability_notes?: string[]
 /**
  * Why a `pruned` mutant did not run, kebab-case (a static rule,
  * `no-target-coverage`, `not-selected`, or `ignored-static`).

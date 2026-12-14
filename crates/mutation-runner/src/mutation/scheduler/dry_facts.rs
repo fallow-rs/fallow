@@ -285,3 +285,74 @@ fn duplicate_test_ids_issue(ids: &[String]) -> Option<ScheduleIssue> {
         stderr_tail: None,
     })
 }
+
+/// Compare accepted hits with the static map. A job can also include tests
+/// that did not hit the mutant, so only the dry-run facts give evidence.
+pub(super) fn reach_audit(
+    plan: &SchedulePlan,
+    facts: &DryRunFacts,
+    dry_files: &[String],
+    shares: &[super::dry_phase::ShareFacts],
+) -> fallow_output::MutationReachAudit {
+    let mut edges = BTreeMap::<(&str, &str), BTreeSet<&str>>::new();
+    let mut static_files: FxHashMap<&str, Vec<&str>> = FxHashMap::default();
+    // A module-load hit belongs to the whole share. Only a single-file
+    // share identifies which test file loaded the module.
+    let passing_files: FxHashSet<_> = facts.passing.values().map(|(file, _)| file).collect();
+    for share in shares {
+        if let [file] = share.files.as_slice()
+            && passing_files.contains(file)
+        {
+            for id in &share.static_hits {
+                if facts.static_ids.contains(id) {
+                    static_files.entry(id).or_default().push(file);
+                }
+            }
+        }
+    }
+    for mutant in plan
+        .mutants
+        .iter()
+        .chain(&plan.unreached)
+        .chain(&plan.pending)
+        .chain(&plan.sampled_out)
+    {
+        let planned = plan.file_test_files.get(&mutant.file);
+        let tests = facts
+            .covering
+            .get(&mutant.id)
+            .into_iter()
+            .flatten()
+            .filter_map(|test| facts.passing.get(test).map(|(file, _)| file.as_str()));
+        let loads = static_files
+            .get(mutant.id.as_str())
+            .into_iter()
+            .flatten()
+            .copied();
+        for test_file in tests.chain(loads) {
+            if !planned.is_some_and(|files| {
+                files
+                    .binary_search_by(|path| path.as_str().cmp(test_file))
+                    .is_ok()
+            }) {
+                edges
+                    .entry((test_file, &mutant.file))
+                    .or_default()
+                    .insert(&mutant.id);
+            }
+        }
+    }
+    fallow_output::MutationReachAudit {
+        test_files: dry_files.to_vec(),
+        unplanned_edges: edges
+            .into_iter()
+            .map(
+                |((test_file, file), mutants)| fallow_output::MutationUnplannedEdge {
+                    test_file: test_file.to_owned(),
+                    file: file.to_owned(),
+                    mutants: mutants.into_iter().map(str::to_owned).collect(),
+                },
+            )
+            .collect(),
+    }
+}
