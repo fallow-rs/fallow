@@ -233,7 +233,7 @@ const MAX_EXTENDS_DEPTH: usize = 8;
 /// every platform. Known exclusions: the global git excludes file and other
 /// machine environment outside the `FALLOW_*` variables.
 #[must_use]
-fn analysis_fingerprint(config: &ResolvedConfig) -> String {
+pub fn analysis_fingerprint(config: &ResolvedConfig) -> String {
     analysis_fingerprint_for_version(config, env!("CARGO_PKG_VERSION"))
 }
 

@@ -568,8 +568,12 @@ pub enum Command {
         #[arg(long)]
         dry_run: bool,
 
-        /// Skip the confirmation prompt (required in non-TTY environments such
-        /// as CI or coding agents).
+        /// Apply an approved JSON preview from --dry-run --format json.
+        /// Repeat the scope and policy flags. A change to the plan stops all writes.
+        #[arg(long, value_name = "FILE", conflicts_with = "dry_run")]
+        plan: Option<PathBuf>,
+
+        /// Skip confirmation. Unattended use without --plan emits a warning.
         #[arg(long, alias = "force")]
         yes: bool,
 

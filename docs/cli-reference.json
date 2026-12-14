@@ -12704,6 +12704,35 @@
           "negated_by": null
         },
         {
+          "id": "plan",
+          "long": "--plan",
+          "short": null,
+          "aliases": [],
+          "value_name": "FILE",
+          "value_names": [
+            "FILE"
+          ],
+          "value_optional": false,
+          "action": "set",
+          "takes_value": true,
+          "multiple": false,
+          "possible_values": [],
+          "default": null,
+          "env": null,
+          "help": "Apply an approved JSON preview from --dry-run --format json. Repeat the scope and policy flags. A change to the plan stops all writes",
+          "long_help": null,
+          "hidden": false,
+          "hidden_in_short_help": false,
+          "global": false,
+          "help_heading": null,
+          "required": false,
+          "conflicts_with": [
+            "--dry-run"
+          ],
+          "negates": null,
+          "negated_by": null
+        },
+        {
           "id": "yes",
           "long": "--yes",
           "short": null,
@@ -12722,7 +12751,7 @@
           "possible_values": [],
           "default": null,
           "env": null,
-          "help": "Skip the confirmation prompt (required in non-TTY environments such as CI or coding agents)",
+          "help": "Skip confirmation. Unattended use without --plan emits a warning",
           "long_help": null,
           "hidden": false,
           "hidden_in_short_help": false,

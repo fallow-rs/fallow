@@ -9,11 +9,11 @@ use fallow_types::semantic::{
     SemanticCandidateDecision, SemanticCandidateDecisionKind, SemanticEditGuard,
 };
 use rustc_hash::FxHashMap;
-use sha2::{Digest, Sha256};
 
 use super::class_member_boundary::boundary_edits;
 use super::plan::SkipMessage;
 use super::plan::{CapturedHashes, FixPlan, SkipReason, skip_generated_source};
+use super::sha256_hex;
 use super::source_edits::{QueueOutcome, SourceEdit, read_source_snapshot};
 
 pub(super) struct ClassMemberFixInput<'a> {
@@ -277,16 +277,6 @@ fn consume_one_blank_line(bytes: &[u8], start: usize) -> usize {
 
 fn ranges_overlap(left: &Range<usize>, right: &Range<usize>) -> bool {
     left.start < right.end && right.start < left.end
-}
-
-fn sha256_hex(bytes: &[u8]) -> String {
-    let digest = Sha256::digest(bytes);
-    let mut output = String::with_capacity(digest.len() * 2);
-    for byte in digest {
-        use std::fmt::Write;
-        let _ = write!(output, "{byte:02x}");
-    }
-    output
 }
 
 fn record_fix(

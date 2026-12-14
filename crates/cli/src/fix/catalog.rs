@@ -175,7 +175,7 @@ fn fix_catalog_file(file: &mut CatalogFile<'_, '_>) {
         }
     }
 
-    if let (false, Some(plan)) = (file.dry_run, edit_plan.edits()) {
+    if let Some(plan) = edit_plan.edits() {
         stage_catalog_edits(file, &absolute, &content, &meta, plan);
     }
     record_planned_removals(file, &absolute, planned);
@@ -221,8 +221,8 @@ fn record_planned_removals(
         );
         if let Some(target) = &target {
             record["__target"] = target.clone();
-            file.summary.comment_lines_removed += removal.key_line - removal.lines.start;
         }
+        file.summary.comment_lines_removed += removal.key_line - removal.lines.start;
         file.records.entries.push(record);
         file.summary.applied += 1;
     }

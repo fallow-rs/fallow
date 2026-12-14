@@ -156,17 +156,6 @@ fn apply_edit(
     if write.dry_run {
         preview_edit(&config_file, &current, &proposed, &added, write);
     } else {
-        // The config plan allows a config file link into the project scope
-        // base, so the write may resolve there too.
-        // The plan compares `std::fs::canonicalize` forms.
-        let scope = fallow_config::project_scope_base(root);
-        let scope = std::fs::canonicalize(&scope).unwrap_or(scope);
-        write.plan.stage_existing_within(
-            config_path.to_path_buf(),
-            scope,
-            current.as_bytes(),
-            proposed.into_bytes(),
-        );
         write.fixes.push(serde_json::json!({
             "type": "add_ignore_exports",
             "config_key": "ignoreExports",
@@ -176,6 +165,17 @@ fn apply_edit(
             "__target": config_path.display().to_string(),
         }));
     }
+    // The config plan allows a config file link into the project scope
+    // base, so the write may resolve there too.
+    // The plan compares `std::fs::canonicalize` forms.
+    let scope = fallow_config::project_scope_base(root);
+    let scope = std::fs::canonicalize(&scope).unwrap_or(scope);
+    write.plan.stage_existing_within(
+        config_path.to_path_buf(),
+        scope,
+        current.as_bytes(),
+        proposed.into_bytes(),
+    );
     false
 }
 
@@ -235,21 +235,20 @@ fn apply_create(
             write.output,
             write.fixes,
         );
-        return false;
+    } else {
+        write.fixes.push(serde_json::json!({
+            "type": "add_ignore_exports",
+            "config_key": "ignoreExports",
+            "file": target_display,
+            "entries": entries,
+            "created_files": [target_display],
+            "applied": true,
+            "__target": target.display().to_string(),
+        }));
     }
-
     write
         .plan
         .stage_creation(target.to_path_buf(), proposed.into_bytes());
-    write.fixes.push(serde_json::json!({
-        "type": "add_ignore_exports",
-        "config_key": "ignoreExports",
-        "file": target_display,
-        "entries": entries,
-        "created_files": [target_display],
-        "applied": true,
-        "__target": target.display().to_string(),
-    }));
     false
 }
 

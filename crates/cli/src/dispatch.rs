@@ -778,6 +778,7 @@ fn dispatch_init_command(command: Command, root: &Path, quiet: bool) -> ExitCode
 
 fn dispatch_fix_command(command: &Command, dispatch: &DispatchContext<'_>) -> ExitCode {
     let Command::Fix {
+        plan,
         dry_run,
         yes,
         no_create_config,
@@ -799,6 +800,7 @@ fn dispatch_fix_command(command: &Command, dispatch: &DispatchContext<'_>) -> Ex
     dispatch_fix(
         dispatch,
         &FixDispatchArgs {
+            plan: plan.as_deref(),
             dry_run: *dry_run,
             yes: *yes,
             no_create_config: *no_create_config,
@@ -1247,20 +1249,22 @@ fn dispatch_watch(dispatch: &DispatchContext<'_>, no_clear: bool) -> ExitCode {
     })
 }
 
-struct FixDispatchArgs {
+struct FixDispatchArgs<'a> {
+    plan: Option<&'a std::path::Path>,
     dry_run: bool,
     yes: bool,
     no_create_config: bool,
     scope: Option<std::path::PathBuf>,
 }
 
-fn dispatch_fix(dispatch: &DispatchContext<'_>, args: &FixDispatchArgs) -> ExitCode {
+fn dispatch_fix(dispatch: &DispatchContext<'_>, args: &FixDispatchArgs<'_>) -> ExitCode {
     let cli = dispatch.cli;
     let pending = match dispatch.begin_run() {
         Ok(pending) => pending,
         Err(code) => return code,
     };
     fix::run_fix(&fix::FixOptions {
+        plan: args.plan,
         root: dispatch.root,
         config_path: &cli.config,
         output: dispatch.output,

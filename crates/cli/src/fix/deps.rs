@@ -90,7 +90,7 @@ fn relative_package_path(root: &Path, pkg_path: &Path) -> String {
         .replace('\\', "/")
 }
 
-/// Read, edit, and (when not dry-run) stage one `package.json` for the
+/// Read, edit, and stage one `package.json` for the
 /// queued dependency removals targeting it. Pushes a fix entry per removed
 /// package while retaining the original document's formatting.
 fn process_package_dependency_removals(
@@ -130,6 +130,7 @@ fn process_package_dependency_removals(
                 property.remove();
             }
             let relative = relative_package_path(input.root, pkg_path);
+            changed = true;
             if input.dry_run {
                 if !matches!(input.output, OutputFormat::Json) {
                     eprintln!("Would remove `{package_name}` from {location} in {relative}");
@@ -141,7 +142,6 @@ fn process_package_dependency_removals(
                     "file": relative,
                 }));
             } else {
-                changed = true;
                 input.fixes.push(serde_json::json!({
                     "type": "remove_dependency",
                     "package": package_name,
@@ -154,7 +154,7 @@ fn process_package_dependency_removals(
         }
     }
 
-    if changed && !input.dry_run {
+    if changed {
         input.plan.stage_existing(
             pkg_path.to_path_buf(),
             content.as_bytes(),

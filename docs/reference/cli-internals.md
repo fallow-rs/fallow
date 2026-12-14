@@ -688,8 +688,16 @@ line states exit code 0.
 - `--complexity-breakdown` is opt-in. Per-decision `contributions` are
   omitted by default and cloned only when requested; CLI and MCP health
   options forward the same choice to the engine findings builder.
-- `fix` remains preview-first. Non-interactive mutation requires explicit
-  confirmation.
+- `fix --dry-run --format json` includes the validated writes in `plan`.
+  `fix --plan <FILE>` compares the complete saved preview with a local plan
+  before staging any file on disk. Only the local planner supplies writes.
+  The SHA-256 policy hash includes the merged config and scope. The analysis
+  fingerprint also covers the effective analysis settings and resolver inputs.
+  Non-interactive `--yes` without a plan emits a warning.
+- After writes, `recheck` compares the original finding ids with the raw
+  analysis of the edited files and the scoped report. When a fix writes a
+  config, the raw analysis uses the original policy and the report uses the
+  new config. This separates hidden findings from absent findings.
 - Source edits of `fallow fix`: each source fixer (class members, exports,
   enum members) reads a file through `read_source_snapshot`
   (`crates/cli/src/fix/source_edits.rs`) and gets the text that the analysis
