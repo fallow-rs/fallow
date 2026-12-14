@@ -440,12 +440,12 @@ mod tests {
     #[test]
     fn a_merged_stage_keeps_the_issue_of_an_earlier_stage() {
         let mut first = Attempt::decided(MutantStatus::Survived, None, Some(5));
-        first.issue = Some(super::super::ScheduleIssue {
+        first.issue = Some(Box::new(super::super::ScheduleIssue {
             code: "runtime-error",
             message: "first".to_owned(),
             mutant_id: None,
             stderr_tail: None,
-        });
+        }));
         let second = Attempt::uncovered(ids(&["t9"]));
         let merged = merge(first, second);
         assert_eq!(merged.status, MutantStatus::NoCoverage);

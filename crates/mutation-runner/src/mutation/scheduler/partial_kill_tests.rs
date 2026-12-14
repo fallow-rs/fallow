@@ -37,6 +37,7 @@ fn order_dependent_control(run: &RunRequest) -> Response {
             unreachable!("run_result gives a run response")
         };
         return Response::Run(RunResult {
+            switch_visit: None,
             mutant_id: None,
             ..result
         });
@@ -160,6 +161,7 @@ fn a_killer_that_fails_also_after_its_earlier_tests_is_a_baseline_failure() {
             unreachable!("run_result gives a run response")
         };
         Ok(Response::Run(RunResult {
+            switch_visit: None,
             mutant_id: None,
             ..result
         }))

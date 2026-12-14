@@ -240,11 +240,13 @@ fn a_fast_control_run_that_did_not_run_each_test_gets_the_doubled_retry() {
             ..result
         },
         |result| RunResult {
+            switch_visit: None,
             mutant_id: Some("m1".to_owned()),
             ..result
         },
         |result| RunResult {
             unhandled_errors: vec![UnhandledError {
+                origin: Some(crate::mutation::protocol::ErrorOrigin::Unhandled),
                 message: "boom".to_owned(),
                 file: None,
             }],

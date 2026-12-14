@@ -140,6 +140,7 @@ fn stored_outcome(
     let mut covering_tests = tests.to_vec();
     covering_tests.sort_unstable();
     MutantOutcome {
+        clock_unconfirmed: false,
         status: hit.status,
         prune_reason: None,
         killing_tests: hit.killing_tests,
@@ -265,7 +266,7 @@ pub(super) fn journal_first_run(config: &ScheduleConfig, job: &Job, attempt: &At
         attempt.status,
         MutantStatus::Killed | MutantStatus::Survived | MutantStatus::NotKilledByTarget
     ) && retry_of(config.target_full, job, attempt) == Retry::None;
-    if !final_status {
+    if !final_status || !attempt.can_store(job) {
         return;
     }
     journal_result(
@@ -305,6 +306,9 @@ pub(super) fn journal_retry(
     job: &Job,
     retry: &Attempt,
 ) {
+    if !retry.can_store(job) {
+        return;
+    }
     let (first, first_ms) = firsts
         .get(&job.id)
         .map_or((MutantStatus::Survived, None), |first| {
@@ -375,6 +379,9 @@ pub(super) fn journal_timeout_confirmation(
     job: &Job,
     confirm: &Attempt,
 ) {
+    if !confirm.can_store(job) {
+        return;
+    }
     let Some(entry) = pending.get(&job.id) else {
         return;
     };

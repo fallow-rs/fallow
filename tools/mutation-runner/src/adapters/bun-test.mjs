@@ -264,12 +264,17 @@ const signalMessage = (signal, stderr) => {
     : `bun test ended on signal ${signal}: ${detail}`;
 };
 
+const classifyHostError = (error) => (error.signal === null ? "unhandled" : "host");
+
 /** Gives the errors outside a test of one process, or its signal termination. */
 const processErrors = (exit, cases, file) => {
-  if (exit.signal !== null) return [{ message: signalMessage(exit.signal, exit.stderr), file }];
+  const origin = classifyHostError(exit);
+  if (exit.signal !== null)
+    return [{ origin, message: signalMessage(exit.signal, exit.stderr), file }];
   return failedOutsideTests(exit, cases)
     ? [
         {
+          origin,
           message: `bun test failed outside a test (exit code ${exit.code}): ${errorDetail(exit.stderr)}`,
           file,
         },

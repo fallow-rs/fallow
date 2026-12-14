@@ -158,6 +158,7 @@ fn a_static_mutant_of_one_dry_run_only_is_not_static() {
 fn an_error_of_its_file_in_the_second_dry_run_changes_the_result_of_a_test() {
     let outcome = repeat_run(|| DryRunResult {
         unhandled_errors: vec![UnhandledError {
+            origin: Some(crate::mutation::protocol::ErrorOrigin::Unhandled),
             message: "afterAll failed".to_owned(),
             file: Some("test/a.test.ts".to_owned()),
         }],
@@ -179,6 +180,7 @@ fn a_global_error_in_the_second_dry_run_stops_the_run() {
         |index| DryRunResult {
             unhandled_errors: (index == 1)
                 .then(|| UnhandledError {
+                    origin: Some(crate::mutation::protocol::ErrorOrigin::Unhandled),
                     message: "setup failed".to_owned(),
                     file: None,
                 })
@@ -220,6 +222,7 @@ fn a_duplicate_id_of_an_excluded_file_is_no_change() {
     let outcome = repeat_run(|| DryRunResult {
         duplicate_test_ids: vec![tid("t2")],
         unhandled_errors: vec![UnhandledError {
+            origin: Some(crate::mutation::protocol::ErrorOrigin::Unhandled),
             message: "after hook failed".to_owned(),
             file: Some("test/a.test.ts".to_owned()),
         }],

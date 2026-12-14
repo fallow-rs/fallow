@@ -1,0 +1,192 @@
+//! Decisions that require a second worker or a control without the mutant.
+
+use super::super::protocol::{RunWorkerMode, SwitchVisit};
+use super::classification::AttemptEvidence;
+use super::*;
+
+pub(super) struct Dispatch {
+    pub(super) attempt: Attempt,
+    pub(super) load_kill: bool,
+    pub(super) has_error_killer: bool,
+    pub(super) loop_rest: Vec<String>,
+}
+
+struct Observation {
+    evidence: AttemptEvidence,
+    result: Option<RunResult>,
+    stderr: Option<String>,
+}
+
+impl Worker<'_> {
+    fn observe(
+        &mut self,
+        job: &Job,
+        tests: &[String],
+        bail: bool,
+        mode: Option<RunWorkerMode>,
+    ) -> Observation {
+        let request = Request::Run(RunRequest {
+            mutant_id: Some(job.id.clone()),
+            test_ids: tests.to_vec(),
+            timeout_ms: job.timeout_ms,
+            loop_budget_ms: Some(job.loop_budget_ms),
+            bail,
+            worker_mode: mode,
+            isolate_passing_batches: job.isolate_passing_batches,
+        });
+        let watchdog = Duration::from_millis(job.watchdog_ms());
+        let reply = self
+            .link
+            .as_mut()
+            .map(|link| link.request(&request, watchdog));
+        let mut stderr = None;
+        let evidence = match reply {
+            Some(Ok(Response::Run(result))) => {
+                let evidence = self.memo.modes.classified(job, tests, &result);
+                if matches!(evidence, AttemptEvidence::Fault(_)) {
+                    self.reset();
+                }
+                return Observation {
+                    evidence,
+                    result: Some(result),
+                    stderr,
+                };
+            }
+            Some(Err(LinkFault::Timeout)) => {
+                self.memo.load.note(self.config.clock.now());
+                AttemptEvidence::ClockTimeout { answered: false }
+            }
+            Some(Err(fault)) => {
+                stderr = fault.stderr_tail().map(str::to_owned);
+                AttemptEvidence::Fault(fault.to_string())
+            }
+            _ => AttemptEvidence::Fault("run gave no run_result".to_owned()),
+        };
+        self.reset();
+        Observation {
+            evidence,
+            result: None,
+            stderr,
+        }
+    }
+
+    /// The control must run every test of the failed request. A restart can drop tests.
+    pub(super) fn passes_control(
+        &mut self,
+        job: &Job,
+        tests: &[String],
+        caps: Capabilities,
+    ) -> Result<bool, ScheduleError> {
+        if reserve::expired(self.config) || fallow_process::stop_requested() {
+            return Ok(false);
+        }
+        let (outcome, ran) = self.control_run_in(tests, job, caps, false)?;
+        Ok(matches!(outcome, ControlOutcome::Passed) && ran == tests)
+    }
+
+    fn isolated_retry(
+        &mut self,
+        job: &Job,
+        tests: &[String],
+        bail: bool,
+        caps: Capabilities,
+    ) -> Result<Observation, ScheduleError> {
+        if !caps.hot_switch || (job.static_mutant && !caps.fresh_modules_per_run) {
+            self.reload();
+            match self.ensure_for(job, caps).map(|_| ()) {
+                Err(EnsureError::Fatal(error)) => return Err(error),
+                Ok(()) if tests.iter().all(|test| self.known_tests.contains(test)) => {}
+                _ => {
+                    return Ok(Observation {
+                        evidence: AttemptEvidence::Fault(
+                            "The isolated worker could not run the requested tests.".to_owned(),
+                        ),
+                        result: None,
+                        stderr: None,
+                    });
+                }
+            }
+        }
+        Ok(self.observe(job, tests, bail, Some(RunWorkerMode::Isolated)))
+    }
+
+    pub(super) fn dispatch_run(
+        &mut self,
+        job: &Job,
+        tests: &[String],
+        bail: bool,
+        worker_mode: Option<RunWorkerMode>,
+        caps: Capabilities,
+    ) -> Result<Dispatch, ScheduleError> {
+        let mut run = self.observe(job, tests, bail, worker_mode);
+        let mut host_retry = None;
+        if matches!(run.evidence, AttemptEvidence::HostFailure) && !reserve::expired(self.config) {
+            let mut first = host_failure(job);
+            first.duration_ms = run.result.as_ref().and_then(|r| round_ms(r.duration_ms));
+            host_retry = Some(Box::new(attempt_record(&first)));
+            run = self.isolated_retry(job, tests, bail, caps)?;
+        }
+        let load_kill = matches!(run.evidence, AttemptEvidence::LoadError)
+            && run.result.as_ref().is_some_and(|r| r.tests_executed == 0);
+        let mut attempt = match run.evidence {
+            AttemptEvidence::HostFailure
+                if host_retry.is_some() && self.passes_control(job, tests, caps)? =>
+            {
+                killed(None, Some(MutantFailureKind::Crash))
+            }
+            AttemptEvidence::HostFailure => host_failure(job),
+            AttemptEvidence::Fault(message) => Attempt::runtime_error(job, message, run.stderr),
+            AttemptEvidence::TestFailed { killer, kind } => killed(Some(killer), kind),
+            AttemptEvidence::LoadError => killed(None, Some(MutantFailureKind::Error)),
+            AttemptEvidence::AllPassed {
+                switch: SwitchVisit::Visited | SwitchVisit::Absent | SwitchVisit::Unknown,
+            } => Attempt::decided(MutantStatus::Survived, None, None),
+            AttemptEvidence::LoopTimeout => Attempt::decided(MutantStatus::Timeout, None, None),
+            AttemptEvidence::ClockTimeout { answered } => Attempt {
+                no_result: !answered,
+                ..Attempt::decided(
+                    MutantStatus::Timeout,
+                    None,
+                    (!answered).then(|| job.watchdog_ms()),
+                )
+            },
+        };
+        attempt.host_retry = host_retry;
+        let mut rest = Vec::new();
+        let mut has_error_killer = false;
+        if let Some(result) = run.result {
+            if bail && attempt.status == MutantStatus::Timeout {
+                rest = loop_rest::unrun_after_loop(tests, &result);
+            }
+            attempt = Attempt::of_run(job, tests, &result, attempt, bail);
+            has_error_killer = error_kill::has_error_killer(&result, &attempt, bail);
+            self.note_slow_run(job, &attempt);
+        }
+        Ok(Dispatch {
+            attempt,
+            load_kill,
+            has_error_killer,
+            loop_rest: rest,
+        })
+    }
+}
+
+fn killed(killer: Option<String>, kind: Option<MutantFailureKind>) -> Attempt {
+    Attempt {
+        failure_kind: kind,
+        ..Attempt::decided(MutantStatus::Killed, killer, None)
+    }
+}
+
+fn host_failure(job: &Job) -> Attempt {
+    let mut attempt = Attempt::runtime_error(
+        job,
+        "The test worker failed outside a test.".to_owned(),
+        None,
+    );
+    if let Some(issue) = &mut attempt.issue {
+        issue.code = "runner-host-failure";
+    }
+    attempt.settled = true;
+    attempt
+}

@@ -40,7 +40,6 @@ for (const { packageName, version } of VITEST_MAJORS) {
       const companion = startCompanion();
       try {
         const ready = await companion.request({
-          v: 1,
           id: 1,
           type: "init",
           root: fixture.root,
@@ -51,7 +50,7 @@ for (const { packageName, version } of VITEST_MAJORS) {
           options: { test_files: [FILE], ...options },
         });
         assert.equal(ready.type, "ready", JSON.stringify(ready));
-        return await companion.request({ v: 1, id: 2, type: "dry_run", test_files: [FILE] });
+        return await companion.request({ id: 2, type: "dry_run", test_files: [FILE] });
       } finally {
         companion.stop();
       }

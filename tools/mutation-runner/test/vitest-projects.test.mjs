@@ -15,7 +15,7 @@ for (const { packageName, version } of VITEST_MAJORS) {
     let dryRun;
     let nextId = 1;
 
-    const request = (message) => companion.request({ v: 1, id: nextId++, ...message });
+    const request = (message) => companion.request({ id: nextId++, ...message });
 
     before(async () => {
       fixture = createFixtureProject({ packageName });
@@ -83,7 +83,6 @@ for (const { packageName, version } of VITEST_MAJORS) {
     const companion = startCompanion();
     try {
       const response = await companion.request({
-        v: 1,
         id: 1,
         type: "init",
         root: fixture.root,
@@ -115,7 +114,6 @@ for (const { packageName, version } of VITEST_MAJORS) {
     const testId = `${file}::add > adds numbers`;
     try {
       const ready = await companion.request({
-        v: 1,
         id: 1,
         type: "init",
         root: fixture.root,
@@ -128,11 +126,10 @@ for (const { packageName, version } of VITEST_MAJORS) {
       assert.equal(ready.type, "ready", JSON.stringify(ready));
       assert.deepEqual(ready.test_files, [file]);
 
-      const dryRun = await companion.request({ v: 1, id: 2, type: "dry_run", test_files: [file] });
+      const dryRun = await companion.request({ id: 2, type: "dry_run", test_files: [file] });
       assert.deepEqual(dryRun.hits[testId], ["m1"], JSON.stringify(dryRun));
 
       const killed = await companion.request({
-        v: 1,
         id: 3,
         type: "run",
         mutant_id: "m1",
@@ -152,7 +149,6 @@ for (const { packageName, version } of VITEST_MAJORS) {
     const companion = startCompanion();
     try {
       const ready = await companion.request({
-        v: 1,
         id: 1,
         type: "init",
         root: fixture.root,
@@ -178,7 +174,7 @@ for (const { packageName, version } of VITEST_MAJORS) {
     const file = "bail/three.test.ts";
     const testIds = ["first", "second", "third"].map((name) => `${file}::${name}`);
     let nextId = 1;
-    const request = (message) => companion.request({ v: 1, id: nextId++, ...message });
+    const request = (message) => companion.request({ id: nextId++, ...message });
     try {
       const ready = await request({
         type: "init",

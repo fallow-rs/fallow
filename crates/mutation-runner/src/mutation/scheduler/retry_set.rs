@@ -151,6 +151,9 @@ pub(super) const fn retried_status(first: MutantStatus, retry: MutantStatus) -> 
 /// passed is no disagreement either. The first run had the global state of
 /// the earlier files of its process, and the dry run had none (issue #6280).
 pub(super) fn retry_status(first: MutantStatus, job: &Job, retry: &Attempt) -> MutantStatus {
+    if job.watchdog_retry && retry.no_result && !retry.settled {
+        return MutantStatus::Pending;
+    }
     if first == MutantStatus::Survived
         && retry.status == MutantStatus::Killed
         && (job.is_new_killer(retry.killed_by.as_ref()) || retry.isolated_after_pass)

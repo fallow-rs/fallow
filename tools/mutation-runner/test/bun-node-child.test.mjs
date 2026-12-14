@@ -74,7 +74,7 @@ describe("bun-test adapter with Node children of a test", { skip: SKIP }, () => 
   let companion;
   let dryRun;
   let nextId = 1;
-  const request = (message) => companion.request({ v: 1, id: nextId++, ...message });
+  const request = (message) => companion.request({ id: nextId++, ...message });
   const run = (mutantId, testId) =>
     request({
       type: "run",
@@ -162,7 +162,7 @@ describe("bun-test adapter with an ambiguous copy in a Node child", { skip: SKIP
   let project;
   let companion;
   let nextId = 1;
-  const request = (message) => companion.request({ v: 1, id: nextId++, ...message });
+  const request = (message) => companion.request({ id: nextId++, ...message });
 
   after(async () => {
     await request({ type: "shutdown" }).catch(() => {});

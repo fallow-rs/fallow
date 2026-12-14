@@ -21,7 +21,7 @@ for (const { packageName, version } of VITEST_MAJORS) {
     let companion;
     let dryRun;
     let nextId = 1;
-    const request = (message) => companion.request({ v: 1, id: nextId++, ...message });
+    const request = (message) => companion.request({ id: nextId++, ...message });
     const hitsOf = (file) => dryRun.hits[`${file}::a`] ?? [];
 
     before(async () => {

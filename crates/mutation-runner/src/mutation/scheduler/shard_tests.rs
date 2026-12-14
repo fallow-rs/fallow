@@ -247,6 +247,7 @@ fn fail_b(dry: &mut DryRunResult) {
 
 fn global_error(dry: &mut DryRunResult) {
     dry.unhandled_errors.push(UnhandledError {
+        origin: Some(crate::mutation::protocol::ErrorOrigin::Unhandled),
         file: None,
         message: "EADDRINUSE: port 4000".to_owned(),
     });

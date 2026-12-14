@@ -26,6 +26,7 @@ fn error_kill(run: &RunRequest, killer: &str, duration_ms: f64) -> Response {
         })
         .collect();
     Response::Run(RunResult {
+        switch_visit: None,
         mutant_id: run.mutant_id.clone(),
         status: RunStatus::Killed,
         killed_by: Some(killer.to_owned()),

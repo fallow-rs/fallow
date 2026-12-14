@@ -22,7 +22,7 @@ use fallow_output::MutantStatus;
 use rustc_hash::FxHashSet;
 
 use super::super::protocol::{Request, Response, RunRequest, RunResult, RunWorkerMode, TestStatus};
-use super::classification::{is_load_kill, kill_kind};
+use super::classification::AttemptEvidence;
 use super::{Attempt, Capabilities, Job, Worker, reserve, round_ms};
 
 /// The tests of `requested` that did not pass or fail in `result`, in the
@@ -91,21 +91,21 @@ impl Worker<'_> {
             attempt.unchecked_tests = true;
             return attempt;
         };
-        let Ok((status, killed_by)) = self.memo.modes.classified(job, rest, &result) else {
-            attempt.unchecked_tests = true;
+        let evidence = self.memo.modes.classified(job, rest, &result);
+        let AttemptEvidence::TestFailed { killer, kind } = evidence else {
+            attempt.unchecked_tests |= matches!(
+                evidence,
+                AttemptEvidence::Fault(_) | AttemptEvidence::HostFailure
+            );
             return attempt;
         };
-        if status != MutantStatus::Killed || is_load_kill(&result, status, killed_by.as_ref()) {
-            return attempt;
-        }
         let duration_ms = attempt
             .duration_ms
             .zip(round_ms(result.duration_ms))
             .map(|(first, rest)| first.saturating_add(rest));
-        let decided = Attempt::decided(status, killed_by, duration_ms);
+        let decided = Attempt::decided(MutantStatus::Killed, Some(killer), duration_ms);
         Attempt {
-            failure_kind: kill_kind(&result, status, decided.killed_by.as_deref())
-                .or(decided.failure_kind),
+            failure_kind: kind,
             dropped_tests: attempt.dropped_tests,
             isolated_after_pass: result.isolated_after_pass,
             ..decided
@@ -120,6 +120,7 @@ mod tests {
 
     fn loop_result(tests: Vec<RunTest>) -> RunResult {
         RunResult {
+            switch_visit: None,
             mutant_id: Some("m1".to_owned()),
             status: RunStatus::Timeout,
             killed_by: None,

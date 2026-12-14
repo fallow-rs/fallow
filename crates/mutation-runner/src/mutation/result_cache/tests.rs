@@ -533,6 +533,7 @@ fn outcome(results: &[(&str, MutantStatus, bool)], keys: &[(&str, &str)]) -> Sch
                 (
                     id.to_owned(),
                     MutantOutcome {
+                        clock_unconfirmed: false,
                         status,
                         prune_reason: None,
                         killing_tests: Vec::new(),

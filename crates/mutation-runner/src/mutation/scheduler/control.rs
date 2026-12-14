@@ -130,6 +130,9 @@ pub(super) fn control_outcome(
     result: &RunResult,
     timeout_ms: u64,
 ) -> ControlOutcome {
+    if result.status == RunStatus::HostFailure {
+        return ControlOutcome::Fault("The test worker failed during the control run.".to_owned());
+    }
     if result.status == RunStatus::Timeout {
         return ControlOutcome::TimedOut(format!("a test ran longer than {timeout_ms} ms"));
     }

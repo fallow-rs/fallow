@@ -17,7 +17,7 @@ const startProject = async ({ packageName, env, processEnv = {} }) => {
   const fixture = createFixtureProject({ packageName });
   const companion = startCompanion({ unsetEnv: VITEST_CLI_ENV, setEnv: processEnv });
   let nextId = 1;
-  const request = (message) => companion.request({ v: 1, id: nextId++, ...message });
+  const request = (message) => companion.request({ id: nextId++, ...message });
   const ready = await request({
     type: "init",
     root: fixture.root,

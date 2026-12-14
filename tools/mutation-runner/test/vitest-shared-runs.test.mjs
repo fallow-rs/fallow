@@ -36,7 +36,7 @@ const startProject = async (packageName, configPath, env = {}, options = {}) => 
   const fixture = createFixtureProject({ packageName, ...options });
   const companion = startCompanion();
   let nextId = 1;
-  const request = (message) => companion.request({ v: 1, id: nextId++, ...message });
+  const request = (message) => companion.request({ id: nextId++, ...message });
   const ready = await request({
     type: "init",
     root: fixture.root,
@@ -215,7 +215,6 @@ for (const { packageName, version } of VITEST_MAJORS) {
       // Without bail, each of the 4 waiting tests of b waits for the test
       // timeout, in each of the two rounds.
       const checked = await hang.companion.request({
-        v: 1,
         id: 9_001,
         type: "check_workers",
         test_ids: [HANG_A, ...HANG_B],
@@ -302,18 +301,23 @@ for (const { packageName, version } of VITEST_MAJORS) {
       );
     });
 
-    test("a mutant that ends the worker process does not break the next run", async () => {
+    test("a worker crash gives host evidence and does not break the next run", async () => {
       const mode = await reuse.check([MEMO, EXIT]);
       assert.equal(mode, "reused");
       const crashed = await reuse.run("m41", [MEMO, EXIT], { worker_mode: mode });
-      assert.equal(crashed.status, "killed", JSON.stringify(crashed));
+      assert.equal(crashed.status, "host_failure", JSON.stringify(crashed));
+      assert.equal(crashed.unhandled_errors[0].origin, "host");
       const next = await reuse.run("m9", [MEMO, EXIT], { worker_mode: mode });
       assert.equal(next.status, "survived", JSON.stringify(next));
     });
 
+    test("a deliberate process.exit in a test kills the mutant", async () => {
+      const exited = await reuse.run("m42", [EXIT]);
+      assert.equal(exited.status, "killed", JSON.stringify(exited));
+    });
+
     test("a check request with an unknown test is a bad request", async () => {
       const checked = await shared.companion.request({
-        v: 1,
         id: 9_999,
         type: "check_workers",
         test_ids: ["shared/none.test.ts::missing"],

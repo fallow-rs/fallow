@@ -3,11 +3,9 @@
 
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
-use fallow_output::MutantStatus;
-
 use super::super::protocol::{RunResult, RunWorkerMode};
 use super::Job;
-use super::classification::classify;
+use super::classification::{AttemptEvidence, classify};
 
 /// The mutant runs of one worker mode and the sum of their run times.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -89,7 +87,7 @@ impl WorkerModeTally {
         job: &Job,
         tests: &[String],
         result: &RunResult,
-    ) -> Result<(MutantStatus, Option<String>), String> {
+    ) -> AttemptEvidence {
         self.record(result.worker_mode, result.duration_ms);
         classify(job, tests, result)
     }

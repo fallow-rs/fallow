@@ -78,7 +78,9 @@ fn a_status_other_than_timeout_has_no_cause() {
     assert_eq!(cause(&outcome, "m1"), None);
 }
 
-fn open_real_cache(dir: &std::path::Path) -> Arc<crate::mutation::result_cache::ResultCache> {
+pub(super) fn open_real_cache(
+    dir: &std::path::Path,
+) -> Arc<crate::mutation::result_cache::ResultCache> {
     Arc::new(crate::mutation::result_cache::ResultCache::open(
         &dir.join(".fallow/mutation"),
         dir,

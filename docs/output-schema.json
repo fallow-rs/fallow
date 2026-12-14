@@ -35839,7 +35839,7 @@
             "string",
             "null"
           ],
-          "description": "Why a `pending` mutant has no final status, kebab-case.\n`sampled-out`: the `--mutants-per-line` limit left the mutant out of\nthe plan. `mutant-time-cap`: the measured test time of the mutant\nreached `--mutant-time-cap` before each covering test ran, and the\ntests that ran did not kill the mutant; `tests_run`,\n`estimated_test_ms`, `time_cap_ms` and `duration_ms` give the cost. A\nmutant that the mutant limit or the time budget left out has no\nreason."
+          "description": "Why a `pending` mutant has no final status, kebab-case.\n`clock-unconfirmed` means the watchdog stopped both attempts and the\ncontrol run did not pass or could not start.\n`sampled-out`: the `--mutants-per-line` limit left the mutant out of\nthe plan. `mutant-time-cap`: the measured test time of the mutant\nreached `--mutant-time-cap` before each covering test ran, and the\ntests that ran did not kill the mutant; `tests_run`,\n`estimated_test_ms`, `time_cap_ms` and `duration_ms` give the cost. A\nmutant that the mutant limit or the time budget left out has no\nreason."
         },
         "tests_run": {
           "type": [
@@ -35985,7 +35985,7 @@
               "type": "null"
             }
           ],
-          "description": "How the deciding run of a `killed` mutant detected it: `assertion`\nfor a failed assertion, `error` for a thrown error that is not an\nassertion (also outside each test, for example at module load), and\n`timeout` for a test past its time limit. A kill by an error can come\nfrom a crash of the changed code and not from a check of its result.\nAbsent for each other status, for a `cached` or `resumed` result, and\nwhen the runner did not state the kind. A `carried` result keeps the\nkind of the earlier report."
+          "description": "How the deciding run detected a killed mutant. A failed assertion\ngives `assertion`. Other exceptions, including module load errors,\ngive `error`. A test past its time limit gives `timeout`. Two worker\nfailures with a passing control give `crash`.\nAbsent for each other status, for a `cached` or `resumed` result, and\nwhen the runner did not state the kind. A `carried` result keeps the\nkind of the earlier report."
         },
         "cause": {
           "anyOf": [
@@ -37110,6 +37110,11 @@
           "type": "string",
           "const": "error",
           "description": "A test or the module load threw an error that is not an assertion."
+        },
+        {
+          "type": "string",
+          "const": "crash",
+          "description": "The worker failed twice with the mutant and passed without it."
         },
         {
           "type": "string",

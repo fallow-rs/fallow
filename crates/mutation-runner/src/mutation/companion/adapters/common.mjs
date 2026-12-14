@@ -388,15 +388,16 @@ const failureStatus = (failure) => (failure.failure_kind === "timeout" ? "timeou
 /**
  * Gives the status of a run. A failed test decides the status first. A runner
  * fault (such as a test process ended by a signal) is a `runtime_error`, never
- * a kill or a survivor. An error outside a test fails the run, so the mutant
- * is detected. Zero executed tests, or fewer than requested with no failure,
+ * a kill or a survivor. A worker failure takes precedence over a module or
+ * unhandled error. Zero executed tests, or fewer than requested with no failure,
  * is a fault of the run and never evidence that the mutant survived.
  */
 const runStatus = (tests, errors, requestedCount, runtimeError) => {
   const firstFailure = tests.find((test) => test.status === "fail");
   if (firstFailure !== undefined) return failureStatus(firstFailure);
   if (runtimeError) return "runtime_error";
-  if (errors.length > 0) return "killed";
+  if (errors.some(({ origin }) => origin === "host")) return "host_failure";
+  if (errors.some(({ origin }) => origin === "module" || origin === "unhandled")) return "killed";
   return tests.length === requestedCount ? "survived" : "runtime_error";
 };
 
@@ -415,6 +416,7 @@ export const runResult = ({
   durationMs,
   loopTimeout = false,
   runtimeError = false,
+  switchVisit = "unknown",
   isolatedAfterPass = false,
 }) => {
   const status = runStatus(tests, errors, requestedCount, runtimeError);
@@ -422,6 +424,7 @@ export const runResult = ({
     ...(loopTimeout && status === "timeout" ? { loop_timeout: true } : {}),
     ...(isolatedAfterPass ? { isolated_after_pass: true } : {}),
     mutant_id: mutantId,
+    switch_visit: switchVisit,
     status,
     // With no failing test, a kill comes from an error outside a test, so
     // no test is the killer.

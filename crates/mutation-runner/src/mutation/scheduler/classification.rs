@@ -1,6 +1,72 @@
 //! Classification and exact matrix evidence for companion results.
 
+use super::super::protocol::{ErrorOrigin, SwitchVisit, UnhandledError};
 use super::*;
+
+#[derive(Debug)]
+pub(super) enum AttemptEvidence {
+    TestFailed {
+        killer: String,
+        kind: Option<MutantFailureKind>,
+    },
+    LoadError,
+    AllPassed {
+        switch: SwitchVisit,
+    },
+    LoopTimeout,
+    ClockTimeout {
+        answered: bool,
+    },
+    HostFailure,
+    Fault(String),
+}
+
+pub(super) fn host_error(error: &UnhandledError) -> bool {
+    if let Some(origin) = &error.origin {
+        return *origin == ErrorOrigin::Host;
+    }
+    let message = error.message.to_ascii_lowercase();
+    [
+        "[birpc] timeout on calling",
+        "[birpc] rpc is closed",
+        "[vitest-pool]",
+        "[vitest-pool-runner]",
+        "worker exited",
+        "channel closed",
+        "channel is closed",
+        "closed channel",
+        "worker out of memory",
+        "worker terminated due to reaching memory limit",
+        "err_worker_out_of_memory",
+        "err_ipc_channel_closed",
+        "err_worker_not_running",
+    ]
+    .iter()
+    .any(|prefix| message.starts_with(prefix))
+        || (message
+            .strip_prefix("[vitest] ")
+            .unwrap_or(&message)
+            .starts_with("rpc timeout")
+            && message.contains("worker"))
+}
+
+fn outside_test(errors: &[UnhandledError]) -> AttemptEvidence {
+    if errors.iter().any(host_error) {
+        AttemptEvidence::HostFailure
+    } else if errors.iter().any(|error| {
+        matches!(
+            error.origin,
+            Some(ErrorOrigin::Module | ErrorOrigin::Unhandled)
+        )
+    }) {
+        AttemptEvidence::LoadError
+    } else {
+        AttemptEvidence::Fault(
+            "the run result is `killed` with no failed test and no error of known origin"
+                .to_owned(),
+        )
+    }
+}
 
 /// Formats the reason for a companion `runtime_error`, keeping the first
 /// non-empty line of its first unhandled error when present.
@@ -16,16 +82,16 @@ pub(super) fn runtime_error_reason(result: &RunResult) -> String {
     )
 }
 
-/// Maps a `run_result` to a status with the fail-closed rules 5 and 6.
-/// `tests` are the test ids of the request: the covering tests of `job`
-/// without the tests that a restarted companion dropped.
-///
-/// An `Err` is a runtime error with its reason.
-pub(super) fn classify(
+/// Validate the reported evidence against the request before the scheduler uses it.
+pub(super) fn classify(job: &Job, tests: &[String], result: &RunResult) -> AttemptEvidence {
+    checked_evidence(job, tests, result).unwrap_or_else(AttemptEvidence::Fault)
+}
+
+fn checked_evidence(
     job: &Job,
     tests: &[String],
     result: &RunResult,
-) -> Result<(MutantStatus, Option<String>), String> {
+) -> Result<AttemptEvidence, String> {
     if result.mutant_id.as_deref() != Some(job.id.as_str()) {
         return Err(format!(
             "the run result names mutant `{}`, expected `{}`",
@@ -37,15 +103,20 @@ pub(super) fn classify(
     match result.status {
         RunStatus::Killed => match &result.killed_by {
             Some(test) if requested.contains(test.as_str()) => {
-                Ok((MutantStatus::Killed, Some(test.clone())))
+                let kind = kill_kind(result, MutantStatus::Killed, Some(test));
+                Ok(AttemptEvidence::TestFailed {
+                    killer: test.clone(),
+                    kind,
+                })
             }
             Some(test) => Err(format!(
                 "the run result names killer `{test}`, which was not requested"
             )),
-            None if !result.unhandled_errors.is_empty() => Ok((MutantStatus::Killed, None)),
-            None => Err("the run result is `killed` with no failed test and no error".to_owned()),
+            None => Ok(outside_test(&result.unhandled_errors)),
         },
-        RunStatus::Timeout => Ok((MutantStatus::Timeout, None)),
+        RunStatus::HostFailure => Ok(AttemptEvidence::HostFailure),
+        RunStatus::Timeout if result.loop_timeout => Ok(AttemptEvidence::LoopTimeout),
+        RunStatus::Timeout => Ok(AttemptEvidence::ClockTimeout { answered: true }),
         RunStatus::RuntimeError => Err(runtime_error_reason(result)),
         RunStatus::Survived => {
             if result.tests_executed == 0 {
@@ -75,30 +146,11 @@ pub(super) fn classify(
                     "the run result is `survived` but a requested test did not pass".to_owned(),
                 );
             }
-            Ok((MutantStatus::Survived, None))
+            Ok(AttemptEvidence::AllPassed {
+                switch: result.switch_visit.unwrap_or(SwitchVisit::Unknown),
+            })
         }
     }
-}
-
-/// How a `killed` run detected the mutant: the failure kind of the killing
-/// test, or `error` for a kill by an error outside each test.
-pub(super) fn kill_kind(
-    result: &RunResult,
-    status: MutantStatus,
-    killed_by: Option<&str>,
-) -> Option<MutantFailureKind> {
-    if status != MutantStatus::Killed {
-        return None;
-    }
-    let Some(killer) = killed_by else {
-        return Some(MutantFailureKind::Error);
-    };
-    result
-        .tests
-        .iter()
-        .find(|test| test.test_id == killer)
-        .and_then(|test| test.failure_kind.as_deref())
-        .and_then(MutantFailureKind::from_wire)
 }
 
 /// The evidence of one run, for the attempt history of a retried mutant.
@@ -169,13 +221,23 @@ pub(super) fn matrix_evidence(tests: &[String], result: &RunResult) -> (Vec<Stri
     (killers, complete)
 }
 
-/// True for a kill with no executed test: an error outside each test is the
-/// only evidence. A mutant that throws at module load gives this result, and
-/// so does a run path that executes no test at all.
-pub(super) fn is_load_kill(
+/// How a `killed` run detected the mutant: the failure kind of the killing
+/// test, or `error` for a kill by an error outside each test.
+pub(super) fn kill_kind(
     result: &RunResult,
     status: MutantStatus,
-    killed_by: Option<&String>,
-) -> bool {
-    status == MutantStatus::Killed && killed_by.is_none() && result.tests_executed == 0
+    killed_by: Option<&str>,
+) -> Option<MutantFailureKind> {
+    if status != MutantStatus::Killed {
+        return None;
+    }
+    let Some(killer) = killed_by else {
+        return Some(MutantFailureKind::Error);
+    };
+    result
+        .tests
+        .iter()
+        .find(|test| test.test_id == killer)
+        .and_then(|test| test.failure_kind.as_deref())
+        .and_then(MutantFailureKind::from_wire)
 }

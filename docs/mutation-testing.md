@@ -1426,8 +1426,7 @@ exception (see [Timeouts](#timeouts)).
 - The retry of a `timeout` waits twice as long, and it doubles
   `loop_budget_ms`. Host load often lasts into the retry, and a real
   infinite loop still times out.
-- The watchdog stops the companion, so no control run measures the host
-  after a watchdog timeout. Before the retry of such a timeout, the retry
+- The watchdog stops the companion. Before the retry, the retry
   companion runs the same tests with no active mutant (issue #5561). This
   control run can wait up to 8 times the doubled watchdog wait, but not past
   the `--time-budget` deadline. Its tests passed in the dry run, so it does
@@ -1445,9 +1444,18 @@ exception (see [Timeouts](#timeouts)).
     and keeps the doubled window.
   - The retry of a watchdog timeout runs as one job, also when the runner
     can split it over idle workers.
-  - A real hang on a quiet host costs one more control run. On a loaded
-    host, the retry window of a hang grows with the load, at most to 8 times
-    the doubled window.
+  - If the retry also gives no result, Fallow runs the same tests without
+    the mutant. A pass confirms the timeout. If the control fails or cannot
+    run, the mutant stays `pending` with `pending_reason` set to
+    `clock-unconfirmed`. It does not enter the score or the cache.
+- A worker failure gets one retry in an isolated worker. A test failure
+  takes precedence over a worker failure. If the worker fails again,
+  Fallow runs the tests without the mutant. If they pass, the mutant is
+  `killed` with `failure_kind` set to `crash`. This kill counts in the
+  score. Fallow excludes it from the result cache and the journal.
+  If the control fails or cannot run, the mutant gets `runtime_error`
+  with code `runner-host-failure`. The run is partial. This error alone
+  does not change the exit code.
 - An assertion `killed` result gets no retry. In repeated runs under host
   load, assertion kills stayed stable, and a retry of every kill doubles the
   run time. Under recent host load or timeouts (or after a slow run), a
@@ -1522,7 +1530,7 @@ exception (see [Timeouts](#timeouts)).
 - A retried mutant result has an `attempts` array: the first run, then the
   retry. Each entry has the `status` and the `duration_ms` of that run
   alone. A `killed` entry has `killed_by` and a `failure_kind`
-  (`assertion`, `error` or `timeout`). A `timeout` entry has the
+  (`assertion`, `error`, `crash` or `timeout`). A `timeout` entry has the
   `failure_kind` `timeout`. A `runtime_error` entry has a `detail` with the
   first line of the reason. An entry has `watchdog: true` when the
   watchdog stopped that run before the runner gave a result. A test
@@ -1531,9 +1539,7 @@ exception (see [Timeouts](#timeouts)).
   comparison uses the field.
 - When the watchdog stopped a `timeout` mutant in each run, also in the
   retry with the doubled or measured window, the human output gives a `Watchdog:` line
-  with the count. A hang or high host load can cause this, and the run
-  cannot tell them apart. Run the mutants again with a lower
-  `--concurrency`, or on a host with less load, to confirm them. `timeout`
+  with the count. The control passed without the mutant. `timeout`
   and `killed` both count as detected, so the score does not change
   (issue #5561).
 - A real infinite loop through instrumented code gets no retry when its
@@ -5035,8 +5041,8 @@ changes a status, the score or the exit code.
   code. A mutant that changes the state of a later evaluation can behave
   differently in a mutant run, so a cause is a hint, not a proof.
 
-Each `killed` mutant also has `failure_kind`: `assertion`, `error` or
-`timeout`, from the run that decided its status. A kill by `error` (a
+The deciding run gives a killed mutant its `failure_kind`. The values
+are `assertion`, `error`, `crash` and `timeout`. A kill by `error` (a
 thrown error that is not an assertion, also at module load) can come from a
 crash of the changed code and not from a check of its result.
 `summary.killed_by_error` counts these mutants. They still count as killed

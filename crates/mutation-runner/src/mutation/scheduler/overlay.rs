@@ -1193,16 +1193,22 @@ fn run_attempt(
 /// True when any `unhandled_errors` entry indicates a runner/worker fault
 /// rather than a file-attributed module-load failure.
 fn has_runner_fault(errors: &[super::super::protocol::UnhandledError]) -> bool {
-    errors
-        .iter()
-        .any(|error| error.file.is_none() || is_runner_signal_error(&error.message))
+    errors.iter().any(|error| {
+        super::classification::host_error(error)
+            || error.file.is_none()
+            || is_runner_signal_error(&error.message)
+    })
+}
+
+fn run_has_host_failure(run: &RunResult) -> bool {
+    run.status == RunStatus::HostFailure || has_runner_fault(&run.unhandled_errors)
 }
 
 /// Classifies an adopted `run` result (with `mutant_id: None`, `bail: true`)
 /// against the expected covering tests. Runner faults take precedence over
 /// test failures so an unattributed worker crash never becomes a cached kill.
 fn classify_adopted_run(job: &OverlayJob<'_>, run: &RunResult) -> AttemptOutcome {
-    if has_runner_fault(&run.unhandled_errors) {
+    if run_has_host_failure(run) {
         return AttemptOutcome::RuntimeError(overlay_issue(
             &job.overlay.mutant_id,
             "overlay test worker failed outside a test",

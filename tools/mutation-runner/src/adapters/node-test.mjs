@@ -301,12 +301,18 @@ const otherResultKind = (type, data) => {
 const resultKind = (type, data) =>
   isFileResult(data) ? fileResultKind(data) : otherResultKind(type, data);
 
+const classifyHostError = (error) => (isSignal(error) ? "host" : "unhandled");
+
 const recordFileSignal = (state, data) => {
   if (state.signalled) return;
   const error = errorOf(data);
   if (!isFileResult(data) || isNodeTimeout(error) || !isSignal(error)) return;
   state.signalled = true;
-  state.errors.unshift({ message: signalMessage(data, state.stderr), file: state.file });
+  state.errors.unshift({
+    origin: classifyHostError(error),
+    message: signalMessage(data, state.stderr),
+    file: state.file,
+  });
 };
 
 const RESULT_ACTIONS = {
@@ -318,7 +324,11 @@ const RESULT_ACTIONS = {
   },
   outside: (state, type, data) => {
     if (type === "test:fail") {
-      state.errors.push({ message: failureMessage(data, state.stderr), file: state.file });
+      state.errors.push({
+        origin: classifyHostError(errorOf(data)),
+        message: failureMessage(data, state.stderr),
+        file: state.file,
+      });
     }
   },
   suite: () => {},

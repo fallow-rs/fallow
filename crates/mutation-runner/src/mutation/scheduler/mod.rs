@@ -33,6 +33,7 @@ mod dry_facts;
 mod dry_phase;
 mod dry_store;
 mod error_kill;
+mod evidence;
 mod isolated_kill;
 mod issues;
 mod jobs;
@@ -59,7 +60,7 @@ pub mod targets;
 mod window;
 mod worker_checks;
 use adopt::{Proven, TestIndex};
-use classification::{attempt_record, is_load_kill};
+use classification::attempt_record;
 use dry_facts::{DryRunFacts, covering_tests, read_dry_run, record_dry_run, reported_duplicates};
 use dry_phase::{WarmLink, checked_jobs, holds, no_coverage_for_all, read_dry_phase, shutdown_all};
 pub use dry_store::StoredTest;
@@ -203,6 +204,8 @@ pub struct ScheduleConfig {
 /// The result of one mutant.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MutantOutcome {
+    /// Both watchdogs stopped the mutant and the control did not pass.
+    pub clock_unconfirmed: bool,
     pub status: MutantStatus,
     /// The `prune_reason` when `status` is `Pruned` (`no-target-coverage` or
     /// `ignored-static`). `None` for other statuses.
@@ -237,6 +240,7 @@ pub struct MutantOutcome {
 impl MutantOutcome {
     fn no_coverage() -> Self {
         Self {
+            clock_unconfirmed: false,
             status: MutantStatus::NoCoverage,
             prune_reason: None,
             killed_by: None,
@@ -568,7 +572,7 @@ struct Attempt {
     duration_ms: Option<u64>,
     /// How the run detected the mutant, when the runner states it.
     failure_kind: Option<MutantFailureKind>,
-    issue: Option<ScheduleIssue>,
+    issue: Option<Box<ScheduleIssue>>,
     /// The covering tests that the companion left out, because they did not
     /// pass in its dry run or in a control run.
     dropped_tests: Vec<String>,
@@ -579,6 +583,8 @@ struct Attempt {
     /// retry can then tell host load from a hang, so no load check settles
     /// the timeout (issue #5528).
     no_result: bool,
+    /// The failed worker run before an isolated retry.
+    host_retry: Option<Box<MutantAttempt>>,
     /// What stopped a `timeout` run. `None` for each other status.
     timeout_cause: Option<MutantTimeoutCause>,
     /// True when a load-era non-assertion error kill passed its control check
@@ -719,8 +725,12 @@ impl<'a> Worker<'a> {
                 worker_checks::ModeStep::Restart => continue,
             };
             let taken = self.taken_of(&tests);
-            let (mut attempt, load_kill, mut has_error_killer, loop_rest) =
-                self.dispatch_run(job, &tests, bail, worker_mode);
+            let evidence::Dispatch {
+                mut attempt,
+                load_kill,
+                mut has_error_killer,
+                loop_rest,
+            } = self.dispatch_run(job, &tests, bail, worker_mode, caps)?;
             attempt.kill_matrix_complete &= dropped_tests.is_empty();
             attempt.dropped_tests = dropped_tests;
             let attempt =
@@ -728,6 +738,9 @@ impl<'a> Worker<'a> {
             has_error_killer |= attempt.failure_kind == Some(MutantFailureKind::Error);
             if job.static_mutant && !caps.fresh_modules_per_run && self.link.is_some() {
                 self.reload();
+            }
+            if attempt.needs_exact_control(job) {
+                return Ok(attempt);
             }
             let attempt = match self.prove_taken(job, &tests, caps, attempt, &taken)? {
                 Proven::Kept(attempt) => attempt,
@@ -749,74 +762,6 @@ impl<'a> Worker<'a> {
                 }
             }
         }
-    }
-
-    /// Sends one `run` request for `job` on the current companion and
-    /// classifies its response.
-    fn dispatch_run(
-        &mut self,
-        job: &Job,
-        tests: &[String],
-        bail: bool,
-        worker_mode: Option<super::protocol::RunWorkerMode>,
-    ) -> (Attempt, bool, bool, Vec<String>) {
-        let request = Request::Run(RunRequest {
-            mutant_id: Some(job.id.clone()),
-            test_ids: tests.to_vec(),
-            timeout_ms: job.timeout_ms,
-            loop_budget_ms: Some(job.loop_budget_ms),
-            bail,
-            worker_mode,
-            isolate_passing_batches: job.isolate_passing_batches,
-        });
-        let watchdog = Duration::from_millis(job.watchdog_ms());
-        let Some(link) = self.link.as_mut() else {
-            return (
-                Attempt::runtime_error(job, "the companion is gone".to_owned(), None),
-                false,
-                false,
-                Vec::new(),
-            );
-        };
-        let mut load_kill = false;
-        let mut has_error_killer = false;
-        let mut loop_rest = Vec::new();
-        let attempt = match link.request(&request, watchdog) {
-            Ok(Response::Run(result)) => match self.memo.modes.classified(job, tests, &result) {
-                Ok((status, killed_by)) => {
-                    load_kill = is_load_kill(&result, status, killed_by.as_ref());
-                    if bail && status == MutantStatus::Timeout {
-                        loop_rest = loop_rest::unrun_after_loop(tests, &result);
-                    }
-                    let attempt = Attempt::of_run(job, tests, &result, (status, killed_by), bail);
-                    has_error_killer = error_kill::has_error_killer(&result, &attempt, bail);
-                    self.note_slow_run(job, &attempt);
-                    attempt
-                }
-                Err(reason) => {
-                    self.reset();
-                    Attempt::runtime_error(job, reason, None)
-                }
-            },
-            Ok(_) => {
-                self.reset();
-                Attempt::runtime_error(job, "run gave no run_result".to_owned(), None)
-            }
-            Err(LinkFault::Timeout) => {
-                self.memo.load.note(self.config.clock.now());
-                self.reset();
-                Attempt {
-                    no_result: true,
-                    ..Attempt::decided(MutantStatus::Timeout, None, Some(job.watchdog_ms()))
-                }
-            }
-            Err(fault) => {
-                let tail = fault.stderr_tail().map(str::to_owned);
-                self.reset();
-                Attempt::runtime_error(job, fault.to_string(), tail)
-            }
-        };
-        (attempt, load_kill, has_error_killer, loop_rest)
     }
 
     /// The attempt of a job with no covering test left in the companion:
@@ -1461,8 +1406,14 @@ fn record(
     job: Job,
     attempt: Attempt,
 ) {
+    let can_store = attempt.can_store(&job);
+    let attempts = if attempt.host_retry.is_some() {
+        attempt.records().collect()
+    } else {
+        Vec::new()
+    };
     if let Some(issue) = attempt.issue {
-        outcome.issues.push(issue);
+        outcome.issues.push(*issue);
     }
     if let Some(facts) = attempt.capped {
         outcome.capped.insert(job.id.clone(), *facts);
@@ -1491,7 +1442,7 @@ fn record(
     };
     covering_tests.sort_unstable();
     match job.cache_key {
-        Some(key) if !partial_result => {
+        Some(key) if !partial_result && can_store => {
             outcome.cache_keys.insert(job.id.clone(), key);
         }
         _ => {
@@ -1501,6 +1452,7 @@ fn record(
     outcome.results.insert(
         job.id,
         MutantOutcome {
+            clock_unconfirmed: attempt.status == MutantStatus::Pending && attempt.no_result,
             failure_kind: attempt
                 .failure_kind
                 .filter(|_| attempt.status == MutantStatus::Killed),
@@ -1512,8 +1464,8 @@ fn record(
             covering_tests,
             static_mutant: job.static_mutant,
             duration_ms: attempt.duration_ms,
-            retried: false,
-            attempts: Vec::new(),
+            retried: !attempts.is_empty(),
+            attempts,
             cached: false,
             resumed: false,
             timeout_cause: attempt
@@ -1633,7 +1585,7 @@ fn record_first_runs(
     facts: &DryRunFacts,
     memo: &ControlMemo,
     attempts: Vec<(Job, Attempt)>,
-) -> (Vec<Job>, FxHashMap<String, MutantAttempt>) {
+) -> (Vec<Job>, FxHashMap<String, Vec<MutantAttempt>>) {
     let mut suspects = Vec::new();
     let mut first_runs = FxHashMap::default();
     for (job, attempt) in attempts {
@@ -1658,7 +1610,7 @@ fn record_first_runs(
             suspect.cache_key = None;
         }
         if let Some(suspect) = suspect {
-            first_runs.insert(job.id.clone(), attempt_record(&attempt));
+            first_runs.insert(job.id.clone(), attempt.records().collect());
             suspects.push(suspect);
         }
         record(outcome.workers, outcome, facts, memo, job, attempt);
@@ -1676,6 +1628,10 @@ fn record_first_runs(
 /// changed the status, and on a large project each one cost as much as the
 /// first run. A dropped test keeps the retry: a new companion can run it.
 fn retry_of(target_full: bool, job: &Job, attempt: &Attempt) -> Retry {
+    if attempt.host_retry.is_some() && !attempt.no_result && attempt.status != MutantStatus::Killed
+    {
+        return Retry::None;
+    }
     match attempt.status {
         MutantStatus::Survived if job.static_mutant && attempt.dropped_tests.is_empty() => {
             Retry::None

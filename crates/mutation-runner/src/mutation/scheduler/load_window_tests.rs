@@ -70,7 +70,7 @@ fn a_control_run_with_no_result_keeps_the_doubled_retry_of_a_watchdog_timeout() 
         }
     });
     let outcome = run_schedule(&spawner, &plan(&["m1"]), &config(1)).expect("run");
-    assert_eq!(status(&outcome, "m1"), MutantStatus::Timeout);
+    assert_eq!(status(&outcome, "m1"), MutantStatus::Pending);
     let runs = spawner.runs();
     assert_eq!(runs[1].1.timeout_ms, 2 * runs[0].1.timeout_ms);
 }
@@ -144,7 +144,7 @@ fn a_control_run_with_an_absurd_duration_gives_the_widest_window() {
 }
 
 #[test]
-fn a_worker_whose_reload_restarts_the_companion_skips_the_control_run_after_the_first() {
+fn a_restart_skips_the_load_probe_but_keeps_both_final_controls() {
     let caps = Capabilities {
         hot_switch: false,
         ..VITEST_CAPS
@@ -166,7 +166,7 @@ fn a_worker_whose_reload_restarts_the_companion_skips_the_control_run_after_the_
     run_schedule(&spawner, &plan(&["m1", "m2"]), &config(1)).expect("run");
     // Each mutant run needs a new companion: the watchdog or a reload ends
     // the one before. The control run before the first retry adds one
-    // companion and shows that a reload restarts it. The second retry runs
-    // no control run, so it adds none.
-    assert_eq!(spawner.spawns.load(Ordering::SeqCst), 7);
+    // companion and shows that a reload restarts it. Each repeated
+    // watchdog stop needs a new companion for its final control.
+    assert_eq!(spawner.spawns.load(Ordering::SeqCst), 9);
 }

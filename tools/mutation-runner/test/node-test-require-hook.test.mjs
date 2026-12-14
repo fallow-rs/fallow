@@ -94,7 +94,7 @@ describe("node-test adapter with a require hook and an ESM-syntax test file", ()
   let project;
   let companion;
   let nextId = 1;
-  const request = (message) => companion.request({ v: 1, id: nextId++, ...message });
+  const request = (message) => companion.request({ id: nextId++, ...message });
 
   before(async () => {
     project = createRequireHookProject();

@@ -3,7 +3,7 @@
 use fallow_output::{MutantFailureKind, MutantStatus, MutantTimeoutCause};
 
 use super::super::protocol::RunResult;
-use super::classification::{kill_kind, matrix_evidence};
+use super::classification::matrix_evidence;
 use super::window::{round_ms, settles_loop_timeout};
 use super::{Attempt, Job, ScheduleIssue};
 
@@ -16,15 +16,16 @@ impl Attempt {
             kill_matrix_complete: false,
             duration_ms: None,
             failure_kind: None,
-            issue: Some(ScheduleIssue {
+            issue: Some(Box::new(ScheduleIssue {
                 code: "runtime-error",
                 message,
                 mutant_id: Some(job.id.clone()),
                 stderr_tail,
-            }),
+            })),
             dropped_tests: Vec::new(),
             settled: false,
             no_result: false,
+            host_retry: None,
             timeout_cause: None,
             error_kill_unconfirmed: false,
             synthetic_survivor: false,
@@ -48,6 +49,7 @@ impl Attempt {
             dropped_tests,
             settled: true,
             no_result: false,
+            host_retry: None,
             timeout_cause: None,
             error_kill_unconfirmed: false,
             synthetic_survivor: false,
@@ -80,6 +82,7 @@ impl Attempt {
             dropped_tests: Vec::new(),
             settled: false,
             no_result: false,
+            host_retry: None,
             timeout_cause,
             error_kill_unconfirmed: false,
             synthetic_survivor: false,
@@ -89,18 +92,38 @@ impl Attempt {
         }
     }
 
-    /// The attempt of a run of `tests` that the companion classified as
-    /// `status` with `killed_by`. Without `bail`, the attempt keeps each
-    /// killing test. A loop timeout of a short job is settled.
+    /// The control for these results must use the exact test set of the attempt.
+    pub(super) fn needs_exact_control(&self, job: &Job) -> bool {
+        (job.watchdog_retry && self.no_result)
+            || self.failure_kind == Some(MutantFailureKind::Crash)
+    }
+
+    pub(super) fn records(&self) -> impl Iterator<Item = fallow_output::MutantAttempt> {
+        self.host_retry
+            .as_deref()
+            .cloned()
+            .into_iter()
+            .chain(std::iter::once(super::attempt_record(self)))
+    }
+
+    /// The isolated retry only ran the original request. A wider confirmation
+    /// set would need a separate run before the survivor can enter the cache.
+    pub(super) fn can_store(&self, job: &Job) -> bool {
+        self.failure_kind != Some(MutantFailureKind::Crash)
+            && !(self.status == MutantStatus::Survived
+                && self.host_retry.is_some()
+                && job.confirmation.is_some())
+    }
+
+    /// Add timing and matrix evidence from the companion to the decision.
     pub(super) fn of_run(
         job: &Job,
         tests: &[String],
         result: &RunResult,
-        (status, killed_by): (MutantStatus, Option<String>),
+        mut decided: Self,
         bail: bool,
     ) -> Self {
-        let kind = kill_kind(result, status, killed_by.as_deref());
-        let decided = Self::decided(status, killed_by, round_ms(result.duration_ms));
+        decided.duration_ms = round_ms(result.duration_ms);
         let (killing_tests, kill_matrix_complete) = if bail {
             (Vec::new(), false)
         } else {
@@ -112,7 +135,6 @@ impl Attempt {
             // tests unrun, so results for its subset never complete the kill
             // matrix (#6147).
             kill_matrix_complete: kill_matrix_complete && !job.partial_stages,
-            failure_kind: kind.or(decided.failure_kind),
             // A runtime with no thread CPU clock checks the loop budget on
             // the wall clock and sends no `loop_timeout`.
             timeout_cause: decided.timeout_cause.map(|cause| {
@@ -123,10 +145,11 @@ impl Attempt {
                 }
             }),
             isolated_after_pass: result.isolated_after_pass,
-            settled: status == MutantStatus::Timeout
-                && result.loop_timeout
-                && job.loop_settles
-                && settles_loop_timeout(job.loop_budget_ms),
+            settled: decided.settled
+                || decided.status == MutantStatus::Timeout
+                    && result.loop_timeout
+                    && job.loop_settles
+                    && settles_loop_timeout(job.loop_budget_ms),
             ..decided
         }
     }

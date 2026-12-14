@@ -71,7 +71,7 @@ describe("bun-test adapter in a workspace with a package bunfig.toml", { skip },
   let project;
   let companion;
   let nextId = 1;
-  const request = (message) => companion.request({ v: 1, id: nextId++, ...message });
+  const request = (message) => companion.request({ id: nextId++, ...message });
 
   before(() => {
     project = createWorkspace();

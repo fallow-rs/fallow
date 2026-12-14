@@ -452,11 +452,33 @@ const withCacheOptions = (test, options) => ({
 const relativeTestFile = (root, path) =>
   typeof path === "string" ? toPosix(relative(realPath(root), realPath(path))) : null;
 
+const HOST_ERRORS = new Set([
+  "WorkerError",
+  "WorkerExitedError",
+  "WorkerOutOfMemoryError",
+  "ERR_WORKER_OUT_OF_MEMORY",
+  "ERR_IPC_CHANNEL_CLOSED",
+  "ERR_WORKER_NOT_RUNNING",
+]);
+
+const classifyHostError = (error) => {
+  if (HOST_ERRORS.has(error?.name) || HOST_ERRORS.has(error?.code)) return true;
+  return /^(?:\[birpc\] (?:timeout on calling|rpc is closed)|\[vitest-pool(?:-runner)?\]|worker exited|channel (?:is )?closed|closed channel|worker out of memory|worker terminated due to reaching memory limit|(?:\[vitest\] )?rpc timeout.*worker)/iu.test(
+    errorMessage(error),
+  );
+};
+
+const runError = (error, file, origin) => ({
+  message: errorMessage(error),
+  file,
+  origin: classifyHostError(error) ? "host" : origin,
+});
+
 /** Lists the errors of a test module and of each suite in it. */
 const moduleErrors = (testModule, root) => {
   const file = relativeTestFile(root, testModule.moduleId);
   return [testModule, ...testModule.children.allSuites()].flatMap((owner) =>
-    owner.errors().map((error) => ({ message: errorMessage(error), file })),
+    owner.errors().map((error) => runError(error, file, "module")),
   );
 };
 
@@ -468,10 +490,9 @@ const moduleErrors = (testModule, root) => {
  */
 const runErrors = (result, root) => [
   ...result.testModules.flatMap((testModule) => moduleErrors(testModule, root)),
-  ...result.unhandledErrors.map((error) => ({
-    message: errorMessage(error),
-    file: relativeTestFile(root, error?.VITEST_TEST_PATH),
-  })),
+  ...result.unhandledErrors.map((error) =>
+    runError(error, relativeTestFile(root, error?.VITEST_TEST_PATH), "unhandled"),
+  ),
 ];
 
 const resolveConfigPath = (init) => {

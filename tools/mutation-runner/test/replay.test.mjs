@@ -221,7 +221,7 @@ const startProject = async (options, setEnv = {}) => {
   // The companion leads its own process group, as the API starts it on Unix.
   const companion = startCompanion({ detached: process.platform !== "win32", setEnv });
   let nextId = 1;
-  const request = (message) => companion.request({ v: 1, id: nextId++, ...message });
+  const request = (message) => companion.request({ id: nextId++, ...message });
   const ready = await request({
     type: "init",
     root: project.root,
