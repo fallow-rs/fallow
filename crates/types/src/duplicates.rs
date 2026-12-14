@@ -615,9 +615,11 @@ pub struct DefaultIgnoreSkips {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct DuplicationReport {
-    /// All detected clone groups. Each group contains 2+ instances of identical
-    /// or near-identical code.
+    /// Type-1 and Type-2 groups used for duplication statistics.
     pub clone_groups: Vec<CloneGroup>,
+    /// Advisory Type-3 matches, outside the duplication gates and statistics.
+    #[serde(default)]
+    pub near_clone_groups: Vec<CloneGroup>,
     /// Clone families: groups of clone groups sharing the same file set,
     /// indicating systematic duplication patterns.
     pub clone_families: Vec<CloneFamily>,
@@ -651,12 +653,19 @@ pub struct RangeMarkerFinding {
 }
 
 impl DuplicationReport {
+    /// Apply a report scope to both counted and advisory groups.
+    pub fn retain_groups(&mut self, keep: impl Fn(&CloneGroup) -> bool) {
+        self.clone_groups.retain(&keep);
+        self.near_clone_groups.retain(keep);
+    }
+
     /// Sort all result arrays for deterministic output ordering.
     ///
     /// Clone groups use spread-aware priority order, instances use file path and
     /// line order, and clone families use their file set.
     pub fn sort(&mut self) {
         sort_clone_groups_in_report_order(&mut self.clone_groups);
+        sort_clone_groups_in_report_order(&mut self.near_clone_groups);
         for family in &mut self.clone_families {
             sort_clone_groups_in_report_order(&mut family.groups);
         }
@@ -724,7 +733,11 @@ impl DuplicationReport {
     /// all derived before serialization, so removing the text only shrinks the
     /// payload.
     pub fn strip_fragments(&mut self) {
-        for group in &mut self.clone_groups {
+        for group in self
+            .clone_groups
+            .iter_mut()
+            .chain(&mut self.near_clone_groups)
+        {
             group.strip_fragments();
         }
         for family in &mut self.clone_families {

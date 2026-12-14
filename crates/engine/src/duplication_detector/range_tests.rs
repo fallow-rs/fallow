@@ -429,7 +429,7 @@ fn near_instances_that_overlap_a_range_are_dropped() {
     let baseline = find_duplicates(dir.path(), &baseline_files, &config);
     assert!(
         baseline
-            .clone_groups
+            .near_clone_groups
             .iter()
             .any(|group| group.similarity.is_some()),
         "the fixture gives a near clone without a range"
@@ -439,7 +439,7 @@ fn near_instances_that_overlap_a_range_are_dropped() {
     let report = find_duplicates(dir.path(), &files, &config);
 
     assert!(
-        report.clone_groups.is_empty(),
+        report.clone_groups.is_empty() && report.near_clone_groups.is_empty(),
         "{:?}",
         group_lines(dir.path(), &report)
     );

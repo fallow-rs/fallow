@@ -438,7 +438,7 @@ fn build_audit_dupes_options<'a>(
             min_tokens: Some(dupes_cfg.min_tokens),
             min_lines: Some(dupes_cfg.min_lines),
             min_occurrences: Some(dupes_cfg.min_occurrences),
-            threshold: Some(dupes_cfg.threshold),
+            threshold: dupes_cfg.threshold,
             skip_local: dupes_cfg.skip_local,
             ignore_symlinks: Some(dupes_cfg.ignore_symlinks),
             cross_language: dupes_cfg.cross_language,

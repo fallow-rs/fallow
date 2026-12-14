@@ -1243,8 +1243,7 @@ pub struct CloneTrace {
 #[derive(Debug, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct TracedCloneGroup {
-    /// Stable content fingerprint, usually `dup:<8hex>` and widened on rare
-    /// report collisions.
+    /// Content fingerprint with 16 hex digits and an optional collision suffix.
     pub fingerprint: String,
     /// Number of tokens in the duplicated block.
     pub token_count: usize,

@@ -1,5 +1,3 @@
-use std::collections::hash_map::DefaultHasher;
-use std::hash::{Hash, Hasher};
 use std::path::Path;
 
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -1901,13 +1899,8 @@ pub fn dupes_keys(
         .collect()
 }
 
-/// Attribution key for one clone group:
-/// `dupe:<sorted files joined by |>:<tokens>:<lines>:<fragment hash>`.
-/// The fragment hash keeps distinct groups spanning the same files apart;
-/// line positions are excluded so a group survives shifts within its files.
-/// The fragment hash leaves out `\r`, so the line endings do not change the key.
-/// It does not depend on the order of the instances, so a group keeps its
-/// hash when the change moves its instances to other files.
+/// Prefix the normalized duplication key with the file set for rename and move attribution.
+/// The instance count distinguishes a new copy within the same file.
 pub fn dupe_group_key(group: &fallow_types::duplicates::CloneGroup, root: &Path) -> String {
     let mut files: Vec<String> = group
         .instances
@@ -1916,30 +1909,11 @@ pub fn dupe_group_key(group: &fallow_types::duplicates::CloneGroup, root: &Path)
         .collect();
     files.sort();
     files.dedup();
-    let mut fragment_hashes: Vec<u64> = group
-        .instances
-        .iter()
-        .map(|instance| {
-            let mut hasher = DefaultHasher::new();
-            if instance.fragment.contains('\r') {
-                instance.fragment.replace('\r', "").hash(&mut hasher);
-            } else {
-                instance.fragment.hash(&mut hasher);
-            }
-            hasher.finish()
-        })
-        .collect();
-    fragment_hashes.sort_unstable();
-    let mut hasher = DefaultHasher::new();
-    for fragment_hash in fragment_hashes {
-        fragment_hash.hash(&mut hasher);
-    }
+    let fingerprint = fallow_engine::duplicates::clone_fingerprint(&group.instances);
     format!(
-        "dupe:{}:{}:{}:{:x}",
+        "dupe:{}:{fingerprint}:{}",
         files.join("|"),
-        group.token_count,
-        group.line_count,
-        hasher.finish()
+        group.instances.len()
     )
 }
 

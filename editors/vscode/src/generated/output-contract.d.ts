@@ -9171,6 +9171,10 @@ workspace_dependency_added?: string[]
 export interface CombinedDupesSection {
 schema_version: DupesSectionSchemaVersion
 /**
+ * Advisory Type-3 matches. These groups do not count toward the gate.
+ */
+near_clone_groups: CloneGroupFinding[]
+/**
  * Clone families, each wrapped with typed actions. Inner `groups`
  * inside each `CloneFamilyFinding` are themselves wrapped as
  * `CloneGroupFinding` entries carrying their own `actions[]` (and
@@ -9207,49 +9211,6 @@ findings: DuplicationFinding[]
 summary: RuleSummary
 }
 /**
- * Wire-shape envelope for a [`CloneFamily`] finding.
- *
- * Unlike most `*Finding` wrappers this one is NOT `#[serde(flatten)]` over
- * the bare [`CloneFamily`], because the family's nested
- * `groups: Vec<CloneGroup>` field needs to carry the typed
- * `CloneGroupFinding` wrapper too (so every nested clone group gets its
- * own `actions[]` array, matching the legacy post-pass behavior; see issue
- * #393 regression test). The wire shape stays byte-identical to the
- * previous post-pass output. No `introduced` field because `fallow audit`
- * attributes clone groups (not families) when running against a base ref.
- */
-export interface CloneFamilyFinding {
-/**
- * The files involved in this family.
- */
-files: string[]
-/**
- * Clone groups belonging to this family, each wrapped with typed
- * `actions[]` so consumers that read `clone_families[].groups[]`
- * directly see the same shape as the top-level `clone_groups[]`.
- */
-groups: CloneGroupFinding[]
-/**
- * Total number of duplicated lines across all groups.
- */
-total_duplicated_lines: number
-/**
- * Total number of duplicated tokens across all groups.
- */
-total_duplicated_tokens: number
-/**
- * Refactoring suggestions for this family.
- */
-suggestions: RefactoringSuggestion[]
-/**
- * Suggested next steps: an `extract-shared` primary, one
- * `apply-suggestion` per `RefactoringSuggestion` on the family, and
- * a trailing `suppress-line`. Always emitted (possibly empty for
- * forward-compat).
- */
-actions: CloneFamilyAction[]
-}
-/**
  * Wire-shape envelope for a [`CloneGroup`] finding. Flattens the bare
  * group via `#[serde(flatten)]` and carries a typed `actions` array plus
  * the optional audit-mode `introduced` flag. The typed envelope replaced
@@ -9276,8 +9237,7 @@ line_count: number
 similarity?: number
 location?: CloneLocation
 /**
- * Stable content fingerprint, usually `dup:<8hex>` and widened on rare
- * report collisions. Addressable via `fallow dupes --trace dup:<fp>` (and
+ * Stable content fingerprint, with 16 hex digits and an optional collision suffix. Addressable via `fallow dupes --trace dup:<fp>` (and
  * the `trace_clone` MCP tool) to deep-dive this group; shown alongside
  * each group in the human listing.
  */
@@ -9408,6 +9368,49 @@ comment?: (string | null)
  * The comment that closes the range. Present on `suppress-range` only.
  */
 end_comment?: (string | null)
+}
+/**
+ * Wire-shape envelope for a [`CloneFamily`] finding.
+ *
+ * Unlike most `*Finding` wrappers this one is NOT `#[serde(flatten)]` over
+ * the bare [`CloneFamily`], because the family's nested
+ * `groups: Vec<CloneGroup>` field needs to carry the typed
+ * `CloneGroupFinding` wrapper too (so every nested clone group gets its
+ * own `actions[]` array, matching the legacy post-pass behavior; see issue
+ * #393 regression test). The wire shape stays byte-identical to the
+ * previous post-pass output. No `introduced` field because `fallow audit`
+ * attributes clone groups (not families) when running against a base ref.
+ */
+export interface CloneFamilyFinding {
+/**
+ * The files involved in this family.
+ */
+files: string[]
+/**
+ * Clone groups belonging to this family, each wrapped with typed
+ * `actions[]` so consumers that read `clone_families[].groups[]`
+ * directly see the same shape as the top-level `clone_groups[]`.
+ */
+groups: CloneGroupFinding[]
+/**
+ * Total number of duplicated lines across all groups.
+ */
+total_duplicated_lines: number
+/**
+ * Total number of duplicated tokens across all groups.
+ */
+total_duplicated_tokens: number
+/**
+ * Refactoring suggestions for this family.
+ */
+suggestions: RefactoringSuggestion[]
+/**
+ * Suggested next steps: an `extract-shared` primary, one
+ * `apply-suggestion` per `RefactoringSuggestion` on the family, and
+ * a trailing `suppress-line`. Always emitted (possibly empty for
+ * forward-compat).
+ */
+actions: CloneFamilyAction[]
 }
 /**
  * A refactoring suggestion for a clone family.
@@ -9658,8 +9661,7 @@ line_count: number
 similarity?: number
 location?: CloneLocation
 /**
- * Stable content fingerprint, usually `dup:<8hex>` and widened on rare
- * report collisions. Addressable via `fallow dupes --trace dup:<fp>` (and
+ * Stable content fingerprint, with 16 hex digits and an optional collision suffix. Addressable via `fallow dupes --trace dup:<fp>` (and
  * the `trace_clone` MCP tool) to deep-dive this group; shown alongside
  * each group in the human listing.
  */
@@ -15611,8 +15613,7 @@ version: (string | null)
  */
 export interface TracedCloneGroup {
 /**
- * Stable content fingerprint, usually `dup:<8hex>` and widened on rare
- * report collisions.
+ * Content fingerprint with 16 hex digits and an optional collision suffix.
  */
 fingerprint: string
 /**
@@ -17229,6 +17230,10 @@ schema_version: DupesSchemaVersion
 version: ToolVersion
 elapsed_ms: ElapsedMs
 /**
+ * Advisory Type-3 matches. These groups do not count toward the gate.
+ */
+near_clone_groups: CloneGroupFinding[]
+/**
  * Clone families, each wrapped with typed actions. Inner `groups`
  * inside each `CloneFamilyFinding` are themselves wrapped as
  * `CloneGroupFinding` entries carrying their own `actions[]` (and
@@ -17405,8 +17410,7 @@ location: CloneLocation
  */
 instances: AttributedInstance[]
 /**
- * Stable content fingerprint, usually `dup:<8hex>` and widened on rare
- * report collisions. Addressable via `fallow dupes --trace dup:<fp>`.
+ * Stable content fingerprint, with 16 hex digits and an optional collision suffix. Addressable via `fallow dupes --trace dup:<fp>`.
  * Computed from the group's instances, so it matches the top-level
  * `clone_groups[].fingerprint` for the same clone.
  */
@@ -21696,6 +21700,10 @@ path: string
  * `actions[]` natively.
  */
 export interface DupesReportPayload {
+/**
+ * Advisory Type-3 matches. These groups do not count toward the gate.
+ */
+near_clone_groups: CloneGroupFinding[]
 /**
  * Clone families, each wrapped with typed actions. Inner `groups`
  * inside each `CloneFamilyFinding` are themselves wrapped as
@@ -28028,8 +28036,7 @@ location: CloneLocation
  */
 instances: AttributedInstance[]
 /**
- * Stable content fingerprint, usually `dup:<8hex>` and widened on rare
- * report collisions. Addressable via `fallow dupes --trace dup:<fp>`.
+ * Stable content fingerprint, with 16 hex digits and an optional collision suffix. Addressable via `fallow dupes --trace dup:<fp>`.
  * Computed from the group's instances, so it matches the top-level
  * `clone_groups[].fingerprint` for the same clone.
  */

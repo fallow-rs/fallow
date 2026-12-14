@@ -9,13 +9,13 @@ use fallow_config::{DetectionMode, NormalizationConfig, ResolvedNormalization};
 /// Which identifier roles normalization replaces with a blind placeholder.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub enum IdentifierBlinding {
-    /// Preserve every identifier name verbatim (`strict`, `mild`, `weak`).
+    /// Preserve every identifier name verbatim (`exact`).
     #[default]
     None,
     /// Blind only renameable local identifiers ([`IdentifierRole::Local`]),
     /// preserving free references (imports/globals) and member/property names.
     LocalsOnly,
-    /// Blind every identifier regardless of role (`semantic`, `ignoreIdentifiers`).
+    /// Blind every identifier regardless of role (`loose`, `ignoreIdentifiers`).
     All,
 }
 
@@ -57,7 +57,9 @@ pub struct NormalizationPlan {
 impl From<ResolvedNormalization> for NormalizationPlan {
     fn from(norm: ResolvedNormalization) -> Self {
         Self {
-            identifiers: if norm.ignore_identifiers {
+            identifiers: if norm.locals_only {
+                IdentifierBlinding::LocalsOnly
+            } else if norm.ignore_identifiers {
                 IdentifierBlinding::All
             } else {
                 IdentifierBlinding::None
@@ -411,7 +413,7 @@ mod tests {
     }
 
     #[test]
-    fn strict_mode_preserves_identifiers() {
+    fn exact_mode_preserves_identifiers() {
         let tokens = vec![
             make_token(TokenKind::Identifier(
                 "foo".to_string(),
@@ -423,13 +425,13 @@ mod tests {
             )),
         ];
 
-        let hashed = normalize_and_hash(&stream(&tokens), DetectionMode::Strict);
+        let hashed = normalize_and_hash(&stream(&tokens), DetectionMode::Exact);
         assert_eq!(hashed.len(), 2);
         assert_ne!(hashed[0].hash, hashed[1].hash);
     }
 
     #[test]
-    fn semantic_mode_blinds_identifiers() {
+    fn loose_mode_blinds_identifiers() {
         let tokens = vec![
             make_token(TokenKind::Identifier(
                 "foo".to_string(),
@@ -441,7 +443,7 @@ mod tests {
             )),
         ];
 
-        let hashed = normalize_and_hash(&stream(&tokens), DetectionMode::Semantic);
+        let hashed = normalize_and_hash(&stream(&tokens), DetectionMode::Loose);
         assert_eq!(hashed.len(), 2);
         assert_eq!(hashed[0].hash, hashed[1].hash);
     }
@@ -464,7 +466,7 @@ mod tests {
             make_token(TokenKind::Keyword(KeywordType::TsString)),
         ];
 
-        let hashed = normalize_and_hash(&stream(&tokens), DetectionMode::Strict);
+        let hashed = normalize_and_hash(&stream(&tokens), DetectionMode::Exact);
         let expected = xxh3_64(b"js\0\x01string");
         for token in hashed {
             assert_eq!(token.hash, expected);
@@ -535,13 +537,14 @@ mod tests {
             make_token(TokenKind::Keyword(KeywordType::TsNumber)),
         ];
 
-        let semantic = normalize_and_hash(&stream(&tokens), DetectionMode::Semantic);
+        let semantic = normalize_and_hash(&stream(&tokens), DetectionMode::Loose);
         assert_eq!(semantic[0].hash, semantic[1].hash);
         assert_eq!(semantic[1].hash, semantic[2].hash);
 
         let mild_ignore_ids = normalize_and_hash_resolved(
             &stream(&tokens),
             ResolvedNormalization {
+                locals_only: false,
                 ignore_identifiers: true,
                 ignore_string_values: false,
                 ignore_numeric_values: false,
@@ -553,49 +556,49 @@ mod tests {
     }
 
     #[test]
-    fn semantic_mode_blinds_string_literals() {
+    fn loose_mode_blinds_string_literals() {
         let tokens = vec![
             make_token(TokenKind::StringLiteral("hello".to_string())),
             make_token(TokenKind::StringLiteral("world".to_string())),
         ];
 
-        let hashed = normalize_and_hash(&stream(&tokens), DetectionMode::Semantic);
+        let hashed = normalize_and_hash(&stream(&tokens), DetectionMode::Loose);
         assert_eq!(hashed.len(), 2);
         assert_eq!(hashed[0].hash, hashed[1].hash);
     }
 
     #[test]
-    fn semantic_mode_blinds_numeric_literals() {
+    fn loose_mode_blinds_numeric_literals() {
         let tokens = vec![
             make_token(TokenKind::NumericLiteral("42".to_string())),
             make_token(TokenKind::NumericLiteral("99".to_string())),
         ];
 
-        let hashed = normalize_and_hash(&stream(&tokens), DetectionMode::Semantic);
+        let hashed = normalize_and_hash(&stream(&tokens), DetectionMode::Loose);
         assert_eq!(hashed.len(), 2);
         assert_eq!(hashed[0].hash, hashed[1].hash);
     }
 
     #[test]
-    fn semantic_mode_preserves_booleans() {
+    fn loose_mode_preserves_booleans() {
         let tokens = vec![
             make_token(TokenKind::BooleanLiteral(true)),
             make_token(TokenKind::BooleanLiteral(false)),
         ];
 
-        let hashed = normalize_and_hash(&stream(&tokens), DetectionMode::Semantic);
+        let hashed = normalize_and_hash(&stream(&tokens), DetectionMode::Loose);
         assert_eq!(hashed.len(), 2);
         assert_ne!(hashed[0].hash, hashed[1].hash);
     }
 
     #[test]
-    fn semantic_mode_preserves_keywords() {
+    fn loose_mode_preserves_keywords() {
         let tokens = vec![
             make_token(TokenKind::Keyword(KeywordType::If)),
             make_token(TokenKind::Keyword(KeywordType::While)),
         ];
 
-        let hashed = normalize_and_hash(&stream(&tokens), DetectionMode::Semantic);
+        let hashed = normalize_and_hash(&stream(&tokens), DetectionMode::Loose);
         assert_eq!(hashed.len(), 2);
         assert_ne!(hashed[0].hash, hashed[1].hash);
     }
@@ -607,7 +610,7 @@ mod tests {
             make_token(TokenKind::Operator(OperatorType::Sub)),
         ];
 
-        let hashed = normalize_and_hash(&stream(&tokens), DetectionMode::Strict);
+        let hashed = normalize_and_hash(&stream(&tokens), DetectionMode::Exact);
         assert_ne!(hashed[0].hash, hashed[1].hash);
     }
 
@@ -618,7 +621,7 @@ mod tests {
             make_token(TokenKind::Punctuation(PunctuationType::CloseParen)),
         ];
 
-        let hashed = normalize_and_hash(&stream(&tokens), DetectionMode::Strict);
+        let hashed = normalize_and_hash(&stream(&tokens), DetectionMode::Exact);
         assert_ne!(hashed[0].hash, hashed[1].hash);
     }
 
@@ -628,7 +631,7 @@ mod tests {
             make_token(TokenKind::TemplateLiteral("Invoice ${}".to_string())),
             make_token(TokenKind::TemplateLiteral("Order ${}".to_string())),
         ];
-        let mild = normalize_and_hash(&stream(&tokens), DetectionMode::Mild);
+        let mild = normalize_and_hash(&stream(&tokens), DetectionMode::Exact);
         assert_ne!(mild[0].hash, mild[1].hash);
         let weak = normalize_and_hash(&stream(&tokens), DetectionMode::Weak);
         assert_eq!(weak[0].hash, weak[1].hash);
@@ -643,10 +646,10 @@ mod tests {
             make_token(TokenKind::RegExpLiteral("/foo/g".to_string())),
         ];
         for mode in [
-            DetectionMode::Strict,
-            DetectionMode::Mild,
+            DetectionMode::Exact,
+            DetectionMode::Structural,
             DetectionMode::Weak,
-            DetectionMode::Semantic,
+            DetectionMode::Loose,
         ] {
             let hashed = normalize_and_hash(&stream(&tokens), mode);
             assert_ne!(
@@ -665,7 +668,7 @@ mod tests {
     }
 
     #[test]
-    fn mild_mode_equivalent_to_strict() {
+    fn exact_mode_preserves_identifiers_and_literals() {
         let id_tokens = vec![
             make_token(TokenKind::Identifier(
                 "foo".to_string(),
@@ -676,21 +679,21 @@ mod tests {
                 IdentifierRole::Local,
             )),
         ];
-        let hashed = normalize_and_hash(&stream(&id_tokens), DetectionMode::Mild);
+        let hashed = normalize_and_hash(&stream(&id_tokens), DetectionMode::Exact);
         assert_ne!(hashed[0].hash, hashed[1].hash);
 
         let str_tokens = vec![
             make_token(TokenKind::StringLiteral("hello".to_string())),
             make_token(TokenKind::StringLiteral("world".to_string())),
         ];
-        let hashed = normalize_and_hash(&stream(&str_tokens), DetectionMode::Mild);
+        let hashed = normalize_and_hash(&stream(&str_tokens), DetectionMode::Exact);
         assert_ne!(hashed[0].hash, hashed[1].hash);
 
         let num_tokens = vec![
             make_token(TokenKind::NumericLiteral("42".to_string())),
             make_token(TokenKind::NumericLiteral("99".to_string())),
         ];
-        let hashed = normalize_and_hash(&stream(&num_tokens), DetectionMode::Mild);
+        let hashed = normalize_and_hash(&stream(&num_tokens), DetectionMode::Exact);
         assert_ne!(hashed[0].hash, hashed[1].hash);
     }
 
@@ -734,7 +737,7 @@ mod tests {
             make_token(TokenKind::Operator(OperatorType::Add)),
             make_token(TokenKind::Punctuation(PunctuationType::OpenParen)),
         ];
-        let hashed = normalize_and_hash(&stream(&tokens), DetectionMode::Strict);
+        let hashed = normalize_and_hash(&stream(&tokens), DetectionMode::Exact);
         for i in 0..hashed.len() {
             for j in (i + 1)..hashed.len() {
                 assert_ne!(
@@ -746,8 +749,9 @@ mod tests {
     }
 
     #[test]
-    fn resolved_strict_with_ignore_identifiers_override() {
+    fn resolved_exact_with_ignore_identifiers_override() {
         let norm = ResolvedNormalization {
+            locals_only: false,
             ignore_identifiers: true,
             ignore_string_values: false,
             ignore_numeric_values: false,
@@ -770,8 +774,9 @@ mod tests {
     }
 
     #[test]
-    fn resolved_strict_with_ignore_strings_override() {
+    fn resolved_exact_with_ignore_strings_override() {
         let norm = ResolvedNormalization {
+            locals_only: false,
             ignore_identifiers: false,
             ignore_string_values: true,
             ignore_numeric_values: false,
@@ -787,8 +792,9 @@ mod tests {
     }
 
     #[test]
-    fn resolved_strict_with_ignore_numbers_override() {
+    fn resolved_exact_with_ignore_numbers_override() {
         let norm = ResolvedNormalization {
+            locals_only: false,
             ignore_identifiers: false,
             ignore_string_values: false,
             ignore_numeric_values: true,
@@ -804,8 +810,9 @@ mod tests {
     }
 
     #[test]
-    fn resolved_semantic_with_preserve_identifiers_override() {
+    fn resolved_loose_with_preserve_identifiers_override() {
         let norm = ResolvedNormalization {
+            locals_only: false,
             ignore_identifiers: false,
             ignore_string_values: true,
             ignore_numeric_values: true,
@@ -843,16 +850,17 @@ mod tests {
 
         fn arb_detection_mode() -> impl Strategy<Value = DetectionMode> {
             prop::sample::select(vec![
-                DetectionMode::Strict,
-                DetectionMode::Mild,
+                DetectionMode::Exact,
+                DetectionMode::Structural,
                 DetectionMode::Weak,
-                DetectionMode::Semantic,
+                DetectionMode::Loose,
             ])
         }
 
         fn arb_normalization() -> impl Strategy<Value = ResolvedNormalization> {
             (any::<bool>(), any::<bool>(), any::<bool>()).prop_map(|(ids, strings, nums)| {
                 ResolvedNormalization {
+                    locals_only: false,
                     ignore_identifiers: ids,
                     ignore_string_values: strings,
                     ignore_numeric_values: nums,
@@ -1158,10 +1166,9 @@ export function compute<T>(items: T[], require: (s: string) => T): T[] {
         );
 
         for mode in [
-            DetectionMode::Strict,
-            DetectionMode::Mild,
+            DetectionMode::Exact,
             DetectionMode::Weak,
-            DetectionMode::Semantic,
+            DetectionMode::Loose,
         ] {
             let a: Vec<u64> = normalize_and_hash(&with_roles.tokens, mode)
                 .into_iter()

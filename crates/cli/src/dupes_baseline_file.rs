@@ -40,7 +40,7 @@ pub(super) fn apply_duplication_baseline(
         &fallow_engine::baseline::BaselineSettings::dupes(&config.duplicates, config.production),
     )
     .map_err(|position| {
-        let message = format!("failed to parse duplication baseline: {position}");
+        let message = format!("failed to apply duplication baseline: {position}");
         emit_input_error(&message, opts.output)
     })?;
     if !opts.quiet {

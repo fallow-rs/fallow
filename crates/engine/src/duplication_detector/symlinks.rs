@@ -241,7 +241,7 @@ export function otherHelper(value: number): number {
     }
 
     #[test]
-    fn symlinked_instances_are_reported_and_marked_by_default() {
+    fn symlinked_instances_are_reported_and_marked_when_included() {
         let (dir, files) = fixture();
         let report = detect_duplicates(dir.path(), &files, &config(false), None, None).report;
         let mut groups = instances(&report, dir.path());

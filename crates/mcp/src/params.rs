@@ -204,11 +204,10 @@ pub struct CombinedParams {
     /// Parser thread count; defaults to CPU cores.
     pub threads: Option<usize>,
 
-    /// Duplicate-detection mode for the dupes section: "strict", "mild",
-    /// "weak", or "semantic". Defaults to the project config, or "mild" if unset.
+    /// Duplication mode. Use "exact" (default), "structural" or "loose".
     pub dupes_mode: Option<String>,
 
-    /// Enable function-scoped near-miss clone detection in the dupes section.
+    /// Report near matches separately. They do not affect duplication statistics.
     pub dupes_near: Option<bool>,
 
     /// Override the minimum token count for clones in the dupes section.
@@ -221,16 +220,13 @@ pub struct CombinedParams {
     #[schemars(range(min = 2))]
     pub dupes_min_occurrences: Option<u32>,
 
-    /// Fail if duplication exceeds this percentage in the dupes section. 0 turns the gate off and is
-    /// not zero tolerance.
+    /// Fail if duplication exceeds this percentage in the dupes section. Zero permits no duplication.
     pub dupes_threshold: Option<f64>,
 
     /// Report only the clone groups with instances in two or more directories in the dupes section.
     pub dupes_skip_local: Option<bool>,
 
-    /// Omit clone instances whose path is a symlink or lies under a symlinked
-    /// directory in the dupes section. Defaults to the project config; set
-    /// `false` to report them even when the config sets `ignoreSymlinks`.
+    /// Skip symlinked files and directories by default. Set false to include them.
     pub dupes_ignore_symlinks: Option<bool>,
 
     /// Enable cross-language duplicate detection in the dupes section.
@@ -560,11 +556,11 @@ pub struct FindDupesParams {
     /// or save a whole-project baseline.
     pub no_package_baselines: Option<bool>,
 
-    /// Detection mode: "strict", "mild", "weak", or "semantic". Defaults to
-    /// the project config, or "mild" if unset.
+    /// Detection mode. Use "exact" (default), "structural" or "loose".
+    /// The v3 names "strict", "mild", "weak" and "semantic" are deprecated.
     pub mode: Option<String>,
 
-    /// Detect function-scoped near-miss clones in addition to exact clones.
+    /// Report near matches separately. They do not affect duplication statistics.
     pub near: Option<bool>,
 
     /// Minimum token count for a clone. Defaults to the project config, or 50 if unset.
@@ -580,15 +576,13 @@ pub struct FindDupesParams {
     pub min_occurrences: Option<u32>,
 
     /// Fail if duplication exceeds this percentage. Defaults to the project
-    /// config, or 0 if unset. 0 turns the gate off and is not zero tolerance.
+    /// config. Zero permits no duplication. The gate is off if unset.
     pub threshold: Option<f64>,
 
     /// Report only the clone groups with instances in two or more directories.
     pub skip_local: Option<bool>,
 
-    /// Omit clone instances whose path is a symlink or lies under a symlinked
-    /// directory. Defaults to the project config; set `false` to report them
-    /// even when the config sets `ignoreSymlinks`.
+    /// Skip symlinked files and directories by default. Set false to include them.
     pub ignore_symlinks: Option<bool>,
 
     /// Enable cross-language detection (strips TypeScript type annotations for TS/JS matching).
@@ -1295,8 +1289,8 @@ pub struct TraceCloneParams {
     /// Workspace packages to analyze: name or repo-relative path, comma-separated list, globs, `!` negation.
     pub workspace: Option<String>,
 
-    /// Detection mode: "strict", "mild", "weak", or "semantic". Defaults to
-    /// the project config, or "mild" if unset.
+    /// Detection mode. Use "exact" (default), "structural" or "loose".
+    /// The v3 names "strict", "mild", "weak" and "semantic" are deprecated.
     pub mode: Option<String>,
 
     /// Detect function-scoped near-miss clones before resolving the trace.
@@ -1314,15 +1308,13 @@ pub struct TraceCloneParams {
     pub min_occurrences: Option<u32>,
 
     /// Fail if duplication exceeds this percentage. Defaults to the project
-    /// config, or 0 if unset. 0 turns the gate off and is not zero tolerance.
+    /// config. Zero permits no duplication. The gate is off if unset.
     pub threshold: Option<f64>,
 
     /// Report only the clone groups with instances in two or more directories.
     pub skip_local: Option<bool>,
 
-    /// Omit clone instances whose path is a symlink or lies under a symlinked
-    /// directory. Defaults to the project config; set `false` to report them
-    /// even when the config sets `ignoreSymlinks`.
+    /// Skip symlinked files and directories by default. Set false to include them.
     pub ignore_symlinks: Option<bool>,
 
     /// Enable cross-language detection (strips TypeScript type annotations for TS/JS matching).

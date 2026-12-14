@@ -63,7 +63,7 @@ pub use config_regex::{compile_config_regex, config_regex_error_reason};
 pub use dependency_ignore::{IgnoreDependencyMatcher, is_dependency_glob};
 pub use duplicates_config::{
     DetectionMode, DuplicatesConfig, DuplicatesTestsConfig, NormalizationConfig,
-    ResolvedNormalization,
+    ResolvedNormalization, is_valid_ignored_clone_key,
 };
 pub use entry_effect::EntryEffectRecord;
 pub use entry_span::ConfigEntrySpan;
@@ -620,9 +620,12 @@ pub struct FallowConfig {
 
     /// Configuration for code duplication detection (`fallow dupes`, bare `fallow`, `fallow audit`, and the health score).
     ///
-    /// Key options include `enabled` (default `true`), `mode` (`strict`, `mild` default, `weak`, or `semantic`: `strict` and `mild` match under AST tokenization, `weak` ignores string literals, and `semantic` ignores all identifiers and literals for Type-2 clone groups), `near` (default `false`, adds bounded function-scoped near-miss detection), `minTokens` (`50`), `minLines` (`5`), `minOccurrences` (integer >= `2`; lower values fail config load), and `threshold` (maximum duplication percentage; the default `0` disables the gate rather than enforcing zero tolerance).
-    ///
-    /// Filtering and normalization options include `ignore` globs, `ignoredClones` (reviewed clone groups hidden until their code or instance count changes), `ignoreDefaults` (`true`, merges built-in ignores for generated output, tests, and mocks), `skipLocal` (report only the clone groups with instances in two or more directories), `ignoreSymlinks` (`false`, exclude symlinked paths and directories), `crossLanguage` (strip TypeScript type annotations to match `.ts` against `.js`), `ignoreImports` (`true`, strip ES imports, re-exports, and top-level static `require` bindings), and `normalization` (`ignoreIdentifiers`, `ignoreStringValues`, `ignoreNumericValues`, and `consistentIdentifiers` for one-to-one identifier mapping when `ignoreIdentifiers` is active).
+    /// The default mode matches exact AST tokens. Structural mode permits local
+    /// renames. Loose mode also normalizes API names and literals. The minimum
+    /// is 50 tokens, 5 lines and 2 instances. Near matches are opt-in and do
+    /// not count toward the optional percentage threshold.
+    /// Generated output, symlinked paths and imports are excluded by default.
+    /// Use duplicates.tests.ignore to exclude test files.
     #[serde(default)]
     pub duplicates: DuplicatesConfig,
 

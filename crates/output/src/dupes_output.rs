@@ -152,8 +152,7 @@ pub struct AttributedCloneGroupFinding<M: CloneMetadata> {
     /// The underlying attributed clone group.
     #[serde(flatten)]
     pub group: AttributedCloneGroup<M>,
-    /// Stable content fingerprint, usually `dup:<8hex>` and widened on rare
-    /// report collisions. Addressable via `fallow dupes --trace dup:<fp>`.
+    /// Stable content fingerprint, with 16 hex digits and an optional collision suffix. Addressable via `fallow dupes --trace dup:<fp>`.
     /// Computed from the group's instances, so it matches the top-level
     /// `clone_groups[].fingerprint` for the same clone.
     pub fingerprint: String,
@@ -345,8 +344,7 @@ pub struct CloneGroupFinding<M: CloneMetadata> {
     /// The underlying clone group.
     #[serde(flatten)]
     pub group: M::Group,
-    /// Stable content fingerprint, usually `dup:<8hex>` and widened on rare
-    /// report collisions. Addressable via `fallow dupes --trace dup:<fp>` (and
+    /// Stable content fingerprint, with 16 hex digits and an optional collision suffix. Addressable via `fallow dupes --trace dup:<fp>` (and
     /// the `trace_clone` MCP tool) to deep-dive this group; shown alongside
     /// each group in the human listing.
     pub fingerprint: String,
@@ -507,6 +505,8 @@ fn build_clone_family_actions(
 pub struct DupesReportPayload<M: CloneMetadata> {
     /// All detected clone groups, each wrapped with typed actions.
     pub clone_groups: Vec<CloneGroupFinding<M>>,
+    /// Advisory Type-3 matches. These groups do not count toward the gate.
+    pub near_clone_groups: Vec<CloneGroupFinding<M>>,
     /// Clone families, each wrapped with typed actions. Inner `groups`
     /// inside each `CloneFamilyFinding` are themselves wrapped as
     /// `CloneGroupFinding` entries carrying their own `actions[]` (and
@@ -590,6 +590,14 @@ impl<M: CloneMetadata> DupesReportPayload<M> {
                 build_clone_group_finding::<M>(group, fingerprint, include_fragments)
             },
         );
+        let (_, near_fingerprints) = M::fingerprints(&report.near_clone_groups);
+        let near_clone_groups = M::map_groups(
+            &report.near_clone_groups,
+            near_fingerprints,
+            |group, fingerprint| {
+                build_clone_group_finding::<M>(group, fingerprint, include_fragments)
+            },
+        );
         let group_index = index_clone_groups(&report.clone_groups);
         let clone_families = M::map_families(&report.clone_families, |family| {
             build_clone_family_finding(
@@ -604,6 +612,7 @@ impl<M: CloneMetadata> DupesReportPayload<M> {
 
         Self {
             clone_groups,
+            near_clone_groups,
             clone_families,
             mirrored_directories: report.mirrored_directories.clone(),
             range_marker_problems: report.range_marker_problems.clone(),
@@ -616,7 +625,11 @@ impl<M: CloneMetadata> DupesReportPayload<M> {
     /// Drop the verbatim source text from every clone instance, including the
     /// copies nested in `clone_families[].groups[]`.
     pub fn strip_fragments(&mut self) {
-        for finding in &mut self.clone_groups {
+        for finding in self
+            .clone_groups
+            .iter_mut()
+            .chain(&mut self.near_clone_groups)
+        {
             finding.group.strip_fragments();
         }
         for family in &mut self.clone_families {

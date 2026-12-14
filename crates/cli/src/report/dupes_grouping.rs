@@ -84,6 +84,7 @@ mod tests {
     fn report(groups: Vec<CloneGroup>) -> DuplicationReport {
         DuplicationReport {
             clone_groups: groups,
+            near_clone_groups: Vec::new(),
             clone_families: vec![],
             mirrored_directories: vec![],
             range_marker_problems: Vec::new(),

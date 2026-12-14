@@ -207,10 +207,10 @@ Start the run when the user asks for better tests or for mutation testing. In ea
 ### Find code duplication
 ```bash
 fallow dupes --format json --quiet
-fallow dupes --format json --quiet --mode semantic
+fallow dupes --format json --quiet --mode structural
 ```
 
-The `semantic` mode detects renamed variables. Other modes: `strict` (exact), `mild` (default, syntax normalized), `weak` (different literals).
+The default `exact` mode matches AST tokens. Use `structural` to allow consistent local renames. Use `loose` to normalize API names and literals too.
 
 ### Safe auto-fix cycle
 ```bash

@@ -389,16 +389,12 @@ pub fn print_exit_reason(reason: &ExitReason<'_>) {
 
 /// The duplication threshold gate, `None` when no threshold was configured.
 ///
-/// A threshold of zero means "no limit", which is the CLI's own reading, so it
-/// arms nothing.
 pub fn duplication_threshold_outcome(
-    threshold: f64,
+    threshold: Option<f64>,
     duplication_percentage: f64,
     enforced: bool,
 ) -> Option<GateOutcome> {
-    if threshold <= 0.0 {
-        return None;
-    }
+    let threshold = threshold?;
     Some(GateOutcome::measured(
         status_of(crate::dupes::exceeds_threshold(
             threshold,
@@ -481,7 +477,7 @@ pub fn check_gate_outcomes(input: &CheckGateInputs<'_>) -> Option<GateOutcomes> 
 /// The inputs of [`dupes_gate_outcomes`].
 #[derive(Clone, Copy)]
 pub struct DupesGateInputs<'a> {
-    pub threshold: f64,
+    pub threshold: Option<f64>,
     pub duplication_percentage: f64,
     pub clone_groups: usize,
     pub fail_on_issues: bool,
@@ -919,7 +915,7 @@ pub fn combined_gate_outcomes(input: &CombinedGateInputs<'_>) -> Option<GateOutc
     if let Some((threshold, percentage)) = input.duplication {
         gates.insert_if(
             GateName::DuplicationThreshold,
-            duplication_threshold_outcome(threshold, percentage, input.fail_on_issues),
+            duplication_threshold_outcome(Some(threshold), percentage, input.fail_on_issues),
         );
     }
     if let Some(clone_groups) = input.clone_groups {
@@ -1079,9 +1075,9 @@ mod tests {
     }
 
     #[test]
-    fn a_zero_threshold_arms_no_duplication_gate() {
-        assert!(duplication_threshold_outcome(0.0, 100.0, true).is_none());
-        let outcome = duplication_threshold_outcome(5.0, 100.0, true).expect("gate armed");
+    fn only_an_absent_threshold_disables_the_duplication_gate() {
+        assert!(duplication_threshold_outcome(None, 100.0, true).is_none());
+        let outcome = duplication_threshold_outcome(Some(5.0), 100.0, true).expect("gate armed");
         assert_eq!(outcome.status, GateStatus::Fail);
         assert_eq!(outcome.observed, Some(100.0));
         assert_eq!(outcome.threshold, Some(5.0));

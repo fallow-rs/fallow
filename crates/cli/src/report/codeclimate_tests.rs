@@ -2318,6 +2318,7 @@ fn duplication_codeclimate_one_issue_per_instance() {
             similarity: None,
             location: fallow_types::duplicates::CloneLocation::Source,
         }],
+        near_clone_groups: Vec::new(),
         clone_families: vec![],
         mirrored_directories: vec![],
         range_marker_problems: Vec::new(),
@@ -2384,6 +2385,7 @@ fn duplication_codeclimate_description_uses_stable_clone_handle_not_ordinal() {
                 location: fallow_types::duplicates::CloneLocation::Source,
             },
         ],
+        near_clone_groups: Vec::new(),
         clone_families: vec![],
         mirrored_directories: vec![],
         range_marker_problems: Vec::new(),
@@ -2443,6 +2445,7 @@ fn duplication_codeclimate_empty_report_produces_empty_array() {
     let root = PathBuf::from("/project");
     let report = DuplicationReport {
         clone_groups: vec![],
+        near_clone_groups: Vec::new(),
         clone_families: vec![],
         mirrored_directories: vec![],
         range_marker_problems: Vec::new(),
@@ -2489,6 +2492,7 @@ fn duplication_codeclimate_fingerprints_are_unique_across_instances() {
             similarity: None,
             location: fallow_types::duplicates::CloneLocation::Source,
         }],
+        near_clone_groups: Vec::new(),
         clone_families: vec![],
         mirrored_directories: vec![],
         range_marker_problems: Vec::new(),
@@ -2621,6 +2625,7 @@ fn saved_section_older_than_decoupling_is_not_legacy() {
     });
     assert!(!saved_schema_is_legacy(EnvelopeKind::Audit, &envelope));
 
+    // Dupes 10 is the first section version in a decoupled parent.
     let combined = serde_json::json!({
         "schema_version": fallow_output::wire::render_version("combined"),
         "dupes": {

@@ -94,7 +94,9 @@ fn dupes_near_reports_gapped_function_similarity() {
         &[
             "--near",
             "--min-tokens",
-            "20",
+            "130",
+            "--threshold",
+            "0",
             "--min-lines",
             "3",
             "--format",
@@ -103,9 +105,14 @@ fn dupes_near_reports_gapped_function_similarity() {
             "--no-cache",
         ],
     );
-    let json = parse_analysis(&output);
+    let json = crate::common::parse_json(&output);
 
-    assert!(json["clone_groups"].as_array().is_some_and(|groups| {
+    assert_eq!(output.code, 0, "{}", output.stderr);
+    assert_eq!(json["findings"], serde_json::json!([]));
+    assert_eq!(json["summary"]["by_rule"], serde_json::json!({}));
+    assert_eq!(json["stats"]["clone_groups"], 0);
+    assert_eq!(json["stats"]["duplication_percentage"], 0.0);
+    assert!(json["near_clone_groups"].as_array().is_some_and(|groups| {
         groups
             .iter()
             .any(|group| group["similarity"].as_f64().is_some())
@@ -1052,13 +1059,13 @@ fn dupes_baseline_args<'a>(baseline: &'a str, flag: &'a str, extra: &[&'a str]) 
 /// pairs exist, and whose sources then keep only `remaining` of them, so
 /// `saved - remaining` baseline entries match nothing on the next run.
 fn rotted_dupes_project(saved: usize, remaining: usize) -> tempfile::TempDir {
-    rotted_dupes_with_threshold(saved, remaining, "0")
+    rotted_dupes_with_threshold(saved, remaining, None)
 }
 
 fn rotted_dupes_with_threshold(
     saved: usize,
     remaining: usize,
-    threshold: &str,
+    threshold: Option<&str>,
 ) -> tempfile::TempDir {
     let dir = tempdir().expect("temporary project");
     let root = dir.path();
@@ -1072,14 +1079,14 @@ fn rotted_dupes_with_threshold(
     }
     let baseline = root.join("dupes-baseline.json");
     let baseline_path = baseline.to_str().expect("temp path is UTF-8").to_owned();
+    let mut args = vec!["--format", "json", "--quiet"];
+    if let Some(limit) = threshold {
+        args.extend(["--threshold", limit]);
+    }
     let save = run_fallow_in_root(
         "dupes",
         root,
-        &dupes_baseline_args(
-            &baseline_path,
-            "--save-baseline",
-            &["--format", "json", "--quiet", "--threshold", threshold],
-        ),
+        &dupes_baseline_args(&baseline_path, "--save-baseline", &args),
     );
     let groups = parse_analysis(&save)["clone_groups"]
         .as_array()
@@ -1194,7 +1201,7 @@ fn fail_on_stale_baseline_exits_one_on_a_stale_dupes_baseline() {
 /// opted into unmentioned.
 #[test]
 fn dupes_stale_baseline_gate_still_prints_behind_the_threshold_gate() {
-    let project = rotted_dupes_with_threshold(4, 1, "1");
+    let project = rotted_dupes_with_threshold(4, 1, Some("1"));
     // A pair the baseline never saw, so duplication survives the baseline
     // filter and the threshold gate fires alongside the stale-baseline gate.
     write_clone_pair(project.path(), 5, CLONE_BODIES[5]);
@@ -1325,6 +1332,33 @@ fn dupes_human_output_snapshot() {
     let root = fixture_path("duplicate-code");
     let redacted = redact_all(&output.stdout, &root);
     insta::assert_snapshot!("dupes_human_output", redacted);
+}
+
+#[test]
+fn dupes_rejects_incompatible_detection_settings_before_comparison() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("dupes.json");
+    let path = path.to_str().unwrap();
+    let save = run_fallow(
+        "dupes",
+        "duplicate-code",
+        &["--mode", "weak", "--save-baseline", path, "--quiet"],
+    );
+    assert_eq!(save.code, 0, "{}", save.stderr);
+    let saved: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    assert_eq!(saved["dupes"]["settings"]["mode"], "exact");
+    assert_eq!(
+        saved["dupes"]["settings"]["thresholds"]["normalization"]["ignoreStringValues"],
+        true
+    );
+    let compare = run_fallow("dupes", "duplicate-code", &["--baseline", path, "--quiet"]);
+    assert_eq!(compare.code, 2);
+    assert!(
+        compare.stderr.contains("incompatible baseline settings"),
+        "{}",
+        compare.stderr
+    );
 }
 
 /// Standalone `fallow dupes` must include React Router's `.client` / `.server`
@@ -1841,34 +1875,40 @@ fn dupes_marks_symlinked_instances_and_ignore_symlinks_omits_them() {
     ];
     let json_args = ["--format", "json", "--quiet"];
 
-    let default = parse_analysis(&run_fallow_in_root("dupes", dir.path(), &json_args));
+    let include_links = |format: &str| {
+        run_fallow_in_root(
+            "dupes",
+            dir.path(),
+            &["--format", format, "--quiet", "--no-ignore-symlinks"],
+        )
+    };
+    let included = parse_analysis(&include_links("json"));
     assert_eq!(
-        clone_group_files(&default),
+        clone_group_files(&included),
         vec![real.clone(), linked.clone()]
     );
-    let real_instance = &default["clone_groups"][0]["instances"][0];
+    let real_instance = &included["clone_groups"][0]["instances"][0];
     assert!(
         real_instance.get("is_symlink").is_none(),
         "is_symlink is omitted for a real file: {real_instance}"
     );
     assert_eq!(
-        clone_family_symlink_files(&default),
+        clone_family_symlink_files(&included),
         vec!["src/link.ts".to_owned()],
         "clone families carry the symlink mark"
     );
     assert_eq!(
-        default["stats"]["total_files"], 4,
+        included["stats"]["total_files"], 4,
         "discovery does not walk the linked_src directory symlink"
     );
 
-    let sarif = run_fallow_in_root("dupes", dir.path(), &["--format", "sarif", "--quiet"]);
+    let sarif = include_links("sarif");
     assert!(
         sarif.stdout.contains("\"uri\": \"src/link.ts\"") && !sarif.stdout.contains("linked_src/"),
         "SARIF reports the symlinked instance as a location: {}",
         sarif.stdout
     );
-    let codeclimate =
-        run_fallow_in_root("dupes", dir.path(), &["--format", "codeclimate", "--quiet"]);
+    let codeclimate = include_links("codeclimate");
     assert!(
         codeclimate.stdout.contains("\"path\": \"src/link.ts\"")
             && !codeclimate.stdout.contains("linked_src/"),
@@ -1876,7 +1916,7 @@ fn dupes_marks_symlinked_instances_and_ignore_symlinks_omits_them() {
         codeclimate.stdout
     );
 
-    let human = run_fallow_in_root("dupes", dir.path(), &["--quiet"]);
+    let human = run_fallow_in_root("dupes", dir.path(), &["--quiet", "--no-ignore-symlinks"]);
     assert!(
         human
             .stdout
@@ -1886,7 +1926,7 @@ fn dupes_marks_symlinked_instances_and_ignore_symlinks_omits_them() {
         "human output marks the symlinked instance: {}",
         human.stdout
     );
-    let compact = run_fallow_in_root("dupes", dir.path(), &["--format", "compact", "--quiet"]);
+    let compact = include_links("compact");
     assert!(
         compact
             .stdout
@@ -1897,9 +1937,7 @@ fn dupes_marks_symlinked_instances_and_ignore_symlinks_omits_them() {
         compact.stdout
     );
 
-    let mut ignore_args = json_args.to_vec();
-    ignore_args.push("--ignore-symlinks");
-    let ignored = parse_analysis(&run_fallow_in_root("dupes", dir.path(), &ignore_args));
+    let ignored = parse_analysis(&run_fallow_in_root("dupes", dir.path(), &json_args));
     assert_eq!(clone_group_files(&ignored), vec![real.clone()]);
     assert!(clone_family_symlink_files(&ignored).is_empty());
     assert_eq!(
@@ -1928,9 +1966,7 @@ fn dupes_marks_symlinked_instances_and_ignore_symlinks_omits_them() {
     let from_config = parse_analysis(&run_fallow_in_root("dupes", dir.path(), &json_args));
     assert_eq!(clone_group_files(&from_config), vec![real.clone()]);
 
-    let mut opt_out_args = json_args.to_vec();
-    opt_out_args.push("--no-ignore-symlinks");
-    let opted_out = parse_analysis(&run_fallow_in_root("dupes", dir.path(), &opt_out_args));
+    let opted_out = parse_analysis(&include_links("json"));
     assert_eq!(clone_group_files(&opted_out), vec![real, linked]);
 }
 

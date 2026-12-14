@@ -118,9 +118,7 @@ pub fn filter_duplication_by_diff(report: &mut DuplicationReport, diff: &DiffInd
         let end = u64::try_from(instance.end_line).unwrap_or(u64::MAX);
         diff.range_overlaps_added(&rel, start, end)
     };
-    report
-        .clone_groups
-        .retain(|group| group.instances.iter().any(instance_overlaps));
+    report.retain_groups(|group| group.instances.iter().any(instance_overlaps));
     report.range_marker_problems.retain(|finding| {
         diff.key_for(&finding.path, root).is_none_or(|rel| {
             diff.range_overlaps_added(

@@ -667,6 +667,7 @@ mod tests {
         };
         let report = DuplicationReport {
             clone_groups: vec![group.clone()],
+            near_clone_groups: Vec::new(),
             clone_families: vec![CloneFamily {
                 files: vec![root.join("src/a.ts"), root.join("src/b.ts")],
                 groups: vec![group],

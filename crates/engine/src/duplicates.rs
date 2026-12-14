@@ -123,7 +123,7 @@ pub fn apply_scope(report: &mut DuplicationReport, scope: &DuplicationScope<'_>,
 /// its instances is. Clone families, statistics and the order are rebuilt from
 /// the groups that stay.
 pub fn filter_to_workspaces(report: &mut DuplicationReport, scope: &WorkspaceScope, root: &Path) {
-    report.clone_groups.retain(|group| {
+    report.retain_groups(|group| {
         group
             .instances
             .iter()
@@ -153,6 +153,7 @@ pub fn filter_to_workspaces(report: &mut DuplicationReport, scope: &WorkspaceSco
 pub fn apply_top(report: &mut DuplicationReport, n: usize, root: &Path) {
     report.sort();
     report.clone_groups.truncate(n);
+    report.near_clone_groups.truncate(n);
     report.clone_families = detector::families::group_into_families(&report.clone_groups, root);
     report.sort();
 }
@@ -363,6 +364,7 @@ mod tests {
     fn report(clone_groups: Vec<CloneGroup>) -> DuplicationReport {
         DuplicationReport {
             clone_groups,
+            near_clone_groups: Vec::new(),
             clone_families: Vec::new(),
             mirrored_directories: Vec::new(),
             range_marker_problems: Vec::new(),

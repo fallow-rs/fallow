@@ -204,7 +204,7 @@ pub fn moved_dead_code_keys(
 }
 
 /// Split a clone-group key
-/// (`dupe:<files joined by |>:<tokens>:<lines>:<fragment hash>`) into its
+/// (`dupe:<files joined by |>:dup:<fingerprint>:<count>`) into its
 /// file list and the part that does not depend on the files.
 fn dupe_key_parts(key: &str) -> Option<(&str, &str)> {
     let rest = key.strip_prefix("dupe:")?;
@@ -216,13 +216,9 @@ fn dupe_key_parts(key: &str) -> Option<(&str, &str)> {
 }
 
 /// The keys of the introduced clone groups that the change moved to other
-/// files: the base holds a group with the same token count, line count and
-/// fragment hash under other files, each of those files is a changed path,
-/// and no head group has that base key.
-///
-/// The fragment hash covers the text of each instance, so only a group with
-/// unchanged text matches. `head` holds the key of each head group, and
-/// `introduced` the keys of the introduced ones.
+/// files. The base must have the same normalized content and copy count
+/// under other files. Each of those files must be a changed path, and no
+/// head group can still have that base key.
 #[must_use]
 pub fn moved_dupe_group_keys<'a>(
     introduced: impl IntoIterator<Item = &'a str>,
@@ -314,8 +310,8 @@ mod tests {
     #[test]
     fn dupe_key_parts_split_from_the_right() {
         assert_eq!(
-            dupe_key_parts("dupe:src/a.ts|src/b.ts:120:14:9f3c"),
-            Some(("src/a.ts|src/b.ts", "120:14:9f3c"))
+            dupe_key_parts("dupe:src/a.ts|src/b.ts:dup:abcdef0123459f3c:2"),
+            Some(("src/a.ts|src/b.ts", "dup:abcdef0123459f3c:2"))
         );
         assert_eq!(dupe_key_parts("dupe:120:14"), None);
         assert_eq!(dupe_key_parts("complexity:src/a.ts:f"), None);
@@ -341,12 +337,20 @@ mod tests {
 
     #[test]
     fn moved_clone_group_matches_the_base_group_with_the_same_content() {
-        let head = "dupe:src/one.ts|src/two.ts:120:14:9f3c";
-        let base = "dupe:src/old.ts:120:14:9f3c";
+        let head = "dupe:src/one.ts|src/two.ts:dup:abcdef0123459f3c:2";
+        let base = "dupe:src/old.ts:dup:abcdef0123459f3c:2";
         let all = ["src/old.ts", "src/one.ts", "src/two.ts"];
         assert_eq!(moved_dupes(&[head], &[head], &[base], &all), [head]);
         // Other content.
-        assert!(moved_dupes(&[head], &[head], &["dupe:src/old.ts:120:14:aaaa"], &all).is_empty());
+        assert!(
+            moved_dupes(
+                &[head],
+                &[head],
+                &["dupe:src/old.ts:dup:abcdef012345aaaa:2"],
+                &all
+            )
+            .is_empty()
+        );
         // The base group is in a file that the change did not touch.
         assert!(moved_dupes(&[head], &[head], &[base], &["src/one.ts", "src/two.ts"]).is_empty());
         // A head group still has the base key.
@@ -355,9 +359,9 @@ mod tests {
 
     #[test]
     fn one_base_clone_group_covers_one_head_group() {
-        let first = "dupe:src/one.ts|src/two.ts:120:14:9f3c";
-        let second = "dupe:src/three.ts|src/four.ts:120:14:9f3c";
-        let base = "dupe:src/old.ts:120:14:9f3c";
+        let first = "dupe:src/one.ts|src/two.ts:dup:abcdef0123459f3c:2";
+        let second = "dupe:src/three.ts|src/four.ts:dup:abcdef0123459f3c:2";
+        let base = "dupe:src/old.ts:dup:abcdef0123459f3c:2";
         let all = [
             "src/old.ts",
             "src/one.ts",

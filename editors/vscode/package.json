@@ -532,9 +532,8 @@
         "fallow.duplication.threshold": {
           "scope": "resource",
           "type": "number",
-          "default": 0,
           "minimum": 0,
-          "description": "Maximum allowed duplication percentage before the analysis is marked as failing. Set to 0 (the default) for no limit."
+          "description": "Maximum duplication percentage. Zero permits no duplication. Leave unset to use the project config."
         },
         "fallow.duplication.minTokens": {
           "scope": "resource",
@@ -560,8 +559,11 @@
         "fallow.duplication.mode": {
           "scope": "resource",
           "type": "string",
-          "default": "mild",
+          "default": "exact",
           "enum": [
+            "exact",
+            "structural",
+            "loose",
             "strict",
             "mild",
             "weak",
@@ -569,10 +571,13 @@
           ],
           "description": "Duplication detection mode.",
           "enumDescriptions": [
-            "Exact token matching",
-            "Normalized syntax (default)",
-            "Ignores different literals",
-            "Renames variables for semantic matching"
+            "Match exact AST tokens",
+            "Allow consistent local renames",
+            "Normalize all names and literals",
+            "Deprecated alias for exact",
+            "Deprecated alias for exact",
+            "Deprecated alias for exact with normalized strings",
+            "Deprecated alias for loose"
           ]
         },
         "fallow.duplication.near": {
@@ -602,7 +607,7 @@
         "fallow.duplication.ignoreSymlinks": {
           "scope": "resource",
           "type": "boolean",
-          "default": false,
+          "default": true,
           "description": "Omit clone instances whose path is a symlink or lies under a symlinked directory. When unset, the project config `duplicates.ignoreSymlinks` decides. Set to false to report symlinked instances when the project config ignores them."
         },
         "fallow.production": {

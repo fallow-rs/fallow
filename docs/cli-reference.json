@@ -3505,14 +3505,25 @@
       "multiple": false,
       "possible_values": [
         {
-          "name": "strict",
+          "name": "exact",
+          "aliases": [
+            "strict",
+            "mild"
+          ],
+          "help": null,
+          "hidden": false
+        },
+        {
+          "name": "structural",
           "aliases": [],
           "help": null,
           "hidden": false
         },
         {
-          "name": "mild",
-          "aliases": [],
+          "name": "loose",
+          "aliases": [
+            "semantic"
+          ],
           "help": null,
           "hidden": false
         },
@@ -3520,13 +3531,7 @@
           "name": "weak",
           "aliases": [],
           "help": null,
-          "hidden": false
-        },
-        {
-          "name": "semantic",
-          "aliases": [],
-          "help": null,
-          "hidden": false
+          "hidden": true
         }
       ],
       "default": null,
@@ -6306,14 +6311,25 @@
           "multiple": false,
           "possible_values": [
             {
-              "name": "strict",
+              "name": "exact",
+              "aliases": [
+                "strict",
+                "mild"
+              ],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "structural",
               "aliases": [],
               "help": null,
               "hidden": false
             },
             {
-              "name": "mild",
-              "aliases": [],
+              "name": "loose",
+              "aliases": [
+                "semantic"
+              ],
               "help": null,
               "hidden": false
             },
@@ -6321,18 +6337,12 @@
               "name": "weak",
               "aliases": [],
               "help": null,
-              "hidden": false
-            },
-            {
-              "name": "semantic",
-              "aliases": [],
-              "help": null,
-              "hidden": false
+              "hidden": true
             }
           ],
           "default": null,
           "env": null,
-          "help": "Detection mode: `strict`, `mild`, `weak`, or `semantic`. Defaults to the config file value, or `mild` if unset",
+          "help": "Match exact tokens (default), local renames (structural) or all names and literals (loose). The v3 aliases strict, mild, weak and semantic are deprecated",
           "long_help": null,
           "hidden": false,
           "hidden_in_short_help": false,
@@ -6565,7 +6575,7 @@
           "possible_values": [],
           "default": null,
           "env": null,
-          "help": "Exclude clone instances whose path is a symlink or inside a symlinked directory. Clone groups with fewer than two remaining instances are omitted; without this flag, JSON output marks them with `is_symlink: true`",
+          "help": "Exclude files and directories reached through symlinks (default). Use --no-ignore-symlinks to include them with is_symlink set to true",
           "long_help": null,
           "hidden": false,
           "hidden_in_short_help": false,
@@ -6671,8 +6681,8 @@
           "possible_values": [],
           "default": null,
           "env": null,
-          "help": "Trace clone groups at a file location (`FILE:LINE`, such as `src/utils.ts:42`) or by handle (`dup:<fingerprint>`, such as `dup:f42424e8`)",
-          "long_help": "Trace clone groups at a file location (`FILE:LINE`, such as `src/utils.ts:42`) or by handle (`dup:<fingerprint>`, such as `dup:f42424e8`).\n\nThe trace of each group adds an extract-function suggestion and the estimated savings. A proposed function name is added when fallow can derive one.",
+          "help": "Trace clone groups at a file location (`FILE:LINE`, such as `src/utils.ts:42`) or by handle (`dup:<fingerprint>`, such as `dup:ebed5872f42424e8`)",
+          "long_help": "Trace clone groups at a file location (`FILE:LINE`, such as `src/utils.ts:42`) or by handle (`dup:<fingerprint>`, such as `dup:ebed5872f42424e8`).\n\nThe trace of each group adds an extract-function suggestion and the estimated savings. A proposed function name is added when fallow can derive one.",
           "hidden": false,
           "hidden_in_short_help": false,
           "global": false,
@@ -6698,7 +6708,7 @@
           "possible_values": [],
           "default": null,
           "env": null,
-          "help": "Fail if duplication exceeds this percentage. `0` disables the gate (use `--fail-on-issues` to fail on any clone group). Defaults to the config file value, or `0` if unset",
+          "help": "Fail if duplication exceeds this percentage. Zero permits no duplication. The gate is off when neither the command nor the config sets a limit",
           "long_help": null,
           "hidden": false,
           "hidden_in_short_help": false,
@@ -15117,7 +15127,7 @@
       "path": "migrate",
       "aliases": [],
       "help_group": "Setup and configuration",
-      "about": "Migrate a knip, jscpd, or stylelint config file to fallow",
+      "about": "Migrate a v3 Fallow, knip, jscpd, or stylelint config file",
       "long_about": null,
       "hidden": false,
       "usage": "fallow migrate [OPTIONS]",

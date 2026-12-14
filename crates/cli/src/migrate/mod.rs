@@ -1,4 +1,5 @@
 mod baseline;
+mod duplication;
 mod jscpd;
 mod jsonc;
 mod knip;
@@ -131,7 +132,7 @@ pub fn run_migrate(
 
     let result = from.map_or_else(|| migrate_auto_detect(root), migrate_from_file);
 
-    let result = match result {
+    let mut result = match result {
         Ok(r) => r,
         Err(e) => {
             eprintln!("Error: {e}");
@@ -151,10 +152,17 @@ pub fn run_migrate(
         return exit_invalid_input();
     }
 
+    duplication::pin_duplication_mode(&mut result.config);
     let format = OutputFormat::pick(use_toml, use_jsonc, &result);
 
     let output_content = match format {
-        OutputFormat::Toml => generate_toml(&result),
+        OutputFormat::Toml => match generate_toml(&result) {
+            Ok(content) => content,
+            Err(error) => {
+                eprintln!("Cannot write TOML. {error}. Use JSONC to keep the original values.");
+                return exit_invalid_input();
+            }
+        },
         OutputFormat::Jsonc | OutputFormat::Json => {
             generate_jsonc(&result, crate::init::has_local_schema_file(root))
         }
@@ -481,6 +489,12 @@ fn migrate_from_file(path: &Path) -> Result<MigrationResult, String> {
         .and_then(|n| n.to_str())
         .unwrap_or_default();
 
+    if matches!(
+        filename,
+        ".fallowrc.json" | ".fallowrc.jsonc" | "fallow.toml" | ".fallow.toml"
+    ) {
+        return duplication::migrate_duplication_settings(path);
+    }
     if filename.contains("knip") {
         if filename.ends_with(".ts") {
             return Err(format!(

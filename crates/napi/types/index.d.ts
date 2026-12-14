@@ -104,7 +104,7 @@ export interface ArchitectureOptions extends AnalysisOptions {
   files?: string[];
 }
 
-export type DuplicationMode = 'strict' | 'mild' | 'weak' | 'semantic';
+export type DuplicationMode = 'exact' | 'structural' | 'loose' | 'strict' | 'mild' | 'weak' | 'semantic';
 
 export interface DuplicationOptions extends AnalysisOptions {
   /** Ignore the per-package refs of `workspaces.changedSince` for this call. */
@@ -464,10 +464,12 @@ export interface CloneInstance {
   start_col: number;
   end_col: number;
   fragment?: string;
+  is_symlink?: boolean;
   [key: string]: unknown;
 }
 
 export interface CloneGroup {
+  fingerprint: string;
   instances: CloneInstance[];
   token_count: number;
   line_count: number;
@@ -496,6 +498,7 @@ export interface DuplicationReport {
   version: string;
   elapsed_ms: number;
   clone_groups: CloneGroup[];
+  near_clone_groups: CloneGroup[];
   clone_families?: Record<string, unknown>[];
   mirrored_directories?: Record<string, unknown>[];
   stats: DuplicationStats;

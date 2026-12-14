@@ -265,7 +265,15 @@ fn push_regression(
 }
 
 /// Valid detection modes for the `find_dupes` tool.
-pub const VALID_DUPES_MODES: &[&str] = &["strict", "mild", "weak", "semantic"];
+pub const VALID_DUPES_MODES: &[&str] = &[
+    "exact",
+    "structural",
+    "loose",
+    "strict",
+    "mild",
+    "weak",
+    "semantic",
+];
 
 /// Map the `mode` parameter to a duplication mode. An absent or empty value
 /// keeps the configured default.
@@ -275,10 +283,10 @@ fn duplication_mode_from_param(
     use fallow_api::DuplicationMode;
     match mode {
         None | Some("") => Ok(None),
-        Some("strict") => Ok(Some(DuplicationMode::Strict)),
-        Some("mild") => Ok(Some(DuplicationMode::Mild)),
+        Some("exact" | "strict" | "mild") => Ok(Some(DuplicationMode::Exact)),
+        Some("structural") => Ok(Some(DuplicationMode::Structural)),
         Some("weak") => Ok(Some(DuplicationMode::Weak)),
-        Some("semantic") => Ok(Some(DuplicationMode::Semantic)),
+        Some("loose" | "semantic") => Ok(Some(DuplicationMode::Loose)),
         Some(mode) => Err(validation_error_body(format!(
             "Invalid mode '{mode}'. Valid values: {}",
             VALID_DUPES_MODES.join(", ")

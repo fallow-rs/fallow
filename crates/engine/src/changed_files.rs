@@ -1154,7 +1154,7 @@ pub(crate) fn filter_duplication_by_path_scope(
     scope: &impl ChangedPathScope,
     root: &Path,
 ) {
-    report.clone_groups.retain(|group| {
+    report.retain_groups(|group| {
         group
             .instances
             .iter()
@@ -1807,6 +1807,7 @@ mod tests {
                     location: fallow_types::duplicates::CloneLocation::Source,
                 },
             ],
+            near_clone_groups: Vec::new(),
             clone_families: Vec::new(),
             mirrored_directories: Vec::new(),
             range_marker_problems: Vec::new(),
@@ -1868,6 +1869,7 @@ mod tests {
                 group(["/repo/y.ts", "/repo/z.ts"], 46),
                 group(["/repo/a.ts", "/repo/b.ts"], 7),
             ],
+            near_clone_groups: Vec::new(),
             clone_families: Vec::new(),
             mirrored_directories: Vec::new(),
             range_marker_problems: Vec::new(),

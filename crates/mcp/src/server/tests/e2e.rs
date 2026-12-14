@@ -1228,7 +1228,7 @@ async fn e2e_find_dupes_ignore_symlinks_reaches_the_engine() {
 
     assert_eq!(
         find_dupes_group_files(params(None)).await,
-        vec![real.clone(), linked.clone()]
+        vec![real.clone()]
     );
     assert_eq!(
         find_dupes_group_files(params(Some(true))).await,

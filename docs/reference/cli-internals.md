@@ -520,11 +520,9 @@ line states exit code 0.
     code unused, and the finding stays introduced. When two findings compete
     for one base key, the finding with the lower severity is inherited. The
     step does not compare the code.
-  - Clone groups: the base key has the same token count, line count and
-    fragment hash as the head key, under other files that are all changed
-    paths. The fragment hash covers the text of each instance and does not
-    depend on the instance order, so only a group with unchanged text
-    matches.
+  - Clone groups use the same content fingerprint and instance count as
+    `dupes`. Audit also records the sorted file paths so that it can match
+    moves between changed files.
 - Audit unused code outside the changed files: under `--gate new-only`, the
   head and base dead-code passes keep every unused file and unused export.
   They pass `ChangeScopeOwner::CallerKeepingUnusedCode`

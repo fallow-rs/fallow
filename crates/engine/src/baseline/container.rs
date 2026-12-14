@@ -42,13 +42,19 @@ impl BaselineSettings {
     #[must_use]
     pub fn dupes(config: &fallow_config::DuplicatesConfig, production: bool) -> Self {
         Self {
-            mode: config.mode.to_string(),
+            mode: match config.mode {
+                fallow_config::DetectionMode::Weak => "exact".to_owned(),
+                mode => mode.to_string(),
+            },
             production,
             type_aware: false,
             thresholds: json!({
                 "minTokens":config.min_tokens, "minLines":config.min_lines,
                 "minOccurrences":config.min_occurrences, "threshold":config.threshold,
-                "near":config.near, "tests":config.tests, "normalization":config.normalization,
+                "tests":config.tests,
+                "normalization":fallow_config::ResolvedNormalization::resolve(
+                    config.mode, &config.normalization
+                ),
                 "ignoreImports":config.ignore_imports, "crossLanguage":config.cross_language,
                 "skipLocal":config.skip_local, "ignoreSymlinks":config.ignore_symlinks,
                 "ignoreDefaults":config.ignore_defaults, "ignore":config.ignore,
@@ -179,10 +185,17 @@ impl BaselineFile {
                 "health baseline requires function identities. {MIGRATE}"
             ));
         }
-        if let Some(data) = &file.dupes
-            && data.has_unparsed_collision_keys()
-        {
-            return Err(format!("unsupported shared clone keys. {MIGRATE}"));
+        if let Some(data) = &file.dupes {
+            if data.has_unparsed_collision_keys() {
+                return Err(format!("unsupported shared clone keys. {MIGRATE}"));
+            }
+            if data
+                .normalized_clone_fingerprints
+                .iter()
+                .any(|key| !fallow_config::is_valid_ignored_clone_key(key))
+            {
+                return Err("clone keys need 16 hex digits and an instance count. Run fallow dupes --save-baseline <path> to create a new baseline".into());
+            }
         }
         Ok(file)
     }

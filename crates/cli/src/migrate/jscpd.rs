@@ -282,8 +282,7 @@ fn insert_jscpd_mode(
 ) {
     if let Some(mode_str) = obj.get("mode").and_then(|v| v.as_str()) {
         let fallow_mode = match mode_str {
-            "strict" => Some("strict"),
-            "mild" => Some("mild"),
+            "strict" | "mild" => Some("exact"),
             "weak" => {
                 warnings.push(MigrationWarning {
                     source: "jscpd",
@@ -292,16 +291,16 @@ fn insert_jscpd_mode(
                               mode. jscpd uses lexer-based tokens while fallow uses AST-based tokens."
                         .to_string(),
                     suggestion: Some(
-                        "test with both \"weak\" and \"mild\" to find the best match".to_string(),
+                        "check the matches in exact mode".to_string(),
                     ),
                 });
-                Some("weak")
+                Some("exact")
             }
             other => {
                 warnings.push(MigrationWarning {
                     source: "jscpd",
                     field: "mode".to_string(),
-                    message: format!("unknown mode `{other}`, defaulting to \"mild\""),
+                    message: format!("unknown mode `{other}`, defaulting to \"exact\""),
                     suggestion: None,
                 });
                 None
@@ -414,7 +413,7 @@ mod tests {
         migrate_jscpd(&jscpd, &mut config, &mut warnings);
 
         let dupes = config.get("duplicates").unwrap().as_object().unwrap();
-        assert_eq!(dupes.get("mode").unwrap(), "weak");
+        assert_eq!(dupes.get("mode").unwrap(), "exact");
         assert_eq!(warnings.len(), 1);
         assert!(warnings[0].message.contains("differ semantically"));
     }
@@ -538,7 +537,7 @@ mod tests {
         migrate_jscpd(&jscpd, &mut config, &mut warnings);
 
         let dupes = config.get("duplicates").unwrap().as_object().unwrap();
-        assert_eq!(dupes.get("mode").unwrap(), "strict");
+        assert_eq!(dupes.get("mode").unwrap(), "exact");
         assert!(warnings.is_empty());
     }
 
@@ -704,7 +703,7 @@ mod tests {
         assert_eq!(dupes.get("minTokens").unwrap(), 75);
         assert_eq!(dupes.get("minLines").unwrap(), 8);
         assert_eq!(dupes.get("threshold").unwrap(), 3.5);
-        assert_eq!(dupes.get("mode").unwrap(), "weak");
+        assert_eq!(dupes.get("mode").unwrap(), "exact");
         assert_eq!(dupes.get("skipLocal").unwrap(), true);
         assert_eq!(
             dupes.get("ignore").unwrap(),

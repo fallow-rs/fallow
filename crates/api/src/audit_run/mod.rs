@@ -166,8 +166,8 @@ pub struct DuplicationView<'a> {
     /// Duplicated share of the analyzed code, in percent.
     pub duplication_percentage: f64,
     /// Duplication percentage above which an introduced group fails the
-    /// audit; `0.0` turns the threshold off.
-    pub threshold: f64,
+    /// audit. An absent value disables the gate.
+    pub threshold: Option<f64>,
     /// Config whose `introduced-clone-group` rule and `overrides` decide how
     /// a clone group takes part in the verdict.
     pub config: &'a ResolvedConfig,

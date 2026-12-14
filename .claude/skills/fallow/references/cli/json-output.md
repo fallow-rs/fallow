@@ -157,15 +157,16 @@ When `--baseline` is used in combined output, the JSON includes a `baseline_delt
   "version": "3.58.0",
   "elapsed_ms": 45,
   "summary": { "by_rule": { "code-duplication": 1 } },
+  "near_clone_groups": [],
   "findings": [
     {
       "rule": "code-duplication",
-      "finding_id": "dup:4e50b434",
+      "finding_id": "dup:7433669c4e50b434",
       "severity": "warn",
       "location": { "path": "src/a.ts", "line": 10 },
       "actions": [],
       "details": {
-        "fingerprint": "dup:4e50b434",
+        "fingerprint": "dup:7433669c4e50b434",
         "instances": [
           { "file": "src/a.ts", "start_line": 10, "end_line": 25 },
           { "file": "src/b.ts", "start_line": 40, "end_line": 55 }

@@ -144,6 +144,7 @@ mod tests {
         }
         DuplicationReport {
             clone_groups: vec![clones],
+            near_clone_groups: Vec::new(),
             clone_families: Vec::new(),
             mirrored_directories: Vec::new(),
             range_marker_problems: Vec::new(),
@@ -202,6 +203,7 @@ mod tests {
     fn two_group_report() -> DuplicationReport {
         DuplicationReport {
             clone_groups: vec![group(2), group(3)],
+            near_clone_groups: Vec::new(),
             clone_families: Vec::new(),
             mirrored_directories: Vec::new(),
             range_marker_problems: Vec::new(),
@@ -310,6 +312,7 @@ mod tests {
         use fallow_output::AuditFindingAttribution as A;
         let report = DuplicationReport {
             clone_groups: vec![group(2), group(3)],
+            near_clone_groups: Vec::new(),
             clone_families: Vec::new(),
             mirrored_directories: Vec::new(),
             range_marker_problems: Vec::new(),
@@ -380,6 +383,7 @@ mod tests {
         };
         let report = DuplicationReport {
             clone_groups: vec![with_text],
+            near_clone_groups: Vec::new(),
             clone_families: vec![family],
             mirrored_directories: Vec::new(),
             range_marker_problems: Vec::new(),
@@ -557,6 +561,7 @@ mod tests {
     fn payload_from_report_wraps_all_findings() {
         let report = DuplicationReport {
             clone_groups: vec![group(2), group(3)],
+            near_clone_groups: Vec::new(),
             clone_families: vec![CloneFamily {
                 files: vec![PathBuf::from("/root/a.ts")],
                 groups: vec![group(2)],
@@ -612,6 +617,7 @@ mod tests {
         let dotted = make_group("src/./a.ts");
         let report = DuplicationReport {
             clone_groups: vec![canonical, dotted.clone()],
+            near_clone_groups: Vec::new(),
             clone_families: vec![CloneFamily {
                 files: vec![PathBuf::from("src/./a.ts"), PathBuf::from("src/b.ts")],
                 groups: vec![dotted],
@@ -663,6 +669,7 @@ mod tests {
                 similarity: None,
                 location: fallow_types::duplicates::CloneLocation::Source,
             }],
+            near_clone_groups: Vec::new(),
             clone_families: Vec::new(),
             mirrored_directories: Vec::new(),
             range_marker_problems: Vec::new(),

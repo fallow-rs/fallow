@@ -126,7 +126,7 @@ impl SharedParseTokens {
                 config.mode,
                 &config.normalization,
             )),
-            type_stripping: TypeStripping::from_cross_language(config.cross_language),
+            type_stripping: TypeStripping::for_config(config),
             skip_imports: config.ignore_imports,
             read_started_ns: fallow_types::source_fingerprint::now_ns(),
             focused,
@@ -146,7 +146,7 @@ impl SharedParseTokens {
             &config.normalization,
         ));
         if normalization != self.normalization
-            || TypeStripping::from_cross_language(config.cross_language) != self.type_stripping
+            || TypeStripping::for_config(config) != self.type_stripping
             || config.ignore_imports != self.skip_imports
         {
             return false;
@@ -465,7 +465,7 @@ mod tests {
             DuplicatesConfig {
                 cross_language: true,
                 ignore_imports: false,
-                mode: fallow_config::DetectionMode::Semantic,
+                mode: fallow_config::DetectionMode::Loose,
                 ..DuplicatesConfig::default()
             },
         ] {
@@ -516,7 +516,9 @@ mod tests {
                 ("src/card.ts", "export const value = 1;\n"),
             ],
         );
-        let store = SharedParseTokens::new(dir.path(), &DuplicatesConfig::default());
+        let mut config = DuplicatesConfig::default();
+        config.tests.ignore = true;
+        let store = SharedParseTokens::new(dir.path(), &config);
         parse_observed(&files, &store);
         assert!(
             store.take(&files[0].path).is_none(),
@@ -556,7 +558,7 @@ mod tests {
         ));
         assert!(!store.serves(
             &DuplicatesConfig {
-                mode: fallow_config::DetectionMode::Semantic,
+                mode: fallow_config::DetectionMode::Loose,
                 ..config
             },
             false,

@@ -879,12 +879,12 @@ fn dupes_case(option: &str) -> Option<DupesCase> {
         "--dupes-min-lines" => fixture(&["40"]),
         "--dupes-min-occurrences" => fixture(&["3"]),
         "--dupes-near" | "--dupes-skip-local" | "--dupes-cross-language" => fixture(&[]),
-        "--dupes-no-ignore-imports" | "--dupes-ignore-symlinks" => generated(&[], None),
+        "--dupes-no-ignore-imports" | "--dupes-no-ignore-symlinks" => generated(&[], None),
         "--dupes-ignore-imports" => {
             generated(&[], Some(r#"{"duplicates":{"ignoreImports":false}}"#))
         }
-        "--dupes-no-ignore-symlinks" => {
-            generated(&[], Some(r#"{"duplicates":{"ignoreSymlinks":true}}"#))
+        "--dupes-ignore-symlinks" => {
+            generated(&[], Some(r#"{"duplicates":{"ignoreSymlinks":false}}"#))
         }
         _ => None,
     }
@@ -958,6 +958,7 @@ fn dupes_section(project: &Path, args: &[String]) -> Result<serde_json::Value, S
         serde_json::from_slice(&output.stdout).map_err(|err| err.to_string())?;
     Ok(serde_json::json!({
         "clone_groups": doc["dupes"]["clone_groups"],
+        "near_clone_groups": doc["dupes"]["near_clone_groups"],
         "stats": doc["dupes"]["stats"],
         "gate_outcomes": doc["gate_outcomes"],
     }))

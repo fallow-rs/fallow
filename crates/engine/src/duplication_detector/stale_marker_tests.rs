@@ -278,7 +278,7 @@ export function computeBeta(betaInput: number): number {\n\
     let focus: FxHashSet<PathBuf> = std::iter::once(dir.path().join("suppressed.ts")).collect();
 
     let config_for = |min_corpus_size_for_shingle_filter| DuplicatesConfig {
-        mode: fallow_config::DetectionMode::Strict,
+        mode: fallow_config::DetectionMode::Exact,
         near: true,
         min_tokens: 20,
         min_lines: 4,

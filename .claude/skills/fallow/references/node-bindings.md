@@ -10,7 +10,7 @@ npm install @fallow-cli/fallow-node
 import { computeHealth, detectDeadCode, detectDuplication, detectSimilarCode } from '@fallow-cli/fallow-node';
 
 const deadCode = await detectDeadCode({ root: process.cwd(), explain: true });
-const dupes = await detectDuplication({ root: process.cwd(), mode: 'mild', minTokens: 30 });
+const dupes = await detectDuplication({ root: process.cwd(), mode: 'exact', minTokens: 30 });
 const similarCode = await detectSimilarCode({ root: process.cwd(), files: ['src/services/api.ts'] });
 const health = await computeHealth({ root: process.cwd(), score: true, ownershipEmails: 'handle' });
 ```
@@ -23,7 +23,7 @@ The async functions are `detectDeadCode`, `detectCircularDependencies`, `detectB
 
 Rejected promises throw a `FallowNodeError` with `message`, `exitCode`, and optional `code`, `help`, `context` fields. These fields match the CLI's structured errors.
 
-Enum-like fields take lowercase CLI-style literals (`"mild"`, `"cyclomatic"`, `"handle"`, `"low"`). Write-path commands (`fix`, `init`, `hooks install`, `hooks uninstall`, `license activate`, `coverage setup`) are not exposed; use the CLI for those.
+Enum-like fields take lowercase CLI-style literals (`"exact"`, `"cyclomatic"`, `"handle"`, `"low"`). Write-path commands (`fix`, `init`, `hooks install`, `hooks uninstall`, `license activate`, `coverage setup`) are not exposed; use the CLI for those.
 
 See <https://fallow.tools/docs/integrations/node-bindings/> for the full field reference.
 

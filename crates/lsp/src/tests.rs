@@ -1123,7 +1123,7 @@ fn initialization_duplication_options_reads_vscode_payload() {
         .duplication
         .expect("duplication options should parse");
 
-    assert_eq!(parsed.mode, Some(DetectionMode::Semantic));
+    assert_eq!(parsed.mode, Some(DetectionMode::Loose));
     assert_eq!(parsed.near, Some(true));
     assert_eq!(parsed.threshold, Some(7.5));
     assert_eq!(parsed.min_tokens, Some(64));
@@ -1143,7 +1143,7 @@ fn lsp_duplication_options_override_project_config() {
         min_tokens: 50,
         min_lines: 5,
         min_occurrences: 4,
-        threshold: 2.0,
+        threshold: Some(2.0),
         skip_local: true,
         cross_language: false,
         ignore_imports: false,
@@ -1153,7 +1153,7 @@ fn lsp_duplication_options_override_project_config() {
         ..DuplicatesConfig::default()
     };
     let options = LspDuplicationOptions {
-        mode: Some(DetectionMode::Semantic),
+        mode: Some(DetectionMode::Loose),
         near: Some(false),
         threshold: Some(10.0),
         min_tokens: Some(80),
@@ -1167,9 +1167,9 @@ fn lsp_duplication_options_override_project_config() {
 
     let merged = project.merged(&options.inputs());
 
-    assert_eq!(merged.mode, DetectionMode::Semantic);
+    assert_eq!(merged.mode, DetectionMode::Loose);
     assert!(!merged.near);
-    assert!((merged.threshold - 10.0).abs() < f64::EPSILON);
+    assert!((merged.threshold.unwrap() - 10.0).abs() < f64::EPSILON);
     assert_eq!(merged.min_tokens, 80);
     assert_eq!(merged.min_lines, 9);
     assert_eq!(merged.min_occurrences, 3);
@@ -3971,12 +3971,12 @@ fn lsp_duplication_options_min_occurrences_below_2_defers_to_config() {
 #[test]
 fn lsp_duplication_options_all_none_preserves_project_config() {
     let project = DuplicatesConfig {
-        mode: DetectionMode::Semantic,
+        mode: DetectionMode::Loose,
         near: true,
         min_tokens: 99,
         min_lines: 7,
         min_occurrences: 4,
-        threshold: 5.5,
+        threshold: Some(5.5),
         skip_local: true,
         cross_language: true,
         ignore_imports: true,
@@ -3986,12 +3986,12 @@ fn lsp_duplication_options_all_none_preserves_project_config() {
     let options = LspDuplicationOptions::default(); // all None
 
     let merged = project.merged(&options.inputs());
-    assert_eq!(merged.mode, DetectionMode::Semantic);
+    assert_eq!(merged.mode, DetectionMode::Loose);
     assert!(merged.near);
     assert_eq!(merged.min_tokens, 99);
     assert_eq!(merged.min_lines, 7);
     assert_eq!(merged.min_occurrences, 4);
-    assert!((merged.threshold - 5.5).abs() < f64::EPSILON);
+    assert!((merged.threshold.unwrap() - 5.5).abs() < f64::EPSILON);
     assert!(merged.skip_local);
     assert!(merged.cross_language);
     assert!(merged.ignore_imports);

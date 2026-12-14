@@ -137,7 +137,7 @@ fn clone_starting_on_a_closing_brace_does_not_cover_the_object_literal() {
         discovered(1, src.join("second.ts"), &second),
     ];
     let config = fallow_config::DuplicatesConfig {
-        mode: fallow_config::DetectionMode::Strict,
+        mode: fallow_config::DetectionMode::Exact,
         min_tokens: 30,
         min_lines: 3,
         ..Default::default()

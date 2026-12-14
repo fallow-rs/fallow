@@ -1111,20 +1111,19 @@ pub fn trace_clone(
     let resolved = root.join(file_path);
     let mut matched_instance = None;
     let mut clone_groups = Vec::new();
-    let fingerprints = CloneFingerprintSet::from_groups(&report.clone_groups);
+    for groups in [&report.clone_groups, &report.near_clone_groups] {
+        let fingerprints = CloneFingerprintSet::from_groups(groups);
+        for group in groups {
+            let matching = group.instances.iter().find(|inst| {
+                let inst_matches = inst.file == resolved
+                    || inst.file.strip_prefix(root).unwrap_or(&inst.file) == Path::new(file_path);
+                inst_matches && inst.start_line <= line && line <= inst.end_line
+            });
 
-    for group in &report.clone_groups {
-        let matching = group.instances.iter().find(|inst| {
-            let inst_matches = inst.file == resolved
-                || inst.file.strip_prefix(root).unwrap_or(&inst.file) == Path::new(file_path);
-            inst_matches && inst.start_line <= line && line <= inst.end_line
-        });
-
-        if let Some(matched) = matching {
-            if matched_instance.is_none() {
-                matched_instance = Some(relativize_instance(matched, root));
+            if let Some(matched) = matching {
+                matched_instance.get_or_insert_with(|| relativize_instance(matched, root));
+                clone_groups.push(build_traced_group(group, root, &fingerprints));
             }
-            clone_groups.push(build_traced_group(group, root, &fingerprints));
         }
     }
 
@@ -1138,23 +1137,22 @@ pub fn trace_clone(
 
 /// Trace a clone group by its stable content fingerprint.
 ///
-/// Fingerprints are usually `dup:<8hex>` and widen only when needed to avoid a
-/// collision inside the same report.
-///
-/// Returns a [`CloneTrace`] whose single `clone_groups` entry is the matched
-/// group and whose `file` / `line` / `matched_instance` come from that group's
-/// representative (first) instance. `matched_instance` is `None` (and
-/// `clone_groups` empty) when no group matches the fingerprint.
+/// The first instance supplies the file and line. If no group matches,
+/// the trace has no matched instance and no groups.
 #[must_use]
 pub fn trace_clone_by_fingerprint(
     report: &DuplicationReport,
     root: &Path,
     fingerprint: &str,
 ) -> CloneTrace {
-    let fingerprints = CloneFingerprintSet::from_groups(&report.clone_groups);
-    let matched = fingerprints.find_group(&report.clone_groups, fingerprint);
-
-    let Some(group) = matched else {
+    let matched = [&report.clone_groups, &report.near_clone_groups]
+        .into_iter()
+        .find_map(|groups| {
+            let fingerprints = CloneFingerprintSet::from_groups(groups);
+            let group = fingerprints.find_group(groups, fingerprint)?;
+            Some((group, fingerprints))
+        });
+    let Some((group, fingerprints)) = matched else {
         return CloneTrace {
             file: PathBuf::new(),
             line: 0,

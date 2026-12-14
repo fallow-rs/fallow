@@ -154,10 +154,10 @@ fn functions_differing_only_in_regex_literal_are_not_clones() {
     let same_reordered_flags = write_pair("same", &make_fn("/^foo/gi"), &make_fn("/^foo/ig"));
 
     for mode in [
-        DetectionMode::Strict,
-        DetectionMode::Mild,
+        DetectionMode::Exact,
+        DetectionMode::Structural,
         DetectionMode::Weak,
-        DetectionMode::Semantic,
+        DetectionMode::Loose,
     ] {
         let config = DuplicatesConfig {
             mode,

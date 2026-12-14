@@ -1323,6 +1323,7 @@ fn make_clone_group(files: &[PathBuf], fragment: &str) -> CloneGroup {
 fn make_duplication_report(groups: Vec<CloneGroup>) -> DuplicationReport {
     DuplicationReport {
         clone_groups: groups,
+        near_clone_groups: Vec::new(),
         clone_families: Vec::new(),
         mirrored_directories: Vec::new(),
         range_marker_problems: Vec::new(),
@@ -1337,7 +1338,11 @@ fn dupe_group_key_ignores_crlf_line_endings() {
     let files = [root.join("src/a.ts"), root.join("src/b.ts")];
     let lf = make_clone_group(&files, "const x = 1;\nconst y = 2;\n");
     let crlf = make_clone_group(&files, "const x = 1;\r\nconst y = 2;\r\n");
-    assert_eq!(dupe_group_key(&lf, &root), dupe_group_key(&crlf, &root));
+    let key = dupe_group_key(&lf, &root);
+    assert_eq!(key, dupe_group_key(&crlf, &root));
+    let fingerprints =
+        fallow_engine::duplicates::CloneFingerprintSet::from_groups(std::slice::from_ref(&lf));
+    assert!(key.ends_with(&fingerprints.ignored_clone_key_for_group(&lf)));
 }
 
 #[test]

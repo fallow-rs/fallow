@@ -42,7 +42,7 @@ fn option_wins_for_every_key() {
     assert_eq!(merged.min_tokens, 7);
     assert_eq!(merged.min_lines, 3);
     assert_eq!(merged.min_occurrences, 4);
-    assert!((merged.threshold - 12.5).abs() < f64::EPSILON);
+    assert!((merged.threshold.unwrap() - 12.5).abs() < f64::EPSILON);
 }
 
 #[test]

@@ -43,7 +43,7 @@ where
         if !is_valid_ignored_clone_key(value) {
             return Err(serde::de::Error::custom(crate::parse_error::own_message(
                 format!(
-                    "ignoredClones[{index}] must use <fingerprint>:<instance_count> (for example dup:6f12ab34:2); got {value:?}"
+                    "ignoredClones[{index}] must use <fingerprint>:<instance_count> with 16 hex digits (for example dup:6f12ab341234abcd:2). Get the fingerprint from fallow dupes --format json. Got {value:?}"
                 ),
             )));
         }
@@ -51,7 +51,9 @@ where
     Ok(values)
 }
 
-fn is_valid_ignored_clone_key(value: &str) -> bool {
+/// Check the content fingerprint and instance count in a saved clone key.
+#[must_use]
+pub fn is_valid_ignored_clone_key(value: &str) -> bool {
     let Some((fingerprint, count)) = value.rsplit_once(':') else {
         return false;
     };
@@ -71,7 +73,7 @@ fn is_valid_ignored_clone_key(value: &str) -> bool {
     let (hex, suffix) = identifier
         .split_once('-')
         .map_or((identifier, None), |(hex, suffix)| (hex, Some(suffix)));
-    if !matches!(hex.len(), 8 | 16)
+    if hex.len() != 16
         || !hex
             .as_bytes()
             .iter()
@@ -84,8 +86,7 @@ fn is_valid_ignored_clone_key(value: &str) -> bool {
         None => true,
         Some(suffix) => {
             let ordinal = suffix.strip_prefix('r').unwrap_or(suffix);
-            hex.len() == 16
-                && !ordinal.starts_with('0')
+            !ordinal.starts_with('0')
                 && ordinal.bytes().all(|byte| byte.is_ascii_digit())
                 && ordinal.parse::<usize>().is_ok_and(|ordinal| ordinal > 0)
         }
@@ -115,9 +116,10 @@ pub struct DuplicatesConfig {
     #[serde(default = "default_true")]
     pub enabled: bool,
 
-    /// Token normalization mode: `strict`, `mild` (default), `weak`, or
-    /// `semantic`.
+    /// Token matching mode. Defaults to `exact`. The v3 names `strict`,
+    /// `mild`, `weak` and `semantic` are deprecated aliases.
     #[serde(default)]
+    #[cfg_attr(feature = "schema", schemars(schema_with = "detection_mode_schema"))]
     pub mode: DetectionMode,
 
     /// Detect structurally similar function bodies with small edits (default:
@@ -144,12 +146,10 @@ pub struct DuplicatesConfig {
     #[cfg_attr(feature = "schema", schemars(range(min = 2)))]
     pub min_occurrences: usize,
 
-    /// Maximum allowed duplication percentage before the gate fails. The
-    /// default `0` disables the percentage gate rather than enforcing zero
-    /// tolerance. To fail if fallow finds any clone group, use
-    /// `--fail-on-issues`.
-    #[serde(default)]
-    pub threshold: f64,
+    /// Maximum duplication percentage. Omit or set to null to disable the gate.
+    /// Zero fails the gate for any positive percentage.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub threshold: Option<f64>,
 
     /// Additional glob patterns to exclude from duplication analysis. A single
     /// `*` matches within one path segment; use `**` to match across
@@ -160,20 +160,20 @@ pub struct DuplicatesConfig {
     /// Reviewed clone groups to hide from duplication results.
     ///
     /// Each entry has the form `<fingerprint>:<instance_count>`, for example
-    /// `dup:6f12ab34:2`. If the duplicated code or its instance count changes,
+    /// `dup:6f12ab341234abcd:2`. If the duplicated code or its instance count changes,
     /// its key changes and the clone group is reported again.
     #[serde(default, deserialize_with = "deserialize_ignored_clones")]
     #[cfg_attr(
         feature = "schema",
         schemars(inner(regex(
-            pattern = r"^dup:(?:[0-9a-f]{8}|[0-9a-f]{16}(?:-r?[1-9][0-9]*)?):(?:[2-9]|[1-9][0-9]+)$"
+            pattern = r"^dup:[0-9a-f]{16}(?:-r?[1-9][0-9]*)?:(?:[2-9]|[1-9][0-9]+)$"
         )))
     )]
     pub ignored_clones: Vec<String>,
 
     /// Test-file settings for clone groups. Each clone group has a
     /// `location`: `source`, `test` (every instance is in a test file) or
-    /// `mixed`. These settings change only the `test` groups.
+    /// `mixed`. The minimums apply only to `test` groups.
     #[serde(default)]
     pub tests: DuplicatesTestsConfig,
 
@@ -182,9 +182,7 @@ pub struct DuplicatesConfig {
     /// Built-in patterns exclude generated build output (`**/.next/**`,
     /// `**/.nuxt/**`, `**/.svelte-kit/**`, `**/.turbo/**`,
     /// `**/.parcel-cache/**`, `**/.vite/**`, `**/.cache/**`, `**/out/**`,
-    /// `**/storybook-static/**`) and test or mock files (`**/*.test.*`,
-    /// `**/*.spec.*`, `**/__tests__/**`, `**/__mocks__/**`). Set to `false` to
-    /// use only the patterns in `ignore`.
+    /// `**/storybook-static/**`). Use `tests.ignore` to exclude tests.
     #[serde(default = "default_true")]
     pub ignore_defaults: bool,
 
@@ -194,7 +192,7 @@ pub struct DuplicatesConfig {
     pub skip_local: bool,
 
     /// Exclude instances whose file path is a symlink, or lies under a
-    /// symlinked directory, inside the project root (default: `false`).
+    /// symlinked directory, inside the project root (default: `true`).
     ///
     /// When `false`, symlinked instances remain in the report with
     /// `is_symlink: true` in JSON output. Set to `true` to report duplication
@@ -202,7 +200,7 @@ pub struct DuplicatesConfig {
     /// instances is dropped, and `stats` (file, line, and token counts, plus
     /// the duplication percentage checked by `threshold`) count only real
     /// files.
-    #[serde(default)]
+    #[serde(default = "default_true")]
     pub ignore_symlinks: bool,
 
     /// Strip TypeScript type annotations so fallow can detect clone groups
@@ -301,13 +299,13 @@ impl Default for DuplicatesConfig {
             min_tokens: default_min_tokens(),
             min_lines: default_min_lines(),
             min_occurrences: default_min_occurrences(),
-            threshold: 0.0,
+            threshold: None,
             ignore: vec![],
             ignored_clones: vec![],
             tests: DuplicatesTestsConfig::default(),
             ignore_defaults: true,
             skip_local: false,
-            ignore_symlinks: false,
+            ignore_symlinks: true,
             cross_language: false,
             ignore_imports: true,
             normalization: NormalizationConfig::default(),
@@ -328,6 +326,10 @@ impl Default for DuplicatesConfig {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct DuplicatesTestsConfig {
+    /// Exclude all test files, including those matched by patterns, before detection.
+    #[serde(default)]
+    pub ignore: bool,
+
     /// More glob patterns for test files, relative to the project root (for
     /// example `src/**/*.test-prop.ts`). A single `*` matches within one path
     /// segment; use `**` to match across directories.
@@ -355,22 +357,22 @@ pub struct DuplicatesTestsConfig {
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct NormalizationConfig {
     /// Treat all identifiers (variable, function, and member names) as
-    /// identical. Enabled by default in `semantic` mode.
+    /// identical. Enabled by default in `loose` mode.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ignore_identifiers: Option<bool>,
 
     /// Treat all string literal values as identical. Enabled by default in
-    /// `weak` and `semantic` modes.
+    /// `weak` and `loose` modes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ignore_string_values: Option<bool>,
 
     /// Treat all numeric literal values as identical. Enabled by default in
-    /// `semantic` mode.
+    /// `loose` mode.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ignore_numeric_values: Option<bool>,
 
     /// Require a one-to-one mapping between identifier names across instances
-    /// of a clone group (default: `false` in every mode).
+    /// of a clone group (default: true with identifier normalization).
     ///
     /// Applies only if `ignoreIdentifiers` is active: `a = b + c` matches
     /// `x = y + z`, but not `x = x + x`. If a match breaks the one-to-one
@@ -380,10 +382,13 @@ pub struct NormalizationConfig {
 }
 
 /// Resolved normalization flags: mode defaults merged with user overrides.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ResolvedNormalization {
     /// Blind all identifiers (variable, function, member names) to one hash.
     pub ignore_identifiers: bool,
+    /// Limit identifier normalization to local bindings and references.
+    pub locals_only: bool,
     /// Blind string literal values to one hash.
     pub ignore_string_values: bool,
     /// Blind numeric literal values to one hash.
@@ -398,54 +403,67 @@ impl ResolvedNormalization {
     #[must_use]
     pub fn resolve(mode: DetectionMode, overrides: &NormalizationConfig) -> Self {
         let (default_ids, default_strings, default_numbers) = match mode {
-            DetectionMode::Strict | DetectionMode::Mild => (false, false, false),
+            DetectionMode::Exact => (false, false, false),
+            DetectionMode::Structural => (true, false, false),
             DetectionMode::Weak => (false, true, false),
-            DetectionMode::Semantic => (true, true, true),
+            DetectionMode::Loose => (true, true, true),
         };
 
         let ignore_identifiers = overrides.ignore_identifiers.unwrap_or(default_ids);
         Self {
             ignore_identifiers,
+            locals_only: ignore_identifiers && mode == DetectionMode::Structural,
             ignore_string_values: overrides.ignore_string_values.unwrap_or(default_strings),
             ignore_numeric_values: overrides.ignore_numeric_values.unwrap_or(default_numbers),
             consistent_identifiers: ignore_identifiers
-                && overrides.consistent_identifiers.unwrap_or(false),
+                && overrides.consistent_identifiers.unwrap_or(true),
         }
     }
 }
 
+// Serde aliases also need to pass config validation in editors.
+#[cfg(feature = "schema")]
+fn detection_mode_schema(_generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
+    schemars::json_schema!({
+        "oneOf": [
+            {"const": "exact", "description": "Compare AST tokens, names and literals."},
+            {"const": "structural", "description": "Allow consistent local renames and strip annotations in functions with bodies."},
+            {"const": "loose", "description": "Normalize all identifiers and literal values."},
+            {"enum": ["strict", "mild"], "deprecated": true, "description": "Use exact."},
+            {"const": "weak", "deprecated": true, "description": "Use exact with ignoreStringValues."},
+            {"const": "semantic", "deprecated": true, "description": "Use loose."}
+        ]
+    })
+}
+
 /// Token normalization mode for duplication detection.
 ///
-/// Because fallow tokenizes from the AST, whitespace and comments are always
-/// ignored, so `strict` and `mild` produce the same results. `weak` ignores
-/// string literal values. `semantic` ignores all identifiers and literal values
-/// to detect renamed-variable (Type-2) clone groups.
+/// Comments and whitespace do not participate in AST token matching.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "lowercase")]
 pub enum DetectionMode {
-    /// Preserve all tokens, including identifier names and literal values
-    /// (Type-1 exact matches only).
-    Strict,
-    /// Default mode, equivalent to `strict` under AST-based tokenization.
+    /// Match AST tokens with their names and literals.
     #[default]
-    Mild,
-    /// Ignore string literal values while keeping identifiers and numeric
-    /// literals.
+    #[serde(alias = "strict", alias = "mild")]
+    Exact,
+    /// Rename locals consistently and strip annotations in functions with bodies.
+    Structural,
+    /// Normalize identifiers, including API names, and literal values.
+    #[serde(alias = "semantic")]
+    Loose,
+    /// Deprecated alias for exact with string values normalized.
     Weak,
-    /// Ignore all identifiers and literal values for Type-2 structural clone
-    /// detection.
-    Semantic,
 }
 
 impl std::fmt::Display for DetectionMode {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Strict => write!(f, "strict"),
-            Self::Mild => write!(f, "mild"),
-            Self::Weak => write!(f, "weak"),
-            Self::Semantic => write!(f, "semantic"),
-        }
+        f.write_str(match self {
+            Self::Exact => "exact",
+            Self::Structural => "structural",
+            Self::Loose => "loose",
+            Self::Weak => "weak",
+        })
     }
 }
 
@@ -453,11 +471,11 @@ impl std::str::FromStr for DetectionMode {
     type Err = String;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        match s.to_lowercase().as_str() {
-            "strict" => Ok(Self::Strict),
-            "mild" => Ok(Self::Mild),
+        match s.to_ascii_lowercase().as_str() {
+            "strict" | "mild" | "exact" => Ok(Self::Exact),
+            "structural" => Ok(Self::Structural),
             "weak" => Ok(Self::Weak),
-            "semantic" => Ok(Self::Semantic),
+            "semantic" | "loose" => Ok(Self::Loose),
             other => Err(format!("unknown detection mode: '{other}'")),
         }
     }
@@ -471,15 +489,15 @@ mod tests {
     fn duplicates_config_defaults() {
         let config = DuplicatesConfig::default();
         assert!(config.enabled);
-        assert_eq!(config.mode, DetectionMode::Mild);
+        assert_eq!(config.mode, DetectionMode::Exact);
         assert_eq!(config.min_tokens, 50);
         assert_eq!(config.min_lines, 5);
         assert_eq!(config.min_occurrences, 2);
-        assert!((config.threshold - 0.0).abs() < f64::EPSILON);
+        assert_eq!(config.threshold, None);
         assert!(config.ignore.is_empty());
         assert!(config.ignore_defaults);
         assert!(!config.skip_local);
-        assert!(!config.ignore_symlinks);
+        assert!(config.ignore_symlinks);
         assert!(!config.cross_language);
         assert!(config.ignore_imports);
         assert_eq!(config.min_corpus_size_for_shingle_filter, 64);
@@ -490,11 +508,11 @@ mod tests {
     fn detection_mode_from_str_all_variants() {
         assert_eq!(
             "strict".parse::<DetectionMode>().unwrap(),
-            DetectionMode::Strict
+            DetectionMode::Exact
         );
         assert_eq!(
             "mild".parse::<DetectionMode>().unwrap(),
-            DetectionMode::Mild
+            DetectionMode::Exact
         );
         assert_eq!(
             "weak".parse::<DetectionMode>().unwrap(),
@@ -502,7 +520,7 @@ mod tests {
         );
         assert_eq!(
             "semantic".parse::<DetectionMode>().unwrap(),
-            DetectionMode::Semantic
+            DetectionMode::Loose
         );
     }
 
@@ -515,28 +533,31 @@ mod tests {
 
     #[test]
     fn detection_mode_display() {
-        assert_eq!(DetectionMode::Strict.to_string(), "strict");
-        assert_eq!(DetectionMode::Mild.to_string(), "mild");
+        assert_eq!(DetectionMode::Exact.to_string(), "exact");
+        assert_eq!(DetectionMode::Structural.to_string(), "structural");
         assert_eq!(DetectionMode::Weak.to_string(), "weak");
-        assert_eq!(DetectionMode::Semantic.to_string(), "semantic");
+        assert_eq!(DetectionMode::Loose.to_string(), "loose");
     }
 
     #[test]
-    fn resolve_strict_mode_all_false() {
+    fn resolve_exact_mode_all_false() {
         let resolved =
-            ResolvedNormalization::resolve(DetectionMode::Strict, &NormalizationConfig::default());
+            ResolvedNormalization::resolve(DetectionMode::Exact, &NormalizationConfig::default());
         assert!(!resolved.ignore_identifiers);
         assert!(!resolved.ignore_string_values);
         assert!(!resolved.ignore_numeric_values);
     }
 
     #[test]
-    fn resolve_mild_mode_all_false() {
-        let resolved =
-            ResolvedNormalization::resolve(DetectionMode::Mild, &NormalizationConfig::default());
-        assert!(!resolved.ignore_identifiers);
-        assert!(!resolved.ignore_string_values);
-        assert!(!resolved.ignore_numeric_values);
+    fn structural_only_normalizes_local_names() {
+        let resolved = ResolvedNormalization::resolve(
+            DetectionMode::Structural,
+            &NormalizationConfig::default(),
+        );
+        assert!(
+            resolved.ignore_identifiers && resolved.locals_only && resolved.consistent_identifiers
+        );
+        assert!(!resolved.ignore_string_values && !resolved.ignore_numeric_values);
     }
 
     #[test]
@@ -549,11 +570,9 @@ mod tests {
     }
 
     #[test]
-    fn resolve_semantic_mode_all_true() {
-        let resolved = ResolvedNormalization::resolve(
-            DetectionMode::Semantic,
-            &NormalizationConfig::default(),
-        );
+    fn resolve_loose_mode_all_true() {
+        let resolved =
+            ResolvedNormalization::resolve(DetectionMode::Loose, &NormalizationConfig::default());
         assert!(resolved.ignore_identifiers);
         assert!(resolved.ignore_string_values);
         assert!(resolved.ignore_numeric_values);
@@ -567,7 +586,7 @@ mod tests {
             ignore_numeric_values: None,
             consistent_identifiers: None,
         };
-        let resolved = ResolvedNormalization::resolve(DetectionMode::Strict, &overrides);
+        let resolved = ResolvedNormalization::resolve(DetectionMode::Exact, &overrides);
         assert!(resolved.ignore_identifiers);
         assert!(!resolved.ignore_string_values);
         assert!(!resolved.ignore_numeric_values);
@@ -581,7 +600,7 @@ mod tests {
             ignore_numeric_values: None,
             consistent_identifiers: None,
         };
-        let resolved = ResolvedNormalization::resolve(DetectionMode::Semantic, &overrides);
+        let resolved = ResolvedNormalization::resolve(DetectionMode::Loose, &overrides);
         assert!(!resolved.ignore_identifiers);
         assert!(!resolved.ignore_string_values);
         assert!(resolved.ignore_numeric_values); // not overridden
@@ -608,20 +627,17 @@ mod tests {
             ..NormalizationConfig::default()
         };
         assert!(
-            !ResolvedNormalization::resolve(DetectionMode::Mild, &consistent_only)
+            !ResolvedNormalization::resolve(DetectionMode::Exact, &consistent_only)
                 .consistent_identifiers
         );
         assert!(
-            ResolvedNormalization::resolve(DetectionMode::Semantic, &consistent_only)
+            ResolvedNormalization::resolve(DetectionMode::Loose, &consistent_only)
                 .consistent_identifiers
         );
         assert!(
-            !ResolvedNormalization::resolve(
-                DetectionMode::Semantic,
-                &NormalizationConfig::default()
-            )
-            .consistent_identifiers,
-            "no preset enables the check"
+            ResolvedNormalization::resolve(DetectionMode::Loose, &NormalizationConfig::default())
+                .consistent_identifiers,
+            "loose requires consistent renaming"
         );
     }
 
@@ -636,7 +652,7 @@ mod tests {
             "minOccurrences": 3,
             "threshold": 5.0,
             "ignore": ["**/vendor/**"],
-            "ignoredClones": ["dup:6f12ab34:2", "dup:0123456789abcdef-1:3"],
+            "ignoredClones": ["dup:6f12ab341234abcd:2", "dup:0123456789abcdef-1:3"],
             "ignoreDefaults": false,
             "skipLocal": true,
             "crossLanguage": true,
@@ -644,16 +660,16 @@ mod tests {
         }"#;
         let config: DuplicatesConfig = serde_json::from_str(json).unwrap();
         assert!(!config.enabled);
-        assert_eq!(config.mode, DetectionMode::Semantic);
+        assert_eq!(config.mode, DetectionMode::Loose);
         assert!(config.near);
         assert_eq!(config.min_tokens, 100);
         assert_eq!(config.min_lines, 10);
         assert_eq!(config.min_occurrences, 3);
-        assert!((config.threshold - 5.0).abs() < f64::EPSILON);
+        assert!((config.threshold.unwrap() - 5.0).abs() < f64::EPSILON);
         assert_eq!(config.ignore, vec!["**/vendor/**"]);
         assert_eq!(
             config.ignored_clones,
-            vec!["dup:6f12ab34:2", "dup:0123456789abcdef-1:3"]
+            vec!["dup:6f12ab341234abcd:2", "dup:0123456789abcdef-1:3"]
         );
         assert!(!config.ignore_defaults);
         assert!(config.skip_local);
@@ -686,6 +702,7 @@ mod tests {
     #[test]
     fn ignored_clones_rejects_malformed_keys() {
         for key in [
+            "dup:6f12ab34:2",
             "6f12ab34:2",
             "dup:6f12ab3:2",
             "dup:6F12AB34:2",
@@ -734,15 +751,16 @@ mod tests {
     fn duplicates_config_json_roundtrip() {
         let config = DuplicatesConfig {
             enabled: false,
-            mode: DetectionMode::Semantic,
+            mode: DetectionMode::Loose,
             near: true,
             min_tokens: 100,
             min_lines: 10,
             min_occurrences: 4,
-            threshold: 5.5,
+            threshold: Some(5.5),
             ignore: vec!["test/**".to_string()],
-            ignored_clones: vec!["dup:6f12ab34:2".to_string()],
+            ignored_clones: vec!["dup:6f12ab341234abcd:2".to_string()],
             tests: DuplicatesTestsConfig {
+                ignore: false,
                 patterns: vec!["src/**/*.test-prop.ts".to_string()],
                 min_tokens: Some(120),
                 min_lines: None,
@@ -770,15 +788,15 @@ mod tests {
         );
         assert!(restored.check_stale_markers);
         assert!(!restored.enabled);
-        assert_eq!(restored.mode, DetectionMode::Semantic);
+        assert_eq!(restored.mode, DetectionMode::Loose);
         assert_eq!(restored.tests, config.tests);
         assert!(restored.near);
         assert_eq!(restored.min_tokens, 100);
         assert_eq!(restored.min_lines, 10);
         assert_eq!(restored.min_occurrences, 4);
-        assert!((restored.threshold - 5.5).abs() < f64::EPSILON);
+        assert!((restored.threshold.unwrap() - 5.5).abs() < f64::EPSILON);
         assert!(!restored.ignore_defaults);
-        assert_eq!(restored.ignored_clones, vec!["dup:6f12ab34:2"]);
+        assert_eq!(restored.ignored_clones, vec!["dup:6f12ab341234abcd:2"]);
         assert!(restored.skip_local);
         assert!(restored.ignore_symlinks);
         assert!(restored.cross_language);

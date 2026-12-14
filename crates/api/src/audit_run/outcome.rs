@@ -611,8 +611,9 @@ fn verdict_flags(
     };
     let duplication_errors = view.duplication.as_ref().is_some_and(|duplication| {
         duplication_findings > 0
-            && duplication.threshold > 0.0
-            && duplication.duplication_percentage > duplication.threshold
+            && duplication
+                .threshold
+                .is_some_and(|limit| duplication.duplication_percentage > limit)
     });
     VerdictFlags {
         errors: dead_code_errors

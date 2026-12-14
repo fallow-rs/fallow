@@ -173,7 +173,7 @@ variables:
   FALLOW_SAVE_REGRESSION_BASELINE: ""  # Save the current finding counts as a regression baseline file
 
   # Dupes specific
-  FALLOW_DUPES_MODE: "mild"     # strict, mild, weak, semantic
+  FALLOW_DUPES_MODE: "exact"     # exact, structural, loose
   FALLOW_MIN_TOKENS: ""         # Minimum token count for a clone group
   FALLOW_MIN_LINES: ""          # Minimum line count for a clone group
   FALLOW_THRESHOLD: ""          # Fail if duplication exceeds this %

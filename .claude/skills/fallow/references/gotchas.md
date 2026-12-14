@@ -221,28 +221,21 @@ Commit the baseline file to your repo. When a fix removes a finding or lowers a 
 Each detection mode normalizes different syntax. Choose the mode that fits the comparison:
 
 ```bash
-# strict: exact token match only
-fallow dupes --format json --quiet --mode strict
-# Catches: identical duplicated code with zero changes
+# Match AST tokens (default)
+fallow dupes --format json --quiet --mode exact
 
-# mild (default): syntax normalized
-fallow dupes --format json --quiet --mode mild
-# Catches: whitespace and semicolon differences
+# Match consistent local renames
+fallow dupes --format json --quiet --mode structural
 
-# weak: literal values normalized
-fallow dupes --format json --quiet --mode weak
-# Catches: same structure with different strings/numbers
-
-# semantic: identifier names normalized
-fallow dupes --format json --quiet --mode semantic
-# Catches: same logic with renamed variables
+# Normalize all identifiers and literals
+fallow dupes --format json --quiet --mode loose
 ```
 
-`semantic` mode produces the most findings but may include false positives where similar structure is coincidental.
+`loose` mode produces the most findings but may include false positives where similar structure is coincidental.
 
 Use `--near` separately when you want function-level clones with small inserted,
 removed, or changed regions. Exact detection still follows `--mode`; near
-detection uses semantic shingles and reports a `similarity` value.
+detection reports `similarity` in `near_clone_groups`. Near matches do not change the duplication percentage.
 
 ---
 

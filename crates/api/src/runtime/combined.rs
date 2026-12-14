@@ -722,7 +722,7 @@ mod tests {
         ));
         assert!(!duplication_options_preserve_health_config(
             &DuplicationOptions {
-                mode: Some(DuplicationMode::Semantic),
+                mode: Some(DuplicationMode::Loose),
                 ..DuplicationOptions::default()
             }
         ));
