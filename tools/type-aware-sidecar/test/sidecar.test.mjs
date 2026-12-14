@@ -1085,14 +1085,15 @@ test("protocol v7 maps public API leaks and project-local public-signature coupl
       JSON.stringify({ compilerOptions: { strict: true }, include: ["src/**/*.ts"] }),
     );
     write(root, "package.json", JSON.stringify({ exports: { ".": "./src/index.ts" } }));
-    write(root, "src/model.ts", "export interface Hidden { token: string }\n");
+    write(root, "src/model.ts", "export interface ModelType { id: string }\n");
     write(
       root,
       "src/api.ts",
       [
-        'import type { Hidden } from "./model";',
-        "export interface PublicResult { hidden: Hidden }",
-        "export interface SecondResult { hidden: Hidden }",
+        'import type { ModelType } from "./model";',
+        "interface Hidden { token: string }",
+        "export interface PublicResult { hidden: Hidden; model: ModelType }",
+        "export interface SecondResult { model: ModelType }",
         "",
       ].join("\n"),
     );
@@ -1176,11 +1177,17 @@ test("protocol v7 resolves checker-inferred public return types", () => {
       "tsconfig.json",
       JSON.stringify({ compilerOptions: { strict: true }, include: ["src/**/*.ts"] }),
     );
-    write(root, "src/model.ts", "export class Hidden { token = 'secret' }\n");
+    write(root, "src/model.ts", "export class ExternalModel { id = 'ok' }\n");
     write(
       root,
       "src/index.ts",
-      'import { Hidden } from "./model";\nexport const create = () => new Hidden();\n',
+      [
+        'import { ExternalModel } from "./model";',
+        "class Hidden { token = 'secret' }",
+        "export const create = () => new Hidden();",
+        "export const createModel = () => new ExternalModel();",
+        "",
+      ].join("\n"),
     );
 
     const response = runSidecar(
@@ -1190,6 +1197,12 @@ test("protocol v7 resolves checker-inferred public return types", () => {
           operation: "api-surface",
           entry_points: ["src/index.ts"],
           private_leak_candidates: [],
+        },
+        {
+          id: 13,
+          operation: "type-coupling",
+          entry_points: ["src/index.ts"],
+          include_cycles: false,
         },
       ]),
     );
@@ -1201,10 +1214,24 @@ test("protocol v7 resolves checker-inferred public return types", () => {
         .referenced_types.some((reference) => reference.declaration.local_name === "Hidden"),
     );
     assert.ok(
+      api.data.entries
+        .find((entry) => entry.exposed.exported_name === "createModel")
+        .referenced_types.some((reference) => reference.declaration.local_name === "ExternalModel"),
+    );
+    assert.ok(
       api.data.leaks.some(
         (leak) =>
           leak.exposed_symbol.exported_name === "create" &&
           leak.private_declaration.local_name === "Hidden",
+      ),
+    );
+    assert.ok(
+      !api.data.leaks.some((leak) => leak.private_declaration.local_name === "ExternalModel"),
+    );
+    const coupling = response.results[1];
+    assert.ok(
+      coupling.data.files.some(
+        (entry) => entry.path === "src/index.ts" && entry.outgoing_files.includes("src/model.ts"),
       ),
     );
   } finally {
@@ -1546,19 +1573,17 @@ test("protocol v7 ignores parameter and generic names in public signatures", () 
       JSON.stringify({ compilerOptions: { strict: true }, include: ["src/**/*.ts"] }),
     );
     write(root, "package.json", JSON.stringify({ exports: { ".": "./src/index.ts" } }));
-    write(
-      root,
-      "src/model.ts",
-      "export interface CustomTester { test(value: unknown): boolean }\n",
-    );
+    write(root, "src/model.ts", "export interface ExternalModel { id: string }\n");
     write(
       root,
       "src/api.ts",
       [
-        'import type { CustomTester } from "./model";',
+        'import type { ExternalModel } from "./model";',
+        "interface CustomTester { test(value: unknown): boolean }",
         "export type PublicMatchers = {",
         "  match<T>(actual: T, expected: T): boolean;",
         "  customTesters: readonly CustomTester[];",
+        "  model: ExternalModel;",
         "}",
         "",
       ].join("\n"),
@@ -1601,13 +1626,13 @@ test("protocol v7 ignores parameter and generic names in public signatures", () 
     });
     assert.deepEqual(
       api.data.entries[0].referenced_types.map((reference) => reference.declaration.local_name),
-      ["CustomTester"],
+      ["CustomTester", "ExternalModel"],
     );
     const coupling = response.results[1];
     assert.equal(coupling.data.edge_count, 1);
     assert.deepEqual(
       coupling.data.edges.map((edge) => edge.target.local_name),
-      ["CustomTester"],
+      ["ExternalModel"],
     );
   } finally {
     rmSync(root, { recursive: true, force: true });
@@ -1624,12 +1649,11 @@ test("protocol v7 deduplicates API data from overlapping projects", () => {
     write(root, "tsconfig.build.json", config);
     write(root, "tsconfig.test.json", config);
     write(root, "package.json", JSON.stringify({ exports: { ".": "./src/index.ts" } }));
-    write(root, "src/model.ts", "interface Hidden { token: string }\nexport { Hidden };\n");
     write(
       root,
       "src/index.ts",
       [
-        'import type { Hidden } from "./model";',
+        "interface Hidden { token: string }",
         "export interface PublicResult { hidden: Hidden }",
         "",
       ].join("\n"),
@@ -1648,6 +1672,178 @@ test("protocol v7 deduplicates API data from overlapping projects", () => {
     assert.equal(api.data.total_entry_count, 1);
     assert.equal(api.data.total_public_signature_edge_count, 1);
     assert.equal(api.data.total_leak_count, 1);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("api-surface excludes types exported from their declaring module and indirect cross-file leaks", () => {
+  const root = makeProject();
+  try {
+    write(
+      root,
+      "tsconfig.json",
+      JSON.stringify({ compilerOptions: { strict: true }, include: ["src/**/*.ts"] }),
+    );
+    write(root, "package.json", JSON.stringify({ exports: { ".": "./src/index.ts" } }));
+    write(root, "src/subject.ts", "export type Subject<T> = { value: T };\n");
+    write(
+      root,
+      "src/form.ts",
+      [
+        'import type { Subject } from "./subject";',
+        "type AsyncDefaultValues<T> = () => Promise<T>;",
+        "type LocalAliased = { tag: string };",
+        "export type { LocalAliased as PublicAliased };",
+        "export type FormState<T> = { value: T };",
+        "export type UseFormProps<T> = {",
+        "  defaultValues?: AsyncDefaultValues<T>;",
+        "  state?: FormState<T>;",
+        "  subject?: Subject<T>;",
+        "  aliased?: LocalAliased;",
+        "};",
+        "",
+      ].join("\n"),
+    );
+    write(
+      root,
+      "src/formState.ts",
+      [
+        'import type { FormState as FormStateType } from "./form";',
+        "export type FormState<T> = FormStateType<T>;",
+        "export const FormState = <T>(value: T): FormState<T> => ({ value });",
+        "",
+      ].join("\n"),
+    );
+    write(
+      root,
+      "src/useForm.ts",
+      [
+        'import type { UseFormProps } from "./form";',
+        "export function useForm<T>(props: UseFormProps<T> = {}): T | undefined {",
+        "  return props.state?.value;",
+        "}",
+        "",
+      ].join("\n"),
+    );
+    write(
+      root,
+      "src/path.ts",
+      [
+        "type PathValueImpl<T> = T extends { value: infer V } ? V : never;",
+        "export type PathValue<T> = PathValueImpl<T>;",
+        "",
+      ].join("\n"),
+    );
+    write(
+      root,
+      "src/useWatch.ts",
+      [
+        'import type { PathValue } from "./path";',
+        "export function useWatch<T>(input: T): PathValue<T> {",
+        "  return input as PathValue<T>;",
+        "}",
+        "",
+      ].join("\n"),
+    );
+    write(
+      root,
+      "src/ns.ts",
+      [
+        "export namespace N {",
+        "  export interface PublicMember { x: string }",
+        "  interface PrivateMember { y: number }",
+        "  export type LeakingMember = PrivateMember;",
+        "}",
+        "export function useNamespace(t: N.PublicMember, l: N.LeakingMember): void {",
+        "  void t;",
+        "  void l;",
+        "}",
+        "",
+      ].join("\n"),
+    );
+    write(
+      root,
+      "src/index.ts",
+      [
+        'export { FormState } from "./formState";',
+        'export type { UseFormProps } from "./form";',
+        'export * from "./path";',
+        'export * from "./useForm";',
+        'export * from "./useWatch";',
+        'export { useNamespace } from "./ns";',
+        "",
+      ].join("\n"),
+    );
+
+    const response = runSidecar(
+      semanticRequest(root, [
+        {
+          id: 17,
+          operation: "api-surface",
+          entry_points: ["src/index.ts"],
+          private_leak_candidates: [
+            {
+              id: 1,
+              path: "src/form.ts",
+              export_name: "UseFormProps",
+              type_name: "AsyncDefaultValues",
+            },
+            {
+              id: 2,
+              path: "src/form.ts",
+              export_name: "UseFormProps",
+              type_name: "LocalAliased",
+            },
+            {
+              id: 3,
+              path: "src/ns.ts",
+              export_name: "useNamespace",
+              type_name: "PublicMember",
+            },
+          ],
+        },
+        {
+          id: 18,
+          operation: "type-coupling",
+          entry_points: ["src/index.ts"],
+          include_cycles: false,
+        },
+      ]),
+    );
+    const api = response.results[0];
+    assert.deepEqual(
+      api.data.leaks.map((leak) => ({
+        exposed: `${leak.exposed_symbol.path}:${leak.exposed_symbol.exported_name}`,
+        privateType: `${leak.private_declaration.path}:${leak.private_declaration.local_name}`,
+      })),
+      [
+        {
+          exposed: "src/form.ts:UseFormProps",
+          privateType: "src/form.ts:AsyncDefaultValues",
+        },
+        {
+          exposed: "src/ns.ts:useNamespace",
+          privateType: "src/ns.ts:PrivateMember",
+        },
+        {
+          exposed: "src/path.ts:PathValue",
+          privateType: "src/path.ts:PathValueImpl",
+        },
+      ],
+    );
+    assert.deepEqual(api.data.private_leak_confirmation, {
+      requested_candidate_count: 3,
+      confirmation_complete: true,
+      confirmed_candidate_ids: [1],
+    });
+    const coupling = response.results[1];
+    assert.ok(
+      coupling.data.files.some(
+        (entry) => entry.path === "src/form.ts" && entry.outgoing_files.includes("src/subject.ts"),
+      ),
+      "exported cross-file types must remain in public-signature coupling edges",
+    );
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -1801,13 +1997,14 @@ test("protocol v7 discovers public entry points from a nested package project", 
         exports: { ".": { types: "./dist/index.d.ts", default: "./dist/index.js" } },
       }),
     );
-    write(root, "packages/lib/src/model.ts", "export interface Hidden { token: string }\n");
+    write(root, "packages/lib/src/model.ts", "export interface Model { id: string }\n");
     write(
       root,
       "packages/lib/src/api.ts",
       [
-        'import type { Hidden } from "./model";',
-        "export interface PublicResult { hidden: Hidden }",
+        'import type { Model } from "./model";',
+        "interface Hidden { token: string }",
+        "export interface PublicResult { hidden: Hidden; model: Model }",
         "",
       ].join("\n"),
     );

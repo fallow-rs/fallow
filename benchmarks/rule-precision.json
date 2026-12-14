@@ -483,7 +483,7 @@
         "--private-type-leaks"
       ],
       "fallow_version": "3.58.0",
-      "reviewed_on": "2026-12-13",
+      "reviewed_on": "2026-12-14",
       "sample_size": 30,
       "reviews": 1,
       "agreement_percent": null,
@@ -518,27 +518,14 @@
         {
           "project": "react-hook-form",
           "commit": "f3fd1bf4a3cb1265171adfc778f279a3c7e06fc5",
-          "findings": 37,
-          "sampled": 30,
-          "real": 11,
-          "noise": 19,
+          "findings": 13,
+          "sampled": 13,
+          "real": 13,
+          "noise": 0,
           "unsure": 0
         }
       ],
-      "noise_classes": [
-        {
-          "class": "type already exported in the same file",
-          "count": 11
-        },
-        {
-          "class": "exported type imported from another file",
-          "count": 6
-        },
-        {
-          "class": "indirect reference to a private type in another file",
-          "count": 2
-        }
-      ]
+      "noise_classes": []
     },
     {
       "rule": "test-only-dependency",
