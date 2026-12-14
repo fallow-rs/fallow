@@ -1,14 +1,39 @@
 //! Plan and validate source edits without file access or protocol output.
 
+use fallow_config::OutputFormat;
+use fallow_types::output_dead_code::{MutationEvidence, ReachabilityCaveat};
+use fallow_types::results::AnalysisResults;
+use rustc_hash::{FxHashMap, FxHashSet};
+use sha2::{Digest, Sha256};
+use std::path::{Path, PathBuf};
+
 pub mod catalog;
+mod class_members;
+pub mod confidence;
+mod config;
+mod deps;
+mod document;
+mod enum_members;
+mod export_list;
+mod plan;
+mod snapshot_input;
+mod suggestion;
+pub use document::plan_at;
+use exports::{ExportCandidates, blocked_export_names};
+use plan::FixPlan;
+pub use plan::{CapturedHashes, SkippedFile};
+use snapshot_input::{read_source_snapshot, withdraw_dropped_fixes};
+
 mod encoding;
 pub mod exports;
 mod snapshots;
 
-pub use encoding::{EncodingError, EncodingMetadata, bytes_with_optional_bom, classify_source};
-pub use snapshots::{
-    DroppedEdit, PostEditInput, QueueOutcome, SourceEdit, SourceSnapshots, line_deletions,
-    line_edit, unused_export_names,
+use encoding::bytes_with_optional_bom;
+pub use encoding::{EncodingError, EncodingMetadata, classify_source};
+pub use snapshots::SourceEdit;
+use snapshots::{
+    DroppedEdit, PostEditInput, QueueOutcome, SourceSnapshots, line_deletions, line_edit,
+    unused_export_names,
 };
 
 /// Why a file was skipped during a fix run.
@@ -67,5 +92,602 @@ impl SkipReason {
                 | Self::TestImporters
                 | Self::KeptImport
         )
+    }
+}
+
+/// The host supplies the exact bytes that an edit must replace.
+pub trait SourceReader: Sync {
+    /// Read a source snapshot. Return an error if the host denies access.
+    fn read(&self, path: &Path) -> std::io::Result<Vec<u8>>;
+}
+
+impl<F> SourceReader for F
+where
+    F: Fn(&Path) -> std::io::Result<Vec<u8>> + Sync,
+{
+    fn read(&self, path: &Path) -> std::io::Result<Vec<u8>> {
+        self(path)
+    }
+}
+
+/// Project discovery and preview formatting provided by the host.
+#[derive(Clone, Copy)]
+pub struct ConfigHost {
+    /// Build the initial config for the project.
+    pub seed: fn(&Path) -> String,
+    /// Render the preview of a config update.
+    pub diff: fn(&str, &str, &str) -> String,
+}
+
+#[derive(Default)]
+/// The module graph facts that the export fixer reads.
+pub struct GraphFacts {
+    /// Named re-exports, so the export fixer never removes an export that a
+    /// kept re-export still names.
+    pub re_exports: Vec<crate::module_graph::NamedReExport>,
+    /// The named and default imports of the files with unused exports, so
+    /// the export fixer also removes each import binding that the file
+    /// never reads (issue #5822).
+    pub imports: Vec<crate::module_graph::NamedImport>,
+}
+
+/// The project run or the kind of edit requested for one document.
+#[derive(Clone, Copy)]
+pub enum FixSelection<'a> {
+    /// Plan the fixes for the whole run.
+    Project(ConfigHost),
+    /// Remove the export keyword and keep the declaration in the document.
+    ExportKeywords,
+    /// Remove a single pnpm catalog key.
+    Catalog(catalog::CatalogTarget<'a>),
+    /// Delete an unused file if the analysis permits it.
+    DeleteFile,
+    /// Check a single-line review suggestion for this rule.
+    Suggestion(&'a str),
+}
+
+/// Inputs for a batch or a document. The graph describes the entire project.
+#[derive(Clone, Copy)]
+pub struct PlanRequest<'a> {
+    /// Project root for relative paths and file guards.
+    pub root: &'a Path,
+    /// Findings with evidence from the analysis.
+    pub results: &'a AnalysisResults,
+    /// Which fixes to consider.
+    pub selection: FixSelection<'a>,
+    /// Project policy, when available.
+    pub config: Option<&'a fallow_config::ResolvedConfig>,
+    /// Optional filters for results that the host has not narrowed.
+    pub scope: Option<crate::dead_code::DeadCodeScope<'a>>,
+    /// Hashes of the text that supplied the analysis offsets.
+    pub captured_hashes: &'a CapturedHashes,
+    /// Imports and re-exports that must remain valid.
+    pub graph: &'a GraphFacts,
+    /// The source of the current file contents.
+    pub reader: &'a dyn SourceReader,
+    /// The host resolves the config path and checks the creation policy once.
+    pub config_target: Option<&'a fallow_config::ConfigFixPlan>,
+    /// Collect preview records for an approval.
+    pub dry_run: bool,
+    /// Select the human preview messages to include.
+    pub output: OutputFormat,
+}
+
+impl<'a> PlanRequest<'a> {
+    fn scoped_results(&self) -> std::borrow::Cow<'a, AnalysisResults> {
+        if let (Some(scope), Some(config)) = (&self.scope, self.config) {
+            let mut results = self.results.clone();
+            crate::dead_code::apply_scope(&mut results, scope, config);
+            std::borrow::Cow::Owned(results)
+        } else {
+            std::borrow::Cow::Borrowed(self.results)
+        }
+    }
+
+    /// A document uses the host buffer and the findings that the host displays.
+    pub fn document(
+        root: &'a Path,
+        results: &'a AnalysisResults,
+        reader: &'a dyn SourceReader,
+        selection: FixSelection<'a>,
+    ) -> Self {
+        static HASHES: std::sync::LazyLock<CapturedHashes> =
+            std::sync::LazyLock::new(CapturedHashes::default);
+        static GRAPH: GraphFacts = GraphFacts {
+            imports: Vec::new(),
+            re_exports: Vec::new(),
+        };
+        Self {
+            root,
+            results,
+            reader,
+            selection,
+            config: None,
+            scope: None,
+            captured_hashes: &HASHES,
+            graph: &GRAPH,
+            config_target: None,
+            dry_run: true,
+            output: OutputFormat::Json,
+        }
+    }
+}
+
+/// Byte offsets include any leading byte order mark.
+pub struct FileEdits {
+    /// The requested file path.
+    pub path: PathBuf,
+    /// Original bytes, including any byte order mark.
+    pub before: Vec<u8>,
+    /// Bytes after all accepted edits.
+    pub after: Vec<u8>,
+    /// Original byte order mark and line endings.
+    pub encoding: EncodingMetadata,
+    /// Non-overlapping replacements against the original bytes.
+    pub edits: Vec<SourceEdit>,
+    /// Fixes that use these replacements.
+    pub fixes: Vec<AppliedFix>,
+}
+
+/// A batch record or the independent edits for an editor diagnostic.
+pub enum AppliedFix {
+    /// Index in the ordered records of the plan.
+    Record(usize),
+    /// An editor action for a single export.
+    Export {
+        /// The declaration to identify in the diagnostic.
+        export: fallow_types::results::UnusedExport,
+        /// The rule that reported the export.
+        kind: exports::ExportKind,
+        /// Indices of the replacements needed by this action.
+        edits: Vec<usize>,
+    },
+}
+
+/// A new file whose target must still be absent at commit time.
+pub struct FileCreation {
+    /// Requested location of the new file.
+    pub path: PathBuf,
+    /// Initial file bytes.
+    pub content: Vec<u8>,
+}
+
+/// A checked plan. Files are in path order and records are in report order.
+#[derive(Default)]
+pub struct EditPlan {
+    /// Checked replacements in path order.
+    pub files: Vec<FileEdits>,
+    /// Files to create if the target is still absent.
+    pub creations: Vec<FileCreation>,
+    /// Unused files for editor resource operations.
+    pub deletions: Vec<PathBuf>,
+    /// Files that failed a safety check.
+    pub skipped: Vec<SkippedFile>,
+    /// Messages for the host to show in order.
+    pub previews: Vec<String>,
+    /// Ordered fix records for reporting and approval.
+    pub records: Vec<serde_json::Value>,
+    /// Counts for the catalog summary.
+    pub catalog: catalog::CatalogFixSummary,
+    /// A planning failure prevents an approved write.
+    pub had_error: bool,
+}
+
+impl EditPlan {
+    fn bind_records(&mut self, root: &Path) {
+        let mut files: FxHashMap<_, _> = self
+            .files
+            .iter_mut()
+            .map(|file| {
+                (
+                    file.path
+                        .strip_prefix(root)
+                        .unwrap_or(&file.path)
+                        .to_string_lossy()
+                        .replace('\\', "/"),
+                    &mut file.fixes,
+                )
+            })
+            .collect();
+        for (index, record) in self.records.iter().enumerate() {
+            if record.get("skipped").is_none()
+                && let Some(path) = record
+                    .get("path")
+                    .or_else(|| record.get("file"))
+                    .and_then(serde_json::Value::as_str)
+                && let Some(fixes) = files.get_mut(path)
+            {
+                fixes.push(AppliedFix::Record(index));
+            }
+        }
+    }
+}
+
+/// Plan all selected fixes and verify the combined source edits.
+pub fn plan(opts: &PlanRequest<'_>) -> EditPlan {
+    let FixSelection::Project(host) = opts.selection else {
+        return EditPlan {
+            had_error: true,
+            ..EditPlan::default()
+        };
+    };
+    let scoped = opts.scoped_results();
+    let results = scoped.as_ref();
+    let file_hashes = opts.captured_hashes;
+    let graph_facts = opts.graph;
+    let mut builder = FixPlan::new(opts.reader, host);
+    let plan = &mut builder;
+    let mut records = Vec::new();
+    let fixes = &mut records;
+    class_members::apply_class_member_fixes(class_members::ClassMemberFixInput {
+        root: opts.root,
+        findings: &results.unused_class_members,
+        hashes: file_hashes,
+        plan: &mut *plan,
+        output: opts.output,
+        dry_run: opts.dry_run,
+        fixes: &mut *fixes,
+    });
+
+    apply_unused_export_fixes(
+        &mut FixApplicationInput {
+            root: opts.root,
+            results,
+            file_hashes,
+            plan: &mut *plan,
+            output: opts.output,
+            dry_run: opts.dry_run,
+            fixes: &mut *fixes,
+        },
+        graph_facts,
+    );
+
+    deps::apply_dependency_fixes(&mut deps::DependencyFixInput {
+        root: opts.root,
+        results,
+        hashes: file_hashes,
+        plan: &mut *plan,
+        output: opts.output,
+        dry_run: opts.dry_run,
+        fixes: &mut *fixes,
+    });
+
+    let mut had_write_error = config::apply_config_fixes(config::ConfigFixInput {
+        root: opts.root,
+        target: opts.config_target,
+        results,
+        output: opts.output,
+        dry_run: opts.dry_run,
+        plan: &mut *plan,
+        fixes,
+    });
+
+    apply_unused_enum_member_fixes(&mut FixApplicationInput {
+        root: opts.root,
+        results,
+        file_hashes,
+        plan: &mut *plan,
+        output: opts.output,
+        dry_run: opts.dry_run,
+        fixes: &mut *fixes,
+    });
+
+    let catalog = catalog::apply_catalog_fixes(catalog::CatalogFixInput {
+        root: opts.root,
+        entries: &results.unused_catalog_entries,
+        groups: &results.empty_catalog_groups,
+        preceding_comment_policy: opts.config.map_or_else(Default::default, |config| {
+            config.fix.catalog.delete_preceding_comments
+        }),
+        hashes: file_hashes,
+        plan,
+        output: opts.output,
+        dry_run: opts.dry_run,
+        fixes,
+    });
+    had_write_error |= catalog.write_error;
+    check_source_edits(opts, (results, graph_facts), plan, fixes);
+    let mut output = builder.finish();
+    output.records = records;
+    output.catalog = catalog;
+    output.had_error = had_write_error;
+    output.bind_records(opts.root);
+    output
+}
+
+/// Withdraw records for rejected edits and collect the remaining previews.
+fn check_source_edits(
+    opts: &PlanRequest<'_>,
+    (results, graph_facts): (&fallow_types::results::AnalysisResults, &GraphFacts),
+    plan: &mut FixPlan<'_>,
+    fixes: &mut Vec<serde_json::Value>,
+) {
+    let unused_exports = unused_export_names(results);
+    let dropped = plan.sources_mut().check_edits(&PostEditInput {
+        unused_exports: &unused_exports,
+        re_exports: &graph_facts.re_exports,
+    });
+    withdraw_dropped_fixes((opts.root, &mut *plan), fixes, &dropped, opts.output);
+    let previews = plan.take_previews(|path, line| {
+        dropped
+            .iter()
+            .any(|edit| edit.path == path && edit.lines.contains(&line))
+    });
+
+    plan.messages.extend(previews);
+}
+
+/// SHA-256 of the exact source bytes in a fix guard or approval record.
+pub fn content_hash(bytes: &[u8]) -> String {
+    use std::fmt::Write;
+    let digest = Sha256::digest(bytes);
+    let mut output = String::with_capacity(digest.len() * 2);
+    for byte in digest {
+        let _ = write!(output, "{byte:02x}");
+    }
+    output
+}
+
+/// The entries of a per-file grouping, sorted by path.
+///
+/// The fixers group their findings in hash maps, which have no order. Each
+/// fixer walks its files in this order, so the `--dry-run` lines and the JSON
+/// fix entries come out in path order on every run.
+fn in_path_order<K: Ord, V>(grouping: impl IntoIterator<Item = (K, V)>) -> Vec<(K, V)> {
+    let mut entries: Vec<(K, V)> = grouping.into_iter().collect();
+    entries.sort_unstable_by(|left, right| left.0.cmp(&right.0));
+    entries
+}
+struct FixApplicationInput<'a, 'reader> {
+    root: &'a Path,
+    results: &'a fallow_types::results::AnalysisResults,
+    file_hashes: &'a CapturedHashes,
+    plan: &'a mut FixPlan<'reader>,
+    output: OutputFormat,
+    dry_run: bool,
+    fixes: &'a mut Vec<serde_json::Value>,
+}
+
+fn apply_unused_export_fixes(input: &mut FixApplicationInput<'_, '_>, graph_facts: &GraphFacts) {
+    let candidates = ExportCandidates::collect(input.results);
+    exports::withhold_test_imported_exports(
+        &mut exports::WithheldEntrySink {
+            root: input.root,
+            plan: input.plan,
+            output: input.output,
+            dry_run: input.dry_run,
+            fixes: input.fixes,
+        },
+        &candidates.test_imported,
+    );
+    let unresolved_import_files: FxHashSet<PathBuf> = input
+        .results
+        .unresolved_imports
+        .iter()
+        .map(|finding| finding.import.path.clone())
+        .collect();
+    exports::apply_export_fixes(&mut exports::ExportFixInput {
+        root: input.root,
+        exports_by_file: &candidates.by_file,
+        hashes: input.file_hashes,
+        unresolved_import_files: &unresolved_import_files,
+        caveats_by_file: &candidates.caveats_by_file,
+        re_exports: &graph_facts.re_exports,
+        imports: &graph_facts.imports,
+        plan: input.plan,
+        output: input.output,
+        dry_run: input.dry_run,
+        fixes: input.fixes,
+    });
+}
+
+/// Plan the enum-member removals this run has the evidence to perform.
+///
+/// A member is reported unused when no module the run PARSED accesses it, so
+/// a member whose only reference sits in a file the run never read reads as
+/// unused exactly like an export does. The gate is asked once per finding via
+/// [`MutationEvidence::may_auto_apply_mutation`]; a finding that fails it never
+/// reaches the file grouping, and is reported as a withheld entry instead so
+/// the JSON stream says what was not done and why.
+fn apply_unused_enum_member_fixes(input: &mut FixApplicationInput<'_, '_>) {
+    if input.results.unused_enum_members.is_empty() {
+        return;
+    }
+    let mut enum_members_by_file: FxHashMap<PathBuf, Vec<&fallow_types::results::UnusedMember>> =
+        FxHashMap::default();
+    for finding in &input.results.unused_enum_members {
+        if !finding.may_auto_apply_mutation() {
+            push_withheld_enum_member_entry(input, finding);
+            continue;
+        }
+        enum_members_by_file
+            .entry(finding.member.path.clone())
+            .or_default()
+            .push(&finding.member);
+    }
+    if enum_members_by_file.is_empty() {
+        return;
+    }
+    let unused_exports = unused_export_names(input.results);
+    let blocked = blocked_export_names(input.results);
+    let foldable = |path: &Path, name: &str| {
+        !blocked.contains(&(path, name))
+            && unused_exports
+                .get(path)
+                .is_some_and(|names| names.contains(name))
+    };
+    enum_members::apply_enum_member_fixes(enum_members::EnumMemberFixInput {
+        root: input.root,
+        members_by_file: &enum_members_by_file,
+        foldable: &foldable,
+        hashes: input.file_hashes,
+        plan: input.plan,
+        output: input.output,
+        dry_run: input.dry_run,
+        fixes: input.fixes,
+    });
+}
+
+/// Emit the skip entry for an enum member the gate withheld. Mirrors the
+/// dependency entry: the shared `skip_reason` an agent already branches on,
+/// plus the caveat tokens, so a caller gates on the marker rather than parsing
+/// prose. Withholding is per member, not per file rewrite, so this never
+/// reaches the plan's per-file skip list.
+fn push_withheld_enum_member_entry(
+    input: &mut FixApplicationInput<'_, '_>,
+    finding: &fallow_types::output_dead_code::UnusedEnumMemberFinding,
+) {
+    let relative = finding
+        .member
+        .path
+        .strip_prefix(input.root)
+        .unwrap_or(&finding.member.path);
+    let tokens: Vec<&str> = finding
+        .reachability_caveats
+        .iter()
+        .map(|caveat| ReachabilityCaveat::token(*caveat))
+        .collect();
+    input.fixes.push(serde_json::json!({
+        "type": "remove_enum_member",
+        "path": relative.to_string_lossy().replace('\\', "/"),
+        "line": finding.member.line,
+        "parent": finding.member.parent_name,
+        "name": finding.member.member_name,
+        "applied": false,
+        "skipped": true,
+        "skip_reason": plan::SkipReason::LowConfidenceIncompleteAnalysis.as_wire_str(),
+        "help": plan::SkipReason::LowConfidenceIncompleteAnalysis.help(),
+        "reachability_caveats": tokens,
+    }));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cli_batch_and_single_document_export_plans_agree() {
+        use fallow_types::output_dead_code::{TestImporters, UnusedExportFinding};
+        use fallow_types::results::{AnalysisResults, UnusedExport};
+        use plan::SkipReason;
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("module.ts");
+        let prefix = "/* café */ ";
+        let source = format!("{prefix}export const a = 1, b = 2;\r\n");
+        std::fs::write(&path, &source).unwrap();
+        let finding = |name: &str| {
+            UnusedExportFinding::with_actions(UnusedExport {
+                path: path.clone(),
+                export_name: name.to_owned(),
+                line: 1,
+                col: 0,
+                span_start: 0,
+                is_type_only: false,
+                is_re_export: false,
+                deprecated: false,
+                deprecated_reason: None,
+            })
+        };
+        let mut imported = finding("b");
+        imported.test_importers =
+            TestImporters::from_files(vec![dir.path().join("module.test.ts")]);
+        let mut caveated = finding("b");
+        caveated.reachability_caveats = vec![ReachabilityCaveat::IncompleteImportGraph];
+
+        for (findings, expected) in [
+            (vec![finding("a"), finding("b")], None),
+            (vec![finding("a")], Some(SkipReason::SharedDeclarationInUse)),
+            (
+                vec![finding("a"), imported],
+                Some(SkipReason::TestImporters),
+            ),
+            (
+                vec![finding("a"), caveated],
+                Some(SkipReason::LowConfidenceIncompleteAnalysis),
+            ),
+        ] {
+            let results = AnalysisResults {
+                unused_exports: findings,
+                ..Default::default()
+            };
+            let reader = |_: &Path| Ok(source.as_bytes().to_vec());
+            let request =
+                PlanRequest::document(dir.path(), &results, &reader, FixSelection::ExportKeywords);
+            let single = plan_at(&request, &path, 0..1).files;
+            let mut plan = FixPlan::for_root(dir.path()).unwrap();
+            let mut fixes = Vec::new();
+            apply_unused_export_fixes(
+                &mut FixApplicationInput {
+                    root: dir.path(),
+                    results: &results,
+                    file_hashes: &CapturedHashes::default(),
+                    plan: &mut plan,
+                    output: OutputFormat::Json,
+                    dry_run: true,
+                    fixes: &mut fixes,
+                },
+                &GraphFacts {
+                    imports: vec![],
+                    re_exports: vec![],
+                },
+            );
+            let mut batch = std::mem::take(plan.sources_mut());
+            assert!(
+                batch
+                    .check_edits(&PostEditInput {
+                        unused_exports: &unused_export_names(&results),
+                        re_exports: &[],
+                    })
+                    .is_empty()
+            );
+            let rewrites = batch.into_rewrites();
+            assert_eq!(single.is_empty(), rewrites.is_empty(), "{expected:?}");
+            if let Some(reason) = expected {
+                assert!(single.is_empty(), "{reason:?}");
+                assert!(
+                    plan.skipped().iter().any(|skip| skip.reason == reason)
+                        || fixes
+                            .iter()
+                            .any(|fix| fix["skip_reason"] == reason.as_wire_str()),
+                    "{reason:?}"
+                );
+            } else {
+                assert_eq!(single[0].fixes.len(), results.unused_exports.len());
+                assert_eq!(single[0].after, rewrites[0].2);
+                assert_eq!(single[0].edits.len(), 1);
+                let edit = &single[0].edits[0];
+                assert_eq!(
+                    edit.start..edit.end,
+                    prefix.len()..prefix.len() + "export ".len()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn content_changed_skip_reports_how_to_refresh_the_preview() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("source.ts");
+        let original = "export const value = 1;\n";
+        std::fs::write(&file, original).unwrap();
+        let mut hashes = CapturedHashes::default();
+        hashes.insert(
+            file.clone(),
+            xxhash_rust::xxh3::xxh3_64(original.as_bytes()),
+        );
+        let mut plan = FixPlan::for_root(dir.path()).unwrap();
+        assert!(plan::read_source_with_hash_check(dir.path(), &file, &hashes, &mut plan).is_some());
+
+        let changed = "export const value = 2;\n";
+        std::fs::write(&file, changed).unwrap();
+        assert!(plan::read_source_with_hash_check(dir.path(), &file, &hashes, &mut plan).is_none());
+        let reason = plan.skipped()[0].reason;
+        assert_eq!(reason.as_wire_str(), "content_changed");
+        assert_eq!(
+            reason.help(),
+            "Save a new preview with `fallow fix --dry-run --format json`. After approval, apply it with `fallow fix --plan <FILE>`."
+        );
+        assert_eq!(std::fs::read_to_string(file).unwrap(), changed);
     }
 }

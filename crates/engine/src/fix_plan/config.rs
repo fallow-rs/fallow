@@ -36,8 +36,7 @@ use std::path::{Component, Path, PathBuf};
 
 use fallow_config::{
     ConfigFixPlan as ResolvedConfigPlan, IgnoreExportRule, OutputFormat,
-    add_ignore_exports_rule_to_string, classify_config_fix_plan as classify_plan,
-    render_ignore_exports_edit,
+    add_ignore_exports_rule_to_string, render_ignore_exports_edit,
 };
 use fallow_types::output_dead_code::DuplicateExportFinding;
 use fallow_types::path_util::display_relative;
@@ -45,30 +44,27 @@ use fallow_types::results::AnalysisResults;
 use rustc_hash::FxHashSet;
 
 use super::plan::FixPlan;
-use crate::init;
 
 /// Inputs for [`apply_config_fixes`], bundled so the entry point takes one
 /// parameter struct instead of seven (mirrors the `*FixInput` convention used
 /// by the dependency and export fixers in this module).
-pub(super) struct ConfigFixInput<'a> {
+pub(super) struct ConfigFixInput<'a, 'reader> {
     pub(super) root: &'a Path,
-    pub(super) config_path: Option<&'a PathBuf>,
+    pub(super) target: Option<&'a ResolvedConfigPlan>,
     pub(super) results: &'a AnalysisResults,
     pub(super) output: OutputFormat,
     pub(super) dry_run: bool,
-    pub(super) no_create_config: bool,
-    pub(super) plan: &'a mut FixPlan,
+    pub(super) plan: &'a mut FixPlan<'reader>,
     pub(super) fixes: &'a mut Vec<serde_json::Value>,
 }
 
-pub(super) fn apply_config_fixes(input: ConfigFixInput<'_>) -> bool {
+pub(super) fn apply_config_fixes(input: ConfigFixInput<'_, '_>) -> bool {
     let ConfigFixInput {
         root,
-        config_path,
+        target,
         results,
         output,
         dry_run,
-        no_create_config,
         plan,
         fixes,
     } = input;
@@ -82,33 +78,35 @@ pub(super) fn apply_config_fixes(input: ConfigFixInput<'_>) -> bool {
         plan,
         fixes,
     };
-    let config_plan = classify_plan(root, config_path, no_create_config);
+    let Some(config_plan) = target else {
+        return false;
+    };
     match config_plan {
         ResolvedConfigPlan::Edit { config_path } => {
-            apply_edit(root, &config_path, &results.duplicate_exports, &mut write)
+            apply_edit(root, config_path, &results.duplicate_exports, &mut write)
         }
         ResolvedConfigPlan::Create { target } => {
-            apply_create(root, &target, &results.duplicate_exports, &mut write)
+            apply_create(root, target, &results.duplicate_exports, &mut write)
         }
         ResolvedConfigPlan::BlockedMonorepo { workspace_root } => {
-            emit_blocked_monorepo(root, &workspace_root, write.output, write.fixes);
+            emit_blocked_monorepo(root, workspace_root, &mut write);
             false
         }
         ResolvedConfigPlan::BlockedNoCreate { target } => {
-            emit_blocked_no_create(root, &target, write.output, write.fixes);
+            emit_blocked_no_create(root, target, &mut write);
             false
         }
         ResolvedConfigPlan::BlockedConfigLink { config_path } => {
-            emit_blocked_config_link(root, &config_path, write.output, write.fixes);
+            emit_blocked_config_link(root, config_path, &mut write);
             false
         }
     }
 }
 
-struct ConfigWriteContext<'a> {
+struct ConfigWriteContext<'a, 'reader> {
     output: OutputFormat,
     dry_run: bool,
-    plan: &'a mut FixPlan,
+    plan: &'a mut FixPlan<'reader>,
     fixes: &'a mut Vec<serde_json::Value>,
 }
 
@@ -116,7 +114,7 @@ fn apply_edit(
     root: &Path,
     config_path: &Path,
     duplicate_exports: &[DuplicateExportFinding],
-    write: &mut ConfigWriteContext<'_>,
+    write: &mut ConfigWriteContext<'_, '_>,
 ) -> bool {
     let entries = ignore_export_entries(root, config_path, duplicate_exports);
     if entries.is_empty() {
@@ -124,12 +122,13 @@ fn apply_edit(
     }
     let config_file = display_relative(root, config_path);
 
-    let current = match std::fs::read_to_string(config_path) {
-        Ok(content) => content,
+    let current = match write.plan.read_document(config_path) {
+        Ok(Some(content)) => content,
+        Ok(None) => return false,
         Err(error) => {
-            eprintln!(
+            write.plan.messages.push(format!(
                 "Error: failed to read config file {config_file} before adding ignoreExports rules: {error}"
-            );
+            ));
             return true;
         }
     };
@@ -137,17 +136,19 @@ fn apply_edit(
     {
         Ok(edit) => edit,
         Err(error) => {
-            eprintln!("Error: failed to add ignoreExports rules to {config_file}: {error}");
+            write.plan.messages.push(format!(
+                "Error: failed to add ignoreExports rules to {config_file}: {error}"
+            ));
             return true;
         }
     };
     let added_files: FxHashSet<&str> = added.iter().map(|entry| entry.file.as_str()).collect();
     for entry in &entries {
         if !added_files.contains(entry.file.as_str()) {
-            eprintln!(
+            write.plan.messages.push(format!(
                 "Note: {config_file} has an existing ignoreExports rule for {}. Add the duplicate export names to that rule to ignore them.",
                 entry.file
-            );
+            ));
         }
     }
     if added.is_empty() {
@@ -165,14 +166,8 @@ fn apply_edit(
             "__target": config_path.display().to_string(),
         }));
     }
-    // The config plan allows a config file link into the project scope
-    // base, so the write may resolve there too.
-    // The plan compares `std::fs::canonicalize` forms.
-    let scope = fallow_config::project_scope_base(root);
-    let scope = std::fs::canonicalize(&scope).unwrap_or(scope);
-    write.plan.stage_existing_within(
+    write.plan.stage_existing(
         config_path.to_path_buf(),
-        scope,
         current.as_bytes(),
         proposed.into_bytes(),
     );
@@ -184,9 +179,9 @@ fn preview_edit(
     current: &str,
     proposed: &str,
     entries: &[IgnoreExportRule],
-    write: &mut ConfigWriteContext<'_>,
+    write: &mut ConfigWriteContext<'_, '_>,
 ) {
-    let diff = render_unified_diff(config_file, current, proposed);
+    let diff = (write.plan.host.diff)(config_file, current, proposed);
     let entry = serde_json::json!({
         "type": "add_ignore_exports",
         "config_key": "ignoreExports",
@@ -196,11 +191,11 @@ fn preview_edit(
         "dry_run": true,
     });
     if !matches!(write.output, OutputFormat::Json) {
-        eprintln!(
+        write.plan.messages.push(format!(
             "Would append {} ignoreExports rule(s) to {config_file}:",
             entries.len()
-        );
-        eprintln!("{diff}");
+        ));
+        write.plan.messages.push(diff);
     }
     write.fixes.push(entry);
 }
@@ -209,7 +204,7 @@ fn apply_create(
     root: &Path,
     target: &Path,
     duplicate_exports: &[DuplicateExportFinding],
-    write: &mut ConfigWriteContext<'_>,
+    write: &mut ConfigWriteContext<'_, '_>,
 ) -> bool {
     let entries = ignore_export_entries(root, target, duplicate_exports);
     if entries.is_empty() {
@@ -217,24 +212,19 @@ fn apply_create(
     }
     let target_display = display_relative(root, target);
 
-    let info = init::detect_project(root);
-    let seed = init::build_json_config(&info);
+    let seed = (write.plan.host.seed)(root);
     let proposed = match add_ignore_exports_rule_to_string(target, &seed, &entries) {
         Ok(content) => content,
         Err(e) => {
-            eprintln!("Error: failed to render proposed {target_display} content: {e}");
+            write.plan.messages.push(format!(
+                "Error: failed to render proposed {target_display} content: {e}"
+            ));
             return true;
         }
     };
 
     if write.dry_run {
-        apply_create_dry_run(
-            &target_display,
-            &entries,
-            &proposed,
-            write.output,
-            write.fixes,
-        );
+        apply_create_dry_run(&target_display, &entries, &proposed, write);
     } else {
         write.fixes.push(serde_json::json!({
             "type": "add_ignore_exports",
@@ -257,18 +247,17 @@ fn apply_create_dry_run(
     target_display: &str,
     entries: &[IgnoreExportRule],
     proposed: &str,
-    output: OutputFormat,
-    fixes: &mut Vec<serde_json::Value>,
+    write: &mut ConfigWriteContext<'_, '_>,
 ) {
     let diff = render_create_diff(target_display, proposed);
-    if !matches!(output, OutputFormat::Json) {
-        eprintln!(
+    if !matches!(write.output, OutputFormat::Json) {
+        write.plan.messages.push(format!(
             "Would create {target_display} with {} ignoreExports rule(s):",
             entries.len()
-        );
-        eprintln!("{diff}");
+        ));
+        write.plan.messages.push(diff.clone());
     }
-    fixes.push(serde_json::json!({
+    write.fixes.push(serde_json::json!({
         "type": "add_ignore_exports",
         "config_key": "ignoreExports",
         "file": target_display,
@@ -282,22 +271,21 @@ fn apply_create_dry_run(
 fn emit_blocked_monorepo(
     root: &Path,
     workspace_root: &Path,
-    output: OutputFormat,
-    fixes: &mut Vec<serde_json::Value>,
+    write: &mut ConfigWriteContext<'_, '_>,
 ) {
     let target_display = display_relative(root, &root.join(".fallowrc.json"));
     let workspace_relative = display_workspace_path(root, workspace_root);
-    if !matches!(output, OutputFormat::Json) {
+    if !matches!(write.output, OutputFormat::Json) {
         let root_display = root.to_string_lossy().replace('\\', "/");
         let workspace_display = workspace_root.to_string_lossy().replace('\\', "/");
-        eprintln!(
+        write.plan.messages.push(format!(
             "Skipped duplicate-export config fix: no fallow config file at {root_display} \
              and the directory is inside a monorepo (workspace root: {workspace_display}). \
              Run `fallow init` at the workspace root, or invoke `fallow fix` \
              from {workspace_display} instead of from a subpackage.",
-        );
+        ));
     }
-    fixes.push(serde_json::json!({
+    write.fixes.push(serde_json::json!({
         "type": "add_ignore_exports",
         "config_key": "ignoreExports",
         "file": target_display,
@@ -346,22 +334,17 @@ fn ancestor_distance(start: &Path, ancestor: &Path) -> Option<usize> {
     None
 }
 
-fn emit_blocked_no_create(
-    root: &Path,
-    target: &Path,
-    output: OutputFormat,
-    fixes: &mut Vec<serde_json::Value>,
-) {
+fn emit_blocked_no_create(root: &Path, target: &Path, write: &mut ConfigWriteContext<'_, '_>) {
     let target_display = display_relative(root, target);
-    if !matches!(output, OutputFormat::Json) {
-        eprintln!(
+    if !matches!(write.output, OutputFormat::Json) {
+        write.plan.messages.push(format!(
             "Skipped duplicate-export config fix: no fallow config file at {} \
              and --no-create-config was passed. Either re-run `fallow fix` \
              without --no-create-config, or run `fallow init` first.",
             root.to_string_lossy().replace('\\', "/")
-        );
+        ));
     }
-    fixes.push(serde_json::json!({
+    write.fixes.push(serde_json::json!({
         "type": "add_ignore_exports",
         "config_key": "ignoreExports",
         "file": target_display,
@@ -376,18 +359,17 @@ fn emit_blocked_no_create(
 fn emit_blocked_config_link(
     root: &Path,
     config_path: &Path,
-    output: OutputFormat,
-    fixes: &mut Vec<serde_json::Value>,
+    write: &mut ConfigWriteContext<'_, '_>,
 ) {
     let file = display_relative(root, config_path);
-    if !matches!(output, OutputFormat::Json) {
-        eprintln!(
+    if !matches!(write.output, OutputFormat::Json) {
+        write.plan.messages.push(format!(
             "Skipped duplicate-export config fix: the config file {file} is a symbolic link \
              that resolves outside the project, so fallow does not write through it. Add the \
              ignoreExports rules to the target file by hand, or replace the link with a file."
-        );
+        ));
     }
-    fixes.push(serde_json::json!({
+    write.fixes.push(serde_json::json!({
         "type": "add_ignore_exports",
         "config_key": "ignoreExports",
         "file": file,
@@ -412,17 +394,6 @@ fn render_create_diff(path_display: &str, proposed: &str) -> String {
         out.push_str(line);
         out.push('\n');
     }
-    out
-}
-
-/// Render a unified diff between current and proposed file contents.
-fn render_unified_diff(path_display: &str, current: &str, proposed: &str) -> String {
-    let diff = similar::TextDiff::from_lines(current, proposed);
-    let mut out = String::new();
-    let _ = writeln!(out, "--- {path_display} (current)");
-    let _ = writeln!(out, "+++ {path_display} (proposed)");
-    let unified = diff.unified_diff().context_radius(3).to_string();
-    out.push_str(&unified);
     out
 }
 
@@ -552,22 +523,10 @@ mod tests {
         assert!(!out.contains("\n-"));
     }
 
-    #[test]
-    fn unified_diff_renders_additions_against_existing() {
-        let current = "{\n  \"rules\": {}\n}\n";
-        let proposed = "{\n  \"ignoreExports\": [\n    { \"file\": \"src/a.ts\", \"exports\": [\"*\"] }\n  ],\n  \"rules\": {}\n}\n";
-        let diff = render_unified_diff(".fallowrc.json", current, proposed);
-        assert!(diff.contains("--- .fallowrc.json (current)"));
-        assert!(diff.contains("+++ .fallowrc.json (proposed)"));
-        assert!(
-            diff.lines()
-                .any(|l| l.starts_with("+    { \"file\": \"src/a.ts\""))
-        );
-    }
-
     #[cfg(not(miri))]
     mod fs {
         use super::*;
+        use fallow_config::classify_config_fix_plan as classify_plan;
         use fallow_types::results::AnalysisResults;
 
         fn results_with_duplicate(root: &Path, name: &str) -> AnalysisResults {
@@ -586,11 +545,10 @@ mod tests {
 
         #[test]
         fn config_edit_errors_name_failed_operation() {
-            const CHILD_ENV: &str = "FALLOW_CONFIG_EDIT_ERROR_CHILD";
-            if let Ok(case) = std::env::var(CHILD_ENV) {
+            for case in ["read", "add"] {
                 let dir = tempfile::tempdir().unwrap();
                 let root = dir.path();
-                let config_path = match case.as_str() {
+                let config_path = match case {
                     "read" => {
                         let path = root.join("config-as-directory");
                         std::fs::create_dir(&path).unwrap();
@@ -617,35 +575,14 @@ mod tests {
                     apply_edit(root, &config_path, &results.duplicate_exports, &mut write);
 
                 assert!(had_error);
-                return;
-            }
-
-            let cases: [(&str, &[&str]); 2] = [
-                (
-                    "read",
-                    &[
-                        "Error: failed to read config file",
-                        "before adding ignoreExports rules",
-                    ],
-                ),
-                ("add", &["Error: failed to add ignoreExports rules to"]),
-            ];
-            for (case, expected_parts) in cases {
-                let output = std::process::Command::new(std::env::current_exe().unwrap())
-                    .arg("config_edit_errors_name_failed_operation")
-                    .arg("--nocapture")
-                    .env(CHILD_ENV, case)
-                    .output()
-                    .unwrap();
-                let stderr = String::from_utf8_lossy(&output.stderr);
-
-                assert!(output.status.success(), "child test failed: {stderr}");
-                for expected in expected_parts {
-                    assert!(stderr.contains(expected), "unexpected diagnostic: {stderr}");
-                }
+                let message = &plan.messages[0];
                 assert!(
-                    !stderr.contains("failed to write ignoreExports rules"),
-                    "{case} failure was mislabeled: {stderr}"
+                    message.contains(if case == "read" {
+                        "failed to read config file"
+                    } else {
+                        "failed to add ignoreExports rules"
+                    }),
+                    "{message}"
                 );
             }
         }
@@ -700,11 +637,10 @@ mod tests {
             let mut plan = FixPlan::for_root(root).unwrap();
             let err = apply_config_fixes(ConfigFixInput {
                     root,
-                    config_path: None,
+                    target: Some(&classify_plan(root,None,false)),
                     results: &results,
                     output: OutputFormat::Human,
                     dry_run: /* dry_run */ true,
-                    no_create_config: /* no_create_config */ false,
                     plan: &mut plan,
                     fixes: &mut fixes,
             });
@@ -726,65 +662,6 @@ mod tests {
         }
 
         #[test]
-        fn apply_missing_config_creates_init_shape_file() {
-            let dir = tempfile::tempdir().unwrap();
-            let root = dir.path();
-            std::fs::write(root.join("tsconfig.json"), "{}").unwrap();
-            std::fs::create_dir_all(root.join(".storybook")).unwrap();
-            std::fs::write(
-                root.join("package.json"),
-                r#"{"name":"app","devDependencies":{"vitest":"^1","react":"^18"}}"#,
-            )
-            .unwrap();
-
-            let results = results_with_duplicate(root, "Card");
-            let mut fixes = Vec::new();
-            let mut plan = FixPlan::for_root(root).unwrap();
-            let err = apply_config_fixes(ConfigFixInput {
-                    root,
-                    config_path: None,
-                    results: &results,
-                    output: OutputFormat::Human,
-                    dry_run: /* dry_run */ false,
-                    no_create_config: /* no_create_config */ false,
-                    plan: &mut plan,
-                    fixes: &mut fixes,
-            });
-            assert!(!err);
-            assert!(plan.commit().failed.is_empty());
-            assert_eq!(fixes.len(), 1);
-            assert_eq!(fixes[0]["applied"], serde_json::json!(true));
-            assert_eq!(
-                fixes[0]["created_files"],
-                serde_json::json!([".fallowrc.json"])
-            );
-
-            let path = root.join(".fallowrc.json");
-            assert!(path.exists());
-            let content = std::fs::read_to_string(&path).unwrap();
-            let parsed: serde_json::Value = jsonc_parser::parse_to_serde_value(
-                &content,
-                &jsonc_parser::ParseOptions::default(),
-            )
-            .expect("seed parses as JSONC");
-            assert!(parsed["$schema"].is_string(), "seed includes $schema");
-            assert!(parsed["entry"].is_array(), "seed includes entry");
-            assert!(
-                parsed["ignorePatterns"]
-                    .as_array()
-                    .is_some_and(|arr| arr.iter().any(|v| v == ".storybook/**")),
-                "seed includes Storybook ignore pattern"
-            );
-            assert_eq!(
-                parsed["rules"]["unused-dependencies"], "warn",
-                "seed includes test-framework rule"
-            );
-            let entries = parsed["ignoreExports"].as_array().expect("ignoreExports");
-            assert_eq!(entries.len(), 1);
-            assert_eq!(entries[0]["file"], "src/components/Button/index.ts");
-        }
-
-        #[test]
         fn config_fix_preserves_file_created_before_commit() {
             let dir = tempfile::tempdir().unwrap();
             let root = dir.path();
@@ -794,11 +671,10 @@ mod tests {
             let mut plan = FixPlan::for_root(root).unwrap();
             let had_error = apply_config_fixes(ConfigFixInput {
                 root,
-                config_path: None,
+                target: Some(&classify_plan(root, None, false)),
                 results: &results,
                 output: OutputFormat::Json,
                 dry_run: false,
-                no_create_config: false,
                 plan: &mut plan,
                 fixes: &mut fixes,
             });
@@ -825,11 +701,10 @@ mod tests {
             let mut plan = FixPlan::for_root(root).unwrap();
             let err = apply_config_fixes(ConfigFixInput {
                     root,
-                    config_path: None,
+                    target: Some(&classify_plan(root,None,true)),
                     results: &results,
                     output: OutputFormat::Human,
                     dry_run: /* dry_run */ false,
-                    no_create_config: /* no_create_config */ true,
                     plan: &mut plan,
                     fixes: &mut fixes,
             });
@@ -856,11 +731,10 @@ mod tests {
             let mut plan = FixPlan::for_root(&sub).unwrap();
             let err = apply_config_fixes(ConfigFixInput {
                     root: &sub,
-                    config_path: None,
+                    target: Some(&classify_plan(&sub,None,false)),
                     results: &results,
                     output: OutputFormat::Human,
                     dry_run: /* dry_run */ false,
-                    no_create_config: /* no_create_config */ false,
                     plan: &mut plan,
                     fixes: &mut fixes,
             });
@@ -884,11 +758,10 @@ mod tests {
             let mut plan = FixPlan::for_root(root).unwrap();
             apply_config_fixes(ConfigFixInput {
                 root,
-                config_path: None,
+                target: Some(&classify_plan(root, None, false)),
                 results: &results,
                 output: OutputFormat::Human,
                 dry_run: true,
-                no_create_config: false,
                 plan: &mut plan,
                 fixes: &mut fixes,
             });
@@ -914,11 +787,10 @@ mod tests {
             let mut plan = FixPlan::for_root(root).unwrap();
             let had_error = apply_config_fixes(ConfigFixInput {
                 root,
-                config_path: None,
+                target: Some(&classify_plan(root, None, false)),
                 results: &results,
                 output: OutputFormat::Json,
                 dry_run: false,
-                no_create_config: false,
                 plan: &mut plan,
                 fixes: &mut fixes,
             });
@@ -947,11 +819,10 @@ mod tests {
             let mut plan = FixPlan::for_root(root).unwrap();
             apply_config_fixes(ConfigFixInput {
                 root,
-                config_path: None,
+                target: Some(&classify_plan(root, None, false)),
                 results: &results,
                 output: OutputFormat::Human,
                 dry_run: true,
-                no_create_config: false,
                 plan: &mut plan,
                 fixes: &mut fixes,
             });
@@ -975,11 +846,10 @@ mod tests {
             let mut plan = FixPlan::for_root(root).unwrap();
             apply_config_fixes(ConfigFixInput {
                 root,
-                config_path: None,
+                target: Some(&classify_plan(root, None, false)),
                 results: &results,
                 output: OutputFormat::Human,
                 dry_run: true,
-                no_create_config: false,
                 plan: &mut plan,
                 fixes: &mut fixes,
             });
@@ -998,11 +868,10 @@ mod tests {
             let mut plan = FixPlan::for_root(root).unwrap();
             apply_config_fixes(ConfigFixInput {
                 root,
-                config_path: None,
+                target: Some(&classify_plan(root, None, false)),
                 results: &results,
                 output: OutputFormat::Json,
                 dry_run: true,
-                no_create_config: false,
                 plan: &mut plan,
                 fixes: &mut fixes,
             });

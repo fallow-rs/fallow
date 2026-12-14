@@ -8,8 +8,7 @@ use fallow_types::output_dead_code::{
 use fallow_types::results::{AnalysisResults, UnusedExport};
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use super::SourceEdit;
-use crate::source_edits::{ExportStatement, SourceEditIndex, SpanEdit};
+use crate::source_edits::SpanEdit;
 
 /// A test import protects one name. A caveat also protects other names in a batch.
 struct ExportEvidence<'a> {
@@ -41,7 +40,7 @@ fn semantic_allows_export_fix(
 
 /// Keep all declarations of each name with a test importer or a semantic blocker.
 /// This protects merged declarations and whole enums in a batch.
-pub fn blocked_export_names(results: &AnalysisResults) -> FxHashSet<(&Path, &str)> {
+pub(super) fn blocked_export_names(results: &AnalysisResults) -> FxHashSet<(&Path, &str)> {
     results
         .unused_exports
         .iter()
@@ -63,7 +62,7 @@ pub fn blocked_export_names(results: &AnalysisResults) -> FxHashSet<(&Path, &str
 
 /// The candidates for a batch of export fixes.
 #[derive(Default)]
-pub struct ExportCandidates<'a> {
+pub(super) struct ExportCandidates<'a> {
     /// Export removals to consider after the file checks.
     pub by_file: FxHashMap<PathBuf, Vec<&'a UnusedExport>>,
     /// Findings that need individual refusal records.
@@ -108,30 +107,19 @@ pub enum ExportKind {
     Type,
 }
 
-/// One independent edit and the finding that requests it.
-pub struct ExportRemoval<'a> {
-    /// The original finding.
-    pub export: &'a UnusedExport,
-    /// The category of the finding.
-    pub kind: ExportKind,
-    /// The byte range in the original document.
-    pub edit: SpanEdit,
-}
-
-/// Plan independent keyword removals on the selected zero-based lines.
-/// All eligible findings in the file count as evidence for shared declarations.
-pub fn plan_export_keyword_removals<'a>(
-    results: &'a AnalysisResults,
+/// A document action must work on its own. A retained import or re-export
+/// cannot be removed by a second action in another file.
+fn document_candidates<'a>(
+    request: &super::PlanRequest<'a>,
     path: &Path,
-    source: &str,
-    lines: std::ops::RangeInclusive<u32>,
-) -> Vec<ExportRemoval<'a>> {
+) -> Vec<(&'a UnusedExport, ExportKind)> {
+    let results = request.results;
+    let blocked = blocked_export_names(results);
     let values = results
         .unused_exports
         .iter()
         .filter(|f| {
-            f.export.path == path
-                && ExportEvidence::new(*f, f.test_importers.as_ref()).allows_removal()
+            f.export.path == path && !blocked.contains(&(path, f.export.export_name.as_str()))
         })
         .map(|f| (&f.export, ExportKind::Value));
     let types = results
@@ -142,11 +130,35 @@ pub fn plan_export_keyword_removals<'a>(
                 && ExportEvidence::new(*f, f.test_importers.as_ref()).allows_removal()
         })
         .map(|f| (&f.export, ExportKind::Type));
-    let unused: Vec<_> = values.chain(types).collect();
+    values
+        .chain(types)
+        .filter(|(export, _)| {
+            !request
+                .graph
+                .re_exports
+                .iter()
+                .any(|f| f.source_path == path && f.imported_name == export.export_name)
+                && !request
+                    .graph
+                    .imports
+                    .iter()
+                    .any(|f| f.source_path == path && f.imported_name == export.export_name)
+        })
+        .collect()
+}
+
+pub(super) fn document_edits(
+    request: &super::PlanRequest<'_>,
+    path: &Path,
+    source: &str,
+    range: std::ops::Range<u32>,
+    fixes: &mut Vec<super::AppliedFix>,
+) -> Vec<SourceEdit> {
+    let unused = document_candidates(request, path);
     let mut candidates = unused
         .iter()
         .copied()
-        .filter(|(export, _)| lines.contains(&export.line.saturating_sub(1)))
+        .filter(|(export, _)| range.contains(&export.line.saturating_sub(1)))
         .peekable();
     if candidates.peek().is_none() {
         return Vec::new();
@@ -154,26 +166,68 @@ pub fn plan_export_keyword_removals<'a>(
     let Some(index) = SourceEditIndex::parse(path, source) else {
         return Vec::new();
     };
-    candidates
-        .filter_map(|(export, kind)| {
-            let statement = resolve_export_statement(&index, export)?;
-            let (first, last) = index.line_range(statement.start, statement.end);
-            let removable = |name: &str| {
-                unused.iter().any(|(finding, _)| {
-                    finding.export_name == name
-                        && (first..=last).contains(&(finding.line.saturating_sub(1) as usize))
-                })
-            };
-            let edit = statement.keyword_edit()?;
-            crate::post_edit::check_edits(path, source, std::slice::from_ref(&edit), removable)
-                .ok()?;
-            Some(ExportRemoval { export, kind, edit })
-        })
-        .collect()
+    let Some(facts) = crate::post_edit::SourceFacts::collect(path, source) else {
+        return Vec::new();
+    };
+    let mut edits = Vec::new();
+    for (export, kind) in candidates {
+        let Some(statement) = resolve_export_statement(&index, export) else {
+            continue;
+        };
+        let (first, last) = index.line_range(statement.start, statement.end);
+        let removable = |name: &str| {
+            unused.iter().any(|(finding, _)| {
+                finding.export_name == name
+                    && (first..=last).contains(&(finding.line.saturating_sub(1) as usize))
+            })
+        };
+        if shared_declaration_in_use(statement, removable) {
+            continue;
+        }
+        let group: Vec<_> = keyword_edits(&index, statement).collect();
+        if group.is_empty() || facts.check_edits(path, source, &group, removable).is_err() {
+            continue;
+        }
+        if let Some(indices) = add_action(
+            &mut edits,
+            group.into_iter().map(SourceEdit::from).collect(),
+        ) {
+            fixes.push(super::AppliedFix::Export {
+                export: export.clone(),
+                kind,
+                edits: indices,
+            });
+        }
+    }
+    edits
+}
+
+/// Two diagnostics can refer to the same keyword. Store that edit once.
+fn add_action(edits: &mut Vec<SourceEdit>, group: Vec<SourceEdit>) -> Option<Vec<usize>> {
+    if group
+        .iter()
+        .any(|edit| edits.iter().any(|old| old != edit && old.overlaps(edit)))
+    {
+        return None;
+    }
+    Some(
+        group
+            .into_iter()
+            .map(|edit| {
+                edits
+                    .iter()
+                    .position(|old| *old == edit)
+                    .unwrap_or_else(|| {
+                        edits.push(edit);
+                        edits.len() - 1
+                    })
+            })
+            .collect(),
+    )
 }
 
 /// Resolve a finding by name, line and column in the original source.
-pub fn resolve_export_statement<'a>(
+fn resolve_export_statement<'a>(
     index: &'a SourceEditIndex,
     export: &UnusedExport,
 ) -> Option<&'a ExportStatement> {
@@ -183,22 +237,17 @@ pub fn resolve_export_statement<'a>(
 }
 
 /// A batch must keep the keyword if it also exports a name outside the plan.
-pub fn shared_declaration_in_use(
-    statement: &ExportStatement,
-    planned: impl Fn(&str) -> bool,
-) -> bool {
+fn shared_declaration_in_use(statement: &ExportStatement, planned: impl Fn(&str) -> bool) -> bool {
     statement.names.len() > 1 && statement.names.iter().any(|name| !planned(name))
 }
 
 /// The byte edits for one keyword and its merged declarations.
-/// The caller checks all edits together with [`super::SourceSnapshots::check_edits`].
-pub fn batch_keyword_edits<'a>(
+/// All declarations in a merge must change in the same action.
+fn keyword_edits<'a>(
     index: &'a SourceEditIndex,
     statement: &'a ExportStatement,
-) -> impl Iterator<Item = SourceEdit> {
-    same_name_statements(index, statement)
-        .filter_map(ExportStatement::keyword_edit)
-        .map(SourceEdit::from)
+) -> impl Iterator<Item = SpanEdit> {
+    same_name_statements(index, statement).filter_map(ExportStatement::keyword_edit)
 }
 
 /// TypeScript requires all declarations of a merge to have the same export status.
@@ -221,3 +270,772 @@ fn same_name_statements<'i>(
             })
     })
 }
+
+use fallow_config::OutputFormat;
+
+use super::enum_members::{EnumDeclarationRange, enum_statement_range};
+use super::export_list::{ExportListIndex, ExportListStatement, ListRewrite, ListRewriteOutcome};
+use crate::module_graph::{NamedImport, NamedReExport};
+use crate::source_edits::{ExportStatement, ExportStatementKind, SourceEditIndex};
+pub(super) use importers::ImportRemoval;
+
+use importers::{
+    KeptImports, plan_file_import_removals, preview_removals, push_import_removals,
+    queue_import_removals, queue_importer_removals, unremovable_imports,
+};
+
+use super::plan::{CapturedHashes, FixPlan, SkipReason, skip_generated_source};
+use super::{QueueOutcome, SourceEdit, line_deletions, line_edit, read_source_snapshot};
+
+/// Directory names whose contents are commonly consumed through paths
+/// fallow's static graph cannot see: Vitest / Jest `__mocks__` aliases,
+/// Playwright / Cypress e2e suites, published-package `examples`, and
+/// fixture / golden harnesses wired up by a build step. Removing an
+/// `export` from a file under any of these is low confidence; `fallow fix`
+/// withholds the rewrite (see [`SkipReason::LowConfidenceOffGraph`]).
+///
+/// Matched against every directory component of the file's
+/// project-root-relative path.
+///
+/// Deliberately EXCLUDED (documented so the set does not silently grow):
+/// `test` / `tests` / `__tests__` (genuinely-dead test helpers are common
+/// and SHOULD auto-remove), bare `mocks` (too generic), `stories` /
+/// `.storybook` (frequently a declared entry point, so skipping would
+/// regress). Issue #602.
+const OFF_GRAPH_CONSUMER_DIRS: &[&str] = &[
+    "__mocks__",
+    "__fixtures__",
+    "fixtures",
+    "e2e",
+    "e2e-tests",
+    "cypress",
+    "playwright",
+    "examples",
+    "evals",
+    "golden",
+];
+
+/// True when any directory component of `relative` is an off-graph
+/// consumer surface (see [`OFF_GRAPH_CONSUMER_DIRS`]). The final component
+/// (the file name) is matched too, which is harmless: source files are not
+/// named exactly `e2e` / `golden` / etc. in practice, and a directory by
+/// that name anywhere in the path is the signal we want.
+pub(super) fn is_off_graph_consumer_path(relative: &Path) -> bool {
+    relative.components().any(|component| {
+        component
+            .as_os_str()
+            .to_str()
+            .is_some_and(|segment| OFF_GRAPH_CONSUMER_DIRS.contains(&segment))
+    })
+}
+
+/// Decide whether export removals in `path` should be withheld as low
+/// confidence, and why. Off-graph directory membership is checked first
+/// (more specific, names the surface for the user); a file that itself has
+/// an unresolved import is the second-tier signal (its local usage graph is
+/// incomplete); a finding the analysis already marked with a reachability
+/// caveat is the third, and the least deniable, since the run itself recorded
+/// that the verdict rests on an import graph it knows is incomplete. Returns
+/// `None` when the file is high confidence and the fixer should proceed
+/// normally. Issue #602.
+fn low_confidence_skip_reason(
+    relative: &Path,
+    absolute: &Path,
+    unresolved_import_files: &FxHashSet<PathBuf>,
+    caveats: &[ReachabilityCaveat],
+) -> Option<SkipReason> {
+    if is_off_graph_consumer_path(relative) {
+        return Some(SkipReason::LowConfidenceOffGraph);
+    }
+    if unresolved_import_files.contains(absolute) {
+        return Some(SkipReason::LowConfidenceUnresolvedImports);
+    }
+    if !caveats.is_empty() {
+        return Some(SkipReason::LowConfidenceIncompleteAnalysis);
+    }
+    None
+}
+
+struct ExportFix {
+    line_idx: usize,
+    export_name: String,
+    edit: ExportEdit,
+}
+
+#[derive(Clone, Copy)]
+enum ExportEdit {
+    /// Remove the export of the statement whose `export` keyword is at
+    /// byte `start` of the file, on the 0-based line `line`.
+    Keyword { start: u32, line: usize },
+    /// Delete the exported enum declaration.
+    EnumDeclaration(EnumDeclarationRange),
+    /// Remove the specifier from the list statement. The statement can span
+    /// several lines.
+    List(ExportListStatement),
+}
+
+impl ExportFix {
+    /// The line that holds the edit. All names of one list statement share
+    /// the first line of that statement, so one rewrite handles them.
+    const fn edit_line(&self) -> usize {
+        match self.edit {
+            ExportEdit::List(statement) => statement.start_line,
+            ExportEdit::Keyword { line, .. } => line,
+            ExportEdit::EnumDeclaration(_) => self.line_idx,
+        }
+    }
+}
+
+pub(super) struct ExportFixInput<'a, 'export, 'reader> {
+    pub(super) root: &'a Path,
+    pub(super) exports_by_file:
+        &'a FxHashMap<PathBuf, Vec<&'export fallow_types::results::UnusedExport>>,
+    pub(super) hashes: &'a CapturedHashes,
+    pub(super) unresolved_import_files: &'a FxHashSet<PathBuf>,
+    /// Degraded-parse caveats per file, from the findings the analysis
+    /// annotated. A file present here has its export removals withheld.
+    pub(super) caveats_by_file: &'a FxHashMap<PathBuf, Vec<ReachabilityCaveat>>,
+    /// Every named re-export of the project. A removal of an export stays
+    /// withheld while a re-export that this run keeps still names it.
+    pub(super) re_exports: &'a [NamedReExport],
+    /// The named and default imports of the files with unused exports. A
+    /// removal of an export also removes each import binding of it, and
+    /// stays withheld while such a binding cannot go.
+    pub(super) imports: &'a [NamedImport],
+    pub(super) plan: &'a mut FixPlan<'reader>,
+    pub(super) output: OutputFormat,
+    pub(super) dry_run: bool,
+    pub(super) fixes: &'a mut Vec<serde_json::Value>,
+}
+
+fn dry_run_export_line(relative: &Path, fix: &ExportFix) -> String {
+    let relative_display = relative.to_string_lossy().replace('\\', "/");
+    let what = if matches!(fix.edit, ExportEdit::EnumDeclaration(_)) {
+        "enum declaration"
+    } else {
+        "export"
+    };
+    format!(
+        "Would remove {what} from {relative_display}:{} `{}`",
+        fix.line_idx + 1,
+        fix.export_name,
+    )
+}
+
+fn push_export_fix_json(
+    fixes: &mut Vec<serde_json::Value>,
+    relative: &Path,
+    absolute: &Path,
+    fix: &ExportFix,
+    applied: Option<bool>,
+) {
+    let mut value = serde_json::json!({
+        "type": "remove_export",
+        "path": relative.to_string_lossy().replace('\\', "/"),
+        "line": fix.line_idx + 1,
+        "name": fix.export_name,
+    });
+    if let Some(applied) = applied {
+        value["applied"] = serde_json::json!(applied);
+        value["__target"] = serde_json::json!(absolute.display().to_string());
+    }
+    fixes.push(value);
+}
+
+/// The planned export removals of one file, with the source they edit.
+struct FileExportPlan<'a> {
+    path: &'a Path,
+    relative: &'a Path,
+    content: String,
+    meta: super::EncodingMetadata,
+    /// The parsed export list statements of the file.
+    lists: ExportListIndex,
+    /// The export statements of the file, or `None` when the file does not
+    /// parse.
+    index: Option<SourceEditIndex>,
+    fixes: Vec<ExportFix>,
+    /// Removals withheld, with the reason of each.
+    withheld: Vec<(ExportFix, SkipReason)>,
+}
+
+/// Apply export fixes to source files, returning JSON fix entries.
+///
+/// Stages every per-file rewrite on `plan` instead of writing directly;
+/// the orchestrator commits the plan after all fixers run, so a single
+/// stage failure in any fixer leaves the project untouched. Hash mismatch
+/// against `hashes` (captured during the in-process analysis read) marks
+/// the file as skipped instead of overwriting bytes the analysis never saw.
+///
+/// `unresolved_import_files` is the set of absolute paths that have at
+/// least one unresolved import. A file in that set, under an off-graph
+/// consumer directory, or carrying a reachability caveat in
+/// `caveats_by_file`, has its export removals withheld as low confidence
+/// (issue #602): the rewrite would risk breaking a consumer fallow's graph
+/// cannot see. The skip is recorded on `plan` so the orchestrator surfaces
+/// it; the export stays reported by `fallow dead-code`.
+///
+/// A removal is also withheld while a re-export that the run keeps still
+/// names the export (issue #4636). Without this rule the kept re-export
+/// points at a declaration that is no longer exported, and the type check
+/// of the fixed code fails. For the same reason, the `export` keyword of a
+/// declaration that exports more than one name stays while the run keeps
+/// one of these names (issue #4659).
+///
+/// The analysis does not count an import binding that its file never reads
+/// as a use, so the export that it names can be unused. The removal of the
+/// export then also removes each such binding. A removal is withheld while
+/// one of these bindings cannot go, for example because its declaration
+/// shares a line with other code (issue #5822).
+pub(super) fn apply_export_fixes(input: &mut ExportFixInput<'_, '_, '_>) {
+    let mut file_plans = plan_export_fixes(input);
+    let mut kept_imports = unremovable_imports(input, &file_plans);
+    withhold_removals_of_kept_exports(&mut file_plans, input.re_exports, &kept_imports);
+    let (mut unread_by_file, unqueued) = queue_importer_removals(input, &file_plans);
+    if !unqueued.is_empty() {
+        kept_imports.extend(unqueued);
+        withhold_removals_of_kept_exports(&mut file_plans, input.re_exports, &kept_imports);
+    }
+
+    for mut file_plan in file_plans {
+        file_plan
+            .withheld
+            .sort_by_key(|(f, _)| std::cmp::Reverse(f.line_idx));
+        for (fix, reason) in &file_plan.withheld {
+            push_withheld_export_entry(input, (file_plan.path, file_plan.relative), fix, *reason);
+        }
+        let lines: Vec<&str> = file_plan
+            .content
+            .split(file_plan.meta.line_ending)
+            .collect();
+        let from_declarations = declaration_only_names(input.re_exports, file_plan.path);
+        let mut rewrites = rewrite_list_statements(&file_plan.lists, &mut file_plan.fixes);
+        let import_removals = plan_file_import_removals(&file_plan, &rewrites, &mut unread_by_file);
+        file_plan.lists.drop_redundant_module_loads(
+            file_plan.path,
+            &lines,
+            &import_removals,
+            &mut rewrites,
+            &from_declarations,
+        );
+        if file_plan.fixes.is_empty() {
+            queue_import_removals(
+                input,
+                (file_plan.path, &file_plan.content),
+                file_plan.meta.line_ending,
+                &import_removals,
+            );
+            continue;
+        }
+        file_plan.fixes.sort_by_key(|f| {
+            (
+                std::cmp::Reverse(f.edit_line()),
+                std::cmp::Reverse(f.line_idx),
+            )
+        });
+
+        let edits = export_source_edits(
+            &file_plan.content,
+            file_plan.meta.line_ending,
+            file_plan.index.as_ref(),
+            &file_plan.fixes,
+            &rewrites,
+            &import_removals,
+        );
+        if input.plan.sources_mut().queue(file_plan.path, edits) != QueueOutcome::Queued {
+            continue;
+        }
+        if input.dry_run {
+            push_dry_run_export_fixes(
+                input.output,
+                (input.fixes, &mut *input.plan),
+                file_plan.relative,
+                file_plan.path,
+                &file_plan.fixes,
+            );
+            if !matches!(input.output, OutputFormat::Json) {
+                preview_removals(
+                    input.plan,
+                    (file_plan.path, file_plan.relative),
+                    &import_removals,
+                );
+            }
+        } else {
+            for fix in &file_plan.fixes {
+                push_export_fix_json(
+                    input.fixes,
+                    file_plan.relative,
+                    file_plan.path,
+                    fix,
+                    Some(true),
+                );
+            }
+        }
+    }
+}
+
+/// Read each file with findings and collect the edits that its text allows.
+fn plan_export_fixes<'a>(input: &mut ExportFixInput<'a, '_, '_>) -> Vec<FileExportPlan<'a>> {
+    let root = input.root;
+    let mut file_plans = Vec::new();
+    for (path, file_exports) in super::in_path_order(input.exports_by_file) {
+        let relative = path.strip_prefix(root).unwrap_or(path);
+
+        let caveats = input
+            .caveats_by_file
+            .get(path)
+            .map_or(&[][..], |caveats| caveats.as_slice());
+        if let Some(reason) =
+            low_confidence_skip_reason(relative, path, input.unresolved_import_files, caveats)
+        {
+            input
+                .plan
+                .skip_with_caveats(path.clone(), reason, caveats.to_vec());
+            continue;
+        }
+
+        let Some((content, meta)) = read_source_snapshot(root, path, input.hashes, input.plan)
+        else {
+            continue;
+        };
+        if skip_generated_source(root, path, &content, input.plan) {
+            continue;
+        }
+        let lines: Vec<&str> = content.split(meta.line_ending).collect();
+        let mut lists = ExportListIndex::default();
+        let index = SourceEditIndex::parse(path, &content);
+        let mut fixes = collect_export_line_fixes(&lines, file_exports, &mut lists, index.as_ref());
+        rewrite_list_statements(&lists, &mut fixes);
+        drop(lines);
+        if fixes.is_empty() {
+            continue;
+        }
+        file_plans.push(FileExportPlan {
+            path,
+            relative,
+            content,
+            meta,
+            lists,
+            index,
+            fixes,
+            withheld: Vec::new(),
+        });
+    }
+    file_plans
+}
+
+/// Withhold each planned removal whose export the run must keep.
+///
+/// A removal is withheld when a kept re-export still names the export, or
+/// when the `export` keyword of its declaration also exports a name that the
+/// run keeps. A re-export is kept when the run does not remove it. Each
+/// withheld removal keeps more exports, so the loop runs until no removal
+/// changes.
+///
+/// The check sees only the re-exports in the module graph. A file that
+/// `ignorePatterns` excludes from the analysis is not in the graph, so a
+/// re-export in such a file cannot hold a removal back.
+fn withhold_removals_of_kept_exports(
+    file_plans: &mut [FileExportPlan<'_>],
+    re_exports: &[NamedReExport],
+    kept_imports: &KeptImports,
+) {
+    loop {
+        let planned: FxHashSet<(&Path, &str)> = file_plans
+            .iter()
+            .flat_map(|file_plan| {
+                file_plan
+                    .fixes
+                    .iter()
+                    .map(|fix| (file_plan.path, fix.export_name.as_str()))
+            })
+            .collect();
+        let named_by_kept: FxHashSet<(&Path, &str)> = re_exports
+            .iter()
+            .filter(|re_export| {
+                !planned.contains(&(re_export.path.as_path(), re_export.exported_name.as_str()))
+            })
+            .map(|re_export| {
+                (
+                    re_export.source_path.as_path(),
+                    re_export.imported_name.as_str(),
+                )
+            })
+            .collect();
+
+        let mut changed = false;
+        for file_plan in file_plans.iter_mut() {
+            let path = file_plan.path;
+            for fix in std::mem::take(&mut file_plan.fixes) {
+                let reason = if named_by_kept.contains(&(path, fix.export_name.as_str())) {
+                    SkipReason::KeptReExport
+                } else if kept_imports.contains(&(path.to_path_buf(), fix.export_name.clone())) {
+                    SkipReason::KeptImport
+                } else {
+                    file_plan.fixes.push(fix);
+                    continue;
+                };
+                changed = true;
+                file_plan.withheld.push((fix, reason));
+            }
+            changed |= withhold_partial_shared_declarations(file_plan);
+        }
+        if !changed {
+            return;
+        }
+    }
+}
+
+/// Withhold each removal of a shared declaration that the file plan does not
+/// remove for every name of the declaration. A statement is shared when its
+/// `export` keyword exports more than one name. Returns true when it
+/// withholds a removal.
+fn withhold_partial_shared_declarations(file_plan: &mut FileExportPlan<'_>) -> bool {
+    let Some(index) = file_plan.index.as_ref() else {
+        return false;
+    };
+    let fixes = std::mem::take(&mut file_plan.fixes);
+    let planned: FxHashSet<&str> = fixes.iter().map(|fix| fix.export_name.as_str()).collect();
+    let partial: FxHashSet<u32> = fixes
+        .iter()
+        .filter_map(|fix| match fix.edit {
+            ExportEdit::Keyword { start, .. } => Some(start),
+            ExportEdit::EnumDeclaration(_) | ExportEdit::List(_) => None,
+        })
+        .filter(|start| {
+            index.statement_at(*start).is_some_and(|statement| {
+                shared_declaration_in_use(statement, |name| planned.contains(name))
+            })
+        })
+        .collect();
+    drop(planned);
+    let (withheld, kept): (Vec<ExportFix>, Vec<ExportFix>) = fixes.into_iter().partition(
+        |fix| matches!(fix.edit, ExportEdit::Keyword { start, .. } if partial.contains(&start)),
+    );
+    file_plan.fixes = kept;
+    let changed = !withheld.is_empty();
+    file_plan.withheld.extend(
+        withheld
+            .into_iter()
+            .map(|fix| (fix, SkipReason::SharedDeclarationInUse)),
+    );
+    changed
+}
+
+/// Whether every name that `path` re-exports comes from a declaration file
+/// (`.d.ts`, `.d.mts`, `.d.cts`), which has no module to load at run time.
+fn declaration_only_names<'a>(
+    re_exports: &'a [NamedReExport],
+    path: &'a Path,
+) -> impl Fn(&[String]) -> bool + 'a {
+    move |names| {
+        names.iter().all(|name| {
+            re_exports
+                .iter()
+                .find(|re_export| re_export.path == path && &re_export.exported_name == name)
+                .and_then(|re_export| re_export.source_path.file_name()?.to_str())
+                .is_some_and(|file| {
+                    [".d.ts", ".d.mts", ".d.cts"]
+                        .iter()
+                        .any(|ext| file.ends_with(ext))
+                })
+        })
+    }
+}
+
+/// Rewrite each list statement for the names that its fixes remove, and
+/// keep only the list fixes that the rewrite applies.
+///
+/// The rewrite matches the exported name of each specifier. A fix whose name
+/// the statement does not export, or a statement that has no safe text edit,
+/// is not planned, so the report never claims an edit that does not happen.
+/// Returns the rewrite of each statement, keyed by its first line.
+fn rewrite_list_statements(
+    lists: &ExportListIndex,
+    fixes: &mut Vec<ExportFix>,
+) -> FxHashMap<usize, ListRewriteOutcome> {
+    let mut names_by_statement: FxHashMap<usize, (ExportListStatement, Vec<&str>)> =
+        FxHashMap::default();
+    for fix in fixes.iter() {
+        if let ExportEdit::List(statement) = fix.edit {
+            names_by_statement
+                .entry(statement.start_line)
+                .or_insert_with(|| (statement, Vec::new()))
+                .1
+                .push(fix.export_name.as_str());
+        }
+    }
+    let rewrites: FxHashMap<usize, ListRewriteOutcome> = names_by_statement
+        .into_iter()
+        .filter_map(|(start, (statement, names))| {
+            lists
+                .rewrite(statement, &names)
+                .map(|outcome| (start, outcome))
+        })
+        .collect();
+    fixes.retain(|fix| match fix.edit {
+        ExportEdit::List(statement) => rewrites
+            .get(&statement.start_line)
+            .is_some_and(|outcome| outcome.removed.contains(&fix.export_name)),
+        ExportEdit::Keyword { .. } | ExportEdit::EnumDeclaration(_) => true,
+    });
+    rewrites
+}
+
+/// Emit the entry of an export removal that the run withholds. Withholding
+/// is per export, not per file rewrite, so the entry never reaches the
+/// per-file skip list of the plan.
+fn push_withheld_export_entry(
+    input: &mut ExportFixInput<'_, '_, '_>,
+    (path, relative): (&Path, &Path),
+    fix: &ExportFix,
+    reason: SkipReason,
+) {
+    let relative_display = relative.to_string_lossy().replace('\\', "/");
+    if input.dry_run && !matches!(input.output, OutputFormat::Json) {
+        let why = match reason {
+            SkipReason::SharedDeclarationInUse => {
+                "the same `export` keyword also exports a name that is in use"
+            }
+            SkipReason::KeptImport => "a file imports it, and fix cannot remove that import",
+            _ => "a re-export that this run keeps still names it",
+        };
+        let text = format!(
+            "Would keep export in {relative_display}:{} `{}`: {why}",
+            fix.line_idx + 1,
+            fix.export_name,
+        );
+        input.plan.note(path, fix.line_idx + 1, text);
+    }
+    input.fixes.push(serde_json::json!({
+        "type": "remove_export",
+        "path": relative_display,
+        "line": fix.line_idx + 1,
+        "name": fix.export_name,
+        "applied": false,
+        "skipped": true,
+        "skip_reason": reason.as_wire_str(),
+        "help": reason.help(),
+    }));
+}
+
+/// Where the entries of withheld export removals go.
+pub(super) struct WithheldEntrySink<'a, 'reader> {
+    pub(super) root: &'a Path,
+    pub(super) plan: &'a mut FixPlan<'reader>,
+    pub(super) output: OutputFormat,
+    pub(super) dry_run: bool,
+    pub(super) fixes: &'a mut Vec<serde_json::Value>,
+}
+
+/// Emit a withheld entry for each unused export that a file outside the
+/// production scope imports (issue #5251). Production mode excludes test,
+/// story and fixture files before the graph is built, so the export reads as
+/// unused, but the removal of its `export` keyword breaks the import in such
+/// a file. The caller does not plan these exports, so a shared declaration
+/// or a re-export that names one of them stays too.
+pub(super) fn withhold_test_imported_exports(
+    sink: &mut WithheldEntrySink<'_, '_>,
+    findings: &[&fallow_types::output_dead_code::UnusedExportFinding],
+) {
+    let reason = SkipReason::TestImporters;
+    for finding in findings {
+        let export = &finding.export;
+        let relative = export.path.strip_prefix(sink.root).unwrap_or(&export.path);
+        let relative_display = relative.to_string_lossy().replace('\\', "/");
+        if sink.dry_run && !matches!(sink.output, OutputFormat::Json) {
+            let text = format!(
+                "Would keep export in {relative_display}:{} `{}`: a file that production mode excludes imports it",
+                export.line, export.export_name,
+            );
+            sink.plan.note(&export.path, export.line as usize, text);
+        }
+        sink.fixes.push(serde_json::json!({
+            "type": "remove_export",
+            "path": relative_display,
+            "line": export.line,
+            "name": export.export_name,
+            "applied": false,
+            "skipped": true,
+            "skip_reason": reason.as_wire_str(),
+            "help": reason.help(),
+        }));
+    }
+}
+
+fn collect_export_line_fixes(
+    lines: &[&str],
+    file_exports: &[&fallow_types::results::UnusedExport],
+    lists: &mut ExportListIndex,
+    index: Option<&SourceEditIndex>,
+) -> Vec<ExportFix> {
+    file_exports
+        .iter()
+        .filter_map(|export| export_line_fix(lines, export, lists, index))
+        .collect()
+}
+
+fn export_line_fix(
+    lines: &[&str],
+    export: &fallow_types::results::UnusedExport,
+    lists: &mut ExportListIndex,
+    index: Option<&SourceEditIndex>,
+) -> Option<ExportFix> {
+    let line_idx = export.line.saturating_sub(1) as usize;
+    let line = *lines.get(line_idx)?;
+    let after_export = line.trim_start().strip_prefix("export ");
+    let list_fix = |lists: &mut ExportListIndex| {
+        let statement = lists.statement_for_line(lines, line_idx)?;
+        Some(ExportFix {
+            line_idx,
+            export_name: export.export_name.clone(),
+            edit: ExportEdit::List(statement),
+        })
+    };
+    if after_export.is_some_and(is_export_list) {
+        return list_fix(lists);
+    }
+    let statement = index.and_then(|index| resolve_export_statement(index, export));
+    let (Some(index), Some(statement)) = (index, statement) else {
+        // The specifier of a list over several lines is on its own line, so
+        // the reported line does not start with `export`.
+        return if after_export.is_none() {
+            list_fix(lists)
+        } else {
+            None
+        };
+    };
+    let edit = statement_edit(index, lines, statement)?;
+    Some(ExportFix {
+        line_idx,
+        export_name: export.export_name.clone(),
+        edit,
+    })
+}
+
+/// The edit that removes the export of `statement`: the whole enum when no
+/// other text needs it, or else the `export` keyword.
+fn statement_edit(
+    index: &SourceEditIndex,
+    lines: &[&str],
+    statement: &ExportStatement,
+) -> Option<ExportEdit> {
+    if statement.kind == ExportStatementKind::Enum
+        && let Some(range) = enum_statement_range(index, lines, statement)
+    {
+        return Some(ExportEdit::EnumDeclaration(range));
+    }
+    statement.keyword_edit()?;
+    Some(ExportEdit::Keyword {
+        start: statement.start,
+        line: index.line_range(statement.start, statement.start + 1).0,
+    })
+}
+
+/// Check if a line (after stripping `export `) is a named export list like `{ A, B } ...`
+fn is_export_list(after_export: &str) -> bool {
+    let s = after_export.trim_start();
+    let s = s.strip_prefix("type").map_or(s, str::trim_start);
+    s.starts_with('{')
+}
+
+fn push_dry_run_export_fixes(
+    output: OutputFormat,
+    (fixes, plan): (&mut Vec<serde_json::Value>, &mut FixPlan<'_>),
+    relative: &Path,
+    path: &Path,
+    line_fixes: &[ExportFix],
+) {
+    for fix in line_fixes {
+        if !matches!(output, OutputFormat::Json) {
+            plan.preview(path, fix.line_idx + 1, dry_run_export_line(relative, fix));
+        }
+        push_export_fix_json(fixes, relative, path, fix, None);
+    }
+}
+
+/// The byte edits of the planned export fixes of one file, against the
+/// analysed text `content`.
+///
+/// Fixes are grouped by their edit line. On one line, each keyword edit
+/// goes, and then the first other edit of the line.
+fn export_source_edits(
+    content: &str,
+    line_ending: &str,
+    index: Option<&SourceEditIndex>,
+    line_fixes: &[ExportFix],
+    rewrites: &FxHashMap<usize, ListRewriteOutcome>,
+    import_removals: &[ImportRemoval],
+) -> Vec<SourceEdit> {
+    let mut edits = Vec::new();
+    let mut line_indexes = Vec::new();
+
+    let mut edit_lines: Vec<usize> = line_fixes.iter().map(ExportFix::edit_line).collect();
+    edit_lines.dedup();
+    for edit_line in edit_lines {
+        let on_line = || line_fixes.iter().filter(|fix| fix.edit_line() == edit_line);
+        for fix in on_line() {
+            if let ExportEdit::Keyword { start, .. } = fix.edit
+                && let Some(index) = index
+                && let Some(statement) = index.statement_at(start)
+            {
+                edits.extend(keyword_edits(index, statement).map(SourceEdit::from));
+            }
+        }
+        let Some(edit) = on_line()
+            .map(|fix| fix.edit)
+            .find(|edit| !matches!(edit, ExportEdit::Keyword { .. }))
+        else {
+            continue;
+        };
+        match edit {
+            ExportEdit::EnumDeclaration(range) => {
+                line_indexes.extend(range.start_line..=range.end_line);
+            }
+            ExportEdit::List(statement) => {
+                match rewrites
+                    .get(&statement.start_line)
+                    .map(|outcome| &outcome.rewrite)
+                {
+                    Some(ListRewrite::Replace(rewritten)) if !rewritten.is_empty() => {
+                        edits.push(line_edit(
+                            content,
+                            line_ending,
+                            statement.start_line,
+                            statement.end_line,
+                            Some(rewritten),
+                        ));
+                    }
+                    Some(_) => line_indexes.extend(statement.start_line..=statement.end_line),
+                    None => {}
+                }
+            }
+            ExportEdit::Keyword { .. } => {}
+        }
+    }
+
+    push_import_removals(
+        (content, line_ending),
+        import_removals,
+        &mut edits,
+        &mut line_indexes,
+    );
+    edits.extend(line_deletions(content, line_ending, &line_indexes));
+    edits
+}
+
+#[path = "importers.rs"]
+mod importers;
+
+#[cfg(test)]
+use crate as fallow_engine;
+#[cfg(test)]
+#[path = "exports_unicode_span_oracle.rs"]
+mod unicode_span_oracle;
+
+#[cfg(test)]
+#[path = "exports_syntax_tests.rs"]
+mod syntax_tests;
+
+#[cfg(test)]
+#[path = "exports_tests.rs"]
+mod tests;

@@ -460,6 +460,33 @@ allow = [
 rule = "miri-build-compiles"
 builds = [["test"], ["test", "miri"]]
 
+# No host may plan source edits. An empty allow list permits zero matches.
+[[workspace.metadata.fallow.boundaries.sources]]
+rule = "edits-planned-by-engine"
+paths = ["crates/cli/src", "crates/lsp/src", "crates/mcp/src", "crates/napi/src"]
+scope = "production"
+deny = [
+    "SourceEditIndex",
+    "SpanEdit",
+    "SourceSnapshots",
+    "line_deletions(",
+    "line_edit(",
+    "plan_export_keyword_removals(",
+    "CatalogPlan::new(",
+    "plan_catalog_edits(",
+    "apply_line_edits(",
+    "CatalogEditPlan",
+    "ExportCandidates::collect(",
+]
+owner = "fallow-engine"
+
+[[workspace.metadata.fallow.boundaries.sources]]
+rule = "fix-plan-no-direct-fs-read"
+paths = ["crates/engine/src/fix_plan"]
+scope = "production"
+deny = ["std::fs::", "fs::read", "File::open"]
+message = "{path} reads the file system directly. Read the host snapshot through SourceReader."
+
 [[workspace.metadata.fallow.boundaries.sources]]
 rule = "semantic-client-owned-by-api"
 paths = ["crates/cli/src", "crates/lsp/src", "crates/mcp/src", "crates/napi/src"]

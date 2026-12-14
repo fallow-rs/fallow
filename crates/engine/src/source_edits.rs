@@ -134,7 +134,7 @@ pub struct ExportStatement {
 impl ExportStatement {
     /// The edit that removes the export and keeps the declaration.
     #[must_use]
-    pub fn keyword_edit(&self) -> Option<SpanEdit> {
+    pub(crate) fn keyword_edit(&self) -> Option<SpanEdit> {
         self.keyword_end.map(|end| SpanEdit {
             start: self.start,
             end,
@@ -180,7 +180,7 @@ impl EnumSpans {
     /// True when every member of the enum is accounted for and none of its
     /// initializers can run code outside the enum.
     #[must_use]
-    pub fn has_pure_initializers(&self) -> bool {
+    pub(crate) fn has_pure_initializers(&self) -> bool {
         self.complete && self.values.iter().all(|value| value.pure)
     }
 
@@ -188,7 +188,7 @@ impl EnumSpans {
     /// every returned member has a pure initializer, and no member remaining in
     /// `self` references a returned member in its initializer.
     #[must_use]
-    pub fn removable_members<'a>(&self, requested: &[&'a str]) -> Vec<&'a str> {
+    pub(crate) fn removable_members<'a>(&self, requested: &[&'a str]) -> Vec<&'a str> {
         if !self.complete {
             return Vec::new();
         }
@@ -645,7 +645,10 @@ impl SourceEditIndex {
     }
 
     /// The statements whose `export` keyword is on the 1-based `line`.
-    pub fn export_statements_on_line(&self, line: u32) -> impl Iterator<Item = &ExportStatement> {
+    pub(crate) fn export_statements_on_line(
+        &self,
+        line: u32,
+    ) -> impl Iterator<Item = &ExportStatement> {
         let line_idx = line.saturating_sub(1) as usize;
         self.statements
             .iter()
@@ -654,7 +657,7 @@ impl SourceEditIndex {
 
     /// The class elements and enum members whose first byte is on the
     /// 1-based `line`, at each depth of the file.
-    pub fn members_on_line(&self, line: u32) -> impl Iterator<Item = &MemberSpan> {
+    pub(crate) fn members_on_line(&self, line: u32) -> impl Iterator<Item = &MemberSpan> {
         let line_idx = line.saturating_sub(1) as usize;
         self.members
             .iter()
@@ -662,7 +665,7 @@ impl SourceEditIndex {
     }
 
     /// The enum declarations named `name`, at each depth.
-    pub fn enums_named<'s>(&'s self, name: &'s str) -> impl Iterator<Item = &'s EnumSpans> {
+    pub(crate) fn enums_named<'s>(&'s self, name: &'s str) -> impl Iterator<Item = &'s EnumSpans> {
         self.enums
             .iter()
             .filter(move |enumeration| enumeration.name == name)
@@ -686,7 +689,7 @@ impl SourceEditIndex {
     /// when a kept member needs an initializer and its old value is not a
     /// known integer, and [`EditRefusal::SideEffect`] when a removed member
     /// has an initializer that can run code outside the enum.
-    pub fn remove_enum_members(
+    pub(crate) fn remove_enum_members(
         &self,
         name: &str,
         members: &[&str],
@@ -810,7 +813,7 @@ impl SourceEditIndex {
     /// The enum named `name` whose declaration covers the 1-based `line`,
     /// when exactly one does.
     #[must_use]
-    pub fn enum_on_line(&self, name: &str, line: u32) -> Option<&EnumSpans> {
+    pub(crate) fn enum_on_line(&self, name: &str, line: u32) -> Option<&EnumSpans> {
         let line_idx = line.saturating_sub(1) as usize;
         let mut covering = self.enums.iter().filter(|enumeration| {
             let (start, end) = enumeration.declaration;
@@ -892,7 +895,7 @@ impl SourceEditIndex {
 
     /// The statement whose `export` keyword is at byte `start`.
     #[must_use]
-    pub fn statement_at(&self, start: u32) -> Option<&ExportStatement> {
+    pub(crate) fn statement_at(&self, start: u32) -> Option<&ExportStatement> {
         self.statements
             .iter()
             .find(|statement| statement.start == start)
@@ -900,7 +903,7 @@ impl SourceEditIndex {
 
     /// The 0-based first and last line of the bytes `start..end`.
     #[must_use]
-    pub fn line_range(&self, start: u32, end: u32) -> (usize, usize) {
+    pub(crate) fn line_range(&self, start: u32, end: u32) -> (usize, usize) {
         (
             self.line_of(start),
             self.line_of(end.saturating_sub(1).max(start)),
@@ -917,7 +920,7 @@ impl SourceEditIndex {
     /// space is before `start` on its line, and only white space and `;`
     /// are after `end` on its line.
     #[must_use]
-    pub fn owns_its_lines(&self, start: u32, end: u32) -> bool {
+    pub(crate) fn owns_its_lines(&self, start: u32, end: u32) -> bool {
         let (first, _) = self.line_range(start, end);
         let line_start = self.line_starts[first] as usize;
         let Some(before) = self.source.get(line_start..start as usize) else {
