@@ -247,7 +247,7 @@ fn the_human_trace_names_each_manifest_the_report_flags() {
 
 fn assert_trace_agrees_with_report(fixture: &str) {
     let root = fixture_path(fixture);
-    let report = parse_json(&run_fallow_in_root(
+    let report = crate::common::parse_analysis(&run_fallow_in_root(
         "dead-code",
         &root,
         &["--format", "json", "--quiet", "--no-cache"],

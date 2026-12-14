@@ -1,4 +1,4 @@
-import { parseReport } from "./report.js";
+import { parseReport, visibleRuleCounts } from "./report.js";
 import * as child_process from "node:child_process";
 import * as path from "node:path";
 // VS Code injects this module into the extension host at runtime.
@@ -505,7 +505,7 @@ const summarizeCheckResult = (
 ): FallowCheckResult["summary"] => {
   const count = (...keys: CheckFindingKey[]): number => countFindings(result, keys);
   return {
-    by_rule: result.summary.by_rule,
+    ...visibleRuleCounts(result),
     total_issues: totalIssues,
     unused_files: count("unused_files"),
     unused_exports: count("unused_exports"),

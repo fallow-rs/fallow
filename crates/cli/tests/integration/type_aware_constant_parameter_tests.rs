@@ -2,7 +2,7 @@
 
 #![expect(clippy::expect_used, reason = "tests use expect for fixture setup")]
 
-use crate::common::{parse_json, run_fallow_raw, run_fallow_raw_with_type_aware_sidecar};
+use crate::common::{parse_analysis, run_fallow_raw, run_fallow_raw_with_type_aware_sidecar};
 
 fn project() -> tempfile::TempDir {
     let dir = tempfile::tempdir().expect("temporary project");
@@ -124,7 +124,7 @@ fn a_suppression_hides_a_method_finding() {
     )
     .expect("fixture source");
     let root = dir.path().to_string_lossy();
-    let output = parse_json(&run_fallow_raw_with_type_aware_sidecar(&[
+    let output = parse_analysis(&run_fallow_raw_with_type_aware_sidecar(&[
         "dead-code",
         "--root",
         root.as_ref(),
@@ -152,7 +152,7 @@ fn an_overloaded_method_does_not_break_the_request() {
     )
     .expect("fixture source");
     let root = dir.path().to_string_lossy();
-    let output = parse_json(&run_fallow_raw_with_type_aware_sidecar(&[
+    let output = parse_analysis(&run_fallow_raw_with_type_aware_sidecar(&[
         "dead-code",
         "--root",
         root.as_ref(),

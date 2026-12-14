@@ -14,7 +14,24 @@ type CheckRows = {
   >;
 };
 
-export type CheckResult = Omit<Wire.DeadCodeSection, "findings"> & CheckRows;
+// Older CLI versions do not include rule counts.
+type CheckSummary = Omit<Wire.CheckSummary, "by_rule"> &
+  Partial<Pick<Wire.CheckSummary, "by_rule">>;
+export type CheckResult = Omit<Wire.DeadCodeSection, "findings" | "summary"> &
+  CheckRows & { summary: CheckSummary };
+
+export function visibleRuleCounts(result: CheckResult) {
+  const counts = result.summary.by_rule;
+  if (!counts) return {};
+  const visible = Object.entries(counts).filter(([rule]) => {
+    const key =
+      rule === "missing-suppression-reason"
+        ? "stale_suppressions"
+        : RESULT_KEYS[rule as keyof typeof RESULT_KEYS];
+    return result[key]?.length;
+  });
+  return { by_rule: Object.fromEntries(visible) };
+}
 export type DupesResult = Omit<Wire.DupesReportPayload, "findings"> & {
   clone_groups: Wire.CloneGroupFinding[];
 };
@@ -50,6 +67,7 @@ export function parseReport(text: string): unknown {
       const key = row.rule === "missing-suppression-reason" ? "stale_suppressions" : keys[row.rule];
       if (key) check[key].push(expand(row));
     }
+    check.summary.by_rule = { ...check.summary.by_rule, ...report.architecture?.summary.by_rule };
     report.check = check;
     if (report._meta) report._meta.check = report._meta.dead_code;
   }

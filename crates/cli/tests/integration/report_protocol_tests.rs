@@ -3,6 +3,36 @@
 use crate::common::{fixture_path, parse_json, run_fallow, run_fallow_raw};
 use serde_json::Value;
 
+fn finding_ids(report: &Value, command: &str, grouped: bool) -> Vec<Value> {
+    let mut ids = Vec::new();
+    let rows = if grouped {
+        report["groups"]
+            .as_array()
+            .expect("groups")
+            .iter()
+            .collect::<Vec<_>>()
+    } else {
+        vec![report]
+    };
+    for section in rows {
+        for row in section["findings"].as_array().expect("findings") {
+            for key in ["rule", "finding_id", "severity"] {
+                assert!(
+                    row[key].as_str().is_some_and(|s| !s.is_empty()),
+                    "{command} {key}"
+                );
+            }
+            assert!(row["location"]["path"].is_string());
+            assert!(row["details"].is_object());
+            assert!(row["actions"].is_array());
+            ids.push(row["finding_id"].clone());
+        }
+    }
+    ids.sort_by(|a, b| a.as_str().cmp(&b.as_str()));
+    ids.dedup();
+    ids
+}
+
 #[test]
 fn report_protocol_preserves_findings_and_saved_rendering() {
     let dir = tempfile::tempdir().expect("report directory");
@@ -40,32 +70,7 @@ fn report_protocol_preserves_findings_and_saved_rendering() {
             ] {
                 assert!(report.get(key).is_none(), "{key}");
             }
-            let mut ids = Vec::new();
-            let rows = if grouped {
-                report["groups"]
-                    .as_array()
-                    .expect("groups")
-                    .iter()
-                    .collect::<Vec<_>>()
-            } else {
-                vec![&report]
-            };
-            for section in rows {
-                for row in section["findings"].as_array().expect("findings") {
-                    for key in ["rule", "finding_id", "severity"] {
-                        assert!(
-                            row[key].as_str().is_some_and(|s| !s.is_empty()),
-                            "{command} {key}"
-                        );
-                    }
-                    assert!(row["location"]["path"].is_string());
-                    assert!(row["details"].is_object());
-                    assert!(row["actions"].is_array());
-                    ids.push(row["finding_id"].clone());
-                }
-            }
-            ids.sort_by(|a, b| a.as_str().cmp(&b.as_str()));
-            ids.dedup();
+            let ids = finding_ids(&report, command, grouped);
             if grouped {
                 assert_eq!(ids, ungrouped, "{command}");
             } else {

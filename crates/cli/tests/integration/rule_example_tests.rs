@@ -233,14 +233,12 @@ fn gave_report(output: &CommandOutput) -> bool {
 }
 
 fn parse(output: &CommandOutput, format: &str) -> Result<Value, String> {
-    let mut report: Value = serde_json::from_str(&output.stdout).map_err(|error| {
+    serde_json::from_str(&output.stdout).map_err(|error| {
         format!(
             "no {format} report (exit code {}): {error}\nstderr: {}",
             output.code, output.stderr
         )
-    })?;
-    fallow_output::wire::read_report(&mut report)?;
-    Ok(report)
+    })
 }
 
 /// The SARIF results of `rule_id` in all runs. `fallow audit` writes one
@@ -532,7 +530,9 @@ fn compare(
 ) -> Result<Mismatch, String> {
     let found = match format {
         Format::Json => {
-            let value: Value = serde_json::from_str(report).map_err(|error| error.to_string())?;
+            let mut value: Value =
+                serde_json::from_str(report).map_err(|error| error.to_string())?;
+            fallow_output::wire::read_report(&mut value)?;
             json_found(&value, rule)?
         }
         Format::CodeClimate => {

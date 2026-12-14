@@ -90,7 +90,7 @@ fn security_same_line_sinks_keep_distinct_ids_across_formats_and_verdicts() {
         .expect("SARIF results");
     assert_eq!(results.len(), findings.len());
     for finding in findings {
-        let column = finding["col"].as_u64().expect("finding column") + 1;
+        let column = finding["location"]["col"].as_u64().expect("finding column") + 1;
         let result = results
             .iter()
             .find(|result| {

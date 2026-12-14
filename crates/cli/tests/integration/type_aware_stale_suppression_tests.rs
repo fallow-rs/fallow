@@ -8,7 +8,9 @@
 
 use std::path::Path;
 
-use crate::common::{parse_json, run_fallow_raw_with_env, run_fallow_raw_with_type_aware_sidecar};
+use crate::common::{
+    parse_analysis, run_fallow_raw_with_env, run_fallow_raw_with_type_aware_sidecar,
+};
 
 fn write_repro_project(root: &Path) {
     std::fs::create_dir_all(root.join("src")).expect("create src");
@@ -71,7 +73,7 @@ fn run_repro_json(root: &Path, subcommand: &str, extra: &[&str]) -> serde_json::
     if subcommand == "suppressions" {
         assert_eq!(out.code, 0, "stderr: {}", out.stderr);
     }
-    parse_json(&out)
+    parse_analysis(&out)
 }
 
 #[test]
@@ -241,7 +243,7 @@ fn suppressions_reports_stale_unchecked_kinds_when_type_aware_degrades() {
         &[("FALLOW_TYPE_AWARE_BIN", &missing_arg)],
     );
     assert_eq!(output.code, 0, "stderr: {}", output.stderr);
-    let json = parse_json(&output);
+    let json = parse_analysis(&output);
     assert_eq!(json["summary"]["stale"], 0, "{json}");
     assert_eq!(
         json["summary"]["stale_unchecked_kinds"],
@@ -327,7 +329,7 @@ fn suppressions_require_complete_exits_two_when_suppressed_query_is_unresolved()
     // Positive control: best-effort exits 0 and reports the unchecked kind.
     let best_effort = run_suppressions_require(root, "best-effort", "json");
     assert_eq!(best_effort.code, 0, "stderr: {}", best_effort.stderr);
-    let best_effort_json = parse_json(&best_effort);
+    let best_effort_json = parse_analysis(&best_effort);
     assert_eq!(
         best_effort_json["summary"]["stale_unchecked_kinds"],
         serde_json::json!(["unused-class-member"]),
@@ -341,7 +343,7 @@ fn suppressions_require_complete_exits_two_when_suppressed_query_is_unresolved()
         "complete mode must exit 2 when suppressed queries stay unchecked; stdout: {}, stderr: {}",
         complete_json_out.stdout, complete_json_out.stderr
     );
-    let complete_json = parse_json(&complete_json_out);
+    let complete_json = parse_analysis(&complete_json_out);
     assert_eq!(complete_json["error"], true, "{complete_json}");
     assert_eq!(complete_json["exit_code"], 2, "{complete_json}");
     assert!(
@@ -387,7 +389,7 @@ fn suppressions_require_complete_exits_two_when_suppressed_query_is_unresolved()
         "non-core unchecked markers must not fail --type-aware-require complete; stdout: {}, stderr: {}",
         non_core_complete.stdout, non_core_complete.stderr
     );
-    let non_core_json = parse_json(&non_core_complete);
+    let non_core_json = parse_analysis(&non_core_complete);
     assert_eq!(
         non_core_json["summary"]["stale_unchecked_kinds"],
         serde_json::json!(["code-duplication"]),

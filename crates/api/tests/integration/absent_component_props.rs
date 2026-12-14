@@ -239,7 +239,8 @@ fn sarif_candidate_columns_use_utf16_for_unicode_declarations_and_callers() {
         &format!("import {{Card}} from './Cards';\n{caller}"),
     );
     let report = run(&options(dir.path(), true), None);
-    let results: fallow_types::results::AnalysisResults = serde_json::from_value(report).unwrap();
+    let results: fallow_types::results::AnalysisResults =
+        serde_json::from_value(crate::common::analysis(report)).unwrap();
     let sarif = fallow_api::build_sarif(
         &results,
         dir.path(),

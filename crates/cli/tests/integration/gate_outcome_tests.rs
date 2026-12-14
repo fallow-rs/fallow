@@ -1699,19 +1699,9 @@ fn a_baseline_this_command_saved_itself_never_earns_the_note() {
     let project = orphan_project(2);
     let root = root_arg(&project);
 
-    for (command, extra, baseline_name, staleness_path) in [
-        (
-            "dupes",
-            None,
-            "dupes-baseline.json",
-            vec!["baseline_staleness"],
-        ),
-        (
-            "health",
-            Some("--complexity"),
-            "health-baseline.json",
-            vec!["summary", "baseline_staleness"],
-        ),
+    for (command, extra, baseline_name) in [
+        ("dupes", None, "dupes-baseline.json"),
+        ("health", Some("--complexity"), "health-baseline.json"),
     ] {
         let baseline = project.path().join(baseline_name);
         let baseline_arg = baseline.to_str().expect("utf8");
@@ -1730,9 +1720,7 @@ fn a_baseline_this_command_saved_itself_never_earns_the_note() {
         compare.extend(["--baseline", baseline_arg]);
         let output = run(&compare);
         let envelope = parse_json(&output);
-        let staleness = staleness_path
-            .iter()
-            .fold(&envelope, |value, key| &value[*key]);
+        let staleness = &envelope["baseline_staleness"];
 
         assert_eq!(
             staleness["baseline_entries"], 0,

@@ -572,7 +572,12 @@ fn namespace_escapes_in_unused_files_are_cascade_hidden() {
         paths(&hidden, "unused_files"),
         vec!["src/deadCatalog.ts".to_owned()]
     );
-    assert!(hidden.get("namespace_escapes").is_none());
+    assert!(
+        hidden["namespace_escapes"]
+            .as_array()
+            .expect("escapes")
+            .is_empty()
+    );
     assert!(hidden["summary"].get("namespace_escapes").is_none());
     assert_eq!(hidden["cascade_hidden"], 1);
     assert_counts_agree(&hidden);

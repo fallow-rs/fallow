@@ -80,11 +80,9 @@ fn gate_new(root: &Path) -> (i32, serde_json::Value) {
 
 /// The only finding of the output. Fails when there is not exactly one.
 fn only_finding(json: &serde_json::Value) -> &serde_json::Value {
-    let findings = json["security_findings"]
-        .as_array()
-        .expect("security_findings array");
+    let findings = json["findings"].as_array().expect("findings array");
     assert_eq!(findings.len(), 1, "{json:#}");
-    &findings[0]
+    &findings[0]["details"]
 }
 
 #[test]
@@ -236,7 +234,7 @@ fn a_secret_read_in_a_loader_gives_no_candidate_in_any_form() {
         write(dir.path(), &[("app/routes/home.tsx", &home)]);
 
         let (_, json) = security(dir.path(), &[]);
-        let findings = json["security_findings"].as_array().unwrap();
+        let findings = json["findings"].as_array().unwrap();
         assert!(findings.is_empty(), "{read}: {json:#}");
     }
 }

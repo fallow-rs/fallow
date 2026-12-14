@@ -250,8 +250,15 @@ fn health_css_status_line_counts_styling_findings() {
     );
     let report: serde_json::Value = serde_json::from_str(&json.stdout).expect("json output");
     assert_eq!(
-        report["styling_findings"].as_array().map(Vec::len),
-        Some(2),
+        report["findings"]
+            .as_array()
+            .expect("findings")
+            .iter()
+            .filter(|row| row["rule"]
+                .as_str()
+                .is_some_and(|rule| rule.starts_with("css-")))
+            .count(),
+        2,
         "{}",
         json.stdout
     );

@@ -7050,9 +7050,11 @@ fn merge_of_main_in_progress(tracks_upstream: bool) -> TempDir {
 
 /// Return the `introduced` flag of the unused export `name`.
 fn export_introduced(json: &serde_json::Value, name: &str) -> Option<bool> {
-    json["dead_code"]["unused_exports"]
+    json["dead_code"]["findings"]
         .as_array()?
         .iter()
+        .filter(|item| item["rule"] == "unused-export")
+        .map(|item| &item["details"])
         .find(|item| item["export_name"] == name)?["introduced"]
         .as_bool()
 }
