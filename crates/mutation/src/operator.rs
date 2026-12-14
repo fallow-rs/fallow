@@ -88,6 +88,19 @@ pub enum Operator {
     Authored,
 }
 
+/// Rules for the mutants of one operator.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MutantPolicy {
+    /// A covered mutant uses one place under `--max-mutants`.
+    pub counts_toward_limit: bool,
+    /// The per-line sample includes this operator.
+    pub sampled: bool,
+    /// The scheduler can skip static mutants with `--ignore-static`.
+    pub honors_ignore_static: bool,
+    /// Results contribute to the mutation score.
+    pub scored: bool,
+}
+
 /// Priority tier of a mutant for execution ranking and task review.
 /// Lower tiers run and appear first.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -107,6 +120,30 @@ pub enum OperatorTier {
 }
 
 impl Operator {
+    /// The rules for planning, execution and scoring.
+    pub const fn policy(self) -> MutantPolicy {
+        match self {
+            Self::Authored => MutantPolicy {
+                counts_toward_limit: false,
+                sampled: false,
+                honors_ignore_static: false,
+                scored: false,
+            },
+            Self::RevertedChange => MutantPolicy {
+                counts_toward_limit: false,
+                sampled: false,
+                honors_ignore_static: true,
+                scored: false,
+            },
+            _ => MutantPolicy {
+                counts_toward_limit: true,
+                sampled: true,
+                honors_ignore_static: true,
+                scored: true,
+            },
+        }
+    }
+
     /// The priority tier of the operator without call-site context.
     pub const fn priority_tier(self) -> OperatorTier {
         match self {

@@ -85,7 +85,6 @@ fn indexed_baseline(tests: &[(&str, f64)]) -> DryRunResult {
 
 fn plan(overlays: Vec<ScheduledOverlay>) -> SchedulePlan {
     SchedulePlan {
-        limit_exempt: FxHashSet::default(),
         test_files: vec![TEST_FILE.to_owned()],
         file_test_files: BTreeMap::from([("src/a.ts".to_owned(), vec![TEST_FILE.to_owned()])]),
         overlay_file_test_files: BTreeMap::new(),

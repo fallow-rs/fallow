@@ -41,7 +41,7 @@ use serde::Serialize;
 pub use authored::{AuthoredEdit, authored_mutant_id};
 pub use blocks::{ScriptBlock, ScriptRole, instrument_blocks};
 pub use exports::export_containing;
-pub use operator::{Operator, OperatorTier};
+pub use operator::{MutantPolicy, Operator, OperatorTier};
 pub use outline::MEMBER_CALL;
 pub use reach::{Outline, OutlineBody, PROBE_FUNCTION, function_probe, module_probe, probe_key};
 pub use revert::{RevertSkip, RevertSkipReason};

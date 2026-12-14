@@ -1628,8 +1628,8 @@ const fn is_ranked(disposition: MutantDisposition) -> bool {
 /// diff membership of the mutant first, then its operator priority tier
 /// (behavioral operators ahead of literals, string literals, and structured
 /// logger call noise), then the cyclomatic complexity of the function, then
-/// file, span and id. The `max_mutants` limit applies after the order, to the
-/// scored mutants only.
+/// file, span and id. The operator policy determines which mutants
+/// count toward `max_mutants`.
 /// Unranked mutants follow in file, span and id order.
 pub(super) fn rank(mutants: &mut [RankEntry], max_mutants: Option<usize>) {
     mutants.sort_by(|left, right| {
@@ -1654,10 +1654,7 @@ pub(super) fn rank(mutants: &mut [RankEntry], max_mutants: Option<usize>) {
             .then_with(|| left.mutant.id.cmp(&right.mutant.id))
     });
     let limit = max_mutants.unwrap_or(usize::MAX);
-    // A `reverted-change` mutant stays out of the score, and an authored
-    // mutant is an explicit request: neither takes a place of the limit or
-    // is ever pending.
-    let mut scored = 0usize;
+    let mut counted = 0usize;
     for (index, entry) in mutants
         .iter_mut()
         .map(|entry| &mut entry.planned)
@@ -1665,16 +1662,13 @@ pub(super) fn rank(mutants: &mut [RankEntry], max_mutants: Option<usize>) {
         .enumerate()
     {
         entry.rank = u32::try_from(index + 1).ok();
-        if matches!(
-            entry.mutant.operator,
-            Operator::RevertedChange | Operator::Authored
-        ) {
+        if !entry.mutant.operator.policy().counts_toward_limit {
             continue;
         }
-        if scored >= limit {
+        if counted >= limit {
             entry.disposition = MutantDisposition::Pending;
         }
-        scored += 1;
+        counted += 1;
     }
 }
 

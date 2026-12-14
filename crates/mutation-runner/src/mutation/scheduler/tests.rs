@@ -1,6 +1,8 @@
 use std::sync::atomic::AtomicUsize;
 use std::sync::{Arc, Mutex};
 
+use fallow_engine::mutation::Operator;
+
 use super::super::protocol::{
     DryTest, Reloaded, RemoteError, RunTest, UnhandledError, UnselectedListed,
 };
@@ -293,19 +295,20 @@ fn script(
     }
 }
 
+fn scheduled_mutant(id: &str) -> ScheduledMutant {
+    ScheduledMutant {
+        id: id.to_owned(),
+        file: "src/a.ts".to_owned(),
+        function: None,
+        in_diff: false,
+        policy: Operator::ArithmeticOperator.policy(),
+        priority_tier: fallow_engine::mutation::OperatorTier::Behavioral,
+    }
+}
+
 fn plan(ids: &[&str]) -> SchedulePlan {
     SchedulePlan {
-        limit_exempt: FxHashSet::default(),
-        mutants: ids
-            .iter()
-            .map(|id| ScheduledMutant {
-                id: (*id).to_owned(),
-                file: "src/a.ts".to_owned(),
-                function: None,
-                in_diff: false,
-                priority_tier: fallow_engine::mutation::OperatorTier::Behavioral,
-            })
-            .collect(),
+        mutants: ids.iter().map(|id| scheduled_mutant(id)).collect(),
         unreached: Vec::new(),
         pending: Vec::new(),
         sampled_out: Vec::new(),
@@ -1506,16 +1509,7 @@ fn a_capped_run_gives_no_coverage_to_the_same_mutants_as_a_full_run() {
 
     let capped_spawner = FakeSpawner::new(script(|_| standard_dry(), killer));
     let mut capped_plan = plan(&["m1"]);
-    capped_plan.pending = ["m2", "m3"]
-        .iter()
-        .map(|id| ScheduledMutant {
-            id: (*id).to_owned(),
-            file: "src/a.ts".to_owned(),
-            function: None,
-            in_diff: false,
-            priority_tier: fallow_engine::mutation::OperatorTier::Behavioral,
-        })
-        .collect();
+    capped_plan.pending = ["m2", "m3"].iter().map(|id| scheduled_mutant(id)).collect();
     let capped = run_schedule(&capped_spawner, &capped_plan, &config(1)).expect("capped");
 
     let no_coverage = |outcome: &ScheduleOutcome| -> BTreeSet<String> {
@@ -1552,13 +1546,7 @@ fn covered_pending_mutants_fill_the_limit_that_uncovered_planned_mutants_leave()
     plan.mutants.truncate(1);
     plan.pending = ["m4", "m1", "m2"]
         .iter()
-        .map(|id| ScheduledMutant {
-            id: (*id).to_owned(),
-            file: "src/a.ts".to_owned(),
-            function: None,
-            in_diff: false,
-            priority_tier: fallow_engine::mutation::OperatorTier::Behavioral,
-        })
+        .map(|id| scheduled_mutant(id))
         .collect();
     let outcome = run_schedule(&spawner, &plan, &config(1)).expect("run");
     let ran: Vec<String> = spawner
@@ -1586,14 +1574,8 @@ fn an_uncovered_exempt_mutant_frees_no_place_of_the_limit() {
     // The limit is one operator mutant: m1. The authored mutant m3 is outside
     // the limit and has no dry-run hit, so the pending m2 must stay pending.
     let mut plan = plan(&["m1", "m3"]);
-    plan.limit_exempt = std::iter::once("m3".to_owned()).collect();
-    plan.pending = vec![ScheduledMutant {
-        id: "m2".to_owned(),
-        file: "src/a.ts".to_owned(),
-        function: None,
-        in_diff: false,
-        priority_tier: fallow_engine::mutation::OperatorTier::Behavioral,
-    }];
+    plan.mutants[1].policy = Operator::Authored.policy();
+    plan.pending = vec![scheduled_mutant("m2")];
     let outcome = run_schedule(&spawner, &plan, &config(1)).expect("run");
     let ran: Vec<String> = spawner
         .runs()
@@ -1610,13 +1592,7 @@ fn an_uncovered_exempt_mutant_frees_no_place_of_the_limit() {
 fn without_a_dry_run_each_pending_mutant_is_no_coverage() {
     let spawner = FakeSpawner::new(|_, _| Err(LinkFault::Protocol("unexpected".to_owned())));
     let mut plan = plan(&["m1"]);
-    plan.pending = vec![ScheduledMutant {
-        id: "m2".to_owned(),
-        file: "src/a.ts".to_owned(),
-        function: None,
-        in_diff: false,
-        priority_tier: fallow_engine::mutation::OperatorTier::Behavioral,
-    }];
+    plan.pending = vec![scheduled_mutant("m2")];
     plan.test_files.clear();
     let outcome = run_schedule(&spawner, &plan, &config(1)).expect("run");
     assert_eq!(status(&outcome, "m2"), MutantStatus::NoCoverage);
@@ -1765,11 +1741,8 @@ fn a_dry_run_hit_on_a_statically_unreached_mutant_runs_it_and_reports_the_miss()
     plan.unreached = ["m3", "m4", "m5"]
         .into_iter()
         .map(|id| ScheduledMutant {
-            id: id.to_owned(),
             file: "src/lazy.ts".to_owned(),
-            function: None,
-            in_diff: false,
-            priority_tier: fallow_engine::mutation::OperatorTier::Behavioral,
+            ..scheduled_mutant(id)
         })
         .collect();
     plan.known_ids.extend(["m4".to_owned(), "m5".to_owned()]);
@@ -2447,13 +2420,7 @@ fn a_cached_result_uses_a_place_in_the_mutant_limit() {
     // The limit is one mutant. The planned mutant `m1` is covered and has a
     // cached result, so it fills the limit without a run.
     let mut plan = plan(&["m1"]);
-    plan.pending = vec![ScheduledMutant {
-        id: "m2".to_owned(),
-        file: "src/a.ts".to_owned(),
-        function: None,
-        in_diff: false,
-        priority_tier: fallow_engine::mutation::OperatorTier::Behavioral,
-    }];
+    plan.pending = vec![scheduled_mutant("m2")];
     let mut config = config(1);
     config.cache = Some(Arc::new(FakeCache::default()) as Arc<dyn ResultLookup>);
     let outcome = run_schedule(&spawner, &plan, &config).expect("run");
@@ -3205,13 +3172,7 @@ fn a_self_check_drop_inside_the_mutant_limit_gives_the_place_to_a_covered_pendin
     ))
     .with_control(|_, run| Ok(t2_fails_in_control(run)));
     let mut plan = plan(&["m2"]);
-    plan.pending = vec![ScheduledMutant {
-        id: "m1".to_owned(),
-        file: "src/a.ts".to_owned(),
-        function: None,
-        in_diff: false,
-        priority_tier: fallow_engine::mutation::OperatorTier::Behavioral,
-    }];
+    plan.pending = vec![scheduled_mutant("m1")];
     let outcome = run_schedule(&spawner, &plan, &config(1)).expect("run");
     assert_eq!(status(&outcome, "m2"), MutantStatus::NoCoverage);
     assert_eq!(status(&outcome, "m1"), MutantStatus::Killed);
@@ -3295,11 +3256,8 @@ fn two_file_plan(mutants: &[(&str, &str)]) -> SchedulePlan {
     plan.mutants = mutants
         .iter()
         .map(|(id, file)| ScheduledMutant {
-            id: (*id).to_owned(),
             file: (*file).to_owned(),
-            function: None,
-            in_diff: false,
-            priority_tier: fallow_engine::mutation::OperatorTier::Behavioral,
+            ..scheduled_mutant(id)
         })
         .collect();
     plan.known_ids.extend(["m_a", "m_b"].map(str::to_owned));

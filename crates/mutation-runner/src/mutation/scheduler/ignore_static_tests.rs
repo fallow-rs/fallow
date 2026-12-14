@@ -7,16 +7,6 @@ fn ignore_static_config(concurrency: usize) -> ScheduleConfig {
     }
 }
 
-fn scheduled_mutant(id: &str) -> ScheduledMutant {
-    ScheduledMutant {
-        id: id.to_owned(),
-        file: "src/a.ts".to_owned(),
-        function: None,
-        in_diff: false,
-        priority_tier: fallow_engine::mutation::OperatorTier::Behavioral,
-    }
-}
-
 fn executed_ids(spawner: &FakeSpawner) -> Vec<String> {
     spawner
         .runs()
@@ -170,19 +160,24 @@ fn ignore_static_keeps_no_coverage_for_uncovered_static_mutant() {
 }
 
 #[test]
-fn ignore_static_still_runs_authored_static_mutants() {
+fn ignore_static_skips_reverted_changes_but_runs_authored_edits() {
     let spawner = FakeSpawner::new(script(
         |_| DryRunResult {
-            static_hits: vec!["m0".to_owned()],
+            static_hits: vec!["m0".to_owned(), "m3".to_owned()],
             ..standard_dry()
         },
         |_, run| Ok(run_result(run, RunStatus::Killed, Some(&tid("t1")))),
     ));
-    let mut with_authored = plan(&["m0"]);
-    with_authored.limit_exempt.insert("m0".to_owned());
+    let mut with_authored = plan(&["m0", "m3"]);
+    with_authored.mutants[0].policy = Operator::Authored.policy();
+    with_authored.mutants[1].policy = Operator::RevertedChange.policy();
     let outcome = run_schedule(&spawner, &with_authored, &ignore_static_config(1)).expect("run");
     assert_eq!(status(&outcome, "m0"), MutantStatus::Killed);
     assert!(outcome.results["m0"].static_mutant);
+    assert_eq!(
+        outcome.results["m3"].prune_reason,
+        Some(fallow_output::IGNORED_STATIC_REASON)
+    );
 }
 
 #[test]

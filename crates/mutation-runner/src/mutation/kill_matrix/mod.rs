@@ -67,9 +67,7 @@ pub fn build(
             .collect();
         scored_plan = planned
             .iter()
-            .filter(|mutant| {
-                mutant.mutant.operator != fallow_engine::mutation::Operator::RevertedChange
-            })
+            .filter(|mutant| mutant.mutant.operator.policy().scored)
             .cloned()
             .collect();
         (scored.as_slice(), scored_plan.as_slice())

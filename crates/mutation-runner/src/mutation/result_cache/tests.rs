@@ -58,6 +58,7 @@ fn mutant(id: &str) -> ScheduledMutant {
         file: "src/a.ts".to_owned(),
         function: None,
         in_diff: false,
+        policy: fallow_engine::mutation::Operator::ArithmeticOperator.policy(),
         priority_tier: fallow_engine::mutation::OperatorTier::Behavioral,
     }
 }

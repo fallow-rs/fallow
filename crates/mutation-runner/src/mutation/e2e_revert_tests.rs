@@ -272,3 +272,61 @@ fn a_plan_refuses_divergences_because_it_runs_no_mutant() {
     let error = crate::plan_mutation(&options).expect_err("the plan refuses the flag");
     assert!(error.message.contains("--divergences"), "{}", error.message);
 }
+
+#[test]
+fn an_uncovered_reverted_change_does_not_free_a_place_under_the_limit() {
+    use fallow_output::MutantStatus;
+
+    let Some(package) = companion_fixture() else {
+        return;
+    };
+    let (_project, root) = vitest_project(&package);
+    let source = root.join("src/math.ts");
+    fs::write(&source, "export function idle() { return 1; }\n").expect("base source");
+    let base = commit(&root, "base");
+    fs::write(
+        source,
+        "export function idle() { return 2; }\nexport function calculate(n: number) { return n * 2 + 1; }\n",
+    )
+    .expect("head source");
+    fs::write(
+        root.join("test/math.test.ts"),
+        r#"import { expect, test } from "vitest";
+import { calculate, idle } from "../src/math";
+
+test("calculate", () => {
+  expect(typeof idle).toBe("function");
+  expect(calculate(3)).toBe(7);
+});
+"#,
+    )
+    .expect("test");
+    commit(&root, "head");
+
+    let report = run_mutation(&MutationRunOptions {
+        analysis: AnalysisOptions {
+            root: Some(root),
+            no_cache: true,
+            ..AnalysisOptions::default()
+        },
+        scope: MutationRunScope::Changed { base: Some(base) },
+        operators: Some(vec![Operator::ArithmeticOperator, Operator::RevertedChange]),
+        max_mutants: Some(1),
+        concurrency: Some(1),
+        ..MutationRunOptions::default()
+    })
+    .expect("run");
+    let statuses = report
+        .mutants
+        .iter()
+        .map(|result| (result.location.operator.as_str(), result.status))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        statuses,
+        [
+            ("reverted-change", MutantStatus::NoCoverage),
+            ("arithmetic-operator", MutantStatus::Killed),
+            ("arithmetic-operator", MutantStatus::Pending),
+        ]
+    );
+}

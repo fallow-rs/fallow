@@ -98,6 +98,7 @@ pub struct ScheduledMutant {
     pub function: Option<u32>,
     /// True when the mutant span overlaps an added line of the diff.
     pub in_diff: bool,
+    pub policy: fallow_engine::mutation::MutantPolicy,
     /// Priority tier for execution dispatch. Lower tiers run first, and equal
     /// tiers run cheapest-test-first.
     pub priority_tier: fallow_engine::mutation::OperatorTier,
@@ -114,9 +115,9 @@ pub struct SchedulePlan {
     pub unreached: Vec<ScheduledMutant>,
     /// The mutants after the `--max-mutants` limit, in rank order. A pending
     /// mutant that no passing dry-run test hits gets `no_coverage`, so the
-    /// coverage does not depend on the limit. A planned mutant with no
-    /// covering test does not use the limit: the first covered pending
-    /// mutants in rank order run in its place.
+    /// coverage does not depend on the limit. If a mutant that counts toward
+    /// the limit has no covering test, the next covered pending mutant runs
+    /// in its place.
     pub pending: Vec<ScheduledMutant>,
     /// The mutants that the `--mutants-per-line` limit left out. The
     /// scheduler never runs them. A mutant that no passing dry-run test
@@ -125,10 +126,6 @@ pub struct SchedulePlan {
     pub sampled_out: Vec<ScheduledMutant>,
     /// Each mutant id of the plan. A hit outside this set stops the run.
     pub known_ids: FxHashSet<String>,
-    /// The planned mutants outside the `--max-mutants` limit: the authored
-    /// mutants. They never take a place of the limit and never free one, so
-    /// the operator mutants that run do not depend on them.
-    pub limit_exempt: FxHashSet<String>,
     /// The static test files of the plan.
     pub test_files: Vec<String>,
     /// The static test files of each source file.
@@ -150,7 +147,7 @@ impl SchedulePlan {
     fn limited_count(&self) -> usize {
         self.mutants
             .iter()
-            .filter(|mutant| !self.limit_exempt.contains(&mutant.id))
+            .filter(|mutant| mutant.policy.counts_toward_limit)
             .count()
     }
 }
@@ -1611,7 +1608,6 @@ fn mark_unreached_pending(
         let flags = jobs::UnrunFlags {
             static_mutant,
             map_miss: false,
-            limit_exempt: plan.limit_exempt.contains(&mutant.id),
         };
         let _ = jobs::record_unrun(context, mutant, &tests, flags, outcome);
     }

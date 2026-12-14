@@ -1,9 +1,8 @@
-//! The authored-mutant steps of a run (`--mutants`) and the schedule plan,
-//! which keeps the authored mutants outside the `--max-mutants` limit.
+//! Authored mutants (`--mutants`) and the schedule plan.
 
 use std::path::Path;
 
-use fallow_engine::mutation::{AuthoredBinding, MutantDisposition, MutationPlan, Operator};
+use fallow_engine::mutation::{AuthoredBinding, MutantDisposition, MutationPlan};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::mutation::{ProgrammaticResult, mutation_error, run_files};
@@ -23,6 +22,7 @@ fn scheduled(plan: &MutationPlan, disposition: MutantDisposition) -> Vec<Schedul
             file: mutant.file.clone(),
             function: mutant.function.as_ref().map(|function| function.line),
             in_diff: mutant.in_diff,
+            policy: mutant.mutant.operator.policy(),
             priority_tier: mutant.mutant.priority_tier(),
         })
         .collect()
@@ -78,12 +78,6 @@ pub fn schedule_plan(
     selected_ids: &[String],
 ) -> SchedulePlan {
     SchedulePlan {
-        limit_exempt: plan
-            .mutants
-            .iter()
-            .filter(|mutant| mutant.mutant.operator == Operator::Authored)
-            .map(|mutant| mutant.mutant.id.as_str().to_owned())
-            .collect(),
         mutants: scheduled(plan, MutantDisposition::Planned),
         unreached: scheduled(plan, MutantDisposition::NoCoverage),
         pending: scheduled(plan, MutantDisposition::Pending),
