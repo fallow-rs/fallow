@@ -14,7 +14,7 @@ pub mod sink;
 
 #[cfg(feature = "host-color")]
 pub use colorize::Colorize;
-pub use format_bytes::format_bytes;
+pub use format_bytes::{format_bytes, format_entry_weight_bytes};
 pub use json_style::{JsonStyle, LeanStyle};
 
 /// Non-secret settings for a signed extension. Send credentials separately

@@ -5,6 +5,7 @@ use fallow_config::OutputFormat;
 use crate::exit_codes::{exit_gate_failed, exit_invalid_input};
 use crate::report::format_display_path;
 use fallow_api::{BoundaryData, ListJsonEnvelope, ListJsonOutputInput};
+use fallow_output::host::format_entry_weight_bytes as format_bytes;
 use fallow_output::{WorkspaceInfo, display_text};
 
 #[path = "list_affected_tests.rs"]
@@ -922,24 +923,6 @@ fn print_entry_weight_regression_human(regression: &fallow_output::EntryWeightRe
         let mark = if delta.exceeded { "  [exceeded]" } else { "" };
         let line = format!("  {}  {line}{packages}{mark}", delta.path);
         eprintln!("{}", display_text(&line));
-    }
-}
-
-/// Byte count with a binary unit, for human output only.
-fn format_bytes(bytes: u64) -> String {
-    const KIB: u64 = 1024;
-    const MIB: u64 = KIB * 1024;
-    #[expect(
-        clippy::cast_precision_loss,
-        reason = "a display value with one decimal place"
-    )]
-    let value = bytes as f64;
-    if bytes >= MIB {
-        format!("{:.1} MiB", value / MIB as f64)
-    } else if bytes >= KIB {
-        format!("{:.1} KiB", value / KIB as f64)
-    } else {
-        format!("{bytes} B")
     }
 }
 
