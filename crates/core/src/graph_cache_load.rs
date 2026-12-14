@@ -97,3 +97,45 @@ pub fn try_load_analysis_graph_cache(
         graph_rejection,
     })
 }
+
+/// Remap a decoded resolver payload onto the current `FileId`s.
+fn restore_cached_resolved_project(
+    input: &AnalysisCoreSharedInput<'_>,
+    modules: &[extract::ModuleInfo],
+    resolved_project: &graph_cache::CachedResolvedProject,
+) -> Result<resolve::ResolvedProject, Option<CacheRejection>> {
+    graph_cache::restore_resolved_project(
+        &input.config.root,
+        modules,
+        input.files,
+        resolved_project,
+    )
+    .inspect(|project| {
+        record_unreadable_auto_import_reads(
+            project,
+            input.files,
+            input.plugin_result,
+            input.config,
+        );
+    })
+    .map_err(|error| {
+        use graph_cache::CacheRestoreError;
+        let rejection = match error {
+            CacheRestoreError::MalformedPath | CacheRestoreError::PatternArity => {
+                CacheRejection::Undecodable
+            }
+            CacheRestoreError::ProbeChanged | CacheRestoreError::InstalledVersionChanged => {
+                CacheRejection::FingerprintChanged
+            }
+            CacheRestoreError::MissingModule | CacheRestoreError::UnknownKey => {
+                CacheRejection::FileSetChanged
+            }
+        };
+        tracing::debug!(
+            ?error,
+            reason = rejection.id(),
+            "Could not restore the graph cache resolver output"
+        );
+        Some(rejection)
+    })
+}

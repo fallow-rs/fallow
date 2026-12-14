@@ -8,13 +8,9 @@
 //! file set. The graph cache stores the missed paths, and a warm run refuses
 //! the cache when one of them exists (#4233).
 //!
-//! The resolver and the resolution fallbacks report each missed path to
-//! `note`. A `MissRecorder` collects the reported paths below its project
-//! root. The recorders are process-wide, because resolution runs on rayon
-//! workers and the fallbacks have no handle to a session. Two analyses of the
-//! same root at the same time each record the misses of both. That only adds
-//! paths, so a warm run can refuse a cache that it could use, but it never
-//! reuses a stale one.
+//! Each resolution run owns a recorder. A worker binds it only for the
+//! duration of a synchronous task. Other runs can use the same root and
+//! the same Rayon pool without sharing observations.
 //!
 //! The existence checks follow symlinks, as the resolver does, so a dangling
 //! symlink counts as a missing path. Paths outside the project root are not
@@ -23,25 +19,30 @@
 //! The recorder also collects each package manifest below `node_modules` that
 //! the resolver read, for [`crate::installed_versions`].
 
-use std::collections::BTreeMap;
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::path::{Component, Path, PathBuf};
-use std::sync::RwLock;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::Arc;
 
 use dashmap::DashSet;
 use rustc_hash::FxBuildHasher;
 
 use crate::installed_versions::PARALLEL_MIN;
 
-/// The number of open recorders. A zero count keeps [`note`] at one atomic
-/// load.
-static OPEN: AtomicUsize = AtomicUsize::new(0);
-static NEXT_ID: AtomicU64 = AtomicU64::new(0);
-static RECORDERS: RwLock<Vec<Active>> = RwLock::new(Vec::new());
+thread_local! {
+    static CURRENT: RefCell<Option<Arc<Active>>> = const { RefCell::new(None) };
+}
+
+struct ScopeGuard(Option<Arc<Active>>);
+
+impl Drop for ScopeGuard {
+    fn drop(&mut self) {
+        CURRENT.set(self.0.take());
+    }
+}
 
 struct Active {
-    id: u64,
     /// The project root, and its canonical spelling when that differs.
     scopes: Vec<PathBuf>,
     /// Root-relative missed paths.
@@ -52,10 +53,8 @@ struct Active {
 }
 
 /// Collects the missed paths below one project root until [`Self::finish`].
-#[derive(Debug)]
-pub(crate) struct MissRecorder {
-    id: u64,
-}
+#[derive(Default)]
+pub(crate) struct MissRecorder(Option<Arc<Active>>);
 
 impl MissRecorder {
     /// Start to record the missed paths below `root`.
@@ -66,35 +65,42 @@ impl MissRecorder {
         {
             scopes.push(canonical);
         }
-        let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
-        RECORDERS
-            .write()
-            .unwrap_or_else(|e| e.into_inner())
-            .push(Active {
-                id,
-                scopes,
-                paths: DashSet::with_hasher(FxBuildHasher),
-                package_manifests: DashSet::with_hasher(FxBuildHasher),
-            });
-        OPEN.fetch_add(1, Ordering::SeqCst);
-        Self { id }
+        Self(Some(Arc::new(Active {
+            scopes,
+            paths: DashSet::with_hasher(FxBuildHasher),
+            package_manifests: DashSet::with_hasher(FxBuildHasher),
+        })))
     }
 
-    /// Stop the recorder and return the missed paths and the read package
-    /// manifests.
+    /// Bind one task, including a task with recording disabled. Rayon can
+    /// execute unrelated work on this thread while a parallel iterator waits.
+    pub(crate) fn in_scope<T>(&self, task: impl FnOnce() -> T) -> T {
+        let _guard = ScopeGuard(CURRENT.replace(self.0.clone()));
+        task()
+    }
+
     pub(crate) fn finish(self) -> RecordedProbes {
-        let Some(active) = remove(self.id) else {
+        let Some(active) = self.0 else {
             return RecordedProbes::default();
         };
-        let paths: Vec<String> = active
+        let mut key = ProbeKey::default();
+        let paths = active
             .paths
-            .into_iter()
-            .map(|path| portable(&path))
+            .iter()
+            .filter_map(|path| key.record(&active.scopes[0], &path))
             .collect();
-        let mut package_manifests: Vec<String> = active.package_manifests.into_iter().collect();
+        let missed = MissedProbes {
+            key,
+            ..MissedProbes::from_paths(paths)
+        };
+        let mut package_manifests: Vec<String> = active
+            .package_manifests
+            .iter()
+            .map(|key| key.clone())
+            .collect();
         package_manifests.sort_unstable();
         RecordedProbes {
-            missed: MissedProbes::from_paths(paths),
+            missed,
             package_manifests,
         }
     }
@@ -118,6 +124,7 @@ pub(crate) struct RecordedProbes {
 pub struct MissedProbes {
     /// Sorted by directory, each with sorted file names.
     dirs: Vec<MissedDir>,
+    pub(crate) key: ProbeKey,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -145,7 +152,10 @@ impl MissedProbes {
                 MissedDir { dir, names }
             })
             .collect();
-        Self { dirs }
+        Self {
+            dirs,
+            ..Self::default()
+        }
     }
 
     /// The number of missed paths.
@@ -184,12 +194,13 @@ impl MissedProbes {
     /// True when each stored directory and name is a plain path below the
     /// root (see [`is_plain_relative`]) and each name is one component.
     pub(crate) fn has_plain_paths(&self) -> bool {
-        self.dirs.iter().all(|entry| {
-            (entry.dir.is_empty() || is_plain_relative(&entry.dir))
-                && entry.names.iter().all(|name| {
-                    is_plain_relative(name) && Path::new(name).components().count() == 1
-                })
-        })
+        self.key.has_plain_paths()
+            && self.dirs.iter().all(|entry| {
+                (entry.dir.is_empty() || is_plain_relative(&entry.dir))
+                    && entry.names.iter().all(|name| {
+                        is_plain_relative(name) && Path::new(name).components().count() == 1
+                    })
+            })
     }
 
     /// The missed paths, root-relative with forward slashes.
@@ -206,49 +217,28 @@ impl MissedProbes {
     }
 }
 
-/// A panic in resolution must not leave the recorder open, or each later
-/// miss takes the lock.
-impl Drop for MissRecorder {
-    fn drop(&mut self) {
-        let _ = remove(self.id);
-    }
-}
-
-fn remove(id: u64) -> Option<Active> {
-    let active = {
-        let mut recorders = RECORDERS.write().unwrap_or_else(|e| e.into_inner());
-        let index = recorders.iter().position(|active| active.id == id)?;
-        recorders.swap_remove(index)
-    };
-    OPEN.fetch_sub(1, Ordering::SeqCst);
-    Some(active)
-}
-
 /// Report that a resolution step found nothing at `path`.
 ///
 /// A path below `node_modules` is not recorded: the graph cache key reads
 /// the lockfiles and install markers that a package manager writes on each
 /// install, and these cover the content of `node_modules`.
 pub(crate) fn note(path: &Path) {
-    if OPEN.load(Ordering::Relaxed) == 0 || !path.is_absolute() {
-        return;
-    }
-    let recorders = RECORDERS.read().unwrap_or_else(|e| e.into_inner());
-    for active in recorders.iter() {
+    CURRENT.with_borrow(|current| {
+        let Some(active) = current else { return };
+        if !path.is_absolute() {
+            return;
+        }
         let Some(relative) = active
             .scopes
             .iter()
-            .find_map(|scope| path.strip_prefix(scope).ok())
+            .find_map(|scope| project_relative(scope, path))
         else {
-            continue;
+            return;
         };
-        if relative.as_os_str().is_empty() || is_below_node_modules(relative) {
-            continue;
-        }
         if !active.paths.contains(relative) {
             active.paths.insert(relative.to_path_buf());
         }
-    }
+    });
 }
 
 /// Report `path` when `result` failed because the path does not exist.
@@ -300,40 +290,132 @@ pub(crate) fn note_read<T>(path: &Path, result: &io::Result<T>) {
 }
 
 fn note_package_manifest(path: &Path) {
-    if OPEN.load(Ordering::Relaxed) == 0 {
-        return;
-    }
-    let recorders = RECORDERS.read().unwrap_or_else(|e| e.into_inner());
-    for active in recorders.iter() {
-        let Some(key) = crate::installed_versions::manifest_key(&active.scopes, path) else {
-            continue;
-        };
-        if !active.package_manifests.contains(&key) {
+    CURRENT.with_borrow(|current| {
+        if let Some(active) = current
+            && let Some(key) = crate::installed_versions::manifest_key(&active.scopes, path)
+        {
             active.package_manifests.insert(key);
         }
+    });
+}
+
+/// Dependencies of the normalized paths for missed probes and external targets.
+/// A parent step depends on the directory that the resolver crossed, even
+/// when no file in that directory belongs to the project.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(crate) struct ProbeKey {
+    traversed_dirs: BTreeSet<String>,
+    #[serde(skip)]
+    uncacheable: bool,
+}
+
+impl ProbeKey {
+    /// Refuse the graph cache write if a probe has no safe key.
+    /// An incomplete key can hide a change on the next run.
+    pub(crate) fn record(&mut self, root: &Path, relative: &Path) -> Option<String> {
+        if self.uncacheable {
+            return None;
+        }
+        let Some(path) = self.normalize(root, relative) else {
+            tracing::debug!(path = %relative.display(), "Cannot represent this path in the graph cache");
+            self.uncacheable = true;
+            return None;
+        };
+        (!is_below_node_modules(Path::new(&path))).then_some(path)
+    }
+
+    fn normalize(&mut self, root: &Path, relative: &Path) -> Option<String> {
+        if is_plain_relative(relative.to_str()?) {
+            return portable(relative);
+        }
+
+        let mut path = PathBuf::new();
+        for component in relative.components() {
+            match component {
+                Component::Normal(name) => path.push(name),
+                Component::CurDir => {}
+                Component::ParentDir => {
+                    let dir = portable(&path)?;
+                    if !is_plain_relative(&dir)
+                        || (self.traversed_dirs.insert(dir.clone()) && !plain_directory(root, &dir))
+                    {
+                        return None;
+                    }
+                    path.pop();
+                }
+                Component::Prefix(_) | Component::RootDir => return None,
+            }
+        }
+        let path = portable(&path)?;
+        is_plain_relative(&path).then_some(path)
+    }
+
+    fn has_plain_paths(&self) -> bool {
+        !self.uncacheable && self.traversed_dirs.iter().all(|dir| is_plain_relative(dir))
+    }
+
+    pub(crate) fn changed(&self, root: &Path) -> bool {
+        self.traversed_dirs
+            .iter()
+            .any(|dir| !plain_directory(root, dir))
     }
 }
 
-/// The root-relative spelling of `path`, with forward slashes, when it is
-/// below `root` and not below `node_modules`.
-#[must_use]
-pub(crate) fn project_relative(root: &Path, path: &Path) -> Option<String> {
+/// Check each prefix so a link in an ancestor cannot redirect a parent step.
+/// Windows junctions and other reparse points can also redirect the lookup.
+fn plain_directory(root: &Path, relative: &str) -> bool {
+    let mut path = root.to_path_buf();
+    for component in Path::new(relative).components() {
+        // On Windows a nested drive prefix can replace the base on push.
+        if cfg!(windows) && Path::new(&component).components().next() != Some(component) {
+            return false;
+        }
+        path.push(component);
+        let Ok(metadata) = path.symlink_metadata() else {
+            return false;
+        };
+        if !metadata.is_dir() {
+            return false;
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::MetadataExt;
+            const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+            if metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+                return false;
+            }
+        }
+    }
+    let Ok(canonical_root) = dunce::canonicalize(root) else {
+        return false;
+    };
+    dunce::canonicalize(path).is_ok_and(|actual| actual == canonical_root.join(relative))
+}
+
+/// Keep only project paths outside the install that the lockfiles cover.
+pub(crate) fn project_relative<'a>(root: &Path, path: &'a Path) -> Option<&'a Path> {
     let relative = path.strip_prefix(root).ok()?;
-    if relative.as_os_str().is_empty() || is_below_node_modules(relative) {
-        return None;
-    }
-    Some(portable(relative))
+    (!relative.as_os_str().is_empty() && !covered_by_install(relative)).then_some(relative)
 }
 
-/// The stored spelling of a root-relative path. Only Windows separators
-/// change: on Unix a backslash is a valid file name character.
-fn portable(relative: &Path) -> String {
-    let text = relative.to_string_lossy();
-    if cfg!(windows) {
+/// Only Windows uses backslashes as separators. A lossy conversion can
+/// turn a probe into a check of another file.
+fn portable(relative: &Path) -> Option<String> {
+    let text = relative.to_str()?;
+    Some(if cfg!(windows) {
         text.replace('\\', "/")
     } else {
-        text.into_owned()
-    }
+        text.to_owned()
+    })
+}
+
+/// A parent step can leave `node_modules`. Check the normalized path in
+/// that case before the install markers take responsibility for the probe.
+fn covered_by_install(relative: &Path) -> bool {
+    is_below_node_modules(relative)
+        && !relative
+            .components()
+            .any(|step| step == Component::ParentDir)
 }
 
 fn is_below_node_modules(relative: &Path) -> bool {
@@ -389,13 +471,96 @@ mod tests {
         let root = temp.path().join("project");
         std::fs::create_dir_all(&root).unwrap();
         let recorder = MissRecorder::start(&root);
-        note(&root.join("src/util"));
-        note(&root.join("src/util"));
-        note(&root.join("node_modules/pkg/index.js"));
-        note(&temp.path().join("outside.ts"));
-        note(Path::new("relative.ts"));
+        recorder.in_scope(|| {
+            note(&root.join("src/util"));
+            note(&root.join("src/util"));
+            note(&root.join("node_modules/pkg/index.js"));
+            note(&temp.path().join("outside.ts"));
+            note(Path::new("relative.ts"));
+        });
         let missed: Vec<String> = recorder.finish().missed.paths().collect();
         assert_eq!(missed, vec!["src/util".to_string()]);
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore = "tempdir is blocked by Miri isolation")]
+    fn concurrent_runs_on_one_root_record_only_their_own_tasks() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let first = MissRecorder::start(root);
+        let second = MissRecorder::start(root);
+        let task = |recorder: &MissRecorder, name: &str| {
+            recorder.in_scope(|| {
+                note(&root.join(name));
+                MissRecorder::default().in_scope(|| note(&root.join("disabled")));
+                note_package_manifest(&root.join("node_modules").join(name).join("package.json"));
+            });
+        };
+        rayon::join(|| task(&first, "first"), || task(&second, "second"));
+        note(&root.join("outside"));
+        for (recorder, name) in [(first, "first"), (second, "second")] {
+            let probes = recorder.finish();
+            assert_eq!(probes.missed.paths().collect::<Vec<_>>(), [name]);
+            assert_eq!(
+                probes.package_manifests,
+                [format!("node_modules/{name}/package.json")]
+            );
+        }
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore = "tempdir is blocked by Miri isolation")]
+    fn unsafe_parent_steps_prevent_a_graph_cache_write() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        std::fs::write(root.join("file"), "").unwrap();
+        for path in ["absent/../missing", "file/../missing", "../outside"] {
+            let recorder = MissRecorder::start(root);
+            recorder.in_scope(|| note(&root.join(path)));
+            let project = crate::resolve::ResolvedProject {
+                missed_probes: recorder.finish().missed,
+                ..Default::default()
+            };
+            assert!(
+                crate::cache::cache_resolved_project(root, &[], &project).is_none(),
+                "{path}"
+            );
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    #[cfg_attr(miri, ignore = "tempdir is blocked by Miri isolation")]
+    fn parent_steps_refuse_a_symlink_in_any_directory_prefix() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let dir = root.join("pkg");
+        std::fs::create_dir_all(dir.join("bin")).unwrap();
+        let probe = || {
+            let recorder = MissRecorder::start(root);
+            recorder.in_scope(|| note(&dir.join("bin/../missing")));
+            recorder.finish().missed
+        };
+        let original = probe();
+        assert_eq!(original.paths().collect::<Vec<_>>(), ["pkg/missing"]);
+        assert!(!original.key.changed(root));
+        std::fs::rename(&dir, root.join("other")).unwrap();
+        assert!(original.key.changed(root));
+        std::os::unix::fs::symlink(root.join("other"), dir.as_path()).unwrap();
+        assert!(original.key.changed(root));
+        assert!(!probe().has_plain_paths());
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore = "tempdir is blocked by Miri isolation")]
+    fn only_windows_treats_backslashes_as_path_separators() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        std::fs::create_dir(root.join("bin")).unwrap();
+        let mut key = ProbeKey::default();
+        let path = r"bin\..\dist\missing";
+        let expected = if cfg!(windows) { "dist/missing" } else { path };
+        assert_eq!(key.record(root, Path::new(path)).as_deref(), Some(expected));
     }
 
     #[test]
@@ -454,10 +619,12 @@ mod tests {
         let file = root.join("file.ts");
         std::fs::write(&file, "").unwrap();
         let recorder = MissRecorder::start(root);
-        let below_file = file.join("child.ts");
-        note_if_missing(&below_file, &std::fs::metadata(&below_file));
-        let absent = root.join("absent.ts");
-        note_if_missing(&absent, &std::fs::metadata(&absent));
+        recorder.in_scope(|| {
+            let below_file = file.join("child.ts");
+            note_if_missing(&below_file, &std::fs::metadata(&below_file));
+            let absent = root.join("absent.ts");
+            note_if_missing(&absent, &std::fs::metadata(&absent));
+        });
         let missed: Vec<String> = recorder.finish().missed.paths().collect();
         // Windows reports a path below a file as `ERROR_PATH_NOT_FOUND`, a
         // `NotFound` error, where Unix reports `ENOTDIR`.
@@ -500,9 +667,11 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path();
         let recorder = MissRecorder::start(root);
-        let fs = crate::read_trace::ProbeFs::new(false);
-        let absent = root.join("absent.ts");
-        assert!(fs.metadata(&absent).is_err());
+        recorder.in_scope(|| {
+            let fs = crate::read_trace::ProbeFs::new(false);
+            let absent = root.join("absent.ts");
+            assert!(fs.metadata(&absent).is_err());
+        });
         let missed: Vec<String> = recorder.finish().missed.paths().collect();
         assert_eq!(missed, vec!["absent.ts".to_string()]);
     }
@@ -514,13 +683,15 @@ mod tests {
         let root = temp.path().join("project");
         std::fs::create_dir_all(&root).unwrap();
         let recorder = MissRecorder::start(&root);
-        let found: io::Result<()> = Ok(());
-        let lost: io::Result<()> = Err(io::ErrorKind::NotFound.into());
-        note_read(&root.join("node_modules/a/package.json"), &found);
-        note_read(&root.join("node_modules/a/package.json"), &found);
-        note_read(&temp.path().join("node_modules/b/package.json"), &found);
-        note_read(&root.join("package.json"), &found);
-        note_read(&root.join("node_modules/c/package.json"), &lost);
+        recorder.in_scope(|| {
+            let found: io::Result<()> = Ok(());
+            let lost: io::Result<()> = Err(io::ErrorKind::NotFound.into());
+            note_read(&root.join("node_modules/a/package.json"), &found);
+            note_read(&root.join("node_modules/a/package.json"), &found);
+            note_read(&temp.path().join("node_modules/b/package.json"), &found);
+            note_read(&root.join("package.json"), &found);
+            note_read(&root.join("node_modules/c/package.json"), &lost);
+        });
         let recorded = recorder.finish();
         assert_eq!(
             recorded.package_manifests,
