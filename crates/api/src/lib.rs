@@ -172,6 +172,8 @@ pub use fallow_engine::source_edits;
 /// on the engine, so their tests take the helpers from here.
 #[cfg(all(unix, any(test, feature = "testing")))]
 pub use fallow_engine::stub_executable;
+#[cfg(any(test, feature = "testing"))]
+pub use fallow_engine::thread_pool::in_audit_pool;
 /// Stack size for threads that run analysis, and the registration that lets a
 /// bounded parse stay on such a thread.
 ///

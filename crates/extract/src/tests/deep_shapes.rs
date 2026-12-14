@@ -99,10 +99,7 @@ fn deep_shapes() -> Vec<(&'static str, &'static str, String)> {
     ]
 }
 
-// A stack overflow aborts the process, so the probe runs the shapes in a
-// child copy of this test binary and asserts on its exit status. The child
-// drops RUST_MIN_STACK (pinned in .cargo/config.toml), so its threads have the
-// stack sizes of a shipped binary.
+// A stack overflow aborts the process. Run the probe in a child test binary.
 #[test]
 fn deep_shapes_parse_without_a_stack_overflow() {
     if std::env::var_os(STACK_PROBE_ENV).is_some() {
@@ -116,7 +113,6 @@ fn deep_shapes_parse_without_a_stack_overflow() {
         .arg(STACK_PROBE_TEST)
         .arg("--nocapture")
         .env(STACK_PROBE_ENV, "1")
-        .env_remove("RUST_MIN_STACK")
         .output()
         .expect("deep shape probe child should start");
 

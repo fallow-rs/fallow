@@ -12,12 +12,12 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use fallow_api::{
-    AnalysisOptions, AuditGate, AuditOptions, CONFIG_BASELINE_MISSING, run_audit,
+    AnalysisOptions, AuditGate, AuditOptions, CONFIG_BASELINE_MISSING,
     serialize_audit_programmatic_json,
 };
 use serde_json::Value;
 
-use crate::common::{commit, git, write};
+use crate::common::{commit, git, run_audit, write};
 
 fn options(root: &Path, base: &str) -> AuditOptions {
     AuditOptions {

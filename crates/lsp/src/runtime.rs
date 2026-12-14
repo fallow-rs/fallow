@@ -49,10 +49,7 @@ mod tests {
     const STACK_PROBE_TEST: &str =
         "runtime::tests::server_runtime_survives_deep_analysis_stack_probe";
 
-    // A stack overflow aborts the process, so the probe re-runs this test
-    // binary as a child. The child drops RUST_MIN_STACK (pinned to 16 MiB in
-    // .cargo/config.toml), because the shipped server does not get it and
-    // default-sized Tokio and Rayon threads inherit it.
+    // A stack overflow aborts the process. Run the probe in a child test binary.
     #[test]
     fn server_runtime_survives_deep_analysis_stack_probe() {
         if std::env::var_os(STACK_PROBE_ENV).is_some() {
@@ -66,7 +63,6 @@ mod tests {
             .arg(STACK_PROBE_TEST)
             .arg("--nocapture")
             .env(STACK_PROBE_ENV, "1")
-            .env_remove("RUST_MIN_STACK")
             .output()
             .expect("stack probe child should start");
 

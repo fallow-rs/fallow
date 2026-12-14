@@ -174,21 +174,12 @@ fn inside_folder(input: &Path, output: &Path) -> bool {
 /// coverage capture.
 fn runtime_coverage_input(cli: &Cli) -> Option<&Path> {
     match cli.command.as_ref()? {
-        Command::Health {
-            runtime_coverage, ..
-        }
-        | Command::Audit {
-            runtime_coverage, ..
-        }
-        | Command::Security {
-            runtime_coverage, ..
-        }
-        | Command::Coverage {
-            subcommand:
-                crate::cli_args::CoverageCli::Analyze {
-                    runtime_coverage, ..
-                },
-        } => runtime_coverage.as_deref(),
+        Command::Health(args) => args.runtime_coverage.as_deref(),
+        Command::Audit(args) => args.runtime_coverage.as_deref(),
+        Command::Security(args) => args.runtime_coverage.as_deref(),
+        Command::Coverage {
+            subcommand: crate::cli_args::CoverageCli::Analyze(args),
+        } => args.runtime_coverage.as_deref(),
         _ => None,
     }
 }
@@ -205,10 +196,8 @@ fn read_inputs(cli: &Cli) -> Vec<(&'static str, &Path)> {
     .into_iter()
     .filter_map(|(flag, path)| Some((flag, path?)))
     .collect();
-    if let Some(Command::Health {
-        churn_file: Some(path),
-        ..
-    }) = &cli.command
+    if let Some(Command::Health(args)) = &cli.command
+        && let Some(path) = &args.churn_file
     {
         inputs.push(("--churn-file", path));
     }
@@ -314,10 +303,7 @@ fn write_targets(cli: &Cli, root: &Path) -> Vec<(&'static str, PathBuf, WriteTar
     let mut targets = if matches!(
         cli.command,
         None | Some(
-            Command::Check { .. }
-                | Command::Architecture { .. }
-                | Command::Dupes { .. }
-                | Command::Health { .. }
+            Command::Check(_) | Command::Architecture(_) | Command::Dupes(_) | Command::Health(_)
         )
     ) {
         save_targets(cli, root)
@@ -329,17 +315,11 @@ fn write_targets(cli: &Cli, root: &Path) -> Vec<(&'static str, PathBuf, WriteTar
     // JSON report. `--sarif-file` is written only by the commands below;
     // another command either ignores it or rejects it with its own error,
     // which stays the error the user sees.
-    let writes_sarif = matches!(
-        cli.command,
-        None | Some(
-            Command::Check { .. }
-                | Command::Architecture { .. }
-                | Command::Security {
-                    subcommand: None,
-                    ..
-                }
-        )
-    );
+    let writes_sarif = match &cli.command {
+        None | Some(Command::Check(_) | Command::Architecture(_)) => true,
+        Some(Command::Security(args)) => args.subcommand.is_none(),
+        _ => false,
+    };
     for (flag, path) in [
         ("--output-file", cli.output_file.as_deref()),
         (
@@ -352,9 +332,8 @@ fn write_targets(cli: &Cli, root: &Path) -> Vec<(&'static str, PathBuf, WriteTar
             targets.push((flag, path.to_path_buf(), WriteTarget::Path));
         }
     }
-    if let Some(Command::Viz {
-        output: Some(path), ..
-    }) = cli.command.as_ref()
+    if let Some(Command::Viz(args)) = cli.command.as_ref()
+        && let Some(path) = &args.output
         && !path.as_os_str().is_empty()
     {
         targets.push(("--out", path.clone(), WriteTarget::Path));
@@ -381,7 +360,7 @@ fn save_targets(cli: &Cli, root: &Path) -> Vec<(&'static str, PathBuf, WriteTarg
         ));
     }
     let health_snapshot = match cli.command.as_ref() {
-        Some(Command::Health { save_snapshot, .. }) => save_snapshot.as_ref(),
+        Some(Command::Health(args)) => args.save_snapshot.as_ref(),
         _ => None,
     };
     if let Some(snapshot) = health_snapshot {

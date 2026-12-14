@@ -198,26 +198,17 @@ pub fn run(input: &MutationCliInput<'_>) -> ExitCode {
     if matches!(&input.subcommand, Some(MutationSubcommand::VerifyTests)) {
         return verify_tests::run_verify_tests(input);
     }
-    if let Some(MutationSubcommand::Inspect {
-        mutant_id,
-        report,
-        replay,
-        replay_args,
-        replay_export,
-        call_timeout,
-        authored_mutants,
-    }) = &input.subcommand
-    {
-        let replay = replay.then(|| ReplayFlags {
-            args: replay_args.as_deref(),
-            export: replay_export.as_deref(),
-            call_timeout: call_timeout.as_deref(),
+    if let Some(MutationSubcommand::Inspect(args)) = &input.subcommand {
+        let replay = args.replay.then_some(ReplayFlags {
+            args: args.replay_args.as_deref(),
+            export: args.replay_export.as_deref(),
+            call_timeout: args.call_timeout.as_deref(),
         });
         return run_inspect(
             input,
-            mutant_id,
-            report.as_deref(),
-            authored_mutants.as_deref(),
+            &args.mutant_id,
+            args.report.as_deref(),
+            args.authored_mutants.as_deref(),
             replay,
         );
     }

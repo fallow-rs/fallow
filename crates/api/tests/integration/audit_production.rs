@@ -9,9 +9,9 @@
 
 use std::path::{Path, PathBuf};
 
-use fallow_api::{AnalysisOptions, AuditOptions, run_audit, serialize_audit_programmatic_json};
+use fallow_api::{AnalysisOptions, AuditOptions, serialize_audit_programmatic_json};
 
-use crate::common::{commit, git, write};
+use crate::common::{commit, git, run_audit, write};
 
 /// The test file of the head commit. Production mode leaves test files out,
 /// so the dead-code section names it only outside production mode.

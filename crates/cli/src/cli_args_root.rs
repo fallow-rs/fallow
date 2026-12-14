@@ -113,6 +113,22 @@ pub struct Cli {
     #[command(subcommand)]
     pub command: Option<Command>,
 
+    #[command(flatten)]
+    pub global: GlobalArgs,
+}
+
+impl std::ops::Deref for Cli {
+    type Target = GlobalArgs;
+
+    fn deref(&self) -> &Self::Target {
+        &self.global
+    }
+}
+
+// Build the global options in a separate frame from the subcommands.
+#[derive(clap::Args)]
+#[group(skip)]
+pub struct GlobalArgs {
     /// Limit reported findings to this file or directory (default: whole project).
     /// Fallow still builds the full project graph and narrows only the reported findings.
     #[arg(value_name = "PATH")]

@@ -87,7 +87,9 @@ fn run_audit_api_value_with_env(
         return Ok(None);
     }
     let options = audit_options_from_params(params, None, EnvSnapshot::capture())?;
-    super::api_runtime::typed_api_value(audit_typed_value(options, env))
+    fallow_api::in_audit_pool(|| {
+        super::api_runtime::typed_api_value(audit_typed_value(options, env))
+    })
 }
 
 /// Fill the typed route's coverage inputs from the explicit parameters, the

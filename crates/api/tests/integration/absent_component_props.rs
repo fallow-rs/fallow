@@ -330,7 +330,7 @@ fn audit_distinguishes_same_file_components_and_ignores_caller_default_line_chan
         ..Default::default()
     };
     let report =
-        fallow_api::serialize_audit_programmatic_json(fallow_api::run_audit(&options).unwrap())
+        fallow_api::serialize_audit_programmatic_json(crate::common::run_audit(&options).unwrap())
             .map(crate::common::analysis)
             .unwrap();
     let items = report["dead_code"]["absent_component_props"]

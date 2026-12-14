@@ -799,7 +799,7 @@ fn typed_audit_base(root: &Path, params: &Value, env: &[(&str, &str)]) -> Result
     }
     let options =
         audit::audit_options_from_params(&parse(&call)?, None, EnvSnapshot::from_pairs(env, None))?;
-    fallow_api::run_audit(&options)
+    fallow_api::in_audit_pool(|| fallow_api::run_audit(&options))
         .map(|output| output.base_ref)
         .map_err(|err| err.message)
 }

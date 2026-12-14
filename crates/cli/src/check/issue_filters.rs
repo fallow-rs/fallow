@@ -45,7 +45,10 @@ fn dispatch_and_baseline_replay_reach_each_filter() {
         .filter_map(|row| row.hosts.cli.binding())
     {
         let cli = Cli::try_parse_from(["fallow", "dead-code", flag]).expect(flag);
-        let filters = crate::dispatch::check_issue_filters(&cli.command.expect(flag));
+        let Some(crate::cli_args::Command::Check(args)) = cli.command else {
+            panic!("{flag}");
+        };
+        let filters = crate::dispatch::check_issue_filters(&args);
         let filter = Selector::from_cli_flag(flag).expect(flag);
         assert_eq!(
             filters.selected,

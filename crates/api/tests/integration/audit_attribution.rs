@@ -12,12 +12,10 @@
 use std::fs;
 use std::path::Path;
 
-use fallow_api::{
-    AnalysisOptions, AuditGate, AuditOptions, run_audit, serialize_audit_programmatic_json,
-};
+use fallow_api::{AnalysisOptions, AuditGate, AuditOptions, serialize_audit_programmatic_json};
 use serde_json::Value;
 
-use crate::common::{commit, git, write};
+use crate::common::{commit, git, run_audit, write};
 
 fn audit(root: &Path) -> Value {
     audit_with_gate(root, AuditGate::NewOnly)

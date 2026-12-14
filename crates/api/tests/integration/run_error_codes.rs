@@ -13,11 +13,11 @@ use fallow_api::{
     AnalysisOptions, AuditOptions, CombinedOptions, ComplexityOptions, DeadCodeOptions,
     DuplicationOptions, FeatureFlagsOptions, FeatureFlagsRetirementOptions, ListBoundariesOptions,
     MutationRunOptions, MutationRunScope, ProgrammaticError, ProjectInfoOptions,
-    load_health_config, plan_mutation, run_audit, run_combined, run_dead_code, run_duplication,
+    load_health_config, plan_mutation, run_combined, run_dead_code, run_duplication,
     run_feature_flags, run_health, run_list_boundaries, run_project_info,
 };
 
-use crate::common::{commit, git, write};
+use crate::common::{commit, git, run_audit, write};
 
 const BROKEN_CONFIG: &str = r#"{ "rules": "#;
 const CONFIG_FAILED: (&str, &str) = ("FALLOW_CONFIG_LOAD_FAILED", "analysis.configPath");

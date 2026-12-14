@@ -3,10 +3,10 @@ use super::*;
 
 /// Run the shared analysis with the requested architecture filters.
 pub(super) fn dispatch_architecture_command(
-    command: Command,
+    args: crate::cli_args::ArchitectureArgs,
     dispatch: &DispatchContext<'_>,
 ) -> ExitCode {
-    let Command::Architecture {
+    let crate::cli_args::ArchitectureArgs {
         shared_state,
         cycles,
         boundaries,
@@ -14,10 +14,7 @@ pub(super) fn dispatch_architecture_command(
         file,
         finding_id,
         path,
-    } = command
-    else {
-        unreachable!("architecture dispatcher only handles architecture commands");
-    };
+    } = args;
 
     if shared_state && (!finding_id.is_empty() || dispatch.cli.group_by.is_some()) {
         return emit_input_error(

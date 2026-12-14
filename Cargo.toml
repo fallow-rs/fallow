@@ -670,8 +670,22 @@ message = "{path} mutates the process environment. Pass values as arguments or u
 [[workspace.metadata.fallow.boundaries.sources]]
 rule = "one-rule-registry"
 paths = ["crates"]
-deny = ["ISSUE_KIND_META", "IssueKindMeta", "enum RuleId", "RuleId::", "define_rules!", "DeadCodeFilterSurface", "DeadCodeFilterSet"]
+deny = ["ISSUE_KIND_META", "IssueKindMeta", "enum RuleId", "RuleId::", "define_rules!", "DeadCodeFilterSurface", "DeadCodeFilterSet", "enum DeadCodeFilter", "ALL_RULES:", "IssueKind", "DeadCodeFilters", "DeadCodeFilter", "dead_code_filter_fields", "define_issue_filters", "impl_node_filters", "impl_dead_code_filters"]
 message = "{path} names a deleted rule list. Read fallow_types::rules::RULES or SELECTORS"
+
+[[workspace.metadata.fallow.boundaries.sources]]
+rule = "filter-flags-from-selector-table"
+paths = ["crates/cli/src"]
+deny = ['help_heading = "Issue types"']
+message = "{path} defines an issue flag outside the selector table. Add a row to SELECTORS"
+
+[[workspace.metadata.fallow.boundaries.sources]]
+rule = "no-test-stack-override"
+paths = ["crates"]
+match = "text"
+deny = ["RUST_MIN_STACK"]
+allow = [{ path = "crates/cli/src/rayon_pool.rs", max = 1 }]
+message = "{path} overrides the default test stack. Set the stack size on the thread that needs it"
 
 # Cargo resolves features for each build. When another member turns on a
 # feature of a crate that fallow-cli also uses, `cargo build -p fallow-cli`

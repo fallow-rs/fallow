@@ -77,14 +77,18 @@ mod tests {
 
     #[test]
     fn hashed_bytes_stay_linear_on_nested_arrows() {
-        take_hashed_bytes();
-        let (source, _) = nested_arrows(4_000);
-        let hashed = take_hashed_bytes();
-        let bound = source.len() * (MAX_HASHED_FUNCTION_HEIGHT as usize + 1);
-        assert!(
-            hashed <= bound,
-            "hashed {hashed} bytes for a {} byte source",
-            source.len()
-        );
+        // The parser descends through 4,000 arrows. Read the thread-local
+        // counter on the same stack that parses and hashes the functions.
+        crate::stack::run_with_stack(16 * 1024 * 1024, || {
+            take_hashed_bytes();
+            let (source, _) = nested_arrows(4_000);
+            let hashed = take_hashed_bytes();
+            let bound = source.len() * (MAX_HASHED_FUNCTION_HEIGHT as usize + 1);
+            assert!(
+                hashed <= bound,
+                "hashed {hashed} bytes for a {} byte source",
+                source.len()
+            );
+        });
     }
 }

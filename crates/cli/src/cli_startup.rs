@@ -290,7 +290,7 @@ fn validate_input_git_refs(
     if let Some(ref git_ref) = cli.changed_since
         && let Err(e) = validate::validate_git_ref(git_ref)
     {
-        let message = if matches!(cli.command, Some(Command::Audit { .. }))
+        let message = if matches!(cli.command, Some(Command::Audit(_)))
             && validate::is_git_null_oid(git_ref)
         {
             crate::audit::base_ref::format_explicit_null_oid_error(git_ref, &e)
@@ -726,7 +726,7 @@ pub fn run_pre_dispatch_checks(
 /// the list dispatcher parses the value there. A plain listing never fails on
 /// a value that it does not use.
 fn defers_tolerance_parse(command: Option<&Command>) -> bool {
-    matches!(command, Some(Command::List { .. } | Command::Workspaces))
+    matches!(command, Some(Command::List(_) | Command::Workspaces))
 }
 
 fn handle_cli_parse_error(err: &clap::Error) -> ExitCode {
@@ -900,34 +900,23 @@ fn analysis_flag_without_analysis_error(cli: &Cli) -> Option<String> {
 fn json_file_without_report_error(cli: &Cli) -> Option<&'static str> {
     cli.json_file.as_ref()?;
     match cli.command.as_ref() {
-        Some(Command::Check {
-            trace,
-            trace_file,
-            trace_dependency,
-            impact_closure,
-            symbol_impact,
-            ..
-        }) if [
-            trace,
-            trace_file,
-            trace_dependency,
-            impact_closure,
-            symbol_impact,
-        ]
-        .iter()
-        .any(|option| option.is_some()) =>
+        Some(Command::Check(args))
+            if args.trace.is_some()
+                || args.trace_file.is_some()
+                || args.trace_dependency.is_some()
+                || args.impact_closure.is_some()
+                || args.symbol_impact.is_some() =>
         {
             Some(TRACE_JSON_FILE_MESSAGE)
         }
-        Some(Command::Dupes { trace: Some(_), .. }) => Some(TRACE_JSON_FILE_MESSAGE),
-        Some(Command::Audit {
-            walkthrough_guide,
-            walkthrough,
-            walkthrough_file,
-            ..
-        }) if *walkthrough_guide || *walkthrough || walkthrough_file.is_some() => Some(
-            "The walkthrough views have no JSON analysis report, so `--json-file` has no effect. Use `--json-file` with `fallow audit` or `fallow audit --brief`.",
-        ),
+        Some(Command::Dupes(args)) if args.trace.is_some() => Some(TRACE_JSON_FILE_MESSAGE),
+        Some(Command::Audit(args))
+            if args.walkthrough_guide || args.walkthrough || args.walkthrough_file.is_some() =>
+        {
+            Some(
+                "The walkthrough views have no JSON analysis report, so `--json-file` has no effect. Use `--json-file` with `fallow audit` or `fallow audit --brief`.",
+            )
+        }
         _ => None,
     }
 }

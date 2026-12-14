@@ -153,7 +153,7 @@ fn lean_table_cap(cli: &Cli) -> Option<usize> {
         return None;
     }
     let top = match cli.command.as_ref() {
-        Some(Command::Health { top, .. }) => *top,
+        Some(Command::Health(args)) => args.top,
         _ => None,
     };
     Some(top.unwrap_or(fallow_output::LEAN_TABLE_CAP))
@@ -181,9 +181,9 @@ pub fn json_presentation_error(cli: &Cli, fmt: &FormatConfig) -> Option<&'static
 /// decides `--lean` for each command.
 fn unsupported_lean_use(cli: &Cli) -> Option<&'static str> {
     match cli.command.as_ref() {
-        Some(Command::Health { top, .. }) => (cli.json.lean
+        Some(Command::Health(args)) => (cli.json.lean
             && cli.json.full_tables
-            && top.is_some())
+            && args.top.is_some())
         .then_some(
             "--full-tables keeps every table row, but --top cuts the tables. Remove one of them.",
         ),
@@ -226,14 +226,15 @@ pub fn command_payload_is_json(cli: &Cli, selected: OutputFormat) -> bool {
             },
         ) => true,
         Some(Command::Config(args)) => !args.path,
+        Some(Command::Migrate(args)) if args.upgrade.is_none() => false,
         Some(Command::Coverage {
             subcommand: CoverageCli::Setup { args },
         }) => args.json,
         Some(
             Command::Coverage {
                 subcommand:
-                    CoverageCli::UploadInventory { .. }
-                    | CoverageCli::UploadSourceMaps { .. }
+                    CoverageCli::UploadInventory(_)
+                    | CoverageCli::UploadSourceMaps(_)
                     | CoverageCli::UploadStaticFindings { .. },
             }
             | Command::Impact {
@@ -247,9 +248,8 @@ pub fn command_payload_is_json(cli: &Cli, selected: OutputFormat) -> bool {
                     ),
                 ..
             }
-            | Command::Init { .. }
+            | Command::Init(_)
             | Command::CiTemplate { .. }
-            | Command::Migrate { upgrade: None, .. }
             | Command::Hooks {
                 subcommand: HooksCli::Install { .. } | HooksCli::Uninstall { .. },
             },

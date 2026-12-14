@@ -5052,6 +5052,17 @@ test("the pull request title check lints the squash subject", () => {
   assert.match(step, /printf '%s \(#%s\)\\n' "\$subject" "\$PR_NUMBER" \| npm run commitlint/u);
 });
 
+test("Cargo and CI use the default test thread stack", () => {
+  const variable = ["RUST", "MIN", "STACK"].join("_");
+  for (const dir of [".cargo", ".github", "scripts"]) {
+    for (const entry of readdirSync(dir, { recursive: true, withFileTypes: true })) {
+      if (!entry.isFile()) continue;
+      const path = join(entry.parentPath, entry.name);
+      assert.ok(!readFileSync(path, "utf8").includes(variable), path);
+    }
+  }
+});
+
 test("every Linux release target turns off the eager arena commit of mimalloc", () => {
   // Every release binary uses mimalloc. On Linux its default commits arena
   // memory eagerly, which raised peak RSS by about 150% on musl. A new Linux

@@ -77,7 +77,7 @@ fn operation(input: &MutationCliInput<'_>) -> Result<Operation, ProgrammaticErro
         Some(MutationSubcommand::VerifyTests) => Ok(Operation::VerifyTests),
         Some(MutationSubcommand::TestRun { .. }) => Ok(Operation::PrepareTestRun),
         Some(
-            MutationSubcommand::Inspect { .. }
+            MutationSubcommand::Inspect(_)
             | MutationSubcommand::Tasks { .. }
             | MutationSubcommand::Export { .. },
         ) => Err(input_error(

@@ -6,17 +6,18 @@ use super::*;
 pub(super) fn dispatch_list_command(command: &Command, dispatch: &DispatchContext<'_>) -> ExitCode {
     match command {
         Command::Workspaces => dispatch_list(dispatch, &ListDispatchArgs::workspaces()),
-        Command::List {
-            entry_points,
-            files,
-            plugins,
-            boundaries,
-            workspaces,
-            entry_weight,
-            affected_tests,
-            committed_only,
-            path,
-        } => {
+        Command::List(args) => {
+            let crate::cli_args::ListArgs {
+                entry_points,
+                files,
+                plugins,
+                boundaries,
+                workspaces,
+                entry_weight,
+                affected_tests,
+                committed_only,
+                path,
+            } = args.as_ref();
             let scope = match crate::scope_path::resolve_command_scope(
                 dispatch.root,
                 dispatch.output,

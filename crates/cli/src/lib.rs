@@ -429,22 +429,14 @@ fn dispatch_before_analysis(
     rejected_option: Option<&str>,
 ) -> Option<ExitCode> {
     #[cfg(not(feature = "coverage"))]
-    if matches!(
-        cli.command,
-        Some(
-            Command::Health {
-                runtime_coverage: Some(_),
-                ..
-            } | Command::Audit {
-                runtime_coverage: Some(_),
-                ..
-            } | Command::Security {
-                subcommand: None,
-                runtime_coverage: Some(_),
-                ..
-            }
-        )
-    ) {
+    if match &cli.command {
+        Some(Command::Health(args)) => args.runtime_coverage.is_some(),
+        Some(Command::Audit(args)) => args.runtime_coverage.is_some(),
+        Some(Command::Security(args)) => {
+            args.subcommand.is_none() && args.runtime_coverage.is_some()
+        }
+        _ => false,
+    } {
         return Some(ext_dispatch::missing_coverage(fmt.output));
     }
     if let Some(message) = rejected_option {
@@ -525,7 +517,7 @@ fn run_command() -> ExitCode {
     let env = fallow_config::EnvSnapshot::capture();
     if let Some(note) = write_scope::default_cache_dir_note(&cli, &root, &env) {
         eprintln!("{note}");
-        cli.no_cache = true;
+        cli.global.no_cache = true;
     }
 
     let (save_regression_file, save_to_config) = regression_save_targets(&cli);
@@ -882,7 +874,9 @@ fn dispatch_and_finalize(
     let output = dispatch.output;
     let quiet = dispatch.quiet;
 
-    if cli.output_file.is_some() && matches!(command, Some(Command::Fix { plan: Some(_), .. })) {
+    if cli.output_file.is_some()
+        && matches!(&command, Some(Command::Fix(args)) if args.plan.is_some())
+    {
         return Err(emit_input_error(
             "Cannot use --output-file with fix --plan. Read the report from stdout so the output file cannot overwrite an input before approval.",
             output,
@@ -1133,6 +1127,17 @@ mod tests {
     use crate::cli_args::TOP_LEVEL_AFTER_LONG_HELP;
     use crate::dispatch::type_aware_status_output;
     use crate::{cli_format::Format, exit_codes::exit_gate_failed};
+
+    #[test]
+    fn the_command_tree_builds_on_a_1_mib_stack() {
+        use clap::CommandFactory;
+        std::thread::Builder::new()
+            .stack_size(1024 * 1024)
+            .spawn(|| drop(Cli::command()))
+            .expect("spawn command builder")
+            .join()
+            .expect("build the command tree");
+    }
 
     /// Validates that the CLI definition has no flag name collisions, missing
     /// fields, or other structural errors. Catches issues like a global alias
@@ -1696,11 +1701,11 @@ mod tests {
                 PathBuf::from("packages/web/tsconfig.json")
             ]
         );
-        let Some(Command::Check { selectors, .. }) = cli.command else {
+        let Some(Command::Check(args)) = cli.command else {
             panic!("dead-code should parse as the check command");
         };
         assert!(
-            selectors
+            args.selectors
                 .only
                 .contains(fallow_types::rules::Selector::UnusedClassMembers)
         );

@@ -1064,6 +1064,13 @@ use config_options::options_with_audit_config;
 mod own_config;
 
 #[cfg(test)]
+pub(super) fn run_fixture_audit(
+    options: &AuditOptions,
+) -> ProgrammaticResult<AuditProgrammaticOutput> {
+    fallow_engine::thread_pool::in_audit_pool(|| run_audit(options))
+}
+
+#[cfg(test)]
 #[path = "audit_orphaned_tests.rs"]
 mod orphaned_tests;
 

@@ -97,10 +97,8 @@ pub fn dispatch_subcommand(command: Command, dispatch: &DispatchContext<'_>) -> 
     let quiet = dispatch.quiet;
     match command {
         Command::Extension(argv) => crate::ext_dispatch::dispatch(argv, dispatch),
-        check @ Command::Check { .. } => dispatch_check_command(check, dispatch),
-        architecture @ Command::Architecture { .. } => {
-            dispatch_architecture_command(architecture, dispatch)
-        }
+        Command::Check(args) => dispatch_check_command(*args, dispatch),
+        Command::Architecture(args) => dispatch_architecture_command(*args, dispatch),
         Command::Watch { no_clear } => dispatch_watch(dispatch, no_clear),
         Command::TypeAware { subcommand } => {
             type_aware_status::dispatch_type_aware_command(dispatch, &subcommand)
@@ -108,62 +106,64 @@ pub fn dispatch_subcommand(command: Command, dispatch: &DispatchContext<'_>) -> 
         Command::Doctor => unreachable!("doctor bypasses the normal dispatch epilogue"),
         similar @ Command::SimilarCode { .. } => dispatch_similar_code(dispatch, similar),
         Command::Mutation { subcommand, args } => {
-            dispatch_mutation_command(dispatch, subcommand, args)
+            dispatch_mutation_command(dispatch, subcommand, *args)
         }
-        inspect @ Command::Inspect { .. } => inspect_dispatch::dispatch_inspect(dispatch, inspect),
-        Command::Trace {
-            subcommand: None,
-            symbol,
-            dependency,
-            specifier,
-            sites,
-            limit,
-            cursor,
-            path,
-            eager_only,
-            callers,
-            callees,
-            depth,
-        } => {
-            if let Some(package_name) = dependency {
-                return dispatch_trace_dependency(
+        Command::Inspect(args) => inspect_dispatch::dispatch_inspect(dispatch, *args),
+        Command::Trace(args) => match *args {
+            crate::cli_args::TraceArgs {
+                subcommand: None,
+                symbol,
+                dependency,
+                specifier,
+                sites,
+                limit,
+                cursor,
+                path,
+                eager_only,
+                callers,
+                callees,
+                depth,
+            } => {
+                if let Some(package_name) = dependency {
+                    return dispatch_trace_dependency(
+                        dispatch,
+                        trace_dependency::TraceDependencyTarget {
+                            package_name,
+                            specifiers: specifier,
+                            sites,
+                            limit,
+                            cursor,
+                            callers,
+                            depth,
+                        },
+                    );
+                }
+                dispatch_trace_command(
                     dispatch,
-                    trace_dependency::TraceDependencyTarget {
-                        package_name,
-                        specifiers: specifier,
-                        sites,
-                        limit,
-                        cursor,
+                    symbol,
+                    &path,
+                    eager_only,
+                    TraceChainFlags {
                         callers,
+                        callees,
                         depth,
                     },
-                );
+                )
             }
-            dispatch_trace_command(
-                dispatch,
-                symbol,
-                &path,
-                eager_only,
-                TraceChainFlags {
-                    callers,
-                    callees,
-                    depth,
-                },
-            )
-        }
-        Command::Trace {
-            subcommand: Some(crate::cli_args::TraceCli::Error { trace_file }),
-            ..
-        } => trace_error::run_trace_error(&trace_error::TraceErrorOptions {
-            root: dispatch.root,
-            output: dispatch.output,
-            json_style: dispatch.json_style,
-            quiet: dispatch.quiet,
-            resolve: &|| dispatch.resolve_run(),
-            trace_file: trace_file.as_deref(),
-        }),
-        fix @ Command::Fix { .. } => dispatch_fix_command(&fix, dispatch),
-        init @ Command::Init { .. } => dispatch_init_command(&init, root, quiet),
+            crate::cli_args::TraceArgs {
+                subcommand: Some(crate::cli_args::TraceCli::Error { trace_file }),
+                ..
+            } => trace_error::run_trace_error(&trace_error::TraceErrorOptions {
+                root: dispatch.root,
+                output: dispatch.output,
+                json_style: dispatch.json_style,
+                quiet: dispatch.quiet,
+                resolve: &|| dispatch.resolve_run(),
+                trace_file: trace_file.as_deref(),
+            }),
+        },
+        Command::Fix(args) => dispatch_fix_command(&args, dispatch),
+        Command::Init(args) => dispatch_init_command(&args, root, quiet),
         Command::Hooks { subcommand } => {
             run_hooks_command(root, subcommand, output, dispatch.json_style)
         }
@@ -183,37 +183,38 @@ pub fn dispatch_subcommand(command: Command, dispatch: &DispatchContext<'_>) -> 
         Command::CiTemplate { subcommand } => dispatch_ci_template_command(subcommand),
         Command::Config(args) => config::run_config_command(dispatch, &args),
         Command::Recommend => onboarding::run_recommend(root, output, dispatch.json_style),
-        list @ (Command::Workspaces | Command::List { .. }) => {
-            dispatch_list_command(&list, dispatch)
-        }
-        dupes @ Command::Dupes { .. } => dispatch_dupes_command(dupes, dispatch),
-        health @ Command::Health { .. } => dispatch_health_command(health, dispatch),
-        Command::Flags {
-            top,
-            retirement,
-            reasons,
-            sort,
-            flag_age,
-            min_age,
-            flag_state,
-            max_flag_age,
-        } => dispatch_flags_command(
-            dispatch,
-            top,
-            retirement.then_some(flags::RetirementArgs {
+        list @ (Command::Workspaces | Command::List(_)) => dispatch_list_command(&list, dispatch),
+        Command::Dupes(args) => dispatch_dupes_command(*args, dispatch),
+        Command::Health(args) => dispatch_health_command(*args, dispatch),
+        Command::Flags(args) => {
+            let crate::cli_args::FlagsArgs {
+                top,
+                retirement,
                 reasons,
                 sort,
                 flag_age,
                 min_age,
                 flag_state,
                 max_flag_age,
-            }),
-        ),
+            } = *args;
+            dispatch_flags_command(
+                dispatch,
+                top,
+                retirement.then_some(flags::RetirementArgs {
+                    reasons,
+                    sort,
+                    flag_age,
+                    min_age,
+                    flag_state,
+                    max_flag_age,
+                }),
+            )
+        }
         Command::Suppressions { file } => dispatch_suppressions_command(dispatch, &file),
         Command::Explain { issue_type } => {
             explain::run_explain(&issue_type.join(" "), output, dispatch.json_style)
         }
-        audit @ Command::Audit { .. } => dispatch_audit_command(audit, dispatch),
+        Command::Audit(args) => dispatch_audit_command(*args, dispatch),
         Command::Cache { subcommand } => cache::run(dispatch, &subcommand),
         Command::Baselines { subcommand } => dispatch_baselines_command(dispatch, &subcommand),
         Command::DecisionSurface { max_decisions } => {
@@ -232,12 +233,13 @@ pub fn dispatch_subcommand(command: Command, dispatch: &DispatchContext<'_>) -> 
             subcommand,
             ImpactCrossRepoOpts { all, sort, limit },
         ),
-        security @ Command::Security { .. } => dispatch_security_command(security, dispatch),
-        Command::Viz {
-            output: viz_output,
-            no_open,
-            viz_format,
-        } => crate::viz::dispatch(dispatch, viz_output.as_deref(), no_open, viz_format),
+        Command::Security(args) => dispatch_security_command(*args, dispatch),
+        Command::Viz(args) => crate::viz::dispatch(
+            dispatch,
+            args.output.as_deref(),
+            args.no_open,
+            args.viz_format,
+        ),
         Command::Report {
             from,
             mutation_report,
@@ -260,7 +262,7 @@ pub fn dispatch_subcommand(command: Command, dispatch: &DispatchContext<'_>) -> 
             )
         }
         Command::Schema(_) => unreachable!("handled above"),
-        migrate @ Command::Migrate { .. } => dispatch_migrate_command(migrate, dispatch),
+        Command::Migrate(args) => dispatch_migrate_command(*args, dispatch),
         #[cfg(feature = "coverage")]
         Command::License { subcommand } => {
             dispatch_license_command(subcommand, output, dispatch.json_style)
@@ -324,9 +326,12 @@ pub fn type_aware_status_output(
 }
 
 /// Destructure the `Command::Check` arm and forward to `dispatch_check`.
-fn dispatch_check_command(command: Command, dispatch: &DispatchContext<'_>) -> ExitCode {
-    let filters = check_issue_filters(&command);
-    let Command::Check {
+fn dispatch_check_command(
+    args: crate::cli_args::CheckArgs,
+    dispatch: &DispatchContext<'_>,
+) -> ExitCode {
+    let filters = check_issue_filters(&args);
+    let crate::cli_args::CheckArgs {
         include_dupes,
         trace,
         trace_file,
@@ -338,10 +343,7 @@ fn dispatch_check_command(command: Command, dispatch: &DispatchContext<'_>) -> E
         finding_id,
         path,
         ..
-    } = command
-    else {
-        unreachable!("check dispatcher only handles check commands");
-    };
+    } = args;
 
     let finding_ids = match fallow_engine::dead_code::FindingIdFilter::parse(&finding_id) {
         Ok(filter) => filter,
@@ -386,12 +388,9 @@ mod architecture;
 #[cfg(test)]
 pub use architecture::architecture_issue_filters;
 use architecture::dispatch_architecture_command;
-pub fn check_issue_filters(command: &Command) -> IssueFilters {
-    let Command::Check { selectors, .. } = command else {
-        unreachable!("check filters require the dead-code command");
-    };
+pub fn check_issue_filters(args: &crate::cli_args::CheckArgs) -> IssueFilters {
     IssueFilters {
-        selected: selectors.only,
+        selected: args.selectors.only,
         architecture_selection: check::ArchitectureSelection::Exclude,
     }
 }
@@ -461,8 +460,11 @@ fn dispatch_trace_command(
     })
 }
 
-fn dispatch_security_command(command: Command, dispatch: &DispatchContext<'_>) -> ExitCode {
-    let Command::Security {
+fn dispatch_security_command(
+    args: crate::cli_args::SecurityArgs,
+    dispatch: &DispatchContext<'_>,
+) -> ExitCode {
+    let crate::cli_args::SecurityArgs {
         subcommand,
         runtime_coverage,
         min_invocations_hot,
@@ -471,10 +473,7 @@ fn dispatch_security_command(command: Command, dispatch: &DispatchContext<'_>) -
         candidates,
         surface,
         path,
-    } = command
-    else {
-        unreachable!("security dispatcher only handles security commands");
-    };
+    } = args;
 
     let scope = match crate::scope_path::resolve_command_scope(dispatch.root, dispatch.output, path)
     {
@@ -678,8 +677,11 @@ fn validate_security_blind_spots_flags(flags: &SecurityDerivedFlagState<'_>) -> 
     ))
 }
 
-fn dispatch_dupes_command(command: Command, dispatch: &DispatchContext<'_>) -> ExitCode {
-    let Command::Dupes {
+fn dispatch_dupes_command(
+    args: crate::cli_args::DupesArgs,
+    dispatch: &DispatchContext<'_>,
+) -> ExitCode {
+    let crate::cli_args::DupesArgs {
         mode,
         near,
         min_tokens,
@@ -696,10 +698,7 @@ fn dispatch_dupes_command(command: Command, dispatch: &DispatchContext<'_>) -> E
         no_fragments,
         trace,
         path,
-    } = command
-    else {
-        unreachable!("dupes dispatcher only handles dupes commands");
-    };
+    } = args;
 
     let scope = match crate::scope_path::resolve_command_scope(dispatch.root, dispatch.output, path)
     {
@@ -740,16 +739,13 @@ fn dispatch_agent_command(dispatch: &DispatchContext<'_>, subcommand: AgentCli) 
     )
 }
 
-fn dispatch_init_command(command: &Command, root: &Path, quiet: bool) -> ExitCode {
-    let Command::Init {
+fn dispatch_init_command(args: &crate::cli_args::InitArgs, root: &Path, quiet: bool) -> ExitCode {
+    let crate::cli_args::InitArgs {
         toml,
         agents,
         hooks,
         decline,
-    } = *command
-    else {
-        unreachable!("init dispatcher only handles init commands");
-    };
+    } = *args;
 
     init::run_init(&init::InitOptions {
         root,
@@ -761,17 +757,17 @@ fn dispatch_init_command(command: &Command, root: &Path, quiet: bool) -> ExitCod
     })
 }
 
-fn dispatch_fix_command(command: &Command, dispatch: &DispatchContext<'_>) -> ExitCode {
-    let Command::Fix {
+fn dispatch_fix_command(
+    args: &crate::cli_args::FixArgs,
+    dispatch: &DispatchContext<'_>,
+) -> ExitCode {
+    let crate::cli_args::FixArgs {
         plan,
         dry_run,
         yes,
         no_create_config,
         path,
-    } = command
-    else {
-        unreachable!("fix dispatcher only handles fix commands");
-    };
+    } = args;
 
     let scope = match crate::scope_path::resolve_command_scope(
         dispatch.root,
@@ -794,17 +790,17 @@ fn dispatch_fix_command(command: &Command, dispatch: &DispatchContext<'_>) -> Ex
     )
 }
 
-fn dispatch_migrate_command(command: Command, dispatch: &DispatchContext<'_>) -> ExitCode {
-    let Command::Migrate {
+fn dispatch_migrate_command(
+    args: crate::cli_args::MigrateArgs,
+    dispatch: &DispatchContext<'_>,
+) -> ExitCode {
+    let crate::cli_args::MigrateArgs {
         upgrade,
         toml,
         jsonc,
         dry_run,
         from,
-    } = command
-    else {
-        unreachable!("migrate dispatcher only handles migrate commands");
-    };
+    } = args;
 
     if let Some(command) = upgrade {
         return migrate::v4::run(dispatch, command);
@@ -841,8 +837,11 @@ fn dispatch_coverage_command(dispatch: &DispatchContext<'_>, subcommand: &Covera
     )
 }
 
-fn dispatch_health_command(command: Command, dispatch: &DispatchContext<'_>) -> ExitCode {
-    let Command::Health {
+fn dispatch_health_command(
+    args: crate::cli_args::HealthArgs,
+    dispatch: &DispatchContext<'_>,
+) -> ExitCode {
+    let crate::cli_args::HealthArgs {
         max_cyclomatic,
         max_cognitive,
         max_crap,
@@ -882,10 +881,7 @@ fn dispatch_health_command(command: Command, dispatch: &DispatchContext<'_>) -> 
         min_observation_volume,
         low_traffic_threshold,
         path,
-    } = command
-    else {
-        unreachable!("health dispatcher only handles health commands");
-    };
+    } = args;
 
     let scope = match crate::scope_path::resolve_command_scope(dispatch.root, dispatch.output, path)
     {
@@ -1035,10 +1031,10 @@ fn map_coverage_subcommand(
 ) -> coverage::CoverageSubcommand {
     match sub {
         CoverageCli::Setup { args } => args.to_subcommand(explain),
-        CoverageCli::Analyze { .. } => map_coverage_analyze(sub),
-        CoverageCli::UploadInventory { .. } => coverage_upload::map_coverage_upload_inventory(sub),
-        CoverageCli::UploadSourceMaps { .. } => {
-            coverage_upload::map_coverage_upload_source_maps(sub)
+        CoverageCli::Analyze(args) => map_coverage_analyze(args),
+        CoverageCli::UploadInventory(args) => coverage_upload::map_coverage_upload_inventory(args),
+        CoverageCli::UploadSourceMaps(args) => {
+            coverage_upload::map_coverage_upload_source_maps(args)
         }
         CoverageCli::UploadStaticFindings { .. } => {
             coverage_upload::map_coverage_upload_static_findings(sub)
@@ -1085,8 +1081,8 @@ fn map_coverage_subcommand(
 }
 
 #[cfg(feature = "coverage")]
-fn map_coverage_analyze(sub: &CoverageCli) -> coverage::CoverageSubcommand {
-    let CoverageCli::Analyze {
+fn map_coverage_analyze(args: &crate::cli_args::AnalyzeArgs) -> coverage::CoverageSubcommand {
+    let crate::cli_args::AnalyzeArgs {
         runtime_coverage,
         cloud,
         api_key,
@@ -1104,10 +1100,7 @@ fn map_coverage_analyze(sub: &CoverageCli) -> coverage::CoverageSubcommand {
         blast_radius,
         importance,
         debug_unmatched,
-    } = sub
-    else {
-        unreachable!("coverage analyze mapper called with non-analyze variant");
-    };
+    } = args;
     coverage::CoverageSubcommand::Analyze(coverage::AnalyzeArgs {
         runtime_coverage: runtime_coverage.clone(),
         cloud: *cloud,

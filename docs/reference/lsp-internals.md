@@ -26,9 +26,8 @@ lifecycle behavior.
 - Analysis runs in `spawn_blocking` and on the global Rayon pool, not inside
   `ProgrammaticAnalysisContext::install`. `runtime.rs` gives both the analysis
   worker stack (`fallow_api::WORKER_STACK_SIZE`), because the
-  default 2 MiB stack overflows on deeply nested sources. Cargo pins
-  `RUST_MIN_STACK` for tests, so a stack test must remove it in a child
-  process.
+  default 2 MiB stack overflows on deeply nested sources. The stack probe
+  runs in a child process to isolate a stack overflow.
 - A watched-file event starts a run only when the content of the file
   changed. `disk_fingerprints.rs` keeps the length and a hash of the last
   content that a save or an event reported. An event for the same content

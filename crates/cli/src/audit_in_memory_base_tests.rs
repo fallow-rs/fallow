@@ -8,11 +8,20 @@ use fallow_api::audit_run::{
 use fallow_config::{AuditGate, AuditWorsened, OutputFormat};
 use rustc_hash::FxHashSet;
 
-use super::run_head_with_in_memory_base;
+use super::{AuditBaseSnapshotCacheKey, HeadAnalyses, InMemoryBaseResult};
 use crate::audit::{
     AuditAnalysisSelection, AuditOptions, AuditTypeAwareOptions, CliAuditBackend, FailOnWarnings,
     WeakeningGate, base_run::BaseRunInputs, runs,
 };
+
+fn run_head_with_in_memory_base(
+    backend: &CliAuditBackend<'_>,
+    input: &AuditRunInput<'_>,
+) -> InMemoryBaseResult<HeadAnalyses, AuditBaseSnapshotCacheKey, std::process::ExitCode> {
+    fallow_engine::thread_pool::in_audit_pool(|| {
+        super::run_head_with_in_memory_base(backend, input)
+    })
+}
 
 fn run_git(root: &Path, args: &[&str]) {
     let status = fallow_engine::changed_files::git_command_in(root)

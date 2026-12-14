@@ -454,7 +454,7 @@ fn audit_package_map_repository() -> tempfile::TempDir {
 fn audit_ignores_package_baselines_for_every_production_mode_split() {
     let dir = audit_package_map_repository();
     for mask in 0_u8..8 {
-        let output = fallow_api::run_audit(&fallow_api::AuditOptions {
+        let output = crate::common::run_audit(&fallow_api::AuditOptions {
             analysis: analysis(dir.path()),
             base: Some("HEAD".to_string()),
             production_dead_code: Some(mask & 1 != 0),
