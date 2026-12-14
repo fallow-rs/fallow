@@ -594,11 +594,19 @@ pub fn architecture_envelopes(
     server: &mut McpServer,
     root: &Path,
     empty_baseline: &Path,
+    workspace: Option<&str>,
 ) -> Vec<(String, Value)> {
-    let cli = cli_envelope(&run_cli(root, &["architecture".to_string()]));
+    let mut args = vec!["architecture".to_string()];
+    let mut arguments = json!({"root": root.display().to_string(), "no_cache": true});
+    if let Some(name) = workspace {
+        args.extend(["--workspace".to_string(), name.to_string()]);
+        arguments["workspace"] = json!(name);
+    }
+    let cli = cli_envelope(&run_cli(root, &args));
     let api = fallow_api::run_architecture(&fallow_api::ArchitectureOptions {
         analysis: fallow_api::AnalysisOptions {
             root: Some(root.to_path_buf()),
+            workspace: workspace.map(|name| vec![name.to_string()]),
             no_cache: true,
             explain: true,
             ..fallow_api::AnalysisOptions::default()
@@ -610,7 +618,6 @@ pub fn architecture_envelopes(
         |err| panic!("fallow_api run_architecture failed: {err:?}"),
         crate::common::analysis,
     );
-    let arguments = json!({"root": root.display().to_string(), "no_cache": true});
     let typed = server.call_tool("check_architecture", &arguments);
     let mut fallback_arguments = arguments;
     fallback_arguments["baseline"] = json!(empty_baseline.display().to_string());

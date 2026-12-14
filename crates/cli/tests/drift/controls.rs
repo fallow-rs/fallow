@@ -243,7 +243,7 @@ fn i14_and_i2_control_covers_all_architecture_kinds() {
     // agree on keys and finding ids, and every architecture category is present.
     let empty_baseline = write_empty_dead_code_baseline(&project.scratch);
     let envelopes =
-        with_server(|server| architecture_envelopes(server, &project.root, &empty_baseline));
+        with_server(|server| architecture_envelopes(server, &project.root, &empty_baseline, None));
     let keyed = architecture_keys(&envelopes);
     for required_kind in [
         "circular_dependencies",

@@ -71,7 +71,7 @@ tests are in `crates/engine/src/changed_files.rs`,
 | I7 | Every machine envelope carries the verdict of the human run | Checked by the harness |
 | I8 | Scope flags narrow the same way on every command and surface | Checked by the harness |
 | I9 | The `--performance` work counters do not depend on the thread count | Checked by the harness |
-| I10 | Every dead-code finding has a `finding_id` that is unique in the run and equal on every surface | Checked by the harness |
+| I10 | Every dead-code or architecture finding has a `finding_id` that is unique in the run and equal on every surface | Checked by the harness |
 | I11 | A finding-id query gives the same findings and the same answer on every surface | Checked by the harness |
 | I12 | Every security finding has a `finding_id` that is unique in the run and equal on every surface | Checked by the harness |
 | I13 | A `--group` selector and a `--trend-from` baseline give the same groups and group trend status on every surface | Checked by the harness |
@@ -331,11 +331,12 @@ tests are in `crates/engine/src/changed_files.rs`,
 
 ### I10: finding ids
 
-- **Statement**: every dead-code finding carries a `finding_id` that starts
-  with `dc1:`. No two findings of one run share an id. For the same project
-  and flags, each finding has the same id on the CLI, on MCP (typed path and
-  CLI-fallback path) and on `fallow_api` in-process.
-- **Surfaces**: CLI `dead-code`, MCP `analyze`, `fallow_api::run_dead_code`.
+- Every dead-code or architecture finding carries a `finding_id` that starts
+  with `dc1:`. No two findings in one run share an id. For the same project
+  and flags, the CLI, both MCP paths and `fallow_api` must agree on each id.
+- The harness compares `dead-code` with MCP `analyze` and
+  `fallow_api::run_dead_code`. It compares `architecture` with MCP
+  `check_architecture` and `fallow_api::run_architecture`.
   The Node test `crates/napi/test.mjs` compares the ids of `detectDeadCode`
   with the CLI on its parity fixture.
 - **Comparison**: the list of (finding key, `finding_id`) pairs of each
@@ -347,16 +348,15 @@ tests are in `crates/engine/src/changed_files.rs`,
   real check.
   The generator imports only inside one package, so it never makes a
   package cycle. A second fixed project has two workspace packages that
-  import each other. Every surface reports its `package_cycles` finding with
-  the same `dc1:package-cycle:` id, without a scope and with `--workspace`,
-  and the scoped run keeps the id of the unscoped run.
+  import each other. All four architecture reports must give the same
+  `dc1:package-cycle:` id with and without `--workspace`.
 - **Designed exceptions**: a finding that is absent from a scoped run, or from
   a run with other config, is not resolved. Its state is unknown in that run.
   I6, I8 and I9 compare ids only for the findings that both runs report.
   Each run of such a pair must first pass the I10 run check, so two runs
   without ids do not agree.
-- **Status**: checked by the harness inside
-  `i2_finding_sets_agree_across_surfaces`, plus the fixed controls.
+- The harness checks I10 in `i2_finding_sets_agree_across_surfaces`,
+  `i2_architecture_finding_sets_agree_across_surfaces` and the fixed controls.
   `run_engine_owned_dead_code_pipeline` in `crates/engine/src/session.rs`
   stamps the ids once, before the filters. Every surface reaches dead-code
   results through that pipeline.
