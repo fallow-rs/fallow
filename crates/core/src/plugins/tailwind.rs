@@ -21,41 +21,42 @@ define_plugin! {
     always_used: ALWAYS_USED,
     tooling_dependencies: TOOLING_DEPENDENCIES,
     resolve_config(config_path, source, _root) {
-        let mut result = PluginResult::default();
+        config_parser::with_config_ast(source, config_path, |ast| {
+            let mut result = PluginResult::default();
 
-        let imports = config_parser::extract_imports(source, config_path);
-        for imp in &imports {
-            let dep = crate::resolve::extract_package_name(imp);
-            result.referenced_dependencies.push(dep);
-        }
+            let imports = ast.imports();
+            for imp in &imports {
+                let dep = crate::resolve::extract_package_name(imp);
+                result.referenced_dependencies.push(dep);
+            }
 
-        let content = config_parser::extract_config_string_array(source, config_path, &["content"]);
-        result.always_used_files.extend(content);
+            let content = ast.string_array(&["content"]);
+            result.always_used_files.extend(content);
 
-        let require_deps =
-            config_parser::extract_config_require_strings(source, config_path, "plugins");
-        for dep in &require_deps {
+            let require_deps = ast.require_strings("plugins");
+            for dep in &require_deps {
+                result
+                    .referenced_dependencies
+                    .push(crate::resolve::extract_package_name(dep));
+            }
+
+            let plugin_strings = ast.shallow_strings("plugins");
+            for plugin in &plugin_strings {
+                result
+                    .referenced_dependencies
+                    .push(crate::resolve::extract_package_name(plugin));
+            }
+
+            let presets = ast.shallow_strings("presets");
+            for preset in &presets {
+                result
+                    .referenced_dependencies
+                    .push(crate::resolve::extract_package_name(preset));
+            }
+
             result
-                .referenced_dependencies
-                .push(crate::resolve::extract_package_name(dep));
-        }
-
-        let plugin_strings =
-            config_parser::extract_config_shallow_strings(source, config_path, "plugins");
-        for plugin in &plugin_strings {
-            result
-                .referenced_dependencies
-                .push(crate::resolve::extract_package_name(plugin));
-        }
-
-        let presets = config_parser::extract_config_shallow_strings(source, config_path, "presets");
-        for preset in &presets {
-            result
-                .referenced_dependencies
-                .push(crate::resolve::extract_package_name(preset));
-        }
-
-        result
+        })
+        .unwrap_or_default()
     }
 }
 

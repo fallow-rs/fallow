@@ -15,7 +15,10 @@
 //!   executor path (`./tools/plugin:build`) names in its `executors`,
 //!   `builders`, `generators` or `schematics` field.
 
-use std::path::Path;
+use std::ops::Range;
+use std::path::{Path, PathBuf};
+
+use rustc_hash::FxHashMap;
 
 use super::config_parser;
 use super::{Plugin, PluginResult};
@@ -53,88 +56,69 @@ define_plugin!(
         "@nx/nest",
     ],
     resolve_config(config_path, source, _root) {
-        let file_name = config_path.file_name().and_then(|name| name.to_str());
-        match file_name {
-            Some("nx.json") => return resolve_nx_json(config_path, source, _root),
-            Some("executors.json" | "generators.json") => {
-                let mut result = PluginResult::default();
-                resolve_collection(config_path, source, _root, &mut result);
-                return result;
+        config_parser::with_config_ast(source, config_path, |ast| {
+            let file_name = config_path.file_name().and_then(|name| name.to_str());
+            match file_name {
+                Some("nx.json") => return resolve_nx_json(ast, _root),
+                Some("executors.json" | "generators.json") => {
+                    let mut result = PluginResult::default();
+                    resolve_collection(ast, _root, &mut result);
+                    return result;
+                }
+                _ => {}
             }
-            _ => {}
-        }
 
-        let mut result = PluginResult::default();
+            let mut result = PluginResult::default();
 
-        let executor_strings = config_parser::extract_config_object_nested_strings(
-            source,
-            config_path,
-            &["targets"],
-            &["executor"],
-        );
-        credit_executors(&executor_strings, _root, &mut result);
+            let executor_strings = ast.object_nested_strings(&["targets"], &["executor"]);
+            credit_executors(&executor_strings, &mut LocalCollections::new(ast, _root), &mut result);
 
-        let project_root_rel = config_path
-            .parent()
-            .and_then(|p| p.strip_prefix(_root).ok())
-            .map(|p| p.to_string_lossy().into_owned())
-            .unwrap_or_default();
+            let project_root_rel = config_path
+                .parent()
+                .and_then(|p| p.strip_prefix(_root).ok())
+                .map(|p| p.to_string_lossy().into_owned())
+                .unwrap_or_default();
 
-        for field in &["main", "browser"] {
-            let mains = config_parser::extract_config_object_nested_strings(
-                source,
-                config_path,
-                &["targets"],
-                &["options", field],
-            );
-            for main in &mains {
-                let expanded = expand_nx_tokens(main, &project_root_rel);
+            for field in &["main", "browser"] {
+                let mains = ast.object_nested_strings(&["targets"], &["options", field]);
+                for main in &mains {
+                    let expanded = expand_nx_tokens(main, &project_root_rel);
+                    let path = expanded.trim_start_matches("./");
+                    result.push_entry_pattern(path.to_string());
+                }
+            }
+
+            for field in &["styles", "scripts"] {
+                let entries = ast.object_nested_string_or_array(&["targets"], &["options", field]);
+                for entry in &entries {
+                    let expanded = expand_nx_tokens(entry, &project_root_rel);
+                    let path = expanded.trim_start_matches("./");
+                    result.push_entry_pattern(path.to_string());
+                }
+            }
+
+            let tsconfigs = ast.object_nested_strings(&["targets"], &["options", "tsConfig"]);
+            for tsconfig in &tsconfigs {
+                let expanded = expand_nx_tokens(tsconfig, &project_root_rel);
                 let path = expanded.trim_start_matches("./");
-                result.push_entry_pattern(path.to_string());
+                result.always_used_files.push(path.to_string());
             }
-        }
 
-        for field in &["styles", "scripts"] {
-            let entries = config_parser::extract_config_object_nested_string_or_array(
-                source,
-                config_path,
+            let include_paths = ast.object_nested_string_or_array(
                 &["targets"],
-                &["options", field],
+                &["options", "stylePreprocessorOptions", "includePaths"],
             );
-            for entry in &entries {
+            for entry in &include_paths {
                 let expanded = expand_nx_tokens(entry, &project_root_rel);
-                let path = expanded.trim_start_matches("./");
-                result.push_entry_pattern(path.to_string());
+                let absolute = _root.join(expanded.trim_start_matches("./"));
+                if absolute.is_dir() {
+                    result.scss_include_paths.push(absolute);
+                }
             }
-        }
 
-        let tsconfigs = config_parser::extract_config_object_nested_strings(
-            source,
-            config_path,
-            &["targets"],
-            &["options", "tsConfig"],
-        );
-        for tsconfig in &tsconfigs {
-            let expanded = expand_nx_tokens(tsconfig, &project_root_rel);
-            let path = expanded.trim_start_matches("./");
-            result.always_used_files.push(path.to_string());
-        }
-
-        let include_paths = config_parser::extract_config_object_nested_string_or_array(
-            source,
-            config_path,
-            &["targets"],
-            &["options", "stylePreprocessorOptions", "includePaths"],
-        );
-        for entry in &include_paths {
-            let expanded = expand_nx_tokens(entry, &project_root_rel);
-            let absolute = _root.join(expanded.trim_start_matches("./"));
-            if absolute.is_dir() {
-                result.scss_include_paths.push(absolute);
-            }
-        }
-
-        result
+            result
+        })
+        .unwrap_or_default()
     },
 );
 
@@ -142,45 +126,35 @@ define_plugin!(
 ///
 /// Nx cannot run a target whose plugin, executor, or task runner is missing, so
 /// every package named here is load-bearing.
-fn resolve_nx_json(config_path: &Path, source: &str, root: &Path) -> PluginResult {
+fn resolve_nx_json(ast: &config_parser::ParsedConfigAst<'_, '_>, root: &Path) -> PluginResult {
     let mut result = PluginResult::default();
 
-    let plugins = config_parser::extract_config_shallow_strings_or_object_property(
-        source,
-        config_path,
-        "plugins",
-        "plugin",
-    );
+    let plugins = ast.shallow_strings_or_object_property("plugins", "plugin");
 
-    let executors = config_parser::extract_config_object_nested_strings(
-        source,
-        config_path,
-        &["targetDefaults"],
-        &["executor"],
-    );
+    let executors = ast.object_nested_strings(&["targetDefaults"], &["executor"]);
 
     // Nx also accepts an executor string as a `targetDefaults` key, which sets
     // defaults for every target that runs it. A plain target name has no colon.
-    let executor_keys: Vec<String> =
-        config_parser::extract_config_object_keys(source, config_path, &["targetDefaults"])
-            .into_iter()
-            .filter(|key| key.contains(':'))
-            .collect();
+    let executor_keys: Vec<String> = ast
+        .object_keys(&["targetDefaults"])
+        .into_iter()
+        .filter(|key| key.contains(':'))
+        .collect();
 
-    let runners = config_parser::extract_config_object_nested_strings(
-        source,
-        config_path,
-        &["tasksRunnerOptions"],
-        &["runner"],
-    );
+    let runners = ast.object_nested_strings(&["tasksRunnerOptions"], &["runner"]);
 
+    let mut collections = LocalCollections::new(ast, root);
     for plugin in &plugins {
         match local_reference_path(plugin) {
-            Some(path) => resolve_local_plugin(path, root, &mut result),
+            Some(path) => resolve_local_plugin(path, &mut collections, &mut result),
             None => credit_package(plugin, &mut result),
         }
     }
-    credit_executors(executors.iter().chain(&executor_keys), root, &mut result);
+    credit_executors(
+        executors.iter().chain(&executor_keys),
+        &mut collections,
+        &mut result,
+    );
     for runner in &runners {
         credit_package(runner, &mut result);
     }
@@ -198,15 +172,15 @@ const COLLECTION_MODULE_FIELDS: &[&str] =
 
 /// Make the files of each entry in an `executors.json` or `generators.json`
 /// collection entry points. The paths are relative to the collection file.
-fn resolve_collection(config_path: &Path, source: &str, root: &Path, result: &mut PluginResult) {
+fn resolve_collection(
+    ast: &config_parser::ParsedConfigAst<'_, '_>,
+    root: &Path,
+    result: &mut PluginResult,
+) {
+    let config_path = ast.path;
     for key in COLLECTION_KEYS {
         for field in COLLECTION_MODULE_FIELDS {
-            let modules = config_parser::extract_config_object_nested_strings(
-                source,
-                config_path,
-                &[key],
-                &[field],
-            );
+            let modules = ast.object_nested_strings(&[key], &[field]);
             for module in &modules {
                 // `./src/executor#buildExecutor` names an export of the module.
                 let module = module.split('#').next().unwrap_or_default();
@@ -216,12 +190,7 @@ fn resolve_collection(config_path: &Path, source: &str, root: &Path, result: &mu
                 }
             }
         }
-        let schemas = config_parser::extract_config_object_nested_strings(
-            source,
-            config_path,
-            &[key],
-            &["schema"],
-        );
+        let schemas = ast.object_nested_strings(&[key], &["schema"]);
         for schema in &schemas {
             if let Some(path) = config_parser::normalize_config_path(schema, config_path, root) {
                 result.always_used_files.push(path);
@@ -234,14 +203,14 @@ fn resolve_collection(config_path: &Path, source: &str, root: &Path, result: &mu
 /// collections of the local plugin for `./<path>:<name>`.
 fn credit_executors<'a>(
     executors: impl IntoIterator<Item = &'a String>,
-    root: &Path,
+    collections: &mut LocalCollections<'_, '_>,
     result: &mut PluginResult,
 ) {
     for executor in executors {
         match local_reference_path(executor) {
             Some(path) => {
                 let plugin_dir = path.split(':').next().unwrap_or_default();
-                resolve_local_manifest(plugin_dir, root, false, result);
+                resolve_local_manifest(plugin_dir, collections, false, result);
             }
             None => credit_package(executor, result),
         }
@@ -256,18 +225,28 @@ fn credit_package(reference: &str, result: &mut PluginResult) {
 
 /// Make a local `nx.json` plugin an entry point. The path names a module file,
 /// or a directory with an index file or a `package.json`.
-fn resolve_local_plugin(path: &str, root: &Path, result: &mut PluginResult) {
-    let Some(relative) = workspace_relative(path, root) else {
+fn resolve_local_plugin(
+    path: &str,
+    collections: &mut LocalCollections<'_, '_>,
+    result: &mut PluginResult,
+) {
+    let Some(relative) = workspace_relative(path, collections.root) else {
         return;
     };
     push_module_path(relative.clone(), result);
-    resolve_local_manifest(&relative, root, true, result);
+    resolve_local_manifest(&relative, collections, true, result);
 }
 
 /// Read the `package.json` in the local plugin directory `path` and credit the
 /// collections that it names. With `include_main`, its `main` file is an entry
 /// point too.
-fn resolve_local_manifest(path: &str, root: &Path, include_main: bool, result: &mut PluginResult) {
+fn resolve_local_manifest(
+    path: &str,
+    collections: &mut LocalCollections<'_, '_>,
+    include_main: bool,
+    result: &mut PluginResult,
+) {
+    let root = collections.root;
     let Some(relative) = workspace_relative(path, root) else {
         return;
     };
@@ -297,15 +276,56 @@ fn resolve_local_manifest(path: &str, root: &Path, include_main: bool, result: &
         else {
             continue;
         };
-        let collection_path = root.join(collection);
-        if !config_parser::is_inside_root(&collection_path, root) {
-            continue;
+        collections.credit(root.join(collection), result);
+    }
+}
+
+/// Several targets can name the same collection. Repeat its entries in
+/// reference order without a second parse.
+struct LocalCollections<'p, 'a> {
+    config: &'p config_parser::ParsedConfigAst<'p, 'a>,
+    root: &'p Path,
+    ranges: FxHashMap<PathBuf, (Range<usize>, Range<usize>)>,
+}
+
+impl<'p, 'a> LocalCollections<'p, 'a> {
+    fn new(config: &'p config_parser::ParsedConfigAst<'p, 'a>, root: &'p Path) -> Self {
+        Self {
+            config,
+            root,
+            ranges: FxHashMap::default(),
         }
-        if let Some(source) =
-            crate::discover::project_read::read_project_file(root, &collection_path)
-        {
-            resolve_collection(&collection_path, &source, root, result);
+    }
+
+    fn credit(&mut self, path: PathBuf, result: &mut PluginResult) {
+        if let Some((entries, schemas)) = self.ranges.get(&path) {
+            result.entry_patterns.extend_from_within(entries.clone());
+            result.always_used_files.extend_from_within(schemas.clone());
+            return;
         }
+        let root = self.root;
+        if !config_parser::is_inside_root(&path, root) {
+            return;
+        }
+        let Some(source) = crate::discover::project_read::read_project_file(root, &path) else {
+            return;
+        };
+        let entries = result.entry_patterns.len();
+        let schemas = result.always_used_files.len();
+        if path == root.join(self.config.path) && source == self.config.source {
+            resolve_collection(self.config, root, result);
+        } else {
+            config_parser::with_config_ast(&source, &path, |ast| {
+                resolve_collection(ast, root, result);
+            });
+        }
+        self.ranges.insert(
+            path,
+            (
+                entries..result.entry_patterns.len(),
+                schemas..result.always_used_files.len(),
+            ),
+        );
     }
 }
 

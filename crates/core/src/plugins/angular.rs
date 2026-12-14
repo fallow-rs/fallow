@@ -71,91 +71,80 @@ define_plugin!(
         "@angular/platform-browser-dynamic",
     ],
     resolve_config(config_path, source, _root) {
-        let mut result = PluginResult::default();
-
         if is_ng_package_config(config_path) {
+            let mut result = PluginResult::default();
             for entry in resolve_ng_package_entries(config_path, source, _root) {
                 result.push_entry_pattern(entry);
             }
             return result;
         }
 
-        let styles = config_parser::extract_config_object_nested_string_or_array(
-            source,
-            config_path,
-            &["projects"],
-            &["architect", "build", "options", "styles"],
-        );
-        for style in &styles {
-            let path = style.trim_start_matches("./");
-            result.push_entry_pattern(path.to_string());
-        }
-
-        let scripts = config_parser::extract_config_object_nested_string_or_array(
-            source,
-            config_path,
-            &["projects"],
-            &["architect", "build", "options", "scripts"],
-        );
-        for script in &scripts {
-            let path = script.trim_start_matches("./");
-            result.push_entry_pattern(path.to_string());
-        }
-
-        for field in &["main", "browser"] {
-            let mains = config_parser::extract_config_object_nested_strings(
-                source,
-                config_path,
+        config_parser::with_config_ast(source, config_path, |ast| {
+            let mut result = PluginResult::default();
+            let styles = ast.object_nested_string_or_array(
                 &["projects"],
-                &["architect", "build", "options", field],
+                &["architect", "build", "options", "styles"],
             );
-            for main in &mains {
+            for style in &styles {
+                let path = style.trim_start_matches("./");
+                result.push_entry_pattern(path.to_string());
+            }
+
+            let scripts = ast.object_nested_string_or_array(
+                &["projects"],
+                &["architect", "build", "options", "scripts"],
+            );
+            for script in &scripts {
+                let path = script.trim_start_matches("./");
+                result.push_entry_pattern(path.to_string());
+            }
+
+            for field in &["main", "browser"] {
+                let mains = ast.object_nested_strings(
+                    &["projects"],
+                    &["architect", "build", "options", field],
+                );
+                for main in &mains {
+                    let path = main.trim_start_matches("./");
+                    result.push_entry_pattern(path.to_string());
+                }
+            }
+
+            let polyfills = ast.object_nested_string_or_array(
+                &["projects"],
+                &["architect", "build", "options", "polyfills"],
+            );
+            for polyfill in &polyfills {
+                let trimmed = polyfill.trim_start_matches("./");
+                if trimmed.contains('/') {
+                    result.push_entry_pattern(trimmed.to_string());
+                }
+            }
+
+            let test_mains =
+                ast.object_nested_strings(&["projects"], &["architect", "test", "options", "main"]);
+            for main in &test_mains {
                 let path = main.trim_start_matches("./");
                 result.push_entry_pattern(path.to_string());
             }
-        }
 
-        let polyfills = config_parser::extract_config_object_nested_string_or_array(
-            source,
-            config_path,
-            &["projects"],
-            &["architect", "build", "options", "polyfills"],
-        );
-        for polyfill in &polyfills {
-            let trimmed = polyfill.trim_start_matches("./");
-            if trimmed.contains('/') {
-                result.push_entry_pattern(trimmed.to_string());
-            }
-        }
+            let include_paths = ast.object_nested_string_or_array(
+                &["projects"],
+                &[
+                    "architect",
+                    "build",
+                    "options",
+                    "stylePreprocessorOptions",
+                    "includePaths",
+                ],
+            );
+            result
+                .scss_include_paths
+                .extend(resolve_scss_include_paths(&include_paths, _root));
 
-        let test_mains = config_parser::extract_config_object_nested_strings(
-            source,
-            config_path,
-            &["projects"],
-            &["architect", "test", "options", "main"],
-        );
-        for main in &test_mains {
-            let path = main.trim_start_matches("./");
-            result.push_entry_pattern(path.to_string());
-        }
-
-        let include_paths = config_parser::extract_config_object_nested_string_or_array(
-            source,
-            config_path,
-            &["projects"],
-            &[
-                "architect",
-                "build",
-                "options",
-                "stylePreprocessorOptions",
-                "includePaths",
-            ],
-        );
-        result
-            .scss_include_paths
-            .extend(resolve_scss_include_paths(&include_paths, _root));
-
-        result
+            result
+        })
+        .unwrap_or_default()
     },
 );
 
@@ -237,10 +226,11 @@ fn resolve_ng_package_entry_from_source(
     source: &str,
     root: &Path,
 ) -> Option<String> {
-    let entry_file =
-        config_parser::extract_config_string(source, config_path, &["lib", "entryFile"])
-            .filter(|value| !value.trim().is_empty())
-            .unwrap_or_else(|| NG_PACKAGE_DEFAULT_ENTRY_FILE.to_string());
+    let entry_file = config_parser::with_config_or_empty(source, config_path, |ast| {
+        ast.string(&["lib", "entryFile"])
+    })
+    .filter(|value| !value.trim().is_empty())
+    .unwrap_or_else(|| NG_PACKAGE_DEFAULT_ENTRY_FILE.to_string());
 
     config_parser::normalize_config_path(&entry_file, config_path, root)
 }

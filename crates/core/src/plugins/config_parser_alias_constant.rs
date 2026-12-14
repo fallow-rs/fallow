@@ -11,7 +11,7 @@ use super::{
 /// Convert an alias object or `{ find, replacement }` array to alias tuples.
 ///
 /// Each tuple carries a `replacement_is_bare_string_literal` flag. See
-/// [`extract_config_aliases_kinded`](super::extract_config_aliases_kinded).
+/// [`super::ParsedConfigAst::aliases_kinded`].
 pub(super) fn expression_to_alias_pairs_kinded(
     expr: &Expression,
     scope: PathScope<'_>,

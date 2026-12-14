@@ -20,6 +20,168 @@ impl ParsedConfigAst<'_, '_> {
         .unwrap_or_default()
     }
 
+    pub(crate) fn imports_and_requires(&self) -> Vec<String> {
+        self.read(|program| {
+            let mut sources = Vec::new();
+            for stmt in &program.body {
+                match stmt {
+                    Statement::ImportDeclaration(decl) => {
+                        sources.push(decl.source.value.text().into_owned());
+                    }
+                    Statement::ExpressionStatement(expr) => {
+                        if let Expression::CallExpression(call) = &expr.expression
+                            && is_require_call(call)
+                            && let Some(s) = get_require_source(call)
+                        {
+                            sources.push(s);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            Some(sources)
+        })
+        .unwrap_or_default()
+    }
+
+    pub(crate) fn command(&self, prop_path: &[&str]) -> Option<String> {
+        self.read(|program| read_last_config(program, prop_path, get_nested_command_from_object))
+    }
+
+    pub(crate) fn shallow_strings_or_object_property(
+        &self,
+        key: &str,
+        object_property: &str,
+    ) -> Vec<String> {
+        self.read(|program| {
+            read_each_config(program, |obj| {
+                let prop = find_property(obj, key)?;
+                Some(collect_shallow_string_or_object_property_values(
+                    &prop.value,
+                    object_property,
+                ))
+            })
+        })
+        .unwrap_or_default()
+    }
+
+    pub(crate) fn object_nested_string_or_array(
+        &self,
+        object_path: &[&str],
+        inner_path: &[&str],
+    ) -> Vec<String> {
+        self.object_nested(object_path, |value_obj| {
+            get_nested_string_or_array(value_obj, inner_path, PathScope::Bare)
+        })
+    }
+
+    pub(crate) fn object_nested_strings(
+        &self,
+        object_path: &[&str],
+        inner_path: &[&str],
+    ) -> Vec<String> {
+        self.object_nested(object_path, |value_obj| {
+            get_nested_string_from_object(value_obj, inner_path).map(|s| vec![s])
+        })
+    }
+
+    /// Shared helper for object-nested extraction.
+    fn object_nested(
+        &self,
+        object_path: &[&str],
+        extract_fn: impl Fn(&ObjectExpression<'_>) -> Option<Vec<String>>,
+    ) -> Vec<String> {
+        self.read(|program| {
+            read_each_config(program, |obj| {
+                let obj_expr = get_nested_expression(obj, object_path)?;
+                let Expression::ObjectExpression(target_obj) = obj_expr else {
+                    return None;
+                };
+                let mut results = Vec::new();
+                for prop in &target_obj.properties {
+                    if let ObjectPropertyKind::ObjectProperty(p) = prop
+                        && let Expression::ObjectExpression(value_obj) = &p.value
+                        && let Some(values) = extract_fn(value_obj)
+                    {
+                        results.extend(values);
+                    }
+                }
+                if results.is_empty() {
+                    None
+                } else {
+                    Some(results)
+                }
+            })
+        })
+        .unwrap_or_default()
+    }
+
+    pub(crate) fn require_strings(&self, key: &str) -> Vec<String> {
+        self.read(|program| {
+            read_each_config(program, |obj| {
+                let prop = find_property(obj, key)?;
+                Some(collect_require_sources(&prop.value))
+            })
+        })
+        .unwrap_or_default()
+    }
+
+    pub(crate) fn array_object_command_pairs(
+        &self,
+        array_path: &[&str],
+        primary_key: &str,
+        secondary_key: &str,
+    ) -> Vec<(String, Option<String>)> {
+        self.read(|program| {
+            read_each_config(program, |obj| {
+                let array_expr = get_nested_expression(obj, array_path)?;
+                let Expression::ArrayExpression(arr) = array_expr else {
+                    return None;
+                };
+
+                let mut results = Vec::new();
+                for element in &arr.elements {
+                    let Some(Expression::ObjectExpression(item)) = element.as_expression() else {
+                        continue;
+                    };
+                    let Some(primary) = find_property(item, primary_key)
+                        .and_then(|prop| expression_to_command(&prop.value))
+                    else {
+                        continue;
+                    };
+                    let secondary = find_property(item, secondary_key)
+                        .and_then(|prop| expression_to_path_string(&prop.value));
+                    results.push((primary, secondary));
+                }
+
+                (!results.is_empty()).then_some(results)
+            })
+        })
+        .unwrap_or_default()
+    }
+
+    pub(crate) fn lazy_imports_in_array(&self, prop_path: &[&str]) -> Vec<String> {
+        self.read(|program| {
+            read_each_config(program, |obj| {
+                let array_expr = get_nested_expression(obj, prop_path)?;
+                let Expression::ArrayExpression(arr) = array_expr else {
+                    return None;
+                };
+                let mut specs = Vec::new();
+                for element in &arr.elements {
+                    let Some(expr) = element.as_expression() else {
+                        continue;
+                    };
+                    if let Some(spec) = lazy_import_specifier(expr) {
+                        specs.push(spec);
+                    }
+                }
+                (!specs.is_empty()).then_some(specs)
+            })
+        })
+        .unwrap_or_default()
+    }
+
     pub(crate) fn string_array(&self, prop_path: &[&str]) -> Vec<String> {
         self.read(|program| {
             read_each_config(program, |obj| {
@@ -346,8 +508,12 @@ impl ParsedConfigAst<'_, '_> {
 mod tests {
     use super::super::PARSE_COUNT;
     use crate::plugins::{
-        Plugin, PluginResult, docusaurus::DocusaurusPlugin, eslint::EslintPlugin, jest::JestPlugin,
-        nextjs::NextJsPlugin, nuxt::NuxtPlugin, storybook::StorybookPlugin,
+        Plugin, PluginResult, adonis::AdonisPlugin, angular::AngularPlugin, babel::BabelPlugin,
+        docusaurus::DocusaurusPlugin, electron::ElectronPlugin, eslint::EslintPlugin,
+        jasmine::JasminePlugin, jest::JestPlugin, nextjs::NextJsPlugin, nuxt::NuxtPlugin,
+        nx::NxPlugin, oxlint::OxlintPlugin, playwright::PlaywrightPlugin, postcss::PostCssPlugin,
+        serverless_framework::ServerlessFrameworkPlugin, storybook::StorybookPlugin,
+        stryker::StrykerPlugin, sveltekit::SvelteKitPlugin, tailwind::TailwindPlugin,
         tanstack_router::TanstackRouterPlugin, vite::VitePlugin, vitest::VitestPlugin,
         webpack::WebpackPlugin,
     };
@@ -413,12 +579,33 @@ mod tests {
 
     fn resolve_once(plugin: &dyn Plugin, name: &str, source: &str) -> PluginResult {
         let project = tempfile::tempdir().expect("project");
-        let root = project.path();
-        let count = PARSE_COUNT.with(std::sync::Arc::clone);
-        count.store(0, Ordering::Relaxed);
-        let result = plugin.resolve_config(&root.join(name), source, root);
-        assert_eq!(count.load(Ordering::Relaxed), 1, "{name}");
-        result
+        resolve_with_count(plugin, project.path(), name, source, 1)
+    }
+
+    fn resolve_with_count(
+        plugin: &dyn Plugin,
+        root: &std::path::Path,
+        name: &str,
+        source: &str,
+        expected: usize,
+    ) -> PluginResult {
+        // Keep the small fixture parses on one thread so the counter also sees nested files.
+        const STACK: usize = 2 * 1024 * 1024;
+        std::thread::scope(|scope| {
+            std::thread::Builder::new()
+                .stack_size(STACK)
+                .spawn_scoped(scope, || {
+                    fallow_extract::register_thread_stack(STACK);
+                    let count = PARSE_COUNT.with(std::sync::Arc::clone);
+                    count.store(0, Ordering::Relaxed);
+                    let result = plugin.resolve_config(&root.join(name), source, root);
+                    assert_eq!(count.load(Ordering::Relaxed), expected, "{name}");
+                    result
+                })
+                .unwrap()
+                .join()
+                .unwrap()
+        })
     }
 
     #[test]
@@ -544,5 +731,225 @@ mod tests {
         );
         assert_eq!(result.entry_patterns, ["src/*.stories.ts"]);
         assert_eq!(result.static_dir_mappings[0].1, "/images");
+    }
+
+    #[test]
+    fn workspace_configs_read_entries_and_dependencies_once() {
+        let project = resolve_once(
+            &NxPlugin,
+            "project.json",
+            r#"{
+            "targets":{"build":{"executor":"@nx/vite:build","options":{"main":"src/main.ts"}}}
+        }"#,
+        );
+        assert_eq!(project.entry_patterns, ["src/main.ts"]);
+        assert_eq!(project.referenced_dependencies, ["@nx/vite"]);
+
+        let workspace = resolve_once(
+            &NxPlugin,
+            "nx.json",
+            r#"{
+            "plugins":[{"plugin":"@nx/js"}],"targetDefaults":{"@nx/vite:build":{}}
+        }"#,
+        );
+        assert_eq!(workspace.referenced_dependencies, ["@nx/js", "@nx/vite"]);
+
+        let collection = resolve_once(
+            &NxPlugin,
+            "executors.json",
+            r#"{
+            "executors":{"build":{"implementation":"./build.ts#run","schema":"./schema.json"}}
+        }"#,
+        );
+        assert_eq!(collection.entry_patterns, ["build.ts"]);
+        assert_eq!(collection.always_used_files, ["schema.json"]);
+
+        let angular = resolve_once(
+            &AngularPlugin,
+            "angular.json",
+            r#"{
+            "projects":{"app":{"architect":{"build":{"options":{
+                "styles":[{"input":"./style.css"}],"browser":"./main.ts"
+            }}}}}
+        }"#,
+        );
+        assert_eq!(angular.entry_patterns, ["style.css", "main.ts"]);
+    }
+
+    #[test]
+    fn nx_repeats_entries_without_another_collection_parse() {
+        let project = tempfile::tempdir().expect("project");
+        let root = project.path();
+        let tools = root.join("tools");
+        std::fs::create_dir(&tools).unwrap();
+        std::fs::write(
+            tools.join("package.json"),
+            r#"{"executors":"./tasks.json"}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            tools.join("tasks.json"),
+            r#"{
+            "executors":{"build":{"implementation":"./build.ts","schema":"./schema.json"}}
+        }"#,
+        )
+        .unwrap();
+        let result = resolve_with_count(
+            &NxPlugin,
+            root,
+            "project.json",
+            r#"{
+            "targets":{"a":{"executor":"./tools:build"},"b":{"executor":"./tools:build"}}
+        }"#,
+            2,
+        );
+        assert_eq!(result.entry_patterns, ["tools/build.ts", "tools/build.ts"]);
+        assert_eq!(
+            result.always_used_files,
+            ["tools/schema.json", "tools/schema.json"]
+        );
+    }
+
+    #[test]
+    fn oxlint_reads_each_file_in_a_preset_cycle_once() {
+        let project = tempfile::tempdir().expect("project");
+        let root = project.path();
+        let path = root.join("oxlint.config.ts");
+        let source = "import base from './base.ts'; export default { extends: [base], jsPlugins: ['primary'] };";
+        std::fs::write(&path, source).unwrap();
+        std::fs::write(
+            root.join("base.ts"),
+            "import root from './oxlint.config.ts'; export default { extends: [root], jsPlugins: ['preset'] };",
+        ).unwrap();
+        let result = resolve_with_count(&OxlintPlugin, root, "oxlint.config.ts", source, 2);
+        assert!(result.referenced_dependencies.ends_with(&[
+            "primary".to_owned(),
+            "preset".to_owned(),
+            "primary".to_owned()
+        ]));
+    }
+
+    #[test]
+    fn adonis_reads_each_rc_format_once() {
+        let legacy = resolve_once(
+            &AdonisPlugin,
+            ".adonisrc.json",
+            r#"{
+            "providers":[{"file":"@adonisjs/lucid"}],"types":["./env.ts"]
+        }"#,
+        );
+        assert_eq!(legacy.referenced_dependencies, ["@adonisjs/lucid"]);
+        assert_eq!(legacy.always_used_files, ["env.ts"]);
+
+        let modern = resolve_once(
+            &AdonisPlugin,
+            "adonisrc.ts",
+            r"
+            export default defineConfig({ providers: [() => import('@adonisjs/lucid')],
+                hooks: { onBuildStarting: [() => import('@adonisjs/vite/build_hook')] } });
+        ",
+        );
+        assert_eq!(
+            modern.referenced_dependencies,
+            ["@adonisjs/lucid", "@adonisjs/vite"]
+        );
+    }
+
+    #[test]
+    fn test_runners_read_commands_and_modules_once() {
+        let playwright = resolve_once(
+            &PlaywrightPlugin,
+            "playwright.config.ts",
+            r"
+            export default defineConfig({ reporter: [['custom-reporter']], testDir: './tests',
+                webServer: [{ command: 'node server.js', cwd: './app' }] });
+        ",
+        );
+        assert_eq!(playwright.referenced_dependencies, ["custom-reporter"]);
+        assert!(
+            playwright
+                .setup_files
+                .iter()
+                .any(|file| file.ends_with("app/server.js"))
+        );
+
+        let jasmine = resolve_once(
+            &JasminePlugin,
+            "spec/support/jasmine.jsonc",
+            r#"{"requires":["helpers"],"loader":"loader"} // config"#,
+        );
+        assert_eq!(jasmine.referenced_dependencies, ["helpers", "loader"]);
+
+        let stryker = resolve_once(
+            &StrykerPlugin,
+            "stryker.conf.cjs",
+            "require('setup'); module.exports = { testRunner: 'mocha' };",
+        );
+        assert_eq!(
+            stryker.referenced_dependencies,
+            ["setup", "@stryker-mutator/mocha-runner"]
+        );
+    }
+
+    #[test]
+    fn build_tools_read_imports_and_plugin_options_once() {
+        let cases: &[(&dyn Plugin, &str, &str, &[&str])] = &[
+            (
+                &TailwindPlugin,
+                "tailwind.config.cjs",
+                "module.exports = { plugins: [require('forms')], presets: ['theme'] };",
+                &["forms", "theme"],
+            ),
+            (
+                &PostCssPlugin,
+                "postcss.config.js",
+                "import helper from 'helper'; export default { plugins: { autoprefixer: {} } };",
+                &["helper", "autoprefixer"],
+            ),
+            (
+                &SvelteKitPlugin,
+                "svelte.config.js",
+                "import adapter from 'adapter'; export default { preprocess: require('preprocess') };",
+                &["adapter", "preprocess"],
+            ),
+            (
+                &BabelPlugin,
+                ".babelrc",
+                r#"{"presets":["@babel/env"],"plugins":["@babel/transform-runtime"]}"#,
+                &["@babel/preset-env", "@babel/plugin-transform-runtime"],
+            ),
+            (
+                &OxlintPlugin,
+                "oxlint.config.mts",
+                "import base from 'base'; export default { jsPlugins: ['plugin'] };",
+                &["base", "plugin"],
+            ),
+            (
+                &ServerlessFrameworkPlugin,
+                "serverless.ts",
+                "import tool from 'tool'; export default { plugins: ['plugin'], build: { esbuild: {} } };",
+                &["tool", "plugin", "esbuild"],
+            ),
+        ];
+        for &(plugin, name, source, expected) in cases {
+            assert_eq!(
+                resolve_once(plugin, name, source).referenced_dependencies,
+                expected,
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn electron_reads_node_and_renderer_sections_once() {
+        let result = resolve_once(
+            &ElectronPlugin,
+            "electron.vite.config.ts",
+            r"
+            const input = './app.ts';
+            export default defineConfig({ main: { build: { rollupOptions: { input } } }, renderer: {} });
+        ",
+        );
+        assert_eq!(result.entry_patterns, ["app.ts", "src/renderer/index.html"]);
     }
 }

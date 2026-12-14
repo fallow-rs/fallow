@@ -59,39 +59,39 @@ impl Plugin for PostCssPlugin {
     }
 
     fn resolve_config(&self, config_path: &Path, source: &str, _root: &Path) -> PluginResult {
-        let mut result = PluginResult::default();
+        config_parser::with_config_ast(source, config_path, |ast| {
+            let mut result = PluginResult::default();
 
-        let imports = config_parser::extract_imports(source, config_path);
-        for imp in &imports {
-            let dep = crate::resolve::extract_package_name(imp);
-            result.referenced_dependencies.push(dep);
-        }
+            let imports = ast.imports();
+            for imp in &imports {
+                let dep = crate::resolve::extract_package_name(imp);
+                result.referenced_dependencies.push(dep);
+            }
 
-        let plugin_keys =
-            config_parser::extract_config_object_keys(source, config_path, &["plugins"]);
-        for key in &plugin_keys {
+            let plugin_keys = ast.object_keys(&["plugins"]);
+            for key in &plugin_keys {
+                result
+                    .referenced_dependencies
+                    .push(crate::resolve::extract_package_name(key));
+            }
+
+            let require_deps = ast.require_strings("plugins");
+            for dep in &require_deps {
+                result
+                    .referenced_dependencies
+                    .push(crate::resolve::extract_package_name(dep));
+            }
+
+            let plugin_strings = ast.shallow_strings("plugins");
+            for plugin in &plugin_strings {
+                result
+                    .referenced_dependencies
+                    .push(crate::resolve::extract_package_name(plugin));
+            }
+
             result
-                .referenced_dependencies
-                .push(crate::resolve::extract_package_name(key));
-        }
-
-        let require_deps =
-            config_parser::extract_config_require_strings(source, config_path, "plugins");
-        for dep in &require_deps {
-            result
-                .referenced_dependencies
-                .push(crate::resolve::extract_package_name(dep));
-        }
-
-        let plugin_strings =
-            config_parser::extract_config_shallow_strings(source, config_path, "plugins");
-        for plugin in &plugin_strings {
-            result
-                .referenced_dependencies
-                .push(crate::resolve::extract_package_name(plugin));
-        }
-
-        result
+        })
+        .unwrap_or_default()
     }
 }
 

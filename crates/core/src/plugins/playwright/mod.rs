@@ -113,58 +113,60 @@ impl Plugin for PlaywrightPlugin {
     }
 
     fn resolve_config(&self, config_path: &Path, source: &str, root: &Path) -> PluginResult {
-        let mut result = PluginResult::default();
+        config_parser::with_config_or_empty(source, config_path, |ast| {
+            let mut result = PluginResult::default();
 
-        let config_dir = config_path
-            .parent()
-            .filter(|parent| parent.is_absolute())
-            .unwrap_or(root);
+            let config_dir = config_path
+                .parent()
+                .filter(|parent| parent.is_absolute())
+                .unwrap_or(root);
 
-        let imports = config_parser::extract_imports(source, config_path);
-        for imp in &imports {
-            let dep = crate::resolve::extract_package_name(imp);
-            result.referenced_dependencies.push(dep);
-        }
-
-        for key in ["globalSetup", "globalTeardown"] {
-            for file in branch_strings(source, config_path, key) {
-                add_loaded_module(&mut result, &file, root, config_dir);
+            let imports = ast.imports();
+            for imp in &imports {
+                let dep = crate::resolve::extract_package_name(imp);
+                result.referenced_dependencies.push(dep);
             }
-        }
 
-        add_reporters(&mut result, source, config_path, root, config_dir);
-
-        let web_server = collect_web_server(source, config_path, root, config_dir);
-        result
-            .referenced_dependencies
-            .extend(web_server.referenced_dependencies);
-        result.setup_files.extend(web_server.setup_files);
-        result.web_server_app_dirs.extend(web_server.app_dirs);
-
-        // Every config states its full set of test entries, so that two
-        // configs in one project keep the entries of both. A config without
-        // static test locations restates the defaults.
-        match test_entry_patterns(source, config_path, root, config_dir) {
-            Some(entries) => {
-                result.extend_entry_patterns(TEST_FILE_NAME_PATTERNS.iter().copied());
-                result.entry_patterns.extend(entries.patterns);
-                if entries.untranslated_regex {
-                    result
-                        .config_diagnostics
-                        .push(super::PluginConfigDiagnostic::unreadable(
-                            config_path,
-                            "playwright",
-                            "testMatch",
-                            "regex-not-translated",
-                        ));
+            for key in ["globalSetup", "globalTeardown"] {
+                for file in branch_strings(ast, key) {
+                    add_loaded_module(&mut result, &file, root, config_dir);
                 }
             }
-            None => result.extend_entry_patterns(DEFAULT_TEST_ENTRY_PATTERNS.iter().copied()),
-        }
-        result.replace_entry_patterns = true;
-        result.accumulate_config_entry_patterns = true;
 
-        result
+            add_reporters(&mut result, ast, root, config_dir);
+
+            let web_server = collect_web_server(ast, root, config_dir);
+            result
+                .referenced_dependencies
+                .extend(web_server.referenced_dependencies);
+            result.setup_files.extend(web_server.setup_files);
+            result.web_server_app_dirs.extend(web_server.app_dirs);
+
+            // Every config states its full set of test entries, so that two
+            // configs in one project keep the entries of both. A config without
+            // static test locations restates the defaults.
+            match test_entry_patterns(ast, root, config_dir) {
+                Some(entries) => {
+                    result.extend_entry_patterns(TEST_FILE_NAME_PATTERNS.iter().copied());
+                    result.entry_patterns.extend(entries.patterns);
+                    if entries.untranslated_regex {
+                        result
+                            .config_diagnostics
+                            .push(super::PluginConfigDiagnostic::unreadable(
+                                config_path,
+                                "playwright",
+                                "testMatch",
+                                "regex-not-translated",
+                            ));
+                    }
+                }
+                None => result.extend_entry_patterns(DEFAULT_TEST_ENTRY_PATTERNS.iter().copied()),
+            }
+            result.replace_entry_patterns = true;
+            result.accumulate_config_entry_patterns = true;
+
+            result
+        })
     }
 }
 
@@ -191,12 +193,11 @@ fn is_reporter_path(reporter: &str) -> bool {
 /// other name that is not a built-in reporter is a package.
 fn add_reporters(
     result: &mut PluginResult,
-    source: &str,
-    config_path: &Path,
+    ast: &config_parser::ParsedConfigAst<'_, '_>,
     root: &Path,
     config_dir: &Path,
 ) {
-    for reporter in branch_strings(source, config_path, "reporter") {
+    for reporter in branch_strings(ast, "reporter") {
         if BUILTIN_REPORTERS.contains(&reporter.as_str()) {
             continue;
         }
@@ -215,8 +216,8 @@ fn add_reporters(
 /// branch of `a ? x : y` and the operands of `a || x` and `a ?? x`, because
 /// a config can pick a reporter or a setup file by environment. A branch
 /// without a static string, such as `undefined`, adds nothing.
-fn branch_strings(source: &str, config_path: &Path, key: &str) -> Vec<String> {
-    config_parser::extract_from_source(source, config_path, |program| {
+fn branch_strings(ast: &config_parser::ParsedConfigAst<'_, '_>, key: &str) -> Vec<String> {
+    ast.read(|program| {
         let mut values = Vec::new();
         for object in config_parser::find_config_objects(program) {
             if let Some(prop) = config_parser::find_property(object, key) {
@@ -373,12 +374,11 @@ struct TestEntries {
 /// scopes add the conventional test directories while preserving entry
 /// patterns from known scopes.
 fn test_entry_patterns(
-    source: &str,
-    config_path: &Path,
+    ast: &config_parser::ParsedConfigAst<'_, '_>,
     root: &Path,
     config_dir: &Path,
 ) -> Option<TestEntries> {
-    let scopes = config_parser::extract_from_source(source, config_path, |program| {
+    let scopes = ast.read(|program| {
         if let Some(arguments) = config_parser::find_config_merge_arguments(program) {
             return Some(config_test_scopes(
                 scope_from(
@@ -476,7 +476,8 @@ fn test_entry_patterns(
         // only in some runs, so a `testIgnore` with a spread excludes nothing.
         let ignored: Vec<String> = match &scope.ignore {
             ScopeValue::Static(ignore)
-                if !source
+                if !ast
+                    .source
                     .get(ignore.span.start as usize..ignore.span.end as usize)
                     .is_none_or(|text| text.contains("...")) =>
             {
@@ -1013,27 +1014,18 @@ fn test_dir_prefix(test_dir: &str, root: &Path, config_dir: &Path) -> Option<Str
 /// The directories of the apps that the commands start below `config_dir`
 /// go to `app_dirs` (see [`super::web_server_app`]).
 fn collect_web_server(
-    source: &str,
-    config_path: &Path,
+    ast: &config_parser::ParsedConfigAst<'_, '_>,
     root: &Path,
     config_dir: &Path,
 ) -> WebServer {
     let mut commands: Vec<(String, Option<String>)> = Vec::new();
 
-    if let Some(command) =
-        config_parser::extract_config_command(source, config_path, &["webServer", "command"])
-    {
-        let cwd = config_parser::extract_config_string(source, config_path, &["webServer", "cwd"]);
+    if let Some(command) = ast.command(&["webServer", "command"]) {
+        let cwd = ast.string(&["webServer", "cwd"]);
         commands.push((command, cwd));
     }
 
-    commands.extend(config_parser::extract_config_array_object_command_pairs(
-        source,
-        config_path,
-        &["webServer"],
-        "command",
-        "cwd",
-    ));
+    commands.extend(ast.array_object_command_pairs(&["webServer"], "command", "cwd"));
 
     let mut referenced_dependencies = Vec::new();
     let mut setup_files = Vec::new();
