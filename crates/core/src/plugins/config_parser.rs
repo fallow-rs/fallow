@@ -478,7 +478,9 @@ impl<'a> ParsedConfigAst<'_, 'a> {
             const_inline::clear_changed_names();
             result
         };
-        fallow_extract::parse_bounded(input, carry_project_root(|| run(true)))
+        // A bounded parse can run on a worker. Keep the config path on its warnings.
+        let trace = crate::trace_context::TraceContext::current();
+        fallow_extract::parse_bounded(input, carry_project_root(|| trace.run(|| run(true))))
             .unwrap_or_else(|| run(false))
     }
 
