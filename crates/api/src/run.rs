@@ -11,7 +11,7 @@ use std::path::PathBuf;
 
 pub use fallow_config::{CommandKind, EnvSnapshot, EnvVar, HostInputs, SelectionInput, Surface};
 pub use fallow_engine::resolved_run::{
-    AnalysisSlot, ResolveError, ResolvedRun, Runnable, resolve_run,
+    AnalysisSlot, ResolveError, ResolvedRun, Runnable, SessionAdjustments, resolve_run,
 };
 #[cfg(feature = "testing")]
 pub use fallow_engine::resolved_run::{parity, testing};
@@ -526,21 +526,6 @@ pub(crate) fn runnable(
         )
         .with_code("FALLOW_INTERNAL_ERROR")),
     }
-}
-
-/// A session of `runnable` with the rule settings of one runner.
-///
-/// # Errors
-///
-/// Returns `FALLOW_INTERNAL_ERROR` when `adjust` changes a decided field of
-/// the run: the runners write rule settings only.
-pub(crate) fn open_session_adjusted(
-    runnable: &Runnable<'_>,
-    adjust: impl FnOnce(&mut fallow_config::ResolvedConfig),
-) -> ProgrammaticResult<fallow_engine::session::AnalysisSession> {
-    runnable.open_session_adjusted(adjust).map_err(|err| {
-        ProgrammaticError::new(err.to_string(), 2).with_code("FALLOW_INTERNAL_ERROR")
-    })
 }
 
 #[cfg(test)]

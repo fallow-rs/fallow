@@ -147,9 +147,10 @@ fn load_feature_flags_session(
 ) -> ProgrammaticResult<AnalysisSession> {
     let run = resolve_programmatic_run(analysis, &ProgrammaticEntry::FeatureFlags)?;
     let runnable = crate::run::runnable(&run, PlannedAnalysis::DeadCode)?;
-    let session = crate::run::open_session_adjusted(&runnable, |config| {
-        config.feature_flags_requested = true;
-    })?;
+    let session = runnable.open_session_adjusted(crate::run::SessionAdjustments {
+        feature_flags_requested: true,
+        ..Default::default()
+    });
     Ok(super::dead_code::attach_cancellation(session, resolved))
 }
 

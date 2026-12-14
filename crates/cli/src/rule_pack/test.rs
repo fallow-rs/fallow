@@ -53,10 +53,13 @@ fn analyze_rule_pack(
     config: &ResolvedConfig,
     output: OutputFormat,
 ) -> Result<(Vec<RuleSummary>, Vec<PolicyViolationFinding>), ExitCode> {
-    // The rule packs of the command leave the decided fields of the run.
     let analysis = crate::cli_production::dead_code_runnable(run, output)?
-        .open_session_adjusted(|decided| *decided = config.clone())
-        .and_then(|session| session.analyze_dead_code())
+        .open_session_adjusted(fallow_engine::resolved_run::SessionAdjustments {
+            rules: Some(config.rules.clone()),
+            rule_packs: Some((config.rule_packs.clone(), config.rule_pack_sources.clone())),
+            ..Default::default()
+        })
+        .analyze_dead_code()
         .map_err(|error| crate::error::emit_input_error(error.message(), output))?;
     let mut findings = analysis.results.policy_violations;
     for finding in &mut findings {

@@ -290,9 +290,13 @@ pub(super) fn load_duplication_session(
     run: &ResolvedRun,
 ) -> ProgrammaticResult<AnalysisSession> {
     let duplication = crate::run::runnable(run, PlannedAnalysis::Duplication)?;
-    let session = crate::run::open_session_adjusted(&duplication, |config| {
-        config.duplicates = build_dupes_config(options, &config.duplicates);
-    })?;
+    let session = duplication.open_session_adjusted(crate::run::SessionAdjustments {
+        duplicates: Some(build_dupes_config(
+            options,
+            &duplication.config().duplicates,
+        )),
+        ..Default::default()
+    });
     Ok(super::dead_code::attach_cancellation(session, resolved))
 }
 

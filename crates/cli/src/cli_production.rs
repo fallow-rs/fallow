@@ -5,7 +5,10 @@ use fallow_config::{
 };
 use fallow_engine::project_config::ConfigLoadError;
 pub use fallow_engine::project_config::ProductionModes;
-use fallow_engine::resolved_run::{AnalysisSlot, EmptyCause, ResolveError, ResolvedRun, Runnable};
+use fallow_engine::resolved_run::{
+    AnalysisSlot, EmptyCause, ResolveError, ResolvedRun, Runnable, SessionAdjustments,
+};
+use fallow_engine::session::AnalysisSession;
 
 impl crate::DispatchContext<'_> {
     /// Resolve the run of the command line once, and apply the side effects
@@ -385,13 +388,40 @@ pub fn dead_code_config(run: DeadCodeRun<'_>) -> Result<(Runnable<'_>, ResolvedC
     Ok((runnable, runnable.config().clone()))
 }
 
-/// A session with `config`, the config of the run after the settings of the
-/// command. The settings cannot change a decided field of the run.
-pub fn open_session(
-    run: Runnable<'_>,
-    config: &ResolvedConfig,
-) -> fallow_engine::EngineResult<fallow_engine::session::AnalysisSession> {
-    run.open_session_adjusted(|decided| *decided = config.clone())
+/// Commands with a separate report config keep their fallible session
+/// interface. A check passes its adjustments directly.
+pub trait SessionOptions {
+    type Output;
+    fn open(self, run: Runnable<'_>) -> Self::Output;
+}
+
+impl SessionOptions for &ResolvedConfig {
+    type Output = fallow_engine::EngineResult<AnalysisSession>;
+
+    fn open(self, run: Runnable<'_>) -> Self::Output {
+        Ok(run.open_session_adjusted(SessionAdjustments {
+            rules: Some(self.rules.clone()),
+            type_aware: Some(self.type_aware.clone()),
+            show_cascade: self.show_cascade,
+            quiet: self.quiet,
+            feature_flags_requested: self.feature_flags_requested,
+            human_output: matches!(self.output, OutputFormat::Human),
+            ..Default::default()
+        }))
+    }
+}
+
+impl SessionOptions for SessionAdjustments {
+    type Output = AnalysisSession;
+
+    fn open(self, run: Runnable<'_>) -> Self::Output {
+        run.open_session_adjusted(self)
+    }
+}
+
+/// Open the session of a CLI command.
+pub fn open_session<T: SessionOptions>(run: Runnable<'_>, options: T) -> T::Output {
+    options.open(run)
 }
 
 /// The analysis of a resolved run, when the run executes it.

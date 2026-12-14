@@ -418,21 +418,22 @@ impl EditorAnalysisSession {
         };
         let type_aware = run
             .type_aware()
-            .map_err(|err| crate::ProgrammaticError::new(err.message(), 2))?
-            .clone();
-        let inner = dead_code
-            .open_session_adjusted(|config| {
-                config.type_aware.enabled = *type_aware.enabled.value();
-                config.type_aware.projects = type_aware
+            .map_err(|err| crate::ProgrammaticError::new(err.message(), 2))?;
+        let inner = dead_code.open_session_adjusted(crate::run::SessionAdjustments {
+            apply_type_aware_defaults: true,
+            type_aware: Some(fallow_config::TypeAwareConfig {
+                enabled: *type_aware.enabled.value(),
+                projects: type_aware
                     .projects
                     .value()
                     .iter()
                     .map(|path| path.to_string_lossy().into_owned())
-                    .collect();
-                config.type_aware.require = *type_aware.require.value();
-                config.apply_type_aware_rule_defaults(false);
-            })
-            .map_err(|err| crate::ProgrammaticError::new(err.to_string(), 2))?;
+                    .collect(),
+                require: *type_aware.require.value(),
+                api_entry_points: dead_code.config().type_aware.api_entry_points.clone(),
+            }),
+            ..Default::default()
+        });
         Ok(Self {
             inner,
             runs_duplication: matches!(

@@ -1,46 +1,43 @@
 //! Configuration for dead-code and architecture requests.
 use std::path::{Path, PathBuf};
 
-use fallow_engine::resolved_run::ResolvedRun;
+use fallow_engine::resolved_run::{ResolvedRun, SessionAdjustments, TypeAwareSettings};
 
 use super::*;
 
-pub(super) fn prepare_check_config(opts: &CheckOptions<'_>) -> Result<ResolvedConfig, ExitCode> {
-    let mut config = opts.run.config().clone();
-    if opts.filters.shared_state {
-        config.request_shared_state();
-    }
-    config.analysis_snapshot = opts.analysis_snapshot;
-    if opts.include_entry_exports {
-        config.force_include_entry_exports();
-    }
-    if opts.show_cascade {
-        config.show_cascade = true;
-    }
-    if opts.fail_on_parse_error {
-        config.fail_on_parse_error = true;
-    }
-    apply_type_aware_overrides(opts, &mut config)?;
-    opts.filters.activate_explicit_opt_ins(&mut config.rules);
-    Ok(config)
-}
-
-fn apply_type_aware_overrides(
+pub(super) fn prepare_check_config(
     opts: &CheckOptions<'_>,
-    config: &mut ResolvedConfig,
-) -> Result<(), ExitCode> {
-    apply_type_aware_overrides_from(
+) -> Result<SessionAdjustments, ExitCode> {
+    let config = opts.run.config();
+    debug_assert!(!opts.include_entry_exports || config.include_entry_exports);
+    let request = TypeAwareRequest {
+        enabled: opts.type_aware,
+        config_override: opts.type_aware_config_override,
+        projects: opts.type_aware_projects,
+        require: opts.type_aware_require,
+        issue_filters_active: opts.filters.any_active(),
+    };
+    let values = type_aware_values(
         Some(opts.run.run()),
-        opts.output,
-        &TypeAwareRequest {
-            enabled: opts.type_aware,
-            config_override: opts.type_aware_config_override,
-            projects: opts.type_aware_projects,
-            require: opts.type_aware_require,
-            issue_filters_active: opts.filters.any_active(),
-        },
-        config,
+        &request,
+        &config.type_aware,
+        &config.root,
     )
+    .map_err(|message| emit_input_error(&message, opts.output))?;
+    super::validate_effective_type_aware_options(opts, values.enabled)?;
+    super::validate_effective_type_aware_output(opts.output, values.enabled)?;
+    let mut rules = config.rules.clone();
+    opts.filters.activate_explicit_opt_ins(&mut rules);
+    Ok(SessionAdjustments {
+        rules: Some(rules),
+        type_aware: Some(values.into_section(&config.type_aware)),
+        apply_type_aware_defaults: !request.issue_filters_active,
+        shared_state: opts.filters.shared_state,
+        analysis_snapshot: Some(opts.analysis_snapshot),
+        show_cascade: opts.show_cascade,
+        fail_on_parse_error: opts.fail_on_parse_error,
+        ..Default::default()
+    })
 }
 
 /// The type-aware flags of one command, and the command-scoped config key
@@ -71,6 +68,45 @@ pub struct TypeAwareValues {
     pub require: fallow_config::TypeAwareRequire,
 }
 
+impl TypeAwareValues {
+    pub fn into_section(
+        self,
+        section: &fallow_config::TypeAwareConfig,
+    ) -> fallow_config::TypeAwareConfig {
+        fallow_config::TypeAwareConfig {
+            enabled: self.enabled,
+            projects: self
+                .projects
+                .into_iter()
+                .map(|path| path.to_string_lossy().into_owned())
+                .collect(),
+            require: self.require,
+            api_entry_points: section.api_entry_points.clone(),
+        }
+    }
+}
+
+impl TypeAwareRequest<'_> {
+    // An audit can use the head override with a different base config.
+    // Some commands also ignore flags that the run received.
+    fn matches_run(&self, run: &ResolvedRun, section: &fallow_config::TypeAwareConfig) -> bool {
+        let inputs = run.type_aware_inputs();
+        let audit = match run.command() {
+            fallow_config::CommandKind::Audit => run.config().audit.type_aware,
+            _ => None,
+        };
+        self.enabled == inputs.enabled.as_ref().map(|input| input.value)
+            && self.require == inputs.require.as_ref().map(|input| input.value)
+            && self.projects
+                == inputs
+                    .projects
+                    .as_ref()
+                    .map_or(&[][..], |input| input.value.as_slice())
+            && self.config_override == audit
+            && section == &run.config().type_aware
+    }
+}
+
 /// The type-aware settings of a command. The order is the flags of
 /// `request`, then the environment, then the command-scoped key of
 /// `request`, then `section`. The environment is the snapshot of `run`;
@@ -92,6 +128,28 @@ pub fn type_aware_values(
     section: &fallow_config::TypeAwareConfig,
     root: &Path,
 ) -> Result<TypeAwareValues, String> {
+    let command_settings;
+    let settings = if let Some(run) = run.filter(|run| request.matches_run(run, section)) {
+        run.type_aware().map_err(|err| err.message())?
+    } else {
+        command_settings = command_type_aware_settings(run, request, section)?;
+        &command_settings
+    };
+    if let Some(message) = given_project_error(request.projects, *settings.enabled.value(), root) {
+        return Err(message);
+    }
+    Ok(TypeAwareValues {
+        enabled: *settings.enabled.value(),
+        projects: settings.projects.value().clone(),
+        require: *settings.require.value(),
+    })
+}
+
+fn command_type_aware_settings(
+    run: Option<&ResolvedRun>,
+    request: &TypeAwareRequest<'_>,
+    section: &fallow_config::TypeAwareConfig,
+) -> Result<TypeAwareSettings, String> {
     let inputs = fallow_config::TypeAwareInputs {
         enabled: request.enabled.map(|on| given(on, "--type-aware")),
         projects: (!request.projects.is_empty())
@@ -106,26 +164,24 @@ pub fn type_aware_values(
     } else {
         fallow_config::CommandKind::DeadCode
     };
-    let env = run.map_or_else(fallow_config::EnvSnapshot::capture, |run| run.env().clone());
-    let settings = fallow_engine::resolved_run::decide_type_aware(
+    let captured;
+    let env = if let Some(run) = run {
+        run.env()
+    } else {
+        captured = fallow_config::EnvSnapshot::capture();
+        &captured
+    };
+    fallow_engine::resolved_run::decide_type_aware(
         command,
         &inputs,
-        &env,
+        env,
         fallow_engine::resolved_run::TypeAwareConfigInput {
             section,
             audit: request.config_override,
             file: None,
         },
     )
-    .map_err(|err| err.message())?;
-    if let Some(message) = given_project_error(request.projects, *settings.enabled.value(), root) {
-        return Err(message);
-    }
-    Ok(TypeAwareValues {
-        enabled: *settings.enabled.value(),
-        projects: settings.projects.value().clone(),
-        require: *settings.require.value(),
-    })
+    .map_err(|err| err.message())
 }
 
 /// Error message when `--type-aware-require` is passed while effective
@@ -180,13 +236,7 @@ pub fn apply_type_aware_overrides_from(
 ) -> Result<(), ExitCode> {
     let values = type_aware_values(run, request, &config.type_aware, &config.root)
         .map_err(|message| emit_input_error(&message, output))?;
-    config.type_aware.enabled = values.enabled;
-    config.type_aware.projects = values
-        .projects
-        .iter()
-        .map(|path| path.to_string_lossy().into_owned())
-        .collect();
-    config.type_aware.require = values.require;
+    config.type_aware = values.into_section(&config.type_aware);
     config.apply_type_aware_rule_defaults(request.issue_filters_active);
     Ok(())
 }

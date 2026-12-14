@@ -6,6 +6,7 @@
 //! and each run setting. The result is one [`ResolvedRun`] with a resolved
 //! config per production mode.
 
+mod adjustments;
 mod audit_base;
 mod env_policy;
 mod notices;
@@ -19,6 +20,7 @@ pub mod testing;
 mod type_aware;
 mod view;
 
+pub use adjustments::SessionAdjustments;
 pub use audit_base::{AuditBaseDecision, decide_audit_base};
 pub use resolve::{
     BaseConfig, BaseSide, EmptyCause, InputField, InputProblem, PolicySource, ResolveError,
@@ -27,6 +29,7 @@ pub use resolve::{
 pub use type_aware::{TypeAwareConfigInput, TypeAwareSettings, decide_type_aware};
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use fallow_config::{
     AnalysisSelection, CommandKind, ConfigKey, EnvSnapshot, EnvVar, FallowConfig, PlannedAnalysis,
@@ -41,7 +44,6 @@ use crate::project_config::{
     ConfigChainSnapshot, DuplicationScope, ProductionModes, ResolveOptions,
 };
 use crate::session::AnalysisSession;
-use crate::{EngineError, EngineResult};
 use steps::{GivenSettings, ModeEntry};
 
 /// Every decision of one run, with its cause. The fields are private and the
@@ -49,6 +51,8 @@ use steps::{GivenSettings, ModeEntry};
 /// stays as the resolver made it.
 #[derive(Debug)]
 pub struct ResolvedRun {
+    /// An owned walk can outlive its run. Its token keeps the identity unique.
+    walk_origin: Arc<()>,
     surface: Surface,
     command: CommandKind,
     root: Sourced<PathBuf>,
@@ -243,6 +247,11 @@ impl ResolvedRun {
         self.type_aware.result()
     }
 
+    /// The explicit inputs used for the type-aware decision.
+    pub fn type_aware_inputs(&self) -> &fallow_config::TypeAwareInputs {
+        &self.inputs.type_aware
+    }
+
     /// The base ref candidates of an audit run. A run of another command
     /// has none.
     #[must_use]
@@ -375,30 +384,12 @@ impl<'run> Runnable<'run> {
 
     /// A session of the analysis.
     pub fn open_session(&self) -> AnalysisSession {
-        self.session_from(self.entry().config.clone())
+        self.open_session_adjusted(SessionAdjustments::default())
     }
 
-    /// A session of the analysis, with the rule settings of one command.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when `adjust` changes a decided field: the root, the
-    /// production mode, the ignore or workspace patterns, the max file size,
-    /// the cache directory or size, `no_cache`, the thread count or
-    /// `include_entry_exports`.
-    pub fn open_session_adjusted(
-        &self,
-        adjust: impl FnOnce(&mut ResolvedConfig),
-    ) -> EngineResult<AnalysisSession> {
-        let decided = &self.entry().config;
-        let mut config = decided.clone();
-        adjust(&mut config);
-        if let Some(field) = changed_decided_field(decided, &config) {
-            return Err(EngineError::new(format!(
-                "a command adjustment changed the resolved field `{field}`"
-            )));
-        }
-        Ok(self.session_from(config))
+    /// Open a session with the settings of one command.
+    pub fn open_session_adjusted(&self, adjustments: SessionAdjustments) -> AnalysisSession {
+        self.session_from_walk(adjustments, None)
     }
 
     /// Walk the source files of this analysis one time, so a later session
@@ -406,7 +397,8 @@ impl<'run> Runnable<'run> {
     pub fn walk_files(&self) -> WalkedFiles {
         let entry = self.entry();
         WalkedFiles {
-            decided: entry.config.clone(),
+            origin: Arc::clone(&self.run.walk_origin),
+            production: entry.config.production,
             discovery: crate::discover::prepare_analysis_discovery_with_workspaces(
                 &entry.config,
                 &entry.workspaces,
@@ -417,42 +409,26 @@ impl<'run> Runnable<'run> {
 
     /// [`Self::open_session_adjusted`] with the file walk of `walked`.
     ///
-    /// The session walks the files itself when a decided field of `walked`
-    /// differs from this analysis, for example the production mode, or when
-    /// `adjust` changes the external plugins, which decide the hidden
-    /// directories of the walk.
-    ///
-    /// # Errors
-    ///
-    /// The errors of [`Self::open_session_adjusted`].
+    /// Only analyses of the same run and production mode share a mode
+    /// entry, including the plugins that select hidden directories.
     pub fn open_session_adjusted_with_walk(
         &self,
-        adjust: impl FnOnce(&mut ResolvedConfig),
+        adjustments: SessionAdjustments,
         walked: WalkedFiles,
-    ) -> EngineResult<AnalysisSession> {
-        let decided = &self.entry().config;
-        let mut config = decided.clone();
-        adjust(&mut config);
-        if let Some(field) = changed_decided_field(decided, &config) {
-            return Err(EngineError::new(format!(
-                "a command adjustment changed the resolved field `{field}`"
-            )));
-        }
-        let reusable = changed_decided_field(&walked.decided, decided).is_none()
-            && same_external_plugins(&walked.decided, &config);
-        Ok(self.session_from_walk(config, reusable.then_some(walked.discovery)))
-    }
-
-    fn session_from(&self, config: ResolvedConfig) -> AnalysisSession {
-        self.session_from_walk(config, None)
+    ) -> AnalysisSession {
+        let reusable = Arc::ptr_eq(&walked.origin, &self.run.walk_origin)
+            && walked.production == self.config().production;
+        self.session_from_walk(adjustments, reusable.then_some(walked.discovery))
     }
 
     fn session_from_walk(
         &self,
-        config: ResolvedConfig,
+        adjustments: SessionAdjustments,
         walked: Option<crate::discover::AnalysisDiscovery>,
     ) -> AnalysisSession {
         let entry = self.entry();
+        let mut config = entry.config.clone();
+        adjustments.apply(&mut config);
         let project = ModeEntry {
             config,
             inputs: entry.inputs.clone(),
@@ -493,9 +469,8 @@ impl<'run> Runnable<'run> {
 /// [`Runnable::open_session_adjusted_with_walk`] takes it over, so two
 /// analyses of one run in the same production mode walk the files once.
 pub struct WalkedFiles {
-    /// The decided config of the walk. A session takes the walk over only
-    /// when its own decided config is the same.
-    decided: ResolvedConfig,
+    origin: Arc<()>,
+    production: bool,
     discovery: crate::discover::AnalysisDiscovery,
 }
 
@@ -505,61 +480,6 @@ impl WalkedFiles {
     pub fn files(&self) -> &[fallow_types::discover::DiscoveredFile] {
         self.discovery.files()
     }
-}
-
-/// Whether the two configs have the same external plugins. The plugins decide
-/// the hidden directories that the file walk enters.
-fn same_external_plugins(left: &ResolvedConfig, right: &ResolvedConfig) -> bool {
-    left.external_plugins.len() == right.external_plugins.len()
-        && serde_json::to_value(&left.external_plugins).ok()
-            == serde_json::to_value(&right.external_plugins).ok()
-}
-
-/// The name of the first decided field that differs between the two configs.
-fn changed_decided_field(
-    decided: &ResolvedConfig,
-    adjusted: &ResolvedConfig,
-) -> Option<&'static str> {
-    let checks: [(&'static str, bool); 12] = [
-        ("root", decided.root == adjusted.root),
-        ("production", decided.production == adjusted.production),
-        (
-            "production_ignore",
-            decided.production_ignore == adjusted.production_ignore,
-        ),
-        (
-            "ignore_patterns",
-            decided
-                .ignore_patterns
-                .same_globs(&adjusted.ignore_patterns),
-        ),
-        (
-            "workspace_patterns",
-            decided.workspace_patterns == adjusted.workspace_patterns,
-        ),
-        (
-            "max_file_size_bytes",
-            decided.max_file_size_bytes == adjusted.max_file_size_bytes,
-        ),
-        ("cache_dir", decided.cache_dir == adjusted.cache_dir),
-        (
-            "cache_max_size_mb",
-            decided.cache_max_size_mb == adjusted.cache_max_size_mb,
-        ),
-        ("no_cache", decided.no_cache == adjusted.no_cache),
-        ("threads", decided.threads == adjusted.threads),
-        (
-            "include_entry_exports",
-            decided.include_entry_exports == adjusted.include_entry_exports,
-        ),
-        (
-            "workspace_changed_since",
-            decided.workspace_changed_since == adjusted.workspace_changed_since,
-        ),
-    ];
-    checks
-        .into_iter()
-        .find_map(|(field, same)| (!same).then_some(field))
 }
 
 /// The default thread count of a run: the available parallelism of the host,

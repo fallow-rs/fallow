@@ -254,28 +254,31 @@ fn load_session(
     let run =
         crate::run::resolve_programmatic_run(analysis, &crate::run::ProgrammaticEntry::Mutation)?;
     let dead_code = crate::run::runnable(&run, fallow_config::PlannedAnalysis::DeadCode)?;
-    crate::run::open_session_adjusted(&dead_code, |config| {
-        // The plan drops a mutant in a top-level side-effect sink, so it
-        // reads the sink sites.
-        config.security_facts_requested = true;
-        // The `constant-parameter` hint of a `negate-condition` survivor reads
-        // the findings of this rule, so the analysis of a mutation run
-        // computes them even when the project leaves the rule off. A mutation
-        // run reports no dead-code finding.
-        let negates = match operators {
-            Some(operators) => {
-                operators.contains(&fallow_engine::mutation::Operator::NegateCondition)
+    let config = dead_code.config();
+    // The constant-parameter hint needs findings for negate-condition survivors.
+    let negates = match operators {
+        Some(operators) => operators.contains(&fallow_engine::mutation::Operator::NegateCondition),
+        None => config.mutation.operators.as_ref().is_none_or(|names| {
+            names.iter().any(|name| {
+                name.as_str() == fallow_engine::mutation::Operator::NegateCondition.as_str()
+            })
+        }),
+    };
+    let rules =
+        (negates && config.rules.constant_parameters == fallow_config::Severity::Off).then(|| {
+            fallow_config::RulesConfig {
+                constant_parameters: fallow_config::Severity::Warn,
+                ..config.rules.clone()
             }
-            None => config.mutation.operators.as_ref().is_none_or(|names| {
-                names.iter().any(|name| {
-                    name.as_str() == fallow_engine::mutation::Operator::NegateCondition.as_str()
-                })
-            }),
-        };
-        if negates && config.rules.constant_parameters == fallow_config::Severity::Off {
-            config.rules.constant_parameters = fallow_config::Severity::Warn;
-        }
-    })
+        });
+    Ok(
+        dead_code.open_session_adjusted(crate::run::SessionAdjustments {
+            // The plan excludes mutants in top-level side-effect sinks.
+            security_facts_requested: true,
+            rules,
+            ..Default::default()
+        }),
+    )
 }
 
 fn scope_output(options: &MutationRunOptions, base_ref: Option<String>) -> MutationScopeOutput {
