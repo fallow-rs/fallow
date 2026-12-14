@@ -279,16 +279,7 @@ fn enum_member_edits(
         .collect();
     let line = u32::try_from(enum_fixes.first()?.line_idx + 1).ok()?;
     let edits = index.remove_enum_members(parent, &names, line).ok()?;
-    Some(
-        edits
-            .into_iter()
-            .map(|edit| SourceEdit {
-                start: edit.start as usize,
-                end: edit.end as usize,
-                replacement: edit.replacement,
-            })
-            .collect(),
-    )
+    Some(edits.into_iter().map(SourceEdit::from).collect())
 }
 
 /// Build the sorted, deduped enum-member fix list for one file from the

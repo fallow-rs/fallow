@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use fallow_config::{CatalogPrecedingCommentPolicy, OutputFormat};
+use fallow_engine::fix_plan::exports::{ExportCandidates, blocked_export_names};
 use fallow_types::output_dead_code::{MutationEvidence, ReachabilityCaveat};
 
 mod catalog;
@@ -26,6 +27,7 @@ pub use fallow_config::is_config_fixable;
 pub use scope::FixScope;
 
 use crate::exit_codes::exit_invalid_input;
+use plan::SkipMessage;
 use plan::{CapturedHashes, CommitOutcome, FixPlan, SkippedFile};
 
 /// The entries of a per-file grouping, sorted by path.
@@ -568,50 +570,8 @@ struct FixApplicationInput<'a> {
     fixes: &'a mut Vec<serde_json::Value>,
 }
 
-fn semantic_allows_export_fix(
-    decision: &fallow_types::semantic::SemanticCandidateDecision,
-) -> bool {
-    decision.edit_blockers.is_empty()
-        && decision.decision
-            == fallow_types::semantic::SemanticCandidateDecisionKind::ConfirmedNoStaticReferences
-        && decision.status == fallow_types::semantic::SemanticCompleteness::Complete
-}
-
-/// Names `(path, export_name)` whose export removal is withheld by test
-/// importers or a semantic guard. Every declaration sharing a blocked name in
-/// the same file is withheld together so merged/overloaded expansion or enum
-/// folding cannot edit a documented or unverified declaration.
-fn blocked_export_names(
-    results: &fallow_types::results::AnalysisResults,
-) -> FxHashSet<(&Path, &str)> {
-    results
-        .unused_exports
-        .iter()
-        .filter(|finding| {
-            finding.test_importers.is_some()
-                || finding
-                    .semantic
-                    .as_ref()
-                    .is_some_and(|decision| !semantic_allows_export_fix(decision))
-        })
-        .map(|finding| {
-            (
-                finding.export.path.as_path(),
-                finding.export.export_name.as_str(),
-            )
-        })
-        .collect()
-}
-
 fn apply_unused_export_fixes(input: &mut FixApplicationInput<'_>, graph_facts: &GraphFacts) {
-    let mut exports_by_file: FxHashMap<PathBuf, Vec<&fallow_types::results::UnusedExport>> =
-        FxHashMap::default();
-    let blocked = blocked_export_names(input.results);
-    let (test_imported, fixable): (Vec<_>, Vec<_>) = input
-        .results
-        .unused_exports
-        .iter()
-        .partition(|finding| finding.test_importers.is_some());
+    let candidates = ExportCandidates::collect(input.results);
     exports::withhold_test_imported_exports(
         &mut exports::WithheldEntrySink {
             root: input.root,
@@ -620,44 +580,20 @@ fn apply_unused_export_fixes(input: &mut FixApplicationInput<'_>, graph_facts: &
             dry_run: input.dry_run,
             fixes: input.fixes,
         },
-        &test_imported,
+        &candidates.test_imported,
     );
-    for finding in fixable {
-        if blocked.contains(&(
-            finding.export.path.as_path(),
-            finding.export.export_name.as_str(),
-        )) {
-            continue;
-        }
-        exports_by_file
-            .entry(finding.export.path.clone())
-            .or_default()
-            .push(&finding.export);
-    }
     let unresolved_import_files: FxHashSet<PathBuf> = input
         .results
         .unresolved_imports
         .iter()
         .map(|finding| finding.import.path.clone())
         .collect();
-    let caveats_by_file: FxHashMap<PathBuf, Vec<ReachabilityCaveat>> = input
-        .results
-        .unused_exports
-        .iter()
-        .filter(|finding| !finding.may_auto_apply_mutation())
-        .map(|finding| {
-            (
-                finding.export.path.clone(),
-                finding.reachability_caveats.clone(),
-            )
-        })
-        .collect();
     exports::apply_export_fixes(&mut exports::ExportFixInput {
         root: input.root,
-        exports_by_file: &exports_by_file,
+        exports_by_file: &candidates.by_file,
         hashes: input.file_hashes,
         unresolved_import_files: &unresolved_import_files,
-        caveats_by_file: &caveats_by_file,
+        caveats_by_file: &candidates.caveats_by_file,
         re_exports: &graph_facts.re_exports,
         imports: &graph_facts.imports,
         plan: input.plan,
@@ -1291,6 +1227,106 @@ fn residual_skip_warnings(input: &HumanSummaryInput<'_>) -> [SkipWarning; 10] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cli_batch_and_single_document_export_plans_agree() {
+        use fallow_api::fix_plan::exports::plan_export_keyword_removals;
+        use fallow_types::output_dead_code::{TestImporters, UnusedExportFinding};
+        use fallow_types::results::{AnalysisResults, UnusedExport};
+        use plan::SkipReason;
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("module.ts");
+        let prefix = "/* café */ ";
+        let source = format!("{prefix}export const a = 1, b = 2;\r\n");
+        std::fs::write(&path, &source).unwrap();
+        let finding = |name: &str| {
+            UnusedExportFinding::with_actions(UnusedExport {
+                path: path.clone(),
+                export_name: name.to_owned(),
+                line: 1,
+                col: 0,
+                span_start: 0,
+                is_type_only: false,
+                is_re_export: false,
+                deprecated: false,
+                deprecated_reason: None,
+            })
+        };
+        let mut imported = finding("b");
+        imported.test_importers =
+            TestImporters::from_files(vec![dir.path().join("module.test.ts")]);
+        let mut caveated = finding("b");
+        caveated.reachability_caveats = vec![ReachabilityCaveat::IncompleteImportGraph];
+
+        for (findings, expected) in [
+            (vec![finding("a"), finding("b")], None),
+            (vec![finding("a")], Some(SkipReason::SharedDeclarationInUse)),
+            (
+                vec![finding("a"), imported],
+                Some(SkipReason::TestImporters),
+            ),
+            (
+                vec![finding("a"), caveated],
+                Some(SkipReason::LowConfidenceIncompleteAnalysis),
+            ),
+        ] {
+            let results = AnalysisResults {
+                unused_exports: findings,
+                ..Default::default()
+            };
+            let single = plan_export_keyword_removals(&results, &path, &source, 0..=0);
+            let mut plan = FixPlan::for_root(dir.path()).unwrap();
+            let mut fixes = Vec::new();
+            apply_unused_export_fixes(
+                &mut FixApplicationInput {
+                    root: dir.path(),
+                    results: &results,
+                    file_hashes: &CapturedHashes::default(),
+                    plan: &mut plan,
+                    output: OutputFormat::Json,
+                    dry_run: true,
+                    fixes: &mut fixes,
+                },
+                &GraphFacts {
+                    imports: vec![],
+                    re_exports: vec![],
+                },
+            );
+            let mut batch = std::mem::take(plan.sources_mut());
+            assert!(
+                batch
+                    .check_edits(&source_edits::PostEditInput {
+                        unused_exports: &source_edits::unused_export_names(&results),
+                        re_exports: &[],
+                    })
+                    .is_empty()
+            );
+            let rewrites = batch.into_rewrites();
+            assert_eq!(single.is_empty(), rewrites.is_empty(), "{expected:?}");
+            if let Some(reason) = expected {
+                assert!(single.is_empty(), "{reason:?}");
+                assert!(
+                    plan.skipped().iter().any(|skip| skip.reason == reason)
+                        || fixes
+                            .iter()
+                            .any(|fix| fix["skip_reason"] == reason.as_wire_str()),
+                    "{reason:?}"
+                );
+            } else {
+                assert_eq!(single.len(), results.unused_exports.len());
+                for removal in single {
+                    let edit = removal.edit;
+                    let range = edit.start as usize..edit.end as usize;
+                    assert_eq!(range, prefix.len()..prefix.len() + "export ".len());
+                    assert!(edit.replacement.is_empty());
+                    let mut after = source.clone();
+                    after.replace_range(range, &edit.replacement);
+                    assert_eq!(rewrites[0].2, after.as_bytes());
+                }
+            }
+        }
+    }
 
     #[test]
     fn content_changed_skip_reports_how_to_refresh_the_preview() {

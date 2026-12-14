@@ -28,70 +28,16 @@ enum ExpectedTargetState {
     },
 }
 
-/// Why a file was skipped during a fix run.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum SkipReason {
-    /// The file changed after analysis, so the offsets are stale.
-    ContentChanged,
-    /// The file mixes CRLF and LF line endings, or has a bare CR line ending.
-    MixedLineEndings,
-    /// Conservative skip for files whose consumers may be off-graph.
-    LowConfidenceOffGraph,
-    /// Conservative skip for files with unresolved imports.
-    LowConfidenceUnresolvedImports,
-    /// Conservative skip for findings whose verdict carries a
-    /// `reachability_caveats` entry: the run already knows some file's imports
-    /// went unseen (a degraded parse, an unreadable file, or a file discovery
-    /// skipped before reading it), so the removal would rest on evidence
-    /// fallow itself flagged. The reason names the consequence rather than any
-    /// one cause, and the skip follows the caveat, so a new cause needs no
-    /// wiring here.
-    LowConfidenceIncompleteAnalysis,
-    /// An export removal withheld because a re-export that the run keeps
-    /// still names the export. The removal would leave that re-export
-    /// pointing at a declaration that is no longer exported. Recorded per
-    /// export entry, never on the per-file skip list.
-    KeptReExport,
-    /// An export removal withheld because the same `export` keyword also
-    /// exports a name that the run keeps, as in `export const { a, b } = x;`
-    /// with only `b` unused. The removal of the keyword would remove the
-    /// export of the kept name too. Recorded per export entry, never on the
-    /// per-file skip list.
-    SharedDeclarationInUse,
-    /// The file is generated code. Its generator writes the file again on its
-    /// next run, so an edit of the file does not last.
-    GeneratedSource,
-    /// An export removal withheld in production mode because a reachable
-    /// file outside the production scope (a test, story, fixture or support
-    /// file) imports the export. The removal would break that import.
-    /// Recorded per export entry, never on the per-file skip list.
-    TestImporters,
-    /// An export removal withheld because a file imports the export without
-    /// a read of the binding, and the run cannot remove that import binding,
-    /// for example because the import shares a line with other code. The
-    /// kept import would name a declaration that is no longer exported.
-    /// Recorded per export entry, never on the per-file skip list.
-    KeptImport,
+pub(super) use fallow_engine::fix_plan::SkipReason;
+
+pub(super) trait SkipMessage {
+    fn help(self) -> &'static str;
+    fn human_message(self, path: &Path) -> String;
 }
 
-impl SkipReason {
-    pub(super) fn as_wire_str(self) -> &'static str {
-        match self {
-            Self::ContentChanged => "content_changed",
-            Self::MixedLineEndings => "mixed_line_endings",
-            Self::LowConfidenceOffGraph => "low_confidence_off_graph",
-            Self::LowConfidenceUnresolvedImports => "low_confidence_unresolved_imports",
-            Self::LowConfidenceIncompleteAnalysis => "low_confidence_incomplete_analysis",
-            Self::KeptReExport => "kept_re_export",
-            Self::SharedDeclarationInUse => "shared_declaration_in_use",
-            Self::GeneratedSource => "generated_source",
-            Self::TestImporters => "test_importers",
-            Self::KeptImport => "kept_import",
-        }
-    }
-
+impl SkipMessage for SkipReason {
     /// Explain how to obtain a new preview without bypassing a safety skip.
-    pub(super) fn help(self) -> &'static str {
+    fn help(self) -> &'static str {
         match self {
             Self::ContentChanged => {
                 "Run `fallow fix --dry-run` again to refresh the analysis, review the new preview, then apply the approved changes with --yes."
@@ -126,22 +72,7 @@ impl SkipReason {
         }
     }
 
-    /// True for conservative skips rather than recoverable failures.
-    pub(super) fn is_intentional(self) -> bool {
-        matches!(
-            self,
-            Self::LowConfidenceOffGraph
-                | Self::LowConfidenceUnresolvedImports
-                | Self::LowConfidenceIncompleteAnalysis
-                | Self::KeptReExport
-                | Self::SharedDeclarationInUse
-                | Self::GeneratedSource
-                | Self::TestImporters
-                | Self::KeptImport
-        )
-    }
-
-    pub(super) fn human_message(self, path: &Path) -> String {
+    fn human_message(self, path: &Path) -> String {
         let display = path.to_string_lossy().replace('\\', "/");
         match self {
             Self::ContentChanged => format!(

@@ -7,6 +7,7 @@ use fallow_config::OutputFormat;
 use fallow_types::output_dead_code::ReachabilityCaveat;
 use fallow_types::results::UnusedDependency;
 
+use super::plan::SkipMessage;
 use super::plan::{CapturedHashes, FixPlan, SkipReason};
 
 /// One queued `package.json` edit: which package to drop from which array,

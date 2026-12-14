@@ -316,7 +316,7 @@ impl SourceFacts {
 /// True for a file type that the check parses: JavaScript, TypeScript, and
 /// the script blocks of Vue, Svelte and Astro files.
 #[must_use]
-pub fn checks_file(path: &Path) -> bool {
+pub(crate) fn checks_file(path: &Path) -> bool {
     script_blocks(path, "").is_some()
 }
 

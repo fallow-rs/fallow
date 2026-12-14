@@ -1,38 +1,8 @@
 use std::path::Path;
 
-/// Encoding shape of a source file, captured at read time so the matching
-/// write call can round-trip the same shape: same line ending, BOM preserved
-/// if the input had one. See issue #475.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) struct EncodingMetadata {
-    /// Detected line ending (`"\r\n"` or `"\n"`). Pure CRLF and pure LF
-    /// files are both supported; mixed files are surfaced via
-    /// [`EncodingError::MixedLineEndings`] before this struct is built.
-    pub line_ending: &'static str,
-    /// True when the input file started with a UTF-8 BOM (`\u{FEFF}`).
-    /// `stage_fixed_content` re-prepends the BOM bytes when this flag is
-    /// set so `fallow fix` does not silently re-encode a Windows-authored
-    /// file.
-    pub had_bom: bool,
-}
-
-/// Errors that block a file from being fixed safely. Today there is one
-/// variant; we keep the enum shape so future encoding checks (e.g. invalid
-/// UTF-8 bytes) can land additively.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum EncodingError {
-    /// The file contains both CRLF and bare-LF line endings, or a bare CR
-    /// line ending. The fix pipeline detects line endings by presence check
-    /// then splits / joins on the detected style; on a mixed file that would
-    /// silently rewrite to the wrong offsets. A bare CR ends a line for the
-    /// parser but not for the `\n` line split of the fixers, so its file has
-    /// the same offset problem. Skipping is safer than a destructive guess.
-    MixedLineEndings {
-        crlf_count: usize,
-        lf_only_count: usize,
-        lone_cr_count: usize,
-    },
-}
+pub(super) use fallow_engine::fix_plan::{
+    EncodingError, EncodingMetadata, bytes_with_optional_bom, classify_source,
+};
 
 /// Read a source file, validate it is within the project root, strip an
 /// optional UTF-8 BOM, detect line endings, and reject mixed CRLF/LF
@@ -72,56 +42,6 @@ pub(super) fn read_source(
         return Ok(None);
     };
     classify_source(&raw).map(|(content, metadata)| Some((content, metadata)))
-}
-
-/// Pure shape-classification helper: strip BOM, detect mixed CRLF/LF and
-/// bare CR line endings, and
-/// pick the line-ending style. Factored out of `read_source` so the staged
-/// fast path in `plan.rs` (cross-fixer composition) can reuse the same
-/// classifier on in-memory bytes without a disk round-trip.
-pub(super) fn classify_source(raw: &str) -> Result<(String, EncodingMetadata), EncodingError> {
-    let had_bom = raw.starts_with('\u{FEFF}');
-    let content = raw.strip_prefix('\u{FEFF}').unwrap_or(raw).to_owned();
-
-    let crlf_count = content.matches("\r\n").count();
-    let lf_total = content.matches('\n').count();
-    let lf_only_count = lf_total.saturating_sub(crlf_count);
-    let lone_cr_count = content.matches('\r').count().saturating_sub(crlf_count);
-    if (crlf_count > 0 && lf_only_count > 0) || lone_cr_count > 0 {
-        return Err(EncodingError::MixedLineEndings {
-            crlf_count,
-            lf_only_count,
-            lone_cr_count,
-        });
-    }
-
-    let line_ending = if crlf_count > 0 { "\r\n" } else { "\n" };
-    Ok((
-        content,
-        EncodingMetadata {
-            line_ending,
-            had_bom,
-        },
-    ))
-}
-
-/// Convert `body` into wire bytes, re-prepending the UTF-8 BOM when
-/// `meta.had_bom` is true. Used by fixers that build their own whole-file
-/// rewrite as a `String` (catalog YAML writer) and stage the resulting
-/// `Vec<u8>` directly on the plan, in place of `stage_fixed_content`. The
-/// BOM is structurally legal in YAML (the parser tolerates it) but rare in
-/// practice; preserving it matters for symmetry with the source-code path.
-/// Issue #475.
-pub(super) fn bytes_with_optional_bom(body: String, meta: &EncodingMetadata) -> Vec<u8> {
-    if meta.had_bom {
-        let bom_bytes = "\u{FEFF}".as_bytes();
-        let mut buf = Vec::with_capacity(body.len() + bom_bytes.len());
-        buf.extend_from_slice(bom_bytes);
-        buf.extend_from_slice(body.as_bytes());
-        buf
-    } else {
-        body.into_bytes()
-    }
 }
 
 #[cfg(test)]
