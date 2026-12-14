@@ -37,7 +37,7 @@ fn reference(name: &str) -> Value {
     json!({"$ref":format!("#/definitions/{name}")})
 }
 
-fn variant(defs: &mut Definitions, rule: Value, item: &Value) -> Result<Value, String> {
+fn variant(defs: &mut Definitions, rule: &Value, item: &Value) -> Result<Value, String> {
     let source = item["$ref"]
         .as_str()
         .and_then(|r| r.strip_prefix("#/definitions/"))
@@ -86,7 +86,7 @@ fn findings(
             }
             _ => json!({"const":rule}),
         };
-        variants.push(variant(defs, tag, &item)?);
+        variants.push(variant(defs, &tag, &item)?);
     }
     defs.insert(name.into(), json!({"oneOf":variants}));
     for target in targets {
@@ -106,7 +106,7 @@ fn findings(
     Ok(())
 }
 
-pub fn project(defs: &mut Definitions) -> Result<(), String> {
+fn finding_schemas(defs: &mut Definitions) -> Result<(), String> {
     defs.insert(
         "FindingLocation".into(),
         json!({"type":"object","properties":{
@@ -158,6 +158,11 @@ pub fn project(defs: &mut Definitions) -> Result<(), String> {
         &["SecurityOutput"],
         &[("security_findings", "security")],
     )?;
+    Ok(())
+}
+
+pub fn project(defs: &mut Definitions) -> Result<(), String> {
+    finding_schemas(defs)?;
     let counts = json!({"type":"object","additionalProperties":{"type":"integer","minimum":0}});
     defs.insert(
         "RuleSummary".into(),

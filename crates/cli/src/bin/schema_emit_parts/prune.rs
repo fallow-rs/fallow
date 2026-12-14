@@ -81,7 +81,7 @@ mod tests {
             super::super::merge_with_committed(&source, &derived).expect("merge must succeed");
         let definitions = merged["definitions"].as_object().expect("definitions");
         assert!(!definitions.contains_key("ZzStaleDefinition"));
-        let mut projected = derived.clone();
+        let mut projected = derived;
         for schema in projected.values_mut() {
             super::super::normalize_schema(schema);
         }
