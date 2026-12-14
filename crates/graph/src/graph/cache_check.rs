@@ -77,8 +77,7 @@ impl ModuleGraph {
                 .edges
                 .iter()
                 .all(|edge| in_range(&edge.source) && in_range(&edge.target))
-            && self.reverse_deps.len() <= module_count
-            && self.reverse_deps.iter().flatten().all(in_range)
+            && self.reverse_deps.is_valid(module_count, self.edges.len())
             && self
                 .entry_points
                 .iter()

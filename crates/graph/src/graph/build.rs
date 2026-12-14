@@ -705,7 +705,6 @@ impl ModuleGraph {
         let total_capacity = input.total_capacity;
         let mut all_edges = Vec::new();
         let mut modules = Vec::with_capacity(module_count);
-        let mut reverse_deps = vec![Vec::new(); total_capacity];
         let mut namespace_features = NamespaceFeatures::default();
         let mut acc = EdgeAccumulator {
             files,
@@ -730,10 +729,6 @@ impl ModuleGraph {
                         target: target_id,
                         symbols,
                     });
-
-                    if (target_id.0 as usize) < reverse_deps.len() {
-                        reverse_deps[target_id.0 as usize].push(file.id);
-                    }
                 }
             }
 
@@ -754,6 +749,7 @@ impl ModuleGraph {
         (
             Self {
                 modules,
+                reverse_deps: super::reverse_deps::ReverseDeps::build(total_capacity, &all_edges),
                 edges: all_edges,
                 package_usage: acc.package_usage,
                 type_only_package_usage: acc.type_only_package_usage,
@@ -767,7 +763,6 @@ impl ModuleGraph {
                 test_reachability_index: super::TestReachabilityIndex::default(),
                 reference_paths: Vec::new(),
                 reference_routes: super::types::ReferenceRoutes::default(),
-                reverse_deps,
                 namespace_imported: acc.namespace_imported,
                 re_export_cycles: Vec::new(),
                 namespace_escapes: Vec::new(),

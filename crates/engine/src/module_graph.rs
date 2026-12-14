@@ -76,10 +76,7 @@ impl RetainedModuleGraph {
     /// Count direct importer modules for one file id.
     #[must_use]
     pub(crate) fn direct_importer_count(&self, file_id: FileId) -> usize {
-        self.inner
-            .reverse_deps
-            .get(file_id.0 as usize)
-            .map_or(0, Vec::len)
+        self.direct_importers(file_id).len()
     }
 
     /// The modules that directly import one file.

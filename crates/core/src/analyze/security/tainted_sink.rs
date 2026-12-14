@@ -802,10 +802,7 @@ impl<'m> ModuleSourceKinds<'m> {
         self.importer_kinds.get_or_init(|| {
             let target = self.module.file_id;
             let mut kinds = Vec::new();
-            let Some(importers) = run.graph.reverse_deps.get(target.0 as usize) else {
-                return kinds;
-            };
-            for &importer in importers {
+            for &importer in run.graph.reverse_deps(target) {
                 let Some(node) = run.graph.module(importer) else {
                     continue;
                 };

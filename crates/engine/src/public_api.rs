@@ -254,10 +254,7 @@ pub fn public_export_consumers_for_graph(
         };
         let entry_rel = relative_key(&entry_module.path, root);
         let entry_package = package_of(*entry);
-        let importers = graph
-            .reverse_deps
-            .get(entry.0 as usize)
-            .map_or(&[][..], Vec::as_slice);
+        let importers = graph.reverse_deps(*entry);
         for importer in importers {
             if package_of(*importer) == entry_package {
                 continue;

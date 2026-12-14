@@ -819,10 +819,7 @@ fn transitive_dependent_count(graph: &ModuleGraph, target: FileId) -> u32 {
     visited.insert(target);
 
     while let Some(current) = queue.pop_front() {
-        let Some(dependents) = graph.reverse_deps.get(current.0 as usize) else {
-            continue;
-        };
-        for &dep in dependents {
+        for &dep in graph.reverse_deps(current) {
             if visited.insert(dep) {
                 queue.push_back(dep);
             }

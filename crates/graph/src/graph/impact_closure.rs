@@ -3,7 +3,7 @@
 //!
 //! The differentiator a diff tool cannot do: a diff is changed lines, but the
 //! real risk is the transitive set of code those lines affect, most of which is
-//! NOT in the diff. This walks [`ModuleGraph::reverse_deps`] (which already folds
+//! NOT in the diff. This walks [`ModuleGraph::reverse_deps()`] (which already folds
 //! re-export chains in, because a `export {x} from './changed'` is a real graph
 //! edge barrel->changed) and partitions the reached files into
 //! `{ in_diff, affected_not_shown }`, then reports the coordination gap: a changed
@@ -114,10 +114,7 @@ impl ModuleGraph {
         let mut stack: Vec<FileId> = seed.ones().map(|i| FileId(i as u32)).collect();
 
         while let Some(current) = stack.pop() {
-            let Some(importers) = self.reverse_deps.get(current.0 as usize) else {
-                continue;
-            };
-            for &importer in importers {
+            for &importer in self.reverse_deps(current) {
                 let idx = importer.0 as usize;
                 if idx >= capacity || visited.contains(idx) {
                     continue;
@@ -578,8 +575,7 @@ mod tests {
     #[test]
     fn closure_partitions_cyclic_graph_with_repeated_and_invalid_seeds() {
         let mut graph = build_reverse_dep_graph();
-        graph.reverse_deps[2].push(FileId(0));
-        graph.reverse_deps[1].push(FileId(u32::MAX));
+        graph.set_reverse_deps_for_test(&[(1, 0), (2, 1), (0, 2), (u32::MAX, 1)]);
 
         let closure = graph.impact_closure(&[FileId(1), FileId(u32::MAX), FileId(0), FileId(1)]);
 

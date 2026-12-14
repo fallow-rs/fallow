@@ -806,7 +806,7 @@ fn duplicate_exports_value_type_merging_not_flagged() {
         make_export("Status", 10, 20),
         make_type_export("Status", 50, 60),
     ];
-    graph.reverse_deps[1] = vec![FileId(0)];
+    graph.set_reverse_deps_for_test(&[(0, 1)]);
     let suppressions = SuppressionContext::empty();
     let config = test_config();
     let result = find_duplicate_exports(&graph, &config, &suppressions, &FxHashMap::default(), &[]);
@@ -827,8 +827,7 @@ fn duplicate_exports_value_type_cross_file_not_flagged() {
     graph.modules_mut()[1].exports = vec![make_export("Status", 10, 20)];
     graph.modules_mut()[2].set_reachable(true);
     graph.modules_mut()[2].exports = vec![make_type_export("Status", 10, 20)];
-    graph.reverse_deps[1] = vec![FileId(0)];
-    graph.reverse_deps[2] = vec![FileId(0)];
+    graph.set_reverse_deps_for_test(&[(0, 1), (0, 2)]);
     let suppressions = SuppressionContext::empty();
     let config = test_config();
     let result = find_duplicate_exports(&graph, &config, &suppressions, &FxHashMap::default(), &[]);
@@ -896,13 +895,8 @@ fn duplicate_exports_cross_package_backend_does_not_defeat_value_type_suppressio
     // Frontend type: `export type Label`
     graph.modules_mut()[4].exports = vec![make_type_export("Label", 10, 20)];
 
-    // Backend label is imported only by the backend entry (FileId 0).
-    graph.reverse_deps[2] = vec![FileId(0)];
-    // Frontend consumer (FileId 5) imports from both the frontend value and type.
-    graph.reverse_deps[3] = vec![FileId(5)];
-    graph.reverse_deps[4] = vec![FileId(5)];
-    // Frontend consumer is imported by the frontend entry.
-    graph.reverse_deps[5] = vec![FileId(1)];
+    // Only the frontend consumer imports both the value and the type.
+    graph.set_reverse_deps_for_test(&[(0, 2), (5, 3), (5, 4), (1, 5)]);
 
     let suppressions = SuppressionContext::empty();
     let config = test_config();
@@ -1023,8 +1017,7 @@ fn dynamic_import_then_member_not_flagged_as_duplicate() {
     graph.modules_mut()[1].exports = vec![make_export("Foo", 10, 30)];
     graph.modules_mut()[2].set_reachable(true);
     graph.modules_mut()[2].exports = vec![make_export("Foo", 10, 30)];
-    graph.reverse_deps[1] = vec![FileId(0)];
-    graph.reverse_deps[2] = vec![FileId(0)];
+    graph.set_reverse_deps_for_test(&[(0, 1), (0, 2)]);
 
     let mut foo_lazy = make_resolved_module(2, "/src/Foo-lazy.tsx");
     foo_lazy.resolved_dynamic_imports =
@@ -1074,8 +1067,7 @@ fn dynamic_import_without_then_default_not_flagged_as_duplicate() {
     graph.modules_mut()[1].exports = vec![make_default_export()];
     graph.modules_mut()[2].set_reachable(true);
     graph.modules_mut()[2].exports = vec![make_default_export()];
-    graph.reverse_deps[1] = vec![FileId(0)];
-    graph.reverse_deps[2] = vec![FileId(0)];
+    graph.set_reverse_deps_for_test(&[(0, 1), (0, 2)]);
 
     let mut foo_lazy = make_resolved_module(2, "/src/Foo-lazy.tsx");
     foo_lazy.resolved_dynamic_imports = vec![dynamic_import_to(1, ImportedName::Default)];
@@ -1250,8 +1242,7 @@ fn duplicate_exports_skipped_when_ignore_exports_matches_with_wildcard() {
     graph.modules_mut()[2].set_reachable(true);
     graph.modules_mut()[2].exports =
         vec![make_export("Root", 10, 30), make_export("Content", 40, 60)];
-    graph.reverse_deps[1] = vec![FileId(0)];
-    graph.reverse_deps[2] = vec![FileId(0)];
+    graph.set_reverse_deps_for_test(&[(0, 1), (0, 2)]);
 
     let suppressions = SuppressionContext::empty();
     let config = test_config_with_ignore_exports(vec![fallow_config::IgnoreExportRule {
@@ -2105,11 +2096,7 @@ fn reference_partition(
 
     let mut importer_to_entries: FxHashMap<FileId, Vec<usize>> = FxHashMap::default();
     for (i, entry) in entries.iter().enumerate() {
-        let idx = entry.file_id.0 as usize;
-        if idx >= graph.reverse_deps.len() {
-            continue;
-        }
-        for &importer in &graph.reverse_deps[idx] {
+        for &importer in graph.reverse_deps(entry.file_id) {
             if !entry.connects_importer(graph, importer, export_name) {
                 continue;
             }
@@ -2126,11 +2113,7 @@ fn reference_partition(
 
     let entry_file_ids: FxHashSet<FileId> = entries.iter().map(|e| e.file_id).collect();
     for (i, entry) in entries.iter().enumerate() {
-        let idx = entry.file_id.0 as usize;
-        if idx >= graph.reverse_deps.len() {
-            continue;
-        }
-        for &importer in &graph.reverse_deps[idx] {
+        for &importer in graph.reverse_deps(entry.file_id) {
             if !entry.connects_importer(graph, importer, export_name) {
                 continue;
             }

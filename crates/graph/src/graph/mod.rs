@@ -28,6 +28,7 @@ mod platform_family_credit;
 mod public_exports;
 mod re_exports;
 mod reachability;
+mod reverse_deps;
 mod shortest_import_path;
 mod support_reach;
 mod test_reach;
@@ -217,7 +218,7 @@ pub struct ModuleGraph {
     /// Compact transition graphs used by namespace-derived references.
     reference_routes: ReferenceRoutes,
     /// Reverse index: for each `FileId`, which files import it.
-    pub reverse_deps: Vec<Vec<FileId>>,
+    reverse_deps: reverse_deps::ReverseDeps,
     /// Precomputed: which modules have namespace imports (import * as ns).
     ///
     /// Derived entirely from the edge set (a module is namespace-imported iff
@@ -1517,9 +1518,7 @@ impl ModuleGraph {
     /// Returns an empty slice when `target` is out of range.
     #[must_use]
     pub fn importers_of(&self, target: FileId) -> &[FileId] {
-        self.reverse_deps
-            .get(target.0 as usize)
-            .map_or(&[], Vec::as_slice)
+        self.reverse_deps(target)
     }
 
     /// The files that import `target` through an edge that runs its code in
@@ -1544,12 +1543,8 @@ impl ModuleGraph {
     /// list when the target is out of range or has no importers.
     #[must_use]
     pub fn direct_importer_summaries(&self, target: FileId) -> Vec<DirectImporterSummary> {
-        let Some(importers) = self.reverse_deps.get(target.0 as usize) else {
-            return Vec::new();
-        };
-
         let mut summaries = Vec::new();
-        for &source in importers {
+        for &source in self.reverse_deps(target) {
             let idx = source.0 as usize;
             let Some(source_node) = self.modules.get(idx) else {
                 continue;
