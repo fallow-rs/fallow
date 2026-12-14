@@ -42,6 +42,7 @@ mod ci_output;
 mod clone_sarif_grade;
 mod codeclimate;
 mod coverage_envelopes;
+mod dead_code_codeclimate;
 mod dead_code_sarif;
 mod diff;
 mod doctor;
@@ -54,6 +55,7 @@ mod gate_outcomes;
 mod health;
 mod health_actions;
 mod health_change_coupling;
+mod health_codeclimate;
 mod health_coverage;
 mod health_coverage_gaps;
 mod health_coverage_intelligence;
@@ -78,6 +80,7 @@ mod json_paths_stream;
 mod lean_pass;
 mod lean_profile;
 mod list_envelopes;
+mod list_output;
 mod markdown_prose;
 mod mutation;
 mod mutation_authored;
@@ -139,6 +142,7 @@ mod similar_code;
 mod similar_code_runtime;
 mod static_str;
 mod suppressions;
+mod threshold_override_output;
 mod trace_envelopes;
 mod type_aware_envelopes;
 #[cfg(test)]
@@ -254,6 +258,7 @@ pub use coverage_envelopes::{
     CoverageSetupWaitOutcome, build_coverage_analyze_output,
     serialize_coverage_analyze_json_output, serialize_coverage_setup_json_output,
 };
+pub use dead_code_codeclimate::{audit_review_context, build_dead_code_codeclimate};
 pub use dead_code_sarif::build_dead_code_sarif;
 pub use diff::{DiffIndex, MAX_ADDED_LINES, MAX_DIFF_BYTES, relative_to_diff_path};
 pub use doctor::{
@@ -304,6 +309,7 @@ pub use health_actions::HealthActionsMeta;
 pub use health_change_coupling::{
     ChangeCouplingReport, ChangeCouplingThresholds, HiddenCouplingPair,
 };
+pub use health_codeclimate::build_health_codeclimate;
 pub use health_coverage::{CoverageInputFormat, CoverageModel};
 pub use health_coverage_gaps::{
     CoverageGapSummary, CoverageGaps, MockedSeam, MockedSeamFinding, UntestedExport,
@@ -418,6 +424,9 @@ pub use list_envelopes::{
     BoundariesListLogicalGroup, BoundariesListRule, BoundariesListZone, BoundariesListing,
     ListBoundariesOutput, ListEntryPointOutput, ListOutput, ListPluginOutput, WorkspaceInfo,
     WorkspacesOutput, serialize_list_boundaries_json_output, serialize_list_workspaces_json_output,
+};
+pub use list_output::{
+    ListJsonEnvelope, ListJsonOutputInput, build_list_json_output, serialize_list_json_output,
 };
 pub use markdown_prose::{
     markdown_code_span, markdown_table_code_span, markdown_table_prose, markdown_table_text,
@@ -571,6 +580,9 @@ pub use suppressions::{
     SuppressionInventoryOrigin, SuppressionInventoryOutput, SuppressionInventoryOutputInput,
     SuppressionInventorySchemaVersion, SuppressionInventorySummary, SuppressionKindCount,
     build_suppression_inventory_output, serialize_suppression_inventory_json_output,
+};
+pub use threshold_override_output::{
+    push_inline_threshold_compact, write_threshold_override_markdown,
 };
 pub use trace_envelopes::{serialize_trace_error_json_output, serialize_trace_json_output};
 pub use type_aware_envelopes::{

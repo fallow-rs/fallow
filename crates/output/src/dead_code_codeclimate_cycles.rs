@@ -1,7 +1,7 @@
 //! CodeClimate issues for circular dependencies, re-export cycles and
 //! package cycles.
 
-use fallow_output::{CodeClimateLines, CodeClimateLocation};
+use crate::{CodeClimateLines, CodeClimateLocation};
 
 use super::*;
 

@@ -3,8 +3,8 @@
 
 use std::path::Path;
 
+use crate::{CodeClimateIssue, CodeClimateIssueInput, codeclimate_fingerprint_hash};
 use fallow_config::Severity;
-use fallow_output::{CodeClimateIssue, CodeClimateIssueInput, codeclimate_fingerprint_hash};
 
 use super::{cc_path, dead_code_issue, finding_codeclimate};
 
