@@ -4,32 +4,13 @@ use super::*;
 
 pub(super) fn map_ci_subcommand(sub: CiCli) -> ci::CiCommand {
     match sub {
-        command @ CiCli::PlanPrComment { .. } => map_ci_plan_pr_comment(command),
+        CiCli::PlanPrComment { .. } => {
+            unreachable!("the CLI handles local plans before provider calls")
+        }
         command @ CiCli::PostPrComment { .. } => map_ci_post_pr_comment(command),
         command @ CiCli::PostReview { .. } => map_ci_post_review(command),
         command @ CiCli::PostCheckRun { .. } => map_ci_post_check_run(command),
         command @ CiCli::ReconcileReview { .. } => map_ci_reconcile_review(command),
-    }
-}
-
-fn map_ci_plan_pr_comment(command: CiCli) -> ci::CiCommand {
-    let CiCli::PlanPrComment {
-        body,
-        marker_id,
-        clean,
-        existing_comment_id,
-        existing_body,
-    } = command
-    else {
-        unreachable!("ci plan-pr-comment mapper called with different variant");
-    };
-
-    ci::CiCommand::PlanPrComment {
-        body,
-        marker_id,
-        clean,
-        existing_comment_id,
-        existing_body,
     }
 }
 

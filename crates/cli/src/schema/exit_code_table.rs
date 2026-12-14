@@ -118,7 +118,7 @@ pub(super) const COMMAND_EXIT_CODES: &[CommandExitCodes] = &[
     CommandExitCodes {
         path: "coverage setup",
         codes: &[ExitCodeDef {
-            code: crate::coverage::setup_cloud::WAIT_TIMEOUT_EXIT_CODE,
+            code: crate::exit_codes::WAIT_TIMEOUT_EXIT_CODE,
             name: "wait-timeout",
             description: "`--cloud --wait` timed out before all setup steps finished.",
         }],
@@ -126,7 +126,7 @@ pub(super) const COMMAND_EXIT_CODES: &[CommandExitCodes] = &[
     CommandExitCodes {
         path: "coverage upload-source-maps",
         codes: &[ExitCodeDef {
-            code: crate::coverage::UPLOAD_INCOMPLETE_EXIT_CODE,
+            code: crate::exit_codes::UPLOAD_INCOMPLETE_EXIT_CODE,
             name: "upload-incomplete",
             description: "One or more source maps failed to upload. The stderr summary lists each failed map. With --fail-fast, the command stops after the first failure.",
         }],

@@ -2,7 +2,8 @@ import { execFileSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
 
 const workspaceCrates = "fallow-*";
-const rules = {
+const schema = ["schemars", "schemars_derive"];
+const defaultRules = {
   "fallow-types": ["tempfile", "rustix", "windows-sys"],
   "fallow-io": [workspaceCrates],
   "fallow-process": [
@@ -18,8 +19,33 @@ const rules = {
   "fallow-mutation": [workspaceCrates],
   "fallow-config": ["ureq", "rustls", "schemars"],
   "fallow-core": ["indicatif", "ureq", "rustls", "schemars"],
-  "fallow-engine": ["colored", "schemars"],
+  "fallow-engine": ["colored", ...schema],
   "fallow-output": ["schemars", "ureq", "rustls"],
+  "fallow-api": schema,
+  "fallow-cli": schema,
+  "fallow-lsp": schema,
+  "fallow-node": schema,
+};
+
+const minimalRules = {
+  "fallow-engine": ["ureq", "rustls", "colored", ...schema],
+  "fallow-cli": [
+    "ureq",
+    "rustls",
+    "http",
+    "httpdate",
+    "httparse",
+    "ed25519-dalek",
+    "ml-dsa",
+    "fallow-license",
+    "fallow-v8-coverage",
+    "fallow-cov-protocol",
+    "oxc_coverage_instrument",
+    "srcmap-sourcemap",
+    "open",
+    "tokio",
+    ...schema,
+  ],
 };
 
 // Cargo can exit successfully with empty stdout for a dev-only inverse query.
@@ -35,13 +61,14 @@ export function packageNames(stdout) {
     });
 }
 
-function normalTree(crate) {
+function normalTree(crate, flags) {
   // A separate invocation per root keeps Cargo from unifying their features.
   return execFileSync(
     "cargo",
     [
       "tree",
       "--locked",
+      ...flags,
       "-p",
       crate,
       "-e",
@@ -58,16 +85,23 @@ function normalTree(crate) {
 }
 
 export function checkClosures(tree = normalTree) {
+  return [
+    ...checkRules(tree, defaultRules, []),
+    ...checkRules(tree, minimalRules, ["--no-default-features"]),
+  ];
+}
+
+function checkRules(tree, rules, flags) {
   const violations = [];
   for (const [crate, forbidden] of Object.entries(rules)) {
-    const [root, ...dependencies] = packageNames(tree(crate));
+    const [root, ...dependencies] = packageNames(tree(crate, flags));
     if (root !== crate) throw new Error(`Missing root package ${crate} in cargo tree`);
     for (const name of new Set(dependencies)) {
       if (
         forbidden.includes(name) ||
         (forbidden.includes(workspaceCrates) && name.startsWith("fallow-"))
       ) {
-        violations.push(`${crate} depends on ${name}`);
+        violations.push(`${[crate, ...flags].join(" ")} depends on ${name}`);
       }
     }
   }

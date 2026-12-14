@@ -851,6 +851,7 @@ fn health_coverage_flag_reports_runtime_coverage_mode_without_path() {
 }
 
 #[test]
+#[cfg(feature = "coverage")]
 fn cloud_runtime_missing_api_key_sets_auth_failure_reason() {
     let dir = tempfile::tempdir().expect("temp project");
     write_clean_project(dir.path());
@@ -1176,6 +1177,7 @@ fn setup_command_routes_to_setup_without_findings_present() {
 }
 
 #[test]
+#[cfg(feature = "coverage")]
 fn license_command_routes_to_license_without_findings_present() {
     let dir = tempfile::tempdir().expect("temp project");
     std::fs::write(dir.path().join("package.json"), "{\n  \"name\": \"x\"\n}\n")

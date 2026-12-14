@@ -1,4 +1,4 @@
-use std::fmt::Write as _;
+pub use crate::api::url_encode_path_segment;
 use std::path::Path;
 use std::process::ExitCode;
 
@@ -389,30 +389,6 @@ pub(super) fn endpoint_url(
         Some(base) => format!("{}{path}", base.trim().trim_end_matches('/')),
         None => api_url(&path),
     }
-}
-
-/// URL-encode a single URL path segment (RFC 3986 unreserved set).
-///
-/// Project IDs can be bare (`fallow-cloud-api`) or slash-scoped
-/// (`acme/widgets`), but the server receives them as a single percent-encoded
-/// segment under `/v1/coverage/{repo}/...`, so `/` must be encoded too.
-#[expect(
-    clippy::expect_used,
-    reason = "formatting percent-encoded bytes into String is infallible"
-)]
-pub fn url_encode_path_segment(value: &str) -> String {
-    let mut out = String::with_capacity(value.len());
-    for byte in value.bytes() {
-        match byte {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
-                out.push(byte as char);
-            }
-            _ => {
-                write!(out, "%{byte:02X}").expect("writing to String never fails");
-            }
-        }
-    }
-    out
 }
 
 /// Build the dashboard URL for a repository page.

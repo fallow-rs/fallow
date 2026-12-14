@@ -7737,6 +7737,7 @@ fn the_grouped_health_envelope_carries_baseline_staleness() {
 
 /// Build one `NODE_V8_COVERAGE` dump entry for `source` at `path`. `extra`
 /// holds block ranges of `pick` as `(start_needle, end_needle, count)`.
+#[cfg(feature = "coverage")]
 fn v8_script(
     path: &Path,
     source: &str,
@@ -7779,6 +7780,7 @@ fn v8_script(
 }
 
 #[test]
+#[cfg(feature = "coverage")]
 fn health_reads_raw_v8_coverage_and_sums_dumps() {
     let dir = tempdir().unwrap();
     let source = "export function pick(x) {\n  if (x) { return 1; }\n  return 2;\n}\n\nexport function unused(y) {\n  if (y) { return 3; }\n  return 4;\n}\n";

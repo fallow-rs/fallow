@@ -1,6 +1,9 @@
+#[cfg(feature = "coverage")]
 use crate::cli_args::CoverageCli;
+#[cfg(feature = "coverage")]
 use crate::coverage;
 
+#[cfg(feature = "coverage")]
 pub(super) fn map_coverage_upload_inventory(sub: &CoverageCli) -> coverage::CoverageSubcommand {
     let CoverageCli::UploadInventory {
         api_key,
@@ -35,6 +38,7 @@ pub(super) fn map_coverage_upload_inventory(sub: &CoverageCli) -> coverage::Cove
     })
 }
 
+#[cfg(feature = "coverage")]
 pub(super) fn map_coverage_upload_source_maps(sub: &CoverageCli) -> coverage::CoverageSubcommand {
     let CoverageCli::UploadSourceMaps {
         dir,
@@ -64,6 +68,33 @@ pub(super) fn map_coverage_upload_source_maps(sub: &CoverageCli) -> coverage::Co
         dry_run: *dry_run,
         concurrency: *concurrency,
         fail_fast: *fail_fast,
+    })
+}
+
+#[cfg(feature = "coverage")]
+pub(super) fn map_coverage_upload_static_findings(
+    sub: &CoverageCli,
+) -> coverage::CoverageSubcommand {
+    let CoverageCli::UploadStaticFindings {
+        api_key,
+        api_endpoint,
+        project_id,
+        git_sha,
+        allow_dirty,
+        dry_run,
+        ignore_upload_errors,
+    } = sub
+    else {
+        unreachable!("coverage static-findings mapper called with non-static variant");
+    };
+    coverage::CoverageSubcommand::UploadStaticFindings(coverage::UploadStaticFindingsArgs {
+        api_key: api_key.clone(),
+        api_endpoint: api_endpoint.clone(),
+        project_id: project_id.clone(),
+        git_sha: git_sha.clone(),
+        allow_dirty: *allow_dirty,
+        dry_run: *dry_run,
+        ignore_upload_errors: *ignore_upload_errors,
     })
 }
 
@@ -104,14 +135,21 @@ mod tests {
         let Some(crate::cli_args::Command::Coverage { subcommand }) = &cli.command else {
             panic!("coverage command");
         };
-        let crate::coverage::CoverageSubcommand::UploadInventory(args) =
-            super::map_coverage_upload_inventory(subcommand)
-        else {
-            panic!("upload-inventory args");
+        let crate::cli_args::CoverageCli::UploadInventory { include_paths, .. } = subcommand else {
+            panic!("upload-inventory arguments");
         };
-        assert_eq!(
-            args.include_paths,
-            ["services/api/**", "packages/shared/**"]
-        );
+        assert_eq!(include_paths, &["services/api/**", "packages/shared/**"]);
+        #[cfg(feature = "coverage")]
+        {
+            let crate::coverage::CoverageSubcommand::UploadInventory(args) =
+                super::map_coverage_upload_inventory(subcommand)
+            else {
+                panic!("upload-inventory args");
+            };
+            assert_eq!(
+                args.include_paths,
+                ["services/api/**", "packages/shared/**"]
+            );
+        }
     }
 }

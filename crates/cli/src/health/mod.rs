@@ -8,16 +8,50 @@
 //! grouping-resolver construction, the runtime coverage sidecar seam,
 //! telemetry recording, exit-code gating, and human / machine rendering.
 
+#[cfg(feature = "coverage")]
 pub mod coverage;
+#[cfg(feature = "coverage")]
 mod coverage_callers;
+#[cfg(feature = "coverage")]
 mod coverage_inputs;
+#[cfg(feature = "coverage")]
 mod coverage_license;
+#[cfg(feature = "coverage")]
 mod coverage_rows;
+#[cfg(feature = "coverage")]
 mod coverage_sidecar;
 pub mod mutation_report;
+#[cfg(feature = "coverage")]
 pub mod optimization_target;
+#[cfg(feature = "coverage")]
 mod runtime_static_signals;
 mod stale_threshold_override;
+
+/// Lowest per-call cost on the cognitive basis. A function with cognitive
+/// complexity 0 still does work on each call, as a straight-line function
+/// gives `inner_iterations_per_call` 1.0 on the measured basis.
+pub const MIN_COGNITIVE_COST: u16 = 1;
+
+#[cfg(not(feature = "coverage"))]
+pub mod coverage {
+    pub fn prepare_options(
+        _: &std::path::Path,
+        _: u64,
+        _: Option<u32>,
+        _: Option<f64>,
+        output: fallow_config::OutputFormat,
+    ) -> Result<fallow_engine::health::RuntimeCoverageOptions, std::process::ExitCode> {
+        Err(crate::error::coverage_required(output))
+    }
+}
+
+#[cfg(not(feature = "coverage"))]
+fn runtime_coverage_seam(
+    _: &fallow_engine::health::RuntimeCoverageOptions,
+    _: RuntimeCoverageSeamInput<'_>,
+) -> Result<fallow_output::RuntimeCoverageReport, u8> {
+    Err(crate::exit_codes::INVALID_INPUT.get())
+}
 
 /// Health scoring helpers, re-exported from the engine for CLI consumers that
 /// still address them through `crate::health::scoring`.
@@ -135,6 +169,7 @@ fn health_seams<'a>() -> HealthSeams<'a> {
     }
 }
 
+#[cfg(feature = "coverage")]
 /// Adapt the engine's runtime coverage seam input to the CLI coverage module,
 /// which owns the closed-source sidecar (license verification, subprocess
 /// spawning, signal handling).
@@ -455,6 +490,7 @@ fn execute_health_with_config_and_seams(
     .map_err(|e| health_err_to_exit(e, opts.output))
 }
 
+#[cfg(feature = "coverage")]
 pub fn benchmark_execute_health_with_response(
     opts: &HealthOptions<'_>,
     run: Runnable<'_>,

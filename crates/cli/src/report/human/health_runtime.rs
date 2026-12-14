@@ -3,7 +3,7 @@ use std::path::Path;
 use crate::report::colorize::Colorize;
 
 use super::{MAX_FLAT_ITEMS, format_path, thousands};
-use crate::health::optimization_target::MIN_COGNITIVE_COST;
+use crate::health::MIN_COGNITIVE_COST;
 use crate::report::format_display_path;
 
 pub(super) fn render_runtime_coverage(

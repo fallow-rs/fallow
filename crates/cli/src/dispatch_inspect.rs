@@ -2,12 +2,16 @@
 
 use std::process::ExitCode;
 
-use crate::cli_args::{CloudCli, Command};
+use crate::cli_args::Command;
+#[cfg(feature = "coverage")]
 use crate::coverage::login as cloud_login;
 use crate::error::emit_input_error;
-use crate::{DispatchContext, inspect, json_style, selector};
+use crate::{DispatchContext, inspect, selector};
+#[cfg(feature = "coverage")]
+use crate::{cli_args::CloudCli, json_style};
 
 /// Run `fallow cloud login` or `fallow cloud logout`.
+#[cfg(feature = "coverage")]
 pub(super) fn dispatch_cloud(
     subcommand: CloudCli,
     output: fallow_config::OutputFormat,
@@ -50,6 +54,7 @@ struct InspectFlags {
     repo: Option<String>,
 }
 
+#[cfg(feature = "coverage")]
 fn map_cloud_subcommand(sub: CloudCli) -> cloud_login::CloudCommand {
     match sub {
         CloudCli::Login {
@@ -81,6 +86,10 @@ fn dispatch_inspect_command(
         cloud,
         repo,
     } = flags;
+    #[cfg(not(feature = "coverage"))]
+    if cloud || repo.is_some() {
+        return crate::error::coverage_required(dispatch.output);
+    }
     let target = match (file, symbol) {
         (Some(file), None) => inspect::InspectTarget::File { file },
         (None, Some(symbol)) => match selector::parse_file_symbol_selector(&symbol) {
@@ -131,6 +140,7 @@ fn dispatch_inspect_command(
             .as_ref()
             .map(|run| run.settings().cache_dir.value().as_path()),
         symbol_chain,
+        #[cfg(feature = "coverage")]
         cloud: cloud.then_some(inspect::InspectCloudOptions { repo }),
         type_aware: dispatch.cli.type_aware_override(),
         type_aware_projects: &dispatch.cli.type_aware_project,

@@ -13,7 +13,7 @@ use fallow_engine::saved_file::lies_below;
 use fallow_io::read_guard::{DEFAULT_MAX_READ_BYTES, is_inside_root, read_to_string_bounded};
 
 /// Read the `ci` input file at `path`, with `label` in each error.
-pub(super) fn read_text_file(path: &Path, label: &str) -> Result<String, String> {
+pub fn read_text_file(path: &Path, label: &str) -> Result<String, String> {
     let cwd = std::env::current_dir().map_err(|e| {
         format!(
             "failed to read {label} '{}': the working directory cannot be read ({e})",
@@ -40,12 +40,15 @@ fn read_text_file_from(cwd: &Path, path: &Path, label: &str) -> Result<String, S
 
 /// Read the review envelope of `post-review` and `reconcile-review`. A parse
 /// error names the position only.
-pub(super) fn read_envelope(path: &Path) -> Result<serde_json::Value, String> {
+#[cfg(feature = "network")]
+pub fn read_envelope(path: &Path) -> Result<serde_json::Value, String> {
     parse_envelope(path, &read_text_file(path, ENVELOPE_LABEL)?)
 }
 
+#[cfg(any(feature = "network", test))]
 const ENVELOPE_LABEL: &str = "review envelope";
 
+#[cfg(any(feature = "network", test))]
 fn parse_envelope(path: &Path, data: &str) -> Result<serde_json::Value, String> {
     serde_json::from_str(data).map_err(|e| {
         format!(

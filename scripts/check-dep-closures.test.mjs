@@ -6,7 +6,10 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { checkClosures, packageNames } from "./check-dep-closures.mjs";
 
-const treeWith = (trees) => (crate) => `${crate} v1.0.0 (/repo/crates/root)\n${trees[crate] ?? ""}`;
+const treeWith =
+  (trees, minimal = {}) =>
+  (crate, flags) =>
+    `${crate} v1.0.0 (/repo/crates/root)\n${(flags.length ? minimal : trees)[crate] ?? ""}`;
 
 test("normal trees allow the root itself and packages with similar names", () => {
   const tree = treeWith({
@@ -31,6 +34,33 @@ test("report transitive dependencies once per root and enforce leaf independence
   ]);
 });
 
+test("default consumers exclude schema derives and minimal roots exclude transports", () => {
+  const tree = treeWith(
+    {
+      "fallow-api": "schemars v1.0.0",
+      "fallow-cli": "ureq v3.0.0\nschemars_derive v1.0.0",
+      "fallow-lsp": "schemars_derive v1.0.0",
+      "fallow-node": "schemars v1.0.0",
+    },
+    {
+      "fallow-engine": "rustls v0.23.0",
+      "fallow-cli":
+        "open v5.0.0\nfallow-license v1.0.0\ntokio v1.0.0\noxc_coverage_instrument v0.21.0",
+    },
+  );
+  assert.deepEqual(checkClosures(tree), [
+    "fallow-api depends on schemars",
+    "fallow-cli depends on schemars_derive",
+    "fallow-lsp depends on schemars_derive",
+    "fallow-node depends on schemars",
+    "fallow-engine --no-default-features depends on rustls",
+    "fallow-cli --no-default-features depends on open",
+    "fallow-cli --no-default-features depends on fallow-license",
+    "fallow-cli --no-default-features depends on tokio",
+    "fallow-cli --no-default-features depends on oxc_coverage_instrument",
+  ]);
+});
+
 test("a successful dev-only inverse query supplies no package evidence", () => {
   const inverse = { status: 0, stdout: "", stderr: "warning: nothing to print.\n" };
   assert.deepEqual(packageNames(inverse.stdout), []);
@@ -43,11 +73,15 @@ test("the command fails when Cargo succeeds but reports a forbidden dependency",
   writeFileSync(
     join(dir, "cargo"),
     `#!/bin/sh
+args=" $* "
 while [ "$#" -gt 0 ] && [ "$1" != -p ]; do shift; done
 echo "$2 v1.0.0"
 if [ "$2" = fallow-output ]; then
   echo "ureq v3.0.0"
 fi
+case "$args" in
+  *" --no-default-features "*) echo "httpdate v1.0.0" ;;
+esac
 `,
     { mode: 0o755 },
   );
@@ -58,4 +92,6 @@ fi
   });
   assert.equal(result.status, 1, result.stderr);
   assert.match(result.stderr, /fallow-output depends on ureq/u);
+  assert.match(result.stderr, /fallow-cli --no-default-features depends on httpdate/u);
+  assert.doesNotMatch(result.stderr, /fallow-cli depends on httpdate/u);
 });

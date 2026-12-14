@@ -16,7 +16,6 @@ use fallow_engine::module_graph::RetainedModuleGraph;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::api::{SendCompactJson, api_url, try_api_agent_with_timeout, without_redirects};
 use crate::{exit_codes, json_style::JsonStyle};
 
 #[path = "telemetry_config_file.rs"]
@@ -30,13 +29,10 @@ mod spool_drain;
 use config_file::{read_config_from, write_config_to};
 use field_purposes::{field_purposes, transport_headers};
 pub use mcp_record::{McpCall, McpCommand};
-use spool_drain::drain_spool_file;
+use spool_drain::{drain_spool_file, post_telemetry_payload};
 
 const CONFIG_SCHEMA_VERSION: u8 = 2;
 const TELEMETRY_SCHEMA_VERSION: u8 = 2;
-const CONNECT_TIMEOUT_SECS: u64 = 1;
-const TOTAL_TIMEOUT_SECS: u64 = 1;
-const TELEMETRY_PATH: &str = "/v1/telemetry/events";
 const PARENT_RUN_HEADER: &str = "X-Fallow-Parent-Run";
 /// Private transport header carrying the anonymous, random, install-scoped
 /// grouping token. Sent like [`PARENT_RUN_HEADER`]: a header for server-side
@@ -1047,6 +1043,10 @@ pub struct WorkflowRecord<'a> {
 }
 
 pub fn run(command: TelemetryCommand, output: OutputFormat, json_style: JsonStyle) -> ExitCode {
+    #[cfg(not(feature = "network"))]
+    if matches!(command, TelemetryCommand::Enable) {
+        return crate::error::network_required(output);
+    }
     match command {
         TelemetryCommand::Status => print_status(output, json_style),
         TelemetryCommand::Enable => set_enabled(true, output, json_style),
@@ -1612,8 +1612,12 @@ fn env_override() -> Option<EffectiveConfig> {
         .ok()
         .and_then(|value| parse_env_mode(&value))
     {
-        (mode, ModeSource::Env)
-    } else if fallow_engine::ci_env::is_ci() {
+        if !cfg!(feature = "network") && mode == EffectiveMode::On {
+            (EffectiveMode::Off, ModeSource::Default)
+        } else {
+            (mode, ModeSource::Env)
+        }
+    } else if !cfg!(feature = "network") || fallow_engine::ci_env::is_ci() {
         (EffectiveMode::Off, ModeSource::Default)
     } else {
         return None;
@@ -1891,34 +1895,6 @@ fn parse_spool_line(line: &str) -> serde_json::Result<(serde_json::Value, Option
     Ok((payload.clone(), parent_run))
 }
 
-/// POST one already-serialized telemetry payload to the events endpoint.
-fn post_telemetry_payload(
-    payload: &serde_json::Value,
-    parent_run: Option<&str>,
-    install_id: Option<&str>,
-) -> Result<(), String> {
-    let agent = try_api_agent_with_timeout(CONNECT_TIMEOUT_SECS, TOTAL_TIMEOUT_SECS)
-        .map_err(|err| err.to_string())?;
-    let url = api_url(TELEMETRY_PATH);
-    let request = without_redirects(agent.post(&url));
-    let request = if let Some(parent_run) = parent_run {
-        request.header(PARENT_RUN_HEADER, parent_run)
-    } else {
-        request
-    };
-    let request = if let Some(install_id) = install_id {
-        request.header(INSTALL_HEADER, install_id)
-    } else {
-        request
-    };
-    let response = request.send_compact_json(payload);
-    let status = response.map_err(|err| err.to_string())?.status();
-    status
-        .is_success()
-        .then_some(())
-        .ok_or_else(|| format!("telemetry endpoint returned {status}"))
-}
-
 /// Advisory lock serialising spool rewrites across concurrent `fallow` processes.
 ///
 /// A normal append never takes this lock (the hot path stays lock-free); only a
@@ -2012,6 +1988,7 @@ fn classify_invocation_context() -> InvocationContext {
 /// The detected agent source as its snake_case wire value, or `None` when no
 /// agent runs this process. Cloud reads send it as the
 /// `x-fallow-agent-source` header after the cloud allowlist filters it.
+#[cfg(feature = "coverage")]
 pub fn agent_source_wire_value() -> Option<&'static str> {
     match classify_agent_source() {
         AgentSource::None => None,

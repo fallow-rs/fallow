@@ -16,7 +16,7 @@ pub enum CloudCli {
         /// Type of the API key. `read` is stored for the CLI. `live`, `ingest`
         /// and `server_ingest` need `--key-out`.
         #[arg(long, value_name = "TYPE", default_value = "read")]
-        key_type: crate::coverage::login::KeyType,
+        key_type: KeyType,
 
         /// Name of the key in the Fallow Cloud key list, 1 to 64 characters.
         /// Fallow Cloud adds `(fallow cloud login, <type>)` to the name.
@@ -94,4 +94,19 @@ pub enum LicenseCli {
     },
     /// Remove the local license file.
     Deactivate,
+}
+
+/// The type of the API key that `fallow cloud login` asks for.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, clap::ValueEnum)]
+pub enum KeyType {
+    /// A read-only key for `fallow inspect --cloud` and coding agents.
+    #[default]
+    Read,
+    /// A full-access key for uploads (inventory, source maps, deployments).
+    Live,
+    /// A publishable key for the browser beacon.
+    Ingest,
+    /// A secret key for a server beacon.
+    #[value(name = "server_ingest")]
+    ServerIngest,
 }

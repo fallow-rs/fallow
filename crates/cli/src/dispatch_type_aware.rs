@@ -7,6 +7,9 @@ use super::DispatchContext;
 use crate::cli_args::TypeAwareCli;
 use crate::error::emit_input_error;
 
+#[path = "type_aware_setup/cleanup.rs"]
+mod cleanup;
+#[cfg(feature = "network")]
 #[path = "type_aware_setup/mod.rs"]
 mod setup;
 
@@ -32,21 +35,24 @@ fn available_message(status: &TypeAwareStatus) -> String {
 
 pub(super) fn dispatch_type_aware_command(
     dispatch: &DispatchContext<'_>,
-    subcommand: TypeAwareCli,
+    subcommand: &TypeAwareCli,
 ) -> ExitCode {
     match subcommand {
+        #[cfg(feature = "network")]
         TypeAwareCli::Setup { yes, from } => setup::run_setup(&setup::SetupInput {
             root: dispatch.root,
-            yes,
+            yes: *yes,
             from: from.as_deref(),
             output: dispatch.output,
             json_style: dispatch.json_style,
         }),
-        TypeAwareCli::Cleanup { yes } => setup::run_cleanup(&setup::CleanupInput {
-            yes,
+        TypeAwareCli::Cleanup { yes } => cleanup::run_cleanup(&cleanup::CleanupInput {
+            yes: *yes,
             output: dispatch.output,
             json_style: dispatch.json_style,
         }),
+        #[cfg(not(feature = "network"))]
+        TypeAwareCli::Setup { .. } => crate::error::network_required(dispatch.output),
         TypeAwareCli::Status => {
             let status = fallow_api::type_aware_status(dispatch.root);
             match dispatch.output {

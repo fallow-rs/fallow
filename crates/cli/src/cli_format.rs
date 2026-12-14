@@ -207,7 +207,7 @@ fn resolve_command_output(cli: &Cli, selected: OutputFormat) -> OutputFormat {
             | Command::Coverage {
                 subcommand:
                     CoverageCli::Setup {
-                        args: crate::coverage::CoverageSetupCli { json: true, .. },
+                        args: crate::setup_cli::CoverageSetupCli { json: true, .. },
                     }
                     | CoverageCli::ReviewPacket { .. }
                     | CoverageCli::DeploymentChanges { .. },

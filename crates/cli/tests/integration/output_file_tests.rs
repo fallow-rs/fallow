@@ -607,6 +607,7 @@ fn an_input_of_the_run_is_refused_as_the_output_file() {
 /// erase it, and must not land in a capture folder, where the command would
 /// read the report as one more capture.
 #[test]
+#[cfg(feature = "coverage")]
 fn a_runtime_coverage_capture_is_refused_as_the_output_file() {
     let dir = tempfile::tempdir().expect("tempdir");
     let captures = dir.path().join("captures");

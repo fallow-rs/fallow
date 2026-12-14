@@ -2092,3 +2092,64 @@ fn output_files_may_name_the_null_device() {
         });
     assert!(!created_nul, "a file named NUL was created");
 }
+
+#[cfg(not(feature = "coverage"))]
+#[test]
+fn optional_commands_explain_how_to_rebuild_before_any_io() {
+    let cases: &[(&str, &[&str])] = &[
+        #[cfg(not(feature = "viz"))]
+        ("viz", &["viz", "--no-open"]),
+        #[cfg(not(feature = "network"))]
+        (
+            "network",
+            &[
+                "ci",
+                "post-pr-comment",
+                "--provider",
+                "github",
+                "--body",
+                "absent.md",
+                "--marker-id",
+                "id",
+            ],
+        ),
+        #[cfg(not(feature = "network"))]
+        ("network", &["feedback", "report"]),
+        #[cfg(not(feature = "network"))]
+        ("network", &["type-aware", "setup", "--yes"]),
+        #[cfg(not(feature = "network"))]
+        ("network", &["dead-code", "--allow-remote-extends"]),
+        #[cfg(not(feature = "network"))]
+        ("network", &["telemetry", "enable"]),
+        ("coverage", &["license", "status"]),
+        ("coverage", &["cloud", "login"]),
+        ("coverage", &["coverage", "setup", "--json"]),
+        ("coverage", &["inspect", "--cloud", "--file", "missing.ts"]),
+        (
+            "coverage",
+            &["health", "--runtime-coverage", "missing.json"],
+        ),
+        ("coverage", &["audit", "--runtime-coverage", "missing.json"]),
+        (
+            "coverage",
+            &["security", "--runtime-coverage", "missing.json"],
+        ),
+    ];
+    for &(feature, args) in cases {
+        let output = run_fallow_raw(&[args, &["--format", "json", "--quiet"]].concat());
+        assert_eq!(
+            output.code, 2,
+            "{args:?}: {} {}",
+            output.stdout, output.stderr
+        );
+        let error = parse_json(&output);
+        assert_eq!(error["exit_code"], 2, "{args:?}: {error}");
+        assert_eq!(error["error"], true, "{args:?}: {error}");
+        assert!(
+            error["help"]
+                .as_str()
+                .is_some_and(|hint| hint.contains(&format!("--features {feature}"))),
+            "{args:?}: {error}"
+        );
+    }
+}

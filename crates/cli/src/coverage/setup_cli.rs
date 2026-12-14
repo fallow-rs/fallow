@@ -2,7 +2,8 @@
 
 use clap::Args;
 
-use super::{CloudSetupArgs, CoverageSubcommand, SetupArgs};
+#[cfg(feature = "coverage")]
+use crate::coverage::{CloudSetupArgs, CoverageSubcommand, SetupArgs};
 
 /// Flags of `fallow coverage setup`.
 #[derive(Args, Debug, Clone, Default)]
@@ -74,6 +75,7 @@ pub struct CoverageSetupCli {
     pub api_endpoint: Option<String>,
 }
 
+#[cfg(feature = "coverage")]
 impl CoverageSetupCli {
     /// The local setup flow, or the Fallow Cloud plan with `--cloud`.
     pub fn to_subcommand(&self, explain: bool) -> CoverageSubcommand {

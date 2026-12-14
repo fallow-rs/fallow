@@ -7,7 +7,7 @@ use crate::cli_format::FormatConfig;
 use crate::exit_codes::{
     COVERAGE_UPLOAD_AUTH_REJECTED_EXIT_CODE, RESOURCE_UNAVAILABLE_EXIT_CODE, exit_gate_failed,
 };
-use crate::{api, cache_notice, claude_code_hint, output_runtime, telemetry, update_check};
+use crate::{cache_notice, claude_code_hint, output_runtime, telemetry};
 
 #[derive(Clone, Copy)]
 pub struct TelemetryRun {
@@ -40,20 +40,23 @@ pub fn record_run_epilogue(
         context: run.context,
     });
     let success = exit_code == ExitCode::SUCCESS;
-    let note_printed = success && telemetry::maybe_print_opt_in_note(run.output, run.quiet);
-    let mut notice_printed = note_printed || cache_notice_printed;
-    if !notice_printed {
-        notice_printed = claude_code_hint::maybe_emit(
+    let note_printed = cfg!(feature = "network")
+        && success
+        && telemetry::maybe_print_opt_in_note(run.output, run.quiet);
+    let notice_printed = note_printed
+        || cache_notice_printed
+        || claude_code_hint::maybe_emit(
             run.output,
             run.quiet,
             hint_root,
             parent_run.is_some(),
             success || exit_code == exit_gate_failed(),
         );
+    if !success || notice_printed {
+        return exit_code;
     }
-    if success {
-        update_check::maybe_nudge(run.output, run.quiet, notice_printed);
-    }
+    #[cfg(feature = "network")]
+    crate::update_check::maybe_nudge(run.output, run.quiet);
     exit_code
 }
 
@@ -64,7 +67,7 @@ pub fn fallback_failure_reason_for(
     if matches!(exit_code, ExitCode::SUCCESS) || exit_code == exit_gate_failed() {
         return None;
     }
-    if exit_code == ExitCode::from(api::NETWORK_EXIT_CODE) {
+    if exit_code == ExitCode::from(crate::exit_codes::NETWORK_EXIT_CODE) {
         return Some(telemetry::FailureReason::Network);
     }
     if exit_code == ExitCode::from(COVERAGE_UPLOAD_AUTH_REJECTED_EXIT_CODE) {

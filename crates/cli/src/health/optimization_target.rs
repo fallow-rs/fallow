@@ -331,10 +331,7 @@ pub fn attach_optimization_targets(
 /// stays readable. The score uses the exact integer totals.
 const RATIO_DECIMALS_SCALE: f64 = 100.0;
 
-/// Lowest per-call cost on the cognitive basis. A function with cognitive
-/// complexity 0 still does work on each call, as a straight-line function
-/// gives `inner_iterations_per_call` 1.0 on the measured basis.
-pub const MIN_COGNITIVE_COST: u16 = 1;
+use super::MIN_COGNITIVE_COST;
 
 /// Build the optimization target of one hot function.
 #[must_use]

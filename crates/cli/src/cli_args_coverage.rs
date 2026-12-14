@@ -7,7 +7,7 @@ pub enum CoverageCli {
     /// Run the resumable setup flow for runtime coverage: license check, runtime coverage add-on, capture recipe, and analysis.
     Setup {
         #[command(flatten)]
-        args: crate::coverage::CoverageSetupCli,
+        args: crate::setup_cli::CoverageSetupCli,
     },
     /// Analyze runtime coverage from a local capture or Fallow Cloud.
     ///

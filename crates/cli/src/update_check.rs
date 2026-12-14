@@ -116,18 +116,8 @@ struct DisplayContext {
     env_disabled: bool,
 }
 
-/// Public entry point. Call once on a successful run, after the telemetry
-/// opt-in note, passing whether that note printed.
-///
-/// Returns immediately (no file IO, no thread) on any run that could not
-/// display a nudge, so the agent / CI / quiet / piped path is byte-identical to
-/// today and zero-cost.
-pub fn maybe_nudge(output: OutputFormat, quiet: bool, telemetry_note_printed: bool) {
-    // One unsolicited stderr notice per run. The telemetry note is one-time and
-    // consent-bearing, so it wins; the nudge (and its fetch) wait one run.
-    if telemetry_note_printed {
-        return;
-    }
+/// Check for updates after a successful run that printed no other notice.
+pub fn maybe_nudge(output: OutputFormat, quiet: bool) {
     let ctx = DisplayContext {
         quiet,
         human: matches!(output, OutputFormat::Human),

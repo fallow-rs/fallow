@@ -195,6 +195,7 @@ fn file_only_commands_recover_their_own_baseline() {
 }
 
 #[test]
+#[cfg(feature = "network")]
 fn recovery_preserves_remote_config_permission_and_a_dash_prefixed_filename() {
     let (_dir, root) = write_project();
     let output = run_fallow_raw_in_dir(

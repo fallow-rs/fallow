@@ -14,9 +14,9 @@ use std::process::ExitCode;
 use crate::check::{CheckOptions, IssueFilters, TraceOptions};
 use crate::cli_agent::{AgentCli, run_agent_command};
 use crate::cli_args::{
-    AuditCacheCli, AuditGateArg, AuditWorsenedArg, BaselinesCli, CiCli, CiProviderArg,
-    CiTemplateCli, Cli, Command, CoverageCli, CrapCoverageArg, EffortFilter, EmailModeArg,
-    HealthSeverityCli, LicenseCli, RulePackCli, SecuritySubcommand, TypeAwareRequireArg,
+    AuditCacheCli, AuditGateArg, AuditWorsenedArg, BaselinesCli, CiCli, CiTemplateCli, Cli,
+    Command, CrapCoverageArg, EffortFilter, EmailModeArg, HealthSeverityCli, RulePackCli,
+    SecuritySubcommand, TypeAwareRequireArg,
 };
 use crate::cli_hooks::{run_hooks_command, run_setup_hooks_command};
 use crate::cli_impact::{ImpactCrossRepoOpts, dispatch_impact};
@@ -27,10 +27,17 @@ use crate::list::ListOptions;
 use crate::runtime_support::AnalysisKind;
 use crate::{
     DEFAULT_MIN_INVOCATIONS_HOT, DispatchContext, audit, audit_cache_prune, base_worktree,
-    baseline_gate, baseline_growth, baselines, check, ci, ci_template, cli_report, combined,
-    config, coverage, dupes, explain, fix, flags, guard, health, init, json_style, license, list,
-    migrate, onboarding, plugin_check, regression, report, resolve_audit_baseline_path, rule_pack,
-    security, suppressions, trace_chain, trace_dependency, trace_error, trace_path, watch,
+    baseline_gate, baseline_growth, baselines, check, ci_template, cli_report, combined, config,
+    dupes, explain, fix, flags, guard, health, init, json_style, list, migrate, onboarding,
+    plugin_check, regression, report, resolve_audit_baseline_path, rule_pack, security,
+    suppressions, trace_chain, trace_dependency, trace_error, trace_path, watch,
+};
+#[cfg(feature = "network")]
+use crate::{ci, cli_args::CiProviderArg};
+#[cfg(feature = "coverage")]
+use crate::{
+    cli_args::{CoverageCli, LicenseCli},
+    coverage, license,
 };
 use crate::{error::emit_input_error, exit_codes::exit_invalid_input};
 use fallow_config::PlannedAnalysis;
@@ -53,8 +60,10 @@ use health_options::{
 #[path = "dispatch_baselines.rs"]
 mod baselines_dispatch;
 use baselines_dispatch::dispatch_baselines_command;
+#[cfg(feature = "network")]
 #[path = "dispatch_ci.rs"]
 mod ci_dispatch;
+#[cfg(feature = "network")]
 use ci_dispatch::map_ci_subcommand;
 
 #[path = "dispatch_audit_inputs.rs"]
@@ -96,7 +105,7 @@ pub fn dispatch_subcommand(command: Command, dispatch: &DispatchContext<'_>) -> 
         }
         Command::Watch { no_clear } => dispatch_watch(dispatch, no_clear),
         Command::TypeAware { subcommand } => {
-            type_aware_status::dispatch_type_aware_command(dispatch, subcommand)
+            type_aware_status::dispatch_type_aware_command(dispatch, &subcommand)
         }
         Command::Doctor => unreachable!("doctor bypasses the normal dispatch epilogue"),
         similar @ Command::SimilarCode { .. } => dispatch_similar_code(dispatch, similar),
@@ -159,6 +168,12 @@ pub fn dispatch_subcommand(command: Command, dispatch: &DispatchContext<'_>) -> 
             run_hooks_command(root, subcommand, output, dispatch.json_style)
         }
         Command::Agent { subcommand } => dispatch_agent_command(dispatch, subcommand),
+        Command::Ci {
+            subcommand: plan @ CiCli::PlanPrComment { .. },
+        } => crate::ci_plan::run(plan, output, dispatch.json_style),
+        #[cfg(not(feature = "network"))]
+        Command::Ci { .. } => crate::error::network_required(output),
+        #[cfg(feature = "network")]
         Command::Ci { subcommand } => {
             ci::run(map_ci_subcommand(subcommand), output, dispatch.json_style)
         }
@@ -257,13 +272,20 @@ pub fn dispatch_subcommand(command: Command, dispatch: &DispatchContext<'_>) -> 
         }
         Command::Schema(_) => unreachable!("handled above"),
         migrate @ Command::Migrate { .. } => dispatch_migrate_command(migrate, root),
+        #[cfg(feature = "coverage")]
         Command::License { subcommand } => {
             dispatch_license_command(subcommand, output, dispatch.json_style)
         }
+        #[cfg(feature = "coverage")]
         Command::Cloud { subcommand } => {
             inspect_dispatch::dispatch_cloud(subcommand, output, dispatch.json_style)
         }
+        #[cfg(not(feature = "coverage"))]
+        Command::License { .. } | Command::Cloud { .. } | Command::Coverage { .. } => {
+            crate::error::coverage_required(output)
+        }
         Command::Telemetry { .. } | Command::Feedback(_) => unreachable!("handled before dispatch"),
+        #[cfg(feature = "coverage")]
         Command::Coverage { subcommand } => dispatch_coverage_command(dispatch, &subcommand),
         setup_hooks @ Command::SetupHooks { .. } => {
             run_setup_hooks_command(&setup_hooks, dispatch.root)
@@ -799,6 +821,7 @@ fn dispatch_migrate_command(command: Command, root: &Path) -> ExitCode {
     migrate::run_migrate(root, toml, jsonc, dry_run, from.as_deref())
 }
 
+#[cfg(feature = "coverage")]
 fn dispatch_license_command(
     subcommand: LicenseCli,
     output: fallow_config::OutputFormat,
@@ -818,6 +841,7 @@ fn dispatch_ci_template_command(subcommand: CiTemplateCli) -> ExitCode {
     }
 }
 
+#[cfg(feature = "coverage")]
 fn dispatch_coverage_command(dispatch: &DispatchContext<'_>, subcommand: &CoverageCli) -> ExitCode {
     let cli = dispatch.cli;
     coverage::run(
@@ -1065,6 +1089,7 @@ fn dispatch_guard_command(dispatch: &DispatchContext<'_>, files: &[String]) -> E
     })
 }
 
+#[cfg(feature = "coverage")]
 fn map_license_subcommand(sub: LicenseCli) -> license::LicenseSubcommand {
     match sub {
         LicenseCli::Activate {
@@ -1088,6 +1113,7 @@ fn map_license_subcommand(sub: LicenseCli) -> license::LicenseSubcommand {
     }
 }
 
+#[cfg(feature = "coverage")]
 fn map_coverage_subcommand(
     sub: &CoverageCli,
     explain: bool,
@@ -1100,7 +1126,9 @@ fn map_coverage_subcommand(
         CoverageCli::UploadSourceMaps { .. } => {
             coverage_upload::map_coverage_upload_source_maps(sub)
         }
-        CoverageCli::UploadStaticFindings { .. } => map_coverage_upload_static_findings(sub),
+        CoverageCli::UploadStaticFindings { .. } => {
+            coverage_upload::map_coverage_upload_static_findings(sub)
+        }
         CoverageCli::ReviewPacket {
             api_key,
             api_endpoint,
@@ -1142,6 +1170,7 @@ fn map_coverage_subcommand(
     }
 }
 
+#[cfg(feature = "coverage")]
 fn map_coverage_analyze(sub: &CoverageCli) -> coverage::CoverageSubcommand {
     let CoverageCli::Analyze {
         runtime_coverage,
@@ -1183,30 +1212,6 @@ fn map_coverage_analyze(sub: &CoverageCli) -> coverage::CoverageSubcommand {
         blast_radius: *blast_radius,
         importance: *importance,
         debug_unmatched: *debug_unmatched,
-    })
-}
-
-fn map_coverage_upload_static_findings(sub: &CoverageCli) -> coverage::CoverageSubcommand {
-    let CoverageCli::UploadStaticFindings {
-        api_key,
-        api_endpoint,
-        project_id,
-        git_sha,
-        allow_dirty,
-        dry_run,
-        ignore_upload_errors,
-    } = sub
-    else {
-        unreachable!("coverage static-findings mapper called with non-static variant");
-    };
-    coverage::CoverageSubcommand::UploadStaticFindings(coverage::UploadStaticFindingsArgs {
-        api_key: api_key.clone(),
-        api_endpoint: api_endpoint.clone(),
-        project_id: project_id.clone(),
-        git_sha: git_sha.clone(),
-        allow_dirty: *allow_dirty,
-        dry_run: *dry_run,
-        ignore_upload_errors: *ignore_upload_errors,
     })
 }
 
