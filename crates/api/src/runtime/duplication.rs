@@ -44,7 +44,6 @@ pub fn run_duplication(
                     dupes: true,
                 },
                 explicit_dead_code: None,
-                audit_keys: false,
             },
         )?;
         run_duplication_inner(options, &resolved, &run, true)
@@ -158,9 +157,14 @@ pub(super) fn run_duplication_report_with_session(
     } = run_report;
     // The baseline compares with the whole detector result, before the scope
     // and `top` narrow the report, as in `fallow dupes`.
-    let baseline_staleness =
-        apply_run_dupes_baseline(&mut report, resolved, session, focused_on_changed_files)?;
     let dupes_config = build_dupes_config(options, &session.config().duplicates);
+    let baseline_staleness = apply_run_dupes_baseline(
+        &mut report,
+        resolved,
+        session,
+        focused_on_changed_files,
+        &dupes_config,
+    )?;
     let workspace_roots = workspace_roots_for_session(resolved, session.workspaces())?;
     fallow_engine::duplicates::apply_scope(
         &mut report,
@@ -230,6 +234,7 @@ fn apply_run_dupes_baseline(
     resolved: &ProgrammaticAnalysisContext,
     session: &AnalysisSession,
     focused_on_changed_files: bool,
+    config: &fallow_config::DuplicatesConfig,
 ) -> ProgrammaticResult<Option<fallow_output::BaselineStaleness>> {
     use fallow_engine::baseline::{BaselineKind, LoadedBaselineFacts};
 
@@ -258,6 +263,7 @@ fn apply_run_dupes_baseline(
         &content,
         session.root(),
         scope_reasons,
+        &fallow_engine::baseline::BaselineSettings::dupes(config, session.config().production),
     )
     .map_err(|position| {
         crate::ProgrammaticError::new(
@@ -273,10 +279,10 @@ fn apply_run_dupes_baseline(
     Ok(Some(applied.staleness.to_loaded_envelope(
         0,
         LoadedBaselineFacts {
-            scope_reasons,
-            unrecognised_format: applied.unrecognised_format,
-            saved_by: applied.saved_by,
-            legacy_keys: applied.legacy_keys,
+            scope_reasons: applied.scope_reasons,
+            unrecognised_format: false,
+            saved_by: None,
+            legacy_keys: false,
             source: Some(baseline.source),
         },
     )))

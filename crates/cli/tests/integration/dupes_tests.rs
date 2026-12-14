@@ -1052,6 +1052,14 @@ fn dupes_baseline_args<'a>(baseline: &'a str, flag: &'a str, extra: &[&'a str]) 
 /// pairs exist, and whose sources then keep only `remaining` of them, so
 /// `saved - remaining` baseline entries match nothing on the next run.
 fn rotted_dupes_project(saved: usize, remaining: usize) -> tempfile::TempDir {
+    rotted_dupes_with_threshold(saved, remaining, "0")
+}
+
+fn rotted_dupes_with_threshold(
+    saved: usize,
+    remaining: usize,
+    threshold: &str,
+) -> tempfile::TempDir {
     let dir = tempdir().expect("temporary project");
     let root = dir.path();
     std::fs::write(
@@ -1070,7 +1078,7 @@ fn rotted_dupes_project(saved: usize, remaining: usize) -> tempfile::TempDir {
         &dupes_baseline_args(
             &baseline_path,
             "--save-baseline",
-            &["--format", "json", "--quiet"],
+            &["--format", "json", "--quiet", "--threshold", threshold],
         ),
     );
     let groups = parse_json(&save)["clone_groups"]
@@ -1186,7 +1194,7 @@ fn fail_on_stale_baseline_exits_one_on_a_stale_dupes_baseline() {
 /// opted into unmentioned.
 #[test]
 fn dupes_stale_baseline_gate_still_prints_behind_the_threshold_gate() {
-    let project = rotted_dupes_project(4, 1);
+    let project = rotted_dupes_with_threshold(4, 1, "1");
     // A pair the baseline never saw, so duplication survives the baseline
     // filter and the threshold gate fires alongside the stale-baseline gate.
     write_clone_pair(project.path(), 5, CLONE_BODIES[5]);
@@ -1209,25 +1217,19 @@ fn dupes_stale_baseline_gate_still_prints_behind_the_threshold_gate() {
     assert_eq!(output.code, 1, "both gates fail the run: {}", output.stderr);
 }
 
-/// Production mode is the one narrowing channel `dupes` honours, and a run
-/// that stands down says so instead of passing quietly.
 #[test]
-fn dupes_stale_baseline_gate_says_why_it_stood_down_in_production_mode() {
+fn dupes_rejects_a_whole_project_baseline_in_production_mode() {
     let project = rotted_dupes_project(4, 1);
     let output = run_dupes_with_baseline(
         project.path(),
         &["--production", "--fail-on-stale-baseline"],
     );
+    assert_eq!(output.code, 2, "{}", output.stderr);
     assert!(
         output
             .stderr
-            .contains("--fail-on-stale-baseline did not run"),
-        "the run names the reason the gate stood down: {}",
-        output.stderr
-    );
-    assert!(
-        !output.stderr.contains("Baseline gate failed"),
-        "production mode drops files before the comparison: {}",
+            .contains("incompatible baseline settings (production)"),
+        "{}",
         output.stderr
     );
 }

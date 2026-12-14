@@ -506,7 +506,7 @@ fn save_baseline_distinguishes_same_unused_dep_across_workspaces() {
     let baseline: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(&baseline_path).expect("read baseline"))
             .expect("baseline should be valid JSON");
-    let deps: Vec<&str> = baseline["unused_dependencies"]
+    let deps: Vec<&str> = baseline["deadCode"]["unused_dependencies"]
         .as_array()
         .expect("unused_dependencies should be an array")
         .iter()
@@ -1443,9 +1443,7 @@ fn a_default_snapshot_through_a_fallow_symlink_is_rejected() {
     }
 }
 
-/// A flag-only `--save-regression-baseline` rewrites the config file. A
-/// committed config symlink that points outside the project, dangling or not,
-/// must not carry that write out of it.
+/// A pathless save cannot write through a config symlink.
 #[cfg(unix)]
 #[test]
 fn a_config_rewrite_through_a_config_symlink_is_rejected() {
@@ -1515,16 +1513,12 @@ fn default_save_destinations_inside_the_project_keep_working() {
             "--quiet",
         ],
     );
-    assert_ne!(output.code, 2, "{}", output.stdout);
-    assert!(root.join(".fallowrc.json").is_file());
+    assert_eq!(output.code, 2, "{}", output.stdout);
+    assert!(!root.join(".fallowrc.json").exists());
 }
 
-/// A flag-only `--save-regression-baseline` rewrites the config file that
-/// fallow discovered and read for the project. That file may sit at the root
-/// of the Git work tree, above `--root`, and the run may start outside the
-/// work tree. The write stays allowed, because it is the file fallow reads.
 #[test]
-fn the_discovered_config_is_updated_from_outside_the_work_tree() {
+fn a_pathless_save_keeps_the_discovered_config_unchanged() {
     let dir = confinement_case_dir();
     let repo = dir.path().join("repo");
     let root = repo.join("packages/app");
@@ -1549,13 +1543,8 @@ fn the_discovered_config_is_updated_from_outside_the_work_tree() {
             "--quiet",
         ],
     );
-    assert_ne!(output.code, 2, "{}", output.stdout);
-    assert!(
-        std::fs::read_to_string(&config)
-            .unwrap()
-            .contains("regression"),
-        "the discovered config holds the regression baseline"
-    );
+    assert_eq!(output.code, 2, "{}", output.stdout);
+    assert_eq!(std::fs::read_to_string(&config).unwrap(), "{}\n");
 }
 
 /// The discovered config still passes the symlink check: a config symlink at

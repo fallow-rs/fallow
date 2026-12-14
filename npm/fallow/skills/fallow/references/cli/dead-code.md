@@ -125,10 +125,10 @@ fallow dead-code --format json --quiet --trace src/utils.ts:myFunction
 fallow dead-code --format json --quiet --save-baseline fallow-baselines/dead-code.json
 fallow dead-code --format json --quiet --baseline fallow-baselines/dead-code.json --fail-on-issues
 
-# Regression detection: update regression.baseline in the discovered config
-fallow dead-code --format json --quiet --save-regression-baseline
+# Save regression counts in a separate file
+fallow dead-code --format json --quiet --save-regression-baseline counts.json
 # Then compare on PRs
-fallow dead-code --format json --quiet --fail-on-regression --tolerance 2%
+fallow dead-code --format json --quiet --regression-baseline counts.json --fail-on-regression --tolerance 2%
 
 # Scope to specific files (e.g., lint-staged)
 fallow dead-code --format json --quiet --file src/utils.ts --file src/helpers.ts

@@ -330,10 +330,10 @@ Adds a per-decision-point `contributions[]` array to every complexity finding (e
 ### Gate CI on regressions (baselines)
 ```bash
 # 1. Save the current issue counts as a regression baseline
-fallow dead-code --format json --quiet --save-regression-baseline
+fallow dead-code --format json --quiet --save-regression-baseline counts.json
 # 2. In CI: fail only if issues increase beyond tolerance
-fallow dead-code --format json --quiet --fail-on-regression --tolerance 0
-# Identity-based baseline (fail only on NEW findings, not raw counts)
+fallow dead-code --format json --quiet --regression-baseline counts.json --fail-on-regression --tolerance 0
+# Compare finding identities to detect new findings
 fallow dead-code --format json --quiet --save-baseline fallow-baselines/dead-code.json
 fallow dead-code --format json --quiet --baseline fallow-baselines/dead-code.json
 ```

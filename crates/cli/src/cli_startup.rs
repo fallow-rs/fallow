@@ -743,6 +743,22 @@ pub fn bare_combined_baseline_subcommand_error_message(flag: &str) -> String {
 /// allowed directories. [`crate::global_option_support`] decides each flag
 /// for each subcommand.
 fn flag_scope_error(cli: &Cli, root: &Path) -> Option<String> {
+    if cli
+        .save_regression_baseline
+        .as_ref()
+        .is_some_and(|path| path.as_deref().is_none_or(str::is_empty))
+    {
+        return Some("--save-regression-baseline needs a PATH. Run `fallow migrate` to move regression.baseline out of the config.".to_owned());
+    }
+    if matches!(
+        cli.baseline_mode,
+        Some(crate::cli_args::BaselineModeArg::Count)
+    ) {
+        return Some(
+            "--baseline-mode count was removed. Run `fallow migrate` and use identity matching."
+                .to_owned(),
+        );
+    }
     sarif_file_without_sarif_error(cli)
         .or_else(|| json_file_without_report_error(cli))
         .map(str::to_owned)

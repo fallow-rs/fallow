@@ -143,8 +143,8 @@ fallow audit \
   --dead-code-baseline fallow-baselines/dead-code.json \
   --health-baseline    fallow-baselines/health.json \
   --dupes-baseline     fallow-baselines/dupes.json
-# Or set these under `audit.*Baseline` in .fallowrc.json so `fallow audit` picks them up with no flags.
-# The global --baseline / --save-baseline flags are REJECTED on audit (exit 2) because each sub-analysis uses a different baseline format.
+# Set baselines.deadCode, baselines.health and baselines.dupes in the config to use these paths for each audit.
+# Use the analysis flags above. The global --baseline and --save-baseline flags exit with code 2 on audit.
 ```
 
 ## JSON Output Structure

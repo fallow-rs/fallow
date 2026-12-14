@@ -535,6 +535,22 @@ type LoadedBaselineParts = (
     Option<Vec<ComplexityViolation>>,
 );
 
+fn baseline_settings(
+    opts: &HealthOptions<'_>,
+    config: &ResolvedConfig,
+) -> crate::baseline::BaselineSettings {
+    let mut health = config.health.clone();
+    if let Some(coverage) = opts.coverage_inputs.crap_coverage {
+        health.crap_coverage = coverage;
+    }
+    crate::baseline::BaselineSettings::health(
+        &health,
+        opts.thresholds,
+        config.production,
+        &opts.analysis_identity,
+    )
+}
+
 fn apply_health_baseline_and_top(
     opts: &HealthOptions<'_>,
     config: &ResolvedConfig,
@@ -547,7 +563,7 @@ fn apply_health_baseline_and_top(
             findings,
             &config.root,
             opts.quiet,
-            opts.baseline_mode,
+            &baseline_settings(opts, config),
             scope_reasons,
         )?;
         (Some(loaded.data), Some(loaded.staleness))
@@ -578,9 +594,7 @@ pub(super) fn save_health_baseline_if_requested(
             config_root: &config.root,
             cache_dir: &config.cache_dir,
             quiet: opts.quiet,
-            mode: opts.baseline_mode,
-            mode_explicit: opts.baseline_mode_explicit,
-            production: config.production,
+            settings: baseline_settings(opts, config),
         })?;
     }
     Ok(())

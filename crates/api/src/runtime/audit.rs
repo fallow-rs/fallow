@@ -41,8 +41,7 @@ use super::{
 /// `fallow audit`. This function supplies the typed runners and builds the
 /// programmatic output.
 ///
-/// The head pass applies the baselines that the config names: the
-/// `baselines` keys, then the `audit.*Baseline` keys, as `fallow audit` does.
+/// The head pass applies the files in the `baselines` config section.
 /// `AnalysisOptions::no_baseline` turns them off. The base pass applies none.
 ///
 /// # Errors
@@ -460,8 +459,7 @@ fn annotate_audit_duplication(
     comparison.dupe_regions.annotate_payload(report);
 }
 
-/// Record the baselines of the head pass: the `baselines` keys, then the
-/// `audit.*Baseline` keys, for each domain that runs.
+/// Record the configured baseline for each analysis of the head pass.
 fn load_audit_baselines(
     resolved: &ProgrammaticAnalysisContext,
     run: &ResolvedRun,
@@ -477,7 +475,6 @@ fn load_audit_baselines(
                 dupes: options.duplication != Some(false),
             },
             explicit_dead_code: None,
-            audit_keys: true,
         },
     )
 }

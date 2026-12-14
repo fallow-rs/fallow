@@ -106,11 +106,13 @@ fn baseline_preserves_other_component_with_same_prop_and_callers_do_not_own_scop
     let dir = project("{}");
     let selected = options(dir.path(), true);
     assert_eq!(run(&selected, None)["summary"]["absent_component_props"], 2);
-    write(
-        dir.path(),
-        "baseline.json",
-        r#"{"unused_files":[],"unused_exports":[],"unused_types":[],"unused_dependencies":[],"unused_dev_dependencies":[],"absent_component_props":["src/Cards.tsx:Card:flag"]}"#,
-    );
+    write(dir.path(), "baseline.json", &{
+        let mut file: Value =
+            serde_json::from_str(&super::config_baselines::dead_baseline(&[], &[])).unwrap();
+        file["deadCode"]["absent_component_props"] =
+            serde_json::json!(["absent-component-prop:src/Cards.tsx:Card:flag"]);
+        file.to_string()
+    });
     let report = run(&selected, Some(std::path::Path::new("baseline.json")));
     assert_eq!(
         report["absent_component_props"][0]["component_name"],

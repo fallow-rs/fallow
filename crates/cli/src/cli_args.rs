@@ -1759,7 +1759,7 @@ pub enum Command {
         #[arg(long)]
         dry_run: bool,
 
-        /// Path to the source config file (auto-detected if omitted).
+        /// Source config or saved baseline. Baseline conversion prints JSON to stdout.
         #[arg(long, value_name = "PATH")]
         from: Option<PathBuf>,
     },
@@ -1876,9 +1876,7 @@ pub enum BaselinesCli {
     /// downgraded health severity buckets.
     ///
     /// Reads the files configured under `baselines.deadCode`,
-    /// `baselines.health`, and `baselines.dupes` (falling back to
-    /// `audit.deadCodeBaseline`, `audit.healthBaseline`, and
-    /// `audit.dupesBaseline` if unset), runs a full-project analysis
+    /// `baselines.health`, and `baselines.dupes`, runs a full-project analysis
     /// (respecting `--production` and the config file), removes entries that
     /// match no current finding, and tightens health severity slots down to the
     /// lower severities they cover. Use `--only` to select specific baseline

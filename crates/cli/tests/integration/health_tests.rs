@@ -1747,13 +1747,8 @@ fn production_narrowed_health_baseline_project() -> tempfile::TempDir {
     dir
 }
 
-/// Production mode drops test, story and dev files before analysis, so a
-/// whole-project baseline matches less of the run for a reason that is not
-/// rot. `dead-code` and `dupes` already stand down there; health must too, or
-/// the flag fails an unchanged project and advises a re-save that would delete
-/// every entry production mode never looked at.
 #[test]
-fn health_stale_baseline_gate_says_why_it_stood_down_in_production_mode() {
+fn health_rejects_a_whole_project_baseline_in_production_mode() {
     let project = production_narrowed_health_baseline_project();
     let full = run_health_baseline_human(project.path(), &["--fail-on-stale-baseline"]);
     assert_eq!(
@@ -1767,23 +1762,13 @@ fn health_stale_baseline_gate_says_why_it_stood_down_in_production_mode() {
         project.path(),
         &["--production", "--fail-on-stale-baseline"],
     );
-    assert!(
-        !output.stderr.contains("Baseline gate failed"),
-        "a production run cannot judge a whole-project baseline: {}",
-        redact_all(&output.stderr, project.path())
-    );
+    assert_eq!(output.code, 2, "{}", output.stderr);
     assert!(
         output
             .stderr
-            .contains("--fail-on-stale-baseline did not run"),
-        "the run must name the reason the gate stood down: {}",
-        redact_all(&output.stderr, project.path())
-    );
-    assert_eq!(
-        output.code,
-        0,
-        "an unchanged project must not fail its own gate: {}",
-        redact_all(&output.stderr, project.path())
+            .contains("incompatible baseline settings (production)"),
+        "{}",
+        output.stderr
     );
 }
 
@@ -1834,8 +1819,6 @@ fn health_stale_baseline_gate_leaves_json_output_unchanged() {
     );
 }
 
-/// A hotspot that replaces another hotspot in the same file and category is
-/// invisible to the count baseline but reported in identity mode (#2010).
 #[test]
 fn health_identity_baseline_reports_replacement_hotspot() {
     let dir = hotspot_project("firstHotspot");
@@ -1860,28 +1843,11 @@ fn health_identity_baseline_reports_replacement_hotspot() {
         &hotspot_source("replacementHotspot"),
     );
 
-    let count_mode = run_health_with_baseline(
-        dir.path(),
-        &[
-            "--baseline",
-            baseline_path.to_str().unwrap(),
-            "--fail-on-issues",
-        ],
-    );
-    assert_eq!(
-        count_mode.code,
-        0,
-        "count mode keeps the per-file allowance: {}",
-        redact_all(&count_mode.stdout, dir.path())
-    );
-
     let identity_mode = run_health_with_baseline(
         dir.path(),
         &[
             "--baseline",
             baseline_path.to_str().unwrap(),
-            "--baseline-mode",
-            "identity",
             "--fail-on-issues",
         ],
     );
@@ -1896,240 +1862,44 @@ fn health_identity_baseline_reports_replacement_hotspot() {
     assert_eq!(identity_mode.code, 1, "identity mode should fail the gate");
 }
 
-/// The mode chosen at save time decides which buckets land on disk: an identity
-/// save writes count and identity buckets, a count save writes count buckets
-/// only (#2010).
 #[test]
-fn health_baseline_save_mode_controls_written_buckets() {
+fn health_requires_identity_buckets_and_refuses_a_count_downgrade() {
     let dir = hotspot_project("firstHotspot");
-    let count_path = dir.path().join("count-baseline.json");
-    run_health_with_baseline(
-        dir.path(),
-        &["--save-baseline", count_path.to_str().unwrap()],
-    );
-    let count_baseline: serde_json::Value =
-        serde_json::from_str(&std::fs::read_to_string(&count_path).unwrap()).unwrap();
+    let path = dir.path().join("health.json");
+    let name = path.to_str().unwrap();
+    run_health_with_baseline(dir.path(), &["--save-baseline", name]);
+    let saved = std::fs::read(&path).unwrap();
+    let file: serde_json::Value = serde_json::from_slice(&saved).unwrap();
+    let health = &file["health"];
+    assert!(health.get("finding_counts").is_none());
     assert!(
-        !count_baseline["finding_counts"]
+        !health["identity_finding_counts"]
             .as_object()
-            .expect("count baseline should carry count buckets")
-            .is_empty(),
-        "count save should record count buckets: {count_baseline:#?}"
+            .unwrap()
+            .is_empty()
     );
+    for flag in ["--save-baseline", "--baseline"] {
+        let output =
+            run_health_with_baseline(dir.path(), &[flag, name, "--baseline-mode", "count"]);
+        assert_eq!(output.code, 2, "{}", output.stdout);
+        assert!(
+            output.stdout.contains("fallow migrate"),
+            "{}",
+            output.stdout
+        );
+        assert_eq!(saved, std::fs::read(&path).unwrap());
+    }
+    std::fs::write(
+        &path,
+        r#"{"finding_counts":{"src/index.ts":{"complexity_high":{"count":1}}}}"#,
+    )
+    .unwrap();
+    let output = run_health_with_baseline(dir.path(), &["--baseline", name]);
+    assert_eq!(output.code, 2);
     assert!(
-        count_baseline.get("identity_finding_counts").is_none(),
-        "count save must not record identity buckets: {count_baseline:#?}"
-    );
-
-    let identity_path = dir.path().join("identity-baseline.json");
-    run_health_with_baseline(
-        dir.path(),
-        &[
-            "--save-baseline",
-            identity_path.to_str().unwrap(),
-            "--baseline-mode",
-            "identity",
-        ],
-    );
-    let identity_baseline: serde_json::Value =
-        serde_json::from_str(&std::fs::read_to_string(&identity_path).unwrap()).unwrap();
-    assert!(
-        !identity_baseline["finding_counts"]
-            .as_object()
-            .expect("identity baseline should also carry count buckets")
-            .is_empty(),
-        "identity save should stay readable in count mode: {identity_baseline:#?}"
-    );
-    assert!(
-        !identity_baseline["identity_finding_counts"]
-            .as_object()
-            .expect("identity baseline should carry identity buckets")
-            .is_empty(),
-        "identity save should record identity buckets: {identity_baseline:#?}"
-    );
-}
-
-/// A file another command saved carries no identity buckets either. Without the
-/// recognition check, `--baseline-mode identity` rejects it and asks for a re-save
-/// in identity mode, which is the wrong remedy. Its own baseline without those
-/// buckets still exits 2, because there the remedy is right.
-#[test]
-fn identity_mode_names_another_commands_baseline_instead_of_the_missing_buckets() {
-    let dir = hotspot_project("firstHotspot");
-    // A real count-mode health baseline with a rewritten `kind`, which is the
-    // shape the exception exists for. The file carries count buckets, so the
-    // missing-identities rule holds on it, and `kind` names another command. A
-    // baseline from a later release arrives the same way.
-    let own_count_mode = dir.path().join("own-count-baseline.json");
-    run_health_with_baseline(
-        dir.path(),
-        &["--save-baseline", own_count_mode.to_str().unwrap()],
-    );
-    let foreign = dir.path().join("foreign-kind-baseline.json");
-    let mut body: serde_json::Value =
-        serde_json::from_str(&std::fs::read_to_string(&own_count_mode).unwrap()).unwrap();
-    assert!(
-        !body["finding_counts"]
-            .as_object()
-            .expect("a count-mode save records count buckets")
-            .is_empty(),
-        "the fixture has to carry count buckets, or the identity rule never applies: {body}"
-    );
-    body["kind"] = serde_json::Value::String("dupes".to_owned());
-    write_file(&foreign, &serde_json::to_string(&body).unwrap());
-
-    let output = run_health_with_baseline(
-        dir.path(),
-        &[
-            "--baseline",
-            foreign.to_str().unwrap(),
-            "--baseline-mode",
-            "identity",
-        ],
-    );
-    let rendered = redact_all(&format!("{}\n{}", output.stdout, output.stderr), dir.path());
-    // Exit 1 is the default findings gate on a baseline that suppressed nothing.
-    // Exit 2 would be the identity rejection, which is what must not happen.
-    assert_ne!(
-        output.code, 2,
-        "a file this command never wrote is reported, not fatal: {rendered}"
-    );
-    let envelope = parse_json(&output);
-    assert_eq!(
-        envelope["summary"]["baseline_staleness"]["unrecognised_format"],
-        serde_json::Value::Bool(true),
-        "{envelope}"
-    );
-    assert!(
-        !rendered.contains("carries no finding identities"),
-        "the identity advice is the wrong remedy for another command's file: {rendered}"
-    );
-    assert!(
-        output
-            .stderr
-            .contains("`fallow dupes` saved the baseline at"),
-        "the note names the command that wrote it: {}",
-        output.stderr
-    );
-
-    let rejected = run_health_with_baseline(
-        dir.path(),
-        &[
-            "--baseline",
-            own_count_mode.to_str().unwrap(),
-            "--baseline-mode",
-            "identity",
-        ],
-    );
-    let rejected_text = redact_all(
-        &format!("{}\n{}", rejected.stdout, rejected.stderr),
-        dir.path(),
-    );
-    assert_eq!(
-        rejected.code, 2,
-        "its own baseline without identities still cannot be compared: {rejected_text}"
-    );
-    assert!(
-        rejected_text.contains("carries no finding identities"),
-        "and there the re-save advice is the right remedy: {rejected_text}"
-    );
-}
-
-/// A defaulted count save must not clobber a baseline that carries identity
-/// buckets: forgetting `--baseline-mode identity` on a re-save would silently
-/// drop them and only fail later, in CI, on the next identity comparison
-/// (#2062).
-#[test]
-fn health_count_save_refuses_to_overwrite_identity_baseline() {
-    let dir = hotspot_project("firstHotspot");
-    let baseline_path = dir.path().join("health-baseline.json");
-    run_health_with_baseline(
-        dir.path(),
-        &[
-            "--save-baseline",
-            baseline_path.to_str().unwrap(),
-            "--baseline-mode",
-            "identity",
-        ],
-    );
-    let saved_bytes = std::fs::read_to_string(&baseline_path).unwrap();
-
-    let refused = run_health_with_baseline(
-        dir.path(),
-        &["--save-baseline", baseline_path.to_str().unwrap()],
-    );
-    let rendered = redact_all(
-        &format!("{}\n{}", refused.stdout, refused.stderr),
-        dir.path(),
-    );
-    assert_eq!(refused.code, 2, "defaulted count save should refuse");
-    assert!(
-        rendered.contains("refusing to overwrite health baseline"),
-        "error should name the refusal: {rendered}"
-    );
-    assert!(
-        rendered.contains("--baseline-mode count"),
-        "error should document the explicit downgrade override: {rendered}"
-    );
-    assert_eq!(
-        std::fs::read_to_string(&baseline_path).unwrap(),
-        saved_bytes,
-        "a refused save must leave the identity baseline untouched"
-    );
-
-    let identity_resave = run_health_with_baseline(
-        dir.path(),
-        &[
-            "--save-baseline",
-            baseline_path.to_str().unwrap(),
-            "--baseline-mode",
-            "identity",
-        ],
-    );
-    assert_ne!(
-        identity_resave.code,
-        2,
-        "an identity re-save over an identity baseline stays allowed: {}",
-        redact_all(&identity_resave.stderr, dir.path())
-    );
-}
-
-/// Passing `--baseline-mode count` explicitly expresses intent to downgrade,
-/// so the overwrite guard steps aside (#2062).
-#[test]
-fn health_explicit_count_save_downgrades_identity_baseline() {
-    let dir = hotspot_project("firstHotspot");
-    let baseline_path = dir.path().join("health-baseline.json");
-    run_health_with_baseline(
-        dir.path(),
-        &[
-            "--save-baseline",
-            baseline_path.to_str().unwrap(),
-            "--baseline-mode",
-            "identity",
-        ],
-    );
-
-    let downgraded = run_health_with_baseline(
-        dir.path(),
-        &[
-            "--save-baseline",
-            baseline_path.to_str().unwrap(),
-            "--baseline-mode",
-            "count",
-        ],
-    );
-    assert_ne!(
-        downgraded.code,
-        2,
-        "explicit count mode should overwrite: {}",
-        redact_all(&downgraded.stderr, dir.path())
-    );
-    let baseline: serde_json::Value =
-        serde_json::from_str(&std::fs::read_to_string(&baseline_path).unwrap()).unwrap();
-    assert!(
-        baseline.get("identity_finding_counts").is_none(),
-        "explicit count save should drop identity buckets: {baseline:#?}"
+        output.stdout.contains("fallow migrate"),
+        "{}",
+        output.stdout
     );
 }
 
@@ -2615,8 +2385,8 @@ export function beta(items: number[]): string {
         "baseline load should still report the overflowing findings: {combined}"
     );
     assert!(
-        combined.contains("alpha") && combined.contains("beta"),
-        "expected overflow run to still report both functions: {combined}"
+        !combined.contains("alpha") && combined.contains("beta"),
+        "only the new function must be reported: {combined}"
     );
     assert!(
         !combined.contains("Warning: health baseline has"),

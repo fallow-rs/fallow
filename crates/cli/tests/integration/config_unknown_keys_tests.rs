@@ -102,7 +102,6 @@ fn an_unknown_key_close_to_a_known_key_names_the_known_key() {
         ),
         // The error lists one valid key as "`a`".
         (r#""fix": { "catalogs": {} }"#, "catalog"),
-        (r#""regression": { "baselin": {} }"#, "baseline"),
         (r#""resolve": { "condition": ["worker"] }"#, "conditions"),
         // A key that differs in case only.
         (r#""duplicates": { "mintokens": 10 }"#, "minTokens"),
@@ -118,11 +117,11 @@ fn an_unknown_key_close_to_a_known_key_names_the_known_key() {
 }
 
 #[test]
-fn an_unknown_key_in_the_regression_baseline_still_loads() {
-    // A newer fallow can write a count that this version does not know.
+fn embedded_regression_counts_require_migration() {
     let (code, stderr) =
         check_with(r#""regression": { "baseline": { "totalIssues": 0, "aNewCount": 0 } }"#);
-    assert_eq!(code, 0, "{stderr}");
+    assert_eq!(code, 2, "{stderr}");
+    assert!(stderr.contains("fallow migrate"), "{stderr}");
 }
 
 /// Run `check` in a project with the config file `name` set to `body`, and

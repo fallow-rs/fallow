@@ -2,8 +2,7 @@
 //!
 //! The typed runners pick each file with the rules of the CLI (see
 //! `fallow_engine::baseline::effective_baseline`): an explicit baseline, then
-//! `AnalysisOptions::no_baseline`, then the `baselines` section, and for audit
-//! the `audit.*Baseline` keys after that. The entry point of a run records the
+//! `AnalysisOptions::no_baseline`, then the `baselines` section. The entry point of a run records the
 //! files on its [`ProgrammaticAnalysisContext`], and each analysis reads its
 //! file from there. A base pass of audit has its own context, so it loads no
 //! baseline, as `fallow audit` does.
@@ -58,8 +57,6 @@ pub(super) struct BaselineLoad<'a> {
     /// The dead-code baseline that the caller named, which wins over the
     /// config key.
     pub explicit_dead_code: Option<&'a Path>,
-    /// True for audit, which also reads the `audit.*Baseline` keys.
-    pub audit_keys: bool,
 }
 
 /// Pick the baseline files of a run from `config` and record them on
@@ -76,7 +73,6 @@ pub(super) fn load_run_baselines(
 ) -> ProgrammaticResult<()> {
     let keys = BaselineConfigKeys {
         baselines: &config.baselines,
-        audit: load.audit_keys.then_some(&config.audit),
     };
     let pick = |kind: BaselineKind, reads: bool, flag: Option<&Path>| {
         let request = BaselineRequest {

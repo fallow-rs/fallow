@@ -22,8 +22,6 @@ const SECS_PER_DAY: u64 = 86_400;
 pub enum SaveRegressionTarget<'a> {
     /// Don't save.
     None,
-    /// Save into the config file (.fallowrc.json / .fallowrc.jsonc / fallow.toml / .fallow.toml).
-    Config,
     /// Save to an explicit file path.
     File(&'a Path),
 }
@@ -34,7 +32,7 @@ pub struct RegressionOpts<'a> {
     pub args: RegressionArgs<'a>,
     pub fail_on_regression: bool,
     pub tolerance: Tolerance,
-    /// Explicit regression baseline file path (overrides config).
+    /// Explicit regression baseline file path.
     pub regression_baseline_file: Option<&'a Path>,
     /// Where to save the regression baseline.
     pub save_target: SaveRegressionTarget<'a>,
@@ -199,9 +197,18 @@ fn existing_baseline_for_replace(
     path: &Path,
     output: OutputFormat,
 ) -> Result<Option<RegressionBaseline>, ExitCode> {
-    match load_existing(path, parse_existing_baseline) {
+    match load_existing(path, |content| {
+        if fallow_engine::baseline::BaselineFile::parse(content).is_ok() {
+            return Ok(None);
+        }
+        parse_existing_baseline(content).map(Some)
+    }) {
         Existing::Absent => Ok(None),
-        Existing::Loaded(baseline) => Ok(Some(baseline)),
+        Existing::Loaded(Some(baseline)) => Ok(Some(baseline)),
+        Existing::Loaded(None) => Err(emit_input_error(
+            "This file holds finding identities. Use another path for regression counts.",
+            output,
+        )),
         Existing::Unreadable(err) => Err(unreadable_baseline_error(path, &err, output)),
         Existing::Invalid(reason) => {
             eprintln!(
@@ -253,103 +260,7 @@ pub(super) fn write_regression_baseline(
     Ok(())
 }
 
-/// Save config-embedded counts with their analysis compatibility identity.
-#[cfg(test)]
-fn save_baseline_to_config(
-    config_path: &Path,
-    counts: &CheckCounts,
-    output: OutputFormat,
-) -> Result<(), ExitCode> {
-    save_baseline_to_config_with_identity(
-        config_path,
-        counts,
-        output,
-        &fallow_types::semantic::SemanticAnalysisIdentity::syntactic(),
-    )
-}
-
-pub fn save_baseline_to_config_with_identity(
-    config_path: &Path,
-    counts: &CheckCounts,
-    output: OutputFormat,
-    analysis_identity: &fallow_types::semantic::SemanticAnalysisIdentity,
-) -> Result<(), ExitCode> {
-    let content = match std::fs::read_to_string(config_path) {
-        Ok(c) => c,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            let is_toml = config_path.extension().is_some_and(|ext| ext == "toml");
-            if is_toml {
-                String::new()
-            } else {
-                "{}".to_string()
-            }
-        }
-        Err(e) => {
-            return Err(emit_input_error(
-                &format!(
-                    "failed to read config file '{}': {e}",
-                    config_path.display()
-                ),
-                output,
-            ));
-        }
-    };
-
-    let mut baseline = counts.to_config_baseline();
-    baseline.analysis_identity = analysis_identity.clone();
-    let is_toml = config_path.extension().is_some_and(|ext| ext == "toml");
-
-    let format = if is_toml {
-        fallow_config::ConfigFormat::Toml
-    } else {
-        fallow_config::ConfigFormat::Json
-    };
-    let value = serde_json::to_value(&baseline).map_err(|e| {
-        emit_input_error(
-            &format!("failed to serialize regression baseline: {e}"),
-            output,
-        )
-    })?;
-    let updated = fallow_config::set_config_value_in_string(
-        &content,
-        format,
-        &["regression", "baseline"],
-        &value,
-    )
-    .map_err(|e| {
-        emit_input_error(
-            &format!(
-                "failed to update config file '{}': {e}",
-                config_path.display()
-            ),
-            output,
-        )
-    })?;
-
-    fallow_engine::write_guard::replace_file(
-        config_path,
-        updated.as_bytes(),
-        fallow_engine::write_guard::WriteTarget::DiscoveredConfig,
-    )
-    .map_err(|e| {
-        emit_input_error(
-            &format!(
-                "failed to write config file '{}': {e}",
-                config_path.display()
-            ),
-            output,
-        )
-    })?;
-
-    eprintln!(
-        "Regression baseline saved to {} (regression.baseline section)",
-        config_path.display()
-    );
-    Ok(())
-}
-
-/// Build the human-readable schema-version mismatch message. Factored out so
-/// tests can assert on the wording without capturing stderr.
+/// Explain the incompatible regression file version.
 fn format_schema_mismatch_error(
     path: &Path,
     expected: u32,
@@ -531,8 +442,8 @@ pub fn compare_check_regression_with_identity(
                 "no regression baseline found.\n\
              {}\nOr provide an explicit file via --regression-baseline <PATH>.",
                 command.save_hint(
-                    "Save a `regression.baseline` section in your config with",
-                    None
+                    "Run `fallow migrate` for embedded counts. Save a baseline file with",
+                    Some(Path::new("regression.json"))
                 )
             ),
             opts.output,
@@ -996,143 +907,6 @@ mod tests {
         std::fs::write(&path, "not valid json {{{").unwrap();
         let result = load_regression_baseline(&path, OutputFormat::Human);
         assert!(result.is_err());
-    }
-
-    #[test]
-    fn save_baseline_to_json_config() {
-        let dir = tempfile::tempdir().unwrap();
-        let config_path = dir.path().join(".fallowrc.json");
-        std::fs::write(&config_path, r#"{"entry": ["src/main.ts"]}"#).unwrap();
-
-        let counts = CheckCounts {
-            total_issues: 7,
-            unused_files: 3,
-            unused_exports: 4,
-            ..CheckCounts::from_config_baseline(&fallow_config::RegressionBaseline::default())
-        };
-        save_baseline_to_config(&config_path, &counts, OutputFormat::Human).unwrap();
-
-        let content = std::fs::read_to_string(&config_path).unwrap();
-        assert!(content.contains("\"regression\""));
-        assert!(content.contains("\"totalIssues\": 7"));
-        serde_json::from_str::<serde_json::Value>(&content).unwrap();
-    }
-
-    #[test]
-    fn save_baseline_to_toml_config() {
-        let dir = tempfile::tempdir().unwrap();
-        let config_path = dir.path().join("fallow.toml");
-        std::fs::write(&config_path, "[rules]\nunused-files = \"warn\"\n").unwrap();
-
-        let counts = CheckCounts {
-            total_issues: 7,
-            unused_files: 3,
-            unused_exports: 4,
-            ..CheckCounts::from_config_baseline(&fallow_config::RegressionBaseline::default())
-        };
-        save_baseline_to_config(&config_path, &counts, OutputFormat::Human).unwrap();
-
-        let content = std::fs::read_to_string(&config_path).unwrap();
-        assert!(content.contains("[regression.baseline]"));
-        assert!(content.contains("totalIssues = 7"));
-        assert!(content.contains("[rules]"));
-    }
-
-    #[test]
-    fn save_baseline_to_nonexistent_json_config() {
-        let dir = tempfile::tempdir().unwrap();
-        let config_path = dir.path().join(".fallowrc.json");
-
-        let counts = CheckCounts {
-            total_issues: 1,
-            unused_files: 1,
-            ..CheckCounts::from_config_baseline(&fallow_config::RegressionBaseline::default())
-        };
-        save_baseline_to_config(&config_path, &counts, OutputFormat::Human).unwrap();
-
-        let content = std::fs::read_to_string(&config_path).unwrap();
-        assert!(content.contains("\"regression\""));
-        serde_json::from_str::<serde_json::Value>(&content).unwrap();
-    }
-
-    #[test]
-    fn save_baseline_to_nonexistent_toml_config() {
-        let dir = tempfile::tempdir().unwrap();
-        let config_path = dir.path().join("fallow.toml");
-
-        let counts = CheckCounts {
-            total_issues: 0,
-            ..CheckCounts::from_config_baseline(&fallow_config::RegressionBaseline::default())
-        };
-        save_baseline_to_config(&config_path, &counts, OutputFormat::Human).unwrap();
-
-        let content = std::fs::read_to_string(&config_path).unwrap();
-        assert!(content.contains("[regression.baseline]"));
-        assert!(content.contains("totalIssues = 0"));
-    }
-
-    #[test]
-    fn save_to_json_config_keeps_an_object_after_a_regression_string() {
-        let dir = tempfile::tempdir().unwrap();
-        let config_path = dir.path().join(".fallowrc.json");
-        std::fs::write(
-            &config_path,
-            r#"{"ignorePatterns": ["regression"], "rules": {"unused-files": "warn"}}"#,
-        )
-        .unwrap();
-
-        let counts = CheckCounts {
-            total_issues: 7,
-            ..CheckCounts::from_config_baseline(&fallow_config::RegressionBaseline::default())
-        };
-        save_baseline_to_config(&config_path, &counts, OutputFormat::Human).unwrap();
-
-        let content = std::fs::read_to_string(&config_path).unwrap();
-        let saved: serde_json::Value = serde_json::from_str(&content).unwrap();
-        assert_eq!(saved["rules"], serde_json::json!({"unused-files": "warn"}));
-        assert_eq!(saved["ignorePatterns"], serde_json::json!(["regression"]));
-        assert_eq!(saved["regression"]["baseline"]["totalIssues"], 7);
-    }
-
-    #[test]
-    fn save_to_toml_config_round_trips_the_identity_and_all_counts() {
-        let dir = tempfile::tempdir().unwrap();
-        let config_path = dir.path().join("fallow.toml");
-        std::fs::write(&config_path, "[rules]\nunused-files = \"warn\"\n").unwrap();
-
-        let identity = fallow_types::semantic::SemanticAnalysisIdentity {
-            mode: fallow_types::semantic::SemanticAnalysisMode::TypeAware,
-            ..fallow_types::semantic::SemanticAnalysisIdentity::syntactic()
-        };
-        let counts = CheckCounts {
-            total_issues: 5,
-            boundary_violations: 3,
-            policy_violations: 2,
-            ..CheckCounts::from_config_baseline(&fallow_config::RegressionBaseline::default())
-        };
-        save_baseline_to_config_with_identity(
-            &config_path,
-            &counts,
-            OutputFormat::Human,
-            &identity,
-        )
-        .unwrap();
-        let content = std::fs::read_to_string(&config_path).unwrap();
-        let config: fallow_config::FallowConfig = toml::from_str(&content).unwrap();
-        let loaded = config.regression.unwrap().baseline.unwrap();
-        assert_eq!(loaded.analysis_identity, identity);
-        assert_eq!(loaded.boundary_violations, 3);
-        assert_eq!(loaded.policy_violations, 2);
-        assert!(
-            ensure_regression_identity(
-                &loaded.analysis_identity,
-                &identity,
-                None,
-                OutputFormat::Human,
-                check_command("dead-code"),
-            )
-            .is_ok()
-        );
     }
 
     fn make_opts(

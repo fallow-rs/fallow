@@ -261,11 +261,9 @@ pub fn load_health_config_in(
     opts: &HealthOptions<'_>,
     run: Runnable<'_>,
 ) -> Result<(fallow_config::ResolvedConfig, f64), ExitCode> {
-    if let Some(code) = crate::baseline_gate::refuse_save_before_analysis(
-        opts.save_baseline,
-        fallow_engine::baseline::BaselineKind::Health,
-        opts.output,
-    ) {
+    if let Some(code) =
+        crate::baseline_gate::refuse_save_before_analysis(opts.save_baseline, opts.output)
+    {
         return Err(code);
     }
     fallow_engine::health::validate_coverage_root_absolute(opts.coverage_inputs.coverage_root)
@@ -1188,42 +1186,16 @@ fn report_loaded_baseline(result: &mut HealthResult, baseline_path: Option<&std:
 pub fn annotate_loaded_health_baseline(
     result: &mut HealthResult,
     baseline_path: Option<&std::path::Path>,
-    flag: &str,
+    _flag: &str,
 ) {
-    let Some(path) = baseline_path else {
+    if baseline_path.is_none() {
         return;
-    };
+    }
     let Some(staleness) = result.report.summary.baseline_staleness.as_mut() else {
         return;
     };
     staleness.source =
         crate::config_baselines::recorded_source(fallow_engine::baseline::BaselineKind::Health);
-    if !staleness.unrecognised_format {
-        return;
-    }
-    let saved_by = saved_by_another_command(path);
-    staleness.saved_by = saved_by.map(fallow_engine::baseline::BaselineKind::as_str);
-    crate::baseline_gate::note_unrecognised_baseline(
-        Some(path),
-        true,
-        saved_by,
-        fallow_engine::baseline::BaselineKind::Health,
-        flag,
-    );
-}
-
-/// The known command that saved a baseline file, when it is not `health`.
-/// `None` for a file that names no known writer, which includes every baseline
-/// saved before `kind` existed, and for a file that can no longer be read.
-fn saved_by_another_command(
-    path: &std::path::Path,
-) -> Option<fallow_engine::baseline::BaselineKind> {
-    let content = std::fs::read_to_string(path).ok()?;
-    fallow_engine::baseline::classify_baseline_file(
-        &content,
-        fallow_engine::baseline::BaselineKind::Health,
-    )
-    .saved_by()
 }
 
 /// Say that `--report-only` suppressed the gate, so a job that passes both

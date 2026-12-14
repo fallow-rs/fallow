@@ -5,11 +5,14 @@ use super::*;
 #[test]
 fn filter_keeps_new_issues_not_in_baseline() {
     let baseline = BaselineData {
-        kind: None,
+        settings: BaselineSettings::dead_code(
+            &fallow_types::semantic::SemanticAnalysisIdentity::syntactic(),
+            fallow_output::BaselineMode::default(),
+        ),
         analysis_identity: install_state::BaselineAnalysisIdentity::default(),
         scope_reasons: Vec::new(),
-        identity: None,
-        unused_files: vec!["src/old.ts".to_string()],
+        identity: BASELINE_KEY_SCHEME.into(),
+        unused_files: vec!["unused-file:src/old.ts".to_string()],
         unused_exports: vec![],
         unused_types: vec![],
         private_type_leaks: vec![],
@@ -91,12 +94,15 @@ fn filter_keeps_new_issues_not_in_baseline() {
 #[test]
 fn filter_new_exports_by_file_and_name() {
     let baseline = BaselineData {
-        kind: None,
+        settings: BaselineSettings::dead_code(
+            &fallow_types::semantic::SemanticAnalysisIdentity::syntactic(),
+            fallow_output::BaselineMode::default(),
+        ),
         analysis_identity: install_state::BaselineAnalysisIdentity::default(),
         scope_reasons: Vec::new(),
-        identity: None,
+        identity: BASELINE_KEY_SCHEME.into(),
         unused_files: vec![],
-        unused_exports: vec!["src/utils.ts:helperA".to_string()],
+        unused_exports: vec!["unused-export:src/utils.ts:helperA".to_string()],
         unused_types: vec![],
         private_type_leaks: vec![],
         deprecated_exports_in_use: vec![],

@@ -114,9 +114,9 @@ impl CrapCoverageArg {
 /// CLI mirror of [`fallow_engine::baseline::HealthBaselineMode`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, clap::ValueEnum)]
 pub enum BaselineModeArg {
-    /// Match a saved health baseline per file and finding category.
-    #[default]
+    #[value(hide = true)]
     Count,
+    #[default]
     /// Match a saved health baseline per function identity and finding
     /// category, so a new hotspot replacing an old one is still reported.
     Identity,

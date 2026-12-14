@@ -571,10 +571,8 @@
       "name": "--baseline-mode",
       "type": "string",
       "required": false,
-      "description": "How `--baseline` matches health findings: `count` (per file and category, default) or `identity` (per function identity)",
-      "long_description": "How `--baseline` matches health findings: `count` (per file and category, default) or `identity` (per function identity).\n\n`identity` mode requires a baseline saved with `--baseline-mode identity` (such a baseline can still be read in `count` mode). A function's identity is its file path and function name, so renaming or moving a baselined function reports it as new; re-save the baseline after that refactor. Functions with the same name in one file, or unnamed functions, share an identity and can mask each other.\n\nDefaults to `count` if omitted. Saving without this flag refuses to overwrite an identity baseline; pass `--baseline-mode count` explicitly to downgrade it.",
+      "description": "Match health findings by file, function name and category",
       "possible_values": [
-        "count",
         "identity"
       ],
       "command_support": {
@@ -682,7 +680,7 @@
       "name": "--no-baseline",
       "type": "bool",
       "required": false,
-      "description": "Ignore baseline files configured under `baselines` (and `audit.*Baseline` on `fallow audit`) for this run, reporting all findings. Cannot be combined with a baseline file flag. Unlike `--no-package-baselines`, this does not affect `workspaces.changedSince` refs",
+      "description": "Ignore files configured under `baselines` for this run. Cannot be combined with a baseline file flag. Unlike `--no-package-baselines`, this does not affect `workspaces.changedSince` refs",
       "possible_values": [
         "true",
         "false"
@@ -1844,7 +1842,7 @@
       "type": "bool",
       "required": false,
       "description": "Exit with code 1 if a loaded `--baseline` has any entry that matches no finding in this run, or any health entry that can tighten to a lower severity bucket",
-      "long_description": "Exit with code 1 if a loaded `--baseline` has any entry that matches no finding in this run, or any health entry that can tighten to a lower severity bucket.\n\nStricter than the default warning: fails on any stale or tightenable entry instead of waiting for a quarter of the baseline to go stale. Applies in every output format. JSON output always includes `gate_outcomes[\"stale-baseline\"]`; this flag marks it `enforced`, sets the exit code to 1, and prints a line to stderr. Inactive if no baseline is loaded, on partial-project runs, on `health` or `dupes` in production mode, under `health --report-only`, or on `fallow audit` (which always analyzes changed files only); in those cases Fallow notes why the gate was skipped.",
+      "long_description": "Exit with code 1 if a loaded `--baseline` has any entry that matches no finding in this run, or any health entry that can tighten to a lower severity bucket.\n\nStricter than the default warning: fails on any stale or tightenable entry instead of waiting for a quarter of the baseline to go stale. Applies in every output format. JSON output always includes `gate_outcomes[\"stale-baseline\"]`; this flag marks it `enforced`, sets the exit code to 1, and prints a line to stderr. Inactive if no baseline is loaded, on partial-project runs, under `health --report-only`, or on `fallow audit`. Fallow reports why the gate was skipped.",
       "possible_values": [
         "true",
         "false"
@@ -1872,7 +1870,7 @@
       "type": "bool",
       "required": false,
       "description": "Exit with code 1 if a loaded baseline adds any key that was absent from the same baseline file at the base ref",
-      "long_description": "Exit with code 1 if a loaded baseline adds any key that was absent from the same baseline file at the base ref.\n\nKeeps committed baselines shrink-only: adding a finding and re-saving the baseline in the same commit fails this gate and lists each new key on stderr. Renamed files and moved lines produce new keys and count as growth. Compares against `--baseline-base`, or the `fallow audit` base (`--changed-since` or `--base`, then `FALLOW_AUDIT_BASE`, then the merge-base with the upstream or remote default branch). A baseline file that does not exist at the base ref passes with a note; an unresolvable base ref (such as in a shallow clone) exits with code 2. Applies to `dead-code`, `architecture`, `dupes`, `health`, `audit`, and bare `fallow`, and sets `gate_outcomes[\"baseline-growth\"]` in JSON output.",
+      "long_description": "Exit with code 1 if a loaded baseline adds any key that was absent from the same baseline file at the base ref.\n\nKeeps committed baselines shrink-only: adding a finding and re-saving the baseline in the same commit fails this gate and lists each new key on stderr. A line shift keeps the same finding key. Compares against `--baseline-base`, or the `fallow audit` base (`--changed-since` or `--base`, then `FALLOW_AUDIT_BASE`, then the merge-base with the upstream or remote default branch). A baseline file that does not exist at the base ref passes with a note; an unresolvable base ref (such as in a shallow clone) exits with code 2. Applies to `dead-code`, `architecture`, `dupes`, `health`, `audit`, and bare `fallow`, and sets `gate_outcomes[\"baseline-growth\"]` in JSON output.",
       "possible_values": [
         "true",
         "false"
@@ -2097,7 +2095,6 @@
       "type": "string",
       "required": false,
       "description": "Path to the regression baseline file",
-      "long_description": "Path to the regression baseline file.\n\nWithout this flag, fallow uses `regression.baseline` from the config file.",
       "command_support": {
         "default": {
           "status": "rejected",
@@ -2161,7 +2158,7 @@
       "name": "--save-regression-baseline",
       "type": "string",
       "required": false,
-      "description": "Save the current finding counts as a regression baseline. Omit PATH to update regression.baseline in the discovered fallow config (or create .fallowrc.json when none exists), or pass PATH to write a standalone file. PATH must resolve inside the project root, its Git work tree, the CI workspace, or a temp directory",
+      "description": "Save the current finding counts in the specified regression baseline file",
       "command_support": {
         "default": {
           "status": "rejected",
@@ -4819,8 +4816,7 @@
           "possible_values": [
             "raw",
             "handle",
-            "anonymized",
-            "hash"
+            "anonymized"
           ]
         },
         {
@@ -5785,7 +5781,7 @@
           "name": "--from",
           "type": "string",
           "required": false,
-          "description": "Path to the source config file (auto-detected if omitted)"
+          "description": "Source config or saved baseline. Baseline conversion prints JSON to stdout"
         }
       ]
     },

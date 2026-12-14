@@ -100,10 +100,18 @@ fn a_baseline_makes_the_answer_inconclusive() {
     let full = run(&options(root, &[]), None);
     let wanted = export_id(&full, "unusedA");
     let baseline = root.join("fallow-baseline.json");
-    fs::write(
-        &baseline,
-        r#"{"unused_files":[],"unused_exports":["src/a.ts:unusedA"],"unused_types":[],"unused_dependencies":[],"unused_dev_dependencies":[]}"#,
-    )
+    fs::write(&baseline, {
+        let mut section = serde_json::to_value(
+            fallow_engine::baseline::BaselineData::from_results_with_identity(
+                &fallow_types::results::AnalysisResults::default(),
+                root,
+                fallow_types::semantic::SemanticAnalysisIdentity::syntactic(),
+            ),
+        )
+        .unwrap();
+        section["unused_exports"] = serde_json::json!(["unused-export:src/a.ts:unusedA"]);
+        serde_json::json!({"version":4,"deadCode":section}).to_string()
+    })
     .unwrap();
 
     let report = run(&options(root, &[&wanted]), Some(&baseline));

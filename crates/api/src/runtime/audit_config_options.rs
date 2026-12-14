@@ -31,10 +31,6 @@ pub(super) fn options_with_audit_config(
         dupes: _,
         css,
         css_deep,
-        // `config_baselines::load_run_baselines` reads these keys.
-        dead_code_baseline: _,
-        health_baseline: _,
-        dupes_baseline: _,
         // The typed audit uses a temporary base worktree, not the persistent
         // snapshot cache that this key ages out.
         cache_max_age_days: _,

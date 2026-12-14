@@ -5,7 +5,9 @@
     reason = "health baseline save/load preserves existing human stderr notes"
 )]
 
-use crate::baseline::{BaselineKind, HealthBaselineData, HealthBaselineMode};
+use crate::baseline::{
+    BaselineFile, BaselineKind, BaselineSettings, HealthBaselineData, HealthBaselineMode,
+};
 
 use super::HealthError;
 use fallow_output::display_path;
@@ -18,62 +20,7 @@ pub(super) struct HealthBaselineSaveInput<'a> {
     pub(super) config_root: &'a std::path::Path,
     pub(super) cache_dir: &'a std::path::Path,
     pub(super) quiet: bool,
-    pub(super) mode: HealthBaselineMode,
-    pub(super) mode_explicit: bool,
-    pub(super) production: bool,
-}
-
-/// Refuse a save aimed at a baseline another command wrote, which this save
-/// would overwrite with a health baseline and destroy.
-///
-/// Checked before [`check_identity_overwrite`], which reads the same file
-/// through `HealthBaselineData` and swallows a parse failure: a foreign file
-/// that happens to parse carries no identity buckets, so that guard would let
-/// this save through.
-fn check_kind_overwrite(save_path: &std::path::Path) -> Result<(), HealthError> {
-    match crate::baseline::refuse_baseline_kind_overwrite(
-        save_path,
-        crate::baseline::BaselineKind::Health,
-    ) {
-        Some(refusal) => Err(HealthError::message(refusal, 2)),
-        None => Ok(()),
-    }
-}
-
-/// Refuse a defaulted count save over a baseline that carries identity
-/// buckets: the count save would silently drop them, and the loss only
-/// surfaces later, when an identity-mode comparison on another machine
-/// rejects the file. An explicit `--baseline-mode count` expresses intent
-/// to downgrade and is honored. An unreadable or unparsable existing file
-/// is not a guard condition; the save proceeds and overwrites it.
-fn check_identity_overwrite(
-    save_path: &std::path::Path,
-    mode: HealthBaselineMode,
-    mode_explicit: bool,
-) -> Result<(), HealthError> {
-    if mode != HealthBaselineMode::Count || mode_explicit {
-        return Ok(());
-    }
-    let Ok(existing_json) = std::fs::read_to_string(save_path) else {
-        return Ok(());
-    };
-    let Ok(existing) = serde_json::from_str::<HealthBaselineData>(&existing_json) else {
-        return Ok(());
-    };
-    if existing.lacks_identity_data() {
-        return Ok(());
-    }
-    Err(HealthError::message(
-        format!(
-            "refusing to overwrite health baseline {}: it carries per-function \
-             identities (saved with --baseline-mode identity), and this count-mode \
-             save would drop them, breaking later --baseline-mode identity runs. \
-             Re-save with --baseline-mode identity to keep them, or pass \
-             --baseline-mode count explicitly to downgrade the baseline",
-            display_path(save_path)
-        ),
-        2,
-    ))
+    pub(super) settings: BaselineSettings,
 }
 
 /// Save health baseline to disk.
@@ -86,24 +33,19 @@ pub(super) fn save_health_baseline(input: &HealthBaselineSaveInput<'_>) -> Resul
         config_root,
         cache_dir,
         quiet,
-        mode,
-        mode_explicit,
-        production,
+        ref settings,
     } = *input;
-    check_kind_overwrite(save_path)?;
-    check_identity_overwrite(save_path, mode, mode_explicit)?;
-    let baseline = HealthBaselineData::from_findings(
+    let mut file = BaselineFile::for_update(config_root, save_path)
+        .map_err(|error| HealthError::message(error, 2))?;
+    let mut baseline = HealthBaselineData::from_findings(
         findings,
         runtime_coverage_findings,
         targets,
         config_root,
-    )
-    .with_production(production);
-    let baseline = match mode {
-        HealthBaselineMode::Count => baseline,
-        HealthBaselineMode::Identity => baseline.with_identity(findings, config_root),
-    };
-    match serde_json::to_string_pretty(&baseline) {
+    );
+    baseline.settings = settings.clone();
+    file.health = Some(baseline);
+    match serde_json::to_string_pretty(&file) {
         Ok(json) => {
             match crate::write_guard::replace_file(
                 save_path,
@@ -154,41 +96,25 @@ pub(super) fn load_health_baseline(
     findings: &mut Vec<fallow_output::ComplexityViolation>,
     root: &std::path::Path,
     quiet: bool,
-    mode: HealthBaselineMode,
+    settings: &BaselineSettings,
     scope_reasons: fallow_output::BaselineScopeReasons,
 ) -> Result<LoadedHealthBaseline, HealthError> {
     let json = crate::saved_file::read_saved_file(root, baseline_path)
         .map_err(|e| HealthError::message(format!("failed to read health baseline: {e}"), 2))?;
-    let baseline: HealthBaselineData = serde_json::from_str(&json).map_err(|e| {
-        let position = crate::saved_file::json_error_position(&e);
-        HealthError::message(format!("failed to parse health baseline: {position}"), 2)
-    })?;
-    // A file this command did not write carries no identity buckets either, so
-    // without this the identity mode would reject another command's baseline
-    // with advice to re-save it in identity mode, instead of saying it is not a
-    // health baseline at all.
-    let unrecognised_format = !matches!(
-        crate::baseline::classify_baseline_file(&json, crate::baseline::BaselineKind::Health),
-        crate::baseline::BaselineFileKind::Own
-    );
-    if !unrecognised_format
-        && mode == HealthBaselineMode::Identity
-        && baseline.lacks_identity_data()
-    {
-        return Err(HealthError::message(
-            format!(
-                "health baseline {} carries no finding identities, so --baseline-mode identity \
-                 cannot compare against it. Re-save it with: --save-baseline {} \
-                 --baseline-mode identity",
-                display_path(baseline_path),
-                display_path(baseline_path)
-            ),
-            2,
-        ));
-    }
-    let baseline_entries = baseline.finding_entry_count_for_mode(mode);
+    let baseline = BaselineFile::parse(&json)
+        .map_err(|error| {
+            HealthError::message(format!("failed to parse health baseline: {error}"), 2)
+        })?
+        .health
+        .ok_or_else(|| HealthError::message(BaselineFile::missing(BaselineKind::Health), 2))?;
+    baseline
+        .settings
+        .check(settings)
+        .map_err(|error| HealthError::message(error, 2))?;
+    let scope_reasons = scope_reasons.without(fallow_output::ScopeReason::Production);
+    let baseline_entries = baseline.finding_entry_count();
     let before = findings.len();
-    let compared = baseline.compare(std::mem::take(findings), root, mode);
+    let compared = baseline.compare(std::mem::take(findings), root, HealthBaselineMode::Identity);
     let overlap = compared.overlap;
     *findings = compared.new_findings;
     if !quiet {
@@ -203,7 +129,7 @@ pub(super) fn load_health_baseline(
         moved_entries: overlap.moved,
         tightenable_entries: overlap.tightenable,
         current_findings: before,
-        unrecognised_format,
+        unrecognised_format: false,
         scope_reasons,
     };
     // One finding is one function above a threshold, the unit of
@@ -419,17 +345,11 @@ mod tests {
             ..Default::default()
         };
         let saved = [make(old_path, fallow_output::FindingSeverity::High)];
-        let baseline = crate::baseline::HealthBaselineData::from_findings(&saved, &[], &[], root)
-            .with_identity(&saved, root);
-        let initial_json = serde_json::to_string_pretty(&baseline).unwrap();
-
-        // Move file without changing severity, then prune: count bucket is removed while identity stays.
-        let moved_high = [make(new_path.clone(), fallow_output::FindingSeverity::High)];
-        let pruned =
-            crate::baseline::prune_health_baseline(&initial_json, &moved_high, root, false)
-                .unwrap();
+        let baseline = crate::baseline::HealthBaselineData::from_findings(&saved, &[], &[], root);
+        let settings = baseline.settings.clone();
+        let initial_json = serde_json::json!({"version":4,"health":baseline}).to_string();
         let baseline_path = root.join("health-baseline.json");
-        std::fs::write(&baseline_path, pruned.content.unwrap()).unwrap();
+        std::fs::write(&baseline_path, initial_json).unwrap();
 
         // Lower moved finding to moderate and load in identity mode.
         let mut moved_moderate = vec![make(new_path, fallow_output::FindingSeverity::Moderate)];
@@ -438,7 +358,7 @@ mod tests {
             &mut moved_moderate,
             root,
             true,
-            crate::baseline::HealthBaselineMode::Identity,
+            &settings,
             fallow_output::BaselineScopeReasons::empty(),
         )
         .unwrap();

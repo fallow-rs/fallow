@@ -3015,7 +3015,7 @@ fn decision_surface_says_the_stale_baseline_gate_stood_down() {
     fs::write(
         dir.join(".fallowrc.json"),
         format!(
-            "{{\"audit\": {{\"deadCodeBaseline\": \"{}\"}}}}",
+            "{{\"baselines\": {{\"deadCode\": \"{}\"}}}}",
             baseline_path.file_name().unwrap().to_str().unwrap()
         ),
     )
@@ -6789,13 +6789,8 @@ fn audit_publishes_staleness_for_every_baseline_it_loaded() {
     );
 }
 
-/// An audit reports every baseline that is not the section's own, not the first
-/// one it finds. The standalone command prints the health note at a site audit
-/// never reaches, so without this check an audit pointed at another command's
-/// health baseline is silent about it while the dead-code and
-/// duplication baselines beside it say so (issue #2735).
 #[test]
-fn audit_reports_every_baseline_that_is_another_commands() {
+fn audit_refuses_a_missing_analysis_section() {
     let fixture = create_audit_fixture("baseline-kinds");
     let dir = fixture.path();
     let root = dir.to_str().expect("fixture path should be UTF-8");
@@ -6825,70 +6820,8 @@ fn audit_reports_every_baseline_that_is_another_commands() {
         "json",
         "--quiet",
     ]);
-    let envelope = parse_json(&output);
-
-    for (section, wrote, reads, file) in [
-        (vec!["dead_code"], "dupes", "dead-code", &dupes_baseline),
-        (vec!["duplication"], "health", "dupes", &health_baseline),
-        (
-            vec!["complexity", "summary"],
-            "dead-code",
-            "health",
-            &dead_code_baseline,
-        ),
-    ] {
-        let staleness =
-            section.iter().fold(&envelope, |value, key| &value[*key])["baseline_staleness"].clone();
-        assert_eq!(
-            staleness["unrecognised_format"],
-            serde_json::Value::Bool(true),
-            "the {section:?} section must report the mismatch: {envelope}"
-        );
-        assert_eq!(
-            staleness["saved_by"], wrote,
-            "the {section:?} section must name the command that saved the file: {envelope}"
-        );
-        // The writer together with the path, not the writer alone. Each command
-        // name appears in two of the three notes, so a missing note would hide
-        // behind its neighbours.
-        assert!(
-            output.stderr.contains(&format!(
-                "`fallow {wrote}` saved the baseline at {}",
-                file.display()
-            )),
-            "the {reads} note must name the command that saved the file it read: {}",
-            output.stderr
-        );
-    }
-
-    // Each audit baseline arrives through its own flag, so the remedy names the
-    // one the reader passed rather than `--baseline`, which `fallow audit` does
-    // not accept.
-    for flag in [
-        "--dead-code-baseline",
-        "--dupes-baseline",
-        "--health-baseline",
-    ] {
-        assert!(
-            output
-                .stderr
-                .contains(&format!("Point {flag} at this command's own baseline.")),
-            "the note must name the flag that carried the file: {}",
-            output.stderr
-        );
-    }
-
-    // Audit judges no baseline, so the mismatch reaches the note and the
-    // envelope while the gate entry still stands down and the run still passes.
-    assert_eq!(
-        envelope["gate_outcomes"]["stale-baseline"]["status"], "skipped",
-        "{envelope}"
-    );
-    assert_ne!(
-        output.code, 2,
-        "a mismatch on an audit baseline is reported, not fatal: {}",
-        output.stderr
-    );
+    assert_eq!(output.code, 2, "{}", output.stdout);
+    assert!(output.stdout.contains("section"), "{}", output.stdout);
 }
 
 /// `audit-cache prune` covers the base-snapshot files below the project cache

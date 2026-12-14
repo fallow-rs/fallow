@@ -133,6 +133,9 @@ pub use explain::{
     serialize_explain_programmatic_json, unknown_explain_error,
 };
 pub use explain_examples::{ExampleAnchor, ExampleFile, RuleExample, rule_example, rule_examples};
+/// Detector settings for duplication fixtures in integration tests.
+#[cfg(any(test, feature = "testing"))]
+pub use fallow_config::DuplicatesConfig;
 pub use fallow_config::levenshtein::closest_match;
 pub use fallow_config::{
     AuditGate, AuditWorsened, HealthConfig, ProductionAnalysis, ProductionEnv, TypeAwareRequire,
@@ -140,6 +143,9 @@ pub use fallow_config::{
 /// Whether a file is a baseline that fallow saves, for a surface that takes
 /// a save path from a client, such as the MCP server.
 pub use fallow_engine::baseline::saved_file::is_saved_baseline;
+/// Baseline builders for integration tests in crates without an engine dependency.
+#[cfg(any(test, feature = "testing"))]
+pub use fallow_engine::baseline::{BaselineData, BaselineSettings};
 /// Engine-owned change scope of one run: a global changed-file set or the
 /// per-workspace Git baselines of `workspaces.changedSince`.
 pub use fallow_engine::change_scope::{
