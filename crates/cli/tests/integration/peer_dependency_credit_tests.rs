@@ -9,7 +9,7 @@
     reason = "tests and benches use unwrap and expect to keep fixture setup concise"
 )]
 
-use crate::common::{parse_json, run_fallow};
+use crate::common::{parse_analysis, run_fallow};
 use serde_json::{Value, json};
 
 const FIXTURE: &str = "optional-peer-of-used-dependency";
@@ -24,7 +24,7 @@ fn trace(package_name: &str) -> Value {
 }
 
 fn trace_in(fixture: &str, package_name: &str) -> Value {
-    parse_json(&run_fallow(
+    parse_analysis(&run_fallow(
         "dead-code",
         fixture,
         &[
@@ -47,7 +47,7 @@ fn an_optional_peer_of_a_used_dependency_is_not_reported() {
 }
 
 fn unused_dependencies(fixture: &str) -> Vec<String> {
-    let output = parse_json(&run_fallow(
+    let output = crate::common::parse_analysis(&run_fallow(
         "dead-code",
         fixture,
         &["--format", "json", "--quiet", "--no-cache"],
@@ -109,7 +109,7 @@ fn the_trace_names_the_used_package_that_lists_the_peer() {
 #[test]
 fn the_trace_follows_a_host_installed_in_a_workspace() {
     let fixture = "optional-peer-in-workspace-install";
-    let output = parse_json(&run_fallow(
+    let output = crate::common::parse_analysis(&run_fallow(
         "dead-code",
         fixture,
         &["--format", "json", "--quiet", "--no-cache"],
@@ -122,7 +122,7 @@ fn the_trace_follows_a_host_installed_in_a_workspace() {
         .collect();
     assert_eq!(unused, vec!["packages/b/package.json"], "{output:#}");
 
-    let traced = parse_json(&run_fallow(
+    let traced = crate::common::parse_analysis(&run_fallow(
         "dead-code",
         fixture,
         &[
@@ -213,7 +213,7 @@ fn classified_names(output: &Value, field: &str) -> Vec<String> {
 
 #[test]
 fn production_peers_are_not_demoted_to_test_only() {
-    let output = parse_json(&run_fallow(
+    let output = parse_analysis(&run_fallow(
         "dead-code",
         "runtime-peer-classification",
         &["--format", "json", "--quiet", "--no-cache"],
@@ -237,7 +237,7 @@ fn production_peers_are_not_demoted_to_test_only() {
 
 #[test]
 fn production_peers_are_not_demoted_to_type_only() {
-    let output = parse_json(&run_fallow(
+    let output = parse_analysis(&run_fallow(
         "dead-code",
         "runtime-peer-classification",
         &["--format", "json", "--quiet", "--no-cache", "--production"],
@@ -252,7 +252,7 @@ fn production_peers_are_not_demoted_to_type_only() {
 #[test]
 fn production_peer_credit_respects_the_nearest_workspace_manifest() {
     let fixture = "runtime-peer-workspace-classification";
-    let output = parse_json(&run_fallow(
+    let output = parse_analysis(&run_fallow(
         "dead-code",
         fixture,
         &["--format", "json", "--quiet", "--no-cache"],
@@ -261,7 +261,7 @@ fn production_peer_credit_respects_the_nearest_workspace_manifest() {
         classified_names(&output, "test_only_dependencies"),
         ["genuine-test", "workspace-test-peer"]
     );
-    let production = parse_json(&run_fallow(
+    let production = parse_analysis(&run_fallow(
         "dead-code",
         fixture,
         &["--format", "json", "--quiet", "--no-cache", "--production"],
@@ -275,7 +275,7 @@ fn production_peer_credit_respects_the_nearest_workspace_manifest() {
 #[test]
 fn script_runtime_hosts_protect_their_production_peers() {
     let fixture = "script-runtime-peer-classification";
-    let output = parse_json(&run_fallow(
+    let output = parse_analysis(&run_fallow(
         "dead-code",
         fixture,
         &["--format", "json", "--quiet", "--no-cache"],
@@ -292,7 +292,7 @@ fn script_runtime_hosts_protect_their_production_peers() {
             "workspace-owned-test-peer"
         ]
     );
-    let production = parse_json(&run_fallow(
+    let production = parse_analysis(&run_fallow(
         "dead-code",
         fixture,
         &["--format", "json", "--quiet", "--no-cache", "--production"],
@@ -311,7 +311,7 @@ fn script_runtime_hosts_protect_their_production_peers() {
 }
 
 fn unused_dev_dependencies(fixture: &str) -> Vec<String> {
-    let output = parse_json(&run_fallow(
+    let output = crate::common::parse_analysis(&run_fallow(
         "dead-code",
         fixture,
         &["--format", "json", "--quiet", "--no-cache"],

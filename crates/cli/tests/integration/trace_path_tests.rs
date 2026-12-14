@@ -154,7 +154,7 @@ fn reports_the_hop_chain_with_each_hops_import_line() {
     assert_eq!(output.code, 0, "stderr:\n{}", output.stderr);
     let value = parse_json(&output);
     assert_eq!(value["kind"], "trace");
-    assert_eq!(value["schema_version"], "1");
+    assert_eq!(value["schema_version"], 1);
     assert_eq!(value["reachable"], true);
     assert_eq!(value["hops"], 2);
     assert_eq!(value["path"][0]["from"], "src/index.ts");

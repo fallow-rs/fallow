@@ -9,7 +9,7 @@ use std::path::Path;
 
 use serde_json::Value;
 
-use crate::common::{CommandOutput, parse_json, run_fallow_in_root};
+use crate::common::{CommandOutput, parse_analysis, run_fallow_in_root};
 
 const CLOCK_RULE: &str = r#"{ "id": "no-clock", "kind": "banned-call", "callees": ["Date.now"] }"#;
 const NETWORK_RULE: &str =
@@ -94,7 +94,7 @@ fn policy_run(root: &Path) -> (i32, Vec<u64>) {
     let output = architecture(root, &["--no-cache", "--policy"]);
     (
         output.code,
-        lines(&parse_json(&output), "policy_violations"),
+        lines(&parse_analysis(&output), "policy_violations"),
     )
 }
 
@@ -103,7 +103,7 @@ fn boundary_run(root: &Path) -> (i32, Vec<u64>) {
     let output = architecture(root, &["--no-cache", "--boundaries"]);
     (
         output.code,
-        lines(&parse_json(&output), "boundary_call_violations"),
+        lines(&parse_analysis(&output), "boundary_call_violations"),
     )
 }
 
@@ -122,7 +122,7 @@ fn banned_call_suppression_covers_only_the_next_site() {
 #[test]
 fn banned_call_gives_each_site_a_distinct_finding_id() {
     let dir = policy_project(THREE_CLOCK_CALLS, CLOCK_RULE);
-    let json = parse_json(&architecture(dir.path(), &["--no-cache", "--policy"]));
+    let json = parse_analysis(&architecture(dir.path(), &["--no-cache", "--policy"]));
     let mut ids: Vec<&str> = json["policy_violations"]
         .as_array()
         .expect("policy_violations")
@@ -162,7 +162,7 @@ fn warm_cache_reports_each_site() {
     let dir = policy_project(THREE_CLOCK_CALLS, CLOCK_RULE);
     let run = || {
         let output = architecture(dir.path(), &["--policy"]);
-        lines(&parse_json(&output), "policy_violations")
+        lines(&parse_analysis(&output), "policy_violations")
     };
     assert_eq!(run(), vec![1, 2, 3], "cold cache");
     assert_eq!(run(), vec![1, 2, 3], "warm cache");

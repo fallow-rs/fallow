@@ -1,11 +1,12 @@
 ---
 source: crates/cli/tests/integration/mutation_tests.rs
-assertion_line: 91
+assertion_line: 58
 expression: "serde_json::to_string_pretty(&value).unwrap()"
 ---
 {
   "kind": "mutation-plan",
-  "schema_version": "1",
+  "protocol_version": 1,
+  "schema_version": 1,
   "version": "[version]",
   "elapsed_ms": 0,
   "scope": {
@@ -194,5 +195,9 @@ expression: "serde_json::to_string_pretty(&value).unwrap()"
     "supported": false,
     "message": "vitest is not installed; the supported range is >=4.1.0 <6.0.0",
     "help": "install vitest 4.1.0 or a later version below 6.0.0; a vitest 4.x release from 4.1.0 is in the range"
+  },
+  "type_aware": {
+    "enabled": false,
+    "version": null
   }
 }

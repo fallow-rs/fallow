@@ -10,15 +10,7 @@ use serde::Serialize;
 
 use crate::root_envelopes::{attach_telemetry_meta, serialize_named_json_output};
 
-/// The `fallow suppressions --format json` schema version. Independently
-/// versioned from the main contract, mirroring `SecuritySchemaVersion`.
-#[derive(Debug, Clone, Copy, Serialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub enum SuppressionInventorySchemaVersion {
-    /// First release of the `fallow suppressions --format json` shape.
-    #[serde(rename = "1")]
-    V1,
-}
+crate::wire::report_version!(SuppressionInventorySchemaVersion);
 
 /// The `fallow suppressions --format json` envelope. `FallowOutput`
 /// discriminates it by the `kind: "suppression-inventory"` tag.
@@ -504,7 +496,7 @@ mod tests {
             .expect("suppression inventory output should serialize");
 
         assert_eq!(value["kind"], "suppression-inventory");
-        assert_eq!(value["schema_version"], "1");
+        assert_eq!(value["schema_version"], 1);
         assert_eq!(value["files"][0]["path"], "src/api/client.ts");
         let entry = &value["files"][0]["suppressions"][0];
         assert_eq!(entry["line"], 4);

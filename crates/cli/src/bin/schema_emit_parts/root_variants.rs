@@ -15,12 +15,12 @@ pub const FALLOW_OUTPUT_VARIANTS: &[(&str, &[&str], &str)] = &[
     (
         "explain",
         &["ExplainOutput"],
-        "`fallow explain <issue-type> --format json`. Required `id`, `name`,\n`rationale`, `example`, `example_files`, `example_base_files`, `how_to_fix`,\n`docs`; no `schema_version`.",
+        "`fallow explain <issue-type> --format json`. Required `id`, `name`,\n`rationale`, `example`, `example_files`, `example_base_files`, `how_to_fix`,\n`docs`.",
     ),
     (
         "inspect_target",
         &["InspectOutput"],
-        "`fallow inspect --format json`. Required `target`, `identity`,\n`evidence`, and `warnings`; no `schema_version`.",
+        "`fallow inspect --format json`. Required `target`, `identity`,\n`evidence`, and `warnings`.",
     ),
     (
         "trace",
@@ -45,7 +45,7 @@ pub const FALLOW_OUTPUT_VARIANTS: &[(&str, &[&str], &str)] = &[
     (
         "review-envelope",
         &["ReviewEnvelopeOutput"],
-        "`fallow --format review-github` / `--format review-gitlab`. Required\n`body`, `comments`, `meta`; no `schema_version`.",
+        "`fallow --format review-github` / `--format review-gitlab`. Required\n`body`, `comments`, `meta`.",
     ),
     (
         "review-reconcile",
@@ -60,17 +60,17 @@ pub const FALLOW_OUTPUT_VARIANTS: &[(&str, &[&str], &str)] = &[
     (
         "coverage-analyze",
         &["CoverageAnalyzeOutput"],
-        "`fallow coverage analyze --format json`. Required current\n`schema_version: \"4\"` plus `version`, `elapsed_ms`, `runtime_coverage`.",
+        "`fallow coverage analyze --format json`. Required current\n`schema_version: 1` plus `version`, `elapsed_ms`, `runtime_coverage`.",
     ),
     (
         "list-boundaries",
         &["ListBoundariesOutput"],
-        "`fallow list --boundaries --format json`. Required `boundaries`\nsub-object; no `schema_version`.",
+        "`fallow list --boundaries --format json`. Required `boundaries`\nsub-object.",
     ),
     (
         "list-workspaces",
         &["WorkspacesOutput"],
-        "`fallow workspaces --format json`. Required `workspace_count`,\n`workspaces`, and `workspace_diagnostics`; no `schema_version`.",
+        "`fallow workspaces --format json`. Required `workspace_count`,\n`workspaces`, and `workspace_diagnostics`.",
     ),
     (
         "health",
@@ -101,7 +101,7 @@ pub const FALLOW_OUTPUT_VARIANTS: &[(&str, &[&str], &str)] = &[
     (
         "security",
         &["SecurityOutput", "SecuritySummaryOutput"],
-        "`fallow security --format json`. Full mode requires `security_findings`,\n`unresolved_edge_files`, and `unresolved_callee_sites`; summary mode requires\n`summary` and omits per-finding arrays.",
+        "`fallow security --format json`. Full mode requires `findings`,\n`unresolved_edge_files`, and `unresolved_callee_sites`; summary mode requires\n`summary` and omits per-finding arrays.",
     ),
     (
         "security-survivors",
@@ -126,7 +126,7 @@ pub const FALLOW_OUTPUT_VARIANTS: &[(&str, &[&str], &str)] = &[
     (
         "combined",
         &["CombinedOutput"],
-        "Bare `fallow --format json` (combined dead-code + dupes + health).\nRequired `schema_version`, `version`, and `elapsed_ms`, with optional\n`check`, `dupes`, and `health` subreports.",
+        "Bare `fallow --format json` (combined dead-code + dupes + health).\nRequired `schema_version`, `version`, and `elapsed_ms`, with optional\n`dead_code`, `dupes`, and `health` subreports.",
     ),
     (
         "feature-flags",
@@ -156,7 +156,7 @@ pub const FALLOW_OUTPUT_VARIANTS: &[(&str, &[&str], &str)] = &[
     (
         "suppression-inventory",
         &["SuppressionInventoryOutput"],
-        "`fallow suppressions --format json`. Required `schema_version: \"1\"`\nsingleton plus `summary` and per-file `files` listings. Read-only\nsuppression inventory; always emitted with exit 0.",
+        "`fallow suppressions --format json`. Required `schema_version: 1`\nsingleton plus `summary` and per-file `files` listings. Read-only\nsuppression inventory; always emitted with exit 0.",
     ),
     (
         "doctor",

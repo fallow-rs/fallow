@@ -74,7 +74,7 @@ fn gdp_rule_pack_test_reports_independent_rules_and_unreachable_producers() {
         &["test", "--format", "json", "--quiet", "--no-cache"],
     );
     assert_eq!(output.code, 0, "stderr: {}", output.stderr);
-    let report = parse_json(&output);
+    let report = crate::common::parse_analysis(&output);
     assert_eq!(report["kind"], "rule-pack-test");
     // `noExportedProvers` is on for `gdp-proof-producer`, so each rule also
     // reports the two exported provers in `src/auth/`.
@@ -182,7 +182,7 @@ fn gdp_scoped_suppression_keeps_other_rules_and_finding_id_filter() {
         ],
     );
     assert_eq!(output.code, 1, "error rule must fail CI: {}", output.stderr);
-    let report = parse_json(&output);
+    let report = crate::common::parse_analysis(&output);
     let findings = report["policy_violations"]
         .as_array()
         .expect("policy findings");
@@ -236,7 +236,7 @@ fn gdp_scoped_suppression_keeps_other_rules_and_finding_id_filter() {
         "warn-only filtered output: {}",
         filtered.stderr
     );
-    let filtered = parse_json(&filtered);
+    let filtered = crate::common::parse_analysis(&filtered);
     assert_eq!(filtered["policy_violations"], json!([retained]));
 }
 
@@ -256,7 +256,7 @@ fn gdp_findings_offer_producer_relocation_and_human_remediation() {
         ],
     );
     assert_eq!(output.code, 1, "stderr: {}", output.stderr);
-    let report = parse_json(&output);
+    let report = crate::common::parse_analysis(&output);
     let owner = report["policy_violations"]
         .as_array()
         .expect("policy findings")

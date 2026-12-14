@@ -44,7 +44,7 @@ fn coverage_gaps(root: &Path) -> (Vec<String>, Vec<String>) {
 
 fn unused_files(root: &Path) -> Vec<String> {
     let output = run_fallow_in_root("dead-code", root, &["--format", "json", "--quiet"]);
-    let json = parse_json(&output);
+    let json = crate::common::parse_analysis(&output);
     json["unused_files"]
         .as_array()
         .expect("unused_files is an array")

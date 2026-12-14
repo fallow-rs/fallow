@@ -11,6 +11,10 @@ extend-exclude = [
     "npm/*/scripts/vendor/",
 ]
 
+[default]
+# Finding IDs contain a hexadecimal digest.
+extend-ignore-re = ["f1:[a-z-]+:[0-9a-f]{16}"]
+
 [default.extend-identifiers]
 ue = "ue"
 ba = "ba"

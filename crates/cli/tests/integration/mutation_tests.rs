@@ -581,7 +581,7 @@ fn tasks_list_the_open_mutants_of_the_last_run_in_json_text_and_markdown() {
     let (output, batch) = json_mutation(project.path(), &["tasks"]);
     assert_eq!(output.code, 0, "{}", output.stderr);
     assert_eq!(batch["kind"], "mutation-tasks");
-    assert_eq!(batch["schema_version"], "1");
+    assert_eq!(batch["schema_version"], 1);
     assert_eq!(batch["summary"]["tasks"], open);
     let add = batch["tasks"]
         .as_array()

@@ -689,7 +689,7 @@ mod tests {
             "the plan envelope leads with its root discriminator, as the CLI does"
         );
         assert_eq!(plan["kind"], "mutation-plan");
-        assert_eq!(plan["schema_version"], "1");
+        assert_eq!(plan["schema_version"], 1);
         assert_eq!(plan["scope"]["kind"], "paths");
         let mutants = plan["mutants"].as_array().unwrap();
         assert!(!mutants.is_empty(), "{plan}");

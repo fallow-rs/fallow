@@ -5,7 +5,7 @@ use fallow_types::envelope::{SchemaVersion, ToolVersion};
 use serde::Serialize;
 
 /// Current schema version for type-aware status JSON output.
-pub const TYPE_AWARE_STATUS_SCHEMA_VERSION: u32 = 8;
+pub const TYPE_AWARE_STATUS_SCHEMA_VERSION: u32 = 1;
 
 /// Schema projection for the type-aware status envelope's exact version.
 #[cfg(feature = "schema")]
@@ -37,6 +37,7 @@ pub struct TypeAwareStatusOutput {
     /// npm package version of the companion, when known.
     pub package_version: Option<String>,
     /// Type-aware protocol version fallow speaks.
+    #[serde(rename = "companion_protocol_version")]
     pub protocol_version: u32,
     /// Checker backend family, e.g. `typescript-go`.
     pub backend_family: Option<String>,

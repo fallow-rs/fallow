@@ -995,11 +995,11 @@ mod tests {
             .expect("health findings");
         let file_finding = findings
             .iter()
-            .find(|finding| finding["exceeded"] == "file_lines")
+            .find(|finding| finding["rule"] == "file-lines")
             .unwrap_or_else(|| panic!("file-length finding: {json}"));
-        assert_eq!(file_finding["path"], "index.ts");
-        assert_eq!(file_finding["line_count"], 4);
-        assert_eq!(file_finding["max_file_lines"], 3);
+        assert_eq!(file_finding["location"]["path"], "index.ts");
+        assert_eq!(file_finding["details"]["line_count"], 4);
+        assert_eq!(file_finding["details"]["max_file_lines"], 3);
     }
 
     /// An enabled `coverage-gaps` rule reports coverage gaps on the

@@ -131,10 +131,7 @@ kind: "mutation-laws"
 }) | (MutationVerifyTestsOutput & {
 kind: "mutation-verify-tests"
 }))
-/**
- * Schema projection for the audit envelope's exact version.
- */
-export type AuditSchemaVersion = 15
+export type AuditSchemaVersion = 1
 /**
  * Fallow CLI version that produced this envelope. Renders to the JSON wire as
  * a bare string (e.g. `"2.74.0"`).
@@ -239,10 +236,7 @@ export type TypeAwareInvalidationKind = ("full" | "incremental" | "none")
  * Closed set of reasons for retaining a candidate without semantic scanning.
  */
 export type TypeAwareAbstentionReason = ("no-project" | "ambiguous-project" | "blocking-diagnostics")
-/**
- * Schema projection for the dead-code envelope's exact version.
- */
-export type CheckSchemaVersion = 13
+export type CheckSchemaVersion = 1
 /**
  * A direct property operation. Calls are not classified as writes.
  */
@@ -251,291 +245,6 @@ export type StateOperation = ("read" | "assign" | "read_modify_write" | "update"
  * Runtime relationships that static observations cannot establish.
  */
 export type UnknownStateRelation = "unknown"
-/**
- * A suggested action attached to a finding in the JSON output. Each finding
- * carries an `actions` array; consumers (agents, IDE clients, CI bots) can
- * dispatch on the `type` discriminant to choose the right remediation.
- *
- * The discriminator is `type` (snake_case `type` field), the payload uses the
- * matching kebab-case identifier per variant.
- *
- * ## `auto_fixable` is per-finding, not per action type
- *
- * Every action variant carries an `auto_fixable: bool` field. The value is
- * evaluated per finding, not per action type: the same action type may
- * appear with `auto_fixable: true` on one finding and `auto_fixable: false`
- * on another, depending on per-instance guards in the `fallow fix` applier.
- * Agents that filter on `auto_fixable: true` must branch on the bool of
- * each individual finding's action, not on the action `type` alone.
- *
- * Current per-instance flips:
- *
- * - `remove-catalog-entry` (`unused-catalog-entries`): `true` only when the
- *   finding's `hardcoded_consumers` array is empty and the source is
- *   `pnpm-workspace.yaml`. When a workspace package still pins a hardcoded
- *   version of the same package, `fallow fix` skips the entry to avoid
- *   breaking `pnpm install`. Bun `package.json` catalog entries are also
- *   emitted with `auto_fixable: false` because the current fixer is
- *   YAML-only.
- * - `remove-dependency` vs `move-dependency` (dependency findings): when the
- *   finding's `used_in_workspaces` array is non-empty, the primary action
- *   flips to `move-dependency` with `auto_fixable: false` (`fallow fix` will
- *   not remove a dependency that another workspace imports). On findings
- *   without cross-workspace consumers the action stays `remove-dependency`
- *   with `auto_fixable: true`.
- * - `add-to-config` for `ignoreExports` (`duplicate-exports`): `true` when
- *   `fallow fix` can safely apply the action without further user setup.
- *   That is: a fallow config file exists on disk, OR no config exists AND
- *   the working directory is NOT inside a monorepo subpackage (in which
- *   case the applier creates `.fallowrc.json` from `fallow init`'s
- *   framework-aware scaffolding and layers the new rules on top).
- *   `false` inside a monorepo subpackage with no workspace-root config
- *   (the applier refuses to fragment per-package configs across the
- *   monorepo and points at the workspace root instead).
- * - `remove-export` (`unused-exports`, `unused-types`) in a generated file:
- *   `false`, with
- *   the reason in `note`. A generator writes the file again, so `fallow fix`
- *   keeps the file. Such a finding has no `suppress-line` action, because
- *   the generator removes the comment too. It has an `add-to-config` action
- *   with the `ignoreExports` rule for the file.
- * - `add-to-config` for `ignoreExports` (`unused-exports`, `unused-types`):
- *   always `false`. The action is present on a finding in a generated file,
- *   and on an unused export in a shadcn/ui folder that `components.json`
- *   names.
- * - `update-catalog-reference` (`unresolved-catalog-references`): always
- *   `false` today (the catalog-switching applier is not wired in yet); the
- *   field is non-singleton so that future enablement does not require a
- *   schema change.
- *
- * All `suppress-line` and `suppress-file` actions are uniformly
- * `auto_fixable: false`. The field is non-singleton on the wire so that a
- * future auto-applier (e.g. an LLM-driven suppression writer) can promote
- * individual variants without a schema bump.
- */
-export type IssueAction = (FixAction | SuppressLineAction | SuppressFileAction | AddToConfigAction)
-/**
- * Discriminant string for [`FixAction`]. Kebab-case per the JSON output
- * contract.
- */
-export type FixActionType = ("remove-export" | "delete-file" | "remove-dependency" | "move-dependency" | "remove-enum-member" | "remove-class-member" | "resolve-import" | "install-dependency" | "remove-duplicate" | "move-to-dev" | "move-to-prod" | "refactor-cycle" | "refactor-re-export-cycle" | "refactor-boundary" | "export-type" | "migrate-deprecated-export" | "remove-catalog-entry" | "remove-empty-catalog-group" | "update-catalog-reference" | "add-catalog-entry" | "remove-catalog-reference" | "remove-dependency-override" | "fix-dependency-override" | "resolve-policy-violation" | "move-to-server-module" | "split-mixed-barrel" | "hoist-directive" | "wire-server-action" | "provide-inject" | "use-load-data" | "render-component" | "use-component-prop" | "review-component-prop" | "review-constant-parameter" | "emit-component-event" | "wire-svelte-event" | "compose-effect-layer" | "fail-tagged-error" | "remove-catch-tag-handler" | "resolve-route-collision" | "resolve-dynamic-segment-name-conflict" | "remove-export-and-tests" | "test-through-interface" | "add-suppression-reason" | "remove-stale-suppression")
-/**
- * Singleton discriminant for [`SuppressLineAction`].
- */
-export type SuppressLineKind = "suppress-line"
-/**
- * Scope marker for line suppressions that span multiple locations.
- */
-export type SuppressLineScope = "per-location"
-/**
- * Singleton discriminant for [`SuppressFileAction`].
- */
-export type SuppressFileKind = "suppress-file"
-/**
- * Singleton discriminant for [`AddToConfigAction`].
- */
-export type AddToConfigKind = "add-to-config"
-/**
- * Value payload for [`AddToConfigAction::value`]. The variants line up with
- * the documented per-`config_key` shapes; deserialization is untagged so
- * downstream consumers can switch on the JSON value's type.
- */
-export type AddToConfigValue = (string | IgnoreExportsRule[] | {
-[k: string]: unknown
-})
-/**
- * Audit-mode marker emitted on each finding when `fallow audit --format json`
- * runs with a base ref. `true` means the finding's structural key was not
- * present at the base ref (introduced by the current changeset); `false`
- * means it was inherited. Clone groups compare by content, not by key alone:
- * `true` means the group adds a copy that the base did not have, or makes
- * two different pieces of old code equal, and no `duplicates.ignoredClones`
- * entry accepts it. A group whose copies the change edited inside one base
- * clone serializes `false`, and its region has the grade `inherited-edited`
- * (issue #4968). A clone group whose key is new but whose instances contain
- * no added line from the diff (a group re-shaped by removing duplication
- * elsewhere) is demoted to inherited and serializes `false` (issue #2164).
- * Such demoted groups additionally carry a `demotion_reason` field naming the
- * rule, and their regions are counted in `attribution.duplication_demoted`
- * (issue #2220).
- *
- * Outside of audit sub-results the field is omitted, so call sites typically
- * hold `Option<AuditIntroduced>`. Renders to the JSON wire as a bare boolean.
- */
-export type AuditIntroduced = boolean
-/**
- * Gate severity of one finding after rule resolution.
- *
- * It is the severity that `rules` and the matching `overrides[].rules` give
- * the finding for its path. `--fail-on-issues` raises `warn` to `error`. A
- * finding whose rule is `off` is not reported, so there is no `off` value.
- * The type is separate from the health `severity` band, which ranks a
- * finding and does not gate it.
- *
- * The `fallow dead-code` findings gate fails when a finding is `error`.
- * Other gates (regression, stale baseline) decide on their own inputs. Two
- * commands differ: the `fallow audit` `new-only` gate fails only on introduced
- * findings, so an inherited `error` finding does not fail the audit, and the
- * combined command (`fallow` without a subcommand) exits 0 for machine
- * formats unless `--fail-on-issues` or `--ci` is set.
- *
- * Complexity findings carry the same type. The `complexity-cyclomatic`,
- * `complexity-cognitive` and `complexity-crap` rules set it, and the
- * `fallow health` findings gate and the audit verdict read it.
- */
-export type EffectiveSeverity = ("error" | "warn")
-/**
- * A per-finding caveat on a dead-code verdict that a file this run never
- * fully analyzed can distort.
- *
- * Advisory provenance, in the same spirit as the fix path's
- * `low_confidence_off_graph` / `low_confidence_unresolved_imports` skip
- * reasons: a caveat never withholds, reorders, downgrades, or re-severities
- * the finding, and never changes an exit code. It records that the verdict
- * was computed over an import graph fallow already knows is incomplete, so a
- * reader who sees the finding also sees the caveat instead of having to
- * notice a diagnostic at the other end of the envelope.
- *
- * Deliberately NOT named `confidence`: `health --targets` already emits a
- * `confidence` key holding an enum string, and a shared consumer helper that
- * met both would see the same key change type. Emitted on every finding type
- * that registers it: the reachability arrays (`unused_files[]`,
- * `unused_exports[]`, `unused_types[]`), the member arrays
- * (`unused_enum_members[]`, `unused_class_members[]`, `unused_store_members[]`),
- * and the three dependency arrays. Sorted and deduplicated, absent from the
- * wire when empty. The set is open in the same sense
- * `workspace_diagnostics[].kind` is: treat an unrecognised value as "some
- * caveat" rather than as an error.
- */
-export type ReachabilityCaveat = ("incomplete-file-analysis" | "incomplete-import-graph")
-/**
- * How a consumer references a deprecated export.
- */
-export type DeprecatedConsumerKind = ("named-import" | "default-import" | "namespace-import" | "re-export" | "dynamic-import" | "side-effect-import")
-/**
- * Where in package.json a dependency is listed.
- *
- * # Examples
- *
- * ```
- * use fallow_types::results::DependencyLocation;
- *
- * // All three variants are constructible
- * let loc = DependencyLocation::Dependencies;
- * let dev = DependencyLocation::DevDependencies;
- * let opt = DependencyLocation::OptionalDependencies;
- * // Debug output includes the variant name
- * assert!(format!("{loc:?}").contains("Dependencies"));
- * assert!(format!("{dev:?}").contains("DevDependencies"));
- * assert!(format!("{opt:?}").contains("OptionalDependencies"));
- * ```
- */
-export type DependencyLocation = ("dependencies" | "devDependencies" | "optionalDependencies")
-/**
- * The kind of member.
- */
-export type MemberKind = ("enum_member" | "class_method" | "class_property" | "namespace_member" | "store_member")
-/**
- * Why a namespace binding gets the full export credit of its target.
- */
-export type NamespaceEscapeReason = ("whole-object-use" | "re-exported-binding" | "no-member-read")
-/**
- * Category of a low-signal test finding.
- */
-export type LowSignalTestCategory = ("smoke" | "mock-call-mirror" | "real-timer-wait" | "wall-clock-perf" | "duplicate-table-case")
-/**
- * Discriminator for [`ReExportCycle`]: which structural shape was detected.
- */
-export type ReExportCycleKind = ("multi-node" | "self-loop")
-/**
- * The rule that a boundary violation breaks.
- */
-export type BoundaryViolationReason = ("disallowed_zone" | "internal_file")
-/**
- * Which policy rule kind produced a [`PolicyViolation`].
- */
-export type PolicyRuleKind = ("banned-call" | "banned-import" | "banned-effect" | "banned-export" | "gdp-proof-producer" | "proof-producer" | "banned-dependency")
-/**
- * Effective severity of a single [`PolicyViolation`]. Per-rule `severity`
- * overrides the `rules."policy-violation"` master; `off` rules emit nothing,
- * so only `error` and `warn` appear on the wire. The exit-code gate inspects
- * this per-finding value, not the master severity.
- */
-export type PolicyViolationSeverity = ("error" | "warn")
-/**
- * The origin of a stale suppression: inline comment or JSDoc tag.
- */
-export type SuppressionOrigin = ({
-type: "comment"
-/**
- * The issue kind token from the comment (e.g., "unused-exports"), or None for blanket.
- */
-issue_kind?: (string | null)
-/**
- * Human-authored reason after `--`, when present.
- */
-reason?: (string | null)
-/**
- * Whether this was a file-level suppression.
- */
-is_file_level: boolean
-/**
- * Whether this was a `fallow-ignore-start` range marker (then
- * `is_file_level` is `false`). Omitted from the wire when `false`.
- */
-is_range?: boolean
-/**
- * Whether `issue_kind` parses to a known `IssueKind`. False when the
- * token is a typo or refers to a kind that was renamed or removed in
- * a newer fallow release. JSON consumers (CI annotations, MCP agents,
- * VS Code) branch on this to choose the right next-step text.
- * Omitted from the wire when `true` so producers that have not yet
- * adopted the field stay byte-compatible. See issue #449.
- */
-kind_known?: boolean
-} | {
-type: "jsdoc_tag"
-/**
- * The name of the export that was tagged.
- */
-export_name: string
-/**
- * Human-authored reason after `--`, when present.
- */
-reason?: (string | null)
-})
-/**
- * Evidence beyond syntactic analysis that proved a suppression stale.
- */
-export type StaleSuppressionEvidence = "type-aware"
-/**
- * Where an override entry was declared. Serialized as the filename label
- * (`"pnpm-workspace.yaml"` or `"package.json"`) so the value in JSON output
- * matches the value users write in `ignoreDependencyOverrides[].source`.
- */
-export type DependencyOverrideSource = ("pnpm-workspace.yaml" | "package.json")
-/**
- * Why a dependency-override entry is misconfigured. The active package
- * manager may fail at install time or silently no-op on these entries;
- * surfacing them statically catches the issue first.
- */
-export type DependencyOverrideMisconfigReason = ("unparsable-key" | "empty-value")
-/**
- * Why the rule reports a parameter.
- */
-export type ConstantParameterReason = ("identical-argument" | "never-passed" | "unused-default")
-/**
- * The evidence that a [`ConstantParameter`] finding needs beyond the
- * syntactic call facts.
- */
-export type ConstantParameterEvidence = "type-aware"
-/**
- * The type of a [`ConstantParameterValue`].
- */
-export type ConstantParameterValueKind = ("boolean" | "null" | "undefined" | "number" | "string" | "binding")
-/**
- * Kind of an Effect layer definition.
- */
-export type EffectLayerKind = ("top_level" | "static_member")
 /**
  * Which advisory a loaded baseline earned on this run.
  *
@@ -1130,11 +839,1134 @@ export type PnpmWorkspaceOverridesIgnoredCause = ("package-json-overrides" | "pn
  * different install state can say that its results can differ.
  */
 export type NodeModulesState = ("present" | "missing")
+export type CheckFinding = ({
+rule: "unused-file"
+finding_id: string
+location: FindingLocation
+severity: string
+/**
+ * Suggested next steps: a `delete-file` primary and a `suppress-file`
+ * secondary. Always emitted (possibly empty for forward-compat).
+ */
+actions: IssueAction[]
+attribution?: {
+
+}
+details: UnusedFileFindingDetails
+} | {
+rule: "unused-export"
+finding_id: string
+location: FindingLocation
+severity: string
+/**
+ * Suggested next steps. Always emitted (possibly empty for
+ * forward-compat).
+ */
+actions: IssueAction[]
+attribution?: {
+
+}
+details: UnusedExportFindingDetails
+} | {
+rule: "unused-type"
+finding_id: string
+location: FindingLocation
+severity: string
+/**
+ * Suggested next steps. Always emitted (possibly empty for
+ * forward-compat).
+ */
+actions: IssueAction[]
+attribution?: {
+
+}
+details: UnusedTypeFindingDetails
+} | {
+rule: "private-type-leak"
+finding_id: string
+location: FindingLocation
+severity: string
+/**
+ * Suggested next steps. Always emitted (possibly empty for
+ * forward-compat).
+ */
+actions: IssueAction[]
+attribution?: {
+
+}
+details: PrivateTypeLeakFindingDetails
+} | {
+rule: "deprecated-export-in-use"
+finding_id: string
+location: FindingLocation
+severity: string
+/**
+ * Suggested next steps. Always emitted (possibly empty for
+ * forward-compat).
+ */
+actions: IssueAction[]
+attribution?: {
+
+}
+details: DeprecatedExportInUseFindingDetails
+} | {
+rule: "unused-dependency"
+finding_id: string
+location: FindingLocation
+severity: string
+/**
+ * Suggested next steps. Always emitted (possibly empty for
+ * forward-compat).
+ */
+actions: IssueAction[]
+attribution?: {
+
+}
+details: UnusedDependencyFindingDetails
+} | {
+rule: "unused-dev-dependency"
+finding_id: string
+location: FindingLocation
+severity: string
+/**
+ * Suggested next steps. Always emitted (possibly empty for
+ * forward-compat).
+ */
+actions: IssueAction[]
+attribution?: {
+
+}
+details: UnusedDevDependencyFindingDetails
+} | {
+rule: "unused-optional-dependency"
+finding_id: string
+location: FindingLocation
+severity: string
+/**
+ * Suggested next steps. Always emitted (possibly empty for
+ * forward-compat).
+ */
+actions: IssueAction[]
+attribution?: {
+
+}
+details: UnusedOptionalDependencyFindingDetails
+} | {
+rule: "unused-enum-member"
+finding_id: string
+location: FindingLocation
+severity: string
+/**
+ * Suggested next steps. Always emitted (possibly empty for
+ * forward-compat).
+ */
+actions: IssueAction[]
+attribution?: {
+
+}
+details: UnusedEnumMemberFindingDetails
+} | {
+rule: "unused-class-member"
+finding_id: string
+location: FindingLocation
+severity: string
+/**
+ * Suggested next steps. Always emitted (possibly empty for
+ * forward-compat).
+ */
+actions: IssueAction[]
+attribution?: {
+
+}
+details: UnusedClassMemberFindingDetails
+} | {
+rule: "unused-protected-class-member"
+finding_id: string
+location: FindingLocation
+severity: string
+/**
+ * Suggested next steps. Always emitted (possibly empty for
+ * forward-compat).
+ */
+actions: IssueAction[]
+attribution?: {
+
+}
+details: UnusedProtectedClassMemberFindingDetails
+} | {
+rule: "namespace-escape"
+finding_id: string
+location: FindingLocation
+severity: string
+/**
+ * Suggested next steps. Always emitted (possibly empty for
+ * forward-compat).
+ */
+actions: IssueAction[]
+attribution?: {
+
+}
+details: NamespaceEscapeFindingDetails
+} | {
+rule: "test-only-export"
+finding_id: string
+location: FindingLocation
+severity: string
+/**
+ * Suggested next steps. Always emitted (possibly empty for
+ * forward-compat).
+ */
+actions: IssueAction[]
+attribution?: {
+
+}
+details: TestOnlyExportFindingDetails
+} | {
+rule: "low-signal-test"
+finding_id: string
+location: FindingLocation
+severity: string
+/**
+ * Suggested next steps. Always emitted (possibly empty for
+ * forward-compat).
+ */
+actions: IssueAction[]
+attribution?: {
+
+}
+details: LowSignalTestFindingDetails
+} | {
+rule: "unused-namespace-member"
+finding_id: string
+location: FindingLocation
+severity: string
+/**
+ * Suggested next steps. Always emitted (possibly empty for
+ * forward-compat).
+ */
+actions: IssueAction[]
+attribution?: {
+
+}
+details: UnusedNamespaceMemberFindingDetails
+} | {
+rule: "unused-store-member"
+finding_id: string
+location: FindingLocation
+severity: string
+/**
+ * Suggested next steps. Always emitted (possibly empty for
+ * forward-compat).
+ */
+actions: IssueAction[]
+attribution?: {
+
+}
+details: UnusedStoreMemberFindingDetails
+} | {
+rule: "unresolved-import"
+finding_id: string
+location: FindingLocation
+severity: string
+/**
+ * Suggested next steps. Always emitted (possibly empty for
+ * forward-compat).
+ */
+actions: IssueAction[]
+attribution?: {
+
+}
+details: UnresolvedImportFindingDetails
+} | {
+rule: "unlisted-dependency"
+finding_id: string
+location: FindingLocation
+severity: string
+/**
+ * Suggested next steps. Always emitted (possibly empty for
+ * forward-compat).
+ */
+actions: IssueAction[]
+attribution?: {
+
+}
+details: UnlistedDependencyFindingDetails
+} | {
+rule: "unlisted-binary"
+finding_id: string
+location: FindingLocation
+severity: string
+/**
+ * Suggested next steps. Always emitted (possibly empty for
+ * forward-compat).
+ */
+actions: IssueAction[]
+attribution?: {
+
+}
+details: UnlistedBinaryFindingDetails
+} | {
+rule: "duplicate-export"
+finding_id: string
+location: FindingLocation
+severity: string
+/**
+ * Suggested next steps. Always emitted (possibly empty for
+ * forward-compat).
+ */
+actions: IssueAction[]
+attribution?: {
+
+}
+details: DuplicateExportFindingDetails
+} | {
+rule: "duplicate-export-alias"
+finding_id: string
+location: FindingLocation
+severity: string
+/**
+ * Suggested next steps. Always emitted (possibly empty for
+ * forward-compat).
+ */
+actions: IssueAction[]
+attribution?: {
+
+}
+details: DuplicateExportAliasFindingDetails
+} | {
+rule: "type-only-dependency"
+finding_id: string
+location: FindingLocation
+severity: string
+/**
+ * Suggested next steps. Always emitted (possibly empty for
+ * forward-compat).
+ */
+actions: IssueAction[]
+attribution?: {
+
+}
+details: TypeOnlyDependencyFindingDetails
+} | {
+rule: "test-only-dependency"
+finding_id: string
+location: FindingLocation
+severity: string
+/**
+ * Suggested next steps. Always emitted (possibly empty for
+ * forward-compat).
+ */
+actions: IssueAction[]
+attribution?: {
+
+}
+details: TestOnlyDependencyFindingDetails
+} | {
+rule: "dev-dependency-in-production"
+finding_id: string
+location: FindingLocation
+severity: string
+/**
+ * Suggested next steps. Always emitted (possibly empty for
+ * forward-compat).
+ */
+actions: IssueAction[]
+attribution?: {
+
+}
+details: DevDependencyInProductionFindingDetails
+} | {
+rule: "circular-dependency"
+finding_id: string
+location: FindingLocation
+severity: string
+/**
+ * Suggested next steps. Always emitted (possibly empty for
+ * forward-compat).
+ */
+actions: IssueAction[]
+attribution?: {
+
+}
+details: CircularDependencyFindingDetails
+} | {
+rule: "re-export-cycle"
+finding_id: string
+location: FindingLocation
+severity: string
+/**
+ * Suggested next steps. Always emitted (possibly empty for
+ * forward-compat).
+ */
+actions: IssueAction[]
+attribution?: {
+
+}
+details: ReExportCycleFindingDetails
+} | {
+rule: "package-cycle"
+finding_id: string
+location: FindingLocation
+severity: string
+/**
+ * Suggested next steps. Always emitted (possibly empty for
+ * forward-compat).
+ */
+actions: IssueAction[]
+attribution?: {
+
+}
+details: PackageCycleFindingDetails
+} | {
+rule: "boundary-violation"
+finding_id: string
+location: FindingLocation
+severity: string
+/**
+ * Suggested next steps. Always emitted (possibly empty for
+ * forward-compat).
+ */
+actions: IssueAction[]
+attribution?: {
+
+}
+details: BoundaryViolationFindingDetails
+} | {
+rule: "boundary-coverage"
+finding_id: string
+location: FindingLocation
+severity: string
+/**
+ * Suggested next steps.
+ */
+actions: IssueAction[]
+attribution?: {
+
+}
+details: BoundaryCoverageViolationFindingDetails
+} | {
+rule: "boundary-call-violation"
+finding_id: string
+location: FindingLocation
+severity: string
+/**
+ * Suggested next steps.
+ */
+actions: IssueAction[]
+attribution?: {
+
+}
+details: BoundaryCallViolationFindingDetails
+} | {
+rule: "policy-violation"
+finding_id: string
+location: FindingLocation
+severity: string
+/**
+ * Suggested next steps.
+ */
+actions: IssueAction[]
+attribution?: {
+
+}
+details: PolicyViolationFindingDetails
+} | {
+rule: "invalid-client-export"
+finding_id: string
+location: FindingLocation
+severity: string
+/**
+ * Suggested next steps. Always emitted (possibly empty for
+ * forward-compat).
+ */
+actions: IssueAction[]
+attribution?: {
+
+}
+details: InvalidClientExportFindingDetails
+} | {
+rule: "mixed-client-server-barrel"
+finding_id: string
+location: FindingLocation
+severity: string
+/**
+ * Suggested next steps. Always emitted (possibly empty for
+ * forward-compat).
+ */
+actions: IssueAction[]
+attribution?: {
+
+}
+details: MixedClientServerBarrelFindingDetails
+} | {
+rule: "misplaced-directive"
+finding_id: string
+location: FindingLocation
+severity: string
+/**
+ * Suggested next steps. Always emitted (possibly empty for
+ * forward-compat).
+ */
+actions: IssueAction[]
+attribution?: {
+
+}
+details: MisplacedDirectiveFindingDetails
+} | {
+rule: "unprovided-inject"
+finding_id: string
+location: FindingLocation
+severity: string
+/**
+ * Suggested next steps. Always emitted (possibly empty for
+ * forward-compat).
+ */
+actions: IssueAction[]
+attribution?: {
+
+}
+details: UnprovidedInjectFindingDetails
+} | {
+rule: "unrendered-component"
+finding_id: string
+location: FindingLocation
+severity: string
+/**
+ * Suggested next steps. Always emitted (possibly empty for
+ * forward-compat).
+ */
+actions: IssueAction[]
+attribution?: {
+
+}
+details: UnrenderedComponentFindingDetails
+} | {
+rule: "unused-component-prop"
+finding_id: string
+location: FindingLocation
+severity: string
+/**
+ * Suggested next steps. Always emitted (possibly empty for
+ * forward-compat).
+ */
+actions: IssueAction[]
+attribution?: {
+
+}
+details: UnusedComponentPropFindingDetails
+} | {
+rule: "absent-component-prop"
+finding_id: string
+location: FindingLocation
+severity: string
+/**
+ * Suggested next steps. Always emitted (possibly empty for
+ * forward-compat).
+ */
+actions: IssueAction[]
+attribution?: {
+
+}
+details: AbsentComponentPropFindingDetails
+} | {
+rule: "constant-parameter"
+finding_id: string
+location: FindingLocation
+severity: string
+/**
+ * Suggested next steps. Always emitted.
+ */
+actions: IssueAction[]
+attribution?: {
+
+}
+details: ConstantParameterFindingDetails
+} | {
+rule: "unused-component-emit"
+finding_id: string
+location: FindingLocation
+severity: string
+/**
+ * Suggested next steps. Always emitted (possibly empty for
+ * forward-compat).
+ */
+actions: IssueAction[]
+attribution?: {
+
+}
+details: UnusedComponentEmitFindingDetails
+} | {
+rule: "unused-component-input"
+finding_id: string
+location: FindingLocation
+severity: string
+/**
+ * Suggested next steps. Always emitted (possibly empty for
+ * forward-compat).
+ */
+actions: IssueAction[]
+attribution?: {
+
+}
+details: UnusedComponentInputFindingDetails
+} | {
+rule: "unused-component-output"
+finding_id: string
+location: FindingLocation
+severity: string
+/**
+ * Suggested next steps. Always emitted (possibly empty for
+ * forward-compat).
+ */
+actions: IssueAction[]
+attribution?: {
+
+}
+details: UnusedComponentOutputFindingDetails
+} | {
+rule: "unused-svelte-event"
+finding_id: string
+location: FindingLocation
+severity: string
+/**
+ * Suggested next steps. Always emitted (possibly empty for
+ * forward-compat).
+ */
+actions: IssueAction[]
+attribution?: {
+
+}
+details: UnusedSvelteEventFindingDetails
+} | {
+rule: "unused-server-action"
+finding_id: string
+location: FindingLocation
+severity: string
+/**
+ * Suggested next steps. Always emitted (possibly empty for
+ * forward-compat).
+ */
+actions: IssueAction[]
+attribution?: {
+
+}
+details: UnusedServerActionFindingDetails
+} | {
+rule: "unused-load-data-key"
+finding_id: string
+location: FindingLocation
+severity: string
+/**
+ * Suggested next steps. Always emitted (possibly empty for
+ * forward-compat).
+ */
+actions: IssueAction[]
+attribution?: {
+
+}
+details: UnusedLoadDataKeyFindingDetails
+} | {
+rule: "unused-effect-layer"
+finding_id: string
+location: FindingLocation
+severity: string
+/**
+ * Suggested next steps. Always emitted (possibly empty for
+ * forward-compat).
+ */
+actions: IssueAction[]
+attribution?: {
+
+}
+details: UnusedEffectLayerFindingDetails
+} | {
+rule: "unused-tagged-error"
+finding_id: string
+location: FindingLocation
+severity: string
+/**
+ * Suggested next steps. Always emitted (possibly empty for
+ * forward-compat).
+ */
+actions: IssueAction[]
+attribution?: {
+
+}
+details: UnusedTaggedErrorFindingDetails
+} | {
+rule: "unproduced-catch-tag"
+finding_id: string
+location: FindingLocation
+severity: string
+/**
+ * Suggested next steps. Always emitted (possibly empty for
+ * forward-compat).
+ */
+actions: IssueAction[]
+attribution?: {
+
+}
+details: UnproducedCatchTagFindingDetails
+} | {
+rule: "route-collision"
+finding_id: string
+location: FindingLocation
+severity: string
+/**
+ * Suggested next steps. Always emitted (possibly empty for
+ * forward-compat).
+ */
+actions: IssueAction[]
+attribution?: {
+
+}
+details: RouteCollisionFindingDetails
+} | {
+rule: "dynamic-segment-name-conflict"
+finding_id: string
+location: FindingLocation
+severity: string
+/**
+ * Suggested next steps. Always emitted (possibly empty for
+ * forward-compat).
+ */
+actions: IssueAction[]
+attribution?: {
+
+}
+details: DynamicSegmentNameConflictFindingDetails
+} | {
+rule: ("stale-suppression" | "missing-suppression-reason")
+finding_id: string
+location: FindingLocation
+severity: string
+/**
+ * Suggested next steps. Always emitted.
+ */
+actions: IssueAction[]
+attribution?: {
+
+}
+details: StaleSuppressionDetails
+} | {
+rule: "unused-catalog-entry"
+finding_id: string
+location: FindingLocation
+severity: string
+/**
+ * Suggested next steps. Always emitted.
+ */
+actions: IssueAction[]
+attribution?: {
+
+}
+details: UnusedCatalogEntryFindingDetails
+} | {
+rule: "empty-catalog-group"
+finding_id: string
+location: FindingLocation
+severity: string
+/**
+ * Suggested next steps. Always emitted.
+ */
+actions: IssueAction[]
+attribution?: {
+
+}
+details: EmptyCatalogGroupFindingDetails
+} | {
+rule: "unresolved-catalog-reference"
+finding_id: string
+location: FindingLocation
+severity: string
+/**
+ * Suggested next steps. Always emitted; position 0 is the discriminated
+ * primary (see struct docs).
+ */
+actions: IssueAction[]
+attribution?: {
+
+}
+details: UnresolvedCatalogReferenceFindingDetails
+} | {
+rule: "unused-dependency-override"
+finding_id: string
+location: FindingLocation
+severity: string
+/**
+ * Suggested next steps. Always emitted.
+ */
+actions: IssueAction[]
+attribution?: {
+
+}
+details: UnusedDependencyOverrideFindingDetails
+} | {
+rule: "misconfigured-dependency-override"
+finding_id: string
+location: FindingLocation
+severity: string
+/**
+ * Suggested next steps. Always emitted.
+ */
+actions: IssueAction[]
+attribution?: {
+
+}
+details: MisconfiguredDependencyOverrideFindingDetails
+} | {
+rule: "prop-drilling"
+finding_id: string
+location: FindingLocation
+severity: string
+/**
+ * Suggested next steps. Always emitted (possibly empty for
+ * forward-compat).
+ */
+actions: IssueAction[]
+attribution?: {
+
+}
+details: PropDrillingChainFindingDetails
+} | {
+rule: "thin-wrapper"
+finding_id: string
+location: FindingLocation
+severity: string
+/**
+ * Suggested next steps. Always emitted (possibly empty for
+ * forward-compat).
+ */
+actions: IssueAction[]
+attribution?: {
+
+}
+details: ThinWrapperFindingDetails
+} | {
+rule: "duplicate-prop-shape"
+finding_id: string
+location: FindingLocation
+severity: string
+/**
+ * Suggested next steps. Always emitted (possibly empty for
+ * forward-compat).
+ */
+actions: IssueAction[]
+attribution?: {
+
+}
+details: DuplicatePropShapeFindingDetails
+})
+/**
+ * A suggested action attached to a finding in the JSON output. Each finding
+ * carries an `actions` array; consumers (agents, IDE clients, CI bots) can
+ * dispatch on the `type` discriminant to choose the right remediation.
+ *
+ * The discriminator is `type` (snake_case `type` field), the payload uses the
+ * matching kebab-case identifier per variant.
+ *
+ * ## `auto_fixable` is per-finding, not per action type
+ *
+ * Every action variant carries an `auto_fixable: bool` field. The value is
+ * evaluated per finding, not per action type: the same action type may
+ * appear with `auto_fixable: true` on one finding and `auto_fixable: false`
+ * on another, depending on per-instance guards in the `fallow fix` applier.
+ * Agents that filter on `auto_fixable: true` must branch on the bool of
+ * each individual finding's action, not on the action `type` alone.
+ *
+ * Current per-instance flips:
+ *
+ * - `remove-catalog-entry` (`unused-catalog-entries`): `true` only when the
+ *   finding's `hardcoded_consumers` array is empty and the source is
+ *   `pnpm-workspace.yaml`. When a workspace package still pins a hardcoded
+ *   version of the same package, `fallow fix` skips the entry to avoid
+ *   breaking `pnpm install`. Bun `package.json` catalog entries are also
+ *   emitted with `auto_fixable: false` because the current fixer is
+ *   YAML-only.
+ * - `remove-dependency` vs `move-dependency` (dependency findings): when the
+ *   finding's `used_in_workspaces` array is non-empty, the primary action
+ *   flips to `move-dependency` with `auto_fixable: false` (`fallow fix` will
+ *   not remove a dependency that another workspace imports). On findings
+ *   without cross-workspace consumers the action stays `remove-dependency`
+ *   with `auto_fixable: true`.
+ * - `add-to-config` for `ignoreExports` (`duplicate-exports`): `true` when
+ *   `fallow fix` can safely apply the action without further user setup.
+ *   That is: a fallow config file exists on disk, OR no config exists AND
+ *   the working directory is NOT inside a monorepo subpackage (in which
+ *   case the applier creates `.fallowrc.json` from `fallow init`'s
+ *   framework-aware scaffolding and layers the new rules on top).
+ *   `false` inside a monorepo subpackage with no workspace-root config
+ *   (the applier refuses to fragment per-package configs across the
+ *   monorepo and points at the workspace root instead).
+ * - `remove-export` (`unused-exports`, `unused-types`) in a generated file:
+ *   `false`, with
+ *   the reason in `note`. A generator writes the file again, so `fallow fix`
+ *   keeps the file. Such a finding has no `suppress-line` action, because
+ *   the generator removes the comment too. It has an `add-to-config` action
+ *   with the `ignoreExports` rule for the file.
+ * - `add-to-config` for `ignoreExports` (`unused-exports`, `unused-types`):
+ *   always `false`. The action is present on a finding in a generated file,
+ *   and on an unused export in a shadcn/ui folder that `components.json`
+ *   names.
+ * - `update-catalog-reference` (`unresolved-catalog-references`): always
+ *   `false` today (the catalog-switching applier is not wired in yet); the
+ *   field is non-singleton so that future enablement does not require a
+ *   schema change.
+ *
+ * All `suppress-line` and `suppress-file` actions are uniformly
+ * `auto_fixable: false`. The field is non-singleton on the wire so that a
+ * future auto-applier (e.g. an LLM-driven suppression writer) can promote
+ * individual variants without a schema bump.
+ */
+export type IssueAction = (FixAction | SuppressLineAction | SuppressFileAction | AddToConfigAction)
+/**
+ * Discriminant string for [`FixAction`]. Kebab-case per the JSON output
+ * contract.
+ */
+export type FixActionType = ("remove-export" | "delete-file" | "remove-dependency" | "move-dependency" | "remove-enum-member" | "remove-class-member" | "resolve-import" | "install-dependency" | "remove-duplicate" | "move-to-dev" | "move-to-prod" | "refactor-cycle" | "refactor-re-export-cycle" | "refactor-boundary" | "export-type" | "migrate-deprecated-export" | "remove-catalog-entry" | "remove-empty-catalog-group" | "update-catalog-reference" | "add-catalog-entry" | "remove-catalog-reference" | "remove-dependency-override" | "fix-dependency-override" | "resolve-policy-violation" | "move-to-server-module" | "split-mixed-barrel" | "hoist-directive" | "wire-server-action" | "provide-inject" | "use-load-data" | "render-component" | "use-component-prop" | "review-component-prop" | "review-constant-parameter" | "emit-component-event" | "wire-svelte-event" | "compose-effect-layer" | "fail-tagged-error" | "remove-catch-tag-handler" | "resolve-route-collision" | "resolve-dynamic-segment-name-conflict" | "remove-export-and-tests" | "test-through-interface" | "add-suppression-reason" | "remove-stale-suppression")
+/**
+ * Singleton discriminant for [`SuppressLineAction`].
+ */
+export type SuppressLineKind = "suppress-line"
+/**
+ * Scope marker for line suppressions that span multiple locations.
+ */
+export type SuppressLineScope = "per-location"
+/**
+ * Singleton discriminant for [`SuppressFileAction`].
+ */
+export type SuppressFileKind = "suppress-file"
+/**
+ * Singleton discriminant for [`AddToConfigAction`].
+ */
+export type AddToConfigKind = "add-to-config"
+/**
+ * Value payload for [`AddToConfigAction::value`]. The variants line up with
+ * the documented per-`config_key` shapes; deserialization is untagged so
+ * downstream consumers can switch on the JSON value's type.
+ */
+export type AddToConfigValue = (string | IgnoreExportsRule[] | {
+[k: string]: unknown
+})
+/**
+ * Audit-mode marker emitted on each finding when `fallow audit --format json`
+ * runs with a base ref. `true` means the finding's structural key was not
+ * present at the base ref (introduced by the current changeset); `false`
+ * means it was inherited. Clone groups compare by content, not by key alone:
+ * `true` means the group adds a copy that the base did not have, or makes
+ * two different pieces of old code equal, and no `duplicates.ignoredClones`
+ * entry accepts it. A group whose copies the change edited inside one base
+ * clone serializes `false`, and its region has the grade `inherited-edited`
+ * (issue #4968). A clone group whose key is new but whose instances contain
+ * no added line from the diff (a group re-shaped by removing duplication
+ * elsewhere) is demoted to inherited and serializes `false` (issue #2164).
+ * Such demoted groups additionally carry a `demotion_reason` field naming the
+ * rule, and their regions are counted in `attribution.duplication_demoted`
+ * (issue #2220).
+ *
+ * Outside of audit sub-results the field is omitted, so call sites typically
+ * hold `Option<AuditIntroduced>`. Renders to the JSON wire as a bare boolean.
+ */
+export type AuditIntroduced = boolean
+/**
+ * Gate severity of one finding after rule resolution.
+ *
+ * It is the severity that `rules` and the matching `overrides[].rules` give
+ * the finding for its path. `--fail-on-issues` raises `warn` to `error`. A
+ * finding whose rule is `off` is not reported, so there is no `off` value.
+ * The type is separate from the health `severity` band, which ranks a
+ * finding and does not gate it.
+ *
+ * The `fallow dead-code` findings gate fails when a finding is `error`.
+ * Other gates (regression, stale baseline) decide on their own inputs. Two
+ * commands differ: the `fallow audit` `new-only` gate fails only on introduced
+ * findings, so an inherited `error` finding does not fail the audit, and the
+ * combined command (`fallow` without a subcommand) exits 0 for machine
+ * formats unless `--fail-on-issues` or `--ci` is set.
+ *
+ * Complexity findings carry the same type. The `complexity-cyclomatic`,
+ * `complexity-cognitive` and `complexity-crap` rules set it, and the
+ * `fallow health` findings gate and the audit verdict read it.
+ */
+export type EffectiveSeverity = ("error" | "warn")
+/**
+ * A per-finding caveat on a dead-code verdict that a file this run never
+ * fully analyzed can distort.
+ *
+ * Advisory provenance, in the same spirit as the fix path's
+ * `low_confidence_off_graph` / `low_confidence_unresolved_imports` skip
+ * reasons: a caveat never withholds, reorders, downgrades, or re-severities
+ * the finding, and never changes an exit code. It records that the verdict
+ * was computed over an import graph fallow already knows is incomplete, so a
+ * reader who sees the finding also sees the caveat instead of having to
+ * notice a diagnostic at the other end of the envelope.
+ *
+ * Deliberately NOT named `confidence`: `health --targets` already emits a
+ * `confidence` key holding an enum string, and a shared consumer helper that
+ * met both would see the same key change type. Emitted on every finding type
+ * that registers it: the reachability arrays (`unused_files[]`,
+ * `unused_exports[]`, `unused_types[]`), the member arrays
+ * (`unused_enum_members[]`, `unused_class_members[]`, `unused_store_members[]`),
+ * and the three dependency arrays. Sorted and deduplicated, absent from the
+ * wire when empty. The set is open in the same sense
+ * `workspace_diagnostics[].kind` is: treat an unrecognised value as "some
+ * caveat" rather than as an error.
+ */
+export type ReachabilityCaveat = ("incomplete-file-analysis" | "incomplete-import-graph")
+/**
+ * How a consumer references a deprecated export.
+ */
+export type DeprecatedConsumerKind = ("named-import" | "default-import" | "namespace-import" | "re-export" | "dynamic-import" | "side-effect-import")
+/**
+ * Where in package.json a dependency is listed.
+ *
+ * # Examples
+ *
+ * ```
+ * use fallow_types::results::DependencyLocation;
+ *
+ * // All three variants are constructible
+ * let loc = DependencyLocation::Dependencies;
+ * let dev = DependencyLocation::DevDependencies;
+ * let opt = DependencyLocation::OptionalDependencies;
+ * // Debug output includes the variant name
+ * assert!(format!("{loc:?}").contains("Dependencies"));
+ * assert!(format!("{dev:?}").contains("DevDependencies"));
+ * assert!(format!("{opt:?}").contains("OptionalDependencies"));
+ * ```
+ */
+export type DependencyLocation = ("dependencies" | "devDependencies" | "optionalDependencies")
+/**
+ * The kind of member.
+ */
+export type MemberKind = ("enum_member" | "class_method" | "class_property" | "namespace_member" | "store_member")
+/**
+ * Why a namespace binding gets the full export credit of its target.
+ */
+export type NamespaceEscapeReason = ("whole-object-use" | "re-exported-binding" | "no-member-read")
+/**
+ * Category of a low-signal test finding.
+ */
+export type LowSignalTestCategory = ("smoke" | "mock-call-mirror" | "real-timer-wait" | "wall-clock-perf" | "duplicate-table-case")
+/**
+ * Discriminator for [`ReExportCycle`]: which structural shape was detected.
+ */
+export type ReExportCycleKind = ("multi-node" | "self-loop")
+/**
+ * The rule that a boundary violation breaks.
+ */
+export type BoundaryViolationReason = ("disallowed_zone" | "internal_file")
+/**
+ * Which policy rule kind produced a [`PolicyViolation`].
+ */
+export type PolicyRuleKind = ("banned-call" | "banned-import" | "banned-effect" | "banned-export" | "gdp-proof-producer" | "proof-producer" | "banned-dependency")
+/**
+ * Effective severity of a single [`PolicyViolation`]. Per-rule `severity`
+ * overrides the `rules."policy-violation"` master; `off` rules emit nothing,
+ * so only `error` and `warn` appear on the wire. The exit-code gate inspects
+ * this per-finding value, not the master severity.
+ */
+export type PolicyViolationSeverity = ("error" | "warn")
+/**
+ * Why the rule reports a parameter.
+ */
+export type ConstantParameterReason = ("identical-argument" | "never-passed" | "unused-default")
+/**
+ * The evidence that a [`ConstantParameter`] finding needs beyond the
+ * syntactic call facts.
+ */
+export type ConstantParameterEvidence = "type-aware"
+/**
+ * The type of a [`ConstantParameterValue`].
+ */
+export type ConstantParameterValueKind = ("boolean" | "null" | "undefined" | "number" | "string" | "binding")
+/**
+ * Kind of an Effect layer definition.
+ */
+export type EffectLayerKind = ("top_level" | "static_member")
+/**
+ * The origin of a stale suppression: inline comment or JSDoc tag.
+ */
+export type SuppressionOrigin = ({
+type: "comment"
+/**
+ * The issue kind token from the comment (e.g., "unused-exports"), or None for blanket.
+ */
+issue_kind?: (string | null)
+/**
+ * Human-authored reason after `--`, when present.
+ */
+reason?: (string | null)
+/**
+ * Whether this was a file-level suppression.
+ */
+is_file_level: boolean
+/**
+ * Whether this was a `fallow-ignore-start` range marker (then
+ * `is_file_level` is `false`). Omitted from the wire when `false`.
+ */
+is_range?: boolean
+/**
+ * Whether `issue_kind` parses to a known `IssueKind`. False when the
+ * token is a typo or refers to a kind that was renamed or removed in
+ * a newer fallow release. JSON consumers (CI annotations, MCP agents,
+ * VS Code) branch on this to choose the right next-step text.
+ * Omitted from the wire when `true` so producers that have not yet
+ * adopted the field stay byte-compatible. See issue #449.
+ */
+kind_known?: boolean
+} | {
+type: "jsdoc_tag"
+/**
+ * The name of the export that was tagged.
+ */
+export_name: string
+/**
+ * Human-authored reason after `--`, when present.
+ */
+reason?: (string | null)
+})
+/**
+ * Evidence beyond syntactic analysis that proved a suppression stale.
+ */
+export type StaleSuppressionEvidence = "type-aware"
+/**
+ * Where an override entry was declared. Serialized as the filename label
+ * (`"pnpm-workspace.yaml"` or `"package.json"`) so the value in JSON output
+ * matches the value users write in `ignoreDependencyOverrides[].source`.
+ */
+export type DependencyOverrideSource = ("pnpm-workspace.yaml" | "package.json")
+/**
+ * Why a dependency-override entry is misconfigured. The active package
+ * manager may fail at install time or silently no-op on these entries;
+ * surfacing them statically catches the issue first.
+ */
+export type DependencyOverrideMisconfigReason = ("unparsable-key" | "empty-value")
+/**
+ * The rule that owns a diff-risk finding.
+ */
+export type DiffRiskRule = ("weakened-tests" | "added-suppression" | "test-only-branch" | "diverged-clone-sibling" | "added-dependency")
+/**
+ * How a `weakened-tests` finding weakened the tests.
+ */
+export type WeakenedTestsKind = ("skip-only" | "removed-tests" | "assertion-drop" | "coverage-threshold" | "rule-severity" | "ignore-pattern")
+/**
+ * The severity of a diff-risk finding, from its rule.
+ */
+export type DiffRiskSeverity = ("error" | "warn")
+/**
+ * The type of a diff-risk action. Every type is a suppression.
+ */
+export type DiffRiskActionType = ("suppress-line" | "suppress-file" | "suppress-in-config")
+/**
+ * How a change of a gate setting, a seal or a policy affects the gates.
+ */
+export type PolicyChangeClassification = ("relaxed" | "edited" | "unknown")
 /**
  * Schema projection for the duplication section of the audit and combined
  * envelopes. The section always carries the CLI version lineage.
  */
-export type DupesSectionSchemaVersion = 11
+export type DupesSectionSchemaVersion = 1
 /**
  * Where the instances of a clone group are.
  *
@@ -1174,74 +2006,36 @@ export type RangeMarkerProblemKind = ("unclosed_start" | "unmatched_end" | "nest
  * The audit grade of a clone region.
  */
 export type CloneRegionGrade = ("introduced" | "inherited" | "inherited-edited")
+export type DuplicationFinding = ({
+rule: "code-duplication"
+finding_id: string
+location: FindingLocation
+severity: string
 /**
- * Exact schema version for [`HealthOutput`].
+ * Suggested next steps: an `extract-shared` primary and a
+ * `suppress-line` secondary. Always emitted (possibly empty for
+ * forward-compat).
  */
-export type HealthSchemaVersion = 14
+actions: CloneGroupAction[]
+attribution?: {
+
+}
+details: CloneGroupFindingDetails
+} | {
+rule: ("stale-suppression" | "missing-suppression-reason")
+finding_id: string
+location: FindingLocation
+severity: string
 /**
- * Which complexity threshold was exceeded.
+ * Suggested next steps. Always emitted.
  */
-export type ExceededThreshold = ("cyclomatic" | "cognitive" | "both" | "crap" | "cyclomatic_crap" | "cognitive_crap" | "all" | "file_lines")
-/**
- * Severity tier indicating how far a function exceeds complexity thresholds.
- *
- * Determined by the highest tier reached across both cognitive and cyclomatic
- * scores. Default thresholds: cognitive 25/40, cyclomatic 30/50.
- */
-export type FindingSeverity = ("moderate" | "high" | "critical")
-/**
- * Whether the mutation evidence still describes the current source file.
- */
-export type HealthMutationState = ("fresh" | "stale")
-/**
- * Why mutation evidence is stale.
- */
-export type HealthMutationStaleReason = ("file-missing" | "no-digest" | "source-changed")
-/**
- * Coverage tier classification for CRAP findings.
- */
-export type CoverageTier = ("none" | "partial" | "high")
-/**
- * Provenance of a CRAP finding's coverage signal.
- */
-export type CoverageSource = ("istanbul" | "estimated" | "estimated_component_inherited")
-/**
- * Which complexity metric a [`ComplexityContribution`] adds to.
- */
-export type ComplexityMetric = ("cyclomatic" | "cognitive")
-/**
- * The syntactic construct that produced a single complexity increment.
- *
- * Mirrors `SonarSource` cognitive-complexity vocabulary where it overlaps.
- * `Case` means a `case` label carrying a test; a bare `default` adds nothing
- * to cyclomatic complexity and so produces no contribution.
- */
-export type ComplexityContributionKind = ("if" | "else" | "else-if" | "ternary" | "logical-and" | "logical-or" | "nullish-coalescing" | "logical-assignment" | "optional-chain" | "for" | "for-in" | "for-of" | "while" | "do-while" | "switch" | "case" | "catch" | "labeled-break" | "labeled-continue" | "jsx-depth" | "hook-density" | "prop-count" | "await" | "then")
-/**
- * Source for a finding's effective thresholds.
- */
-export type ThresholdSource = "override"
-/**
- * Discriminant for [`HealthFindingAction::kind`]. Mirrors the action types
- * emitted by `build_health_finding_actions`. A single finding's `actions`
- * array may carry multiple entries of different types: a finding that
- * exceeded both cyclomatic and CRAP at `coverage_tier: partial` will get
- * both `increase-coverage` and `refactor-function`, plus the trailing
- * `suppress-line`.
- */
-export type HealthFindingActionType = ("refactor-function" | "add-tests" | "increase-coverage" | "suppress-file" | "suppress-line" | "split-file")
-/**
- * Audit-mode class of a complexity finding against the base snapshot.
- */
-export type AuditFindingAttribution = ("introduced" | "worsened" | "inherited")
-/**
- * A measured metric of a complexity finding.
- */
-export type WorsenedMetricKind = ("cyclomatic" | "cognitive" | "crap" | "line_count")
-/**
- * Audit-mode reason why a complexity finding does not gate the verdict.
- */
-export type AuditGateExemption = "test-file"
+actions: IssueAction[]
+attribution?: {
+
+}
+details: StaleSuppressionDetails
+})
+export type HealthSchemaVersion = 1
 /**
  * How `fallow health` counts cyclomatic complexity for its gates.
  *
@@ -1421,6 +2215,10 @@ export type RuntimeCoverageWatermark = ("trial-expired" | "license-expired-grace
  */
 export type MutationCompletionStatus = ("complete" | "partial")
 /**
+ * Why mutation evidence is stale.
+ */
+export type HealthMutationStaleReason = ("file-missing" | "no-digest" | "source-changed")
+/**
  * Coverage-intelligence JSON contract version. Scoped to the
  * `coverage_intelligence` block and independent of the top-level fallow
  * JSON `schema_version`.
@@ -1520,6 +2318,107 @@ export type ConsumerKind = ("theme-var" | "css-var" | "utility" | "apply" | "js-
  * `"low"`), matching the sibling confidence enums' vocabulary.
  */
 export type StylingHealthConfidence = ("high" | "low")
+export type HealthReportFinding = ({
+rule: ("complexity" | "file-lines")
+finding_id: string
+location: FindingLocation
+severity: string
+/**
+ * Machine-actionable fix and suppress hints.
+ */
+actions: HealthFindingAction[]
+attribution?: {
+
+}
+details: HealthFindingDetails
+} | {
+rule: ("css-token-drift" | "css-duplicate-block" | "css-selector-complexity" | "css-dead-surface" | "css-broken-reference")
+finding_id: string
+location: FindingLocation
+severity: string
+/**
+ * Suggested next steps (verify / suppress; never an auto-fix).
+ */
+actions: CssCandidateAction[]
+attribution?: {
+
+}
+details: StylingFindingDetails
+} | {
+rule: "prop-drilling"
+finding_id: string
+location: FindingLocation
+severity: string
+/**
+ * Suggested next steps. Always emitted (possibly empty for
+ * forward-compat).
+ */
+actions: IssueAction[]
+attribution?: {
+
+}
+details: PropDrillingChainFindingDetails
+})
+/**
+ * Discriminant for [`HealthFindingAction::kind`]. Mirrors the action types
+ * emitted by `build_health_finding_actions`. A single finding's `actions`
+ * array may carry multiple entries of different types: a finding that
+ * exceeded both cyclomatic and CRAP at `coverage_tier: partial` will get
+ * both `increase-coverage` and `refactor-function`, plus the trailing
+ * `suppress-line`.
+ */
+export type HealthFindingActionType = ("refactor-function" | "add-tests" | "increase-coverage" | "suppress-file" | "suppress-line" | "split-file")
+/**
+ * Which complexity threshold was exceeded.
+ */
+export type ExceededThreshold = ("cyclomatic" | "cognitive" | "both" | "crap" | "cyclomatic_crap" | "cognitive_crap" | "all" | "file_lines")
+/**
+ * Severity tier indicating how far a function exceeds complexity thresholds.
+ *
+ * Determined by the highest tier reached across both cognitive and cyclomatic
+ * scores. Default thresholds: cognitive 25/40, cyclomatic 30/50.
+ */
+export type FindingSeverity = ("moderate" | "high" | "critical")
+/**
+ * Whether the mutation evidence still describes the current source file.
+ */
+export type HealthMutationState = ("fresh" | "stale")
+/**
+ * Coverage tier classification for CRAP findings.
+ */
+export type CoverageTier = ("none" | "partial" | "high")
+/**
+ * Provenance of a CRAP finding's coverage signal.
+ */
+export type CoverageSource = ("istanbul" | "estimated" | "estimated_component_inherited")
+/**
+ * Which complexity metric a [`ComplexityContribution`] adds to.
+ */
+export type ComplexityMetric = ("cyclomatic" | "cognitive")
+/**
+ * The syntactic construct that produced a single complexity increment.
+ *
+ * Mirrors `SonarSource` cognitive-complexity vocabulary where it overlaps.
+ * `Case` means a `case` label carrying a test; a bare `default` adds nothing
+ * to cyclomatic complexity and so produces no contribution.
+ */
+export type ComplexityContributionKind = ("if" | "else" | "else-if" | "ternary" | "logical-and" | "logical-or" | "nullish-coalescing" | "logical-assignment" | "optional-chain" | "for" | "for-in" | "for-of" | "while" | "do-while" | "switch" | "case" | "catch" | "labeled-break" | "labeled-continue" | "jsx-depth" | "hook-density" | "prop-count" | "await" | "then")
+/**
+ * Source for a finding's effective thresholds.
+ */
+export type ThresholdSource = "override"
+/**
+ * Audit-mode class of a complexity finding against the base snapshot.
+ */
+export type AuditFindingAttribution = ("introduced" | "worsened" | "inherited")
+/**
+ * A measured metric of a complexity finding.
+ */
+export type WorsenedMetricKind = ("cyclomatic" | "cognitive" | "crap" | "line_count")
+/**
+ * Audit-mode reason why a complexity finding does not gate the verdict.
+ */
+export type AuditGateExemption = "test-file"
 /**
  * Effective configured severity for a styling finding.
  */
@@ -1532,26 +2431,6 @@ export type StylingFindingConfidence = ("high" | "low")
  * Agent handling hint for a [`StylingFinding`].
  */
 export type StylingAgentDisposition = ("fix-confidently" | "verify-first")
-/**
- * The rule that owns a diff-risk finding.
- */
-export type DiffRiskRule = ("weakened-tests" | "added-suppression" | "test-only-branch" | "diverged-clone-sibling" | "added-dependency")
-/**
- * How a `weakened-tests` finding weakened the tests.
- */
-export type WeakenedTestsKind = ("skip-only" | "removed-tests" | "assertion-drop" | "coverage-threshold" | "rule-severity" | "ignore-pattern")
-/**
- * The severity of a diff-risk finding, from its rule.
- */
-export type DiffRiskSeverity = ("error" | "warn")
-/**
- * The type of a diff-risk action. Every type is a suppression.
- */
-export type DiffRiskActionType = ("suppress-line" | "suppress-file" | "suppress-in-config")
-/**
- * How a change of a gate setting, a seal or a policy affects the gates.
- */
-export type PolicyChangeClassification = ("relaxed" | "edited" | "unknown")
 /**
  * `target` block of [`InspectOutput`], tagged by `type`.
  */
@@ -1630,24 +2509,12 @@ export type UsageConfidence = "syntactic"
  * The shape of a project wrapper.
  */
 export type WrapperShape = ("call" | "alias")
-/**
- * Wire-version discriminator for [`ImportPathTrace`]. Independent from the
- * global `SchemaVersion`: the import-path payload versions on its own cadence,
- * like the other independently-versioned envelopes. Serializes as a string
- * `const` so JSON consumers can switch on it.
- */
-export type ImportPathTraceSchemaVersion = "1"
+export type ImportPathTraceSchemaVersion = 1
 /**
  * Best-effort classification of why a callee did not resolve to an edge.
  */
 export type UnresolvedReason = ("local-or-global" | "member-or-dynamic")
-/**
- * Wire-version discriminator for [`ErrorTrace`]. Independent from the global
- * `SchemaVersion` and from the other trace payloads, like
- * [`crate::trace::ImportPathTraceSchemaVersion`]. Serializes as a string
- * `const` so JSON consumers can switch on it.
- */
-export type ErrorTraceSchemaVersion = "1"
+export type ErrorTraceSchemaVersion = 1
 /**
  * Where a frame's source location sits relative to the analysed project.
  */
@@ -1702,10 +2569,7 @@ export type ReviewId = string
  * Schema-version discriminator for the review reconcile envelope.
  */
 export type ReviewReconcileSchema = "fallow-review-reconcile/v1"
-/**
- * Schema-version discriminator for [`CoverageSetupOutput`].
- */
-export type CoverageSetupSchemaVersion = "1"
+export type CoverageSetupSchemaVersion = 1
 /**
  * Framework detected during coverage setup; drives which instrumentation
  * guidance is emitted.
@@ -1727,10 +2591,7 @@ export type CoverageSetupCiProvider = "github_actions"
  * Outcome of `fallow coverage setup --cloud --wait`.
  */
 export type CoverageSetupWaitOutcome = ("complete" | "timeout" | "error")
-/**
- * Schema-version discriminator for [`CoverageAnalyzeOutput`].
- */
-export type CoverageAnalyzeSchemaVersion = ("1" | "2" | "3" | "4")
+export type CoverageAnalyzeSchemaVersion = 1
 /**
  * Discovery outcome for a [`LogicalGroup`].
  */
@@ -1749,27 +2610,23 @@ export type GroupByMode = ("owner" | "directory" | "package" | "section")
  * The value set is open: read an unknown value as "no trend for this group".
  */
 export type GroupTrendStatus = ("compared" | "new_group" | "no_group_baseline")
+export type DupesSchemaVersion = 1
+export type GroupedDuplicationFinding = {
+rule: "code-duplication"
+finding_id: string
+location: FindingLocation
+severity: string
 /**
- * Schema projection for the duplication envelope's CLI and programmatic
- * version lineages.
+ * Suggested next steps. Always emitted.
  */
-export type DupesSchemaVersion = (5 | 11)
-/**
- * Schema projection for the architecture envelope's exact version.
- *
- * The schema emitter registers this type by name and points the
- * `ArchitectureOutput` and `ArchitectureGroupedOutput` definitions at it.
- */
-export type ArchitectureSchemaVersion = 4
-/**
- * Wire-version discriminator for [`ImpactReport`]. Independent from the global
- * `SchemaVersion` (the impact report versions on its own cadence) and from the
- * on-disk `STORE_SCHEMA_VERSION` (the persisted store shape versions
- * separately). Serializes as a string `const` so JSON consumers can switch on
- * it, matching the other independently-versioned envelopes (e.g.
- * `CoverageAnalyzeSchemaVersion`).
- */
-export type ImpactReportSchemaVersion = ("1" | "2")
+actions: CloneGroupAction[]
+attribution?: {
+
+}
+details: AttributedCloneGroupFindingDetails
+}
+export type ArchitectureSchemaVersion = 1
+export type ImpactReportSchemaVersion = 1
 /**
  * Why Impact tracking is (or is not) active for a project. `Project` = an
  * explicit per-repo `enable`; `User` = the user-global default with no per-repo
@@ -1780,17 +2637,8 @@ export type EnabledSource = ("project" | "user" | "default")
  * Direction of a count trend between two recorded runs.
  */
 export type ImpactTrendDirection = ("improving" | "declining" | "stable")
-/**
- * Independent wire-version for the cross-repo report, on its own cadence (it
- * versions separately from the per-project `ImpactReportSchemaVersion` and the
- * on-disk `STORE_SCHEMA_VERSION`).
- */
-export type CrossRepoImpactSchemaVersion = ("1" | "2")
-/**
- * The `fallow security --format json` schema version. Independently versioned
- * from the main contract, mirroring `ImpactReportSchemaVersion`.
- */
-export type SecuritySchemaVersion = ("1" | "2" | "3" | "4" | "5" | "6" | "7" | "8")
+export type CrossRepoImpactSchemaVersion = 1
+export type SecuritySchemaVersion = 1
 /**
  * Severity level for a rule.
  *
@@ -1812,6 +2660,44 @@ export type SecurityGateMode = ("new" | "newly-reachable")
  */
 export type SecurityGateVerdict = ("pass" | "fail")
 /**
+ * Static URL construction shape captured for URL-shaped security sinks.
+ */
+export type SecurityUrlShape = ("fixed-origin-dynamic-path" | "dynamic-origin")
+/**
+ * The role a hop plays in a security finding's structural import trace.
+ */
+export type TraceHopRole = ("client-boundary" | "untrusted-source" | "module-source" | "intermediate" | "secret-source" | "sink")
+/**
+ * Family of a control pattern observed in a file on an import trace.
+ */
+export type SecurityControlKind = ("sanitization" | "validation" | "authentication" | "authorization")
+/**
+ * Why a sink-shaped callee could not be flattened into a static catalogue
+ * path.
+ */
+export type SkippedSecurityCalleeReason = ("computed-member" | "dynamic-dispatch" | "unsupported-assignment-object")
+/**
+ * Syntactic expression shape for a skipped security callee.
+ */
+export type SkippedSecurityCalleeExpressionKind = ("static-member-expression" | "computed-member-expression" | "identifier" | "other")
+export type SecurityReportFinding = {
+rule: ("security-sink" | "security-client-server-leak")
+finding_id: string
+location: FindingLocation
+severity: string
+/**
+ * Machine-actionable next steps. Always emitted (possibly empty for
+ * forward-compat). For security candidates this is a single file-level
+ * suppress hint (`auto_fixable: false`); there is no auto-fix because
+ * verification is the agent's job, not fallow's.
+ */
+actions: IssueAction[]
+attribution?: {
+
+}
+details: SecurityFindingDetails
+}
+/**
  * The kind of security candidate. Findings are candidates for downstream agent
  * verification, NOT verified vulnerabilities.
  */
@@ -1821,10 +2707,6 @@ export type SecurityFindingKind = ("client-server-leak" | "tainted-sink")
  * exploitability verdict.
  */
 export type SecuritySeverity = ("high" | "medium" | "low")
-/**
- * The role a hop plays in a security finding's structural import trace.
- */
-export type TraceHopRole = ("client-boundary" | "untrusted-source" | "module-source" | "intermediate" | "secret-source" | "sink")
 /**
  * Dead-code issue kind linked to a security candidate.
  */
@@ -1839,43 +2721,17 @@ export type SecurityDeadCodeKind = ("unused-file" | "unused-export")
  */
 export type TaintConfidence = ("arg-level" | "module-level")
 /**
- * Static URL construction shape captured for URL-shaped security sinks.
- */
-export type SecurityUrlShape = ("fixed-origin-dynamic-path" | "dynamic-origin")
-/**
  * Runtime coverage state for the function enclosing a security sink.
  * This is production-observation evidence, not an exploitability verdict.
  */
 export type SecurityRuntimeState = ("runtime-hot" | "runtime-cold" | "never-executed" | "low-traffic" | "coverage-unavailable" | "runtime-unknown")
-/**
- * Family of a control pattern observed in a file on an import trace.
- */
-export type SecurityControlKind = ("sanitization" | "validation" | "authentication" | "authorization")
-/**
- * Why a sink-shaped callee could not be flattened into a static catalogue
- * path.
- */
-export type SkippedSecurityCalleeReason = ("computed-member" | "dynamic-dispatch" | "unsupported-assignment-object")
-/**
- * Syntactic expression shape for a skipped security callee.
- */
-export type SkippedSecurityCalleeExpressionKind = ("static-member-expression" | "computed-member-expression" | "identifier" | "other")
-/**
- * The `fallow security survivors --format json` schema version.
- */
-export type SecuritySurvivorsSchemaVersion = "2"
+export type SecuritySurvivorsSchemaVersion = 1
 /**
  * Verifier verdict status accepted by `fallow security survivors`.
  */
 export type SecurityVerifierVerdictStatus = ("survivor" | "dismissed" | "needs-human-review")
-/**
- * The `fallow security blind-spots --format json` schema version.
- */
-export type SecurityBlindSpotsSchemaVersion = "1"
-/**
- * Schema projection for the combined envelope's exact version.
- */
-export type CombinedSchemaVersion = 16
+export type SecurityBlindSpotsSchemaVersion = 1
+export type CombinedSchemaVersion = 1
 /**
  * The analysis of a [`SkippedAnalysis`].
  */
@@ -1884,10 +2740,7 @@ export type SkippedAnalysisName = ("dead-code" | "duplication" | "health")
  * The reason of a [`SkippedAnalysis`].
  */
 export type SkipReasonName = ("not-requested" | "off-by-config")
-/**
- * Schema projection for the feature-flags envelope's exact version.
- */
-export type FeatureFlagsSchemaVersion = 8
+export type FeatureFlagsSchemaVersion = 1
 /**
  * Feature flag kind values emitted in JSON.
  */
@@ -1924,11 +2777,7 @@ export type RetirementActionType = "review-retirement"
  * State of a flag in a `--flag-state` vendor export.
  */
 export type VendorFlagState = ("on" | "off" | "rolled_out" | "archived" | "experiment")
-/**
- * Independently-versioned wire-version newtype for the brief envelope.
- * Serializes as the integer `REVIEW_BRIEF_SCHEMA_VERSION`.
- */
-export type ReviewBriefSchemaVersion = 19
+export type ReviewBriefSchemaVersion = 1
 /**
  * The exactly-three shippable decision categories (the SOLID-3). No cut category
  * (abstraction / deletion / convention / irreversibility) is representable: this
@@ -1995,11 +2844,7 @@ export type CriticalEntryStatus = ("measured" | "added_entry" | "removed_entry" 
  * Why the run did not compare an entry.
  */
 export type CriticalEntryNotMeasuredReason = ("no_analysis" | "no_base")
-/**
- * Independently-versioned wire-version newtype. Serializes as the integer
- * [`DECISION_SURFACE_SCHEMA_VERSION`].
- */
-export type DecisionSurfaceSchemaVersion = number
+export type DecisionSurfaceSchemaVersion = 1
 /**
  * The discriminated action kinds a decision can carry.
  */
@@ -2011,11 +2856,7 @@ export type DecisionActionType = ("ask-expert" | "suppress")
  * the verification question the reviewer asks the author, never an answer.
  */
 export type TestAdjacency = ("none" | "untouched" | "changed")
-/**
- * The `fallow suppressions --format json` schema version. Independently
- * versioned from the main contract, mirroring `SecuritySchemaVersion`.
- */
-export type SuppressionInventorySchemaVersion = "1"
+export type SuppressionInventorySchemaVersion = 1
 /**
  * Suppression marker scope.
  */
@@ -2024,10 +2865,7 @@ export type SuppressionInventoryLevel = ("file" | "line" | "range")
  * How a suppression in the inventory was authored.
  */
 export type SuppressionInventoryOrigin = "comment"
-/**
- * Schema projection for the exact doctor envelope version.
- */
-export type DoctorSchemaVersion = 2
+export type DoctorSchemaVersion = 1
 /**
  * Schema projection for `.` as the privacy-safe diagnosed project root.
  */
@@ -2048,14 +2886,8 @@ export type DoctorCheckCategory = ("project" | "configuration" | "workspace" | "
  * Per-check readiness outcome.
  */
 export type DoctorCheckStatus = ("pass" | "warn" | "fail" | "skipped")
-/**
- * Schema projection for the type-aware status envelope's exact version.
- */
-export type TypeAwareStatusSchemaVersion = 8
-/**
- * Version singleton for raw similar-code output.
- */
-export type SimilarCodeSchemaVersion = "1"
+export type TypeAwareStatusSchemaVersion = 1
+export type SimilarCodeSchemaVersion = 1
 /**
  * Provider families admitted by the version 1 public contract.
  */
@@ -2100,18 +2932,12 @@ export type SimilarCodeCacheStatus = ("disabled" | "hit" | "miss" | "mixed")
  * Non-severity diagnostic domain for similar-code generation.
  */
 export type SimilarCodeDiagnosticDomain = ("workspace" | "extraction" | "provider" | "cache" | "enrichment" | "review")
-/**
- * Version singleton for a similar-code inspect packet.
- */
-export type SimilarCodeInspectSchemaVersion = "1"
+export type SimilarCodeInspectSchemaVersion = 1
 /**
  * Conservative syntactic side-effect hint for an inspected function.
  */
 export type SimilarCodeSideEffectHint = ("pure-looking" | "may-have-side-effects" | "unknown")
-/**
- * Version singleton for reviewed similar-code output.
- */
-export type SimilarCodeReviewSchemaVersion = "1"
+export type SimilarCodeReviewSchemaVersion = 1
 /**
  * Domain outcome assigned by review, never by candidate generation.
  */
@@ -2128,18 +2954,9 @@ export type SimilarCodeRuntimeCheckStatus = ("contradicted" | "no-contradiction-
  * The outcome of one replay call.
  */
 export type MutationReplayOutcome = ("returned" | "threw" | "timed_out" | "not_callable")
-/**
- * Version singleton for local-provider status output.
- */
-export type SimilarCodeStatusSchemaVersion = "1"
-/**
- * Version singleton for vector-cache clear output.
- */
-export type SimilarCodeCacheClearSchemaVersion = "1"
-/**
- * Version singleton for a mutation report.
- */
-export type MutationSchemaVersion = "2"
+export type SimilarCodeStatusSchemaVersion = 1
+export type SimilarCodeCacheClearSchemaVersion = 1
+export type MutationSchemaVersion = 1
 /**
  * Why a run is partial.
  */
@@ -2235,18 +3052,12 @@ export type AuthoredNotAppliedReason = ("out-of-scope" | "file-skipped" | "unsup
  * How an authored mutant ran. Absent for a switch run.
  */
 export type AuthoredMutantMode = "overlay"
-/**
- * Version singleton for a mutation plan.
- */
-export type MutationPlanSchemaVersion = "1"
+export type MutationPlanSchemaVersion = 1
 /**
  * The status of a mutant in a plan.
  */
 export type MutationPlanDisposition = ("planned" | "pending" | "no_coverage" | "pruned")
-/**
- * Version singleton for a mutation inspect packet.
- */
-export type MutationInspectSchemaVersion = "2"
+export type MutationInspectSchemaVersion = 1
 /**
  * Whether the saved report still describes the current file.
  */
@@ -2263,14 +3074,8 @@ export type MutationReplayInputSource = ("argument" | "recorded")
  * The side of one replay call.
  */
 export type MutationReplaySide = ("original" | "mutant")
-/**
- * Version singleton for the open tasks of a mutation report.
- */
-export type MutationTasksSchemaVersion = "1"
-/**
- * Version singleton for the verdicts of a claim document.
- */
-export type MutationClaimsSchemaVersion = "1"
+export type MutationTasksSchemaVersion = 1
+export type MutationClaimsSchemaVersion = 1
 /**
  * The verdict of one claim. The first rule that matches decides, in this
  * order.
@@ -2284,10 +3089,7 @@ export type MutationClaimControlKind = ("ref" | "patch")
  * The result of one run of the test of a claim.
  */
 export type MutationClaimRunOutcome = ("pass" | "assertion" | "error" | "timeout" | "missing")
-/**
- * Version singleton for the verdicts of a law document.
- */
-export type MutationLawsSchemaVersion = "1"
+export type MutationLawsSchemaVersion = 1
 /**
  * The kind of predicate of a law.
  */
@@ -2305,10 +3107,7 @@ export type MutationLawCaseVerdict = ("not-checked" | "error" | "unstable" | "vi
  * The result of one authored mutant of a law.
  */
 export type MutationLawChallengeStatus = ("caught" | "error-not-predicate" | "missed")
-/**
- * The version of the `mutation-verify-tests` document.
- */
-export type MutationVerifyTestsSchemaVersion = "1"
+export type MutationVerifyTestsSchemaVersion = 1
 /**
  * Whether the test file ran.
  */
@@ -2396,19 +3195,7 @@ _meta?: (Meta | null)
  * `changed_files_count` is 0, because the audit then runs no analysis.
  * Also absent when `summary.dead_code_skipped` is true.
  */
-dead_code?: (CheckOutput | null)
-/**
- * Duplication findings scoped to the audit changeset. Absent when
- * `changed_files_count` is 0, because the audit then runs no analysis.
- * Also absent when `summary.duplication_skipped` is true.
- */
-duplication?: (CombinedDupesSection | null)
-/**
- * Complexity findings scoped to the audit changeset. Absent when
- * `changed_files_count` is 0, because the audit then runs no analysis.
- * Also absent when `summary.complexity_skipped` is true.
- */
-complexity?: (HealthReportSection | null)
+dead_code?: (DeadCodeSection | null)
 /**
  * Diff-risk findings: facts about the change itself, such as weakened
  * tests or added suppressions. Every finding is introduced. Absent when
@@ -2455,6 +3242,31 @@ next_steps?: NextStep[]
  * Output discriminator. The root envelope always has the value `audit`. An envelope nested in another envelope has no `kind`.
  */
 kind?: "audit"
+/**
+ * Duplication findings scoped to the audit changeset. Absent when
+ * `changed_files_count` is 0, because the audit then runs no analysis.
+ * Also absent when `summary.duplication_skipped` is true.
+ */
+dupes?: (CombinedDupesSection | null)
+/**
+ * Complexity findings scoped to the audit changeset. Absent when
+ * `changed_files_count` is 0, because the audit then runs no analysis.
+ * Also absent when `summary.complexity_skipped` is true.
+ */
+health?: (HealthReportSection | null)
+baseline_staleness?: {
+[k: string]: BaselineStaleness
+}
+architecture?: {
+schema_version: 1
+findings: CheckFinding[]
+summary: RuleSummary
+}
+protocol_version: 1
+type_aware: {
+enabled: boolean
+version: (string | null)
+}
 }
 /**
  * Per-category summary counts for the audit result.
@@ -2505,6 +3317,9 @@ max_cyclomatic?: (number | null)
  * Clone groups touching the changed files.
  */
 duplication_clone_groups: number
+by_rule: {
+[k: string]: number
+}
 }
 /**
  * New-vs-inherited issue counts for audit.
@@ -2680,6 +3495,7 @@ metrics?: {
 rules?: {
 [k: string]: MetaRule
 }
+unused_load_data_keys_global_abstain?: boolean
 }
 /**
  * Privacy-safe local run metadata emitted for JSON consumers.
@@ -2715,7 +3531,7 @@ candidate_decisions?: SemanticCandidateDecision[]
 /**
  * Checker-backed trace evidence requested by focused symbol queries.
  */
-symbol_traces?: SemanticSymbolTrace[]
+symbol_traces?: SemanticSymbolTracePayload[]
 /**
  * Package-public surface and confirmed private type leaks.
  */
@@ -2723,7 +3539,7 @@ api_surface?: (ApiSurfaceResult | null)
 /**
  * Exact-symbol blast radius and targeted-test recommendations.
  */
-symbol_impacts?: SemanticSymbolImpact[]
+symbol_impacts?: SemanticSymbolImpactPayload[]
 /**
  * Advisory project-local public-signature coupling.
  */
@@ -3065,7 +3881,7 @@ declaration_sha256: string
 /**
  * Typed semantic trace attached to an existing syntactic trace.
  */
-export interface SemanticSymbolTrace {
+export interface SemanticSymbolTracePayload {
 target: SemanticSymbol
 identity: SemanticAnalysisIdentity
 /**
@@ -3179,7 +3995,7 @@ diagnostic_code?: (number | null)
 /**
  * Exact-symbol impact and targeted-test recommendation.
  */
-export interface SemanticSymbolImpact {
+export interface SemanticSymbolImpactPayload {
 target: SemanticSymbol
 identity: SemanticAnalysisIdentity
 /**
@@ -3713,7 +4529,7 @@ docs?: (string | null)
  * into the JSON output. `summary` carries the per-category counts the
  * JSON layer always emits.
  */
-export interface CheckOutput {
+export interface DeadCodeSection {
 schema_version: CheckSchemaVersion
 version: ToolVersion
 elapsed_ms: ElapsedMs
@@ -3730,416 +4546,6 @@ summary: CheckSummary
  * Optional architecture inventory, excluded from issue totals and gates.
  */
 shared_state?: (SharedStateInventory | null)
-/**
- * Files not reachable from any entry point. Wrapped in
- * [`UnusedFileFinding`] so each entry carries a typed `actions` array
- * natively, replacing the pre-2.76 post-pass injection.
- */
-unused_files: UnusedFileFinding[]
-/**
- * Exports never imported by other modules. Wrapped in
- * [`UnusedExportFinding`] so each entry carries a typed `actions`
- * array natively.
- */
-unused_exports: UnusedExportFinding[]
-/**
- * Type exports never imported by other modules. Wrapped in
- * [`UnusedTypeFinding`]: the inner [`UnusedExport`] struct is shared
- * with `unused_exports` but the wrapper emits a type-targeted fix
- * description.
- */
-unused_types: UnusedTypeFinding[]
-/**
- * Exported symbols whose public signature references same-file private
- * types. Wrapped in [`PrivateTypeLeakFinding`] so each entry carries a
- * typed `actions` array natively.
- */
-private_type_leaks: PrivateTypeLeakFinding[]
-/**
- * Exports marked `@deprecated` that still have at least one consumer in
- * a reachable file. Wrapped in [`DeprecatedExportInUseFinding`]. Opt-in: the
- * `deprecated-exports-in-use` rule defaults to `off`.
- */
-deprecated_exports_in_use?: DeprecatedExportInUseFinding[]
-/**
- * Dependencies listed in package.json but never imported. Wrapped in
- * [`UnusedDependencyFinding`] so each entry carries a typed `actions`
- * array natively. The fix action swaps from `remove-dependency` to
- * `move-dependency` when `used_in_workspaces` is non-empty.
- */
-unused_dependencies: UnusedDependencyFinding[]
-/**
- * Dev dependencies listed in package.json but never imported. Wrapped
- * in [`UnusedDevDependencyFinding`]: same bare struct as
- * `unused_dependencies` with a `devDependencies`-targeted fix
- * description.
- */
-unused_dev_dependencies: UnusedDevDependencyFinding[]
-/**
- * Optional dependencies listed in package.json but never imported.
- * Wrapped in [`UnusedOptionalDependencyFinding`] with an
- * `optionalDependencies`-targeted fix description.
- */
-unused_optional_dependencies: UnusedOptionalDependencyFinding[]
-/**
- * Enum members never accessed. Wrapped in
- * [`UnusedEnumMemberFinding`] so each entry carries a typed `actions`
- * array natively.
- */
-unused_enum_members: UnusedEnumMemberFinding[]
-/**
- * Class members never accessed. Wrapped in
- * [`UnusedClassMemberFinding`]: same inner [`UnusedMember`] struct as
- * `unused_enum_members`, with a class-targeted fix description and the
- * `auto_fixable: false` default to reflect dependency-injection
- * patterns.
- */
-unused_class_members: UnusedClassMemberFinding[]
-/**
- * Exported members of an exported TypeScript namespace that no code
- * reads. Wrapped in [`UnusedNamespaceMemberFinding`]: same inner
- * [`UnusedMember`] struct as `unused_enum_members`. `member_name` is the
- * dotted path from the exported namespace (`Inner.x`).
- */
-unused_namespace_members?: UnusedNamespaceMemberFinding[]
-/**
- * `protected` class members that neither the class nor a subclass
- * reads. Wrapped in [`UnusedProtectedClassMemberFinding`]: same inner
- * [`UnusedMember`] struct as `unused_class_members`. The rule is `off`
- * by default, so this array is empty unless a config turns it on.
- */
-unused_protected_class_members?: UnusedProtectedClassMemberFinding[]
-/**
- * Namespace bindings that the code uses as a whole value, so every
- * export of the target module gets credit and stays unchecked. The rule
- * is `off` by default, so this array is empty unless a config turns it on.
- */
-namespace_escapes?: NamespaceEscapeFinding[]
-/**
- * Exported values that only test-side files use. Default-scope runs
- * only: a production run reports such an export as an unused export.
- * The rule is `off` by default, so this array is empty unless a config
- * turns it on.
- */
-test_only_exports?: TestOnlyExportFinding[]
-/**
- * Low-signal test findings. The rule is `off` by default, so this array
- * is empty unless a config turns it on.
- */
-low_signal_tests?: LowSignalTestFinding[]
-/**
- * Store members (Pinia `state` / `getters` / `actions` key, or a
- * setup-store returned key) declared but never accessed by any consumer
- * project-wide. Wrapped in [`UnusedStoreMemberFinding`]: same inner
- * [`UnusedMember`] struct as `unused_class_members`, with a
- * store-targeted fix description. Cross-graph: the store binding is
- * imported (the module is reachable) yet a specific member is dead.
- */
-unused_store_members?: UnusedStoreMemberFinding[]
-/**
- * Import specifiers that could not be resolved. Wrapped in
- * [`UnresolvedImportFinding`] so each entry carries a typed `actions`
- * array natively.
- */
-unresolved_imports: UnresolvedImportFinding[]
-/**
- * Dependencies used in code but not listed in package.json. Wrapped in
- * [`UnlistedDependencyFinding`].
- */
-unlisted_dependencies: UnlistedDependencyFinding[]
-/**
- * Binaries that package.json scripts or process calls run, but that no
- * installed or listed package provides. Wrapped in
- * [`UnlistedBinaryFinding`].
- */
-unlisted_binaries?: UnlistedBinaryFinding[]
-/**
- * Exports with the same name across multiple modules. Wrapped in
- * [`DuplicateExportFinding`] so each entry carries a typed `actions`
- * array natively, with the position-0 `add-to-config` `ignoreExports`
- * snippet wired in at wrapper construction.
- */
-duplicate_exports: DuplicateExportFinding[]
-/**
- * One module that exports one binding under two or more names. Wrapped
- * in [`DuplicateExportAliasFinding`]. Default severity is `warn`.
- */
-duplicate_export_aliases?: DuplicateExportAliasFinding[]
-/**
- * Production dependencies only used via type-only imports (could be
- * devDependencies). Only populated in production mode. Wrapped in
- * [`TypeOnlyDependencyFinding`].
- */
-type_only_dependencies: TypeOnlyDependencyFinding[]
-/**
- * Production dependencies only imported by test files (could be
- * devDependencies). Wrapped in [`TestOnlyDependencyFinding`].
- */
-test_only_dependencies?: TestOnlyDependencyFinding[]
-/**
- * devDependencies imported by production (non-test, non-config) source code
- * via a runtime/value import; they should be promoted to dependencies.
- * The promote-side mirror of [`TestOnlyDependencyFinding`]. Wrapped in
- * [`DevDependencyInProductionFinding`].
- */
-dev_dependencies_in_production?: DevDependencyInProductionFinding[]
-/**
- * Circular dependency chains detected in the module graph. Wrapped in
- * [`CircularDependencyFinding`] so each entry carries a typed `actions`
- * array natively.
- */
-circular_dependencies: CircularDependencyFinding[]
-/**
- * Cycles or self-loops in the re-export edge subgraph (barrel files
- * re-exporting from each other in a loop). Wrapped in
- * [`ReExportCycleFinding`] so each entry carries a typed `actions`
- * array natively (a `refactor-re-export-cycle` informational primary
- * plus a `suppress-file` secondary; cycles are file-scoped so a single
- * suppression breaks the cycle).
- */
-re_export_cycles?: ReExportCycleFinding[]
-/**
- * Dependency cycles between workspace packages, built from resolved
- * cross-package imports. Wrapped in [`PackageCycleFinding`] so each
- * entry carries a typed `actions` array natively.
- */
-package_cycles?: PackageCycleFinding[]
-/**
- * Imports that cross architecture boundary rules. Wrapped in
- * [`BoundaryViolationFinding`] so each entry carries a typed `actions`
- * array natively.
- */
-boundary_violations?: BoundaryViolationFinding[]
-/**
- * Files that matched no architecture boundary zone while
- * `boundaries.coverage.requireAllFiles` was enabled.
- */
-boundary_coverage_violations?: BoundaryCoverageViolationFinding[]
-/**
- * Calls from zoned files to callees forbidden for that zone via
- * `boundaries.calls.forbidden`. Wrapped in
- * [`BoundaryCallViolationFinding`] so each entry carries a typed
- * `actions` array natively.
- */
-boundary_call_violations?: BoundaryCallViolationFinding[]
-/**
- * Banned calls, imports, and catalogue-derived effects matched by
- * declarative rule packs
- * (`rulePacks` config). Wrapped in [`PolicyViolationFinding`] so each
- * entry carries a typed `actions` array natively. Each finding carries
- * its effective per-rule severity.
- */
-policy_violations?: PolicyViolationFinding[]
-/**
- * Suppression comments or JSDoc tags that no longer match any issue.
- */
-stale_suppressions?: StaleSuppression[]
-/**
- * Entries in package manager catalog sections not referenced by any
- * workspace package via the catalog: protocol. Supports
- * `pnpm-workspace.yaml` catalogs and Bun root `package.json` catalogs.
- * Wrapped in [`UnusedCatalogEntryFinding`] so each entry carries a typed
- * `actions` array natively, with per-instance `auto_fixable` derived
- * from `hardcoded_consumers` and the catalog source file.
- */
-unused_catalog_entries?: UnusedCatalogEntryFinding[]
-/**
- * Named groups under package manager catalogs sections that declare no
- * package entries. The top-level catalog: map is not reported. Wrapped in
- * [`EmptyCatalogGroupFinding`].
- */
-empty_catalog_groups?: EmptyCatalogGroupFinding[]
-/**
- * Workspace package.json references to catalogs (`catalog:` or
- * `catalog:<name>`) that do not declare the consumed package. The package
- * manager install will error until the named catalog grows to include the
- * package or the reference is switched / removed. Wrapped in
- * [`UnresolvedCatalogReferenceFinding`] with the discriminated
- * `add-catalog-entry` / `update-catalog-reference` primary at position 0.
- */
-unresolved_catalog_references?: UnresolvedCatalogReferenceFinding[]
-/**
- * Entries in pnpm-workspace.yaml's overrides section, package.json's
- * pnpm.overrides block, npm or Bun's top-level overrides object, or Bun's
- * top-level resolutions object,
- * whose target package is not declared by any workspace package and is
- * not present in pnpm-lock.yaml, package-lock.json, npm-shrinkwrap.json,
- * or bun.lock. Default severity is warn because projects without a
- * readable lockfile fall back to manifest-only checks; the hint field
- * flags those conservative cases. When the only lockfile is bun's binary
- * bun.lockb, resolution cannot be read and the check emits nothing.
- * Wrapped in [`UnusedDependencyOverrideFinding`].
- */
-unused_dependency_overrides?: UnusedDependencyOverrideFinding[]
-/**
- * Package-manager override or resolution entries whose key or value does
- * not parse in the declaration source's grammar (empty key, empty value,
- * malformed selector, unbalanced parent matcher). The package manager may
- * reject or ignore these at install time. Default severity is error. Wrapped in
- * [`MisconfiguredDependencyOverrideFinding`].
- */
-misconfigured_dependency_overrides?: MisconfiguredDependencyOverrideFinding[]
-/**
- * `"use client"` files that export a Next.js server-only / route-segment
- * config name (e.g. `metadata`, `revalidate`, `GET`). Next.js rejects this
- * at build time. Wrapped in [`InvalidClientExportFinding`] so each entry
- * carries a typed `actions` array natively. Default severity is `warn`.
- */
-invalid_client_exports?: InvalidClientExportFinding[]
-/**
- * Barrel files that re-export both a `"use client"` origin module and a
- * server-only origin module (the Next.js App Router footgun). Wrapped in
- * [`MixedClientServerBarrelFinding`] so each entry carries a typed
- * `actions` array natively. Default severity is `warn`.
- */
-mixed_client_server_barrels?: MixedClientServerBarrelFinding[]
-/**
- * `"use client"` / `"use server"` directives written as expression
- * statements after a non-directive statement, so the RSC bundler parses
- * them as ordinary strings and silently ignores them. Wrapped in
- * [`MisplacedDirectiveFinding`] so each entry carries a typed `actions`
- * array natively. Default severity is `warn`.
- */
-misplaced_directives?: MisplacedDirectiveFinding[]
-/**
- * Vue `inject(KEY)` / Svelte `getContext(KEY)` calls whose symbol KEY is
- * provided nowhere in the project (the injected-never-provided dead-half).
- * Wrapped in [`UnprovidedInjectFinding`] so each entry carries a typed
- * `actions` array natively. Default severity is `warn`.
- */
-unprovided_injects?: UnprovidedInjectFinding[]
-/**
- * Vue/Svelte single-file components that are reachable but rendered nowhere
- * (the imported-but-never-rendered dead-half). Wrapped in
- * [`UnrenderedComponentFinding`] so each entry carries a typed `actions`
- * array natively. Default severity is `warn`.
- */
-unrendered_components?: UnrenderedComponentFinding[]
-/**
- * Next.js App Router route files that resolve to the same URL within one
- * app-root (a guaranteed `next build` failure). Wrapped in
- * [`RouteCollisionFinding`] so each entry carries a typed `actions` array
- * natively. One finding per colliding file. Default severity is `warn`.
- */
-route_collisions?: RouteCollisionFinding[]
-/**
- * Sibling Next.js dynamic route segments at one tree position using
- * different param spellings (a dev / runtime error; `next build` does NOT
- * catch it). Wrapped in [`DynamicSegmentNameConflictFinding`] so each entry
- * carries a typed `actions` array natively. Default severity is `warn`.
- */
-dynamic_segment_name_conflicts?: DynamicSegmentNameConflictFinding[]
-/**
- * Vue `<script setup>` `defineProps`, Svelte 5 `$props()`, and React props
- * referenced nowhere in their own component. Wrapped in
- * [`UnusedComponentPropFinding`] so each entry carries a typed `actions`
- * array natively. Default severity is `warn`.
- */
-unused_component_props?: UnusedComponentPropFinding[]
-/**
- * Used optional component inputs absent from inspected reachable callers. Off by default.
- */
-absent_component_props?: AbsentComponentPropFinding[]
-/**
- * Parameters that each visible call passes in one way. Off by default.
- */
-constant_parameters?: ConstantParameterFinding[]
-/**
- * Vue `<script setup>` `defineEmits` events emitted nowhere in their own SFC
- * (no `emit('<name>')` call). Wrapped in [`UnusedComponentEmitFinding`] so
- * each entry carries a typed `actions` array natively. Default severity is
- * `warn`.
- */
-unused_component_emits?: UnusedComponentEmitFinding[]
-/**
- * Angular `@Input()` / signal `input()` / `model()` inputs read nowhere in
- * their own component (neither the template nor the class body). Wrapped in
- * [`UnusedComponentInputFinding`] so each entry carries a typed `actions`
- * array natively. Default severity is `warn`.
- */
-unused_component_inputs?: UnusedComponentInputFinding[]
-/**
- * Angular `@Output()` / signal `output()` outputs emitted nowhere in their
- * own component (no `this.<output>.emit(...)`). Wrapped in
- * [`UnusedComponentOutputFinding`] so each entry carries a typed `actions`
- * array natively. Default severity is `warn`.
- */
-unused_component_outputs?: UnusedComponentOutputFinding[]
-/**
- * Svelte components dispatching a custom event via `createEventDispatcher()`
- * whose event name is listened to nowhere project-wide (cross-file
- * dead-output direction). Wrapped in [`UnusedSvelteEventFinding`] so each
- * entry carries a typed `actions` array natively. Default severity is
- * `warn`.
- */
-unused_svelte_events?: UnusedSvelteEventFinding[]
-/**
- * Effect layers composed only into other layers that nothing uses.
- * Gated on the project declaring `effect`. Default severity is `warn`.
- */
-unused_effect_layers?: UnusedEffectLayerFinding[]
-/**
- * Effect tagged error classes that only type positions or `catchTag`
- * handlers reference. Gated on the project declaring `effect`. Default
- * severity is `warn`.
- */
-unused_tagged_errors?: UnusedTaggedErrorFinding[]
-/**
- * `catchTag` / `catchTags` handlers for a project tag that no code
- * produces and that no `unused_tagged_errors` entry covers. Gated on the
- * project declaring `effect`. Default severity is `warn`.
- */
-unproduced_catch_tags?: UnproducedCatchTagFinding[]
-/**
- * Next.js Server Actions (exports of `"use server"` files) that no code in
- * the project references. Reclassified out of `unused_exports` for
- * `"use server"` files. Wrapped in [`UnusedServerActionFinding`] so each
- * entry carries a typed `actions` array natively. Default severity is
- * `warn`.
- */
-unused_server_actions?: UnusedServerActionFinding[]
-/**
- * SvelteKit `+page.{ts,server.ts,js,server.js}` `load()` return-object keys
- * read by no consumer. Wrapped in [`UnusedLoadDataKeyFinding`] so each entry
- * carries a typed `actions` array natively. Default severity is `warn`.
- */
-unused_load_data_keys?: UnusedLoadDataKeyFinding[]
-/**
- * `true` when the `unused-load-data-key` detector abstained project-wide
- * because a whole-object use of `page.data` / `$page.data` was seen
- * somewhere (S1 observability: an empty `unused_load_data_keys` with this
- * flag set is NOT a clean bill, it means the rule could not run safely).
- * Serialized only when `true` so the default JSON contract is unchanged.
- */
-unused_load_data_keys_global_abstain?: boolean
-/**
- * React/Preact props forwarded unchanged through `>= N` intermediate
- * pass-through components until a consumer (located per-chain records).
- * Wrapped in [`PropDrillingChainFinding`] so each entry carries a typed
- * `actions` array natively. Health signal: the rule defaults to `off`
- * (opt-in), so this is dormant and populated only when the user enables it.
- */
-prop_drilling_chains?: PropDrillingChainFinding[]
-/**
- * React/Preact components whose entire body is a single spread-forwarded
- * child render (`return <Child {...props}/>`): pure structural indirection,
- * a candidate for inlining at call sites. Wrapped in [`ThinWrapperFinding`]
- * so each entry carries a typed `actions` array natively. Health signal: the
- * rule defaults to `off` (opt-in), so this is dormant and populated only
- * when the user enables it.
- */
-thin_wrappers?: ThinWrapperFinding[]
-/**
- * React/Preact components that participate in a duplicate-prop-shape group:
- * three or more components across two or more files whose statically-known
- * prop NAME set is identical after stripping ubiquitous DOM / passthrough
- * names (a missing shared `Props` type / base component). Wrapped in
- * [`DuplicatePropShapeFinding`] so each entry carries a typed `actions`
- * array and its sibling roster natively. Health signal: the rule defaults to
- * `off` (opt-in), so this is dormant and populated only when the user
- * enables it.
- */
-duplicate_prop_shapes?: DuplicatePropShapeFinding[]
 /**
  * Number of `unused_exports`, `unused_types`, `unused_class_members`,
  * `unused_enum_members` and `namespace_escapes` findings that this run
@@ -4277,6 +4683,7 @@ next_steps?: NextStep[]
  * Output discriminator. The root envelope always has the value `dead-code`. An envelope nested in another envelope has no `kind`.
  */
 kind?: "dead-code"
+findings: CheckFinding[]
 }
 /**
  * Entry-point detection summary embedded in `CheckOutput` and the combined
@@ -4556,6 +4963,9 @@ route_collisions?: number
  * param spellings.
  */
 dynamic_segment_name_conflicts?: number
+by_rule: {
+[k: string]: number
+}
 }
 /**
  * Versioned advisory inventory. Its observations are never counted as findings.
@@ -4681,3957 +5091,6 @@ site: StateSite
  */
 property: string[]
 operation: StateOperation
-}
-/**
- * Wire-shape envelope for an [`UnusedFile`] finding. The bare finding
- * flattens in via `#[serde(flatten)]`, with a typed `actions` array
- * populated at construction time and the audit-pass `introduced` flag
- * attached as an optional sibling.
- */
-export interface UnusedFileFinding {
-/**
- * Absolute path to the unused file.
- */
-path: string
-/**
- * Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
- * `~<k>` suffix when several findings of one type share an identity.
- * Line and column are not inputs, so the id survives line shifts,
- * reformats and reorders. A rename of the file or the symbol gives a
- * new id. Absent in output from older versions.
- */
-finding_id?: (string | null)
-/**
- * Suggested next steps: a `delete-file` primary and a `suppress-file`
- * secondary. Always emitted (possibly empty for forward-compat).
- */
-actions: IssueAction[]
-/**
- * Set by the audit pass when this finding is introduced relative to
- * the merge-base. `None` when serialized directly from Rust.
- */
-introduced?: (AuditIntroduced | null)
-/**
- * Gate severity of this finding after `rules` and `overrides[].rules`
- * resolve for its path. CI formats read it for the annotation, SARIF
- * and CodeClimate level. Absent in output from older versions. Not
- * part of the finding identity, baseline keys or fingerprints.
- */
-effective_severity?: (EffectiveSeverity | null)
-/**
- * Advisory caveats on the reachability verdict behind this finding.
- * Sorted, deduplicated, and omitted from the wire when empty, so a run
- * that analyzed every discovered file is byte-identical. Never gates the
- * finding or the `delete-file` action, though `fallow fix` does withhold
- * the removal of a caveated finding as low confidence.
- */
-reachability_caveats?: ReachabilityCaveat[]
-}
-/**
- * A code-change fix. `type` is one of the kebab-case identifiers in
- * [`FixActionType`].
- */
-export interface FixAction {
-type: FixActionType
-/**
- * Whether `fallow fix` can apply this fix automatically. Evaluated per
- * finding, not per action type: the same `type` may carry
- * `auto_fixable: true` on one finding and `auto_fixable: false` on
- * another when per-instance guards in the applier discriminate (e.g.
- * `remove-catalog-entry` flips on `hardcoded_consumers` and catalog
- * source file, the primary dependency action flips between
- * `remove-dependency` / `move-dependency` on `used_in_workspaces`).
- * Filter on this bool of each individual action, not on `type`. See the
- * [`IssueAction`] enum-level docs for the full list of per-instance
- * flips.
- *
- * One flip is RUN-level rather than finding-level: a dead-code finding
- * carrying `reachability_caveats` reports `false` here, because a file
- * this run never fully read may hold the reference that credits it. Every
- * mutation surface honours the same gate, so a plan built from this flag
- * never expects a write `fallow fix`, the MCP fix tools, or the LSP quick
- * fix will refuse. The action stays in the array at the same position and
- * names the reason in [`Self::note`].
- */
-auto_fixable: boolean
-/**
- * Human-readable description of the fix.
- */
-description: string
-/**
- * Optional context note. Present on non-auto-fixable actions, and on
- * auto-fixable re-export findings to warn about public API surface.
- */
-note?: (string | null)
-/**
- * Only present on `update-catalog-reference` actions: catalogs in the
- * same workspace that DO declare the package, sorted lexicographically.
- * Lets agents pick the catalog to switch to without re-reading the
- * source.
- */
-available_in_catalogs?: (string[] | null)
-/**
- * Suggested replacement target for deterministic edits.
- *
- * Present on `update-catalog-reference` actions when one alternative
- * catalog declares the package, and on `resolve-policy-violation` actions
- * when a `bannedDependencies` rule configures `replacement`. Absent
- * otherwise.
- */
-suggested_target?: (string | null)
-}
-/**
- * Inline-comment suppression for a single finding line.
- */
-export interface SuppressLineAction {
-type: SuppressLineKind
-/**
- * Always false for suppress actions.
- */
-auto_fixable: boolean
-/**
- * Human-readable description of the suppression.
- */
-description: string
-/**
- * The inline comment to place above the line (e.g.,
- * `// fallow-ignore-next-line unused-export`). When multiple
- * suppressible findings share the same path and line, this may contain a
- * comma-separated issue-kind list such as
- * `// fallow-ignore-next-line unused-export, complexity`.
- */
-comment: string
-/**
- * Present on multi-location issue types (e.g., `duplicate_exports`) to
- * indicate the comment must be applied at each location.
- */
-scope?: (SuppressLineScope | null)
-}
-/**
- * File-wide suppression placed at the top of the source file.
- */
-export interface SuppressFileAction {
-type: SuppressFileKind
-/**
- * Always false for suppress actions.
- */
-auto_fixable: boolean
-/**
- * Human-readable description of the suppression.
- */
-description: string
-/**
- * The file-level comment to place at the top of the file (e.g.,
- * `// fallow-ignore-file unused-file`).
- */
-comment: string
-}
-/**
- * Edit a fallow config file (`.fallowrc.json`, `fallow.toml`, etc.) to
- * add the offending value to an `ignore*` rule.
- */
-export interface AddToConfigAction {
-type: AddToConfigKind
-/**
- * True when `fallow fix` can apply this config action automatically.
- * Evaluated per finding, not per action type: `ignoreExports`
- * duplicate-export actions are auto-fixable when `fallow fix` can
- * safely write the rule, which today means either a fallow config
- * file already exists OR no config exists and the working directory
- * is NOT inside a monorepo subpackage (in which case the applier
- * creates `.fallowrc.json` from `fallow init`'s framework-aware
- * scaffolding). The action is `false` inside a monorepo subpackage
- * with no workspace-root config because the applier refuses to
- * fragment per-package configs across the monorepo. Older scalar
- * config-ignore actions (e.g. `ignoreDependencies` on dependency
- * findings) are always manual today. Filter on this bool of each
- * individual action, not on the `type` alone. See the [`IssueAction`]
- * enum-level docs for the full list of per-instance flips.
- */
-auto_fixable: boolean
-/**
- * Human-readable description of the config change.
- */
-description: string
-/**
- * The fallow config key to add the value to (e.g.,
- * `ignoreDependencies`).
- */
-config_key: string
-value: AddToConfigValue
-/**
- * Optional URL pointing at a stable JSON Schema fragment that describes
- * the shape of `value`. Agents that intend to validate `value` before
- * writing it into a user's config can fetch the linked schema and run
- * it against `value`. The URL is a JSON Pointer fragment into fallow's
- * main config schema (e.g.
- * `schema.json#/properties/ignoreExports` for the ignoreExports
- * action, or `schema.json#/properties/ignoreDependencies/items` for
- * the per-package ignoreDependencies action). Strictly additive:
- * consumers that ignore the field keep working unchanged.
- */
-value_schema?: (string | null)
-}
-/**
- * Single `ignoreExports` rule entry. The fallow config accepts an array of
- * these under the `ignoreExports` key.
- */
-export interface IgnoreExportsRule {
-/**
- * File path (forward slashes, relative to project root) to which this
- * rule applies. Globs are accepted.
- */
-file: string
-/**
- * Names of exports inside `file` to silently treat as used.
- */
-exports: string[]
-}
-/**
- * Wire-shape envelope for an [`UnusedExport`] finding consumed under the
- * `unused_exports` key. Same Rust struct as [`UnusedTypeFinding`], with a
- * different fix description so consumers can tell value-export from
- * type-export removal at the action level.
- */
-export interface UnusedExportFinding {
-/**
- * File containing the unused export.
- */
-path: string
-/**
- * Name of the unused export.
- */
-export_name: string
-/**
- * Whether this is a type-only export.
- */
-is_type_only: boolean
-/**
- * 1-based line number of the export.
- */
-line: number
-/**
- * 0-based byte column offset.
- */
-col: number
-/**
- * Byte offset into the source file (used by the fix command).
- */
-span_start: number
-/**
- * Whether this finding comes from a barrel/index re-export rather than the source definition.
- */
-is_re_export: boolean
-/**
- * Whether the export's leading JSDoc carries `@deprecated`. Absent from
- * the wire when false.
- */
-deprecated?: boolean
-/**
- * Plain-text message of the `@deprecated` tag, capped at
- * [`DEPRECATED_REASON_MAX_CHARS`] characters. Absent when the export is
- * not deprecated or the tag carries no text.
- */
-deprecated_reason?: (string | null)
-/**
- * Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
- * `~<k>` suffix when several findings of one type share an identity.
- * Line and column are not inputs, so the id survives line shifts,
- * reformats and reorders. A rename of the file or the symbol gives a
- * new id. Absent in output from older versions.
- */
-finding_id?: (string | null)
-/**
- * Suggested next steps. Always emitted (possibly empty for
- * forward-compat).
- */
-actions: IssueAction[]
-/**
- * Type-aware evidence for this exact candidate when requested.
- */
-semantic?: (SemanticCandidateDecision | null)
-/**
- * Set by the audit pass when this finding is introduced relative to
- * the merge-base.
- */
-introduced?: (AuditIntroduced | null)
-/**
- * Gate severity of this finding after `rules` and `overrides[].rules`
- * resolve for its path. CI formats read it for the annotation, SARIF
- * and CodeClimate level. Absent in output from older versions. Not
- * part of the finding identity, baseline keys or fingerprints.
- */
-effective_severity?: (EffectiveSeverity | null)
-/**
- * Advisory caveats on the reachability verdict behind this finding.
- * Sorted, deduplicated, and omitted from the wire when empty. Never gates
- * the finding or the `remove-export` action, though `fallow fix` does
- * withhold the removal of a caveated export as low confidence.
- */
-reachability_caveats?: ReachabilityCaveat[]
-/**
- * Production mode only: the test-side files that import this export. A
- * file is test-side when an entry point reaches it and a production
- * exclude pattern or a `production.ignore` glob matches it (test, story,
- * fixture and bench files), or when no runtime entry point reaches it (a
- * file that only a support entry seeds). When present,
- * the `remove-export` action is not auto-fixable, because the removal
- * breaks these imports. Absent when no such file imports the export.
- */
-test_importers?: (TestImporters | null)
-}
-/**
- * The reachable files outside the production scope that import an export.
- */
-export interface TestImporters {
-/**
- * The importing files, sorted by path, at most 5.
- */
-files: string[]
-/**
- * The number of importing files that `files` does not list.
- */
-remaining: number
-}
-/**
- * Wire-shape envelope for an [`UnusedExport`] finding consumed under the
- * `unused_types` key. Wraps the same bare [`UnusedExport`] struct as
- * [`UnusedExportFinding`] but emits a fix action targeted at type-only
- * declarations, with the same `is_re_export`-aware note swap.
- */
-export interface UnusedTypeFinding {
-/**
- * File containing the unused export.
- */
-path: string
-/**
- * Name of the unused export.
- */
-export_name: string
-/**
- * Whether this is a type-only export.
- */
-is_type_only: boolean
-/**
- * 1-based line number of the export.
- */
-line: number
-/**
- * 0-based byte column offset.
- */
-col: number
-/**
- * Byte offset into the source file (used by the fix command).
- */
-span_start: number
-/**
- * Whether this finding comes from a barrel/index re-export rather than the source definition.
- */
-is_re_export: boolean
-/**
- * Whether the export's leading JSDoc carries `@deprecated`. Absent from
- * the wire when false.
- */
-deprecated?: boolean
-/**
- * Plain-text message of the `@deprecated` tag, capped at
- * [`DEPRECATED_REASON_MAX_CHARS`] characters. Absent when the export is
- * not deprecated or the tag carries no text.
- */
-deprecated_reason?: (string | null)
-/**
- * Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
- * `~<k>` suffix when several findings of one type share an identity.
- * Line and column are not inputs, so the id survives line shifts,
- * reformats and reorders. A rename of the file or the symbol gives a
- * new id. Absent in output from older versions.
- */
-finding_id?: (string | null)
-/**
- * Suggested next steps. Always emitted (possibly empty for
- * forward-compat).
- */
-actions: IssueAction[]
-/**
- * Type-aware evidence for this exact candidate when requested.
- */
-semantic?: (SemanticCandidateDecision | null)
-/**
- * Set by the audit pass when this finding is introduced relative to
- * the merge-base.
- */
-introduced?: (AuditIntroduced | null)
-/**
- * Gate severity of this finding after `rules` and `overrides[].rules`
- * resolve for its path. CI formats read it for the annotation, SARIF
- * and CodeClimate level. Absent in output from older versions. Not
- * part of the finding identity, baseline keys or fingerprints.
- */
-effective_severity?: (EffectiveSeverity | null)
-/**
- * Advisory caveats on the reachability verdict behind this finding.
- * A type export rests on exactly the reachability test an
- * `unused_exports[]` entry does, and the LSP offers the same
- * remove-the-`export`-keyword quick fix for both, so the two must render
- * with the same confidence. Sorted, deduplicated, omitted when empty.
- */
-reachability_caveats?: ReachabilityCaveat[]
-/**
- * Production mode only: the test-side files that import this type. The
- * same rule as [`UnusedExportFinding::test_importers`] applies, and the
- * `remove-export` action is not auto-fixable when the field is present.
- */
-test_importers?: (TestImporters | null)
-}
-/**
- * Wire-shape envelope for a [`PrivateTypeLeak`] finding. Mirrors
- * [`UnusedFileFinding`]: flattens the bare finding and carries a typed
- * `actions` array (`export-type` primary plus `suppress-line` secondary).
- */
-export interface PrivateTypeLeakFinding {
-/**
- * File containing the exported symbol.
- */
-path: string
-/**
- * Export whose public signature leaks the private type.
- */
-export_name: string
-/**
- * Private type referenced by the public signature.
- */
-type_name: string
-/**
- * 1-based line number of the leaking type reference.
- */
-line: number
-/**
- * 0-based byte column offset.
- */
-col: number
-/**
- * Byte offset of the type reference.
- */
-span_start: number
-/**
- * Exact checker-backed provenance when type-aware analysis confirmed the
- * package-public leak across files or re-exports.
- */
-semantic?: (SemanticPrivateTypeLeak | null)
-/**
- * Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
- * `~<k>` suffix when several findings of one type share an identity.
- * Line and column are not inputs, so the id survives line shifts,
- * reformats and reorders. A rename of the file or the symbol gives a
- * new id. Absent in output from older versions.
- */
-finding_id?: (string | null)
-/**
- * Suggested next steps. Always emitted (possibly empty for
- * forward-compat).
- */
-actions: IssueAction[]
-/**
- * Set by the audit pass when this finding is introduced relative to
- * the merge-base.
- */
-introduced?: (AuditIntroduced | null)
-/**
- * Gate severity of this finding after `rules` and `overrides[].rules`
- * resolve for its path. CI formats read it for the annotation, SARIF
- * and CodeClimate level. Absent in output from older versions. Not
- * part of the finding identity, baseline keys or fingerprints.
- */
-effective_severity?: (EffectiveSeverity | null)
-}
-/**
- * Wire-shape envelope for a [`DeprecatedExportInUse`] finding. Carries a
- * manual `migrate-deprecated-export` primary action plus a `suppress-line`
- * secondary. Never auto-fixable: fallow does not rewrite consumers.
- */
-export interface DeprecatedExportInUseFinding {
-/**
- * File that declares the deprecated export.
- */
-path: string
-/**
- * Name of the deprecated export.
- */
-export_name: string
-/**
- * Whether this is a type-only export.
- */
-is_type_only: boolean
-/**
- * 1-based line number of the export.
- */
-line: number
-/**
- * 0-based byte column offset of the export.
- */
-col: number
-/**
- * Byte offset of the export in the source file.
- */
-span_start: number
-/**
- * Plain-text message of the `@deprecated` tag, capped at
- * [`DEPRECATED_REASON_MAX_CHARS`] characters. Absent when the tag
- * carries no text.
- */
-deprecated_reason?: (string | null)
-/**
- * Exact number of distinct consumers: reference sites in reachable
- * files, one per path, line, column and kind. `consumers` holds the
- * first [`DEPRECATED_CONSUMER_SAMPLE_CAP`] of them, so the sample is
- * complete when this count is at most the cap.
- */
-consumer_count: number
-/**
- * Consumer sample sorted by path, line, column and kind, capped at
- * [`DEPRECATED_CONSUMER_SAMPLE_CAP`] entries.
- */
-consumers: DeprecatedExportConsumer[]
-/**
- * True when the export is part of the public API: it lives in an entry
- * point, or a re-export chain reaches an entry point. External consumers
- * are not visible, so the finding makes no removal claim.
- */
-public_api: boolean
-/**
- * Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
- * `~<k>` suffix when several findings of one type share an identity.
- * Line and column are not inputs, so the id survives line shifts,
- * reformats and reorders. A rename of the file or the symbol gives a
- * new id. Absent in output from older versions.
- */
-finding_id?: (string | null)
-/**
- * Suggested next steps. Always emitted (possibly empty for
- * forward-compat).
- */
-actions: IssueAction[]
-/**
- * Set by the audit pass when this finding is introduced relative to
- * the merge-base.
- */
-introduced?: (AuditIntroduced | null)
-/**
- * Gate severity of this finding after `rules` and `overrides[].rules`
- * resolve for its path. CI formats read it for the annotation, SARIF
- * and CodeClimate level. Absent in output from older versions. Not
- * part of the finding identity, baseline keys or fingerprints.
- */
-effective_severity?: (EffectiveSeverity | null)
-}
-/**
- * One file location that references a deprecated export.
- */
-export interface DeprecatedExportConsumer {
-/**
- * File that references the deprecated export.
- */
-path: string
-/**
- * 1-based line number of the import or re-export statement.
- */
-line: number
-/**
- * 0-based byte column offset of the import or re-export statement.
- */
-col: number
-kind: DeprecatedConsumerKind
-}
-/**
- * Wire-shape envelope for an [`UnusedDependency`] finding consumed under
- * the `unused_dependencies` key (production deps). Flattens the bare
- * finding; the typed `actions` array carries either a `remove-dependency`
- * or `move-dependency` primary depending on
- * `inner.used_in_workspaces`.
- */
-export interface UnusedDependencyFinding {
-/**
- * Package name, including internal workspace package names.
- */
-package_name: string
-location: DependencyLocation
-/**
- * Path to the package.json where this dependency is listed.
- * For root deps this is `<root>/package.json`, for workspace deps it is `<ws>/package.json`.
- */
-path: string
-/**
- * 1-based line number of the dependency entry in package.json.
- */
-line: number
-/**
- * Workspace roots that import this package even though the declaring workspace does not.
- */
-used_in_workspaces?: string[]
-/**
- * Workspace roots whose package.json declares this package for the files
- * that import it. Only a root finding fills this field: these imports use
- * the nearer workspace declaration, so the root declaration stays unused.
- */
-declared_and_imported_in?: string[]
-/**
- * Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
- * `~<k>` suffix when several findings of one type share an identity.
- * Line and column are not inputs, so the id survives line shifts,
- * reformats and reorders. A rename of the file or the symbol gives a
- * new id. Absent in output from older versions.
- */
-finding_id?: (string | null)
-/**
- * Suggested next steps. Always emitted (possibly empty for
- * forward-compat).
- */
-actions: IssueAction[]
-/**
- * Set by the audit pass when this finding is introduced relative to
- * the merge-base.
- */
-introduced?: (AuditIntroduced | null)
-/**
- * Gate severity of this finding after `rules` and `overrides[].rules`
- * resolve for its path. CI formats read it for the annotation, SARIF
- * and CodeClimate level. Absent in output from older versions. Not
- * part of the finding identity, baseline keys or fingerprints.
- */
-effective_severity?: (EffectiveSeverity | null)
-/**
- * Advisory caveats on the verdict behind this finding. A dependency is
- * reported unused when NO module in the project imports its specifier,
- * so a module that parsed with errors can hide the import that would
- * have credited the package. Sorted, deduplicated, and omitted from the
- * wire when empty. Never gates the finding, though `fallow fix`
- * withholds the `remove-dependency` write while a caveat stands.
- */
-reachability_caveats?: ReachabilityCaveat[]
-}
-/**
- * Wire-shape envelope for an [`UnusedDependency`] finding consumed under
- * the `unused_dev_dependencies` key. Same bare struct as
- * [`UnusedDependencyFinding`]; the fix description points at
- * `devDependencies` and the suppress comment uses
- * `unused-dev-dependency`.
- */
-export interface UnusedDevDependencyFinding {
-/**
- * Package name, including internal workspace package names.
- */
-package_name: string
-location: DependencyLocation
-/**
- * Path to the package.json where this dependency is listed.
- * For root deps this is `<root>/package.json`, for workspace deps it is `<ws>/package.json`.
- */
-path: string
-/**
- * 1-based line number of the dependency entry in package.json.
- */
-line: number
-/**
- * Workspace roots that import this package even though the declaring workspace does not.
- */
-used_in_workspaces?: string[]
-/**
- * Workspace roots whose package.json declares this package for the files
- * that import it. Only a root finding fills this field: these imports use
- * the nearer workspace declaration, so the root declaration stays unused.
- */
-declared_and_imported_in?: string[]
-/**
- * Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
- * `~<k>` suffix when several findings of one type share an identity.
- * Line and column are not inputs, so the id survives line shifts,
- * reformats and reorders. A rename of the file or the symbol gives a
- * new id. Absent in output from older versions.
- */
-finding_id?: (string | null)
-/**
- * Suggested next steps. Always emitted (possibly empty for
- * forward-compat).
- */
-actions: IssueAction[]
-/**
- * Set by the audit pass when this finding is introduced relative to
- * the merge-base.
- */
-introduced?: (AuditIntroduced | null)
-/**
- * Gate severity of this finding after `rules` and `overrides[].rules`
- * resolve for its path. CI formats read it for the annotation, SARIF
- * and CodeClimate level. Absent in output from older versions. Not
- * part of the finding identity, baseline keys or fingerprints.
- */
-effective_severity?: (EffectiveSeverity | null)
-/**
- * Advisory caveats on the verdict behind this finding. A dependency is
- * reported unused when NO module in the project imports its specifier,
- * so a module that parsed with errors can hide the import that would
- * have credited the package. Sorted, deduplicated, and omitted from the
- * wire when empty. Never gates the finding, though `fallow fix`
- * withholds the `remove-dependency` write while a caveat stands.
- */
-reachability_caveats?: ReachabilityCaveat[]
-}
-/**
- * Wire-shape envelope for an [`UnusedDependency`] finding consumed under
- * the `unused_optional_dependencies` key. Same bare struct as
- * [`UnusedDependencyFinding`]; the fix description points at
- * `optionalDependencies`. Reuses the `unused-dependency` suppress
- * `IssueKind` because there is no dedicated variant for optional deps.
- */
-export interface UnusedOptionalDependencyFinding {
-/**
- * Package name, including internal workspace package names.
- */
-package_name: string
-location: DependencyLocation
-/**
- * Path to the package.json where this dependency is listed.
- * For root deps this is `<root>/package.json`, for workspace deps it is `<ws>/package.json`.
- */
-path: string
-/**
- * 1-based line number of the dependency entry in package.json.
- */
-line: number
-/**
- * Workspace roots that import this package even though the declaring workspace does not.
- */
-used_in_workspaces?: string[]
-/**
- * Workspace roots whose package.json declares this package for the files
- * that import it. Only a root finding fills this field: these imports use
- * the nearer workspace declaration, so the root declaration stays unused.
- */
-declared_and_imported_in?: string[]
-/**
- * Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
- * `~<k>` suffix when several findings of one type share an identity.
- * Line and column are not inputs, so the id survives line shifts,
- * reformats and reorders. A rename of the file or the symbol gives a
- * new id. Absent in output from older versions.
- */
-finding_id?: (string | null)
-/**
- * Suggested next steps. Always emitted (possibly empty for
- * forward-compat).
- */
-actions: IssueAction[]
-/**
- * Set by the audit pass when this finding is introduced relative to
- * the merge-base.
- */
-introduced?: (AuditIntroduced | null)
-/**
- * Gate severity of this finding after `rules` and `overrides[].rules`
- * resolve for its path. CI formats read it for the annotation, SARIF
- * and CodeClimate level. Absent in output from older versions. Not
- * part of the finding identity, baseline keys or fingerprints.
- */
-effective_severity?: (EffectiveSeverity | null)
-/**
- * Advisory caveats on the verdict behind this finding. A dependency is
- * reported unused when NO module in the project imports its specifier,
- * so a module that parsed with errors can hide the import that would
- * have credited the package. Sorted, deduplicated, and omitted from the
- * wire when empty. Never gates the finding, though `fallow fix`
- * withholds the `remove-dependency` write while a caveat stands.
- */
-reachability_caveats?: ReachabilityCaveat[]
-}
-/**
- * Wire-shape envelope for an [`UnusedMember`] finding consumed under the
- * `unused_enum_members` key.
- */
-export interface UnusedEnumMemberFinding {
-/**
- * File containing the unused member.
- */
-path: string
-/**
- * Name of the parent enum, class, store, or exported namespace.
- */
-parent_name: string
-/**
- * Name of the unused member. A member of a nested namespace has the dotted
- * path from the exported namespace (`Inner.x`).
- */
-member_name: string
-kind: MemberKind
-/**
- * 1-based line number.
- */
-line: number
-/**
- * 0-based byte column offset.
- */
-col: number
-/**
- * Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
- * `~<k>` suffix when several findings of one type share an identity.
- * Line and column are not inputs, so the id survives line shifts,
- * reformats and reorders. A rename of the file or the symbol gives a
- * new id. Absent in output from older versions.
- */
-finding_id?: (string | null)
-/**
- * Suggested next steps. Always emitted (possibly empty for
- * forward-compat).
- */
-actions: IssueAction[]
-/**
- * Set by the audit pass when this finding is introduced relative to
- * the merge-base.
- */
-introduced?: (AuditIntroduced | null)
-/**
- * Gate severity of this finding after `rules` and `overrides[].rules`
- * resolve for its path. CI formats read it for the annotation, SARIF
- * and CodeClimate level. Absent in output from older versions. Not
- * part of the finding identity, baseline keys or fingerprints.
- */
-effective_severity?: (EffectiveSeverity | null)
-/**
- * Advisory caveats on the verdict behind this finding. A member's usage
- * is collected by walking the member accesses of every module the run
- * parsed, so a member whose only reference lives in a file the run never
- * read reads as unused exactly like an export does. Sorted,
- * deduplicated, and omitted from the wire when empty. Never gates the
- * finding; it does withhold the `remove-enum-member` mutation.
- */
-reachability_caveats?: ReachabilityCaveat[]
-}
-/**
- * Wire-shape envelope for an [`UnusedMember`] finding consumed under the
- * `unused_class_members` key. Same Rust struct as
- * [`UnusedEnumMemberFinding`]; the fix action and suppress comment carry
- * the class-member kebab-case identifier instead.
- */
-export interface UnusedClassMemberFinding {
-/**
- * File containing the unused member.
- */
-path: string
-/**
- * Name of the parent enum, class, store, or exported namespace.
- */
-parent_name: string
-/**
- * Name of the unused member. A member of a nested namespace has the dotted
- * path from the exported namespace (`Inner.x`).
- */
-member_name: string
-kind: MemberKind
-/**
- * 1-based line number.
- */
-line: number
-/**
- * 0-based byte column offset.
- */
-col: number
-/**
- * Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
- * `~<k>` suffix when several findings of one type share an identity.
- * Line and column are not inputs, so the id survives line shifts,
- * reformats and reorders. A rename of the file or the symbol gives a
- * new id. Absent in output from older versions.
- */
-finding_id?: (string | null)
-/**
- * Suggested next steps. Always emitted (possibly empty for
- * forward-compat).
- */
-actions: IssueAction[]
-/**
- * Type-aware evidence for this exact candidate when requested.
- */
-semantic?: (SemanticCandidateDecision | null)
-/**
- * Set by the audit pass when this finding is introduced relative to
- * the merge-base.
- */
-introduced?: (AuditIntroduced | null)
-/**
- * Gate severity of this finding after `rules` and `overrides[].rules`
- * resolve for its path. CI formats read it for the annotation, SARIF
- * and CodeClimate level. Absent in output from older versions. Not
- * part of the finding identity, baseline keys or fingerprints.
- */
-effective_severity?: (EffectiveSeverity | null)
-/**
- * Advisory caveats on the verdict behind this finding. A class member's
- * usage is collected by the same reachability-free member-access walk an
- * enum member's is, so it takes the enum-member rule unchanged: any module
- * this run analyzed incompletely can hold the access that credits it.
- * Sorted, deduplicated, and omitted from the wire when empty. Never gates
- * the finding; it does withhold the `remove-class-member` mutation that
- * the type-aware pass would otherwise open.
- */
-reachability_caveats?: ReachabilityCaveat[]
-}
-/**
- * Wire-shape envelope for an [`UnusedMember`] finding consumed under the
- * `unused_namespace_members` key (an exported member of an exported
- * TypeScript namespace that no code reads). `member_name` is the dotted path
- * from the exported namespace, for example `Inner.x`. Emits only a
- * line-level suppress action: a member can be a multi-line function, class
- * or nested namespace, so there is no safe one-line auto-fix.
- */
-export interface UnusedNamespaceMemberFinding {
-/**
- * File containing the unused member.
- */
-path: string
-/**
- * Name of the parent enum, class, store, or exported namespace.
- */
-parent_name: string
-/**
- * Name of the unused member. A member of a nested namespace has the dotted
- * path from the exported namespace (`Inner.x`).
- */
-member_name: string
-kind: MemberKind
-/**
- * 1-based line number.
- */
-line: number
-/**
- * 0-based byte column offset.
- */
-col: number
-/**
- * Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
- * `~<k>` suffix when several findings of one type share an identity.
- * Line and column are not inputs, so the id survives line shifts,
- * reformats and reorders. A rename of the file or the symbol gives a
- * new id. Absent in output from older versions.
- */
-finding_id?: (string | null)
-/**
- * Suggested next steps. Always emitted (possibly empty for
- * forward-compat).
- */
-actions: IssueAction[]
-/**
- * Set by the audit pass when this finding is introduced relative to
- * the merge-base.
- */
-introduced?: (AuditIntroduced | null)
-/**
- * Gate severity of this finding after `rules` and `overrides[].rules`
- * resolve for its path. CI formats read it for the annotation, SARIF
- * and CodeClimate level. Absent in output from older versions. Not
- * part of the finding identity, baseline keys or fingerprints.
- */
-effective_severity?: (EffectiveSeverity | null)
-/**
- * Advisory caveats on the verdict behind this finding. A namespace
- * member takes the member rule unchanged: any module this run analyzed
- * incompletely can hold the access that credits it. Sorted,
- * deduplicated, and omitted from the wire when empty. This is disclosure
- * only, because a namespace member offers no mutation.
- */
-reachability_caveats?: ReachabilityCaveat[]
-}
-/**
- * Wire-shape envelope for an [`UnusedMember`] finding consumed under the
- * `unused_protected_class_members` key (a `protected` class method or
- * property that neither its class nor a subclass reads). Emits only a
- * line-level suppress action: a subclass outside the project can read the
- * member, so removal is a decision for the user.
- */
-export interface UnusedProtectedClassMemberFinding {
-/**
- * File containing the unused member.
- */
-path: string
-/**
- * Name of the parent enum, class, store, or exported namespace.
- */
-parent_name: string
-/**
- * Name of the unused member. A member of a nested namespace has the dotted
- * path from the exported namespace (`Inner.x`).
- */
-member_name: string
-kind: MemberKind
-/**
- * 1-based line number.
- */
-line: number
-/**
- * 0-based byte column offset.
- */
-col: number
-/**
- * Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
- * `~<k>` suffix when several findings of one type share an identity.
- * Line and column are not inputs, so the id survives line shifts,
- * reformats and reorders. A rename of the file or the symbol gives a
- * new id. Absent in output from older versions.
- */
-finding_id?: (string | null)
-/**
- * Suggested next steps. Always emitted (possibly empty for
- * forward-compat).
- */
-actions: IssueAction[]
-/**
- * Set by the audit pass when this finding is introduced relative to
- * the merge-base.
- */
-introduced?: (AuditIntroduced | null)
-/**
- * Gate severity of this finding after `rules` and `overrides[].rules`
- * resolve for its path. CI formats read it for the annotation, SARIF
- * and CodeClimate level. Absent in output from older versions. Not
- * part of the finding identity, baseline keys or fingerprints.
- */
-effective_severity?: (EffectiveSeverity | null)
-/**
- * Advisory caveats on the verdict behind this finding. A protected
- * member takes the member rule unchanged: any module this run analyzed
- * incompletely can hold the access that credits it. Sorted,
- * deduplicated, and omitted from the wire when empty. This is disclosure
- * only, because a protected member offers no mutation.
- */
-reachability_caveats?: ReachabilityCaveat[]
-}
-/**
- * Wire-shape envelope for a [`NamespaceEscape`] finding consumed under the
- * `namespace_escapes` key. Emits only a line-level suppress action: the fix
- * is to read the members by name, which is a code change for the user.
- */
-export interface NamespaceEscapeFinding {
-/**
- * The file that declares the binding.
- */
-path: string
-/**
- * 1-based line of the import that declares the binding.
- */
-line: number
-/**
- * 0-based byte column of the import specifier that declares the
- * binding: the `*` of `import * as Ns`, or the specifier of a named
- * import.
- */
-col: number
-/**
- * The local name of the binding.
- */
-local_name: string
-/**
- * The module whose exports get the full credit.
- */
-module: string
-/**
- * The count of exports in `module` and the modules it re-exports from
- * that would be unused-export or unused-type findings without this credit.
- */
-hidden_exports: number
-reason: NamespaceEscapeReason
-/**
- * Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
- * `~<k>` suffix when several findings of one type share an identity.
- * Line and column are not inputs, so the id survives line shifts,
- * reformats and reorders. A rename of the file or the symbol gives a
- * new id. Absent in output from older versions.
- */
-finding_id?: (string | null)
-/**
- * Suggested next steps. Always emitted (possibly empty for
- * forward-compat).
- */
-actions: IssueAction[]
-/**
- * Set by the audit pass when this finding is introduced relative to
- * the merge-base.
- */
-introduced?: (AuditIntroduced | null)
-/**
- * Gate severity of this finding after `rules` and `overrides[].rules`
- * resolve for its path. CI formats read it for the annotation, SARIF
- * and CodeClimate level. Absent in output from older versions. Not
- * part of the finding identity, baseline keys or fingerprints.
- */
-effective_severity?: (EffectiveSeverity | null)
-}
-/**
- * Wire-shape envelope for a [`TestOnlyExport`] finding under the
- * `test_only_exports` key.
- *
- * Both fix actions are manual. A removal of the export also breaks the
- * test-side files that import it, so `fallow fix` never applies one.
- */
-export interface TestOnlyExportFinding {
-/**
- * File that declares the export.
- */
-path: string
-/**
- * Name of the export.
- */
-export_name: string
-/**
- * 1-based line number of the export.
- */
-line: number
-/**
- * 0-based byte column offset.
- */
-col: number
-test_importers: TestImporters
-/**
- * True when each test-side importer is in the directory of the
- * declaring file or in a `__tests__` directory directly below it. A
- * colocated test can use the export on purpose as an internal seam of
- * the module.
- */
-colocated_only: boolean
-/**
- * Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
- * `~<k>` suffix when several findings of one type share an identity.
- * Line and column are not inputs, so the id survives line shifts,
- * reformats and reorders. A rename of the file or the symbol gives a
- * new id. Absent in output from older versions.
- */
-finding_id?: (string | null)
-/**
- * Suggested next steps. Always emitted (possibly empty for
- * forward-compat).
- */
-actions: IssueAction[]
-/**
- * Set by the audit pass when this finding is introduced relative to
- * the merge-base.
- */
-introduced?: (AuditIntroduced | null)
-/**
- * Gate severity of this finding after `rules` and `overrides[].rules`
- * resolve for its path. CI formats read it for the annotation, SARIF
- * and CodeClimate level. Absent in output from older versions. Not
- * part of the finding identity, baseline keys or fingerprints.
- */
-effective_severity?: (EffectiveSeverity | null)
-}
-/**
- * Wire-shape envelope for a [`LowSignalTest`] finding under the
- * `low_signal_tests` key.
- */
-export interface LowSignalTestFinding {
-/**
- * Test file that contains the finding.
- */
-path: string
-/**
- * 1-based line number of the test call or duplicate row.
- */
-line: number
-/**
- * 0-based byte column offset.
- */
-col: number
-category: LowSignalTestCategory
-/**
- * Short evidence string describing why the test matched.
- */
-evidence: string
-/**
- * Enclosing suite titles from outside in, then the test title.
- * Non-literal titles are `null`.
- */
-title_path: (string | null)[]
-/**
- * `<file>::<suite> > <test>`, the test ID that `fallow mutation`
- * reports for the test. `<file>` is relative to the project root. A
- * repeated full name gets a ` (n)` suffix in source order. With more
- * than one Vitest project, mutation adds a `<project>::` prefix that
- * this ID does not have. A finding on a `.each` test gives the ID of
- * its first row. A `duplicate-table-case` finding gives the ID of the
- * repeated row, and no ID for a row of a `describe.each` table.
- */
-test_id?: string
-/**
- * `false` when the ID can differ from the runner ID (apart from the
- * Vitest project prefix), or when the finding covers more than one
- * test: a title that the runner formats (an `.each` placeholder such
- * as `%s` or `$name`, or a template literal, given as source text), a
- * `.each` test, a test in a `.each` suite, a test in a loop, a branch,
- * a skipped suite or a function that is not a test or suite callback,
- * or a ` (n)` number that such a test or a computed title before it
- * can change.
- */
-test_id_exact?: boolean
-/**
- * 1-based row of the `.each` table that repeats an earlier row, as in
- * `evidence`. Only on `duplicate-table-case`.
- */
-table_row?: (number | null)
-/**
- * Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
- * `~<k>` suffix when several findings of one type share an identity.
- */
-finding_id?: (string | null)
-/**
- * Suggested next steps. Always emitted (possibly empty for
- * forward-compat).
- */
-actions: IssueAction[]
-/**
- * Set by the audit pass when this finding is introduced relative to
- * the merge-base.
- */
-introduced?: (AuditIntroduced | null)
-/**
- * Gate severity of this finding after `rules` and `overrides[].rules`
- * resolve for its path.
- */
-effective_severity?: (EffectiveSeverity | null)
-}
-/**
- * Wire-shape envelope for an [`UnusedMember`] finding consumed under the
- * `unused_store_members` key (a Pinia `state` / `getters` / `actions` key, or
- * a setup-store returned key, declared but never accessed by any consumer
- * project-wide). Same Rust struct as [`UnusedClassMemberFinding`]. Emits only
- * a line-level suppress action: there is no safe auto-fix because a store
- * member can be accessed reflectively (a Pinia plugin, `store.$onAction`, or
- * dynamic dispatch) in ways syntactic analysis cannot see, so removal is a
- * behavioral change the user must own.
- */
-export interface UnusedStoreMemberFinding {
-/**
- * File containing the unused member.
- */
-path: string
-/**
- * Name of the parent enum, class, store, or exported namespace.
- */
-parent_name: string
-/**
- * Name of the unused member. A member of a nested namespace has the dotted
- * path from the exported namespace (`Inner.x`).
- */
-member_name: string
-kind: MemberKind
-/**
- * 1-based line number.
- */
-line: number
-/**
- * 0-based byte column offset.
- */
-col: number
-/**
- * Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
- * `~<k>` suffix when several findings of one type share an identity.
- * Line and column are not inputs, so the id survives line shifts,
- * reformats and reorders. A rename of the file or the symbol gives a
- * new id. Absent in output from older versions.
- */
-finding_id?: (string | null)
-/**
- * Suggested next steps. Always emitted (possibly empty for
- * forward-compat).
- */
-actions: IssueAction[]
-/**
- * Set by the audit pass when this finding is introduced relative to
- * the merge-base.
- */
-introduced?: (AuditIntroduced | null)
-/**
- * Gate severity of this finding after `rules` and `overrides[].rules`
- * resolve for its path. CI formats read it for the annotation, SARIF
- * and CodeClimate level. Absent in output from older versions. Not
- * part of the finding identity, baseline keys or fingerprints.
- */
-effective_severity?: (EffectiveSeverity | null)
-/**
- * Advisory caveats on the verdict behind this finding. A store member's
- * usage is collected by the same reachability-free member-access walk a
- * class member's is, so it takes the member rule unchanged: any module
- * this run analyzed incompletely can hold the access that credits it.
- * Sorted, deduplicated, and omitted from the wire when empty. There is no
- * mutation here to withhold, because a store member offers none on any
- * surface; this is disclosure only, so a reader deciding by hand is told
- * what the run did not see.
- */
-reachability_caveats?: ReachabilityCaveat[]
-}
-/**
- * Wire-shape envelope for an [`UnresolvedImport`] finding. Mirrors
- * [`UnusedFileFinding`]: flattens the bare finding and carries a typed
- * `actions` array (`resolve-import` primary plus config and inline
- * suppression actions).
- */
-export interface UnresolvedImportFinding {
-/**
- * File containing the unresolved import.
- */
-path: string
-/**
- * The import specifier that could not be resolved.
- */
-specifier: string
-/**
- * 1-based line number.
- */
-line: number
-/**
- * 0-based byte column offset of the import statement.
- */
-col: number
-/**
- * 0-based byte column offset of the source string literal (the specifier in quotes).
- * Used by the LSP to underline just the specifier, not the entire import line.
- */
-specifier_col: number
-/**
- * Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
- * `~<k>` suffix when several findings of one type share an identity.
- * Line and column are not inputs, so the id survives line shifts,
- * reformats and reorders. A rename of the file or the symbol gives a
- * new id. Absent in output from older versions.
- */
-finding_id?: (string | null)
-/**
- * Suggested next steps. Always emitted (possibly empty for
- * forward-compat).
- */
-actions: IssueAction[]
-/**
- * Set by the audit pass when this finding is introduced relative to
- * the merge-base.
- */
-introduced?: (AuditIntroduced | null)
-/**
- * Gate severity of this finding after `rules` and `overrides[].rules`
- * resolve for its path. CI formats read it for the annotation, SARIF
- * and CodeClimate level. Absent in output from older versions. Not
- * part of the finding identity, baseline keys or fingerprints.
- */
-effective_severity?: (EffectiveSeverity | null)
-}
-/**
- * Wire-shape envelope for an [`UnlistedDependency`] finding. Carries an
- * `install-dependency` primary (non-auto-fixable) plus the standard
- * `ignoreDependencies` config suppress.
- */
-export interface UnlistedDependencyFinding {
-/**
- * Package name, including internal workspace package names, that is
- * imported but not listed in package.json.
- */
-package_name: string
-/**
- * Import sites where this unlisted dependency is used (file path, line, column).
- */
-imported_from: ImportSite[]
-/**
- * Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
- * `~<k>` suffix when several findings of one type share an identity.
- * Line and column are not inputs, so the id survives line shifts,
- * reformats and reorders. A rename of the file or the symbol gives a
- * new id. Absent in output from older versions.
- */
-finding_id?: (string | null)
-/**
- * Suggested next steps. Always emitted (possibly empty for
- * forward-compat).
- */
-actions: IssueAction[]
-/**
- * Set by the audit pass when this finding is introduced relative to
- * the merge-base.
- */
-introduced?: (AuditIntroduced | null)
-/**
- * Gate severity of this finding after `rules` and `overrides[].rules`
- * resolve for its path. CI formats read it for the annotation, SARIF
- * and CodeClimate level. Absent in output from older versions. Not
- * part of the finding identity, baseline keys or fingerprints.
- */
-effective_severity?: (EffectiveSeverity | null)
-}
-/**
- * A location where an import occurs.
- */
-export interface ImportSite {
-/**
- * File containing the import.
- */
-path: string
-/**
- * 1-based line number.
- */
-line: number
-/**
- * 0-based byte column offset.
- */
-col: number
-}
-/**
- * Wire-shape envelope for an [`UnlistedBinary`] finding. Carries an
- * `install-dependency` primary (non-auto-fixable) plus an `ignoreBinaries`
- * config suppress.
- */
-export interface UnlistedBinaryFinding {
-/**
- * The binary name as the command runs it (for example `ffmpeg`).
- */
-binary_name: string
-/**
- * The sites that run this binary.
- */
-used_in: BinaryUseSite[]
-/**
- * Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
- * `~<k>` suffix when several findings of one type share an identity.
- * Line and column are not inputs, so the id survives line shifts,
- * reformats and reorders. Absent in output from older versions.
- */
-finding_id?: (string | null)
-/**
- * Suggested next steps. Always emitted (possibly empty for
- * forward-compat).
- */
-actions: IssueAction[]
-/**
- * Set by the audit pass when this finding is introduced relative to
- * the merge-base.
- */
-introduced?: (AuditIntroduced | null)
-/**
- * Gate severity of this finding after `rules` and `overrides[].rules`
- * resolve for its path. CI formats read it for the annotation, SARIF
- * and CodeClimate level. Absent in output from older versions. Not
- * part of the finding identity, baseline keys or fingerprints.
- */
-effective_severity?: (EffectiveSeverity | null)
-}
-/**
- * A location that runs a binary.
- */
-export interface BinaryUseSite {
-/**
- * The `package.json` that declares the script, or the source file that
- * makes the process call.
- */
-path: string
-/**
- * 1-based line number.
- */
-line: number
-/**
- * 0-based byte column offset.
- */
-col: number
-/**
- * The name of the package.json script that runs the binary. Absent for
- * a process call in source.
- */
-script_name?: (string | null)
-}
-/**
- * Wire-shape envelope for a [`DuplicateExport`] finding. Carries up to
- * three actions in position-locked order: an `add-to-config` `ignoreExports`
- * snippet (only when `locations[]` carries at least one path) followed by
- * the `remove-duplicate` fix and the multi-location suppress.
- *
- * The `add-to-config` action sits at position 0 because the documented
- * primary slot points at the safe, non-destructive path: the shadcn /
- * Radix / bits-ui namespace-barrel case where every `index.*` reexports
- * the directory's neighbours. The `remove-duplicate` fix stays as the
- * secondary so consumers that pattern-match on `actions[0].type` for
- * "primary fix" never propose deletion of an intentional barrel surface.
- */
-export interface DuplicateExportFinding {
-/**
- * The duplicated export name.
- */
-export_name: string
-/**
- * Locations where this export name appears.
- */
-locations: DuplicateLocation[]
-/**
- * Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
- * `~<k>` suffix when several findings of one type share an identity.
- * Line and column are not inputs, so the id survives line shifts,
- * reformats and reorders. A rename of the file or the symbol gives a
- * new id. Absent in output from older versions.
- */
-finding_id?: (string | null)
-/**
- * Suggested next steps. Always emitted (possibly empty for
- * forward-compat).
- */
-actions: IssueAction[]
-/**
- * Set by the audit pass when this finding is introduced relative to
- * the merge-base.
- */
-introduced?: (AuditIntroduced | null)
-/**
- * Gate severity of this finding after `rules` and `overrides[].rules`
- * resolve for its path. CI formats read it for the annotation, SARIF
- * and CodeClimate level. Absent in output from older versions. Not
- * part of the finding identity, baseline keys or fingerprints.
- */
-effective_severity?: (EffectiveSeverity | null)
-}
-/**
- * A location where a duplicate export appears.
- */
-export interface DuplicateLocation {
-/**
- * File containing the duplicate export.
- */
-path: string
-/**
- * 1-based line number.
- */
-line: number
-/**
- * 0-based byte column offset.
- */
-col: number
-}
-/**
- * Wire-shape envelope for a [`DuplicateExportAlias`] finding. There is no
- * safe auto-fix: a consumer outside the project can import any of the
- * names. Actions are manual remediation guidance plus a line-level
- * suppress.
- */
-export interface DuplicateExportAliasFinding {
-/**
- * The module that exports the binding.
- */
-path: string
-/**
- * The local name of the binding. For a re-export, the name that the
- * source module exports.
- */
-local_name: string
-/**
- * The export names of the binding, in source order.
- */
-export_names: string[]
-/**
- * 1-based line number of the first export of the binding.
- */
-line: number
-/**
- * 0-based byte column offset of the first export of the binding.
- */
-col: number
-/**
- * One location for each export name, in source order.
- */
-locations: DuplicateExportAliasLocation[]
-/**
- * Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
- * `~<k>` suffix when several findings of one type share an identity.
- * Line and column are not inputs, so the id survives line shifts,
- * reformats and reorders. A rename of the file or the binding gives a
- * new id. Absent in output from older versions.
- */
-finding_id?: (string | null)
-/**
- * Suggested next steps. Always emitted (possibly empty for
- * forward-compat).
- */
-actions: IssueAction[]
-/**
- * Set by the audit pass when this finding is introduced relative to
- * the merge-base.
- */
-introduced?: (AuditIntroduced | null)
-/**
- * Gate severity of this finding after `rules` and `overrides[].rules`
- * resolve for its path. CI formats read it for the annotation, SARIF
- * and CodeClimate level. Absent in output from older versions. Not
- * part of the finding identity, baseline keys or fingerprints.
- */
-effective_severity?: (EffectiveSeverity | null)
-}
-/**
- * One export name of a [`DuplicateExportAlias`].
- */
-export interface DuplicateExportAliasLocation {
-/**
- * The export name at this location (`default` for a default export).
- */
-export_name: string
-/**
- * 1-based line number.
- */
-line: number
-/**
- * 0-based byte column offset.
- */
-col: number
-}
-/**
- * Wire-shape envelope for a [`TypeOnlyDependency`] finding. Carries a
- * `move-to-dev` primary plus the standard `ignoreDependencies` config
- * suppress.
- */
-export interface TypeOnlyDependencyFinding {
-/**
- * Production dependency that is only used via type-only imports.
- */
-package_name: string
-/**
- * Path to the package.json where the dependency is listed.
- */
-path: string
-/**
- * 1-based line number of the dependency entry in package.json.
- */
-line: number
-/**
- * Workspace roots whose package.json declares this package for the files
- * that import it. These imports use the nearer workspace declaration, so
- * their runtime use does not count for the root declaration.
- */
-declared_and_imported_in?: string[]
-/**
- * Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
- * `~<k>` suffix when several findings of one type share an identity.
- * Line and column are not inputs, so the id survives line shifts,
- * reformats and reorders. A rename of the file or the symbol gives a
- * new id. Absent in output from older versions.
- */
-finding_id?: (string | null)
-/**
- * Suggested next steps. Always emitted (possibly empty for
- * forward-compat).
- */
-actions: IssueAction[]
-/**
- * Set by the audit pass when this finding is introduced relative to
- * the merge-base.
- */
-introduced?: (AuditIntroduced | null)
-/**
- * Gate severity of this finding after `rules` and `overrides[].rules`
- * resolve for its path. CI formats read it for the annotation, SARIF
- * and CodeClimate level. Absent in output from older versions. Not
- * part of the finding identity, baseline keys or fingerprints.
- */
-effective_severity?: (EffectiveSeverity | null)
-}
-/**
- * Wire-shape envelope for a [`TestOnlyDependency`] finding. Carries a
- * `move-to-dev` primary (different prose than [`TypeOnlyDependencyFinding`])
- * plus the standard `ignoreDependencies` config suppress.
- */
-export interface TestOnlyDependencyFinding {
-/**
- * Production dependency that is only imported by test files, consider
- * moving to devDependencies.
- */
-package_name: string
-/**
- * Path to the package.json where the dependency is listed.
- */
-path: string
-/**
- * 1-based line number of the dependency entry in package.json.
- */
-line: number
-/**
- * Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
- * `~<k>` suffix when several findings of one type share an identity.
- * Line and column are not inputs, so the id survives line shifts,
- * reformats and reorders. A rename of the file or the symbol gives a
- * new id. Absent in output from older versions.
- */
-finding_id?: (string | null)
-/**
- * Suggested next steps. Always emitted (possibly empty for
- * forward-compat).
- */
-actions: IssueAction[]
-/**
- * Set by the audit pass when this finding is introduced relative to
- * the merge-base.
- */
-introduced?: (AuditIntroduced | null)
-/**
- * Gate severity of this finding after `rules` and `overrides[].rules`
- * resolve for its path. CI formats read it for the annotation, SARIF
- * and CodeClimate level. Absent in output from older versions. Not
- * part of the finding identity, baseline keys or fingerprints.
- */
-effective_severity?: (EffectiveSeverity | null)
-}
-/**
- * Wire-shape envelope for a [`DevDependencyInProduction`] finding. Carries a
- * `move-to-prod` primary (the promote-side mirror of
- * [`TestOnlyDependencyFinding`]'s `move-to-dev`) plus the standard
- * `ignoreDependencies` config suppress.
- */
-export interface DevDependencyInProductionFinding {
-/**
- * devDependency imported at runtime from production code, consider moving
- * to dependencies.
- */
-package_name: string
-/**
- * Path to the package.json where the dependency is listed.
- */
-path: string
-/**
- * 1-based line number of the dependency entry in package.json.
- */
-line: number
-/**
- * Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
- * `~<k>` suffix when several findings of one type share an identity.
- * Line and column are not inputs, so the id survives line shifts,
- * reformats and reorders. A rename of the file or the symbol gives a
- * new id. Absent in output from older versions.
- */
-finding_id?: (string | null)
-/**
- * Suggested next steps. Always emitted (possibly empty for
- * forward-compat).
- */
-actions: IssueAction[]
-/**
- * Set by the audit pass when this finding is introduced relative to
- * the merge-base.
- */
-introduced?: (AuditIntroduced | null)
-/**
- * Gate severity of this finding after `rules` and `overrides[].rules`
- * resolve for its path. CI formats read it for the annotation, SARIF
- * and CodeClimate level. Absent in output from older versions. Not
- * part of the finding identity, baseline keys or fingerprints.
- */
-effective_severity?: (EffectiveSeverity | null)
-}
-/**
- * Wire-shape envelope for a [`CircularDependency`] finding. Mirrors
- * [`UnusedFileFinding`]: flattens the bare finding and carries a typed
- * `actions` array (`refactor-cycle` primary plus `suppress-line`
- * secondary).
- */
-export interface CircularDependencyFinding {
-/**
- * Files forming the cycle, in import order.
- */
-files: string[]
-/**
- * Number of files in the cycle.
- */
-length: number
-/**
- * 1-based line number of the import that starts the cycle (in the first file).
- */
-line: number
-/**
- * 0-based byte column offset of the import that starts the cycle.
- */
-col: number
-/**
- * Per-file import anchors, one entry per hop in cycle order: `edges[i]`
- * is the import in `files[i]` pointing to `files[(i + 1) % len]`. Always
- * the same length as `files`. Drives the per-file LSP diagnostic
- * squiggly. `#[serde(default)]` so pre-`edges` baselines deserialize;
- * always emitted on output but intentionally not in the schema's
- * `required` set (see the struct doc).
- */
-edges?: CircularDependencyEdge[]
-/**
- * Whether this cycle crosses workspace package boundaries.
- */
-is_cross_package?: boolean
-/**
- * Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
- * `~<k>` suffix when several findings of one type share an identity.
- * Line and column are not inputs, so the id survives line shifts,
- * reformats and reorders. A rename of the file or the symbol gives a
- * new id. Absent in output from older versions.
- */
-finding_id?: (string | null)
-/**
- * Suggested next steps. Always emitted (possibly empty for
- * forward-compat).
- */
-actions: IssueAction[]
-/**
- * Set by the audit pass when this finding is introduced relative to
- * the merge-base.
- */
-introduced?: (AuditIntroduced | null)
-/**
- * Gate severity of this finding after `rules` and `overrides[].rules`
- * resolve for its path. CI formats read it for the annotation, SARIF
- * and CodeClimate level. Absent in output from older versions. Not
- * part of the finding identity, baseline keys or fingerprints.
- */
-effective_severity?: (EffectiveSeverity | null)
-}
-/**
- * One import hop in a circular dependency: the file containing the import
- * and where that import statement sits.
- *
- * `edges[i]` is the import in `path` (the hop source, equal to the cycle's
- * `files[i]`) that points to the next file in the cycle
- * (`files[(i + 1) % files.len()]`); the target is not repeated here to keep
- * the wire compact. Enables a per-file diagnostic squiggly anchored under
- * the offending import rather than a single squiggly on the first file.
- *
- * `col` is a 0-based byte column, matching the cycle's top-level `col`;
- * converting it to a UTF-16 code-unit column for LSP clients is a tracked
- * follow-up shared with the existing field.
- */
-export interface CircularDependencyEdge {
-/**
- * The file containing the import (the hop source; equal to `files[i]`).
- */
-path: string
-/**
- * 1-based line number of the import statement pointing to the next file.
- */
-line: number
-/**
- * 0-based byte column offset of the import statement.
- */
-col: number
-}
-/**
- * Wire-shape envelope for a [`ReExportCycle`] finding. Mirrors
- * [`CircularDependencyFinding`]: flattens the bare finding and carries a
- * typed `actions` array (`refactor-re-export-cycle` informational primary
- * plus `suppress-file` secondary; cycles are file-scoped so a single
- * file-level suppression on the alphabetically-first member breaks the
- * cycle, and no `// fallow-ignore-next-line` form makes sense because the
- * diagnostic is anchored at line 1 col 0 of each member).
- */
-export interface ReExportCycleFinding {
-/**
- * Member files, sorted lexicographically. A self-loop has one entry.
- */
-files: string[]
-kind: ReExportCycleKind
-/**
- * 1-based line of the re-export in `files[0]` that closes the cycle, or `0` if unknown.
- */
-line?: number
-/**
- * 0-based byte column of that re-export.
- */
-col?: number
-/**
- * Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
- * `~<k>` suffix when several findings of one type share an identity.
- * Line and column are not inputs, so the id survives line shifts,
- * reformats and reorders. A rename of the file or the symbol gives a
- * new id. Absent in output from older versions.
- */
-finding_id?: (string | null)
-/**
- * Suggested next steps. Always emitted (possibly empty for
- * forward-compat).
- */
-actions: IssueAction[]
-/**
- * Set by the audit pass when this finding is introduced relative to
- * the merge-base.
- */
-introduced?: (AuditIntroduced | null)
-/**
- * Gate severity of this finding after `rules` and `overrides[].rules`
- * resolve for its path. CI formats read it for the annotation, SARIF
- * and CodeClimate level. Absent in output from older versions. Not
- * part of the finding identity, baseline keys or fingerprints.
- */
-effective_severity?: (EffectiveSeverity | null)
-}
-/**
- * Wire-shape envelope for a [`PackageCycle`] finding. Mirrors
- * [`CircularDependencyFinding`]: flattens the bare finding and carries a
- * typed `actions` array (`refactor-cycle` primary plus `suppress-line`
- * secondary).
- */
-export interface PackageCycleFinding {
-/**
- * Workspace package labels in cycle order. The first entry is the
- * lexicographically smallest label; the last entry imports the first.
- * A label is the package name. When two or more workspace packages
- * share a name, the label is `name (root)` with the project-relative
- * package root, so that each label names one package.
- */
-packages: string[]
-/**
- * Package root directories in cycle order: `package_roots[i]` is the
- * root of `packages[i]`.
- */
-package_roots: string[]
-/**
- * Number of packages in the cycle.
- */
-length: number
-/**
- * One example import per hop, in cycle order: `edges[i]` goes from
- * `packages[i]` to `packages[(i + 1) % length]`.
- */
-edges: PackageCycleEdge[]
-/**
- * True when the group of packages that holds this cycle has more
- * cycles than fallow lists. The listing stops at 20 cycles per group,
- * or earlier on a very dense package graph. Break a listed cycle and
- * run again to see the rest.
- */
-group_truncated: boolean
-/**
- * Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
- * `~<k>` suffix when several findings of one type share an identity.
- * Line and column are not inputs, so the id survives line shifts,
- * reformats and reorders. A rename of the file or the symbol gives a
- * new id. Absent in output from older versions.
- */
-finding_id?: (string | null)
-/**
- * Suggested next steps. Always emitted (possibly empty for
- * forward-compat).
- */
-actions: IssueAction[]
-/**
- * Set by the audit pass when this finding is introduced relative to
- * the merge-base.
- */
-introduced?: (AuditIntroduced | null)
-/**
- * Gate severity of this finding after `rules` and `overrides[].rules`
- * resolve for its path. CI formats read it for the annotation, SARIF
- * and CodeClimate level. Absent in output from older versions. Not
- * part of the finding identity, baseline keys or fingerprints.
- */
-effective_severity?: (EffectiveSeverity | null)
-}
-/**
- * One package hop in a [`PackageCycle`]: `from_package` imports
- * `to_package`, and `path` holds one example import for that hop.
- *
- * The example import is the first runtime import by `(path, line)`. When
- * every import on the hop is type-only, it is the first type-only import.
- */
-export interface PackageCycleEdge {
-/**
- * Label of the importing workspace package, as in
- * [`PackageCycle::packages`].
- */
-from_package: string
-/**
- * Label of the imported workspace package, as in
- * [`PackageCycle::packages`].
- */
-to_package: string
-/**
- * File in `from_package` that holds the example import.
- */
-path: string
-/**
- * File in `to_package` that the example import resolves to.
- */
-target_path: string
-/**
- * 1-based line number of the example import.
- */
-line: number
-/**
- * 0-based byte column offset of the example import.
- */
-col: number
-/**
- * True when every import from `from_package` to `to_package` is
- * type-only. A type-only hop has no runtime effect, but it can still
- * force a build order (for example with declaration builds).
- */
-type_only: boolean
-}
-/**
- * Wire-shape envelope for a [`BoundaryViolation`] finding. Mirrors
- * [`UnusedFileFinding`]: flattens the bare finding and carries a typed
- * `actions` array (`refactor-boundary` primary plus `suppress-line`
- * secondary).
- */
-export interface BoundaryViolationFinding {
-/**
- * The file making the disallowed import.
- */
-from_path: string
-/**
- * The imported file that violates the boundary. Through a re-export chain,
- * the origin module that declares the symbol, not the barrel; a chain
- * stops at the first public entry file (`publicFiles`), which it then names.
- */
-to_path: string
-/**
- * The zone the importing file belongs to.
- */
-from_zone: string
-/**
- * The zone the imported file belongs to.
- */
-to_zone: string
-/**
- * The project-root-relative path of the imported file, as the analysis
- * resolved it (`src/services/orders.ts`). It is not the specifier text
- * of the import statement (`../services/orders`).
- */
-import_specifier: string
-/**
- * 1-based line number of the import statement in the source file.
- */
-line: number
-/**
- * 0-based byte column offset of the import statement.
- */
-col: number
-/**
- * The barrel file that the source file imports directly, when the
- * violation comes from a re-export chain. Absent for a direct import.
- */
-via_path?: (string | null)
-reason?: BoundaryViolationReason
-/**
- * The public entry files of `to_zone` that the importer can use instead.
- * Set only when `reason` is `internal_file`.
- */
-public_files?: string[]
-/**
- * Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
- * `~<k>` suffix when several findings of one type share an identity.
- * Line and column are not inputs, so the id survives line shifts,
- * reformats and reorders. A rename of the file or the symbol gives a
- * new id. Absent in output from older versions.
- */
-finding_id?: (string | null)
-/**
- * Suggested next steps. Always emitted (possibly empty for
- * forward-compat).
- */
-actions: IssueAction[]
-/**
- * Set by the audit pass when this finding is introduced relative to
- * the merge-base.
- */
-introduced?: (AuditIntroduced | null)
-/**
- * Gate severity of this finding after `rules` and `overrides[].rules`
- * resolve for its path. CI formats read it for the annotation, SARIF
- * and CodeClimate level. Absent in output from older versions. Not
- * part of the finding identity, baseline keys or fingerprints.
- */
-effective_severity?: (EffectiveSeverity | null)
-}
-/**
- * Wire-shape envelope for a [`BoundaryCoverageViolation`] finding. Carries
- * actions for assigning the file to a zone or explicitly allowing it to stay
- * unmatched.
- */
-export interface BoundaryCoverageViolationFinding {
-/**
- * The unmatched source file.
- */
-path: string
-/**
- * 1-based line number used for diagnostics.
- */
-line: number
-/**
- * 0-based byte column offset used for diagnostics.
- */
-col: number
-/**
- * Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
- * `~<k>` suffix when several findings of one type share an identity.
- * Line and column are not inputs, so the id survives line shifts,
- * reformats and reorders. A rename of the file or the symbol gives a
- * new id. Absent in output from older versions.
- */
-finding_id?: (string | null)
-/**
- * Suggested next steps.
- */
-actions: IssueAction[]
-/**
- * Set by the audit pass when this finding is introduced relative to
- * the merge-base.
- */
-introduced?: (AuditIntroduced | null)
-/**
- * Gate severity of this finding after `rules` and `overrides[].rules`
- * resolve for its path. CI formats read it for the annotation, SARIF
- * and CodeClimate level. Absent in output from older versions. Not
- * part of the finding identity, baseline keys or fingerprints.
- */
-effective_severity?: (EffectiveSeverity | null)
-}
-/**
- * Wire-shape envelope for a [`BoundaryCallViolation`] finding. Carries
- * actions for refactoring the forbidden call out of the zone or suppressing
- * it with the shared `boundary-violation` token.
- */
-export interface BoundaryCallViolationFinding {
-/**
- * The zoned source file making the forbidden call.
- */
-path: string
-/**
- * 1-based line number of the call site.
- */
-line: number
-/**
- * 0-based byte column offset of the call site.
- */
-col: number
-/**
- * The zone the calling file is classified into.
- */
-zone: string
-/**
- * The callee path as written (e.g. `cp.exec`), with the prefix `new ` for a `new` expression.
- */
-callee: string
-/**
- * The configured pattern that matched (e.g. `child_process.*`), so
- * consumers can see both the written path and the rule that fired.
- */
-pattern: string
-/**
- * Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
- * `~<k>` suffix when several findings of one type share an identity.
- * Line and column are not inputs, so the id survives line shifts,
- * reformats and reorders. A rename of the file or the symbol gives a
- * new id. Absent in output from older versions.
- */
-finding_id?: (string | null)
-/**
- * Suggested next steps.
- */
-actions: IssueAction[]
-/**
- * Set by the audit pass when this finding is introduced relative to
- * the merge-base.
- */
-introduced?: (AuditIntroduced | null)
-/**
- * Gate severity of this finding after `rules` and `overrides[].rules`
- * resolve for its path. CI formats read it for the annotation, SARIF
- * and CodeClimate level. Absent in output from older versions. Not
- * part of the finding identity, baseline keys or fingerprints.
- */
-effective_severity?: (EffectiveSeverity | null)
-}
-/**
- * Wire-shape envelope for a [`PolicyViolation`] finding. Carries actions for
- * replacing the banned dependency, call, import, export, or effect, or
- * suppressing it with a scoped `policy-violation:<pack>/<rule-id>` token.
- */
-export interface PolicyViolationFinding {
-/**
- * The source file or `package.json` manifest containing the policy violation.
- */
-path: string
-/**
- * 1-based line number of the call site, import declaration, or manifest entry.
- */
-line: number
-/**
- * 0-based byte column offset of the call site, import declaration, or manifest entry.
- */
-col: number
-/**
- * Name of the rule pack that declared the matching rule, or
- * `"banned-dependencies"` for top-level `bannedDependencies` rules.
- */
-pack: string
-/**
- * Id of the matching rule inside the pack (or the banned package pattern).
- * `pack` plus `rule_id` is the finding's policy identity.
- */
-rule_id: string
-kind: PolicyRuleKind
-/**
- * What matched: the written callee path for `banned-call` (e.g. `cp.exec`, or `new Date` for a `new` expression), `<effect>: <callee>` for `banned-effect`,
- * or the exported name for `banned-export`. For `gdp-proof-producer` and `proof-producer`, the factory label (`<package>.<export>` or `<module>#<export>`) with its JSON-quoted literal label or `...` for a dynamic label, prefixed with `duplicate ` for a duplicate proof kind; or `unresolved <callee>(<label>)` for a call with ambiguous provenance.
- * For `banned-import`: the raw import specifier (e.g. `moment/locale/nl`), or `<specifier>: <binding>` when the rule sets `allowNames`.
- * `<binding>` is the source-side imported name, `default`, `*` for a namespace or star form,
- * or `side-effect`.
- * For `banned-dependency`: `<package> (<section>)` or `<alias> -> npm:<target> (<section>)` in `package.json`, or the raw specifier in source files.
- */
-matched: string
-severity: PolicyViolationSeverity
-/**
- * The rule's author-provided message, when set.
- */
-message?: (string | null)
-/**
- * Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
- * `~<k>` suffix when several findings of one type share an identity.
- * Line and column are not inputs, so the id survives line shifts,
- * reformats and reorders. A rename of the file or the symbol gives a
- * new id. Absent in output from older versions.
- */
-finding_id?: (string | null)
-/**
- * Suggested next steps.
- */
-actions: IssueAction[]
-/**
- * Set by the audit pass when this finding is introduced relative to
- * the merge-base.
- */
-introduced?: (AuditIntroduced | null)
-}
-/**
- * A suppression comment or JSDoc tag that no longer matches any issue.
- */
-export interface StaleSuppression {
-/**
- * File containing the stale suppression.
- */
-path: string
-/**
- * 1-based line number of the suppression comment or tag.
- */
-line: number
-/**
- * 0-based byte column offset.
- */
-col: number
-origin: SuppressionOrigin
-/**
- * True when `rules.require-suppression-reason` reported a suppression
- * comment or tag that has no reason.
- */
-missing_reason?: boolean
-/**
- * Issue kinds that fallow found on the target line of a stale
- * `fallow-ignore-next-line` marker. The marker names another kind, so it
- * does not suppress these findings. Absent when the list is empty.
- */
-next_line_kinds?: string[]
-/**
- * True when the line after a stale `fallow-ignore-next-line` marker is
- * blank. The marker applies only to the line directly after it.
- */
-next_line_blank?: boolean
-/**
- * Evidence beyond syntactic analysis that proved this suppression stale.
- * Absent for syntactic stale suppressions so their wire bytes stay
- * unchanged.
- */
-evidence?: (StaleSuppressionEvidence | null)
-/**
- * Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
- * `~<k>` suffix when several findings of one type share an identity.
- * Line and column are not inputs, so the id survives line shifts,
- * reformats and reorders. A rename of the file or the symbol gives a
- * new id. Absent in output from older versions.
- */
-finding_id?: (string | null)
-/**
- * Suggested next steps. Always emitted.
- */
-actions: IssueAction[]
-/**
- * Gate severity of this finding after `rules` and `overrides[].rules`
- * resolve for its path. CI formats read it for the annotation, SARIF
- * and CodeClimate level. Absent in output from older versions. Not
- * part of the finding identity, baseline keys or fingerprints.
- */
-effective_severity?: (EffectiveSeverity | null)
-}
-/**
- * Wire-shape envelope for an [`UnusedCatalogEntry`] finding. Per-instance
- * `auto_fixable` flips to `false` when `hardcoded_consumers` is non-empty or
- * the source is not `pnpm-workspace.yaml`.
- */
-export interface UnusedCatalogEntryFinding {
-/**
- * Package name declared in the catalog (e.g. `"react"`, `"@scope/lib"`).
- */
-entry_name: string
-/**
- * Catalog group: `"default"` for the default catalog map, or the named
- * catalog key for entries declared under `catalogs.<name>`.
- */
-catalog_name: string
-/**
- * Path to the catalog source file, relative to the analyzed root.
- */
-path: string
-/**
- * 1-based line number of the catalog entry within the source file.
- */
-line: number
-/**
- * Workspace `package.json` files that declare the same package with a
- * hardcoded version range instead of `catalog:`. Empty when no consumer
- * uses a hardcoded version. Sorted lexicographically for deterministic
- * output.
- */
-hardcoded_consumers?: string[]
-/**
- * Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
- * `~<k>` suffix when several findings of one type share an identity.
- * Line and column are not inputs, so the id survives line shifts,
- * reformats and reorders. A rename of the file or the symbol gives a
- * new id. Absent in output from older versions.
- */
-finding_id?: (string | null)
-/**
- * Suggested next steps. Always emitted.
- */
-actions: IssueAction[]
-/**
- * Set by the audit pass when this finding is introduced relative to
- * the merge-base.
- */
-introduced?: (AuditIntroduced | null)
-/**
- * Gate severity of this finding after `rules` and `overrides[].rules`
- * resolve for its path. CI formats read it for the annotation, SARIF
- * and CodeClimate level. Absent in output from older versions. Not
- * part of the finding identity, baseline keys or fingerprints.
- */
-effective_severity?: (EffectiveSeverity | null)
-}
-/**
- * Wire-shape envelope for an [`EmptyCatalogGroup`] finding. Carries a
- * `remove-empty-catalog-group` primary. YAML-sourced findings also include a
- * YAML-comment suppress action.
- */
-export interface EmptyCatalogGroupFinding {
-/**
- * Catalog group name declared under the `catalogs` map.
- */
-catalog_name: string
-/**
- * Path to the catalog source file, relative to the analyzed root.
- */
-path: string
-/**
- * 1-based line number of the empty group header within the source file.
- */
-line: number
-/**
- * Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
- * `~<k>` suffix when several findings of one type share an identity.
- * Line and column are not inputs, so the id survives line shifts,
- * reformats and reorders. A rename of the file or the symbol gives a
- * new id. Absent in output from older versions.
- */
-finding_id?: (string | null)
-/**
- * Suggested next steps. Always emitted.
- */
-actions: IssueAction[]
-/**
- * Set by the audit pass when this finding is introduced relative to
- * the merge-base.
- */
-introduced?: (AuditIntroduced | null)
-/**
- * Gate severity of this finding after `rules` and `overrides[].rules`
- * resolve for its path. CI formats read it for the annotation, SARIF
- * and CodeClimate level. Absent in output from older versions. Not
- * part of the finding identity, baseline keys or fingerprints.
- */
-effective_severity?: (EffectiveSeverity | null)
-}
-/**
- * Wire-shape envelope for an [`UnresolvedCatalogReference`] finding. The
- * primary action at position 0 discriminates on `available_in_catalogs`:
- * `add-catalog-entry` when the array is empty (no other catalog declares
- * the package), or `update-catalog-reference` when at least one
- * alternative exists. When exactly one alternative exists, the action
- * also carries `suggested_target` so deterministic agents can land the
- * edit without picking from a list.
- */
-export interface UnresolvedCatalogReferenceFinding {
-/**
- * Package name being referenced via the catalog protocol (e.g. `"react"`).
- */
-entry_name: string
-/**
- * Catalog group the reference points at: `"default"` for bare `catalog:` references,
- * or the named catalog key for `catalog:<name>` references.
- */
-catalog_name: string
-/**
- * Absolute path to the consumer `package.json`. Matches the storage
- * convention used by every path-anchored finding type (`UnusedFile`,
- * `UnresolvedImport`, `UnusedExport`, etc.) so the shared filtering
- * pipelines (`filter_results_by_changed_files`, per-file overrides,
- * audit attribution) work without a separate root-join pass. JSON
- * output strips the project-root prefix via `serde_path::serialize`.
- */
-path: string
-/**
- * 1-based line number of the dependency entry in the consumer `package.json`.
- */
-line: number
-/**
- * Other catalogs in the same catalog source that DO declare this package.
- * Empty when no catalog has the package. Sorted lexicographically. Lets
- * agents and humans decide whether to switch the reference to a different
- * catalog or to add the entry to the named catalog.
- */
-available_in_catalogs?: string[]
-/**
- * Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
- * `~<k>` suffix when several findings of one type share an identity.
- * Line and column are not inputs, so the id survives line shifts,
- * reformats and reorders. A rename of the file or the symbol gives a
- * new id. Absent in output from older versions.
- */
-finding_id?: (string | null)
-/**
- * Suggested next steps. Always emitted; position 0 is the discriminated
- * primary (see struct docs).
- */
-actions: IssueAction[]
-/**
- * Set by the audit pass when this finding is introduced relative to
- * the merge-base.
- */
-introduced?: (AuditIntroduced | null)
-/**
- * Gate severity of this finding after `rules` and `overrides[].rules`
- * resolve for its path. CI formats read it for the annotation, SARIF
- * and CodeClimate level. Absent in output from older versions. Not
- * part of the finding identity, baseline keys or fingerprints.
- */
-effective_severity?: (EffectiveSeverity | null)
-}
-/**
- * Wire-shape envelope for an [`UnusedDependencyOverride`] finding. Carries
- * a `remove-dependency-override` primary plus an `add-to-config`
- * `ignoreDependencyOverrides` suppress scoped to the target package and
- * declaration source.
- */
-export interface UnusedDependencyOverrideFinding {
-/**
- * The full original override key as written in the source (e.g.
- * `"react>react-dom"`, `"@types/react@<18"`). Preserved for round-trip
- * reporting so agents see the unmodified spelling.
- */
-raw_key: string
-/**
- * The target package the override rewrites (e.g. `"react-dom"` for
- * `"react>react-dom"`, `"@types/react"` for `"@types/react@<18"`).
- */
-target_package: string
-/**
- * Optional parent package (left side of `>`). `None` for bare-target keys.
- */
-parent_package?: (string | null)
-/**
- * Optional version selector on the target (e.g. `Some("<18")` for
- * `"@types/react@<18"`).
- */
-version_constraint?: (string | null)
-/**
- * The right-hand side of the entry: the version the package manager should force.
- */
-version_range: string
-source: DependencyOverrideSource
-/**
- * Path to the source file. `pnpm-workspace.yaml` or a `package.json`,
- * stored as an absolute filesystem path so `--changed-since` and
- * per-file `overrides.rules` can compare directly against the analyzer's
- * changed-set / per-path rule lookups. JSON serialization strips the
- * project root via `serde_path::serialize`, matching the
- * `UnresolvedCatalogReference` convention.
- */
-path: string
-/**
- * 1-based line number of the entry within the source file.
- */
-line: number
-/**
- * Soft hint reminding consumers to verify the override before removal.
- * Emitted on every unused-override finding (both bare-target and
- * parent-chain shapes) because projects without a readable lockfile still
- * use the conservative package-manifest fallback.
- */
-hint?: (string | null)
-/**
- * Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
- * `~<k>` suffix when several findings of one type share an identity.
- * Line and column are not inputs, so the id survives line shifts,
- * reformats and reorders. A rename of the file or the symbol gives a
- * new id. Absent in output from older versions.
- */
-finding_id?: (string | null)
-/**
- * Suggested next steps. Always emitted.
- */
-actions: IssueAction[]
-/**
- * Set by the audit pass when this finding is introduced relative to
- * the merge-base.
- */
-introduced?: (AuditIntroduced | null)
-/**
- * Gate severity of this finding after `rules` and `overrides[].rules`
- * resolve for its path. CI formats read it for the annotation, SARIF
- * and CodeClimate level. Absent in output from older versions. Not
- * part of the finding identity, baseline keys or fingerprints.
- */
-effective_severity?: (EffectiveSeverity | null)
-}
-/**
- * Wire-shape envelope for a [`MisconfiguredDependencyOverride`] finding.
- * Carries a `fix-dependency-override` primary plus the conditional
- * `add-to-config` `ignoreDependencyOverrides` suppress (skipped when both
- * `target_package` and `raw_key` are empty, since the rule matcher keys on
- * a non-empty package name).
- */
-export interface MisconfiguredDependencyOverrideFinding {
-/**
- * The full original override key as written in the source.
- */
-raw_key: string
-/**
- * Parsed target package name when the key was syntactically valid (the
- * `EmptyValue` reason path). `None` for `UnparsableKey` findings whose
- * key could not be parsed at all. Used by JSON `add-to-config` actions to
- * emit a paste-ready `ignoreDependencyOverrides` value that matches the
- * suppression matcher (which also keys on `target_package`); avoids the
- * pitfall where `raw_key` like `"react@<18"` would not match the rule
- * that targets package `"react"`.
- */
-target_package?: (string | null)
-/**
- * The right-hand side of the entry, exactly as written. Empty when the
- * value was missing.
- */
-raw_value: string
-reason: DependencyOverrideMisconfigReason
-source: DependencyOverrideSource
-/**
- * Path to the source file. Stored as an absolute filesystem path so
- * `--changed-since` and per-file `overrides.rules` can compare directly.
- * JSON serialization strips the project root via `serde_path::serialize`.
- */
-path: string
-/**
- * 1-based line number of the entry within the source file.
- */
-line: number
-/**
- * Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
- * `~<k>` suffix when several findings of one type share an identity.
- * Line and column are not inputs, so the id survives line shifts,
- * reformats and reorders. A rename of the file or the symbol gives a
- * new id. Absent in output from older versions.
- */
-finding_id?: (string | null)
-/**
- * Suggested next steps. Always emitted.
- */
-actions: IssueAction[]
-/**
- * Set by the audit pass when this finding is introduced relative to
- * the merge-base.
- */
-introduced?: (AuditIntroduced | null)
-/**
- * Gate severity of this finding after `rules` and `overrides[].rules`
- * resolve for its path. CI formats read it for the annotation, SARIF
- * and CodeClimate level. Absent in output from older versions. Not
- * part of the finding identity, baseline keys or fingerprints.
- */
-effective_severity?: (EffectiveSeverity | null)
-}
-/**
- * Wire-shape envelope for an [`InvalidClientExport`] finding. There is no safe
- * auto-fix: the export itself may be a legitimate client-component value
- * export that happens to collide with a Next.js server-only name, so removing
- * it could break the component. Actions are a manual `move-to-server-module`
- * fix (the real remediation) plus a line-level suppress.
- */
-export interface InvalidClientExportFinding {
-/**
- * File carrying the `"use client"` directive and the illegal export.
- */
-path: string
-/**
- * Name of the server-only / route-config export that is illegal in a
- * client file (e.g. `metadata`, `generateMetadata`, `revalidate`, `GET`).
- */
-export_name: string
-/**
- * The file-level directive that makes the export illegal. Always
- * `"use client"` today; carried so the message can name it verbatim.
- */
-directive: string
-/**
- * 1-based line number of the export.
- */
-line: number
-/**
- * 0-based byte column offset of the export.
- */
-col: number
-/**
- * Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
- * `~<k>` suffix when several findings of one type share an identity.
- * Line and column are not inputs, so the id survives line shifts,
- * reformats and reorders. A rename of the file or the symbol gives a
- * new id. Absent in output from older versions.
- */
-finding_id?: (string | null)
-/**
- * Suggested next steps. Always emitted (possibly empty for
- * forward-compat).
- */
-actions: IssueAction[]
-/**
- * Set by the audit pass when this finding is introduced relative to
- * the merge-base.
- */
-introduced?: (AuditIntroduced | null)
-/**
- * Gate severity of this finding after `rules` and `overrides[].rules`
- * resolve for its path. CI formats read it for the annotation, SARIF
- * and CodeClimate level. Absent in output from older versions. Not
- * part of the finding identity, baseline keys or fingerprints.
- */
-effective_severity?: (EffectiveSeverity | null)
-}
-/**
- * Wire-shape envelope for a [`MixedClientServerBarrel`] finding. There is no
- * safe auto-fix: splitting a barrel into separate client and server modules is
- * a human decision (the barrel may intentionally aggregate both surfaces).
- * Actions are a manual `split-mixed-barrel` fix (the real remediation) plus a
- * line-level suppress.
- */
-export interface MixedClientServerBarrelFinding {
-/**
- * The barrel file re-exporting both a client and a server-only origin.
- */
-path: string
-/**
- * The `"use client"` origin's relative path or specifier as written in the
- * barrel's offending re-export.
- */
-client_origin: string
-/**
- * The server-only origin's relative path or specifier as written in the
- * barrel's offending re-export.
- */
-server_origin: string
-/**
- * 1-based line number of the barrel's first offending re-export.
- */
-line: number
-/**
- * 0-based byte column offset of the barrel's first offending re-export.
- */
-col: number
-/**
- * Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
- * `~<k>` suffix when several findings of one type share an identity.
- * Line and column are not inputs, so the id survives line shifts,
- * reformats and reorders. A rename of the file or the symbol gives a
- * new id. Absent in output from older versions.
- */
-finding_id?: (string | null)
-/**
- * Suggested next steps. Always emitted (possibly empty for
- * forward-compat).
- */
-actions: IssueAction[]
-/**
- * Set by the audit pass when this finding is introduced relative to
- * the merge-base.
- */
-introduced?: (AuditIntroduced | null)
-/**
- * Gate severity of this finding after `rules` and `overrides[].rules`
- * resolve for its path. CI formats read it for the annotation, SARIF
- * and CodeClimate level. Absent in output from older versions. Not
- * part of the finding identity, baseline keys or fingerprints.
- */
-effective_severity?: (EffectiveSeverity | null)
-}
-/**
- * Wire-shape envelope for a [`MisplacedDirective`] finding. There is no safe
- * auto-fix: moving a directive to the leading prologue is a small but
- * judgement-bearing edit (the author may have intended the file to be a
- * server module after all). Actions are a manual `hoist-directive` fix (the
- * real remediation) plus a line-level suppress.
- */
-export interface MisplacedDirectiveFinding {
-/**
- * The file carrying the misplaced directive.
- */
-path: string
-/**
- * The directive string as written, either `"use client"` or
- * `"use server"` (without the surrounding quotes).
- */
-directive: string
-/**
- * 1-based line number of the misplaced directive statement.
- */
-line: number
-/**
- * 0-based byte column offset of the misplaced directive statement.
- */
-col: number
-/**
- * Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
- * `~<k>` suffix when several findings of one type share an identity.
- * Line and column are not inputs, so the id survives line shifts,
- * reformats and reorders. A rename of the file or the symbol gives a
- * new id. Absent in output from older versions.
- */
-finding_id?: (string | null)
-/**
- * Suggested next steps. Always emitted (possibly empty for
- * forward-compat).
- */
-actions: IssueAction[]
-/**
- * Set by the audit pass when this finding is introduced relative to
- * the merge-base.
- */
-introduced?: (AuditIntroduced | null)
-/**
- * Gate severity of this finding after `rules` and `overrides[].rules`
- * resolve for its path. CI formats read it for the annotation, SARIF
- * and CodeClimate level. Absent in output from older versions. Not
- * part of the finding identity, baseline keys or fingerprints.
- */
-effective_severity?: (EffectiveSeverity | null)
-}
-/**
- * Wire-shape envelope for an [`UnprovidedInject`] finding. There is no safe
- * auto-fix: the fix is binary but judgement-bearing (add a `provide` for the
- * key, or delete the dead inject). Actions are manual remediation guidance
- * plus a line-level suppress.
- */
-export interface UnprovidedInjectFinding {
-/**
- * The file carrying the orphan inject / getContext call.
- */
-path: string
-/**
- * The injected key identifier as written at the call site.
- */
-key_name: string
-/**
- * Which framework's DI API this came from: `"vue"` or `"svelte"`.
- */
-framework: string
-/**
- * 1-based line number of the inject / getContext call.
- */
-line: number
-/**
- * 0-based byte column offset of the inject / getContext call.
- */
-col: number
-/**
- * Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
- * `~<k>` suffix when several findings of one type share an identity.
- * Line and column are not inputs, so the id survives line shifts,
- * reformats and reorders. A rename of the file or the symbol gives a
- * new id. Absent in output from older versions.
- */
-finding_id?: (string | null)
-/**
- * Suggested next steps. Always emitted (possibly empty for
- * forward-compat).
- */
-actions: IssueAction[]
-/**
- * Set by the audit pass when this finding is introduced relative to
- * the merge-base.
- */
-introduced?: (AuditIntroduced | null)
-/**
- * Gate severity of this finding after `rules` and `overrides[].rules`
- * resolve for its path. CI formats read it for the annotation, SARIF
- * and CodeClimate level. Absent in output from older versions. Not
- * part of the finding identity, baseline keys or fingerprints.
- */
-effective_severity?: (EffectiveSeverity | null)
-}
-/**
- * Wire-shape envelope for an [`UnrenderedComponent`] finding. There is no safe
- * auto-fix: the fix is binary but judgement-bearing (render the component
- * somewhere, or delete the dead component). Actions are manual remediation
- * guidance plus a line-level suppress.
- */
-export interface UnrenderedComponentFinding {
-/**
- * The component file that is reachable but rendered nowhere.
- */
-path: string
-/**
- * The component name. For `"vue"` / `"svelte"` / `"astro"` this is the SFC
- * file stem (PascalCase); for `"angular"` it is the component class name; for
- * `"lit"` it is the registered custom-element TAG (e.g. `x-foo`), not a file
- * stem. Use `path` to anchor the file across all frameworks.
- */
-component_name: string
-/**
- * Which framework this component belongs to: `"vue"`, `"svelte"`, `"astro"`,
- * `"angular"`, or `"lit"`.
- */
-framework: string
-/**
- * A barrel/file that re-exports this component, kept for the remediation
- * trace ("reachable via X, rendered nowhere"). Absolute in memory,
- * serialized workspace-relative (like `path`); `None` when not determinable.
- */
-reachable_via?: (string | null)
-/**
- * 1-based line number of the component (the file head; SFCs have no explicit
- * default-export statement).
- */
-line: number
-/**
- * 0-based byte column offset.
- */
-col: number
-/**
- * Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
- * `~<k>` suffix when several findings of one type share an identity.
- * Line and column are not inputs, so the id survives line shifts,
- * reformats and reorders. A rename of the file or the symbol gives a
- * new id. Absent in output from older versions.
- */
-finding_id?: (string | null)
-/**
- * Suggested next steps. Always emitted (possibly empty for
- * forward-compat).
- */
-actions: IssueAction[]
-/**
- * Set by the audit pass when this finding is introduced relative to
- * the merge-base.
- */
-introduced?: (AuditIntroduced | null)
-/**
- * Gate severity of this finding after `rules` and `overrides[].rules`
- * resolve for its path. CI formats read it for the annotation, SARIF
- * and CodeClimate level. Absent in output from older versions. Not
- * part of the finding identity, baseline keys or fingerprints.
- */
-effective_severity?: (EffectiveSeverity | null)
-}
-/**
- * Wire-shape envelope for a [`RouteCollision`] finding. A route collision is a
- * guaranteed `next build` failure, so the primary action is manual guidance
- * (move or merge one of the colliding files), NOT a suppress: suppressing a
- * build error never makes the build pass. A file-level suppress is offered as
- * an escape hatch only.
- */
-export interface RouteCollisionFinding {
-/**
- * This colliding route file (a `page` or `route` leaf).
- */
-path: string
-/**
- * The URL pathname this file resolves to within its app-root, after
- * stripping route groups `(x)` and parallel-slot `@slot` prefixes (e.g.
- * `/about`, `/api/health`, `/blog/:slug`).
- */
-url: string
-/**
- * The other route files that resolve to the same URL within the same
- * app-root. Path-sorted for stable output / fingerprints.
- */
-conflicting_paths: string[]
-/**
- * 1-based line number (file-level finding, always 1).
- */
-line: number
-/**
- * 0-based byte column offset (file-level finding, always 0).
- */
-col: number
-/**
- * Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
- * `~<k>` suffix when several findings of one type share an identity.
- * Line and column are not inputs, so the id survives line shifts,
- * reformats and reorders. A rename of the file or the symbol gives a
- * new id. Absent in output from older versions.
- */
-finding_id?: (string | null)
-/**
- * Suggested next steps. Always emitted (possibly empty for
- * forward-compat).
- */
-actions: IssueAction[]
-/**
- * Set by the audit pass when this finding is introduced relative to
- * the merge-base.
- */
-introduced?: (AuditIntroduced | null)
-/**
- * Gate severity of this finding after `rules` and `overrides[].rules`
- * resolve for its path. CI formats read it for the annotation, SARIF
- * and CodeClimate level. Absent in output from older versions. Not
- * part of the finding identity, baseline keys or fingerprints.
- */
-effective_severity?: (EffectiveSeverity | null)
-}
-/**
- * Wire-shape envelope for a [`DynamicSegmentNameConflict`] finding. The
- * conflict is a Next.js dev / runtime error (`next build` does NOT catch it),
- * so the primary action is manual guidance (rename the dynamic segments to a
- * single consistent slug name), with a file-level suppress as escape hatch.
- */
-export interface DynamicSegmentNameConflictFinding {
-/**
- * This route file living under one of the conflicting dynamic segments.
- */
-path: string
-/**
- * The tree position (parent URL after group/slot normalization) where the
- * dynamic segments conflict, e.g. `/shop` for `/shop/[id]` vs
- * `/shop/[slug]`. The app-root prefix is stripped.
- */
-position: string
-/**
- * The distinct conflicting dynamic-segment spellings at this position, as
- * written (e.g. `["[id]", "[slug]"]`). Sorted for stable output.
- */
-conflicting_segments: string[]
-/**
- * The other route files at the same position under a conflicting dynamic
- * segment. Path-sorted for stable output / fingerprints.
- */
-conflicting_paths: string[]
-/**
- * 1-based line number (file-level finding, always 1).
- */
-line: number
-/**
- * 0-based byte column offset (file-level finding, always 0).
- */
-col: number
-/**
- * Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
- * `~<k>` suffix when several findings of one type share an identity.
- * Line and column are not inputs, so the id survives line shifts,
- * reformats and reorders. A rename of the file or the symbol gives a
- * new id. Absent in output from older versions.
- */
-finding_id?: (string | null)
-/**
- * Suggested next steps. Always emitted (possibly empty for
- * forward-compat).
- */
-actions: IssueAction[]
-/**
- * Set by the audit pass when this finding is introduced relative to
- * the merge-base.
- */
-introduced?: (AuditIntroduced | null)
-/**
- * Gate severity of this finding after `rules` and `overrides[].rules`
- * resolve for its path. CI formats read it for the annotation, SARIF
- * and CodeClimate level. Absent in output from older versions. Not
- * part of the finding identity, baseline keys or fingerprints.
- */
-effective_severity?: (EffectiveSeverity | null)
-}
-/**
- * Wire-shape envelope for an [`UnusedComponentProp`] finding. There is no safe
- * auto-fix: removing a declared prop is judgement-bearing (the prop may be part
- * of a deliberately-stable public component API). Actions are manual
- * remediation guidance plus a line-level suppress at the prop declaration.
- */
-export interface UnusedComponentPropFinding {
-/**
- * The component file declaring the unused prop.
- */
-path: string
-/**
- * The component name.
- */
-component_name: string
-/**
- * The declared prop name that is never referenced.
- */
-prop_name: string
-/**
- * 1-based line number of the prop declaration.
- */
-line: number
-/**
- * 0-based byte column offset of the prop declaration.
- */
-col: number
-/**
- * Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
- * `~<k>` suffix when several findings of one type share an identity.
- * Line and column are not inputs, so the id survives line shifts,
- * reformats and reorders. A rename of the file or the symbol gives a
- * new id. Absent in output from older versions.
- */
-finding_id?: (string | null)
-/**
- * Suggested next steps. Always emitted (possibly empty for
- * forward-compat).
- */
-actions: IssueAction[]
-/**
- * Set by the audit pass when this finding is introduced relative to
- * the merge-base.
- */
-introduced?: (AuditIntroduced | null)
-/**
- * Gate severity of this finding after `rules` and `overrides[].rules`
- * resolve for its path. CI formats read it for the annotation, SARIF
- * and CodeClimate level. Absent in output from older versions. Not
- * part of the finding identity, baseline keys or fingerprints.
- */
-effective_severity?: (EffectiveSeverity | null)
-}
-/**
- * Wire-shape envelope for an [`AbsentComponentProp`] finding. There is no safe
- * auto-fix: removing a declared prop is judgement-bearing (the prop may be part
- * of a deliberately-stable public component API). Actions are manual
- * remediation guidance plus a line-level suppress at the prop declaration.
- */
-export interface AbsentComponentPropFinding {
-/**
- * Source path of the input declaration.
- */
-path: string
-/**
- * Semantic declaration name, or SFC filename stem.
- */
-component_name: string
-/**
- * Public framework token.
- */
-framework: string
-/**
- * Public optional input name.
- */
-prop_name: string
-/**
- * 1-based declaration line.
- */
-line: number
-/**
- * 0-based declaration byte column.
- */
-col: number
-/**
- * Whether omission has a declared default.
- */
-has_default: boolean
-/**
- * Every inspected reachable caller, deterministically ordered.
- */
-inspected_call_sites: ComponentPropCallSite[]
-/**
- * Manual-review meaning and limits of static evidence.
- */
-explanation: string
-/**
- * Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
- * `~<k>` suffix when several findings of one type share an identity.
- * Line and column are not inputs, so the id survives line shifts,
- * reformats and reorders. A rename of the file or the symbol gives a
- * new id. Absent in output from older versions.
- */
-finding_id?: (string | null)
-/**
- * Suggested next steps. Always emitted (possibly empty for
- * forward-compat).
- */
-actions: IssueAction[]
-/**
- * Set by the audit pass when this finding is introduced relative to
- * the merge-base.
- */
-introduced?: (AuditIntroduced | null)
-/**
- * Gate severity of this finding after `rules` and `overrides[].rules`
- * resolve for its path. CI formats read it for the annotation, SARIF
- * and CodeClimate level. Absent in output from older versions. Not
- * part of the finding identity, baseline keys or fingerprints.
- */
-effective_severity?: (EffectiveSeverity | null)
-}
-/**
- * One inspected reachable component invocation.
- */
-export interface ComponentPropCallSite {
-/**
- * Caller source path.
- */
-path: string
-/**
- * 1-based opening-tag line.
- */
-line: number
-/**
- * 0-based original-source byte column.
- */
-col: number
-}
-/**
- * Wire-shape envelope for a [`ConstantParameter`] finding. No action is
- * auto-fixable: a change of the function and each call is a refactor that
- * needs the tests, and a default that differs from the constant can change
- * behavior.
- */
-export interface ConstantParameterFinding {
-/**
- * Source path of the function.
- */
-path: string
-/**
- * The module-scope binding name of the function. For a method of an
- * exported class, which only type-aware mode reports, `Class.method`.
- */
-function_name: string
-/**
- * The parameter name. For an option key, the local binding of the key
- * in the object pattern: `abort` for `{ signal: abort }`.
- */
-parameter_name: string
-/**
- * 0-based index of the parameter. A TypeScript `this` parameter does
- * not count.
- */
-parameter_index: number
-/**
- * The property key, when the finding is about one key of an
- * object-pattern parameter: `retries` in `{ retries = 3 }`. Absent for
- * a plain parameter.
- */
-option_key?: (string | null)
-/**
- * 1-based line of the parameter, or of the key binding.
- */
-line: number
-/**
- * 0-based byte column of the parameter, or of the key binding.
- */
-col: number
-reason: ConstantParameterReason
-/**
- * The evidence that the finding needs beyond the syntactic call facts.
- * Absent for a finding that the call facts prove alone.
- */
-evidence?: (ConstantParameterEvidence | null)
-/**
- * The value that each call passes. Present if and only if `reason` is
- * `identical-argument`.
- */
-value?: (ConstantParameterValue | null)
-/**
- * `true` when the parameter has the TypeScript `?` marker.
- */
-optional: boolean
-/**
- * `true` when the parameter, or the option key, has a default value.
- */
-has_default: boolean
-/**
- * The count of conditional tests in the function whose test is the
- * parameter, `!parameter` or `!!parameter`: the test of an `if`, a
- * `?:`, a `while`, a `do` or a `for`. Nested functions count. A
- * comparison such as `parameter === true` and an operand of `&&` or
- * `||` do not count.
- */
-condition_reads: number
-/**
- * The count of calls that the rule read for this parameter. A
- * recursive call that passes the parameter on unchanged does not count.
- */
-call_site_count: number
-/**
- * The first calls in source order, at most 20. The list is never longer
- * than `call_site_count`.
- */
-inspected_call_sites: ConstantParameterCallSite[]
-/**
- * What the finding means and what static analysis does not prove.
- */
-explanation: string
-/**
- * Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
- * `~<k>` suffix when several findings of one type share an identity.
- * Line and column are not inputs, so the id survives line shifts,
- * reformats and reorders. A rename of the file, the function or the
- * parameter gives a new id. Absent in output from older versions.
- */
-finding_id?: (string | null)
-/**
- * Suggested next steps. Always emitted.
- */
-actions: IssueAction[]
-/**
- * Set by the audit pass when this finding is introduced relative to
- * the merge-base.
- */
-introduced?: (AuditIntroduced | null)
-/**
- * Gate severity of this finding after `rules` and `overrides[].rules`
- * resolve for its path. Not part of the finding identity, baseline keys
- * or fingerprints.
- */
-effective_severity?: (EffectiveSeverity | null)
-}
-/**
- * The value that each call passes: a literal, or an immutable binding.
- */
-export interface ConstantParameterValue {
-kind: ConstantParameterValueKind
-/**
- * The value as text. A number uses the JavaScript `String(n)` form,
- * except that negative zero is `-0`. A string is the raw value with no
- * quotes. `null`, `undefined`, `true` and `false` are the keyword. A
- * binding is its name.
- */
-text: string
-}
-/**
- * One inspected call of the reported function.
- */
-export interface ConstantParameterCallSite {
-/**
- * Caller source path.
- */
-path: string
-/**
- * 1-based line of the call.
- */
-line: number
-/**
- * 0-based byte column of the call.
- */
-col: number
-}
-/**
- * Wire-shape envelope for an [`UnusedComponentEmit`] finding. There is no safe
- * auto-fix: removing a declared emit is judgement-bearing (the event may be
- * part of a deliberately-stable public component API). Actions are manual
- * remediation guidance plus a line-level suppress at the emit declaration.
- */
-export interface UnusedComponentEmitFinding {
-/**
- * The `.vue` SFC declaring the unused emit.
- */
-path: string
-/**
- * The component name (the `.vue` file stem).
- */
-component_name: string
-/**
- * The declared emit event name that is never emitted.
- */
-emit_name: string
-/**
- * 1-based line number of the emit declaration.
- */
-line: number
-/**
- * 0-based byte column offset of the emit declaration.
- */
-col: number
-/**
- * Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
- * `~<k>` suffix when several findings of one type share an identity.
- * Line and column are not inputs, so the id survives line shifts,
- * reformats and reorders. A rename of the file or the symbol gives a
- * new id. Absent in output from older versions.
- */
-finding_id?: (string | null)
-/**
- * Suggested next steps. Always emitted (possibly empty for
- * forward-compat).
- */
-actions: IssueAction[]
-/**
- * Set by the audit pass when this finding is introduced relative to
- * the merge-base.
- */
-introduced?: (AuditIntroduced | null)
-/**
- * Gate severity of this finding after `rules` and `overrides[].rules`
- * resolve for its path. CI formats read it for the annotation, SARIF
- * and CodeClimate level. Absent in output from older versions. Not
- * part of the finding identity, baseline keys or fingerprints.
- */
-effective_severity?: (EffectiveSeverity | null)
-}
-/**
- * Wire-shape envelope for an [`UnusedComponentInput`] finding. There is no safe
- * auto-fix: removing a declared input is judgement-bearing (the input may be
- * part of a deliberately-stable public component API). The only action is a
- * line-level suppress at the input declaration.
- */
-export interface UnusedComponentInputFinding {
-/**
- * The Angular component/directive `.ts` file declaring the unused input.
- */
-path: string
-/**
- * The component name (the `.ts` file stem).
- */
-component_name: string
-/**
- * The declared input name that is never read.
- */
-input_name: string
-/**
- * 1-based line number of the input declaration.
- */
-line: number
-/**
- * 0-based byte column offset of the input declaration.
- */
-col: number
-/**
- * Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
- * `~<k>` suffix when several findings of one type share an identity.
- * Line and column are not inputs, so the id survives line shifts,
- * reformats and reorders. A rename of the file or the symbol gives a
- * new id. Absent in output from older versions.
- */
-finding_id?: (string | null)
-/**
- * Suggested next steps. Always emitted (possibly empty for
- * forward-compat).
- */
-actions: IssueAction[]
-/**
- * Set by the audit pass when this finding is introduced relative to
- * the merge-base.
- */
-introduced?: (AuditIntroduced | null)
-/**
- * Gate severity of this finding after `rules` and `overrides[].rules`
- * resolve for its path. CI formats read it for the annotation, SARIF
- * and CodeClimate level. Absent in output from older versions. Not
- * part of the finding identity, baseline keys or fingerprints.
- */
-effective_severity?: (EffectiveSeverity | null)
-}
-/**
- * Wire-shape envelope for an [`UnusedComponentOutput`] finding. There is no safe
- * auto-fix: removing a declared output is judgement-bearing (the event may be
- * part of a deliberately-stable public component API). The only action is a
- * line-level suppress at the output declaration.
- */
-export interface UnusedComponentOutputFinding {
-/**
- * The Angular component/directive `.ts` file declaring the unused output.
- */
-path: string
-/**
- * The component name (the `.ts` file stem).
- */
-component_name: string
-/**
- * The declared output name that is never emitted.
- */
-output_name: string
-/**
- * 1-based line number of the output declaration.
- */
-line: number
-/**
- * 0-based byte column offset of the output declaration.
- */
-col: number
-/**
- * Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
- * `~<k>` suffix when several findings of one type share an identity.
- * Line and column are not inputs, so the id survives line shifts,
- * reformats and reorders. A rename of the file or the symbol gives a
- * new id. Absent in output from older versions.
- */
-finding_id?: (string | null)
-/**
- * Suggested next steps. Always emitted (possibly empty for
- * forward-compat).
- */
-actions: IssueAction[]
-/**
- * Set by the audit pass when this finding is introduced relative to
- * the merge-base.
- */
-introduced?: (AuditIntroduced | null)
-/**
- * Gate severity of this finding after `rules` and `overrides[].rules`
- * resolve for its path. CI formats read it for the annotation, SARIF
- * and CodeClimate level. Absent in output from older versions. Not
- * part of the finding identity, baseline keys or fingerprints.
- */
-effective_severity?: (EffectiveSeverity | null)
-}
-/**
- * Wire-shape envelope for an [`UnusedSvelteEvent`] finding. There is no safe
- * auto-fix: removing a dispatched event is judgement-bearing (the event may be
- * part of a deliberately-stable public component API, or a listener may be
- * added later). Actions are manual remediation guidance plus a line-level
- * suppress at the `dispatch` call.
- */
-export interface UnusedSvelteEventFinding {
-/**
- * The `.svelte` component dispatching the unlistened event.
- */
-path: string
-/**
- * The component name (the `.svelte` file stem).
- */
-component_name: string
-/**
- * The dispatched event name that is listened to nowhere.
- */
-event_name: string
-/**
- * 1-based line number of the `dispatch('<name>')` call.
- */
-line: number
-/**
- * 0-based byte column offset of the `dispatch('<name>')` call.
- */
-col: number
-/**
- * Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
- * `~<k>` suffix when several findings of one type share an identity.
- * Line and column are not inputs, so the id survives line shifts,
- * reformats and reorders. A rename of the file or the symbol gives a
- * new id. Absent in output from older versions.
- */
-finding_id?: (string | null)
-/**
- * Suggested next steps. Always emitted (possibly empty for
- * forward-compat).
- */
-actions: IssueAction[]
-/**
- * Set by the audit pass when this finding is introduced relative to
- * the merge-base.
- */
-introduced?: (AuditIntroduced | null)
-/**
- * Gate severity of this finding after `rules` and `overrides[].rules`
- * resolve for its path. CI formats read it for the annotation, SARIF
- * and CodeClimate level. Absent in output from older versions. Not
- * part of the finding identity, baseline keys or fingerprints.
- */
-effective_severity?: (EffectiveSeverity | null)
-}
-/**
- * Wire-shape envelope for an [`UnusedEffectLayer`] finding. There is no safe auto-fix: a test or a script outside the project graph can still use the layer. Actions are manual
- * remediation guidance plus a line-level suppress.
- */
-export interface UnusedEffectLayerFinding {
-/**
- * The module that defines the layer.
- */
-path: string
-/**
- * `FooLive`, or `FooService.layer` for a static member.
- */
-name: string
-kind: EffectLayerKind
-/**
- * 1-based line number of the layer name.
- */
-line: number
-/**
- * 0-based byte column offset of the layer name.
- */
-col: number
-/**
- * The unused layers that compose this layer, sorted by name.
- */
-dead_consumers: string[]
-/**
- * Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
- * `~<k>` suffix when several findings of one type share an identity.
- * Line and column are not inputs, so the id survives line shifts,
- * reformats and reorders. A rename of the file or the symbol gives a
- * new id. Absent in output from older versions.
- */
-finding_id?: (string | null)
-/**
- * Suggested next steps. Always emitted (possibly empty for
- * forward-compat).
- */
-actions: IssueAction[]
-/**
- * Set by the audit pass when this finding is introduced relative to
- * the merge-base.
- */
-introduced?: (AuditIntroduced | null)
-/**
- * Gate severity of this finding after `rules` and `overrides[].rules`
- * resolve for its path. CI formats read it for the annotation, SARIF
- * and CodeClimate level. Absent in output from older versions. Not
- * part of the finding identity, baseline keys or fingerprints.
- */
-effective_severity?: (EffectiveSeverity | null)
-}
-/**
- * Wire-shape envelope for an [`UnusedTaggedError`] finding. There is no safe auto-fix: the error can be part of a public API contract. Actions are manual
- * remediation guidance plus a line-level suppress.
- */
-export interface UnusedTaggedErrorFinding {
-/**
- * The module that declares the class.
- */
-path: string
-/**
- * The class name.
- */
-name: string
-/**
- * The `_tag` value of the class.
- */
-tag: string
-/**
- * 1-based line number of the class name.
- */
-line: number
-/**
- * 0-based byte column offset of the class name.
- */
-col: number
-/**
- * The `catchTag` / `catchTags` handlers that name the tag.
- */
-catch_sites: EffectCatchSite[]
-/**
- * Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
- * `~<k>` suffix when several findings of one type share an identity.
- * Line and column are not inputs, so the id survives line shifts,
- * reformats and reorders. A rename of the file or the symbol gives a
- * new id. Absent in output from older versions.
- */
-finding_id?: (string | null)
-/**
- * Suggested next steps. Always emitted (possibly empty for
- * forward-compat).
- */
-actions: IssueAction[]
-/**
- * Set by the audit pass when this finding is introduced relative to
- * the merge-base.
- */
-introduced?: (AuditIntroduced | null)
-/**
- * Gate severity of this finding after `rules` and `overrides[].rules`
- * resolve for its path. CI formats read it for the annotation, SARIF
- * and CodeClimate level. Absent in output from older versions. Not
- * part of the finding identity, baseline keys or fingerprints.
- */
-effective_severity?: (EffectiveSeverity | null)
-}
-/**
- * A source location of a `catchTag` or `catchTags` handler.
- */
-export interface EffectCatchSite {
-/**
- * The module that contains the handler.
- */
-path: string
-/**
- * 1-based line number of the handled tag.
- */
-line: number
-/**
- * 0-based byte column offset of the handled tag.
- */
-col: number
-}
-/**
- * Wire-shape envelope for an [`UnproducedCatchTag`] finding. There is no safe auto-fix: the handler can guard against a future producer. Actions are manual
- * remediation guidance plus a line-level suppress.
- */
-export interface UnproducedCatchTagFinding {
-/**
- * The module that contains the handler.
- */
-path: string
-/**
- * The handled tag.
- */
-tag: string
-/**
- * 1-based line number of the handled tag.
- */
-line: number
-/**
- * 0-based byte column offset of the handled tag.
- */
-col: number
-/**
- * The project classes that declare the tag, sorted by name.
- */
-candidate_classes: string[]
-/**
- * Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
- * `~<k>` suffix when several findings of one type share an identity.
- * Line and column are not inputs, so the id survives line shifts,
- * reformats and reorders. A rename of the file or the symbol gives a
- * new id. Absent in output from older versions.
- */
-finding_id?: (string | null)
-/**
- * Suggested next steps. Always emitted (possibly empty for
- * forward-compat).
- */
-actions: IssueAction[]
-/**
- * Set by the audit pass when this finding is introduced relative to
- * the merge-base.
- */
-introduced?: (AuditIntroduced | null)
-/**
- * Gate severity of this finding after `rules` and `overrides[].rules`
- * resolve for its path. CI formats read it for the annotation, SARIF
- * and CodeClimate level. Absent in output from older versions. Not
- * part of the finding identity, baseline keys or fingerprints.
- */
-effective_severity?: (EffectiveSeverity | null)
-}
-/**
- * Wire-shape envelope for an [`UnusedServerAction`] finding. There is no safe
- * auto-fix: the fix is binary but judgement-bearing (wire the action up to a
- * consumer, or delete it). Actions are manual remediation guidance plus a
- * line-level suppress.
- */
-export interface UnusedServerActionFinding {
-/**
- * The `"use server"` file that exports the unreferenced action.
- */
-path: string
-/**
- * The exported action name as written, or `"default"` for a default export.
- */
-action_name: string
-/**
- * 1-based line number of the export.
- */
-line: number
-/**
- * 0-based byte column offset of the export.
- */
-col: number
-/**
- * Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
- * `~<k>` suffix when several findings of one type share an identity.
- * Line and column are not inputs, so the id survives line shifts,
- * reformats and reorders. A rename of the file or the symbol gives a
- * new id. Absent in output from older versions.
- */
-finding_id?: (string | null)
-/**
- * Suggested next steps. Always emitted (possibly empty for
- * forward-compat).
- */
-actions: IssueAction[]
-/**
- * Set by the audit pass when this finding is introduced relative to
- * the merge-base.
- */
-introduced?: (AuditIntroduced | null)
-/**
- * Gate severity of this finding after `rules` and `overrides[].rules`
- * resolve for its path. CI formats read it for the annotation, SARIF
- * and CodeClimate level. Absent in output from older versions. Not
- * part of the finding identity, baseline keys or fingerprints.
- */
-effective_severity?: (EffectiveSeverity | null)
-}
-/**
- * Wire-shape envelope for an [`UnusedLoadDataKey`] finding. There is no safe
- * auto-fix: a `load()` fetch can have side effects, so deleting the key is a
- * human call. Actions are manual remediation guidance plus a line-level
- * suppress.
- */
-export interface UnusedLoadDataKeyFinding {
-/**
- * The producer `+page.{ts,server.ts,js,server.js}` file declaring the key.
- */
-path: string
-/**
- * The returned-object key name read by no consumer.
- */
-key_name: string
-/**
- * 1-based line number of the key in the return object.
- */
-line: number
-/**
- * 0-based byte column offset of the key.
- */
-col: number
-/**
- * The route directory relative to the project root (`src/routes/blog`), for
- * agent remediation and per-route trend aggregation. `None` when not
- * determinable.
- */
-route_dir?: (string | null)
-/**
- * Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
- * `~<k>` suffix when several findings of one type share an identity.
- * Line and column are not inputs, so the id survives line shifts,
- * reformats and reorders. A rename of the file or the symbol gives a
- * new id. Absent in output from older versions.
- */
-finding_id?: (string | null)
-/**
- * Suggested next steps. Always emitted (possibly empty for
- * forward-compat).
- */
-actions: IssueAction[]
-/**
- * Set by the audit pass when this finding is introduced relative to
- * the merge-base.
- */
-introduced?: (AuditIntroduced | null)
-/**
- * Gate severity of this finding after `rules` and `overrides[].rules`
- * resolve for its path. CI formats read it for the annotation, SARIF
- * and CodeClimate level. Absent in output from older versions. Not
- * part of the finding identity, baseline keys or fingerprints.
- */
-effective_severity?: (EffectiveSeverity | null)
-}
-/**
- * Wire-shape envelope for a [`PropDrillingChain`] finding. There is no safe
- * auto-fix: collapsing a drilling chain (colocate the consumer, lift to a
- * context, or compose the component) is a design decision. The only action is a
- * line-level suppress at the source hop's prop declaration. The rule defaults
- * to `off` (opt-in health signal), so this finding is dormant by default.
- */
-export interface PropDrillingChainFinding {
-/**
- * The drilled prop name as declared at the chain source.
- */
-prop: string
-/**
- * The chain depth = the number of components the prop is forwarded through
- * (source + intermediates + consumer = `hops.len()`). Always `>= N`.
- */
-depth: number
-/**
- * The ordered hop trail from source to consumer. The first hop owns the
- * prop, the middle hops are pass-throughs, the last hop consumes it. The
- * finding anchor is the first hop (`path` / `line` for suppression + CI).
- */
-hops: PropDrillHop[]
-/**
- * Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
- * `~<k>` suffix when several findings of one type share an identity.
- * Line and column are not inputs, so the id survives line shifts,
- * reformats and reorders. A rename of the file or the symbol gives a
- * new id. Absent in output from older versions.
- */
-finding_id?: (string | null)
-/**
- * Suggested next steps. Always emitted (possibly empty for
- * forward-compat).
- */
-actions: IssueAction[]
-/**
- * Set by the audit pass when this finding is introduced relative to
- * the merge-base.
- */
-introduced?: (AuditIntroduced | null)
-/**
- * Rule severity after resolving overrides for the source hop. An explicit
- * `error` enforces the chain; `warn` stays advisory under strict flags.
- * Saved reports use this value for CI levels. Absent in older output.
- * Not part of finding identity, baseline keys or fingerprints.
- */
-effective_severity?: (EffectiveSeverity | null)
-}
-/**
- * One hop in a prop-drilling chain: a component that received the prop and
- * passed it along (or, at the chain ends, the source that owns it and the
- * consumer that substantively reads it).
- */
-export interface PropDrillHop {
-/**
- * The file containing this hop's component.
- */
-file: string
-/**
- * 1-based line of the component definition (or the prop declaration at the
- * source hop). Anchors a jump-to-source for the agent.
- */
-line: number
-/**
- * The component name at this hop.
- */
-component: string
-}
-/**
- * Wire-shape envelope for a [`ThinWrapper`] finding. There is no safe
- * auto-fix: inlining a thin wrapper at its call sites (or deleting it) is a
- * design decision. The only action is a line-level suppress at the wrapper's
- * definition. The rule defaults to `off` (opt-in health signal), so this
- * finding is dormant by default.
- */
-export interface ThinWrapperFinding {
-/**
- * The file containing the wrapper component.
- */
-file: string
-/**
- * 1-based line of the wrapper component definition (the finding anchor for
- * jump-to-source and line-level suppression).
- */
-line: number
-/**
- * The wrapper component name.
- */
-component: string
-/**
- * The single child component the wrapper forwards its props to (as written
- * at the render site).
- */
-child_component: string
-/**
- * Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
- * `~<k>` suffix when several findings of one type share an identity.
- * Line and column are not inputs, so the id survives line shifts,
- * reformats and reorders. A rename of the file or the symbol gives a
- * new id. Absent in output from older versions.
- */
-finding_id?: (string | null)
-/**
- * Suggested next steps. Always emitted (possibly empty for
- * forward-compat).
- */
-actions: IssueAction[]
-/**
- * Set by the audit pass when this finding is introduced relative to
- * the merge-base.
- */
-introduced?: (AuditIntroduced | null)
-/**
- * Rule severity of this finding. Explicit errors enforce analysis gates;
- * warnings stay advisory, including under strict flags. Saved reports
- * retain this value for CI levels without the original config. Absent
- * in output from older versions. Not part of finding identity, baseline
- * keys or fingerprints.
- */
-effective_severity?: (EffectiveSeverity | null)
-}
-/**
- * Wire-shape envelope for a [`DuplicatePropShape`] finding. There is no safe
- * auto-fix: extracting a shared `Props` type or a base component for a group of
- * same-shaped components is a design decision. The actions are manual guidance
- * (extract the shared shape) plus a line-level suppress at the component
- * definition and a file-level suppress escape hatch (mirroring the
- * route-collision multi-file model). The rule defaults to `off` (opt-in health
- * signal), so this finding is dormant by default.
- */
-export interface DuplicatePropShapeFinding {
-/**
- * The file containing this component.
- */
-file: string
-/**
- * 1-based line of this component definition (the finding anchor for
- * jump-to-source and line-level suppression).
- */
-line: number
-/**
- * This component name.
- */
-component: string
-/**
- * The shared significant prop-name set (sorted, denylist-stripped). The
- * unit being grouped; identical across every member of the group.
- */
-shape: string[]
-/**
- * The total number of components in this group (this one plus every
- * sibling).
- */
-group_size: number
-/**
- * The other components sharing this exact prop shape (path-sorted). A
- * file-level-suppressed member drops from its own finding but still appears
- * here, because the group is real regardless of suppression.
- */
-sharing_components: DuplicatePropShapeMember[]
-/**
- * Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
- * `~<k>` suffix when several findings of one type share an identity.
- * Line and column are not inputs, so the id survives line shifts,
- * reformats and reorders. A rename of the file or the symbol gives a
- * new id. Absent in output from older versions.
- */
-finding_id?: (string | null)
-/**
- * Suggested next steps. Always emitted (possibly empty for
- * forward-compat).
- */
-actions: IssueAction[]
-/**
- * Set by the audit pass when this finding is introduced relative to
- * the merge-base.
- */
-introduced?: (AuditIntroduced | null)
-/**
- * Rule severity of this finding. Explicit errors enforce analysis gates;
- * warnings stay advisory, including under strict flags. Saved reports
- * retain this value for CI levels without the original config. Absent
- * in output from older versions. Not part of finding identity, baseline
- * keys or fingerprints.
- */
-effective_severity?: (EffectiveSeverity | null)
-}
-/**
- * One member of a duplicate-prop-shape group: the other components that share
- * the same significant prop-name set, listed in each member's
- * `sharing_components`. Path-sorted for stable output. A located reference (no
- * `shape`, which is carried once on the owning [`DuplicatePropShape`]).
- */
-export interface DuplicatePropShapeMember {
-/**
- * The file containing the sibling component.
- */
-file: string
-/**
- * 1-based line of the sibling component definition.
- */
-line: number
-/**
- * The sibling component name.
- */
-component: string
 }
 /**
  * Per-category delta comparison against a saved baseline. Only present in
@@ -9139,6 +5598,3568 @@ command: string
  */
 reason: string
 }
+export interface FindingLocation {
+path: string
+line?: number
+col?: number
+}
+/**
+ * A code-change fix. `type` is one of the kebab-case identifiers in
+ * [`FixActionType`].
+ */
+export interface FixAction {
+type: FixActionType
+/**
+ * Whether `fallow fix` can apply this fix automatically. Evaluated per
+ * finding, not per action type: the same `type` may carry
+ * `auto_fixable: true` on one finding and `auto_fixable: false` on
+ * another when per-instance guards in the applier discriminate (e.g.
+ * `remove-catalog-entry` flips on `hardcoded_consumers` and catalog
+ * source file, the primary dependency action flips between
+ * `remove-dependency` / `move-dependency` on `used_in_workspaces`).
+ * Filter on this bool of each individual action, not on `type`. See the
+ * [`IssueAction`] enum-level docs for the full list of per-instance
+ * flips.
+ *
+ * One flip is RUN-level rather than finding-level: a dead-code finding
+ * carrying `reachability_caveats` reports `false` here, because a file
+ * this run never fully read may hold the reference that credits it. Every
+ * mutation surface honours the same gate, so a plan built from this flag
+ * never expects a write `fallow fix`, the MCP fix tools, or the LSP quick
+ * fix will refuse. The action stays in the array at the same position and
+ * names the reason in [`Self::note`].
+ */
+auto_fixable: boolean
+/**
+ * Human-readable description of the fix.
+ */
+description: string
+/**
+ * Optional context note. Present on non-auto-fixable actions, and on
+ * auto-fixable re-export findings to warn about public API surface.
+ */
+note?: (string | null)
+/**
+ * Only present on `update-catalog-reference` actions: catalogs in the
+ * same workspace that DO declare the package, sorted lexicographically.
+ * Lets agents pick the catalog to switch to without re-reading the
+ * source.
+ */
+available_in_catalogs?: (string[] | null)
+/**
+ * Suggested replacement target for deterministic edits.
+ *
+ * Present on `update-catalog-reference` actions when one alternative
+ * catalog declares the package, and on `resolve-policy-violation` actions
+ * when a `bannedDependencies` rule configures `replacement`. Absent
+ * otherwise.
+ */
+suggested_target?: (string | null)
+}
+/**
+ * Inline-comment suppression for a single finding line.
+ */
+export interface SuppressLineAction {
+type: SuppressLineKind
+/**
+ * Always false for suppress actions.
+ */
+auto_fixable: boolean
+/**
+ * Human-readable description of the suppression.
+ */
+description: string
+/**
+ * The inline comment to place above the line (e.g.,
+ * `// fallow-ignore-next-line unused-export`). When multiple
+ * suppressible findings share the same path and line, this may contain a
+ * comma-separated issue-kind list such as
+ * `// fallow-ignore-next-line unused-export, complexity`.
+ */
+comment: string
+/**
+ * Present on multi-location issue types (e.g., `duplicate_exports`) to
+ * indicate the comment must be applied at each location.
+ */
+scope?: (SuppressLineScope | null)
+}
+/**
+ * File-wide suppression placed at the top of the source file.
+ */
+export interface SuppressFileAction {
+type: SuppressFileKind
+/**
+ * Always false for suppress actions.
+ */
+auto_fixable: boolean
+/**
+ * Human-readable description of the suppression.
+ */
+description: string
+/**
+ * The file-level comment to place at the top of the file (e.g.,
+ * `// fallow-ignore-file unused-file`).
+ */
+comment: string
+}
+/**
+ * Edit a fallow config file (`.fallowrc.json`, `fallow.toml`, etc.) to
+ * add the offending value to an `ignore*` rule.
+ */
+export interface AddToConfigAction {
+type: AddToConfigKind
+/**
+ * True when `fallow fix` can apply this config action automatically.
+ * Evaluated per finding, not per action type: `ignoreExports`
+ * duplicate-export actions are auto-fixable when `fallow fix` can
+ * safely write the rule, which today means either a fallow config
+ * file already exists OR no config exists and the working directory
+ * is NOT inside a monorepo subpackage (in which case the applier
+ * creates `.fallowrc.json` from `fallow init`'s framework-aware
+ * scaffolding). The action is `false` inside a monorepo subpackage
+ * with no workspace-root config because the applier refuses to
+ * fragment per-package configs across the monorepo. Older scalar
+ * config-ignore actions (e.g. `ignoreDependencies` on dependency
+ * findings) are always manual today. Filter on this bool of each
+ * individual action, not on the `type` alone. See the [`IssueAction`]
+ * enum-level docs for the full list of per-instance flips.
+ */
+auto_fixable: boolean
+/**
+ * Human-readable description of the config change.
+ */
+description: string
+/**
+ * The fallow config key to add the value to (e.g.,
+ * `ignoreDependencies`).
+ */
+config_key: string
+value: AddToConfigValue
+/**
+ * Optional URL pointing at a stable JSON Schema fragment that describes
+ * the shape of `value`. Agents that intend to validate `value` before
+ * writing it into a user's config can fetch the linked schema and run
+ * it against `value`. The URL is a JSON Pointer fragment into fallow's
+ * main config schema (e.g.
+ * `schema.json#/properties/ignoreExports` for the ignoreExports
+ * action, or `schema.json#/properties/ignoreDependencies/items` for
+ * the per-package ignoreDependencies action). Strictly additive:
+ * consumers that ignore the field keep working unchanged.
+ */
+value_schema?: (string | null)
+}
+/**
+ * Single `ignoreExports` rule entry. The fallow config accepts an array of
+ * these under the `ignoreExports` key.
+ */
+export interface IgnoreExportsRule {
+/**
+ * File path (forward slashes, relative to project root) to which this
+ * rule applies. Globs are accepted.
+ */
+file: string
+/**
+ * Names of exports inside `file` to silently treat as used.
+ */
+exports: string[]
+}
+/**
+ * Wire-shape envelope for an [`UnusedFile`] finding. The bare finding
+ * flattens in via `#[serde(flatten)]`, with a typed `actions` array
+ * populated at construction time and the audit-pass `introduced` flag
+ * attached as an optional sibling.
+ */
+export interface UnusedFileFindingDetails {
+/**
+ * Absolute path to the unused file.
+ */
+path: string
+/**
+ * Set by the audit pass when this finding is introduced relative to
+ * the merge-base. `None` when serialized directly from Rust.
+ */
+introduced?: (AuditIntroduced | null)
+/**
+ * Gate severity of this finding after `rules` and `overrides[].rules`
+ * resolve for its path. CI formats read it for the annotation, SARIF
+ * and CodeClimate level. Absent in output from older versions. Not
+ * part of the finding identity, baseline keys or fingerprints.
+ */
+effective_severity?: (EffectiveSeverity | null)
+/**
+ * Advisory caveats on the reachability verdict behind this finding.
+ * Sorted, deduplicated, and omitted from the wire when empty, so a run
+ * that analyzed every discovered file is byte-identical. Never gates the
+ * finding or the `delete-file` action, though `fallow fix` does withhold
+ * the removal of a caveated finding as low confidence.
+ */
+reachability_caveats?: ReachabilityCaveat[]
+}
+/**
+ * Wire-shape envelope for an [`UnusedExport`] finding consumed under the
+ * `unused_exports` key. Same Rust struct as [`UnusedTypeFinding`], with a
+ * different fix description so consumers can tell value-export from
+ * type-export removal at the action level.
+ */
+export interface UnusedExportFindingDetails {
+/**
+ * File containing the unused export.
+ */
+path: string
+/**
+ * Name of the unused export.
+ */
+export_name: string
+/**
+ * Whether this is a type-only export.
+ */
+is_type_only: boolean
+/**
+ * 1-based line number of the export.
+ */
+line: number
+/**
+ * 0-based byte column offset.
+ */
+col: number
+/**
+ * Byte offset into the source file (used by the fix command).
+ */
+span_start: number
+/**
+ * Whether this finding comes from a barrel/index re-export rather than the source definition.
+ */
+is_re_export: boolean
+/**
+ * Whether the export's leading JSDoc carries `@deprecated`. Absent from
+ * the wire when false.
+ */
+deprecated?: boolean
+/**
+ * Plain-text message of the `@deprecated` tag, capped at
+ * [`DEPRECATED_REASON_MAX_CHARS`] characters. Absent when the export is
+ * not deprecated or the tag carries no text.
+ */
+deprecated_reason?: (string | null)
+/**
+ * Type-aware evidence for this exact candidate when requested.
+ */
+semantic?: (SemanticCandidateDecision | null)
+/**
+ * Set by the audit pass when this finding is introduced relative to
+ * the merge-base.
+ */
+introduced?: (AuditIntroduced | null)
+/**
+ * Gate severity of this finding after `rules` and `overrides[].rules`
+ * resolve for its path. CI formats read it for the annotation, SARIF
+ * and CodeClimate level. Absent in output from older versions. Not
+ * part of the finding identity, baseline keys or fingerprints.
+ */
+effective_severity?: (EffectiveSeverity | null)
+/**
+ * Advisory caveats on the reachability verdict behind this finding.
+ * Sorted, deduplicated, and omitted from the wire when empty. Never gates
+ * the finding or the `remove-export` action, though `fallow fix` does
+ * withhold the removal of a caveated export as low confidence.
+ */
+reachability_caveats?: ReachabilityCaveat[]
+/**
+ * Production mode only: the test-side files that import this export. A
+ * file is test-side when an entry point reaches it and a production
+ * exclude pattern or a `production.ignore` glob matches it (test, story,
+ * fixture and bench files), or when no runtime entry point reaches it (a
+ * file that only a support entry seeds). When present,
+ * the `remove-export` action is not auto-fixable, because the removal
+ * breaks these imports. Absent when no such file imports the export.
+ */
+test_importers?: (TestImporters | null)
+}
+/**
+ * The reachable files outside the production scope that import an export.
+ */
+export interface TestImporters {
+/**
+ * The importing files, sorted by path, at most 5.
+ */
+files: string[]
+/**
+ * The number of importing files that `files` does not list.
+ */
+remaining: number
+}
+/**
+ * Wire-shape envelope for an [`UnusedExport`] finding consumed under the
+ * `unused_types` key. Wraps the same bare [`UnusedExport`] struct as
+ * [`UnusedExportFinding`] but emits a fix action targeted at type-only
+ * declarations, with the same `is_re_export`-aware note swap.
+ */
+export interface UnusedTypeFindingDetails {
+/**
+ * File containing the unused export.
+ */
+path: string
+/**
+ * Name of the unused export.
+ */
+export_name: string
+/**
+ * Whether this is a type-only export.
+ */
+is_type_only: boolean
+/**
+ * 1-based line number of the export.
+ */
+line: number
+/**
+ * 0-based byte column offset.
+ */
+col: number
+/**
+ * Byte offset into the source file (used by the fix command).
+ */
+span_start: number
+/**
+ * Whether this finding comes from a barrel/index re-export rather than the source definition.
+ */
+is_re_export: boolean
+/**
+ * Whether the export's leading JSDoc carries `@deprecated`. Absent from
+ * the wire when false.
+ */
+deprecated?: boolean
+/**
+ * Plain-text message of the `@deprecated` tag, capped at
+ * [`DEPRECATED_REASON_MAX_CHARS`] characters. Absent when the export is
+ * not deprecated or the tag carries no text.
+ */
+deprecated_reason?: (string | null)
+/**
+ * Type-aware evidence for this exact candidate when requested.
+ */
+semantic?: (SemanticCandidateDecision | null)
+/**
+ * Set by the audit pass when this finding is introduced relative to
+ * the merge-base.
+ */
+introduced?: (AuditIntroduced | null)
+/**
+ * Gate severity of this finding after `rules` and `overrides[].rules`
+ * resolve for its path. CI formats read it for the annotation, SARIF
+ * and CodeClimate level. Absent in output from older versions. Not
+ * part of the finding identity, baseline keys or fingerprints.
+ */
+effective_severity?: (EffectiveSeverity | null)
+/**
+ * Advisory caveats on the reachability verdict behind this finding.
+ * A type export rests on exactly the reachability test an
+ * `unused_exports[]` entry does, and the LSP offers the same
+ * remove-the-`export`-keyword quick fix for both, so the two must render
+ * with the same confidence. Sorted, deduplicated, omitted when empty.
+ */
+reachability_caveats?: ReachabilityCaveat[]
+/**
+ * Production mode only: the test-side files that import this type. The
+ * same rule as [`UnusedExportFinding::test_importers`] applies, and the
+ * `remove-export` action is not auto-fixable when the field is present.
+ */
+test_importers?: (TestImporters | null)
+}
+/**
+ * Wire-shape envelope for a [`PrivateTypeLeak`] finding. Mirrors
+ * [`UnusedFileFinding`]: flattens the bare finding and carries a typed
+ * `actions` array (`export-type` primary plus `suppress-line` secondary).
+ */
+export interface PrivateTypeLeakFindingDetails {
+/**
+ * File containing the exported symbol.
+ */
+path: string
+/**
+ * Export whose public signature leaks the private type.
+ */
+export_name: string
+/**
+ * Private type referenced by the public signature.
+ */
+type_name: string
+/**
+ * 1-based line number of the leaking type reference.
+ */
+line: number
+/**
+ * 0-based byte column offset.
+ */
+col: number
+/**
+ * Byte offset of the type reference.
+ */
+span_start: number
+/**
+ * Exact checker-backed provenance when type-aware analysis confirmed the
+ * package-public leak across files or re-exports.
+ */
+semantic?: (SemanticPrivateTypeLeak | null)
+/**
+ * Set by the audit pass when this finding is introduced relative to
+ * the merge-base.
+ */
+introduced?: (AuditIntroduced | null)
+/**
+ * Gate severity of this finding after `rules` and `overrides[].rules`
+ * resolve for its path. CI formats read it for the annotation, SARIF
+ * and CodeClimate level. Absent in output from older versions. Not
+ * part of the finding identity, baseline keys or fingerprints.
+ */
+effective_severity?: (EffectiveSeverity | null)
+}
+/**
+ * Wire-shape envelope for a [`DeprecatedExportInUse`] finding. Carries a
+ * manual `migrate-deprecated-export` primary action plus a `suppress-line`
+ * secondary. Never auto-fixable: fallow does not rewrite consumers.
+ */
+export interface DeprecatedExportInUseFindingDetails {
+/**
+ * File that declares the deprecated export.
+ */
+path: string
+/**
+ * Name of the deprecated export.
+ */
+export_name: string
+/**
+ * Whether this is a type-only export.
+ */
+is_type_only: boolean
+/**
+ * 1-based line number of the export.
+ */
+line: number
+/**
+ * 0-based byte column offset of the export.
+ */
+col: number
+/**
+ * Byte offset of the export in the source file.
+ */
+span_start: number
+/**
+ * Plain-text message of the `@deprecated` tag, capped at
+ * [`DEPRECATED_REASON_MAX_CHARS`] characters. Absent when the tag
+ * carries no text.
+ */
+deprecated_reason?: (string | null)
+/**
+ * Exact number of distinct consumers: reference sites in reachable
+ * files, one per path, line, column and kind. `consumers` holds the
+ * first [`DEPRECATED_CONSUMER_SAMPLE_CAP`] of them, so the sample is
+ * complete when this count is at most the cap.
+ */
+consumer_count: number
+/**
+ * Consumer sample sorted by path, line, column and kind, capped at
+ * [`DEPRECATED_CONSUMER_SAMPLE_CAP`] entries.
+ */
+consumers: DeprecatedExportConsumer[]
+/**
+ * True when the export is part of the public API: it lives in an entry
+ * point, or a re-export chain reaches an entry point. External consumers
+ * are not visible, so the finding makes no removal claim.
+ */
+public_api: boolean
+/**
+ * Set by the audit pass when this finding is introduced relative to
+ * the merge-base.
+ */
+introduced?: (AuditIntroduced | null)
+/**
+ * Gate severity of this finding after `rules` and `overrides[].rules`
+ * resolve for its path. CI formats read it for the annotation, SARIF
+ * and CodeClimate level. Absent in output from older versions. Not
+ * part of the finding identity, baseline keys or fingerprints.
+ */
+effective_severity?: (EffectiveSeverity | null)
+}
+/**
+ * One file location that references a deprecated export.
+ */
+export interface DeprecatedExportConsumer {
+/**
+ * File that references the deprecated export.
+ */
+path: string
+/**
+ * 1-based line number of the import or re-export statement.
+ */
+line: number
+/**
+ * 0-based byte column offset of the import or re-export statement.
+ */
+col: number
+kind: DeprecatedConsumerKind
+}
+/**
+ * Wire-shape envelope for an [`UnusedDependency`] finding consumed under
+ * the `unused_dependencies` key (production deps). Flattens the bare
+ * finding; the typed `actions` array carries either a `remove-dependency`
+ * or `move-dependency` primary depending on
+ * `inner.used_in_workspaces`.
+ */
+export interface UnusedDependencyFindingDetails {
+/**
+ * Package name, including internal workspace package names.
+ */
+package_name: string
+location: DependencyLocation
+/**
+ * Path to the package.json where this dependency is listed.
+ * For root deps this is `<root>/package.json`, for workspace deps it is `<ws>/package.json`.
+ */
+path: string
+/**
+ * 1-based line number of the dependency entry in package.json.
+ */
+line: number
+/**
+ * Workspace roots that import this package even though the declaring workspace does not.
+ */
+used_in_workspaces?: string[]
+/**
+ * Workspace roots whose package.json declares this package for the files
+ * that import it. Only a root finding fills this field: these imports use
+ * the nearer workspace declaration, so the root declaration stays unused.
+ */
+declared_and_imported_in?: string[]
+/**
+ * Set by the audit pass when this finding is introduced relative to
+ * the merge-base.
+ */
+introduced?: (AuditIntroduced | null)
+/**
+ * Gate severity of this finding after `rules` and `overrides[].rules`
+ * resolve for its path. CI formats read it for the annotation, SARIF
+ * and CodeClimate level. Absent in output from older versions. Not
+ * part of the finding identity, baseline keys or fingerprints.
+ */
+effective_severity?: (EffectiveSeverity | null)
+/**
+ * Advisory caveats on the verdict behind this finding. A dependency is
+ * reported unused when NO module in the project imports its specifier,
+ * so a module that parsed with errors can hide the import that would
+ * have credited the package. Sorted, deduplicated, and omitted from the
+ * wire when empty. Never gates the finding, though `fallow fix`
+ * withholds the `remove-dependency` write while a caveat stands.
+ */
+reachability_caveats?: ReachabilityCaveat[]
+}
+/**
+ * Wire-shape envelope for an [`UnusedDependency`] finding consumed under
+ * the `unused_dev_dependencies` key. Same bare struct as
+ * [`UnusedDependencyFinding`]; the fix description points at
+ * `devDependencies` and the suppress comment uses
+ * `unused-dev-dependency`.
+ */
+export interface UnusedDevDependencyFindingDetails {
+/**
+ * Package name, including internal workspace package names.
+ */
+package_name: string
+location: DependencyLocation
+/**
+ * Path to the package.json where this dependency is listed.
+ * For root deps this is `<root>/package.json`, for workspace deps it is `<ws>/package.json`.
+ */
+path: string
+/**
+ * 1-based line number of the dependency entry in package.json.
+ */
+line: number
+/**
+ * Workspace roots that import this package even though the declaring workspace does not.
+ */
+used_in_workspaces?: string[]
+/**
+ * Workspace roots whose package.json declares this package for the files
+ * that import it. Only a root finding fills this field: these imports use
+ * the nearer workspace declaration, so the root declaration stays unused.
+ */
+declared_and_imported_in?: string[]
+/**
+ * Set by the audit pass when this finding is introduced relative to
+ * the merge-base.
+ */
+introduced?: (AuditIntroduced | null)
+/**
+ * Gate severity of this finding after `rules` and `overrides[].rules`
+ * resolve for its path. CI formats read it for the annotation, SARIF
+ * and CodeClimate level. Absent in output from older versions. Not
+ * part of the finding identity, baseline keys or fingerprints.
+ */
+effective_severity?: (EffectiveSeverity | null)
+/**
+ * Advisory caveats on the verdict behind this finding. A dependency is
+ * reported unused when NO module in the project imports its specifier,
+ * so a module that parsed with errors can hide the import that would
+ * have credited the package. Sorted, deduplicated, and omitted from the
+ * wire when empty. Never gates the finding, though `fallow fix`
+ * withholds the `remove-dependency` write while a caveat stands.
+ */
+reachability_caveats?: ReachabilityCaveat[]
+}
+/**
+ * Wire-shape envelope for an [`UnusedDependency`] finding consumed under
+ * the `unused_optional_dependencies` key. Same bare struct as
+ * [`UnusedDependencyFinding`]; the fix description points at
+ * `optionalDependencies`. Reuses the `unused-dependency` suppress
+ * `IssueKind` because there is no dedicated variant for optional deps.
+ */
+export interface UnusedOptionalDependencyFindingDetails {
+/**
+ * Package name, including internal workspace package names.
+ */
+package_name: string
+location: DependencyLocation
+/**
+ * Path to the package.json where this dependency is listed.
+ * For root deps this is `<root>/package.json`, for workspace deps it is `<ws>/package.json`.
+ */
+path: string
+/**
+ * 1-based line number of the dependency entry in package.json.
+ */
+line: number
+/**
+ * Workspace roots that import this package even though the declaring workspace does not.
+ */
+used_in_workspaces?: string[]
+/**
+ * Workspace roots whose package.json declares this package for the files
+ * that import it. Only a root finding fills this field: these imports use
+ * the nearer workspace declaration, so the root declaration stays unused.
+ */
+declared_and_imported_in?: string[]
+/**
+ * Set by the audit pass when this finding is introduced relative to
+ * the merge-base.
+ */
+introduced?: (AuditIntroduced | null)
+/**
+ * Gate severity of this finding after `rules` and `overrides[].rules`
+ * resolve for its path. CI formats read it for the annotation, SARIF
+ * and CodeClimate level. Absent in output from older versions. Not
+ * part of the finding identity, baseline keys or fingerprints.
+ */
+effective_severity?: (EffectiveSeverity | null)
+/**
+ * Advisory caveats on the verdict behind this finding. A dependency is
+ * reported unused when NO module in the project imports its specifier,
+ * so a module that parsed with errors can hide the import that would
+ * have credited the package. Sorted, deduplicated, and omitted from the
+ * wire when empty. Never gates the finding, though `fallow fix`
+ * withholds the `remove-dependency` write while a caveat stands.
+ */
+reachability_caveats?: ReachabilityCaveat[]
+}
+/**
+ * Wire-shape envelope for an [`UnusedMember`] finding consumed under the
+ * `unused_enum_members` key.
+ */
+export interface UnusedEnumMemberFindingDetails {
+/**
+ * File containing the unused member.
+ */
+path: string
+/**
+ * Name of the parent enum, class, store, or exported namespace.
+ */
+parent_name: string
+/**
+ * Name of the unused member. A member of a nested namespace has the dotted
+ * path from the exported namespace (`Inner.x`).
+ */
+member_name: string
+kind: MemberKind
+/**
+ * 1-based line number.
+ */
+line: number
+/**
+ * 0-based byte column offset.
+ */
+col: number
+/**
+ * Set by the audit pass when this finding is introduced relative to
+ * the merge-base.
+ */
+introduced?: (AuditIntroduced | null)
+/**
+ * Gate severity of this finding after `rules` and `overrides[].rules`
+ * resolve for its path. CI formats read it for the annotation, SARIF
+ * and CodeClimate level. Absent in output from older versions. Not
+ * part of the finding identity, baseline keys or fingerprints.
+ */
+effective_severity?: (EffectiveSeverity | null)
+/**
+ * Advisory caveats on the verdict behind this finding. A member's usage
+ * is collected by walking the member accesses of every module the run
+ * parsed, so a member whose only reference lives in a file the run never
+ * read reads as unused exactly like an export does. Sorted,
+ * deduplicated, and omitted from the wire when empty. Never gates the
+ * finding; it does withhold the `remove-enum-member` mutation.
+ */
+reachability_caveats?: ReachabilityCaveat[]
+}
+/**
+ * Wire-shape envelope for an [`UnusedMember`] finding consumed under the
+ * `unused_class_members` key. Same Rust struct as
+ * [`UnusedEnumMemberFinding`]; the fix action and suppress comment carry
+ * the class-member kebab-case identifier instead.
+ */
+export interface UnusedClassMemberFindingDetails {
+/**
+ * File containing the unused member.
+ */
+path: string
+/**
+ * Name of the parent enum, class, store, or exported namespace.
+ */
+parent_name: string
+/**
+ * Name of the unused member. A member of a nested namespace has the dotted
+ * path from the exported namespace (`Inner.x`).
+ */
+member_name: string
+kind: MemberKind
+/**
+ * 1-based line number.
+ */
+line: number
+/**
+ * 0-based byte column offset.
+ */
+col: number
+/**
+ * Type-aware evidence for this exact candidate when requested.
+ */
+semantic?: (SemanticCandidateDecision | null)
+/**
+ * Set by the audit pass when this finding is introduced relative to
+ * the merge-base.
+ */
+introduced?: (AuditIntroduced | null)
+/**
+ * Gate severity of this finding after `rules` and `overrides[].rules`
+ * resolve for its path. CI formats read it for the annotation, SARIF
+ * and CodeClimate level. Absent in output from older versions. Not
+ * part of the finding identity, baseline keys or fingerprints.
+ */
+effective_severity?: (EffectiveSeverity | null)
+/**
+ * Advisory caveats on the verdict behind this finding. A class member's
+ * usage is collected by the same reachability-free member-access walk an
+ * enum member's is, so it takes the enum-member rule unchanged: any module
+ * this run analyzed incompletely can hold the access that credits it.
+ * Sorted, deduplicated, and omitted from the wire when empty. Never gates
+ * the finding; it does withhold the `remove-class-member` mutation that
+ * the type-aware pass would otherwise open.
+ */
+reachability_caveats?: ReachabilityCaveat[]
+}
+/**
+ * Wire-shape envelope for an [`UnusedMember`] finding consumed under the
+ * `unused_protected_class_members` key (a `protected` class method or
+ * property that neither its class nor a subclass reads). Emits only a
+ * line-level suppress action: a subclass outside the project can read the
+ * member, so removal is a decision for the user.
+ */
+export interface UnusedProtectedClassMemberFindingDetails {
+/**
+ * File containing the unused member.
+ */
+path: string
+/**
+ * Name of the parent enum, class, store, or exported namespace.
+ */
+parent_name: string
+/**
+ * Name of the unused member. A member of a nested namespace has the dotted
+ * path from the exported namespace (`Inner.x`).
+ */
+member_name: string
+kind: MemberKind
+/**
+ * 1-based line number.
+ */
+line: number
+/**
+ * 0-based byte column offset.
+ */
+col: number
+/**
+ * Set by the audit pass when this finding is introduced relative to
+ * the merge-base.
+ */
+introduced?: (AuditIntroduced | null)
+/**
+ * Gate severity of this finding after `rules` and `overrides[].rules`
+ * resolve for its path. CI formats read it for the annotation, SARIF
+ * and CodeClimate level. Absent in output from older versions. Not
+ * part of the finding identity, baseline keys or fingerprints.
+ */
+effective_severity?: (EffectiveSeverity | null)
+/**
+ * Advisory caveats on the verdict behind this finding. A protected
+ * member takes the member rule unchanged: any module this run analyzed
+ * incompletely can hold the access that credits it. Sorted,
+ * deduplicated, and omitted from the wire when empty. This is disclosure
+ * only, because a protected member offers no mutation.
+ */
+reachability_caveats?: ReachabilityCaveat[]
+}
+/**
+ * Wire-shape envelope for a [`NamespaceEscape`] finding consumed under the
+ * `namespace_escapes` key. Emits only a line-level suppress action: the fix
+ * is to read the members by name, which is a code change for the user.
+ */
+export interface NamespaceEscapeFindingDetails {
+/**
+ * The file that declares the binding.
+ */
+path: string
+/**
+ * 1-based line of the import that declares the binding.
+ */
+line: number
+/**
+ * 0-based byte column of the import specifier that declares the
+ * binding: the `*` of `import * as Ns`, or the specifier of a named
+ * import.
+ */
+col: number
+/**
+ * The local name of the binding.
+ */
+local_name: string
+/**
+ * The module whose exports get the full credit.
+ */
+module: string
+/**
+ * The count of exports in `module` and the modules it re-exports from
+ * that would be unused-export or unused-type findings without this credit.
+ */
+hidden_exports: number
+reason: NamespaceEscapeReason
+/**
+ * Set by the audit pass when this finding is introduced relative to
+ * the merge-base.
+ */
+introduced?: (AuditIntroduced | null)
+/**
+ * Gate severity of this finding after `rules` and `overrides[].rules`
+ * resolve for its path. CI formats read it for the annotation, SARIF
+ * and CodeClimate level. Absent in output from older versions. Not
+ * part of the finding identity, baseline keys or fingerprints.
+ */
+effective_severity?: (EffectiveSeverity | null)
+}
+/**
+ * Wire-shape envelope for a [`TestOnlyExport`] finding under the
+ * `test_only_exports` key.
+ *
+ * Both fix actions are manual. A removal of the export also breaks the
+ * test-side files that import it, so `fallow fix` never applies one.
+ */
+export interface TestOnlyExportFindingDetails {
+/**
+ * File that declares the export.
+ */
+path: string
+/**
+ * Name of the export.
+ */
+export_name: string
+/**
+ * 1-based line number of the export.
+ */
+line: number
+/**
+ * 0-based byte column offset.
+ */
+col: number
+test_importers: TestImporters
+/**
+ * True when each test-side importer is in the directory of the
+ * declaring file or in a `__tests__` directory directly below it. A
+ * colocated test can use the export on purpose as an internal seam of
+ * the module.
+ */
+colocated_only: boolean
+/**
+ * Set by the audit pass when this finding is introduced relative to
+ * the merge-base.
+ */
+introduced?: (AuditIntroduced | null)
+/**
+ * Gate severity of this finding after `rules` and `overrides[].rules`
+ * resolve for its path. CI formats read it for the annotation, SARIF
+ * and CodeClimate level. Absent in output from older versions. Not
+ * part of the finding identity, baseline keys or fingerprints.
+ */
+effective_severity?: (EffectiveSeverity | null)
+}
+/**
+ * Wire-shape envelope for a [`LowSignalTest`] finding under the
+ * `low_signal_tests` key.
+ */
+export interface LowSignalTestFindingDetails {
+/**
+ * Test file that contains the finding.
+ */
+path: string
+/**
+ * 1-based line number of the test call or duplicate row.
+ */
+line: number
+/**
+ * 0-based byte column offset.
+ */
+col: number
+category: LowSignalTestCategory
+/**
+ * Short evidence string describing why the test matched.
+ */
+evidence: string
+/**
+ * Enclosing suite titles from outside in, then the test title.
+ * Non-literal titles are `null`.
+ */
+title_path: (string | null)[]
+/**
+ * `<file>::<suite> > <test>`, the test ID that `fallow mutation`
+ * reports for the test. `<file>` is relative to the project root. A
+ * repeated full name gets a ` (n)` suffix in source order. With more
+ * than one Vitest project, mutation adds a `<project>::` prefix that
+ * this ID does not have. A finding on a `.each` test gives the ID of
+ * its first row. A `duplicate-table-case` finding gives the ID of the
+ * repeated row, and no ID for a row of a `describe.each` table.
+ */
+test_id?: string
+/**
+ * `false` when the ID can differ from the runner ID (apart from the
+ * Vitest project prefix), or when the finding covers more than one
+ * test: a title that the runner formats (an `.each` placeholder such
+ * as `%s` or `$name`, or a template literal, given as source text), a
+ * `.each` test, a test in a `.each` suite, a test in a loop, a branch,
+ * a skipped suite or a function that is not a test or suite callback,
+ * or a ` (n)` number that such a test or a computed title before it
+ * can change.
+ */
+test_id_exact?: boolean
+/**
+ * 1-based row of the `.each` table that repeats an earlier row, as in
+ * `evidence`. Only on `duplicate-table-case`.
+ */
+table_row?: (number | null)
+/**
+ * Set by the audit pass when this finding is introduced relative to
+ * the merge-base.
+ */
+introduced?: (AuditIntroduced | null)
+/**
+ * Gate severity of this finding after `rules` and `overrides[].rules`
+ * resolve for its path.
+ */
+effective_severity?: (EffectiveSeverity | null)
+}
+/**
+ * Wire-shape envelope for an [`UnusedMember`] finding consumed under the
+ * `unused_namespace_members` key (an exported member of an exported
+ * TypeScript namespace that no code reads). `member_name` is the dotted path
+ * from the exported namespace, for example `Inner.x`. Emits only a
+ * line-level suppress action: a member can be a multi-line function, class
+ * or nested namespace, so there is no safe one-line auto-fix.
+ */
+export interface UnusedNamespaceMemberFindingDetails {
+/**
+ * File containing the unused member.
+ */
+path: string
+/**
+ * Name of the parent enum, class, store, or exported namespace.
+ */
+parent_name: string
+/**
+ * Name of the unused member. A member of a nested namespace has the dotted
+ * path from the exported namespace (`Inner.x`).
+ */
+member_name: string
+kind: MemberKind
+/**
+ * 1-based line number.
+ */
+line: number
+/**
+ * 0-based byte column offset.
+ */
+col: number
+/**
+ * Set by the audit pass when this finding is introduced relative to
+ * the merge-base.
+ */
+introduced?: (AuditIntroduced | null)
+/**
+ * Gate severity of this finding after `rules` and `overrides[].rules`
+ * resolve for its path. CI formats read it for the annotation, SARIF
+ * and CodeClimate level. Absent in output from older versions. Not
+ * part of the finding identity, baseline keys or fingerprints.
+ */
+effective_severity?: (EffectiveSeverity | null)
+/**
+ * Advisory caveats on the verdict behind this finding. A namespace
+ * member takes the member rule unchanged: any module this run analyzed
+ * incompletely can hold the access that credits it. Sorted,
+ * deduplicated, and omitted from the wire when empty. This is disclosure
+ * only, because a namespace member offers no mutation.
+ */
+reachability_caveats?: ReachabilityCaveat[]
+}
+/**
+ * Wire-shape envelope for an [`UnusedMember`] finding consumed under the
+ * `unused_store_members` key (a Pinia `state` / `getters` / `actions` key, or
+ * a setup-store returned key, declared but never accessed by any consumer
+ * project-wide). Same Rust struct as [`UnusedClassMemberFinding`]. Emits only
+ * a line-level suppress action: there is no safe auto-fix because a store
+ * member can be accessed reflectively (a Pinia plugin, `store.$onAction`, or
+ * dynamic dispatch) in ways syntactic analysis cannot see, so removal is a
+ * behavioral change the user must own.
+ */
+export interface UnusedStoreMemberFindingDetails {
+/**
+ * File containing the unused member.
+ */
+path: string
+/**
+ * Name of the parent enum, class, store, or exported namespace.
+ */
+parent_name: string
+/**
+ * Name of the unused member. A member of a nested namespace has the dotted
+ * path from the exported namespace (`Inner.x`).
+ */
+member_name: string
+kind: MemberKind
+/**
+ * 1-based line number.
+ */
+line: number
+/**
+ * 0-based byte column offset.
+ */
+col: number
+/**
+ * Set by the audit pass when this finding is introduced relative to
+ * the merge-base.
+ */
+introduced?: (AuditIntroduced | null)
+/**
+ * Gate severity of this finding after `rules` and `overrides[].rules`
+ * resolve for its path. CI formats read it for the annotation, SARIF
+ * and CodeClimate level. Absent in output from older versions. Not
+ * part of the finding identity, baseline keys or fingerprints.
+ */
+effective_severity?: (EffectiveSeverity | null)
+/**
+ * Advisory caveats on the verdict behind this finding. A store member's
+ * usage is collected by the same reachability-free member-access walk a
+ * class member's is, so it takes the member rule unchanged: any module
+ * this run analyzed incompletely can hold the access that credits it.
+ * Sorted, deduplicated, and omitted from the wire when empty. There is no
+ * mutation here to withhold, because a store member offers none on any
+ * surface; this is disclosure only, so a reader deciding by hand is told
+ * what the run did not see.
+ */
+reachability_caveats?: ReachabilityCaveat[]
+}
+/**
+ * Wire-shape envelope for an [`UnresolvedImport`] finding. Mirrors
+ * [`UnusedFileFinding`]: flattens the bare finding and carries a typed
+ * `actions` array (`resolve-import` primary plus config and inline
+ * suppression actions).
+ */
+export interface UnresolvedImportFindingDetails {
+/**
+ * File containing the unresolved import.
+ */
+path: string
+/**
+ * The import specifier that could not be resolved.
+ */
+specifier: string
+/**
+ * 1-based line number.
+ */
+line: number
+/**
+ * 0-based byte column offset of the import statement.
+ */
+col: number
+/**
+ * 0-based byte column offset of the source string literal (the specifier in quotes).
+ * Used by the LSP to underline just the specifier, not the entire import line.
+ */
+specifier_col: number
+/**
+ * Set by the audit pass when this finding is introduced relative to
+ * the merge-base.
+ */
+introduced?: (AuditIntroduced | null)
+/**
+ * Gate severity of this finding after `rules` and `overrides[].rules`
+ * resolve for its path. CI formats read it for the annotation, SARIF
+ * and CodeClimate level. Absent in output from older versions. Not
+ * part of the finding identity, baseline keys or fingerprints.
+ */
+effective_severity?: (EffectiveSeverity | null)
+}
+/**
+ * Wire-shape envelope for an [`UnlistedDependency`] finding. Carries an
+ * `install-dependency` primary (non-auto-fixable) plus the standard
+ * `ignoreDependencies` config suppress.
+ */
+export interface UnlistedDependencyFindingDetails {
+/**
+ * Package name, including internal workspace package names, that is
+ * imported but not listed in package.json.
+ */
+package_name: string
+/**
+ * Import sites where this unlisted dependency is used (file path, line, column).
+ */
+imported_from: ImportSite[]
+/**
+ * Set by the audit pass when this finding is introduced relative to
+ * the merge-base.
+ */
+introduced?: (AuditIntroduced | null)
+/**
+ * Gate severity of this finding after `rules` and `overrides[].rules`
+ * resolve for its path. CI formats read it for the annotation, SARIF
+ * and CodeClimate level. Absent in output from older versions. Not
+ * part of the finding identity, baseline keys or fingerprints.
+ */
+effective_severity?: (EffectiveSeverity | null)
+}
+/**
+ * A location where an import occurs.
+ */
+export interface ImportSite {
+/**
+ * File containing the import.
+ */
+path: string
+/**
+ * 1-based line number.
+ */
+line: number
+/**
+ * 0-based byte column offset.
+ */
+col: number
+}
+/**
+ * Wire-shape envelope for an [`UnlistedBinary`] finding. Carries an
+ * `install-dependency` primary (non-auto-fixable) plus an `ignoreBinaries`
+ * config suppress.
+ */
+export interface UnlistedBinaryFindingDetails {
+/**
+ * The binary name as the command runs it (for example `ffmpeg`).
+ */
+binary_name: string
+/**
+ * The sites that run this binary.
+ */
+used_in: BinaryUseSite[]
+/**
+ * Set by the audit pass when this finding is introduced relative to
+ * the merge-base.
+ */
+introduced?: (AuditIntroduced | null)
+/**
+ * Gate severity of this finding after `rules` and `overrides[].rules`
+ * resolve for its path. CI formats read it for the annotation, SARIF
+ * and CodeClimate level. Absent in output from older versions. Not
+ * part of the finding identity, baseline keys or fingerprints.
+ */
+effective_severity?: (EffectiveSeverity | null)
+}
+/**
+ * A location that runs a binary.
+ */
+export interface BinaryUseSite {
+/**
+ * The `package.json` that declares the script, or the source file that
+ * makes the process call.
+ */
+path: string
+/**
+ * 1-based line number.
+ */
+line: number
+/**
+ * 0-based byte column offset.
+ */
+col: number
+/**
+ * The name of the package.json script that runs the binary. Absent for
+ * a process call in source.
+ */
+script_name?: (string | null)
+}
+/**
+ * Wire-shape envelope for a [`DuplicateExport`] finding. Carries up to
+ * three actions in position-locked order: an `add-to-config` `ignoreExports`
+ * snippet (only when `locations[]` carries at least one path) followed by
+ * the `remove-duplicate` fix and the multi-location suppress.
+ *
+ * The `add-to-config` action sits at position 0 because the documented
+ * primary slot points at the safe, non-destructive path: the shadcn /
+ * Radix / bits-ui namespace-barrel case where every `index.*` reexports
+ * the directory's neighbours. The `remove-duplicate` fix stays as the
+ * secondary so consumers that pattern-match on `actions[0].type` for
+ * "primary fix" never propose deletion of an intentional barrel surface.
+ */
+export interface DuplicateExportFindingDetails {
+/**
+ * The duplicated export name.
+ */
+export_name: string
+/**
+ * Locations where this export name appears.
+ */
+locations: DuplicateLocation[]
+/**
+ * Set by the audit pass when this finding is introduced relative to
+ * the merge-base.
+ */
+introduced?: (AuditIntroduced | null)
+/**
+ * Gate severity of this finding after `rules` and `overrides[].rules`
+ * resolve for its path. CI formats read it for the annotation, SARIF
+ * and CodeClimate level. Absent in output from older versions. Not
+ * part of the finding identity, baseline keys or fingerprints.
+ */
+effective_severity?: (EffectiveSeverity | null)
+}
+/**
+ * A location where a duplicate export appears.
+ */
+export interface DuplicateLocation {
+/**
+ * File containing the duplicate export.
+ */
+path: string
+/**
+ * 1-based line number.
+ */
+line: number
+/**
+ * 0-based byte column offset.
+ */
+col: number
+}
+/**
+ * Wire-shape envelope for a [`DuplicateExportAlias`] finding. There is no
+ * safe auto-fix: a consumer outside the project can import any of the
+ * names. Actions are manual remediation guidance plus a line-level
+ * suppress.
+ */
+export interface DuplicateExportAliasFindingDetails {
+/**
+ * The module that exports the binding.
+ */
+path: string
+/**
+ * The local name of the binding. For a re-export, the name that the
+ * source module exports.
+ */
+local_name: string
+/**
+ * The export names of the binding, in source order.
+ */
+export_names: string[]
+/**
+ * 1-based line number of the first export of the binding.
+ */
+line: number
+/**
+ * 0-based byte column offset of the first export of the binding.
+ */
+col: number
+/**
+ * One location for each export name, in source order.
+ */
+locations: DuplicateExportAliasLocation[]
+/**
+ * Set by the audit pass when this finding is introduced relative to
+ * the merge-base.
+ */
+introduced?: (AuditIntroduced | null)
+/**
+ * Gate severity of this finding after `rules` and `overrides[].rules`
+ * resolve for its path. CI formats read it for the annotation, SARIF
+ * and CodeClimate level. Absent in output from older versions. Not
+ * part of the finding identity, baseline keys or fingerprints.
+ */
+effective_severity?: (EffectiveSeverity | null)
+}
+/**
+ * One export name of a [`DuplicateExportAlias`].
+ */
+export interface DuplicateExportAliasLocation {
+/**
+ * The export name at this location (`default` for a default export).
+ */
+export_name: string
+/**
+ * 1-based line number.
+ */
+line: number
+/**
+ * 0-based byte column offset.
+ */
+col: number
+}
+/**
+ * Wire-shape envelope for a [`TypeOnlyDependency`] finding. Carries a
+ * `move-to-dev` primary plus the standard `ignoreDependencies` config
+ * suppress.
+ */
+export interface TypeOnlyDependencyFindingDetails {
+/**
+ * Production dependency that is only used via type-only imports.
+ */
+package_name: string
+/**
+ * Path to the package.json where the dependency is listed.
+ */
+path: string
+/**
+ * 1-based line number of the dependency entry in package.json.
+ */
+line: number
+/**
+ * Workspace roots whose package.json declares this package for the files
+ * that import it. These imports use the nearer workspace declaration, so
+ * their runtime use does not count for the root declaration.
+ */
+declared_and_imported_in?: string[]
+/**
+ * Set by the audit pass when this finding is introduced relative to
+ * the merge-base.
+ */
+introduced?: (AuditIntroduced | null)
+/**
+ * Gate severity of this finding after `rules` and `overrides[].rules`
+ * resolve for its path. CI formats read it for the annotation, SARIF
+ * and CodeClimate level. Absent in output from older versions. Not
+ * part of the finding identity, baseline keys or fingerprints.
+ */
+effective_severity?: (EffectiveSeverity | null)
+}
+/**
+ * Wire-shape envelope for a [`TestOnlyDependency`] finding. Carries a
+ * `move-to-dev` primary (different prose than [`TypeOnlyDependencyFinding`])
+ * plus the standard `ignoreDependencies` config suppress.
+ */
+export interface TestOnlyDependencyFindingDetails {
+/**
+ * Production dependency that is only imported by test files, consider
+ * moving to devDependencies.
+ */
+package_name: string
+/**
+ * Path to the package.json where the dependency is listed.
+ */
+path: string
+/**
+ * 1-based line number of the dependency entry in package.json.
+ */
+line: number
+/**
+ * Set by the audit pass when this finding is introduced relative to
+ * the merge-base.
+ */
+introduced?: (AuditIntroduced | null)
+/**
+ * Gate severity of this finding after `rules` and `overrides[].rules`
+ * resolve for its path. CI formats read it for the annotation, SARIF
+ * and CodeClimate level. Absent in output from older versions. Not
+ * part of the finding identity, baseline keys or fingerprints.
+ */
+effective_severity?: (EffectiveSeverity | null)
+}
+/**
+ * Wire-shape envelope for a [`DevDependencyInProduction`] finding. Carries a
+ * `move-to-prod` primary (the promote-side mirror of
+ * [`TestOnlyDependencyFinding`]'s `move-to-dev`) plus the standard
+ * `ignoreDependencies` config suppress.
+ */
+export interface DevDependencyInProductionFindingDetails {
+/**
+ * devDependency imported at runtime from production code, consider moving
+ * to dependencies.
+ */
+package_name: string
+/**
+ * Path to the package.json where the dependency is listed.
+ */
+path: string
+/**
+ * 1-based line number of the dependency entry in package.json.
+ */
+line: number
+/**
+ * Set by the audit pass when this finding is introduced relative to
+ * the merge-base.
+ */
+introduced?: (AuditIntroduced | null)
+/**
+ * Gate severity of this finding after `rules` and `overrides[].rules`
+ * resolve for its path. CI formats read it for the annotation, SARIF
+ * and CodeClimate level. Absent in output from older versions. Not
+ * part of the finding identity, baseline keys or fingerprints.
+ */
+effective_severity?: (EffectiveSeverity | null)
+}
+/**
+ * Wire-shape envelope for a [`CircularDependency`] finding. Mirrors
+ * [`UnusedFileFinding`]: flattens the bare finding and carries a typed
+ * `actions` array (`refactor-cycle` primary plus `suppress-line`
+ * secondary).
+ */
+export interface CircularDependencyFindingDetails {
+/**
+ * Files forming the cycle, in import order.
+ */
+files: string[]
+/**
+ * Number of files in the cycle.
+ */
+length: number
+/**
+ * 1-based line number of the import that starts the cycle (in the first file).
+ */
+line: number
+/**
+ * 0-based byte column offset of the import that starts the cycle.
+ */
+col: number
+/**
+ * Per-file import anchors, one entry per hop in cycle order: `edges[i]`
+ * is the import in `files[i]` pointing to `files[(i + 1) % len]`. Always
+ * the same length as `files`. Drives the per-file LSP diagnostic
+ * squiggly. `#[serde(default)]` so pre-`edges` baselines deserialize;
+ * always emitted on output but intentionally not in the schema's
+ * `required` set (see the struct doc).
+ */
+edges?: CircularDependencyEdge[]
+/**
+ * Whether this cycle crosses workspace package boundaries.
+ */
+is_cross_package?: boolean
+/**
+ * Set by the audit pass when this finding is introduced relative to
+ * the merge-base.
+ */
+introduced?: (AuditIntroduced | null)
+/**
+ * Gate severity of this finding after `rules` and `overrides[].rules`
+ * resolve for its path. CI formats read it for the annotation, SARIF
+ * and CodeClimate level. Absent in output from older versions. Not
+ * part of the finding identity, baseline keys or fingerprints.
+ */
+effective_severity?: (EffectiveSeverity | null)
+}
+/**
+ * One import hop in a circular dependency: the file containing the import
+ * and where that import statement sits.
+ *
+ * `edges[i]` is the import in `path` (the hop source, equal to the cycle's
+ * `files[i]`) that points to the next file in the cycle
+ * (`files[(i + 1) % files.len()]`); the target is not repeated here to keep
+ * the wire compact. Enables a per-file diagnostic squiggly anchored under
+ * the offending import rather than a single squiggly on the first file.
+ *
+ * `col` is a 0-based byte column, matching the cycle's top-level `col`;
+ * converting it to a UTF-16 code-unit column for LSP clients is a tracked
+ * follow-up shared with the existing field.
+ */
+export interface CircularDependencyEdge {
+/**
+ * The file containing the import (the hop source; equal to `files[i]`).
+ */
+path: string
+/**
+ * 1-based line number of the import statement pointing to the next file.
+ */
+line: number
+/**
+ * 0-based byte column offset of the import statement.
+ */
+col: number
+}
+/**
+ * Wire-shape envelope for a [`ReExportCycle`] finding. Mirrors
+ * [`CircularDependencyFinding`]: flattens the bare finding and carries a
+ * typed `actions` array (`refactor-re-export-cycle` informational primary
+ * plus `suppress-file` secondary; cycles are file-scoped so a single
+ * file-level suppression on the alphabetically-first member breaks the
+ * cycle, and no `// fallow-ignore-next-line` form makes sense because the
+ * diagnostic is anchored at line 1 col 0 of each member).
+ */
+export interface ReExportCycleFindingDetails {
+/**
+ * Member files, sorted lexicographically. A self-loop has one entry.
+ */
+files: string[]
+kind: ReExportCycleKind
+/**
+ * 1-based line of the re-export in `files[0]` that closes the cycle, or `0` if unknown.
+ */
+line?: number
+/**
+ * 0-based byte column of that re-export.
+ */
+col?: number
+/**
+ * Set by the audit pass when this finding is introduced relative to
+ * the merge-base.
+ */
+introduced?: (AuditIntroduced | null)
+/**
+ * Gate severity of this finding after `rules` and `overrides[].rules`
+ * resolve for its path. CI formats read it for the annotation, SARIF
+ * and CodeClimate level. Absent in output from older versions. Not
+ * part of the finding identity, baseline keys or fingerprints.
+ */
+effective_severity?: (EffectiveSeverity | null)
+}
+/**
+ * Wire-shape envelope for a [`PackageCycle`] finding. Mirrors
+ * [`CircularDependencyFinding`]: flattens the bare finding and carries a
+ * typed `actions` array (`refactor-cycle` primary plus `suppress-line`
+ * secondary).
+ */
+export interface PackageCycleFindingDetails {
+/**
+ * Workspace package labels in cycle order. The first entry is the
+ * lexicographically smallest label; the last entry imports the first.
+ * A label is the package name. When two or more workspace packages
+ * share a name, the label is `name (root)` with the project-relative
+ * package root, so that each label names one package.
+ */
+packages: string[]
+/**
+ * Package root directories in cycle order: `package_roots[i]` is the
+ * root of `packages[i]`.
+ */
+package_roots: string[]
+/**
+ * Number of packages in the cycle.
+ */
+length: number
+/**
+ * One example import per hop, in cycle order: `edges[i]` goes from
+ * `packages[i]` to `packages[(i + 1) % length]`.
+ */
+edges: PackageCycleEdge[]
+/**
+ * True when the group of packages that holds this cycle has more
+ * cycles than fallow lists. The listing stops at 20 cycles per group,
+ * or earlier on a very dense package graph. Break a listed cycle and
+ * run again to see the rest.
+ */
+group_truncated: boolean
+/**
+ * Set by the audit pass when this finding is introduced relative to
+ * the merge-base.
+ */
+introduced?: (AuditIntroduced | null)
+/**
+ * Gate severity of this finding after `rules` and `overrides[].rules`
+ * resolve for its path. CI formats read it for the annotation, SARIF
+ * and CodeClimate level. Absent in output from older versions. Not
+ * part of the finding identity, baseline keys or fingerprints.
+ */
+effective_severity?: (EffectiveSeverity | null)
+}
+/**
+ * One package hop in a [`PackageCycle`]: `from_package` imports
+ * `to_package`, and `path` holds one example import for that hop.
+ *
+ * The example import is the first runtime import by `(path, line)`. When
+ * every import on the hop is type-only, it is the first type-only import.
+ */
+export interface PackageCycleEdge {
+/**
+ * Label of the importing workspace package, as in
+ * [`PackageCycle::packages`].
+ */
+from_package: string
+/**
+ * Label of the imported workspace package, as in
+ * [`PackageCycle::packages`].
+ */
+to_package: string
+/**
+ * File in `from_package` that holds the example import.
+ */
+path: string
+/**
+ * File in `to_package` that the example import resolves to.
+ */
+target_path: string
+/**
+ * 1-based line number of the example import.
+ */
+line: number
+/**
+ * 0-based byte column offset of the example import.
+ */
+col: number
+/**
+ * True when every import from `from_package` to `to_package` is
+ * type-only. A type-only hop has no runtime effect, but it can still
+ * force a build order (for example with declaration builds).
+ */
+type_only: boolean
+}
+/**
+ * Wire-shape envelope for a [`BoundaryViolation`] finding. Mirrors
+ * [`UnusedFileFinding`]: flattens the bare finding and carries a typed
+ * `actions` array (`refactor-boundary` primary plus `suppress-line`
+ * secondary).
+ */
+export interface BoundaryViolationFindingDetails {
+/**
+ * The file making the disallowed import.
+ */
+from_path: string
+/**
+ * The imported file that violates the boundary. Through a re-export chain,
+ * the origin module that declares the symbol, not the barrel; a chain
+ * stops at the first public entry file (`publicFiles`), which it then names.
+ */
+to_path: string
+/**
+ * The zone the importing file belongs to.
+ */
+from_zone: string
+/**
+ * The zone the imported file belongs to.
+ */
+to_zone: string
+/**
+ * The project-root-relative path of the imported file, as the analysis
+ * resolved it (`src/services/orders.ts`). It is not the specifier text
+ * of the import statement (`../services/orders`).
+ */
+import_specifier: string
+/**
+ * 1-based line number of the import statement in the source file.
+ */
+line: number
+/**
+ * 0-based byte column offset of the import statement.
+ */
+col: number
+/**
+ * The barrel file that the source file imports directly, when the
+ * violation comes from a re-export chain. Absent for a direct import.
+ */
+via_path?: (string | null)
+reason?: BoundaryViolationReason
+/**
+ * The public entry files of `to_zone` that the importer can use instead.
+ * Set only when `reason` is `internal_file`.
+ */
+public_files?: string[]
+/**
+ * Set by the audit pass when this finding is introduced relative to
+ * the merge-base.
+ */
+introduced?: (AuditIntroduced | null)
+/**
+ * Gate severity of this finding after `rules` and `overrides[].rules`
+ * resolve for its path. CI formats read it for the annotation, SARIF
+ * and CodeClimate level. Absent in output from older versions. Not
+ * part of the finding identity, baseline keys or fingerprints.
+ */
+effective_severity?: (EffectiveSeverity | null)
+}
+/**
+ * Wire-shape envelope for a [`BoundaryCoverageViolation`] finding. Carries
+ * actions for assigning the file to a zone or explicitly allowing it to stay
+ * unmatched.
+ */
+export interface BoundaryCoverageViolationFindingDetails {
+/**
+ * The unmatched source file.
+ */
+path: string
+/**
+ * 1-based line number used for diagnostics.
+ */
+line: number
+/**
+ * 0-based byte column offset used for diagnostics.
+ */
+col: number
+/**
+ * Set by the audit pass when this finding is introduced relative to
+ * the merge-base.
+ */
+introduced?: (AuditIntroduced | null)
+/**
+ * Gate severity of this finding after `rules` and `overrides[].rules`
+ * resolve for its path. CI formats read it for the annotation, SARIF
+ * and CodeClimate level. Absent in output from older versions. Not
+ * part of the finding identity, baseline keys or fingerprints.
+ */
+effective_severity?: (EffectiveSeverity | null)
+}
+/**
+ * Wire-shape envelope for a [`BoundaryCallViolation`] finding. Carries
+ * actions for refactoring the forbidden call out of the zone or suppressing
+ * it with the shared `boundary-violation` token.
+ */
+export interface BoundaryCallViolationFindingDetails {
+/**
+ * The zoned source file making the forbidden call.
+ */
+path: string
+/**
+ * 1-based line number of the call site.
+ */
+line: number
+/**
+ * 0-based byte column offset of the call site.
+ */
+col: number
+/**
+ * The zone the calling file is classified into.
+ */
+zone: string
+/**
+ * The callee path as written (e.g. `cp.exec`), with the prefix `new ` for a `new` expression.
+ */
+callee: string
+/**
+ * The configured pattern that matched (e.g. `child_process.*`), so
+ * consumers can see both the written path and the rule that fired.
+ */
+pattern: string
+/**
+ * Set by the audit pass when this finding is introduced relative to
+ * the merge-base.
+ */
+introduced?: (AuditIntroduced | null)
+/**
+ * Gate severity of this finding after `rules` and `overrides[].rules`
+ * resolve for its path. CI formats read it for the annotation, SARIF
+ * and CodeClimate level. Absent in output from older versions. Not
+ * part of the finding identity, baseline keys or fingerprints.
+ */
+effective_severity?: (EffectiveSeverity | null)
+}
+/**
+ * Wire-shape envelope for a [`PolicyViolation`] finding. Carries actions for
+ * replacing the banned dependency, call, import, export, or effect, or
+ * suppressing it with a scoped `policy-violation:<pack>/<rule-id>` token.
+ */
+export interface PolicyViolationFindingDetails {
+/**
+ * The source file or `package.json` manifest containing the policy violation.
+ */
+path: string
+/**
+ * 1-based line number of the call site, import declaration, or manifest entry.
+ */
+line: number
+/**
+ * 0-based byte column offset of the call site, import declaration, or manifest entry.
+ */
+col: number
+/**
+ * Name of the rule pack that declared the matching rule, or
+ * `"banned-dependencies"` for top-level `bannedDependencies` rules.
+ */
+pack: string
+/**
+ * Id of the matching rule inside the pack (or the banned package pattern).
+ * `pack` plus `rule_id` is the finding's policy identity.
+ */
+rule_id: string
+kind: PolicyRuleKind
+/**
+ * What matched: the written callee path for `banned-call` (e.g. `cp.exec`, or `new Date` for a `new` expression), `<effect>: <callee>` for `banned-effect`,
+ * or the exported name for `banned-export`. For `gdp-proof-producer` and `proof-producer`, the factory label (`<package>.<export>` or `<module>#<export>`) with its JSON-quoted literal label or `...` for a dynamic label, prefixed with `duplicate ` for a duplicate proof kind; or `unresolved <callee>(<label>)` for a call with ambiguous provenance.
+ * For `banned-import`: the raw import specifier (e.g. `moment/locale/nl`), or `<specifier>: <binding>` when the rule sets `allowNames`.
+ * `<binding>` is the source-side imported name, `default`, `*` for a namespace or star form,
+ * or `side-effect`.
+ * For `banned-dependency`: `<package> (<section>)` or `<alias> -> npm:<target> (<section>)` in `package.json`, or the raw specifier in source files.
+ */
+matched: string
+severity: PolicyViolationSeverity
+/**
+ * The rule's author-provided message, when set.
+ */
+message?: (string | null)
+/**
+ * Set by the audit pass when this finding is introduced relative to
+ * the merge-base.
+ */
+introduced?: (AuditIntroduced | null)
+}
+/**
+ * Wire-shape envelope for an [`InvalidClientExport`] finding. There is no safe
+ * auto-fix: the export itself may be a legitimate client-component value
+ * export that happens to collide with a Next.js server-only name, so removing
+ * it could break the component. Actions are a manual `move-to-server-module`
+ * fix (the real remediation) plus a line-level suppress.
+ */
+export interface InvalidClientExportFindingDetails {
+/**
+ * File carrying the `"use client"` directive and the illegal export.
+ */
+path: string
+/**
+ * Name of the server-only / route-config export that is illegal in a
+ * client file (e.g. `metadata`, `generateMetadata`, `revalidate`, `GET`).
+ */
+export_name: string
+/**
+ * The file-level directive that makes the export illegal. Always
+ * `"use client"` today; carried so the message can name it verbatim.
+ */
+directive: string
+/**
+ * 1-based line number of the export.
+ */
+line: number
+/**
+ * 0-based byte column offset of the export.
+ */
+col: number
+/**
+ * Set by the audit pass when this finding is introduced relative to
+ * the merge-base.
+ */
+introduced?: (AuditIntroduced | null)
+/**
+ * Gate severity of this finding after `rules` and `overrides[].rules`
+ * resolve for its path. CI formats read it for the annotation, SARIF
+ * and CodeClimate level. Absent in output from older versions. Not
+ * part of the finding identity, baseline keys or fingerprints.
+ */
+effective_severity?: (EffectiveSeverity | null)
+}
+/**
+ * Wire-shape envelope for a [`MixedClientServerBarrel`] finding. There is no
+ * safe auto-fix: splitting a barrel into separate client and server modules is
+ * a human decision (the barrel may intentionally aggregate both surfaces).
+ * Actions are a manual `split-mixed-barrel` fix (the real remediation) plus a
+ * line-level suppress.
+ */
+export interface MixedClientServerBarrelFindingDetails {
+/**
+ * The barrel file re-exporting both a client and a server-only origin.
+ */
+path: string
+/**
+ * The `"use client"` origin's relative path or specifier as written in the
+ * barrel's offending re-export.
+ */
+client_origin: string
+/**
+ * The server-only origin's relative path or specifier as written in the
+ * barrel's offending re-export.
+ */
+server_origin: string
+/**
+ * 1-based line number of the barrel's first offending re-export.
+ */
+line: number
+/**
+ * 0-based byte column offset of the barrel's first offending re-export.
+ */
+col: number
+/**
+ * Set by the audit pass when this finding is introduced relative to
+ * the merge-base.
+ */
+introduced?: (AuditIntroduced | null)
+/**
+ * Gate severity of this finding after `rules` and `overrides[].rules`
+ * resolve for its path. CI formats read it for the annotation, SARIF
+ * and CodeClimate level. Absent in output from older versions. Not
+ * part of the finding identity, baseline keys or fingerprints.
+ */
+effective_severity?: (EffectiveSeverity | null)
+}
+/**
+ * Wire-shape envelope for a [`MisplacedDirective`] finding. There is no safe
+ * auto-fix: moving a directive to the leading prologue is a small but
+ * judgement-bearing edit (the author may have intended the file to be a
+ * server module after all). Actions are a manual `hoist-directive` fix (the
+ * real remediation) plus a line-level suppress.
+ */
+export interface MisplacedDirectiveFindingDetails {
+/**
+ * The file carrying the misplaced directive.
+ */
+path: string
+/**
+ * The directive string as written, either `"use client"` or
+ * `"use server"` (without the surrounding quotes).
+ */
+directive: string
+/**
+ * 1-based line number of the misplaced directive statement.
+ */
+line: number
+/**
+ * 0-based byte column offset of the misplaced directive statement.
+ */
+col: number
+/**
+ * Set by the audit pass when this finding is introduced relative to
+ * the merge-base.
+ */
+introduced?: (AuditIntroduced | null)
+/**
+ * Gate severity of this finding after `rules` and `overrides[].rules`
+ * resolve for its path. CI formats read it for the annotation, SARIF
+ * and CodeClimate level. Absent in output from older versions. Not
+ * part of the finding identity, baseline keys or fingerprints.
+ */
+effective_severity?: (EffectiveSeverity | null)
+}
+/**
+ * Wire-shape envelope for an [`UnprovidedInject`] finding. There is no safe
+ * auto-fix: the fix is binary but judgement-bearing (add a `provide` for the
+ * key, or delete the dead inject). Actions are manual remediation guidance
+ * plus a line-level suppress.
+ */
+export interface UnprovidedInjectFindingDetails {
+/**
+ * The file carrying the orphan inject / getContext call.
+ */
+path: string
+/**
+ * The injected key identifier as written at the call site.
+ */
+key_name: string
+/**
+ * Which framework's DI API this came from: `"vue"` or `"svelte"`.
+ */
+framework: string
+/**
+ * 1-based line number of the inject / getContext call.
+ */
+line: number
+/**
+ * 0-based byte column offset of the inject / getContext call.
+ */
+col: number
+/**
+ * Set by the audit pass when this finding is introduced relative to
+ * the merge-base.
+ */
+introduced?: (AuditIntroduced | null)
+/**
+ * Gate severity of this finding after `rules` and `overrides[].rules`
+ * resolve for its path. CI formats read it for the annotation, SARIF
+ * and CodeClimate level. Absent in output from older versions. Not
+ * part of the finding identity, baseline keys or fingerprints.
+ */
+effective_severity?: (EffectiveSeverity | null)
+}
+/**
+ * Wire-shape envelope for an [`UnrenderedComponent`] finding. There is no safe
+ * auto-fix: the fix is binary but judgement-bearing (render the component
+ * somewhere, or delete the dead component). Actions are manual remediation
+ * guidance plus a line-level suppress.
+ */
+export interface UnrenderedComponentFindingDetails {
+/**
+ * The component file that is reachable but rendered nowhere.
+ */
+path: string
+/**
+ * The component name. For `"vue"` / `"svelte"` / `"astro"` this is the SFC
+ * file stem (PascalCase); for `"angular"` it is the component class name; for
+ * `"lit"` it is the registered custom-element TAG (e.g. `x-foo`), not a file
+ * stem. Use `path` to anchor the file across all frameworks.
+ */
+component_name: string
+/**
+ * Which framework this component belongs to: `"vue"`, `"svelte"`, `"astro"`,
+ * `"angular"`, or `"lit"`.
+ */
+framework: string
+/**
+ * A barrel/file that re-exports this component, kept for the remediation
+ * trace ("reachable via X, rendered nowhere"). Absolute in memory,
+ * serialized workspace-relative (like `path`); `None` when not determinable.
+ */
+reachable_via?: (string | null)
+/**
+ * 1-based line number of the component (the file head; SFCs have no explicit
+ * default-export statement).
+ */
+line: number
+/**
+ * 0-based byte column offset.
+ */
+col: number
+/**
+ * Set by the audit pass when this finding is introduced relative to
+ * the merge-base.
+ */
+introduced?: (AuditIntroduced | null)
+/**
+ * Gate severity of this finding after `rules` and `overrides[].rules`
+ * resolve for its path. CI formats read it for the annotation, SARIF
+ * and CodeClimate level. Absent in output from older versions. Not
+ * part of the finding identity, baseline keys or fingerprints.
+ */
+effective_severity?: (EffectiveSeverity | null)
+}
+/**
+ * Wire-shape envelope for an [`UnusedComponentProp`] finding. There is no safe
+ * auto-fix: removing a declared prop is judgement-bearing (the prop may be part
+ * of a deliberately-stable public component API). Actions are manual
+ * remediation guidance plus a line-level suppress at the prop declaration.
+ */
+export interface UnusedComponentPropFindingDetails {
+/**
+ * The component file declaring the unused prop.
+ */
+path: string
+/**
+ * The component name.
+ */
+component_name: string
+/**
+ * The declared prop name that is never referenced.
+ */
+prop_name: string
+/**
+ * 1-based line number of the prop declaration.
+ */
+line: number
+/**
+ * 0-based byte column offset of the prop declaration.
+ */
+col: number
+/**
+ * Set by the audit pass when this finding is introduced relative to
+ * the merge-base.
+ */
+introduced?: (AuditIntroduced | null)
+/**
+ * Gate severity of this finding after `rules` and `overrides[].rules`
+ * resolve for its path. CI formats read it for the annotation, SARIF
+ * and CodeClimate level. Absent in output from older versions. Not
+ * part of the finding identity, baseline keys or fingerprints.
+ */
+effective_severity?: (EffectiveSeverity | null)
+}
+/**
+ * Wire-shape envelope for an [`AbsentComponentProp`] finding. There is no safe
+ * auto-fix: removing a declared prop is judgement-bearing (the prop may be part
+ * of a deliberately-stable public component API). Actions are manual
+ * remediation guidance plus a line-level suppress at the prop declaration.
+ */
+export interface AbsentComponentPropFindingDetails {
+/**
+ * Source path of the input declaration.
+ */
+path: string
+/**
+ * Semantic declaration name, or SFC filename stem.
+ */
+component_name: string
+/**
+ * Public framework token.
+ */
+framework: string
+/**
+ * Public optional input name.
+ */
+prop_name: string
+/**
+ * 1-based declaration line.
+ */
+line: number
+/**
+ * 0-based declaration byte column.
+ */
+col: number
+/**
+ * Whether omission has a declared default.
+ */
+has_default: boolean
+/**
+ * Every inspected reachable caller, deterministically ordered.
+ */
+inspected_call_sites: ComponentPropCallSite[]
+/**
+ * Manual-review meaning and limits of static evidence.
+ */
+explanation: string
+/**
+ * Set by the audit pass when this finding is introduced relative to
+ * the merge-base.
+ */
+introduced?: (AuditIntroduced | null)
+/**
+ * Gate severity of this finding after `rules` and `overrides[].rules`
+ * resolve for its path. CI formats read it for the annotation, SARIF
+ * and CodeClimate level. Absent in output from older versions. Not
+ * part of the finding identity, baseline keys or fingerprints.
+ */
+effective_severity?: (EffectiveSeverity | null)
+}
+/**
+ * One inspected reachable component invocation.
+ */
+export interface ComponentPropCallSite {
+/**
+ * Caller source path.
+ */
+path: string
+/**
+ * 1-based opening-tag line.
+ */
+line: number
+/**
+ * 0-based original-source byte column.
+ */
+col: number
+}
+/**
+ * Wire-shape envelope for a [`ConstantParameter`] finding. No action is
+ * auto-fixable: a change of the function and each call is a refactor that
+ * needs the tests, and a default that differs from the constant can change
+ * behavior.
+ */
+export interface ConstantParameterFindingDetails {
+/**
+ * Source path of the function.
+ */
+path: string
+/**
+ * The module-scope binding name of the function. For a method of an
+ * exported class, which only type-aware mode reports, `Class.method`.
+ */
+function_name: string
+/**
+ * The parameter name. For an option key, the local binding of the key
+ * in the object pattern: `abort` for `{ signal: abort }`.
+ */
+parameter_name: string
+/**
+ * 0-based index of the parameter. A TypeScript `this` parameter does
+ * not count.
+ */
+parameter_index: number
+/**
+ * The property key, when the finding is about one key of an
+ * object-pattern parameter: `retries` in `{ retries = 3 }`. Absent for
+ * a plain parameter.
+ */
+option_key?: (string | null)
+/**
+ * 1-based line of the parameter, or of the key binding.
+ */
+line: number
+/**
+ * 0-based byte column of the parameter, or of the key binding.
+ */
+col: number
+reason: ConstantParameterReason
+/**
+ * The evidence that the finding needs beyond the syntactic call facts.
+ * Absent for a finding that the call facts prove alone.
+ */
+evidence?: (ConstantParameterEvidence | null)
+/**
+ * The value that each call passes. Present if and only if `reason` is
+ * `identical-argument`.
+ */
+value?: (ConstantParameterValue | null)
+/**
+ * `true` when the parameter has the TypeScript `?` marker.
+ */
+optional: boolean
+/**
+ * `true` when the parameter, or the option key, has a default value.
+ */
+has_default: boolean
+/**
+ * The count of conditional tests in the function whose test is the
+ * parameter, `!parameter` or `!!parameter`: the test of an `if`, a
+ * `?:`, a `while`, a `do` or a `for`. Nested functions count. A
+ * comparison such as `parameter === true` and an operand of `&&` or
+ * `||` do not count.
+ */
+condition_reads: number
+/**
+ * The count of calls that the rule read for this parameter. A
+ * recursive call that passes the parameter on unchanged does not count.
+ */
+call_site_count: number
+/**
+ * The first calls in source order, at most 20. The list is never longer
+ * than `call_site_count`.
+ */
+inspected_call_sites: ConstantParameterCallSite[]
+/**
+ * What the finding means and what static analysis does not prove.
+ */
+explanation: string
+/**
+ * Set by the audit pass when this finding is introduced relative to
+ * the merge-base.
+ */
+introduced?: (AuditIntroduced | null)
+/**
+ * Gate severity of this finding after `rules` and `overrides[].rules`
+ * resolve for its path. Not part of the finding identity, baseline keys
+ * or fingerprints.
+ */
+effective_severity?: (EffectiveSeverity | null)
+}
+/**
+ * The value that each call passes: a literal, or an immutable binding.
+ */
+export interface ConstantParameterValue {
+kind: ConstantParameterValueKind
+/**
+ * The value as text. A number uses the JavaScript `String(n)` form,
+ * except that negative zero is `-0`. A string is the raw value with no
+ * quotes. `null`, `undefined`, `true` and `false` are the keyword. A
+ * binding is its name.
+ */
+text: string
+}
+/**
+ * One inspected call of the reported function.
+ */
+export interface ConstantParameterCallSite {
+/**
+ * Caller source path.
+ */
+path: string
+/**
+ * 1-based line of the call.
+ */
+line: number
+/**
+ * 0-based byte column of the call.
+ */
+col: number
+}
+/**
+ * Wire-shape envelope for an [`UnusedComponentEmit`] finding. There is no safe
+ * auto-fix: removing a declared emit is judgement-bearing (the event may be
+ * part of a deliberately-stable public component API). Actions are manual
+ * remediation guidance plus a line-level suppress at the emit declaration.
+ */
+export interface UnusedComponentEmitFindingDetails {
+/**
+ * The `.vue` SFC declaring the unused emit.
+ */
+path: string
+/**
+ * The component name (the `.vue` file stem).
+ */
+component_name: string
+/**
+ * The declared emit event name that is never emitted.
+ */
+emit_name: string
+/**
+ * 1-based line number of the emit declaration.
+ */
+line: number
+/**
+ * 0-based byte column offset of the emit declaration.
+ */
+col: number
+/**
+ * Set by the audit pass when this finding is introduced relative to
+ * the merge-base.
+ */
+introduced?: (AuditIntroduced | null)
+/**
+ * Gate severity of this finding after `rules` and `overrides[].rules`
+ * resolve for its path. CI formats read it for the annotation, SARIF
+ * and CodeClimate level. Absent in output from older versions. Not
+ * part of the finding identity, baseline keys or fingerprints.
+ */
+effective_severity?: (EffectiveSeverity | null)
+}
+/**
+ * Wire-shape envelope for an [`UnusedComponentInput`] finding. There is no safe
+ * auto-fix: removing a declared input is judgement-bearing (the input may be
+ * part of a deliberately-stable public component API). The only action is a
+ * line-level suppress at the input declaration.
+ */
+export interface UnusedComponentInputFindingDetails {
+/**
+ * The Angular component/directive `.ts` file declaring the unused input.
+ */
+path: string
+/**
+ * The component name (the `.ts` file stem).
+ */
+component_name: string
+/**
+ * The declared input name that is never read.
+ */
+input_name: string
+/**
+ * 1-based line number of the input declaration.
+ */
+line: number
+/**
+ * 0-based byte column offset of the input declaration.
+ */
+col: number
+/**
+ * Set by the audit pass when this finding is introduced relative to
+ * the merge-base.
+ */
+introduced?: (AuditIntroduced | null)
+/**
+ * Gate severity of this finding after `rules` and `overrides[].rules`
+ * resolve for its path. CI formats read it for the annotation, SARIF
+ * and CodeClimate level. Absent in output from older versions. Not
+ * part of the finding identity, baseline keys or fingerprints.
+ */
+effective_severity?: (EffectiveSeverity | null)
+}
+/**
+ * Wire-shape envelope for an [`UnusedComponentOutput`] finding. There is no safe
+ * auto-fix: removing a declared output is judgement-bearing (the event may be
+ * part of a deliberately-stable public component API). The only action is a
+ * line-level suppress at the output declaration.
+ */
+export interface UnusedComponentOutputFindingDetails {
+/**
+ * The Angular component/directive `.ts` file declaring the unused output.
+ */
+path: string
+/**
+ * The component name (the `.ts` file stem).
+ */
+component_name: string
+/**
+ * The declared output name that is never emitted.
+ */
+output_name: string
+/**
+ * 1-based line number of the output declaration.
+ */
+line: number
+/**
+ * 0-based byte column offset of the output declaration.
+ */
+col: number
+/**
+ * Set by the audit pass when this finding is introduced relative to
+ * the merge-base.
+ */
+introduced?: (AuditIntroduced | null)
+/**
+ * Gate severity of this finding after `rules` and `overrides[].rules`
+ * resolve for its path. CI formats read it for the annotation, SARIF
+ * and CodeClimate level. Absent in output from older versions. Not
+ * part of the finding identity, baseline keys or fingerprints.
+ */
+effective_severity?: (EffectiveSeverity | null)
+}
+/**
+ * Wire-shape envelope for an [`UnusedSvelteEvent`] finding. There is no safe
+ * auto-fix: removing a dispatched event is judgement-bearing (the event may be
+ * part of a deliberately-stable public component API, or a listener may be
+ * added later). Actions are manual remediation guidance plus a line-level
+ * suppress at the `dispatch` call.
+ */
+export interface UnusedSvelteEventFindingDetails {
+/**
+ * The `.svelte` component dispatching the unlistened event.
+ */
+path: string
+/**
+ * The component name (the `.svelte` file stem).
+ */
+component_name: string
+/**
+ * The dispatched event name that is listened to nowhere.
+ */
+event_name: string
+/**
+ * 1-based line number of the `dispatch('<name>')` call.
+ */
+line: number
+/**
+ * 0-based byte column offset of the `dispatch('<name>')` call.
+ */
+col: number
+/**
+ * Set by the audit pass when this finding is introduced relative to
+ * the merge-base.
+ */
+introduced?: (AuditIntroduced | null)
+/**
+ * Gate severity of this finding after `rules` and `overrides[].rules`
+ * resolve for its path. CI formats read it for the annotation, SARIF
+ * and CodeClimate level. Absent in output from older versions. Not
+ * part of the finding identity, baseline keys or fingerprints.
+ */
+effective_severity?: (EffectiveSeverity | null)
+}
+/**
+ * Wire-shape envelope for an [`UnusedServerAction`] finding. There is no safe
+ * auto-fix: the fix is binary but judgement-bearing (wire the action up to a
+ * consumer, or delete it). Actions are manual remediation guidance plus a
+ * line-level suppress.
+ */
+export interface UnusedServerActionFindingDetails {
+/**
+ * The `"use server"` file that exports the unreferenced action.
+ */
+path: string
+/**
+ * The exported action name as written, or `"default"` for a default export.
+ */
+action_name: string
+/**
+ * 1-based line number of the export.
+ */
+line: number
+/**
+ * 0-based byte column offset of the export.
+ */
+col: number
+/**
+ * Set by the audit pass when this finding is introduced relative to
+ * the merge-base.
+ */
+introduced?: (AuditIntroduced | null)
+/**
+ * Gate severity of this finding after `rules` and `overrides[].rules`
+ * resolve for its path. CI formats read it for the annotation, SARIF
+ * and CodeClimate level. Absent in output from older versions. Not
+ * part of the finding identity, baseline keys or fingerprints.
+ */
+effective_severity?: (EffectiveSeverity | null)
+}
+/**
+ * Wire-shape envelope for an [`UnusedLoadDataKey`] finding. There is no safe
+ * auto-fix: a `load()` fetch can have side effects, so deleting the key is a
+ * human call. Actions are manual remediation guidance plus a line-level
+ * suppress.
+ */
+export interface UnusedLoadDataKeyFindingDetails {
+/**
+ * The producer `+page.{ts,server.ts,js,server.js}` file declaring the key.
+ */
+path: string
+/**
+ * The returned-object key name read by no consumer.
+ */
+key_name: string
+/**
+ * 1-based line number of the key in the return object.
+ */
+line: number
+/**
+ * 0-based byte column offset of the key.
+ */
+col: number
+/**
+ * The route directory relative to the project root (`src/routes/blog`), for
+ * agent remediation and per-route trend aggregation. `None` when not
+ * determinable.
+ */
+route_dir?: (string | null)
+/**
+ * Set by the audit pass when this finding is introduced relative to
+ * the merge-base.
+ */
+introduced?: (AuditIntroduced | null)
+/**
+ * Gate severity of this finding after `rules` and `overrides[].rules`
+ * resolve for its path. CI formats read it for the annotation, SARIF
+ * and CodeClimate level. Absent in output from older versions. Not
+ * part of the finding identity, baseline keys or fingerprints.
+ */
+effective_severity?: (EffectiveSeverity | null)
+}
+/**
+ * Wire-shape envelope for an [`UnusedEffectLayer`] finding. There is no safe auto-fix: a test or a script outside the project graph can still use the layer. Actions are manual
+ * remediation guidance plus a line-level suppress.
+ */
+export interface UnusedEffectLayerFindingDetails {
+/**
+ * The module that defines the layer.
+ */
+path: string
+/**
+ * `FooLive`, or `FooService.layer` for a static member.
+ */
+name: string
+kind: EffectLayerKind
+/**
+ * 1-based line number of the layer name.
+ */
+line: number
+/**
+ * 0-based byte column offset of the layer name.
+ */
+col: number
+/**
+ * The unused layers that compose this layer, sorted by name.
+ */
+dead_consumers: string[]
+/**
+ * Set by the audit pass when this finding is introduced relative to
+ * the merge-base.
+ */
+introduced?: (AuditIntroduced | null)
+/**
+ * Gate severity of this finding after `rules` and `overrides[].rules`
+ * resolve for its path. CI formats read it for the annotation, SARIF
+ * and CodeClimate level. Absent in output from older versions. Not
+ * part of the finding identity, baseline keys or fingerprints.
+ */
+effective_severity?: (EffectiveSeverity | null)
+}
+/**
+ * Wire-shape envelope for an [`UnusedTaggedError`] finding. There is no safe auto-fix: the error can be part of a public API contract. Actions are manual
+ * remediation guidance plus a line-level suppress.
+ */
+export interface UnusedTaggedErrorFindingDetails {
+/**
+ * The module that declares the class.
+ */
+path: string
+/**
+ * The class name.
+ */
+name: string
+/**
+ * The `_tag` value of the class.
+ */
+tag: string
+/**
+ * 1-based line number of the class name.
+ */
+line: number
+/**
+ * 0-based byte column offset of the class name.
+ */
+col: number
+/**
+ * The `catchTag` / `catchTags` handlers that name the tag.
+ */
+catch_sites: EffectCatchSite[]
+/**
+ * Set by the audit pass when this finding is introduced relative to
+ * the merge-base.
+ */
+introduced?: (AuditIntroduced | null)
+/**
+ * Gate severity of this finding after `rules` and `overrides[].rules`
+ * resolve for its path. CI formats read it for the annotation, SARIF
+ * and CodeClimate level. Absent in output from older versions. Not
+ * part of the finding identity, baseline keys or fingerprints.
+ */
+effective_severity?: (EffectiveSeverity | null)
+}
+/**
+ * A source location of a `catchTag` or `catchTags` handler.
+ */
+export interface EffectCatchSite {
+/**
+ * The module that contains the handler.
+ */
+path: string
+/**
+ * 1-based line number of the handled tag.
+ */
+line: number
+/**
+ * 0-based byte column offset of the handled tag.
+ */
+col: number
+}
+/**
+ * Wire-shape envelope for an [`UnproducedCatchTag`] finding. There is no safe auto-fix: the handler can guard against a future producer. Actions are manual
+ * remediation guidance plus a line-level suppress.
+ */
+export interface UnproducedCatchTagFindingDetails {
+/**
+ * The module that contains the handler.
+ */
+path: string
+/**
+ * The handled tag.
+ */
+tag: string
+/**
+ * 1-based line number of the handled tag.
+ */
+line: number
+/**
+ * 0-based byte column offset of the handled tag.
+ */
+col: number
+/**
+ * The project classes that declare the tag, sorted by name.
+ */
+candidate_classes: string[]
+/**
+ * Set by the audit pass when this finding is introduced relative to
+ * the merge-base.
+ */
+introduced?: (AuditIntroduced | null)
+/**
+ * Gate severity of this finding after `rules` and `overrides[].rules`
+ * resolve for its path. CI formats read it for the annotation, SARIF
+ * and CodeClimate level. Absent in output from older versions. Not
+ * part of the finding identity, baseline keys or fingerprints.
+ */
+effective_severity?: (EffectiveSeverity | null)
+}
+/**
+ * Wire-shape envelope for a [`RouteCollision`] finding. A route collision is a
+ * guaranteed `next build` failure, so the primary action is manual guidance
+ * (move or merge one of the colliding files), NOT a suppress: suppressing a
+ * build error never makes the build pass. A file-level suppress is offered as
+ * an escape hatch only.
+ */
+export interface RouteCollisionFindingDetails {
+/**
+ * This colliding route file (a `page` or `route` leaf).
+ */
+path: string
+/**
+ * The URL pathname this file resolves to within its app-root, after
+ * stripping route groups `(x)` and parallel-slot `@slot` prefixes (e.g.
+ * `/about`, `/api/health`, `/blog/:slug`).
+ */
+url: string
+/**
+ * The other route files that resolve to the same URL within the same
+ * app-root. Path-sorted for stable output / fingerprints.
+ */
+conflicting_paths: string[]
+/**
+ * 1-based line number (file-level finding, always 1).
+ */
+line: number
+/**
+ * 0-based byte column offset (file-level finding, always 0).
+ */
+col: number
+/**
+ * Set by the audit pass when this finding is introduced relative to
+ * the merge-base.
+ */
+introduced?: (AuditIntroduced | null)
+/**
+ * Gate severity of this finding after `rules` and `overrides[].rules`
+ * resolve for its path. CI formats read it for the annotation, SARIF
+ * and CodeClimate level. Absent in output from older versions. Not
+ * part of the finding identity, baseline keys or fingerprints.
+ */
+effective_severity?: (EffectiveSeverity | null)
+}
+/**
+ * Wire-shape envelope for a [`DynamicSegmentNameConflict`] finding. The
+ * conflict is a Next.js dev / runtime error (`next build` does NOT catch it),
+ * so the primary action is manual guidance (rename the dynamic segments to a
+ * single consistent slug name), with a file-level suppress as escape hatch.
+ */
+export interface DynamicSegmentNameConflictFindingDetails {
+/**
+ * This route file living under one of the conflicting dynamic segments.
+ */
+path: string
+/**
+ * The tree position (parent URL after group/slot normalization) where the
+ * dynamic segments conflict, e.g. `/shop` for `/shop/[id]` vs
+ * `/shop/[slug]`. The app-root prefix is stripped.
+ */
+position: string
+/**
+ * The distinct conflicting dynamic-segment spellings at this position, as
+ * written (e.g. `["[id]", "[slug]"]`). Sorted for stable output.
+ */
+conflicting_segments: string[]
+/**
+ * The other route files at the same position under a conflicting dynamic
+ * segment. Path-sorted for stable output / fingerprints.
+ */
+conflicting_paths: string[]
+/**
+ * 1-based line number (file-level finding, always 1).
+ */
+line: number
+/**
+ * 0-based byte column offset (file-level finding, always 0).
+ */
+col: number
+/**
+ * Set by the audit pass when this finding is introduced relative to
+ * the merge-base.
+ */
+introduced?: (AuditIntroduced | null)
+/**
+ * Gate severity of this finding after `rules` and `overrides[].rules`
+ * resolve for its path. CI formats read it for the annotation, SARIF
+ * and CodeClimate level. Absent in output from older versions. Not
+ * part of the finding identity, baseline keys or fingerprints.
+ */
+effective_severity?: (EffectiveSeverity | null)
+}
+/**
+ * A suppression comment or JSDoc tag that no longer matches any issue.
+ */
+export interface StaleSuppressionDetails {
+/**
+ * File containing the stale suppression.
+ */
+path: string
+/**
+ * 1-based line number of the suppression comment or tag.
+ */
+line: number
+/**
+ * 0-based byte column offset.
+ */
+col: number
+origin: SuppressionOrigin
+/**
+ * True when `rules.require-suppression-reason` reported a suppression
+ * comment or tag that has no reason.
+ */
+missing_reason?: boolean
+/**
+ * Issue kinds that fallow found on the target line of a stale
+ * `fallow-ignore-next-line` marker. The marker names another kind, so it
+ * does not suppress these findings. Absent when the list is empty.
+ */
+next_line_kinds?: string[]
+/**
+ * True when the line after a stale `fallow-ignore-next-line` marker is
+ * blank. The marker applies only to the line directly after it.
+ */
+next_line_blank?: boolean
+/**
+ * Evidence beyond syntactic analysis that proved this suppression stale.
+ * Absent for syntactic stale suppressions so their wire bytes stay
+ * unchanged.
+ */
+evidence?: (StaleSuppressionEvidence | null)
+/**
+ * Gate severity of this finding after `rules` and `overrides[].rules`
+ * resolve for its path. CI formats read it for the annotation, SARIF
+ * and CodeClimate level. Absent in output from older versions. Not
+ * part of the finding identity, baseline keys or fingerprints.
+ */
+effective_severity?: (EffectiveSeverity | null)
+}
+/**
+ * Wire-shape envelope for an [`UnusedCatalogEntry`] finding. Per-instance
+ * `auto_fixable` flips to `false` when `hardcoded_consumers` is non-empty or
+ * the source is not `pnpm-workspace.yaml`.
+ */
+export interface UnusedCatalogEntryFindingDetails {
+/**
+ * Package name declared in the catalog (e.g. `"react"`, `"@scope/lib"`).
+ */
+entry_name: string
+/**
+ * Catalog group: `"default"` for the default catalog map, or the named
+ * catalog key for entries declared under `catalogs.<name>`.
+ */
+catalog_name: string
+/**
+ * Path to the catalog source file, relative to the analyzed root.
+ */
+path: string
+/**
+ * 1-based line number of the catalog entry within the source file.
+ */
+line: number
+/**
+ * Workspace `package.json` files that declare the same package with a
+ * hardcoded version range instead of `catalog:`. Empty when no consumer
+ * uses a hardcoded version. Sorted lexicographically for deterministic
+ * output.
+ */
+hardcoded_consumers?: string[]
+/**
+ * Set by the audit pass when this finding is introduced relative to
+ * the merge-base.
+ */
+introduced?: (AuditIntroduced | null)
+/**
+ * Gate severity of this finding after `rules` and `overrides[].rules`
+ * resolve for its path. CI formats read it for the annotation, SARIF
+ * and CodeClimate level. Absent in output from older versions. Not
+ * part of the finding identity, baseline keys or fingerprints.
+ */
+effective_severity?: (EffectiveSeverity | null)
+}
+/**
+ * Wire-shape envelope for an [`EmptyCatalogGroup`] finding. Carries a
+ * `remove-empty-catalog-group` primary. YAML-sourced findings also include a
+ * YAML-comment suppress action.
+ */
+export interface EmptyCatalogGroupFindingDetails {
+/**
+ * Catalog group name declared under the `catalogs` map.
+ */
+catalog_name: string
+/**
+ * Path to the catalog source file, relative to the analyzed root.
+ */
+path: string
+/**
+ * 1-based line number of the empty group header within the source file.
+ */
+line: number
+/**
+ * Set by the audit pass when this finding is introduced relative to
+ * the merge-base.
+ */
+introduced?: (AuditIntroduced | null)
+/**
+ * Gate severity of this finding after `rules` and `overrides[].rules`
+ * resolve for its path. CI formats read it for the annotation, SARIF
+ * and CodeClimate level. Absent in output from older versions. Not
+ * part of the finding identity, baseline keys or fingerprints.
+ */
+effective_severity?: (EffectiveSeverity | null)
+}
+/**
+ * Wire-shape envelope for an [`UnresolvedCatalogReference`] finding. The
+ * primary action at position 0 discriminates on `available_in_catalogs`:
+ * `add-catalog-entry` when the array is empty (no other catalog declares
+ * the package), or `update-catalog-reference` when at least one
+ * alternative exists. When exactly one alternative exists, the action
+ * also carries `suggested_target` so deterministic agents can land the
+ * edit without picking from a list.
+ */
+export interface UnresolvedCatalogReferenceFindingDetails {
+/**
+ * Package name being referenced via the catalog protocol (e.g. `"react"`).
+ */
+entry_name: string
+/**
+ * Catalog group the reference points at: `"default"` for bare `catalog:` references,
+ * or the named catalog key for `catalog:<name>` references.
+ */
+catalog_name: string
+/**
+ * Absolute path to the consumer `package.json`. Matches the storage
+ * convention used by every path-anchored finding type (`UnusedFile`,
+ * `UnresolvedImport`, `UnusedExport`, etc.) so the shared filtering
+ * pipelines (`filter_results_by_changed_files`, per-file overrides,
+ * audit attribution) work without a separate root-join pass. JSON
+ * output strips the project-root prefix via `serde_path::serialize`.
+ */
+path: string
+/**
+ * 1-based line number of the dependency entry in the consumer `package.json`.
+ */
+line: number
+/**
+ * Other catalogs in the same catalog source that DO declare this package.
+ * Empty when no catalog has the package. Sorted lexicographically. Lets
+ * agents and humans decide whether to switch the reference to a different
+ * catalog or to add the entry to the named catalog.
+ */
+available_in_catalogs?: string[]
+/**
+ * Set by the audit pass when this finding is introduced relative to
+ * the merge-base.
+ */
+introduced?: (AuditIntroduced | null)
+/**
+ * Gate severity of this finding after `rules` and `overrides[].rules`
+ * resolve for its path. CI formats read it for the annotation, SARIF
+ * and CodeClimate level. Absent in output from older versions. Not
+ * part of the finding identity, baseline keys or fingerprints.
+ */
+effective_severity?: (EffectiveSeverity | null)
+}
+/**
+ * Wire-shape envelope for an [`UnusedDependencyOverride`] finding. Carries
+ * a `remove-dependency-override` primary plus an `add-to-config`
+ * `ignoreDependencyOverrides` suppress scoped to the target package and
+ * declaration source.
+ */
+export interface UnusedDependencyOverrideFindingDetails {
+/**
+ * The full original override key as written in the source (e.g.
+ * `"react>react-dom"`, `"@types/react@<18"`). Preserved for round-trip
+ * reporting so agents see the unmodified spelling.
+ */
+raw_key: string
+/**
+ * The target package the override rewrites (e.g. `"react-dom"` for
+ * `"react>react-dom"`, `"@types/react"` for `"@types/react@<18"`).
+ */
+target_package: string
+/**
+ * Optional parent package (left side of `>`). `None` for bare-target keys.
+ */
+parent_package?: (string | null)
+/**
+ * Optional version selector on the target (e.g. `Some("<18")` for
+ * `"@types/react@<18"`).
+ */
+version_constraint?: (string | null)
+/**
+ * The right-hand side of the entry: the version the package manager should force.
+ */
+version_range: string
+source: DependencyOverrideSource
+/**
+ * Path to the source file. `pnpm-workspace.yaml` or a `package.json`,
+ * stored as an absolute filesystem path so `--changed-since` and
+ * per-file `overrides.rules` can compare directly against the analyzer's
+ * changed-set / per-path rule lookups. JSON serialization strips the
+ * project root via `serde_path::serialize`, matching the
+ * `UnresolvedCatalogReference` convention.
+ */
+path: string
+/**
+ * 1-based line number of the entry within the source file.
+ */
+line: number
+/**
+ * Soft hint reminding consumers to verify the override before removal.
+ * Emitted on every unused-override finding (both bare-target and
+ * parent-chain shapes) because projects without a readable lockfile still
+ * use the conservative package-manifest fallback.
+ */
+hint?: (string | null)
+/**
+ * Set by the audit pass when this finding is introduced relative to
+ * the merge-base.
+ */
+introduced?: (AuditIntroduced | null)
+/**
+ * Gate severity of this finding after `rules` and `overrides[].rules`
+ * resolve for its path. CI formats read it for the annotation, SARIF
+ * and CodeClimate level. Absent in output from older versions. Not
+ * part of the finding identity, baseline keys or fingerprints.
+ */
+effective_severity?: (EffectiveSeverity | null)
+}
+/**
+ * Wire-shape envelope for a [`MisconfiguredDependencyOverride`] finding.
+ * Carries a `fix-dependency-override` primary plus the conditional
+ * `add-to-config` `ignoreDependencyOverrides` suppress (skipped when both
+ * `target_package` and `raw_key` are empty, since the rule matcher keys on
+ * a non-empty package name).
+ */
+export interface MisconfiguredDependencyOverrideFindingDetails {
+/**
+ * The full original override key as written in the source.
+ */
+raw_key: string
+/**
+ * Parsed target package name when the key was syntactically valid (the
+ * `EmptyValue` reason path). `None` for `UnparsableKey` findings whose
+ * key could not be parsed at all. Used by JSON `add-to-config` actions to
+ * emit a paste-ready `ignoreDependencyOverrides` value that matches the
+ * suppression matcher (which also keys on `target_package`); avoids the
+ * pitfall where `raw_key` like `"react@<18"` would not match the rule
+ * that targets package `"react"`.
+ */
+target_package?: (string | null)
+/**
+ * The right-hand side of the entry, exactly as written. Empty when the
+ * value was missing.
+ */
+raw_value: string
+reason: DependencyOverrideMisconfigReason
+source: DependencyOverrideSource
+/**
+ * Path to the source file. Stored as an absolute filesystem path so
+ * `--changed-since` and per-file `overrides.rules` can compare directly.
+ * JSON serialization strips the project root via `serde_path::serialize`.
+ */
+path: string
+/**
+ * 1-based line number of the entry within the source file.
+ */
+line: number
+/**
+ * Set by the audit pass when this finding is introduced relative to
+ * the merge-base.
+ */
+introduced?: (AuditIntroduced | null)
+/**
+ * Gate severity of this finding after `rules` and `overrides[].rules`
+ * resolve for its path. CI formats read it for the annotation, SARIF
+ * and CodeClimate level. Absent in output from older versions. Not
+ * part of the finding identity, baseline keys or fingerprints.
+ */
+effective_severity?: (EffectiveSeverity | null)
+}
+/**
+ * Wire-shape envelope for a [`PropDrillingChain`] finding. There is no safe
+ * auto-fix: collapsing a drilling chain (colocate the consumer, lift to a
+ * context, or compose the component) is a design decision. The only action is a
+ * line-level suppress at the source hop's prop declaration. The rule defaults
+ * to `off` (opt-in health signal), so this finding is dormant by default.
+ */
+export interface PropDrillingChainFindingDetails {
+/**
+ * The drilled prop name as declared at the chain source.
+ */
+prop: string
+/**
+ * The chain depth = the number of components the prop is forwarded through
+ * (source + intermediates + consumer = `hops.len()`). Always `>= N`.
+ */
+depth: number
+/**
+ * The ordered hop trail from source to consumer. The first hop owns the
+ * prop, the middle hops are pass-throughs, the last hop consumes it. The
+ * finding anchor is the first hop (`path` / `line` for suppression + CI).
+ */
+hops: PropDrillHop[]
+/**
+ * Set by the audit pass when this finding is introduced relative to
+ * the merge-base.
+ */
+introduced?: (AuditIntroduced | null)
+/**
+ * Rule severity after resolving overrides for the source hop. An explicit
+ * `error` enforces the chain; `warn` stays advisory under strict flags.
+ * Saved reports use this value for CI levels. Absent in older output.
+ * Not part of finding identity, baseline keys or fingerprints.
+ */
+effective_severity?: (EffectiveSeverity | null)
+}
+/**
+ * One hop in a prop-drilling chain: a component that received the prop and
+ * passed it along (or, at the chain ends, the source that owns it and the
+ * consumer that substantively reads it).
+ */
+export interface PropDrillHop {
+/**
+ * The file containing this hop's component.
+ */
+file: string
+/**
+ * 1-based line of the component definition (or the prop declaration at the
+ * source hop). Anchors a jump-to-source for the agent.
+ */
+line: number
+/**
+ * The component name at this hop.
+ */
+component: string
+}
+/**
+ * Wire-shape envelope for a [`ThinWrapper`] finding. There is no safe
+ * auto-fix: inlining a thin wrapper at its call sites (or deleting it) is a
+ * design decision. The only action is a line-level suppress at the wrapper's
+ * definition. The rule defaults to `off` (opt-in health signal), so this
+ * finding is dormant by default.
+ */
+export interface ThinWrapperFindingDetails {
+/**
+ * The file containing the wrapper component.
+ */
+file: string
+/**
+ * 1-based line of the wrapper component definition (the finding anchor for
+ * jump-to-source and line-level suppression).
+ */
+line: number
+/**
+ * The wrapper component name.
+ */
+component: string
+/**
+ * The single child component the wrapper forwards its props to (as written
+ * at the render site).
+ */
+child_component: string
+/**
+ * Set by the audit pass when this finding is introduced relative to
+ * the merge-base.
+ */
+introduced?: (AuditIntroduced | null)
+/**
+ * Rule severity of this finding. Explicit errors enforce analysis gates;
+ * warnings stay advisory, including under strict flags. Saved reports
+ * retain this value for CI levels without the original config. Absent
+ * in output from older versions. Not part of finding identity, baseline
+ * keys or fingerprints.
+ */
+effective_severity?: (EffectiveSeverity | null)
+}
+/**
+ * Wire-shape envelope for a [`DuplicatePropShape`] finding. There is no safe
+ * auto-fix: extracting a shared `Props` type or a base component for a group of
+ * same-shaped components is a design decision. The actions are manual guidance
+ * (extract the shared shape) plus a line-level suppress at the component
+ * definition and a file-level suppress escape hatch (mirroring the
+ * route-collision multi-file model). The rule defaults to `off` (opt-in health
+ * signal), so this finding is dormant by default.
+ */
+export interface DuplicatePropShapeFindingDetails {
+/**
+ * The file containing this component.
+ */
+file: string
+/**
+ * 1-based line of this component definition (the finding anchor for
+ * jump-to-source and line-level suppression).
+ */
+line: number
+/**
+ * This component name.
+ */
+component: string
+/**
+ * The shared significant prop-name set (sorted, denylist-stripped). The
+ * unit being grouped; identical across every member of the group.
+ */
+shape: string[]
+/**
+ * The total number of components in this group (this one plus every
+ * sibling).
+ */
+group_size: number
+/**
+ * The other components sharing this exact prop shape (path-sorted). A
+ * file-level-suppressed member drops from its own finding but still appears
+ * here, because the group is real regardless of suppression.
+ */
+sharing_components: DuplicatePropShapeMember[]
+/**
+ * Set by the audit pass when this finding is introduced relative to
+ * the merge-base.
+ */
+introduced?: (AuditIntroduced | null)
+/**
+ * Rule severity of this finding. Explicit errors enforce analysis gates;
+ * warnings stay advisory, including under strict flags. Saved reports
+ * retain this value for CI levels without the original config. Absent
+ * in output from older versions. Not part of finding identity, baseline
+ * keys or fingerprints.
+ */
+effective_severity?: (EffectiveSeverity | null)
+}
+/**
+ * One member of a duplicate-prop-shape group: the other components that share
+ * the same significant prop-name set, listed in each member's
+ * `sharing_components`. Path-sorted for stable output. A located reference (no
+ * `shape`, which is carried once on the owning [`DuplicatePropShape`]).
+ */
+export interface DuplicatePropShapeMember {
+/**
+ * The file containing the sibling component.
+ */
+file: string
+/**
+ * 1-based line of the sibling component definition.
+ */
+line: number
+/**
+ * The sibling component name.
+ */
+component: string
+}
+/**
+ * The diff-risk section of `fallow audit` JSON.
+ */
+export interface DiffRiskReport {
+/**
+ * Findings, ordered by path, line, rule and kind.
+ */
+findings: DiffRiskFinding[]
+}
+/**
+ * One diff-risk finding.
+ */
+export interface DiffRiskFinding {
+rule: DiffRiskRule
+/**
+ * How the tests were weakened. Present only on `weakened-tests`.
+ */
+kind?: (WeakenedTestsKind | null)
+/**
+ * Root-relative path of the changed file, with forward slashes. A
+ * finding on a Fallow config file in a parent directory of the root has
+ * a path that starts with `../`.
+ */
+path: string
+/**
+ * 1-based head line. Absent when the finding is about the whole file,
+ * for example removed tests or a deleted file.
+ */
+line?: (number | null)
+/**
+ * One-sentence statement of the fact.
+ */
+message: string
+/**
+ * The token, the count change, or the value change that supports the
+ * finding.
+ */
+evidence: string
+severity: DiffRiskSeverity
+/**
+ * Always `true`: the change introduced the finding.
+ */
+introduced: boolean
+/**
+ * Related locations, such as the unchanged siblings of a clone group.
+ */
+related?: DiffRiskLocation[]
+/**
+ * Suppression actions.
+ */
+actions: DiffRiskAction[]
+/**
+ * The parsed `fallow-ignore` comment. Present only on an
+ * `added-suppression` finding whose evidence is `fallow-ignore` and
+ * whose comment Fallow can parse.
+ */
+suppression?: (DiffRiskSuppression | null)
+}
+/**
+ * A location that relates to a diff-risk finding, such as an unchanged clone
+ * sibling.
+ */
+export interface DiffRiskLocation {
+/**
+ * Root-relative path, with forward slashes.
+ */
+path: string
+/**
+ * 1-based line.
+ */
+line: number
+}
+/**
+ * One action on a diff-risk finding.
+ */
+export interface DiffRiskAction {
+type: DiffRiskActionType
+/**
+ * Always `false`: Fallow does not apply a suppression for you.
+ */
+auto_fixable: boolean
+/**
+ * Human-readable description of the action.
+ */
+description: string
+/**
+ * The suppression comment to insert. Absent on `suppress-in-config`.
+ */
+comment?: (string | null)
+}
+/**
+ * The parsed content of an added `fallow-ignore` comment.
+ */
+export interface DiffRiskSuppression {
+/**
+ * The suppressed kinds in kebab-case, in source order. Empty for a
+ * blanket comment that suppresses every kind.
+ */
+kinds: string[]
+/**
+ * The human-authored reason after `--`, or `null` when absent.
+ */
+reason?: (string | null)
+/**
+ * `true` when the comment names `security-sink` or
+ * `security-client-server-leak` and has no reason. An advisory signal
+ * only: it does not change the severity of the finding.
+ */
+security_without_reason: boolean
+}
+/**
+ * One change of a gate setting, of the seal of a config source, or of a
+ * policy between the base and the head config chain.
+ */
+export interface PolicyChange {
+/**
+ * `audit.failOnWeakening`, `audit.gate`, `audit.failOnWarnings`,
+ * `sealed`, `boundaries`, `bannedDependencies`, `rulePacks`, `rules` or
+ * `overrides`.
+ */
+key: string
+/**
+ * The base config file that sets the value, relative to the analysis
+ * root with forward slashes. A file in a parent directory of the root
+ * starts with `../`. `null` when no readable source sets the value.
+ */
+base_path?: (string | null)
+/**
+ * The head config file that sets the value, in the same form as
+ * `base_path`.
+ */
+head_path?: (string | null)
+/**
+ * The base value as the config file spells it. `null` when no source
+ * sets the value, or when `base_known` is `false`.
+ */
+before: (null | boolean | number | string | unknown[] | {
+
+})
+/**
+ * The head value as the config file spells it. `null` when no source
+ * sets the value, or when `head_known` is `false`.
+ */
+after: (null | boolean | number | string | unknown[] | {
+
+})
+/**
+ * `false` when Fallow cannot read the base value.
+ */
+base_known: boolean
+/**
+ * `false` when Fallow cannot read the head value.
+ */
+head_known: boolean
+classification: PolicyChangeClassification
+/**
+ * The change in short form, for example
+ * `audit.failOnWeakening: - test-weakened, + suppression-added`.
+ */
+evidence: string
+/**
+ * For a `relaxed` policy record: the first site of the head files that
+ * the base policy reports and that the head policy allows or reports at
+ * a lower severity.
+ */
+witness?: (PolicyWitness | null)
+}
+/**
+ * A site of the head files that shows a loss of a policy finding.
+ */
+export interface PolicyWitness {
+/**
+ * `boundary-violation` or `policy-violation`.
+ */
+rule: string
+/**
+ * The file of the site, relative to the analysis root with forward
+ * slashes.
+ */
+path: string
+/**
+ * The 1-based line of the site.
+ */
+line: number
+/**
+ * The 0-based column of the site.
+ */
+col: number
+/**
+ * The import, the call or the dependency at the site.
+ */
+detail: string
+/**
+ * The severity of the finding under the base policy: `error` or `warn`.
+ */
+base_severity: string
+/**
+ * The severity of the finding under the head policy. `null` when the
+ * head policy allows the site.
+ */
+head_severity?: (string | null)
+/**
+ * The number of sites that show a loss for this record.
+ */
+sites: number
+}
+/**
+ * The cleared complexity findings of a change.
+ */
+export interface ClearedComplexityReport {
+/**
+ * The functions whose complexity finding the change cleared, sorted by
+ * path and line. The entries are facts and not findings.
+ */
+functions: ClearedComplexity[]
+/**
+ * Number of functions that this list does not describe: a function that
+ * was over the limit on base, has no such finding on head, and has no
+ * facts on one of the revisions. Such a function shares its name with
+ * another function of its file, has no name of its own, or is not in
+ * the file on head.
+ */
+not_compared: number
+/**
+ * Threshold of `flat_total`, in percent of the base total. Published so
+ * that a consumer can reproduce the flag.
+ */
+flat_total_percent: number
+/**
+ * Threshold of the parameter count in `coupled_helper`.
+ */
+coupled_helper_parameters: number
+}
+/**
+ * One function whose complexity finding the change cleared.
+ *
+ * The function had a finding over the cyclomatic or the cognitive threshold
+ * on base, has no such finding on head, and has a lower cognitive score on
+ * head. A function that shares its name with another function of the file,
+ * on base or on head, is not reported.
+ *
+ * `cognitive` is the score of the function alone. `expanded_cognitive` is
+ * the total with the single-use helpers and the inline callbacks of the
+ * function read inline, which stays comparable when code moves between the
+ * function and its helpers.
+ *
+ * Every cognitive number here excludes the prop-count and hook-density
+ * increments of a React component, so it can be lower than the cognitive
+ * score that the complexity finding reported.
+ */
+export interface ClearedComplexity {
+/**
+ * Root-relative path.
+ */
+path: string
+/**
+ * Function name.
+ */
+name: string
+/**
+ * 1-based line of the function on head.
+ */
+line: number
+cognitive: ClearedComplexityMetric
+expanded_cognitive: ClearedComplexityMetric
+/**
+ * Number of helpers that `expanded_cognitive.current` reads inline.
+ */
+inlined_helpers: number
+/**
+ * The functions that the function reaches on head and that are new in
+ * the file, sorted by line.
+ */
+new_helpers: NewHelper[]
+/**
+ * `expanded_cognitive.current` is `flat_total_percent` percent or more of
+ * `expanded_cognitive.previous`.
+ */
+flat_total: boolean
+/**
+ * A new helper has `coupled_helper_parameters` or more parameters, a
+ * write to an argument, a write to an outer binding, or a status code
+ * return.
+ */
+coupled_helper: boolean
+}
+/**
+ * One number on the two revisions.
+ */
+export interface ClearedComplexityMetric {
+/**
+ * Value on the base revision.
+ */
+previous: number
+/**
+ * Value on the head revision.
+ */
+current: number
+}
+/**
+ * A function that exists on head, is reached from the function of a cleared
+ * finding, and has a name that no function of the file had on base.
+ */
+export interface NewHelper {
+/**
+ * Function name.
+ */
+name: string
+/**
+ * 1-based line of the helper on head.
+ */
+line: number
+/**
+ * Number of calls of the helper name in the file.
+ */
+call_sites: number
+/**
+ * Number of parameters of the helper.
+ */
+parameters: number
+/**
+ * The expanded total of the caller reads this helper inline: the file
+ * calls its name one time and has no other reference to its name, its
+ * declaration has no `export` keyword, and it is not on a call cycle.
+ */
+read_inline: boolean
+/**
+ * The helper assigns to a member of a parameter, calls a mutating method
+ * on a parameter, or passes a parameter as the target of `Object.assign`.
+ */
+writes_to_argument: boolean
+/**
+ * The helper assigns to a binding that it does not declare, assigns to a
+ * member of such a binding, or calls a mutating method on one.
+ */
+writes_to_outer_binding: boolean
+/**
+ * The helper returns two or more distinct string or number literals.
+ */
+status_code_return: boolean
+}
+/**
+ * Advisory workspace changes of an audit: new workspace packages and new
+ * internal workspace dependencies. Facts only: no entry is a finding, and
+ * none changes the verdict or the exit code.
+ */
+export interface WorkspaceChangesReport {
+/**
+ * Workspace packages whose `package.json` did not exist at base, as
+ * `<manifest>::<name>` keys. Omitted when empty.
+ */
+workspace_package_added?: string[]
+/**
+ * Internal workspace dependencies that a changed `package.json` declares
+ * and the base manifest did not (`workspace:` protocol or a discovered
+ * workspace package name), as `<manifest>::<name>` keys. Omitted when
+ * empty.
+ */
+workspace_dependency_added?: string[]
+}
 /**
  * Wire shape of the `dupes` section inside the bare combined envelope and of
  * the `duplication` section inside the audit envelope.
@@ -9149,10 +9170,6 @@ reason: string
  */
 export interface CombinedDupesSection {
 schema_version: DupesSectionSchemaVersion
-/**
- * All detected clone groups, each wrapped with typed actions.
- */
-clone_groups: CloneGroupFinding[]
 /**
  * Advisory Type-3 matches. These groups do not count toward the gate.
  */
@@ -9176,11 +9193,6 @@ mirrored_directories?: MirroredDirectory[]
  * A marker with a problem has no effect on clone detection.
  */
 range_marker_problems?: RangeMarkerFinding[]
-/**
- * `code-duplication` suppression markers that hide no clone. Absent
- * when the `stale-suppressions` rule is `off`.
- */
-stale_suppressions?: StaleSuppression[]
 stats: DuplicationStats
 /**
  * Set only by `fallow audit` with a base: the clone groups whose
@@ -9195,6 +9207,8 @@ clone_regions?: CloneRegionFinding[]
  * `matched_entries: 0` on a healthy baseline.
  */
 baseline_staleness?: (BaselineStaleness | null)
+findings: DuplicationFinding[]
+summary: RuleSummary
 }
 /**
  * Wire-shape envelope for a [`CloneGroup`] finding. Flattens the bare
@@ -9621,22 +9635,89 @@ end_line: number
 added?: (boolean | null)
 }
 /**
- * Health report embedded as the `complexity` section of the audit envelope
- * or the `health` section of the bare combined envelope.
+ * Wire-shape envelope for a [`CloneGroup`] finding. Flattens the bare
+ * group via `#[serde(flatten)]` and carries a typed `actions` array plus
+ * the optional audit-mode `introduced` flag. The typed envelope replaced
+ * the legacy JSON post-pass injection; a guard test in
+ * `crates/cli/src/report/json.rs` rejects any reintroduced post-pass.
+ */
+export interface CloneGroupFindingDetails {
+/**
+ * All instances where this duplicated code appears.
+ */
+instances: CloneInstance[]
+/**
+ * Number of tokens in the duplicated block.
+ */
+token_count: number
+/**
+ * Number of lines in the duplicated block.
+ */
+line_count: number
+/**
+ * Lowest all-pairs similarity for a near-miss clone group. Exact clone
+ * groups omit this field.
+ */
+similarity?: number
+location?: CloneLocation
+/**
+ * Stable content fingerprint, with 16 hex digits and an optional collision suffix. Addressable via `fallow dupes --trace dup:<fp>` (and
+ * the `trace_clone` MCP tool) to deep-dive this group; shown alongside
+ * each group in the human listing.
+ */
+fingerprint: string
+/**
+ * Maximum directory-tree or same-file line distance between instances.
+ */
+spread: number
+/**
+ * Best-effort human-readable name for the clone: the dominant repeated
+ * identifier across the duplicated fragment (e.g. a shared `parseCsv`
+ * function). `None` when the clone has no clear dominant name (generic or
+ * tied identifiers); consumers then fall back to a file-based label. Lets
+ * editors and agents label a clone by what it is rather than an opaque
+ * ordinal.
+ */
+suggested_name?: (string | null)
+/**
+ * Set by the audit pass when this clone group is introduced relative
+ * to the merge-base. `None` when serialized directly from Rust.
+ */
+introduced?: (AuditIntroduced | null)
+/**
+ * Set only by `fallow audit` under `--gate new-only`, on groups whose
+ * `introduced` flag the gate demoted to `false`: why the demotion
+ * happened. `None` everywhere else, including `fallow dupes
+ * --format json` (issue #2220).
+ */
+demotion_reason?: (CloneDemotionReason | null)
+/**
+ * Set only by `fallow audit` with a base: the index of the region of
+ * this group in `clone_regions[]`.
+ */
+region?: (number | null)
+/**
+ * Set only by `fallow audit`: the `introduced-clone-group` severity that
+ * applies to this group. With `overrides`, the rule resolves for the
+ * file of each instance, and the most severe result applies. A group
+ * that counts for the verdict fails the audit when it is `error`.
+ * Omitted when the rule is `off`.
+ */
+effective_severity?: (EffectiveSeverity | null)
+}
+export interface RuleSummary {
+by_rule: {
+[k: string]: number
+}
+}
+/**
+ * Health section of an audit or combined report.
  *
  * The section carries the version of the standalone health envelope, so a
  * consumer of the section pins this version and not the root version.
  */
 export interface HealthReportSection {
 schema_version: HealthSchemaVersion
-/**
- * Functions and synthetic template entries exceeding complexity
- * thresholds, sorted by the --sort criteria. Each entry wraps its
- * inner `ComplexityViolation` payload (flattened on the wire) with
- * the typed `actions` list and an optional audit-mode `introduced`
- * flag.
- */
-findings: HealthFinding[]
 summary: HealthSummary
 /**
  * The sections that this run produced, in a fixed order. A renderer
@@ -9696,15 +9777,6 @@ file_scores?: FileHealthScore[]
  * default report.
  */
 coverage_gaps?: (CoverageGaps | null)
-/**
- * Located prop-drilling chains (React/Preact props forwarded unchanged
- * through 2 or more components). Only present when the opt-in
- * `prop-drilling` rule is enabled (it defaults to off). Each entry carries
- * the source, every pass-through hop, and the consumer with file + line +
- * component, so CI / an agent can act. Surfaced alongside hotspots as a
- * graph-derived health signal.
- */
-prop_drilling_chains?: PropDrillingChainFinding[]
 /**
  * Hotspot entries combining git churn with complexity. Only present when
  * --hotspots is used. Sorted by score descending (highest risk first).
@@ -9801,497 +9873,7 @@ css_analytics?: (CssAnalyticsReport | null)
  * code score is never affected by this field.
  */
 styling_health?: (StylingHealth | null)
-/**
- * Advisory styling findings: the graduation of the descriptive css
- * candidates into first-class, severity-aware, suppressible findings
- * surfaced in `fallow audit`. Verdict-neutral by default (the rule defaults
- * to `warn`); the styling domain's OWN findings collection, not the dead-code
- * `AnalysisResults`. Present only with `--css`; empty is skipped so a plain
- * run is byte-unchanged.
- */
-styling_findings?: StylingFinding[]
-}
-/**
- * Wire envelope for a single complexity finding.
- */
-export interface HealthFinding {
-/**
- * File path relative to the project root.
- */
-path: string
-/**
- * Function name, or a synthesized name for anonymous functions. A
- * file-length finding has the name `<file>`.
- */
-name: string
-/**
- * 1-based line the function starts on. A file-length finding has `1`.
- */
-line: number
-/**
- * 1-based column the function starts on.
- */
-col: number
-/**
- * Cyclomatic complexity of the function, as the cyclomatic gate and the
- * CRAP score read it. Under the `literal-membership` value of
- * `health.cyclomaticPolicy`, this is the value after literal membership
- * chains count as one predicate.
- */
-cyclomatic: number
-/**
- * Standard `McCabe` cyclomatic complexity, present only when the
- * `health.cyclomaticPolicy` value gave `cyclomatic` a different value.
- */
-standard_cyclomatic?: (number | null)
-/**
- * Cognitive complexity of the function.
- */
-cognitive: number
-/**
- * Lines of code in the function body. On a file-length finding, the
- * physical line count of the file.
- */
-line_count: number
-/**
- * Number of declared parameters.
- */
-param_count: number
-/**
- * Number of React hook calls in this function's body (`useState` /
- * `useEffect` / `useMemo` / `useCallback` / custom `use*`). Descriptive
- * hotspot context for React components; omitted when zero (non-React).
- */
-react_hook_count?: number
-/**
- * Deepest JSX element nesting reached in this function's body. Descriptive
- * hotspot context; omitted when zero (renders no JSX).
- */
-react_jsx_max_depth?: number
-/**
- * Number of props destructured from this component's first parameter.
- * Descriptive hotspot context; omitted when zero.
- */
-react_prop_count?: number
-/**
- * Per-kind React hook breakdown (state/effect/memo/callback/custom) plus
- * the max `useEffect` dependency-array arity, derived from the cached
- * `hook_uses` IR at the health layer. Descriptive refinement of
- * `react_hook_count`; present only when at least one component-scope hook
- * was attributed, so non-React findings stay byte-identical.
- */
-react_hook_profile?: (ReactHookProfile | null)
-exceeded: ExceededThreshold
-severity: FindingSeverity
-/**
- * Gate severity after the `complexity-*` rules and their
- * `overrides[].rules` entries: `error` fails the run, `warn` does not.
- * The most severe rule of the kinds in `exceeded` wins. It is separate
- * from the band in `severity`, which ranks the finding and does not gate
- * it. Under `audit --gate new-only`, a finding that exceeds only CRAP
- * from estimated coverage has `warn`. Absent in reports from older
- * versions.
- */
-effective_severity?: (EffectiveSeverity | null)
-/**
- * CRAP score (change risk anti-pattern), when coverage data exists.
- */
-crap?: (number | null)
-/**
- * Mutation evidence of the function from a saved `fallow mutation`
- * report (`fallow health --mutation-report`). A separate value: it never
- * changes `crap` or the health score. Absent without the flag, and when
- * no function result of the report matches the finding.
- */
-mutation?: (HealthFindingMutation | null)
-/**
- * Test coverage percentage (0-100) backing the CRAP score.
- */
-coverage_pct?: (number | null)
-/**
- * Coverage tier bucket.
- *
- * Derived from `coverage_pct` when coverage was measured. When
- * `coverage_source` is estimated, `coverage_pct` is absent and the tier
- * describes the static estimate behind the CRAP score rather than an
- * observation, so read the two fields together.
- */
-coverage_tier?: (CoverageTier | null)
-/**
- * Provenance of the coverage signal.
- */
-coverage_source?: (CoverageSource | null)
-/**
- * Component file the inherited coverage estimate came from, for
- * component-inherited coverage.
- */
-inherited_from?: (string | null)
-/**
- * Aggregate of the enclosing component's findings, when rolled up.
- */
-component_rollup?: (ComponentRollup | null)
-/**
- * Per-decision-point complexity breakdown explaining which constructs drove
- * the cyclomatic and cognitive scores. Populated only when the caller opts
- * in via `health --complexity-breakdown`; empty (and omitted from JSON)
- * otherwise so default and CI output stay lean.
- */
-contributions?: ComplexityContribution[]
-/**
- * Resolved thresholds used for this finding when a config override changed
- * at least one ceiling. Omitted for findings using global thresholds.
- */
-effective_thresholds?: (HealthEffectiveThresholds | null)
-/**
- * Source of the effective thresholds. Omitted when thresholds are global.
- */
-threshold_source?: (ThresholdSource | null)
-/**
- * 1-based line of the `fallow-override-threshold-next-line` comment that
- * set a cyclomatic, cognitive or CRAP ceiling of this finding. Absent
- * when only config entries or the global thresholds apply.
- */
-override_comment_line?: (number | null)
-/**
- * File-length ceiling in physical lines that the file exceeded. Present
- * only on a file-level finding (`exceeded: "file_lines"`), where
- * `line_count` holds the physical line count of the file.
- */
-max_file_lines?: (number | null)
-/**
- * Machine-actionable fix and suppress hints.
- */
-actions: HealthFindingAction[]
-/**
- * Audit-mode flag indicating whether the finding is new versus the base
- * snapshot. A complexity finding is new when no base finding has the same
- * path and function name, when a grown metric exceeds a threshold that
- * the base finding did not exceed, or when the growth of an exceeded
- * metric moves it to a higher severity tier. A CRAP score from estimated
- * coverage, or a CRAP score that the base finding does not have, is not
- * growth.
- */
-introduced?: (boolean | null)
-/**
- * Audit-mode class of the finding against the base snapshot:
- * `introduced`, `worsened` or `inherited`. A worsened finding matches a
- * base finding, is not introduced, and has a higher value in at least one
- * measured metric. Absent outside an audit with a base snapshot.
- */
-attribution?: (AuditFindingAttribution | null)
-/**
- * Audit-mode list of the measured metrics that are higher than in the
- * matched base finding, with the base value and the head value. Present
- * on a worsened finding, and on an introduced finding that matches a base
- * finding. Absent when no metric grew.
- */
-worsened_metrics?: WorsenedMetric[]
-/**
- * Audit-mode reason why the finding does not gate the verdict. With
- * `test-file`, the finding is in a test file and `effective_severity` is
- * `warn`. Absent outside `audit`, and on a finding that gates.
- */
-gate_exemption?: (AuditGateExemption | null)
-}
-/**
- * Per-component React hook profile derived from the cached `hook_uses` IR at
- * the health layer. Descriptive context that refines the bare
- * [`ComplexityViolation::react_hook_count`] headline with a per-kind breakdown
- * and the maximum `useEffect` dependency-array arity.
- *
- * Attached only when at least one component-scope hook was attributed to the
- * function, so non-React findings stay byte-identical on the wire. The
- * per-kind counts cover hooks recorded by the React visitor (calls inside an
- * identified component); a `use*` call inside a plain helper function is
- * counted in `react_hook_count` but not here, so the breakdown can sum to less
- * than `react_hook_count`. `react_hook_count` remains the headline total; this
- * is an additive refinement.
- */
-export interface ReactHookProfile {
-/**
- * `useState` call count attributed to this component.
- */
-state: number
-/**
- * `useEffect` call count attributed to this component.
- */
-effect: number
-/**
- * `useMemo` call count attributed to this component.
- */
-memo: number
-/**
- * `useCallback` call count attributed to this component.
- */
-callback: number
-/**
- * Custom `use*` hook call count attributed to this component.
- */
-custom: number
-/**
- * Largest `useEffect` dependency-array arity over the attributed effects
- * that carry a literal deps array. `None` when no attributed `useEffect`
- * had a literal array (absent or non-literal deps; ADR-001 syntactic-only,
- * so absence does NOT mean "no coupling").
- */
-max_effect_dep_arity?: (number | null)
-}
-/**
- * The mutation evidence of one complexity finding.
- */
-export interface HealthFindingMutation {
-state: HealthMutationState
-/**
- * Why the evidence is stale. Absent when the state is `fresh`.
- */
-stale_reason?: (HealthMutationStaleReason | null)
-/**
- * The mutation score of the function, a fraction from 0 to 1:
- * `(killed + timeout) / (killed + timeout + survived)`. Absent when the
- * state is `stale`, and when no mutant of the function ran to a tested
- * result.
- */
-score?: (number | null)
-/**
- * The number of mutants of the function for each status. Absent when
- * the state is `stale`.
- */
-counts?: (MutationStatusCounts | null)
-}
-/**
- * The number of mutants for each status, and the mutation score.
- */
-export interface MutationStatusCounts {
-/**
- * Each mutant.
- */
-total: number
-/**
- * Killed mutants.
- */
-killed: number
-/**
- * Mutants that passed their timeout.
- */
-timeout: number
-/**
- * Mutants that each covering test let pass.
- */
-survived: number
-/**
- * Mutants that no test reaches.
- */
-no_coverage: number
-/**
- * Mutants with a runner fault.
- */
-runtime_error: number
-/**
- * Mutants where the second run in a new companion changed whether the
- * tests detect the mutant.
- */
-flaky: number
-/**
- * Mutants that a static rule or a run filter removed.
- */
-pruned: number
-/**
- * Mutants that did not run.
- */
-pending: number
-/**
- * Mutants that a verdict marks as equivalent.
- */
-equivalent: number
-/**
- * Survived mutants that do not type-check. A report from a version
- * before `--typecheck` has no such field, so it reads as 0.
- */
-compile_error?: number
-/**
- * Mutants that no target test kills in the target-first mode of
- * `--kill-matrix-for`. A report from a version before this mode has no
- * such field, so it reads as 0.
- */
-not_killed_by_target?: number
-}
-/**
- * Component-level aggregate attached to a template complexity finding,
- * pairing the template's scores with the worst class-side function.
- */
-export interface ComponentRollup {
-/**
- * Component name.
- */
-component: string
-/**
- * Name of the worst-scoring function in the component class.
- */
-class_worst_function: string
-/**
- * Cyclomatic complexity of that worst class function.
- */
-class_cyclomatic: number
-/**
- * Cognitive complexity of that worst class function.
- */
-class_cognitive: number
-/**
- * Template file path relative to the project root.
- */
-template_path: string
-/**
- * Cyclomatic complexity of the template.
- */
-template_cyclomatic: number
-/**
- * Cognitive complexity of the template.
- */
-template_cognitive: number
-}
-/**
- * A single complexity increment, located at its source line/column.
- *
- * `weight` is the amount this construct added to `metric`; for nested
- * cognitive increments `weight == 1 + nesting`. Consumers that render inline
- * (the VS Code editor breakdown) group contributions by `line` and sum the
- * weights, deferring the per-kind list to a hover.
- */
-export interface ComplexityContribution {
-/**
- * 1-based line number where the construct begins.
- */
-line: number
-/**
- * 0-based byte column where the construct begins.
- */
-col: number
-metric: ComplexityMetric
-kind: ComplexityContributionKind
-/**
- * The amount added to `metric` at this site (`1 + nesting` for nested
- * cognitive increments, otherwise `1`).
- */
-weight: number
-/**
- * The nesting depth at the increment site (`0` when not nested). Lets a
- * consumer explain a cognitive `+3` as "+1 base, +2 nesting".
- */
-nesting: number
-/**
- * This cyclomatic `||` increment is part of a literal membership chain:
- * strict equality checks of one identifier against primitive literals
- * (`kind === "a" || kind === "b"`). The `literal-membership` value of
- * `health.cyclomaticPolicy` removes these increments from the effective
- * cyclomatic value. Omitted when `false`, and always `false` under the
- * default `standard` policy.
- */
-literal_membership?: boolean
-}
-/**
- * Resolved thresholds used to evaluate a health finding.
- */
-export interface HealthEffectiveThresholds {
-/**
- * Effective cyclomatic-complexity ceiling for the matched file.
- */
-max_cyclomatic: number
-/**
- * Effective cognitive-complexity ceiling for the matched file.
- */
-max_cognitive: number
-/**
- * Effective CRAP-score ceiling for the matched file.
- */
-max_crap: number
-/**
- * Effective unit-size ceiling (maximum function length in lines) for the
- * matched file, after applying any `thresholdOverrides` on top of the
- * global `health.maxUnitSize` default.
- */
-max_unit_size: number
-}
-/**
- * Suggested action attached to a [`ComplexityViolation`].
- *
- * Each complexity finding carries an array of these on the JSON wire
- * (`findings[].actions[]`). The action selector in
- * `crates/cli/src/report/json.rs::build_health_finding_actions` picks the
- * primary action based on which thresholds triggered the finding and the
- * bucketed coverage tier. See [`HealthFindingActionType`] for the full
- * discriminant list.
- *
- * `note`, `comment`, and `placement` are populated per-variant: refactor
- * actions carry a `note`, suppress-line / suppress-file actions carry
- * `comment` plus `placement`, and the coverage-leaning actions
- * (`add-tests`, `increase-coverage`) carry only `note`.
- *
- * [`ComplexityViolation`]: ../../fallow-output/src/health_scores.rs
- */
-export interface HealthFindingAction {
-type: HealthFindingActionType
-/**
- * Whether `fallow fix` can auto-apply this action. Today every health
- * finding action is manual, but the field is non-singleton so a future
- * auto-applier (e.g., an LLM-driven `refactor-function` worker) does
- * not need a schema change.
- */
-auto_fixable: boolean
-/**
- * Human-readable description of the action.
- */
-description: string
-/**
- * Additional context (e.g., the canonical CRAP formula, or a hint
- * about which branch type to extract). Present on most action types;
- * dropped only when the description carries the full ask.
- */
-note?: (string | null)
-/**
- * The inline comment to insert (e.g.,
- * `// fallow-ignore-next-line complexity` or
- * `<!-- fallow-ignore-file complexity -->`). Present on
- * `suppress-line` and `suppress-file` action variants.
- */
-comment?: (string | null)
-/**
- * Where to insert the suppress comment
- * (e.g., `above-function-declaration`, `above-angular-decorator`,
- * `above-template-anchor-line`, `above-component-worst-method`, or
- * `top-of-template`). Present on `suppress-line` and `suppress-file`
- * action variants. `above-template-anchor-line` is used for
- * single-file-component markup (`.svelte`, `.vue`, `.astro`), where the
- * synthetic `<template>` unit is anchored at its first contributing
- * construct rather than at the top of the file, so the comment belongs on
- * the line immediately preceding the reported line.
- */
-placement?: (string | null)
-/**
- * Project-relative path the action should target when the finding's
- * remediation lives in a different file from where the finding is
- * anchored. Currently populated on the `increase-coverage` action for
- * synthetic Angular `<template>` findings whose CRAP is inherited from
- * the owning `.component.ts`: the action points at the component file
- * (where the user actually adds tests) rather than the `.html` template
- * (where the finding is anchored but which is not directly testable).
- * Absent when the action's target is the finding's own file.
- */
-target_path?: (string | null)
-}
-/**
- * One measured metric that is higher at head than in the matched base
- * finding.
- */
-export interface WorsenedMetric {
-metric: WorsenedMetricKind
-/**
- * Value in the matched base finding.
- */
-base: number
-/**
- * Value in the head finding. Always higher than `base`.
- */
-head: number
+findings: HealthReportFinding[]
 }
 /**
  * Summary statistics for the health report.
@@ -10404,10 +9986,9 @@ severity_high_count: number
  * Findings with moderate severity.
  */
 severity_moderate_count: number
-/**
- * Baseline staleness data, present only when a baseline was loaded.
- */
-baseline_staleness?: (BaselineStaleness | null)
+by_rule: {
+[k: string]: number
+}
 }
 /**
  * Report entry describing whether a threshold override is active, stale, or
@@ -10485,6 +10066,29 @@ max_unit_size?: (number | null)
  * File-length ceiling set by the override, when it sets one.
  */
 max_file_lines?: (number | null)
+}
+/**
+ * Resolved thresholds used to evaluate a health finding.
+ */
+export interface HealthEffectiveThresholds {
+/**
+ * Effective cyclomatic-complexity ceiling for the matched file.
+ */
+max_cyclomatic: number
+/**
+ * Effective cognitive-complexity ceiling for the matched file.
+ */
+max_cognitive: number
+/**
+ * Effective CRAP-score ceiling for the matched file.
+ */
+max_crap: number
+/**
+ * Effective unit-size ceiling (maximum function length in lines) for the
+ * matched file, after applying any `thresholdOverrides` on top of the
+ * global `health.maxUnitSize` default.
+ */
+max_unit_size: number
 }
 /**
  * Current complexity metrics for a matched threshold override entry.
@@ -14229,6 +13833,461 @@ token_erosion: number
 structural: number
 }
 /**
+ * Suggested action attached to a [`ComplexityViolation`].
+ *
+ * Each complexity finding carries an array of these on the JSON wire
+ * (`findings[].actions[]`). The action selector in
+ * `crates/cli/src/report/json.rs::build_health_finding_actions` picks the
+ * primary action based on which thresholds triggered the finding and the
+ * bucketed coverage tier. See [`HealthFindingActionType`] for the full
+ * discriminant list.
+ *
+ * `note`, `comment`, and `placement` are populated per-variant: refactor
+ * actions carry a `note`, suppress-line / suppress-file actions carry
+ * `comment` plus `placement`, and the coverage-leaning actions
+ * (`add-tests`, `increase-coverage`) carry only `note`.
+ *
+ * [`ComplexityViolation`]: ../../fallow-output/src/health_scores.rs
+ */
+export interface HealthFindingAction {
+type: HealthFindingActionType
+/**
+ * Whether `fallow fix` can auto-apply this action. Today every health
+ * finding action is manual, but the field is non-singleton so a future
+ * auto-applier (e.g., an LLM-driven `refactor-function` worker) does
+ * not need a schema change.
+ */
+auto_fixable: boolean
+/**
+ * Human-readable description of the action.
+ */
+description: string
+/**
+ * Additional context (e.g., the canonical CRAP formula, or a hint
+ * about which branch type to extract). Present on most action types;
+ * dropped only when the description carries the full ask.
+ */
+note?: (string | null)
+/**
+ * The inline comment to insert (e.g.,
+ * `// fallow-ignore-next-line complexity` or
+ * `<!-- fallow-ignore-file complexity -->`). Present on
+ * `suppress-line` and `suppress-file` action variants.
+ */
+comment?: (string | null)
+/**
+ * Where to insert the suppress comment
+ * (e.g., `above-function-declaration`, `above-angular-decorator`,
+ * `above-template-anchor-line`, `above-component-worst-method`, or
+ * `top-of-template`). Present on `suppress-line` and `suppress-file`
+ * action variants. `above-template-anchor-line` is used for
+ * single-file-component markup (`.svelte`, `.vue`, `.astro`), where the
+ * synthetic `<template>` unit is anchored at its first contributing
+ * construct rather than at the top of the file, so the comment belongs on
+ * the line immediately preceding the reported line.
+ */
+placement?: (string | null)
+/**
+ * Project-relative path the action should target when the finding's
+ * remediation lives in a different file from where the finding is
+ * anchored. Currently populated on the `increase-coverage` action for
+ * synthetic Angular `<template>` findings whose CRAP is inherited from
+ * the owning `.component.ts`: the action points at the component file
+ * (where the user actually adds tests) rather than the `.html` template
+ * (where the finding is anchored but which is not directly testable).
+ * Absent when the action's target is the finding's own file.
+ */
+target_path?: (string | null)
+}
+/**
+ * Wire envelope for a single complexity finding.
+ */
+export interface HealthFindingDetails {
+/**
+ * File path relative to the project root.
+ */
+path: string
+/**
+ * Function name, or a synthesized name for anonymous functions. A
+ * file-length finding has the name `<file>`.
+ */
+name: string
+/**
+ * 1-based line the function starts on. A file-length finding has `1`.
+ */
+line: number
+/**
+ * 1-based column the function starts on.
+ */
+col: number
+/**
+ * Cyclomatic complexity of the function, as the cyclomatic gate and the
+ * CRAP score read it. Under the `literal-membership` value of
+ * `health.cyclomaticPolicy`, this is the value after literal membership
+ * chains count as one predicate.
+ */
+cyclomatic: number
+/**
+ * Standard `McCabe` cyclomatic complexity, present only when the
+ * `health.cyclomaticPolicy` value gave `cyclomatic` a different value.
+ */
+standard_cyclomatic?: (number | null)
+/**
+ * Cognitive complexity of the function.
+ */
+cognitive: number
+/**
+ * Lines of code in the function body. On a file-length finding, the
+ * physical line count of the file.
+ */
+line_count: number
+/**
+ * Number of declared parameters.
+ */
+param_count: number
+/**
+ * Number of React hook calls in this function's body (`useState` /
+ * `useEffect` / `useMemo` / `useCallback` / custom `use*`). Descriptive
+ * hotspot context for React components; omitted when zero (non-React).
+ */
+react_hook_count?: number
+/**
+ * Deepest JSX element nesting reached in this function's body. Descriptive
+ * hotspot context; omitted when zero (renders no JSX).
+ */
+react_jsx_max_depth?: number
+/**
+ * Number of props destructured from this component's first parameter.
+ * Descriptive hotspot context; omitted when zero.
+ */
+react_prop_count?: number
+/**
+ * Per-kind React hook breakdown (state/effect/memo/callback/custom) plus
+ * the max `useEffect` dependency-array arity, derived from the cached
+ * `hook_uses` IR at the health layer. Descriptive refinement of
+ * `react_hook_count`; present only when at least one component-scope hook
+ * was attributed, so non-React findings stay byte-identical.
+ */
+react_hook_profile?: (ReactHookProfile | null)
+exceeded: ExceededThreshold
+severity: FindingSeverity
+/**
+ * Gate severity after the `complexity-*` rules and their
+ * `overrides[].rules` entries: `error` fails the run, `warn` does not.
+ * The most severe rule of the kinds in `exceeded` wins. It is separate
+ * from the band in `severity`, which ranks the finding and does not gate
+ * it. Under `audit --gate new-only`, a finding that exceeds only CRAP
+ * from estimated coverage has `warn`. Absent in reports from older
+ * versions.
+ */
+effective_severity?: (EffectiveSeverity | null)
+/**
+ * CRAP score (change risk anti-pattern), when coverage data exists.
+ */
+crap?: (number | null)
+/**
+ * Mutation evidence of the function from a saved `fallow mutation`
+ * report (`fallow health --mutation-report`). A separate value: it never
+ * changes `crap` or the health score. Absent without the flag, and when
+ * no function result of the report matches the finding.
+ */
+mutation?: (HealthFindingMutation | null)
+/**
+ * Test coverage percentage (0-100) backing the CRAP score.
+ */
+coverage_pct?: (number | null)
+/**
+ * Coverage tier bucket.
+ *
+ * Derived from `coverage_pct` when coverage was measured. When
+ * `coverage_source` is estimated, `coverage_pct` is absent and the tier
+ * describes the static estimate behind the CRAP score rather than an
+ * observation, so read the two fields together.
+ */
+coverage_tier?: (CoverageTier | null)
+/**
+ * Provenance of the coverage signal.
+ */
+coverage_source?: (CoverageSource | null)
+/**
+ * Component file the inherited coverage estimate came from, for
+ * component-inherited coverage.
+ */
+inherited_from?: (string | null)
+/**
+ * Aggregate of the enclosing component's findings, when rolled up.
+ */
+component_rollup?: (ComponentRollup | null)
+/**
+ * Per-decision-point complexity breakdown explaining which constructs drove
+ * the cyclomatic and cognitive scores. Populated only when the caller opts
+ * in via `health --complexity-breakdown`; empty (and omitted from JSON)
+ * otherwise so default and CI output stay lean.
+ */
+contributions?: ComplexityContribution[]
+/**
+ * Resolved thresholds used for this finding when a config override changed
+ * at least one ceiling. Omitted for findings using global thresholds.
+ */
+effective_thresholds?: (HealthEffectiveThresholds | null)
+/**
+ * Source of the effective thresholds. Omitted when thresholds are global.
+ */
+threshold_source?: (ThresholdSource | null)
+/**
+ * 1-based line of the `fallow-override-threshold-next-line` comment that
+ * set a cyclomatic, cognitive or CRAP ceiling of this finding. Absent
+ * when only config entries or the global thresholds apply.
+ */
+override_comment_line?: (number | null)
+/**
+ * File-length ceiling in physical lines that the file exceeded. Present
+ * only on a file-level finding (`exceeded: "file_lines"`), where
+ * `line_count` holds the physical line count of the file.
+ */
+max_file_lines?: (number | null)
+/**
+ * Audit-mode flag indicating whether the finding is new versus the base
+ * snapshot. A complexity finding is new when no base finding has the same
+ * path and function name, when a grown metric exceeds a threshold that
+ * the base finding did not exceed, or when the growth of an exceeded
+ * metric moves it to a higher severity tier. A CRAP score from estimated
+ * coverage, or a CRAP score that the base finding does not have, is not
+ * growth.
+ */
+introduced?: (boolean | null)
+/**
+ * Audit-mode class of the finding against the base snapshot:
+ * `introduced`, `worsened` or `inherited`. A worsened finding matches a
+ * base finding, is not introduced, and has a higher value in at least one
+ * measured metric. Absent outside an audit with a base snapshot.
+ */
+attribution?: (AuditFindingAttribution | null)
+/**
+ * Audit-mode list of the measured metrics that are higher than in the
+ * matched base finding, with the base value and the head value. Present
+ * on a worsened finding, and on an introduced finding that matches a base
+ * finding. Absent when no metric grew.
+ */
+worsened_metrics?: WorsenedMetric[]
+/**
+ * Audit-mode reason why the finding does not gate the verdict. With
+ * `test-file`, the finding is in a test file and `effective_severity` is
+ * `warn`. Absent outside `audit`, and on a finding that gates.
+ */
+gate_exemption?: (AuditGateExemption | null)
+}
+/**
+ * Per-component React hook profile derived from the cached `hook_uses` IR at
+ * the health layer. Descriptive context that refines the bare
+ * [`ComplexityViolation::react_hook_count`] headline with a per-kind breakdown
+ * and the maximum `useEffect` dependency-array arity.
+ *
+ * Attached only when at least one component-scope hook was attributed to the
+ * function, so non-React findings stay byte-identical on the wire. The
+ * per-kind counts cover hooks recorded by the React visitor (calls inside an
+ * identified component); a `use*` call inside a plain helper function is
+ * counted in `react_hook_count` but not here, so the breakdown can sum to less
+ * than `react_hook_count`. `react_hook_count` remains the headline total; this
+ * is an additive refinement.
+ */
+export interface ReactHookProfile {
+/**
+ * `useState` call count attributed to this component.
+ */
+state: number
+/**
+ * `useEffect` call count attributed to this component.
+ */
+effect: number
+/**
+ * `useMemo` call count attributed to this component.
+ */
+memo: number
+/**
+ * `useCallback` call count attributed to this component.
+ */
+callback: number
+/**
+ * Custom `use*` hook call count attributed to this component.
+ */
+custom: number
+/**
+ * Largest `useEffect` dependency-array arity over the attributed effects
+ * that carry a literal deps array. `None` when no attributed `useEffect`
+ * had a literal array (absent or non-literal deps; ADR-001 syntactic-only,
+ * so absence does NOT mean "no coupling").
+ */
+max_effect_dep_arity?: (number | null)
+}
+/**
+ * The mutation evidence of one complexity finding.
+ */
+export interface HealthFindingMutation {
+state: HealthMutationState
+/**
+ * Why the evidence is stale. Absent when the state is `fresh`.
+ */
+stale_reason?: (HealthMutationStaleReason | null)
+/**
+ * The mutation score of the function, a fraction from 0 to 1:
+ * `(killed + timeout) / (killed + timeout + survived)`. Absent when the
+ * state is `stale`, and when no mutant of the function ran to a tested
+ * result.
+ */
+score?: (number | null)
+/**
+ * The number of mutants of the function for each status. Absent when
+ * the state is `stale`.
+ */
+counts?: (MutationStatusCounts | null)
+}
+/**
+ * The number of mutants for each status, and the mutation score.
+ */
+export interface MutationStatusCounts {
+/**
+ * Each mutant.
+ */
+total: number
+/**
+ * Killed mutants.
+ */
+killed: number
+/**
+ * Mutants that passed their timeout.
+ */
+timeout: number
+/**
+ * Mutants that each covering test let pass.
+ */
+survived: number
+/**
+ * Mutants that no test reaches.
+ */
+no_coverage: number
+/**
+ * Mutants with a runner fault.
+ */
+runtime_error: number
+/**
+ * Mutants where the second run in a new companion changed whether the
+ * tests detect the mutant.
+ */
+flaky: number
+/**
+ * Mutants that a static rule or a run filter removed.
+ */
+pruned: number
+/**
+ * Mutants that did not run.
+ */
+pending: number
+/**
+ * Mutants that a verdict marks as equivalent.
+ */
+equivalent: number
+/**
+ * Survived mutants that do not type-check. A report from a version
+ * before `--typecheck` has no such field, so it reads as 0.
+ */
+compile_error?: number
+/**
+ * Mutants that no target test kills in the target-first mode of
+ * `--kill-matrix-for`. A report from a version before this mode has no
+ * such field, so it reads as 0.
+ */
+not_killed_by_target?: number
+}
+/**
+ * Component-level aggregate attached to a template complexity finding,
+ * pairing the template's scores with the worst class-side function.
+ */
+export interface ComponentRollup {
+/**
+ * Component name.
+ */
+component: string
+/**
+ * Name of the worst-scoring function in the component class.
+ */
+class_worst_function: string
+/**
+ * Cyclomatic complexity of that worst class function.
+ */
+class_cyclomatic: number
+/**
+ * Cognitive complexity of that worst class function.
+ */
+class_cognitive: number
+/**
+ * Template file path relative to the project root.
+ */
+template_path: string
+/**
+ * Cyclomatic complexity of the template.
+ */
+template_cyclomatic: number
+/**
+ * Cognitive complexity of the template.
+ */
+template_cognitive: number
+}
+/**
+ * A single complexity increment, located at its source line/column.
+ *
+ * `weight` is the amount this construct added to `metric`; for nested
+ * cognitive increments `weight == 1 + nesting`. Consumers that render inline
+ * (the VS Code editor breakdown) group contributions by `line` and sum the
+ * weights, deferring the per-kind list to a hover.
+ */
+export interface ComplexityContribution {
+/**
+ * 1-based line number where the construct begins.
+ */
+line: number
+/**
+ * 0-based byte column where the construct begins.
+ */
+col: number
+metric: ComplexityMetric
+kind: ComplexityContributionKind
+/**
+ * The amount added to `metric` at this site (`1 + nesting` for nested
+ * cognitive increments, otherwise `1`).
+ */
+weight: number
+/**
+ * The nesting depth at the increment site (`0` when not nested). Lets a
+ * consumer explain a cognitive `+3` as "+1 base, +2 nesting".
+ */
+nesting: number
+/**
+ * This cyclomatic `||` increment is part of a literal membership chain:
+ * strict equality checks of one identifier against primitive literals
+ * (`kind === "a" || kind === "b"`). The `literal-membership` value of
+ * `health.cyclomaticPolicy` removes these increments from the effective
+ * cyclomatic value. Omitted when `false`, and always `false` under the
+ * default `standard` policy.
+ */
+literal_membership?: boolean
+}
+/**
+ * One measured metric that is higher at head than in the matched base
+ * finding.
+ */
+export interface WorsenedMetric {
+metric: WorsenedMetricKind
+/**
+ * Value in the matched base finding.
+ */
+base: number
+/**
+ * Value in the head finding. Always higher than `base`.
+ */
+head: number
+}
+/**
  * One advisory styling finding: the graduation of a descriptive css candidate
  * into a first-class, severity-aware, suppressible finding surfaced in
  * `fallow audit`. The styling domain's OWN finding type (not borrowed into the
@@ -14238,7 +14297,7 @@ structural: number
  * `IssueKind::parse(code)`. One `Vec<StylingFinding>` carries every styling
  * family; the `code` discriminates.
  */
-export interface StylingFinding {
+export interface StylingFindingDetails {
 /**
  * The kebab IssueKind code, e.g. `css-token-drift`.
  */
@@ -14284,373 +14343,9 @@ nearest_token?: (NearestStylingToken | null)
  */
 fix_hint?: (string | null)
 /**
- * Suggested next steps (verify / suppress; never an auto-fix).
- */
-actions: CssCandidateAction[]
-/**
  * Audit-mode flag indicating whether the finding is new versus the base snapshot.
  */
 introduced?: (boolean | null)
-}
-/**
- * The diff-risk section of `fallow audit` JSON.
- */
-export interface DiffRiskReport {
-/**
- * Findings, ordered by path, line, rule and kind.
- */
-findings: DiffRiskFinding[]
-}
-/**
- * One diff-risk finding.
- */
-export interface DiffRiskFinding {
-rule: DiffRiskRule
-/**
- * How the tests were weakened. Present only on `weakened-tests`.
- */
-kind?: (WeakenedTestsKind | null)
-/**
- * Root-relative path of the changed file, with forward slashes. A
- * finding on a Fallow config file in a parent directory of the root has
- * a path that starts with `../`.
- */
-path: string
-/**
- * 1-based head line. Absent when the finding is about the whole file,
- * for example removed tests or a deleted file.
- */
-line?: (number | null)
-/**
- * One-sentence statement of the fact.
- */
-message: string
-/**
- * The token, the count change, or the value change that supports the
- * finding.
- */
-evidence: string
-severity: DiffRiskSeverity
-/**
- * Always `true`: the change introduced the finding.
- */
-introduced: boolean
-/**
- * Related locations, such as the unchanged siblings of a clone group.
- */
-related?: DiffRiskLocation[]
-/**
- * Suppression actions.
- */
-actions: DiffRiskAction[]
-/**
- * The parsed `fallow-ignore` comment. Present only on an
- * `added-suppression` finding whose evidence is `fallow-ignore` and
- * whose comment Fallow can parse.
- */
-suppression?: (DiffRiskSuppression | null)
-}
-/**
- * A location that relates to a diff-risk finding, such as an unchanged clone
- * sibling.
- */
-export interface DiffRiskLocation {
-/**
- * Root-relative path, with forward slashes.
- */
-path: string
-/**
- * 1-based line.
- */
-line: number
-}
-/**
- * One action on a diff-risk finding.
- */
-export interface DiffRiskAction {
-type: DiffRiskActionType
-/**
- * Always `false`: Fallow does not apply a suppression for you.
- */
-auto_fixable: boolean
-/**
- * Human-readable description of the action.
- */
-description: string
-/**
- * The suppression comment to insert. Absent on `suppress-in-config`.
- */
-comment?: (string | null)
-}
-/**
- * The parsed content of an added `fallow-ignore` comment.
- */
-export interface DiffRiskSuppression {
-/**
- * The suppressed kinds in kebab-case, in source order. Empty for a
- * blanket comment that suppresses every kind.
- */
-kinds: string[]
-/**
- * The human-authored reason after `--`, or `null` when absent.
- */
-reason?: (string | null)
-/**
- * `true` when the comment names `security-sink` or
- * `security-client-server-leak` and has no reason. An advisory signal
- * only: it does not change the severity of the finding.
- */
-security_without_reason: boolean
-}
-/**
- * One change of a gate setting, of the seal of a config source, or of a
- * policy between the base and the head config chain.
- */
-export interface PolicyChange {
-/**
- * `audit.failOnWeakening`, `audit.gate`, `audit.failOnWarnings`,
- * `sealed`, `boundaries`, `bannedDependencies`, `rulePacks`, `rules` or
- * `overrides`.
- */
-key: string
-/**
- * The base config file that sets the value, relative to the analysis
- * root with forward slashes. A file in a parent directory of the root
- * starts with `../`. `null` when no readable source sets the value.
- */
-base_path?: (string | null)
-/**
- * The head config file that sets the value, in the same form as
- * `base_path`.
- */
-head_path?: (string | null)
-/**
- * The base value as the config file spells it. `null` when no source
- * sets the value, or when `base_known` is `false`.
- */
-before: (null | boolean | number | string | unknown[] | {
-
-})
-/**
- * The head value as the config file spells it. `null` when no source
- * sets the value, or when `head_known` is `false`.
- */
-after: (null | boolean | number | string | unknown[] | {
-
-})
-/**
- * `false` when Fallow cannot read the base value.
- */
-base_known: boolean
-/**
- * `false` when Fallow cannot read the head value.
- */
-head_known: boolean
-classification: PolicyChangeClassification
-/**
- * The change in short form, for example
- * `audit.failOnWeakening: - test-weakened, + suppression-added`.
- */
-evidence: string
-/**
- * For a `relaxed` policy record: the first site of the head files that
- * the base policy reports and that the head policy allows or reports at
- * a lower severity.
- */
-witness?: (PolicyWitness | null)
-}
-/**
- * A site of the head files that shows a loss of a policy finding.
- */
-export interface PolicyWitness {
-/**
- * `boundary-violation` or `policy-violation`.
- */
-rule: string
-/**
- * The file of the site, relative to the analysis root with forward
- * slashes.
- */
-path: string
-/**
- * The 1-based line of the site.
- */
-line: number
-/**
- * The 0-based column of the site.
- */
-col: number
-/**
- * The import, the call or the dependency at the site.
- */
-detail: string
-/**
- * The severity of the finding under the base policy: `error` or `warn`.
- */
-base_severity: string
-/**
- * The severity of the finding under the head policy. `null` when the
- * head policy allows the site.
- */
-head_severity?: (string | null)
-/**
- * The number of sites that show a loss for this record.
- */
-sites: number
-}
-/**
- * The cleared complexity findings of a change.
- */
-export interface ClearedComplexityReport {
-/**
- * The functions whose complexity finding the change cleared, sorted by
- * path and line. The entries are facts and not findings.
- */
-functions: ClearedComplexity[]
-/**
- * Number of functions that this list does not describe: a function that
- * was over the limit on base, has no such finding on head, and has no
- * facts on one of the revisions. Such a function shares its name with
- * another function of its file, has no name of its own, or is not in
- * the file on head.
- */
-not_compared: number
-/**
- * Threshold of `flat_total`, in percent of the base total. Published so
- * that a consumer can reproduce the flag.
- */
-flat_total_percent: number
-/**
- * Threshold of the parameter count in `coupled_helper`.
- */
-coupled_helper_parameters: number
-}
-/**
- * One function whose complexity finding the change cleared.
- *
- * The function had a finding over the cyclomatic or the cognitive threshold
- * on base, has no such finding on head, and has a lower cognitive score on
- * head. A function that shares its name with another function of the file,
- * on base or on head, is not reported.
- *
- * `cognitive` is the score of the function alone. `expanded_cognitive` is
- * the total with the single-use helpers and the inline callbacks of the
- * function read inline, which stays comparable when code moves between the
- * function and its helpers.
- *
- * Every cognitive number here excludes the prop-count and hook-density
- * increments of a React component, so it can be lower than the cognitive
- * score that the complexity finding reported.
- */
-export interface ClearedComplexity {
-/**
- * Root-relative path.
- */
-path: string
-/**
- * Function name.
- */
-name: string
-/**
- * 1-based line of the function on head.
- */
-line: number
-cognitive: ClearedComplexityMetric
-expanded_cognitive: ClearedComplexityMetric
-/**
- * Number of helpers that `expanded_cognitive.current` reads inline.
- */
-inlined_helpers: number
-/**
- * The functions that the function reaches on head and that are new in
- * the file, sorted by line.
- */
-new_helpers: NewHelper[]
-/**
- * `expanded_cognitive.current` is `flat_total_percent` percent or more of
- * `expanded_cognitive.previous`.
- */
-flat_total: boolean
-/**
- * A new helper has `coupled_helper_parameters` or more parameters, a
- * write to an argument, a write to an outer binding, or a status code
- * return.
- */
-coupled_helper: boolean
-}
-/**
- * One number on the two revisions.
- */
-export interface ClearedComplexityMetric {
-/**
- * Value on the base revision.
- */
-previous: number
-/**
- * Value on the head revision.
- */
-current: number
-}
-/**
- * A function that exists on head, is reached from the function of a cleared
- * finding, and has a name that no function of the file had on base.
- */
-export interface NewHelper {
-/**
- * Function name.
- */
-name: string
-/**
- * 1-based line of the helper on head.
- */
-line: number
-/**
- * Number of calls of the helper name in the file.
- */
-call_sites: number
-/**
- * Number of parameters of the helper.
- */
-parameters: number
-/**
- * The expanded total of the caller reads this helper inline: the file
- * calls its name one time and has no other reference to its name, its
- * declaration has no `export` keyword, and it is not on a call cycle.
- */
-read_inline: boolean
-/**
- * The helper assigns to a member of a parameter, calls a mutating method
- * on a parameter, or passes a parameter as the target of `Object.assign`.
- */
-writes_to_argument: boolean
-/**
- * The helper assigns to a binding that it does not declare, assigns to a
- * member of such a binding, or calls a mutating method on one.
- */
-writes_to_outer_binding: boolean
-/**
- * The helper returns two or more distinct string or number literals.
- */
-status_code_return: boolean
-}
-/**
- * Advisory workspace changes of an audit: new workspace packages and new
- * internal workspace dependencies. Facts only: no entry is a finding, and
- * none changes the verdict or the exit code.
- */
-export interface WorkspaceChangesReport {
-/**
- * Workspace packages whose `package.json` did not exist at base, as
- * `<manifest>::<name>` keys. Omitted when empty.
- */
-workspace_package_added?: string[]
-/**
- * Internal workspace dependencies that a changed `package.json` declares
- * and the base manifest did not (`workspace:` protocol or a discovered
- * workspace package name), as `<manifest>::<name>` keys. Omitted when
- * empty.
- */
-workspace_dependency_added?: string[]
 }
 /**
  * Envelope emitted by `fallow explain <issue-type> --format json`.
@@ -14704,6 +14399,12 @@ docs: string
  * Output discriminator. The root envelope always has the value `explain`. An envelope nested in another envelope has no `kind`.
  */
 kind?: "explain"
+schema_version: 1
+protocol_version: 1
+type_aware: {
+enabled: boolean
+version: (string | null)
+}
 }
 /**
  * One file of the example project of a rule.
@@ -14737,6 +14438,12 @@ _meta?: (Meta | null)
  * Output discriminator. The root envelope always has the value `inspect_target`. An envelope nested in another envelope has no `kind`.
  */
 kind?: "inspect_target"
+schema_version: 1
+protocol_version: 1
+type_aware: {
+enabled: boolean
+version: (string | null)
+}
 }
 /**
  * Graph identity facts for a file target. `Value`-typed fields carry the
@@ -15142,11 +14849,17 @@ reason: string
 /**
  * Exact checker-backed references when type-aware tracing is enabled.
  */
-semantic?: (SemanticSymbolTrace | null)
+semantic?: (SemanticSymbolTracePayload | null)
 /**
  * Output discriminator. The root envelope always has the value `trace`. An envelope nested in another envelope has no `kind`.
  */
 kind?: "trace"
+schema_version: 1
+protocol_version: 1
+type_aware: {
+enabled: boolean
+version: (string | null)
+}
 }
 /**
  * A direct reference to an export.
@@ -15312,11 +15025,17 @@ reason: string
 /**
  * Exact checker-backed member references when type-aware tracing is enabled.
  */
-semantic?: (SemanticSymbolTrace | null)
+semantic?: (SemanticSymbolTracePayload | null)
 /**
  * Output discriminator. The root envelope always has the value `trace`. An envelope nested in another envelope has no `kind`.
  */
 kind?: "trace"
+schema_version: 1
+protocol_version: 1
+type_aware: {
+enabled: boolean
+version: (string | null)
+}
 }
 /**
  * Result of tracing all edges for a file.
@@ -15366,6 +15085,12 @@ sources?: TraceSource[]
  * Output discriminator. The root envelope always has the value `trace`. An envelope nested in another envelope has no `kind`.
  */
 kind?: "trace"
+schema_version: 1
+protocol_version: 1
+type_aware: {
+enabled: boolean
+version: (string | null)
+}
 }
 /**
  * An export with usage information.
@@ -15532,6 +15257,12 @@ usage?: (DependencyUsage | null)
  * Output discriminator. The root envelope always has the value `trace`. An envelope nested in another envelope has no `kind`.
  */
 kind?: "trace"
+schema_version: 1
+protocol_version: 1
+type_aware: {
+enabled: boolean
+version: (string | null)
+}
 }
 /**
  * Why the unused-dependency check counts a dependency as used tooling
@@ -15870,6 +15601,12 @@ clone_groups: TracedCloneGroup[]
  * Output discriminator. The root envelope always has the value `trace`. An envelope nested in another envelope has no `kind`.
  */
 kind?: "trace"
+schema_version: 1
+protocol_version: 1
+type_aware: {
+enabled: boolean
+version: (string | null)
+}
 }
 /**
  * One clone group returned from a clone trace request.
@@ -15925,6 +15662,12 @@ coordination_gap: ImpactClosureGap[]
  * Output discriminator. The root envelope always has the value `trace`. An envelope nested in another envelope has no `kind`.
  */
 kind?: "trace"
+schema_version: 1
+protocol_version: 1
+type_aware: {
+enabled: boolean
+version: (string | null)
+}
 }
 /**
  * One coordination-gap entry in an [`ImpactClosureTrace`].
@@ -16003,6 +15746,11 @@ reason: string
  * Output discriminator. The root envelope always has the value `trace`. An envelope nested in another envelope has no `kind`.
  */
 kind?: "trace"
+protocol_version: 1
+type_aware: {
+enabled: boolean
+version: (string | null)
+}
 }
 /**
  * One import edge on an [`ImportPathTrace`].
@@ -16098,6 +15846,12 @@ reason: string
  * Output discriminator. The root envelope always has the value `trace`. An envelope nested in another envelope has no `kind`.
  */
 kind?: "trace"
+schema_version: 1
+protocol_version: 1
+type_aware: {
+enabled: boolean
+version: (string | null)
+}
 }
 /**
  * One hop in a caller / callee chain.
@@ -16140,6 +15894,60 @@ callee: string
 reason: UnresolvedReason
 }
 /**
+ * Typed semantic trace attached to an existing syntactic trace.
+ */
+export interface SemanticSymbolTrace {
+target: SemanticSymbol
+identity: SemanticAnalysisIdentity
+/**
+ * TypeScript project selected for this symbol.
+ */
+selected_project: string
+/**
+ * Concrete assertion, such as `references-found`.
+ */
+assertion: string
+status: SemanticCompleteness
+/**
+ * Bounded reference evidence.
+ */
+references: SemanticReference[]
+/**
+ * Count before evidence bounding.
+ */
+total_reference_count: number
+/**
+ * Exact reference locations found by the TypeScript checker.
+ */
+checker_evidence_count: number
+/**
+ * Alias and re-export hops derived from the semantic graph.
+ */
+graph_evidence_count: number
+/**
+ * Whether reference evidence was truncated.
+ */
+truncated: boolean
+/**
+ * Counted omissions.
+ */
+omissions?: SemanticOmission[]
+/**
+ * Plain next actions for a user or automation consumer.
+ */
+actions?: string[]
+/**
+ * Output discriminator. The root envelope always has the value `trace`. An envelope nested in another envelope has no `kind`.
+ */
+kind?: "trace"
+schema_version: 1
+protocol_version: 1
+type_aware: {
+enabled: boolean
+version: (string | null)
+}
+}
+/**
  * Result of resolving a runtime stack trace against the project graph.
  */
 export interface ErrorTrace {
@@ -16171,6 +15979,11 @@ reason: string
  * Output discriminator. The root envelope always has the value `trace-error`. An envelope nested in another envelope has no `kind`.
  */
 kind?: "trace-error"
+protocol_version: 1
+type_aware: {
+enabled: boolean
+version: (string | null)
+}
 }
 /**
  * One frame read from the input stack trace.
@@ -16347,6 +16160,12 @@ meta: ReviewEnvelopeMeta
  * Output discriminator. The root envelope always has the value `review-envelope`. An envelope nested in another envelope has no `kind`.
  */
 kind?: "review-envelope"
+schema_version: 1
+protocol_version: 1
+type_aware: {
+enabled: boolean
+version: (string | null)
+}
 }
 /**
  * Summary block on [`ReviewEnvelopeOutput`].
@@ -16539,6 +16358,12 @@ unapplied_fingerprints?: string[]
  * Output discriminator. The root envelope always has the value `review-reconcile`. An envelope nested in another envelope has no `kind`.
  */
 kind?: "review-reconcile"
+schema_version: 1
+protocol_version: 1
+type_aware: {
+enabled: boolean
+version: (string | null)
+}
 }
 /**
  * `fallow coverage setup --json` envelope.
@@ -16602,6 +16427,11 @@ _meta?: {
  * Output discriminator. The root envelope always has the value `coverage-setup`. An envelope nested in another envelope has no `kind`.
  */
 kind?: "coverage-setup"
+protocol_version: 1
+type_aware: {
+enabled: boolean
+version: (string | null)
+}
 }
 /**
  * Per-workspace-member setup guidance inside [`CoverageSetupOutput::members`].
@@ -16795,6 +16625,11 @@ _meta?: (Meta | null)
  * Output discriminator. The root envelope always has the value `coverage-analyze`. An envelope nested in another envelope has no `kind`.
  */
 kind?: "coverage-analyze"
+protocol_version: 1
+type_aware: {
+enabled: boolean
+version: (string | null)
+}
 }
 /**
  * Envelope emitted by `fallow list --boundaries --format json`. Surfaces
@@ -16808,6 +16643,12 @@ boundaries: BoundariesListing
  * Output discriminator. The root envelope always has the value `list-boundaries`. An envelope nested in another envelope has no `kind`.
  */
 kind?: "list-boundaries"
+schema_version: 1
+protocol_version: 1
+type_aware: {
+enabled: boolean
+version: (string | null)
+}
 }
 /**
  * `boundaries` block carried by [`ListBoundariesOutput`].
@@ -16975,6 +16816,12 @@ workspace_diagnostics: WorkspaceDiagnostic[]
  * Output discriminator. The root envelope always has the value `list-workspaces`. An envelope nested in another envelope has no `kind`.
  */
 kind?: "list-workspaces"
+schema_version: 1
+protocol_version: 1
+type_aware: {
+enabled: boolean
+version: (string | null)
+}
 }
 /**
  * One workspace package emitted by `fallow workspaces --format json`.
@@ -17013,14 +16860,6 @@ export interface HealthOutput {
 schema_version: HealthSchemaVersion
 version: ToolVersion
 elapsed_ms: ElapsedMs
-/**
- * Functions and synthetic template entries exceeding complexity
- * thresholds, sorted by the --sort criteria. Each entry wraps its
- * inner `ComplexityViolation` payload (flattened on the wire) with
- * the typed `actions` list and an optional audit-mode `introduced`
- * flag.
- */
-findings: HealthFinding[]
 summary: HealthSummary
 /**
  * The sections that this run produced, in a fixed order. A renderer
@@ -17080,15 +16919,6 @@ file_scores?: FileHealthScore[]
  * default report.
  */
 coverage_gaps?: (CoverageGaps | null)
-/**
- * Located prop-drilling chains (React/Preact props forwarded unchanged
- * through 2 or more components). Only present when the opt-in
- * `prop-drilling` rule is enabled (it defaults to off). Each entry carries
- * the source, every pass-through hop, and the consumer with file + line +
- * component, so CI / an agent can act. Surfaced alongside hotspots as a
- * graph-derived health signal.
- */
-prop_drilling_chains?: PropDrillingChainFinding[]
 /**
  * Hotspot entries combining git churn with complexity. Only present when
  * --hotspots is used. Sorted by score descending (highest risk first).
@@ -17186,15 +17016,6 @@ css_analytics?: (CssAnalyticsReport | null)
  */
 styling_health?: (StylingHealth | null)
 /**
- * Advisory styling findings: the graduation of the descriptive css
- * candidates into first-class, severity-aware, suppressible findings
- * surfaced in `fallow audit`. Verdict-neutral by default (the rule defaults
- * to `warn`); the styling domain's OWN findings collection, not the dead-code
- * `AnalysisResults`. Present only with `--css`; empty is skipped so a plain
- * run is byte-unchanged.
- */
-styling_findings?: StylingFinding[]
-/**
  * Grouping mode when `--group-by` was passed.
  */
 grouped_by?: (GroupByMode | null)
@@ -17250,6 +17071,13 @@ next_steps?: NextStep[]
  * Output discriminator. The root envelope always has the value `health`. An envelope nested in another envelope has no `kind`.
  */
 kind?: "health"
+findings: HealthReportFinding[]
+baseline_staleness?: BaselineStaleness
+protocol_version: 1
+type_aware: {
+enabled: boolean
+version: (string | null)
+}
 }
 /**
  * A health report scoped to a single group.
@@ -17355,13 +17183,6 @@ trend?: (HealthTrend | null)
  */
 trend_status?: (GroupTrendStatus | null)
 /**
- * Findings restricted to files in this group. Each entry is the typed
- * [`HealthFinding`] wrapper around a
- * `ComplexityViolation`
- * payload.
- */
-findings?: HealthFinding[]
-/**
  * File scores restricted to files in this group.
  */
 file_scores?: FileHealthScore[]
@@ -17395,6 +17216,7 @@ targets?: RefactoringTargetFinding[]
  * suppresses inline hints.
  */
 actions_meta?: (HealthActionsMeta | null)
+findings: HealthReportFinding[]
 }
 /**
  * Envelope emitted by `fallow dupes --format json`.
@@ -17407,10 +17229,6 @@ export interface DupesOutput {
 schema_version: DupesSchemaVersion
 version: ToolVersion
 elapsed_ms: ElapsedMs
-/**
- * All detected clone groups, each wrapped with typed actions.
- */
-clone_groups: CloneGroupFinding[]
 /**
  * Advisory Type-3 matches. These groups do not count toward the gate.
  */
@@ -17434,11 +17252,6 @@ mirrored_directories?: MirroredDirectory[]
  * A marker with a problem has no effect on clone detection.
  */
 range_marker_problems?: RangeMarkerFinding[]
-/**
- * `code-duplication` suppression markers that hide no clone. Absent
- * when the `stale-suppressions` rule is `off`.
- */
-stale_suppressions?: StaleSuppression[]
 stats: DuplicationStats
 /**
  * Set only by `fallow audit` with a base: the clone groups whose
@@ -17538,6 +17351,13 @@ next_steps?: NextStep[]
  * Output discriminator. The root envelope always has the value `dupes`. An envelope nested in another envelope has no `kind`.
  */
 kind?: "dupes"
+findings: DuplicationFinding[]
+summary: RuleSummary
+protocol_version: 1
+type_aware: {
+enabled: boolean
+version: (string | null)
+}
 }
 /**
  * A single grouped duplication bucket. Per-group `stats` are dedup-aware and
@@ -17552,17 +17372,11 @@ export interface DuplicationGroup {
 key: string
 stats: DuplicationStats
 /**
- * Clone groups attributed to this owner, each wrapped with the typed
- * `actions[]` array. Each group's `primary_owner` is its largest-owner
- * key; per-instance `owner` lets consumers see cross-bucket fan-out
- * without re-resolving paths.
- */
-clone_groups: AttributedCloneGroupFinding[]
-/**
  * Clone families overlapping this bucket, each wrapped with the typed
  * `actions[]` array.
  */
 clone_families: CloneFamilyFinding[]
+findings: GroupedDuplicationFinding[]
 }
 /**
  * Wire-shape envelope for an [`AttributedCloneGroup`] finding (per-bucket
@@ -17571,7 +17385,7 @@ clone_families: CloneFamilyFinding[]
  * `CloneGroupAction` array as `CloneGroupFinding`; no `introduced`
  * field because `fallow audit` does not run on grouped output.
  */
-export interface AttributedCloneGroupFinding {
+export interface AttributedCloneGroupFindingDetails {
 /**
  * Largest-owner attribution: the resolver key with the most instances in
  * this clone group. Ties broken alphabetically (smallest key wins).
@@ -17605,10 +17419,6 @@ fingerprint: string
  * Maximum directory-tree or same-file line distance between instances.
  */
 spread: number
-/**
- * Suggested next steps. Always emitted.
- */
-actions: CloneGroupAction[]
 }
 /**
  * A clone instance plus its per-instance owner key (for inline JSON / SARIF
@@ -17695,14 +17505,6 @@ total_issues: number
  */
 groups: CheckGroupedEntry[]
 /**
- * `true` when the `unused-load-data-key` detector abstained for the whole
- * project. The abstain has no file, so it is on the root and not in a
- * group. An empty `unused_load_data_keys` with this flag set does not
- * mean the project is clean: the rule could not run safely. Serialized
- * only when `true`, like the flat `CheckOutput` field.
- */
-unused_load_data_keys_global_abstain?: boolean
-/**
  * Number of export, member and namespace-escape findings that the run
  * hid because their file is an unused file. The count covers the whole
  * run, so it is on the root and not in a group. Serialized only when not
@@ -17770,6 +17572,12 @@ next_steps?: NextStep[]
  * Output discriminator. The root envelope always has the value `dead-code-grouped`. An envelope nested in another envelope has no `kind`.
  */
 kind?: "dead-code-grouped"
+summary: RuleSummary
+protocol_version: 1
+type_aware: {
+enabled: boolean
+version: (string | null)
+}
 }
 /**
  * Single resolver bucket inside `CheckGroupedOutput`. Carries the group's
@@ -17794,416 +17602,6 @@ total_issues: number
  */
 shared_state?: (SharedStateInventory | null)
 /**
- * Files not reachable from any entry point. Wrapped in
- * [`UnusedFileFinding`] so each entry carries a typed `actions` array
- * natively, replacing the pre-2.76 post-pass injection.
- */
-unused_files: UnusedFileFinding[]
-/**
- * Exports never imported by other modules. Wrapped in
- * [`UnusedExportFinding`] so each entry carries a typed `actions`
- * array natively.
- */
-unused_exports: UnusedExportFinding[]
-/**
- * Type exports never imported by other modules. Wrapped in
- * [`UnusedTypeFinding`]: the inner [`UnusedExport`] struct is shared
- * with `unused_exports` but the wrapper emits a type-targeted fix
- * description.
- */
-unused_types: UnusedTypeFinding[]
-/**
- * Exported symbols whose public signature references same-file private
- * types. Wrapped in [`PrivateTypeLeakFinding`] so each entry carries a
- * typed `actions` array natively.
- */
-private_type_leaks: PrivateTypeLeakFinding[]
-/**
- * Exports marked `@deprecated` that still have at least one consumer in
- * a reachable file. Wrapped in [`DeprecatedExportInUseFinding`]. Opt-in: the
- * `deprecated-exports-in-use` rule defaults to `off`.
- */
-deprecated_exports_in_use?: DeprecatedExportInUseFinding[]
-/**
- * Dependencies listed in package.json but never imported. Wrapped in
- * [`UnusedDependencyFinding`] so each entry carries a typed `actions`
- * array natively. The fix action swaps from `remove-dependency` to
- * `move-dependency` when `used_in_workspaces` is non-empty.
- */
-unused_dependencies: UnusedDependencyFinding[]
-/**
- * Dev dependencies listed in package.json but never imported. Wrapped
- * in [`UnusedDevDependencyFinding`]: same bare struct as
- * `unused_dependencies` with a `devDependencies`-targeted fix
- * description.
- */
-unused_dev_dependencies: UnusedDevDependencyFinding[]
-/**
- * Optional dependencies listed in package.json but never imported.
- * Wrapped in [`UnusedOptionalDependencyFinding`] with an
- * `optionalDependencies`-targeted fix description.
- */
-unused_optional_dependencies: UnusedOptionalDependencyFinding[]
-/**
- * Enum members never accessed. Wrapped in
- * [`UnusedEnumMemberFinding`] so each entry carries a typed `actions`
- * array natively.
- */
-unused_enum_members: UnusedEnumMemberFinding[]
-/**
- * Class members never accessed. Wrapped in
- * [`UnusedClassMemberFinding`]: same inner [`UnusedMember`] struct as
- * `unused_enum_members`, with a class-targeted fix description and the
- * `auto_fixable: false` default to reflect dependency-injection
- * patterns.
- */
-unused_class_members: UnusedClassMemberFinding[]
-/**
- * Exported members of an exported TypeScript namespace that no code
- * reads. Wrapped in [`UnusedNamespaceMemberFinding`]: same inner
- * [`UnusedMember`] struct as `unused_enum_members`. `member_name` is the
- * dotted path from the exported namespace (`Inner.x`).
- */
-unused_namespace_members?: UnusedNamespaceMemberFinding[]
-/**
- * `protected` class members that neither the class nor a subclass
- * reads. Wrapped in [`UnusedProtectedClassMemberFinding`]: same inner
- * [`UnusedMember`] struct as `unused_class_members`. The rule is `off`
- * by default, so this array is empty unless a config turns it on.
- */
-unused_protected_class_members?: UnusedProtectedClassMemberFinding[]
-/**
- * Namespace bindings that the code uses as a whole value, so every
- * export of the target module gets credit and stays unchecked. The rule
- * is `off` by default, so this array is empty unless a config turns it on.
- */
-namespace_escapes?: NamespaceEscapeFinding[]
-/**
- * Exported values that only test-side files use. Default-scope runs
- * only: a production run reports such an export as an unused export.
- * The rule is `off` by default, so this array is empty unless a config
- * turns it on.
- */
-test_only_exports?: TestOnlyExportFinding[]
-/**
- * Low-signal test findings. The rule is `off` by default, so this array
- * is empty unless a config turns it on.
- */
-low_signal_tests?: LowSignalTestFinding[]
-/**
- * Store members (Pinia `state` / `getters` / `actions` key, or a
- * setup-store returned key) declared but never accessed by any consumer
- * project-wide. Wrapped in [`UnusedStoreMemberFinding`]: same inner
- * [`UnusedMember`] struct as `unused_class_members`, with a
- * store-targeted fix description. Cross-graph: the store binding is
- * imported (the module is reachable) yet a specific member is dead.
- */
-unused_store_members?: UnusedStoreMemberFinding[]
-/**
- * Import specifiers that could not be resolved. Wrapped in
- * [`UnresolvedImportFinding`] so each entry carries a typed `actions`
- * array natively.
- */
-unresolved_imports: UnresolvedImportFinding[]
-/**
- * Dependencies used in code but not listed in package.json. Wrapped in
- * [`UnlistedDependencyFinding`].
- */
-unlisted_dependencies: UnlistedDependencyFinding[]
-/**
- * Binaries that package.json scripts or process calls run, but that no
- * installed or listed package provides. Wrapped in
- * [`UnlistedBinaryFinding`].
- */
-unlisted_binaries?: UnlistedBinaryFinding[]
-/**
- * Exports with the same name across multiple modules. Wrapped in
- * [`DuplicateExportFinding`] so each entry carries a typed `actions`
- * array natively, with the position-0 `add-to-config` `ignoreExports`
- * snippet wired in at wrapper construction.
- */
-duplicate_exports: DuplicateExportFinding[]
-/**
- * One module that exports one binding under two or more names. Wrapped
- * in [`DuplicateExportAliasFinding`]. Default severity is `warn`.
- */
-duplicate_export_aliases?: DuplicateExportAliasFinding[]
-/**
- * Production dependencies only used via type-only imports (could be
- * devDependencies). Only populated in production mode. Wrapped in
- * [`TypeOnlyDependencyFinding`].
- */
-type_only_dependencies: TypeOnlyDependencyFinding[]
-/**
- * Production dependencies only imported by test files (could be
- * devDependencies). Wrapped in [`TestOnlyDependencyFinding`].
- */
-test_only_dependencies?: TestOnlyDependencyFinding[]
-/**
- * devDependencies imported by production (non-test, non-config) source code
- * via a runtime/value import; they should be promoted to dependencies.
- * The promote-side mirror of [`TestOnlyDependencyFinding`]. Wrapped in
- * [`DevDependencyInProductionFinding`].
- */
-dev_dependencies_in_production?: DevDependencyInProductionFinding[]
-/**
- * Circular dependency chains detected in the module graph. Wrapped in
- * [`CircularDependencyFinding`] so each entry carries a typed `actions`
- * array natively.
- */
-circular_dependencies: CircularDependencyFinding[]
-/**
- * Cycles or self-loops in the re-export edge subgraph (barrel files
- * re-exporting from each other in a loop). Wrapped in
- * [`ReExportCycleFinding`] so each entry carries a typed `actions`
- * array natively (a `refactor-re-export-cycle` informational primary
- * plus a `suppress-file` secondary; cycles are file-scoped so a single
- * suppression breaks the cycle).
- */
-re_export_cycles?: ReExportCycleFinding[]
-/**
- * Dependency cycles between workspace packages, built from resolved
- * cross-package imports. Wrapped in [`PackageCycleFinding`] so each
- * entry carries a typed `actions` array natively.
- */
-package_cycles?: PackageCycleFinding[]
-/**
- * Imports that cross architecture boundary rules. Wrapped in
- * [`BoundaryViolationFinding`] so each entry carries a typed `actions`
- * array natively.
- */
-boundary_violations?: BoundaryViolationFinding[]
-/**
- * Files that matched no architecture boundary zone while
- * `boundaries.coverage.requireAllFiles` was enabled.
- */
-boundary_coverage_violations?: BoundaryCoverageViolationFinding[]
-/**
- * Calls from zoned files to callees forbidden for that zone via
- * `boundaries.calls.forbidden`. Wrapped in
- * [`BoundaryCallViolationFinding`] so each entry carries a typed
- * `actions` array natively.
- */
-boundary_call_violations?: BoundaryCallViolationFinding[]
-/**
- * Banned calls, imports, and catalogue-derived effects matched by
- * declarative rule packs
- * (`rulePacks` config). Wrapped in [`PolicyViolationFinding`] so each
- * entry carries a typed `actions` array natively. Each finding carries
- * its effective per-rule severity.
- */
-policy_violations?: PolicyViolationFinding[]
-/**
- * Suppression comments or JSDoc tags that no longer match any issue.
- */
-stale_suppressions?: StaleSuppression[]
-/**
- * Entries in package manager catalog sections not referenced by any
- * workspace package via the catalog: protocol. Supports
- * `pnpm-workspace.yaml` catalogs and Bun root `package.json` catalogs.
- * Wrapped in [`UnusedCatalogEntryFinding`] so each entry carries a typed
- * `actions` array natively, with per-instance `auto_fixable` derived
- * from `hardcoded_consumers` and the catalog source file.
- */
-unused_catalog_entries?: UnusedCatalogEntryFinding[]
-/**
- * Named groups under package manager catalogs sections that declare no
- * package entries. The top-level catalog: map is not reported. Wrapped in
- * [`EmptyCatalogGroupFinding`].
- */
-empty_catalog_groups?: EmptyCatalogGroupFinding[]
-/**
- * Workspace package.json references to catalogs (`catalog:` or
- * `catalog:<name>`) that do not declare the consumed package. The package
- * manager install will error until the named catalog grows to include the
- * package or the reference is switched / removed. Wrapped in
- * [`UnresolvedCatalogReferenceFinding`] with the discriminated
- * `add-catalog-entry` / `update-catalog-reference` primary at position 0.
- */
-unresolved_catalog_references?: UnresolvedCatalogReferenceFinding[]
-/**
- * Entries in pnpm-workspace.yaml's overrides section, package.json's
- * pnpm.overrides block, npm or Bun's top-level overrides object, or Bun's
- * top-level resolutions object,
- * whose target package is not declared by any workspace package and is
- * not present in pnpm-lock.yaml, package-lock.json, npm-shrinkwrap.json,
- * or bun.lock. Default severity is warn because projects without a
- * readable lockfile fall back to manifest-only checks; the hint field
- * flags those conservative cases. When the only lockfile is bun's binary
- * bun.lockb, resolution cannot be read and the check emits nothing.
- * Wrapped in [`UnusedDependencyOverrideFinding`].
- */
-unused_dependency_overrides?: UnusedDependencyOverrideFinding[]
-/**
- * Package-manager override or resolution entries whose key or value does
- * not parse in the declaration source's grammar (empty key, empty value,
- * malformed selector, unbalanced parent matcher). The package manager may
- * reject or ignore these at install time. Default severity is error. Wrapped in
- * [`MisconfiguredDependencyOverrideFinding`].
- */
-misconfigured_dependency_overrides?: MisconfiguredDependencyOverrideFinding[]
-/**
- * `"use client"` files that export a Next.js server-only / route-segment
- * config name (e.g. `metadata`, `revalidate`, `GET`). Next.js rejects this
- * at build time. Wrapped in [`InvalidClientExportFinding`] so each entry
- * carries a typed `actions` array natively. Default severity is `warn`.
- */
-invalid_client_exports?: InvalidClientExportFinding[]
-/**
- * Barrel files that re-export both a `"use client"` origin module and a
- * server-only origin module (the Next.js App Router footgun). Wrapped in
- * [`MixedClientServerBarrelFinding`] so each entry carries a typed
- * `actions` array natively. Default severity is `warn`.
- */
-mixed_client_server_barrels?: MixedClientServerBarrelFinding[]
-/**
- * `"use client"` / `"use server"` directives written as expression
- * statements after a non-directive statement, so the RSC bundler parses
- * them as ordinary strings and silently ignores them. Wrapped in
- * [`MisplacedDirectiveFinding`] so each entry carries a typed `actions`
- * array natively. Default severity is `warn`.
- */
-misplaced_directives?: MisplacedDirectiveFinding[]
-/**
- * Vue `inject(KEY)` / Svelte `getContext(KEY)` calls whose symbol KEY is
- * provided nowhere in the project (the injected-never-provided dead-half).
- * Wrapped in [`UnprovidedInjectFinding`] so each entry carries a typed
- * `actions` array natively. Default severity is `warn`.
- */
-unprovided_injects?: UnprovidedInjectFinding[]
-/**
- * Vue/Svelte single-file components that are reachable but rendered nowhere
- * (the imported-but-never-rendered dead-half). Wrapped in
- * [`UnrenderedComponentFinding`] so each entry carries a typed `actions`
- * array natively. Default severity is `warn`.
- */
-unrendered_components?: UnrenderedComponentFinding[]
-/**
- * Next.js App Router route files that resolve to the same URL within one
- * app-root (a guaranteed `next build` failure). Wrapped in
- * [`RouteCollisionFinding`] so each entry carries a typed `actions` array
- * natively. One finding per colliding file. Default severity is `warn`.
- */
-route_collisions?: RouteCollisionFinding[]
-/**
- * Sibling Next.js dynamic route segments at one tree position using
- * different param spellings (a dev / runtime error; `next build` does NOT
- * catch it). Wrapped in [`DynamicSegmentNameConflictFinding`] so each entry
- * carries a typed `actions` array natively. Default severity is `warn`.
- */
-dynamic_segment_name_conflicts?: DynamicSegmentNameConflictFinding[]
-/**
- * Vue `<script setup>` `defineProps`, Svelte 5 `$props()`, and React props
- * referenced nowhere in their own component. Wrapped in
- * [`UnusedComponentPropFinding`] so each entry carries a typed `actions`
- * array natively. Default severity is `warn`.
- */
-unused_component_props?: UnusedComponentPropFinding[]
-/**
- * Used optional component inputs absent from inspected reachable callers. Off by default.
- */
-absent_component_props?: AbsentComponentPropFinding[]
-/**
- * Parameters that each visible call passes in one way. Off by default.
- */
-constant_parameters?: ConstantParameterFinding[]
-/**
- * Vue `<script setup>` `defineEmits` events emitted nowhere in their own SFC
- * (no `emit('<name>')` call). Wrapped in [`UnusedComponentEmitFinding`] so
- * each entry carries a typed `actions` array natively. Default severity is
- * `warn`.
- */
-unused_component_emits?: UnusedComponentEmitFinding[]
-/**
- * Angular `@Input()` / signal `input()` / `model()` inputs read nowhere in
- * their own component (neither the template nor the class body). Wrapped in
- * [`UnusedComponentInputFinding`] so each entry carries a typed `actions`
- * array natively. Default severity is `warn`.
- */
-unused_component_inputs?: UnusedComponentInputFinding[]
-/**
- * Angular `@Output()` / signal `output()` outputs emitted nowhere in their
- * own component (no `this.<output>.emit(...)`). Wrapped in
- * [`UnusedComponentOutputFinding`] so each entry carries a typed `actions`
- * array natively. Default severity is `warn`.
- */
-unused_component_outputs?: UnusedComponentOutputFinding[]
-/**
- * Svelte components dispatching a custom event via `createEventDispatcher()`
- * whose event name is listened to nowhere project-wide (cross-file
- * dead-output direction). Wrapped in [`UnusedSvelteEventFinding`] so each
- * entry carries a typed `actions` array natively. Default severity is
- * `warn`.
- */
-unused_svelte_events?: UnusedSvelteEventFinding[]
-/**
- * Effect layers composed only into other layers that nothing uses.
- * Gated on the project declaring `effect`. Default severity is `warn`.
- */
-unused_effect_layers?: UnusedEffectLayerFinding[]
-/**
- * Effect tagged error classes that only type positions or `catchTag`
- * handlers reference. Gated on the project declaring `effect`. Default
- * severity is `warn`.
- */
-unused_tagged_errors?: UnusedTaggedErrorFinding[]
-/**
- * `catchTag` / `catchTags` handlers for a project tag that no code
- * produces and that no `unused_tagged_errors` entry covers. Gated on the
- * project declaring `effect`. Default severity is `warn`.
- */
-unproduced_catch_tags?: UnproducedCatchTagFinding[]
-/**
- * Next.js Server Actions (exports of `"use server"` files) that no code in
- * the project references. Reclassified out of `unused_exports` for
- * `"use server"` files. Wrapped in [`UnusedServerActionFinding`] so each
- * entry carries a typed `actions` array natively. Default severity is
- * `warn`.
- */
-unused_server_actions?: UnusedServerActionFinding[]
-/**
- * SvelteKit `+page.{ts,server.ts,js,server.js}` `load()` return-object keys
- * read by no consumer. Wrapped in [`UnusedLoadDataKeyFinding`] so each entry
- * carries a typed `actions` array natively. Default severity is `warn`.
- */
-unused_load_data_keys?: UnusedLoadDataKeyFinding[]
-/**
- * `true` when the `unused-load-data-key` detector abstained project-wide
- * because a whole-object use of `page.data` / `$page.data` was seen
- * somewhere (S1 observability: an empty `unused_load_data_keys` with this
- * flag set is NOT a clean bill, it means the rule could not run safely).
- * Serialized only when `true` so the default JSON contract is unchanged.
- */
-unused_load_data_keys_global_abstain?: boolean
-/**
- * React/Preact props forwarded unchanged through `>= N` intermediate
- * pass-through components until a consumer (located per-chain records).
- * Wrapped in [`PropDrillingChainFinding`] so each entry carries a typed
- * `actions` array natively. Health signal: the rule defaults to `off`
- * (opt-in), so this is dormant and populated only when the user enables it.
- */
-prop_drilling_chains?: PropDrillingChainFinding[]
-/**
- * React/Preact components whose entire body is a single spread-forwarded
- * child render (`return <Child {...props}/>`): pure structural indirection,
- * a candidate for inlining at call sites. Wrapped in [`ThinWrapperFinding`]
- * so each entry carries a typed `actions` array natively. Health signal: the
- * rule defaults to `off` (opt-in), so this is dormant and populated only
- * when the user enables it.
- */
-thin_wrappers?: ThinWrapperFinding[]
-/**
- * React/Preact components that participate in a duplicate-prop-shape group:
- * three or more components across two or more files whose statically-known
- * prop NAME set is identical after stripping ubiquitous DOM / passthrough
- * names (a missing shared `Props` type / base component). Wrapped in
- * [`DuplicatePropShapeFinding`] so each entry carries a typed `actions`
- * array and its sibling roster natively. Health signal: the rule defaults to
- * `off` (opt-in), so this is dormant and populated only when the user
- * enables it.
- */
-duplicate_prop_shapes?: DuplicatePropShapeFinding[]
-/**
  * Number of `unused_exports`, `unused_types`, `unused_class_members`,
  * `unused_enum_members` and `namespace_escapes` findings that this run
  * did not report because their file is an unused file. Deleting the file
@@ -18214,6 +17612,7 @@ duplicate_prop_shapes?: DuplicatePropShapeFinding[]
  * keeps its JSON.
  */
 cascade_hidden?: number
+findings: CheckFinding[]
 }
 /**
  * Envelope emitted by `fallow architecture --group-by ... --format json`.
@@ -18233,14 +17632,6 @@ total_issues: number
  * One bucket per resolver key.
  */
 groups: CheckGroupedEntry[]
-/**
- * `true` when the `unused-load-data-key` detector abstained for the whole
- * project. The abstain has no file, so it is on the root and not in a
- * group. An empty `unused_load_data_keys` with this flag set does not
- * mean the project is clean: the rule could not run safely. Serialized
- * only when `true`, like the flat `CheckOutput` field.
- */
-unused_load_data_keys_global_abstain?: boolean
 /**
  * Number of export, member and namespace-escape findings that the run
  * hid because their file is an unused file. The count covers the whole
@@ -18309,6 +17700,12 @@ next_steps?: NextStep[]
  * Output discriminator. The root envelope always has the value `architecture-grouped`. An envelope nested in another envelope has no `kind`.
  */
 kind?: "architecture-grouped"
+summary: RuleSummary
+protocol_version: 1
+type_aware: {
+enabled: boolean
+version: (string | null)
+}
 }
 /**
  * The rendered impact report, derived purely from the store.
@@ -18421,6 +17818,11 @@ explicit_decision: boolean
  * Output discriminator. The root envelope always has the value `impact`. An envelope nested in another envelope has no `kind`.
  */
 kind?: "impact"
+protocol_version: 1
+type_aware: {
+enabled: boolean
+version: (string | null)
+}
 }
 /**
  * Per-category issue counts captured at a recorded run.
@@ -18536,6 +17938,65 @@ git_sha?: (string | null)
 timestamp: string
 }
 /**
+ * Exact-symbol impact and targeted-test recommendation.
+ */
+export interface SemanticSymbolImpact {
+target: SemanticSymbol
+identity: SemanticAnalysisIdentity
+/**
+ * TypeScript project selected for this symbol.
+ */
+selected_project: string
+/**
+ * Concrete assertion, such as `consumers-found`.
+ */
+assertion: string
+status: SemanticCompleteness
+/**
+ * Files that reference the exact symbol directly.
+ */
+direct_consumers: SemanticImpactPath[]
+/**
+ * Direct consumer count before evidence bounding.
+ */
+total_direct_consumer_count: number
+/**
+ * Transitively affected production files.
+ */
+affected_files: SemanticImpactPath[]
+/**
+ * Transitive affected-file count before evidence bounding.
+ */
+total_affected_file_count: number
+/**
+ * Directly relevant test entry points.
+ */
+targeted_tests: SemanticImpactPath[]
+/**
+ * Targeted-test count before evidence bounding.
+ */
+total_targeted_test_count: number
+confidence: SemanticImpactConfidence
+/**
+ * Counted omissions, including dynamic behavior.
+ */
+omissions?: SemanticOmission[]
+/**
+ * Plain next actions.
+ */
+actions?: string[]
+/**
+ * Output discriminator. The root envelope always has the value `impact`. An envelope nested in another envelope has no `kind`.
+ */
+kind?: "impact"
+schema_version: 1
+protocol_version: 1
+type_aware: {
+enabled: boolean
+version: (string | null)
+}
+}
+/**
  * The cross-repo aggregate report, `fallow impact --all --format json`.
  */
 export interface CrossRepoImpactReport {
@@ -18563,6 +18024,11 @@ projects: CrossRepoProjectEntry[]
  * Output discriminator. The root envelope always has the value `impact-cross-repo`. An envelope nested in another envelope has no `kind`.
  */
 kind?: "impact-cross-repo"
+protocol_version: 1
+type_aware: {
+enabled: boolean
+version: (string | null)
+}
 }
 /**
  * Grand totals across every tracked project (including repos whose directory no
@@ -18611,7 +18077,119 @@ label?: (string | null)
  * whole-project), for the LAST RUN column and the default `recent` sort.
  */
 last_recorded?: (string | null)
-report: ImpactReport
+report: ImpactReportPayload
+}
+/**
+ * The rendered impact report, derived purely from the store.
+ */
+export interface ImpactReportPayload {
+schema_version: ImpactReportSchemaVersion
+/**
+ * Whether impact tracking is active for this project.
+ */
+enabled: boolean
+enabled_source: EnabledSource
+/**
+ * Number of recorded runs in the store.
+ */
+record_count: number
+/**
+ * `_meta` block. A `--format json` run of the CLI always sets
+ * `telemetry.analysis_run_id`. With `--explain`, it also holds the docs
+ * URL and the field definitions.
+ */
+_meta?: (Meta | null)
+/**
+ * Timestamp of the earliest recorded run; absent with no records.
+ */
+first_recorded?: (string | null)
+/**
+ * Git SHA of the most recent recorded run, so a consumer can tell which
+ * commit the `surfacing` counts belong to. This is an abbreviated SHA
+ * (`git rev-parse --short`), so it is for display/correlation only and will
+ * not match a full 40-character SHA from `$GITHUB_SHA` or the git API
+ * without expansion. None when the latest run had no SHA (not a git repo)
+ * or there are no records yet.
+ */
+latest_git_sha?: (string | null)
+/**
+ * Counts from the most recent recorded run. These are changed-file scoped
+ * (each record comes from a `fallow audit` run, whose default `new-only`
+ * gate counts only findings in the changed files of that run), NOT a
+ * whole-project total.
+ */
+surfacing?: (ImpactCounts | null)
+/**
+ * Trend between the two most recent records. None until two records exist.
+ * Trend between the two most recent changed-file records. None until two
+ * records exist.
+ */
+trend?: (TrendSummary | null)
+/**
+ * Counts from the most recent whole-project `fallow` run. Whole-project
+ * scope (not changed-file), so this is the current issue total across the
+ * whole repo, context next to the actionable changed-file `surfacing`
+ * count. None until a full `fallow` run has been recorded. v1.6.
+ */
+project_surfacing?: (ImpactCounts | null)
+/**
+ * Trend between the two most recent whole-project records. Comparable over
+ * time (same whole-project denominator every run), unlike the changed-file
+ * `trend`. None until two full `fallow` runs exist. v1.6.
+ */
+project_trend?: (TrendSummary | null)
+/**
+ * Recorded gate runs grouped by source, over the same bounded window of
+ * recorded runs `record_count` reports. A floor, not a lifetime total, and
+ * absent when no run in that window carries a gate source. Local
+ * provenance, never an adoption metric.
+ */
+gate_runs?: (GateRunCounts | null)
+/**
+ * Lifetime count of commit-gate containment events.
+ */
+containment_count: number
+/**
+ * Most recent containment events (newest last), capped for display.
+ */
+recent_containment: ContainmentEvent[]
+/**
+ * Lifetime count of findings fallow credits as genuinely resolved (code
+ * removed or refactored, never a `fallow-ignore`). v1.5.
+ */
+resolved_total: number
+/**
+ * Lifetime count of findings silenced by a newly-added `fallow-ignore`.
+ * Reported as honest context, never as a win. v1.5.
+ */
+suppressed_total: number
+/**
+ * Most recent resolution events (newest last), capped for display. v1.5.
+ */
+recent_resolved: ResolutionEvent[]
+/**
+ * Whether per-finding attribution has a baseline yet. False on a freshly
+ * upgraded v1 store (no frontier captured), which the renderer uses to show
+ * "resolution tracking starts from your next run" instead of a bare zero.
+ */
+attribution_active: boolean
+/**
+ * Whether the local agent onboarding prompt has been explicitly declined.
+ * Stored in the user config dir (per project) so agents avoid cross-session
+ * nags without writing into the repo.
+ */
+onboarding_declined: boolean
+/**
+ * Whether the user ever made an explicit enable/disable decision for
+ * Impact tracking. `enabled: false` with `explicit_decision: false` means
+ * "never asked"; with `true` it means "asked and declined". Agents use
+ * this to offer the impact opt-in exactly once per project.
+ */
+explicit_decision: boolean
+/**
+ * Output discriminator. The root envelope always has the value `impact`. An envelope nested in another envelope has no `kind`.
+ */
+kind?: "impact"
 }
 /**
  * The `fallow security --format json` envelope. `FallowOutput` discriminates it
@@ -18660,10 +18238,6 @@ gate?: (SecurityGate | null)
  */
 workspace_diagnostics?: WorkspaceDiagnostic[]
 /**
- * Security candidates. Paths are project-root-relative, forward-slash.
- */
-security_findings: SecurityFinding[]
-/**
  * Opt-in attack-surface inventory from untrusted entry points to reachable
  * sinks. Present only when `--surface` was requested.
  */
@@ -18690,6 +18264,13 @@ unresolved_callee_diagnostics?: (SecurityUnresolvedCalleeDiagnostics | null)
  * Output discriminator. The root envelope always has the value `security`. An envelope nested in another envelope has no `kind`.
  */
 kind?: "security"
+findings: SecurityReportFinding[]
+summary: RuleSummary
+protocol_version: 1
+type_aware: {
+enabled: boolean
+version: (string | null)
+}
 }
 /**
  * Allowlisted config context for `fallow security --format json`.
@@ -18734,264 +18315,34 @@ verdict: SecurityGateVerdict
 new_count: number
 }
 /**
- * A local security candidate for downstream agent verification, not a verified
- * vulnerability. Emitted only by `fallow security`, never under bare `fallow`
- * or the `audit` gate. There is deliberately no `confidence` or
- * `signal_strength` field: fallow does not prove exploitability, so the trace
- * (its hops and length) is the only honest signal.
+ * One untrusted entry to reachable sink path for `fallow security --surface`.
  */
-export interface SecurityFinding {
-/**
- * Location id (rule, path, line, column), equal to SARIF `fallowSecurity/v2`; edits move it.
- */
-finding_id: string
-/**
- * Line-independent id (`sec1:<hash>`, `~k` for repeats); a verdict may use it.
- */
-stable_finding_id?: (string | null)
-/**
- * Line-independent id of the shared cause of a transitive client-server
- * leak (`secg1:<hash>`). Candidates from different client files that reach
- * the sink through the same module have the same value; a verdict may use it.
- */
-stable_group_id?: (string | null)
-kind: SecurityFindingKind
-/**
- * The catalogue category id (e.g. `"dangerous-html"`). `Some` for
- * `TaintedSink`. For `ClientServerLeak` it is `"client-server-leak"` for the
- * secret leak (older releases omit it) or `"server-only-import"` when a
- * `"use client"` cone reaches server-only code.
- */
-category?: (string | null)
-/**
- * The CWE number declared by the matched catalogue entry. `None` for
- * `ClientServerLeak`; never fabricated beyond the catalogue's value.
- */
-cwe?: (number | null)
-/**
- * File the finding is anchored on (the client boundary). Absolute
- * internally; JSON strips the project root via `serde_path::serialize`.
- */
-path: string
-/**
- * 1-based line number of the anchor.
- */
-line: number
-/**
- * 0-based byte column offset of the anchor.
- */
-col: number
-/**
- * Agent/human-readable evidence (e.g. the named env var the chain reaches).
- */
-evidence: string
-/**
- * Whether the sink argument was associated with a known untrusted source by
- * the intra-module source-to-sink back-trace (issue #859): a local binding
- * referenced in the argument was sourced from a catalogue source path
- * (`req.query`, `process.argv`, message-event `data`, etc.). `true` ranks
- * the candidate higher and annotates the evidence; `false` does NOT
- * suppress the finding (the association is conservative, never a proof, and
- * fallow prefers false-negatives over false-positives). Always `false` for
- * `ClientServerLeak`. Skipped from JSON when `false` for output stability.
- */
-source_backed?: boolean
-severity: SecuritySeverity
-/**
- * Structural import-hop trace from the client boundary to the secret source.
- * The hop count is the uncalibrated signal; fallow does not prove the path
- * is exploitable.
- */
-trace: TraceHop[]
-/**
- * Machine-actionable next steps. Always emitted (possibly empty for
- * forward-compat). For security candidates this is a single file-level
- * suppress hint (`auto_fixable: false`); there is no auto-fix because
- * verification is the agent's job, not fallow's.
- */
-actions: IssueAction[]
-/**
- * Dead-code cross-link when the same sink candidate sits in code fallow also
- * reports as removable. Agents should verify the dead-code finding and delete
- * the code instead of hardening the sink when deletion is safe.
- */
-dead_code?: (SecurityDeadCodeContext | null)
-/**
- * Graph-derived reachability ranking signal (issues #860 and #885). `None`
- * until the post-detection ranking pass fills it; additive on the wire
- * (skipped when absent). Drives the order findings are emitted in:
- * runtime-reachable candidates sort first, followed by source-backed and
- * source-reachable candidates, then wider blast radius.
- */
-reachability?: (SecurityReachability | null)
-candidate: SecurityCandidate
-/**
- * Source-to-sink taint-flow triple, present only when an untrusted source
- * is import-reachable to this sink. Absent (skipped) otherwise.
- */
-taint_flow?: (SecurityTaintFlow | null)
-/**
- * Production runtime coverage context for the function enclosing this
- * security sink. Present only when `fallow security --runtime-coverage`
- * runs and the candidate is a `tainted-sink`.
- */
-runtime?: (SecurityRuntimeContext | null)
-/**
- * Internal projection used by `fallow security --surface`. The CLI strips this from
- * per-finding JSON and promotes it to the top-level `attack_surface` field only when requested.
- */
-attack_surface?: (SecurityAttackSurfaceEntry | null)
-}
-/**
- * One hop in a security finding's structural trace. Stored as an absolute path
- * internally; JSON serialization strips the project root via
- * `serde_path::serialize`.
- */
-export interface TraceHop {
-/**
- * File on this hop of the import chain.
- */
-path: string
-/**
- * 1-based line number. Import-chain hops point at the import site. A
- * `secret-source` hop points at the first secret read of the module, and
- * a `client-server-leak` sink hop at its first server-only import.
- */
-line: number
-/**
- * 0-based byte column offset.
- */
-col: number
-role: TraceHopRole
-/**
- * Every non-public env read that makes this module a secret source, in
- * source order. Present only on a `secret-source` hop; the hop `line` and
- * `col` equal the first entry.
- */
-secret_reads?: TraceSecretRead[]
-}
-/**
- * One non-public env read on a `secret-source` trace hop.
- */
-export interface TraceSecretRead {
-/**
- * The read path, for example `process.env.SESSION_SECRET`.
- */
-name: string
-/**
- * 1-based line number of the read.
- */
-line: number
-/**
- * 0-based byte column offset of the read.
- */
-col: number
-}
-/**
- * Dead-code cross-link attached to a security candidate when fallow's dead-code
- * pass reports the same anchor as removable code.
- */
-export interface SecurityDeadCodeContext {
-kind: SecurityDeadCodeKind
-/**
- * Unused export name when `kind` is `unused-export`.
- */
-export_name?: (string | null)
-/**
- * Dead-code finding line when available.
- */
-line?: (number | null)
-/**
- * Agent-facing guidance for deciding between deletion and hardening.
- */
-guidance: string
-}
-/**
- * Graph-derived reachability ranking signal for a security candidate. Computed
- * from the existing module graph after detection, never proven exploitable.
- * Used to surface candidates that sit on a request/runtime-reachable surface,
- * receive same-module source evidence, or are import-reachable from an
- * untrusted-source module above isolated helpers or scripts.
- *
- * This is a relative-ordering signal, NOT a `confidence` or `signal_strength`
- * score: fallow does not prove the path is exploitable.
- */
-export interface SecurityReachability {
-/**
- * Whether the anchor module is reachable from a runtime/application entry
- * point (route handlers, server entry, framework runtime roots), the
- * closest graph proxy for an external/request input surface. Code reachable
- * only from test entry points does not count.
- */
-reachable_from_entry: boolean
-/**
- * Whether the anchor module is reachable over value imports from a module
- * that reads a known untrusted input source. Module-level only: this does
- * not prove a specific source value reaches the sink argument.
- */
-reachable_from_untrusted_source?: boolean
-/**
- * Structured tier of the untrusted-source association: `arg-level` when the
- * sink argument traces to a same-module source read (strong), `module-level`
- * when only the module is import-reachable from a source (weak). Present
- * exactly when `reachable_from_untrusted_source` is true, so a consumer can
- * separate strong from weak candidates from this field alone without parsing
- * the `evidence` string. Not an exploitability proof.
- */
-taint_confidence?: (TaintConfidence | null)
-/**
- * Number of value-import hops from the untrusted-source module to the sink
- * module when `reachable_from_untrusted_source` is true.
- */
-untrusted_source_hop_count?: (number | null)
-/**
- * Module-level import path from the untrusted-source module to the sink
- * anchor. Empty when no source module reaches this candidate. The path is a
- * ranking explanation, not a value-flow proof.
- */
-untrusted_source_trace?: TraceHop[]
-/**
- * Number of distinct modules that transitively depend on the anchor module
- * (fan-in via the graph's reverse-dependency index). A higher value means a
- * wider surface: more call sites could route untrusted input into the sink.
- */
-blast_radius: number
-/**
- * Whether the anchor module participates in an architecture-boundary
- * violation found in the same run (as the importing or imported file).
- * Optional pairing: a candidate that also crosses a declared boundary is a
- * stronger review target.
- */
-crosses_boundary: boolean
-}
-/**
- * An agent-actionable candidate record on a [`SecurityFinding`]. fallow fills
- * `source_kind`, `sink`, and `boundary`. The exploitability impact is
- * deliberately NOT a field: `severity` on the parent finding is only a
- * review-priority tier, while deciding exploitability remains the consuming
- * agent's job. A perpetually-null `impact` key would only train consumers to
- * ignore it. The agent reads this record, then writes its own impact verdict
- * downstream.
- */
-export interface SecurityCandidate {
-/**
- * The kind of untrusted input that reaches the sink, as a stable catalogue
- * source id (`"http-request-input"`, `"process-env"`, `"process-argv"`,
- * `"message-event-data"`, `"location-input"`, ...). `None`/absent when no
- * untrusted source was matched (always `None` for `client-server-leak`).
- * This is an open string set, driven by the data-driven source catalogue; a
- * consumer should treat an unknown id as "untrusted source of unknown kind"
- * and never drop the candidate on that basis.
- */
-source_kind?: (string | null)
+export interface SecurityAttackSurfaceEntry {
+source: TaintEndpoint
 sink: SecurityCandidateSink
-boundary: SecurityCandidateBoundary
 /**
- * Network-destination context, present only on `secret-to-network` (#890)
- * candidates: the host the secret-bearing call targets, so an agent can
- * triage exfil from intended auth. Absent for every other category.
+ * Ordered source to sink path. Same shape as the reachability trace so
+ * consumers can reuse existing path handling.
  */
-network?: (SecurityNetworkContext | null)
+path: TraceHop[]
+defensive_boundary: SecurityDefensiveBoundary
+}
+/**
+ * One endpoint (source or sink node) of a [`SecurityTaintFlow`].
+ */
+export interface TaintEndpoint {
+/**
+ * File of the endpoint. Absolute internally; JSON strips the project root.
+ */
+path: string
+/**
+ * 1-based line of the endpoint.
+ */
+line: number
+/**
+ * 0-based byte column of the endpoint.
+ */
+col: number
 }
 /**
  * The sink slot of a [`SecurityCandidate`]: a self-contained description of the
@@ -19052,152 +18403,49 @@ imported_callee?: (string | null)
 url_shape?: (SecurityUrlShape | null)
 }
 /**
- * The boundary slot of a [`SecurityCandidate`]: which structural boundaries the
- * candidate's flow crosses. A flow that crosses a client/server or module
- * boundary is a stronger review target than a self-contained one; the boundary
- * is fallow's structural signal over a pure source-sink match.
- *
- * Two further boundary kinds are reserved for a follow-up and are deliberately
- * absent here rather than emitted as always-false: `export_visibility` (is the
- * sink on a publicly-exported symbol?) and a package boundary (does the flow
- * cross an npm-package edge?). Both need new graph derivation that does not
- * exist today; emitting them as `false` would misreport "we checked and it does
- * not cross" when fallow has not checked at all.
+ * One hop in a security finding's structural trace. Stored as an absolute path
+ * internally; JSON serialization strips the project root via
+ * `serde_path::serialize`.
  */
-export interface SecurityCandidateBoundary {
+export interface TraceHop {
 /**
- * Whether the finding crosses a client/server boundary (a `"use client"`
- * file appears in the trace). True only for `client-server-leak` today;
- * `tainted-sink` candidates carry no client/server marker.
- */
-client_server: boolean
-/**
- * Whether an untrusted source reaches the sink across one or more
- * value-import (module) hops. Derived from the reachability hop count.
- */
-cross_module: boolean
-/**
- * The architecture-zone crossing when the anchor participates in a declared
- * boundary-rule violation in the same run. `None` when it crosses no
- * declared zone boundary.
- */
-architecture_zone?: (SecurityZoneCrossing | null)
-}
-/**
- * A declared architecture-zone crossing, recovered by correlating a finding's
- * anchor against the run's architecture-boundary violations.
- */
-export interface SecurityZoneCrossing {
-/**
- * Zone the importing side belongs to.
- */
-from: string
-/**
- * Zone the imported side belongs to.
- */
-to: string
-}
-/**
- * Network-destination context for a `secret-to-network` candidate (#890): where
- * the secret-bearing network call sends its data. Present only on
- * network-category candidates. A consuming agent uses it to triage exfil
- * (dynamic / untrusted destination) from intended auth (a literal provider
- * host) without re-reading source.
- */
-export interface SecurityNetworkContext {
-/**
- * The network call's destination as a static URL string literal, or absent
- * when the destination is dynamic (not a literal). A dynamic destination is
- * the higher-signal exfil case; a literal provider host is usually intended
- * auth.
- */
-destination?: (string | null)
-}
-/**
- * A source-to-sink taint-flow triple, emitted only when an untrusted source is
- * import-reachable to the sink (`reachability.reachable_from_untrusted_source`).
- * The `{ source, sink, path }` shape matches the model agent SAST tooling
- * expects (cf. Semgrep `taint_source` / `taint_sink`, SARIF `threadFlows`).
- */
-export interface SecurityTaintFlow {
-source: TaintEndpoint
-sink: TaintEndpoint
-path: TaintPath
-}
-/**
- * One endpoint (source or sink node) of a [`SecurityTaintFlow`].
- */
-export interface TaintEndpoint {
-/**
- * File of the endpoint. Absolute internally; JSON strips the project root.
+ * File on this hop of the import chain.
  */
 path: string
 /**
- * 1-based line of the endpoint.
+ * 1-based line number. Import-chain hops point at the import site. A
+ * `secret-source` hop points at the first secret read of the module, and
+ * a `client-server-leak` sink hop at its first server-only import.
  */
 line: number
 /**
- * 0-based byte column of the endpoint.
+ * 0-based byte column offset.
  */
 col: number
+role: TraceHopRole
+/**
+ * Every non-public env read that makes this module a secret source, in
+ * source order. Present only on a `secret-source` hop; the hop `line` and
+ * `col` equal the first entry.
+ */
+secret_reads?: TraceSecretRead[]
 }
 /**
- * Compact taint-flow path shape. The ordered per-hop trace is NOT duplicated
- * here: it lives on [`SecurityReachability::untrusted_source_trace`]. This
- * carries only the flow's structural summary (intra-module flow plus the
- * cross-module hop count) so consumers do not parse two copies of the hops.
+ * One non-public env read on a `secret-source` trace hop.
  */
-export interface TaintPath {
+export interface TraceSecretRead {
 /**
- * Whether the source and sink sit in the same module (no import hop between
- * them); the source-to-sink association is intra-module.
+ * The read path, for example `process.env.SESSION_SECRET`.
  */
-intra_module: boolean
+name: string
 /**
- * Number of value-import hops from the untrusted-source module to the sink
- * module. Zero for an intra-module flow.
- */
-cross_module_hops: number
-}
-/**
- * Runtime coverage context attached to a security candidate when
- * `fallow security --runtime-coverage` is supplied.
- */
-export interface SecurityRuntimeContext {
-state: SecurityRuntimeState
-/**
- * Enclosing function name from static extraction.
- */
-function: string
-/**
- * 1-based line where the enclosing function starts.
+ * 1-based line number of the read.
  */
 line: number
 /**
- * Observed invocation count when the runtime report provides it.
+ * 0-based byte column offset of the read.
  */
-invocations?: (number | null)
-/**
- * Runtime coverage stable function id, when available.
- */
-stable_id?: (string | null)
-/**
- * Short candidate-framed explanation of the runtime evidence.
- */
-evidence?: (string | null)
-}
-/**
- * One untrusted entry to reachable sink path for `fallow security --surface`.
- */
-export interface SecurityAttackSurfaceEntry {
-source: TaintEndpoint
-sink: SecurityCandidateSink
-/**
- * Ordered source to sink path. Same shape as the reachability trace so
- * consumers can reuse existing path handling.
- */
-path: TraceHop[]
-defensive_boundary: SecurityDefensiveBoundary
+col: number
 }
 /**
  * Agent-facing defensive-boundary verification context for one surface path.
@@ -19306,6 +18554,328 @@ reason: SkippedSecurityCalleeReason
 count: number
 }
 /**
+ * A local security candidate for downstream agent verification, not a verified
+ * vulnerability. Emitted only by `fallow security`, never under bare `fallow`
+ * or the `audit` gate. There is deliberately no `confidence` or
+ * `signal_strength` field: fallow does not prove exploitability, so the trace
+ * (its hops and length) is the only honest signal.
+ */
+export interface SecurityFindingDetails {
+/**
+ * Line-independent id (`sec1:<hash>`, `~k` for repeats); a verdict may use it.
+ */
+stable_finding_id?: (string | null)
+/**
+ * Line-independent id of the shared cause of a transitive client-server
+ * leak (`secg1:<hash>`). Candidates from different client files that reach
+ * the sink through the same module have the same value; a verdict may use it.
+ */
+stable_group_id?: (string | null)
+kind: SecurityFindingKind
+/**
+ * The catalogue category id (e.g. `"dangerous-html"`). `Some` for
+ * `TaintedSink`. For `ClientServerLeak` it is `"client-server-leak"` for the
+ * secret leak (older releases omit it) or `"server-only-import"` when a
+ * `"use client"` cone reaches server-only code.
+ */
+category?: (string | null)
+/**
+ * The CWE number declared by the matched catalogue entry. `None` for
+ * `ClientServerLeak`; never fabricated beyond the catalogue's value.
+ */
+cwe?: (number | null)
+/**
+ * File the finding is anchored on (the client boundary). Absolute
+ * internally; JSON strips the project root via `serde_path::serialize`.
+ */
+path: string
+/**
+ * 1-based line number of the anchor.
+ */
+line: number
+/**
+ * 0-based byte column offset of the anchor.
+ */
+col: number
+/**
+ * Agent/human-readable evidence (e.g. the named env var the chain reaches).
+ */
+evidence: string
+/**
+ * Whether the sink argument was associated with a known untrusted source by
+ * the intra-module source-to-sink back-trace (issue #859): a local binding
+ * referenced in the argument was sourced from a catalogue source path
+ * (`req.query`, `process.argv`, message-event `data`, etc.). `true` ranks
+ * the candidate higher and annotates the evidence; `false` does NOT
+ * suppress the finding (the association is conservative, never a proof, and
+ * fallow prefers false-negatives over false-positives). Always `false` for
+ * `ClientServerLeak`. Skipped from JSON when `false` for output stability.
+ */
+source_backed?: boolean
+severity: SecuritySeverity
+/**
+ * Structural import-hop trace from the client boundary to the secret source.
+ * The hop count is the uncalibrated signal; fallow does not prove the path
+ * is exploitable.
+ */
+trace: TraceHop[]
+/**
+ * Dead-code cross-link when the same sink candidate sits in code fallow also
+ * reports as removable. Agents should verify the dead-code finding and delete
+ * the code instead of hardening the sink when deletion is safe.
+ */
+dead_code?: (SecurityDeadCodeContext | null)
+/**
+ * Graph-derived reachability ranking signal (issues #860 and #885). `None`
+ * until the post-detection ranking pass fills it; additive on the wire
+ * (skipped when absent). Drives the order findings are emitted in:
+ * runtime-reachable candidates sort first, followed by source-backed and
+ * source-reachable candidates, then wider blast radius.
+ */
+reachability?: (SecurityReachability | null)
+candidate: SecurityCandidate
+/**
+ * Source-to-sink taint-flow triple, present only when an untrusted source
+ * is import-reachable to this sink. Absent (skipped) otherwise.
+ */
+taint_flow?: (SecurityTaintFlow | null)
+/**
+ * Production runtime coverage context for the function enclosing this
+ * security sink. Present only when `fallow security --runtime-coverage`
+ * runs and the candidate is a `tainted-sink`.
+ */
+runtime?: (SecurityRuntimeContext | null)
+/**
+ * Internal projection used by `fallow security --surface`. The CLI strips this from
+ * per-finding JSON and promotes it to the top-level `attack_surface` field only when requested.
+ */
+attack_surface?: (SecurityAttackSurfaceEntry | null)
+}
+/**
+ * Dead-code cross-link attached to a security candidate when fallow's dead-code
+ * pass reports the same anchor as removable code.
+ */
+export interface SecurityDeadCodeContext {
+kind: SecurityDeadCodeKind
+/**
+ * Unused export name when `kind` is `unused-export`.
+ */
+export_name?: (string | null)
+/**
+ * Dead-code finding line when available.
+ */
+line?: (number | null)
+/**
+ * Agent-facing guidance for deciding between deletion and hardening.
+ */
+guidance: string
+}
+/**
+ * Graph-derived reachability ranking signal for a security candidate. Computed
+ * from the existing module graph after detection, never proven exploitable.
+ * Used to surface candidates that sit on a request/runtime-reachable surface,
+ * receive same-module source evidence, or are import-reachable from an
+ * untrusted-source module above isolated helpers or scripts.
+ *
+ * This is a relative-ordering signal, NOT a `confidence` or `signal_strength`
+ * score: fallow does not prove the path is exploitable.
+ */
+export interface SecurityReachability {
+/**
+ * Whether the anchor module is reachable from a runtime/application entry
+ * point (route handlers, server entry, framework runtime roots), the
+ * closest graph proxy for an external/request input surface. Code reachable
+ * only from test entry points does not count.
+ */
+reachable_from_entry: boolean
+/**
+ * Whether the anchor module is reachable over value imports from a module
+ * that reads a known untrusted input source. Module-level only: this does
+ * not prove a specific source value reaches the sink argument.
+ */
+reachable_from_untrusted_source?: boolean
+/**
+ * Structured tier of the untrusted-source association: `arg-level` when the
+ * sink argument traces to a same-module source read (strong), `module-level`
+ * when only the module is import-reachable from a source (weak). Present
+ * exactly when `reachable_from_untrusted_source` is true, so a consumer can
+ * separate strong from weak candidates from this field alone without parsing
+ * the `evidence` string. Not an exploitability proof.
+ */
+taint_confidence?: (TaintConfidence | null)
+/**
+ * Number of value-import hops from the untrusted-source module to the sink
+ * module when `reachable_from_untrusted_source` is true.
+ */
+untrusted_source_hop_count?: (number | null)
+/**
+ * Module-level import path from the untrusted-source module to the sink
+ * anchor. Empty when no source module reaches this candidate. The path is a
+ * ranking explanation, not a value-flow proof.
+ */
+untrusted_source_trace?: TraceHop[]
+/**
+ * Number of distinct modules that transitively depend on the anchor module
+ * (fan-in via the graph's reverse-dependency index). A higher value means a
+ * wider surface: more call sites could route untrusted input into the sink.
+ */
+blast_radius: number
+/**
+ * Whether the anchor module participates in an architecture-boundary
+ * violation found in the same run (as the importing or imported file).
+ * Optional pairing: a candidate that also crosses a declared boundary is a
+ * stronger review target.
+ */
+crosses_boundary: boolean
+}
+/**
+ * An agent-actionable candidate record on a [`SecurityFinding`]. fallow fills
+ * `source_kind`, `sink`, and `boundary`. The exploitability impact is
+ * deliberately NOT a field: `severity` on the parent finding is only a
+ * review-priority tier, while deciding exploitability remains the consuming
+ * agent's job. A perpetually-null `impact` key would only train consumers to
+ * ignore it. The agent reads this record, then writes its own impact verdict
+ * downstream.
+ */
+export interface SecurityCandidate {
+/**
+ * The kind of untrusted input that reaches the sink, as a stable catalogue
+ * source id (`"http-request-input"`, `"process-env"`, `"process-argv"`,
+ * `"message-event-data"`, `"location-input"`, ...). `None`/absent when no
+ * untrusted source was matched (always `None` for `client-server-leak`).
+ * This is an open string set, driven by the data-driven source catalogue; a
+ * consumer should treat an unknown id as "untrusted source of unknown kind"
+ * and never drop the candidate on that basis.
+ */
+source_kind?: (string | null)
+sink: SecurityCandidateSink
+boundary: SecurityCandidateBoundary
+/**
+ * Network-destination context, present only on `secret-to-network` (#890)
+ * candidates: the host the secret-bearing call targets, so an agent can
+ * triage exfil from intended auth. Absent for every other category.
+ */
+network?: (SecurityNetworkContext | null)
+}
+/**
+ * The boundary slot of a [`SecurityCandidate`]: which structural boundaries the
+ * candidate's flow crosses. A flow that crosses a client/server or module
+ * boundary is a stronger review target than a self-contained one; the boundary
+ * is fallow's structural signal over a pure source-sink match.
+ *
+ * Two further boundary kinds are reserved for a follow-up and are deliberately
+ * absent here rather than emitted as always-false: `export_visibility` (is the
+ * sink on a publicly-exported symbol?) and a package boundary (does the flow
+ * cross an npm-package edge?). Both need new graph derivation that does not
+ * exist today; emitting them as `false` would misreport "we checked and it does
+ * not cross" when fallow has not checked at all.
+ */
+export interface SecurityCandidateBoundary {
+/**
+ * Whether the finding crosses a client/server boundary (a `"use client"`
+ * file appears in the trace). True only for `client-server-leak` today;
+ * `tainted-sink` candidates carry no client/server marker.
+ */
+client_server: boolean
+/**
+ * Whether an untrusted source reaches the sink across one or more
+ * value-import (module) hops. Derived from the reachability hop count.
+ */
+cross_module: boolean
+/**
+ * The architecture-zone crossing when the anchor participates in a declared
+ * boundary-rule violation in the same run. `None` when it crosses no
+ * declared zone boundary.
+ */
+architecture_zone?: (SecurityZoneCrossing | null)
+}
+/**
+ * A declared architecture-zone crossing, recovered by correlating a finding's
+ * anchor against the run's architecture-boundary violations.
+ */
+export interface SecurityZoneCrossing {
+/**
+ * Zone the importing side belongs to.
+ */
+from: string
+/**
+ * Zone the imported side belongs to.
+ */
+to: string
+}
+/**
+ * Network-destination context for a `secret-to-network` candidate (#890): where
+ * the secret-bearing network call sends its data. Present only on
+ * network-category candidates. A consuming agent uses it to triage exfil
+ * (dynamic / untrusted destination) from intended auth (a literal provider
+ * host) without re-reading source.
+ */
+export interface SecurityNetworkContext {
+/**
+ * The network call's destination as a static URL string literal, or absent
+ * when the destination is dynamic (not a literal). A dynamic destination is
+ * the higher-signal exfil case; a literal provider host is usually intended
+ * auth.
+ */
+destination?: (string | null)
+}
+/**
+ * A source-to-sink taint-flow triple, emitted only when an untrusted source is
+ * import-reachable to the sink (`reachability.reachable_from_untrusted_source`).
+ * The `{ source, sink, path }` shape matches the model agent SAST tooling
+ * expects (cf. Semgrep `taint_source` / `taint_sink`, SARIF `threadFlows`).
+ */
+export interface SecurityTaintFlow {
+source: TaintEndpoint
+sink: TaintEndpoint
+path: TaintPath
+}
+/**
+ * Compact taint-flow path shape. The ordered per-hop trace is NOT duplicated
+ * here: it lives on [`SecurityReachability::untrusted_source_trace`]. This
+ * carries only the flow's structural summary (intra-module flow plus the
+ * cross-module hop count) so consumers do not parse two copies of the hops.
+ */
+export interface TaintPath {
+/**
+ * Whether the source and sink sit in the same module (no import hop between
+ * them); the source-to-sink association is intra-module.
+ */
+intra_module: boolean
+/**
+ * Number of value-import hops from the untrusted-source module to the sink
+ * module. Zero for an intra-module flow.
+ */
+cross_module_hops: number
+}
+/**
+ * Runtime coverage context attached to a security candidate when
+ * `fallow security --runtime-coverage` is supplied.
+ */
+export interface SecurityRuntimeContext {
+state: SecurityRuntimeState
+/**
+ * Enclosing function name from static extraction.
+ */
+function: string
+/**
+ * 1-based line where the enclosing function starts.
+ */
+line: number
+/**
+ * Observed invocation count when the runtime report provides it.
+ */
+invocations?: (number | null)
+/**
+ * Runtime coverage stable function id, when available.
+ */
+stable_id?: (string | null)
+/**
+ * Short candidate-framed explanation of the runtime evidence.
+ */
+evidence?: (string | null)
+}
+/**
  * Compact `fallow security --summary --format json` payload. Uses the same
  * `kind: "security"` discriminator as the full payload, but omits candidate
  * arrays and exposes only aggregate counts.
@@ -19354,6 +18924,11 @@ summary: SecuritySummary
  * Output discriminator. The root envelope always has the value `security`. An envelope nested in another envelope has no `kind`.
  */
 kind?: "security"
+protocol_version: 1
+type_aware: {
+enabled: boolean
+version: (string | null)
+}
 }
 /**
  * Aggregate counts for `fallow security --summary --format json`.
@@ -19495,6 +19070,11 @@ needs_human_review: {
  * Output discriminator. The root envelope always has the value `security-survivors`. An envelope nested in another envelope has no `kind`.
  */
 kind?: "security-survivors"
+protocol_version: 1
+type_aware: {
+enabled: boolean
+version: (string | null)
+}
 }
 /**
  * Aggregate counts for survivor rendering.
@@ -19557,6 +19137,115 @@ fix_direction?: (string | null)
 candidate: SecurityFinding
 }
 /**
+ * A local security candidate for downstream agent verification, not a verified
+ * vulnerability. Emitted only by `fallow security`, never under bare `fallow`
+ * or the `audit` gate. There is deliberately no `confidence` or
+ * `signal_strength` field: fallow does not prove exploitability, so the trace
+ * (its hops and length) is the only honest signal.
+ */
+export interface SecurityFinding {
+/**
+ * Location id (rule, path, line, column), equal to SARIF `fallowSecurity/v2`; edits move it.
+ */
+finding_id: string
+/**
+ * Line-independent id (`sec1:<hash>`, `~k` for repeats); a verdict may use it.
+ */
+stable_finding_id?: (string | null)
+/**
+ * Line-independent id of the shared cause of a transitive client-server
+ * leak (`secg1:<hash>`). Candidates from different client files that reach
+ * the sink through the same module have the same value; a verdict may use it.
+ */
+stable_group_id?: (string | null)
+kind: SecurityFindingKind
+/**
+ * The catalogue category id (e.g. `"dangerous-html"`). `Some` for
+ * `TaintedSink`. For `ClientServerLeak` it is `"client-server-leak"` for the
+ * secret leak (older releases omit it) or `"server-only-import"` when a
+ * `"use client"` cone reaches server-only code.
+ */
+category?: (string | null)
+/**
+ * The CWE number declared by the matched catalogue entry. `None` for
+ * `ClientServerLeak`; never fabricated beyond the catalogue's value.
+ */
+cwe?: (number | null)
+/**
+ * File the finding is anchored on (the client boundary). Absolute
+ * internally; JSON strips the project root via `serde_path::serialize`.
+ */
+path: string
+/**
+ * 1-based line number of the anchor.
+ */
+line: number
+/**
+ * 0-based byte column offset of the anchor.
+ */
+col: number
+/**
+ * Agent/human-readable evidence (e.g. the named env var the chain reaches).
+ */
+evidence: string
+/**
+ * Whether the sink argument was associated with a known untrusted source by
+ * the intra-module source-to-sink back-trace (issue #859): a local binding
+ * referenced in the argument was sourced from a catalogue source path
+ * (`req.query`, `process.argv`, message-event `data`, etc.). `true` ranks
+ * the candidate higher and annotates the evidence; `false` does NOT
+ * suppress the finding (the association is conservative, never a proof, and
+ * fallow prefers false-negatives over false-positives). Always `false` for
+ * `ClientServerLeak`. Skipped from JSON when `false` for output stability.
+ */
+source_backed?: boolean
+severity: SecuritySeverity
+/**
+ * Structural import-hop trace from the client boundary to the secret source.
+ * The hop count is the uncalibrated signal; fallow does not prove the path
+ * is exploitable.
+ */
+trace: TraceHop[]
+/**
+ * Machine-actionable next steps. Always emitted (possibly empty for
+ * forward-compat). For security candidates this is a single file-level
+ * suppress hint (`auto_fixable: false`); there is no auto-fix because
+ * verification is the agent's job, not fallow's.
+ */
+actions: IssueAction[]
+/**
+ * Dead-code cross-link when the same sink candidate sits in code fallow also
+ * reports as removable. Agents should verify the dead-code finding and delete
+ * the code instead of hardening the sink when deletion is safe.
+ */
+dead_code?: (SecurityDeadCodeContext | null)
+/**
+ * Graph-derived reachability ranking signal (issues #860 and #885). `None`
+ * until the post-detection ranking pass fills it; additive on the wire
+ * (skipped when absent). Drives the order findings are emitted in:
+ * runtime-reachable candidates sort first, followed by source-backed and
+ * source-reachable candidates, then wider blast radius.
+ */
+reachability?: (SecurityReachability | null)
+candidate: SecurityCandidate
+/**
+ * Source-to-sink taint-flow triple, present only when an untrusted source
+ * is import-reachable to this sink. Absent (skipped) otherwise.
+ */
+taint_flow?: (SecurityTaintFlow | null)
+/**
+ * Production runtime coverage context for the function enclosing this
+ * security sink. Present only when `fallow security --runtime-coverage`
+ * runs and the candidate is a `tainted-sink`.
+ */
+runtime?: (SecurityRuntimeContext | null)
+/**
+ * Internal projection used by `fallow security --surface`. The CLI strips this from
+ * per-finding JSON and promotes it to the top-level `attack_surface` field only when requested.
+ */
+attack_surface?: (SecurityAttackSurfaceEntry | null)
+}
+/**
  * The `fallow security blind-spots --format json` envelope.
  */
 export interface SecurityBlindSpotsOutput {
@@ -19576,6 +19265,11 @@ groups: SecurityBlindSpotGroup[]
  * Output discriminator. The root envelope always has the value `security-blind-spots`. An envelope nested in another envelope has no `kind`.
  */
 kind?: "security-blind-spots"
+protocol_version: 1
+type_aware: {
+enabled: boolean
+version: (string | null)
+}
 }
 /**
  * Aggregate counts for blind-spot output.
@@ -19627,6 +19321,178 @@ path: string
 sampled_count: number
 }
 /**
+ * Envelope emitted by `fallow dead-code --format json` (plus the `check`
+ * block inside the combined and audit envelopes).
+ *
+ * The body is the full `AnalysisResults` flattened into the envelope so
+ * every issue array (`unused_files`, `unused_exports`, ...) lives at the
+ * top level, matching the existing wire shape. `entry_points` lifts the
+ * otherwise `#[serde(skip)]`'d `AnalysisResults::entry_point_summary` back
+ * into the JSON output. `summary` carries the per-category counts the
+ * JSON layer always emits.
+ */
+export interface CheckOutput {
+schema_version: CheckSchemaVersion
+version: ToolVersion
+elapsed_ms: ElapsedMs
+/**
+ * Total findings across all issue arrays; excludes `next_steps`.
+ */
+total_issues: number
+/**
+ * Entry-point totals per source, when the analysis recorded them.
+ */
+entry_points?: (EntryPoints | null)
+summary: CheckSummary
+/**
+ * Optional architecture inventory, excluded from issue totals and gates.
+ */
+shared_state?: (SharedStateInventory | null)
+/**
+ * Number of `unused_exports`, `unused_types`, `unused_class_members`,
+ * `unused_enum_members` and `namespace_escapes` findings that this run
+ * did not report because their file is an unused file. Deleting the file
+ * removes them, so they add no information. `--show-cascade` or the
+ * `showCascade` config key keeps them in the report, and then this count
+ * is zero. The count is taken after the scope and the rules and before a
+ * baseline. Serialized only when not zero, so a run without such findings
+ * keeps its JSON.
+ */
+cascade_hidden?: number
+/**
+ * Count deltas against the matched baseline, in baseline runs.
+ */
+baseline_deltas?: (BaselineDeltas | null)
+/**
+ * Which baseline snapshot was matched, in baseline runs.
+ */
+baseline?: (BaselineMatch | null)
+/**
+ * This run's view of the loaded baseline, present only in baseline runs.
+ * Carries the staleness counts, the advisory verdict and `gate_trips`, the
+ * same boolean `--fail-on-stale-baseline` exits on, so a CI integration
+ * reads one field instead of restating the rule. Read `change_scoped`
+ * before dividing `matched_entries` by `baseline_entries`: a narrowed run
+ * can report `matched_entries: 0` on a healthy baseline.
+ */
+baseline_staleness?: (BaselineStaleness | null)
+/**
+ * The answer to `--finding-id`, present only when the run received one
+ * or more `--finding-id` values. The report then holds only the
+ * requested findings. Read `missing` as resolved only when `conclusive`
+ * is true; a scope, a baseline or a filter can hide a finding that still
+ * exists. See [`crate::FindingIdQuery`].
+ */
+finding_id_query?: (FindingIdQuery | null)
+/**
+ * Regression verdict against the baseline, in `--fail-on-regression` runs.
+ */
+regression?: (RegressionResult | null)
+/**
+ * The verdict of every gate this run evaluated, keyed by name. The CLI
+ * always emits it, with the command's default exit rule in it also when
+ * no flag armed a gate, so a CI integration reads the verdict instead of
+ * guessing from a process status it usually cannot see. A gate fails the
+ * build when `status` is `fail` and `enforced` is true. The typed
+ * programmatic API runs no CLI gate and leaves it absent. See
+ * [`crate::GateOutcomes`].
+ */
+gate_outcomes?: (GateOutcomes | null)
+/**
+ * Every narrowing or shaping request this run received, keyed by name,
+ * absent when it was asked for nothing. An entry whose `status` is not
+ * `applied` means the run could not do what it was asked and reported
+ * something wider instead, so what follows is a valid report of a scope
+ * nobody requested. Honoured requests are published too, with
+ * `status: "applied"`, so an absent object means "nothing was asked for",
+ * never "nothing failed". See [`crate::RequestOutcomes`].
+ */
+request_outcomes?: (RequestOutcomes | null)
+/**
+ * Applied Git refs for exact workspace packages. Absent when no package
+ * baselines were selected, including runs with a global changed-since ref.
+ */
+package_baselines?: PackageBaselineStatus[]
+/**
+ * `_meta` block. A `--format json` run of the CLI always sets
+ * `telemetry.analysis_run_id`. With `--explain`, it also holds the docs
+ * URL and the rule definitions.
+ */
+_meta?: (Meta | null)
+/**
+ * Non-fatal diagnostics about the project itself, from all three stages
+ * that record them (issue #473):
+ *
+ * - workspace discovery, at config load: `undeclared-workspace`,
+ *   `malformed-package-json`, `glob-matched-no-package-json`,
+ *   `workspace-glob-outside-root`, `workspace-pattern-dir-missing`,
+ *   `nested-project-root`, `malformed-tsconfig`,
+ *   `tsconfig-reference-dir-missing`;
+ * - source discovery, during the file walk: `skipped-large-file`,
+ *   `skipped-minified-file`, `skipped-source-dotdir`,
+ *   `excluded-by-default-ignore`, `source-read-failure`,
+ *   `source-parse-degraded`, `source-nesting-too-deep`;
+ * - dead-code analysis, from the dependency-catalog and override
+ *   detectors: `malformed-pnpm-workspace-yaml`,
+ *   `bun-lockb-override-resolution-skipped`;
+ * - framework plugins, while they read their own build configs:
+ *   `plugin-config-unreadable`, `plugin-effect-not-modeled`;
+ * - the dead-code result, for config patterns that matched nothing:
+ *   `ignore-dependencies-glob-unmatched`,
+ *   `ignore-findings-pattern-unmatched`.
+ *
+ * Analysis-stage and plugin-stage kinds therefore reach only the envelopes
+ * whose run includes a dead-code analyze pass, never a standalone
+ * `fallow dupes --format json`. `path` is project-root-relative with
+ * forward slashes; the array is omitted when empty. The same list is
+ * repeated on each top-level command's envelope so single-command
+ * consumers see it without having to look at a separate top-level field.
+ *
+ * A diagnostic here is advisory and never withholds a finding. Where an
+ * entry reports a source file this run never fully analyzed
+ * (`source-parse-degraded`, `source-nesting-too-deep`,
+ * `source-read-failure`, `skipped-large-file`, `skipped-minified-file`,
+ * `skipped-source-dotdir`) it can distort a verdict, so the affected
+ * `unused_files[]`, `unused_exports[]`, and dependency entries
+ * additionally carry the caveat themselves in their own
+ * optional `reachability_caveats[]` array, and a reader who never scrolls
+ * back up to this list still sees it. `fallow fix` reads the same array
+ * and withholds the removal while a caveat stands.
+ *
+ * `excluded-by-default-ignore` is the one source-discovery kind that
+ * reports unseen files without raising a caveat. It names a built-in
+ * ignore pattern (`** /dist/**`, `** /build/**`, `** /coverage/**`, or one
+ * of the four minified-bundle globs) that removed candidate source files
+ * from the walk, which is designed behavior on generated output rather
+ * than a degraded run, so it is advisory only and no finding inherits it.
+ * One entry per pattern, never per file, so the array stays bounded on a
+ * project of any size. Gitignored trees are pruned before the walk sees
+ * them and count zero, and `** /node_modules/**` is never reported:
+ * installed dependencies are not the first-party source the kind is
+ * about.
+ */
+workspace_diagnostics?: WorkspaceDiagnostic[]
+/**
+ * Read-only follow-up commands computed from this run's findings, emitted
+ * at the JSON root so an agent acting on the output is pointed at fallow's
+ * adjacent verification capabilities (trace, complexity breakdown, audit,
+ * workspace scoping). Each command is runnable as-is and never mutating;
+ * see [`NextStep`] for both contracts. Omitted when empty or when
+ * `FALLOW_SUGGESTIONS=off`; does NOT contribute to `total_issues`.
+ */
+next_steps?: NextStep[]
+/**
+ * Output discriminator. The root envelope always has the value `dead-code`. An envelope nested in another envelope has no `kind`.
+ */
+kind?: "dead-code"
+findings: CheckFinding[]
+protocol_version: 1
+type_aware: {
+enabled: boolean
+version: (string | null)
+}
+}
+/**
  * Envelope emitted by `fallow architecture --format json`.
  *
  * The body is the `CheckOutput` body of `fallow dead-code`: the same issue arrays, `summary`, `entry_points`, actions and `gate_outcomes`. The architecture arrays (`circular_dependencies`, `re_export_cycles`, `package_cycles`, `boundary_violations`, `boundary_coverage_violations`, `boundary_call_violations`, `policy_violations`) carry the findings. The combined and audit envelopes do not use this envelope; their `check` block stays `CheckOutput`.
@@ -19648,416 +19514,6 @@ summary: CheckSummary
  * Optional architecture inventory, excluded from issue totals and gates.
  */
 shared_state?: (SharedStateInventory | null)
-/**
- * Files not reachable from any entry point. Wrapped in
- * [`UnusedFileFinding`] so each entry carries a typed `actions` array
- * natively, replacing the pre-2.76 post-pass injection.
- */
-unused_files: UnusedFileFinding[]
-/**
- * Exports never imported by other modules. Wrapped in
- * [`UnusedExportFinding`] so each entry carries a typed `actions`
- * array natively.
- */
-unused_exports: UnusedExportFinding[]
-/**
- * Type exports never imported by other modules. Wrapped in
- * [`UnusedTypeFinding`]: the inner [`UnusedExport`] struct is shared
- * with `unused_exports` but the wrapper emits a type-targeted fix
- * description.
- */
-unused_types: UnusedTypeFinding[]
-/**
- * Exported symbols whose public signature references same-file private
- * types. Wrapped in [`PrivateTypeLeakFinding`] so each entry carries a
- * typed `actions` array natively.
- */
-private_type_leaks: PrivateTypeLeakFinding[]
-/**
- * Exports marked `@deprecated` that still have at least one consumer in
- * a reachable file. Wrapped in [`DeprecatedExportInUseFinding`]. Opt-in: the
- * `deprecated-exports-in-use` rule defaults to `off`.
- */
-deprecated_exports_in_use?: DeprecatedExportInUseFinding[]
-/**
- * Dependencies listed in package.json but never imported. Wrapped in
- * [`UnusedDependencyFinding`] so each entry carries a typed `actions`
- * array natively. The fix action swaps from `remove-dependency` to
- * `move-dependency` when `used_in_workspaces` is non-empty.
- */
-unused_dependencies: UnusedDependencyFinding[]
-/**
- * Dev dependencies listed in package.json but never imported. Wrapped
- * in [`UnusedDevDependencyFinding`]: same bare struct as
- * `unused_dependencies` with a `devDependencies`-targeted fix
- * description.
- */
-unused_dev_dependencies: UnusedDevDependencyFinding[]
-/**
- * Optional dependencies listed in package.json but never imported.
- * Wrapped in [`UnusedOptionalDependencyFinding`] with an
- * `optionalDependencies`-targeted fix description.
- */
-unused_optional_dependencies: UnusedOptionalDependencyFinding[]
-/**
- * Enum members never accessed. Wrapped in
- * [`UnusedEnumMemberFinding`] so each entry carries a typed `actions`
- * array natively.
- */
-unused_enum_members: UnusedEnumMemberFinding[]
-/**
- * Class members never accessed. Wrapped in
- * [`UnusedClassMemberFinding`]: same inner [`UnusedMember`] struct as
- * `unused_enum_members`, with a class-targeted fix description and the
- * `auto_fixable: false` default to reflect dependency-injection
- * patterns.
- */
-unused_class_members: UnusedClassMemberFinding[]
-/**
- * Exported members of an exported TypeScript namespace that no code
- * reads. Wrapped in [`UnusedNamespaceMemberFinding`]: same inner
- * [`UnusedMember`] struct as `unused_enum_members`. `member_name` is the
- * dotted path from the exported namespace (`Inner.x`).
- */
-unused_namespace_members?: UnusedNamespaceMemberFinding[]
-/**
- * `protected` class members that neither the class nor a subclass
- * reads. Wrapped in [`UnusedProtectedClassMemberFinding`]: same inner
- * [`UnusedMember`] struct as `unused_class_members`. The rule is `off`
- * by default, so this array is empty unless a config turns it on.
- */
-unused_protected_class_members?: UnusedProtectedClassMemberFinding[]
-/**
- * Namespace bindings that the code uses as a whole value, so every
- * export of the target module gets credit and stays unchecked. The rule
- * is `off` by default, so this array is empty unless a config turns it on.
- */
-namespace_escapes?: NamespaceEscapeFinding[]
-/**
- * Exported values that only test-side files use. Default-scope runs
- * only: a production run reports such an export as an unused export.
- * The rule is `off` by default, so this array is empty unless a config
- * turns it on.
- */
-test_only_exports?: TestOnlyExportFinding[]
-/**
- * Low-signal test findings. The rule is `off` by default, so this array
- * is empty unless a config turns it on.
- */
-low_signal_tests?: LowSignalTestFinding[]
-/**
- * Store members (Pinia `state` / `getters` / `actions` key, or a
- * setup-store returned key) declared but never accessed by any consumer
- * project-wide. Wrapped in [`UnusedStoreMemberFinding`]: same inner
- * [`UnusedMember`] struct as `unused_class_members`, with a
- * store-targeted fix description. Cross-graph: the store binding is
- * imported (the module is reachable) yet a specific member is dead.
- */
-unused_store_members?: UnusedStoreMemberFinding[]
-/**
- * Import specifiers that could not be resolved. Wrapped in
- * [`UnresolvedImportFinding`] so each entry carries a typed `actions`
- * array natively.
- */
-unresolved_imports: UnresolvedImportFinding[]
-/**
- * Dependencies used in code but not listed in package.json. Wrapped in
- * [`UnlistedDependencyFinding`].
- */
-unlisted_dependencies: UnlistedDependencyFinding[]
-/**
- * Binaries that package.json scripts or process calls run, but that no
- * installed or listed package provides. Wrapped in
- * [`UnlistedBinaryFinding`].
- */
-unlisted_binaries?: UnlistedBinaryFinding[]
-/**
- * Exports with the same name across multiple modules. Wrapped in
- * [`DuplicateExportFinding`] so each entry carries a typed `actions`
- * array natively, with the position-0 `add-to-config` `ignoreExports`
- * snippet wired in at wrapper construction.
- */
-duplicate_exports: DuplicateExportFinding[]
-/**
- * One module that exports one binding under two or more names. Wrapped
- * in [`DuplicateExportAliasFinding`]. Default severity is `warn`.
- */
-duplicate_export_aliases?: DuplicateExportAliasFinding[]
-/**
- * Production dependencies only used via type-only imports (could be
- * devDependencies). Only populated in production mode. Wrapped in
- * [`TypeOnlyDependencyFinding`].
- */
-type_only_dependencies: TypeOnlyDependencyFinding[]
-/**
- * Production dependencies only imported by test files (could be
- * devDependencies). Wrapped in [`TestOnlyDependencyFinding`].
- */
-test_only_dependencies?: TestOnlyDependencyFinding[]
-/**
- * devDependencies imported by production (non-test, non-config) source code
- * via a runtime/value import; they should be promoted to dependencies.
- * The promote-side mirror of [`TestOnlyDependencyFinding`]. Wrapped in
- * [`DevDependencyInProductionFinding`].
- */
-dev_dependencies_in_production?: DevDependencyInProductionFinding[]
-/**
- * Circular dependency chains detected in the module graph. Wrapped in
- * [`CircularDependencyFinding`] so each entry carries a typed `actions`
- * array natively.
- */
-circular_dependencies: CircularDependencyFinding[]
-/**
- * Cycles or self-loops in the re-export edge subgraph (barrel files
- * re-exporting from each other in a loop). Wrapped in
- * [`ReExportCycleFinding`] so each entry carries a typed `actions`
- * array natively (a `refactor-re-export-cycle` informational primary
- * plus a `suppress-file` secondary; cycles are file-scoped so a single
- * suppression breaks the cycle).
- */
-re_export_cycles?: ReExportCycleFinding[]
-/**
- * Dependency cycles between workspace packages, built from resolved
- * cross-package imports. Wrapped in [`PackageCycleFinding`] so each
- * entry carries a typed `actions` array natively.
- */
-package_cycles?: PackageCycleFinding[]
-/**
- * Imports that cross architecture boundary rules. Wrapped in
- * [`BoundaryViolationFinding`] so each entry carries a typed `actions`
- * array natively.
- */
-boundary_violations?: BoundaryViolationFinding[]
-/**
- * Files that matched no architecture boundary zone while
- * `boundaries.coverage.requireAllFiles` was enabled.
- */
-boundary_coverage_violations?: BoundaryCoverageViolationFinding[]
-/**
- * Calls from zoned files to callees forbidden for that zone via
- * `boundaries.calls.forbidden`. Wrapped in
- * [`BoundaryCallViolationFinding`] so each entry carries a typed
- * `actions` array natively.
- */
-boundary_call_violations?: BoundaryCallViolationFinding[]
-/**
- * Banned calls, imports, and catalogue-derived effects matched by
- * declarative rule packs
- * (`rulePacks` config). Wrapped in [`PolicyViolationFinding`] so each
- * entry carries a typed `actions` array natively. Each finding carries
- * its effective per-rule severity.
- */
-policy_violations?: PolicyViolationFinding[]
-/**
- * Suppression comments or JSDoc tags that no longer match any issue.
- */
-stale_suppressions?: StaleSuppression[]
-/**
- * Entries in package manager catalog sections not referenced by any
- * workspace package via the catalog: protocol. Supports
- * `pnpm-workspace.yaml` catalogs and Bun root `package.json` catalogs.
- * Wrapped in [`UnusedCatalogEntryFinding`] so each entry carries a typed
- * `actions` array natively, with per-instance `auto_fixable` derived
- * from `hardcoded_consumers` and the catalog source file.
- */
-unused_catalog_entries?: UnusedCatalogEntryFinding[]
-/**
- * Named groups under package manager catalogs sections that declare no
- * package entries. The top-level catalog: map is not reported. Wrapped in
- * [`EmptyCatalogGroupFinding`].
- */
-empty_catalog_groups?: EmptyCatalogGroupFinding[]
-/**
- * Workspace package.json references to catalogs (`catalog:` or
- * `catalog:<name>`) that do not declare the consumed package. The package
- * manager install will error until the named catalog grows to include the
- * package or the reference is switched / removed. Wrapped in
- * [`UnresolvedCatalogReferenceFinding`] with the discriminated
- * `add-catalog-entry` / `update-catalog-reference` primary at position 0.
- */
-unresolved_catalog_references?: UnresolvedCatalogReferenceFinding[]
-/**
- * Entries in pnpm-workspace.yaml's overrides section, package.json's
- * pnpm.overrides block, npm or Bun's top-level overrides object, or Bun's
- * top-level resolutions object,
- * whose target package is not declared by any workspace package and is
- * not present in pnpm-lock.yaml, package-lock.json, npm-shrinkwrap.json,
- * or bun.lock. Default severity is warn because projects without a
- * readable lockfile fall back to manifest-only checks; the hint field
- * flags those conservative cases. When the only lockfile is bun's binary
- * bun.lockb, resolution cannot be read and the check emits nothing.
- * Wrapped in [`UnusedDependencyOverrideFinding`].
- */
-unused_dependency_overrides?: UnusedDependencyOverrideFinding[]
-/**
- * Package-manager override or resolution entries whose key or value does
- * not parse in the declaration source's grammar (empty key, empty value,
- * malformed selector, unbalanced parent matcher). The package manager may
- * reject or ignore these at install time. Default severity is error. Wrapped in
- * [`MisconfiguredDependencyOverrideFinding`].
- */
-misconfigured_dependency_overrides?: MisconfiguredDependencyOverrideFinding[]
-/**
- * `"use client"` files that export a Next.js server-only / route-segment
- * config name (e.g. `metadata`, `revalidate`, `GET`). Next.js rejects this
- * at build time. Wrapped in [`InvalidClientExportFinding`] so each entry
- * carries a typed `actions` array natively. Default severity is `warn`.
- */
-invalid_client_exports?: InvalidClientExportFinding[]
-/**
- * Barrel files that re-export both a `"use client"` origin module and a
- * server-only origin module (the Next.js App Router footgun). Wrapped in
- * [`MixedClientServerBarrelFinding`] so each entry carries a typed
- * `actions` array natively. Default severity is `warn`.
- */
-mixed_client_server_barrels?: MixedClientServerBarrelFinding[]
-/**
- * `"use client"` / `"use server"` directives written as expression
- * statements after a non-directive statement, so the RSC bundler parses
- * them as ordinary strings and silently ignores them. Wrapped in
- * [`MisplacedDirectiveFinding`] so each entry carries a typed `actions`
- * array natively. Default severity is `warn`.
- */
-misplaced_directives?: MisplacedDirectiveFinding[]
-/**
- * Vue `inject(KEY)` / Svelte `getContext(KEY)` calls whose symbol KEY is
- * provided nowhere in the project (the injected-never-provided dead-half).
- * Wrapped in [`UnprovidedInjectFinding`] so each entry carries a typed
- * `actions` array natively. Default severity is `warn`.
- */
-unprovided_injects?: UnprovidedInjectFinding[]
-/**
- * Vue/Svelte single-file components that are reachable but rendered nowhere
- * (the imported-but-never-rendered dead-half). Wrapped in
- * [`UnrenderedComponentFinding`] so each entry carries a typed `actions`
- * array natively. Default severity is `warn`.
- */
-unrendered_components?: UnrenderedComponentFinding[]
-/**
- * Next.js App Router route files that resolve to the same URL within one
- * app-root (a guaranteed `next build` failure). Wrapped in
- * [`RouteCollisionFinding`] so each entry carries a typed `actions` array
- * natively. One finding per colliding file. Default severity is `warn`.
- */
-route_collisions?: RouteCollisionFinding[]
-/**
- * Sibling Next.js dynamic route segments at one tree position using
- * different param spellings (a dev / runtime error; `next build` does NOT
- * catch it). Wrapped in [`DynamicSegmentNameConflictFinding`] so each entry
- * carries a typed `actions` array natively. Default severity is `warn`.
- */
-dynamic_segment_name_conflicts?: DynamicSegmentNameConflictFinding[]
-/**
- * Vue `<script setup>` `defineProps`, Svelte 5 `$props()`, and React props
- * referenced nowhere in their own component. Wrapped in
- * [`UnusedComponentPropFinding`] so each entry carries a typed `actions`
- * array natively. Default severity is `warn`.
- */
-unused_component_props?: UnusedComponentPropFinding[]
-/**
- * Used optional component inputs absent from inspected reachable callers. Off by default.
- */
-absent_component_props?: AbsentComponentPropFinding[]
-/**
- * Parameters that each visible call passes in one way. Off by default.
- */
-constant_parameters?: ConstantParameterFinding[]
-/**
- * Vue `<script setup>` `defineEmits` events emitted nowhere in their own SFC
- * (no `emit('<name>')` call). Wrapped in [`UnusedComponentEmitFinding`] so
- * each entry carries a typed `actions` array natively. Default severity is
- * `warn`.
- */
-unused_component_emits?: UnusedComponentEmitFinding[]
-/**
- * Angular `@Input()` / signal `input()` / `model()` inputs read nowhere in
- * their own component (neither the template nor the class body). Wrapped in
- * [`UnusedComponentInputFinding`] so each entry carries a typed `actions`
- * array natively. Default severity is `warn`.
- */
-unused_component_inputs?: UnusedComponentInputFinding[]
-/**
- * Angular `@Output()` / signal `output()` outputs emitted nowhere in their
- * own component (no `this.<output>.emit(...)`). Wrapped in
- * [`UnusedComponentOutputFinding`] so each entry carries a typed `actions`
- * array natively. Default severity is `warn`.
- */
-unused_component_outputs?: UnusedComponentOutputFinding[]
-/**
- * Svelte components dispatching a custom event via `createEventDispatcher()`
- * whose event name is listened to nowhere project-wide (cross-file
- * dead-output direction). Wrapped in [`UnusedSvelteEventFinding`] so each
- * entry carries a typed `actions` array natively. Default severity is
- * `warn`.
- */
-unused_svelte_events?: UnusedSvelteEventFinding[]
-/**
- * Effect layers composed only into other layers that nothing uses.
- * Gated on the project declaring `effect`. Default severity is `warn`.
- */
-unused_effect_layers?: UnusedEffectLayerFinding[]
-/**
- * Effect tagged error classes that only type positions or `catchTag`
- * handlers reference. Gated on the project declaring `effect`. Default
- * severity is `warn`.
- */
-unused_tagged_errors?: UnusedTaggedErrorFinding[]
-/**
- * `catchTag` / `catchTags` handlers for a project tag that no code
- * produces and that no `unused_tagged_errors` entry covers. Gated on the
- * project declaring `effect`. Default severity is `warn`.
- */
-unproduced_catch_tags?: UnproducedCatchTagFinding[]
-/**
- * Next.js Server Actions (exports of `"use server"` files) that no code in
- * the project references. Reclassified out of `unused_exports` for
- * `"use server"` files. Wrapped in [`UnusedServerActionFinding`] so each
- * entry carries a typed `actions` array natively. Default severity is
- * `warn`.
- */
-unused_server_actions?: UnusedServerActionFinding[]
-/**
- * SvelteKit `+page.{ts,server.ts,js,server.js}` `load()` return-object keys
- * read by no consumer. Wrapped in [`UnusedLoadDataKeyFinding`] so each entry
- * carries a typed `actions` array natively. Default severity is `warn`.
- */
-unused_load_data_keys?: UnusedLoadDataKeyFinding[]
-/**
- * `true` when the `unused-load-data-key` detector abstained project-wide
- * because a whole-object use of `page.data` / `$page.data` was seen
- * somewhere (S1 observability: an empty `unused_load_data_keys` with this
- * flag set is NOT a clean bill, it means the rule could not run safely).
- * Serialized only when `true` so the default JSON contract is unchanged.
- */
-unused_load_data_keys_global_abstain?: boolean
-/**
- * React/Preact props forwarded unchanged through `>= N` intermediate
- * pass-through components until a consumer (located per-chain records).
- * Wrapped in [`PropDrillingChainFinding`] so each entry carries a typed
- * `actions` array natively. Health signal: the rule defaults to `off`
- * (opt-in), so this is dormant and populated only when the user enables it.
- */
-prop_drilling_chains?: PropDrillingChainFinding[]
-/**
- * React/Preact components whose entire body is a single spread-forwarded
- * child render (`return <Child {...props}/>`): pure structural indirection,
- * a candidate for inlining at call sites. Wrapped in [`ThinWrapperFinding`]
- * so each entry carries a typed `actions` array natively. Health signal: the
- * rule defaults to `off` (opt-in), so this is dormant and populated only
- * when the user enables it.
- */
-thin_wrappers?: ThinWrapperFinding[]
-/**
- * React/Preact components that participate in a duplicate-prop-shape group:
- * three or more components across two or more files whose statically-known
- * prop NAME set is identical after stripping ubiquitous DOM / passthrough
- * names (a missing shared `Props` type / base component). Wrapped in
- * [`DuplicatePropShapeFinding`] so each entry carries a typed `actions`
- * array and its sibling roster natively. Health signal: the rule defaults to
- * `off` (opt-in), so this is dormant and populated only when the user
- * enables it.
- */
-duplicate_prop_shapes?: DuplicatePropShapeFinding[]
 /**
  * Number of `unused_exports`, `unused_types`, `unused_class_members`,
  * `unused_enum_members` and `namespace_escapes` findings that this run
@@ -20195,6 +19651,12 @@ next_steps?: NextStep[]
  * Output discriminator. The root envelope always has the value `architecture`. An envelope nested in another envelope has no `kind`.
  */
 kind?: "architecture"
+findings: CheckFinding[]
+protocol_version: 1
+type_aware: {
+enabled: boolean
+version: (string | null)
+}
 }
 /**
  * Bare `fallow --format json` envelope.
@@ -20245,10 +19707,6 @@ package_baselines?: PackageBaselineStatus[]
  */
 _meta?: (CombinedMeta | null)
 /**
- * Dead-code section of the combined run.
- */
-check?: (CheckOutput | null)
-/**
  * Duplication section of the combined run.
  */
 dupes?: (CombinedDupesSection | null)
@@ -20280,15 +19738,29 @@ skipped?: SkippedAnalysis[]
  * Output discriminator. The root envelope always has the value `combined`. An envelope nested in another envelope has no `kind`.
  */
 kind?: "combined"
+summary: RuleSummary
+/**
+ * Dead-code section of the combined run.
+ */
+dead_code?: (DeadCodeSection | null)
+baseline_staleness?: {
+[k: string]: BaselineStaleness
+}
+architecture?: {
+schema_version: 1
+findings: CheckFinding[]
+summary: RuleSummary
+}
+protocol_version: 1
+type_aware: {
+enabled: boolean
+version: (string | null)
+}
 }
 /**
  * Optional `_meta` block for [`CombinedOutput`].
  */
 export interface CombinedMeta {
-/**
- * `_meta` block for the dead-code section.
- */
-check?: (Meta | null)
 /**
  * `_meta` block for the duplication section.
  */
@@ -20301,6 +19773,10 @@ health?: (Meta | null)
  * Telemetry identifiers for the run.
  */
 telemetry?: (TelemetryMeta | null)
+/**
+ * `_meta` block for the dead-code section.
+ */
+dead_code?: (Meta | null)
 }
 /**
  * One analysis that a combined run skips.
@@ -20380,6 +19856,11 @@ _meta?: (FeatureFlagsMeta | null)
  * Output discriminator. The root envelope always has the value `feature-flags`. An envelope nested in another envelope has no `kind`.
  */
 kind?: "feature-flags"
+protocol_version: 1
+type_aware: {
+enabled: boolean
+version: (string | null)
+}
 }
 /**
  * One feature flag finding in JSON output.
@@ -20927,17 +20408,7 @@ ownership?: (OwnershipFacts | null)
  * Dead-code findings scoped to the audit changeset. Absent when
  * `changed_files_count` is 0, because the audit then runs no analysis.
  */
-dead_code?: (CheckOutput | null)
-/**
- * Duplication findings scoped to the audit changeset. Absent when
- * `changed_files_count` is 0, because the audit then runs no analysis.
- */
-duplication?: (DupesReportPayload | null)
-/**
- * Complexity findings scoped to the audit changeset. Absent when
- * `changed_files_count` is 0, because the audit then runs no analysis.
- */
-complexity?: (HealthReport | null)
+dead_code?: (DeadCodeSection | null)
 /**
  * Branching conservation across the changeset. Absent when no base
  * comparison ran.
@@ -20967,6 +20438,29 @@ critical_entries?: (CriticalEntriesReport | null)
  * Output discriminator. The root envelope always has the value `audit-brief`. An envelope nested in another envelope has no `kind`.
  */
 kind?: "audit-brief"
+/**
+ * Duplication findings scoped to the audit changeset. Absent when
+ * `changed_files_count` is 0, because the audit then runs no analysis.
+ */
+dupes?: (DupesReportPayload | null)
+/**
+ * Complexity findings scoped to the audit changeset. Absent when
+ * `changed_files_count` is 0, because the audit then runs no analysis.
+ */
+health?: (HealthReport | null)
+baseline_staleness?: {
+[k: string]: BaselineStaleness
+}
+architecture?: {
+schema_version: 1
+findings: CheckFinding[]
+summary: RuleSummary
+}
+protocol_version: 1
+type_aware: {
+enabled: boolean
+version: (string | null)
+}
 }
 /**
  * The ranked, capped decision surface plus the set of signal_ids the
@@ -21774,244 +21268,6 @@ owners: string[]
 separable: boolean
 }
 /**
- * Wire-shape payload for `fallow dupes --format json` (the body that
- * flattens into the `DupesOutput` envelope and is also
- * emitted under the `dupes` / `duplication` key inside the combined and
- * audit envelopes).
- *
- * Mirrors [`DuplicationReport`] field-for-field, except `clone_groups`
- * and `clone_families` carry the typed wrapper envelopes instead of bare
- * findings, so the schema (and any TS / agent consumer) sees the typed
- * `actions[]` natively.
- */
-export interface DupesReportPayload {
-/**
- * All detected clone groups, each wrapped with typed actions.
- */
-clone_groups: CloneGroupFinding[]
-/**
- * Advisory Type-3 matches. These groups do not count toward the gate.
- */
-near_clone_groups: CloneGroupFinding[]
-/**
- * Clone families, each wrapped with typed actions. Inner `groups`
- * inside each `CloneFamilyFinding` are themselves wrapped as
- * `CloneGroupFinding` entries carrying their own `actions[]` (and
- * optional audit-mode `introduced` flag), so JSON-Schema strict
- * consumers and TS consumers reading `clone_families[].groups[]` see
- * the same shape as the top-level `clone_groups[]` array (preserves
- * the issue #393 regression contract).
- */
-clone_families: CloneFamilyFinding[]
-/**
- * Mirrored directory pairs.
- */
-mirrored_directories?: MirroredDirectory[]
-/**
- * `fallow-ignore-start` and `fallow-ignore-end` markers with a problem.
- * A marker with a problem has no effect on clone detection.
- */
-range_marker_problems?: RangeMarkerFinding[]
-/**
- * `code-duplication` suppression markers that hide no clone. Absent
- * when the `stale-suppressions` rule is `off`.
- */
-stale_suppressions?: StaleSuppression[]
-stats: DuplicationStats
-/**
- * Set only by `fallow audit` with a base: the clone groups whose
- * instances overlap, graded as one finding each. The new-only gate
- * counts these regions.
- */
-clone_regions?: CloneRegionFinding[]
-}
-/**
- * Result of complexity analysis for reporting.
- */
-export interface HealthReport {
-/**
- * Functions and synthetic template entries exceeding complexity
- * thresholds, sorted by the --sort criteria. Each entry wraps its
- * inner `ComplexityViolation` payload (flattened on the wire) with
- * the typed `actions` list and an optional audit-mode `introduced`
- * flag.
- */
-findings: HealthFinding[]
-summary: HealthSummary
-/**
- * The sections that this run produced, in a fixed order. A renderer
- * reads it to tell an empty section from a section that the run did not
- * produce: `findings` is the complexity list only when `complexity` is
- * in this array. The value set is open (see [`HealthSection`]). Absent
- * in an envelope from a fallow version before this member, and on a
- * report that no health run built.
- */
-sections?: (HealthSection[] | null)
-/**
- * Configured threshold override states. Entries are emitted for active
- * exceptions, stale exceptions, and full-run no-match cleanup hints.
- */
-threshold_overrides?: ThresholdOverrideState[]
-/**
- * `fallow-override-threshold-next-line` comment states, one row per
- * comment and threshold dimension. The status values are the values of
- * `threshold_overrides`. Absent when the project has no such comment.
- */
-inline_threshold_overrides?: InlineThresholdOverrideState[]
-/**
- * `fallow-override-threshold-next-line` comments with a problem. Such a
- * comment has no effect.
- */
-inline_threshold_override_problems?: InlineThresholdOverrideProblem[]
-/**
- * Functions whose estimated CRAP score reaches the threshold, but that
- * the coverage map does not match. Present only when a coverage map is
- * loaded and `health.crapCoverage` is `measured` or the
- * unmatched-coverage gate is armed. An empty array then means that the
- * map matched every such function. Limited to the scope of the findings.
- */
-crap_unmatched?: (CrapUnmatchedFunction[] | null)
-/**
- * Project-wide vital signs (always computed from available data).
- */
-vital_signs?: (VitalSigns | null)
-/**
- * Project-wide health score. A plain `fallow health` run prints it. A run
- * that selects sections prints it only with `--score`, `--min-score` or
- * `--trend`.
- */
-health_score?: (HealthScore | null)
-/**
- * Per-file health scores. A plain `fallow health` run prints them. A run
- * that selects sections prints them only with `--file-scores`. Sorted
- * by risk-aware triage concern, combining low maintainability and high
- * CRAP risk. Zero-function files (barrels) are excluded by default.
- */
-file_scores?: FileHealthScore[]
-/**
- * Static coverage gaps.
- *
- * Populated when coverage gaps are explicitly requested, or when the
- * top-level `health` command allows config severity to surface them in the
- * default report.
- */
-coverage_gaps?: (CoverageGaps | null)
-/**
- * Located prop-drilling chains (React/Preact props forwarded unchanged
- * through 2 or more components). Only present when the opt-in
- * `prop-drilling` rule is enabled (it defaults to off). Each entry carries
- * the source, every pass-through hop, and the consumer with file + line +
- * component, so CI / an agent can act. Surfaced alongside hotspots as a
- * graph-derived health signal.
- */
-prop_drilling_chains?: PropDrillingChainFinding[]
-/**
- * Hotspot entries combining git churn with complexity. Only present when
- * --hotspots is used. Sorted by score descending (highest risk first).
- * Each entry wraps its inner `HotspotEntry` payload (flattened on the
- * wire) with a typed `actions` list.
- */
-hotspots?: HotspotFinding[]
-/**
- * Hotspot analysis summary.
- *
- * Set whenever the run measured churn, which needs readable git history;
- * `--hotspots` adds the per-file [`hotspots`](Self::hotspots) listing
- * beside it rather than gating this summary.
- */
-hotspot_summary?: (HotspotSummary | null)
-/**
- * Hidden change coupling: file pairs that change together in the git
- * history without an import or re-export chain between them. Present
- * when the hotspots section ran and the run read the git history.
- * Advisory: no health score weight.
- */
-change_coupling?: (ChangeCouplingReport | null)
-/**
- * Directories whose interface is as large as what they hide. Present
- * when the run has `--shallow-directories`. Advisory: no health score
- * weight.
- */
-shallow_directories?: (ShallowDirectoriesReport | null)
-/**
- * Runtime coverage findings from the runtime coverage add-on (only
- * populated with `--runtime-coverage`).
- */
-runtime_coverage?: (RuntimeCoverageReport | null)
-/**
- * The join of a saved mutation report with the complexity findings
- * (only populated with `--mutation-report`). It never changes the CRAP
- * scores or the health score.
- */
-mutation?: (HealthMutationSummary | null)
-/**
- * Combined coverage, runtime, complexity, and change-scope verdicts.
- */
-coverage_intelligence?: (CoverageIntelligenceReport | null)
-/**
- * Functions exceeding 60 LOC (very high risk). Only present when unit size
- * very-high-risk bin >= 3%. Sorted by line count descending.
- */
-large_functions?: LargeFunctionEntry[]
-/**
- * Number of large functions that `--top` cut from `large_functions`.
- * Omitted when no row was cut. The full count is
- * `large_functions.length + large_functions_omitted`.
- */
-large_functions_omitted?: (number | null)
-/**
- * Ranked refactoring recommendations. Only present when --targets is used.
- * Sorted by efficiency (priority/effort) descending. Each entry wraps
- * its inner `RefactoringTarget` payload (flattened on the wire) with
- * a typed `actions` list.
- */
-targets?: RefactoringTargetFinding[]
-/**
- * Adaptive thresholds used for target scoring (only set with `--targets`).
- */
-target_thresholds?: (TargetThresholds | null)
-/**
- * Health trend comparison against a previous snapshot (only set with `--trend`).
- */
-health_trend?: (HealthTrend | null)
-/**
- * Audit breadcrumb explaining systemic action-array adjustments. Present
- * only when at least one adjustment was made (e.g., health finding
- * suppression hints omitted because a baseline is active). When --group-by
- * is active, each entry of `groups` may carry its own `actions_meta`
- * describing the same omission so per-group consumers do not need to walk
- * back to the report root.
- */
-actions_meta?: (HealthActionsMeta | null)
-/**
- * Optional framework-specific detector coverage. Present only when the
- * health run already needed the dead-code analysis output.
- */
-framework_health?: (FrameworkHealthDiagnostics | null)
-/**
- * Structural CSS analytics (specificity hotspots, `!important` density,
- * over-complex selectors, deep nesting). Present only with `--css`.
- */
-css_analytics?: (CssAnalyticsReport | null)
-/**
- * Styling-health score and letter grade: a second health axis derived from
- * the CSS analytics (the design-system axis), orthogonal to the JS/TS code
- * `health_score`. Present only with `--css` (the same condition as
- * `css_analytics`), so a plain `fallow health` run is byte-unchanged. The
- * code score is never affected by this field.
- */
-styling_health?: (StylingHealth | null)
-/**
- * Advisory styling findings: the graduation of the descriptive css
- * candidates into first-class, severity-aware, suppressible findings
- * surfaced in `fallow audit`. Verdict-neutral by default (the rule defaults
- * to `warn`); the styling domain's OWN findings collection, not the dead-code
- * `AnalysisResults`. Present only with `--css`; empty is skipped so a plain
- * run is byte-unchanged.
- */
-styling_findings?: StylingFinding[]
-}
-/**
  * The brief's branching section.
  */
 export interface BranchingReport {
@@ -22433,6 +21689,212 @@ export interface EagerModule {
 path: string
 }
 /**
+ * Wire-shape payload for `fallow dupes --format json` (the body that
+ * flattens into the `DupesOutput` envelope and is also
+ * emitted under the `dupes` / `duplication` key inside the combined and
+ * audit envelopes).
+ *
+ * Mirrors [`DuplicationReport`] field-for-field, except `clone_groups`
+ * and `clone_families` carry the typed wrapper envelopes instead of bare
+ * findings, so the schema (and any TS / agent consumer) sees the typed
+ * `actions[]` natively.
+ */
+export interface DupesReportPayload {
+/**
+ * Advisory Type-3 matches. These groups do not count toward the gate.
+ */
+near_clone_groups: CloneGroupFinding[]
+/**
+ * Clone families, each wrapped with typed actions. Inner `groups`
+ * inside each `CloneFamilyFinding` are themselves wrapped as
+ * `CloneGroupFinding` entries carrying their own `actions[]` (and
+ * optional audit-mode `introduced` flag), so JSON-Schema strict
+ * consumers and TS consumers reading `clone_families[].groups[]` see
+ * the same shape as the top-level `clone_groups[]` array (preserves
+ * the issue #393 regression contract).
+ */
+clone_families: CloneFamilyFinding[]
+/**
+ * Mirrored directory pairs.
+ */
+mirrored_directories?: MirroredDirectory[]
+/**
+ * `fallow-ignore-start` and `fallow-ignore-end` markers with a problem.
+ * A marker with a problem has no effect on clone detection.
+ */
+range_marker_problems?: RangeMarkerFinding[]
+stats: DuplicationStats
+/**
+ * Set only by `fallow audit` with a base: the clone groups whose
+ * instances overlap, graded as one finding each. The new-only gate
+ * counts these regions.
+ */
+clone_regions?: CloneRegionFinding[]
+findings: DuplicationFinding[]
+summary: RuleSummary
+}
+/**
+ * Result of complexity analysis for reporting.
+ */
+export interface HealthReport {
+summary: HealthSummary
+/**
+ * The sections that this run produced, in a fixed order. A renderer
+ * reads it to tell an empty section from a section that the run did not
+ * produce: `findings` is the complexity list only when `complexity` is
+ * in this array. The value set is open (see [`HealthSection`]). Absent
+ * in an envelope from a fallow version before this member, and on a
+ * report that no health run built.
+ */
+sections?: (HealthSection[] | null)
+/**
+ * Configured threshold override states. Entries are emitted for active
+ * exceptions, stale exceptions, and full-run no-match cleanup hints.
+ */
+threshold_overrides?: ThresholdOverrideState[]
+/**
+ * `fallow-override-threshold-next-line` comment states, one row per
+ * comment and threshold dimension. The status values are the values of
+ * `threshold_overrides`. Absent when the project has no such comment.
+ */
+inline_threshold_overrides?: InlineThresholdOverrideState[]
+/**
+ * `fallow-override-threshold-next-line` comments with a problem. Such a
+ * comment has no effect.
+ */
+inline_threshold_override_problems?: InlineThresholdOverrideProblem[]
+/**
+ * Functions whose estimated CRAP score reaches the threshold, but that
+ * the coverage map does not match. Present only when a coverage map is
+ * loaded and `health.crapCoverage` is `measured` or the
+ * unmatched-coverage gate is armed. An empty array then means that the
+ * map matched every such function. Limited to the scope of the findings.
+ */
+crap_unmatched?: (CrapUnmatchedFunction[] | null)
+/**
+ * Project-wide vital signs (always computed from available data).
+ */
+vital_signs?: (VitalSigns | null)
+/**
+ * Project-wide health score. A plain `fallow health` run prints it. A run
+ * that selects sections prints it only with `--score`, `--min-score` or
+ * `--trend`.
+ */
+health_score?: (HealthScore | null)
+/**
+ * Per-file health scores. A plain `fallow health` run prints them. A run
+ * that selects sections prints them only with `--file-scores`. Sorted
+ * by risk-aware triage concern, combining low maintainability and high
+ * CRAP risk. Zero-function files (barrels) are excluded by default.
+ */
+file_scores?: FileHealthScore[]
+/**
+ * Static coverage gaps.
+ *
+ * Populated when coverage gaps are explicitly requested, or when the
+ * top-level `health` command allows config severity to surface them in the
+ * default report.
+ */
+coverage_gaps?: (CoverageGaps | null)
+/**
+ * Hotspot entries combining git churn with complexity. Only present when
+ * --hotspots is used. Sorted by score descending (highest risk first).
+ * Each entry wraps its inner `HotspotEntry` payload (flattened on the
+ * wire) with a typed `actions` list.
+ */
+hotspots?: HotspotFinding[]
+/**
+ * Hotspot analysis summary.
+ *
+ * Set whenever the run measured churn, which needs readable git history;
+ * `--hotspots` adds the per-file [`hotspots`](Self::hotspots) listing
+ * beside it rather than gating this summary.
+ */
+hotspot_summary?: (HotspotSummary | null)
+/**
+ * Hidden change coupling: file pairs that change together in the git
+ * history without an import or re-export chain between them. Present
+ * when the hotspots section ran and the run read the git history.
+ * Advisory: no health score weight.
+ */
+change_coupling?: (ChangeCouplingReport | null)
+/**
+ * Directories whose interface is as large as what they hide. Present
+ * when the run has `--shallow-directories`. Advisory: no health score
+ * weight.
+ */
+shallow_directories?: (ShallowDirectoriesReport | null)
+/**
+ * Runtime coverage findings from the runtime coverage add-on (only
+ * populated with `--runtime-coverage`).
+ */
+runtime_coverage?: (RuntimeCoverageReport | null)
+/**
+ * The join of a saved mutation report with the complexity findings
+ * (only populated with `--mutation-report`). It never changes the CRAP
+ * scores or the health score.
+ */
+mutation?: (HealthMutationSummary | null)
+/**
+ * Combined coverage, runtime, complexity, and change-scope verdicts.
+ */
+coverage_intelligence?: (CoverageIntelligenceReport | null)
+/**
+ * Functions exceeding 60 LOC (very high risk). Only present when unit size
+ * very-high-risk bin >= 3%. Sorted by line count descending.
+ */
+large_functions?: LargeFunctionEntry[]
+/**
+ * Number of large functions that `--top` cut from `large_functions`.
+ * Omitted when no row was cut. The full count is
+ * `large_functions.length + large_functions_omitted`.
+ */
+large_functions_omitted?: (number | null)
+/**
+ * Ranked refactoring recommendations. Only present when --targets is used.
+ * Sorted by efficiency (priority/effort) descending. Each entry wraps
+ * its inner `RefactoringTarget` payload (flattened on the wire) with
+ * a typed `actions` list.
+ */
+targets?: RefactoringTargetFinding[]
+/**
+ * Adaptive thresholds used for target scoring (only set with `--targets`).
+ */
+target_thresholds?: (TargetThresholds | null)
+/**
+ * Health trend comparison against a previous snapshot (only set with `--trend`).
+ */
+health_trend?: (HealthTrend | null)
+/**
+ * Audit breadcrumb explaining systemic action-array adjustments. Present
+ * only when at least one adjustment was made (e.g., health finding
+ * suppression hints omitted because a baseline is active). When --group-by
+ * is active, each entry of `groups` may carry its own `actions_meta`
+ * describing the same omission so per-group consumers do not need to walk
+ * back to the report root.
+ */
+actions_meta?: (HealthActionsMeta | null)
+/**
+ * Optional framework-specific detector coverage. Present only when the
+ * health run already needed the dead-code analysis output.
+ */
+framework_health?: (FrameworkHealthDiagnostics | null)
+/**
+ * Structural CSS analytics (specificity hotspots, `!important` density,
+ * over-complex selectors, deep nesting). Present only with `--css`.
+ */
+css_analytics?: (CssAnalyticsReport | null)
+/**
+ * Styling-health score and letter grade: a second health axis derived from
+ * the CSS analytics (the design-system axis), orthogonal to the JS/TS code
+ * `health_score`. Present only with `--css` (the same condition as
+ * `css_analytics`), so a plain `fallow health` run is byte-unchanged. The
+ * code score is never affected by this field.
+ */
+styling_health?: (StylingHealth | null)
+findings: HealthReportFinding[]
+}
+/**
  * The separable `decision-surface` envelope: the single call that puts taste-
  * decisions in front of a human, callable without the full pipeline (the
  * `decision_surface` MCP tool's output). Carries `kind`/`schema_version` plus
@@ -22464,6 +21926,11 @@ signal_count: number
  * Output discriminator. The root envelope always has the value `decision-surface`. An envelope nested in another envelope has no `kind`.
  */
 kind?: "decision-surface"
+protocol_version: 1
+type_aware: {
+enabled: boolean
+version: (string | null)
+}
 }
 /**
  * One decision plus its structured `actions[]`.
@@ -22595,6 +22062,11 @@ injection_note: string
  * Output discriminator. The root envelope always has the value `review-walkthrough-guide`. An envelope nested in another envelope has no `kind`.
  */
 kind?: "review-walkthrough-guide"
+protocol_version: 1
+type_aware: {
+enabled: boolean
+version: (string | null)
+}
 }
 /**
  * The full `fallow audit --brief --format json` envelope. Carries the
@@ -22830,6 +22302,11 @@ unanchored_count: number
  * Output discriminator. The root envelope always has the value `review-walkthrough-validation`. An envelope nested in another envelope has no `kind`.
  */
 kind?: "review-walkthrough-validation"
+protocol_version: 1
+type_aware: {
+enabled: boolean
+version: (string | null)
+}
 }
 /**
  * One accepted judgment: the real anchored signal passed through with the
@@ -22936,6 +22413,11 @@ files: SuppressionInventoryFile[]
  * Output discriminator. The root envelope always has the value `suppression-inventory`. An envelope nested in another envelope has no `kind`.
  */
 kind?: "suppression-inventory"
+protocol_version: 1
+type_aware: {
+enabled: boolean
+version: (string | null)
+}
 }
 /**
  * Project-level totals for the suppression inventory.
@@ -23064,6 +22546,11 @@ checks: DoctorCheck[]
  * Output discriminator. The root envelope always has the value `doctor`. An envelope nested in another envelope has no `kind`.
  */
 kind?: "doctor"
+protocol_version: 1
+type_aware: {
+enabled: boolean
+version: (string | null)
+}
 }
 /**
  * Counts for every per-check status.
@@ -23146,7 +22633,7 @@ package_version?: (string | null)
 /**
  * Type-aware protocol version fallow speaks.
  */
-protocol_version: number
+companion_protocol_version: number
 /**
  * Checker backend family, e.g. `typescript-go`.
  */
@@ -23163,6 +22650,11 @@ remediation?: (string | null)
  * Output discriminator. The root envelope always has the value `type-aware-status`. An envelope nested in another envelope has no `kind`.
  */
 kind?: "type-aware-status"
+protocol_version: 1
+type_aware: {
+enabled: boolean
+version: (string | null)
+}
 }
 /**
  * Raw `fallow similar-code --format json` output.
@@ -23185,6 +22677,11 @@ diagnostics: SimilarCodeDiagnostic[]
  * Output discriminator. The root envelope always has the value `similar-code`. An envelope nested in another envelope has no `kind`.
  */
 kind?: "similar-code"
+protocol_version: 1
+type_aware: {
+enabled: boolean
+version: (string | null)
+}
 }
 /**
  * Complete provenance needed to reproduce candidate generation.
@@ -23537,6 +23034,11 @@ diagnostics: SimilarCodeDiagnostic[]
  * Output discriminator. The root envelope always has the value `similar-code-inspect`. An envelope nested in another envelope has no `kind`.
  */
 kind?: "similar-code-inspect"
+protocol_version: 1
+type_aware: {
+enabled: boolean
+version: (string | null)
+}
 }
 /**
  * Bounded source-grounded packet for one immutable candidate.
@@ -23667,6 +23169,11 @@ diagnostics: SimilarCodeDiagnostic[]
  * Output discriminator. The root envelope always has the value `similar-code-review`. An envelope nested in another envelope has no `kind`.
  */
 kind?: "similar-code-review"
+protocol_version: 1
+type_aware: {
+enabled: boolean
+version: (string | null)
+}
 }
 /**
  * Digests that make the review join reproducible without exposing source.
@@ -23822,7 +23329,7 @@ version: ToolVersion
 /**
  * Companion protocol version.
  */
-protocol_version: number
+companion_protocol_version: number
 /**
  * Embedding calculation semantics implemented by the companion.
  */
@@ -23883,6 +23390,11 @@ downloaded?: (boolean | null)
  * Output discriminator. The root envelope always has the value `similar-code-status`. An envelope nested in another envelope has no `kind`.
  */
 kind?: "similar-code-status"
+protocol_version: 1
+type_aware: {
+enabled: boolean
+version: (string | null)
+}
 }
 /**
  * Result of explicitly clearing the derived project-namespaced vector cache.
@@ -23902,6 +23414,11 @@ model_removed: boolean
  * Output discriminator. The root envelope always has the value `similar-code-cache-clear`. An envelope nested in another envelope has no `kind`.
  */
 kind?: "similar-code-cache-clear"
+protocol_version: 1
+type_aware: {
+enabled: boolean
+version: (string | null)
+}
 }
 /**
  * The envelope of `fallow mutation`.
@@ -24034,6 +23551,11 @@ authored?: (MutationAuthoredOutput | null)
  * Output discriminator. The root envelope always has the value `mutation`. An envelope nested in another envelope has no `kind`.
  */
 kind?: "mutation"
+protocol_version: 1
+type_aware: {
+enabled: boolean
+version: (string | null)
+}
 }
 /**
  * The completion status of a run.
@@ -25778,6 +25300,11 @@ runner: MutationPlanRunner
  * Output discriminator. The root envelope always has the value `mutation-plan`. An envelope nested in another envelope has no `kind`.
  */
 kind?: "mutation-plan"
+protocol_version: 1
+type_aware: {
+enabled: boolean
+version: (string | null)
+}
 }
 /**
  * The totals of a plan.
@@ -26075,6 +25602,11 @@ authored?: (MutationAuthoredRef | null)
  * Output discriminator. The root envelope always has the value `mutation-inspect`. An envelope nested in another envelope has no `kind`.
  */
 kind?: "mutation-inspect"
+protocol_version: 1
+type_aware: {
+enabled: boolean
+version: (string | null)
+}
 }
 /**
  * The code of one mutant, from the current file.
@@ -26243,6 +25775,11 @@ tasks: MutationTask[]
  * Output discriminator. The root envelope always has the value `mutation-tasks`. An envelope nested in another envelope has no `kind`.
  */
 kind?: "mutation-tasks"
+protocol_version: 1
+type_aware: {
+enabled: boolean
+version: (string | null)
+}
 }
 /**
  * The scope of the run of a tasks batch. A mutant of a file in `files`
@@ -26439,6 +25976,11 @@ claims: MutationClaimResult[]
  * Output discriminator. The root envelope always has the value `mutation-claims`. An envelope nested in another envelope has no `kind`.
  */
 kind?: "mutation-claims"
+protocol_version: 1
+type_aware: {
+enabled: boolean
+version: (string | null)
+}
 }
 /**
  * The number of claims for each verdict.
@@ -26536,6 +26078,11 @@ laws: MutationLawResult[]
  * Output discriminator. The root envelope always has the value `mutation-laws`. An envelope nested in another envelope has no `kind`.
  */
 kind?: "mutation-laws"
+protocol_version: 1
+type_aware: {
+enabled: boolean
+version: (string | null)
+}
 }
 /**
  * The fixed values of the calls of a law check.
@@ -26716,6 +26263,11 @@ test_files: MutationVerifyTestFile[]
  * Output discriminator. The root envelope always has the value `mutation-verify-tests`. An envelope nested in another envelope has no `kind`.
  */
 kind?: "mutation-verify-tests"
+protocol_version: 1
+type_aware: {
+enabled: boolean
+version: (string | null)
+}
 }
 /**
  * The base code of the check.
@@ -26880,6 +26432,12 @@ end?: (number | null)
  * code parses this shape from stdout.
  */
 export interface ErrorOutput {
+protocol_version: 1
+schema_version: 1
+type_aware: {
+enabled: boolean
+version: (string | null)
+}
 /**
  * Always `true`. The discriminator that separates an error document from a
  * success envelope (which instead carries a `kind`).
@@ -26903,6 +26461,3811 @@ code?: (string | null)
  * Remediation hint for the caller, when the failure has one.
  */
 help?: (string | null)
+}
+/**
+ * Wire envelope for a single complexity finding.
+ */
+export interface HealthFinding {
+/**
+ * File path relative to the project root.
+ */
+path: string
+/**
+ * Function name, or a synthesized name for anonymous functions. A
+ * file-length finding has the name `<file>`.
+ */
+name: string
+/**
+ * 1-based line the function starts on. A file-length finding has `1`.
+ */
+line: number
+/**
+ * 1-based column the function starts on.
+ */
+col: number
+/**
+ * Cyclomatic complexity of the function, as the cyclomatic gate and the
+ * CRAP score read it. Under the `literal-membership` value of
+ * `health.cyclomaticPolicy`, this is the value after literal membership
+ * chains count as one predicate.
+ */
+cyclomatic: number
+/**
+ * Standard `McCabe` cyclomatic complexity, present only when the
+ * `health.cyclomaticPolicy` value gave `cyclomatic` a different value.
+ */
+standard_cyclomatic?: (number | null)
+/**
+ * Cognitive complexity of the function.
+ */
+cognitive: number
+/**
+ * Lines of code in the function body. On a file-length finding, the
+ * physical line count of the file.
+ */
+line_count: number
+/**
+ * Number of declared parameters.
+ */
+param_count: number
+/**
+ * Number of React hook calls in this function's body (`useState` /
+ * `useEffect` / `useMemo` / `useCallback` / custom `use*`). Descriptive
+ * hotspot context for React components; omitted when zero (non-React).
+ */
+react_hook_count?: number
+/**
+ * Deepest JSX element nesting reached in this function's body. Descriptive
+ * hotspot context; omitted when zero (renders no JSX).
+ */
+react_jsx_max_depth?: number
+/**
+ * Number of props destructured from this component's first parameter.
+ * Descriptive hotspot context; omitted when zero.
+ */
+react_prop_count?: number
+/**
+ * Per-kind React hook breakdown (state/effect/memo/callback/custom) plus
+ * the max `useEffect` dependency-array arity, derived from the cached
+ * `hook_uses` IR at the health layer. Descriptive refinement of
+ * `react_hook_count`; present only when at least one component-scope hook
+ * was attributed, so non-React findings stay byte-identical.
+ */
+react_hook_profile?: (ReactHookProfile | null)
+exceeded: ExceededThreshold
+severity: FindingSeverity
+/**
+ * Gate severity after the `complexity-*` rules and their
+ * `overrides[].rules` entries: `error` fails the run, `warn` does not.
+ * The most severe rule of the kinds in `exceeded` wins. It is separate
+ * from the band in `severity`, which ranks the finding and does not gate
+ * it. Under `audit --gate new-only`, a finding that exceeds only CRAP
+ * from estimated coverage has `warn`. Absent in reports from older
+ * versions.
+ */
+effective_severity?: (EffectiveSeverity | null)
+/**
+ * CRAP score (change risk anti-pattern), when coverage data exists.
+ */
+crap?: (number | null)
+/**
+ * Mutation evidence of the function from a saved `fallow mutation`
+ * report (`fallow health --mutation-report`). A separate value: it never
+ * changes `crap` or the health score. Absent without the flag, and when
+ * no function result of the report matches the finding.
+ */
+mutation?: (HealthFindingMutation | null)
+/**
+ * Test coverage percentage (0-100) backing the CRAP score.
+ */
+coverage_pct?: (number | null)
+/**
+ * Coverage tier bucket.
+ *
+ * Derived from `coverage_pct` when coverage was measured. When
+ * `coverage_source` is estimated, `coverage_pct` is absent and the tier
+ * describes the static estimate behind the CRAP score rather than an
+ * observation, so read the two fields together.
+ */
+coverage_tier?: (CoverageTier | null)
+/**
+ * Provenance of the coverage signal.
+ */
+coverage_source?: (CoverageSource | null)
+/**
+ * Component file the inherited coverage estimate came from, for
+ * component-inherited coverage.
+ */
+inherited_from?: (string | null)
+/**
+ * Aggregate of the enclosing component's findings, when rolled up.
+ */
+component_rollup?: (ComponentRollup | null)
+/**
+ * Per-decision-point complexity breakdown explaining which constructs drove
+ * the cyclomatic and cognitive scores. Populated only when the caller opts
+ * in via `health --complexity-breakdown`; empty (and omitted from JSON)
+ * otherwise so default and CI output stay lean.
+ */
+contributions?: ComplexityContribution[]
+/**
+ * Resolved thresholds used for this finding when a config override changed
+ * at least one ceiling. Omitted for findings using global thresholds.
+ */
+effective_thresholds?: (HealthEffectiveThresholds | null)
+/**
+ * Source of the effective thresholds. Omitted when thresholds are global.
+ */
+threshold_source?: (ThresholdSource | null)
+/**
+ * 1-based line of the `fallow-override-threshold-next-line` comment that
+ * set a cyclomatic, cognitive or CRAP ceiling of this finding. Absent
+ * when only config entries or the global thresholds apply.
+ */
+override_comment_line?: (number | null)
+/**
+ * File-length ceiling in physical lines that the file exceeded. Present
+ * only on a file-level finding (`exceeded: "file_lines"`), where
+ * `line_count` holds the physical line count of the file.
+ */
+max_file_lines?: (number | null)
+/**
+ * Machine-actionable fix and suppress hints.
+ */
+actions: HealthFindingAction[]
+/**
+ * Audit-mode flag indicating whether the finding is new versus the base
+ * snapshot. A complexity finding is new when no base finding has the same
+ * path and function name, when a grown metric exceeds a threshold that
+ * the base finding did not exceed, or when the growth of an exceeded
+ * metric moves it to a higher severity tier. A CRAP score from estimated
+ * coverage, or a CRAP score that the base finding does not have, is not
+ * growth.
+ */
+introduced?: (boolean | null)
+/**
+ * Audit-mode class of the finding against the base snapshot:
+ * `introduced`, `worsened` or `inherited`. A worsened finding matches a
+ * base finding, is not introduced, and has a higher value in at least one
+ * measured metric. Absent outside an audit with a base snapshot.
+ */
+attribution?: (AuditFindingAttribution | null)
+/**
+ * Audit-mode list of the measured metrics that are higher than in the
+ * matched base finding, with the base value and the head value. Present
+ * on a worsened finding, and on an introduced finding that matches a base
+ * finding. Absent when no metric grew.
+ */
+worsened_metrics?: WorsenedMetric[]
+/**
+ * Audit-mode reason why the finding does not gate the verdict. With
+ * `test-file`, the finding is in a test file and `effective_severity` is
+ * `warn`. Absent outside `audit`, and on a finding that gates.
+ */
+gate_exemption?: (AuditGateExemption | null)
+}
+/**
+ * A suppression comment or JSDoc tag that no longer matches any issue.
+ */
+export interface StaleSuppression {
+/**
+ * File containing the stale suppression.
+ */
+path: string
+/**
+ * 1-based line number of the suppression comment or tag.
+ */
+line: number
+/**
+ * 0-based byte column offset.
+ */
+col: number
+origin: SuppressionOrigin
+/**
+ * True when `rules.require-suppression-reason` reported a suppression
+ * comment or tag that has no reason.
+ */
+missing_reason?: boolean
+/**
+ * Issue kinds that fallow found on the target line of a stale
+ * `fallow-ignore-next-line` marker. The marker names another kind, so it
+ * does not suppress these findings. Absent when the list is empty.
+ */
+next_line_kinds?: string[]
+/**
+ * True when the line after a stale `fallow-ignore-next-line` marker is
+ * blank. The marker applies only to the line directly after it.
+ */
+next_line_blank?: boolean
+/**
+ * Evidence beyond syntactic analysis that proved this suppression stale.
+ * Absent for syntactic stale suppressions so their wire bytes stay
+ * unchanged.
+ */
+evidence?: (StaleSuppressionEvidence | null)
+/**
+ * Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
+ * `~<k>` suffix when several findings of one type share an identity.
+ * Line and column are not inputs, so the id survives line shifts,
+ * reformats and reorders. A rename of the file or the symbol gives a
+ * new id. Absent in output from older versions.
+ */
+finding_id?: (string | null)
+/**
+ * Suggested next steps. Always emitted.
+ */
+actions: IssueAction[]
+/**
+ * Gate severity of this finding after `rules` and `overrides[].rules`
+ * resolve for its path. CI formats read it for the annotation, SARIF
+ * and CodeClimate level. Absent in output from older versions. Not
+ * part of the finding identity, baseline keys or fingerprints.
+ */
+effective_severity?: (EffectiveSeverity | null)
+}
+/**
+ * Wire-shape envelope for an [`UnusedFile`] finding. The bare finding
+ * flattens in via `#[serde(flatten)]`, with a typed `actions` array
+ * populated at construction time and the audit-pass `introduced` flag
+ * attached as an optional sibling.
+ */
+export interface UnusedFileFinding {
+/**
+ * Absolute path to the unused file.
+ */
+path: string
+/**
+ * Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
+ * `~<k>` suffix when several findings of one type share an identity.
+ * Line and column are not inputs, so the id survives line shifts,
+ * reformats and reorders. A rename of the file or the symbol gives a
+ * new id. Absent in output from older versions.
+ */
+finding_id?: (string | null)
+/**
+ * Suggested next steps: a `delete-file` primary and a `suppress-file`
+ * secondary. Always emitted (possibly empty for forward-compat).
+ */
+actions: IssueAction[]
+/**
+ * Set by the audit pass when this finding is introduced relative to
+ * the merge-base. `None` when serialized directly from Rust.
+ */
+introduced?: (AuditIntroduced | null)
+/**
+ * Gate severity of this finding after `rules` and `overrides[].rules`
+ * resolve for its path. CI formats read it for the annotation, SARIF
+ * and CodeClimate level. Absent in output from older versions. Not
+ * part of the finding identity, baseline keys or fingerprints.
+ */
+effective_severity?: (EffectiveSeverity | null)
+/**
+ * Advisory caveats on the reachability verdict behind this finding.
+ * Sorted, deduplicated, and omitted from the wire when empty, so a run
+ * that analyzed every discovered file is byte-identical. Never gates the
+ * finding or the `delete-file` action, though `fallow fix` does withhold
+ * the removal of a caveated finding as low confidence.
+ */
+reachability_caveats?: ReachabilityCaveat[]
+}
+/**
+ * Wire-shape envelope for an [`UnusedExport`] finding consumed under the
+ * `unused_exports` key. Same Rust struct as [`UnusedTypeFinding`], with a
+ * different fix description so consumers can tell value-export from
+ * type-export removal at the action level.
+ */
+export interface UnusedExportFinding {
+/**
+ * File containing the unused export.
+ */
+path: string
+/**
+ * Name of the unused export.
+ */
+export_name: string
+/**
+ * Whether this is a type-only export.
+ */
+is_type_only: boolean
+/**
+ * 1-based line number of the export.
+ */
+line: number
+/**
+ * 0-based byte column offset.
+ */
+col: number
+/**
+ * Byte offset into the source file (used by the fix command).
+ */
+span_start: number
+/**
+ * Whether this finding comes from a barrel/index re-export rather than the source definition.
+ */
+is_re_export: boolean
+/**
+ * Whether the export's leading JSDoc carries `@deprecated`. Absent from
+ * the wire when false.
+ */
+deprecated?: boolean
+/**
+ * Plain-text message of the `@deprecated` tag, capped at
+ * [`DEPRECATED_REASON_MAX_CHARS`] characters. Absent when the export is
+ * not deprecated or the tag carries no text.
+ */
+deprecated_reason?: (string | null)
+/**
+ * Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
+ * `~<k>` suffix when several findings of one type share an identity.
+ * Line and column are not inputs, so the id survives line shifts,
+ * reformats and reorders. A rename of the file or the symbol gives a
+ * new id. Absent in output from older versions.
+ */
+finding_id?: (string | null)
+/**
+ * Suggested next steps. Always emitted (possibly empty for
+ * forward-compat).
+ */
+actions: IssueAction[]
+/**
+ * Type-aware evidence for this exact candidate when requested.
+ */
+semantic?: (SemanticCandidateDecision | null)
+/**
+ * Set by the audit pass when this finding is introduced relative to
+ * the merge-base.
+ */
+introduced?: (AuditIntroduced | null)
+/**
+ * Gate severity of this finding after `rules` and `overrides[].rules`
+ * resolve for its path. CI formats read it for the annotation, SARIF
+ * and CodeClimate level. Absent in output from older versions. Not
+ * part of the finding identity, baseline keys or fingerprints.
+ */
+effective_severity?: (EffectiveSeverity | null)
+/**
+ * Advisory caveats on the reachability verdict behind this finding.
+ * Sorted, deduplicated, and omitted from the wire when empty. Never gates
+ * the finding or the `remove-export` action, though `fallow fix` does
+ * withhold the removal of a caveated export as low confidence.
+ */
+reachability_caveats?: ReachabilityCaveat[]
+/**
+ * Production mode only: the test-side files that import this export. A
+ * file is test-side when an entry point reaches it and a production
+ * exclude pattern or a `production.ignore` glob matches it (test, story,
+ * fixture and bench files), or when no runtime entry point reaches it (a
+ * file that only a support entry seeds). When present,
+ * the `remove-export` action is not auto-fixable, because the removal
+ * breaks these imports. Absent when no such file imports the export.
+ */
+test_importers?: (TestImporters | null)
+}
+/**
+ * Wire-shape envelope for an [`UnusedExport`] finding consumed under the
+ * `unused_types` key. Wraps the same bare [`UnusedExport`] struct as
+ * [`UnusedExportFinding`] but emits a fix action targeted at type-only
+ * declarations, with the same `is_re_export`-aware note swap.
+ */
+export interface UnusedTypeFinding {
+/**
+ * File containing the unused export.
+ */
+path: string
+/**
+ * Name of the unused export.
+ */
+export_name: string
+/**
+ * Whether this is a type-only export.
+ */
+is_type_only: boolean
+/**
+ * 1-based line number of the export.
+ */
+line: number
+/**
+ * 0-based byte column offset.
+ */
+col: number
+/**
+ * Byte offset into the source file (used by the fix command).
+ */
+span_start: number
+/**
+ * Whether this finding comes from a barrel/index re-export rather than the source definition.
+ */
+is_re_export: boolean
+/**
+ * Whether the export's leading JSDoc carries `@deprecated`. Absent from
+ * the wire when false.
+ */
+deprecated?: boolean
+/**
+ * Plain-text message of the `@deprecated` tag, capped at
+ * [`DEPRECATED_REASON_MAX_CHARS`] characters. Absent when the export is
+ * not deprecated or the tag carries no text.
+ */
+deprecated_reason?: (string | null)
+/**
+ * Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
+ * `~<k>` suffix when several findings of one type share an identity.
+ * Line and column are not inputs, so the id survives line shifts,
+ * reformats and reorders. A rename of the file or the symbol gives a
+ * new id. Absent in output from older versions.
+ */
+finding_id?: (string | null)
+/**
+ * Suggested next steps. Always emitted (possibly empty for
+ * forward-compat).
+ */
+actions: IssueAction[]
+/**
+ * Type-aware evidence for this exact candidate when requested.
+ */
+semantic?: (SemanticCandidateDecision | null)
+/**
+ * Set by the audit pass when this finding is introduced relative to
+ * the merge-base.
+ */
+introduced?: (AuditIntroduced | null)
+/**
+ * Gate severity of this finding after `rules` and `overrides[].rules`
+ * resolve for its path. CI formats read it for the annotation, SARIF
+ * and CodeClimate level. Absent in output from older versions. Not
+ * part of the finding identity, baseline keys or fingerprints.
+ */
+effective_severity?: (EffectiveSeverity | null)
+/**
+ * Advisory caveats on the reachability verdict behind this finding.
+ * A type export rests on exactly the reachability test an
+ * `unused_exports[]` entry does, and the LSP offers the same
+ * remove-the-`export`-keyword quick fix for both, so the two must render
+ * with the same confidence. Sorted, deduplicated, omitted when empty.
+ */
+reachability_caveats?: ReachabilityCaveat[]
+/**
+ * Production mode only: the test-side files that import this type. The
+ * same rule as [`UnusedExportFinding::test_importers`] applies, and the
+ * `remove-export` action is not auto-fixable when the field is present.
+ */
+test_importers?: (TestImporters | null)
+}
+/**
+ * Wire-shape envelope for a [`PrivateTypeLeak`] finding. Mirrors
+ * [`UnusedFileFinding`]: flattens the bare finding and carries a typed
+ * `actions` array (`export-type` primary plus `suppress-line` secondary).
+ */
+export interface PrivateTypeLeakFinding {
+/**
+ * File containing the exported symbol.
+ */
+path: string
+/**
+ * Export whose public signature leaks the private type.
+ */
+export_name: string
+/**
+ * Private type referenced by the public signature.
+ */
+type_name: string
+/**
+ * 1-based line number of the leaking type reference.
+ */
+line: number
+/**
+ * 0-based byte column offset.
+ */
+col: number
+/**
+ * Byte offset of the type reference.
+ */
+span_start: number
+/**
+ * Exact checker-backed provenance when type-aware analysis confirmed the
+ * package-public leak across files or re-exports.
+ */
+semantic?: (SemanticPrivateTypeLeak | null)
+/**
+ * Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
+ * `~<k>` suffix when several findings of one type share an identity.
+ * Line and column are not inputs, so the id survives line shifts,
+ * reformats and reorders. A rename of the file or the symbol gives a
+ * new id. Absent in output from older versions.
+ */
+finding_id?: (string | null)
+/**
+ * Suggested next steps. Always emitted (possibly empty for
+ * forward-compat).
+ */
+actions: IssueAction[]
+/**
+ * Set by the audit pass when this finding is introduced relative to
+ * the merge-base.
+ */
+introduced?: (AuditIntroduced | null)
+/**
+ * Gate severity of this finding after `rules` and `overrides[].rules`
+ * resolve for its path. CI formats read it for the annotation, SARIF
+ * and CodeClimate level. Absent in output from older versions. Not
+ * part of the finding identity, baseline keys or fingerprints.
+ */
+effective_severity?: (EffectiveSeverity | null)
+}
+/**
+ * Wire-shape envelope for an [`UnusedDependency`] finding consumed under
+ * the `unused_dependencies` key (production deps). Flattens the bare
+ * finding; the typed `actions` array carries either a `remove-dependency`
+ * or `move-dependency` primary depending on
+ * `inner.used_in_workspaces`.
+ */
+export interface UnusedDependencyFinding {
+/**
+ * Package name, including internal workspace package names.
+ */
+package_name: string
+location: DependencyLocation
+/**
+ * Path to the package.json where this dependency is listed.
+ * For root deps this is `<root>/package.json`, for workspace deps it is `<ws>/package.json`.
+ */
+path: string
+/**
+ * 1-based line number of the dependency entry in package.json.
+ */
+line: number
+/**
+ * Workspace roots that import this package even though the declaring workspace does not.
+ */
+used_in_workspaces?: string[]
+/**
+ * Workspace roots whose package.json declares this package for the files
+ * that import it. Only a root finding fills this field: these imports use
+ * the nearer workspace declaration, so the root declaration stays unused.
+ */
+declared_and_imported_in?: string[]
+/**
+ * Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
+ * `~<k>` suffix when several findings of one type share an identity.
+ * Line and column are not inputs, so the id survives line shifts,
+ * reformats and reorders. A rename of the file or the symbol gives a
+ * new id. Absent in output from older versions.
+ */
+finding_id?: (string | null)
+/**
+ * Suggested next steps. Always emitted (possibly empty for
+ * forward-compat).
+ */
+actions: IssueAction[]
+/**
+ * Set by the audit pass when this finding is introduced relative to
+ * the merge-base.
+ */
+introduced?: (AuditIntroduced | null)
+/**
+ * Gate severity of this finding after `rules` and `overrides[].rules`
+ * resolve for its path. CI formats read it for the annotation, SARIF
+ * and CodeClimate level. Absent in output from older versions. Not
+ * part of the finding identity, baseline keys or fingerprints.
+ */
+effective_severity?: (EffectiveSeverity | null)
+/**
+ * Advisory caveats on the verdict behind this finding. A dependency is
+ * reported unused when NO module in the project imports its specifier,
+ * so a module that parsed with errors can hide the import that would
+ * have credited the package. Sorted, deduplicated, and omitted from the
+ * wire when empty. Never gates the finding, though `fallow fix`
+ * withholds the `remove-dependency` write while a caveat stands.
+ */
+reachability_caveats?: ReachabilityCaveat[]
+}
+/**
+ * Wire-shape envelope for an [`UnusedDependency`] finding consumed under
+ * the `unused_dev_dependencies` key. Same bare struct as
+ * [`UnusedDependencyFinding`]; the fix description points at
+ * `devDependencies` and the suppress comment uses
+ * `unused-dev-dependency`.
+ */
+export interface UnusedDevDependencyFinding {
+/**
+ * Package name, including internal workspace package names.
+ */
+package_name: string
+location: DependencyLocation
+/**
+ * Path to the package.json where this dependency is listed.
+ * For root deps this is `<root>/package.json`, for workspace deps it is `<ws>/package.json`.
+ */
+path: string
+/**
+ * 1-based line number of the dependency entry in package.json.
+ */
+line: number
+/**
+ * Workspace roots that import this package even though the declaring workspace does not.
+ */
+used_in_workspaces?: string[]
+/**
+ * Workspace roots whose package.json declares this package for the files
+ * that import it. Only a root finding fills this field: these imports use
+ * the nearer workspace declaration, so the root declaration stays unused.
+ */
+declared_and_imported_in?: string[]
+/**
+ * Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
+ * `~<k>` suffix when several findings of one type share an identity.
+ * Line and column are not inputs, so the id survives line shifts,
+ * reformats and reorders. A rename of the file or the symbol gives a
+ * new id. Absent in output from older versions.
+ */
+finding_id?: (string | null)
+/**
+ * Suggested next steps. Always emitted (possibly empty for
+ * forward-compat).
+ */
+actions: IssueAction[]
+/**
+ * Set by the audit pass when this finding is introduced relative to
+ * the merge-base.
+ */
+introduced?: (AuditIntroduced | null)
+/**
+ * Gate severity of this finding after `rules` and `overrides[].rules`
+ * resolve for its path. CI formats read it for the annotation, SARIF
+ * and CodeClimate level. Absent in output from older versions. Not
+ * part of the finding identity, baseline keys or fingerprints.
+ */
+effective_severity?: (EffectiveSeverity | null)
+/**
+ * Advisory caveats on the verdict behind this finding. A dependency is
+ * reported unused when NO module in the project imports its specifier,
+ * so a module that parsed with errors can hide the import that would
+ * have credited the package. Sorted, deduplicated, and omitted from the
+ * wire when empty. Never gates the finding, though `fallow fix`
+ * withholds the `remove-dependency` write while a caveat stands.
+ */
+reachability_caveats?: ReachabilityCaveat[]
+}
+/**
+ * Wire-shape envelope for an [`UnusedDependency`] finding consumed under
+ * the `unused_optional_dependencies` key. Same bare struct as
+ * [`UnusedDependencyFinding`]; the fix description points at
+ * `optionalDependencies`. Reuses the `unused-dependency` suppress
+ * `IssueKind` because there is no dedicated variant for optional deps.
+ */
+export interface UnusedOptionalDependencyFinding {
+/**
+ * Package name, including internal workspace package names.
+ */
+package_name: string
+location: DependencyLocation
+/**
+ * Path to the package.json where this dependency is listed.
+ * For root deps this is `<root>/package.json`, for workspace deps it is `<ws>/package.json`.
+ */
+path: string
+/**
+ * 1-based line number of the dependency entry in package.json.
+ */
+line: number
+/**
+ * Workspace roots that import this package even though the declaring workspace does not.
+ */
+used_in_workspaces?: string[]
+/**
+ * Workspace roots whose package.json declares this package for the files
+ * that import it. Only a root finding fills this field: these imports use
+ * the nearer workspace declaration, so the root declaration stays unused.
+ */
+declared_and_imported_in?: string[]
+/**
+ * Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
+ * `~<k>` suffix when several findings of one type share an identity.
+ * Line and column are not inputs, so the id survives line shifts,
+ * reformats and reorders. A rename of the file or the symbol gives a
+ * new id. Absent in output from older versions.
+ */
+finding_id?: (string | null)
+/**
+ * Suggested next steps. Always emitted (possibly empty for
+ * forward-compat).
+ */
+actions: IssueAction[]
+/**
+ * Set by the audit pass when this finding is introduced relative to
+ * the merge-base.
+ */
+introduced?: (AuditIntroduced | null)
+/**
+ * Gate severity of this finding after `rules` and `overrides[].rules`
+ * resolve for its path. CI formats read it for the annotation, SARIF
+ * and CodeClimate level. Absent in output from older versions. Not
+ * part of the finding identity, baseline keys or fingerprints.
+ */
+effective_severity?: (EffectiveSeverity | null)
+/**
+ * Advisory caveats on the verdict behind this finding. A dependency is
+ * reported unused when NO module in the project imports its specifier,
+ * so a module that parsed with errors can hide the import that would
+ * have credited the package. Sorted, deduplicated, and omitted from the
+ * wire when empty. Never gates the finding, though `fallow fix`
+ * withholds the `remove-dependency` write while a caveat stands.
+ */
+reachability_caveats?: ReachabilityCaveat[]
+}
+/**
+ * Wire-shape envelope for an [`UnusedMember`] finding consumed under the
+ * `unused_enum_members` key.
+ */
+export interface UnusedEnumMemberFinding {
+/**
+ * File containing the unused member.
+ */
+path: string
+/**
+ * Name of the parent enum, class, store, or exported namespace.
+ */
+parent_name: string
+/**
+ * Name of the unused member. A member of a nested namespace has the dotted
+ * path from the exported namespace (`Inner.x`).
+ */
+member_name: string
+kind: MemberKind
+/**
+ * 1-based line number.
+ */
+line: number
+/**
+ * 0-based byte column offset.
+ */
+col: number
+/**
+ * Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
+ * `~<k>` suffix when several findings of one type share an identity.
+ * Line and column are not inputs, so the id survives line shifts,
+ * reformats and reorders. A rename of the file or the symbol gives a
+ * new id. Absent in output from older versions.
+ */
+finding_id?: (string | null)
+/**
+ * Suggested next steps. Always emitted (possibly empty for
+ * forward-compat).
+ */
+actions: IssueAction[]
+/**
+ * Set by the audit pass when this finding is introduced relative to
+ * the merge-base.
+ */
+introduced?: (AuditIntroduced | null)
+/**
+ * Gate severity of this finding after `rules` and `overrides[].rules`
+ * resolve for its path. CI formats read it for the annotation, SARIF
+ * and CodeClimate level. Absent in output from older versions. Not
+ * part of the finding identity, baseline keys or fingerprints.
+ */
+effective_severity?: (EffectiveSeverity | null)
+/**
+ * Advisory caveats on the verdict behind this finding. A member's usage
+ * is collected by walking the member accesses of every module the run
+ * parsed, so a member whose only reference lives in a file the run never
+ * read reads as unused exactly like an export does. Sorted,
+ * deduplicated, and omitted from the wire when empty. Never gates the
+ * finding; it does withhold the `remove-enum-member` mutation.
+ */
+reachability_caveats?: ReachabilityCaveat[]
+}
+/**
+ * Wire-shape envelope for an [`UnusedMember`] finding consumed under the
+ * `unused_class_members` key. Same Rust struct as
+ * [`UnusedEnumMemberFinding`]; the fix action and suppress comment carry
+ * the class-member kebab-case identifier instead.
+ */
+export interface UnusedClassMemberFinding {
+/**
+ * File containing the unused member.
+ */
+path: string
+/**
+ * Name of the parent enum, class, store, or exported namespace.
+ */
+parent_name: string
+/**
+ * Name of the unused member. A member of a nested namespace has the dotted
+ * path from the exported namespace (`Inner.x`).
+ */
+member_name: string
+kind: MemberKind
+/**
+ * 1-based line number.
+ */
+line: number
+/**
+ * 0-based byte column offset.
+ */
+col: number
+/**
+ * Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
+ * `~<k>` suffix when several findings of one type share an identity.
+ * Line and column are not inputs, so the id survives line shifts,
+ * reformats and reorders. A rename of the file or the symbol gives a
+ * new id. Absent in output from older versions.
+ */
+finding_id?: (string | null)
+/**
+ * Suggested next steps. Always emitted (possibly empty for
+ * forward-compat).
+ */
+actions: IssueAction[]
+/**
+ * Type-aware evidence for this exact candidate when requested.
+ */
+semantic?: (SemanticCandidateDecision | null)
+/**
+ * Set by the audit pass when this finding is introduced relative to
+ * the merge-base.
+ */
+introduced?: (AuditIntroduced | null)
+/**
+ * Gate severity of this finding after `rules` and `overrides[].rules`
+ * resolve for its path. CI formats read it for the annotation, SARIF
+ * and CodeClimate level. Absent in output from older versions. Not
+ * part of the finding identity, baseline keys or fingerprints.
+ */
+effective_severity?: (EffectiveSeverity | null)
+/**
+ * Advisory caveats on the verdict behind this finding. A class member's
+ * usage is collected by the same reachability-free member-access walk an
+ * enum member's is, so it takes the enum-member rule unchanged: any module
+ * this run analyzed incompletely can hold the access that credits it.
+ * Sorted, deduplicated, and omitted from the wire when empty. Never gates
+ * the finding; it does withhold the `remove-class-member` mutation that
+ * the type-aware pass would otherwise open.
+ */
+reachability_caveats?: ReachabilityCaveat[]
+}
+/**
+ * Wire-shape envelope for an [`UnresolvedImport`] finding. Mirrors
+ * [`UnusedFileFinding`]: flattens the bare finding and carries a typed
+ * `actions` array (`resolve-import` primary plus config and inline
+ * suppression actions).
+ */
+export interface UnresolvedImportFinding {
+/**
+ * File containing the unresolved import.
+ */
+path: string
+/**
+ * The import specifier that could not be resolved.
+ */
+specifier: string
+/**
+ * 1-based line number.
+ */
+line: number
+/**
+ * 0-based byte column offset of the import statement.
+ */
+col: number
+/**
+ * 0-based byte column offset of the source string literal (the specifier in quotes).
+ * Used by the LSP to underline just the specifier, not the entire import line.
+ */
+specifier_col: number
+/**
+ * Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
+ * `~<k>` suffix when several findings of one type share an identity.
+ * Line and column are not inputs, so the id survives line shifts,
+ * reformats and reorders. A rename of the file or the symbol gives a
+ * new id. Absent in output from older versions.
+ */
+finding_id?: (string | null)
+/**
+ * Suggested next steps. Always emitted (possibly empty for
+ * forward-compat).
+ */
+actions: IssueAction[]
+/**
+ * Set by the audit pass when this finding is introduced relative to
+ * the merge-base.
+ */
+introduced?: (AuditIntroduced | null)
+/**
+ * Gate severity of this finding after `rules` and `overrides[].rules`
+ * resolve for its path. CI formats read it for the annotation, SARIF
+ * and CodeClimate level. Absent in output from older versions. Not
+ * part of the finding identity, baseline keys or fingerprints.
+ */
+effective_severity?: (EffectiveSeverity | null)
+}
+/**
+ * Wire-shape envelope for an [`UnlistedDependency`] finding. Carries an
+ * `install-dependency` primary (non-auto-fixable) plus the standard
+ * `ignoreDependencies` config suppress.
+ */
+export interface UnlistedDependencyFinding {
+/**
+ * Package name, including internal workspace package names, that is
+ * imported but not listed in package.json.
+ */
+package_name: string
+/**
+ * Import sites where this unlisted dependency is used (file path, line, column).
+ */
+imported_from: ImportSite[]
+/**
+ * Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
+ * `~<k>` suffix when several findings of one type share an identity.
+ * Line and column are not inputs, so the id survives line shifts,
+ * reformats and reorders. A rename of the file or the symbol gives a
+ * new id. Absent in output from older versions.
+ */
+finding_id?: (string | null)
+/**
+ * Suggested next steps. Always emitted (possibly empty for
+ * forward-compat).
+ */
+actions: IssueAction[]
+/**
+ * Set by the audit pass when this finding is introduced relative to
+ * the merge-base.
+ */
+introduced?: (AuditIntroduced | null)
+/**
+ * Gate severity of this finding after `rules` and `overrides[].rules`
+ * resolve for its path. CI formats read it for the annotation, SARIF
+ * and CodeClimate level. Absent in output from older versions. Not
+ * part of the finding identity, baseline keys or fingerprints.
+ */
+effective_severity?: (EffectiveSeverity | null)
+}
+/**
+ * Wire-shape envelope for a [`TypeOnlyDependency`] finding. Carries a
+ * `move-to-dev` primary plus the standard `ignoreDependencies` config
+ * suppress.
+ */
+export interface TypeOnlyDependencyFinding {
+/**
+ * Production dependency that is only used via type-only imports.
+ */
+package_name: string
+/**
+ * Path to the package.json where the dependency is listed.
+ */
+path: string
+/**
+ * 1-based line number of the dependency entry in package.json.
+ */
+line: number
+/**
+ * Workspace roots whose package.json declares this package for the files
+ * that import it. These imports use the nearer workspace declaration, so
+ * their runtime use does not count for the root declaration.
+ */
+declared_and_imported_in?: string[]
+/**
+ * Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
+ * `~<k>` suffix when several findings of one type share an identity.
+ * Line and column are not inputs, so the id survives line shifts,
+ * reformats and reorders. A rename of the file or the symbol gives a
+ * new id. Absent in output from older versions.
+ */
+finding_id?: (string | null)
+/**
+ * Suggested next steps. Always emitted (possibly empty for
+ * forward-compat).
+ */
+actions: IssueAction[]
+/**
+ * Set by the audit pass when this finding is introduced relative to
+ * the merge-base.
+ */
+introduced?: (AuditIntroduced | null)
+/**
+ * Gate severity of this finding after `rules` and `overrides[].rules`
+ * resolve for its path. CI formats read it for the annotation, SARIF
+ * and CodeClimate level. Absent in output from older versions. Not
+ * part of the finding identity, baseline keys or fingerprints.
+ */
+effective_severity?: (EffectiveSeverity | null)
+}
+/**
+ * Wire-shape envelope for a [`TestOnlyDependency`] finding. Carries a
+ * `move-to-dev` primary (different prose than [`TypeOnlyDependencyFinding`])
+ * plus the standard `ignoreDependencies` config suppress.
+ */
+export interface TestOnlyDependencyFinding {
+/**
+ * Production dependency that is only imported by test files, consider
+ * moving to devDependencies.
+ */
+package_name: string
+/**
+ * Path to the package.json where the dependency is listed.
+ */
+path: string
+/**
+ * 1-based line number of the dependency entry in package.json.
+ */
+line: number
+/**
+ * Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
+ * `~<k>` suffix when several findings of one type share an identity.
+ * Line and column are not inputs, so the id survives line shifts,
+ * reformats and reorders. A rename of the file or the symbol gives a
+ * new id. Absent in output from older versions.
+ */
+finding_id?: (string | null)
+/**
+ * Suggested next steps. Always emitted (possibly empty for
+ * forward-compat).
+ */
+actions: IssueAction[]
+/**
+ * Set by the audit pass when this finding is introduced relative to
+ * the merge-base.
+ */
+introduced?: (AuditIntroduced | null)
+/**
+ * Gate severity of this finding after `rules` and `overrides[].rules`
+ * resolve for its path. CI formats read it for the annotation, SARIF
+ * and CodeClimate level. Absent in output from older versions. Not
+ * part of the finding identity, baseline keys or fingerprints.
+ */
+effective_severity?: (EffectiveSeverity | null)
+}
+/**
+ * Wire-shape envelope for a [`CircularDependency`] finding. Mirrors
+ * [`UnusedFileFinding`]: flattens the bare finding and carries a typed
+ * `actions` array (`refactor-cycle` primary plus `suppress-line`
+ * secondary).
+ */
+export interface CircularDependencyFinding {
+/**
+ * Files forming the cycle, in import order.
+ */
+files: string[]
+/**
+ * Number of files in the cycle.
+ */
+length: number
+/**
+ * 1-based line number of the import that starts the cycle (in the first file).
+ */
+line: number
+/**
+ * 0-based byte column offset of the import that starts the cycle.
+ */
+col: number
+/**
+ * Per-file import anchors, one entry per hop in cycle order: `edges[i]`
+ * is the import in `files[i]` pointing to `files[(i + 1) % len]`. Always
+ * the same length as `files`. Drives the per-file LSP diagnostic
+ * squiggly. `#[serde(default)]` so pre-`edges` baselines deserialize;
+ * always emitted on output but intentionally not in the schema's
+ * `required` set (see the struct doc).
+ */
+edges?: CircularDependencyEdge[]
+/**
+ * Whether this cycle crosses workspace package boundaries.
+ */
+is_cross_package?: boolean
+/**
+ * Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
+ * `~<k>` suffix when several findings of one type share an identity.
+ * Line and column are not inputs, so the id survives line shifts,
+ * reformats and reorders. A rename of the file or the symbol gives a
+ * new id. Absent in output from older versions.
+ */
+finding_id?: (string | null)
+/**
+ * Suggested next steps. Always emitted (possibly empty for
+ * forward-compat).
+ */
+actions: IssueAction[]
+/**
+ * Set by the audit pass when this finding is introduced relative to
+ * the merge-base.
+ */
+introduced?: (AuditIntroduced | null)
+/**
+ * Gate severity of this finding after `rules` and `overrides[].rules`
+ * resolve for its path. CI formats read it for the annotation, SARIF
+ * and CodeClimate level. Absent in output from older versions. Not
+ * part of the finding identity, baseline keys or fingerprints.
+ */
+effective_severity?: (EffectiveSeverity | null)
+}
+/**
+ * Wire-shape envelope for a [`BoundaryViolation`] finding. Mirrors
+ * [`UnusedFileFinding`]: flattens the bare finding and carries a typed
+ * `actions` array (`refactor-boundary` primary plus `suppress-line`
+ * secondary).
+ */
+export interface BoundaryViolationFinding {
+/**
+ * The file making the disallowed import.
+ */
+from_path: string
+/**
+ * The imported file that violates the boundary. Through a re-export chain,
+ * the origin module that declares the symbol, not the barrel; a chain
+ * stops at the first public entry file (`publicFiles`), which it then names.
+ */
+to_path: string
+/**
+ * The zone the importing file belongs to.
+ */
+from_zone: string
+/**
+ * The zone the imported file belongs to.
+ */
+to_zone: string
+/**
+ * The project-root-relative path of the imported file, as the analysis
+ * resolved it (`src/services/orders.ts`). It is not the specifier text
+ * of the import statement (`../services/orders`).
+ */
+import_specifier: string
+/**
+ * 1-based line number of the import statement in the source file.
+ */
+line: number
+/**
+ * 0-based byte column offset of the import statement.
+ */
+col: number
+/**
+ * The barrel file that the source file imports directly, when the
+ * violation comes from a re-export chain. Absent for a direct import.
+ */
+via_path?: (string | null)
+reason?: BoundaryViolationReason
+/**
+ * The public entry files of `to_zone` that the importer can use instead.
+ * Set only when `reason` is `internal_file`.
+ */
+public_files?: string[]
+/**
+ * Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
+ * `~<k>` suffix when several findings of one type share an identity.
+ * Line and column are not inputs, so the id survives line shifts,
+ * reformats and reorders. A rename of the file or the symbol gives a
+ * new id. Absent in output from older versions.
+ */
+finding_id?: (string | null)
+/**
+ * Suggested next steps. Always emitted (possibly empty for
+ * forward-compat).
+ */
+actions: IssueAction[]
+/**
+ * Set by the audit pass when this finding is introduced relative to
+ * the merge-base.
+ */
+introduced?: (AuditIntroduced | null)
+/**
+ * Gate severity of this finding after `rules` and `overrides[].rules`
+ * resolve for its path. CI formats read it for the annotation, SARIF
+ * and CodeClimate level. Absent in output from older versions. Not
+ * part of the finding identity, baseline keys or fingerprints.
+ */
+effective_severity?: (EffectiveSeverity | null)
+}
+/**
+ * Wire-shape envelope for a [`DuplicateExport`] finding. Carries up to
+ * three actions in position-locked order: an `add-to-config` `ignoreExports`
+ * snippet (only when `locations[]` carries at least one path) followed by
+ * the `remove-duplicate` fix and the multi-location suppress.
+ *
+ * The `add-to-config` action sits at position 0 because the documented
+ * primary slot points at the safe, non-destructive path: the shadcn /
+ * Radix / bits-ui namespace-barrel case where every `index.*` reexports
+ * the directory's neighbours. The `remove-duplicate` fix stays as the
+ * secondary so consumers that pattern-match on `actions[0].type` for
+ * "primary fix" never propose deletion of an intentional barrel surface.
+ */
+export interface DuplicateExportFinding {
+/**
+ * The duplicated export name.
+ */
+export_name: string
+/**
+ * Locations where this export name appears.
+ */
+locations: DuplicateLocation[]
+/**
+ * Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
+ * `~<k>` suffix when several findings of one type share an identity.
+ * Line and column are not inputs, so the id survives line shifts,
+ * reformats and reorders. A rename of the file or the symbol gives a
+ * new id. Absent in output from older versions.
+ */
+finding_id?: (string | null)
+/**
+ * Suggested next steps. Always emitted (possibly empty for
+ * forward-compat).
+ */
+actions: IssueAction[]
+/**
+ * Set by the audit pass when this finding is introduced relative to
+ * the merge-base.
+ */
+introduced?: (AuditIntroduced | null)
+/**
+ * Gate severity of this finding after `rules` and `overrides[].rules`
+ * resolve for its path. CI formats read it for the annotation, SARIF
+ * and CodeClimate level. Absent in output from older versions. Not
+ * part of the finding identity, baseline keys or fingerprints.
+ */
+effective_severity?: (EffectiveSeverity | null)
+}
+/**
+ * Wire-shape envelope for an [`UnusedCatalogEntry`] finding. Per-instance
+ * `auto_fixable` flips to `false` when `hardcoded_consumers` is non-empty or
+ * the source is not `pnpm-workspace.yaml`.
+ */
+export interface UnusedCatalogEntryFinding {
+/**
+ * Package name declared in the catalog (e.g. `"react"`, `"@scope/lib"`).
+ */
+entry_name: string
+/**
+ * Catalog group: `"default"` for the default catalog map, or the named
+ * catalog key for entries declared under `catalogs.<name>`.
+ */
+catalog_name: string
+/**
+ * Path to the catalog source file, relative to the analyzed root.
+ */
+path: string
+/**
+ * 1-based line number of the catalog entry within the source file.
+ */
+line: number
+/**
+ * Workspace `package.json` files that declare the same package with a
+ * hardcoded version range instead of `catalog:`. Empty when no consumer
+ * uses a hardcoded version. Sorted lexicographically for deterministic
+ * output.
+ */
+hardcoded_consumers?: string[]
+/**
+ * Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
+ * `~<k>` suffix when several findings of one type share an identity.
+ * Line and column are not inputs, so the id survives line shifts,
+ * reformats and reorders. A rename of the file or the symbol gives a
+ * new id. Absent in output from older versions.
+ */
+finding_id?: (string | null)
+/**
+ * Suggested next steps. Always emitted.
+ */
+actions: IssueAction[]
+/**
+ * Set by the audit pass when this finding is introduced relative to
+ * the merge-base.
+ */
+introduced?: (AuditIntroduced | null)
+/**
+ * Gate severity of this finding after `rules` and `overrides[].rules`
+ * resolve for its path. CI formats read it for the annotation, SARIF
+ * and CodeClimate level. Absent in output from older versions. Not
+ * part of the finding identity, baseline keys or fingerprints.
+ */
+effective_severity?: (EffectiveSeverity | null)
+}
+/**
+ * Wire-shape envelope for an [`EmptyCatalogGroup`] finding. Carries a
+ * `remove-empty-catalog-group` primary. YAML-sourced findings also include a
+ * YAML-comment suppress action.
+ */
+export interface EmptyCatalogGroupFinding {
+/**
+ * Catalog group name declared under the `catalogs` map.
+ */
+catalog_name: string
+/**
+ * Path to the catalog source file, relative to the analyzed root.
+ */
+path: string
+/**
+ * 1-based line number of the empty group header within the source file.
+ */
+line: number
+/**
+ * Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
+ * `~<k>` suffix when several findings of one type share an identity.
+ * Line and column are not inputs, so the id survives line shifts,
+ * reformats and reorders. A rename of the file or the symbol gives a
+ * new id. Absent in output from older versions.
+ */
+finding_id?: (string | null)
+/**
+ * Suggested next steps. Always emitted.
+ */
+actions: IssueAction[]
+/**
+ * Set by the audit pass when this finding is introduced relative to
+ * the merge-base.
+ */
+introduced?: (AuditIntroduced | null)
+/**
+ * Gate severity of this finding after `rules` and `overrides[].rules`
+ * resolve for its path. CI formats read it for the annotation, SARIF
+ * and CodeClimate level. Absent in output from older versions. Not
+ * part of the finding identity, baseline keys or fingerprints.
+ */
+effective_severity?: (EffectiveSeverity | null)
+}
+/**
+ * Wire-shape envelope for an [`UnresolvedCatalogReference`] finding. The
+ * primary action at position 0 discriminates on `available_in_catalogs`:
+ * `add-catalog-entry` when the array is empty (no other catalog declares
+ * the package), or `update-catalog-reference` when at least one
+ * alternative exists. When exactly one alternative exists, the action
+ * also carries `suggested_target` so deterministic agents can land the
+ * edit without picking from a list.
+ */
+export interface UnresolvedCatalogReferenceFinding {
+/**
+ * Package name being referenced via the catalog protocol (e.g. `"react"`).
+ */
+entry_name: string
+/**
+ * Catalog group the reference points at: `"default"` for bare `catalog:` references,
+ * or the named catalog key for `catalog:<name>` references.
+ */
+catalog_name: string
+/**
+ * Absolute path to the consumer `package.json`. Matches the storage
+ * convention used by every path-anchored finding type (`UnusedFile`,
+ * `UnresolvedImport`, `UnusedExport`, etc.) so the shared filtering
+ * pipelines (`filter_results_by_changed_files`, per-file overrides,
+ * audit attribution) work without a separate root-join pass. JSON
+ * output strips the project-root prefix via `serde_path::serialize`.
+ */
+path: string
+/**
+ * 1-based line number of the dependency entry in the consumer `package.json`.
+ */
+line: number
+/**
+ * Other catalogs in the same catalog source that DO declare this package.
+ * Empty when no catalog has the package. Sorted lexicographically. Lets
+ * agents and humans decide whether to switch the reference to a different
+ * catalog or to add the entry to the named catalog.
+ */
+available_in_catalogs?: string[]
+/**
+ * Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
+ * `~<k>` suffix when several findings of one type share an identity.
+ * Line and column are not inputs, so the id survives line shifts,
+ * reformats and reorders. A rename of the file or the symbol gives a
+ * new id. Absent in output from older versions.
+ */
+finding_id?: (string | null)
+/**
+ * Suggested next steps. Always emitted; position 0 is the discriminated
+ * primary (see struct docs).
+ */
+actions: IssueAction[]
+/**
+ * Set by the audit pass when this finding is introduced relative to
+ * the merge-base.
+ */
+introduced?: (AuditIntroduced | null)
+/**
+ * Gate severity of this finding after `rules` and `overrides[].rules`
+ * resolve for its path. CI formats read it for the annotation, SARIF
+ * and CodeClimate level. Absent in output from older versions. Not
+ * part of the finding identity, baseline keys or fingerprints.
+ */
+effective_severity?: (EffectiveSeverity | null)
+}
+/**
+ * Wire-shape envelope for an [`UnusedDependencyOverride`] finding. Carries
+ * a `remove-dependency-override` primary plus an `add-to-config`
+ * `ignoreDependencyOverrides` suppress scoped to the target package and
+ * declaration source.
+ */
+export interface UnusedDependencyOverrideFinding {
+/**
+ * The full original override key as written in the source (e.g.
+ * `"react>react-dom"`, `"@types/react@<18"`). Preserved for round-trip
+ * reporting so agents see the unmodified spelling.
+ */
+raw_key: string
+/**
+ * The target package the override rewrites (e.g. `"react-dom"` for
+ * `"react>react-dom"`, `"@types/react"` for `"@types/react@<18"`).
+ */
+target_package: string
+/**
+ * Optional parent package (left side of `>`). `None` for bare-target keys.
+ */
+parent_package?: (string | null)
+/**
+ * Optional version selector on the target (e.g. `Some("<18")` for
+ * `"@types/react@<18"`).
+ */
+version_constraint?: (string | null)
+/**
+ * The right-hand side of the entry: the version the package manager should force.
+ */
+version_range: string
+source: DependencyOverrideSource
+/**
+ * Path to the source file. `pnpm-workspace.yaml` or a `package.json`,
+ * stored as an absolute filesystem path so `--changed-since` and
+ * per-file `overrides.rules` can compare directly against the analyzer's
+ * changed-set / per-path rule lookups. JSON serialization strips the
+ * project root via `serde_path::serialize`, matching the
+ * `UnresolvedCatalogReference` convention.
+ */
+path: string
+/**
+ * 1-based line number of the entry within the source file.
+ */
+line: number
+/**
+ * Soft hint reminding consumers to verify the override before removal.
+ * Emitted on every unused-override finding (both bare-target and
+ * parent-chain shapes) because projects without a readable lockfile still
+ * use the conservative package-manifest fallback.
+ */
+hint?: (string | null)
+/**
+ * Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
+ * `~<k>` suffix when several findings of one type share an identity.
+ * Line and column are not inputs, so the id survives line shifts,
+ * reformats and reorders. A rename of the file or the symbol gives a
+ * new id. Absent in output from older versions.
+ */
+finding_id?: (string | null)
+/**
+ * Suggested next steps. Always emitted.
+ */
+actions: IssueAction[]
+/**
+ * Set by the audit pass when this finding is introduced relative to
+ * the merge-base.
+ */
+introduced?: (AuditIntroduced | null)
+/**
+ * Gate severity of this finding after `rules` and `overrides[].rules`
+ * resolve for its path. CI formats read it for the annotation, SARIF
+ * and CodeClimate level. Absent in output from older versions. Not
+ * part of the finding identity, baseline keys or fingerprints.
+ */
+effective_severity?: (EffectiveSeverity | null)
+}
+/**
+ * Wire-shape envelope for a [`MisconfiguredDependencyOverride`] finding.
+ * Carries a `fix-dependency-override` primary plus the conditional
+ * `add-to-config` `ignoreDependencyOverrides` suppress (skipped when both
+ * `target_package` and `raw_key` are empty, since the rule matcher keys on
+ * a non-empty package name).
+ */
+export interface MisconfiguredDependencyOverrideFinding {
+/**
+ * The full original override key as written in the source.
+ */
+raw_key: string
+/**
+ * Parsed target package name when the key was syntactically valid (the
+ * `EmptyValue` reason path). `None` for `UnparsableKey` findings whose
+ * key could not be parsed at all. Used by JSON `add-to-config` actions to
+ * emit a paste-ready `ignoreDependencyOverrides` value that matches the
+ * suppression matcher (which also keys on `target_package`); avoids the
+ * pitfall where `raw_key` like `"react@<18"` would not match the rule
+ * that targets package `"react"`.
+ */
+target_package?: (string | null)
+/**
+ * The right-hand side of the entry, exactly as written. Empty when the
+ * value was missing.
+ */
+raw_value: string
+reason: DependencyOverrideMisconfigReason
+source: DependencyOverrideSource
+/**
+ * Path to the source file. Stored as an absolute filesystem path so
+ * `--changed-since` and per-file `overrides.rules` can compare directly.
+ * JSON serialization strips the project root via `serde_path::serialize`.
+ */
+path: string
+/**
+ * 1-based line number of the entry within the source file.
+ */
+line: number
+/**
+ * Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
+ * `~<k>` suffix when several findings of one type share an identity.
+ * Line and column are not inputs, so the id survives line shifts,
+ * reformats and reorders. A rename of the file or the symbol gives a
+ * new id. Absent in output from older versions.
+ */
+finding_id?: (string | null)
+/**
+ * Suggested next steps. Always emitted.
+ */
+actions: IssueAction[]
+/**
+ * Set by the audit pass when this finding is introduced relative to
+ * the merge-base.
+ */
+introduced?: (AuditIntroduced | null)
+/**
+ * Gate severity of this finding after `rules` and `overrides[].rules`
+ * resolve for its path. CI formats read it for the annotation, SARIF
+ * and CodeClimate level. Absent in output from older versions. Not
+ * part of the finding identity, baseline keys or fingerprints.
+ */
+effective_severity?: (EffectiveSeverity | null)
+}
+/**
+ * Wire-shape envelope for an [`AttributedCloneGroup`] finding (per-bucket
+ * duplication attribution emitted under `fallow dupes --group-by`).
+ * Flattens the attributed group and carries the same typed
+ * `CloneGroupAction` array as `CloneGroupFinding`; no `introduced`
+ * field because `fallow audit` does not run on grouped output.
+ */
+export interface AttributedCloneGroupFinding {
+/**
+ * Largest-owner attribution: the resolver key with the most instances in
+ * this clone group. Ties broken alphabetically (smallest key wins).
+ */
+primary_owner: string
+/**
+ * Number of tokens in the clone group.
+ */
+token_count: number
+/**
+ * Number of source lines in the clone group.
+ */
+line_count: number
+/**
+ * Lowest all-pairs similarity for a near-miss clone group.
+ */
+similarity?: number
+location: CloneLocation
+/**
+ * Each instance carries its own `owner` field alongside the standard
+ * CloneInstance shape.
+ */
+instances: AttributedInstance[]
+/**
+ * Stable content fingerprint, with 16 hex digits and an optional collision suffix. Addressable via `fallow dupes --trace dup:<fp>`.
+ * Computed from the group's instances, so it matches the top-level
+ * `clone_groups[].fingerprint` for the same clone.
+ */
+fingerprint: string
+/**
+ * Maximum directory-tree or same-file line distance between instances.
+ */
+spread: number
+/**
+ * Suggested next steps. Always emitted.
+ */
+actions: CloneGroupAction[]
+}
+/**
+ * Wire-shape envelope for a [`ReExportCycle`] finding. Mirrors
+ * [`CircularDependencyFinding`]: flattens the bare finding and carries a
+ * typed `actions` array (`refactor-re-export-cycle` informational primary
+ * plus `suppress-file` secondary; cycles are file-scoped so a single
+ * file-level suppression on the alphabetically-first member breaks the
+ * cycle, and no `// fallow-ignore-next-line` form makes sense because the
+ * diagnostic is anchored at line 1 col 0 of each member).
+ */
+export interface ReExportCycleFinding {
+/**
+ * Member files, sorted lexicographically. A self-loop has one entry.
+ */
+files: string[]
+kind: ReExportCycleKind
+/**
+ * 1-based line of the re-export in `files[0]` that closes the cycle, or `0` if unknown.
+ */
+line?: number
+/**
+ * 0-based byte column of that re-export.
+ */
+col?: number
+/**
+ * Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
+ * `~<k>` suffix when several findings of one type share an identity.
+ * Line and column are not inputs, so the id survives line shifts,
+ * reformats and reorders. A rename of the file or the symbol gives a
+ * new id. Absent in output from older versions.
+ */
+finding_id?: (string | null)
+/**
+ * Suggested next steps. Always emitted (possibly empty for
+ * forward-compat).
+ */
+actions: IssueAction[]
+/**
+ * Set by the audit pass when this finding is introduced relative to
+ * the merge-base.
+ */
+introduced?: (AuditIntroduced | null)
+/**
+ * Gate severity of this finding after `rules` and `overrides[].rules`
+ * resolve for its path. CI formats read it for the annotation, SARIF
+ * and CodeClimate level. Absent in output from older versions. Not
+ * part of the finding identity, baseline keys or fingerprints.
+ */
+effective_severity?: (EffectiveSeverity | null)
+}
+/**
+ * Wire-shape envelope for a [`BoundaryCoverageViolation`] finding. Carries
+ * actions for assigning the file to a zone or explicitly allowing it to stay
+ * unmatched.
+ */
+export interface BoundaryCoverageViolationFinding {
+/**
+ * The unmatched source file.
+ */
+path: string
+/**
+ * 1-based line number used for diagnostics.
+ */
+line: number
+/**
+ * 0-based byte column offset used for diagnostics.
+ */
+col: number
+/**
+ * Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
+ * `~<k>` suffix when several findings of one type share an identity.
+ * Line and column are not inputs, so the id survives line shifts,
+ * reformats and reorders. A rename of the file or the symbol gives a
+ * new id. Absent in output from older versions.
+ */
+finding_id?: (string | null)
+/**
+ * Suggested next steps.
+ */
+actions: IssueAction[]
+/**
+ * Set by the audit pass when this finding is introduced relative to
+ * the merge-base.
+ */
+introduced?: (AuditIntroduced | null)
+/**
+ * Gate severity of this finding after `rules` and `overrides[].rules`
+ * resolve for its path. CI formats read it for the annotation, SARIF
+ * and CodeClimate level. Absent in output from older versions. Not
+ * part of the finding identity, baseline keys or fingerprints.
+ */
+effective_severity?: (EffectiveSeverity | null)
+}
+/**
+ * Wire-shape envelope for a [`BoundaryCallViolation`] finding. Carries
+ * actions for refactoring the forbidden call out of the zone or suppressing
+ * it with the shared `boundary-violation` token.
+ */
+export interface BoundaryCallViolationFinding {
+/**
+ * The zoned source file making the forbidden call.
+ */
+path: string
+/**
+ * 1-based line number of the call site.
+ */
+line: number
+/**
+ * 0-based byte column offset of the call site.
+ */
+col: number
+/**
+ * The zone the calling file is classified into.
+ */
+zone: string
+/**
+ * The callee path as written (e.g. `cp.exec`), with the prefix `new ` for a `new` expression.
+ */
+callee: string
+/**
+ * The configured pattern that matched (e.g. `child_process.*`), so
+ * consumers can see both the written path and the rule that fired.
+ */
+pattern: string
+/**
+ * Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
+ * `~<k>` suffix when several findings of one type share an identity.
+ * Line and column are not inputs, so the id survives line shifts,
+ * reformats and reorders. A rename of the file or the symbol gives a
+ * new id. Absent in output from older versions.
+ */
+finding_id?: (string | null)
+/**
+ * Suggested next steps.
+ */
+actions: IssueAction[]
+/**
+ * Set by the audit pass when this finding is introduced relative to
+ * the merge-base.
+ */
+introduced?: (AuditIntroduced | null)
+/**
+ * Gate severity of this finding after `rules` and `overrides[].rules`
+ * resolve for its path. CI formats read it for the annotation, SARIF
+ * and CodeClimate level. Absent in output from older versions. Not
+ * part of the finding identity, baseline keys or fingerprints.
+ */
+effective_severity?: (EffectiveSeverity | null)
+}
+/**
+ * Wire-shape envelope for a [`PolicyViolation`] finding. Carries actions for
+ * replacing the banned dependency, call, import, export, or effect, or
+ * suppressing it with a scoped `policy-violation:<pack>/<rule-id>` token.
+ */
+export interface PolicyViolationFinding {
+/**
+ * The source file or `package.json` manifest containing the policy violation.
+ */
+path: string
+/**
+ * 1-based line number of the call site, import declaration, or manifest entry.
+ */
+line: number
+/**
+ * 0-based byte column offset of the call site, import declaration, or manifest entry.
+ */
+col: number
+/**
+ * Name of the rule pack that declared the matching rule, or
+ * `"banned-dependencies"` for top-level `bannedDependencies` rules.
+ */
+pack: string
+/**
+ * Id of the matching rule inside the pack (or the banned package pattern).
+ * `pack` plus `rule_id` is the finding's policy identity.
+ */
+rule_id: string
+kind: PolicyRuleKind
+/**
+ * What matched: the written callee path for `banned-call` (e.g. `cp.exec`, or `new Date` for a `new` expression), `<effect>: <callee>` for `banned-effect`,
+ * or the exported name for `banned-export`. For `gdp-proof-producer` and `proof-producer`, the factory label (`<package>.<export>` or `<module>#<export>`) with its JSON-quoted literal label or `...` for a dynamic label, prefixed with `duplicate ` for a duplicate proof kind; or `unresolved <callee>(<label>)` for a call with ambiguous provenance.
+ * For `banned-import`: the raw import specifier (e.g. `moment/locale/nl`), or `<specifier>: <binding>` when the rule sets `allowNames`.
+ * `<binding>` is the source-side imported name, `default`, `*` for a namespace or star form,
+ * or `side-effect`.
+ * For `banned-dependency`: `<package> (<section>)` or `<alias> -> npm:<target> (<section>)` in `package.json`, or the raw specifier in source files.
+ */
+matched: string
+severity: PolicyViolationSeverity
+/**
+ * The rule's author-provided message, when set.
+ */
+message?: (string | null)
+/**
+ * Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
+ * `~<k>` suffix when several findings of one type share an identity.
+ * Line and column are not inputs, so the id survives line shifts,
+ * reformats and reorders. A rename of the file or the symbol gives a
+ * new id. Absent in output from older versions.
+ */
+finding_id?: (string | null)
+/**
+ * Suggested next steps.
+ */
+actions: IssueAction[]
+/**
+ * Set by the audit pass when this finding is introduced relative to
+ * the merge-base.
+ */
+introduced?: (AuditIntroduced | null)
+}
+/**
+ * Wire-shape envelope for an [`InvalidClientExport`] finding. There is no safe
+ * auto-fix: the export itself may be a legitimate client-component value
+ * export that happens to collide with a Next.js server-only name, so removing
+ * it could break the component. Actions are a manual `move-to-server-module`
+ * fix (the real remediation) plus a line-level suppress.
+ */
+export interface InvalidClientExportFinding {
+/**
+ * File carrying the `"use client"` directive and the illegal export.
+ */
+path: string
+/**
+ * Name of the server-only / route-config export that is illegal in a
+ * client file (e.g. `metadata`, `generateMetadata`, `revalidate`, `GET`).
+ */
+export_name: string
+/**
+ * The file-level directive that makes the export illegal. Always
+ * `"use client"` today; carried so the message can name it verbatim.
+ */
+directive: string
+/**
+ * 1-based line number of the export.
+ */
+line: number
+/**
+ * 0-based byte column offset of the export.
+ */
+col: number
+/**
+ * Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
+ * `~<k>` suffix when several findings of one type share an identity.
+ * Line and column are not inputs, so the id survives line shifts,
+ * reformats and reorders. A rename of the file or the symbol gives a
+ * new id. Absent in output from older versions.
+ */
+finding_id?: (string | null)
+/**
+ * Suggested next steps. Always emitted (possibly empty for
+ * forward-compat).
+ */
+actions: IssueAction[]
+/**
+ * Set by the audit pass when this finding is introduced relative to
+ * the merge-base.
+ */
+introduced?: (AuditIntroduced | null)
+/**
+ * Gate severity of this finding after `rules` and `overrides[].rules`
+ * resolve for its path. CI formats read it for the annotation, SARIF
+ * and CodeClimate level. Absent in output from older versions. Not
+ * part of the finding identity, baseline keys or fingerprints.
+ */
+effective_severity?: (EffectiveSeverity | null)
+}
+/**
+ * Wire-shape envelope for a [`MixedClientServerBarrel`] finding. There is no
+ * safe auto-fix: splitting a barrel into separate client and server modules is
+ * a human decision (the barrel may intentionally aggregate both surfaces).
+ * Actions are a manual `split-mixed-barrel` fix (the real remediation) plus a
+ * line-level suppress.
+ */
+export interface MixedClientServerBarrelFinding {
+/**
+ * The barrel file re-exporting both a client and a server-only origin.
+ */
+path: string
+/**
+ * The `"use client"` origin's relative path or specifier as written in the
+ * barrel's offending re-export.
+ */
+client_origin: string
+/**
+ * The server-only origin's relative path or specifier as written in the
+ * barrel's offending re-export.
+ */
+server_origin: string
+/**
+ * 1-based line number of the barrel's first offending re-export.
+ */
+line: number
+/**
+ * 0-based byte column offset of the barrel's first offending re-export.
+ */
+col: number
+/**
+ * Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
+ * `~<k>` suffix when several findings of one type share an identity.
+ * Line and column are not inputs, so the id survives line shifts,
+ * reformats and reorders. A rename of the file or the symbol gives a
+ * new id. Absent in output from older versions.
+ */
+finding_id?: (string | null)
+/**
+ * Suggested next steps. Always emitted (possibly empty for
+ * forward-compat).
+ */
+actions: IssueAction[]
+/**
+ * Set by the audit pass when this finding is introduced relative to
+ * the merge-base.
+ */
+introduced?: (AuditIntroduced | null)
+/**
+ * Gate severity of this finding after `rules` and `overrides[].rules`
+ * resolve for its path. CI formats read it for the annotation, SARIF
+ * and CodeClimate level. Absent in output from older versions. Not
+ * part of the finding identity, baseline keys or fingerprints.
+ */
+effective_severity?: (EffectiveSeverity | null)
+}
+/**
+ * Wire-shape envelope for a [`MisplacedDirective`] finding. There is no safe
+ * auto-fix: moving a directive to the leading prologue is a small but
+ * judgement-bearing edit (the author may have intended the file to be a
+ * server module after all). Actions are a manual `hoist-directive` fix (the
+ * real remediation) plus a line-level suppress.
+ */
+export interface MisplacedDirectiveFinding {
+/**
+ * The file carrying the misplaced directive.
+ */
+path: string
+/**
+ * The directive string as written, either `"use client"` or
+ * `"use server"` (without the surrounding quotes).
+ */
+directive: string
+/**
+ * 1-based line number of the misplaced directive statement.
+ */
+line: number
+/**
+ * 0-based byte column offset of the misplaced directive statement.
+ */
+col: number
+/**
+ * Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
+ * `~<k>` suffix when several findings of one type share an identity.
+ * Line and column are not inputs, so the id survives line shifts,
+ * reformats and reorders. A rename of the file or the symbol gives a
+ * new id. Absent in output from older versions.
+ */
+finding_id?: (string | null)
+/**
+ * Suggested next steps. Always emitted (possibly empty for
+ * forward-compat).
+ */
+actions: IssueAction[]
+/**
+ * Set by the audit pass when this finding is introduced relative to
+ * the merge-base.
+ */
+introduced?: (AuditIntroduced | null)
+/**
+ * Gate severity of this finding after `rules` and `overrides[].rules`
+ * resolve for its path. CI formats read it for the annotation, SARIF
+ * and CodeClimate level. Absent in output from older versions. Not
+ * part of the finding identity, baseline keys or fingerprints.
+ */
+effective_severity?: (EffectiveSeverity | null)
+}
+/**
+ * Wire-shape envelope for an [`UnusedMember`] finding consumed under the
+ * `unused_store_members` key (a Pinia `state` / `getters` / `actions` key, or
+ * a setup-store returned key, declared but never accessed by any consumer
+ * project-wide). Same Rust struct as [`UnusedClassMemberFinding`]. Emits only
+ * a line-level suppress action: there is no safe auto-fix because a store
+ * member can be accessed reflectively (a Pinia plugin, `store.$onAction`, or
+ * dynamic dispatch) in ways syntactic analysis cannot see, so removal is a
+ * behavioral change the user must own.
+ */
+export interface UnusedStoreMemberFinding {
+/**
+ * File containing the unused member.
+ */
+path: string
+/**
+ * Name of the parent enum, class, store, or exported namespace.
+ */
+parent_name: string
+/**
+ * Name of the unused member. A member of a nested namespace has the dotted
+ * path from the exported namespace (`Inner.x`).
+ */
+member_name: string
+kind: MemberKind
+/**
+ * 1-based line number.
+ */
+line: number
+/**
+ * 0-based byte column offset.
+ */
+col: number
+/**
+ * Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
+ * `~<k>` suffix when several findings of one type share an identity.
+ * Line and column are not inputs, so the id survives line shifts,
+ * reformats and reorders. A rename of the file or the symbol gives a
+ * new id. Absent in output from older versions.
+ */
+finding_id?: (string | null)
+/**
+ * Suggested next steps. Always emitted (possibly empty for
+ * forward-compat).
+ */
+actions: IssueAction[]
+/**
+ * Set by the audit pass when this finding is introduced relative to
+ * the merge-base.
+ */
+introduced?: (AuditIntroduced | null)
+/**
+ * Gate severity of this finding after `rules` and `overrides[].rules`
+ * resolve for its path. CI formats read it for the annotation, SARIF
+ * and CodeClimate level. Absent in output from older versions. Not
+ * part of the finding identity, baseline keys or fingerprints.
+ */
+effective_severity?: (EffectiveSeverity | null)
+/**
+ * Advisory caveats on the verdict behind this finding. A store member's
+ * usage is collected by the same reachability-free member-access walk a
+ * class member's is, so it takes the member rule unchanged: any module
+ * this run analyzed incompletely can hold the access that credits it.
+ * Sorted, deduplicated, and omitted from the wire when empty. There is no
+ * mutation here to withhold, because a store member offers none on any
+ * surface; this is disclosure only, so a reader deciding by hand is told
+ * what the run did not see.
+ */
+reachability_caveats?: ReachabilityCaveat[]
+}
+/**
+ * Wire-shape envelope for an [`UnprovidedInject`] finding. There is no safe
+ * auto-fix: the fix is binary but judgement-bearing (add a `provide` for the
+ * key, or delete the dead inject). Actions are manual remediation guidance
+ * plus a line-level suppress.
+ */
+export interface UnprovidedInjectFinding {
+/**
+ * The file carrying the orphan inject / getContext call.
+ */
+path: string
+/**
+ * The injected key identifier as written at the call site.
+ */
+key_name: string
+/**
+ * Which framework's DI API this came from: `"vue"` or `"svelte"`.
+ */
+framework: string
+/**
+ * 1-based line number of the inject / getContext call.
+ */
+line: number
+/**
+ * 0-based byte column offset of the inject / getContext call.
+ */
+col: number
+/**
+ * Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
+ * `~<k>` suffix when several findings of one type share an identity.
+ * Line and column are not inputs, so the id survives line shifts,
+ * reformats and reorders. A rename of the file or the symbol gives a
+ * new id. Absent in output from older versions.
+ */
+finding_id?: (string | null)
+/**
+ * Suggested next steps. Always emitted (possibly empty for
+ * forward-compat).
+ */
+actions: IssueAction[]
+/**
+ * Set by the audit pass when this finding is introduced relative to
+ * the merge-base.
+ */
+introduced?: (AuditIntroduced | null)
+/**
+ * Gate severity of this finding after `rules` and `overrides[].rules`
+ * resolve for its path. CI formats read it for the annotation, SARIF
+ * and CodeClimate level. Absent in output from older versions. Not
+ * part of the finding identity, baseline keys or fingerprints.
+ */
+effective_severity?: (EffectiveSeverity | null)
+}
+/**
+ * Wire-shape envelope for a [`RouteCollision`] finding. A route collision is a
+ * guaranteed `next build` failure, so the primary action is manual guidance
+ * (move or merge one of the colliding files), NOT a suppress: suppressing a
+ * build error never makes the build pass. A file-level suppress is offered as
+ * an escape hatch only.
+ */
+export interface RouteCollisionFinding {
+/**
+ * This colliding route file (a `page` or `route` leaf).
+ */
+path: string
+/**
+ * The URL pathname this file resolves to within its app-root, after
+ * stripping route groups `(x)` and parallel-slot `@slot` prefixes (e.g.
+ * `/about`, `/api/health`, `/blog/:slug`).
+ */
+url: string
+/**
+ * The other route files that resolve to the same URL within the same
+ * app-root. Path-sorted for stable output / fingerprints.
+ */
+conflicting_paths: string[]
+/**
+ * 1-based line number (file-level finding, always 1).
+ */
+line: number
+/**
+ * 0-based byte column offset (file-level finding, always 0).
+ */
+col: number
+/**
+ * Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
+ * `~<k>` suffix when several findings of one type share an identity.
+ * Line and column are not inputs, so the id survives line shifts,
+ * reformats and reorders. A rename of the file or the symbol gives a
+ * new id. Absent in output from older versions.
+ */
+finding_id?: (string | null)
+/**
+ * Suggested next steps. Always emitted (possibly empty for
+ * forward-compat).
+ */
+actions: IssueAction[]
+/**
+ * Set by the audit pass when this finding is introduced relative to
+ * the merge-base.
+ */
+introduced?: (AuditIntroduced | null)
+/**
+ * Gate severity of this finding after `rules` and `overrides[].rules`
+ * resolve for its path. CI formats read it for the annotation, SARIF
+ * and CodeClimate level. Absent in output from older versions. Not
+ * part of the finding identity, baseline keys or fingerprints.
+ */
+effective_severity?: (EffectiveSeverity | null)
+}
+/**
+ * Wire-shape envelope for a [`DynamicSegmentNameConflict`] finding. The
+ * conflict is a Next.js dev / runtime error (`next build` does NOT catch it),
+ * so the primary action is manual guidance (rename the dynamic segments to a
+ * single consistent slug name), with a file-level suppress as escape hatch.
+ */
+export interface DynamicSegmentNameConflictFinding {
+/**
+ * This route file living under one of the conflicting dynamic segments.
+ */
+path: string
+/**
+ * The tree position (parent URL after group/slot normalization) where the
+ * dynamic segments conflict, e.g. `/shop` for `/shop/[id]` vs
+ * `/shop/[slug]`. The app-root prefix is stripped.
+ */
+position: string
+/**
+ * The distinct conflicting dynamic-segment spellings at this position, as
+ * written (e.g. `["[id]", "[slug]"]`). Sorted for stable output.
+ */
+conflicting_segments: string[]
+/**
+ * The other route files at the same position under a conflicting dynamic
+ * segment. Path-sorted for stable output / fingerprints.
+ */
+conflicting_paths: string[]
+/**
+ * 1-based line number (file-level finding, always 1).
+ */
+line: number
+/**
+ * 0-based byte column offset (file-level finding, always 0).
+ */
+col: number
+/**
+ * Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
+ * `~<k>` suffix when several findings of one type share an identity.
+ * Line and column are not inputs, so the id survives line shifts,
+ * reformats and reorders. A rename of the file or the symbol gives a
+ * new id. Absent in output from older versions.
+ */
+finding_id?: (string | null)
+/**
+ * Suggested next steps. Always emitted (possibly empty for
+ * forward-compat).
+ */
+actions: IssueAction[]
+/**
+ * Set by the audit pass when this finding is introduced relative to
+ * the merge-base.
+ */
+introduced?: (AuditIntroduced | null)
+/**
+ * Gate severity of this finding after `rules` and `overrides[].rules`
+ * resolve for its path. CI formats read it for the annotation, SARIF
+ * and CodeClimate level. Absent in output from older versions. Not
+ * part of the finding identity, baseline keys or fingerprints.
+ */
+effective_severity?: (EffectiveSeverity | null)
+}
+/**
+ * Wire-shape envelope for an [`UnrenderedComponent`] finding. There is no safe
+ * auto-fix: the fix is binary but judgement-bearing (render the component
+ * somewhere, or delete the dead component). Actions are manual remediation
+ * guidance plus a line-level suppress.
+ */
+export interface UnrenderedComponentFinding {
+/**
+ * The component file that is reachable but rendered nowhere.
+ */
+path: string
+/**
+ * The component name. For `"vue"` / `"svelte"` / `"astro"` this is the SFC
+ * file stem (PascalCase); for `"angular"` it is the component class name; for
+ * `"lit"` it is the registered custom-element TAG (e.g. `x-foo`), not a file
+ * stem. Use `path` to anchor the file across all frameworks.
+ */
+component_name: string
+/**
+ * Which framework this component belongs to: `"vue"`, `"svelte"`, `"astro"`,
+ * `"angular"`, or `"lit"`.
+ */
+framework: string
+/**
+ * A barrel/file that re-exports this component, kept for the remediation
+ * trace ("reachable via X, rendered nowhere"). Absolute in memory,
+ * serialized workspace-relative (like `path`); `None` when not determinable.
+ */
+reachable_via?: (string | null)
+/**
+ * 1-based line number of the component (the file head; SFCs have no explicit
+ * default-export statement).
+ */
+line: number
+/**
+ * 0-based byte column offset.
+ */
+col: number
+/**
+ * Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
+ * `~<k>` suffix when several findings of one type share an identity.
+ * Line and column are not inputs, so the id survives line shifts,
+ * reformats and reorders. A rename of the file or the symbol gives a
+ * new id. Absent in output from older versions.
+ */
+finding_id?: (string | null)
+/**
+ * Suggested next steps. Always emitted (possibly empty for
+ * forward-compat).
+ */
+actions: IssueAction[]
+/**
+ * Set by the audit pass when this finding is introduced relative to
+ * the merge-base.
+ */
+introduced?: (AuditIntroduced | null)
+/**
+ * Gate severity of this finding after `rules` and `overrides[].rules`
+ * resolve for its path. CI formats read it for the annotation, SARIF
+ * and CodeClimate level. Absent in output from older versions. Not
+ * part of the finding identity, baseline keys or fingerprints.
+ */
+effective_severity?: (EffectiveSeverity | null)
+}
+/**
+ * Wire-shape envelope for an [`UnusedComponentProp`] finding. There is no safe
+ * auto-fix: removing a declared prop is judgement-bearing (the prop may be part
+ * of a deliberately-stable public component API). Actions are manual
+ * remediation guidance plus a line-level suppress at the prop declaration.
+ */
+export interface UnusedComponentPropFinding {
+/**
+ * The component file declaring the unused prop.
+ */
+path: string
+/**
+ * The component name.
+ */
+component_name: string
+/**
+ * The declared prop name that is never referenced.
+ */
+prop_name: string
+/**
+ * 1-based line number of the prop declaration.
+ */
+line: number
+/**
+ * 0-based byte column offset of the prop declaration.
+ */
+col: number
+/**
+ * Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
+ * `~<k>` suffix when several findings of one type share an identity.
+ * Line and column are not inputs, so the id survives line shifts,
+ * reformats and reorders. A rename of the file or the symbol gives a
+ * new id. Absent in output from older versions.
+ */
+finding_id?: (string | null)
+/**
+ * Suggested next steps. Always emitted (possibly empty for
+ * forward-compat).
+ */
+actions: IssueAction[]
+/**
+ * Set by the audit pass when this finding is introduced relative to
+ * the merge-base.
+ */
+introduced?: (AuditIntroduced | null)
+/**
+ * Gate severity of this finding after `rules` and `overrides[].rules`
+ * resolve for its path. CI formats read it for the annotation, SARIF
+ * and CodeClimate level. Absent in output from older versions. Not
+ * part of the finding identity, baseline keys or fingerprints.
+ */
+effective_severity?: (EffectiveSeverity | null)
+}
+/**
+ * Wire-shape envelope for an [`UnusedComponentEmit`] finding. There is no safe
+ * auto-fix: removing a declared emit is judgement-bearing (the event may be
+ * part of a deliberately-stable public component API). Actions are manual
+ * remediation guidance plus a line-level suppress at the emit declaration.
+ */
+export interface UnusedComponentEmitFinding {
+/**
+ * The `.vue` SFC declaring the unused emit.
+ */
+path: string
+/**
+ * The component name (the `.vue` file stem).
+ */
+component_name: string
+/**
+ * The declared emit event name that is never emitted.
+ */
+emit_name: string
+/**
+ * 1-based line number of the emit declaration.
+ */
+line: number
+/**
+ * 0-based byte column offset of the emit declaration.
+ */
+col: number
+/**
+ * Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
+ * `~<k>` suffix when several findings of one type share an identity.
+ * Line and column are not inputs, so the id survives line shifts,
+ * reformats and reorders. A rename of the file or the symbol gives a
+ * new id. Absent in output from older versions.
+ */
+finding_id?: (string | null)
+/**
+ * Suggested next steps. Always emitted (possibly empty for
+ * forward-compat).
+ */
+actions: IssueAction[]
+/**
+ * Set by the audit pass when this finding is introduced relative to
+ * the merge-base.
+ */
+introduced?: (AuditIntroduced | null)
+/**
+ * Gate severity of this finding after `rules` and `overrides[].rules`
+ * resolve for its path. CI formats read it for the annotation, SARIF
+ * and CodeClimate level. Absent in output from older versions. Not
+ * part of the finding identity, baseline keys or fingerprints.
+ */
+effective_severity?: (EffectiveSeverity | null)
+}
+/**
+ * Wire-shape envelope for an [`UnusedServerAction`] finding. There is no safe
+ * auto-fix: the fix is binary but judgement-bearing (wire the action up to a
+ * consumer, or delete it). Actions are manual remediation guidance plus a
+ * line-level suppress.
+ */
+export interface UnusedServerActionFinding {
+/**
+ * The `"use server"` file that exports the unreferenced action.
+ */
+path: string
+/**
+ * The exported action name as written, or `"default"` for a default export.
+ */
+action_name: string
+/**
+ * 1-based line number of the export.
+ */
+line: number
+/**
+ * 0-based byte column offset of the export.
+ */
+col: number
+/**
+ * Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
+ * `~<k>` suffix when several findings of one type share an identity.
+ * Line and column are not inputs, so the id survives line shifts,
+ * reformats and reorders. A rename of the file or the symbol gives a
+ * new id. Absent in output from older versions.
+ */
+finding_id?: (string | null)
+/**
+ * Suggested next steps. Always emitted (possibly empty for
+ * forward-compat).
+ */
+actions: IssueAction[]
+/**
+ * Set by the audit pass when this finding is introduced relative to
+ * the merge-base.
+ */
+introduced?: (AuditIntroduced | null)
+/**
+ * Gate severity of this finding after `rules` and `overrides[].rules`
+ * resolve for its path. CI formats read it for the annotation, SARIF
+ * and CodeClimate level. Absent in output from older versions. Not
+ * part of the finding identity, baseline keys or fingerprints.
+ */
+effective_severity?: (EffectiveSeverity | null)
+}
+/**
+ * Wire-shape envelope for an [`UnusedLoadDataKey`] finding. There is no safe
+ * auto-fix: a `load()` fetch can have side effects, so deleting the key is a
+ * human call. Actions are manual remediation guidance plus a line-level
+ * suppress.
+ */
+export interface UnusedLoadDataKeyFinding {
+/**
+ * The producer `+page.{ts,server.ts,js,server.js}` file declaring the key.
+ */
+path: string
+/**
+ * The returned-object key name read by no consumer.
+ */
+key_name: string
+/**
+ * 1-based line number of the key in the return object.
+ */
+line: number
+/**
+ * 0-based byte column offset of the key.
+ */
+col: number
+/**
+ * The route directory relative to the project root (`src/routes/blog`), for
+ * agent remediation and per-route trend aggregation. `None` when not
+ * determinable.
+ */
+route_dir?: (string | null)
+/**
+ * Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
+ * `~<k>` suffix when several findings of one type share an identity.
+ * Line and column are not inputs, so the id survives line shifts,
+ * reformats and reorders. A rename of the file or the symbol gives a
+ * new id. Absent in output from older versions.
+ */
+finding_id?: (string | null)
+/**
+ * Suggested next steps. Always emitted (possibly empty for
+ * forward-compat).
+ */
+actions: IssueAction[]
+/**
+ * Set by the audit pass when this finding is introduced relative to
+ * the merge-base.
+ */
+introduced?: (AuditIntroduced | null)
+/**
+ * Gate severity of this finding after `rules` and `overrides[].rules`
+ * resolve for its path. CI formats read it for the annotation, SARIF
+ * and CodeClimate level. Absent in output from older versions. Not
+ * part of the finding identity, baseline keys or fingerprints.
+ */
+effective_severity?: (EffectiveSeverity | null)
+}
+/**
+ * Wire-shape envelope for an [`UnusedComponentInput`] finding. There is no safe
+ * auto-fix: removing a declared input is judgement-bearing (the input may be
+ * part of a deliberately-stable public component API). The only action is a
+ * line-level suppress at the input declaration.
+ */
+export interface UnusedComponentInputFinding {
+/**
+ * The Angular component/directive `.ts` file declaring the unused input.
+ */
+path: string
+/**
+ * The component name (the `.ts` file stem).
+ */
+component_name: string
+/**
+ * The declared input name that is never read.
+ */
+input_name: string
+/**
+ * 1-based line number of the input declaration.
+ */
+line: number
+/**
+ * 0-based byte column offset of the input declaration.
+ */
+col: number
+/**
+ * Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
+ * `~<k>` suffix when several findings of one type share an identity.
+ * Line and column are not inputs, so the id survives line shifts,
+ * reformats and reorders. A rename of the file or the symbol gives a
+ * new id. Absent in output from older versions.
+ */
+finding_id?: (string | null)
+/**
+ * Suggested next steps. Always emitted (possibly empty for
+ * forward-compat).
+ */
+actions: IssueAction[]
+/**
+ * Set by the audit pass when this finding is introduced relative to
+ * the merge-base.
+ */
+introduced?: (AuditIntroduced | null)
+/**
+ * Gate severity of this finding after `rules` and `overrides[].rules`
+ * resolve for its path. CI formats read it for the annotation, SARIF
+ * and CodeClimate level. Absent in output from older versions. Not
+ * part of the finding identity, baseline keys or fingerprints.
+ */
+effective_severity?: (EffectiveSeverity | null)
+}
+/**
+ * Wire-shape envelope for an [`UnusedComponentOutput`] finding. There is no safe
+ * auto-fix: removing a declared output is judgement-bearing (the event may be
+ * part of a deliberately-stable public component API). The only action is a
+ * line-level suppress at the output declaration.
+ */
+export interface UnusedComponentOutputFinding {
+/**
+ * The Angular component/directive `.ts` file declaring the unused output.
+ */
+path: string
+/**
+ * The component name (the `.ts` file stem).
+ */
+component_name: string
+/**
+ * The declared output name that is never emitted.
+ */
+output_name: string
+/**
+ * 1-based line number of the output declaration.
+ */
+line: number
+/**
+ * 0-based byte column offset of the output declaration.
+ */
+col: number
+/**
+ * Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
+ * `~<k>` suffix when several findings of one type share an identity.
+ * Line and column are not inputs, so the id survives line shifts,
+ * reformats and reorders. A rename of the file or the symbol gives a
+ * new id. Absent in output from older versions.
+ */
+finding_id?: (string | null)
+/**
+ * Suggested next steps. Always emitted (possibly empty for
+ * forward-compat).
+ */
+actions: IssueAction[]
+/**
+ * Set by the audit pass when this finding is introduced relative to
+ * the merge-base.
+ */
+introduced?: (AuditIntroduced | null)
+/**
+ * Gate severity of this finding after `rules` and `overrides[].rules`
+ * resolve for its path. CI formats read it for the annotation, SARIF
+ * and CodeClimate level. Absent in output from older versions. Not
+ * part of the finding identity, baseline keys or fingerprints.
+ */
+effective_severity?: (EffectiveSeverity | null)
+}
+/**
+ * Wire-shape envelope for an [`UnusedSvelteEvent`] finding. There is no safe
+ * auto-fix: removing a dispatched event is judgement-bearing (the event may be
+ * part of a deliberately-stable public component API, or a listener may be
+ * added later). Actions are manual remediation guidance plus a line-level
+ * suppress at the `dispatch` call.
+ */
+export interface UnusedSvelteEventFinding {
+/**
+ * The `.svelte` component dispatching the unlistened event.
+ */
+path: string
+/**
+ * The component name (the `.svelte` file stem).
+ */
+component_name: string
+/**
+ * The dispatched event name that is listened to nowhere.
+ */
+event_name: string
+/**
+ * 1-based line number of the `dispatch('<name>')` call.
+ */
+line: number
+/**
+ * 0-based byte column offset of the `dispatch('<name>')` call.
+ */
+col: number
+/**
+ * Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
+ * `~<k>` suffix when several findings of one type share an identity.
+ * Line and column are not inputs, so the id survives line shifts,
+ * reformats and reorders. A rename of the file or the symbol gives a
+ * new id. Absent in output from older versions.
+ */
+finding_id?: (string | null)
+/**
+ * Suggested next steps. Always emitted (possibly empty for
+ * forward-compat).
+ */
+actions: IssueAction[]
+/**
+ * Set by the audit pass when this finding is introduced relative to
+ * the merge-base.
+ */
+introduced?: (AuditIntroduced | null)
+/**
+ * Gate severity of this finding after `rules` and `overrides[].rules`
+ * resolve for its path. CI formats read it for the annotation, SARIF
+ * and CodeClimate level. Absent in output from older versions. Not
+ * part of the finding identity, baseline keys or fingerprints.
+ */
+effective_severity?: (EffectiveSeverity | null)
+}
+/**
+ * Wire-shape envelope for a [`PropDrillingChain`] finding. There is no safe
+ * auto-fix: collapsing a drilling chain (colocate the consumer, lift to a
+ * context, or compose the component) is a design decision. The only action is a
+ * line-level suppress at the source hop's prop declaration. The rule defaults
+ * to `off` (opt-in health signal), so this finding is dormant by default.
+ */
+export interface PropDrillingChainFinding {
+/**
+ * The drilled prop name as declared at the chain source.
+ */
+prop: string
+/**
+ * The chain depth = the number of components the prop is forwarded through
+ * (source + intermediates + consumer = `hops.len()`). Always `>= N`.
+ */
+depth: number
+/**
+ * The ordered hop trail from source to consumer. The first hop owns the
+ * prop, the middle hops are pass-throughs, the last hop consumes it. The
+ * finding anchor is the first hop (`path` / `line` for suppression + CI).
+ */
+hops: PropDrillHop[]
+/**
+ * Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
+ * `~<k>` suffix when several findings of one type share an identity.
+ * Line and column are not inputs, so the id survives line shifts,
+ * reformats and reorders. A rename of the file or the symbol gives a
+ * new id. Absent in output from older versions.
+ */
+finding_id?: (string | null)
+/**
+ * Suggested next steps. Always emitted (possibly empty for
+ * forward-compat).
+ */
+actions: IssueAction[]
+/**
+ * Set by the audit pass when this finding is introduced relative to
+ * the merge-base.
+ */
+introduced?: (AuditIntroduced | null)
+/**
+ * Rule severity after resolving overrides for the source hop. An explicit
+ * `error` enforces the chain; `warn` stays advisory under strict flags.
+ * Saved reports use this value for CI levels. Absent in older output.
+ * Not part of finding identity, baseline keys or fingerprints.
+ */
+effective_severity?: (EffectiveSeverity | null)
+}
+/**
+ * Wire-shape envelope for a [`ThinWrapper`] finding. There is no safe
+ * auto-fix: inlining a thin wrapper at its call sites (or deleting it) is a
+ * design decision. The only action is a line-level suppress at the wrapper's
+ * definition. The rule defaults to `off` (opt-in health signal), so this
+ * finding is dormant by default.
+ */
+export interface ThinWrapperFinding {
+/**
+ * The file containing the wrapper component.
+ */
+file: string
+/**
+ * 1-based line of the wrapper component definition (the finding anchor for
+ * jump-to-source and line-level suppression).
+ */
+line: number
+/**
+ * The wrapper component name.
+ */
+component: string
+/**
+ * The single child component the wrapper forwards its props to (as written
+ * at the render site).
+ */
+child_component: string
+/**
+ * Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
+ * `~<k>` suffix when several findings of one type share an identity.
+ * Line and column are not inputs, so the id survives line shifts,
+ * reformats and reorders. A rename of the file or the symbol gives a
+ * new id. Absent in output from older versions.
+ */
+finding_id?: (string | null)
+/**
+ * Suggested next steps. Always emitted (possibly empty for
+ * forward-compat).
+ */
+actions: IssueAction[]
+/**
+ * Set by the audit pass when this finding is introduced relative to
+ * the merge-base.
+ */
+introduced?: (AuditIntroduced | null)
+/**
+ * Rule severity of this finding. Explicit errors enforce analysis gates;
+ * warnings stay advisory, including under strict flags. Saved reports
+ * retain this value for CI levels without the original config. Absent
+ * in output from older versions. Not part of finding identity, baseline
+ * keys or fingerprints.
+ */
+effective_severity?: (EffectiveSeverity | null)
+}
+/**
+ * Wire-shape envelope for a [`DuplicatePropShape`] finding. There is no safe
+ * auto-fix: extracting a shared `Props` type or a base component for a group of
+ * same-shaped components is a design decision. The actions are manual guidance
+ * (extract the shared shape) plus a line-level suppress at the component
+ * definition and a file-level suppress escape hatch (mirroring the
+ * route-collision multi-file model). The rule defaults to `off` (opt-in health
+ * signal), so this finding is dormant by default.
+ */
+export interface DuplicatePropShapeFinding {
+/**
+ * The file containing this component.
+ */
+file: string
+/**
+ * 1-based line of this component definition (the finding anchor for
+ * jump-to-source and line-level suppression).
+ */
+line: number
+/**
+ * This component name.
+ */
+component: string
+/**
+ * The shared significant prop-name set (sorted, denylist-stripped). The
+ * unit being grouped; identical across every member of the group.
+ */
+shape: string[]
+/**
+ * The total number of components in this group (this one plus every
+ * sibling).
+ */
+group_size: number
+/**
+ * The other components sharing this exact prop shape (path-sorted). A
+ * file-level-suppressed member drops from its own finding but still appears
+ * here, because the group is real regardless of suppression.
+ */
+sharing_components: DuplicatePropShapeMember[]
+/**
+ * Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
+ * `~<k>` suffix when several findings of one type share an identity.
+ * Line and column are not inputs, so the id survives line shifts,
+ * reformats and reorders. A rename of the file or the symbol gives a
+ * new id. Absent in output from older versions.
+ */
+finding_id?: (string | null)
+/**
+ * Suggested next steps. Always emitted (possibly empty for
+ * forward-compat).
+ */
+actions: IssueAction[]
+/**
+ * Set by the audit pass when this finding is introduced relative to
+ * the merge-base.
+ */
+introduced?: (AuditIntroduced | null)
+/**
+ * Rule severity of this finding. Explicit errors enforce analysis gates;
+ * warnings stay advisory, including under strict flags. Saved reports
+ * retain this value for CI levels without the original config. Absent
+ * in output from older versions. Not part of finding identity, baseline
+ * keys or fingerprints.
+ */
+effective_severity?: (EffectiveSeverity | null)
+}
+/**
+ * One advisory styling finding: the graduation of a descriptive css candidate
+ * into a first-class, severity-aware, suppressible finding surfaced in
+ * `fallow audit`. The styling domain's OWN finding type (not borrowed into the
+ * dead-code `AnalysisResults`, and not glued in the CLI). `code` is the kebab
+ * IssueKind code (e.g. `css-token-drift`), so severity / inline suppression /
+ * SARIF / MCP all resolve via the shared `issue_meta` contract through
+ * `IssueKind::parse(code)`. One `Vec<StylingFinding>` carries every styling
+ * family; the `code` discriminates.
+ */
+export interface StylingFinding {
+/**
+ * The kebab IssueKind code, e.g. `css-token-drift`.
+ */
+code: string
+/**
+ * The specific sub-kind within the family, e.g. `tailwind-arbitrary-value`.
+ */
+sub_kind: string
+/**
+ * Workspace-relative path of the finding.
+ */
+path: string
+/**
+ * 1-based line of the finding.
+ */
+line: number
+/**
+ * The offending literal value, e.g. `w-[13px]`.
+ */
+value: string
+effective_severity: StylingFindingSeverity
+/**
+ * Optional static lower-bound blast radius. For a dead design token this is
+ * `0`; for other styling findings it is omitted.
+ */
+blast_radius?: (number | null)
+/**
+ * Confidence hint for agents and review UIs. Structural findings are high,
+ * reachability findings are low because dynamic consumers may exist.
+ */
+confidence?: (StylingFindingConfidence | null)
+/**
+ * Suggested handling posture for agents. This is advisory data, fallow
+ * still never applies styling changes automatically.
+ */
+agent_disposition?: (StylingAgentDisposition | null)
+/**
+ * Concrete reuse target for token-drift findings, when one can be resolved.
+ */
+nearest_token?: (NearestStylingToken | null)
+/**
+ * One concise machine-readable edit hint for agent consumers.
+ */
+fix_hint?: (string | null)
+/**
+ * Suggested next steps (verify / suppress; never an auto-fix).
+ */
+actions: CssCandidateAction[]
+/**
+ * Audit-mode flag indicating whether the finding is new versus the base snapshot.
+ */
+introduced?: (boolean | null)
+}
+/**
+ * Wire-shape envelope for a [`DevDependencyInProduction`] finding. Carries a
+ * `move-to-prod` primary (the promote-side mirror of
+ * [`TestOnlyDependencyFinding`]'s `move-to-dev`) plus the standard
+ * `ignoreDependencies` config suppress.
+ */
+export interface DevDependencyInProductionFinding {
+/**
+ * devDependency imported at runtime from production code, consider moving
+ * to dependencies.
+ */
+package_name: string
+/**
+ * Path to the package.json where the dependency is listed.
+ */
+path: string
+/**
+ * 1-based line number of the dependency entry in package.json.
+ */
+line: number
+/**
+ * Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
+ * `~<k>` suffix when several findings of one type share an identity.
+ * Line and column are not inputs, so the id survives line shifts,
+ * reformats and reorders. A rename of the file or the symbol gives a
+ * new id. Absent in output from older versions.
+ */
+finding_id?: (string | null)
+/**
+ * Suggested next steps. Always emitted (possibly empty for
+ * forward-compat).
+ */
+actions: IssueAction[]
+/**
+ * Set by the audit pass when this finding is introduced relative to
+ * the merge-base.
+ */
+introduced?: (AuditIntroduced | null)
+/**
+ * Gate severity of this finding after `rules` and `overrides[].rules`
+ * resolve for its path. CI formats read it for the annotation, SARIF
+ * and CodeClimate level. Absent in output from older versions. Not
+ * part of the finding identity, baseline keys or fingerprints.
+ */
+effective_severity?: (EffectiveSeverity | null)
+}
+/**
+ * Wire-shape envelope for a [`DeprecatedExportInUse`] finding. Carries a
+ * manual `migrate-deprecated-export` primary action plus a `suppress-line`
+ * secondary. Never auto-fixable: fallow does not rewrite consumers.
+ */
+export interface DeprecatedExportInUseFinding {
+/**
+ * File that declares the deprecated export.
+ */
+path: string
+/**
+ * Name of the deprecated export.
+ */
+export_name: string
+/**
+ * Whether this is a type-only export.
+ */
+is_type_only: boolean
+/**
+ * 1-based line number of the export.
+ */
+line: number
+/**
+ * 0-based byte column offset of the export.
+ */
+col: number
+/**
+ * Byte offset of the export in the source file.
+ */
+span_start: number
+/**
+ * Plain-text message of the `@deprecated` tag, capped at
+ * [`DEPRECATED_REASON_MAX_CHARS`] characters. Absent when the tag
+ * carries no text.
+ */
+deprecated_reason?: (string | null)
+/**
+ * Exact number of distinct consumers: reference sites in reachable
+ * files, one per path, line, column and kind. `consumers` holds the
+ * first [`DEPRECATED_CONSUMER_SAMPLE_CAP`] of them, so the sample is
+ * complete when this count is at most the cap.
+ */
+consumer_count: number
+/**
+ * Consumer sample sorted by path, line, column and kind, capped at
+ * [`DEPRECATED_CONSUMER_SAMPLE_CAP`] entries.
+ */
+consumers: DeprecatedExportConsumer[]
+/**
+ * True when the export is part of the public API: it lives in an entry
+ * point, or a re-export chain reaches an entry point. External consumers
+ * are not visible, so the finding makes no removal claim.
+ */
+public_api: boolean
+/**
+ * Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
+ * `~<k>` suffix when several findings of one type share an identity.
+ * Line and column are not inputs, so the id survives line shifts,
+ * reformats and reorders. A rename of the file or the symbol gives a
+ * new id. Absent in output from older versions.
+ */
+finding_id?: (string | null)
+/**
+ * Suggested next steps. Always emitted (possibly empty for
+ * forward-compat).
+ */
+actions: IssueAction[]
+/**
+ * Set by the audit pass when this finding is introduced relative to
+ * the merge-base.
+ */
+introduced?: (AuditIntroduced | null)
+/**
+ * Gate severity of this finding after `rules` and `overrides[].rules`
+ * resolve for its path. CI formats read it for the annotation, SARIF
+ * and CodeClimate level. Absent in output from older versions. Not
+ * part of the finding identity, baseline keys or fingerprints.
+ */
+effective_severity?: (EffectiveSeverity | null)
+}
+/**
+ * Wire-shape envelope for a [`PackageCycle`] finding. Mirrors
+ * [`CircularDependencyFinding`]: flattens the bare finding and carries a
+ * typed `actions` array (`refactor-cycle` primary plus `suppress-line`
+ * secondary).
+ */
+export interface PackageCycleFinding {
+/**
+ * Workspace package labels in cycle order. The first entry is the
+ * lexicographically smallest label; the last entry imports the first.
+ * A label is the package name. When two or more workspace packages
+ * share a name, the label is `name (root)` with the project-relative
+ * package root, so that each label names one package.
+ */
+packages: string[]
+/**
+ * Package root directories in cycle order: `package_roots[i]` is the
+ * root of `packages[i]`.
+ */
+package_roots: string[]
+/**
+ * Number of packages in the cycle.
+ */
+length: number
+/**
+ * One example import per hop, in cycle order: `edges[i]` goes from
+ * `packages[i]` to `packages[(i + 1) % length]`.
+ */
+edges: PackageCycleEdge[]
+/**
+ * True when the group of packages that holds this cycle has more
+ * cycles than fallow lists. The listing stops at 20 cycles per group,
+ * or earlier on a very dense package graph. Break a listed cycle and
+ * run again to see the rest.
+ */
+group_truncated: boolean
+/**
+ * Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
+ * `~<k>` suffix when several findings of one type share an identity.
+ * Line and column are not inputs, so the id survives line shifts,
+ * reformats and reorders. A rename of the file or the symbol gives a
+ * new id. Absent in output from older versions.
+ */
+finding_id?: (string | null)
+/**
+ * Suggested next steps. Always emitted (possibly empty for
+ * forward-compat).
+ */
+actions: IssueAction[]
+/**
+ * Set by the audit pass when this finding is introduced relative to
+ * the merge-base.
+ */
+introduced?: (AuditIntroduced | null)
+/**
+ * Gate severity of this finding after `rules` and `overrides[].rules`
+ * resolve for its path. CI formats read it for the annotation, SARIF
+ * and CodeClimate level. Absent in output from older versions. Not
+ * part of the finding identity, baseline keys or fingerprints.
+ */
+effective_severity?: (EffectiveSeverity | null)
+}
+/**
+ * Wire-shape envelope for an [`AbsentComponentProp`] finding. There is no safe
+ * auto-fix: removing a declared prop is judgement-bearing (the prop may be part
+ * of a deliberately-stable public component API). Actions are manual
+ * remediation guidance plus a line-level suppress at the prop declaration.
+ */
+export interface AbsentComponentPropFinding {
+/**
+ * Source path of the input declaration.
+ */
+path: string
+/**
+ * Semantic declaration name, or SFC filename stem.
+ */
+component_name: string
+/**
+ * Public framework token.
+ */
+framework: string
+/**
+ * Public optional input name.
+ */
+prop_name: string
+/**
+ * 1-based declaration line.
+ */
+line: number
+/**
+ * 0-based declaration byte column.
+ */
+col: number
+/**
+ * Whether omission has a declared default.
+ */
+has_default: boolean
+/**
+ * Every inspected reachable caller, deterministically ordered.
+ */
+inspected_call_sites: ComponentPropCallSite[]
+/**
+ * Manual-review meaning and limits of static evidence.
+ */
+explanation: string
+/**
+ * Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
+ * `~<k>` suffix when several findings of one type share an identity.
+ * Line and column are not inputs, so the id survives line shifts,
+ * reformats and reorders. A rename of the file or the symbol gives a
+ * new id. Absent in output from older versions.
+ */
+finding_id?: (string | null)
+/**
+ * Suggested next steps. Always emitted (possibly empty for
+ * forward-compat).
+ */
+actions: IssueAction[]
+/**
+ * Set by the audit pass when this finding is introduced relative to
+ * the merge-base.
+ */
+introduced?: (AuditIntroduced | null)
+/**
+ * Gate severity of this finding after `rules` and `overrides[].rules`
+ * resolve for its path. CI formats read it for the annotation, SARIF
+ * and CodeClimate level. Absent in output from older versions. Not
+ * part of the finding identity, baseline keys or fingerprints.
+ */
+effective_severity?: (EffectiveSeverity | null)
+}
+/**
+ * Wire-shape envelope for an [`UnusedEffectLayer`] finding. There is no safe auto-fix: a test or a script outside the project graph can still use the layer. Actions are manual
+ * remediation guidance plus a line-level suppress.
+ */
+export interface UnusedEffectLayerFinding {
+/**
+ * The module that defines the layer.
+ */
+path: string
+/**
+ * `FooLive`, or `FooService.layer` for a static member.
+ */
+name: string
+kind: EffectLayerKind
+/**
+ * 1-based line number of the layer name.
+ */
+line: number
+/**
+ * 0-based byte column offset of the layer name.
+ */
+col: number
+/**
+ * The unused layers that compose this layer, sorted by name.
+ */
+dead_consumers: string[]
+/**
+ * Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
+ * `~<k>` suffix when several findings of one type share an identity.
+ * Line and column are not inputs, so the id survives line shifts,
+ * reformats and reorders. A rename of the file or the symbol gives a
+ * new id. Absent in output from older versions.
+ */
+finding_id?: (string | null)
+/**
+ * Suggested next steps. Always emitted (possibly empty for
+ * forward-compat).
+ */
+actions: IssueAction[]
+/**
+ * Set by the audit pass when this finding is introduced relative to
+ * the merge-base.
+ */
+introduced?: (AuditIntroduced | null)
+/**
+ * Gate severity of this finding after `rules` and `overrides[].rules`
+ * resolve for its path. CI formats read it for the annotation, SARIF
+ * and CodeClimate level. Absent in output from older versions. Not
+ * part of the finding identity, baseline keys or fingerprints.
+ */
+effective_severity?: (EffectiveSeverity | null)
+}
+/**
+ * Wire-shape envelope for an [`UnusedTaggedError`] finding. There is no safe auto-fix: the error can be part of a public API contract. Actions are manual
+ * remediation guidance plus a line-level suppress.
+ */
+export interface UnusedTaggedErrorFinding {
+/**
+ * The module that declares the class.
+ */
+path: string
+/**
+ * The class name.
+ */
+name: string
+/**
+ * The `_tag` value of the class.
+ */
+tag: string
+/**
+ * 1-based line number of the class name.
+ */
+line: number
+/**
+ * 0-based byte column offset of the class name.
+ */
+col: number
+/**
+ * The `catchTag` / `catchTags` handlers that name the tag.
+ */
+catch_sites: EffectCatchSite[]
+/**
+ * Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
+ * `~<k>` suffix when several findings of one type share an identity.
+ * Line and column are not inputs, so the id survives line shifts,
+ * reformats and reorders. A rename of the file or the symbol gives a
+ * new id. Absent in output from older versions.
+ */
+finding_id?: (string | null)
+/**
+ * Suggested next steps. Always emitted (possibly empty for
+ * forward-compat).
+ */
+actions: IssueAction[]
+/**
+ * Set by the audit pass when this finding is introduced relative to
+ * the merge-base.
+ */
+introduced?: (AuditIntroduced | null)
+/**
+ * Gate severity of this finding after `rules` and `overrides[].rules`
+ * resolve for its path. CI formats read it for the annotation, SARIF
+ * and CodeClimate level. Absent in output from older versions. Not
+ * part of the finding identity, baseline keys or fingerprints.
+ */
+effective_severity?: (EffectiveSeverity | null)
+}
+/**
+ * Wire-shape envelope for an [`UnproducedCatchTag`] finding. There is no safe auto-fix: the handler can guard against a future producer. Actions are manual
+ * remediation guidance plus a line-level suppress.
+ */
+export interface UnproducedCatchTagFinding {
+/**
+ * The module that contains the handler.
+ */
+path: string
+/**
+ * The handled tag.
+ */
+tag: string
+/**
+ * 1-based line number of the handled tag.
+ */
+line: number
+/**
+ * 0-based byte column offset of the handled tag.
+ */
+col: number
+/**
+ * The project classes that declare the tag, sorted by name.
+ */
+candidate_classes: string[]
+/**
+ * Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
+ * `~<k>` suffix when several findings of one type share an identity.
+ * Line and column are not inputs, so the id survives line shifts,
+ * reformats and reorders. A rename of the file or the symbol gives a
+ * new id. Absent in output from older versions.
+ */
+finding_id?: (string | null)
+/**
+ * Suggested next steps. Always emitted (possibly empty for
+ * forward-compat).
+ */
+actions: IssueAction[]
+/**
+ * Set by the audit pass when this finding is introduced relative to
+ * the merge-base.
+ */
+introduced?: (AuditIntroduced | null)
+/**
+ * Gate severity of this finding after `rules` and `overrides[].rules`
+ * resolve for its path. CI formats read it for the annotation, SARIF
+ * and CodeClimate level. Absent in output from older versions. Not
+ * part of the finding identity, baseline keys or fingerprints.
+ */
+effective_severity?: (EffectiveSeverity | null)
+}
+/**
+ * Wire-shape envelope for a [`DuplicateExportAlias`] finding. There is no
+ * safe auto-fix: a consumer outside the project can import any of the
+ * names. Actions are manual remediation guidance plus a line-level
+ * suppress.
+ */
+export interface DuplicateExportAliasFinding {
+/**
+ * The module that exports the binding.
+ */
+path: string
+/**
+ * The local name of the binding. For a re-export, the name that the
+ * source module exports.
+ */
+local_name: string
+/**
+ * The export names of the binding, in source order.
+ */
+export_names: string[]
+/**
+ * 1-based line number of the first export of the binding.
+ */
+line: number
+/**
+ * 0-based byte column offset of the first export of the binding.
+ */
+col: number
+/**
+ * One location for each export name, in source order.
+ */
+locations: DuplicateExportAliasLocation[]
+/**
+ * Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
+ * `~<k>` suffix when several findings of one type share an identity.
+ * Line and column are not inputs, so the id survives line shifts,
+ * reformats and reorders. A rename of the file or the binding gives a
+ * new id. Absent in output from older versions.
+ */
+finding_id?: (string | null)
+/**
+ * Suggested next steps. Always emitted (possibly empty for
+ * forward-compat).
+ */
+actions: IssueAction[]
+/**
+ * Set by the audit pass when this finding is introduced relative to
+ * the merge-base.
+ */
+introduced?: (AuditIntroduced | null)
+/**
+ * Gate severity of this finding after `rules` and `overrides[].rules`
+ * resolve for its path. CI formats read it for the annotation, SARIF
+ * and CodeClimate level. Absent in output from older versions. Not
+ * part of the finding identity, baseline keys or fingerprints.
+ */
+effective_severity?: (EffectiveSeverity | null)
+}
+/**
+ * Wire-shape envelope for an [`UnlistedBinary`] finding. Carries an
+ * `install-dependency` primary (non-auto-fixable) plus an `ignoreBinaries`
+ * config suppress.
+ */
+export interface UnlistedBinaryFinding {
+/**
+ * The binary name as the command runs it (for example `ffmpeg`).
+ */
+binary_name: string
+/**
+ * The sites that run this binary.
+ */
+used_in: BinaryUseSite[]
+/**
+ * Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
+ * `~<k>` suffix when several findings of one type share an identity.
+ * Line and column are not inputs, so the id survives line shifts,
+ * reformats and reorders. Absent in output from older versions.
+ */
+finding_id?: (string | null)
+/**
+ * Suggested next steps. Always emitted (possibly empty for
+ * forward-compat).
+ */
+actions: IssueAction[]
+/**
+ * Set by the audit pass when this finding is introduced relative to
+ * the merge-base.
+ */
+introduced?: (AuditIntroduced | null)
+/**
+ * Gate severity of this finding after `rules` and `overrides[].rules`
+ * resolve for its path. CI formats read it for the annotation, SARIF
+ * and CodeClimate level. Absent in output from older versions. Not
+ * part of the finding identity, baseline keys or fingerprints.
+ */
+effective_severity?: (EffectiveSeverity | null)
+}
+/**
+ * Wire-shape envelope for an [`UnusedMember`] finding consumed under the
+ * `unused_namespace_members` key (an exported member of an exported
+ * TypeScript namespace that no code reads). `member_name` is the dotted path
+ * from the exported namespace, for example `Inner.x`. Emits only a
+ * line-level suppress action: a member can be a multi-line function, class
+ * or nested namespace, so there is no safe one-line auto-fix.
+ */
+export interface UnusedNamespaceMemberFinding {
+/**
+ * File containing the unused member.
+ */
+path: string
+/**
+ * Name of the parent enum, class, store, or exported namespace.
+ */
+parent_name: string
+/**
+ * Name of the unused member. A member of a nested namespace has the dotted
+ * path from the exported namespace (`Inner.x`).
+ */
+member_name: string
+kind: MemberKind
+/**
+ * 1-based line number.
+ */
+line: number
+/**
+ * 0-based byte column offset.
+ */
+col: number
+/**
+ * Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
+ * `~<k>` suffix when several findings of one type share an identity.
+ * Line and column are not inputs, so the id survives line shifts,
+ * reformats and reorders. A rename of the file or the symbol gives a
+ * new id. Absent in output from older versions.
+ */
+finding_id?: (string | null)
+/**
+ * Suggested next steps. Always emitted (possibly empty for
+ * forward-compat).
+ */
+actions: IssueAction[]
+/**
+ * Set by the audit pass when this finding is introduced relative to
+ * the merge-base.
+ */
+introduced?: (AuditIntroduced | null)
+/**
+ * Gate severity of this finding after `rules` and `overrides[].rules`
+ * resolve for its path. CI formats read it for the annotation, SARIF
+ * and CodeClimate level. Absent in output from older versions. Not
+ * part of the finding identity, baseline keys or fingerprints.
+ */
+effective_severity?: (EffectiveSeverity | null)
+/**
+ * Advisory caveats on the verdict behind this finding. A namespace
+ * member takes the member rule unchanged: any module this run analyzed
+ * incompletely can hold the access that credits it. Sorted,
+ * deduplicated, and omitted from the wire when empty. This is disclosure
+ * only, because a namespace member offers no mutation.
+ */
+reachability_caveats?: ReachabilityCaveat[]
+}
+/**
+ * Wire-shape envelope for a [`ConstantParameter`] finding. No action is
+ * auto-fixable: a change of the function and each call is a refactor that
+ * needs the tests, and a default that differs from the constant can change
+ * behavior.
+ */
+export interface ConstantParameterFinding {
+/**
+ * Source path of the function.
+ */
+path: string
+/**
+ * The module-scope binding name of the function. For a method of an
+ * exported class, which only type-aware mode reports, `Class.method`.
+ */
+function_name: string
+/**
+ * The parameter name. For an option key, the local binding of the key
+ * in the object pattern: `abort` for `{ signal: abort }`.
+ */
+parameter_name: string
+/**
+ * 0-based index of the parameter. A TypeScript `this` parameter does
+ * not count.
+ */
+parameter_index: number
+/**
+ * The property key, when the finding is about one key of an
+ * object-pattern parameter: `retries` in `{ retries = 3 }`. Absent for
+ * a plain parameter.
+ */
+option_key?: (string | null)
+/**
+ * 1-based line of the parameter, or of the key binding.
+ */
+line: number
+/**
+ * 0-based byte column of the parameter, or of the key binding.
+ */
+col: number
+reason: ConstantParameterReason
+/**
+ * The evidence that the finding needs beyond the syntactic call facts.
+ * Absent for a finding that the call facts prove alone.
+ */
+evidence?: (ConstantParameterEvidence | null)
+/**
+ * The value that each call passes. Present if and only if `reason` is
+ * `identical-argument`.
+ */
+value?: (ConstantParameterValue | null)
+/**
+ * `true` when the parameter has the TypeScript `?` marker.
+ */
+optional: boolean
+/**
+ * `true` when the parameter, or the option key, has a default value.
+ */
+has_default: boolean
+/**
+ * The count of conditional tests in the function whose test is the
+ * parameter, `!parameter` or `!!parameter`: the test of an `if`, a
+ * `?:`, a `while`, a `do` or a `for`. Nested functions count. A
+ * comparison such as `parameter === true` and an operand of `&&` or
+ * `||` do not count.
+ */
+condition_reads: number
+/**
+ * The count of calls that the rule read for this parameter. A
+ * recursive call that passes the parameter on unchanged does not count.
+ */
+call_site_count: number
+/**
+ * The first calls in source order, at most 20. The list is never longer
+ * than `call_site_count`.
+ */
+inspected_call_sites: ConstantParameterCallSite[]
+/**
+ * What the finding means and what static analysis does not prove.
+ */
+explanation: string
+/**
+ * Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
+ * `~<k>` suffix when several findings of one type share an identity.
+ * Line and column are not inputs, so the id survives line shifts,
+ * reformats and reorders. A rename of the file, the function or the
+ * parameter gives a new id. Absent in output from older versions.
+ */
+finding_id?: (string | null)
+/**
+ * Suggested next steps. Always emitted.
+ */
+actions: IssueAction[]
+/**
+ * Set by the audit pass when this finding is introduced relative to
+ * the merge-base.
+ */
+introduced?: (AuditIntroduced | null)
+/**
+ * Gate severity of this finding after `rules` and `overrides[].rules`
+ * resolve for its path. Not part of the finding identity, baseline keys
+ * or fingerprints.
+ */
+effective_severity?: (EffectiveSeverity | null)
+}
+/**
+ * Wire-shape envelope for an [`UnusedMember`] finding consumed under the
+ * `unused_protected_class_members` key (a `protected` class method or
+ * property that neither its class nor a subclass reads). Emits only a
+ * line-level suppress action: a subclass outside the project can read the
+ * member, so removal is a decision for the user.
+ */
+export interface UnusedProtectedClassMemberFinding {
+/**
+ * File containing the unused member.
+ */
+path: string
+/**
+ * Name of the parent enum, class, store, or exported namespace.
+ */
+parent_name: string
+/**
+ * Name of the unused member. A member of a nested namespace has the dotted
+ * path from the exported namespace (`Inner.x`).
+ */
+member_name: string
+kind: MemberKind
+/**
+ * 1-based line number.
+ */
+line: number
+/**
+ * 0-based byte column offset.
+ */
+col: number
+/**
+ * Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
+ * `~<k>` suffix when several findings of one type share an identity.
+ * Line and column are not inputs, so the id survives line shifts,
+ * reformats and reorders. A rename of the file or the symbol gives a
+ * new id. Absent in output from older versions.
+ */
+finding_id?: (string | null)
+/**
+ * Suggested next steps. Always emitted (possibly empty for
+ * forward-compat).
+ */
+actions: IssueAction[]
+/**
+ * Set by the audit pass when this finding is introduced relative to
+ * the merge-base.
+ */
+introduced?: (AuditIntroduced | null)
+/**
+ * Gate severity of this finding after `rules` and `overrides[].rules`
+ * resolve for its path. CI formats read it for the annotation, SARIF
+ * and CodeClimate level. Absent in output from older versions. Not
+ * part of the finding identity, baseline keys or fingerprints.
+ */
+effective_severity?: (EffectiveSeverity | null)
+/**
+ * Advisory caveats on the verdict behind this finding. A protected
+ * member takes the member rule unchanged: any module this run analyzed
+ * incompletely can hold the access that credits it. Sorted,
+ * deduplicated, and omitted from the wire when empty. This is disclosure
+ * only, because a protected member offers no mutation.
+ */
+reachability_caveats?: ReachabilityCaveat[]
+}
+/**
+ * Wire-shape envelope for a [`NamespaceEscape`] finding consumed under the
+ * `namespace_escapes` key. Emits only a line-level suppress action: the fix
+ * is to read the members by name, which is a code change for the user.
+ */
+export interface NamespaceEscapeFinding {
+/**
+ * The file that declares the binding.
+ */
+path: string
+/**
+ * 1-based line of the import that declares the binding.
+ */
+line: number
+/**
+ * 0-based byte column of the import specifier that declares the
+ * binding: the `*` of `import * as Ns`, or the specifier of a named
+ * import.
+ */
+col: number
+/**
+ * The local name of the binding.
+ */
+local_name: string
+/**
+ * The module whose exports get the full credit.
+ */
+module: string
+/**
+ * The count of exports in `module` and the modules it re-exports from
+ * that would be unused-export or unused-type findings without this credit.
+ */
+hidden_exports: number
+reason: NamespaceEscapeReason
+/**
+ * Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
+ * `~<k>` suffix when several findings of one type share an identity.
+ * Line and column are not inputs, so the id survives line shifts,
+ * reformats and reorders. A rename of the file or the symbol gives a
+ * new id. Absent in output from older versions.
+ */
+finding_id?: (string | null)
+/**
+ * Suggested next steps. Always emitted (possibly empty for
+ * forward-compat).
+ */
+actions: IssueAction[]
+/**
+ * Set by the audit pass when this finding is introduced relative to
+ * the merge-base.
+ */
+introduced?: (AuditIntroduced | null)
+/**
+ * Gate severity of this finding after `rules` and `overrides[].rules`
+ * resolve for its path. CI formats read it for the annotation, SARIF
+ * and CodeClimate level. Absent in output from older versions. Not
+ * part of the finding identity, baseline keys or fingerprints.
+ */
+effective_severity?: (EffectiveSeverity | null)
+}
+/**
+ * Wire-shape envelope for a [`TestOnlyExport`] finding under the
+ * `test_only_exports` key.
+ *
+ * Both fix actions are manual. A removal of the export also breaks the
+ * test-side files that import it, so `fallow fix` never applies one.
+ */
+export interface TestOnlyExportFinding {
+/**
+ * File that declares the export.
+ */
+path: string
+/**
+ * Name of the export.
+ */
+export_name: string
+/**
+ * 1-based line number of the export.
+ */
+line: number
+/**
+ * 0-based byte column offset.
+ */
+col: number
+test_importers: TestImporters
+/**
+ * True when each test-side importer is in the directory of the
+ * declaring file or in a `__tests__` directory directly below it. A
+ * colocated test can use the export on purpose as an internal seam of
+ * the module.
+ */
+colocated_only: boolean
+/**
+ * Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
+ * `~<k>` suffix when several findings of one type share an identity.
+ * Line and column are not inputs, so the id survives line shifts,
+ * reformats and reorders. A rename of the file or the symbol gives a
+ * new id. Absent in output from older versions.
+ */
+finding_id?: (string | null)
+/**
+ * Suggested next steps. Always emitted (possibly empty for
+ * forward-compat).
+ */
+actions: IssueAction[]
+/**
+ * Set by the audit pass when this finding is introduced relative to
+ * the merge-base.
+ */
+introduced?: (AuditIntroduced | null)
+/**
+ * Gate severity of this finding after `rules` and `overrides[].rules`
+ * resolve for its path. CI formats read it for the annotation, SARIF
+ * and CodeClimate level. Absent in output from older versions. Not
+ * part of the finding identity, baseline keys or fingerprints.
+ */
+effective_severity?: (EffectiveSeverity | null)
+}
+/**
+ * Wire-shape envelope for a [`LowSignalTest`] finding under the
+ * `low_signal_tests` key.
+ */
+export interface LowSignalTestFinding {
+/**
+ * Test file that contains the finding.
+ */
+path: string
+/**
+ * 1-based line number of the test call or duplicate row.
+ */
+line: number
+/**
+ * 0-based byte column offset.
+ */
+col: number
+category: LowSignalTestCategory
+/**
+ * Short evidence string describing why the test matched.
+ */
+evidence: string
+/**
+ * Enclosing suite titles from outside in, then the test title.
+ * Non-literal titles are `null`.
+ */
+title_path: (string | null)[]
+/**
+ * `<file>::<suite> > <test>`, the test ID that `fallow mutation`
+ * reports for the test. `<file>` is relative to the project root. A
+ * repeated full name gets a ` (n)` suffix in source order. With more
+ * than one Vitest project, mutation adds a `<project>::` prefix that
+ * this ID does not have. A finding on a `.each` test gives the ID of
+ * its first row. A `duplicate-table-case` finding gives the ID of the
+ * repeated row, and no ID for a row of a `describe.each` table.
+ */
+test_id?: string
+/**
+ * `false` when the ID can differ from the runner ID (apart from the
+ * Vitest project prefix), or when the finding covers more than one
+ * test: a title that the runner formats (an `.each` placeholder such
+ * as `%s` or `$name`, or a template literal, given as source text), a
+ * `.each` test, a test in a `.each` suite, a test in a loop, a branch,
+ * a skipped suite or a function that is not a test or suite callback,
+ * or a ` (n)` number that such a test or a computed title before it
+ * can change.
+ */
+test_id_exact?: boolean
+/**
+ * 1-based row of the `.each` table that repeats an earlier row, as in
+ * `evidence`. Only on `duplicate-table-case`.
+ */
+table_row?: (number | null)
+/**
+ * Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
+ * `~<k>` suffix when several findings of one type share an identity.
+ */
+finding_id?: (string | null)
+/**
+ * Suggested next steps. Always emitted (possibly empty for
+ * forward-compat).
+ */
+actions: IssueAction[]
+/**
+ * Set by the audit pass when this finding is introduced relative to
+ * the merge-base.
+ */
+introduced?: (AuditIntroduced | null)
+/**
+ * Gate severity of this finding after `rules` and `overrides[].rules`
+ * resolve for its path.
+ */
+effective_severity?: (EffectiveSeverity | null)
 }
 
 

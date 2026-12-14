@@ -185,8 +185,8 @@ fn audit_section_texts_give_the_empty_change_set_rule() {
     for envelope in ["AuditOutput", "ReviewBriefWireOutput"] {
         for (section, skipped) in [
             ("dead_code", "dead_code_skipped"),
-            ("duplication", "duplication_skipped"),
-            ("complexity", "complexity_skipped"),
+            ("dupes", "duplication_skipped"),
+            ("health", "complexity_skipped"),
         ] {
             let text = property_description(&document, envelope, section)
                 .split_whitespace()

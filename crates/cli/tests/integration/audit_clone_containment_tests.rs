@@ -8,7 +8,7 @@
     reason = "tests and benches use unwrap and expect to keep fixture setup concise"
 )]
 
-use crate::common::{commit_all, git, parse_json, run_fallow_raw};
+use crate::common::{commit_all, git, parse_analysis, run_fallow_raw};
 use std::fs;
 use std::path::Path;
 use tempfile::TempDir;
@@ -72,7 +72,7 @@ fn audit_after_clone_edit_in(
         "audit should run. stdout: {}\nstderr: {}",
         output.stdout, output.stderr
     );
-    parse_json(&output)
+    parse_analysis(&output)
 }
 
 /// Writes `src/index.js`, which imports each `(name, module)` pair as
@@ -213,7 +213,7 @@ fn audit_renamed_copy_and_rewritten_lines_above_other_copy_is_inherited() {
         "json",
         "--quiet",
     ]);
-    let json = parse_json(&output);
+    let json = parse_analysis(&output);
     assert_all_clone_groups_inherited(&json);
     assert_eq!(json["attribution"]["duplication_inherited"], 1);
 }

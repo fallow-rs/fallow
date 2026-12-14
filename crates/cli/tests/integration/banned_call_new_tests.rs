@@ -8,7 +8,7 @@ use std::path::Path;
 
 use serde_json::Value;
 
-use crate::common::{CommandOutput, commit_all, git, parse_json, run_fallow_in_root};
+use crate::common::{CommandOutput, commit_all, git, parse_analysis, run_fallow_in_root};
 
 const CLOCK_RULE: &str = r#"{ "id": "no-clock", "kind": "banned-call", "callees": ["Date", "Date.now"], "message": "No wall clock." }"#;
 
@@ -48,7 +48,7 @@ fn architecture(root: &Path, args: &[&str]) -> CommandOutput {
 }
 
 fn policy_json(root: &Path) -> Value {
-    parse_json(&architecture(root, &["--policy", "--format", "json"]))
+    parse_analysis(&architecture(root, &["--policy", "--format", "json"]))
 }
 
 /// `(line, matched)` of each policy finding, in report order.
@@ -80,7 +80,7 @@ fn issue_repro_reports_the_new_expression() {
 
     assert_eq!(output.code, 1, "stderr: {}", output.stderr);
     assert_eq!(
-        policy_lines(&parse_json(&output)),
+        policy_lines(&parse_analysis(&output)),
         vec![pair(1, "Date.now"), pair(2, "new Date"), pair(3, "Date")],
     );
 }
@@ -257,7 +257,7 @@ fn one_line_with_both_forms_gives_two_findings_and_one_comment_covers_both() {
 
 /// The fingerprints of the SARIF result on `line`.
 fn sarif_fingerprints(root: &Path, line: u64) -> Value {
-    let json = parse_json(&architecture(root, &["--policy", "--format", "sarif"]));
+    let json = parse_analysis(&architecture(root, &["--policy", "--format", "sarif"]));
     json["runs"][0]["results"]
         .as_array()
         .expect("results")
@@ -269,7 +269,7 @@ fn sarif_fingerprints(root: &Path, line: u64) -> Value {
 
 /// The fingerprint of the CodeClimate entry on `line`.
 fn codeclimate_fingerprint(root: &Path, line: u64) -> Value {
-    let json = parse_json(&architecture(
+    let json = parse_analysis(&architecture(
         root,
         &["--policy", "--format", "codeclimate"],
     ));
@@ -346,7 +346,7 @@ fn saved_baseline_keeps_covering_the_call_and_does_not_cover_the_new_form() {
 
     assert_eq!(output.code, 1, "stderr: {}", output.stderr);
     assert_eq!(
-        policy_lines(&parse_json(&output)),
+        policy_lines(&parse_analysis(&output)),
         vec![pair(1, "new Date")],
         "the baseline entry must cover the call line, not the new line"
     );
@@ -373,7 +373,7 @@ fn audit_attributes_the_call_finding_to_the_base_and_only_new_to_the_head() {
             "--no-cache",
         ],
     );
-    let json = parse_json(&output);
+    let json = parse_analysis(&output);
     let findings = json["dead_code"]["policy_violations"]
         .as_array()
         .unwrap_or_else(|| panic!("no policy_violations: {json}"));
@@ -422,7 +422,7 @@ fn forbidden_call_reports_new_with_a_separate_callee_string() {
     let dir = boundary_project(NEW_ABOVE_CALL);
     let output = architecture(dir.path(), &["--boundaries", "--format", "json"]);
     assert_eq!(output.code, 1, "stderr: {}", output.stderr);
-    let json = parse_json(&output);
+    let json = parse_analysis(&output);
     let found: Vec<(u64, &str, &str)> = json["boundary_call_violations"]
         .as_array()
         .expect("boundary_call_violations")
@@ -453,7 +453,7 @@ fn forbidden_call_finding_id_does_not_move_when_new_appears_above() {
     // finding, so a shared subject string would hide a moved id.
     let id = |source: &str, line: u64| -> String {
         let dir = boundary_project(source);
-        let json = parse_json(&architecture(
+        let json = parse_analysis(&architecture(
             dir.path(),
             &["--boundaries", "--format", "json"],
         ));
@@ -478,7 +478,7 @@ fn rule_pack_test_previews_the_new_finding() {
         dir.path(),
         &["test", "pack.json", "--format", "json"],
     );
-    let json = parse_json(&output);
+    let json = parse_analysis(&output);
     let matched: Vec<&str> = json["findings"]
         .as_array()
         .unwrap_or_else(|| panic!("no findings: {json}"))

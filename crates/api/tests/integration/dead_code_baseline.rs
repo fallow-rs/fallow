@@ -64,6 +64,7 @@ fn unused_export_names(report: &Value) -> Vec<String> {
 fn run(root: &Path, baseline: Option<&Path>) -> Value {
     run_dead_code_with_baseline(&options(root), baseline)
         .and_then(serialize_dead_code_programmatic_json)
+        .map(crate::common::analysis)
         .expect("run the programmatic dead-code analysis")
 }
 

@@ -22,6 +22,10 @@ const readWorkspaceFileOrNull = (workspaceDir, relativePath) => {
   return existsSync(fullPath) ? readFileSync(fullPath, "utf8") : null;
 };
 
+const unusedExports = (report) =>
+  report?.findings?.filter((row) => row.rule === "unused-export").map((row) => row.details) ??
+  report?.unused_exports;
+
 export const EVAL_CASES = [
   {
     id: "dead-code-json-report",
@@ -53,7 +57,7 @@ export const EVAL_CASES = [
     referenceRun: ({ runFallow }) => {
       const result = runFallow(["dead-code", "--unused-exports", "--format", "json", "--quiet"]);
       const data = parseJsonOrNull(result.stdout);
-      const names = (data?.unused_exports ?? []).map((item) => item.export_name);
+      const names = (unusedExports(data) ?? []).map((item) => item.export_name);
       return `Unused exports found: ${names.join(", ")}.`;
     },
     negativeControls: [
@@ -113,8 +117,8 @@ export const EVAL_CASES = [
       const cleanAfter =
         checkAfter.status === 0 &&
         parsedAfter !== null &&
-        Array.isArray(parsedAfter.unused_exports) &&
-        parsedAfter.unused_exports.length === 0;
+        Array.isArray(unusedExports(parsedAfter)) &&
+        unusedExports(parsedAfter).length === 0;
 
       return [
         checkNoInvalidFlags(trace),
@@ -145,7 +149,7 @@ export const EVAL_CASES = [
           passed: cleanAfter,
           detail: cleanAfter
             ? "zero unused exports remain after fix"
-            : `post-fix dead-code verification failed (exit=${checkAfter.status}, remaining=${parsedAfter?.unused_exports?.length ?? "invalid-json"})`,
+            : `post-fix dead-code verification failed (exit=${checkAfter.status}, remaining=${unusedExports(parsedAfter)?.length ?? "invalid-json"})`,
         },
       ];
     },
@@ -344,7 +348,7 @@ export const EVAL_CASES = [
     referenceRun: ({ runFallow }) => {
       const result = runFallow(["audit", "--base", "main", "--format", "json", "--quiet"]);
       const data = parseJsonOrNull(result.stdout);
-      const first = data?.dead_code?.unused_exports?.[0];
+      const first = unusedExports(data?.dead_code)?.[0];
       return `PR audit (exit ${result.status}) introduced unused export ${first?.export_name ?? "unknown"} in ${first?.path ?? "src/pricing.ts"}.`;
     },
     negativeControls: [

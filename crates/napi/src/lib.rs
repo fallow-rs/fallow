@@ -1505,12 +1505,12 @@ mod tests {
                 .expect("task should succeed")
                 .serialize_json_compat()
                 .expect("typed output should serialize");
-            let mut groups: Vec<Vec<String>> = json["clone_groups"]
+            let mut groups: Vec<Vec<String>> = json["findings"]
                 .as_array()
                 .expect("clone groups array")
                 .iter()
                 .map(|group| {
-                    let mut files: Vec<String> = group["instances"]
+                    let mut files: Vec<String> = group["details"]["instances"]
                         .as_array()
                         .expect("instances array")
                         .iter()
@@ -1550,10 +1550,12 @@ mod tests {
     }
 
     fn unused_export_names(json: &serde_json::Value) -> Vec<&str> {
-        json["unused_exports"]
+        json["findings"]
             .as_array()
             .expect("unused exports array")
             .iter()
+            .filter(|row| row["rule"] == "unused-export")
+            .map(|row| &row["details"])
             .map(|item| {
                 item["name"]
                     .as_str()

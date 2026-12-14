@@ -644,7 +644,12 @@ function renderIssueTypesTs(schema) {
   const { issueTypeAliases, issueTypeDefaults, diagnosticCategories } =
     issueRegistryFromCapabilitySchema(schema);
 
+  const resultKeys = Object.fromEntries(
+    schema.issue_types.filter((issue) => issue.result_key).map((issue) => [issue.id, issue.result_key])
+  );
   return `${ISSUE_TYPES_BANNER}
+export const RESULT_KEYS = ${JSON.stringify(resultKeys, null, 2)} as const;
+
 export const ISSUE_TYPE_DEFAULTS = ${JSON.stringify(issueTypeDefaults, null, 2)} as const;
 
 export type IssueTypeKey = keyof typeof ISSUE_TYPE_DEFAULTS;
@@ -834,7 +839,20 @@ async function generateOutputContract(capabilitySchema) {
   flattenRefSiblings(parsed);
   // With the root title stripped, jstt uses the second arg as the name of the
   // top-level union type.
-  const raw_ts = await compile(parsed, "FallowJsonOutput", OPTIONS);
+  // Keep the editor render model available to consumers of the v3 aliases.
+  // Reference the row definitions during generation, then remove the extra
+  // branch from the public root union.
+  const wrappers = Object.keys(parsed.definitions).filter(
+    (name) => parsed.definitions[name + "Details"],
+  );
+  parsed.definitions.EditorRows = {
+    type: "object",
+    properties: Object.fromEntries(wrappers.map((name) => [name, { $ref: "#/definitions/" + name }])),
+  };
+  parsed.oneOf.push({ $ref: "#/definitions/EditorRows" });
+  const raw_ts = (await compile(parsed, "FallowJsonOutput", OPTIONS))
+    .replace(/\s*\|\s*EditorRows\b/, "")
+    .replace(/export interface EditorRows \{[^}]*\}\n?/, "");
   const final = appendRenamedTypeAliases(
     appendDedupedFlattenAliases(
       appendLegacySchemaVersionAlias(stripTrailingWhitespace(raw_ts), parsed),

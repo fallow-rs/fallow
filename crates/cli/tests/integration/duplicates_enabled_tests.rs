@@ -16,7 +16,7 @@ use std::path::Path;
 use serde_json::Value;
 use tempfile::TempDir;
 
-use crate::common::{CommandOutput, parse_json, run_fallow_raw};
+use crate::common::{CommandOutput, parse_analysis, run_fallow_raw};
 
 /// A function body long enough to form a clone group with a second copy.
 fn cloned(name: &str) -> String {
@@ -69,7 +69,7 @@ fn clone_groups(section: &Value) -> usize {
 #[test]
 fn bare_run_reports_duplication_by_default() {
     let tmp = project("{}");
-    let json = parse_json(&run(tmp.path(), &["--quiet"]));
+    let json = parse_analysis(&run(tmp.path(), &["--quiet"]));
 
     assert_eq!(clone_groups(&json["dupes"]), 1, "{json:#}");
 }
@@ -78,7 +78,7 @@ fn bare_run_reports_duplication_by_default() {
 fn bare_run_skips_duplication_with_duplicates_enabled_false() {
     let tmp = project(DISABLED);
     let output = run(tmp.path(), &["--quiet"]);
-    let json = parse_json(&output);
+    let json = parse_analysis(&output);
 
     assert!(json.get("dupes").is_none(), "{json:#}");
     assert!(json.get("check").is_some(), "{json:#}");
@@ -89,10 +89,10 @@ fn bare_run_skips_duplication_with_duplicates_enabled_false() {
 fn an_explicit_selection_runs_duplication_with_duplicates_enabled_false() {
     let tmp = project(DISABLED);
 
-    let only = parse_json(&run(tmp.path(), &["--only", "dupes", "--quiet"]));
+    let only = parse_analysis(&run(tmp.path(), &["--only", "dupes", "--quiet"]));
     assert_eq!(clone_groups(&only["dupes"]), 1, "{only:#}");
 
-    let command = parse_json(&run(tmp.path(), &["dupes", "--quiet"]));
+    let command = parse_analysis(&run(tmp.path(), &["dupes", "--quiet"]));
     assert_eq!(clone_groups(&command), 1, "{command:#}");
 }
 
@@ -115,7 +115,7 @@ fn a_selection_that_leaves_only_disabled_duplication_is_an_error() {
 fn bare_run_ignores_the_audit_dupes_key() {
     let tmp = project(r#"{"audit": {"dupes": false}}"#);
     let output = run(tmp.path(), &["--skip", "dead-code,health", "--quiet"]);
-    let json = parse_json(&output);
+    let json = parse_analysis(&output);
 
     assert_eq!(clone_groups(&json["dupes"]), 1, "{json:#}");
 }
@@ -130,7 +130,7 @@ fn bare_run_names_a_dupes_baseline_that_has_no_effect() {
     );
 
     assert!(output.code == 0 || output.code == 1, "{}", output.stdout);
-    let json = parse_json(&output);
+    let json = parse_analysis(&output);
     let inert = json["workspace_diagnostics"]
         .as_array()
         .into_iter()
@@ -143,7 +143,7 @@ fn bare_run_names_a_dupes_baseline_that_has_no_effect() {
 #[test]
 fn health_score_measures_duplication_by_default() {
     let tmp = project("{}");
-    let json = parse_json(&run(tmp.path(), &["health", "--score", "--quiet"]));
+    let json = parse_analysis(&run(tmp.path(), &["health", "--score", "--quiet"]));
 
     assert!(
         json["health_score"]["penalties"]["duplication"].is_number(),
@@ -154,7 +154,7 @@ fn health_score_measures_duplication_by_default() {
 #[test]
 fn health_score_omits_duplication_with_duplicates_enabled_false() {
     let tmp = project(DISABLED);
-    let json = parse_json(&run(tmp.path(), &["health", "--score", "--quiet"]));
+    let json = parse_analysis(&run(tmp.path(), &["health", "--score", "--quiet"]));
 
     assert!(json["health_score"]["score"].is_number(), "{json:#}");
     assert!(
@@ -193,7 +193,7 @@ fn include_dupes_runs_the_cross_reference_with_duplicates_enabled_false() {
 #[test]
 fn a_named_duplication_run_does_not_change_the_health_score() {
     let tmp = project(DISABLED);
-    let json = parse_json(&run(
+    let json = parse_analysis(&run(
         tmp.path(),
         &["--only", "dupes,health", "--score", "--quiet"],
     ));

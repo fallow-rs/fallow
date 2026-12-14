@@ -4,7 +4,7 @@
 use std::fs;
 use std::path::Path;
 
-use crate::common::{commit_all, git, parse_json, run_fallow_raw};
+use crate::common::{commit_all, git, parse_analysis, run_fallow_raw};
 use tempfile::TempDir;
 
 const WARN_RULES: &str = r#"{"rules": {"unused-exports": "warn"}}"#;
@@ -52,7 +52,7 @@ fn audit_json(dir: &Path, extra: &[&str]) -> (i32, serde_json::Value) {
     ];
     args.extend_from_slice(extra);
     let output = run_fallow_raw(&args);
-    let json = parse_json(&output);
+    let json = parse_analysis(&output);
     (output.code, json)
 }
 

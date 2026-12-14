@@ -1094,7 +1094,7 @@ fn build_combined_json_output(
     );
     let workspace_diagnostics = combined_workspace_diagnostics(&input);
 
-    fallow_api::serialize_combined_json(CombinedJsonOutputInput {
+    fallow_output::combined_output::combined_render_model(CombinedJsonOutputInput {
         package_baselines: fallow_api::first_package_baselines([
             input
                 .check_result
@@ -1137,36 +1137,17 @@ fn build_combined_json_output(
         telemetry_analysis_run_id: crate::output_runtime::telemetry_analysis_run_id().as_deref(),
         skipped: Vec::new(),
     })
-    .map(|mut envelope| {
-        insert_dupes_baseline_staleness(&mut envelope, input.dupes_result);
-        envelope
+    .and_then(|mut envelope| {
+        if let Some(section) = envelope.get_mut("dupes") {
+            let baseline = input
+                .dupes_result
+                .and_then(|result| result.baseline_staleness.as_ref())
+                .map(|loaded| loaded.to_envelope(0));
+            fallow_output::wire::insert_baseline_staleness(section, baseline.as_ref())?;
+        }
+        Ok(envelope)
     })
     .map_err(|err| json_output_error(&err))
-}
-
-/// Publish the duplication sub-pass's view of its loaded baseline at the
-/// `dupes` section root, where the standalone `dupes` envelope carries the same
-/// key. The schema declares the key on `fallow_api::CombinedDupesSection`.
-///
-/// Inserted into the serialized value for the reason audit gives in
-/// `insert_duplication_baseline_staleness`: the section payload is flattened
-/// into the standalone envelope, which owns a `baseline_staleness` of its own.
-fn insert_dupes_baseline_staleness(
-    envelope: &mut serde_json::Value,
-    dupes_result: Option<&DupesResult>,
-) {
-    let Some(loaded) = dupes_result.and_then(|result| result.baseline_staleness.as_ref()) else {
-        return;
-    };
-    let Some(section) = envelope
-        .get_mut("dupes")
-        .and_then(serde_json::Value::as_object_mut)
-    else {
-        return;
-    };
-    if let Ok(staleness) = serde_json::to_value(loaded.to_envelope(0)) {
-        section.insert("baseline_staleness".into(), staleness);
-    }
 }
 
 fn combined_next_steps(

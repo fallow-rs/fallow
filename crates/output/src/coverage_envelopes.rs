@@ -11,7 +11,7 @@ use std::time::Duration;
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(feature = "schema", schemars(title = "fallow coverage setup --json"))]
 pub struct CoverageSetupOutput {
-    /// Setup output schema version; serialized as the string `"1"`.
+    /// Setup output schema version.
     pub schema_version: CoverageSetupSchemaVersion,
     /// Framework detected at the project root.
     pub framework_detected: CoverageSetupFramework,
@@ -145,14 +145,7 @@ pub struct CoverageSetupWait {
     pub message: Option<String>,
 }
 
-/// Schema-version discriminator for [`CoverageSetupOutput`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub enum CoverageSetupSchemaVersion {
-    /// First release of the coverage setup format.
-    #[serde(rename = "1")]
-    V1,
-}
+crate::wire::report_version!(CoverageSetupSchemaVersion);
 
 /// Framework detected during coverage setup; drives which instrumentation
 /// guidance is emitted.
@@ -255,28 +248,7 @@ pub struct CoverageSetupSnippet {
     pub content: String,
 }
 
-/// Schema-version discriminator for [`CoverageAnalyzeOutput`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub enum CoverageAnalyzeSchemaVersion {
-    /// First release of the coverage analyze format.
-    #[serde(rename = "1")]
-    V1,
-    /// Expands the required semantic omission reason-code enum.
-    #[serde(rename = "2")]
-    V2,
-    /// Makes the runtime summary totals `functions_tracked`, `functions_unhit`
-    /// and `coverage_percent` nullable (null for a positive-only capture) and
-    /// adds `summary.capture_policy`.
-    #[serde(rename = "3")]
-    V3,
-    /// Makes `summary.capture_quality.instances_observed` optional (absent
-    /// for Fallow Cloud), adds the value `unknown` to
-    /// `evidence.test_coverage`, and adds the optional
-    /// `summary.deployments_in_period`.
-    #[serde(rename = "4")]
-    V4,
-}
+crate::wire::report_version!(CoverageAnalyzeSchemaVersion);
 
 /// Envelope emitted by `fallow coverage analyze --format json`.
 #[derive(Debug, Clone, Serialize)]
@@ -323,7 +295,7 @@ pub fn build_coverage_analyze_output(
     version: impl Into<String>,
 ) -> CoverageAnalyzeOutput {
     CoverageAnalyzeOutput {
-        schema_version: CoverageAnalyzeSchemaVersion::V4,
+        schema_version: CoverageAnalyzeSchemaVersion::V1,
         version: ToolVersion(version.into()),
         elapsed_ms: ElapsedMs(u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX)),
         runtime_coverage: report.clone(),
@@ -382,7 +354,7 @@ mod tests {
             .expect("coverage setup should serialize");
 
         assert_eq!(value["kind"], "coverage-setup");
-        assert_eq!(value["schema_version"], "1");
+        assert_eq!(value["schema_version"], 1);
         assert_eq!(value["_meta"]["telemetry"]["analysis_run_id"], "run-1");
     }
 
@@ -399,7 +371,7 @@ mod tests {
         .expect("coverage analyze should serialize");
 
         assert_eq!(value["kind"], "coverage-analyze");
-        assert_eq!(value["schema_version"], "4");
+        assert_eq!(value["schema_version"], 1);
         assert_eq!(value["elapsed_ms"], 7);
         assert_eq!(value["_meta"]["docs"], "coverage");
         assert_eq!(value["_meta"]["telemetry"]["analysis_run_id"], "run-2");

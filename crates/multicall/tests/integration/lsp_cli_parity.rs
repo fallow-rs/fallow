@@ -113,12 +113,13 @@ fn cli_findings(root: &Path) -> Findings {
     let mut dead_code = BTreeSet::new();
     collect_finding_ids(&cli_json(root, "dead-code"), &mut dead_code);
     let dupes = cli_json(root, "dupes");
-    let clones = dupes["clone_groups"]
+    let clones = dupes["findings"]
         .as_array()
-        .expect("clone_groups must be an array")
+        .expect("findings must be an array")
         .iter()
+        .filter(|row| row["rule"] == "code-duplication")
         .flat_map(|group| {
-            group["instances"]
+            group["details"]["instances"]
                 .as_array()
                 .expect("instances must be an array")
         })

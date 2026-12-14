@@ -1,7 +1,7 @@
 //! Component health warnings stay advisory, while explicit errors enforce gates.
 
 use crate::common::{
-    commit_all, copy_fixture, git, parse_json, run_fallow_in_root, run_fallow_raw,
+    commit_all, copy_fixture, git, parse_analysis, run_fallow_in_root, run_fallow_raw,
 };
 use serde_json::{Value, json};
 
@@ -37,7 +37,7 @@ fn component_errors_enforce_dead_code_and_combined_gates() {
                     args.push("--fail-on-issues");
                 }
                 let output = run_fallow_in_root("dead-code", project.path(), &args);
-                let report = parse_json(&output);
+                let report = parse_analysis(&output);
                 assert_eq!(
                     output.code, expected_code,
                     "{rule}={severity}: {}",
@@ -78,7 +78,10 @@ fn component_errors_enforce_dead_code_and_combined_gates() {
                     "{rule}={severity}: {}",
                     output.stdout
                 );
-                assert_eq!(parse_json(&output)["check"]["total_issues"], expected_total);
+                assert_eq!(
+                    parse_analysis(&output)["check"]["total_issues"],
+                    expected_total
+                );
             }
         }
     }
@@ -113,7 +116,7 @@ fn component_source_overrides_control_enforcement_and_detection() {
                 "{rule} {base}/{source}: {}",
                 output.stdout
             );
-            let json = parse_json(&output);
+            let json = parse_analysis(&output);
             assert_eq!(
                 json[collection].as_array().map_or(0, Vec::len),
                 expected_findings
@@ -130,7 +133,7 @@ fn component_source_overrides_control_enforcement_and_detection() {
         json!([{"files": ["src/form.tsx"], "rules": {"duplicate-prop-shape": "error"}}]);
     std::fs::write(path, config.to_string()).unwrap();
     let output = dead_code(project.path(), &["--fail-on-issues"]);
-    let report = parse_json(&output);
+    let report = parse_analysis(&output);
     assert_eq!(output.code, 1, "{}", output.stdout);
     assert_eq!(report["total_issues"], 1);
     assert_eq!(report["summary"]["duplicate_prop_shapes"], 1);
@@ -167,9 +170,9 @@ fn component_baselines_filter_reviewed_findings() {
             &["--baseline", baseline_arg, "--fail-on-issues"],
         );
         assert_eq!(reviewed.code, 0, "{}", reviewed.stdout);
-        assert_eq!(parse_json(&reviewed)["total_issues"], 0);
+        assert_eq!(parse_analysis(&reviewed)["total_issues"], 0);
         assert!(
-            parse_json(&reviewed)[collection]
+            parse_analysis(&reviewed)[collection]
                 .as_array()
                 .is_none_or(Vec::is_empty)
         );
@@ -218,7 +221,7 @@ fn component_audit_distinguishes_inherited_and_introduced_findings() {
         commit_all(project.path(), "touch source");
         for (gate, code) in [("new-only", 0), ("all", 1)] {
             let output = audit(project.path(), gate);
-            let report = parse_json(&output);
+            let report = parse_analysis(&output);
             assert_eq!(output.code, code, "{rule}/{gate}: {}", output.stdout);
             assert_eq!(
                 report["attribution"]["dead_code_introduced"], 0,
@@ -252,7 +255,7 @@ fn component_audit_distinguishes_inherited_and_introduced_findings() {
         }
         commit_all(project.path(), "rename component");
         let output = audit(project.path(), "new-only");
-        let report = parse_json(&output);
+        let report = parse_analysis(&output);
         assert_eq!(output.code, 1, "{rule}: {}", output.stdout);
         assert_eq!(
             report["attribution"]["dead_code_introduced"], 1,
@@ -268,7 +271,7 @@ fn component_audit_distinguishes_inherited_and_introduced_findings() {
         for gate in ["all", "new-only"] {
             let output = audit(project.path(), gate);
             assert_eq!(output.code, 0, "{}", output.stdout);
-            let report = parse_json(&output);
+            let report = parse_analysis(&output);
             assert_eq!(
                 report["attribution"]["dead_code_introduced"], 0,
                 "{rule}: inherited or advisory stage: {}",
@@ -295,7 +298,7 @@ fn component_ci_formats_and_saved_reports_keep_enforced_errors() {
     ] {
         let project = project(rule, "error");
         let saved = project.path().join("saved.json");
-        let report = parse_json(&dead_code(project.path(), &[]));
+        let report = parse_analysis(&dead_code(project.path(), &[]));
         for historical in [false, true] {
             let mut archive = report.clone();
             if historical {
@@ -357,13 +360,13 @@ fn component_ci_formats_and_saved_reports_keep_enforced_errors() {
 fn assert_ci_error(output: &crate::common::CommandOutput, format: &str, rule: &str, title: &str) {
     match format {
         "sarif" => {
-            let report = parse_json(output);
+            let report = parse_analysis(output);
             let findings = report["runs"][0]["results"].as_array().unwrap();
             assert_eq!(findings[0]["ruleId"], format!("fallow/{rule}"));
             assert_eq!(findings[0]["level"], "error");
         }
         "codeclimate" => {
-            let report = parse_json(output);
+            let report = parse_analysis(output);
             assert_eq!(report[0]["check_name"], format!("fallow/{rule}"));
             assert_eq!(report[0]["severity"], "major");
             assert_eq!(

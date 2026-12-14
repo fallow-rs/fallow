@@ -9,7 +9,7 @@
 //! refined findings, so continuing is the conservative outcome. Only
 //! `--type-aware-require complete` still exits 2.
 
-use crate::common::{CommandOutput, fixture_path, parse_json, run_fallow_raw_with_env};
+use crate::common::{CommandOutput, fixture_path, parse_analysis, run_fallow_raw_with_env};
 
 const FIXTURE: &str = "type-aware-unused-export-refinement";
 const DEGRADED_NOTICE: &str = "showing conservative syntactic findings";
@@ -38,7 +38,7 @@ fn check_degrades_to_syntactic_findings_under_best_effort() {
     ]);
 
     assert_ne!(output.code, 2, "stderr: {}", output.stderr);
-    let json = parse_json(&output);
+    let json = parse_analysis(&output);
     let warnings = json["_meta"]["type_aware"]["warnings"]
         .as_array()
         .expect("degraded run records the reason in _meta.type_aware.warnings");
@@ -130,7 +130,7 @@ fn quiet_json_keeps_the_degradation_out_of_stderr() {
         "stderr: {}",
         output.stderr
     );
-    let json = parse_json(&output);
+    let json = parse_analysis(&output);
     assert!(
         json["_meta"]["type_aware"]["warnings"][0]
             .as_str()
@@ -188,7 +188,7 @@ fn health_type_coupling_degrades_under_best_effort() {
     ]);
 
     assert_ne!(output.code, 2, "stderr: {}", output.stderr);
-    let json = parse_json(&output);
+    let json = parse_analysis(&output);
     let warnings = json["_meta"]["type_aware"]["warnings"]
         .as_array()
         .expect("degraded coupling records the reason in _meta.type_aware.warnings");
@@ -358,7 +358,7 @@ fn missing_sidecar_reports_refinable_findings_as_warn() {
         "stdout: {}\nstderr: {}",
         output.stdout, output.stderr
     );
-    let json = parse_json(&output);
+    let json = parse_analysis(&output);
     assert_eq!(json["_meta"]["type_aware"]["executed"], false);
     assert!(
         json["_meta"]["type_aware"]["warnings"][0]
@@ -397,7 +397,7 @@ fn failed_sidecar_keeps_refinable_findings_at_error() {
         "stdout: {}\nstderr: {}",
         output.stdout, output.stderr
     );
-    let json = parse_json(&output);
+    let json = parse_analysis(&output);
     assert_eq!(json["_meta"]["type_aware"]["executed"], false);
     assert_eq!(class_member_severities(&json), vec!["error".to_owned()]);
     assert!(
@@ -479,7 +479,7 @@ fn missing_sidecar_cap_wins_over_fail_on_issues() {
         "stdout: {}\nstderr: {}",
         output.stdout, output.stderr
     );
-    let json = parse_json(&output);
+    let json = parse_analysis(&output);
     assert_eq!(
         severities_of(&json, "unused_class_members"),
         vec!["warn".to_owned()]
@@ -502,7 +502,7 @@ fn missing_sidecar_cap_wins_over_fail_on_issues() {
         "a normal warn rule is still promoted: {}",
         output.stdout
     );
-    let json = parse_json(&output);
+    let json = parse_analysis(&output);
     assert_eq!(
         severities_of(&json, "unused_class_members"),
         vec!["warn".to_owned()]
@@ -566,7 +566,7 @@ fn missing_sidecar_lowers_private_type_leaks() {
         "stdout: {}\nstderr: {}",
         output.stdout, output.stderr
     );
-    let json = parse_json(&output);
+    let json = parse_analysis(&output);
     assert_eq!(
         severities_of(&json, "private_type_leaks"),
         vec!["warn".to_owned()]
@@ -595,7 +595,10 @@ fn degraded_run_refuses_each_baseline_save() {
     ] {
         let output = run(&["--type-aware", flag, file]);
         assert_eq!(output.code, 2, "stdout: {}", output.stdout);
-        let message = parse_json(&output)["message"].as_str().unwrap().to_owned();
+        let message = parse_analysis(&output)["message"]
+            .as_str()
+            .unwrap()
+            .to_owned();
         assert!(
             message.starts_with(&format!("{flag} refused:"))
                 && message.contains(DEGRADED_NOTICE)

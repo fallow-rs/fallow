@@ -145,26 +145,36 @@ fallow health --format json --quiet --trend
 ```json
 {
   "kind": "health",
-  "schema_version": 14,
+  "protocol_version": 1,
+  "schema_version": 1,
+  "type_aware": { "enabled": false, "version": null },
   "version": "3.58.0",
   "elapsed_ms": 32,
   "summary": {
+    "by_rule": { "complexity": 1 },
     "files_analyzed": 482,
     "functions_analyzed": 3200,
-    "functions_above_threshold": 3,
-    "max_cyclomatic_threshold": 20,
-    "max_cognitive_threshold": 15
+    "functions_above_threshold": 1
   },
   "findings": [
     {
-      "path": "src/parser.ts",
-      "name": "parseExpression",
-      "line": 42,
-      "col": 0,
-      "cyclomatic": 28,
-      "cognitive": 22,
-      "line_count": 95,
-      "exceeded": "both"
+      "rule": "complexity",
+      "finding_id": "f1:complexity:f8d7703de72f2c68",
+      "severity": "error",
+      "location": { "path": "src/parser.ts", "line": 42, "col": 0 },
+      "actions": [],
+      "details": {
+        "path": "src/parser.ts",
+        "name": "parseExpression",
+        "line": 42,
+        "col": 0,
+        "cyclomatic": 28,
+        "cognitive": 22,
+        "line_count": 95,
+        "param_count": 1,
+        "severity": "critical",
+        "exceeded": "both"
+      }
     }
   ]
 }

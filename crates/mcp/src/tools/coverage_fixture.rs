@@ -144,5 +144,6 @@ pub(super) fn branchy_finding(findings: &serde_json::Value) -> Option<&serde_jso
     findings
         .as_array()?
         .iter()
+        .map(|finding| &finding["details"])
         .find(|finding| finding["name"].as_str() == Some("branchy"))
 }

@@ -10,7 +10,7 @@ use std::path::PathBuf;
 fn current_dead_code_section() -> serde_json::Value {
     let mut section =
         serde_json::to_value(AnalysisResults::default()).expect("serialize analysis results");
-    section["schema_version"] = serde_json::json!(fallow_output::CHECK_SCHEMA_VERSION);
+    section["schema_version"] = serde_json::json!(fallow_output::wire::render_version("dead-code"));
     section["version"] = serde_json::json!(env!("CARGO_PKG_VERSION"));
     section["elapsed_ms"] = serde_json::json!(0);
     section["total_issues"] = serde_json::json!(0);
@@ -20,7 +20,7 @@ fn current_dead_code_section() -> serde_json::Value {
 
 fn current_audit_envelope(dead_code: &serde_json::Value) -> serde_json::Value {
     serde_json::json!({
-        "schema_version": fallow_output::AUDIT_SCHEMA_VERSION,
+        "schema_version": fallow_output::wire::render_version("audit"),
         "version": env!("CARGO_PKG_VERSION"),
         "command": "audit",
         "verdict": "pass",
@@ -100,7 +100,7 @@ fn stored_re_export_cycle_keeps_its_anchor_line() {
 fn malformed_current_dead_code_envelope_does_not_fall_back_to_partial_issues() {
     let envelope = serde_json::json!({
         "kind": "dead-code",
-        "schema_version": fallow_output::CHECK_SCHEMA_VERSION,
+        "schema_version": fallow_output::wire::render_version("dead-code"),
         "version": env!("CARGO_PKG_VERSION"),
         "elapsed_ms": 0,
         "total_issues": 1,
@@ -131,7 +131,8 @@ fn malformed_current_dead_code_envelope_does_not_fall_back_to_partial_issues() {
 fn current_dead_code_envelope_rejects_an_inconsistent_finding_total() {
     let mut envelope =
         serde_json::to_value(AnalysisResults::default()).expect("serialize empty analysis results");
-    envelope["schema_version"] = serde_json::json!(fallow_output::CHECK_SCHEMA_VERSION);
+    envelope["schema_version"] =
+        serde_json::json!(fallow_output::wire::render_version("dead-code"));
     envelope["version"] = serde_json::json!(env!("CARGO_PKG_VERSION"));
     envelope["elapsed_ms"] = serde_json::json!(0);
     envelope["total_issues"] = serde_json::json!(1);
@@ -193,14 +194,14 @@ fn prior_strict_schemas_preserve_validation_and_block_partial_fallback() {
 
 #[test]
 fn current_parents_accept_prior_check_schema_but_reject_older_child_shapes() {
-    let current = fallow_output::CHECK_SCHEMA_VERSION;
+    let current = fallow_output::wire::render_version("dead-code");
     for version in [10, current - 1, current, 9, current + 1] {
         let mut section = current_dead_code_section();
         section["schema_version"] = version.into();
         section["unused_files"] = serde_json::json!([{"path": "src/unused.ts", "actions": []}]);
         section["total_issues"] = 1.into();
         let combined = serde_json::json!({
-            "schema_version": fallow_output::COMBINED_SCHEMA_VERSION,
+            "schema_version": fallow_output::wire::render_version("combined"),
             "version": env!("CARGO_PKG_VERSION"), "elapsed_ms": 0, "check": section.clone()
         });
         for (kind, envelope) in [
@@ -235,7 +236,7 @@ fn current_parent_envelopes_reject_truncated_dead_code_sections() {
         .remove("summary");
 
     let combined = serde_json::json!({
-        "schema_version": fallow_output::COMBINED_SCHEMA_VERSION,
+        "schema_version": fallow_output::wire::render_version("combined"),
         "version": env!("CARGO_PKG_VERSION"),
         "elapsed_ms": 0,
         "check": truncated.clone()
@@ -259,7 +260,7 @@ fn current_parent_envelopes_reject_truncated_dead_code_sections() {
 #[test]
 fn current_parent_envelopes_reject_malformed_analysis_payloads() {
     let combined = serde_json::json!({
-        "schema_version": fallow_output::COMBINED_SCHEMA_VERSION,
+        "schema_version": fallow_output::wire::render_version("combined"),
         "version": env!("CARGO_PKG_VERSION"),
         "elapsed_ms": 0,
         "health": { "findings": "invalid", "summary": {} }
@@ -284,7 +285,7 @@ fn current_parent_envelopes_reject_malformed_analysis_payloads() {
 #[test]
 fn current_parent_envelopes_accept_null_optional_sections() {
     let combined = serde_json::json!({
-        "schema_version": fallow_output::COMBINED_SCHEMA_VERSION,
+        "schema_version": fallow_output::wire::render_version("combined"),
         "version": env!("CARGO_PKG_VERSION"),
         "elapsed_ms": 0,
         "check": null,
@@ -323,13 +324,25 @@ fn current_envelope_rejects_malformed_type_aware_metadata() {
 #[test]
 fn every_current_saved_analysis_envelope_requires_its_root_header() {
     for (kind, schema_version) in [
-        (EnvelopeKind::DeadCode, fallow_output::CHECK_SCHEMA_VERSION),
-        (EnvelopeKind::Dupes, fallow_output::DUPES_SCHEMA_VERSION),
-        (EnvelopeKind::Health, fallow_output::HEALTH_SCHEMA_VERSION),
-        (EnvelopeKind::Audit, fallow_output::AUDIT_SCHEMA_VERSION),
+        (
+            EnvelopeKind::DeadCode,
+            fallow_output::wire::render_version("dead-code"),
+        ),
+        (
+            EnvelopeKind::Dupes,
+            fallow_output::wire::render_version("dupes"),
+        ),
+        (
+            EnvelopeKind::Health,
+            fallow_output::wire::render_version("health"),
+        ),
+        (
+            EnvelopeKind::Audit,
+            fallow_output::wire::render_version("audit"),
+        ),
         (
             EnvelopeKind::Combined,
-            fallow_output::COMBINED_SCHEMA_VERSION,
+            fallow_output::wire::render_version("combined"),
         ),
     ] {
         let error = validate_saved_schema(
@@ -2586,16 +2599,16 @@ fn saved_section_bumped_after_decoupling_is_legacy() {
     let section = SavedSection {
         name: "complexity",
         kind: EnvelopeKind::Health,
-        first_decoupled_version: fallow_output::HEALTH_SCHEMA_VERSION - 1,
+        first_decoupled_version: fallow_output::wire::render_version("health") - 1,
     };
     let mut envelope = current_audit_envelope(&current_dead_code_section());
     envelope["complexity"] = serde_json::json!({
-        "schema_version": fallow_output::HEALTH_SCHEMA_VERSION - 1,
+        "schema_version": fallow_output::wire::render_version("health") - 1,
         "findings": []
     });
     assert!(saved_section_is_legacy(section, &envelope));
 
-    envelope["complexity"]["schema_version"] = fallow_output::HEALTH_SCHEMA_VERSION.into();
+    envelope["complexity"]["schema_version"] = fallow_output::wire::render_version("health").into();
     assert!(!saved_section_is_legacy(section, &envelope));
 }
 
@@ -2614,9 +2627,9 @@ fn saved_section_older_than_decoupling_is_not_legacy() {
 
     // Dupes 10 is the first section version in a decoupled parent.
     let combined = serde_json::json!({
-        "schema_version": fallow_output::COMBINED_SCHEMA_VERSION,
+        "schema_version": fallow_output::wire::render_version("combined"),
         "dupes": {
-            "schema_version": 9,
+            "schema_version": fallow_output::wire::render_version("dupes") - 1,
             "clone_groups": []
         }
     });
@@ -2626,7 +2639,7 @@ fn saved_section_older_than_decoupling_is_not_legacy() {
 #[test]
 fn saved_audit_with_a_newer_section_version_is_rejected() {
     let mut envelope = current_audit_envelope(&current_dead_code_section());
-    let newer = fallow_output::HEALTH_SCHEMA_VERSION + 1;
+    let newer = fallow_output::wire::render_version("health") + 1;
     envelope["complexity"] = serde_json::json!({
         "schema_version": newer,
         "findings": [],
@@ -2639,7 +2652,7 @@ fn saved_audit_with_a_newer_section_version_is_rejected() {
         error,
         format!(
             "unsupported saved audit section `complexity` schema version {newer}; this Fallow version supports versions 1 through {}",
-            fallow_output::HEALTH_SCHEMA_VERSION
+            fallow_output::wire::render_version("health")
         )
     );
 }

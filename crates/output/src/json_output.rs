@@ -222,6 +222,16 @@ pub struct GroupedDuplicationJsonOutputInput<'a, M: CloneMetadata> {
 pub fn serialize_check_json(
     input: CheckJsonOutputInput<'_>,
 ) -> Result<serde_json::Value, serde_json::Error> {
+    check_render_model(input).map(crate::wire::into_report)
+}
+
+/// Build the input for live renderers before the final JSON projection.
+///
+/// # Errors
+/// Returns an error if the model cannot serialize.
+pub fn check_render_model(
+    input: CheckJsonOutputInput<'_>,
+) -> Result<serde_json::Value, serde_json::Error> {
     serde_json::to_value(check_document(input, false))
 }
 
@@ -235,7 +245,7 @@ pub fn render_check_json(
     pretty: bool,
     lean: bool,
 ) -> Result<String, serde_json::Error> {
-    let document = check_document(input, lean);
+    let document = crate::wire::into_report(serde_json::to_value(check_document(input, lean))?);
     if pretty {
         serde_json::to_string_pretty(&document)
     } else {
@@ -321,7 +331,7 @@ pub fn serialize_grouped_check_json(
         }
     };
     strip_json_root_prefix(&mut output, input.root);
-    Ok(output)
+    Ok(crate::wire::into_report(output))
 }
 
 /// Serialize duplication JSON from a prebuilt [`DupesReportPayload`].
@@ -333,6 +343,17 @@ pub fn serialize_grouped_check_json(
 ///
 /// Returns a serde error when the typed envelope cannot be converted to JSON.
 pub fn serialize_duplication_json_with_payload<M: CloneMetadata>(
+    input: DuplicationJsonOutputInput<'_>,
+    payload: DupesReportPayload<M>,
+) -> Result<serde_json::Value, serde_json::Error> {
+    duplication_with_payload_render_model(input, payload).map(crate::wire::into_report)
+}
+
+/// Build the input for live renderers before the final JSON projection.
+///
+/// # Errors
+/// Returns an error if the model cannot serialize.
+pub fn duplication_with_payload_render_model<M: CloneMetadata>(
     input: DuplicationJsonOutputInput<'_>,
     mut payload: DupesReportPayload<M>,
 ) -> Result<serde_json::Value, serde_json::Error> {
@@ -402,6 +423,17 @@ fn build_duplication_json_envelope<M: CloneMetadata>(
 ///
 /// Returns a serde error when the typed envelope cannot be converted to JSON.
 pub fn serialize_grouped_duplication_json_with_payload<M: CloneMetadata>(
+    input: GroupedDuplicationJsonOutputInput<'_, M>,
+    payload: DupesReportPayload<M>,
+) -> Result<serde_json::Value, serde_json::Error> {
+    grouped_duplication_with_payload_render_model(input, payload).map(crate::wire::into_report)
+}
+
+/// Build the input for live renderers before the final JSON projection.
+///
+/// # Errors
+/// Returns an error if the model cannot serialize.
+pub fn grouped_duplication_with_payload_render_model<M: CloneMetadata>(
     input: GroupedDuplicationJsonOutputInput<'_, M>,
     mut payload: DupesReportPayload<M>,
 ) -> Result<serde_json::Value, serde_json::Error> {
@@ -667,7 +699,7 @@ mod tests {
         let dom = serialize_duplication_json_with_payload(make_input(), payload.clone())
             .expect("dom serialize");
         assert!(
-            dom["clone_groups"][0]["instances"][0]
+            dom["findings"][0]["details"]["instances"][0]
                 .get("fragment")
                 .is_none()
         );

@@ -5,7 +5,7 @@
 //! default the report lists the unused file and hides the export findings in
 //! it. `--show-cascade` and the `showCascade` config key keep them.
 
-use super::common::{copy_fixture, parse_json, run_fallow, run_fallow_in_root};
+use super::common::{copy_fixture, parse_analysis, run_fallow, run_fallow_in_root};
 
 const FIXTURE: &str = "cascade-unused-file";
 const DEAD_FILE: &str = "src/dead.ts";
@@ -23,7 +23,7 @@ fn dead_code_json(root: &std::path::Path, extra: &[&str]) -> serde_json::Value {
         "dead-code failed: {}",
         output.stderr
     );
-    parse_json(&output)
+    parse_analysis(&output)
 }
 
 fn paths(json: &serde_json::Value, key: &str) -> Vec<String> {
@@ -185,7 +185,7 @@ fn baseline_entries_of_hidden_findings_are_not_stale() {
     );
 
     assert_eq!(output.code, 0, "stderr: {}", output.stderr);
-    let json = parse_json(&output);
+    let json = parse_analysis(&output);
     assert_eq!(json["baseline_staleness"]["stale_entries"], 0);
     assert_eq!(json["baseline_staleness"]["gate_trips"], false);
     assert_eq!(json["total_issues"], 0);
@@ -198,7 +198,7 @@ fn fix_offers_no_fix_for_hidden_findings() {
         args.extend_from_slice(extra);
         let output = run_fallow("fix", FIXTURE, &args);
         assert_eq!(output.code, 0, "stderr: {}", output.stderr);
-        parse_json(&output)["fixes"]
+        parse_analysis(&output)["fixes"]
             .as_array()
             .unwrap()
             .iter()
@@ -320,7 +320,7 @@ fn markdown_names_the_hidden_count() {
 #[test]
 fn vital_signs_count_hidden_exports_in_every_command() {
     let root = super::common::fixture_path(FIXTURE);
-    let standalone = parse_json(&run_fallow_in_root(
+    let standalone = parse_analysis(&run_fallow_in_root(
         "health",
         &root,
         &["--format", "json", "--quiet"],
@@ -337,7 +337,7 @@ fn vital_signs_count_hidden_exports_in_every_command() {
             "--quiet",
         ];
         cmd_args.extend_from_slice(extra);
-        let combined = parse_json(&super::common::run_fallow_raw(&cmd_args));
+        let combined = parse_analysis(&super::common::run_fallow_raw(&cmd_args));
         let combined = &combined["health"]["vital_signs"];
         assert_eq!(
             combined["dead_export_pct"], standalone["dead_export_pct"],
@@ -482,7 +482,7 @@ fn trend_shows_no_dead_export_change_across_the_flag() {
     for extra in [&[][..], &["--show-cascade"][..]] {
         let mut args = vec!["--trend", "--format", "json", "--quiet"];
         args.extend_from_slice(extra);
-        let trend = parse_json(&run_fallow_in_root("health", dir.path(), &args));
+        let trend = parse_analysis(&run_fallow_in_root("health", dir.path(), &args));
         let metric = trend["health_trend"]["metrics"]
             .as_array()
             .expect("trend metrics")
@@ -572,7 +572,12 @@ fn namespace_escapes_in_unused_files_are_cascade_hidden() {
         paths(&hidden, "unused_files"),
         vec!["src/deadCatalog.ts".to_owned()]
     );
-    assert!(hidden.get("namespace_escapes").is_none());
+    assert!(
+        hidden["namespace_escapes"]
+            .as_array()
+            .expect("escapes")
+            .is_empty()
+    );
     assert!(hidden["summary"].get("namespace_escapes").is_none());
     assert_eq!(hidden["cascade_hidden"], 1);
     assert_counts_agree(&hidden);
@@ -631,7 +636,7 @@ fn namespace_escapes_in_unused_files_are_cascade_hidden() {
         ]),
     );
     assert_eq!(checked.code, 0, "stderr: {}", checked.stderr);
-    let checked_json = parse_json(&checked);
+    let checked_json = parse_analysis(&checked);
     assert_eq!(checked_json["baseline_staleness"]["baseline_entries"], 2);
     assert_eq!(checked_json["baseline_staleness"]["matched_entries"], 2);
     assert_eq!(checked_json["baseline_staleness"]["stale_entries"], 0);

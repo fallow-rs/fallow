@@ -608,6 +608,8 @@ mod mutation_names;
 mod prune;
 #[path = "schema_emit_parts/root_variants.rs"]
 mod root_variants;
+#[path = "schema_emit_parts/wire.rs"]
+mod wire;
 use root_variants::FALLOW_OUTPUT_VARIANTS;
 #[path = "schema_emit_parts/similar_code.rs"]
 mod similar_code;
@@ -1193,10 +1195,16 @@ fn merge_with_committed(source: &str, derived: &Map<String, Value>) -> Result<Va
         normalize_schema(&mut value);
         definitions.insert(name.clone(), value);
     }
-    prune::prune_and_report(definitions, derived);
 
+    let removed = prune::prune(definitions, derived);
     augment_audit_wire_definitions(definitions)?;
     rewrite_fallow_output_definition(definitions)?;
+    wire::project(definitions)?;
+    for name in removed {
+        if !definitions.contains_key(&name) {
+            eprintln!("fallow-schema-emit: pruned stale definition `{name}`");
+        }
+    }
     rewrite_document_root_one_of(&mut document)?;
 
     Ok(document)

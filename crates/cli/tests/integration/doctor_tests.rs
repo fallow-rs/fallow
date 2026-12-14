@@ -181,7 +181,7 @@ fn zero_config_json_is_stable_and_path_free() {
     assert!(!output.stdout.contains(root_text.as_ref()));
     let json = parse_json(&output);
     assert_eq!(json["kind"], "doctor");
-    assert_eq!(json["schema_version"], 2);
+    assert_eq!(json["schema_version"], 1);
     assert_eq!(json["root"], ".");
     // A bare temp root has no node_modules, which is exactly the state the
     // dependencies check exists to report, so the aggregate is advisory.

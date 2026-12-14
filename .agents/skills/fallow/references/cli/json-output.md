@@ -1,53 +1,37 @@
 # JSON Output Structure
 
+These examples show selected fields. Read `protocol_version` and the integer
+`schema_version` before you use the report. Select a row by its singular
+`rule` in `findings`. Use `location` for its source and `details` for rule
+data. The optional `attribution` field is reserved for change attribution.
+Groups use the same rows. The `summary.by_rule` object gives counts.
+
+Read `gate_outcomes`, `request_outcomes`, `workspace_diagnostics` and
+`baseline_staleness` at the root when present. A report with multiple
+sections keys its baselines by section. Abstention flags are in `_meta`.
+
 ## `dead-code` output
 
 ```json
 {
   "kind": "dead-code",
-  "schema_version": 13,
+  "protocol_version": 1,
+  "schema_version": 1,
+  "type_aware": { "enabled": false, "version": null },
   "version": "3.58.0",
   "elapsed_ms": 45,
-  "total_issues": 12,
-  "entry_points": {
-    "total": 5,
-    "sources": { "package_json_scripts": 2, "next_js": 3 }
-  },
-  "summary": {
-    "total_issues": 12,
-    "unused_files": 1,
-    "unused_exports": 1,
-    "unused_types": 1,
-    "unused_dependencies": 1,
-    "unused_enum_members": 0,
-    "unused_class_members": 0,
-    "unresolved_imports": 0,
-    "unlisted_dependencies": 0,
-    "duplicate_exports": 0,
-    "type_only_dependencies": 0,
-    "test_only_dependencies": 0,
-    "circular_dependencies": 0,
-    "re_export_cycles": 0,
-    "boundary_violations": 0,
-    "stale_suppressions": 0
-  },
-  "unused_files": [{ "path": "src/old.ts" }],
-  "unused_exports": [{ "path": "src/utils.ts", "name": "unusedFn", "line": 42, "actions": [{"type": "remove-export", "auto_fixable": true, "description": "Remove the unused export from the public API"}, {"type": "suppress-line", "auto_fixable": false, "description": "Suppress with an inline comment above the line", "comment": "// fallow-ignore-next-line unused-export"}] }],
-  "unused_types": [{ "path": "src/types.ts", "name": "OldType", "line": 10 }],
-  "unused_dependencies": [{ "name": "lodash", "line": 5, "used_in_workspaces": ["packages/web"] }],
-  "unused_dev_dependencies": [{ "name": "jest", "line": 8 }],
-  "unused_enum_members": [{ "path": "src/enums.ts", "enum_name": "Status", "member": "Archived", "line": 5 }],
-  "unused_class_members": [{ "path": "src/service.ts", "class_name": "Service", "member": "oldMethod", "line": 20 }],
-  "unresolved_imports": [{ "path": "src/index.ts", "specifier": "./missing", "line": 3 }],
-  "unlisted_dependencies": [{ "name": "chalk", "imported_from": [{ "path": "src/cli.ts", "line": 1, "col": 0 }] }],
-  "duplicate_exports": [{ "name": "Config", "locations": ["src/config.ts:5", "src/types.ts:12"] }],
-  "circular_dependencies": [{ "cycle": ["src/a.ts", "src/b.ts", "src/a.ts"], "line": 3, "col": 0, "is_cross_package": false }],
-  "re_export_cycles": [{ "files": ["src/api/index.ts", "src/api/internal/index.ts"], "kind": "multi-node", "actions": [{ "type": "fix", "kind": "refactor-re-export-cycle", "auto_fixable": false, "description": "Remove one `export * from` (or `export { ... } from`) statement on any one member to break the cycle" }, { "type": "suppress-file", "kind": "suppress-file", "auto_fixable": false, "comment": "// fallow-ignore-file re-export-cycle" }] }],
-  "boundary_violations": [{ "from_path": "src/ui/Button.ts", "to_path": "src/data/db.ts", "from_zone": "ui", "to_zone": "data", "import_specifier": "../data/db", "line": 5, "col": 0 }],
-  "unused_optional_dependencies": [{ "name": "fsevents" }],
-  "type_only_dependencies": [{ "name": "zod", "used_in": ["src/schema.ts"], "line": 12 }],
-  "test_only_dependencies": [{ "name": "msw", "path": "package.json", "line": 15 }],
-  "stale_suppressions": [{ "path": "src/utils.ts", "line": 5, "col": 0, "origin": { "type": "inline_comment", "issue_type": "unused-export", "is_file_level": false } }]
+  "total_issues": 1,
+  "summary": { "total_issues": 1, "by_rule": { "unused-export": 1 } },
+  "findings": [
+    {
+      "rule": "unused-export",
+      "finding_id": "dc1:unused-export:9fd2d414a2a9e611",
+      "severity": "error",
+      "location": { "path": "src/utils.ts", "line": 42, "col": 7 },
+      "actions": [],
+      "details": { "path": "src/utils.ts", "export_name": "unusedFn", "line": 42, "col": 7 }
+    }
+  ]
 }
 ```
 
@@ -167,29 +151,29 @@ When `--baseline` is used in combined output, the JSON includes a `baseline_delt
 ```json
 {
   "kind": "dupes",
-  "schema_version": 11,
+  "protocol_version": 1,
+  "schema_version": 1,
+  "type_aware": { "enabled": false, "version": null },
   "version": "3.58.0",
-  "elapsed_ms": 82,
-  "total_clones": 15,
-  "total_lines_duplicated": 230,
-  "duplication_percentage": 4.2,
-  "clone_groups": [
+  "elapsed_ms": 45,
+  "summary": { "by_rule": { "code-duplication": 1 } },
+  "near_clone_groups": [],
+  "findings": [
     {
-      "instances": [
-        { "path": "src/a.ts", "start_line": 10, "end_line": 25 },
-        { "path": "src/b.ts", "start_line": 40, "end_line": 55 }
-      ],
-      "tokens": 120,
-      "lines": 16,
-      "family": { "suggestion": "extract_function", "shared_files": ["src/a.ts", "src/b.ts"] }
-    }
-  ],
-  "mirrored_directories": [
-    {
-      "dir_a": "src/components/",
-      "dir_b": "src/legacy/components/",
-      "shared_files": ["Button.tsx", "Card.tsx", "Modal.tsx"],
-      "total_lines": 412
+      "rule": "code-duplication",
+      "finding_id": "dup:7433669c4e50b434",
+      "severity": "warn",
+      "location": { "path": "src/a.ts", "line": 10 },
+      "actions": [],
+      "details": {
+        "fingerprint": "dup:7433669c4e50b434",
+        "instances": [
+          { "file": "src/a.ts", "start_line": 10, "end_line": 25 },
+          { "file": "src/b.ts", "start_line": 40, "end_line": 55 }
+        ],
+        "token_count": 120,
+        "line_count": 16
+      }
     }
   ]
 }
@@ -216,49 +200,20 @@ When running `fallow` with no subcommand (all analyses), the JSON output combine
 ```json
 {
   "kind": "combined",
-  "schema_version": 16,
+  "protocol_version": 1,
+  "schema_version": 1,
+  "type_aware": { "enabled": false, "version": null },
   "version": "3.58.0",
-  "elapsed_ms": 159,
-  "check": {
-    "schema_version": 13,
-    "version": "3.58.0",
-    "elapsed_ms": 45,
-    "total_issues": 12,
-    "unused_files": [],
-    "unused_exports": [],
-    "unused_types": [],
-    "unused_dependencies": [],
-    "unused_dev_dependencies": [],
-    "unused_enum_members": [],
-    "unused_class_members": [],
-    "unresolved_imports": [],
-    "unlisted_dependencies": [],
-    "duplicate_exports": [],
-    "circular_dependencies": [],
-    "re_export_cycles": [],
-    "boundary_violations": [],
-    "unused_optional_dependencies": [],
-    "type_only_dependencies": [],
-    "test_only_dependencies": [],
-    "stale_suppressions": []
-  },
-  "dupes": {
-    "schema_version": 11,
-    "total_clones": 15,
-    "total_lines_duplicated": 230,
-    "duplication_percentage": 4.2,
-    "clone_groups": []
-  },
-  "health": {
-    "schema_version": 14,
-    "summary": {},
-    "findings": [],
-    "vital_signs": {}
-  }
+  "elapsed_ms": 45,
+  "summary": { "by_rule": {} },
+  "dead_code": { "schema_version": 1, "summary": { "by_rule": {} }, "findings": [] },
+  "architecture": { "schema_version": 1, "summary": { "by_rule": {} }, "findings": [] },
+  "dupes": { "schema_version": 1, "summary": { "by_rule": {} }, "findings": [] },
+  "health": { "schema_version": 1, "summary": { "by_rule": {} }, "findings": [] }
 }
 ```
 
-Each section (`check`, `dupes`, `health`) carries the `schema_version` of its standalone envelope. The root `schema_version` changes only when a root field changes.
+Each section (`dead_code`, `architecture`, `dupes`, `health`) carries the `schema_version` of its standalone envelope. The root `schema_version` changes only when a root field changes.
 
 Use `--only` or `--skip` to control which analyses are included in the combined output. The `architecture` value selects the import cycles, boundary violations and policy violations of the dead-code analysis: `--only architecture` reports only them, and `--skip architecture` removes them. Human output shows them in an "Architecture" category after the other dead-code categories, with and without `--quiet`, and also with `--group-by` and `--summary`. Use `--coverage` and `--coverage-root` to feed Istanbul coverage data to the embedded health analysis for exact CRAP scoring.
 
@@ -266,6 +221,6 @@ With `--score`, the combined output's `health` section includes a `health_score`
 
 ## Error output (exit code 2)
 
-```json
-{"error": true, "message": "invalid config: unknown field 'detect'", "exit_code": 2}
+```json schema=ErrorOutput
+{"protocol_version": 1, "schema_version": 1, "type_aware": {"enabled": false, "version": null}, "error": true, "message": "invalid config: unknown field 'detect'", "exit_code": 2}
 ```

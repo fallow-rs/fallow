@@ -4,7 +4,8 @@ expression: "json_str.replace(&format!(\"\\\"version\\\": \\\"{}\\\"\", env!(\"C
 ---
 {
   "kind": "dead-code",
-  "schema_version": 13,
+  "protocol_version": 1,
+  "schema_version": 1,
   "version": "[VERSION]",
   "elapsed_ms": 0,
   "total_issues": 1,
@@ -58,18 +59,28 @@ expression: "json_str.replace(&format!(\"\\\"version\\\": \\\"{}\\\"\", env!(\"C
     "mixed_client_server_barrels": 0,
     "misplaced_directives": 0,
     "route_collisions": 0,
-    "dynamic_segment_name_conflicts": 0
+    "dynamic_segment_name_conflicts": 0,
+    "by_rule": {
+      "unused-export": 1
+    }
   },
-  "unused_files": [],
-  "unused_exports": [
+  "next_steps": [
     {
-      "path": "src/index.ts",
-      "export_name": "reExportedFn",
-      "is_type_only": false,
-      "line": 1,
-      "col": 0,
-      "span_start": 0,
-      "is_re_export": true,
+      "id": "trace-unused-export",
+      "command": "fallow dead-code --trace=src/index.ts:reExportedFn",
+      "reason": "verify an export is truly unused before deleting"
+    }
+  ],
+  "findings": [
+    {
+      "rule": "unused-export",
+      "finding_id": "f1:unused-export:8639fe78399f02f0",
+      "severity": "warn",
+      "location": {
+        "path": "src/index.ts",
+        "line": 1,
+        "col": 0
+      },
       "actions": [
         {
           "type": "remove-export",
@@ -83,47 +94,20 @@ expression: "json_str.replace(&format!(\"\\\"version\\\": \\\"{}\\\"\", env!(\"C
           "description": "Suppress with an inline comment above the line",
           "comment": "// fallow-ignore-next-line unused-export"
         }
-      ]
+      ],
+      "details": {
+        "path": "src/index.ts",
+        "export_name": "reExportedFn",
+        "is_type_only": false,
+        "line": 1,
+        "col": 0,
+        "span_start": 0,
+        "is_re_export": true
+      }
     }
   ],
-  "unused_types": [],
-  "private_type_leaks": [],
-  "deprecated_exports_in_use": [],
-  "unused_dependencies": [],
-  "unused_dev_dependencies": [],
-  "unused_optional_dependencies": [],
-  "unused_enum_members": [],
-  "unused_class_members": [],
-  "unresolved_imports": [],
-  "unlisted_dependencies": [],
-  "unlisted_binaries": [],
-  "duplicate_exports": [],
-  "type_only_dependencies": [],
-  "test_only_dependencies": [],
-  "dev_dependencies_in_production": [],
-  "circular_dependencies": [],
-  "re_export_cycles": [],
-  "package_cycles": [],
-  "boundary_violations": [],
-  "boundary_coverage_violations": [],
-  "boundary_call_violations": [],
-  "policy_violations": [],
-  "stale_suppressions": [],
-  "unused_catalog_entries": [],
-  "empty_catalog_groups": [],
-  "unresolved_catalog_references": [],
-  "unused_dependency_overrides": [],
-  "misconfigured_dependency_overrides": [],
-  "invalid_client_exports": [],
-  "mixed_client_server_barrels": [],
-  "misplaced_directives": [],
-  "route_collisions": [],
-  "dynamic_segment_name_conflicts": [],
-  "next_steps": [
-    {
-      "id": "trace-unused-export",
-      "command": "fallow dead-code --trace=src/index.ts:reExportedFn",
-      "reason": "verify an export is truly unused before deleting"
-    }
-  ]
+  "type_aware": {
+    "enabled": false,
+    "version": null
+  }
 }

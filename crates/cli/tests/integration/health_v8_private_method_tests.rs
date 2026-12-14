@@ -3,7 +3,7 @@
 
 use std::path::Path;
 
-use crate::common::{parse_json, run_fallow_in_root};
+use crate::common::{parse_analysis, run_fallow_in_root};
 
 /// The fixture from the #3816 report: a private method and a public method
 /// with the same body. The loop runs every return of both methods.
@@ -67,7 +67,7 @@ fn health_with_v8(root: &Path, coverage: &str, max_crap: &str) -> serde_json::Va
             "--quiet",
         ],
     );
-    parse_json(&output)
+    parse_analysis(&output)
 }
 
 fn finding<'a>(json: &'a serde_json::Value, name: &str) -> Option<&'a serde_json::Value> {

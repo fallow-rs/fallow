@@ -1570,8 +1570,8 @@ mod tests {
         let json: serde_json::Value = serde_json::from_str(&output).expect("code mode json");
         assert_eq!(json["ok"].as_bool(), Some(true));
         assert_eq!(json["result"]["kind"].as_str(), Some("combined"));
-        assert!(json["result"]["check"]["summary"].is_object());
-        assert!(json["result"]["check"]["unused_exports"].is_array());
+        assert!(json["result"]["dead_code"]["summary"].is_object());
+        assert!(json["result"]["dead_code"]["findings"].is_array());
         assert!(json["result"]["dupes"]["stats"].is_object());
         assert!(json["result"]["health"]["summary"].is_object());
         assert_eq!(json["calls"][0]["tool"].as_str(), Some("combined"));

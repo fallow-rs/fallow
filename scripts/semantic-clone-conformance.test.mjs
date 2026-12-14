@@ -37,7 +37,8 @@ const countLines = (path) => {
 const mockReport = (loaded, testCase, cloneGroups = []) => ({
   kind: "dupes",
   schema_version: loaded.manifest.deterministic_baseline.schema_version,
-  clone_groups: cloneGroups,
+  protocol_version: 1,
+  findings: cloneGroups.map((details) => ({ rule: "code-duplication", details })),
   stats: {
     total_files: testCase.files.length,
     total_lines: testCase.files.reduce(

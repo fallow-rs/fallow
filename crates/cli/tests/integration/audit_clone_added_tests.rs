@@ -8,7 +8,7 @@
     reason = "tests and benches use unwrap and expect to keep fixture setup concise"
 )]
 
-use crate::common::{commit_all, git, parse_json, run_fallow_raw};
+use crate::common::{commit_all, git, run_fallow_raw};
 use std::fs;
 use std::path::Path;
 use tempfile::TempDir;
@@ -82,7 +82,7 @@ fn audit(root: &Path, gate: &str, format: &str) -> serde_json::Value {
         output.stdout,
         output.stderr
     );
-    parse_json(&output)
+    crate::common::parse_analysis(&output)
 }
 
 fn rule(severity: &str) -> String {

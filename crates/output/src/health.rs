@@ -10,12 +10,7 @@ use crate::root_envelopes::apply_root_kind;
 use crate::{GroupByMode, attach_telemetry_meta, strip_root_prefix};
 
 /// Current schema version for the standalone health JSON envelope.
-///
-/// Version 14 makes the runtime coverage `capture_quality.instances_observed`
-/// optional (absent for Fallow Cloud), adds the value `unknown` to
-/// `evidence.test_coverage`, and adds the optional
-/// `summary.deployments_in_period`.
-pub const HEALTH_SCHEMA_VERSION: u32 = 14;
+pub const HEALTH_SCHEMA_VERSION: u32 = 1;
 
 /// Exact schema version for [`HealthOutput`].
 #[cfg(feature = "schema")]
@@ -24,8 +19,7 @@ pub const HEALTH_SCHEMA_VERSION: u32 = 14;
 #[schemars(extend("const" = HEALTH_SCHEMA_VERSION))]
 struct HealthSchemaVersion(u32);
 
-/// Health report embedded as the `complexity` section of the audit envelope
-/// or the `health` section of the bare combined envelope.
+/// Health section of an audit or combined report.
 ///
 /// The section carries the version of the standalone health envelope, so a
 /// consumer of the section pins this version and not the root version.

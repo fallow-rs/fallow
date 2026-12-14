@@ -129,7 +129,7 @@ fn template_files_do_not_join_discovery() {
         dir.path(),
         &["--format", "json", "--quiet", "--unused-files"],
     );
-    let json = parse_json(&output);
+    let json = crate::common::parse_analysis(&output);
     let unused = json["unused_files"].as_array().cloned().unwrap_or_default();
     assert!(
         unused.iter().all(|row| !row["path"]

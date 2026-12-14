@@ -1506,7 +1506,7 @@ pub fn build_report(store: &ImpactStore) -> ImpactReport {
 
     let (enabled, enabled_source) = resolve_enabled(store);
     ImpactReport {
-        schema_version: ImpactReportSchemaVersion::V2,
+        schema_version: ImpactReportSchemaVersion::V1,
         enabled,
         enabled_source,
         record_count: store.records.len(),
@@ -1589,7 +1589,7 @@ pub fn build_aggregate_report(
     }
     sort_cross_repo(&mut projects, sort);
     CrossRepoImpactReport {
-        schema_version: CrossRepoImpactSchemaVersion::V2,
+        schema_version: CrossRepoImpactSchemaVersion::V1,
         project_count,
         tracked_count: projects.len(),
         unreadable_count: unreadable,

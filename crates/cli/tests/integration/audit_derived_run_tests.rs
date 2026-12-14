@@ -33,7 +33,7 @@ use std::path::Path;
 
 use serde_json::Value;
 
-use crate::common::{commit_all, copy_fixture, git, git_capture, parse_json, run_fallow_raw};
+use crate::common::{commit_all, copy_fixture, git, git_capture, parse_analysis, run_fallow_raw};
 
 /// The file extensions of the source files that the test changes.
 const SOURCE_EXTENSIONS: &[&str] = &[
@@ -98,7 +98,7 @@ fn run_json(dir: &Path, args: &[&str]) -> Value {
     let mut full = vec![args[0], "--root", root];
     full.extend_from_slice(&args[1..]);
     full.extend_from_slice(&["--format", "json", "--quiet"]);
-    parse_json(&run_fallow_raw(&full))
+    parse_analysis(&run_fallow_raw(&full))
 }
 
 /// The `finding_id` of each finding in `value` whose `path` is a compared

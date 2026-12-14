@@ -3,7 +3,12 @@
  * parse / partition / argv / label rules can be unit-tested in isolation
  * (mirrors the `statusBar-utils.ts` / `analysis-utils.ts` split).
  */
-import type { WorkspaceInfo, WorkspacesOutput } from "./types.js";
+import type { WorkspaceInfo, WorkspacesOutput as Report } from "./types.js";
+
+export type WorkspacesOutput = Pick<
+  Report,
+  "workspace_count" | "workspaces" | "workspace_diagnostics"
+>;
 
 /**
  * The synthetic name persisted to `workspaceState` / read from the

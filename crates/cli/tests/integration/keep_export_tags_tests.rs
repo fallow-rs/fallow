@@ -21,7 +21,7 @@ fn write_keep_export_tags(root: &Path, tags: &str) {
 fn unused_export_names(root: &Path, extra: &[&str]) -> Vec<String> {
     let mut args = vec!["--unused-exports", "--format", "json", "--quiet"];
     args.extend_from_slice(extra);
-    let json = parse_json(&run_fallow_in_root("dead-code", root, &args));
+    let json = crate::common::parse_analysis(&run_fallow_in_root("dead-code", root, &args));
     let mut names: Vec<String> = json["unused_exports"]
         .as_array()
         .expect("unused_exports array")
@@ -150,7 +150,7 @@ fn constant_parameter_follows_the_kept_tags() {
     let source = std::fs::read_to_string(&format).expect("read format.ts");
     std::fs::write(&format, format!("/** @internal */\n{source}")).expect("write format.ts");
     let count = |root: &Path| {
-        let json = parse_json(&run_fallow_in_root(
+        let json = crate::common::parse_analysis(&run_fallow_in_root(
             "dead-code",
             root,
             &[

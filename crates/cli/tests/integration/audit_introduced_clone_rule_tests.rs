@@ -7,7 +7,7 @@
     reason = "tests and benches use unwrap and expect to keep fixture setup concise"
 )]
 
-use crate::common::{commit_all, git, parse_json, run_fallow_raw};
+use crate::common::{commit_all, git, parse_analysis, run_fallow_raw};
 use std::fs;
 use tempfile::TempDir;
 
@@ -86,7 +86,7 @@ fn audit(config: Option<&str>, change: Change, gate: &str) -> AuditRun {
     );
     AuditRun {
         code: output.code,
-        json: parse_json(&output),
+        json: parse_analysis(&output),
     }
 }
 

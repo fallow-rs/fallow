@@ -40,7 +40,7 @@ With `--group-by`, each clone group goes to its **largest owner** (the most inst
 
 The deprecated names `strict` and `mild` select `exact`. The name `weak` selects `exact` with `ignoreStringValues: true`. The name `semantic` selects `loose`.
 
-Use `--near` for advisory Type-3 matches. Read `near_clone_groups` for their `similarity`. Only `clone_groups` count toward duplication statistics and gates. Omit the threshold to disable it. Zero permits no duplication.
+Use `--near` for advisory Type-3 matches. Read `near_clone_groups` for their `similarity`. Only `code-duplication` findings count toward duplication statistics and gates. Omit the threshold to disable it. Zero permits no duplication.
 
 Fallow ignores symlinks by default. Use `--no-ignore-symlinks` to include linked files. The JSON marks them with `is_symlink: true`.
 
@@ -76,6 +76,6 @@ fallow dupes --format json --quiet --trace dup:cf7811ac7f3a2c1e
 fallow dupes --format json --quiet --changed-since main
 
 # Incremental CI
-fallow dupes --format json --quiet --save-baseline fallow-baselines/dupes.json
+fallow dupes --format json --quiet --save-baseline fallow-baselines/dupes.json --threshold 5
 fallow dupes --format json --quiet --baseline fallow-baselines/dupes.json --threshold 5
 ```

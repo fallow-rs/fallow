@@ -30,7 +30,7 @@ use oxc_span::SourceType;
 use rayon::prelude::*;
 
 use crate::common::{
-    CommandOutput, copy_fixture_tree, fixture_path, parse_json, run_fallow_in_root,
+    CommandOutput, copy_fixture_tree, fixture_path, parse_analysis, run_fallow_in_root,
     run_fallow_raw_with_type_aware_sidecar,
 };
 
@@ -359,7 +359,7 @@ fn finding_remains(report: &serde_json::Value, fix: &serde_json::Value) -> bool 
 }
 
 fn dead_code(root: &Path, type_aware: bool) -> serde_json::Value {
-    parse_json(&run(
+    parse_analysis(&run(
         root,
         type_aware,
         "dead-code",
@@ -806,7 +806,7 @@ fn fix_handles_shadowed_globals_and_same_line_mixed_enum_members() {
         same_line_dir.path(),
         &["--yes", "--format", "json", "--quiet"],
     );
-    let report = parse_json(&output);
+    let report = parse_analysis(&output);
     let one = std::fs::read_to_string(same_line_dir.path().join("src/one.ts")).unwrap();
     assert!(one.contains("Used = 1"), "{one}");
     assert!(!one.contains("Plain"), "{one}");

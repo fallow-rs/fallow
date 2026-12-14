@@ -182,7 +182,7 @@ fn run_analyze(endpoint: &str, agent_source: Option<&str>) -> CommandOutput {
 }
 
 fn first_finding_function(output: &CommandOutput) -> Option<String> {
-    parse_json(output)
+    crate::common::parse_analysis(output)
         .pointer("/runtime_coverage/findings/0/function")
         .and_then(serde_json::Value::as_str)
         .map(str::to_owned)
@@ -583,7 +583,7 @@ fn partial_cloud_capture_preserves_calls_and_withholds_cold_claims() {
         first_finding_function(&baseline).as_deref(),
         Some("covered")
     );
-    let baseline_report = parse_json(&baseline)["runtime_coverage"].clone();
+    let baseline_report = crate::common::parse_analysis(&baseline)["runtime_coverage"].clone();
     assert!(runtime_markdown(baseline_report).contains("- Coverage: 0.0%"));
 
     for marker in ["capturePolicy", "capture_policy"] {
@@ -610,7 +610,7 @@ fn partial_cloud_capture_preserves_calls_and_withholds_cold_claims() {
         let output = run_analyze(&endpoint, None);
         handle.join().unwrap();
         assert_eq!(output.code, 0, "{}", output.stderr);
-        let report = &parse_json(&output)["runtime_coverage"];
+        let report = &crate::common::parse_analysis(&output)["runtime_coverage"];
         assert_eq!(report["actionable"], false);
         assert_eq!(report["verdict"], "unknown");
         // The cloud totals count unhit functions, which a positive-only

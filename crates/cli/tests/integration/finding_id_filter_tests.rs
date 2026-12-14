@@ -12,7 +12,7 @@ use std::path::Path;
 
 use serde_json::Value;
 
-use crate::common::{copy_fixture, git, parse_json, run_fallow_raw};
+use crate::common::{copy_fixture, git, parse_analysis, run_fallow_raw};
 
 const BASIC: &str = "finding-ids-basic";
 const UNKNOWN_ID: &str = "dc1:unused-export:0000000000000000";
@@ -53,7 +53,7 @@ fn dead_code(root: &Path, extra: &[&str]) -> Run {
     );
     Run {
         code: output.code,
-        json: parse_json(&output),
+        json: parse_analysis(&output),
     }
 }
 
@@ -400,7 +400,7 @@ fn the_global_git_excludes_file_does_not_prune_the_fingerprint_walk() {
             ],
             &env,
         );
-        parse_json(&output)["finding_id_query"]["analysis_fingerprint"]
+        parse_analysis(&output)["finding_id_query"]["analysis_fingerprint"]
             .as_str()
             .expect("fingerprint")
             .to_owned()

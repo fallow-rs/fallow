@@ -72,6 +72,7 @@ fn combined(root: &Path, selection: CombinedOptions) -> Value {
         ..selection
     })
     .and_then(serialize_combined_programmatic_json)
+    .map(crate::common::analysis)
     .expect("run the programmatic combined analysis")
 }
 

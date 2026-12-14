@@ -973,7 +973,11 @@ fn run_child_json(
     }
     Ok(ChildJson {
         value: serde_json::from_str(&stdout)
-            .map_err(|err| format!("child analysis returned invalid JSON: {err}")),
+            .map_err(|err| format!("child analysis returned invalid JSON: {err}"))
+            .and_then(|mut value| {
+                fallow_output::wire::read_report(&mut value)?;
+                Ok(value)
+            }),
     })
 }
 

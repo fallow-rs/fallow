@@ -1427,7 +1427,7 @@ jobs:
         run: |
           test -f "$RESULTS_PATH"
           jq empty "$RESULTS_PATH"
-          jq -e '.total_issues >= 0 and (.unused_files | type == "array")' "$RESULTS_PATH"
+          jq -e '.protocol_version == 1 and .schema_version == 1 and .total_issues >= 0 and (.findings | type == "array")' "$RESULTS_PATH"
 
   fallow-self-analyze:
     name: Fallow Self Analysis

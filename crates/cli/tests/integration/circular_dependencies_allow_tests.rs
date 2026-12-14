@@ -8,7 +8,7 @@
     reason = "tests use unwrap and expect to keep fixture setup concise"
 )]
 
-use crate::common::{git, parse_json, run_fallow_in_root};
+use crate::common::{git, parse_analysis, run_fallow_in_root};
 
 const UNMATCHED_KIND: &str = "circular-dependencies-allow-unmatched";
 
@@ -80,7 +80,7 @@ fn unmatched_entries(json: &serde_json::Value) -> Vec<serde_json::Value> {
 #[test]
 fn an_accepted_cycle_hides_only_that_cycle() {
     let dir = cycle_project(r#"[["src/a.mjs", "src/b.mjs"]]"#);
-    let json = parse_json(&run_fallow_in_root(
+    let json = parse_analysis(&run_fallow_in_root(
         "dead-code",
         dir.path(),
         &["--format", "json", "--quiet"],
@@ -97,7 +97,7 @@ fn an_accepted_cycle_hides_only_that_cycle() {
 fn an_entry_that_matches_no_cycle_reaches_every_output() {
     let allow = r#"[["src/a.mjs", "src/b.mjs"], ["src/a.mjs", "src/gone.mjs"]]"#;
     let dir = cycle_project(allow);
-    let json = parse_json(&run_fallow_in_root(
+    let json = parse_analysis(&run_fallow_in_root(
         "dead-code",
         dir.path(),
         &["--format", "json", "--quiet"],
@@ -121,7 +121,7 @@ fn an_entry_that_matches_no_cycle_reaches_every_output() {
         human.stderr
     );
 
-    let sarif = parse_json(&run_fallow_in_root(
+    let sarif = parse_analysis(&run_fallow_in_root(
         "dead-code",
         dir.path(),
         &["--format", "sarif", "--quiet"],
@@ -147,7 +147,7 @@ fn an_entry_that_matches_no_cycle_reaches_every_output() {
 #[test]
 fn no_entry_is_unmatched_when_the_rule_is_off_or_the_run_is_production() {
     let dir = cycle_project(r#"[["src/a.mjs", "src/gone.mjs"]]"#);
-    let production = parse_json(&run_fallow_in_root(
+    let production = parse_analysis(&run_fallow_in_root(
         "dead-code",
         dir.path(),
         &["--production", "--format", "json", "--quiet"],
@@ -160,7 +160,7 @@ fn no_entry_is_unmatched_when_the_rule_is_off_or_the_run_is_production() {
             "circularDependencies": {"allow": [["src/a.mjs", "src/gone.mjs"]]}}"#,
     )
     .expect("write config");
-    let off = parse_json(&run_fallow_in_root(
+    let off = parse_analysis(&run_fallow_in_root(
         "dead-code",
         dir.path(),
         &["--format", "json", "--quiet"],
@@ -202,7 +202,7 @@ fn a_monorepo_entry_uses_paths_from_the_project_root() {
     )
     .expect("write config");
 
-    let json = parse_json(&run_fallow_in_root(
+    let json = parse_analysis(&run_fallow_in_root(
         "dead-code",
         root,
         &["--format", "json", "--quiet"],
@@ -234,7 +234,7 @@ fn a_changed_since_run_reports_no_false_unmatched_entry() {
         &["-c", "commit.gpgsign=false", "commit", "-m", "other"],
     );
 
-    let json = parse_json(&run_fallow_in_root(
+    let json = parse_analysis(&run_fallow_in_root(
         "dead-code",
         root,
         &["--changed-since", "HEAD~1", "--format", "json", "--quiet"],

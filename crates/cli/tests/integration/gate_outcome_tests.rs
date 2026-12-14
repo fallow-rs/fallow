@@ -439,7 +439,7 @@ fn bare_fallow_applies_dupes_and_health_baselines() {
     let dupes_project = cloned_project();
     let dupes_baseline = dupes_project.path().join("dupes-baseline.json");
     save_baseline("dupes", &dupes_project, &dupes_baseline);
-    let without = parse_json(&run(&[
+    let without = crate::common::parse_analysis(&run(&[
         "--root",
         root_arg(&dupes_project),
         "--format",
@@ -462,7 +462,7 @@ fn bare_fallow_applies_dupes_and_health_baselines() {
         "--dupes-baseline",
         dupes_baseline.to_str().expect("utf8"),
     ]);
-    let with = parse_json(&output);
+    let with = crate::common::parse_analysis(&output);
     assert_eq!(
         with["dupes"]["clone_groups"],
         Value::Array(Vec::new()),
@@ -479,7 +479,7 @@ fn bare_fallow_applies_dupes_and_health_baselines() {
     let health_project = complex_project();
     let health_baseline = health_project.path().join("health-baseline.json");
     save_baseline("health", &health_project, &health_baseline);
-    let without = parse_json(&run(&[
+    let without = crate::common::parse_analysis(&run(&[
         "--root",
         root_arg(&health_project),
         "--format",
@@ -502,7 +502,7 @@ fn bare_fallow_applies_dupes_and_health_baselines() {
         "--health-baseline",
         health_baseline.to_str().expect("utf8"),
     ]);
-    let with = parse_json(&output);
+    let with = crate::common::parse_analysis(&output);
     assert_eq!(
         with["health"]["findings"],
         Value::Array(Vec::new()),
@@ -1311,7 +1311,7 @@ fn health_does_not_narrow_the_comparison_when_production_matches() {
         "--baseline",
         baseline_arg,
     ]));
-    assert_scope_projection_agrees(&unscoped["summary"]["baseline_staleness"], &[]);
+    assert_scope_projection_agrees(&unscoped["baseline_staleness"], &[]);
 
     save_production_baseline("health", &project, baseline_arg);
     let production = parse_json(&run(&[
@@ -1326,7 +1326,7 @@ fn health_does_not_narrow_the_comparison_when_production_matches() {
         baseline_arg,
         "--production",
     ]));
-    assert_scope_projection_agrees(&production["summary"]["baseline_staleness"], &[]);
+    assert_scope_projection_agrees(&production["baseline_staleness"], &[]);
 }
 
 /// A rotted baseline on a project with nothing left to report is the run where
@@ -1461,19 +1461,9 @@ fn a_baseline_this_command_saved_itself_never_earns_the_note() {
     let project = orphan_project(2);
     let root = root_arg(&project);
 
-    for (command, extra, baseline_name, staleness_path) in [
-        (
-            "dupes",
-            None,
-            "dupes-baseline.json",
-            vec!["baseline_staleness"],
-        ),
-        (
-            "health",
-            Some("--complexity"),
-            "health-baseline.json",
-            vec!["summary", "baseline_staleness"],
-        ),
+    for (command, extra, baseline_name) in [
+        ("dupes", None, "dupes-baseline.json"),
+        ("health", Some("--complexity"), "health-baseline.json"),
     ] {
         let baseline = project.path().join(baseline_name);
         let baseline_arg = baseline.to_str().expect("utf8");
@@ -1492,9 +1482,7 @@ fn a_baseline_this_command_saved_itself_never_earns_the_note() {
         compare.extend(["--baseline", baseline_arg]);
         let output = run(&compare);
         let envelope = parse_json(&output);
-        let staleness = staleness_path
-            .iter()
-            .fold(&envelope, |value, key| &value[*key]);
+        let staleness = &envelope["baseline_staleness"];
 
         assert_eq!(
             staleness["baseline_entries"], 0,
@@ -1743,7 +1731,7 @@ fn a_quiet_json_health_run_names_the_failed_gate_and_counts_its_findings() {
         "--quiet",
     ]);
     assert_eq!(output.code, 1, "{}", output.stderr);
-    let envelope = parse_json(&output);
+    let envelope = crate::common::parse_analysis(&output);
     let entry = gate(&envelope, "health-findings");
     assert_eq!(entry["status"], "fail");
     let findings = envelope["findings"].as_array().expect("findings").len();
@@ -1909,7 +1897,7 @@ fn the_error_severity_entry_counts_the_error_findings() {
         "--quiet",
     ]);
     assert_eq!(output.code, 1, "{}", output.stderr);
-    let envelope = parse_json(&output);
+    let envelope = crate::common::parse_analysis(&output);
     let unused_files = envelope["unused_files"]
         .as_array()
         .expect("unused files")

@@ -332,7 +332,7 @@ fn fix_adds_ignore_exports_config_rules_for_duplicate_exports() {
 
     let preview = run_fallow_in_root("fix", root, &["--dry-run", "--format", "json", "--quiet"]);
     assert_eq!(preview.code, 0, "{}", preview.stderr);
-    let preview = parse_json(&preview);
+    let preview = crate::common::parse_analysis(&preview);
     let preview_edit = preview["fixes"]
         .as_array()
         .unwrap()
@@ -347,7 +347,7 @@ fn fix_adds_ignore_exports_config_rules_for_duplicate_exports() {
         output.stdout, output.stderr
     );
 
-    let json = parse_json(&output);
+    let json = crate::common::parse_analysis(&output);
     let fixes = json["fixes"].as_array().unwrap();
     let config_fix = fixes
         .iter()
@@ -379,7 +379,7 @@ fn fix_adds_ignore_exports_config_rules_for_duplicate_exports() {
         "post-fix check should pass: {}",
         output.stderr
     );
-    let json = parse_json(&output);
+    let json = crate::common::parse_analysis(&output);
     assert_eq!(json["summary"]["duplicate_exports"].as_u64(), Some(0));
 }
 
@@ -409,7 +409,10 @@ fn fix_reports_narrow_ignore_exports_rules() {
         root,
         &["--duplicate-exports", "--format", "json", "--quiet"],
     );
-    assert_eq!(parse_json(&before)["summary"]["duplicate_exports"], 1);
+    assert_eq!(
+        crate::common::parse_analysis(&before)["summary"]["duplicate_exports"],
+        1
+    );
     for mode in ["--dry-run", "--yes"] {
         let output = run_fallow_in_root("fix", root, &[mode, "--format", "json", "--quiet"]);
         assert_eq!(output.code, 0, "{}", output.stderr);
@@ -424,7 +427,7 @@ fn fix_reports_narrow_ignore_exports_rules() {
             );
         }
         assert!(
-            parse_json(&output)["fixes"]
+            crate::common::parse_analysis(&output)["fixes"]
                 .as_array()
                 .unwrap()
                 .iter()
@@ -786,12 +789,12 @@ fn fix_round_trip_clears_targeted_findings() {
         "fix should exit 0 on a clean run; stderr: {}",
         fix.stderr
     );
-    let fix_json = parse_json(&fix);
+    let fix_json = crate::common::parse_analysis(&fix);
     let total_fixed = fix_json["total_fixed"].as_u64().unwrap_or(0);
     assert!(total_fixed >= 2, "fix should remove both stale exports");
 
     let check = run_fallow_in_root("check", root, &["--format", "json", "--quiet"]);
-    let check_json = parse_json(&check);
+    let check_json = crate::common::parse_analysis(&check);
     let unused_exports = check_json["unused_exports"].as_array().map_or(0, Vec::len);
     assert_eq!(
         unused_exports, 0,
@@ -1296,7 +1299,7 @@ fn analyze_never_advertises_a_mutation_fix_would_refuse() {
         root,
         &["--format", "json", "--quiet", "--max-file-size", "1"],
     );
-    let json = parse_json(&analyze);
+    let json = crate::common::parse_analysis(&analyze);
 
     let mut caveated = 0_usize;
     for array in [
@@ -1562,7 +1565,7 @@ fn fix_skips_an_export_whose_override_turns_the_rule_off() {
     );
 
     let report = run_fallow_in_root("dead-code", root, &["--format", "json", "--quiet"]);
-    let reported: Vec<String> = parse_json(&report)["unused_exports"]
+    let reported: Vec<String> = crate::common::parse_analysis(&report)["unused_exports"]
         .as_array()
         .unwrap()
         .iter()

@@ -10,7 +10,7 @@ use std::path::Path;
 
 use serde_json::{Value, json};
 
-use crate::common::{CommandOutput, commit_all, git, parse_json, run_fallow_raw};
+use crate::common::{CommandOutput, commit_all, git, parse_analysis, run_fallow_raw};
 
 fn write(root: &Path, path: &str, content: &str) {
     let path = root.join(path);
@@ -32,7 +32,7 @@ fn run(root: &Path, args: &[&str]) -> CommandOutput {
 fn json_run(root: &Path, extra: &[&str]) -> Value {
     let mut args = vec!["dead-code", "--format", "json", "--quiet"];
     args.extend_from_slice(extra);
-    parse_json(&run(root, &args))
+    parse_analysis(&run(root, &args))
 }
 
 fn count(envelope: &Value, key: &str) -> usize {
@@ -104,7 +104,7 @@ fn issue_repro_reports_the_override_and_keeps_the_finding() {
     let dir = issue_project();
     let output = run(dir.path(), &["dead-code", "--format", "json", "--quiet"]);
     assert_eq!(output.code, 1, "the finding still fails: {}", output.stdout);
-    let envelope = parse_json(&output);
+    let envelope = parse_analysis(&output);
     assert_eq!(count(&envelope, "dev_dependencies_in_production"), 1);
     assert_eq!(
         entries(&envelope),
@@ -457,7 +457,7 @@ fn assert_carried(output: &CommandOutput, format: &str, label: &str) {
     let any_note = output.stderr.contains("Note: override rule");
     match format {
         "json" => {
-            let envelope = parse_json(output);
+            let envelope = parse_analysis(output);
             let diagnostics = envelope
                 .pointer("/dead_code/workspace_diagnostics")
                 .or_else(|| envelope.get("workspace_diagnostics"))
@@ -472,7 +472,7 @@ fn assert_carried(output: &CommandOutput, format: &str, label: &str) {
             assert!(!any_note, "{context}");
         }
         "sarif" => {
-            let sarif = parse_json(output);
+            let sarif = parse_analysis(output);
             let notification = sarif["runs"]
                 .as_array()
                 .expect("runs")
@@ -509,7 +509,7 @@ fn assert_carried(output: &CommandOutput, format: &str, label: &str) {
             assert!(!any_note, "{context}");
         }
         "review-github" | "review-gitlab" => {
-            let envelope = parse_json(output);
+            let envelope = parse_analysis(output);
             let body = envelope["body"].as_str().unwrap_or_default();
             assert!(
                 body.contains("## Override rules with no effect"),
@@ -628,7 +628,7 @@ fn the_entry_reaches_every_format_of_report_from() {
 /// The rendered Markdown of one format, from the review body or from stdout.
 fn rendered_markdown(output: &CommandOutput, format: &str) -> String {
     if format.starts_with("review-") {
-        let envelope = parse_json(output);
+        let envelope = parse_analysis(output);
         return envelope["body"].as_str().unwrap_or_default().to_owned();
     }
     output.stdout.clone()
@@ -645,7 +645,7 @@ fn a_hostile_config_value_stays_in_one_code_span_in_every_markdown_format() {
 
     let saved = run_fallow_raw(&command_args("dead-code", &root, "json"));
     assert!(saved.stdout.contains("# injected"), "{}", saved.stdout);
-    let mut envelope = parse_json(&saved);
+    let mut envelope = parse_analysis(&saved);
     let saved_path = dir.path().join("saved.json");
     std::fs::write(&saved_path, &saved.stdout).expect("write saved envelope");
     let saved_path = saved_path.to_string_lossy().into_owned();

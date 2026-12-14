@@ -18,7 +18,7 @@ use std::path::Path;
 
 use tempfile::TempDir;
 
-use crate::common::{commit_all, git, parse_json, run_fallow_raw};
+use crate::common::{commit_all, git, run_fallow_raw};
 
 const CONFIG: &str = r#"{
   "rules": {
@@ -114,7 +114,7 @@ fn audit_with(dir: &Path, extra: &[&str]) -> Audit {
         output.stdout,
         output.stderr
     );
-    let json = parse_json(&output);
+    let json = crate::common::parse_analysis(&output);
     let entries = json["dead_code"]["unused_catalog_entries"]
         .as_array()
         .map(|items| {

@@ -62,6 +62,7 @@ pub fn unknown_verdict_message(verdict_id: &str, stable_ids: &BTreeMap<String, S
 
 pub fn load_candidate_map(path: &Path) -> Result<CandidateInput, String> {
     let mut value = load_json_file(path, "candidate")?;
+    fallow_output::wire::read_report(&mut value)?;
     let workspace_diagnostics = value
         .get_mut("workspace_diagnostics")
         .map(serde_json::Value::take)

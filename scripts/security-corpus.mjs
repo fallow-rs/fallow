@@ -461,7 +461,11 @@ const runFallow = (fallowBin, cwd, timeoutSecs) => {
   const report = JSON.parse(result.stdout);
   return {
     ok: true,
-    findings: (report.security_findings ?? []).map(compactFinding),
+    findings: (
+      report.findings?.map(({ details, finding_id }) => ({ ...details, finding_id })) ??
+      report.security_findings ??
+      []
+    ).map(compactFinding),
     attackSurface: report.attack_surface?.length ?? 0,
     unresolvedEdgeFiles: report.unresolved_edge_files ?? 0,
     unresolvedCalleeSites: report.unresolved_callee_sites ?? 0,

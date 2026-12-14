@@ -9,12 +9,12 @@
     reason = "tests and benches use unwrap and expect to keep fixture setup concise"
 )]
 
-use crate::common::{parse_json, run_fallow};
+use crate::common::run_fallow;
 
 const FIXTURE: &str = "config-string-package-names";
 
 fn unused_dev_dependencies() -> Vec<String> {
-    let output = parse_json(&run_fallow(
+    let output = crate::common::parse_analysis(&run_fallow(
         "dead-code",
         FIXTURE,
         &["--format", "json", "--quiet", "--no-cache"],

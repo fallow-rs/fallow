@@ -293,7 +293,7 @@ fn migrate_knip_ignore_suppresses_findings_without_removing_files() {
         dir.to_str().unwrap(),
         "--quiet",
     ]);
-    let legacy_findings = parse_json(&legacy);
+    let legacy_findings = crate::common::parse_analysis(&legacy);
     assert!(
         legacy_findings["unused_files"]
             .as_array()
@@ -333,7 +333,7 @@ fn migrate_knip_ignore_suppresses_findings_without_removing_files() {
         list.stderr
     );
 
-    let body = parse_json(&list);
+    let body = crate::common::parse_analysis(&list);
     let files: Vec<String> = body
         .get("files")
         .and_then(|v| v.as_array())
@@ -360,7 +360,7 @@ fn migrate_knip_ignore_suppresses_findings_without_removing_files() {
         dir.to_str().unwrap(),
         "--quiet",
     ]);
-    let findings = parse_json(&dead_code);
+    let findings = crate::common::parse_analysis(&dead_code);
     let unused_files = findings["unused_files"].as_array().unwrap();
     assert!(
         unused_files
@@ -612,7 +612,7 @@ fn migrate_knip_workspace_settings_keep_their_effect_after_migration() {
         "--quiet",
         "--no-cache",
     ]);
-    let findings = parse_json(&check);
+    let findings = crate::common::parse_analysis(&check);
     let unused_files: Vec<String> = findings["unused_files"]
         .as_array()
         .unwrap()

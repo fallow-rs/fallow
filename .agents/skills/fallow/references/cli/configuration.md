@@ -50,13 +50,13 @@ Config files are searched in priority order: `.fallowrc.json` > `.fallowrc.jsonc
 
   // Duplication settings
   "duplicates": {
-    "mode": "mild",
+    "mode": "exact",
     "near": false,
     "minTokens": 50,
     "minLines": 5,
-    "threshold": 0,
+    "threshold": null,
     "ignoreDefaults": true,
-    "ignoredClones": ["dup:6f12ab34:2"],
+    "ignoredClones": ["dup:7433669c4e50b434:2"],
     "skipLocal": false,
     "ignore": ["**/*.generated.ts"]
   },
@@ -148,12 +148,12 @@ unused-exports = "warn"
 unused-types = "off"
 
 [duplicates]
-mode = "mild"
+mode = "exact"
 near = false
 minTokens = 50
 minLines = 5
 ignoreDefaults = true
-ignoredClones = ["dup:6f12ab34:2"]
+ignoredClones = ["dup:7433669c4e50b434:2"]
 
 [[overrides]]
 files = ["**/*.test.ts"]

@@ -50,7 +50,12 @@ fn save(dir: &TempDir, command: &str, name: &str) {
 }
 
 fn unused_export_count(json: &serde_json::Value) -> usize {
-    json["unused_exports"].as_array().map_or(0, Vec::len)
+    json["findings"]
+        .as_array()
+        .expect("findings")
+        .iter()
+        .filter(|row| row["rule"] == "unused-export")
+        .count()
 }
 
 #[test]
@@ -78,15 +83,12 @@ fn health_and_dupes_read_their_baselines_from_the_config() {
     save(&dir, "dupes", "dupes.json");
 
     let json = parse_json(&run(&dir, &["health"]));
-    assert!(json["summary"]["baseline_staleness"].is_object(), "{json}");
+    assert!(json["baseline_staleness"].is_object(), "{json}");
     let json = parse_json(&run(&dir, &["dupes"]));
     assert!(json["baseline_staleness"].is_object(), "{json}");
 
     let json = parse_json(&run(&dir, &["health", "--no-baseline"]));
-    assert!(
-        json["summary"].get("baseline_staleness").is_none(),
-        "{json}"
-    );
+    assert!(json.get("baseline_staleness").is_none(), "{json}");
 }
 
 #[test]
@@ -100,13 +102,13 @@ fn the_bare_run_reads_every_section_baseline_from_the_config() {
 
     let output = run(&dir, &[]);
     let json = parse_json(&output);
-    assert_eq!(unused_export_count(&json["check"]), 0, "{json}");
-    assert!(json["check"]["baseline_staleness"].is_object(), "{json}");
-    assert!(json["dupes"]["baseline_staleness"].is_object(), "{json}");
+    assert_eq!(unused_export_count(&json["dead_code"]), 0, "{json}");
     assert!(
-        json["health"]["summary"]["baseline_staleness"].is_object(),
+        json["baseline_staleness"]["dead_code"].is_object(),
         "{json}"
     );
+    assert!(json["baseline_staleness"]["dupes"].is_object(), "{json}");
+    assert!(json["baseline_staleness"]["health"].is_object(), "{json}");
 }
 
 #[test]
@@ -200,7 +202,7 @@ fn shared_file_keeps_each_section_and_refuses_incompatible_settings() {
     assert!(file["health"].get("finding_counts").is_none());
     assert!(file["dupes"].get("clone_groups").is_none());
     let json = parse_json(&run(&dir, &[]));
-    assert_eq!(unused_export_count(&json["check"]), 0, "{json}");
+    assert_eq!(unused_export_count(&json["dead_code"]), 0, "{json}");
     for flags in [
         &["dead-code", "--production"][..],
         &["health", "--max-cyclomatic", "3"],
@@ -270,24 +272,21 @@ fn baseline_staleness_names_the_source_of_the_baseline_path() {
     let json = parse_json(&run(&dir, &["dead-code"]));
     assert_eq!(json["baseline_staleness"]["source"], "config", "{json}");
     let json = parse_json(&run(&dir, &["health"]));
-    assert_eq!(
-        json["summary"]["baseline_staleness"]["source"], "config",
-        "{json}"
-    );
+    assert_eq!(json["baseline_staleness"]["source"], "config", "{json}");
     let json = parse_json(&run(&dir, &["dupes"]));
     assert_eq!(json["baseline_staleness"]["source"], "config", "{json}");
 
     let json = parse_json(&run(&dir, &[]));
     assert_eq!(
-        json["check"]["baseline_staleness"]["source"], "config",
+        json["baseline_staleness"]["dead_code"]["source"], "config",
         "{json}"
     );
     assert_eq!(
-        json["dupes"]["baseline_staleness"]["source"], "config",
+        json["baseline_staleness"]["dupes"]["source"], "config",
         "{json}"
     );
     assert_eq!(
-        json["health"]["summary"]["baseline_staleness"]["source"], "config",
+        json["baseline_staleness"]["health"]["source"], "config",
         "{json}"
     );
 
@@ -312,11 +311,11 @@ fn audit_names_the_config_section_of_each_baseline() {
 
     let json = parse_json(&run(&dir, &["audit", "--base", "main"]));
     assert_eq!(
-        json["dead_code"]["baseline_staleness"]["source"], "config",
+        json["baseline_staleness"]["dead_code"]["source"], "config",
         "{json}"
     );
     assert_eq!(
-        json["complexity"]["summary"]["baseline_staleness"]["source"], "config",
+        json["baseline_staleness"]["health"]["source"], "config",
         "{json}"
     );
 }

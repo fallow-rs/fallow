@@ -132,7 +132,7 @@ const BOUNDARY_FAIL_ARGS: &[&str] = &[
 fn boundary_violation_fails_on_issues_with_unrelated_override() {
     let dir = boundary_violation_project(true);
     let output = run_fallow_in_root("dead-code", dir.path(), BOUNDARY_FAIL_ARGS);
-    let json = parse_json(&output);
+    let json = crate::common::parse_analysis(&output);
     assert_eq!(
         json["boundary_violations"].as_array().map(Vec::len),
         Some(1),
@@ -233,7 +233,7 @@ fn run_dependency_override_severity(base: &str, manifest: &str) -> (i32, serde_j
         &root,
         &["--no-cache", "--format", "json", "--quiet"],
     );
-    let json = parse_json(&output);
+    let json = crate::common::parse_analysis(&output);
     let overrides: Vec<&str> = json["unused_dependency_overrides"]
         .as_array()
         .expect("unused_dependency_overrides array")
@@ -632,7 +632,7 @@ fn type_aware_reconciliation_respects_per_path_rule_overrides() {
         "--no-cache",
     ]);
 
-    let json = parse_json(&output);
+    let json = crate::common::parse_analysis(&output);
     let paths: Vec<&str> = json["private_type_leaks"]
         .as_array()
         .expect("private type leaks array")
@@ -800,7 +800,7 @@ fn type_aware_preserves_reachable_aliases_and_reports_actual_unused_export() {
         "stdout: {}\nstderr: {}",
         typed_output.stdout, typed_output.stderr
     );
-    let typed = parse_json(&typed_output);
+    let typed = crate::common::parse_analysis(&typed_output);
     let typed_exports = typed["unused_exports"].as_array().expect("unused exports");
     let typed_types = typed["unused_types"].as_array().expect("unused types");
 
@@ -988,7 +988,7 @@ fn type_aware_leading_comment_repro_passes_complete_gate_and_schedules_zero_fixe
         "documented export must pass --type-aware-require complete\nstdout: {}\nstderr: {}",
         check.stdout, check.stderr
     );
-    let json = parse_json(&check);
+    let json = crate::common::parse_analysis(&check);
     assert_eq!(
         json["_meta"]["type_aware"]["identity"]["completeness"],
         "complete"
@@ -1022,7 +1022,7 @@ fn type_aware_leading_comment_repro_passes_complete_gate_and_schedules_zero_fixe
         "stdout: {}\nstderr: {}",
         fix.stdout, fix.stderr
     );
-    let fix_json = parse_json(&fix);
+    let fix_json = crate::common::parse_analysis(&fix);
     let fixes = fix_json["fixes"].as_array().expect("fix preview");
     assert!(
         fixes.is_empty(),
@@ -1049,7 +1049,7 @@ fn run_type_aware_complete_check(root: &std::path::Path) -> serde_json::Value {
         "stdout: {}\nstderr: {}",
         check.stdout, check.stderr
     );
-    parse_json(&check)
+    crate::common::parse_analysis(&check)
 }
 
 fn run_type_aware_fix_preview(root: &std::path::Path) -> Vec<serde_json::Value> {
@@ -1220,7 +1220,7 @@ fn type_aware_leading_comment_blocks_namespace_overload_and_enum_fold() {
         "stdout: {}\nstderr: {}",
         check.stdout, check.stderr
     );
-    let json = parse_json(&check);
+    let json = crate::common::parse_analysis(&check);
     let exports = json["unused_exports"].as_array().expect("unused exports");
     for blocked in ["docNs", "overloaded", "Flags"] {
         let item = exports
@@ -1250,7 +1250,7 @@ fn type_aware_leading_comment_blocks_namespace_overload_and_enum_fold() {
         "stdout: {}\nstderr: {}",
         preview.stdout, preview.stderr
     );
-    let fixes = parse_json(&preview)["fixes"]
+    let fixes = crate::common::parse_analysis(&preview)["fixes"]
         .as_array()
         .expect("fix preview")
         .clone();
@@ -1280,7 +1280,7 @@ fn run_type_aware_json(
         "{context}\nstdout: {}\nstderr: {}",
         output.stdout, output.stderr
     );
-    parse_json(&output)
+    crate::common::parse_analysis(&output)
 }
 
 #[test]
@@ -1475,7 +1475,7 @@ fn duplicate_export_add_to_config_is_auto_fixable_with_explicit_config() {
         output.stdout, output.stderr
     );
 
-    let json = parse_json(&output);
+    let json = crate::common::parse_analysis(&output);
     let actions = json["duplicate_exports"][0]["actions"].as_array().unwrap();
     assert_eq!(actions[0]["type"], "add-to-config");
     assert_eq!(actions[0]["auto_fixable"], true);
@@ -1935,7 +1935,7 @@ fn include_entry_exports_works_in_combined_mode() {
         "combined mode must accept --include-entry-exports; stderr: {}",
         output.stderr
     );
-    let json = parse_json(&output);
+    let json = crate::common::parse_analysis(&output);
     let names = combined_check_unused_export_names(&json);
     assert!(
         names.iter().any(|n| n == "meatdata"),
@@ -1949,7 +1949,7 @@ fn include_entry_exports_via_config_file_in_combined_mode() {
         "entry-export-validation-config",
         &["--format", "json", "--quiet"],
     );
-    let json = parse_json(&output);
+    let json = crate::common::parse_analysis(&output);
     let names = combined_check_unused_export_names(&json);
     assert!(
         names.iter().any(|n| n == "meatdata"),
@@ -2227,7 +2227,7 @@ fn bun_lockb_only_override_skip_surfaces_in_json_and_human_output() {
         "issue-2358-bun-lockb-diagnostic",
         &["--format", "json", "--quiet", "--no-cache"],
     );
-    let json = parse_json(&output);
+    let json = crate::common::parse_analysis(&output);
     assert!(
         json["unused_dependency_overrides"]
             .as_array()
@@ -2284,7 +2284,7 @@ fn bun_resolutions_surface_as_unused_overrides_in_json_output() {
         "issue-2367-bun-resolutions",
         &["--format", "json", "--quiet", "--no-cache"],
     );
-    let json = parse_json(&output);
+    let json = crate::common::parse_analysis(&output);
     let findings = json["unused_dependency_overrides"]
         .as_array()
         .cloned()
@@ -2365,7 +2365,7 @@ fn trace_reports_the_type_lane_credit_of_a_value_only_export() {
     let root = dir.path();
     write_type_only_import_probe(root);
 
-    let verdict = parse_json(&run_fallow_in_root(
+    let verdict = crate::common::parse_analysis(&run_fallow_in_root(
         "dead-code",
         root,
         &["--format", "json", "--quiet", "--no-cache"],
@@ -2377,7 +2377,7 @@ fn trace_reports_the_type_lane_credit_of_a_value_only_export() {
         verdict["unused_exports"]
     );
 
-    let trace = parse_json(&run_fallow_in_root(
+    let trace = crate::common::parse_analysis(&run_fallow_in_root(
         "dead-code",
         root,
         &[
@@ -2486,7 +2486,7 @@ fn filtered_type_aware_dead_code_keeps_unreachable_only_export_evidence() {
         "--no-cache",
     ]);
 
-    let report = parse_json(&output);
+    let report = crate::common::parse_analysis(&output);
     let helper = report["unused_exports"]
         .as_array()
         .expect("unused exports")
@@ -2615,7 +2615,7 @@ fn combined_json_root_carries_analysis_stage_workspace_diagnostics() {
         "issue-2358-bun-lockb-diagnostic",
         &["--format", "json", "--quiet", "--no-cache"],
     );
-    let json = parse_json(&output);
+    let json = crate::common::parse_analysis(&output);
     let skips = combined_root_diagnostics_of_kind(&json, "bun-lockb-override-resolution-skipped");
     assert_eq!(
         skips.len(),
@@ -2634,7 +2634,7 @@ fn combined_json_root_carries_analysis_stage_workspace_diagnostics() {
         "--quiet",
         "--no-cache",
     ]);
-    let json = parse_json(&output);
+    let json = crate::common::parse_analysis(&output);
     let malformed = combined_root_diagnostics_of_kind(&json, "malformed-pnpm-workspace-yaml");
     assert_eq!(
         malformed.len(),
@@ -2668,7 +2668,7 @@ fn combined_json_carries_workspace_diagnostics_without_a_check_section() {
         let mut args = vec!["--format", "json", "--quiet", "--no-cache"];
         args.extend_from_slice(section_flags);
         let output = run_fallow_combined("issue-2358-bun-lockb-diagnostic", &args);
-        let json = parse_json(&output);
+        let json = crate::common::parse_analysis(&output);
         assert!(
             json.get("check").is_none(),
             "{section_flags:?} drops the check section: {json}"
@@ -2716,7 +2716,7 @@ fn combined_json_only_dupes_carries_workspace_discovery_diagnostics() {
         "--only",
         "dupes",
     ]);
-    let json = parse_json(&output);
+    let json = crate::common::parse_analysis(&output);
     assert!(
         json["dupes"].is_object() && json.get("check").is_none() && json.get("health").is_none(),
         "only the dupes section ran: {json}"
@@ -3752,8 +3752,8 @@ fn fail_on_stale_baseline_gates_the_bare_run_in_json() {
         "the gate moves nothing in the combined envelope but its own armed-ness"
     );
     assert_eq!(
-        parse_json(&without)["check"]["baseline_staleness"],
-        parse_json(&with)["check"]["baseline_staleness"],
+        parse_json(&without)["baseline_staleness"]["dead_code"],
+        parse_json(&with)["baseline_staleness"]["dead_code"],
         "the staleness object stays flag-independent"
     );
 }
@@ -4084,7 +4084,7 @@ fn ci_report_formats_say_nothing_about_built_in_ignore_exclusions() {
 fn a_built_in_ignore_exclusion_raises_no_reachability_caveat() {
     let dir = default_ignore_exclusion_project();
     let root = dir.path().to_str().expect("temp path is UTF-8");
-    let json = parse_json(&run_fallow_raw(&[
+    let json = crate::common::parse_analysis(&run_fallow_raw(&[
         "dead-code",
         "--root",
         root,

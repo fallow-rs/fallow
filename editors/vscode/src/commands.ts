@@ -1,3 +1,4 @@
+import { parseReport, visibleRuleCounts } from "./report.js";
 import * as child_process from "node:child_process";
 import * as path from "node:path";
 // VS Code injects this module into the extension host at runtime.
@@ -79,6 +80,7 @@ import { appendTypeAwareArgs, TYPE_AWARE_MIN_CLI_VERSION } from "./type-aware-ut
 import { fallowChildEnvironment } from "./typeAwareCompanion.js";
 import { noteTypeAwareDegradation, typeAwareDegradationWarnings } from "./typeAwareDegradation.js";
 import { getWorkspaceRoot } from "./workspaceRoot.js";
+import type { WorkspacesOutput } from "./workspacePicker-utils.js";
 import {
   cacheWorkspacesOutput,
   getCachedWorkspacesOutput,
@@ -96,7 +98,6 @@ import type {
   FixAction,
   HealthOutput,
   SecurityOutput,
-  WorkspacesOutput,
 } from "./types.js";
 
 export const findCliBinary = async (context: vscode.ExtensionContext): Promise<string | null> => {
@@ -504,6 +505,7 @@ const summarizeCheckResult = (
 ): FallowCheckResult["summary"] => {
   const count = (...keys: CheckFindingKey[]): number => countFindings(result, keys);
   return {
+    ...visibleRuleCounts(result),
     total_issues: totalIssues,
     unused_files: count("unused_files"),
     unused_exports: count("unused_exports"),
@@ -804,7 +806,7 @@ export const runAnalysis = async (
       return { check, dupes, scope };
     }
 
-    const result = JSON.parse(output) as FallowCombinedResult;
+    const result = parseReport(output) as FallowCombinedResult;
     noteTypeAwareDegradation(typeAwareDegradationWarnings(result), outputChannel);
     check = result.check ? filterCheckResult(result.check) : null;
     dupes = result.dupes ?? null;
@@ -1329,7 +1331,7 @@ export const runHealthAnalysis = async (
       return null;
     }
 
-    return JSON.parse(output) as HealthOutput;
+    return parseReport(output) as HealthOutput;
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
 
@@ -1416,7 +1418,7 @@ export const runSecurityAnalysis = async (
       return { ok: true, data: null };
     }
 
-    return { ok: true, data: JSON.parse(output) as SecurityOutput };
+    return { ok: true, data: parseReport(output) as SecurityOutput };
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
 

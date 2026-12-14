@@ -19,7 +19,7 @@ use std::path::Path;
 
 use tempfile::TempDir;
 
-use crate::common::{commit_all, git, parse_json, run_fallow_raw};
+use crate::common::{commit_all, git, parse_analysis, run_fallow_raw};
 
 /// A function with `branches` early returns: cyclomatic `branches + 1`,
 /// cognitive `branches`.
@@ -105,7 +105,7 @@ fn audit(dir: &Path) -> Attribution {
         output.stdout,
         output.stderr
     );
-    let json = parse_json(&output);
+    let json = parse_analysis(&output);
     let findings: Vec<(u64, u64, String, bool)> = json["complexity"]["findings"]
         .as_array()
         .map(|items| {
@@ -326,7 +326,7 @@ fn new_function_over_estimated_crap_only_warns() {
 
     let output = audit_format(tmp.path(), "json");
     assert_eq!(output.code, 0, "stderr: {}", output.stderr);
-    let json = parse_json(&output);
+    let json = parse_analysis(&output);
     assert_eq!(json["verdict"], "warn", "{json:#}");
     assert_eq!(json["attribution"]["complexity_introduced"], 1);
     let finding = json_finding(&json, "estimated");
@@ -337,7 +337,7 @@ fn new_function_over_estimated_crap_only_warns() {
 
     let sarif = audit_format(tmp.path(), "sarif");
     assert_eq!(sarif.code, 0, "stderr: {}", sarif.stderr);
-    let sarif = parse_json(&sarif);
+    let sarif = parse_analysis(&sarif);
     let levels: Vec<&str> = sarif["runs"]
         .as_array()
         .unwrap()

@@ -17,7 +17,7 @@
 
 use std::path::Path;
 
-use crate::common::{CommandOutput, commit_all, git, parse_json, run_fallow_raw};
+use crate::common::{CommandOutput, commit_all, git, parse_analysis, run_fallow_raw};
 
 /// Cyclomatic 6: a finding above `maxCyclomatic: 5`, used from the entry.
 const BRANCHY: &str = "export function branchy(x: number): number {
@@ -277,7 +277,7 @@ fn health_fail_on_issues_raises_warn_findings() {
         &["--fail-on-issues", "--format", "json", "--quiet"],
     );
     assert_exit(&output, 1);
-    let json = parse_json(&output);
+    let json = parse_analysis(&output);
     let findings = json["findings"].as_array().expect("findings");
     assert!(!findings.is_empty(), "the fixture must have a finding");
     assert!(

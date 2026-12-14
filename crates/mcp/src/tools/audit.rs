@@ -525,7 +525,10 @@ mod tests {
         assert_eq!(value["kind"], "audit", "{value}");
         assert_eq!(value["attribution"]["gate"], "new-only", "{value}");
         assert_eq!(value["attribution"]["dead_code_introduced"], 1, "{value}");
-        assert_eq!(value["dead_code"]["unused_files"][0]["introduced"], true);
+        assert_eq!(
+            value["dead_code"]["findings"][0]["details"]["introduced"],
+            true
+        );
         assert_eq!(value["verdict"], "fail", "{value}");
     }
 
@@ -573,8 +576,8 @@ mod tests {
         .expect("typed route");
         assert_eq!(explicit["verdict"], "pass", "{explicit}");
         assert_eq!(
-            from_config["complexity"]["findings"],
-            explicit["complexity"]["findings"]
+            from_config["health"]["findings"],
+            explicit["health"]["findings"]
         );
         assert_eq!(from_config["attribution"], explicit["attribution"]);
     }
@@ -593,8 +596,7 @@ mod tests {
                 .expect("typed route");
 
         assert_eq!(json["verdict"], "fail", "{json}");
-        let branchy =
-            branchy_finding(&json["complexity"]["findings"]).expect("branchy above max_crap");
+        let branchy = branchy_finding(&json["health"]["findings"]).expect("branchy above max_crap");
         assert_eq!(branchy["coverage_source"], "istanbul", "{branchy}");
     }
 
@@ -844,7 +846,10 @@ mod tests {
         assert_eq!(json["kind"], "audit");
         assert_eq!(json["attribution"]["gate"], "new-only");
         assert_eq!(json["attribution"]["dead_code_introduced"], 1);
-        assert_eq!(json["dead_code"]["unused_files"][0]["introduced"], true);
+        assert_eq!(
+            json["dead_code"]["findings"][0]["details"]["introduced"],
+            true
+        );
     }
 
     #[test]
@@ -880,7 +885,7 @@ mod tests {
         assert_eq!(new_only["attribution"]["styling_inherited"], 1);
         assert_eq!(new_only["attribution"]["duplication_demoted"], 0);
         assert_eq!(
-            new_only["complexity"]["styling_findings"][0]["introduced"],
+            new_only["health"]["findings"][0]["details"]["introduced"],
             false
         );
 
@@ -901,11 +906,12 @@ mod tests {
         assert_eq!(introduced["attribution"]["styling_introduced"], 1);
         assert_eq!(introduced["attribution"]["styling_inherited"], 1);
         assert!(
-            introduced["complexity"]["styling_findings"]
+            introduced["health"]["findings"]
                 .as_array()
                 .expect("styling findings")
                 .iter()
-                .any(|finding| finding["line"] == 3 && finding["introduced"] == true)
+                .any(|finding| finding["details"]["line"] == 3
+                    && finding["details"]["introduced"] == true)
         );
     }
 
@@ -979,12 +985,12 @@ mod tests {
             .expect("the typed route answers");
         let dead_code = &audit["dead_code"];
         assert_eq!(
-            dead_code["unused_files"].as_array().map(Vec::len),
+            dead_code["findings"].as_array().map(Vec::len),
             Some(0),
             "{audit}"
         );
         assert_eq!(
-            dead_code["baseline_staleness"]["source"], "config",
+            audit["baseline_staleness"]["dead_code"]["source"], "config",
             "{audit}"
         );
 
@@ -995,9 +1001,7 @@ mod tests {
         .expect("typed audit")
         .expect("the typed route answers");
         assert_eq!(
-            unfiltered["dead_code"]["unused_files"]
-                .as_array()
-                .map(Vec::len),
+            unfiltered["dead_code"]["findings"].as_array().map(Vec::len),
             Some(1),
             "{unfiltered}"
         );

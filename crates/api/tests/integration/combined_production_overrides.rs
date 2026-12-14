@@ -67,7 +67,11 @@ fn combined_sections_follow_the_production_overrides() {
         let json = serialize_combined_programmatic_json(output)
             .unwrap_or_else(|error| panic!("serialize mask {mask:03b}: {error}"));
 
-        for (section, production) in [("check", dead_code), ("health", health), ("dupes", dupes)] {
+        for (section, production) in [
+            ("dead_code", dead_code),
+            ("health", health),
+            ("dupes", dupes),
+        ] {
             let text = json[section].to_string();
             assert_eq!(
                 text.contains("mode-sentinel.test.ts"),

@@ -10,9 +10,7 @@
 
 use std::path::Path;
 
-use crate::common::{
-    CommandOutput, fallow_bin, parse_json, run_fallow_in_root, scrub_analysis_env,
-};
+use crate::common::{CommandOutput, fallow_bin, run_fallow_in_root, scrub_analysis_env};
 use tempfile::TempDir;
 
 fn write(root: &Path, relative: &str, contents: &str) {
@@ -76,7 +74,7 @@ fn unused_files(root: &Path) -> Vec<String> {
         output.stdout,
         output.stderr
     );
-    let json = parse_json(&output);
+    let json = crate::common::parse_analysis(&output);
     let mut paths: Vec<String> = json["unused_files"]
         .as_array()
         .unwrap()

@@ -120,6 +120,20 @@ const securityFindings = (report) => {
 export const findingsByRule = (report) => {
   const out = new Map();
   const add = (rule, finding) => out.set(rule, [...(out.get(rule) ?? []), finding]);
+  if (report.protocol_version === 1 && Array.isArray(report.findings)) {
+    const { findings, ...metadata } = report;
+    const rows = findings.map(({ details, finding_id, actions, rule }) => ({
+      ...details,
+      finding_id,
+      actions,
+      rule,
+    }));
+    if (report.kind === "security") {
+      return findingsByRule({ ...metadata, security_findings: rows });
+    }
+    for (const row of rows) add(row.rule, row);
+    report = metadata;
+  }
   for (const finding of securityFindings(report)) add(finding.category, finding);
   for (const [key, value] of Object.entries(report)) {
     if (!Array.isArray(value) || key === "security_findings") continue;

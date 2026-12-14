@@ -467,7 +467,7 @@ fn report(mutants: Vec<MutantResult>, reasons: Vec<MutationIncompleteReason>) ->
         counts.add(mutant.status);
     }
     MutationReport {
-        schema_version: MutationSchemaVersion::V2,
+        schema_version: MutationSchemaVersion::V1,
         version: ToolVersion("0.0.0".to_owned()),
         elapsed_ms: ElapsedMs(0),
         completion: MutationCompletion::from_reasons(reasons),
@@ -1586,7 +1586,7 @@ fn a_survivor_type_check_shows_its_counts_and_a_failed_check_says_so() {
 #[test]
 fn inspect_marks_each_line_of_a_multi_line_mutant() {
     let packet = fallow_output::MutationInspectOutput {
-        schema_version: fallow_output::MutationInspectSchemaVersion::V2,
+        schema_version: fallow_output::MutationInspectSchemaVersion::V1,
         version: ToolVersion("0.0.0".to_owned()),
         status: fallow_output::MutationInspectStatus::Fresh,
         stale_reason: None,
@@ -1744,7 +1744,7 @@ fn inspect_packet(
     stale_reason: Option<fallow_output::MutationStaleReason>,
 ) -> fallow_output::MutationInspectOutput {
     fallow_output::MutationInspectOutput {
-        schema_version: fallow_output::MutationInspectSchemaVersion::V2,
+        schema_version: fallow_output::MutationInspectSchemaVersion::V1,
         version: ToolVersion("0.0.0".to_owned()),
         status,
         stale_reason,

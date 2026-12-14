@@ -8,7 +8,7 @@
 
 use std::path::Path;
 
-use crate::common::{parse_json, run_fallow_in_root};
+use crate::common::{parse_analysis, run_fallow_in_root};
 use serde_json::Value;
 
 /// Standard cyclomatic 8 (one `if` plus six `||`). Under
@@ -98,7 +98,7 @@ fn health(root: &Path) -> Value {
             "--quiet",
         ],
     );
-    parse_json(&output)
+    parse_analysis(&output)
 }
 
 fn finding<'a>(report: &'a Value, name: &str) -> Option<&'a Value> {
@@ -166,7 +166,7 @@ fn literal_membership_policy_counts_a_chain_as_one_predicate() {
 #[test]
 fn literal_membership_policy_lowers_crap_with_the_cyclomatic_value() {
     let dir = project(Some("literal-membership"));
-    let report = parse_json(&run_fallow_in_root(
+    let report = parse_analysis(&run_fallow_in_root(
         "health",
         dir.path(),
         &["--file-scores", "--no-cache", "--format", "json", "--quiet"],
@@ -246,7 +246,7 @@ export class PickerComponent {
 #[test]
 fn literal_membership_policy_reports_the_standard_value_on_the_component_rollup() {
     let dir = angular_project();
-    let report = parse_json(&run_fallow_in_root(
+    let report = parse_analysis(&run_fallow_in_root(
         "health",
         dir.path(),
         &["--complexity", "--no-cache", "--format", "json", "--quiet"],

@@ -95,7 +95,7 @@ pub(super) fn build_survivors_output(
     let unverdicted = candidates.len().saturating_sub(seen.len());
 
     Ok(SecuritySurvivorsOutput {
-        schema_version: SecuritySurvivorsSchemaVersion::V2,
+        schema_version: SecuritySurvivorsSchemaVersion::V1,
         version: ToolVersion(env!("CARGO_PKG_VERSION").to_string()),
         elapsed_ms: ElapsedMs(started.elapsed().as_millis() as u64),
         workspace_diagnostics,

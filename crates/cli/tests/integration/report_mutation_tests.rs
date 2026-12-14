@@ -548,6 +548,7 @@ fn report_renders_mutation_min_coverage_gate_in_comment_check_run_summary_and_an
 /// The saved results at `path` with no finding and no gate outcome.
 fn clean_results(path: &Path) -> Value {
     let mut results = read_json(path);
+    results["summary"]["by_rule"] = json!({});
     let object = results.as_object_mut().expect("results object");
     object.remove("gate_outcomes");
     object.insert("total_issues".to_owned(), json!(0));

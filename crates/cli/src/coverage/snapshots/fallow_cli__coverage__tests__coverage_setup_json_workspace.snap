@@ -1,9 +1,10 @@
 ---
-source: crates/cli/src/coverage/mod.rs
+source: crates/cli/src/coverage/mod_tests.rs
 expression: payload
 ---
 kind: coverage-setup
-schema_version: "1"
+protocol_version: 1
+schema_version: 1
 framework_detected: plain_node
 package_manager: pnpm
 runtime_targets:
@@ -77,3 +78,6 @@ next_steps:
   - Set FALLOW_API_KEY in CI before running fallow coverage upload-inventory.
 warnings:
   - No local coverage artifact was detected yet.
+type_aware:
+  enabled: false
+  version: ~

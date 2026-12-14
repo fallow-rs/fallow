@@ -4,6 +4,8 @@ expression: body
 ---
 {
   "kind": "review-envelope",
+  "protocol_version": 1,
+  "schema_version": 1,
   "body": "### Fallow codebase report\n\n> Gates: failed error-severity-findings (2 at or above error).\n\n1 inline comment on the changed lines. Open the Changes tab to review.\n\n<!-- fallow-review -->\n\n<!-- fallow-fingerprint:v3: eb166478f71b48c1 -->",
   "summary": {
     "body": "### Fallow codebase report\n\n> Gates: failed error-severity-findings (2 at or above error).\n\n1 inline comment on the changed lines. Open the Changes tab to review.\n\n<!-- fallow-review -->\n\n<!-- fallow-fingerprint:v3: eb166478f71b48c1 -->",
@@ -27,5 +29,9 @@ expression: body
   "meta": {
     "schema": "fallow-review-envelope/v3",
     "provider": "gitlab"
+  },
+  "type_aware": {
+    "enabled": false,
+    "version": null
   }
 }

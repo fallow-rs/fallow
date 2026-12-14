@@ -29,7 +29,7 @@ fn json_envelope_has_kind_and_schema_version() {
     assert_eq!(out.code, 0, "read-only inventory always exits 0");
     let json = parse_json(&out);
     assert_eq!(json["kind"], "suppression-inventory");
-    assert_eq!(json["schema_version"], "1");
+    assert_eq!(json["schema_version"], 1);
 }
 
 #[test]

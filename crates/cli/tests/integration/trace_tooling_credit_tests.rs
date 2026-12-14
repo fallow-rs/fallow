@@ -247,7 +247,7 @@ fn the_human_trace_names_each_manifest_the_report_flags() {
 
 fn assert_trace_agrees_with_report(fixture: &str) {
     let root = fixture_path(fixture);
-    let report = parse_json(&run_fallow_in_root(
+    let report = crate::common::parse_analysis(&run_fallow_in_root(
         "dead-code",
         &root,
         &["--format", "json", "--quiet", "--no-cache"],
@@ -533,7 +533,7 @@ fn a_production_excluded_jsx_file_does_not_credit_the_runtime_in_trace() {
     ]);
 
     // Positive control: without --production, the support JSX file credits react.
-    let normal = parse_json(&run_fallow_in_root(
+    let normal = crate::common::parse_analysis(&run_fallow_in_root(
         "dead-code",
         project.path(),
         &[
@@ -558,7 +558,7 @@ fn a_production_excluded_jsx_file_does_not_credit_the_runtime_in_trace() {
     );
 
     // Under --production, the support file is excluded, so report and trace agree it is unused.
-    let prod_report = parse_json(&run_fallow_in_root(
+    let prod_report = crate::common::parse_analysis(&run_fallow_in_root(
         "dead-code",
         project.path(),
         &["--production", "--format", "json", "--quiet", "--no-cache"],
@@ -571,7 +571,7 @@ fn a_production_excluded_jsx_file_does_not_credit_the_runtime_in_trace() {
         .collect();
     assert_eq!(unused, vec!["react"], "{prod_report:#}");
 
-    let prod_trace = parse_json(&run_fallow_in_root(
+    let prod_trace = crate::common::parse_analysis(&run_fallow_in_root(
         "dead-code",
         project.path(),
         &[
@@ -618,7 +618,7 @@ fn a_peer_only_workspace_manifest_does_not_credit_an_ancestor_runtime_declaratio
         ),
     ]);
 
-    let report = parse_json(&run_fallow_in_root(
+    let report = crate::common::parse_analysis(&run_fallow_in_root(
         "dead-code",
         project.path(),
         &["--format", "json", "--quiet", "--no-cache"],
@@ -631,7 +631,7 @@ fn a_peer_only_workspace_manifest_does_not_credit_an_ancestor_runtime_declaratio
         .collect();
     assert_eq!(unused, vec!["react"], "{report:#}");
 
-    let trace = parse_json(&run_fallow_in_root(
+    let trace = crate::common::parse_analysis(&run_fallow_in_root(
         "dead-code",
         project.path(),
         &[

@@ -160,7 +160,7 @@ pub fn cli_envelope(output: &CommandOutput) -> Value {
         output.stdout,
         output.stderr
     );
-    crate::common::parse_json(output)
+    crate::common::parse_analysis(output)
 }
 
 /// The exit codes of a CLI run that reached a verdict: pass, a failed gate,
@@ -181,7 +181,7 @@ pub fn cli_verdict_envelope(output: &CommandOutput) -> Value {
         output.stdout,
         output.stderr
     );
-    crate::common::parse_json(output)
+    crate::common::parse_analysis(output)
 }
 
 /// Run the CLI in the human format and check that it reached a verdict.
@@ -602,7 +602,10 @@ pub fn architecture_envelopes(
         ..fallow_api::ArchitectureOptions::default()
     })
     .and_then(fallow_api::serialize_architecture_programmatic_json)
-    .unwrap_or_else(|err| panic!("fallow_api run_architecture failed: {err:?}"));
+    .map_or_else(
+        |err| panic!("fallow_api run_architecture failed: {err:?}"),
+        crate::common::analysis,
+    );
     let arguments = json!({"root": root.display().to_string(), "no_cache": true});
     let typed = server.call_tool("check_architecture", &arguments);
     let mut fallback_arguments = arguments;
@@ -678,7 +681,10 @@ pub fn api_envelope(analysis: Analysis, root: &Path, scope: &Scope) -> Value {
         })
         .and_then(fallow_api::serialize_health_programmatic_json),
     }
-    .unwrap_or_else(|err| panic!("fallow_api {analysis:?} failed: {err:?}"))
+    .map_or_else(
+        |err| panic!("fallow_api {analysis:?} failed: {err:?}"),
+        crate::common::analysis,
+    )
 }
 
 /// Run `fallow_api` dead-code analysis with a saved dead-code baseline and
@@ -699,7 +705,10 @@ pub fn api_dead_code_envelope_with_baseline(root: &Path, baseline: &Path) -> Val
     };
     fallow_api::run_dead_code_with_baseline(&options, Some(baseline))
         .and_then(fallow_api::serialize_dead_code_programmatic_json)
-        .unwrap_or_else(|err| panic!("fallow_api dead-code with a baseline failed: {err:?}"))
+        .map_or_else(
+            |err| panic!("fallow_api dead-code with a baseline failed: {err:?}"),
+            crate::common::analysis,
+        )
 }
 
 /// Run `fallow security` through the CLI and return its envelope.
@@ -784,7 +793,10 @@ pub fn api_finding_id_query(root: &Path, ids: &[String]) -> Value {
     };
     fallow_api::run_dead_code(&options)
         .and_then(fallow_api::serialize_dead_code_programmatic_json)
-        .unwrap_or_else(|err| panic!("fallow_api finding-id query failed: {err:?}"))
+        .map_or_else(
+            |err| panic!("fallow_api finding-id query failed: {err:?}"),
+            crate::common::analysis,
+        )
 }
 
 /// Run a dead-code finding-id query through the MCP `analyze` tool on `path`.
@@ -901,7 +913,10 @@ pub fn api_audit_with_health(root: &Path, health: Option<bool>) -> Value {
     };
     fallow_api::run_audit(&options)
         .and_then(fallow_api::serialize_audit_programmatic_json)
-        .unwrap_or_else(|err| panic!("fallow_api audit failed: {err:?}"))
+        .map_or_else(
+            |err| panic!("fallow_api audit failed: {err:?}"),
+            crate::common::analysis,
+        )
 }
 
 /// Run `fallow_api::run_combined` in this process and return its programmatic
@@ -922,7 +937,10 @@ pub fn api_combined(root: &Path) -> Value {
     };
     fallow_api::run_combined(&options)
         .and_then(fallow_api::serialize_combined_programmatic_json)
-        .unwrap_or_else(|err| panic!("fallow_api combined failed: {err:?}"))
+        .map_or_else(
+            |err| panic!("fallow_api combined failed: {err:?}"),
+            crate::common::analysis,
+        )
 }
 
 /// Run `fallow_api::run_feature_flags` in this process and return its JSON
@@ -1028,5 +1046,8 @@ pub fn mcp_audit_with_args(server: &mut McpServer, root: &Path, extra: &Value) -
 pub fn api_audit_with_options(options: &fallow_api::AuditOptions) -> Value {
     fallow_api::run_audit(options)
         .and_then(fallow_api::serialize_audit_programmatic_json)
-        .unwrap_or_else(|err| panic!("fallow_api audit failed: {err:?}"))
+        .map_or_else(
+            |err| panic!("fallow_api audit failed: {err:?}"),
+            crate::common::analysis,
+        )
 }

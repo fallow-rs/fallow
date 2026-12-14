@@ -9,7 +9,7 @@
     reason = "tests and benches use unwrap and expect to keep fixture setup concise"
 )]
 
-use crate::common::{CommandOutput, parse_json, run_fallow_raw};
+use crate::common::{CommandOutput, parse_analysis, run_fallow_raw};
 use serde_json::Value;
 use tempfile::TempDir;
 
@@ -51,7 +51,7 @@ fn run(dir: &TempDir, baseline_flag: &str, baseline: &str) -> (CommandOutput, Va
         "--quiet",
         "--no-cache",
     ]);
-    let json = parse_json(&output);
+    let json = parse_analysis(&output);
     (output, json)
 }
 

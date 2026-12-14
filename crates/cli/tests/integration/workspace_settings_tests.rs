@@ -10,7 +10,7 @@
 use std::path::Path;
 
 use crate::common::{
-    CommandOutput, fallow_bin, parse_json, run_fallow_in_root, scrub_analysis_env,
+    CommandOutput, fallow_bin, parse_analysis, run_fallow_in_root, scrub_analysis_env,
 };
 use tempfile::TempDir;
 
@@ -69,7 +69,7 @@ fn dead_code(root: &Path) -> serde_json::Value {
         output.stdout,
         output.stderr
     );
-    parse_json(&output)
+    parse_analysis(&output)
 }
 
 fn names(json: &serde_json::Value, key: &str, field: &str) -> Vec<String> {
@@ -182,7 +182,7 @@ fn cli_flag_wins_over_a_workspace_false() {
         dir.path(),
         &["--format", "json", "--quiet", "--include-entry-exports"],
     );
-    let json = parse_json(&output);
+    let json = parse_analysis(&output);
     let exports = names(&json, "unused_exports", "export_name");
     assert!(
         exports.contains(&"packages/b/src/index.js:stray".to_string()),

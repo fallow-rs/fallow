@@ -177,7 +177,7 @@ fn dead_code_production_reports_test_importers_on_the_finding() {
         root,
         &["--production", "--format", "json", "--quiet"],
     );
-    let envelope = parse_json(&output);
+    let envelope = crate::common::parse_analysis(&output);
     let findings = envelope["unused_exports"].as_array().unwrap();
     let finding = |name: &str| {
         findings
@@ -222,7 +222,7 @@ fn dead_code_without_production_has_no_test_importers() {
     write_project(root);
 
     let output = run_fallow_in_root("dead-code", root, &["--format", "json", "--quiet"]);
-    let envelope = parse_json(&output);
+    let envelope = crate::common::parse_analysis(&output);
     for finding in envelope["unused_exports"].as_array().unwrap() {
         assert!(finding.get("test_importers").is_none(), "{finding:#}");
     }
@@ -302,7 +302,7 @@ fn every_import_form_of_a_test_counts() {
         root,
         &["--production", "--format", "json", "--quiet"],
     );
-    let envelope = parse_json(&output);
+    let envelope = crate::common::parse_analysis(&output);
     let importers = |key: &str, name: &str| -> serde_json::Value {
         envelope[key]
             .as_array()

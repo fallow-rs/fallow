@@ -1,4 +1,5 @@
 {
+  "protocol_version": 1,
   "schema_version": 1,
   "name": "fallow",
   "version": "3.58.0",
@@ -30293,5 +30294,9 @@
       "mime_type": "application/json",
       "template": true
     }
-  ]
+  ],
+  "type_aware": {
+    "enabled": false,
+    "version": null
+  }
 }

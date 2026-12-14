@@ -19,7 +19,7 @@ const FIXTURE: &str = "type-only-nearer-manifest";
 
 #[test]
 fn root_finding_names_the_workspace_that_declares_and_imports_the_package() {
-    let output = parse_json(&run_fallow(
+    let output = crate::common::parse_analysis(&run_fallow(
         "dead-code",
         FIXTURE,
         &["--production", "--format", "json", "--quiet", "--no-cache"],

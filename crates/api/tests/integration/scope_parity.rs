@@ -33,6 +33,7 @@ fn dead_code(analysis: AnalysisOptions) -> Value {
     };
     run_dead_code(&options)
         .and_then(serialize_dead_code_programmatic_json)
+        .map(crate::common::analysis)
         .expect("run the programmatic dead-code analysis")
 }
 
@@ -116,6 +117,7 @@ fn package_git_baselines_apply_to_programmatic_dead_code() {
         ..DeadCodeOptions::default()
     })
     .and_then(serialize_dead_code_programmatic_json)
+    .map(crate::common::analysis)
     .expect("query a missing id with package baselines");
     assert_eq!(
         query_report["package_baselines"],
@@ -312,6 +314,7 @@ fn package_baselines_scope_standalone_and_combined_duplication() {
         })
         .expect("combined analysis"),
     )
+    .map(crate::common::analysis)
     .expect("combined JSON");
     assert!(
         combined["dupes"]["clone_groups"]
@@ -373,6 +376,7 @@ fn duplication(analysis: AnalysisOptions) -> Value {
     };
     run_duplication(&options)
         .and_then(serialize_duplication_programmatic_json)
+        .map(crate::common::analysis)
         .expect("run the programmatic duplication analysis")
 }
 
@@ -458,8 +462,10 @@ fn audit_ignores_package_baselines_for_every_production_mode_split() {
             ..fallow_api::AuditOptions::default()
         })
         .unwrap_or_else(|error| panic!("audit mask {mask:03b} failed: {error}"));
-        let json = fallow_api::serialize_audit_programmatic_json(output)
-            .unwrap_or_else(|error| panic!("serialize mask {mask:03b}: {error}"));
+        let json = fallow_api::serialize_audit_programmatic_json(output).map_or_else(
+            |error| panic!("serialize mask {mask:03b}: {error}"),
+            crate::common::analysis,
+        );
         assert_eq!(json["verdict"], "pass", "mask {mask:03b}: {json}");
         let exports = json["dead_code"]["unused_exports"]
             .as_array()
@@ -526,6 +532,7 @@ fn type_aware_leaks_follow_the_package_scope() {
     };
     let report = run_dead_code(&options)
         .and_then(serialize_dead_code_programmatic_json)
+        .map(crate::common::analysis)
         .expect("run the programmatic dead-code analysis");
     assert_eq!(
         report["package_baselines"],
@@ -555,6 +562,7 @@ fn shared_combined_duplication_follows_the_change_scope() {
             })
             .expect("combined analysis"),
         )
+        .map(crate::common::analysis)
         .expect("combined JSON");
         clone_group_files(&combined["dupes"])
     };
@@ -624,6 +632,7 @@ fn programmatic_health_selects_a_workspace_declared_by_config_patterns() {
         ..fallow_api::ComplexityOptions::default()
     })
     .and_then(fallow_api::serialize_health_programmatic_json)
+    .map(crate::common::analysis)
     .expect("`workspace` finds the workspace that the config declares");
     assert_eq!(output["summary"]["files_analyzed"], 1);
 }
@@ -676,6 +685,7 @@ fn diff_exports(options: AnalysisOptions) -> Value {
         ..DeadCodeOptions::default()
     })
     .and_then(serialize_dead_code_programmatic_json)
+    .map(crate::common::analysis)
     .expect("analyze explicit diff scope")
 }
 
@@ -859,6 +869,7 @@ fn explicit_diff_places_the_combined_report_scope() {
     };
     let full = run_combined(&options)
         .and_then(serialize_combined_programmatic_json)
+        .map(crate::common::analysis)
         .unwrap();
     assert_eq!(
         export_locations(&full["check"]),
@@ -877,6 +888,7 @@ fn explicit_diff_places_the_combined_report_scope() {
         ..options
     })
     .and_then(serialize_combined_programmatic_json)
+    .map(crate::common::analysis)
     .unwrap();
     assert_eq!(export_locations(&report["check"]), [("src/a.ts", "deadA")]);
     assert_eq!(

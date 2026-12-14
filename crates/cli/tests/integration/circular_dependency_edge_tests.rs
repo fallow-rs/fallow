@@ -7,7 +7,7 @@
     reason = "tests use unwrap and expect to keep fixture setup concise"
 )]
 
-use crate::common::{parse_json, run_fallow_in_root};
+use crate::common::{parse_analysis, run_fallow_in_root};
 
 fn write_project(package_json: &str, files: &[(&str, &str)]) -> tempfile::TempDir {
     let dir = tempfile::tempdir().expect("temporary project");
@@ -65,7 +65,7 @@ fn re_export_edge_points_at_the_re_export_statement() {
                 ),
             ],
         );
-        let json = parse_json(&run_fallow_in_root(
+        let json = parse_analysis(&run_fallow_in_root(
             "dead-code",
             dir.path(),
             &["--format", "json", "--quiet"],
@@ -101,7 +101,7 @@ fn line_suppression_above_a_re_export_hides_the_cycle() {
             ),
         ],
     );
-    let json = parse_json(&run_fallow_in_root(
+    let json = crate::common::parse_analysis(&run_fallow_in_root(
         "dead-code",
         dir.path(),
         &["--format", "json", "--quiet"],
@@ -126,7 +126,7 @@ fn synthetic_tailwind_import_does_not_point_into_its_own_package() {
             ("utilities.css", "@tailwind utilities;\n"),
         ],
     );
-    let json = parse_json(&run_fallow_in_root(
+    let json = parse_analysis(&run_fallow_in_root(
         "dead-code",
         dir.path(),
         &["--format", "json", "--quiet"],

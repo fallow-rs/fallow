@@ -350,7 +350,7 @@ With `baselines.deadCode`, `baselines.health` and `baselines.dupes` in the confi
 Same pattern works for duplication:
 
 ```bash
-fallow dupes --format json --quiet --save-baseline fallow-baselines/dupes.json
+fallow dupes --format json --quiet --save-baseline fallow-baselines/dupes.json --threshold 5
 fallow dupes --format json --quiet --baseline fallow-baselines/dupes.json --threshold 5
 ```
 

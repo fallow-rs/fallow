@@ -4,7 +4,7 @@
 
 #![expect(clippy::expect_used, reason = "tests use expect for fixture setup")]
 
-use crate::common::{fixture_path, parse_json, run_fallow_raw_with_type_aware_sidecar};
+use crate::common::{fixture_path, run_fallow_raw_with_type_aware_sidecar};
 
 const RENDERER_FILES: [&str; 3] = [
     "src/anonymous-renderer.ts",
@@ -32,7 +32,7 @@ fn type_aware_resolves_members_of_default_exported_classes() {
         "stdout: {}\nstderr: {}",
         output.stdout, output.stderr
     );
-    let json = parse_json(&output);
+    let json = crate::common::parse_analysis(&output);
     let type_aware = &json["_meta"]["type_aware"];
     assert_eq!(type_aware["executed"], true, "{type_aware}");
     assert_eq!(

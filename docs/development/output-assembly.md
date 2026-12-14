@@ -18,20 +18,19 @@ A verdict is one of these:
 The line numbers are the entry points at the time of writing. Search for the
 function name when a line moved.
 
-## JSON envelopes in `fallow-api`
+## JSON envelopes
 
-| Site | What it builds | Verdict |
-|---|---|---|
-| `crates/api/src/json_output.rs:231` (`serialize_check_json`), `:343` (`serialize_duplication_json`) | the dead-code and duplication JSON documents | move, one envelope per change; no known need |
-| `crates/api/src/combined_output.rs:82` (`serialize_combined_json`) | the bare-run JSON document | move; no known need |
-| `crates/api/src/runtime_json.rs:38` (`serialize_combined_programmatic_json`), `:156` (`serialize_audit_programmatic_json`) | the JSON of the programmatic runs | move; no known need |
-| `crates/api/src/audit_output.rs:228` (`build_audit_header_json`) | the audit JSON header | move; no known need |
-| `crates/api/src/list_output.rs:43` (`build_list_json_output`) | the `fallow list` JSON | move; no known need |
-| `crates/api/src/grouped_output.rs:78` (`group_analysis_results_with`) | the groups of `--group-by` | move with the envelopes that use it |
+`crates/output/src/wire.rs` owns the report header, section names, finding
+shape, rule counts and root metadata. Apply `into_report` after the analysis
+has attached attribution and converted paths to project-relative paths.
+`read_report` checks the protocol and counts before it gives the saved
+report to the same renderers as a live analysis.
 
-The JSON envelope types are in `fallow-output` already
-(`crates/output/src/root_envelopes.rs`). The functions above fill them, so the
-JSON contract has one schema. A move puts the fill code next to the types.
+`fallow-output` builds the check, duplication, combined, audit and list
+documents and their groups. The adapters in `crates/api/src/runtime_json.rs`
+supply engine data, such as clone fingerprints and the audit base snapshot.
+Keep those dependencies in the API. CLI, MCP and Node consumers use the
+same projection at the JSON boundary.
 
 ## Text and CodeClimate formats in `fallow-api`
 
