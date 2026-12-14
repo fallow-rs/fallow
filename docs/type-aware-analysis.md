@@ -358,7 +358,7 @@ fallow dead-code --type-aware --trace src/api.ts:Client \
   --format json --quiet
 ```
 
-Inspect the package API surface and cross-file private type leaks:
+Inspect the package API surface and private type leaks:
 
 ```bash
 fallow dead-code --type-aware --private-type-leaks --format json --quiet

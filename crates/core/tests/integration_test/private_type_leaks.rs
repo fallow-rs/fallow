@@ -313,3 +313,63 @@ fn satisfies_clause_types_are_used_but_do_not_leak() {
         "a satisfies clause does not change the exported type, so it is not a private type leak: {leaks:?}"
     );
 }
+
+#[test]
+fn renamed_and_default_exported_local_types_are_not_private_leaks() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    std::fs::write(
+        dir.path().join("package.json"),
+        r#"{"name":"aliased-types","main":"src/index.ts"}"#,
+    )
+    .expect("write package.json");
+    std::fs::create_dir_all(dir.path().join("src")).expect("create src");
+    std::fs::write(
+        dir.path().join("src/index.ts"),
+        "
+type LocalRenamed = { id: string };
+interface Shadowed { raw: number }
+interface StillPrivate { secret: string }
+
+export default interface LocalDefault {
+  name: string;
+}
+export type { LocalRenamed as Shadowed };
+
+export function run(a: LocalRenamed, b: LocalDefault, c: StillPrivate, d: Shadowed): void {
+  void a;
+  void b;
+  void c;
+  void d;
+}
+",
+    )
+    .expect("write src/index.ts");
+    std::fs::write(
+        dir.path().join("src/merged-fn.ts"),
+        "
+interface MergedPrivate { x: string }
+export default function MergedPrivate() {}
+export function runMerged(t: MergedPrivate): void {
+  void t;
+}
+",
+    )
+    .expect("write src/merged-fn.ts");
+
+    let config = create_private_type_leak_config(dir.path().to_path_buf());
+    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let mut leaks: Vec<(&str, &str)> = results
+        .private_type_leaks
+        .iter()
+        .map(|leak| (leak.leak.export_name.as_str(), leak.leak.type_name.as_str()))
+        .collect();
+    leaks.sort_unstable();
+    assert_eq!(
+        leaks,
+        vec![
+            ("run", "Shadowed"),
+            ("run", "StillPrivate"),
+            ("runMerged", "MergedPrivate"),
+        ]
+    );
+}

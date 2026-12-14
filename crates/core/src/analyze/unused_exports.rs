@@ -1057,11 +1057,25 @@ fn collect_module_private_type_leaks(
         .iter()
         .map(|decl| decl.name.as_str())
         .collect();
-    let exported_names: FxHashSet<String> = module
-        .exports
-        .iter()
-        .map(|export| export.name.to_string())
-        .collect();
+    let mut exported_names: FxHashSet<&str> = FxHashSet::default();
+    for export in module_info.exports.iter() {
+        match &export.name {
+            ExportName::Named(exported_name) => {
+                let local = export
+                    .local_name
+                    .as_deref()
+                    .unwrap_or(exported_name.as_str());
+                exported_names.insert(local);
+            }
+            ExportName::Default => {
+                for decl in &module_info.local_type_declarations {
+                    if export.span.start <= decl.span.start && decl.span.end <= export.span.end {
+                        exported_names.insert(decl.name.as_str());
+                    }
+                }
+            }
+        }
+    }
 
     let mut seen: FxHashSet<(&str, &str)> = FxHashSet::default();
     for reference in &module_info.public_signature_type_references {
@@ -1071,7 +1085,7 @@ fn collect_module_private_type_leaks(
             continue;
         }
         if !local_types.contains(reference.type_name.as_str())
-            || exported_names.contains(&reference.type_name)
+            || exported_names.contains(reference.type_name.as_str())
         {
             continue;
         }
