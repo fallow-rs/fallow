@@ -23,7 +23,7 @@ fn check_with_boundaries(boundaries: &str) -> (i32, String) {
         ".fallowrc.json",
         &format!(r#"{{ "entry": ["src/main.ts"], "boundaries": {boundaries} }}"#),
     );
-    let output = run_fallow_in_root("check", root, &["--quiet"]);
+    let output = run_fallow_in_root("dead-code", root, &["--quiet"]);
     (output.code, output.stderr)
 }
 

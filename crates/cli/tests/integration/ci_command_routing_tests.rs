@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use fallow_types::command_surfaces::{COMMAND_ENVELOPES, CiIntegration};
 
 /// Commands that the CI integrations accept but that have no analysis row:
-/// the bare run, the legacy `check` alias of `dead-code`, and `fix`.
+/// the bare run, the CI input `check` and `fix`.
 const CI_COMMANDS_WITHOUT_ROW: &[&str] = &["", "check", "fix"];
 
 fn repo_file(relative: &str) -> String {

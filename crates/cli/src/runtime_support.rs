@@ -99,7 +99,6 @@ pub fn warn_unknown_security_categories(security: &fallow_config::SecurityConfig
 /// Analysis types for --only/--skip selection.
 #[derive(Clone, PartialEq, Eq, clap::ValueEnum)]
 pub enum AnalysisKind {
-    #[value(alias = "check")]
     DeadCode,
     Dupes,
     Health,

@@ -807,7 +807,7 @@ pub enum AnalysisMode {
 pub enum AuditMode {
     /// `fallow audit`, the gating report.
     Gate,
-    /// `fallow audit --brief` or `fallow review`.
+    /// `fallow audit --brief`.
     Brief,
     /// `--walkthrough-guide`.
     WalkthroughGuide,

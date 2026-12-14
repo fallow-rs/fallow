@@ -1023,31 +1023,6 @@ fn sarif_rule_descriptions_live_in_issue_result_registry() {
 }
 
 #[test]
-fn typescript_alias_policy_routes_through_issue_registry() {
-    let source = read_source_without_line_comments("crates/types/src/issue_meta.rs")
-        .expect("read issue metadata source");
-    let alias_table = read_source_without_line_comments("crates/types/src/issue_meta_ts_alias.rs")
-        .expect("read issue alias table source");
-    assert!(
-        alias_table.contains("pub const ISSUE_TS_ALIAS_META")
-            && source.contains("pub use ts_alias::ISSUE_TS_ALIAS_META;"),
-        "TypeScript alias policy must live in registry data"
-    );
-    assert!(
-        source.contains("ISSUE_TS_ALIAS_META")
-            && source.contains(".find(|meta| meta.code == code)")
-            && source.contains(".map(|meta| meta.alias)"),
-        "issue_ts_alias must resolve from ISSUE_TS_ALIAS_META"
-    );
-    assert!(
-        !source.contains("\"unused-file\" => TsAliasMeta")
-            && !source.contains("\"unused-export\" => TsAliasMeta")
-            && !source.contains("\"unresolved-import\" => TsAliasMeta"),
-        "TypeScript aliases must not be mirrored in a per-issue match"
-    );
-}
-
-#[test]
 fn vscode_tree_labels_route_through_generated_issue_registry() {
     let source = std::fs::read_to_string(workspace_root().join("editors/vscode/src/labels.ts"))
         .expect("read vscode labels");

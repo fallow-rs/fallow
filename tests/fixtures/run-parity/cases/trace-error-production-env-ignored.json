@@ -11,7 +11,8 @@
     "cli": {
       "argv": [
         "fallow",
-        "trace-error",
+        "trace",
+        "error",
         "stack.txt"
       ]
     },

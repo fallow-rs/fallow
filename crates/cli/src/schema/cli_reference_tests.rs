@@ -183,13 +183,7 @@ fn options_carry_value_names_aliases_and_long_help() {
     assert_eq!(format["short"], "-f");
     assert_eq!(format["value_name"], "FORMAT");
     assert_eq!(format["default"], "human");
-    assert!(
-        format["aliases"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|alias| alias["name"] == "--output" && alias["visible"] == true)
-    );
+    assert!(format["aliases"].as_array().unwrap().is_empty());
     assert!(
         format["possible_values"]
             .as_array()
@@ -357,7 +351,7 @@ fn every_issue_type_carries_its_explanation() {
 fn always_json_marks_the_json_only_commands() {
     let doc = reference();
     let commands = commands_by_path(&doc);
-    assert_eq!(commands["config-schema"]["always_json"], true);
+    assert_eq!(commands["schema config"]["always_json"], true);
     assert_eq!(commands["dead-code"]["always_json"], false);
 }
 
@@ -848,14 +842,6 @@ fn group_by_help_names_every_mode() {
     }
 }
 
-#[test]
-fn setup_hooks_about_says_that_the_command_is_deprecated() {
-    let doc = reference();
-    let commands = commands_by_path(&doc);
-    let about = commands["setup-hooks"]["about"].as_str().unwrap();
-    assert!(about.starts_with("Deprecated"), "{about}");
-}
-
 /// Each architecture rule names its current command and flag.
 #[test]
 fn architecture_issue_types_name_the_architecture_command() {
@@ -899,10 +885,8 @@ fn architecture_issue_types_name_the_architecture_command() {
     assert!(rows["unused-file"]["deprecated_filter_flag"].is_null());
 }
 
-/// Each deprecated option and command carries a `deprecated` field with the
-/// replacement, and a current option carries no such field.
 #[test]
-fn deprecated_options_and_commands_name_their_replacement() {
+fn current_options_and_commands_have_no_deprecation() {
     let doc = reference();
     let commands = commands_by_path(&doc);
     let dead_code = &commands["dead-code"];
@@ -916,10 +900,6 @@ fn deprecated_options_and_commands_name_their_replacement() {
             .unwrap_or_else(|| panic!("{long} is an option of dead-code"))
     };
     assert!(option("--unused-files").get("deprecated").is_none());
-    assert_eq!(
-        commands["setup-hooks"]["deprecated"]["replacement"],
-        "fallow agent install"
-    );
     assert!(commands["architecture"].get("deprecated").is_none());
 }
 

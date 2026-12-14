@@ -56,10 +56,4 @@ impl IssueKindMeta {
     pub fn docs_anchor(self) -> Option<&'static str> {
         issue_docs_anchor(self.code)
     }
-
-    /// Published TypeScript backwards-compat alias policy.
-    #[must_use]
-    pub fn ts_alias(self) -> Option<TsAliasMeta> {
-        issue_ts_alias(self.code)
-    }
 }

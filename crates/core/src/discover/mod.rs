@@ -3,7 +3,6 @@ mod dotdir_scan;
 mod entry_points;
 mod entry_report;
 mod infrastructure;
-mod legacy_glob;
 mod orphan_declarations;
 mod output_entry_source;
 mod parse_scripts;
@@ -17,9 +16,19 @@ mod walk_types;
 mod web_server_apps;
 
 use std::path::{Component, Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
 
 use fallow_config::{PackageJson, ResolvedConfig};
 use rustc_hash::FxHashSet;
+
+/// Print each discovery note once across the analyses in a combined run.
+fn should_emit_note_once(key: String) -> bool {
+    static EMITTED: OnceLock<Mutex<FxHashSet<String>>> = OnceLock::new();
+    EMITTED
+        .get_or_init(|| Mutex::new(FxHashSet::default()))
+        .lock()
+        .map_or(true, |mut set| set.insert(key))
+}
 
 pub(crate) use default_index::PackageFiles;
 pub(crate) use entry_points::entry_output_dir::is_source_index_fallback;

@@ -17,7 +17,7 @@ pub fn serialize_trace_json_output<T: Serialize>(
     Ok(value)
 }
 
-/// Serialize the `fallow trace-error --format json` envelope.
+/// Serialize the `fallow trace error --format json` envelope.
 ///
 /// Its own root kind, separate from `trace`: the payload answers a different
 /// question (which definitions a runtime stack trace's frames name) and

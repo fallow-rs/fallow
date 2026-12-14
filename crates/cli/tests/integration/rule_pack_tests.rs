@@ -108,7 +108,7 @@ fn rule_pack_schema_matches_legacy_top_level_command() {
     let old = Command::new(fallow_bin())
         .arg("--root")
         .arg(dir.path())
-        .arg("rule-pack-schema")
+        .args(["schema", "rule-pack"])
         .output()
         .expect("run legacy schema command");
 

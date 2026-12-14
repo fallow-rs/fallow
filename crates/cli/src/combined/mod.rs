@@ -9,7 +9,7 @@ use crate::AnalysisKind;
 use crate::check::{
     ArchitectureSelection, CheckOptions, CheckResult, IssueFilters, TraceOptions, WalkedFilesSlot,
 };
-use crate::dupes::{DupesMode, DupesOptions, DupesOverrides, DupesResult};
+use crate::dupes::{DupesOptions, DupesOverrides, DupesResult};
 use crate::health::{HealthOptions, HealthResult};
 use crate::regression;
 use crate::report;
@@ -40,17 +40,12 @@ pub struct CombinedOptions<'a> {
     pub changed_since: Option<&'a str>,
     /// `--no-package-baselines`: ignore `workspaces.changedSince` for this run.
     pub no_package_baselines: bool,
-    /// Import churn from a `fallow-churn/v1` file (`--churn-file`) for the
-    /// health hotspots / ownership pass instead of `git log`. Resolved relative
-    /// to `root` inside the health pipeline.
-    pub churn_file: Option<&'a std::path::Path>,
-    /// The dead-code baseline (`--baseline`).
     pub baseline: Option<&'a std::path::Path>,
     pub save_baseline: Option<&'a std::path::Path>,
-    /// The duplication baseline (`--dupes-baseline`), applied as standalone
+    /// The duplication baseline (`baselines.dupes`), applied as standalone
     /// `dupes --baseline` applies it.
     pub dupes_baseline: Option<&'a std::path::Path>,
-    /// The health baseline (`--health-baseline`), applied as standalone
+    /// The health baseline (`baselines.health`), applied as standalone
     /// `health --baseline` applies it.
     pub health_baseline: Option<&'a std::path::Path>,
     pub health_baseline_mode: fallow_engine::baseline::HealthBaselineMode,
@@ -81,13 +76,6 @@ pub struct CombinedOptions<'a> {
     /// Which dead-code findings the run reports (`--only architecture`,
     /// `--skip architecture`).
     pub architecture: ArchitectureSelection,
-    /// Global `--dupes-*` overrides of the `duplicates` config.
-    pub dupes: DupesOverrides,
-    pub score: bool,
-    pub trend: bool,
-    /// `--trend-from`: explicit snapshot file for the trend baseline.
-    pub trend_from: Option<&'a std::path::Path>,
-    pub save_snapshot: Option<&'a Option<String>>,
     pub coverage: Option<&'a std::path::Path>,
     pub coverage_root: Option<&'a std::path::Path>,
     pub include_entry_exports: bool,
@@ -146,34 +134,6 @@ pub fn planned_lists(
     )
 }
 
-/// Record the inert-flag notice of a `--dupes-baseline` flag that reads no
-/// baseline, because `duplicates.enabled: false` turned the duplication
-/// analysis off. The run does not fail on the flag: it had an effect before
-/// the command read that key, so a CI script that passes it must keep its
-/// exit code.
-pub fn note_inert_dupes_baseline(root: &std::path::Path, output: OutputFormat, quiet: bool) {
-    note_inert_duplication_flag(root, "--dupes-baseline", output, quiet);
-}
-
-/// Record the inert-flag notice of a duplication flag, such as
-/// `--dupes-baseline` or `--dupes-min-lines`, on a run in which
-/// `duplicates.enabled: false` turned the duplication analysis off.
-fn note_inert_duplication_flag(
-    root: &std::path::Path,
-    flag: &str,
-    output: OutputFormat,
-    quiet: bool,
-) {
-    crate::report::notices::record_inert_flag(
-        root,
-        flag,
-        fallow_config::PlannedAnalysis::Duplication,
-        crate::report::notices::InertReason::OffByConfig("duplicates.enabled"),
-        output,
-        quiet,
-    );
-}
-
 /// Which analyses the bare `fallow` run executes.
 #[derive(Clone, Copy)]
 pub struct BareAnalyses {
@@ -186,29 +146,9 @@ pub struct BareAnalyses {
 ///
 /// `--only` and `--skip` select as in [`resolve_analyses`]. Without `--only`,
 /// `duplicates.enabled: false` in the config also turns duplication off, so a
-/// project that turned duplication detection off gets no clone groups from
-/// the bare run. A duplication flag on such a run gives an inert-flag notice. `--only dupes` names the analysis and runs it. The resolver
-/// fails a run that selects no analysis.
-pub fn bare_analyses(
-    dispatch: &crate::DispatchContext<'_>,
-    run: &fallow_engine::resolved_run::ResolvedRun,
-) -> BareAnalyses {
+/// project can disable duplicates and still run them with `--only dupes`.
+fn bare_analyses(run: &fallow_engine::resolved_run::ResolvedRun) -> BareAnalyses {
     let plan = crate::cli_production::run_plan(run);
-    if plan.duplication.off_by(ConfigKey::DuplicatesEnabled) {
-        // `--only` and `--skip` decide at startup. Only the config can turn
-        // the analysis off here, which gives a notice and not a failure.
-        let flags = [
-            dispatch
-                .cli
-                .dupes_baseline
-                .is_some()
-                .then_some("--dupes-baseline"),
-            dispatch.cli.dupes_overrides().first_global_flag(),
-        ];
-        for flag in flags.into_iter().flatten() {
-            note_inert_duplication_flag(run.root().value(), flag, dispatch.output, dispatch.quiet);
-        }
-    }
     BareAnalyses {
         run_check: plan.dead_code.runs(),
         run_dupes: plan.duplication.runs(),
@@ -223,7 +163,7 @@ pub fn begin_bare_run(
     dispatch: &crate::DispatchContext<'_>,
 ) -> Result<(crate::cli_production::PendingRun, BareAnalyses), ExitCode> {
     let pending = dispatch.begin_run()?;
-    let analyses = bare_analyses(dispatch, dispatch.checked_run(&pending)?);
+    let analyses = bare_analyses(dispatch.checked_run(&pending)?);
     Ok((pending, analyses))
 }
 
@@ -313,7 +253,7 @@ pub fn run_combined(opts: &CombinedOptions<'_>) -> ExitCode {
         crate::health::annotate_loaded_health_baseline(
             result,
             opts.health_baseline,
-            "--health-baseline",
+            "baselines.health",
         );
     }
 
@@ -348,33 +288,16 @@ fn report_probe_request<'a>(opts: &'a CombinedOptions<'a>) -> report_probes::Pro
     }
 }
 
-/// Refuse `--format badge` before the analysis when the run includes the
-/// dead-code or the duplication analysis. Only the health analysis renders a
-/// badge, so each other renderer would print the same error and the run
-/// would exit with the code of its findings instead of the input error. A
-/// health-only run without a score has no badge value, so it is also refused.
+/// Only the health command can produce a badge.
 fn refuse_badge_for_combined_run(opts: &CombinedOptions<'_>) -> Option<ExitCode> {
-    if !matches!(opts.output, OutputFormat::Badge) {
-        return None;
-    }
-    if opts.run_check || opts.run_dupes {
-        return Some(crate::error::emit_error_with_hint(
+    matches!(opts.output, OutputFormat::Badge).then(|| {
+        crate::error::emit_error_with_hint(
             "badge format is only supported for the health command",
-            "run `fallow health --format badge`, or `fallow --only health --score --format badge`",
+            "run `fallow health --format badge`",
             crate::exit_codes::INVALID_INPUT,
             opts.output,
-        ));
-    }
-    let computes_score = opts.score || opts.trend || opts.trend_from.is_some();
-    if opts.run_health && !computes_score {
-        return Some(crate::error::emit_error_with_hint(
-            "badge format requires --score",
-            "run `fallow health --format badge`, or `fallow --only health --score --format badge`",
-            crate::exit_codes::INVALID_INPUT,
-            opts.output,
-        ));
-    }
-    None
+        )
+    })
 }
 
 /// The unrendered results of the analyses a combined run selected.
@@ -809,27 +732,13 @@ fn build_combined_dupes_options<'a>(
     opts: &'a CombinedOptions<'a>,
     dupes: fallow_engine::resolved_run::Runnable<'a>,
 ) -> DupesOptions<'a> {
-    let merged = dupes.config().duplicates.merged(&opts.dupes.inputs());
     DupesOptions {
         root: opts.root,
         output: opts.output,
         json_style: opts.json_style,
         no_cache: opts.no_cache,
         quiet: opts.quiet,
-        overrides: DupesOverrides {
-            mode: Some(DupesMode::from(merged.mode)),
-            near: merged.near,
-            min_tokens: Some(merged.min_tokens),
-            min_lines: Some(merged.min_lines),
-            min_occurrences: Some(merged.min_occurrences),
-            threshold: merged.threshold,
-            skip_local: merged.skip_local,
-            ignore_symlinks: opts.dupes.ignore_symlinks,
-            cross_language: merged.cross_language,
-            // `None` defers to config inside `build_dupes_config`; an explicit
-            // `--dupes-no-ignore-imports` (`Some(false)`) overrides config.
-            ignore_imports: opts.dupes.ignore_imports,
-        },
+        overrides: DupesOverrides::default(),
         top: None,
         baseline_path: opts.dupes_baseline,
         save_baseline_path: None,
@@ -863,7 +772,6 @@ fn build_combined_dupes_options<'a>(
 /// The report must cover the same files with the same duplicates config:
 /// - dead code, duplication and health share one file walk (all production
 ///   modes match, and the dead-code pass runs);
-/// - no `--dupes-*` flag overrides the duplicates config;
 /// - no `--changed-since`, because duplication then runs a focused detection;
 /// - no workspace scope, because health then detects over the scoped files.
 fn health_can_reuse_dupes_report(opts: &CombinedOptions<'_>) -> bool {
@@ -874,7 +782,6 @@ fn health_can_reuse_dupes_report(opts: &CombinedOptions<'_>) -> bool {
         && opts.changed_since.is_none()
         && opts.workspace.is_none()
         && opts.changed_workspaces.is_none()
-        && opts.dupes.is_empty()
 }
 
 /// The analysis of the resolved run of the combined run, when the run
@@ -932,7 +839,7 @@ fn build_health_opts<'a>(opts: &'a CombinedOptions<'a>) -> HealthOptions<'a> {
         score_only_output: false,
         enforce_coverage_gap_gate: true,
         effort: None,
-        score: opts.score || opts.trend || opts.trend_from.is_some(),
+        score: false,
         // The flag reaches the health config here; the combined run applies
         // the parse-error gate itself, so the health print never does.
         gates: fallow_engine::health::HealthGateOptions {
@@ -944,10 +851,8 @@ fn build_health_opts<'a>(opts: &'a CombinedOptions<'a>) -> HealthOptions<'a> {
         min_commits: None,
         explain: opts.explain,
         summary: opts.summary,
-        save_snapshot: opts
-            .save_snapshot
-            .map(|opt| std::path::PathBuf::from(opt.as_deref().unwrap_or_default())),
-        trend: opts.trend,
+        save_snapshot: None,
+        trend: false,
         coverage_inputs: fallow_engine::health::HealthCoverageInputs {
             coverage: opts.coverage,
             coverage_root: opts.coverage_root,
@@ -956,12 +861,12 @@ fn build_health_opts<'a>(opts: &'a CombinedOptions<'a>) -> HealthOptions<'a> {
         },
         performance: opts.performance,
         runtime_coverage: None,
-        churn_file: opts.churn_file,
+        churn_file: None,
         analysis_identity: fallow_types::semantic::SemanticAnalysisIdentity::default(),
         complexity_breakdown: false,
         group_by: opts.group_by.map(Into::into),
         group_filter: None,
-        trend_from: opts.trend_from,
+        trend_from: None,
         scope: opts.scope.clone(),
     }
 }
@@ -974,7 +879,6 @@ mod tests {
 
     use crate::AnalysisKind;
     use crate::combined::CombinedOptions;
-    use crate::dupes::DupesOverrides;
     use crate::regression::{RegressionOpts, SaveRegressionTarget, Tolerance};
 
     use super::orientation::is_non_production_path;
@@ -1160,7 +1064,6 @@ mod tests {
             fail_on_issues: false,
             sarif_file: None,
             changed_since: None,
-            churn_file: None,
             baseline: None,
             save_baseline: None,
             dupes_baseline: None,
@@ -1187,11 +1090,6 @@ mod tests {
             run_dupes: true,
             run_health: true,
             architecture: crate::check::ArchitectureSelection::All,
-            dupes: DupesOverrides::default(),
-            score: false,
-            trend: false,
-            trend_from: None,
-            save_snapshot: None,
             coverage: None,
             coverage_root: None,
             include_entry_exports: false,

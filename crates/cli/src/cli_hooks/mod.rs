@@ -33,10 +33,6 @@ pub enum HooksCli {
         #[arg(long, value_enum, help_heading = "Scope")]
         target: HooksTargetArg,
 
-        /// No-op kept for existing install scripts. The Git pre-commit hook runs `fallow audit --staged`, comparing staged changes against `HEAD`.
-        #[arg(long, hide = true, help_heading = "Scope")]
-        branch: Option<String>,
-
         /// With `--target agent`, install hooks only for the named coding agent.
         #[arg(long, value_enum, help_heading = "Scope")]
         agent: Option<setup_hooks::HookAgentArg>,
@@ -105,7 +101,7 @@ pub fn run_hooks_command(
     match subcommand {
         HooksCli::GateRuntime { operation } => hook_runtime::run(operation),
         HooksCli::Status => setup_hooks::run_hooks_status(root, output, json_style),
-        install @ HooksCli::Install { .. } => run_hooks_install(root, install, output),
+        install @ HooksCli::Install { .. } => run_hooks_install(root, &install, output),
         uninstall @ HooksCli::Uninstall { .. } => run_hooks_uninstall(root, &uninstall, output),
     }
 }
@@ -113,12 +109,11 @@ pub fn run_hooks_command(
 /// Handle `fallow hooks install` for both the git and agent targets.
 fn run_hooks_install(
     root: &Path,
-    install: HooksCli,
+    install: &HooksCli,
     output: fallow_config::OutputFormat,
 ) -> ExitCode {
     let HooksCli::Install {
         target,
-        branch,
         agent,
         dry_run,
         force,
@@ -127,7 +122,7 @@ fn run_hooks_install(
         strict,
         no_strict,
         prune_baselines,
-    } = install
+    } = *install
     else {
         unreachable!("hooks install handler only handles install commands");
     };
@@ -142,16 +137,15 @@ fn run_hooks_install(
             }
             init::run_git_hooks_install(&init::GitHooksInstallOptions {
                 root,
-                branch: branch.as_deref(),
                 dry_run,
                 force,
                 prune_baselines,
             })
         }
         HooksTargetArg::Agent => {
-            if branch.is_some() || prune_baselines {
+            if prune_baselines {
                 return emit_input_error(
-                    "--branch and --prune-baselines are only valid with `fallow hooks install --target git`",
+                    "--prune-baselines is only valid with `fallow hooks install --target git`",
                     output,
                 );
             }
@@ -219,34 +213,4 @@ fn run_hooks_uninstall(
             "fallow hooks uninstall --target agent",
         ),
     }
-}
-
-/// Handle the deprecated `fallow setup-hooks` command.
-pub fn run_setup_hooks_command(command: &crate::cli_args::Command, root: &Path) -> ExitCode {
-    let crate::cli_args::Command::SetupHooks {
-        agent,
-        dry_run,
-        force,
-        user,
-        gitignore_claude,
-        uninstall,
-    } = command
-    else {
-        unreachable!("setup-hooks dispatcher only handles setup-hooks commands");
-    };
-
-    eprintln!(
-        "warning: `fallow setup-hooks` is deprecated and will be removed in the next major; use `fallow agent install` or `fallow hooks install --target agent`."
-    );
-    setup_hooks::run_setup_hooks(&setup_hooks::SetupHooksOptions {
-        root,
-        agent: *agent,
-        dry_run: *dry_run,
-        force: *force,
-        user: *user,
-        home: None,
-        gitignore_claude: *gitignore_claude,
-        strict: None,
-        uninstall: *uninstall,
-    })
 }

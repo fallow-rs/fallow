@@ -40,18 +40,6 @@
     },
     {
       "section": "commands",
-      "row": "audit-cache",
-      "column": "Key Flags",
-      "seed": ""
-    },
-    {
-      "section": "commands",
-      "row": "audit-cache",
-      "column": "Purpose",
-      "seed": "Maintain reusable audit base-snapshot caches"
-    },
-    {
-      "section": "commands",
       "row": "baselines",
       "column": "Key Flags",
       "seed": ""
@@ -61,6 +49,18 @@
       "row": "baselines",
       "column": "Purpose",
       "seed": "Maintain committed baseline files configured in the project"
+    },
+    {
+      "section": "commands",
+      "row": "cache",
+      "column": "Key Flags",
+      "seed": ""
+    },
+    {
+      "section": "commands",
+      "row": "cache",
+      "column": "Purpose",
+      "seed": "Maintain reusable audit base-snapshot caches"
     },
     {
       "section": "commands",
@@ -109,18 +109,6 @@
       "row": "config",
       "column": "Purpose",
       "seed": "Show the resolved config and which config file was loaded"
-    },
-    {
-      "section": "commands",
-      "row": "config-schema",
-      "column": "Key Flags",
-      "seed": ""
-    },
-    {
-      "section": "commands",
-      "row": "config-schema",
-      "column": "Purpose",
-      "seed": "Print the JSON Schema for fallow config files"
     },
     {
       "section": "commands",
@@ -204,7 +192,7 @@
       "section": "commands",
       "row": "fallow",
       "column": "Purpose",
-      "seed": "Runs all analyses (check + dupes + health)."
+      "seed": "Runs all analyses (dead-code + dupes + health)."
     },
     {
       "section": "commands",
@@ -294,7 +282,7 @@
       "section": "commands",
       "row": "init",
       "column": "Key Flags",
-      "seed": "`--toml`, `--agents`, `--hooks`, `--branch`, `--decline`"
+      "seed": "`--toml`, `--agents`, `--hooks`, `--decline`"
     },
     {
       "section": "commands",
@@ -376,18 +364,6 @@
     },
     {
       "section": "commands",
-      "row": "plugin-schema",
-      "column": "Key Flags",
-      "seed": ""
-    },
-    {
-      "section": "commands",
-      "row": "plugin-schema",
-      "column": "Purpose",
-      "seed": "Print the JSON Schema for external plugin files"
-    },
-    {
-      "section": "commands",
       "row": "recommend",
       "column": "Key Flags",
       "seed": ""
@@ -424,18 +400,6 @@
     },
     {
       "section": "commands",
-      "row": "rule-pack-schema",
-      "column": "Key Flags",
-      "seed": ""
-    },
-    {
-      "section": "commands",
-      "row": "rule-pack-schema",
-      "column": "Purpose",
-      "seed": "Print the JSON Schema for rule pack files"
-    },
-    {
-      "section": "commands",
       "row": "schema",
       "column": "Key Flags",
       "seed": "`--cli-reference`"
@@ -457,18 +421,6 @@
       "row": "security",
       "column": "Purpose",
       "seed": "Find local security candidates for verification (opt-in)"
-    },
-    {
-      "section": "commands",
-      "row": "setup-hooks",
-      "column": "Key Flags",
-      "seed": "`--agent`, `--dry-run`, `--force`, `--user`, `--gitignore-claude`, `--uninstall`"
-    },
-    {
-      "section": "commands",
-      "row": "setup-hooks",
-      "column": "Purpose",
-      "seed": "Deprecated: use `fallow agent install`"
     },
     {
       "section": "commands",
@@ -517,18 +469,6 @@
       "row": "trace",
       "column": "Purpose",
       "seed": "Trace a symbol's call chain or the shortest import path between two modules (best-effort, syntactic)"
-    },
-    {
-      "section": "commands",
-      "row": "trace-error",
-      "column": "Key Flags",
-      "seed": "`trace_file`"
-    },
-    {
-      "section": "commands",
-      "row": "trace-error",
-      "column": "Purpose",
-      "seed": "Resolve runtime stack-trace frames to project definitions (best-effort, syntactic)"
     },
     {
       "section": "commands",
@@ -1356,19 +1296,19 @@
       "section": "mcp-resources",
       "row": "fallow://schema/config",
       "column": "Description",
-      "seed": "JSON Schema for the fallow config file (same document as fallow config-schema)"
+      "seed": "JSON Schema for the fallow config file (same document as fallow schema config)"
     },
     {
       "section": "mcp-resources",
       "row": "fallow://schema/plugin",
       "column": "Description",
-      "seed": "JSON Schema for external plugins (same document as fallow plugin-schema)"
+      "seed": "JSON Schema for external plugins (same document as fallow schema plugin)"
     },
     {
       "section": "mcp-resources",
       "row": "fallow://schema/rule-pack",
       "column": "Description",
-      "seed": "JSON Schema for declarative rule packs (same document as fallow rule-pack-schema)"
+      "seed": "JSON Schema for declarative rule packs (same document as fallow schema rule-pack)"
     },
     {
       "section": "mcp-resources",

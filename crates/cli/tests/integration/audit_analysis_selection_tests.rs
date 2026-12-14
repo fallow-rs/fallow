@@ -265,7 +265,8 @@ fn review_brief_keeps_every_sub_analysis() {
     let tmp = fixture(&config_with_audit(r#"{"deadCode": false, "dupes": false}"#));
     let dir = tmp.path().to_str().unwrap();
     let output = run_fallow_raw(&[
-        "review",
+        "audit",
+        "--brief",
         "--root",
         dir,
         "--base",

@@ -166,17 +166,17 @@ fn validate_input_flags(
         )
     };
 
-    // Only `remove` requires an explicit root (it deletes unconditionally);
+    // Only `clear` requires an explicit root (it deletes unconditionally);
     // `prune` applies the same policy every audit applies and defaults to cwd.
     if matches!(
         &cli.command,
-        Some(Command::AuditCache {
-            subcommand: crate::AuditCacheCli::Remove { .. }
+        Some(Command::Cache {
+            subcommand: crate::CacheCli::Clear { .. }
         })
     ) && cli.root.is_none()
     {
         return Err(validation_failure(
-            "`fallow audit-cache remove` requires an explicit `--root <path>`.",
+            "`fallow cache clear` requires an explicit `--root <path>`.",
         ));
     }
 
@@ -320,7 +320,8 @@ where
     I: IntoIterator<Item = String>,
 {
     let mut skip_next = false;
-    for arg in args.into_iter().skip(1) {
+    let mut args = args.into_iter().skip(1);
+    while let Some(arg) = args.next() {
         if skip_next {
             skip_next = false;
             continue;
@@ -332,13 +333,30 @@ where
             skip_next = global_flag_consumes_next(&arg);
             continue;
         }
-        return Some(arg);
+        return if arg == "help" {
+            args.next()
+        } else {
+            Some(arg)
+        };
     }
     None
 }
 
 fn global_flag_consumes_next(arg: &str) -> bool {
-    !arg.contains('=') && global_value_options().iter().any(|name| name == arg)
+    if arg.starts_with("--") {
+        return !arg.contains('=') && global_value_options().iter().any(|name| name == arg);
+    }
+    // A value can follow a short flag in the same token, as in `-qrpath`.
+    let mut shorts = arg.chars().skip(1);
+    while let Some(short) = shorts.next() {
+        if global_value_options()
+            .iter()
+            .any(|name| name.strip_prefix('-').is_some_and(|s| s.starts_with(short)))
+        {
+            return shorts.next().is_none();
+        }
+    }
+    false
 }
 
 /// Every spelling (long, short, and aliases) of a top-level `Cli` option that
@@ -369,44 +387,75 @@ fn option_spellings(arg: &clap::Arg) -> Vec<String> {
     longs.chain(shorts).collect()
 }
 
-fn args_use_legacy_check_alias<I>(args: I) -> bool
-where
-    I: IntoIterator<Item = String>,
-{
-    first_subcommand_token(args).as_deref() == Some("check")
+/// The optional root path would otherwise accept a removed command as a file.
+fn removed_command(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "check" => "Use `fallow dead-code`.",
+        "review" => "Use `fallow audit --brief`.",
+        "setup-hooks" => {
+            "Use `fallow agent install` or `fallow hooks install --target agent`. To remove hooks, use `fallow hooks uninstall --target agent`."
+        }
+        "config-schema" => "Use `fallow schema config`.",
+        "plugin-schema" => "Use `fallow schema plugin`.",
+        "rule-pack-schema" => "Use `fallow schema rule-pack`.",
+        "trace-error" => "Use `fallow trace error`.",
+        "audit-cache" => {
+            "Use `fallow cache status` or `fallow cache prune`. Replace `audit-cache remove` with `fallow cache clear`."
+        }
+        _ => return None,
+    })
 }
 
-/// Whether argv invoked the `review` alias of the audit command. The clap
-/// `visible_alias` routes `review` to `Command::Audit` but does NOT set
-/// `--brief`; the alias implies the brief, so we detect it from raw argv and
-/// force `brief = true` post-parse.
-fn args_invoked_review_alias<I>(args: I) -> bool
-where
-    I: IntoIterator<Item = String>,
-{
-    first_subcommand_token(args).as_deref() == Some("review")
-}
-
-fn raw_args_use_legacy_check_alias() -> bool {
-    args_use_legacy_check_alias(std::env::args_os().map(|arg| arg.to_string_lossy().into_owned()))
-}
-
-/// Set `--brief` on the audit of `cli` when `args` invoke the `review` alias.
-pub fn apply_review_alias<I>(cli: &mut Cli, args: I)
-where
-    I: IntoIterator<Item = String>,
-{
-    if args_invoked_review_alias(args)
-        && let Some(Command::Audit { brief, .. }) = cli.command.as_mut()
-    {
-        *brief = true;
+/// Use clap's rejected argument so valid command options and path values pass through.
+fn migration_error(error: clap::Error) -> clap::Error {
+    use clap::error::{ContextKind, ContextValue, ErrorKind};
+    let Some(ContextValue::String(argument)) = error.get(ContextKind::InvalidArg) else {
+        return error;
+    };
+    let flag = argument.split([' ', '=']).next().unwrap_or_default();
+    let hint = match flag {
+        "--output" => "Use `--format`.".to_owned(),
+        "--branch" => "Remove `--branch`. The hook compares staged changes with HEAD.".to_owned(),
+        "--health-baseline" => {
+            "Use `fallow health --baseline`, `fallow audit --health-baseline` or `baselines.health`.".to_owned()
+        }
+        "--dupes-baseline" => "Use `fallow dupes --baseline`, `fallow audit --dupes-baseline` or `baselines.dupes`.".to_owned(),
+        "--score" | "--trend" | "--trend-from" | "--coverage" | "--coverage-root"
+        | "--save-snapshot" | "--churn-file"
+            if error.kind() == ErrorKind::UnknownArgument =>
+        {
+            format!("Use `fallow health {flag}`.")
+        }
+        "--only" | "--skip" if matches!(error.get(ContextKind::InvalidValue), Some(ContextValue::String(value)) if value == "check") =>
+        {
+            return clap::Error::raw(
+                ErrorKind::InvalidValue,
+                format!("`{flag} check` was removed. Use `{flag} dead-code`."),
+            );
+        }
+        "--dupes-mode"
+        | "--dupes-near"
+        | "--dupes-threshold"
+        | "--dupes-min-tokens"
+        | "--dupes-min-lines"
+        | "--dupes-min-occurrences"
+        | "--dupes-skip-local"
+        | "--dupes-cross-language"
+        | "--dupes-ignore-imports"
+        | "--dupes-no-ignore-imports"
+        | "--dupes-ignore-symlinks"
+        | "--dupes-no-ignore-symlinks" => {
+            format!("Use `fallow dupes --{}`.", &flag["--dupes-".len()..])
+        }
+        _ => return error,
+    };
+    if error.kind() != ErrorKind::UnknownArgument {
+        return error;
     }
-}
-
-fn warn_legacy_check_alias_if_needed(used_legacy_check_alias: bool, quiet: bool) {
-    if used_legacy_check_alias && !quiet {
-        eprintln!("fallow: `check` is deprecated; use `dead-code` instead.");
-    }
+    clap::Error::raw(
+        ErrorKind::UnknownArgument,
+        format!("`{flag}` was removed. {hint}"),
+    )
 }
 
 /// A parsed command line.
@@ -425,7 +474,36 @@ struct ParsedCommandLine {
 fn parse_command_line() -> Result<ParsedCommandLine, clap::Error> {
     use clap::{CommandFactory, FromArgMatches};
     let root = Cli::command();
-    let mut matches = root.clone().try_get_matches()?;
+    if let Some(name) =
+        first_subcommand_token(std::env::args_os().map(|arg| arg.to_string_lossy().into_owned()))
+        && let Some(replacement) = removed_command(&name)
+    {
+        return Err(clap::Error::raw(
+            clap::error::ErrorKind::InvalidSubcommand,
+            format!("`fallow {name}` was removed. {replacement}"),
+        ));
+    }
+    let mut matches = root.clone().try_get_matches().map_err(migration_error)?;
+    // A global option can appear between a family and its target. Only
+    // options local to the parent select a different operation.
+    if let Some((family @ ("trace" | "schema"), parent)) = matches.subcommand()
+        && let Some(target) = parent.subcommand_name()
+        && let Some(command) = root.find_subcommand(family)
+        && let Some(arg) = command.get_arguments().find(|arg| {
+            !arg.is_global_set()
+                && parent.value_source(arg.get_id().as_str())
+                    == Some(clap::parser::ValueSource::CommandLine)
+        })
+    {
+        return Err(clap::Error::raw(
+            clap::error::ErrorKind::ArgumentConflict,
+            format!(
+                "`{}` cannot be used with `fallow {family} {target}`.",
+                arg.get_long()
+                    .map_or_else(|| arg.get_id().to_string(), |long| format!("--{long}"))
+            ),
+        ));
+    }
     let deprecated = crate::schema::deprecations::options_on_command_line(&root, &matches);
     let checked = matches.clone();
     let cli =
@@ -447,25 +525,18 @@ fn warn_deprecated_options(entries: &[&crate::schema::deprecations::Deprecation]
     }
 }
 
-/// Parse argv into a `Cli`, apply the legacy-alias warning and process-wide
+/// Parse argv into a `Cli`, apply process-wide
 /// overrides (max-file-size, workspace PR marker), and resolve the output
 /// format. Returns the parse error's exit code on failure. The third value is
 /// the error message for a global option that the command rejects.
 pub fn parse_cli_args() -> Result<(Cli, FormatConfig, Option<String>), ExitCode> {
-    let used_legacy_check_alias = raw_args_use_legacy_check_alias();
     let ParsedCommandLine {
-        mut cli,
+        cli,
         deprecated: deprecated_options,
         root,
         matches,
     } = parse_command_line().map_err(|err| handle_cli_parse_error(&err))?;
-    warn_legacy_check_alias_if_needed(used_legacy_check_alias, cli.quiet);
     warn_deprecated_options(&deprecated_options, cli.quiet);
-    apply_review_alias(
-        &mut cli,
-        std::env::args_os().map(|arg| arg.to_string_lossy().into_owned()),
-    );
-
     if let Some(workspaces) = cli.workspace.as_ref()
         && !workspaces.is_empty()
     {
@@ -488,9 +559,6 @@ pub fn reject_global_option(cli: &Cli, fmt: &FormatConfig, message: &str) -> Exi
             cli.command,
             Some(
                 Command::Schema(_)
-                    | Command::ConfigSchema
-                    | Command::PluginSchema
-                    | Command::RulePackSchema
                     | Command::Telemetry { .. }
                     | Command::Feedback(_)
                     | Command::Doctor
@@ -629,7 +697,7 @@ fn handle_cli_parse_error(err: &clap::Error) -> ExitCode {
                 std::env::args_os().map(|arg| arg.to_string_lossy().into_owned())
             )
             .as_deref(),
-            Some("dead-code" | "check")
+            Some("dead-code")
         )
         && let Some(replacement) = fallow_types::issue_meta::ISSUE_KIND_META
             .iter()
@@ -739,34 +807,6 @@ where
     format_from_env().unwrap_or(Format::Human).into()
 }
 
-pub fn cli_has_bare_coverage_input(cli: &Cli) -> bool {
-    cli.coverage.is_some() || cli.coverage_root.is_some()
-}
-
-pub fn bare_coverage_subcommand_error_message() -> &'static str {
-    "`--coverage` and `--coverage-root` are bare combined-mode flags. Use `fallow health --coverage <coverage-final.json>` for standalone health analysis, or omit the subcommand to run combined mode."
-}
-
-/// Return the first combined-mode baseline flag on the command line.
-///
-/// These flags configure bare `fallow` only. Before a subcommand they would
-/// have no effect, so the caller rejects them.
-pub fn cli_bare_combined_baseline_flag(cli: &Cli) -> Option<&'static str> {
-    if cli.dupes_baseline.is_some() {
-        return Some("--dupes-baseline");
-    }
-    if cli.health_baseline.is_some() {
-        return Some("--health-baseline");
-    }
-    None
-}
-
-pub fn bare_combined_baseline_subcommand_error_message(flag: &str) -> String {
-    format!(
-        "`{flag}` is a bare combined-mode flag and has no effect before a subcommand. Use `fallow audit {flag} <file>`, `fallow dupes --baseline <file>` or `fallow health --baseline <file>`, or omit the subcommand to run combined mode."
-    )
-}
-
 /// The first error of a flag that a bare run cannot use: `--sarif-file` or a
 /// regression flag without the dead-code analysis, or a save path outside the
 /// allowed directories. [`crate::global_option_support`] decides each flag
@@ -796,31 +836,17 @@ fn flag_scope_error(cli: &Cli, root: &Path) -> Option<String> {
         .or_else(|| crate::write_scope::write_path_error(cli, root))
 }
 
-/// Reject a global `--dupes-*` option on a bare run without the duplication
-/// analysis, `--churn-file` on a bare run without the health analysis, and
-/// `--type-aware-project` on a bare run without dead code, architecture or
-/// health. Only these analyses read the options. `--only` and `--skip`
-/// decide here; `duplicates.enabled: false` in the config gives an
-/// inert-flag notice when the run starts (see `combined::bare_analyses`).
 fn analysis_flag_without_analysis_error(cli: &Cli) -> Option<String> {
     if cli.command.is_some() {
         return None;
     }
-    let (run_check, run_dupes, run_health) =
-        crate::combined::resolve_analyses(&cli.only, &cli.skip);
+    let (run_check, _, run_health) = crate::combined::resolve_analyses(&cli.only, &cli.skip);
     if !run_check && !run_health && !cli.type_aware_project.is_empty() {
         return Some(
             "This run does not include dead code, architecture or health, which read `--type-aware-project`, so the option has no effect. Include dead-code, architecture or health in the run, or remove `--type-aware-project`.".to_owned(),
         );
     }
-    if !run_dupes && let Some(flag) = cli.dupes_overrides().first_global_flag() {
-        return Some(format!(
-            "This run does not include the duplication analysis, which reads `{flag}`, so the option has no effect. Include dupes in the run, or remove `{flag}`."
-        ));
-    }
-    (!run_health && cli.churn_file.is_some()).then(|| {
-        "This run does not include the health analysis, which reads the churn file, so `--churn-file` has no effect. Include health in the run, or use `fallow health --churn-file`.".to_owned()
-    })
+    None
 }
 
 /// Reject `--json-file` on a run that prints no JSON analysis report: a trace
@@ -1059,26 +1085,6 @@ mod tests {
     #[test]
     fn a_bare_run_without_the_reading_analysis_rejects_its_option() {
         for args in [
-            &["--only", "dead-code", "--dupes-min-lines", "40"][..],
-            &["--skip", "dupes", "--dupes-min-lines", "40"],
-        ] {
-            let message = analysis_flag_error(args).unwrap_or_else(|| panic!("{args:?}"));
-            assert!(
-                message.starts_with("This run does not include the duplication analysis, which reads `--dupes-min-lines`"),
-                "{message}"
-            );
-        }
-        for args in [
-            &["--only", "dupes", "--churn-file", "c.json"][..],
-            &["--skip", "health", "--churn-file", "c.json"],
-        ] {
-            let message = analysis_flag_error(args).unwrap_or_else(|| panic!("{args:?}"));
-            assert!(
-                message.starts_with("This run does not include the health analysis"),
-                "{message}"
-            );
-        }
-        for args in [
             &["--only", "dupes", "--type-aware-project", "tsconfig.json"][..],
             &[
                 "--skip",
@@ -1094,35 +1100,11 @@ mod tests {
             );
         }
         for args in [
-            &["--dupes-min-lines", "40"][..],
-            &["--only", "dupes", "--dupes-min-lines", "40"],
-            &["--only", "health", "--type-aware-project", "tsconfig.json"],
-            &["--skip", "dead-code", "--churn-file", "c.json"],
+            &["--only", "health", "--type-aware-project", "tsconfig.json"][..],
             &["health", "--churn-file", "c.json"],
         ] {
             assert_eq!(analysis_flag_error(args), None, "{args:?}");
         }
-    }
-
-    #[test]
-    fn legacy_check_alias_detection_ignores_option_values() {
-        assert!(args_use_legacy_check_alias(vec![
-            "fallow".to_string(),
-            "check".to_string(),
-            "--summary".to_string(),
-        ]));
-        assert!(!args_use_legacy_check_alias(vec![
-            "fallow".to_string(),
-            "--root".to_string(),
-            "check".to_string(),
-            "dead-code".to_string(),
-        ]));
-        assert!(!args_use_legacy_check_alias(vec![
-            "fallow".to_string(),
-            "dead-code".to_string(),
-            "--file".to_string(),
-            "check".to_string(),
-        ]));
     }
 
     fn argv(args: &[&str]) -> Vec<String> {
@@ -1133,19 +1115,11 @@ mod tests {
     }
 
     #[test]
-    fn boolean_global_flags_do_not_hide_the_subcommand() {
-        for flag in [
-            "--dupes-skip-local",
-            "--dupes-cross-language",
-            "--dupes-ignore-imports",
-        ] {
-            assert!(
-                args_use_legacy_check_alias(argv(&[flag, "check"])),
-                "{flag} check"
-            );
-            assert!(
-                args_invoked_review_alias(argv(&[flag, "review"])),
-                "{flag} review"
+    fn short_option_clusters_keep_root_values_separate_from_commands() {
+        for args in [&["-qr", "check", "review"][..], &["-qrcheck", "review"]] {
+            assert_eq!(
+                first_subcommand_token(argv(args)).as_deref(),
+                Some("review")
             );
         }
     }
@@ -1157,16 +1131,25 @@ mod tests {
             for flag in option_spellings(arg) {
                 if arg.get_action().takes_values() {
                     assert!(
-                        !args_use_legacy_check_alias(argv(&[&flag, "check", "dead-code"])),
+                        first_subcommand_token(argv(&[&flag, "check", "dead-code"]))
+                            .as_deref()
+                            .and_then(removed_command)
+                            .is_none(),
                         "{flag} takes a value, so `check` after it is that value"
                     );
                     assert!(
-                        args_use_legacy_check_alias(argv(&[&flag, "value", "check"])),
+                        first_subcommand_token(argv(&[&flag, "value", "check"]))
+                            .as_deref()
+                            .and_then(removed_command)
+                            .is_some(),
                         "{flag} value check"
                     );
                 } else {
                     assert!(
-                        args_use_legacy_check_alias(argv(&[&flag, "check"])),
+                        first_subcommand_token(argv(&[&flag, "check"]))
+                            .as_deref()
+                            .and_then(removed_command)
+                            .is_some(),
                         "{flag} takes no value, so `check` after it is the subcommand"
                     );
                 }

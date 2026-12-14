@@ -191,7 +191,7 @@ pub struct AuditOptions<'a> {
     /// Parsed `--mutation-report` file for the brief. `None`: not measured.
     pub mutation_report: Option<&'a crate::audit_focus::mutation::AuditMutationReport>,
     /// Render the deterministic, always-exit-0 review brief (`fallow audit
-    /// --brief` / `fallow review`) instead of the gating audit report. The
+    /// --brief` / `fallow audit --brief`) instead of the gating audit report. The
     /// audit analysis still runs and the verdict is still computed and carried
     /// informationally; it just never drives the exit code on this path.
     pub brief: bool,

@@ -25,21 +25,6 @@
           {
             "status": "ignored",
             "reason": "The command reads no project. It accepts `--root` because a caller can pass it to each command.",
-            "command": "config-schema"
-          },
-          {
-            "status": "ignored",
-            "reason": "The command reads no project. It accepts `--root` because a caller can pass it to each command.",
-            "command": "plugin-schema"
-          },
-          {
-            "status": "ignored",
-            "reason": "The command reads no project. It accepts `--root` because a caller can pass it to each command.",
-            "command": "rule-pack-schema"
-          },
-          {
-            "status": "ignored",
-            "reason": "The command reads no project. It accepts `--root` because a caller can pass it to each command.",
             "command": "schema"
           },
           {
@@ -69,21 +54,6 @@
           {
             "status": "rejected",
             "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
-            "command": "config-schema"
-          },
-          {
-            "status": "rejected",
-            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
-            "command": "plugin-schema"
-          },
-          {
-            "status": "rejected",
-            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
-            "command": "rule-pack-schema"
-          },
-          {
-            "status": "rejected",
-            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
             "command": "schema"
           },
           {
@@ -103,8 +73,8 @@
           },
           {
             "status": "ignored",
-            "reason": "`fallow audit-cache` removes cache folders without the config, so a config that does not load cannot block the cleanup.",
-            "command": "audit-cache"
+            "reason": "`fallow cache` removes cache folders without the config, so a config that does not load cannot block the cleanup.",
+            "command": "cache"
           },
           {
             "status": "rejected",
@@ -169,11 +139,6 @@
           {
             "status": "rejected",
             "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
-            "command": "setup-hooks"
-          },
-          {
-            "status": "rejected",
-            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
             "command": "type-aware"
           }
         ]
@@ -205,7 +170,7 @@
       "name": "--format",
       "type": "string",
       "required": false,
-      "description": "Output format (alias: `--output`)",
+      "description": "Output format",
       "short": "-f",
       "default": "human",
       "possible_values": [
@@ -390,21 +355,6 @@
           {
             "status": "rejected",
             "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
-            "command": "config-schema"
-          },
-          {
-            "status": "rejected",
-            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
-            "command": "plugin-schema"
-          },
-          {
-            "status": "rejected",
-            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
-            "command": "rule-pack-schema"
-          },
-          {
-            "status": "rejected",
-            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
             "command": "schema"
           },
           {
@@ -458,38 +408,6 @@
       }
     },
     {
-      "name": "--churn-file",
-      "type": "string",
-      "required": false,
-      "description": "Import change history from a `fallow-churn/v1` JSON file instead of `git log`. Enables hotspots, ownership, and refactoring targets in projects without Git (such as Arc, Mercurial, or Perforce), resolved relative to `--root`. Affects `health --hotspots`, `--ownership`, and `--targets` only; `audit`, `impact`, and `--changed-since` still require Git",
-      "command_support": {
-        "default": {
-          "status": "rejected",
-          "message": "`fallow <command>` does not read `<option>`, so the option has no effect."
-        },
-        "commands": [
-          {
-            "status": "supported",
-            "command": "fallow"
-          },
-          {
-            "status": "supported",
-            "command": "health"
-          },
-          {
-            "status": "rejected",
-            "message": "<option> is not valid with `fallow doctor`.",
-            "command": "doctor"
-          },
-          {
-            "status": "rejected",
-            "message": "<option> is not valid with this `fallow similar-code` command.",
-            "command": "similar-code"
-          }
-        ]
-      }
-    },
-    {
       "name": "--max-file-size",
       "type": "string",
       "required": false,
@@ -512,7 +430,7 @@
       "name": "--baseline",
       "type": "string",
       "required": false,
-      "description": "Compare findings against a saved baseline file. Supported by bare `fallow`, `dead-code`, `architecture`, `dupes`, and `health`; other subcommands reject it. In bare combined mode, this applies to dead-code findings only; use `--health-baseline` and `--dupes-baseline` for the other analyses",
+      "description": "Compare findings against a saved baseline file. Supported by bare `fallow`, `dead-code`, `architecture`, `dupes`, and `health`; other subcommands reject it. In bare combined mode, this applies to dead-code findings only. Set `baselines.health` and `baselines.dupes` for the other analyses",
       "command_support": {
         "default": {
           "status": "rejected",
@@ -1053,22 +971,7 @@
           {
             "status": "rejected",
             "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
-            "command": "config-schema"
-          },
-          {
-            "status": "rejected",
-            "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
-            "command": "plugin-schema"
-          },
-          {
-            "status": "rejected",
-            "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
             "command": "plugin-check"
-          },
-          {
-            "status": "rejected",
-            "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
-            "command": "rule-pack-schema"
           },
           {
             "status": "rejected",
@@ -1143,12 +1046,7 @@
           {
             "status": "rejected",
             "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
-            "command": "setup-hooks"
-          },
-          {
-            "status": "rejected",
-            "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
-            "command": "audit-cache"
+            "command": "cache"
           },
           {
             "status": "rejected",
@@ -1200,22 +1098,7 @@
           {
             "status": "rejected",
             "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
-            "command": "config-schema"
-          },
-          {
-            "status": "rejected",
-            "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
-            "command": "plugin-schema"
-          },
-          {
-            "status": "rejected",
-            "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
             "command": "plugin-check"
-          },
-          {
-            "status": "rejected",
-            "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
-            "command": "rule-pack-schema"
           },
           {
             "status": "rejected",
@@ -1290,12 +1173,7 @@
           {
             "status": "rejected",
             "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
-            "command": "setup-hooks"
-          },
-          {
-            "status": "rejected",
-            "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
-            "command": "audit-cache"
+            "command": "cache"
           },
           {
             "status": "rejected",
@@ -1459,22 +1337,7 @@
           {
             "status": "rejected",
             "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
-            "command": "config-schema"
-          },
-          {
-            "status": "rejected",
-            "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
-            "command": "plugin-schema"
-          },
-          {
-            "status": "rejected",
-            "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
             "command": "plugin-check"
-          },
-          {
-            "status": "rejected",
-            "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
-            "command": "rule-pack-schema"
           },
           {
             "status": "rejected",
@@ -1549,12 +1412,7 @@
           {
             "status": "rejected",
             "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
-            "command": "setup-hooks"
-          },
-          {
-            "status": "rejected",
-            "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
-            "command": "audit-cache"
+            "command": "cache"
           },
           {
             "status": "rejected",
@@ -1650,22 +1508,7 @@
           {
             "status": "rejected",
             "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
-            "command": "config-schema"
-          },
-          {
-            "status": "rejected",
-            "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
-            "command": "plugin-schema"
-          },
-          {
-            "status": "rejected",
-            "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
             "command": "plugin-check"
-          },
-          {
-            "status": "rejected",
-            "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
-            "command": "rule-pack-schema"
           },
           {
             "status": "rejected",
@@ -1740,12 +1583,7 @@
           {
             "status": "rejected",
             "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
-            "command": "setup-hooks"
-          },
-          {
-            "status": "rejected",
-            "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
-            "command": "audit-cache"
+            "command": "cache"
           },
           {
             "status": "supported_with_formats",
@@ -2307,7 +2145,7 @@
       "type": "string",
       "required": false,
       "description": "Run only the specified analyses in bare combined mode (comma-separated)",
-      "long_description": "Run only the specified analyses in bare combined mode (comma-separated).\n\nValues: `dead-code` (alias `check`), `dupes`, `health`, `architecture`. Use `--only architecture` for cycles, boundaries and policy rules.",
+      "long_description": "Run only the specified analyses in bare combined mode (comma-separated).\n\nValues: `dead-code`, `dupes`, `health`, `architecture`. Use `--only architecture` for cycles, boundaries and policy rules.",
       "possible_values": [
         "dead-code",
         "dupes",
@@ -2321,567 +2159,13 @@
       "type": "string",
       "required": false,
       "description": "Skip the specified analyses in bare combined mode (comma-separated)",
-      "long_description": "Skip the specified analyses in bare combined mode (comma-separated).\n\nValues: `dead-code` (alias `check`), `dupes`, `health`, `architecture`. Use `--skip architecture` to omit cycles, boundaries and policy rules.",
+      "long_description": "Skip the specified analyses in bare combined mode (comma-separated).\n\nValues: `dead-code`, `dupes`, `health`, `architecture`. Use `--skip architecture` to omit cycles, boundaries and policy rules.",
       "possible_values": [
         "dead-code",
         "dupes",
         "health",
         "architecture"
       ],
-      "command_support": null
-    },
-    {
-      "name": "--dupes-mode",
-      "type": "string",
-      "required": false,
-      "description": "Override duplication detection mode in combined mode",
-      "possible_values": [
-        "exact",
-        "structural",
-        "loose"
-      ],
-      "command_support": {
-        "default": {
-          "status": "rejected",
-          "message": "`fallow <command>` does not read `--dupes-mode`. Set `duplicates.mode` in the config, or pass `--dupes-mode` to bare `fallow`."
-        },
-        "commands": [
-          {
-            "status": "supported",
-            "command": "fallow"
-          },
-          {
-            "status": "rejected",
-            "message": "`fallow dupes` does not read `--dupes-mode`. Use `fallow dupes --mode`, or set `duplicates.mode` in the config.",
-            "command": "dupes"
-          },
-          {
-            "status": "rejected",
-            "message": "<option> is not valid with `fallow security`.",
-            "command": "security"
-          },
-          {
-            "status": "rejected",
-            "message": "<option> is not valid with `fallow doctor`.",
-            "command": "doctor"
-          },
-          {
-            "status": "rejected",
-            "message": "<option> is not valid with this `fallow similar-code` command.",
-            "command": "similar-code"
-          }
-        ]
-      }
-    },
-    {
-      "name": "--dupes-near",
-      "type": "bool",
-      "required": false,
-      "description": "Enable function-scoped near-miss clone detection in combined mode",
-      "possible_values": [
-        "true",
-        "false"
-      ],
-      "command_support": {
-        "default": {
-          "status": "rejected",
-          "message": "`fallow <command>` does not read `--dupes-near`. Set `duplicates.near` in the config, or pass `--dupes-near` to bare `fallow`."
-        },
-        "commands": [
-          {
-            "status": "supported",
-            "command": "fallow"
-          },
-          {
-            "status": "rejected",
-            "message": "`fallow dupes` does not read `--dupes-near`. Use `fallow dupes --near`, or set `duplicates.near` in the config.",
-            "command": "dupes"
-          },
-          {
-            "status": "rejected",
-            "message": "<option> is not valid with `fallow security`.",
-            "command": "security"
-          },
-          {
-            "status": "rejected",
-            "message": "<option> is not valid with `fallow doctor`.",
-            "command": "doctor"
-          },
-          {
-            "status": "rejected",
-            "message": "<option> is not valid with this `fallow similar-code` command.",
-            "command": "similar-code"
-          }
-        ]
-      }
-    },
-    {
-      "name": "--dupes-threshold",
-      "type": "string",
-      "required": false,
-      "description": "Override duplication threshold percentage in combined mode",
-      "command_support": {
-        "default": {
-          "status": "rejected",
-          "message": "`fallow <command>` does not read `--dupes-threshold`. Set `duplicates.threshold` in the config, or pass `--dupes-threshold` to bare `fallow`."
-        },
-        "commands": [
-          {
-            "status": "supported",
-            "command": "fallow"
-          },
-          {
-            "status": "rejected",
-            "message": "`fallow dupes` does not read `--dupes-threshold`. Use `fallow dupes --threshold`, or set `duplicates.threshold` in the config.",
-            "command": "dupes"
-          },
-          {
-            "status": "rejected",
-            "message": "<option> is not valid with `fallow security`.",
-            "command": "security"
-          },
-          {
-            "status": "rejected",
-            "message": "<option> is not valid with `fallow doctor`.",
-            "command": "doctor"
-          },
-          {
-            "status": "rejected",
-            "message": "<option> is not valid with this `fallow similar-code` command.",
-            "command": "similar-code"
-          }
-        ]
-      }
-    },
-    {
-      "name": "--dupes-min-tokens",
-      "type": "string",
-      "required": false,
-      "description": "Override the minimum token count for a clone group in combined mode",
-      "command_support": {
-        "default": {
-          "status": "rejected",
-          "message": "`fallow <command>` does not read `--dupes-min-tokens`. Set `duplicates.minTokens` in the config, or pass `--dupes-min-tokens` to bare `fallow`."
-        },
-        "commands": [
-          {
-            "status": "supported",
-            "command": "fallow"
-          },
-          {
-            "status": "rejected",
-            "message": "`fallow dupes` does not read `--dupes-min-tokens`. Use `fallow dupes --min-tokens`, or set `duplicates.minTokens` in the config.",
-            "command": "dupes"
-          },
-          {
-            "status": "rejected",
-            "message": "<option> is not valid with `fallow security`.",
-            "command": "security"
-          },
-          {
-            "status": "rejected",
-            "message": "<option> is not valid with `fallow doctor`.",
-            "command": "doctor"
-          },
-          {
-            "status": "rejected",
-            "message": "<option> is not valid with this `fallow similar-code` command.",
-            "command": "similar-code"
-          }
-        ]
-      }
-    },
-    {
-      "name": "--dupes-min-lines",
-      "type": "string",
-      "required": false,
-      "description": "Override the minimum line count for a clone group in combined mode",
-      "command_support": {
-        "default": {
-          "status": "rejected",
-          "message": "`fallow <command>` does not read `--dupes-min-lines`. Set `duplicates.minLines` in the config, or pass `--dupes-min-lines` to bare `fallow`."
-        },
-        "commands": [
-          {
-            "status": "supported",
-            "command": "fallow"
-          },
-          {
-            "status": "rejected",
-            "message": "`fallow dupes` does not read `--dupes-min-lines`. Use `fallow dupes --min-lines`, or set `duplicates.minLines` in the config.",
-            "command": "dupes"
-          },
-          {
-            "status": "rejected",
-            "message": "<option> is not valid with `fallow security`.",
-            "command": "security"
-          },
-          {
-            "status": "rejected",
-            "message": "<option> is not valid with `fallow doctor`.",
-            "command": "doctor"
-          },
-          {
-            "status": "rejected",
-            "message": "<option> is not valid with this `fallow similar-code` command.",
-            "command": "similar-code"
-          }
-        ]
-      }
-    },
-    {
-      "name": "--dupes-min-occurrences",
-      "type": "string",
-      "required": false,
-      "description": "Override the minimum number of instances for a clone group in combined mode (must be >= 2)",
-      "command_support": {
-        "default": {
-          "status": "rejected",
-          "message": "`fallow <command>` does not read `--dupes-min-occurrences`. Set `duplicates.minOccurrences` in the config, or pass `--dupes-min-occurrences` to bare `fallow`."
-        },
-        "commands": [
-          {
-            "status": "supported",
-            "command": "fallow"
-          },
-          {
-            "status": "rejected",
-            "message": "`fallow dupes` does not read `--dupes-min-occurrences`. Use `fallow dupes --min-occurrences`, or set `duplicates.minOccurrences` in the config.",
-            "command": "dupes"
-          },
-          {
-            "status": "rejected",
-            "message": "<option> is not valid with `fallow security`.",
-            "command": "security"
-          },
-          {
-            "status": "rejected",
-            "message": "<option> is not valid with `fallow doctor`.",
-            "command": "doctor"
-          },
-          {
-            "status": "rejected",
-            "message": "<option> is not valid with this `fallow similar-code` command.",
-            "command": "similar-code"
-          }
-        ]
-      }
-    },
-    {
-      "name": "--dupes-skip-local",
-      "type": "bool",
-      "required": false,
-      "description": "Report only the clone groups with instances in two or more directories in combined mode",
-      "possible_values": [
-        "true",
-        "false"
-      ],
-      "command_support": {
-        "default": {
-          "status": "rejected",
-          "message": "`fallow <command>` does not read `--dupes-skip-local`. Set `duplicates.skipLocal` in the config, or pass `--dupes-skip-local` to bare `fallow`."
-        },
-        "commands": [
-          {
-            "status": "supported",
-            "command": "fallow"
-          },
-          {
-            "status": "rejected",
-            "message": "`fallow dupes` does not read `--dupes-skip-local`. Use `fallow dupes --skip-local`, or set `duplicates.skipLocal` in the config.",
-            "command": "dupes"
-          },
-          {
-            "status": "rejected",
-            "message": "<option> is not valid with `fallow security`.",
-            "command": "security"
-          },
-          {
-            "status": "rejected",
-            "message": "<option> is not valid with `fallow doctor`.",
-            "command": "doctor"
-          },
-          {
-            "status": "rejected",
-            "message": "<option> is not valid with this `fallow similar-code` command.",
-            "command": "similar-code"
-          }
-        ]
-      }
-    },
-    {
-      "name": "--dupes-cross-language",
-      "type": "bool",
-      "required": false,
-      "description": "Enable cross-language duplicate detection in combined mode",
-      "possible_values": [
-        "true",
-        "false"
-      ],
-      "command_support": {
-        "default": {
-          "status": "rejected",
-          "message": "`fallow <command>` does not read `--dupes-cross-language`. Set `duplicates.crossLanguage` in the config, or pass `--dupes-cross-language` to bare `fallow`."
-        },
-        "commands": [
-          {
-            "status": "supported",
-            "command": "fallow"
-          },
-          {
-            "status": "rejected",
-            "message": "`fallow dupes` does not read `--dupes-cross-language`. Use `fallow dupes --cross-language`, or set `duplicates.crossLanguage` in the config.",
-            "command": "dupes"
-          },
-          {
-            "status": "rejected",
-            "message": "<option> is not valid with `fallow security`.",
-            "command": "security"
-          },
-          {
-            "status": "rejected",
-            "message": "<option> is not valid with `fallow doctor`.",
-            "command": "doctor"
-          },
-          {
-            "status": "rejected",
-            "message": "<option> is not valid with this `fallow similar-code` command.",
-            "command": "similar-code"
-          }
-        ]
-      }
-    },
-    {
-      "name": "--dupes-ignore-imports",
-      "type": "bool",
-      "required": false,
-      "description": "Exclude imports, re-exports and top-level static `require` bindings from duplicate detection in combined mode (default). Pass `--dupes-no-ignore-imports` to include them",
-      "possible_values": [
-        "true",
-        "false"
-      ],
-      "command_support": {
-        "default": {
-          "status": "rejected",
-          "message": "`fallow <command>` does not read `--dupes-ignore-imports`. Set `duplicates.ignoreImports` in the config, or pass `--dupes-ignore-imports` to bare `fallow`."
-        },
-        "commands": [
-          {
-            "status": "supported",
-            "command": "fallow"
-          },
-          {
-            "status": "rejected",
-            "message": "`fallow dupes` does not read `--dupes-ignore-imports`. Use `fallow dupes --ignore-imports`, or set `duplicates.ignoreImports` in the config.",
-            "command": "dupes"
-          },
-          {
-            "status": "rejected",
-            "message": "<option> is not valid with `fallow security`.",
-            "command": "security"
-          },
-          {
-            "status": "rejected",
-            "message": "<option> is not valid with `fallow doctor`.",
-            "command": "doctor"
-          },
-          {
-            "status": "rejected",
-            "message": "<option> is not valid with this `fallow similar-code` command.",
-            "command": "similar-code"
-          }
-        ]
-      }
-    },
-    {
-      "name": "--dupes-no-ignore-imports",
-      "type": "bool",
-      "required": false,
-      "description": "Include imports, re-exports and top-level static `require` bindings in duplicate detection in combined mode, overriding the default exclusion",
-      "possible_values": [
-        "true",
-        "false"
-      ],
-      "command_support": {
-        "default": {
-          "status": "rejected",
-          "message": "`fallow <command>` does not read `--dupes-no-ignore-imports`. Set `duplicates.ignoreImports` in the config, or pass `--dupes-no-ignore-imports` to bare `fallow`."
-        },
-        "commands": [
-          {
-            "status": "supported",
-            "command": "fallow"
-          },
-          {
-            "status": "rejected",
-            "message": "`fallow dupes` does not read `--dupes-no-ignore-imports`. Use `fallow dupes --no-ignore-imports`, or set `duplicates.ignoreImports` in the config.",
-            "command": "dupes"
-          },
-          {
-            "status": "rejected",
-            "message": "<option> is not valid with `fallow security`.",
-            "command": "security"
-          },
-          {
-            "status": "rejected",
-            "message": "<option> is not valid with `fallow doctor`.",
-            "command": "doctor"
-          },
-          {
-            "status": "rejected",
-            "message": "<option> is not valid with this `fallow similar-code` command.",
-            "command": "similar-code"
-          }
-        ]
-      }
-    },
-    {
-      "name": "--dupes-ignore-symlinks",
-      "type": "bool",
-      "required": false,
-      "description": "Exclude symlinked clone instances in combined mode",
-      "possible_values": [
-        "true",
-        "false"
-      ],
-      "command_support": {
-        "default": {
-          "status": "rejected",
-          "message": "`fallow <command>` does not read `--dupes-ignore-symlinks`. Set `duplicates.ignoreSymlinks` in the config, or pass `--dupes-ignore-symlinks` to bare `fallow`."
-        },
-        "commands": [
-          {
-            "status": "supported",
-            "command": "fallow"
-          },
-          {
-            "status": "rejected",
-            "message": "`fallow dupes` does not read `--dupes-ignore-symlinks`. Use `fallow dupes --ignore-symlinks`, or set `duplicates.ignoreSymlinks` in the config.",
-            "command": "dupes"
-          },
-          {
-            "status": "rejected",
-            "message": "<option> is not valid with `fallow security`.",
-            "command": "security"
-          },
-          {
-            "status": "rejected",
-            "message": "<option> is not valid with `fallow doctor`.",
-            "command": "doctor"
-          },
-          {
-            "status": "rejected",
-            "message": "<option> is not valid with this `fallow similar-code` command.",
-            "command": "similar-code"
-          }
-        ]
-      }
-    },
-    {
-      "name": "--dupes-no-ignore-symlinks",
-      "type": "bool",
-      "required": false,
-      "description": "Include symlinked clone instances in combined mode, overriding `duplicates.ignoreSymlinks: true` in the config file",
-      "possible_values": [
-        "true",
-        "false"
-      ],
-      "command_support": {
-        "default": {
-          "status": "rejected",
-          "message": "`fallow <command>` does not read `--dupes-no-ignore-symlinks`. Set `duplicates.ignoreSymlinks` in the config, or pass `--dupes-no-ignore-symlinks` to bare `fallow`."
-        },
-        "commands": [
-          {
-            "status": "supported",
-            "command": "fallow"
-          },
-          {
-            "status": "rejected",
-            "message": "`fallow dupes` does not read `--dupes-no-ignore-symlinks`. Use `fallow dupes --no-ignore-symlinks`, or set `duplicates.ignoreSymlinks` in the config.",
-            "command": "dupes"
-          },
-          {
-            "status": "rejected",
-            "message": "<option> is not valid with `fallow security`.",
-            "command": "security"
-          },
-          {
-            "status": "rejected",
-            "message": "<option> is not valid with `fallow doctor`.",
-            "command": "doctor"
-          },
-          {
-            "status": "rejected",
-            "message": "<option> is not valid with this `fallow similar-code` command.",
-            "command": "similar-code"
-          }
-        ]
-      }
-    },
-    {
-      "name": "--score",
-      "type": "bool",
-      "required": false,
-      "description": "Compute the health score in combined mode",
-      "possible_values": [
-        "true",
-        "false"
-      ],
-      "command_support": null
-    },
-    {
-      "name": "--trend",
-      "type": "bool",
-      "required": false,
-      "description": "Compare current health metrics against the most recent saved snapshot",
-      "long_description": "Compare current health metrics against the most recent saved snapshot.\n\nImplies `--score`. Snapshots are in `.fallow/snapshots/`. Without a snapshot, fallow prints a note to stderr and the run continues.",
-      "possible_values": [
-        "true",
-        "false"
-      ],
-      "command_support": null
-    },
-    {
-      "name": "--trend-from",
-      "type": "string",
-      "required": false,
-      "description": "Compare current health metrics against a specific snapshot file in combined mode. Implies `--trend` and `--score`",
-      "command_support": null
-    },
-    {
-      "name": "--save-snapshot",
-      "type": "string",
-      "required": false,
-      "description": "Save a health snapshot for trend tracking in combined mode. Omit `PATH` to write under `.fallow/snapshots/`, or pass a path inside the project root, its Git work tree, the CI workspace, or a temp directory",
-      "command_support": null
-    },
-    {
-      "name": "--coverage",
-      "type": "string",
-      "required": false,
-      "description": "Path to Istanbul or raw V8 coverage data for measured CRAP scores in combined mode. Also settable via `FALLOW_COVERAGE` or `health.coverage`",
-      "command_support": null
-    },
-    {
-      "name": "--coverage-root",
-      "type": "string",
-      "required": false,
-      "description": "Absolute path prefix to strip from coverage file paths in combined mode. Also settable via `FALLOW_COVERAGE_ROOT` or `health.coverageRoot`",
-      "command_support": null
-    },
-    {
-      "name": "--dupes-baseline",
-      "type": "string",
-      "required": false,
-      "description": "Compare clone groups against a saved baseline in combined mode (created by `fallow dupes --save-baseline`)",
-      "command_support": null
-    },
-    {
-      "name": "--health-baseline",
-      "type": "string",
-      "required": false,
-      "description": "Compare health findings against a saved baseline in combined mode (created by `fallow health --save-baseline`)",
       "command_support": null
     },
     {
@@ -3724,7 +3008,12 @@
     {
       "name": "type-aware",
       "description": "Manage optional TypeScript type-aware analysis",
-      "flags": []
+      "flags": [],
+      "subcommands": [
+        "status",
+        "setup",
+        "cleanup"
+      ]
     },
     {
       "name": "doctor",
@@ -3765,6 +3054,13 @@
           "required": false,
           "description": "Limit reported findings to this file or directory (default: whole project). Fallow still builds the full project graph and narrows only the reported findings"
         }
+      ],
+      "subcommands": [
+        "status",
+        "setup",
+        "inspect",
+        "review",
+        "cache"
       ]
     },
     {
@@ -4066,6 +3362,15 @@
           "required": false,
           "description": "Mutate only these files or directories instead of the changed code. Overrides `mutation.include`; `mutation.ignore` and `ignorePatterns` still exclude matching files"
         }
+      ],
+      "subcommands": [
+        "inspect",
+        "tasks",
+        "claims",
+        "laws",
+        "verify-tests",
+        "export",
+        "test-run"
       ]
     },
     {
@@ -4125,7 +3430,11 @@
     {
       "name": "cloud",
       "description": "Connect this machine to Fallow Cloud",
-      "flags": []
+      "flags": [],
+      "subcommands": [
+        "login",
+        "logout"
+      ]
     },
     {
       "name": "trace",
@@ -4214,18 +3523,9 @@
           "required": false,
           "description": "Maximum traversal depth in either direction (default: 2)"
         }
-      ]
-    },
-    {
-      "name": "trace-error",
-      "description": "Resolve runtime stack-trace frames to project definitions (best-effort, syntactic)",
-      "flags": [
-        {
-          "name": "trace_file",
-          "type": "string",
-          "required": false,
-          "description": "Stack trace file, or `-` to read from stdin (default: stdin). Relative paths resolve against the project root"
-        }
+      ],
+      "subcommands": [
+        "error"
       ]
     },
     {
@@ -4314,12 +3614,6 @@
           ]
         },
         {
-          "name": "--branch",
-          "type": "string",
-          "required": false,
-          "description": "Deprecated no-op. The pre-commit hook always runs `fallow audit --staged` against `HEAD`"
-        },
-        {
           "name": "--decline",
           "type": "bool",
           "required": false,
@@ -4334,27 +3628,35 @@
     {
       "name": "hooks",
       "description": "Install or remove fallow-managed Git and coding-agent hooks",
-      "flags": []
+      "flags": [],
+      "subcommands": [
+        "gate-runtime",
+        "status",
+        "install",
+        "uninstall"
+      ]
     },
     {
       "name": "agent",
       "description": "Set up fallow for coding agents used in this project (`AGENTS.md`, skill, MCP server, and commit gate), or inspect and remove what is installed. `fallow init --agents` and `fallow hooks install --target agent` install individual pieces",
-      "flags": []
+      "flags": [],
+      "subcommands": [
+        "install",
+        "status",
+        "uninstall"
+      ]
     },
     {
       "name": "ci",
       "description": "Post and reconcile PR or MR comments, reviews, and check runs",
-      "flags": []
-    },
-    {
-      "name": "config-schema",
-      "description": "Print the JSON Schema for fallow config files",
-      "flags": []
-    },
-    {
-      "name": "plugin-schema",
-      "description": "Print the JSON Schema for external plugin files",
-      "flags": []
+      "flags": [],
+      "subcommands": [
+        "plan-pr-comment",
+        "post-pr-comment",
+        "post-review",
+        "post-check-run",
+        "reconcile-review"
+      ]
     },
     {
       "name": "plugin-check",
@@ -4362,14 +3664,15 @@
       "flags": []
     },
     {
-      "name": "rule-pack-schema",
-      "description": "Print the JSON Schema for rule pack files",
-      "flags": []
-    },
-    {
       "name": "rule-pack",
       "description": "Manage declarative rule packs (policy-as-code)",
-      "flags": []
+      "flags": [],
+      "subcommands": [
+        "init",
+        "list",
+        "test",
+        "schema"
+      ]
     },
     {
       "name": "guard",
@@ -4946,11 +4249,17 @@
           ]
         },
         {
+          "name": "--churn-file",
+          "type": "string",
+          "required": false,
+          "description": "Import change history from a `fallow-churn/v1` file for hotspots, ownership and targets"
+        },
+        {
           "name": "--since",
           "type": "string",
           "required": false,
-          "description": "Git history window for hotspot analysis (default: `6m`). Accepts durations (`6m`, `90d`, `1y`, `2w`) or ISO dates (`2025-06-01`)",
-          "long_description": "Git history window for hotspot analysis (default: `6m`). Accepts durations (`6m`, `90d`, `1y`, `2w`) or ISO dates (`2025-06-01`).\n\nHas no effect with `--churn-file`."
+          "description": "Git history for hotspots, change coupling and dispersion (default: `12m`). Accepts durations (`6m`, `90d`, `1y`, `2w`) or ISO dates (`2025-06-01`)",
+          "long_description": "Git history for hotspots, change coupling and dispersion (default: `12m`). Accepts durations (`6m`, `90d`, `1y`, `2w`) or ISO dates (`2025-06-01`).\n\nHas no effect with `--churn-file`."
         },
         {
           "name": "--min-commits",
@@ -5237,7 +4546,7 @@
           "name": "--only",
           "type": "string",
           "required": false,
-          "description": "Run only these analyses (comma-separated: `dead-code`, `architecture`, `dupes`, `health`), replacing `audit.deadCode`, `audit.health`, and `audit.dupes`. Review briefs (`--brief` or `fallow review`) always run every analysis",
+          "description": "Run only these analyses (comma-separated: `dead-code`, `architecture`, `dupes`, `health`), replacing `audit.deadCode`, `audit.health`, and `audit.dupes`. Review briefs (`--brief`) always run every analysis",
           "possible_values": [
             "dead-code",
             "dupes",
@@ -5417,7 +4726,7 @@
           "name": "--brief",
           "type": "bool",
           "required": false,
-          "description": "Render the deterministic review brief instead of the gating audit report. The brief reports the verdict informationally and exits 0, unless a `--type-aware-require complete` gate fails. Implied by `fallow review` and compatible with any `--format`",
+          "description": "Render the deterministic review brief instead of the gating audit report. The brief reports the verdict informationally and exits 0, unless a `--type-aware-require complete` gate fails. Compatible with any `--format`",
           "possible_values": [
             "true",
             "false"
@@ -5476,7 +4785,7 @@
           "name": "--show-deprioritized",
           "type": "bool",
           "required": false,
-          "description": "Expand deprioritized files in the human focus map of the review brief (`--brief` or `fallow review`). JSON output always includes the `deprioritized` list",
+          "description": "Expand deprioritized files in the human focus map of the review brief (`--brief`). JSON output always includes the `deprioritized` list",
           "possible_values": [
             "true",
             "false"
@@ -5486,7 +4795,7 @@
           "name": "--critical-entry",
           "type": "string",
           "required": false,
-          "description": "Compare the eager startup closure of this entry module on base and head (repeatable). The review brief lists the project modules that the change made eager, each with one import chain, and the modules that left the closure. The path is relative to the project root; a path without an extension also matches `main.ts` or `main.js`. Needs `--brief` or `fallow review`"
+          "description": "Compare the eager startup closure of this entry module on base and head (repeatable). The review brief lists the project modules that the change made eager, each with one import chain, and the modules that left the closure. The path is relative to the project root; a path without an extension also matches `main.ts` or `main.js`. Needs `--brief`"
         },
         {
           "name": "path",
@@ -5497,14 +4806,22 @@
       ]
     },
     {
-      "name": "audit-cache",
+      "name": "cache",
       "description": "Maintain reusable audit base-snapshot caches",
-      "flags": []
+      "flags": [],
+      "subcommands": [
+        "status",
+        "clear",
+        "prune"
+      ]
     },
     {
       "name": "baselines",
       "description": "Maintain committed baseline files configured in the project",
-      "flags": []
+      "flags": [],
+      "subcommands": [
+        "prune"
+      ]
     },
     {
       "name": "decision-surface",
@@ -5552,6 +4869,14 @@
           "required": false,
           "description": "Maximum number of `--all` rows to print. Totals still include all tracked projects"
         }
+      ],
+      "subcommands": [
+        "enable",
+        "disable",
+        "default",
+        "reset",
+        "status",
+        "statusline"
       ]
     },
     {
@@ -5614,6 +4939,10 @@
           "required": false,
           "description": "Limit reported findings to this file or directory (default: whole project). Fallow still builds the full project graph and narrows only the reported findings"
         }
+      ],
+      "subcommands": [
+        "survivors",
+        "blind-spots"
       ]
     },
     {
@@ -5660,6 +4989,11 @@
             "false"
           ]
         }
+      ],
+      "subcommands": [
+        "config",
+        "plugin",
+        "rule-pack"
       ]
     },
     {
@@ -5774,7 +5108,10 @@
     {
       "name": "ci-template",
       "description": "Print or vendor CI integration templates",
-      "flags": []
+      "flags": [],
+      "subcommands": [
+        "gitlab"
+      ]
     },
     {
       "name": "migrate",
@@ -5821,86 +5158,40 @@
     {
       "name": "license",
       "description": "Manage the license for continuous or cloud runtime coverage",
-      "flags": []
+      "flags": [],
+      "subcommands": [
+        "activate",
+        "status",
+        "refresh",
+        "deactivate"
+      ]
     },
     {
       "name": "telemetry",
       "description": "Manage opt-in product telemetry",
-      "flags": []
+      "flags": [],
+      "subcommands": [
+        "status",
+        "enable",
+        "disable",
+        "inspect",
+        "record",
+        "claim-prompt"
+      ]
     },
     {
       "name": "coverage",
       "description": "Set up or analyze runtime coverage",
-      "flags": []
-    },
-    {
-      "name": "setup-hooks",
-      "description": "Deprecated: install or remove a coding-agent commit gate hook for `git commit` and `git push`",
-      "flags": [
-        {
-          "name": "--agent",
-          "type": "string",
-          "required": false,
-          "description": "Target coding agent (default: auto-detect)",
-          "possible_values": [
-            "claude",
-            "codex"
-          ]
-        },
-        {
-          "name": "--dry-run",
-          "type": "bool",
-          "required": false,
-          "description": "Print what would be written or removed without modifying the filesystem",
-          "possible_values": [
-            "true",
-            "false"
-          ]
-        },
-        {
-          "name": "--force",
-          "type": "bool",
-          "required": false,
-          "description": "Overwrite an edited hook script or invalid `settings.json`, or remove an edited script during uninstall",
-          "possible_values": [
-            "true",
-            "false"
-          ]
-        },
-        {
-          "name": "--user",
-          "type": "bool",
-          "required": false,
-          "description": "Write to the user's home directory instead of the project root",
-          "possible_values": [
-            "true",
-            "false"
-          ]
-        },
-        {
-          "name": "--gitignore-claude",
-          "type": "bool",
-          "required": false,
-          "description": "Append `.claude/` to the project's `.gitignore`",
-          "possible_values": [
-            "true",
-            "false"
-          ]
-        },
-        {
-          "name": "--uninstall",
-          "type": "bool",
-          "required": false,
-          "description": "Remove the fallow-gate handler, hook script, and managed `AGENTS.md` block instead of installing them. Idempotent if nothing is installed",
-          "possible_values": [
-            "true",
-            "false"
-          ]
-        }
-      ],
-      "deprecated": {
-        "replacement": "fallow agent install"
-      }
+      "flags": [],
+      "subcommands": [
+        "setup",
+        "analyze",
+        "upload-inventory",
+        "upload-source-maps",
+        "upload-static-findings",
+        "review-packet",
+        "deployment-changes"
+      ]
     },
     {
       "name": "viz",
@@ -5938,7 +5229,7 @@
     }
   ],
   "default_command": null,
-  "default_behavior": "Runs all analyses (check + dupes + health). Use --only/--skip to select.",
+  "default_behavior": "Runs all analyses (dead-code + dupes + health). Use --only/--skip to select.",
   "issue_types": [
     {
       "id": "unused-file",
@@ -5961,10 +5252,6 @@
       "codeclimate_check_names": [
         "fallow/unused-file"
       ],
-      "ts_alias": {
-        "name": "UnusedFile",
-        "parent": "UnusedFileFinding"
-      },
       "counts_in_total": true,
       "fixable": false,
       "suppressible": true,
@@ -5998,10 +5285,6 @@
       "codeclimate_check_names": [
         "fallow/unused-export"
       ],
-      "ts_alias": {
-        "name": "UnusedExport",
-        "parent": "UnusedExportFinding"
-      },
       "counts_in_total": true,
       "fixable": true,
       "suppressible": true,
@@ -6035,7 +5318,6 @@
       "codeclimate_check_names": [
         "fallow/unused-type"
       ],
-      "ts_alias": null,
       "counts_in_total": true,
       "fixable": false,
       "suppressible": true,
@@ -6069,10 +5351,6 @@
       "codeclimate_check_names": [
         "fallow/private-type-leak"
       ],
-      "ts_alias": {
-        "name": "PrivateTypeLeak",
-        "parent": "PrivateTypeLeakFinding"
-      },
       "counts_in_total": true,
       "fixable": false,
       "suppressible": true,
@@ -6106,10 +5384,6 @@
       "codeclimate_check_names": [
         "fallow/deprecated-export-in-use"
       ],
-      "ts_alias": {
-        "name": "DeprecatedExportInUse",
-        "parent": "DeprecatedExportInUseFinding"
-      },
       "counts_in_total": true,
       "fixable": false,
       "suppressible": true,
@@ -6143,10 +5417,6 @@
       "codeclimate_check_names": [
         "fallow/unused-dependency"
       ],
-      "ts_alias": {
-        "name": "UnusedDependency",
-        "parent": "UnusedDependencyFinding"
-      },
       "counts_in_total": true,
       "fixable": true,
       "suppressible": false,
@@ -6183,10 +5453,6 @@
       "codeclimate_check_names": [
         "fallow/unused-dev-dependency"
       ],
-      "ts_alias": {
-        "name": "UnusedDependency",
-        "parent": "UnusedDevDependencyFinding"
-      },
       "counts_in_total": true,
       "fixable": true,
       "suppressible": false,
@@ -6223,10 +5489,6 @@
       "codeclimate_check_names": [
         "fallow/unused-optional-dependency"
       ],
-      "ts_alias": {
-        "name": "UnusedDependency",
-        "parent": "UnusedOptionalDependencyFinding"
-      },
       "counts_in_total": true,
       "fixable": true,
       "suppressible": false,
@@ -6260,10 +5522,6 @@
       "codeclimate_check_names": [
         "fallow/type-only-dependency"
       ],
-      "ts_alias": {
-        "name": "TypeOnlyDependency",
-        "parent": "TypeOnlyDependencyFinding"
-      },
       "counts_in_total": true,
       "fixable": false,
       "suppressible": false,
@@ -6297,10 +5555,6 @@
       "codeclimate_check_names": [
         "fallow/test-only-dependency"
       ],
-      "ts_alias": {
-        "name": "TestOnlyDependency",
-        "parent": "TestOnlyDependencyFinding"
-      },
       "counts_in_total": true,
       "fixable": false,
       "suppressible": false,
@@ -6334,10 +5588,6 @@
       "codeclimate_check_names": [
         "fallow/dev-dependency-in-production"
       ],
-      "ts_alias": {
-        "name": "DevDependencyInProduction",
-        "parent": "DevDependencyInProductionFinding"
-      },
       "counts_in_total": true,
       "fixable": false,
       "suppressible": false,
@@ -6371,10 +5621,6 @@
       "codeclimate_check_names": [
         "fallow/unused-enum-member"
       ],
-      "ts_alias": {
-        "name": "UnusedMember",
-        "parent": "UnusedEnumMemberFinding"
-      },
       "counts_in_total": true,
       "fixable": true,
       "suppressible": true,
@@ -6408,10 +5654,6 @@
       "codeclimate_check_names": [
         "fallow/unused-class-member"
       ],
-      "ts_alias": {
-        "name": "UnusedMember",
-        "parent": "UnusedClassMemberFinding"
-      },
       "counts_in_total": true,
       "fixable": false,
       "suppressible": true,
@@ -6447,10 +5689,6 @@
       "codeclimate_check_names": [
         "fallow/unused-store-member"
       ],
-      "ts_alias": {
-        "name": "UnusedMember",
-        "parent": "UnusedStoreMemberFinding"
-      },
       "counts_in_total": true,
       "fixable": false,
       "suppressible": true,
@@ -6486,10 +5724,6 @@
       "codeclimate_check_names": [
         "fallow/unused-protected-class-member"
       ],
-      "ts_alias": {
-        "name": "UnusedMember",
-        "parent": "UnusedProtectedClassMemberFinding"
-      },
       "counts_in_total": true,
       "fixable": false,
       "suppressible": true,
@@ -6525,10 +5759,6 @@
       "codeclimate_check_names": [
         "fallow/namespace-escape"
       ],
-      "ts_alias": {
-        "name": "NamespaceEscape",
-        "parent": "NamespaceEscapeFinding"
-      },
       "counts_in_total": true,
       "fixable": false,
       "suppressible": true,
@@ -6564,10 +5794,6 @@
       "codeclimate_check_names": [
         "fallow/test-only-export"
       ],
-      "ts_alias": {
-        "name": "TestOnlyExport",
-        "parent": "TestOnlyExportFinding"
-      },
       "counts_in_total": true,
       "fixable": false,
       "suppressible": true,
@@ -6603,10 +5829,6 @@
       "codeclimate_check_names": [
         "fallow/low-signal-test"
       ],
-      "ts_alias": {
-        "name": "LowSignalTest",
-        "parent": "LowSignalTestFinding"
-      },
       "counts_in_total": true,
       "fixable": false,
       "suppressible": true,
@@ -6642,10 +5864,6 @@
       "codeclimate_check_names": [
         "fallow/unused-namespace-member"
       ],
-      "ts_alias": {
-        "name": "UnusedMember",
-        "parent": "UnusedNamespaceMemberFinding"
-      },
       "counts_in_total": true,
       "fixable": false,
       "suppressible": true,
@@ -6679,10 +5897,6 @@
       "codeclimate_check_names": [
         "fallow/unresolved-import"
       ],
-      "ts_alias": {
-        "name": "UnresolvedImport",
-        "parent": "UnresolvedImportFinding"
-      },
       "counts_in_total": true,
       "fixable": false,
       "suppressible": true,
@@ -6716,10 +5930,6 @@
       "codeclimate_check_names": [
         "fallow/unlisted-dependency"
       ],
-      "ts_alias": {
-        "name": "UnlistedDependency",
-        "parent": "UnlistedDependencyFinding"
-      },
       "counts_in_total": true,
       "fixable": false,
       "suppressible": false,
@@ -6753,10 +5963,6 @@
       "codeclimate_check_names": [
         "fallow/unlisted-binary"
       ],
-      "ts_alias": {
-        "name": "UnlistedBinary",
-        "parent": "UnlistedBinaryFinding"
-      },
       "counts_in_total": true,
       "fixable": false,
       "suppressible": false,
@@ -6790,10 +5996,6 @@
       "codeclimate_check_names": [
         "fallow/duplicate-export"
       ],
-      "ts_alias": {
-        "name": "DuplicateExport",
-        "parent": "DuplicateExportFinding"
-      },
       "counts_in_total": true,
       "fixable": false,
       "suppressible": true,
@@ -6829,10 +6031,6 @@
       "codeclimate_check_names": [
         "fallow/duplicate-export-alias"
       ],
-      "ts_alias": {
-        "name": "DuplicateExportAlias",
-        "parent": "DuplicateExportAliasFinding"
-      },
       "counts_in_total": true,
       "fixable": false,
       "suppressible": true,
@@ -6868,10 +6066,6 @@
       "codeclimate_check_names": [
         "fallow/circular-dependency"
       ],
-      "ts_alias": {
-        "name": "CircularDependency",
-        "parent": "CircularDependencyFinding"
-      },
       "counts_in_total": true,
       "fixable": false,
       "suppressible": true,
@@ -6909,10 +6103,6 @@
       "codeclimate_check_names": [
         "fallow/re-export-cycle"
       ],
-      "ts_alias": {
-        "name": "ReExportCycle",
-        "parent": "ReExportCycleFinding"
-      },
       "counts_in_total": true,
       "fixable": false,
       "suppressible": true,
@@ -6948,10 +6138,6 @@
       "codeclimate_check_names": [
         "fallow/package-cycle"
       ],
-      "ts_alias": {
-        "name": "PackageCycle",
-        "parent": "PackageCycleFinding"
-      },
       "counts_in_total": true,
       "fixable": false,
       "suppressible": true,
@@ -6985,10 +6171,6 @@
       "codeclimate_check_names": [
         "fallow/boundary-violation"
       ],
-      "ts_alias": {
-        "name": "BoundaryViolation",
-        "parent": "BoundaryViolationFinding"
-      },
       "counts_in_total": true,
       "fixable": false,
       "suppressible": true,
@@ -7024,7 +6206,6 @@
       "codeclimate_check_names": [
         "fallow/boundary-coverage"
       ],
-      "ts_alias": null,
       "counts_in_total": true,
       "fixable": false,
       "suppressible": true,
@@ -7061,7 +6242,6 @@
       "codeclimate_check_names": [
         "fallow/boundary-call-violation"
       ],
-      "ts_alias": null,
       "counts_in_total": true,
       "fixable": false,
       "suppressible": true,
@@ -7097,7 +6277,6 @@
       "codeclimate_check_names": [
         "fallow/policy-violation"
       ],
-      "ts_alias": null,
       "counts_in_total": true,
       "fixable": false,
       "suppressible": true,
@@ -7133,7 +6312,6 @@
         "fallow/stale-suppression",
         "fallow/missing-suppression-reason"
       ],
-      "ts_alias": null,
       "counts_in_total": true,
       "fixable": false,
       "suppressible": false,
@@ -7165,7 +6343,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": false,
@@ -7202,10 +6379,6 @@
       "codeclimate_check_names": [
         "fallow/unused-catalog-entry"
       ],
-      "ts_alias": {
-        "name": "UnusedCatalogEntry",
-        "parent": "UnusedCatalogEntryFinding"
-      },
       "counts_in_total": true,
       "fixable": true,
       "suppressible": true,
@@ -7242,10 +6415,6 @@
       "codeclimate_check_names": [
         "fallow/empty-catalog-group"
       ],
-      "ts_alias": {
-        "name": "EmptyCatalogGroup",
-        "parent": "EmptyCatalogGroupFinding"
-      },
       "counts_in_total": true,
       "fixable": false,
       "suppressible": false,
@@ -7282,10 +6451,6 @@
       "codeclimate_check_names": [
         "fallow/unresolved-catalog-reference"
       ],
-      "ts_alias": {
-        "name": "UnresolvedCatalogReference",
-        "parent": "UnresolvedCatalogReferenceFinding"
-      },
       "counts_in_total": true,
       "fixable": false,
       "suppressible": false,
@@ -7323,10 +6488,6 @@
       "codeclimate_check_names": [
         "fallow/unused-dependency-override"
       ],
-      "ts_alias": {
-        "name": "UnusedDependencyOverride",
-        "parent": "UnusedDependencyOverrideFinding"
-      },
       "counts_in_total": true,
       "fixable": false,
       "suppressible": false,
@@ -7364,10 +6525,6 @@
       "codeclimate_check_names": [
         "fallow/misconfigured-dependency-override"
       ],
-      "ts_alias": {
-        "name": "MisconfiguredDependencyOverride",
-        "parent": "MisconfiguredDependencyOverrideFinding"
-      },
       "counts_in_total": true,
       "fixable": false,
       "suppressible": false,
@@ -7403,7 +6560,6 @@
       "codeclimate_check_names": [
         "fallow/invalid-client-export"
       ],
-      "ts_alias": null,
       "counts_in_total": true,
       "fixable": false,
       "suppressible": true,
@@ -7441,7 +6597,6 @@
       "codeclimate_check_names": [
         "fallow/mixed-client-server-barrel"
       ],
-      "ts_alias": null,
       "counts_in_total": true,
       "fixable": false,
       "suppressible": true,
@@ -7477,7 +6632,6 @@
       "codeclimate_check_names": [
         "fallow/misplaced-directive"
       ],
-      "ts_alias": null,
       "counts_in_total": true,
       "fixable": false,
       "suppressible": true,
@@ -7513,7 +6667,6 @@
       "codeclimate_check_names": [
         "fallow/unprovided-inject"
       ],
-      "ts_alias": null,
       "counts_in_total": true,
       "fixable": false,
       "suppressible": true,
@@ -7549,7 +6702,6 @@
       "codeclimate_check_names": [
         "fallow/unrendered-component"
       ],
-      "ts_alias": null,
       "counts_in_total": true,
       "fixable": false,
       "suppressible": true,
@@ -7585,7 +6737,6 @@
       "codeclimate_check_names": [
         "fallow/absent-component-prop"
       ],
-      "ts_alias": null,
       "counts_in_total": true,
       "fixable": false,
       "suppressible": true,
@@ -7621,7 +6772,6 @@
       "codeclimate_check_names": [
         "fallow/constant-parameter"
       ],
-      "ts_alias": null,
       "counts_in_total": true,
       "fixable": false,
       "suppressible": true,
@@ -7657,7 +6807,6 @@
       "codeclimate_check_names": [
         "fallow/unused-component-prop"
       ],
-      "ts_alias": null,
       "counts_in_total": true,
       "fixable": false,
       "suppressible": true,
@@ -7693,7 +6842,6 @@
       "codeclimate_check_names": [
         "fallow/unused-component-emit"
       ],
-      "ts_alias": null,
       "counts_in_total": true,
       "fixable": false,
       "suppressible": true,
@@ -7729,7 +6877,6 @@
       "codeclimate_check_names": [
         "fallow/unused-component-input"
       ],
-      "ts_alias": null,
       "counts_in_total": true,
       "fixable": false,
       "suppressible": true,
@@ -7765,7 +6912,6 @@
       "codeclimate_check_names": [
         "fallow/unused-component-output"
       ],
-      "ts_alias": null,
       "counts_in_total": true,
       "fixable": false,
       "suppressible": true,
@@ -7801,7 +6947,6 @@
       "codeclimate_check_names": [
         "fallow/unused-svelte-event"
       ],
-      "ts_alias": null,
       "counts_in_total": true,
       "fixable": false,
       "suppressible": true,
@@ -7837,7 +6982,6 @@
       "codeclimate_check_names": [
         "fallow/unused-effect-layer"
       ],
-      "ts_alias": null,
       "counts_in_total": true,
       "fixable": false,
       "suppressible": true,
@@ -7873,7 +7017,6 @@
       "codeclimate_check_names": [
         "fallow/unused-tagged-error"
       ],
-      "ts_alias": null,
       "counts_in_total": true,
       "fixable": false,
       "suppressible": true,
@@ -7909,7 +7052,6 @@
       "codeclimate_check_names": [
         "fallow/unproduced-catch-tag"
       ],
-      "ts_alias": null,
       "counts_in_total": true,
       "fixable": false,
       "suppressible": true,
@@ -7945,7 +7087,6 @@
       "codeclimate_check_names": [
         "fallow/unused-server-action"
       ],
-      "ts_alias": null,
       "counts_in_total": true,
       "fixable": false,
       "suppressible": true,
@@ -7981,7 +7122,6 @@
       "codeclimate_check_names": [
         "fallow/unused-load-data-key"
       ],
-      "ts_alias": null,
       "counts_in_total": true,
       "fixable": false,
       "suppressible": true,
@@ -8015,7 +7155,6 @@
       "codeclimate_check_names": [
         "fallow/prop-drilling"
       ],
-      "ts_alias": null,
       "counts_in_total": true,
       "fixable": false,
       "suppressible": true,
@@ -8051,7 +7190,6 @@
       "codeclimate_check_names": [
         "fallow/thin-wrapper"
       ],
-      "ts_alias": null,
       "counts_in_total": true,
       "fixable": false,
       "suppressible": true,
@@ -8087,7 +7225,6 @@
       "codeclimate_check_names": [
         "fallow/duplicate-prop-shape"
       ],
-      "ts_alias": null,
       "counts_in_total": true,
       "fixable": false,
       "suppressible": true,
@@ -8123,7 +7260,6 @@
       "codeclimate_check_names": [
         "fallow/route-collision"
       ],
-      "ts_alias": null,
       "counts_in_total": true,
       "fixable": false,
       "suppressible": true,
@@ -8161,7 +7297,6 @@
       "codeclimate_check_names": [
         "fallow/dynamic-segment-name-conflict"
       ],
-      "ts_alias": null,
       "counts_in_total": true,
       "fixable": false,
       "suppressible": true,
@@ -8193,7 +7328,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -8223,7 +7357,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -8253,7 +7386,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -8283,7 +7415,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -8313,7 +7444,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -8343,7 +7473,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": false,
@@ -8373,7 +7502,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": false,
@@ -8403,7 +7531,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -8433,7 +7560,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -8463,7 +7589,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -8493,7 +7618,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -8523,7 +7647,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -8553,7 +7676,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -8583,7 +7705,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -8613,7 +7734,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": false,
@@ -8643,7 +7763,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": false,
@@ -8673,7 +7792,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": false,
@@ -8703,7 +7821,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": false,
@@ -8733,7 +7850,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": false,
@@ -8763,7 +7879,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": false,
@@ -8793,7 +7908,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": false,
@@ -8823,7 +7937,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": false,
@@ -8853,7 +7966,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": false,
@@ -8883,7 +7995,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -8913,7 +8024,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -8943,7 +8053,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": false,
@@ -8973,7 +8082,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -9003,7 +8111,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -9033,7 +8140,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -9063,7 +8169,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -9093,7 +8198,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -9123,7 +8227,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -9153,7 +8256,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -9183,7 +8285,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -9213,7 +8314,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -9243,7 +8343,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -9273,7 +8372,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -9303,7 +8401,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -9333,7 +8430,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -9363,7 +8459,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -9393,7 +8488,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -9423,7 +8517,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -9453,7 +8546,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -9483,7 +8575,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -9513,7 +8604,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -9543,7 +8633,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -9573,7 +8662,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -9603,7 +8691,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -9633,7 +8720,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -9663,7 +8749,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -9693,7 +8778,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -9723,7 +8807,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -9753,7 +8836,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -9783,7 +8865,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -9813,7 +8894,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -9843,7 +8923,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -9873,7 +8952,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -9903,7 +8981,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -9933,7 +9010,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -9963,7 +9039,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -9993,7 +9068,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -10023,7 +9097,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -10053,7 +9126,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -10083,7 +9155,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -10113,7 +9184,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -10143,7 +9213,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -10173,7 +9242,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -10203,7 +9271,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -10233,7 +9300,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -10263,7 +9329,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -10293,7 +9358,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -10323,7 +9387,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -10353,7 +9416,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -10383,7 +9445,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -10413,7 +9474,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -10443,7 +9503,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -10473,7 +9532,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -10503,7 +9561,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -10533,7 +9590,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -10563,7 +9619,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -10593,7 +9648,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": false,
@@ -10623,7 +9677,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": false,
@@ -10759,11 +9812,11 @@
   },
   "related_schemas": {
     "note": "This manifest lists RULES, capabilities, presets, and the taste catalog. To author a config FILE you also need its shape, which is a separate schema.",
-    "config_schema_command": "fallow config-schema",
+    "config_schema_command": "fallow schema config",
     "config_schema_note": "Full JSON Schema of the config file: every top-level key (rules, entry, ignorePatterns, ignoreFindings, workspaces, boundaries, duplicates, health, security, rulePacks, production, cache, ...) and its shape. entry declares entry points; ignorePatterns excludes files from analysis; ignoreFindings hides source-owned dead-code findings after analysis while keeping files in the module graph. fallow also auto-honors package.json exports/main/module for library public APIs.",
-    "rule_pack_schema_command": "fallow rule-pack-schema",
+    "rule_pack_schema_command": "fallow schema rule-pack",
     "rule_pack_schema_note": "JSON Schema for a declarative rule pack referenced from rulePacks.",
-    "plugin_schema_command": "fallow plugin-schema",
+    "plugin_schema_command": "fallow schema plugin",
     "plugin_schema_note": "JSON Schema for a user-authored external plugin (fallow-plugin-*.jsonc). Teach fallow about an unsupported framework declaratively: detection, entryPoints, alwaysUsed, usedExports, usedClassMembers, and manifestEntries (derive entry points from per-package manifest files, including typed [*] traversal and exists predicates).",
     "plugin_check_command": "fallow plugin-check",
     "plugin_check_note": "Read-only dry-run of your external plugins: reports which activated, which manifests each manifestEntries rule matched, what it seeded (with path-exists), and typed warnings (manifests-matched-none, when-excluded-all, field-path-unresolved, entries-empty, manifest-parse-failed, field-values-limit-exceeded, entry-expansion-limit-exceeded, entry-outside-root, seeded-paths-missing). Run it after authoring a fallow-plugin-*.jsonc to verify it before a full analysis.",
@@ -11968,7 +11021,7 @@
         "name": "trace_error",
         "kind": "trace",
         "description": "Resolve runtime stack trace frames against the project module graph",
-        "cli_command": "fallow trace-error - --format json --quiet",
+        "cli_command": "fallow trace error - --format json --quiet",
         "key_params": [
           "trace"
         ],
@@ -12070,7 +11123,7 @@
         "uri": "fallow://schema/config",
         "name": "schema-config",
         "title": "Config JSON Schema",
-        "description": "JSON Schema for the fallow config file (same document as fallow config-schema)",
+        "description": "JSON Schema for the fallow config file (same document as fallow schema config)",
         "mime_type": "application/json",
         "template": false
       },
@@ -12078,7 +11131,7 @@
         "uri": "fallow://schema/plugin",
         "name": "schema-plugin",
         "title": "Plugin JSON Schema",
-        "description": "JSON Schema for external plugins (same document as fallow plugin-schema)",
+        "description": "JSON Schema for external plugins (same document as fallow schema plugin)",
         "mime_type": "application/json",
         "template": false
       },
@@ -12086,7 +11139,7 @@
         "uri": "fallow://schema/rule-pack",
         "name": "schema-rule-pack",
         "title": "Rule pack JSON Schema",
-        "description": "JSON Schema for declarative rule packs (same document as fallow rule-pack-schema)",
+        "description": "JSON Schema for declarative rule packs (same document as fallow schema rule-pack)",
         "mime_type": "application/json",
         "template": false
       },
@@ -12320,7 +11373,7 @@
     },
     {
       "task": "read a diff before approving it",
-      "command": "fallow review --base <ref> --brief",
+      "command": "fallow audit --base <ref> --brief",
       "note": "orientation, never gates: deterministic and always exit 0, unlike the audit row"
     },
     {

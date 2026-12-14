@@ -24,7 +24,7 @@ Usage: fallow doctor [OPTIONS]
 Options:
   -r, --root <ROOT>          Project root directory
   -c, --config <CONFIG>      Path to the Fallow config file
-  -f, --format <FORMAT>      Output format: human or json [default: human] [alias: --output]
+  -f, --format <FORMAT>      Output format: human or json [default: human]
       --pretty               Indent JSON output
   -q, --quiet                Suppress progress output
   -h, --help                 Print help

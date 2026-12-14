@@ -19,7 +19,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -53,10 +52,6 @@
       "codeclimate_check_names": [
         "fallow/unused-file"
       ],
-      "ts_alias": {
-        "name": "UnusedFile",
-        "parent": "UnusedFileFinding"
-      },
       "counts_in_total": true,
       "fixable": false,
       "suppressible": true,
@@ -90,10 +85,6 @@
       "codeclimate_check_names": [
         "fallow/unused-export"
       ],
-      "ts_alias": {
-        "name": "UnusedExport",
-        "parent": "UnusedExportFinding"
-      },
       "counts_in_total": true,
       "fixable": true,
       "suppressible": true,
@@ -127,7 +118,6 @@
       "codeclimate_check_names": [
         "fallow/unused-type"
       ],
-      "ts_alias": null,
       "counts_in_total": true,
       "fixable": false,
       "suppressible": true,
@@ -161,10 +151,6 @@
       "codeclimate_check_names": [
         "fallow/private-type-leak"
       ],
-      "ts_alias": {
-        "name": "PrivateTypeLeak",
-        "parent": "PrivateTypeLeakFinding"
-      },
       "counts_in_total": true,
       "fixable": false,
       "suppressible": true,
@@ -198,10 +184,6 @@
       "codeclimate_check_names": [
         "fallow/deprecated-export-in-use"
       ],
-      "ts_alias": {
-        "name": "DeprecatedExportInUse",
-        "parent": "DeprecatedExportInUseFinding"
-      },
       "counts_in_total": true,
       "fixable": false,
       "suppressible": true,
@@ -235,10 +217,6 @@
       "codeclimate_check_names": [
         "fallow/unused-dependency"
       ],
-      "ts_alias": {
-        "name": "UnusedDependency",
-        "parent": "UnusedDependencyFinding"
-      },
       "counts_in_total": true,
       "fixable": true,
       "suppressible": false,
@@ -275,10 +253,6 @@
       "codeclimate_check_names": [
         "fallow/unused-dev-dependency"
       ],
-      "ts_alias": {
-        "name": "UnusedDependency",
-        "parent": "UnusedDevDependencyFinding"
-      },
       "counts_in_total": true,
       "fixable": true,
       "suppressible": false,
@@ -315,10 +289,6 @@
       "codeclimate_check_names": [
         "fallow/unused-optional-dependency"
       ],
-      "ts_alias": {
-        "name": "UnusedDependency",
-        "parent": "UnusedOptionalDependencyFinding"
-      },
       "counts_in_total": true,
       "fixable": true,
       "suppressible": false,
@@ -352,10 +322,6 @@
       "codeclimate_check_names": [
         "fallow/unused-enum-member"
       ],
-      "ts_alias": {
-        "name": "UnusedMember",
-        "parent": "UnusedEnumMemberFinding"
-      },
       "counts_in_total": true,
       "fixable": true,
       "suppressible": true,
@@ -389,10 +355,6 @@
       "codeclimate_check_names": [
         "fallow/unused-class-member"
       ],
-      "ts_alias": {
-        "name": "UnusedMember",
-        "parent": "UnusedClassMemberFinding"
-      },
       "counts_in_total": true,
       "fixable": false,
       "suppressible": true,
@@ -428,10 +390,6 @@
       "codeclimate_check_names": [
         "fallow/unused-protected-class-member"
       ],
-      "ts_alias": {
-        "name": "UnusedMember",
-        "parent": "UnusedProtectedClassMemberFinding"
-      },
       "counts_in_total": true,
       "fixable": false,
       "suppressible": true,
@@ -467,10 +425,6 @@
       "codeclimate_check_names": [
         "fallow/namespace-escape"
       ],
-      "ts_alias": {
-        "name": "NamespaceEscape",
-        "parent": "NamespaceEscapeFinding"
-      },
       "counts_in_total": true,
       "fixable": false,
       "suppressible": true,
@@ -506,10 +460,6 @@
       "codeclimate_check_names": [
         "fallow/test-only-export"
       ],
-      "ts_alias": {
-        "name": "TestOnlyExport",
-        "parent": "TestOnlyExportFinding"
-      },
       "counts_in_total": true,
       "fixable": false,
       "suppressible": true,
@@ -545,10 +495,6 @@
       "codeclimate_check_names": [
         "fallow/low-signal-test"
       ],
-      "ts_alias": {
-        "name": "LowSignalTest",
-        "parent": "LowSignalTestFinding"
-      },
       "counts_in_total": true,
       "fixable": false,
       "suppressible": true,
@@ -584,10 +530,6 @@
       "codeclimate_check_names": [
         "fallow/unused-namespace-member"
       ],
-      "ts_alias": {
-        "name": "UnusedMember",
-        "parent": "UnusedNamespaceMemberFinding"
-      },
       "counts_in_total": true,
       "fixable": false,
       "suppressible": true,
@@ -623,10 +565,6 @@
       "codeclimate_check_names": [
         "fallow/unused-store-member"
       ],
-      "ts_alias": {
-        "name": "UnusedMember",
-        "parent": "UnusedStoreMemberFinding"
-      },
       "counts_in_total": true,
       "fixable": false,
       "suppressible": true,
@@ -660,10 +598,6 @@
       "codeclimate_check_names": [
         "fallow/unresolved-import"
       ],
-      "ts_alias": {
-        "name": "UnresolvedImport",
-        "parent": "UnresolvedImportFinding"
-      },
       "counts_in_total": true,
       "fixable": false,
       "suppressible": true,
@@ -697,10 +631,6 @@
       "codeclimate_check_names": [
         "fallow/unlisted-dependency"
       ],
-      "ts_alias": {
-        "name": "UnlistedDependency",
-        "parent": "UnlistedDependencyFinding"
-      },
       "counts_in_total": true,
       "fixable": false,
       "suppressible": false,
@@ -734,10 +664,6 @@
       "codeclimate_check_names": [
         "fallow/unlisted-binary"
       ],
-      "ts_alias": {
-        "name": "UnlistedBinary",
-        "parent": "UnlistedBinaryFinding"
-      },
       "counts_in_total": true,
       "fixable": false,
       "suppressible": false,
@@ -771,10 +697,6 @@
       "codeclimate_check_names": [
         "fallow/duplicate-export"
       ],
-      "ts_alias": {
-        "name": "DuplicateExport",
-        "parent": "DuplicateExportFinding"
-      },
       "counts_in_total": true,
       "fixable": false,
       "suppressible": true,
@@ -810,10 +732,6 @@
       "codeclimate_check_names": [
         "fallow/duplicate-export-alias"
       ],
-      "ts_alias": {
-        "name": "DuplicateExportAlias",
-        "parent": "DuplicateExportAliasFinding"
-      },
       "counts_in_total": true,
       "fixable": false,
       "suppressible": true,
@@ -847,10 +765,6 @@
       "codeclimate_check_names": [
         "fallow/type-only-dependency"
       ],
-      "ts_alias": {
-        "name": "TypeOnlyDependency",
-        "parent": "TypeOnlyDependencyFinding"
-      },
       "counts_in_total": true,
       "fixable": false,
       "suppressible": false,
@@ -884,10 +798,6 @@
       "codeclimate_check_names": [
         "fallow/test-only-dependency"
       ],
-      "ts_alias": {
-        "name": "TestOnlyDependency",
-        "parent": "TestOnlyDependencyFinding"
-      },
       "counts_in_total": true,
       "fixable": false,
       "suppressible": false,
@@ -921,10 +831,6 @@
       "codeclimate_check_names": [
         "fallow/dev-dependency-in-production"
       ],
-      "ts_alias": {
-        "name": "DevDependencyInProduction",
-        "parent": "DevDependencyInProductionFinding"
-      },
       "counts_in_total": true,
       "fixable": false,
       "suppressible": false,
@@ -960,10 +866,6 @@
       "codeclimate_check_names": [
         "fallow/circular-dependency"
       ],
-      "ts_alias": {
-        "name": "CircularDependency",
-        "parent": "CircularDependencyFinding"
-      },
       "counts_in_total": true,
       "fixable": false,
       "suppressible": true,
@@ -1001,10 +903,6 @@
       "codeclimate_check_names": [
         "fallow/re-export-cycle"
       ],
-      "ts_alias": {
-        "name": "ReExportCycle",
-        "parent": "ReExportCycleFinding"
-      },
       "counts_in_total": true,
       "fixable": false,
       "suppressible": true,
@@ -1040,10 +938,6 @@
       "codeclimate_check_names": [
         "fallow/package-cycle"
       ],
-      "ts_alias": {
-        "name": "PackageCycle",
-        "parent": "PackageCycleFinding"
-      },
       "counts_in_total": true,
       "fixable": false,
       "suppressible": true,
@@ -1077,10 +971,6 @@
       "codeclimate_check_names": [
         "fallow/boundary-violation"
       ],
-      "ts_alias": {
-        "name": "BoundaryViolation",
-        "parent": "BoundaryViolationFinding"
-      },
       "counts_in_total": true,
       "fixable": false,
       "suppressible": true,
@@ -1116,7 +1006,6 @@
       "codeclimate_check_names": [
         "fallow/boundary-coverage"
       ],
-      "ts_alias": null,
       "counts_in_total": true,
       "fixable": false,
       "suppressible": true,
@@ -1153,7 +1042,6 @@
       "codeclimate_check_names": [
         "fallow/boundary-call-violation"
       ],
-      "ts_alias": null,
       "counts_in_total": true,
       "fixable": false,
       "suppressible": true,
@@ -1189,7 +1077,6 @@
       "codeclimate_check_names": [
         "fallow/policy-violation"
       ],
-      "ts_alias": null,
       "counts_in_total": true,
       "fixable": false,
       "suppressible": true,
@@ -1225,7 +1112,6 @@
       "codeclimate_check_names": [
         "fallow/invalid-client-export"
       ],
-      "ts_alias": null,
       "counts_in_total": true,
       "fixable": false,
       "suppressible": true,
@@ -1263,7 +1149,6 @@
       "codeclimate_check_names": [
         "fallow/mixed-client-server-barrel"
       ],
-      "ts_alias": null,
       "counts_in_total": true,
       "fixable": false,
       "suppressible": true,
@@ -1299,7 +1184,6 @@
       "codeclimate_check_names": [
         "fallow/misplaced-directive"
       ],
-      "ts_alias": null,
       "counts_in_total": true,
       "fixable": false,
       "suppressible": true,
@@ -1335,7 +1219,6 @@
       "codeclimate_check_names": [
         "fallow/unprovided-inject"
       ],
-      "ts_alias": null,
       "counts_in_total": true,
       "fixable": false,
       "suppressible": true,
@@ -1371,7 +1254,6 @@
       "codeclimate_check_names": [
         "fallow/unrendered-component"
       ],
-      "ts_alias": null,
       "counts_in_total": true,
       "fixable": false,
       "suppressible": true,
@@ -1407,7 +1289,6 @@
       "codeclimate_check_names": [
         "fallow/unused-component-prop"
       ],
-      "ts_alias": null,
       "counts_in_total": true,
       "fixable": false,
       "suppressible": true,
@@ -1443,7 +1324,6 @@
       "codeclimate_check_names": [
         "fallow/absent-component-prop"
       ],
-      "ts_alias": null,
       "counts_in_total": true,
       "fixable": false,
       "suppressible": true,
@@ -1479,7 +1359,6 @@
       "codeclimate_check_names": [
         "fallow/constant-parameter"
       ],
-      "ts_alias": null,
       "counts_in_total": true,
       "fixable": false,
       "suppressible": true,
@@ -1515,7 +1394,6 @@
       "codeclimate_check_names": [
         "fallow/unused-component-emit"
       ],
-      "ts_alias": null,
       "counts_in_total": true,
       "fixable": false,
       "suppressible": true,
@@ -1551,7 +1429,6 @@
       "codeclimate_check_names": [
         "fallow/unused-component-input"
       ],
-      "ts_alias": null,
       "counts_in_total": true,
       "fixable": false,
       "suppressible": true,
@@ -1587,7 +1464,6 @@
       "codeclimate_check_names": [
         "fallow/unused-component-output"
       ],
-      "ts_alias": null,
       "counts_in_total": true,
       "fixable": false,
       "suppressible": true,
@@ -1623,7 +1499,6 @@
       "codeclimate_check_names": [
         "fallow/unused-svelte-event"
       ],
-      "ts_alias": null,
       "counts_in_total": true,
       "fixable": false,
       "suppressible": true,
@@ -1659,7 +1534,6 @@
       "codeclimate_check_names": [
         "fallow/unused-server-action"
       ],
-      "ts_alias": null,
       "counts_in_total": true,
       "fixable": false,
       "suppressible": true,
@@ -1695,7 +1569,6 @@
       "codeclimate_check_names": [
         "fallow/unused-load-data-key"
       ],
-      "ts_alias": null,
       "counts_in_total": true,
       "fixable": false,
       "suppressible": true,
@@ -1731,7 +1604,6 @@
       "codeclimate_check_names": [
         "fallow/unused-effect-layer"
       ],
-      "ts_alias": null,
       "counts_in_total": true,
       "fixable": false,
       "suppressible": true,
@@ -1767,7 +1639,6 @@
       "codeclimate_check_names": [
         "fallow/unused-tagged-error"
       ],
-      "ts_alias": null,
       "counts_in_total": true,
       "fixable": false,
       "suppressible": true,
@@ -1803,7 +1674,6 @@
       "codeclimate_check_names": [
         "fallow/unproduced-catch-tag"
       ],
-      "ts_alias": null,
       "counts_in_total": true,
       "fixable": false,
       "suppressible": true,
@@ -1839,7 +1709,6 @@
       "codeclimate_check_names": [
         "fallow/route-collision"
       ],
-      "ts_alias": null,
       "counts_in_total": true,
       "fixable": false,
       "suppressible": true,
@@ -1877,7 +1746,6 @@
       "codeclimate_check_names": [
         "fallow/dynamic-segment-name-conflict"
       ],
-      "ts_alias": null,
       "counts_in_total": true,
       "fixable": false,
       "suppressible": true,
@@ -1915,7 +1783,6 @@
         "fallow/stale-suppression",
         "fallow/missing-suppression-reason"
       ],
-      "ts_alias": null,
       "counts_in_total": true,
       "fixable": false,
       "suppressible": false,
@@ -1947,7 +1814,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": false,
@@ -1984,10 +1850,6 @@
       "codeclimate_check_names": [
         "fallow/unused-catalog-entry"
       ],
-      "ts_alias": {
-        "name": "UnusedCatalogEntry",
-        "parent": "UnusedCatalogEntryFinding"
-      },
       "counts_in_total": true,
       "fixable": true,
       "suppressible": true,
@@ -2024,10 +1886,6 @@
       "codeclimate_check_names": [
         "fallow/empty-catalog-group"
       ],
-      "ts_alias": {
-        "name": "EmptyCatalogGroup",
-        "parent": "EmptyCatalogGroupFinding"
-      },
       "counts_in_total": true,
       "fixable": false,
       "suppressible": false,
@@ -2064,10 +1922,6 @@
       "codeclimate_check_names": [
         "fallow/unresolved-catalog-reference"
       ],
-      "ts_alias": {
-        "name": "UnresolvedCatalogReference",
-        "parent": "UnresolvedCatalogReferenceFinding"
-      },
       "counts_in_total": true,
       "fixable": false,
       "suppressible": false,
@@ -2105,10 +1959,6 @@
       "codeclimate_check_names": [
         "fallow/unused-dependency-override"
       ],
-      "ts_alias": {
-        "name": "UnusedDependencyOverride",
-        "parent": "UnusedDependencyOverrideFinding"
-      },
       "counts_in_total": true,
       "fixable": false,
       "suppressible": false,
@@ -2146,10 +1996,6 @@
       "codeclimate_check_names": [
         "fallow/misconfigured-dependency-override"
       ],
-      "ts_alias": {
-        "name": "MisconfiguredDependencyOverride",
-        "parent": "MisconfiguredDependencyOverrideFinding"
-      },
       "counts_in_total": true,
       "fixable": false,
       "suppressible": false,
@@ -2179,7 +2025,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -2213,7 +2058,6 @@
       "codeclimate_check_names": [
         "fallow/prop-drilling"
       ],
-      "ts_alias": null,
       "counts_in_total": true,
       "fixable": false,
       "suppressible": true,
@@ -2249,7 +2093,6 @@
       "codeclimate_check_names": [
         "fallow/thin-wrapper"
       ],
-      "ts_alias": null,
       "counts_in_total": true,
       "fixable": false,
       "suppressible": true,
@@ -2285,7 +2128,6 @@
       "codeclimate_check_names": [
         "fallow/duplicate-prop-shape"
       ],
-      "ts_alias": null,
       "counts_in_total": true,
       "fixable": false,
       "suppressible": true,
@@ -2315,7 +2157,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -2345,7 +2186,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -2375,7 +2215,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -2405,7 +2244,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -2435,7 +2273,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -2465,7 +2302,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -2495,7 +2331,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -2525,7 +2360,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -2555,7 +2389,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -2585,7 +2418,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": false,
@@ -2615,7 +2447,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -2645,7 +2476,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -2675,7 +2505,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -2705,7 +2534,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -2735,7 +2563,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -2765,7 +2592,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": false,
@@ -2795,7 +2621,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": false,
@@ -2825,7 +2650,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": false,
@@ -2855,7 +2679,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": false,
@@ -2885,7 +2708,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -2915,7 +2737,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -2945,7 +2766,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -2975,7 +2795,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -3005,7 +2824,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -3035,7 +2853,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -3065,7 +2882,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": false,
@@ -3095,7 +2911,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -3125,7 +2940,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -3155,7 +2969,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -3185,7 +2998,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -3215,7 +3027,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -3245,7 +3056,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -3275,7 +3085,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -3305,7 +3114,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -3335,7 +3143,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -3365,7 +3172,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -3395,7 +3201,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -3425,7 +3230,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -3455,7 +3259,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -3485,7 +3288,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -3515,7 +3317,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -3545,7 +3346,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": false,
@@ -3575,7 +3375,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -3605,7 +3404,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -3635,7 +3433,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -3665,7 +3462,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -3695,7 +3491,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -3725,7 +3520,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -3755,7 +3549,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -3785,7 +3578,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -3815,7 +3607,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -3845,7 +3636,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -3875,7 +3665,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": false,
@@ -3905,7 +3694,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -3935,7 +3723,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -3965,7 +3752,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -3995,7 +3781,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": false,
@@ -4025,7 +3810,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": false,
@@ -4055,7 +3839,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": false,
@@ -4085,7 +3868,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": false,
@@ -4115,7 +3897,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": false,
@@ -4145,7 +3926,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -4175,7 +3955,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -4205,7 +3984,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": false,
@@ -4235,7 +4013,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -4265,7 +4042,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -4295,7 +4071,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -4325,7 +4100,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -4355,7 +4129,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -4385,7 +4158,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -4415,7 +4187,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -4445,7 +4216,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -4475,7 +4245,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -4505,7 +4274,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -4535,7 +4303,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -4565,7 +4332,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -4595,7 +4361,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -4625,7 +4390,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -4655,7 +4419,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -4685,7 +4448,6 @@
       "summary_docs_anchor": null,
       "sarif_rule_ids": null,
       "codeclimate_check_names": null,
-      "ts_alias": null,
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,

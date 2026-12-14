@@ -15,7 +15,7 @@ pub const FALLOW_GATE_SCRIPT: &str = include_str!("setup_hooks/fallow-gate.sh");
 const INSTALLER_VERSION_PLACEHOLDER: &str = "@@FALLOW_INSTALLER_VERSION@@";
 
 /// Render the gate script with install-time substitutions applied. Stamps the
-/// fallow version that invoked `setup-hooks` into a header comment for
+/// fallow version that installed the hook into a header comment for
 /// forensics; the enforced `FALLOW_GATE_MIN_VERSION` default stays hand-bumped
 /// by maintainers when a correctness-affecting filtering fix lands, and is
 /// intentionally NOT substituted here.

@@ -1,4 +1,4 @@
-//! Local, account-free viewed-state for `fallow review --walkthrough`.
+//! Local, account-free viewed-state for `fallow audit --walkthrough`.
 //!
 //! Per-file "I've looked at this" marks live in a small JSON ledger inside the
 //! resolved cache dir (`.fallow/walkthrough-state.json`, already gitignored).

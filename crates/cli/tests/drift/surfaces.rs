@@ -40,15 +40,6 @@ impl Analysis {
         }
     }
 
-    /// The flag of bare `fallow` that loads a baseline of this analysis.
-    pub const fn combined_baseline_flag(self) -> &'static str {
-        match self {
-            Self::DeadCode => "--baseline",
-            Self::Dupes => "--dupes-baseline",
-            Self::Health => "--health-baseline",
-        }
-    }
-
     /// Reduce an envelope of this analysis to its key set.
     pub fn keys(self, envelope: &Value) -> KeySet {
         match self {
@@ -239,16 +230,29 @@ pub fn cli_analysis_envelope(
 /// Run bare `fallow` through the CLI with one baseline per analysis, and
 /// return its envelope.
 pub fn cli_combined(root: &Path, baselines: Option<&[PathBuf; 3]>) -> Value {
-    let mut args = Vec::new();
-    if let Some(baselines) = baselines {
-        for (analysis, path) in Analysis::ALL.into_iter().zip(baselines) {
-            args.extend([
-                analysis.combined_baseline_flag().to_string(),
-                path.display().to_string(),
-            ]);
-        }
+    let Some([dead_code, dupes, health]) = baselines else {
+        return cli_envelope(&run_cli(root, &[]));
+    };
+    let files = tempfile::tempdir_in(root).expect("baseline directory");
+    let mut settings = json!({});
+    if root.join(".fallowrc.json").is_file() {
+        settings["extends"] = json!("../.fallowrc.json");
     }
-    cli_envelope(&run_cli(root, &args))
+    for (name, path) in [
+        ("deadCode", dead_code),
+        ("dupes", dupes),
+        ("health", health),
+    ] {
+        let local = files.path().join(format!("{name}.json"));
+        std::fs::copy(path, &local).expect("copy baseline");
+        settings["baselines"][name] = json!(local);
+    }
+    let config = files.path().join("config.json");
+    std::fs::write(&config, settings.to_string()).expect("write baseline config");
+    cli_envelope(&run_cli(
+        root,
+        &["--config".into(), config.display().to_string()],
+    ))
 }
 
 /// Run one analysis through the CLI with `--save-baseline` into `target`.

@@ -65,7 +65,7 @@ fn project() -> Project {
 fn run_cache_writers(root: &Path) -> bool {
     let mut snapshot_refused = false;
     for (command, args) in [
-        ("check", &["--format", "json", "--quiet"][..]),
+        ("dead-code", &["--format", "json", "--quiet"][..]),
         ("dupes", &["--format", "json", "--quiet"][..]),
         ("health", &["--format", "json", "--quiet", "--hotspots"][..]),
         (
@@ -160,7 +160,7 @@ fn a_committed_cache_dir_outside_the_project_is_ignored() {
     .expect("config");
     let root = p.root.display().to_string();
     let args = [
-        "check",
+        "dead-code",
         "--root",
         root.as_str(),
         "--format",

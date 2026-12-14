@@ -350,7 +350,7 @@ setup script, so it keeps the shared temp directory.
 
 On a long-lived host, the entries of earlier runs stay in the shared temp
 directory until their age limit. To remove them once, run
-`fallow audit-cache prune --max-age-days 0` from a repository. With age `0`,
+`fallow cache prune --max-age-days 0` from a repository. With age `0`,
 the command removes the entries whose recorded owner directory is gone. Add
 `--dry-run` to see the decisions first.
 

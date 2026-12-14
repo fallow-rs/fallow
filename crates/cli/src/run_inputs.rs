@@ -160,9 +160,14 @@ fn analysis_route(command: &Command) -> Option<CommandRoute> {
             Full,
         ),
         Command::Trace {
-            dependency, path, ..
+            subcommand,
+            dependency,
+            path,
+            ..
         } => {
-            let kind = if dependency.is_some() {
+            let kind = if subcommand.is_some() {
+                Kind::TraceError
+            } else if dependency.is_some() {
                 Kind::TraceDependency
             } else if path.len() == 2 {
                 Kind::TracePath
@@ -229,7 +234,6 @@ const fn dead_code_kind(command: &Command) -> Option<CommandKind> {
 /// The dead-code command that reads production mode from the config only.
 const fn config_only_kind(command: &Command) -> Option<CommandKind> {
     let kind = match command {
-        Command::TraceError { .. } => CommandKind::TraceError,
         Command::Security { .. } => CommandKind::Security,
         Command::Coverage {
             subcommand: CoverageCli::Analyze { .. },
@@ -371,12 +375,6 @@ pub fn command_run_inputs(cli: &Cli, env: EnvSnapshot) -> Option<RunInputs> {
     ) {
         inputs.production = Some(given(false, "--affected-tests"));
         inputs.production_dead_code = None;
-    }
-    if cli.dupes_baseline.is_some() {
-        inputs.analysis_flags.push((
-            PlannedAnalysis::Duplication,
-            Origin::Flag("--dupes-baseline"),
-        ));
     }
     inputs.type_aware = type_aware_inputs(cli);
     // `--changed-since` and its alias `--base` name the base ref of an audit.

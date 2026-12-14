@@ -73,38 +73,6 @@ fn notices<'a>(diagnostics: &'a Value, kind: &str) -> Vec<&'a Value> {
 }
 
 #[test]
-fn inert_dupes_baseline_note_is_quiet_in_json() {
-    let tmp = project(r#"{"duplicates": {"enabled": false}}"#);
-    let root = root_arg(&tmp);
-    let baseline = tmp.path().join("dupes-baseline.json");
-    let output = run_fallow_raw_with_env(
-        &[
-            "--root",
-            &root,
-            "--dupes-baseline",
-            baseline.to_str().unwrap(),
-            "--format",
-            "json",
-        ],
-        &[],
-    );
-
-    assert!(output.code == 0 || output.code == 1, "{}", output.stdout);
-    assert!(
-        !output.stderr.contains("--dupes-baseline has no effect"),
-        "a machine format prints no note: {}",
-        output.stderr
-    );
-    let json = parse_json(&output);
-    let inert = notices(&json["workspace_diagnostics"], "inert-flag");
-    assert_eq!(inert.len(), 1, "{json:#}");
-    assert_eq!(inert[0]["flag"], "--dupes-baseline");
-    assert_eq!(inert[0]["analysis"], "duplication");
-    assert_eq!(inert[0]["key"], "duplicates.enabled");
-    assert_eq!(inert[0]["path"], ".", "no host path: {json:#}");
-}
-
-#[test]
 fn audit_json_lists_analysis_and_environment_diagnostics_at_the_root() {
     let tmp = audited_project();
     let root = root_arg(&tmp);

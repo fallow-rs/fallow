@@ -24,9 +24,22 @@ pub const CLI_REFERENCE_SCHEMA_VERSION: u32 = 1;
 /// The arguments of `fallow schema`.
 #[derive(Debug, Clone, Copy, Default, clap::Args)]
 pub struct SchemaArgs {
+    #[command(subcommand)]
+    pub target: Option<SchemaTarget>,
+
     /// Print the full CLI reference as JSON instead of the capability manifest. Includes all commands, subcommands, options, exit codes, environment variables, output formats, and issue type explanations.
     #[arg(long)]
     pub cli_reference: bool,
+}
+
+#[derive(Debug, Clone, Copy, clap::Subcommand)]
+pub enum SchemaTarget {
+    /// Print the JSON Schema for Fallow config files.
+    Config,
+    /// Print the JSON Schema for external plugins.
+    Plugin,
+    /// Print the JSON Schema for rule packs.
+    RulePack,
 }
 
 /// The `help` subcommand that clap adds to each command with subcommands.

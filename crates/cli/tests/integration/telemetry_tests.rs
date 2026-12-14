@@ -1233,12 +1233,11 @@ fn audit_mode_tells_each_audit_entry_point_apart() {
     fs::write(&judgments, "{}\n").expect("write judgments");
     let judgments = judgments.to_string_lossy().into_owned();
 
-    let cases: [(&[&str], &str); 7] = [
+    let cases: [(&[&str], &str); 6] = [
         (&["audit"], "gate"),
         (&["audit", "--brief"], "brief"),
-        (&["review"], "brief"),
         (&["audit", "--walkthrough-guide"], "walkthrough_guide"),
-        (&["review", "--walkthrough"], "walkthrough"),
+        (&["audit", "--brief", "--walkthrough"], "walkthrough"),
         (
             &["audit", "--walkthrough-file", &judgments],
             "walkthrough_validate",

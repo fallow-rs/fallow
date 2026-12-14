@@ -265,7 +265,7 @@ fn audit_cache_prune_dry_run_reports_without_filesystem_mutation() {
 
     let output = run_prune_with_scan_root(
         &[
-            "audit-cache",
+            "cache",
             "prune",
             "--dry-run",
             "--root",
@@ -285,7 +285,7 @@ fn audit_cache_prune_dry_run_reports_without_filesystem_mutation() {
     let json = parse_json(&output);
     assert_eq!(json["kind"], serde_json::json!("audit-cache-prune"));
     assert_eq!(json["schema_version"], serde_json::json!(1));
-    assert_eq!(json["command"], serde_json::json!("audit-cache prune"));
+    assert_eq!(json["command"], serde_json::json!("cache prune"));
     assert_eq!(json["dry_run"], serde_json::json!(true));
     assert_eq!(json["max_age_days"], serde_json::json!(30));
     assert_eq!(json["max_age_source"], serde_json::json!("default"));
@@ -342,7 +342,7 @@ fn audit_cache_prune_applies_policy_and_closes_counts() {
 
     let output = run_prune_with_scan_root(
         &[
-            "audit-cache",
+            "cache",
             "prune",
             "--root",
             root.to_str().expect("root should be utf-8"),
@@ -436,7 +436,7 @@ fn audit_cache_prune_human_output_lists_rows_and_hints() {
 
     let output = run_prune_with_scan_root(
         &[
-            "audit-cache",
+            "cache",
             "prune",
             "--dry-run",
             "--max-age-days",
@@ -478,7 +478,7 @@ fn audit_cache_prune_human_output_lists_rows_and_hints() {
     );
     assert!(
         stdout.contains(
-            "kept 1 entry owned by other live projects; run `fallow audit-cache remove --root <path> --yes` in a project to clear its own cache"
+            "kept 1 entry owned by other live projects; run `fallow cache clear --root <path> --yes` in a project to clear its own cache"
         ),
         "live-owner rows should come with a next-step hint: {stdout}"
     );
@@ -507,7 +507,7 @@ fn audit_cache_prune_zero_max_age_reclaims_orphans_only() {
 
     let output = run_prune_with_scan_root(
         &[
-            "audit-cache",
+            "cache",
             "prune",
             "--max-age-days",
             "0",
@@ -581,7 +581,7 @@ fn audit_cache_prune_excludes_deregistered_current_path_from_reclaimed_bytes() {
 
     let output = run_prune_with_scan_root(
         &[
-            "audit-cache",
+            "cache",
             "prune",
             "--root",
             root.to_str().expect("root should be utf-8"),
@@ -671,7 +671,7 @@ fn audit_cache_prune_reports_lock_contention_with_exit_zero() {
 
     let output = run_prune_with_scan_root(
         &[
-            "audit-cache",
+            "cache",
             "prune",
             "--max-age-days",
             "1",
@@ -718,14 +718,7 @@ fn audit_cache_prune_defaults_root_to_cwd_and_honors_threshold_precedence() {
         .env("TMPDIR", scan.path())
         .env("TMP", scan.path())
         .env("TEMP", scan.path())
-        .args([
-            "audit-cache",
-            "prune",
-            "--dry-run",
-            "--format",
-            "json",
-            "--quiet",
-        ])
+        .args(["cache", "prune", "--dry-run", "--format", "json", "--quiet"])
         .output()
         .expect("fallow should run");
     assert_eq!(
@@ -743,7 +736,7 @@ fn audit_cache_prune_defaults_root_to_cwd_and_honors_threshold_precedence() {
     // default.
     let flag_wins = run_fallow_raw_with_env(
         &[
-            "audit-cache",
+            "cache",
             "prune",
             "--dry-run",
             "--max-age-days",
@@ -771,7 +764,7 @@ fn audit_cache_prune_defaults_root_to_cwd_and_honors_threshold_precedence() {
     assert_eq!(flag_json["max_size_source"], serde_json::json!("flag"));
     let env_wins = run_fallow_raw_with_env(
         &[
-            "audit-cache",
+            "cache",
             "prune",
             "--dry-run",
             "--root",
@@ -872,6 +865,14 @@ fn cache_sidecar(path: &Path, suffix: &str) -> std::path::PathBuf {
         .join(name)
 }
 
+fn assert_cache_status(path: &str) {
+    let status = run_fallow_raw(&[
+        "cache", "status", "--root", path, "--format", "json", "--quiet",
+    ]);
+    assert_eq!(status.code, 0, "{}", status.stderr);
+    assert_eq!(parse_json(&status)["found"], 2);
+}
+
 #[test]
 fn audit_cache_remove_requires_explicit_root_and_removes_sidecars() {
     let fixture = create_audit_fixture("cache-remove");
@@ -887,11 +888,15 @@ fn audit_cache_remove_requires_explicit_root_and_removes_sidecars() {
         fs::write(cache_sidecar(path, ".lock"), "").expect("lock sidecar should be written");
     }
 
+    let path = root.to_str().unwrap();
+    assert_cache_status(path);
+    assert!(new_path.is_dir() && legacy_path.is_dir());
+
     let missing_root = Command::new(fallow_bin())
         .current_dir(root)
         .env("RUST_LOG", "")
         .env("NO_COLOR", "1")
-        .args(["audit-cache", "remove", "--quiet"])
+        .args(["cache", "clear", "--quiet"])
         .output()
         .expect("fallow should run");
     assert_eq!(missing_root.status.code(), Some(2));
@@ -910,8 +915,8 @@ fn audit_cache_remove_requires_explicit_root_and_removes_sidecars() {
     );
 
     let preview = run_fallow_raw(&[
-        "audit-cache",
-        "remove",
+        "cache",
+        "clear",
         "--root",
         root.to_str().expect("root should be utf-8"),
         "--dry-run",
@@ -935,8 +940,8 @@ fn audit_cache_remove_requires_explicit_root_and_removes_sidecars() {
     );
 
     let unconfirmed = run_fallow_raw(&[
-        "audit-cache",
-        "remove",
+        "cache",
+        "clear",
         "--root",
         root.to_str().expect("root should be utf-8"),
         "--quiet",
@@ -951,8 +956,8 @@ fn audit_cache_remove_requires_explicit_root_and_removes_sidecars() {
     );
 
     let output = run_fallow_raw(&[
-        "audit-cache",
-        "remove",
+        "cache",
+        "clear",
         "--root",
         root.to_str().expect("root should be utf-8"),
         "--yes",
@@ -960,7 +965,7 @@ fn audit_cache_remove_requires_explicit_root_and_removes_sidecars() {
     ]);
     assert_eq!(
         output.code, 0,
-        "audit-cache remove should succeed: {}{}",
+        "cache clear should succeed: {}{}",
         output.stdout, output.stderr
     );
     for path in [&new_path, &legacy_path] {
@@ -994,8 +999,8 @@ fn audit_cache_remove_reports_lock_contention_as_incomplete() {
     held_lock.try_lock().expect("cache lock should be held");
 
     let output = run_fallow_raw(&[
-        "audit-cache",
-        "remove",
+        "cache",
+        "clear",
         "--root",
         root.to_str().expect("root should be utf-8"),
         "--yes",
@@ -1101,7 +1106,7 @@ fn audit_json_omits_every_section_when_no_file_changed() {
 fn review_brief_json_omits_every_section_when_no_file_changed() {
     let dir = create_audit_fixture("nochanges-brief");
     let output = run_fallow_raw(&[
-        "review",
+        "audit",
         "--root",
         dir.path().to_str().unwrap(),
         "--base",
@@ -4336,7 +4341,8 @@ fn create_boundary_walkthrough_fixture() -> TempDir {
 
 fn run_walkthrough_guide(root: &Path) -> serde_json::Value {
     let output = run_fallow_raw(&[
-        "review",
+        "audit",
+        "--brief",
         "--root",
         root.to_str().unwrap(),
         "--base",
@@ -4356,7 +4362,8 @@ fn run_walkthrough_guide(root: &Path) -> serde_json::Value {
 
 fn run_walkthrough_file(root: &Path, file: &Path) -> serde_json::Value {
     let output = run_fallow_raw(&[
-        "review",
+        "audit",
+        "--brief",
         "--root",
         root.to_str().unwrap(),
         "--base",
@@ -4406,7 +4413,8 @@ fn e5_unreadable_walkthrough_file_names_the_read_error_on_stderr() {
     let tmp = create_boundary_walkthrough_fixture();
     let missing = tmp.path().join("no_such_agent.json");
     let output = run_fallow_raw(&[
-        "review",
+        "audit",
+        "--brief",
         "--root",
         tmp.path().to_str().unwrap(),
         "--base",
@@ -4710,7 +4718,8 @@ fn create_independent_slices_fixture_at(
 
 fn run_review_brief_json(root: &Path) -> serde_json::Value {
     let output = run_fallow_raw(&[
-        "review",
+        "audit",
+        "--brief",
         "--root",
         root.to_str().unwrap(),
         "--base",
@@ -4729,7 +4738,8 @@ fn run_review_brief_json(root: &Path) -> serde_json::Value {
 
 fn run_review_brief_human(root: &Path) -> String {
     let output = run_fallow_raw(&[
-        "review",
+        "audit",
+        "--brief",
         "--root",
         root.to_str().unwrap(),
         "--base",
@@ -4808,7 +4818,8 @@ fn a_configured_codeowners_path_that_fails_prints_a_warning() {
     let tmp = create_independent_slices_fixture_at(None, Some("owners/MISSING"));
     let output = run_fallow_raw_with_env(
         &[
-            "review",
+            "audit",
+            "--brief",
             "--root",
             tmp.path().to_str().unwrap(),
             "--base",
@@ -5089,7 +5100,8 @@ fn human_tour_shows_dependency_decisions_outside_staged_files() {
     git(tmp.path(), &["checkout", "-q", "HEAD~1", "--", "src/a.ts"]);
     commit_all(tmp.path(), "manifest-only head");
     let output = run_fallow_raw(&[
-        "review",
+        "audit",
+        "--brief",
         "--root",
         tmp.path().to_str().unwrap(),
         "--base",
@@ -5156,13 +5168,14 @@ fn e5_clean_agent_json_is_accepted_zero_unanchored() {
 }
 
 // ---------------------------------------------------------------------------
-// W2 (#347): `fallow review --walkthrough` human/markdown renderer.
+// W2 (#347): `fallow audit --brief --walkthrough` human/markdown renderer.
 // ---------------------------------------------------------------------------
 
-/// Run `fallow review --walkthrough` (default human) and return the raw output.
+/// Run `fallow audit --brief --walkthrough` (default human) and return the raw output.
 fn run_walkthrough_human(root: &Path) -> crate::common::CommandOutput {
     run_fallow_raw(&[
-        "review",
+        "audit",
+        "--brief",
         "--root",
         root.to_str().unwrap(),
         "--base",
@@ -5223,7 +5236,8 @@ fn w2_walkthrough_human_renders_stages_and_badges() {
 fn w2_walkthrough_json_is_byte_identical_to_guide() {
     let tmp = create_boundary_walkthrough_fixture();
     let walkthrough_json = run_fallow_raw(&[
-        "review",
+        "audit",
+        "--brief",
         "--root",
         tmp.path().to_str().unwrap(),
         "--base",
@@ -5256,7 +5270,8 @@ fn w2_walkthrough_json_is_byte_identical_to_guide() {
 fn w2_walkthrough_markdown_renders_plain_paste_artifact() {
     let tmp = create_boundary_walkthrough_fixture();
     let output = run_fallow_raw(&[
-        "review",
+        "audit",
+        "--brief",
         "--root",
         tmp.path().to_str().unwrap(),
         "--base",
@@ -5313,7 +5328,8 @@ fn w2_walkthrough_exits_zero_even_when_verdict_fails() {
     // All three walkthrough render modes stay exit 0 (advisory surface).
     for format in ["human", "markdown", "json"] {
         let output = run_fallow_raw(&[
-            "review",
+            "audit",
+            "--brief",
             "--root",
             tmp.path().to_str().unwrap(),
             "--base",
@@ -5390,7 +5406,8 @@ fn w2_walkthrough_viewed_file_collapses_into_cleared_only() {
     let tmp = create_mixed_walkthrough_fixture();
     // Mark the load-bearing file viewed, then render with the Cleared panel open.
     let marked = run_fallow_raw(&[
-        "review",
+        "audit",
+        "--brief",
         "--root",
         tmp.path().to_str().unwrap(),
         "--base",
@@ -5406,7 +5423,8 @@ fn w2_walkthrough_viewed_file_collapses_into_cleared_only() {
     );
 
     let output = run_fallow_raw(&[
-        "review",
+        "audit",
+        "--brief",
         "--root",
         tmp.path().to_str().unwrap(),
         "--base",
@@ -5972,7 +5990,7 @@ fn review_brief_weakening_flags_deleted_test_file_not_added_file() {
     commit_all(dir, "head");
 
     let output = run_fallow_raw(&[
-        "review",
+        "audit",
         "--root",
         dir.to_str().unwrap(),
         "--base",
@@ -6070,7 +6088,7 @@ fn review_brief_weakening_reports_skip_removed_suppression_and_threshold() {
     commit_all(dir, "head");
 
     let output = run_fallow_raw(&[
-        "review",
+        "audit",
         "--root",
         dir.to_str().unwrap(),
         "--base",
@@ -6188,7 +6206,7 @@ fn review_brief_weakening_reports_security_sink_substitution() {
     commit_all(dir, "head");
 
     let output = run_fallow_raw(&[
-        "review",
+        "audit",
         "--root",
         dir.to_str().unwrap(),
         "--base",
@@ -6429,11 +6447,7 @@ fn audit_json_root_omits_a_skip_only_another_walk_saw() {
     .unwrap();
 
     let root = dir.to_str().expect("fixture path should be UTF-8");
-    for command in [
-        ["audit"].as_slice(),
-        ["review"].as_slice(),
-        ["audit", "--brief"].as_slice(),
-    ] {
+    for command in [["audit"].as_slice(), ["audit", "--brief"].as_slice()] {
         let mut args = command.to_vec();
         args.extend_from_slice(&[
             "--root",
@@ -6502,11 +6516,7 @@ fn audit_json_root_carries_the_analyze_appended_undeclared_workspace() {
     fs::write(dir.join("src/added.ts"), "export const added = 3;\n").unwrap();
 
     let root = dir.to_str().expect("fixture path should be UTF-8");
-    for command in [
-        ["audit"].as_slice(),
-        ["review"].as_slice(),
-        ["audit", "--brief"].as_slice(),
-    ] {
+    for command in [["audit"].as_slice(), ["audit", "--brief"].as_slice()] {
         let mut args = command.to_vec();
         args.extend_from_slice(&[
             "--root",
@@ -6565,11 +6575,7 @@ fn audit_json_root_keeps_both_overlapping_glob_diagnostics() {
     fs::write(dir.join("src/added.ts"), "export const added = 3;\n").unwrap();
 
     let root = dir.to_str().expect("fixture path should be UTF-8");
-    for command in [
-        ["audit"].as_slice(),
-        ["review"].as_slice(),
-        ["audit", "--brief"].as_slice(),
-    ] {
+    for command in [["audit"].as_slice(), ["audit", "--brief"].as_slice()] {
         let mut args = command.to_vec();
         args.extend_from_slice(&[
             "--root",
@@ -6818,7 +6824,7 @@ fn audit_refuses_a_missing_analysis_section() {
     assert!(output.stdout.contains("section"), "{}", output.stdout);
 }
 
-/// `audit-cache prune` covers the base-snapshot files below the project cache
+/// `cache prune` covers the base-snapshot files below the project cache
 /// directory, not only the reusable worktrees in the temp directory.
 #[test]
 fn audit_cache_prune_reports_and_removes_aged_snapshot_files() {
@@ -6835,13 +6841,7 @@ fn audit_cache_prune_reports_and_removes_aged_snapshot_files() {
     backdate_days(&aged, 40);
     let root_arg = root.to_str().expect("root should be utf-8");
     let args = [
-        "audit-cache",
-        "prune",
-        "--root",
-        root_arg,
-        "--format",
-        "json",
-        "--quiet",
+        "cache", "prune", "--root", root_arg, "--format", "json", "--quiet",
     ];
 
     let mut dry_run_args = args.to_vec();

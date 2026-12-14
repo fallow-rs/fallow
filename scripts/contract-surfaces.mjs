@@ -73,7 +73,7 @@ export const MUTATION_COMPANION_FILES = Object.freeze([
 export const contractSurfaces = Object.freeze([
   {
     id: "config-schema",
-    owner: "fallow config-schema",
+    owner: "fallow schema config",
     generatedPaths: ["schema.json", "crates/config/schemas/schema.json"],
     checkCommand: "npm run generate:contracts:check",
     docs: ["docs/analyzer-authoring.md"],
@@ -82,7 +82,7 @@ export const contractSurfaces = Object.freeze([
   },
   {
     id: "plugin-schema",
-    owner: "fallow plugin-schema",
+    owner: "fallow schema plugin",
     generatedPaths: ["plugin-schema.json", "crates/config/schemas/plugin-schema.json"],
     checkCommand: "npm run generate:contracts:check",
     docs: ["docs/plugin-authoring.md"],
@@ -91,7 +91,7 @@ export const contractSurfaces = Object.freeze([
   },
   {
     id: "rule-pack-schema",
-    owner: "fallow rule-pack-schema",
+    owner: "fallow schema rule-pack",
     generatedPaths: ["rule-pack-schema.json", "crates/config/schemas/rule-pack-schema.json"],
     checkCommand: "npm run generate:contracts:check",
     docs: ["docs/fallow-compliance.md"],

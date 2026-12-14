@@ -153,8 +153,8 @@ mod viz;
 mod watch;
 mod write_scope;
 
-use cli_args::{AuditCacheCli, Cli, Command, CoverageCli, RulePackCli};
 pub use cli_args::{AuditGateArg, BaselineModeArg, EffortFilter, EmailModeArg, HealthSeverityCli};
+use cli_args::{CacheCli, Cli, Command, CoverageCli, RulePackCli};
 use dispatch::{ResolvedHealthCoverageInputs, dispatch_subcommand};
 /// Structured error output for CLI and JSON formats.
 pub(crate) mod error;
@@ -162,11 +162,7 @@ use cli_format::FormatConfig;
 #[cfg(test)]
 use cli_format::parse_format_arg;
 use cli_impact::ImpactCli;
-use cli_startup::{
-    bare_combined_baseline_subcommand_error_message, bare_coverage_subcommand_error_message,
-    cli_bare_combined_baseline_flag, cli_has_bare_coverage_input, parse_cli_args,
-    run_pre_dispatch_checks, setup_tracing, validate_inputs,
-};
+use cli_startup::{parse_cli_args, run_pre_dispatch_checks, setup_tracing, validate_inputs};
 #[cfg(test)]
 use cli_telemetry::{TelemetryRun, fallback_failure_reason_for, telemetry_workflow_for_command};
 use cli_telemetry::{record_run_epilogue, start_telemetry_run};
@@ -537,7 +533,7 @@ fn run_command() -> ExitCode {
     // again at once, so these commands never write the hint.
     let hint_root = (!matches!(
         cli.command,
-        Some(Command::Agent { .. } | Command::Hooks { .. } | Command::SetupHooks { .. })
+        Some(Command::Agent { .. } | Command::Hooks { .. })
     ))
     .then_some(root.as_path());
     let command = cli.command.take();
@@ -906,20 +902,9 @@ fn dispatch_and_finalize(
     }
 
     gates::set_report_only(cli.report_only);
-    let exit_code = if command.is_some() && cli_has_bare_coverage_input(cli) {
-        emit_input_error(bare_coverage_subcommand_error_message(), output)
-    } else if command.is_some()
-        && let Some(flag) = cli_bare_combined_baseline_flag(cli)
-    {
-        emit_input_error(
-            &bare_combined_baseline_subcommand_error_message(flag),
-            output,
-        )
-    } else {
-        match command {
-            None => dispatch_bare_command(dispatch),
-            Some(cmd) => dispatch_subcommand(cmd, dispatch),
-        }
+    let exit_code = match command {
+        None => dispatch_bare_command(dispatch),
+        Some(cmd) => dispatch_subcommand(cmd, dispatch),
     };
 
     let exit_code = if requests::comparison_failed() {
@@ -990,9 +975,6 @@ fn run_schema_command_if_requested(
 ) -> Option<ExitCode> {
     match cli.command {
         Some(Command::Schema(args)) => Some(schema::run_schema(args, json_style)),
-        Some(Command::ConfigSchema) => Some(init::run_config_schema(json_style)),
-        Some(Command::PluginSchema) => Some(init::run_plugin_schema(json_style)),
-        Some(Command::RulePackSchema) => Some(init::run_rule_pack_schema(json_style)),
         _ => None,
     }
 }
@@ -1008,7 +990,6 @@ fn regression_save_targets(cli: &Cli) -> (Option<std::path::PathBuf>, bool) {
 }
 
 fn dispatch_bare_command(dispatch: &DispatchContext<'_>) -> ExitCode {
-    let cli = dispatch.cli;
     let (pending, analyses) = match combined::begin_bare_run(dispatch) {
         Ok(begun) => begun,
         Err(code) => return code,
@@ -1016,8 +997,7 @@ fn dispatch_bare_command(dispatch: &DispatchContext<'_>) -> ExitCode {
     // Coverage feeds only health scoring, and its resolve validates the
     // winning root. A run without health ignores `health.coverageRoot`.
     let coverage_inputs = if analyses.run_health {
-        let (coverage, root) = (cli.coverage.as_deref(), cli.coverage_root.as_deref());
-        match dispatch.health_coverage_inputs(&pending, coverage, root) {
+        match dispatch.health_coverage_inputs(&pending, None, None) {
             Ok(inputs) => inputs,
             Err(code) => return code,
         }
@@ -1097,7 +1077,6 @@ fn run_combined_scoped(
         sarif_file: cli.sarif_file.as_deref(),
         changed_since: cli.changed_since.as_deref(),
         no_package_baselines: cli.no_package_baselines,
-        churn_file: cli.churn_file.as_deref(),
         baseline: baselines.dead_code.as_deref(),
         save_baseline: cli.save_baseline.as_deref(),
         dupes_baseline: baselines.dupes.as_deref(),
@@ -1124,11 +1103,6 @@ fn run_combined_scoped(
         run_dupes: analyses.run_dupes,
         run_health: analyses.run_health,
         architecture,
-        dupes: cli.dupes_overrides(),
-        score: cli.score || cli.trend || cli.trend_from.is_some(),
-        trend: cli.trend || cli.trend_from.is_some(),
-        trend_from: cli.trend_from.as_deref(),
-        save_snapshot: cli.save_snapshot.as_ref(),
         coverage: coverage_inputs.coverage.as_deref(),
         coverage_root: coverage_inputs.coverage_root.as_deref(),
         include_entry_exports: cli.include_entry_exports,
@@ -1341,10 +1315,16 @@ mod tests {
                 vec!["fallow", "hooks", "install", "--target", "git"],
                 telemetry::Workflow::Setup,
             ),
-            (vec!["fallow", "config-schema"], telemetry::Workflow::Setup),
-            (vec!["fallow", "plugin-schema"], telemetry::Workflow::Setup),
             (
-                vec!["fallow", "rule-pack-schema"],
+                vec!["fallow", "schema", "config"],
+                telemetry::Workflow::Setup,
+            ),
+            (
+                vec!["fallow", "schema", "plugin"],
+                telemetry::Workflow::Setup,
+            ),
+            (
+                vec!["fallow", "schema", "rule-pack"],
                 telemetry::Workflow::Setup,
             ),
             (vec!["fallow", "config"], telemetry::Workflow::Setup),
@@ -1357,9 +1337,8 @@ mod tests {
                 vec!["fallow", "telemetry", "status"],
                 telemetry::Workflow::Setup,
             ),
-            (vec!["fallow", "setup-hooks"], telemetry::Workflow::Setup),
             (
-                vec!["fallow", "audit-cache", "remove", "--root", "."],
+                vec!["fallow", "cache", "clear", "--root", "."],
                 telemetry::Workflow::Setup,
             ),
             (
@@ -1421,70 +1400,6 @@ mod tests {
         );
     }
 
-    /// Every global `--dupes-*` override flag only applies to a duplication
-    /// run. `security`, `doctor` and `similar-code` must reject each one, and
-    /// the security help must hide each one.
-    #[test]
-    fn every_global_dupes_override_is_rejected_where_dupes_does_not_run() {
-        let longs: Vec<String> = <Cli as clap::CommandFactory>::command()
-            .get_arguments()
-            .filter_map(|arg| arg.get_long())
-            .filter(|long| long.starts_with("dupes-") && *long != "dupes-baseline")
-            .map(str::to_owned)
-            .collect();
-        assert!(
-            longs.len() > 1,
-            "expected global --dupes-* flags, got {longs:?}"
-        );
-        let security_help = render_security_help(SecurityHelpTarget::Parent);
-
-        for long in &longs {
-            let flag = format!("--{long}");
-            let takes_value = <Cli as clap::CommandFactory>::command()
-                .get_arguments()
-                .find(|arg| arg.get_long() == Some(long.as_str()))
-                .is_some_and(|arg| arg.get_action().takes_values());
-            let value = if long == "dupes-mode" { "weak" } else { "3" };
-            let argv_for = |command: &[&str]| {
-                let mut argv = vec!["fallow"];
-                argv.extend_from_slice(command);
-                argv.push(flag.as_str());
-                if takes_value {
-                    argv.push(value);
-                }
-                let root = <Cli as clap::CommandFactory>::command();
-                let matches = root
-                    .clone()
-                    .try_get_matches_from(argv)
-                    .expect("global dupes flag parses");
-                global_option_support::rejected_option(
-                    &root,
-                    &matches,
-                    fallow_config::OutputFormat::Human,
-                )
-            };
-
-            assert_eq!(
-                argv_for(&["security"]),
-                Some(format!("{flag} is not valid with `fallow security`."))
-            );
-            assert_eq!(
-                argv_for(&["doctor"]),
-                Some(format!("{flag} is not valid with `fallow doctor`."))
-            );
-            assert_eq!(
-                argv_for(&["similar-code", "status"]),
-                Some(format!(
-                    "{flag} is not valid with this `fallow similar-code` command."
-                ))
-            );
-            assert!(
-                !help_contains_long_flag(&security_help, long),
-                "security help must hide unsupported {flag}:\n{security_help}"
-            );
-        }
-    }
-
     #[test]
     fn security_help_hides_globals_rejected_by_security_validator() {
         let help = render_security_help(SecurityHelpTarget::Parent);
@@ -1497,7 +1412,6 @@ mod tests {
             "group-by",
             "performance",
             "save-regression-baseline",
-            "dupes-mode",
             "include-entry-exports",
             "show-cascade",
             "lean",
@@ -1745,59 +1659,6 @@ mod tests {
             fallback_failure_reason_for(&static_run, exit_codes::exit_invalid_input()),
             Some(telemetry::FailureReason::Analysis),
         );
-    }
-
-    #[test]
-    fn bare_coverage_flags_parse_without_subcommand() {
-        let cli = Cli::try_parse_from([
-            "fallow",
-            "--coverage",
-            "coverage/coverage-final.json",
-            "--coverage-root",
-            "/ci/workspace",
-        ])
-        .expect("bare combined coverage flags should parse");
-        assert!(cli.command.is_none());
-        assert_eq!(
-            cli.coverage.as_deref(),
-            Some(std::path::Path::new("coverage/coverage-final.json"))
-        );
-        assert_eq!(
-            cli.coverage_root.as_deref(),
-            Some(std::path::Path::new("/ci/workspace"))
-        );
-    }
-
-    #[test]
-    fn bare_coverage_before_subcommand_is_detectable() {
-        let cli = Cli::try_parse_from([
-            "fallow",
-            "--coverage",
-            "coverage/coverage-final.json",
-            "dead-code",
-        ])
-        .expect("clap should parse pre-subcommand bare coverage for custom rejection");
-        assert!(cli.command.is_some());
-        assert!(cli_has_bare_coverage_input(&cli));
-        let message = bare_coverage_subcommand_error_message();
-        assert!(message.contains("bare combined-mode flags"));
-        assert!(message.contains("fallow health --coverage <coverage-final.json>"));
-    }
-
-    #[test]
-    fn bare_combined_baseline_before_subcommand_is_detectable() {
-        for flag in ["--dupes-baseline", "--health-baseline"] {
-            let cli = Cli::try_parse_from(["fallow", flag, "x.json", "dead-code"])
-                .expect("clap should parse a pre-subcommand combined baseline");
-            assert!(cli.command.is_some());
-            assert_eq!(cli_bare_combined_baseline_flag(&cli), Some(flag));
-            let message = bare_combined_baseline_subcommand_error_message(flag);
-            assert!(message.contains(flag));
-            assert!(message.contains("omit the subcommand"));
-        }
-        let bare = Cli::try_parse_from(["fallow", "--dupes-baseline", "x.json"])
-            .expect("bare combined baseline should parse");
-        assert!(bare.command.is_none());
     }
 
     #[test]

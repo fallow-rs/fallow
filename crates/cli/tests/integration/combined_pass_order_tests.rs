@@ -31,21 +31,27 @@ fn a_failed_duplication_pass_still_saves_the_dead_code_baseline() {
     let dir = project();
     let root = dir.path().to_str().expect("UTF-8 path");
     let saved = dir.path().join("dead-code-baseline.json");
-    let missing = dir.path().join("missing-dupes-baseline.json");
+    std::fs::write(
+        dir.path().join(".fallowrc.json"),
+        r#"{"baselines":{"dupes":"invalid-dupes-baseline.json"}}"#,
+    )
+    .unwrap();
 
+    std::fs::write(dir.path().join("invalid-dupes-baseline.json"), "{").unwrap();
     let output = run_fallow_raw(&[
         "--root",
         root,
         "--save-baseline",
         saved.to_str().expect("UTF-8 path"),
-        "--dupes-baseline",
-        missing.to_str().expect("UTF-8 path"),
         "--format",
         "json",
         "--quiet",
     ]);
 
-    assert_eq!(output.code, 2, "a missing dupes baseline is an input error");
+    assert_eq!(
+        output.code, 2,
+        "an invalid dupes baseline is an input error"
+    );
     assert!(
         saved.exists(),
         "the dead-code pass saved no baseline: {}",

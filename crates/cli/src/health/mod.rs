@@ -737,7 +737,7 @@ impl HealthResult {
 
 /// Print health results and return appropriate exit code.
 ///
-/// When called from combined mode (`fallow --score` / `fallow --trend`),
+/// When the combined report includes a score or trend,
 /// `skip_score_and_trend` MUST be `true`: the orientation header already
 /// renders both blocks and rendering them a second time here would duplicate
 /// the lines. Standalone `fallow health` invocations pass `false`.

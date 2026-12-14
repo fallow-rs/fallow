@@ -11,6 +11,73 @@ use std::path::{Path, PathBuf};
 use syn::spanned::Spanned;
 
 #[test]
+fn removed_cli_spellings_report_the_replacement() {
+    for (args, hint) in [
+        (&["check"][..], "fallow dead-code"),
+        (&["review"], "fallow audit --brief"),
+        (&["setup-hooks"], "fallow hooks install"),
+        (&["config-schema"], "fallow schema config"),
+        (&["plugin-schema"], "fallow schema plugin"),
+        (&["rule-pack-schema"], "fallow schema rule-pack"),
+        (&["trace-error"], "fallow trace error"),
+        (&["audit-cache", "remove"], "fallow cache clear"),
+        (&["init", "--branch", "main"], "Remove `--branch`"),
+        (&["--only", "check"], "--only dead-code"),
+        (&["--skip=check"], "--skip dead-code"),
+        (&["--dupes-mode", "exact"], "fallow dupes --mode"),
+        (&["--score"], "fallow health --score"),
+        (&["dead-code", "--output=json"], "--format"),
+    ] {
+        let output = run_fallow_raw(&[&["--format", "json", "--quiet"][..], args].concat());
+        assert_eq!(output.code, 2, "{args:?}: {}", output.stderr);
+        let error = parse_json(&output);
+        assert!(error.to_string().contains(hint), "{args:?}: {error}");
+    }
+}
+
+#[test]
+fn nested_commands_reject_options_of_the_parent_operation() {
+    for args in [
+        &["schema", "--cli-reference", "config"][..],
+        &["trace", "--depth", "2", "error", "-"],
+    ] {
+        let output = run_fallow_raw(args);
+        assert_eq!(output.code, 2, "{args:?}: {}", output.stderr);
+    }
+}
+
+#[test]
+fn removed_config_values_report_the_replacement() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().to_str().unwrap();
+    for (config, replacement) in [
+        (
+            r#"{"workspaces":{"packages":["libs/*"]}}"#,
+            "workspaces.patterns",
+        ),
+        (
+            r#"{"audit":{"healthBaseline":"health.json"}}"#,
+            "baselines.health",
+        ),
+        (r#"{"rules":{"unused-files":"warning"}}"#, "'warn'"),
+        (r#"{"rules":{"unused-file":"none"}}"#, "'off'"),
+        (
+            r#"{"duplicates":{"ignoredClones":["dup:0123456789abcdef-1:2"]}}"#,
+            "fallow dupes",
+        ),
+    ] {
+        fs::write(dir.path().join(".fallowrc.json"), config).unwrap();
+        let output = run_fallow_raw(&["dead-code", "--root", root, "--format", "json", "--quiet"]);
+        assert_eq!(output.code, 2, "{config}: {}", output.stdout);
+        let error = parse_json(&output);
+        assert!(
+            error["message"].as_str().unwrap().contains(replacement),
+            "{error}"
+        );
+    }
+}
+
+#[test]
 fn schema_has_commands_array() {
     let output = run_fallow_raw(&["schema"]);
     let json = parse_json(&output);
@@ -745,8 +812,8 @@ fn serde_has_skip_serializing_if(attrs: &[syn::Attribute], expected: &str) -> bo
 
 #[test]
 fn schema_commands_emit_json_schema_documents() {
-    for command in ["config-schema", "plugin-schema"] {
-        let output = run_fallow_raw(&[command]);
+    for command in ["config", "plugin", "rule-pack"] {
+        let output = run_fallow_raw(&["schema", command]);
         assert_eq!(output.code, 0, "{command} should exit 0");
         let json = parse_json(&output);
         assert!(
@@ -761,7 +828,7 @@ fn schema_commands_emit_json_schema_documents() {
 /// not just the in-process generator (#2623).
 #[test]
 fn config_schema_advertises_jsonc_dialect() {
-    let output = run_fallow_raw(&["config-schema"]);
+    let output = run_fallow_raw(&["schema", "--pretty", "config"]);
     let json = parse_json(&output);
     assert_eq!(
         json.get("allowTrailingCommas").and_then(|v| v.as_bool()),
@@ -779,7 +846,7 @@ fn config_schema_advertises_jsonc_dialect() {
 /// the shipped schema must accept both (#3351).
 #[test]
 fn config_schema_accepts_extends_as_string_and_array() {
-    let output = run_fallow_raw(&["config-schema"]);
+    let output = run_fallow_raw(&["schema", "config"]);
     let schema = parse_json(&output);
     let validator = jsonschema::validator_for(&schema).expect("compile config schema");
 

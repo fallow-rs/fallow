@@ -53,7 +53,6 @@ pub fn record_entry_pattern_effect(
     entry_points: &CategorizedEntryPoints,
     mut other_sources: FxHashSet<PathBuf>,
 ) {
-    super::legacy_glob::warn_entry_legacy_glob_narrowings(config, files, entry_points);
     if config.entry_patterns.is_empty() {
         return;
     }

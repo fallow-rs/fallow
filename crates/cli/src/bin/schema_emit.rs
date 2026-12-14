@@ -945,7 +945,7 @@ fn register_audit_brief_definitions(generator: &mut schemars::SchemaGenerator) {
     let _ = generator.subschema_for::<DecisionSurfaceOutput>();
 }
 
-/// Register the `fallow review --walkthrough-guide` /
+/// Register the `fallow audit --walkthrough-guide` /
 /// `--walkthrough-file` envelopes (the agent-contract loop).
 fn register_walkthrough_definitions(generator: &mut schemars::SchemaGenerator) {
     let _ = generator.subschema_for::<DirectionUnit>();
@@ -1091,7 +1091,7 @@ fn register_per_command_envelope_definitions(generator: &mut schemars::SchemaGen
     let _ = generator.subschema_for::<fallow_types::trace_chain::SymbolChainTrace>();
     // Shortest import path (`fallow trace --path`, `FallowOutput::Trace`).
     let _ = generator.subschema_for::<fallow_types::trace::ImportPathTrace>();
-    // Stack-trace frame resolution (`fallow trace-error`,
+    // Stack-trace frame resolution (`fallow trace error`,
     // `FallowOutput::TraceError`).
     let _ = generator.subschema_for::<fallow_types::trace_error::ErrorTrace>();
     let _ = generator.subschema_for::<fallow_types::trace_error::ErrorTraceFrame>();

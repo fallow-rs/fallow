@@ -793,7 +793,7 @@ fn fix_round_trip_clears_targeted_findings() {
     let total_fixed = fix_json["total_fixed"].as_u64().unwrap_or(0);
     assert!(total_fixed >= 2, "fix should remove both stale exports");
 
-    let check = run_fallow_in_root("check", root, &["--format", "json", "--quiet"]);
+    let check = run_fallow_in_root("dead-code", root, &["--format", "json", "--quiet"]);
     let check_json = crate::common::parse_analysis(&check);
     let unused_exports = check_json["unused_exports"].as_array().map_or(0, Vec::len);
     assert_eq!(

@@ -9929,7 +9929,7 @@
           ]
         },
         {
-          "description": "`fallow trace-error [FILE|-] --format json`. Required `schema_version`\nsingleton plus `source`, `frames`, `counts`, and `reason`.",
+          "description": "`fallow trace error [FILE|-] --format json`. Required `schema_version`\nsingleton plus `source`, `frames`, `counts`, and `reason`.",
           "allOf": [
             {
               "$ref": "#/definitions/ErrorTrace"
@@ -10363,7 +10363,7 @@
           ]
         },
         {
-          "description": "`fallow audit --brief --format json` (alias `fallow review`). Required\n`schema_version`, `version`, `command: \"audit-brief\"`, audit metadata,\n`triage`, and `graph_facts`, with optional analysis subreports. Independently\nversioned via `ReviewBriefSchemaVersion`; always emitted with exit 0.",
+          "description": "`fallow audit --brief --format json`. Required\n`schema_version`, `version`, `command: \"audit-brief\"`, audit metadata,\n`triage`, and `graph_facts`, with optional analysis subreports. Independently\nversioned via `ReviewBriefSchemaVersion`; always emitted with exit 0.",
           "allOf": [
             {
               "$ref": "#/definitions/ReviewBriefWireOutput"
@@ -10403,7 +10403,7 @@
           ]
         },
         {
-          "description": "`fallow review --walkthrough-guide --format json`. The digest +\nschema the agent fetches: brief + decision surface, review direction, the\ngraph-snapshot pin, and the embedded agent schema. Graph-derived only\n(injection-resistant). Always exit 0.",
+          "description": "`fallow audit --walkthrough-guide --format json`. The digest +\nschema the agent fetches: brief + decision surface, review direction, the\ngraph-snapshot pin, and the embedded agent schema. Graph-derived only\n(injection-resistant). Always exit 0.",
           "allOf": [
             {
               "$ref": "#/definitions/WalkthroughGuide"
@@ -10423,7 +10423,7 @@
           ]
         },
         {
-          "description": "`fallow review --walkthrough-file --format json`. Post-validation\nof an agent's judgment JSON against the live graph: `accepted` (anchored,\nframing fenced), `rejected` (unanchored), and a `stale` flag. The verifier\nis the graph, not a second model. Always exit 0.",
+          "description": "`fallow audit --walkthrough-file --format json`. Post-validation\nof an agent's judgment JSON against the live graph: `accepted` (anchored,\nframing fenced), `rejected` (unanchored), and a `stale` flag. The verifier\nis the graph, not a second model. Always exit 0.",
           "allOf": [
             {
               "$ref": "#/definitions/WalkthroughValidation"
@@ -22524,8 +22524,8 @@
         "protocol_version",
         "type_aware"
       ],
-      "title": "fallow review --walkthrough-guide --format json",
-      "description": "The `fallow review --walkthrough-guide` envelope: the current digest + schema\nthe agent fetches. The tool owns this; the skill stays thin (it fetches this\nrather than embedding a frozen copy). Always emitted with exit 0."
+      "title": "fallow audit --walkthrough-guide --format json",
+      "description": "The `fallow audit --walkthrough-guide` envelope: the current digest + schema\nthe agent fetches. The tool owns this; the skill stays thin (it fetches this\nrather than embedding a frozen copy). Always emitted with exit 0."
     },
     "WalkthroughValidation": {
       "type": "object",
@@ -22617,8 +22617,8 @@
         "protocol_version",
         "type_aware"
       ],
-      "title": "fallow review --walkthrough-file --format json",
-      "description": "The `fallow review --walkthrough-file` validation envelope: the result of\npost-validating the agent's judgment against the live graph. Always exit 0."
+      "title": "fallow audit --walkthrough-file --format json",
+      "description": "The `fallow audit --walkthrough-file` validation envelope: the result of\npost-validating the agent's judgment against the live graph. Always exit 0."
     },
     "PartitionFacts": {
       "type": "object",
@@ -30272,7 +30272,7 @@
         "protocol_version",
         "type_aware"
       ],
-      "title": "fallow trace-error",
+      "title": "fallow trace error",
       "description": "Result of resolving a runtime stack trace against the project graph."
     },
     "ErrorTraceSchemaVersion": {
@@ -40585,7 +40585,7 @@
         {
           "type": "string",
           "const": "trace-error",
-          "description": "`fallow trace-error`."
+          "description": "`fallow trace error`."
         },
         {
           "type": "string",

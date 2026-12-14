@@ -6,7 +6,7 @@
 
 use crate::common::{
     canonical_report_without_gate_outcomes, fixture_path, git, parse_json, redact_all, run_fallow,
-    run_fallow_combined, run_fallow_in_root, run_fallow_raw, run_fallow_raw_with_env,
+    run_fallow_in_root, run_fallow_raw, run_fallow_raw_with_env,
 };
 use std::fmt::Write as _;
 use std::path::Path;
@@ -3969,33 +3969,6 @@ fn count_occurrences(haystack: &str, needle: &str) -> usize {
     count
 }
 
-/// Regression test for issue #557: `fallow --score` (bare combined mode) must
-/// render the health score in human output, and must render it EXACTLY ONCE.
-/// The "exactly once" assertion matters because the Complexity section's own
-/// `print_health_human` call also renders the score, so an extra render in
-/// the orientation header would show the line twice.
-#[test]
-fn combined_score_renders_health_score_exactly_once() {
-    let output = run_fallow_combined("complexity-project", &["--score"]);
-    assert!(
-        output.code == 0 || output.code == 1,
-        "combined --score should not crash: stdout={}\nstderr={}",
-        output.stdout,
-        output.stderr
-    );
-    let count = count_occurrences(&output.stderr, "Health score:");
-    assert_eq!(
-        count, 1,
-        "combined --score must render the Health score line exactly once \
-         (no duplicate from the downstream Complexity section), got {count}:\n{}",
-        output.stderr
-    );
-}
-
-/// Standalone `fallow health --score` must keep rendering the score inline:
-/// it has no upstream orientation header to absorb the responsibility. Pins
-/// the second half of the `skip_score_and_trend` contract (combined skips,
-/// standalone does not).
 #[test]
 fn standalone_health_score_still_renders_inline() {
     let output = run_fallow("health", "complexity-project", &["--score"]);

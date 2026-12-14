@@ -1,4 +1,4 @@
-//! `fallow trace-error [FILE|-]` behavior.
+//! `fallow trace error [FILE|-]` behavior.
 //!
 //! The verb invites overclaiming, so the pinned properties are the refusals: a
 //! frame with several matches stays ambiguous, a frame with none stays visible
@@ -19,10 +19,10 @@ use std::process::{Command, Stdio};
 use crate::common::{CommandOutput, fallow_bin, parse_json, run_fallow_in_root};
 use tempfile::tempdir;
 
-/// Run `fallow trace-error` with the trace piped in on stdin.
+/// Run `fallow trace error` with the trace piped in on stdin.
 fn run_trace_error_stdin(root: &Path, trace: &str, args: &[&str]) -> CommandOutput {
     let mut cmd = Command::new(fallow_bin());
-    cmd.arg("trace-error")
+    cmd.args(["trace", "error"])
         .arg("--root")
         .arg(root)
         .env("RUST_LOG", "")
@@ -280,9 +280,9 @@ fn an_unreadable_trace_file_exits_two_with_a_remedy() {
     write_project(dir.path());
 
     let output = run_fallow_in_root(
-        "trace-error",
+        "trace",
         dir.path(),
-        &["does-not-exist.txt", "--format", "json"],
+        &["error", "does-not-exist.txt", "--format", "json"],
     );
 
     assert_eq!(output.code, 2, "stdout:\n{}", output.stdout);
@@ -290,12 +290,12 @@ fn an_unreadable_trace_file_exits_two_with_a_remedy() {
     assert!(
         value["help"]
             .as_str()
-            .is_some_and(|help| help.contains("fallow trace-error -")),
+            .is_some_and(|help| help.contains("fallow trace error -")),
         "the failure must name the next step, including that input can be piped: {}",
         output.stdout
     );
 
-    let human = run_fallow_in_root("trace-error", dir.path(), &["does-not-exist.txt"]);
+    let human = run_fallow_in_root("trace", dir.path(), &["error", "does-not-exist.txt"]);
     assert_eq!(human.code, 2);
     assert!(
         human
@@ -429,9 +429,9 @@ fn a_relative_trace_path_resolves_against_the_project_root() {
     .unwrap();
 
     let output = run_fallow_in_root(
-        "trace-error",
+        "trace",
         dir.path(),
-        &["crash.txt", "--format", "json"],
+        &["error", "crash.txt", "--format", "json"],
     );
 
     assert_eq!(output.code, 0, "stderr:\n{}", output.stderr);
@@ -652,9 +652,9 @@ fn a_trace_stream_file_cannot_bypass_the_byte_limit() {
         .unwrap();
     });
     let output = run_fallow_in_root(
-        "trace-error",
+        "trace",
         dir.path(),
-        &[path.to_str().unwrap(), "--format", "json"],
+        &["error", path.to_str().unwrap(), "--format", "json"],
     );
     writer.join().unwrap();
     assert_eq!(output.code, 2, "{}", output.stdout);

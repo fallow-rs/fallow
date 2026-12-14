@@ -12,7 +12,7 @@ use std::path::Path;
 use crate::{BaselineMode, BaselineScopeReasons, HealthReport, ScopeReason, shell_word};
 
 const MAX_NEXT_STEPS: usize = 3;
-const MUTATING_VERBS: [&str; 5] = ["fix", "init", "hooks", "migrate", "setup-hooks"];
+const MUTATING_VERBS: [&str; 5] = ["fix", "init", "hooks", "migrate", "cache"];
 
 /// The loaded baseline a narrowed run could not judge, for the
 /// `recheck-baseline` next step.

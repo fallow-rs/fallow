@@ -23,7 +23,6 @@ import type {
   HealthSchemaVersion,
   HealthOutput,
   IssueAction,
-  SchemaVersion,
   TypeAwareStatusSchemaVersion,
   UnusedFileFinding,
 } from "../src/generated/output-contract.js";
@@ -57,9 +56,6 @@ describe("generated/output-contract.d.ts", () => {
    * extension accept an envelope it cannot read.
    */
   it("keeps each envelope independently and narrowly versioned", () => {
-    expectTypeOf<SchemaVersion>().toEqualTypeOf<CheckSchemaVersion>();
-
-    expectTypeOf<IsNarrowNumber<SchemaVersion>>().toEqualTypeOf<true>();
     expectTypeOf<IsNarrowNumber<AuditSchemaVersion>>().toEqualTypeOf<true>();
     expectTypeOf<IsNarrowNumber<CheckSchemaVersion>>().toEqualTypeOf<true>();
     expectTypeOf<IsNarrowNumber<CombinedSchemaVersion>>().toEqualTypeOf<true>();

@@ -133,14 +133,6 @@ pub fn first_bare_run_option(cli: &Cli) -> Option<&'static str> {
         (cli.production_dupes, "--production-dupes"),
         (!cli.only.is_empty(), "--only"),
         (!cli.skip.is_empty(), "--skip"),
-        (cli.score, "--score"),
-        (cli.trend, "--trend"),
-        (cli.trend_from.is_some(), "--trend-from"),
-        (cli.save_snapshot.is_some(), "--save-snapshot"),
-        (cli.coverage.is_some(), "--coverage"),
-        (cli.coverage_root.is_some(), "--coverage-root"),
-        (cli.dupes_baseline.is_some(), "--dupes-baseline"),
-        (cli.health_baseline.is_some(), "--health-baseline"),
     ]
     .into_iter()
     .find_map(|(used, flag)| used.then_some(flag))
@@ -257,11 +249,6 @@ fn option_consumes_next(arg: &str) -> bool {
             | "--save-regression-baseline"
             | "--only"
             | "--skip"
-            | "--dupes-mode"
-            | "--dupes-threshold"
-            | "--dupes-min-tokens"
-            | "--dupes-min-lines"
-            | "--dupes-min-occurrences"
             | "--save-snapshot"
             | "--coverage"
             | "--coverage-root"
@@ -527,19 +514,6 @@ mod tests {
                     "c.json",
                     "--verdicts",
                     "v.json",
-                    "--dupes-near",
-                ],
-                "--dupes-near",
-            ),
-            (
-                vec![
-                    "fallow",
-                    "similar-code",
-                    "review",
-                    "--candidates",
-                    "c.json",
-                    "--verdicts",
-                    "v.json",
                     "--baseline",
                     "base.json",
                 ],
@@ -564,28 +538,6 @@ mod tests {
                     "2",
                 ],
                 "--threads",
-            ),
-            (
-                vec!["fallow", "--score", "similar-code", "status"],
-                "--score",
-            ),
-            (
-                vec![
-                    "fallow",
-                    "similar-code",
-                    "status",
-                    "--dupes-ignore-symlinks",
-                ],
-                "--dupes-ignore-symlinks",
-            ),
-            (
-                vec![
-                    "fallow",
-                    "similar-code",
-                    "status",
-                    "--dupes-no-ignore-symlinks",
-                ],
-                "--dupes-no-ignore-symlinks",
             ),
             (
                 vec![

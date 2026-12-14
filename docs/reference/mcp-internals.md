@@ -105,7 +105,7 @@ Contract rules:
   `crates/mcp/src/server/tests/resources.rs`; the difference is invisible in
   prose and breaks template matching on the wire.
 - Schema resources are byte-for-byte the CLI schema documents
-  (`fallow config-schema`, `fallow plugin-schema`, `fallow rule-pack-schema`);
+  (`fallow schema config`, `fallow schema plugin`, `fallow schema rule-pack`);
   the explain template is exactly the `fallow_explain` tool payload.
 - A `fallow://tools/{name}` miss distinguishes its two causes. A registered
   tool with no long-form guide answers `code: "no_tool_guide"` with

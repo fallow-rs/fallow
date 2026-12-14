@@ -145,19 +145,6 @@ const COMBINED_MODE_FLAGS = [
   "--production-dead-code",
   "--production-health",
   "--production-dupes",
-  "--dupes-mode",
-  "--dupes-threshold",
-  "--dupes-min-tokens",
-  "--dupes-min-lines",
-  "--dupes-min-occurrences",
-  "--dupes-skip-local",
-  "--dupes-cross-language",
-  "--dupes-ignore-imports",
-  "--score",
-  "--trend",
-  "--save-snapshot",
-  "--coverage",
-  "--coverage-root",
 ];
 
 const CLI_REFERENCE_FLAG_SECTIONS = {
@@ -204,7 +191,6 @@ const CLI_REFERENCE_FLAG_SECTIONS = {
       "--format",
       "--quiet",
       "--changed-since",
-      "--churn-file",
       "--workspace",
       "--group-by",
       "--baseline",

@@ -304,7 +304,6 @@ fn regressed_orphan_project() -> (TempDir, std::path::PathBuf) {
 /// `dupes` has none: a run with no armed gate always exits 0.
 const DEFAULT_RULES: &[(&str, &str)] = &[
     ("dead-code", "error-severity-findings"),
-    ("check", "error-severity-findings"),
     ("health", "health-findings"),
     ("security", "security-advisory"),
     ("", "error-severity-findings"),
@@ -422,14 +421,17 @@ fn bare_fallow_applies_dupes_and_health_baselines() {
             .is_empty(),
         "the fixture has a clone group without the baseline"
     );
+    std::fs::write(
+        dupes_project.path().join(".fallowrc.json"),
+        r#"{"baselines":{"dupes":"dupes-baseline.json"}}"#,
+    )
+    .unwrap();
     let output = run(&[
         "--root",
         root_arg(&dupes_project),
         "--format",
         "json",
         "--quiet",
-        "--dupes-baseline",
-        dupes_baseline.to_str().expect("utf8"),
     ]);
     let with = crate::common::parse_analysis(&output);
     assert_eq!(
@@ -462,14 +464,16 @@ fn bare_fallow_applies_dupes_and_health_baselines() {
             .is_empty(),
         "the fixture has a complexity finding without the baseline"
     );
+    let config = health_project.path().join(".fallowrc.json");
+    let mut settings: Value = serde_json::from_slice(&std::fs::read(&config).unwrap()).unwrap();
+    settings["baselines"] = serde_json::json!({"health":"health-baseline.json"});
+    std::fs::write(config, settings.to_string()).unwrap();
     let output = run(&[
         "--root",
         root_arg(&health_project),
         "--format",
         "json",
         "--quiet",
-        "--health-baseline",
-        health_baseline.to_str().expect("utf8"),
     ]);
     let with = crate::common::parse_analysis(&output);
     assert_eq!(
@@ -485,33 +489,17 @@ fn bare_fallow_applies_dupes_and_health_baselines() {
     );
 }
 
-/// The combined baseline flags apply only to bare `fallow`. Before a
-/// subcommand they would have no effect, so the run stops with exit 2.
 #[test]
 fn combined_baseline_flags_before_a_subcommand_are_rejected() {
     for flag in ["--dupes-baseline", "--health-baseline"] {
-        for subcommand in ["dead-code", "audit"] {
-            let output = run(&[flag, "x.json", subcommand, "--format", "json", "--quiet"]);
-            assert_eq!(
-                output.code, 2,
-                "`{flag}` before `{subcommand}` is rejected. stdout: {} stderr: {}",
-                output.stdout, output.stderr
-            );
-            let json = parse_json(&output);
-            assert_eq!(json["error"], Value::Bool(true));
-            let message = json["message"].as_str().expect("message");
-            assert!(
-                message.contains(flag),
-                "the message names the flag: {message}"
-            );
-            if subcommand == "audit" {
-                let audit_form = format!("fallow audit {flag}");
-                assert!(
-                    message.contains(&audit_form),
-                    "the message points to the audit flag: {message}"
-                );
-            }
-        }
+        let output = run(&[flag, "x.json", "audit", "--format", "json", "--quiet"]);
+        assert_eq!(output.code, 2, "{}", output.stdout);
+        let json = parse_json(&output);
+        let message = json["message"].as_str().expect("message");
+        assert!(
+            message.contains(&format!("fallow audit {flag}")),
+            "{message}"
+        );
     }
 }
 
@@ -969,6 +957,11 @@ fn combined_gates_apply_with_or_without_warning_promotion() {
     assert_eq!(entry["enforced"], Value::Bool(true));
 
     let cloned = cloned_project();
+    std::fs::write(
+        cloned.path().join(".fallowrc.json"),
+        r#"{"duplicates":{"threshold":1}}"#,
+    )
+    .unwrap();
     let threshold = |flag: Option<&str>| {
         let mut args = vec![
             "--root",
@@ -978,8 +971,6 @@ fn combined_gates_apply_with_or_without_warning_promotion() {
             "--format",
             "json",
             "--quiet",
-            "--dupes-threshold",
-            "0",
         ];
         args.extend(flag);
         run(&args)

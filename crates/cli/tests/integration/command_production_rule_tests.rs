@@ -119,7 +119,7 @@ fn trace_error_production_rule_is_unchanged() {
         format!("Error: x\n    at fixture ({TEST_FILE}:3:40)\n"),
     )
     .unwrap();
-    let output = run(dir.path(), &["trace-error", "stack.txt"]);
+    let output = run(dir.path(), &["trace", "error", "stack.txt"]);
     assert_eq!(output.code, 0, "{}\n{}", output.stdout, output.stderr);
     assert_eq!(json(&output)["frames"][0]["origin"], "out_of_corpus");
 }

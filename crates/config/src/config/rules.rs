@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 /// disabled (`off`). Passing `--fail-on-issues` promotes `warn` to `error`.
 /// The GitHub Action's dead-code count gate also counts `warn` findings unless
 /// its `fail-on-issues` input is `false`.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "lowercase")]
 pub enum Severity {
@@ -19,6 +19,22 @@ pub enum Severity {
     Warn,
     /// Disable detection and reporting.
     Off,
+}
+
+impl<'de> Deserialize<'de> for Severity {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        use serde::de::Error;
+        let value = String::deserialize(deserializer)?;
+        match value.as_str() {
+            "error" => Ok(Self::Error),
+            "warn" => Ok(Self::Warn),
+            "off" => Ok(Self::Off),
+            "warning" | "none" => value.parse().map_err(|message: String| {
+                D::Error::custom(crate::parse_error::own_message(message))
+            }),
+            _ => Err(D::Error::unknown_variant(&value, &["error", "warn", "off"])),
+        }
+    }
 }
 
 impl Severity {
@@ -49,8 +65,10 @@ impl std::str::FromStr for Severity {
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         match s.to_lowercase().as_str() {
             "error" => Ok(Self::Error),
-            "warn" | "warning" => Ok(Self::Warn),
-            "off" | "none" => Ok(Self::Off),
+            "warn" => Ok(Self::Warn),
+            "off" => Ok(Self::Off),
+            "warning" => Err("severity 'warning' was removed. Use 'warn'.".into()),
+            "none" => Err("severity 'none' was removed. Use 'off'.".into()),
             other => Err(format!(
                 "unknown severity: '{other}' (expected error, warn, or off)"
             )),

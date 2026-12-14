@@ -41,8 +41,7 @@ macro_rules! top_level_extended_command_groups {
 Project inspection:
   list              List discovered files, entry points, plugins, boundaries, workspaces, and startup import weight
   inspect           Inspect a file or exported symbol with bundled evidence
-  trace             Trace a symbol's call chain or shortest import path (best-effort, syntactic)
-  trace-error       Resolve runtime stack-trace frames to project definitions
+  trace             Trace a symbol, an import path or a runtime error
   decision-surface  List structural decisions introduced by a change (advisory)
   workspaces        Show monorepo workspaces and discovery diagnostics
   explain           Explain an issue type without running analysis
@@ -54,16 +53,13 @@ Setup and configuration:
   doctor            Diagnose project setup without running analysis or modifying files
   init              Create a fallow config file, optionally with a Git hook
   agent             Set up fallow for Claude Code, Codex, or Cursor in one pass
-  audit-cache       Maintain reusable audit base-snapshot caches
+  cache             Maintain reusable audit base-snapshot caches
   baselines         Prune committed baselines to remove resolved findings
   recommend         Recommend a project-tailored config file
   migrate           Migrate a v3 Fallow, knip, jscpd, or stylelint config file
   config            Show the resolved config and loaded config file
-  config-schema     Print the JSON Schema for fallow config files
-  plugin-schema     Print the JSON Schema for external plugin files
   plugin-check      Dry-run external plugins and report what they activate
   rule-pack         Manage declarative rule packs (policy-as-code)
-  rule-pack-schema  Print the JSON Schema for rule pack files
   type-aware        Manage optional TypeScript type-aware analysis
 
 Automation and CI:
@@ -71,7 +67,6 @@ Automation and CI:
   ci-template    Print or vendor CI integration templates
   report         Re-render saved JSON results as GitHub, GitLab, SARIF, or CodeClimate output
   hooks          Install or remove fallow-managed Git and coding-agent hooks
-  setup-hooks    Deprecated: use `agent install` or `hooks install --target agent`
 
 Runtime coverage:
   coverage       Set up or analyze runtime coverage
@@ -80,7 +75,7 @@ Runtime coverage:
   telemetry      Manage opt-in product telemetry
 
 Reference:
-  schema         Dump the CLI interface as machine-readable JSON
+  schema         Print CLI capabilities or the config, plugin or rule pack schema
   feedback       Report a Fallow problem as a GitHub issue
   help           Print this message or the help of a command"
     };
@@ -144,11 +139,10 @@ pub struct Cli {
     #[arg(hide_short_help = true, long, global = true, help_heading = "Project")]
     pub allow_remote_extends: bool,
 
-    /// Output format (alias: `--output`).
+    /// Output format.
     #[arg(
         short,
         long,
-        visible_alias = "output",
         global = true,
         default_value = "human",
         help_heading = "Output"
@@ -207,20 +201,6 @@ pub struct Cli {
     )]
     pub diff_stdin: bool,
 
-    /// Import change history from a `fallow-churn/v1` JSON file instead of `git log`.
-    /// Enables hotspots, ownership, and refactoring targets in projects without
-    /// Git (such as Arc, Mercurial, or Perforce), resolved relative to `--root`.
-    /// Affects `health --hotspots`, `--ownership`, and `--targets` only; `audit`,
-    /// `impact`, and `--changed-since` still require Git.
-    #[arg(
-        hide_short_help = true,
-        long = "churn-file",
-        value_name = "PATH",
-        global = true,
-        help_heading = "Project"
-    )]
-    pub churn_file: Option<PathBuf>,
-
     /// Skip source files larger than this size in megabytes (default: 5). Pass
     /// `0` for no limit.
     ///
@@ -240,8 +220,7 @@ pub struct Cli {
     /// Compare findings against a saved baseline file. Supported by bare
     /// `fallow`, `dead-code`, `architecture`, `dupes`, and `health`; other
     /// subcommands reject it. In bare combined mode, this applies to dead-code
-    /// findings only; use `--health-baseline` and `--dupes-baseline` for the
-    /// other analyses.
+    /// findings only. Set `baselines.health` and `baselines.dupes` for the other analyses.
     #[arg(
         hide_short_help = true,
         long,
@@ -578,196 +557,17 @@ pub struct Cli {
 
     /// Run only the specified analyses in bare combined mode (comma-separated).
     ///
-    /// Values: `dead-code` (alias `check`), `dupes`, `health`, `architecture`.
+    /// Values: `dead-code`, `dupes`, `health`, `architecture`.
     /// Use `--only architecture` for cycles, boundaries and policy rules.
     #[arg(long, value_delimiter = ',', help_heading = "Scope")]
     pub only: Vec<AnalysisKind>,
 
     /// Skip the specified analyses in bare combined mode (comma-separated).
     ///
-    /// Values: `dead-code` (alias `check`), `dupes`, `health`, `architecture`.
+    /// Values: `dead-code`, `dupes`, `health`, `architecture`.
     /// Use `--skip architecture` to omit cycles, boundaries and policy rules.
     #[arg(long, value_delimiter = ',', help_heading = "Scope")]
     pub skip: Vec<AnalysisKind>,
-
-    /// Override duplication detection mode in combined mode.
-    #[arg(
-        hide_short_help = true,
-        long = "dupes-mode",
-        global = true,
-        help_heading = "Duplication"
-    )]
-    pub dupes_mode: Option<DupesMode>,
-
-    /// Enable function-scoped near-miss clone detection in combined mode.
-    #[arg(
-        hide_short_help = true,
-        long = "dupes-near",
-        global = true,
-        help_heading = "Duplication"
-    )]
-    pub dupes_near: bool,
-
-    /// Override duplication threshold percentage in combined mode.
-    #[arg(
-        hide_short_help = true,
-        long = "dupes-threshold",
-        global = true,
-        help_heading = "Duplication"
-    )]
-    pub dupes_threshold: Option<f64>,
-
-    /// Override the minimum token count for a clone group in combined mode.
-    #[arg(
-        hide_short_help = true,
-        long = "dupes-min-tokens",
-        global = true,
-        help_heading = "Duplication"
-    )]
-    pub dupes_min_tokens: Option<usize>,
-
-    /// Override the minimum line count for a clone group in combined mode.
-    #[arg(
-        hide_short_help = true,
-        long = "dupes-min-lines",
-        global = true,
-        help_heading = "Duplication"
-    )]
-    pub dupes_min_lines: Option<usize>,
-
-    /// Override the minimum number of instances for a clone group in combined mode (must be >= 2).
-    #[arg(hide_short_help = true, long = "dupes-min-occurrences", global = true, value_parser = parse_min_occurrences, help_heading = "Duplication")]
-    pub dupes_min_occurrences: Option<usize>,
-
-    /// Report only the clone groups with instances in two or more directories in combined mode.
-    #[arg(
-        hide_short_help = true,
-        long = "dupes-skip-local",
-        global = true,
-        help_heading = "Duplication"
-    )]
-    pub dupes_skip_local: bool,
-
-    /// Enable cross-language duplicate detection in combined mode.
-    #[arg(
-        hide_short_help = true,
-        long = "dupes-cross-language",
-        global = true,
-        help_heading = "Duplication"
-    )]
-    pub dupes_cross_language: bool,
-
-    /// Exclude imports, re-exports and top-level static `require` bindings
-    /// from duplicate detection in combined mode (default). Pass `--dupes-no-ignore-imports` to include them.
-    #[arg(
-        hide_short_help = true,
-        long = "dupes-ignore-imports",
-        global = true,
-        help_heading = "Duplication"
-    )]
-    pub dupes_ignore_imports: bool,
-
-    /// Include imports, re-exports and top-level static `require` bindings
-    /// in duplicate detection in combined mode, overriding the default exclusion.
-    #[arg(
-        hide_short_help = true,
-        long = "dupes-no-ignore-imports",
-        global = true,
-        conflicts_with = "dupes_ignore_imports",
-        help_heading = "Duplication"
-    )]
-    pub dupes_no_ignore_imports: bool,
-
-    /// Exclude symlinked clone instances in combined mode.
-    #[arg(
-        hide_short_help = true,
-        long = "dupes-ignore-symlinks",
-        global = true,
-        help_heading = "Duplication"
-    )]
-    pub dupes_ignore_symlinks: bool,
-
-    /// Include symlinked clone instances in combined mode, overriding
-    /// `duplicates.ignoreSymlinks: true` in the config file.
-    #[arg(
-        hide_short_help = true,
-        long = "dupes-no-ignore-symlinks",
-        global = true,
-        conflicts_with = "dupes_ignore_symlinks",
-        help_heading = "Duplication"
-    )]
-    pub dupes_no_ignore_symlinks: bool,
-
-    /// Compute the health score in combined mode.
-    #[arg(hide_short_help = true, long, help_heading = "Health")]
-    pub score: bool,
-
-    /// Compare current health metrics against the most recent saved snapshot.
-    ///
-    /// Implies `--score`. Snapshots are in `.fallow/snapshots/`. Without a
-    /// snapshot, fallow prints a note to stderr and the run continues.
-    #[arg(hide_short_help = true, long, help_heading = "Health")]
-    pub trend: bool,
-
-    /// Compare current health metrics against a specific snapshot file in
-    /// combined mode. Implies `--trend` and `--score`.
-    #[arg(
-        hide_short_help = true,
-        long,
-        value_name = "PATH",
-        help_heading = "Health"
-    )]
-    pub trend_from: Option<PathBuf>,
-
-    /// Save a health snapshot for trend tracking in combined mode. Omit `PATH`
-    /// to write under `.fallow/snapshots/`, or pass a path inside the project
-    /// root, its Git work tree, the CI workspace, or a temp directory.
-    #[expect(
-        clippy::option_option,
-        reason = "clap pattern: None=not passed, Some(None)=default path, Some(Some(path))=custom path"
-    )]
-    #[arg(hide_short_help = true, long, value_name = "PATH", num_args = 0..=1, default_missing_value = "", help_heading = "Health")]
-    pub save_snapshot: Option<Option<String>>,
-
-    /// Path to Istanbul or raw V8 coverage data for measured CRAP scores in
-    /// combined mode. Also settable via `FALLOW_COVERAGE` or `health.coverage`.
-    #[arg(
-        hide_short_help = true,
-        long,
-        value_name = "PATH",
-        help_heading = "Health"
-    )]
-    pub coverage: Option<PathBuf>,
-
-    /// Absolute path prefix to strip from coverage file paths in combined mode.
-    /// Also settable via `FALLOW_COVERAGE_ROOT` or `health.coverageRoot`.
-    #[arg(
-        hide_short_help = true,
-        long = "coverage-root",
-        value_name = "PATH",
-        help_heading = "Health"
-    )]
-    pub coverage_root: Option<PathBuf>,
-
-    /// Compare clone groups against a saved baseline in combined mode (created
-    /// by `fallow dupes --save-baseline`).
-    #[arg(
-        hide_short_help = true,
-        long = "dupes-baseline",
-        value_name = "PATH",
-        help_heading = "Baselines"
-    )]
-    pub dupes_baseline: Option<PathBuf>,
-
-    /// Compare health findings against a saved baseline in combined mode
-    /// (created by `fallow health --save-baseline`).
-    #[arg(
-        hide_short_help = true,
-        long = "health-baseline",
-        value_name = "PATH",
-        help_heading = "Baselines"
-    )]
-    pub health_baseline: Option<PathBuf>,
 
     /// Report unused exports in entry points instead of marking them as used.
     #[arg(hide_short_help = true, long, global = true, help_heading = "Scope")]

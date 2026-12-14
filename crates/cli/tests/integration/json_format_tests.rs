@@ -360,19 +360,19 @@ fn schema_commands_use_the_selected_presentation_style() {
     let commands: &[(&str, &[&str], &[&str])] = &[
         ("schema", &["schema"], &["schema", "--pretty"]),
         (
-            "config-schema",
-            &["config-schema"],
-            &["config-schema", "--pretty"],
+            "schema config",
+            &["schema", "config"],
+            &["schema", "config", "--pretty"],
         ),
         (
-            "plugin-schema",
-            &["plugin-schema"],
-            &["plugin-schema", "--pretty"],
+            "schema plugin",
+            &["schema", "plugin"],
+            &["schema", "plugin", "--pretty"],
         ),
         (
-            "rule-pack-schema",
-            &["rule-pack-schema"],
-            &["rule-pack-schema", "--pretty"],
+            "schema rule-pack",
+            &["schema", "rule-pack"],
+            &["schema", "rule-pack", "--pretty"],
         ),
         (
             "rule-pack schema",

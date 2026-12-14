@@ -1,4 +1,4 @@
-//! Stack-trace frame resolution contract for `fallow trace-error`.
+//! Stack-trace frame resolution contract for `fallow trace error`.
 //!
 //! The verb answers one narrow question: for each frame of a runtime stack
 //! trace, which definitions in the analysed project does that frame's
@@ -33,7 +33,7 @@ use serde::Serialize;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub enum ErrorTraceSchemaVersion {
-    /// First release of the `fallow trace-error` shape.
+    /// First release of the `fallow trace error` shape.
     #[serde(rename = "1")]
     V1,
 }
@@ -228,7 +228,7 @@ pub struct ErrorTraceCounts {
 /// Result of resolving a runtime stack trace against the project graph.
 #[derive(Debug, Clone, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[cfg_attr(feature = "schema", schemars(title = "fallow trace-error"))]
+#[cfg_attr(feature = "schema", schemars(title = "fallow trace error"))]
 pub struct ErrorTrace {
     /// Wire-shape version of this payload.
     pub schema_version: ErrorTraceSchemaVersion,

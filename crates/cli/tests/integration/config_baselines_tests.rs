@@ -156,20 +156,22 @@ fn no_baseline_and_a_baseline_flag_conflict() {
 
 #[test]
 fn removed_keys_fail_with_migration_advice() {
-    for config in [
-        r#"{"audit":{"deadCodeBaseline":"missing.json"}}"#,
-        r#"{"audit":{"healthBaseline":null}}"#,
-        r#"{"audit":{"dupesBaseline":"old.json"}}"#,
-        r#"{"regression":{"baseline":{}}}"#,
+    for (config, replacement) in [
+        (
+            r#"{"audit":{"deadCodeBaseline":"missing.json"}}"#,
+            "baselines.deadCode",
+        ),
+        (r#"{"audit":{"healthBaseline":null}}"#, "baselines.health"),
+        (
+            r#"{"audit":{"dupesBaseline":"old.json"}}"#,
+            "baselines.dupes",
+        ),
+        (r#"{"regression":{"baseline":{}}}"#, "--regression-baseline"),
     ] {
         let dir = project(config);
         let output = run(&dir, &["dead-code", "--no-baseline"]);
         assert_eq!(output.code, 2, "{config}: {}", output.stdout);
-        assert!(
-            output.stdout.contains("fallow migrate"),
-            "{}",
-            output.stdout
-        );
+        assert!(output.stdout.contains(replacement), "{}", output.stdout);
     }
 }
 

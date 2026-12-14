@@ -34,7 +34,7 @@ fn migrate_dry_run_outputs_config() {
     let dir = migrate_temp_dir(
         "dryrun",
         "knip.json",
-        r#"{"entry": ["src/index.ts"], "ignore": ["dist/**"]}"#,
+        r#"{"entry": ["src/index.ts"], "ignore": ["dist/**"], "rules":{"files":"warn"}}"#,
     );
     let output = run_fallow_raw(&[
         "migrate",
@@ -52,6 +52,12 @@ fn migrate_dry_run_outputs_config() {
         output.stdout.contains("entry") || output.stdout.contains("$schema"),
         "dry-run should output the migrated config"
     );
+    assert!(
+        output.stdout.contains("\"unused-file\""),
+        "{}",
+        output.stdout
+    );
+    assert!(!output.stdout.contains("\"unused-files\""));
     cleanup(&dir);
 }
 

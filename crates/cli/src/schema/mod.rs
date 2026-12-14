@@ -13,9 +13,7 @@ use std::process::ExitCode;
 
 use clap::{CommandFactory, ValueEnum};
 use environment::ENVIRONMENT_VARIABLES;
-#[cfg(test)]
-use fallow_output::issue_output_contracts;
-use fallow_output::{TsAliasMeta, issue_output_contract_by_code};
+use fallow_output::issue_output_contract_by_code;
 use fallow_types::issue_meta::{ISSUE_KIND_META, issue_is_fixable, issue_meta_by_code};
 use fallow_types::mcp_manifest::{MCP_RESOURCES, MCP_TOOLS, RUNTIME_COVERAGE_LICENSE_NOTE};
 use fallow_types::suppress::IssueKind;
@@ -31,6 +29,14 @@ use crate::explain::{
 pub use cli_reference::SchemaArgs;
 
 pub fn run_schema(args: SchemaArgs, json_style: crate::json_style::JsonStyle) -> ExitCode {
+    use cli_reference::SchemaTarget;
+    if let Some(target) = args.target {
+        return match target {
+            SchemaTarget::Config => crate::init::run_config_schema(json_style),
+            SchemaTarget::Plugin => crate::init::run_plugin_schema(json_style),
+            SchemaTarget::RulePack => crate::init::run_rule_pack_schema(json_style),
+        };
+    }
     let cmd = Cli::command();
     let schema = if args.cli_reference {
         cli_reference::build_cli_reference(&cmd)
@@ -86,6 +92,10 @@ pub fn build_cli_schema(cmd: &clap::Command) -> serde_json::Value {
             "description": sub.get_about().map(std::string::ToString::to_string),
             "flags": flags,
         });
+        let targets: Vec<_> = sub.get_subcommands().map(clap::Command::get_name).collect();
+        if !targets.is_empty() {
+            command["subcommands"] = serde_json::json!(targets);
+        }
         if let Some(deprecated) = deprecations::deprecation_json(sub.get_name(), None) {
             command["deprecated"] = deprecated;
         }
@@ -100,7 +110,7 @@ pub fn build_cli_schema(cmd: &clap::Command) -> serde_json::Value {
         "global_flags": global_flags,
         "commands": commands,
         "default_command": null,
-        "default_behavior": "Runs all analyses (check + dupes + health). Use --only/--skip to select.",
+        "default_behavior": "Runs all analyses (dead-code + dupes + health). Use --only/--skip to select.",
         "issue_types": issue_types_schema(),
         "suppression_comments": {
             "next_line": "// fallow-ignore-next-line [issue-type]",
@@ -119,11 +129,11 @@ pub fn build_cli_schema(cmd: &clap::Command) -> serde_json::Value {
         },
         "related_schemas": {
             "note": "This manifest lists RULES, capabilities, presets, and the taste catalog. To author a config FILE you also need its shape, which is a separate schema.",
-            "config_schema_command": "fallow config-schema",
+            "config_schema_command": "fallow schema config",
             "config_schema_note": "Full JSON Schema of the config file: every top-level key (rules, entry, ignorePatterns, ignoreFindings, workspaces, boundaries, duplicates, health, security, rulePacks, production, cache, ...) and its shape. entry declares entry points; ignorePatterns excludes files from analysis; ignoreFindings hides source-owned dead-code findings after analysis while keeping files in the module graph. fallow also auto-honors package.json exports/main/module for library public APIs.",
-            "rule_pack_schema_command": "fallow rule-pack-schema",
+            "rule_pack_schema_command": "fallow schema rule-pack",
             "rule_pack_schema_note": "JSON Schema for a declarative rule pack referenced from rulePacks.",
-            "plugin_schema_command": "fallow plugin-schema",
+            "plugin_schema_command": "fallow schema plugin",
             "plugin_schema_note": "JSON Schema for a user-authored external plugin (fallow-plugin-*.jsonc). Teach fallow about an unsupported framework declaratively: detection, entryPoints, alwaysUsed, usedExports, usedClassMembers, and manifestEntries (derive entry points from per-package manifest files, including typed [*] traversal and exists predicates).",
             "plugin_check_command": "fallow plugin-check",
             "plugin_check_note": "Read-only dry-run of your external plugins: reports which activated, which manifests each manifestEntries rule matched, what it seeded (with path-exists), and typed warnings (manifests-matched-none, when-excluded-all, field-path-unresolved, entries-empty, manifest-parse-failed, field-values-limit-exceeded, entry-expansion-limit-exceeded, entry-outside-root, seeded-paths-missing). Run it after authoring a fallow-plugin-*.jsonc to verify it before a full analysis.",
@@ -193,7 +203,6 @@ struct IssueTypeMeta {
     summary_docs_anchor: Option<&'static str>,
     sarif_rule_ids: Option<Vec<String>>,
     codeclimate_check_names: Option<Vec<String>>,
-    ts_alias: Option<TsAliasMeta>,
     counts_in_total: bool,
     fixable: bool,
     /// `(suppression token, file_level)` when comment-suppressible. The
@@ -231,7 +240,6 @@ impl IssueTypeMeta {
             if !contract.codeclimate_check_names.is_empty() {
                 meta.codeclimate_check_names = Some(contract.codeclimate_check_names);
             }
-            meta.ts_alias = contract.ts_alias;
             meta.counts_in_total = contract.counts_in_total;
         }
         meta
@@ -358,10 +366,6 @@ fn issue_type_row(
         "summary_docs_anchor": meta.summary_docs_anchor,
         "sarif_rule_ids": meta.sarif_rule_ids,
         "codeclimate_check_names": meta.codeclimate_check_names,
-        "ts_alias": meta.ts_alias.map(|alias| serde_json::json!({
-            "name": alias.name,
-            "parent": alias.parent,
-        })),
         "counts_in_total": meta.counts_in_total,
         "fixable": meta.fixable,
         "suppressible": meta.suppress.is_some(),
@@ -745,7 +749,7 @@ mod tests {
     fn related_schemas_points_at_plugin_authoring() {
         let schema = schema();
         let related = &schema["related_schemas"];
-        assert_eq!(related["plugin_schema_command"], "fallow plugin-schema");
+        assert_eq!(related["plugin_schema_command"], "fallow schema plugin");
         assert_eq!(related["plugin_check_command"], "fallow plugin-check");
         assert!(
             related["plugin_schema_note"].is_string() && related["plugin_check_note"].is_string(),
@@ -1353,7 +1357,6 @@ mod tests {
                 "summary_docs_anchor",
                 "sarif_rule_ids",
                 "codeclimate_check_names",
-                "ts_alias",
                 "suppress_comment",
                 "default_severity",
                 "opt_in",
@@ -1419,11 +1422,6 @@ mod tests {
                 assert!(
                     row["codeclimate_check_names"].is_null(),
                     "non dead-code row {} must not expose dead-code codeclimate_check_names",
-                    row["id"]
-                );
-                assert!(
-                    row["ts_alias"].is_null(),
-                    "non dead-code row {} must not expose a dead-code ts_alias",
                     row["id"]
                 );
                 assert_eq!(
@@ -1534,105 +1532,6 @@ mod tests {
                     );
                 }
             }
-        }
-    }
-
-    #[test]
-    fn dead_code_ts_alias_contract_is_explicit() {
-        let schema = schema();
-        let rows = schema["issue_types"].as_array().unwrap();
-        let aliases: FxHashSet<(String, String, String)> = rows
-            .iter()
-            .filter(|row| in_dead_code_envelope(row))
-            .filter_map(|row| {
-                let alias = row["ts_alias"].as_object()?;
-                Some((
-                    row["id"].as_str().unwrap().to_string(),
-                    alias["name"].as_str().unwrap().to_string(),
-                    alias["parent"].as_str().unwrap().to_string(),
-                ))
-            })
-            .collect();
-        let expected: FxHashSet<(String, String, String)> = issue_output_contracts()
-            .filter_map(|contract| {
-                let alias = contract.ts_alias?;
-                Some((
-                    contract.code.to_string(),
-                    alias.name.to_string(),
-                    alias.parent.to_string(),
-                ))
-            })
-            .collect();
-
-        assert!(aliases.contains(&(
-            "unused-dependency".to_string(),
-            "UnusedDependency".to_string(),
-            "UnusedDependencyFinding".to_string()
-        )));
-        assert!(aliases.contains(&(
-            "unused-dev-dependency".to_string(),
-            "UnusedDependency".to_string(),
-            "UnusedDevDependencyFinding".to_string()
-        )));
-        assert!(aliases.contains(&(
-            "unused-optional-dependency".to_string(),
-            "UnusedDependency".to_string(),
-            "UnusedOptionalDependencyFinding".to_string()
-        )));
-        assert!(aliases.contains(&(
-            "unused-class-member".to_string(),
-            "UnusedMember".to_string(),
-            "UnusedClassMemberFinding".to_string()
-        )));
-        assert!(aliases.contains(&(
-            "unused-enum-member".to_string(),
-            "UnusedMember".to_string(),
-            "UnusedEnumMemberFinding".to_string()
-        )));
-        assert!(aliases.contains(&(
-            "unused-store-member".to_string(),
-            "UnusedMember".to_string(),
-            "UnusedStoreMemberFinding".to_string()
-        )));
-        assert!(aliases.contains(&(
-            "unused-namespace-member".to_string(),
-            "UnusedMember".to_string(),
-            "UnusedNamespaceMemberFinding".to_string()
-        )));
-        assert!(aliases.contains(&(
-            "unused-protected-class-member".to_string(),
-            "UnusedMember".to_string(),
-            "UnusedProtectedClassMemberFinding".to_string()
-        )));
-        assert!(aliases.contains(&(
-            "namespace-escape".to_string(),
-            "NamespaceEscape".to_string(),
-            "NamespaceEscapeFinding".to_string()
-        )));
-        assert!(aliases.contains(&(
-            "test-only-export".to_string(),
-            "TestOnlyExport".to_string(),
-            "TestOnlyExportFinding".to_string()
-        )));
-        assert!(aliases.contains(&(
-            "low-signal-test".to_string(),
-            "LowSignalTest".to_string(),
-            "LowSignalTestFinding".to_string()
-        )));
-        assert_eq!(
-            expected, aliases,
-            "schema ts_alias rows must exactly mirror fallow-output contracts"
-        );
-
-        for (_, name, parent) in aliases {
-            assert!(
-                name.chars().next().is_some_and(char::is_uppercase),
-                "TS alias name must be PascalCase: {name}"
-            );
-            assert!(
-                parent.ends_with("Finding"),
-                "TS alias parent must target a finding wrapper: {parent}"
-            );
         }
     }
 
@@ -1928,7 +1827,7 @@ mod tests {
     }
 
     /// Read-only-evidence contract (R1): no matrix command may name a mutating
-    /// command (`fix`/`init`/`hooks`/`migrate`/`setup-hooks`/`watch`), mirroring
+    /// command (`fix`/`init`/`hooks`/`migrate`/`watch`), mirroring
     /// the `next_steps[]` exclusion in `report/suggestions.rs`.
     #[test]
     fn task_matrix_excludes_mutating_commands() {

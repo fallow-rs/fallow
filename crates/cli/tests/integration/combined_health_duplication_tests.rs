@@ -88,6 +88,27 @@ fn health_section(mut envelope: serde_json::Value) -> serde_json::Value {
     health
 }
 
+fn combined_health(root: &Path, score: bool) -> serde_json::Value {
+    let api = fallow_api::run_combined(&fallow_api::CombinedOptions {
+        analysis: fallow_api::AnalysisOptions {
+            root: Some(root.to_path_buf()),
+            no_cache: true,
+            ..fallow_api::AnalysisOptions::default()
+        },
+        health_options: fallow_api::ComplexityOptions {
+            complexity: true,
+            file_scores: true,
+            hotspots: true,
+            targets: true,
+            score,
+            ..fallow_api::ComplexityOptions::default()
+        },
+        ..fallow_api::CombinedOptions::default()
+    })
+    .expect("api combined run");
+    health_section(fallow_api::serialize_combined_programmatic_json(api).expect("serialize"))
+}
+
 #[test]
 fn bare_command_and_api_combined_runner_report_the_same_health() {
     let project = create_project();
@@ -100,42 +121,23 @@ fn bare_command_and_api_combined_runner_report_the_same_health() {
         "json",
         "--quiet",
         "--no-cache",
-        "--score",
     ]);
     let cli_health = health_section(parse_json(&cli));
 
-    let api = fallow_api::run_combined(&fallow_api::CombinedOptions {
-        analysis: fallow_api::AnalysisOptions {
-            root: Some(root.to_path_buf()),
-            no_cache: true,
-            ..fallow_api::AnalysisOptions::default()
-        },
-        // The sections of the bare command with `--score`.
-        health_options: fallow_api::ComplexityOptions {
-            complexity: true,
-            file_scores: true,
-            hotspots: true,
-            targets: true,
-            score: true,
-            ..fallow_api::ComplexityOptions::default()
-        },
-        ..fallow_api::CombinedOptions::default()
-    })
-    .expect("api combined run");
-    let api_health =
-        health_section(fallow_api::serialize_combined_programmatic_json(api).expect("serialize"));
-
-    let duplication = &cli_health["vital_signs"]["duplication_pct"];
-    assert!(
-        duplication.as_f64().is_some_and(|pct| pct > 0.0),
-        "the fixture must have duplication, got {duplication}"
-    );
+    let api_health = combined_health(root, false);
     assert_eq!(
         serde_json::to_string_pretty(&cli_health).unwrap(),
         serde_json::to_string_pretty(&api_health).unwrap(),
         "bare fallow and the API combined runner must report the same health"
     );
 
+    // Only the API can request a score for a combined run.
+    let scored = combined_health(root, true);
+    let duplication = &scored["vital_signs"]["duplication_pct"];
+    assert!(
+        duplication.as_f64().is_some_and(|pct| pct > 0.0),
+        "the fixture must have duplication, got {duplication}"
+    );
     // Standalone `fallow health` runs its own duplicate detection. The shared
     // report must give the same duplication penalty and score.
     let standalone = parse_json(&run_fallow_raw(&[
@@ -150,19 +152,19 @@ fn bare_command_and_api_combined_runner_report_the_same_health() {
     ]));
     for field in ["/score", "/penalties/duplication"] {
         assert_eq!(
-            cli_health["health_score"].pointer(field),
+            scored["health_score"].pointer(field),
             standalone["health_score"].pointer(field),
-            "health_score{field} of bare fallow must match standalone fallow health"
+            "health_score{field} of the combined API must match standalone fallow health"
         );
     }
 }
 
 /// Three files share one clone and `duplicates.minOccurrences` is 3. The
 /// `health.ignore` config removes one of the three from the health scope. The
-/// duplication of bare `fallow` over that scope must match the detection of
+/// duplication of the combined API over that scope must match the detection of
 /// standalone `fallow health` over the same files.
 #[test]
-fn bare_command_scoped_health_matches_standalone_duplication() {
+fn combined_api_scoped_health_matches_standalone_duplication() {
     let dir = tempdir().unwrap();
     let root = dir.path();
     write_file(
@@ -190,9 +192,7 @@ fn bare_command_scoped_health_matches_standalone_duplication() {
         "--no-cache",
     ];
 
-    let mut combined_args = common.to_vec();
-    combined_args.push("--score");
-    let combined = health_section(parse_json(&run_fallow_raw(&combined_args)));
+    let combined = combined_health(root, true);
     // The default sections of standalone `fallow health` carry the vital
     // signs, which `--score` alone leaves out.
     let mut standalone_args = vec!["health"];
@@ -206,7 +206,7 @@ fn bare_command_scoped_health_matches_standalone_duplication() {
     );
     assert_eq!(
         combined["vital_signs"]["duplication_pct"], *duplication,
-        "bare fallow must measure the scoped duplication like standalone fallow health"
+        "the combined API must measure the scoped duplication like standalone fallow health"
     );
     assert_eq!(
         combined["vital_signs"]["counts"]["duplicated_lines"],

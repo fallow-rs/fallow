@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 use fallow_types::envelope::{Meta, MetaMetric, MetaRule};
-pub use fallow_types::issue_meta::{CODECLIMATE_RESULT_CODES, TsAliasMeta};
+pub use fallow_types::issue_meta::CODECLIMATE_RESULT_CODES;
 use fallow_types::issue_meta::{
     IssueResultMeta, issue_meta_by_code, issue_result_meta_by_code, result_issue_metas,
 };
@@ -45,8 +45,6 @@ pub struct IssueOutputContract {
     pub sarif_rule_ids: Vec<String>,
     /// CodeClimate check names used by the CodeClimate formatter.
     pub codeclimate_check_names: Vec<String>,
-    /// Published TypeScript alias policy for backwards-compatible bare names.
-    pub ts_alias: Option<TsAliasMeta>,
 }
 
 impl IssueOutputContract {
@@ -69,7 +67,6 @@ impl IssueOutputContract {
             meta_docs_path: meta.meta_docs_path,
             sarif_rule_ids: issue.sarif_rule_ids(),
             codeclimate_check_names: issue.codeclimate_check_names(),
-            ts_alias: issue.ts_alias(),
         }
     }
 }
@@ -431,62 +428,5 @@ mod tests {
             let expected = format!("fallow/{code}");
             assert_eq!(contract.codeclimate_check_names, vec![expected]);
         }
-    }
-
-    #[test]
-    fn ts_alias_policy_is_explicit() {
-        let aliases: BTreeSet<(&str, &str)> = issue_output_contracts()
-            .filter_map(|contract| contract.ts_alias.map(|alias| (alias.name, alias.parent)))
-            .collect();
-
-        assert_eq!(
-            BTreeSet::from([
-                ("BoundaryViolation", "BoundaryViolationFinding"),
-                ("CircularDependency", "CircularDependencyFinding"),
-                ("DeprecatedExportInUse", "DeprecatedExportInUseFinding"),
-                (
-                    "DevDependencyInProduction",
-                    "DevDependencyInProductionFinding",
-                ),
-                ("DuplicateExport", "DuplicateExportFinding"),
-                ("DuplicateExportAlias", "DuplicateExportAliasFinding"),
-                ("EmptyCatalogGroup", "EmptyCatalogGroupFinding"),
-                (
-                    "MisconfiguredDependencyOverride",
-                    "MisconfiguredDependencyOverrideFinding",
-                ),
-                ("PackageCycle", "PackageCycleFinding"),
-                ("PrivateTypeLeak", "PrivateTypeLeakFinding"),
-                ("ReExportCycle", "ReExportCycleFinding"),
-                ("TestOnlyDependency", "TestOnlyDependencyFinding"),
-                ("TypeOnlyDependency", "TypeOnlyDependencyFinding"),
-                ("UnlistedDependency", "UnlistedDependencyFinding"),
-                ("UnlistedBinary", "UnlistedBinaryFinding"),
-                (
-                    "UnresolvedCatalogReference",
-                    "UnresolvedCatalogReferenceFinding",
-                ),
-                ("UnresolvedImport", "UnresolvedImportFinding"),
-                ("UnusedCatalogEntry", "UnusedCatalogEntryFinding"),
-                ("UnusedDependency", "UnusedDependencyFinding"),
-                ("UnusedDependency", "UnusedDevDependencyFinding"),
-                ("UnusedDependency", "UnusedOptionalDependencyFinding"),
-                (
-                    "UnusedDependencyOverride",
-                    "UnusedDependencyOverrideFinding",
-                ),
-                ("UnusedExport", "UnusedExportFinding"),
-                ("UnusedFile", "UnusedFileFinding"),
-                ("NamespaceEscape", "NamespaceEscapeFinding"),
-                ("TestOnlyExport", "TestOnlyExportFinding"),
-                ("LowSignalTest", "LowSignalTestFinding"),
-                ("UnusedMember", "UnusedClassMemberFinding"),
-                ("UnusedMember", "UnusedEnumMemberFinding"),
-                ("UnusedMember", "UnusedNamespaceMemberFinding"),
-                ("UnusedMember", "UnusedProtectedClassMemberFinding"),
-                ("UnusedMember", "UnusedStoreMemberFinding"),
-            ]),
-            aliases
-        );
     }
 }

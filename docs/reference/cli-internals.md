@@ -1510,15 +1510,16 @@ directory has no parse cache yet.
 
 ## Audit cache maintenance
 
-`fallow audit-cache` maintains the reusable base-snapshot caches
+`fallow cache` maintains the reusable base-snapshot caches
 (`$TMPDIR/fallow-audit-snapshots-<euid>/fallow-audit-base-cache-*` on Unix,
 `$TMPDIR/fallow-audit-base-cache-*` on Windows) that `fallow audit` builds
 and garbage-collects. Two subcommands with distinct semantics:
 
-- `audit-cache remove`: delete every cache owned by an explicit `--root`,
+- `cache status` reports how many snapshots belong to the root.
+- `cache clear`: delete every cache owned by an explicit `--root`,
   warm or not. Requires `--root` and `--yes` (non-interactive), exits 2 on
   incomplete removal because it promises completeness.
-- `audit-cache prune`: apply the same GC policy every audit run applies
+- `cache prune`: apply the same GC policy every audit run applies
   silently (orphaned-sidecar cleanup, age-based reclaim, cross-repo reclaim
   of abandoned entries, per-repository size cap), report every considered entry with sizes, and exit
   0 whenever the command ran, including lock-contention skips and per-entry
@@ -1749,7 +1750,7 @@ the file, or the command line fails. A command that does not read
 `--churn-file`, `--type-aware-project`, `--config` or `--diff-file` rejects
 it with "`fallow <command>` does not read `<option>`". Two exceptions are on
 purpose: a command that reads no project accepts `--root`, because a caller
-can pass it to each command, and `audit-cache` ignores `--config`, so a config
+can pass it to each command, and `cache` ignores `--config`, so a config
 that does not load cannot block the cleanup. With `--type-aware` on the
 command line, a `--type-aware-project` path that does not exist fails at
 startup, also when no command reads the project. A command that reads

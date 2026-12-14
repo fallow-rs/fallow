@@ -142,7 +142,7 @@ fn combined_json_explain_includes_sectioned_meta() {
 
 #[test]
 fn human_explain_adds_inline_descriptions_for_analysis_commands() {
-    let check = run_fallow("check", "basic-project", &["--quiet", "--explain"]);
+    let check = run_fallow("dead-code", "basic-project", &["--quiet", "--explain"]);
     assert!(
         check
             .stdout
@@ -391,7 +391,7 @@ fn baseline_filters_known_issues() {
     let baseline_path = project.path().join("baseline.json");
 
     let saved = run_fallow_in_root(
-        "check",
+        "dead-code",
         project.path(),
         &[
             "--save-baseline",
@@ -408,7 +408,7 @@ fn baseline_filters_known_issues() {
     );
 
     let output = run_fallow_in_root(
-        "check",
+        "dead-code",
         project.path(),
         &[
             "--baseline",
@@ -532,7 +532,7 @@ fn malformed_root_package_json_exits_2_across_commands() {
     std::fs::write(root.join("src").join("index.ts"), "export const a = 1;\n")
         .expect("write source");
 
-    for command in ["check", "dupes", "list"] {
+    for command in ["dead-code", "dupes", "list"] {
         let human = run_fallow_in_root(command, root, &["--quiet"]);
         assert_eq!(
             human.code, 2,
@@ -581,7 +581,7 @@ fn malformed_root_deno_config_exits_2_with_structured_envelope() {
     std::fs::write(root.join("src").join("index.ts"), "export const a = 1;\n")
         .expect("write source");
 
-    let human = run_fallow_in_root("check", root, &["--quiet"]);
+    let human = run_fallow_in_root("dead-code", root, &["--quiet"]);
     assert_eq!(
         human.code, 2,
         "check should exit 2 on malformed root deno.json, stderr: {}",
@@ -593,7 +593,7 @@ fn malformed_root_deno_config_exits_2_with_structured_envelope() {
         human.stderr
     );
 
-    let json = run_fallow_in_root("check", root, &["--format", "json", "--quiet"]);
+    let json = run_fallow_in_root("dead-code", root, &["--format", "json", "--quiet"]);
     assert_eq!(json.code, 2, "stderr: {}", json.stderr);
     let parsed: serde_json::Value = serde_json::from_str(&json.stdout).unwrap_or_else(|e| {
         panic!(
@@ -623,7 +623,7 @@ fn config_with_traversal_glob_exits_2() {
     )
     .expect("write config");
 
-    let output = run_fallow_in_root("check", root, &["--quiet"]);
+    let output = run_fallow_in_root("dead-code", root, &["--quiet"]);
     assert_eq!(
         output.code, 2,
         "traversal glob in config should exit 2, stderr: {}",
@@ -647,7 +647,7 @@ fn config_with_invalid_glob_exits_2() {
     )
     .expect("write config");
 
-    let output = run_fallow_in_root("check", root, &["--quiet"]);
+    let output = run_fallow_in_root("dead-code", root, &["--quiet"]);
     assert_eq!(
         output.code, 2,
         "invalid glob syntax in config should exit 2, stderr: {}",
@@ -675,7 +675,7 @@ fn external_plugin_file_traversal_glob_exits_2() {
     )
     .expect("write plugin");
 
-    let output = run_fallow_in_root("check", root, &["--quiet"]);
+    let output = run_fallow_in_root("dead-code", root, &["--quiet"]);
     assert_eq!(
         output.code, 2,
         "external plugin with traversal glob should exit 2, stderr: {}",
@@ -703,7 +703,7 @@ fn fallow_plugin_root_file_traversal_glob_exits_2() {
     )
     .expect("write plugin");
 
-    let output = run_fallow_in_root("check", root, &["--quiet"]);
+    let output = run_fallow_in_root("dead-code", root, &["--quiet"]);
     assert_eq!(
         output.code, 2,
         "fallow-plugin-* root file with traversal glob should exit 2, stderr: {}",
@@ -719,7 +719,7 @@ fn fallow_plugin_root_file_traversal_glob_exits_2() {
 #[test]
 fn no_package_json_returns_empty_results() {
     let output = run_fallow(
-        "check",
+        "dead-code",
         "error-no-package-json",
         &["--format", "json", "--quiet"],
     );
@@ -818,7 +818,7 @@ fn config_with_unknown_boundary_zone_reference_exits_2() {
     )
     .expect("write config");
 
-    let output = run_fallow_in_root("check", root, &["--quiet"]);
+    let output = run_fallow_in_root("dead-code", root, &["--quiet"]);
     assert_eq!(
         output.code, 2,
         "unknown boundary zone reference should exit 2, stderr: {}",
@@ -858,7 +858,7 @@ fn config_with_redundant_boundary_root_prefix_exits_2() {
     )
     .expect("write config");
 
-    let output = run_fallow_in_root("check", root, &["--quiet"]);
+    let output = run_fallow_in_root("dead-code", root, &["--quiet"]);
     assert_eq!(
         output.code, 2,
         "redundant root prefix should exit 2, stderr: {}",
@@ -895,7 +895,7 @@ fn config_with_invalid_rule_pack_exits_2() {
     )
     .expect("write config");
 
-    let output = run_fallow_in_root("check", root, &["--quiet"]);
+    let output = run_fallow_in_root("dead-code", root, &["--quiet"]);
     assert_eq!(
         output.code, 2,
         "an invalid or missing rule pack must fail the run instead of silently \
@@ -1013,7 +1013,7 @@ fn regression_baseline_schema_mismatch_json_format_emits_structured_error_envelo
     .expect("write baseline");
 
     let output = run_fallow_in_root(
-        "check",
+        "dead-code",
         root,
         &[
             "--regression-baseline",
@@ -1073,7 +1073,7 @@ fn subcommands_without_a_baseline_reject_global_baseline_flags() {
         &["guard", "src/index.ts"],
         &["explain", "unused-exports"],
         &["config"],
-        &["config-schema"],
+        &["schema", "config"],
         &["schema"],
         &["report", "--from", "saved.json"],
         &["decision-surface"],

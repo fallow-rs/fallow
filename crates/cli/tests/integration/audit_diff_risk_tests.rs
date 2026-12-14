@@ -569,7 +569,7 @@ fn review_brief_names_a_reasonless_security_suppression() {
     commit_all(dir, "head");
 
     let output = run_fallow_raw(&[
-        "review",
+        "audit",
         "--root",
         dir.to_str().unwrap(),
         "--base",

@@ -230,9 +230,9 @@ fn rules_deserialize_singular_aliases_for_every_plural_rule() {
 fn severity_from_str() {
     assert_eq!("error".parse::<Severity>().unwrap(), Severity::Error);
     assert_eq!("warn".parse::<Severity>().unwrap(), Severity::Warn);
-    assert_eq!("warning".parse::<Severity>().unwrap(), Severity::Warn);
+    assert!("warning".parse::<Severity>().unwrap_err().contains("warn"));
     assert_eq!("off".parse::<Severity>().unwrap(), Severity::Off);
-    assert_eq!("none".parse::<Severity>().unwrap(), Severity::Off);
+    assert!("none".parse::<Severity>().unwrap_err().contains("off"));
     assert!("invalid".parse::<Severity>().is_err());
 }
 

@@ -436,7 +436,7 @@ fn mask_summary_elapsed(body: &str) -> String {
 fn saved_reports_preserve_native_health_duplication_and_combined_output() {
     assert_saved_report_parity(
         &workspace_fixture("tests/fixtures/basic-project"),
-        Some("check"),
+        Some("dead-code"),
     );
     assert_saved_report_parity(
         &workspace_fixture("tests/fixtures/complexity-project"),
@@ -469,7 +469,7 @@ fn saved_reports_preserve_native_health_duplication_and_combined_output() {
     );
     assert_saved_report_parity_with_args(
         &workspace_fixture("tests/fixtures/basic-project"),
-        Some("check"),
+        Some("dead-code"),
         &["--group-by", "directory"],
     );
 }
@@ -520,16 +520,8 @@ fn every_report_from_command_has_a_parity_case() {
     for (command, test) in PARITY_CASES {
         let body = test_body(source, test)
             .unwrap_or_else(|| panic!("{command}: parity test `{test}` does not exist"));
-        // `check` is the hidden alias of `dead-code` that the older cases use.
-        let selectors: &[&str] = if *command == "dead-code" {
-            &["dead-code", "check"]
-        } else {
-            &[command]
-        };
         assert!(
-            selectors
-                .iter()
-                .any(|selector| body.contains(&format!("Some(\"{selector}\")"))),
+            body.contains(&format!("Some(\"{command}\")")),
             "{command}: parity test `{test}` does not run `fallow {command}`"
         );
     }
@@ -652,7 +644,7 @@ fn saved_architecture_reports_match_direct_rendering() {
 /// fails.
 fn assert_live_github_native_states_the_gate(root: &Path, extra: &[&str]) {
     for format in ["github-summary", "github-annotations"] {
-        let direct = run(root, &analysis_args(Some("check"), root, format, extra));
+        let direct = run(root, &analysis_args(Some("dead-code"), root, format, extra));
         assert!(matches!(direct.status.code(), Some(0 | 1)), "{format}");
         let rendered = String::from_utf8_lossy(&direct.stdout);
         assert!(
@@ -690,7 +682,7 @@ fn saved_stale_baseline_surfaces_match_direct_rendering() {
     let saved = run(
         root,
         &analysis_args(
-            Some("check"),
+            Some("dead-code"),
             root,
             "json",
             &["--save-baseline", baseline.to_str().expect("utf8")],
@@ -712,7 +704,7 @@ fn saved_stale_baseline_surfaces_match_direct_rendering() {
         baseline.to_str().expect("utf8"),
         "--fail-on-stale-baseline",
     ];
-    assert_saved_report_parity_with_args(root, Some("check"), &baseline_args);
+    assert_saved_report_parity_with_args(root, Some("dead-code"), &baseline_args);
 
     assert_live_github_native_states_the_gate(root, &baseline_args);
 
@@ -722,7 +714,7 @@ fn saved_stale_baseline_surfaces_match_direct_rendering() {
     // puts a row in it.
     let json = run(
         root,
-        &analysis_args(Some("check"), root, "json", &baseline_args),
+        &analysis_args(Some("dead-code"), root, "json", &baseline_args),
     );
     assert!(matches!(json.status.code(), Some(0 | 1)));
     let saved_path = root.join("results.json");
@@ -732,7 +724,7 @@ fn saved_stale_baseline_surfaces_match_direct_rendering() {
 
     let direct = run_with_env(
         root,
-        &analysis_args(Some("check"), root, "pr-comment-github", &baseline_args),
+        &analysis_args(Some("dead-code"), root, "pr-comment-github", &baseline_args),
         &[(
             "FALLOW_PR_DECISION_FILE",
             direct_decision.to_str().expect("utf8"),
@@ -800,7 +792,7 @@ fn saved_owner_grouped_dead_code_matches_direct_rendering() {
         .expect("write unused source");
     }
 
-    assert_saved_report_parity_with_args(root, Some("check"), &["--group-by", "owner"]);
+    assert_saved_report_parity_with_args(root, Some("dead-code"), &["--group-by", "owner"]);
 }
 
 /// A clean run with `--group-by` saves an envelope with an empty `groups` list.
@@ -839,8 +831,10 @@ fn saved_empty_grouped_dead_code_renders_zero_findings() {
 fn saved_gitlab_surfaces_match_direct_type_aware_findings() {
     let root = workspace_fixture("tests/fixtures/type-aware-unused-export-refinement");
     let extra = ["--type-aware", "--unused-exports", "--unused-types"];
-    let json =
-        run_with_type_aware_sidecar(&root, &analysis_args(Some("check"), &root, "json", &extra));
+    let json = run_with_type_aware_sidecar(
+        &root,
+        &analysis_args(Some("dead-code"), &root, "json", &extra),
+    );
     assert!(matches!(json.status.code(), Some(0 | 1)));
     let saved_dir = tempfile::tempdir().expect("saved type-aware directory");
     let saved_path = saved_dir.path().join("results.json");
@@ -849,7 +843,7 @@ fn saved_gitlab_surfaces_match_direct_type_aware_findings() {
     for format in ["pr-comment-gitlab", "review-gitlab"] {
         let direct = run_with_type_aware_sidecar(
             &root,
-            &analysis_args(Some("check"), &root, format, &extra),
+            &analysis_args(Some("dead-code"), &root, format, &extra),
         );
         assert!(matches!(direct.status.code(), Some(0 | 1)), "{format}");
         let saved = run(
@@ -876,7 +870,7 @@ fn saved_gitlab_surfaces_match_direct_type_aware_findings() {
 #[test]
 fn saved_dead_code_comment_preserves_direct_decision_sidecar() {
     let root = workspace_fixture("tests/fixtures/basic-project");
-    let json = run(&root, &analysis_args(Some("check"), &root, "json", &[]));
+    let json = run(&root, &analysis_args(Some("dead-code"), &root, "json", &[]));
     assert!(matches!(json.status.code(), Some(0 | 1)));
     let saved_dir = tempfile::tempdir().expect("saved sidecar directory");
     let saved_path = saved_dir.path().join("results.json");
@@ -886,7 +880,7 @@ fn saved_dead_code_comment_preserves_direct_decision_sidecar() {
 
     let direct = run_with_env(
         &root,
-        &analysis_args(Some("check"), &root, "pr-comment-gitlab", &[]),
+        &analysis_args(Some("dead-code"), &root, "pr-comment-gitlab", &[]),
         &[(
             "FALLOW_PR_DECISION_FILE",
             direct_decision.to_str().expect("utf8"),
@@ -1031,7 +1025,7 @@ fn live_check_pr_comment_titles_by_content_and_carries_the_verdict() {
     let rendered = run(
         &root,
         &[
-            "check".to_string(),
+            "dead-code".to_string(),
             "--root".to_string(),
             root.display().to_string(),
             "--quiet".to_string(),
@@ -1726,8 +1720,8 @@ fn saved_type_aware_markdown_matches_or_is_refused() {
     let saved_dir = tempfile::tempdir().expect("saved type-aware tempdir");
     for (label, command, extra) in [
         (
-            "check",
-            Some("check"),
+            "dead-code",
+            Some("dead-code"),
             &["--type-aware", "--unused-exports", "--unused-types"][..],
         ),
         ("health", Some("health"), &["--type-aware"][..]),

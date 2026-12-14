@@ -196,9 +196,6 @@ fn resolve_command_output(cli: &Cli, selected: OutputFormat) -> OutputFormat {
     match cli.command.as_ref() {
         Some(
             Command::Schema(_)
-            | Command::ConfigSchema
-            | Command::PluginSchema
-            | Command::RulePackSchema
             | Command::Ci { .. }
             | Command::RulePack {
                 subcommand: RulePackCli::Schema,
@@ -223,9 +220,6 @@ pub fn command_payload_is_json(cli: &Cli, selected: OutputFormat) -> bool {
     match cli.command.as_ref() {
         Some(
             Command::Schema(_)
-            | Command::ConfigSchema
-            | Command::PluginSchema
-            | Command::RulePackSchema
             | Command::Ci { .. }
             | Command::RulePack {
                 subcommand: RulePackCli::Schema,
@@ -256,7 +250,6 @@ pub fn command_payload_is_json(cli: &Cli, selected: OutputFormat) -> bool {
             | Command::Init { .. }
             | Command::CiTemplate { .. }
             | Command::Migrate { .. }
-            | Command::SetupHooks { .. }
             | Command::Hooks {
                 subcommand: HooksCli::Install { .. } | HooksCli::Uninstall { .. },
             },

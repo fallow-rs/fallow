@@ -69,7 +69,7 @@ pub fn resolve_cache_max_age_with_options(
 
 #[cfg(test)]
 /// [`resolve_cache_max_age_with_options`] with an optional per-invocation
-/// override (`fallow audit-cache prune --max-age-days`) that wins over every
+/// override (`fallow cache prune --max-age-days`) that wins over every
 /// other level, and the winning source reported for display.
 pub fn resolve_cache_max_age_with_source(
     root: &Path,
@@ -89,7 +89,7 @@ pub fn resolve_cache_max_age_with_source(
     .age
 }
 
-/// Per-invocation overrides of the cache limits (`fallow audit-cache prune
+/// Per-invocation overrides of the cache limits (`fallow cache prune
 /// --max-age-days` and `--max-size-mb`). Each one wins over every other level.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct CacheLimitFlags {

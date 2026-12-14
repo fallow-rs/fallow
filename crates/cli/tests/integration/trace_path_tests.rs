@@ -127,9 +127,9 @@ fn exact_paths_win_over_suffix_matches_and_ambiguous_abbreviations_fail() {
     )
     .unwrap();
     let output = run_fallow_in_root(
-        "trace-error",
+        "trace",
         dir.path(),
-        &["stack.txt", "--format", "json"],
+        &["error", "stack.txt", "--format", "json"],
     );
     assert_eq!(output.code, 0, "{}", output.stderr);
     let value = parse_json(&output);

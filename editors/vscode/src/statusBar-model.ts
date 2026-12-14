@@ -538,7 +538,7 @@ export const buildStatusMenuEntries = (model: StatusModel): StatusMenuEntry[] =>
         }
       : {
           label: "$(eye-closed) Hide findings in the editor",
-          description: "CI and fallow check are unaffected",
+          description: "CI and fallow dead-code are unaffected",
           command: "fallow.toggleAllDiagnostics",
         },
   ];

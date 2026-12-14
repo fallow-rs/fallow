@@ -13,10 +13,6 @@ use crate::test_paths::is_test_path;
 pub struct ChurnFetchResult {
     pub result: crate::churn::ChurnResult,
     pub since: crate::churn::SinceDuration,
-    /// Window of [`crate::churn::ChurnResult::commits`], which change
-    /// coupling and change dispersion read. Without `--since` it is wider
-    /// than `since`.
-    pub history: crate::churn::SinceDuration,
     pub cache_hit: bool,
     pub git_log_ms: f64,
 }
@@ -114,7 +110,7 @@ where
         });
     }
 
-    let since = crate::churn::parse_since(options.since.unwrap_or("6m"))?;
+    let since = crate::churn::parse_since(options.since.unwrap_or(DEFAULT_CHURN_WINDOW))?;
     let min_commits = options.min_commits.unwrap_or(3);
     let Some((result, _cache_hit)) =
         analyze(options.root, &since, &options.cache_dir, options.no_cache)
@@ -191,7 +187,6 @@ pub(super) fn fetch_churn_data(
         return Some(ChurnFetchResult {
             result,
             since: imported_since(),
-            history: imported_since(),
             cache_hit: false,
             git_log_ms: t.elapsed().as_secs_f64() * 1000.0,
         });
@@ -213,7 +208,7 @@ pub(super) fn fetch_churn_data(
         return None;
     }
 
-    let since_input = opts.since.unwrap_or(DEFAULT_HOTSPOT_WINDOW);
+    let since_input = opts.since.unwrap_or(DEFAULT_CHURN_WINDOW);
     if let Err(e) = crate::validate::validate_no_control_chars(since_input, "--since") {
         // A malformed `--since` degrades to "no churn, continue" like the
         // missing-git-repo branch above: route the error text to `tracing` and
@@ -234,27 +229,10 @@ pub(super) fn fetch_churn_data(
         }
     };
 
-    // Change coupling and change dispersion need more commits than hotspots,
-    // so without `--since` they read a wider window. The same `git log` pass
-    // feeds both windows.
-    let history = if opts.since.is_some() {
-        since.clone()
-    } else {
-        crate::churn::SinceDuration::relative(
-            DEFAULT_HISTORY_MONTHS,
-            crate::churn::ChurnWindowUnit::Months,
-            format!("{DEFAULT_HISTORY_MONTHS} months"),
-        )
-    };
-
     let t = std::time::Instant::now();
-    let Some((churn_result, cache_hit)) = crate::churn::analyze_churn_cached_with_history(
-        opts.root,
-        &since,
-        &history,
-        cache_dir,
-        opts.no_cache,
-    ) else {
+    let Some((churn_result, cache_hit)) =
+        crate::churn::analyze_churn_cached(opts.root, &since, cache_dir, opts.no_cache)
+    else {
         record_unborn_head(opts);
         return None;
     };
@@ -263,18 +241,12 @@ pub(super) fn fetch_churn_data(
     Some(ChurnFetchResult {
         result: churn_result,
         since,
-        history,
         cache_hit,
         git_log_ms,
     })
 }
 
-/// Hotspot window when `--since` is absent.
-const DEFAULT_HOTSPOT_WINDOW: &str = "6m";
-
-/// Change coupling and change dispersion window, in months, when `--since` is
-/// absent.
-const DEFAULT_HISTORY_MONTHS: u64 = 12;
+const DEFAULT_CHURN_WINDOW: &str = "12m";
 
 /// Record a branch without a commit, where churn has no history to read.
 ///
@@ -737,7 +709,7 @@ mod tests {
         assert_eq!(evidence.file.path, root.join("src/app.ts"));
         assert_eq!(evidence.file.commits, 4);
         assert_eq!(evidence.min_commits, 3);
-        assert_eq!(evidence.since.display, "6 months");
+        assert_eq!(evidence.since.display, "12 months");
     }
 
     #[test]

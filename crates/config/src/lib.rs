@@ -98,7 +98,7 @@ use std::path::{Path, PathBuf};
 /// Basename of the local walkthrough viewed-state ledger inside the cache dir.
 const WALKTHROUGH_STATE_FILE: &str = "walkthrough-state.json";
 
-/// Path to the local `fallow review --walkthrough` viewed-state ledger inside a
+/// Path to the local `fallow audit --walkthrough` viewed-state ledger inside a
 /// resolved cache directory (default `<root>/.fallow`, already gitignored).
 ///
 /// Pure path join, mirroring the `cache.bin` / `graph-cache.bin` / `churn.bin`

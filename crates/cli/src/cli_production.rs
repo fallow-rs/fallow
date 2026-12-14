@@ -135,12 +135,6 @@ impl crate::DispatchContext<'_> {
     fn emit_resolve_error(&self, err: &ResolveError) -> ExitCode {
         let message = match err {
             ResolveError::NothingSelected { command, cause } => {
-                if *command == CommandKind::Combined
-                    && *cause == EmptyCause::Config
-                    && self.cli.dupes_baseline.is_some()
-                {
-                    crate::combined::note_inert_dupes_baseline(self.root, self.output, self.quiet);
-                }
                 nothing_selected_message(*command, *cause)
                     .map_or_else(|| err.message(), str::to_owned)
             }

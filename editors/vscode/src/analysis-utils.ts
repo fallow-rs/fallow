@@ -131,7 +131,9 @@ const pushVersionGatedFlag = (
  * omitted because the resolved CLI is too old, so the caller can tell the user
  * their setting was not applied.
  */
-export const buildAnalysisArgs = (options: AnalysisArgsOptions): BuiltCliArgs => {
+export const buildAnalysisArgs = (
+  options: AnalysisArgsOptions,
+): BuiltCliArgs & { readonly needsDuplicationConfig?: boolean } => {
   const args = ["--format", "json", "--quiet", "--skip", "health"];
   const skipped: SkippedCliCapability[] = [];
 
@@ -156,6 +158,7 @@ export const buildAnalysisArgs = (options: AnalysisArgsOptions): BuiltCliArgs =>
     skipped.push(skippedTypeAware);
   }
 
+  const scopeLength = args.length;
   if (options.dupesMode !== undefined) {
     args.push("--dupes-mode", options.dupesMode);
   }
@@ -222,6 +225,13 @@ export const buildAnalysisArgs = (options: AnalysisArgsOptions): BuiltCliArgs =>
     pushVersionGatedFlag(args, skipped, "--dupes-no-ignore-symlinks", options.cliVersion);
   }
 
+  if (
+    args.length > scopeLength &&
+    options.cliVersion &&
+    compareVersions(options.cliVersion, "4.0.0") >= 0
+  ) {
+    return { args: args.slice(0, scopeLength), skipped, needsDuplicationConfig: true };
+  }
   return { args, skipped };
 };
 

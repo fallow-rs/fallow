@@ -89,11 +89,11 @@ pub const TASK_MATRIX: &[TaskRow] = &[
     },
     TaskRow {
         task: "read a diff before approving it",
-        command: "fallow review --base <ref> --brief",
+        command: "fallow audit --base <ref> --brief",
         note: Some(
             "orientation, never gates: deterministic and always exit 0, unlike the audit row",
         ),
-        probe: &["review", "--base", "main", "--brief"],
+        probe: &["audit", "--base", "main", "--brief"],
     },
     TaskRow {
         task: "prioritize refactoring",
@@ -191,15 +191,8 @@ impl TaskRow {
 
 /// Mutating command tokens the matrix must never reference (R1 read-only
 /// principle). Shared with the CLI schema exclusion test.
-pub const MUTATING_COMMANDS: &[&str] = &[
-    "agent",
-    "fix",
-    "init",
-    "hooks",
-    "migrate",
-    "setup-hooks",
-    "watch",
-];
+pub const MUTATING_COMMANDS: &[&str] =
+    &["agent", "fix", "init", "hooks", "migrate", "cache", "watch"];
 
 #[cfg(test)]
 mod tests {

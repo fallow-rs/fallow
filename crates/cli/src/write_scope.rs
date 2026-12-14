@@ -198,17 +198,20 @@ fn read_inputs(cli: &Cli) -> Vec<(&'static str, &Path)> {
     let mut inputs: Vec<(&'static str, &Path)> = [
         ("--config", cli.config.as_deref()),
         ("--diff-file", cli.diff_file.as_deref()),
-        ("--churn-file", cli.churn_file.as_deref()),
         ("--baseline", cli.baseline.as_deref()),
         ("--regression-baseline", cli.regression_baseline.as_deref()),
-        ("--coverage", cli.coverage.as_deref()),
-        ("--dupes-baseline", cli.dupes_baseline.as_deref()),
-        ("--health-baseline", cli.health_baseline.as_deref()),
         ("--runtime-coverage", runtime_coverage_input(cli)),
     ]
     .into_iter()
     .filter_map(|(flag, path)| Some((flag, path?)))
     .collect();
+    if let Some(Command::Health {
+        churn_file: Some(path),
+        ..
+    }) = &cli.command
+    {
+        inputs.push(("--churn-file", path));
+    }
     if let Some(Command::Report {
         from,
         mutation_report,
@@ -381,10 +384,7 @@ fn save_targets(cli: &Cli, root: &Path) -> Vec<(&'static str, PathBuf, WriteTarg
         Some(Command::Health { save_snapshot, .. }) => save_snapshot.as_ref(),
         _ => None,
     };
-    for snapshot in [cli.save_snapshot.as_ref(), health_snapshot]
-        .into_iter()
-        .flatten()
-    {
+    if let Some(snapshot) = health_snapshot {
         match snapshot.as_deref().filter(|path| !path.is_empty()) {
             Some(path) => targets.push(("--save-snapshot", PathBuf::from(path), WriteTarget::Path)),
             None => targets.push((
