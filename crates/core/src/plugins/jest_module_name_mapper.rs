@@ -1,7 +1,5 @@
 //! Read the `moduleNameMapper` targets of a Jest config.
 
-use std::path::Path;
-
 use super::config_parser;
 
 /// The `moduleNameMapper` targets that Jest loads, split into the files under
@@ -18,12 +16,8 @@ pub(super) struct ModuleNameMapperTargets {
 /// so only the token form names a known file. A file target with a `$1`
 /// capture group names many files. A bare target names a package, and a
 /// capture group after the package name still names that one package.
-pub(super) fn targets(parse_source: &str, parse_path: &Path) -> ModuleNameMapperTargets {
-    let targets = config_parser::extract_config_property_strings(
-        parse_source,
-        parse_path,
-        "moduleNameMapper",
-    );
+pub(super) fn targets(ast: &config_parser::ParsedConfigAst<'_, '_>) -> ModuleNameMapperTargets {
+    let targets = ast.property_strings("moduleNameMapper");
     let mut mapped = ModuleNameMapperTargets {
         files: Vec::new(),
         packages: Vec::new(),
@@ -65,7 +59,11 @@ mod tests {
                 }
             };
         "#;
-        let mut targets = targets(source, Path::new("jest.config.js"));
+        let mut targets =
+            config_parser::with_config_ast(source, std::path::Path::new("jest.config.js"), |ast| {
+                targets(ast)
+            })
+            .unwrap();
         targets.packages.sort();
         assert_eq!(
             targets.packages,

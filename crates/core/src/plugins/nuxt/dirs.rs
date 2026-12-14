@@ -46,11 +46,11 @@ pub(super) fn default_nuxt_src_dir(root: &Path) -> PathBuf {
 }
 
 pub(super) fn extract_nuxt_src_dir(
-    source: &str,
-    config_path: &Path,
+    ast: &config_parser::ParsedConfigAst<'_, '_>,
     root: &Path,
 ) -> Option<PathBuf> {
-    let raw = config_parser::extract_config_path(source, config_path, &["srcDir"])?;
+    let config_path = ast.path;
+    let raw = ast.path(&["srcDir"])?;
     normalize_nuxt_src_dir(&raw, config_path, root)
 }
 
@@ -98,18 +98,17 @@ pub(super) fn add_src_dir_support(result: &mut PluginResult, src_dir: &Path) {
 /// counts.
 pub(super) fn add_nuxt_dir_entries(
     result: &mut PluginResult,
-    source: &str,
-    config_path: &Path,
+    ast: &config_parser::ParsedConfigAst<'_, '_>,
     root: &Path,
     src_dir: &Path,
 ) {
+    let config_path = ast.path;
     let root_dir = config_path
         .parent()
         .and_then(|dir| dir.strip_prefix(root).ok())
         .unwrap_or_else(|| Path::new(""));
     for (key, layout) in NUXT_DIR_KEYS {
-        let Some(raw) = config_parser::extract_config_string(source, config_path, &["dir", key])
-        else {
+        let Some(raw) = ast.string(&["dir", key]) else {
             continue;
         };
         let base = if matches!(layout, NuxtDirLayout::Modules) {

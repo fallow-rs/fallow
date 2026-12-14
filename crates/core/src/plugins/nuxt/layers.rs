@@ -21,14 +21,18 @@ pub(super) fn local_layer_roots(root: &Path) -> Vec<PathBuf> {
             let Some(source) = project_read::read_project_file(root, &config_path) else {
                 continue;
             };
-            let src_dir = extract_nuxt_src_dir(&source, &config_path, root)
-                .unwrap_or_else(|| default_nuxt_src_dir(root));
-            let entries: Vec<String> =
-                config_parser::extract_config_string_array(&source, &config_path, &["extends"])
+            let local = config_parser::with_config_ast(&source, &config_path, |ast| {
+                let src_dir =
+                    extract_nuxt_src_dir(ast, root).unwrap_or_else(|| default_nuxt_src_dir(root));
+                let entries: Vec<String> = ast
+                    .string_array(&["extends"])
                     .into_iter()
                     .filter(|entry| is_local_path(entry))
                     .collect();
-            for layer in local_layer_dirs(&entries, &config_path, root, &src_dir) {
+                local_layer_dirs(&entries, &config_path, root, &src_dir)
+            })
+            .unwrap_or_default();
+            for layer in local {
                 if !layers.contains(&layer) {
                     pending.push(root.join(&layer));
                     layers.push(layer);

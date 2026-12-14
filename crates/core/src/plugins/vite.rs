@@ -99,12 +99,10 @@ fn local_style_candidate(root: &std::path::Path, normalized: &str) -> Option<Str
 /// implementation, so a second credit would exempt a package it never requires.
 fn add_css_implementation_dependency(
     result: &mut PluginResult,
-    source: &str,
-    config_path: &std::path::Path,
+    ast: &config_parser::ParsedConfigAst<'_, '_>,
 ) {
     for selector in CSS_IMPLEMENTATION_SELECTOR_PATHS {
-        let Some(value) = config_parser::extract_config_string(source, config_path, selector)
-        else {
+        let Some(value) = ast.string(selector) else {
             continue;
         };
         if super::credit_config_value(
@@ -121,21 +119,18 @@ fn add_css_implementation_dependency(
 /// `styles.configFile`. No module imports that file, so it is an entry.
 fn add_vuetify_config_file(
     result: &mut PluginResult,
-    source: &str,
-    config_path: &std::path::Path,
+    ast: &config_parser::ParsedConfigAst<'_, '_>,
     root: &std::path::Path,
 ) {
-    let Some(raw) = config_parser::extract_vite_plugin_call_option_path(
-        source,
-        config_path,
-        "vite-plugin-vuetify",
-        &["styles", "configFile"],
-    ) else {
+    let config_path = ast.path;
+    let Some(raw) =
+        ast.vite_plugin_option_path("vite-plugin-vuetify", "default", &["styles", "configFile"])
+    else {
         return;
     };
     // The plugin resolves the file against the Vite root: the `root` option
     // when the config sets it, otherwise the config directory.
-    let base = vite_root(source, config_path, root).map_or_else(
+    let base = vite_root(ast, root).map_or_else(
         || config_path.to_path_buf(),
         |dir| root.join(dir).join("vite.config"),
     );
@@ -147,11 +142,11 @@ fn add_vuetify_config_file(
 /// The root-relative directory that the Vite `root` option names, if the
 /// config sets it.
 pub(super) fn vite_root(
-    source: &str,
-    config_path: &std::path::Path,
+    ast: &config_parser::ParsedConfigAst<'_, '_>,
     root: &std::path::Path,
 ) -> Option<String> {
-    let raw = config_parser::extract_config_path(source, config_path, &["root"])?;
+    let config_path = ast.path;
+    let raw = ast.path(&["root"])?;
     let vite_root = config_parser::normalize_filesystem_config_path(&raw, config_path, root)?;
     Some(vite_root.trim_end_matches('/').to_string())
 }
@@ -170,11 +165,11 @@ const ROOT_ENTRY_PATTERNS: &[&str] = &[
 /// the entries under a root other than that directory.
 fn add_root_entry_patterns(
     result: &mut PluginResult,
-    source: &str,
-    config_path: &std::path::Path,
+    ast: &config_parser::ParsedConfigAst<'_, '_>,
     root: &std::path::Path,
 ) {
-    let Some(vite_root) = vite_root(source, config_path, root) else {
+    let config_path = ast.path;
+    let Some(vite_root) = vite_root(ast, root) else {
         return;
     };
     let vite_root = vite_root.as_str();
@@ -231,9 +226,17 @@ pub(super) fn credit_dependency_lists(
     config_path: &std::path::Path,
     prefix: &[&str],
 ) {
+    config_parser::with_config_ast(source, config_path, |ast| credit_lists(result, ast, prefix));
+}
+
+fn credit_lists(
+    result: &mut PluginResult,
+    ast: &config_parser::ParsedConfigAst<'_, '_>,
+    prefix: &[&str],
+) {
     for keys in DEPENDENCY_LIST_KEYS {
         let path: Vec<&str> = prefix.iter().chain(keys.iter()).copied().collect();
-        for spec in config_parser::extract_config_string_array(source, config_path, &path) {
+        for spec in ast.string_array(&path) {
             let parent = spec.split('>').next().unwrap_or(&spec).trim();
             if !parent.is_empty() {
                 result
@@ -261,105 +264,96 @@ define_plugin!(
         ("vite.config.*.{ts,js,mts,mjs}", CONFIG_EXPORTS)
     ],
     resolve_config(config_path, source, root) {
-        let mut result = PluginResult::default();
+        config_parser::with_config_ast(source, config_path, |ast| resolve_vite(ast, root)).unwrap_or_default()
+    },
+);
 
-        let imports = config_parser::extract_imports(source, config_path);
-        for imp in &imports {
-            let dep = crate::resolve::extract_package_name(imp);
-            result.referenced_dependencies.push(dep);
-        }
-        result.referenced_dependencies.extend(
-            config_parser::extract_vite_plugin_option_dependencies(source, config_path),
-        );
+fn resolve_vite(
+    ast: &config_parser::ParsedConfigAst<'_, '_>,
+    root: &std::path::Path,
+) -> PluginResult {
+    let config_path = ast.path;
+    let mut result = PluginResult::default();
 
-        result.referenced_dependencies.extend(super::react_compiler::extract_dependencies(
-            source,
-            config_path,
-            &[&["plugins"]],
-        ));
+    let imports = ast.imports();
+    for imp in &imports {
+        let dep = crate::resolve::extract_package_name(imp);
+        result.referenced_dependencies.push(dep);
+    }
+    result
+        .referenced_dependencies
+        .extend(ast.vite_plugin_option_dependencies());
 
-        super::module_federation::apply_bundler_plugin_options(
-            &mut result,
-            source,
-            config_path,
-            root,
-            super::module_federation::FederationBase::default(),
-            "vite",
-        );
+    result
+        .referenced_dependencies
+        .extend(super::react_compiler::dependencies(ast, &[&["plugins"]]));
 
-        for (find, replacement) in
-            config_parser::extract_config_path_aliases(source, config_path, &["resolve", "alias"])
+    super::module_federation::apply_bundler_options(
+        &mut result,
+        ast,
+        root,
+        super::module_federation::FederationBase::default(),
+        "vite",
+    );
+
+    for (find, replacement) in ast.path_aliases(&["resolve", "alias"]) {
+        if let Some(normalized) =
+            config_parser::normalize_config_path(&replacement, config_path, root)
         {
-            if let Some(normalized) =
-                config_parser::normalize_config_path(&replacement, config_path, root)
-            {
-                super::alias_replacement::credit_unrouted_replacement(
-                    &mut result,
-                    &find,
-                    &normalized,
-                    config_path,
-                    root,
-                );
-                result.path_aliases.push((find, normalized));
-            }
-        }
-
-        super::test_alias::credit_regex_alias_packages(
-            &mut result,
-            source,
-            config_path,
-            &["resolve", "alias"],
-        );
-        super::test_alias::apply_test_block_aliases(&mut result, source, config_path, root);
-
-        add_root_entry_patterns(&mut result, source, config_path, root);
-
-        add_bundler_inputs(&mut result, source, config_path, root, &[]);
-        add_environment_bundler_inputs(&mut result, source, config_path, root);
-
-        let lib_entry = config_parser::extract_config_string_or_array(
-            source,
-            config_path,
-            &["build", "lib", "entry"],
-        );
-        // Vite resolves `lib.entry` against its root with `path.resolve`, so the
-        // value is a path only and never names a package.
-        result.extend_entry_paths(
-            lib_entry
-                .into_iter()
-                .map(|entry| root_relative_input(entry, config_path, root)),
-        );
-
-        credit_dependency_lists(&mut result, source, config_path, &[]);
-
-        add_css_implementation_dependency(&mut result, source, config_path);
-
-        add_vuetify_config_file(&mut result, source, config_path, root);
-
-        super::paraglide::credit_vite_project(&mut result, source, config_path, root);
-
-        for preprocessor in ["scss", "sass", "less", "stylus"] {
-            let body = config_parser::extract_config_string_or_array(
-                source,
+            super::alias_replacement::credit_unrouted_replacement(
+                &mut result,
+                &find,
+                &normalized,
                 config_path,
-                &["css", "preprocessorOptions", preprocessor, "additionalData"],
+                root,
             );
-            let is_scss_like = matches!(preprocessor, "scss" | "sass");
-            for blob in body {
-                for spec in fallow_extract::css::extract_css_import_sources(&blob, is_scss_like) {
-                    if let Some(dep) = additional_data_package_name(root, &spec) {
-                        result.referenced_dependencies.push(dep);
-                    }
-                    if let Some(pattern) = additional_data_entry_pattern(root, &spec) {
-                        result.push_entry_pattern(pattern);
-                    }
+            result.path_aliases.push((find, normalized));
+        }
+    }
+
+    super::test_alias::credit_regex_alias_packages(&mut result, ast, &["resolve", "alias"]);
+    super::test_alias::apply_test_block_aliases(&mut result, ast, root);
+
+    add_root_entry_patterns(&mut result, ast, root);
+
+    add_bundler_inputs(&mut result, ast, root, &[]);
+    add_environment_bundler_inputs(&mut result, ast, root);
+
+    let lib_entry = ast.string_or_array(&["build", "lib", "entry"]);
+    // Vite resolves `lib.entry` against its root with `path.resolve`, so the
+    // value is a path only and never names a package.
+    result.extend_entry_paths(
+        lib_entry
+            .into_iter()
+            .map(|entry| root_relative_input(entry, config_path, root)),
+    );
+
+    credit_lists(&mut result, ast, &[]);
+
+    add_css_implementation_dependency(&mut result, ast);
+
+    add_vuetify_config_file(&mut result, ast, root);
+
+    super::paraglide::credit_project(&mut result, ast, root);
+
+    for preprocessor in ["scss", "sass", "less", "stylus"] {
+        let body =
+            ast.string_or_array(&["css", "preprocessorOptions", preprocessor, "additionalData"]);
+        let is_scss_like = matches!(preprocessor, "scss" | "sass");
+        for blob in body {
+            for spec in fallow_extract::css::extract_css_import_sources(&blob, is_scss_like) {
+                if let Some(dep) = additional_data_package_name(root, &spec) {
+                    result.referenced_dependencies.push(dep);
+                }
+                if let Some(pattern) = additional_data_entry_pattern(root, &spec) {
+                    result.push_entry_pattern(pattern);
                 }
             }
         }
+    }
 
-        result
-    },
-);
+    result
+}
 
 /// A Vite input value as a project-root-relative path.
 ///
@@ -407,15 +401,15 @@ pub(super) const BUNDLER_OPTIONS_KEYS: &[&str] = &["rollupOptions", "rolldownOpt
 /// Register the bundler `input` entries of the `build` block under `prefix`.
 fn add_bundler_inputs(
     result: &mut PluginResult,
-    source: &str,
-    config_path: &std::path::Path,
+    ast: &config_parser::ParsedConfigAst<'_, '_>,
     root: &std::path::Path,
     prefix: &[&str],
 ) {
+    let config_path = ast.path;
     for options_key in BUNDLER_OPTIONS_KEYS {
         let mut path = prefix.to_vec();
         path.extend(["build", options_key, "input"]);
-        let input = config_parser::extract_config_string_or_array(source, config_path, &path);
+        let input = ast.string_or_array(&path);
         extend_config_relative_input(result, input, config_path, root);
     }
 }
@@ -426,12 +420,11 @@ fn add_bundler_inputs(
 /// `environments.<name>.build`, in addition to the top-level `build`.
 fn add_environment_bundler_inputs(
     result: &mut PluginResult,
-    source: &str,
-    config_path: &std::path::Path,
+    ast: &config_parser::ParsedConfigAst<'_, '_>,
     root: &std::path::Path,
 ) {
-    for name in config_parser::extract_config_object_keys(source, config_path, &["environments"]) {
-        add_bundler_inputs(result, source, config_path, root, &["environments", &name]);
+    for name in ast.object_keys(&["environments"]) {
+        add_bundler_inputs(result, ast, root, &["environments", &name]);
     }
 }
 

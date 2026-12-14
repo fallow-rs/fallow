@@ -3,45 +3,42 @@ use std::path::Path;
 use oxc_ast::ast::{Expression, ObjectExpression, Program};
 
 use super::{
-    PathScope, extract_from_source, get_nested_expression, get_nested_string_from_object,
-    get_nested_string_or_array, is_disabled_expression, read_each_config,
+    PathScope, get_nested_expression, get_nested_string_from_object, get_nested_string_or_array,
+    is_disabled_expression, read_each_config,
 };
 
-/// Visits each config object in `source` with its program scope.
-pub fn visit_config_objects(
-    source: &str,
-    path: &Path,
-    mut visit: impl FnMut(&ObjectExpression<'_>, &Program<'_>) + Send,
-) {
-    let _ = extract_from_source(source, path, move |program| {
-        let _ = read_each_config(program, |obj| {
-            visit(obj, program);
-            Option::<Vec<()>>::None
+impl super::ParsedConfigAst<'_, '_> {
+    /// Visits each config object in this program with its program scope.
+    pub fn visit_config_objects(&self, mut visit: impl FnMut(&ObjectExpression<'_>, &Program<'_>)) {
+        let _ = self.read(move |program| {
+            let _ = read_each_config(program, |obj| {
+                visit(obj, program);
+                Option::<Vec<()>>::None
+            });
+            Some(())
         });
-        Some(())
-    });
-}
+    }
 
-/// Visits each object element of the array at `array_path` across every config
-/// object in `source`, with its program scope.
-pub fn visit_config_array_objects(
-    source: &str,
-    path: &Path,
-    array_path: &[&str],
-    mut visit: impl FnMut(&ObjectExpression<'_>, &Program<'_>) + Send,
-) {
-    visit_config_objects(source, path, move |obj, program| {
-        let Some(Expression::ArrayExpression(arr)) = get_nested_expression(obj, array_path) else {
-            return;
-        };
-        for element in &arr.elements {
-            if let Some(Expression::ObjectExpression(element_obj)) = element.as_expression() {
-                visit(element_obj, program);
+    /// Visits each object element of the array at `array_path` across every config
+    /// object in this program, with its program scope.
+    pub fn visit_config_array_objects(
+        &self,
+        array_path: &[&str],
+        mut visit: impl FnMut(&ObjectExpression<'_>, &Program<'_>),
+    ) {
+        self.visit_config_objects(move |obj, program| {
+            let Some(Expression::ArrayExpression(arr)) = get_nested_expression(obj, array_path)
+            else {
+                return;
+            };
+            for element in &arr.elements {
+                if let Some(Expression::ObjectExpression(element_obj)) = element.as_expression() {
+                    visit(element_obj, program);
+                }
             }
-        }
-    });
+        });
+    }
 }
-
 /// Extract a nested string literal from an object expression.
 #[must_use]
 pub fn object_nested_string(obj: &ObjectExpression<'_>, path: &[&str]) -> Option<String> {
@@ -72,30 +69,43 @@ pub fn extract_config_array_nested_string_or_array(
     array_path: &[&str],
     inner_path: &[&str],
 ) -> Vec<String> {
-    extract_from_source(source, path, |program| {
-        read_each_config(program, |obj| {
-            let array_expr = get_nested_expression(obj, array_path)?;
-            let Expression::ArrayExpression(arr) = array_expr else {
-                return None;
-            };
-            let mut results = Vec::new();
-            for element in &arr.elements {
-                if let Some(Expression::ObjectExpression(element_obj)) = element.as_expression()
-                    && let Some(values) = get_nested_string_or_array(
-                        element_obj,
-                        inner_path,
-                        PathScope::Program(program),
-                    )
-                {
-                    results.extend(values);
-                }
-            }
-            if results.is_empty() {
-                None
-            } else {
-                Some(results)
-            }
-        })
+    super::with_config_ast(source, path, |ast| {
+        ast.array_nested_string_or_array(array_path, inner_path)
     })
     .unwrap_or_default()
+}
+
+impl super::ParsedConfigAst<'_, '_> {
+    pub fn array_nested_string_or_array(
+        &self,
+        array_path: &[&str],
+        inner_path: &[&str],
+    ) -> Vec<String> {
+        self.read(|program| {
+            read_each_config(program, |obj| {
+                let array_expr = get_nested_expression(obj, array_path)?;
+                let Expression::ArrayExpression(arr) = array_expr else {
+                    return None;
+                };
+                let mut results = Vec::new();
+                for element in &arr.elements {
+                    if let Some(Expression::ObjectExpression(element_obj)) = element.as_expression()
+                        && let Some(values) = get_nested_string_or_array(
+                            element_obj,
+                            inner_path,
+                            PathScope::Program(program),
+                        )
+                    {
+                        results.extend(values);
+                    }
+                }
+                if results.is_empty() {
+                    None
+                } else {
+                    Some(results)
+                }
+            })
+        })
+        .unwrap_or_default()
+    }
 }

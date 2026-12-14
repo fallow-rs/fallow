@@ -34,14 +34,13 @@ pub(super) enum TypecheckSwitch {
 /// gives the default include. `enabled: false` selects no file, unless the
 /// flag enables the type tests. An empty include selects no file.
 pub(super) fn typecheck_includes(
-    source: &str,
-    config_path: &Path,
+    ast: &config_parser::ParsedConfigAst<'_, '_>,
     switch: &TypecheckSwitch,
 ) -> Vec<String> {
     // Vitest passes the flag to no test project, and a config with
     // `test.projects` runs only its projects.
     let flag = match switch {
-        TypecheckSwitch::Flag { include } if !declares_projects(source, config_path) => {
+        TypecheckSwitch::Flag { include } if !declares_projects(ast) => {
             if !include.is_empty() {
                 return include.clone();
             }
@@ -49,10 +48,10 @@ pub(super) fn typecheck_includes(
         }
         _ => false,
     };
-    if !flag && !source.contains("typecheck") {
+    if !flag && !ast.source.contains("typecheck") {
         return Vec::new();
     }
-    let selects_nothing = config_parser::extract_from_source(source, config_path, |program| {
+    let selects_nothing = ast.read(|program| {
         let typecheck = config_parser::find_config_object(program)
             .and_then(|config| config_parser::property_object(config, "test"))
             .and_then(|test| config_parser::property_object(test, "typecheck"))?;
@@ -67,21 +66,11 @@ pub(super) fn typecheck_includes(
     if selects_nothing == Some(true) {
         return Vec::new();
     }
-    let includes = config_parser::extract_config_string_array(
-        source,
-        config_path,
-        &["test", "typecheck", "include"],
-    );
+    let includes = ast.string_array(&["test", "typecheck", "include"]);
     if !includes.is_empty() {
         return includes;
     }
-    if flag
-        || config_parser::extract_config_truthy_bool_or_object(
-            source,
-            config_path,
-            &["test", "typecheck", "enabled"],
-        )
-    {
+    if flag || ast.truthy_bool_or_object(&["test", "typecheck", "enabled"]) {
         return vec![VITEST_DEFAULT_TYPECHECK_INCLUDE.to_string()];
     }
     Vec::new()
@@ -257,14 +246,15 @@ pub(super) fn add_configless_type_tests(result: &mut PluginResult, scripts: &[&s
 
 /// Whether the config sets `test.projects` to a value other than
 /// `undefined`.
-fn declares_projects(source: &str, config_path: &Path) -> bool {
-    source.contains("projects")
-        && config_parser::extract_from_source(source, config_path, |program| {
-            config_parser::find_config_object(program)
-                .and_then(|config| config_parser::property_object(config, "test"))
-                .and_then(|test| config_parser::property_expr(test, "projects"))
-                .filter(|projects| !projects.is_undefined())
-                .map(|_| ())
-        })
-        .is_some()
+fn declares_projects(ast: &config_parser::ParsedConfigAst<'_, '_>) -> bool {
+    ast.source.contains("projects")
+        && ast
+            .read(|program| {
+                config_parser::find_config_object(program)
+                    .and_then(|config| config_parser::property_object(config, "test"))
+                    .and_then(|test| config_parser::property_expr(test, "projects"))
+                    .filter(|projects| !projects.is_undefined())
+                    .map(|_| ())
+            })
+            .is_some()
 }

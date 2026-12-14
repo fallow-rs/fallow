@@ -16,42 +16,44 @@ use super::super::extends_walk::{ExtendsWalk, workspace_package_dir, workspace_p
 /// The maximum number of re-exports that one config lookup follows.
 const MAX_REEXPORT_HOPS: usize = 4;
 
-/// The config file and source that `config_path` re-exports as its default
-/// export, after each hop of a re-export chain. `None` when the config has
-/// its own default export, or when no project file gives the module.
-pub(super) fn follow_default_reexport(
+/// Follow default re-exports and query the last reachable program in its parse scope.
+pub(super) fn read_config<R: Send>(
     config_path: &Path,
     source: &str,
     project_root: &Path,
-) -> Option<(PathBuf, String)> {
+    read: impl Fn(&config_parser::ParsedConfigAst<'_, '_>) -> R + Sync,
+) -> R {
     let mut walk = ExtendsWalk::new(project_root);
     let mut visited = FxHashSet::default();
     visited.insert(config_path.to_path_buf());
     let mut current: Option<(PathBuf, String)> = None;
-    for _ in 0..MAX_REEXPORT_HOPS {
+    loop {
         let (path, text) = current
             .as_ref()
             .map_or((config_path, source), |(path, text)| {
                 (path.as_path(), text.as_str())
             });
-        let Some(specifier) = default_reexport_specifier(text, path) else {
-            break;
-        };
-        let Some(next) = resolve_module(path, &specifier, &mut walk) else {
-            break;
-        };
-        if !visited.insert(next.0.clone()) {
-            break;
+        let step = config_parser::with_config_or_empty(text, path, |ast| {
+            if visited.len() <= MAX_REEXPORT_HOPS
+                && let Some(specifier) = default_reexport_specifier(ast)
+                && let Some(next) = resolve_module(path, &specifier, &mut walk)
+                && visited.insert(next.0.clone())
+            {
+                return std::ops::ControlFlow::Continue(next);
+            }
+            std::ops::ControlFlow::Break(read(ast))
+        });
+        match step {
+            std::ops::ControlFlow::Continue(next) => current = Some(next),
+            std::ops::ControlFlow::Break(result) => return result,
         }
-        current = Some(next);
     }
-    current
 }
 
 /// The specifier of `export { default } from "<specifier>"` when the module
 /// has no default export of its own.
-fn default_reexport_specifier(source: &str, path: &Path) -> Option<String> {
-    config_parser::extract_from_source(source, path, |program| {
+fn default_reexport_specifier(ast: &config_parser::ParsedConfigAst<'_, '_>) -> Option<String> {
+    ast.read(|program| {
         let mut specifier = None;
         for stmt in &program.body {
             match stmt {
@@ -102,6 +104,16 @@ fn resolve_module(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn follow_default_reexport(
+        config: &Path,
+        source: &str,
+        root: &Path,
+    ) -> Option<(PathBuf, String)> {
+        read_config(config, source, root, |ast| {
+            (ast.path != config).then(|| (ast.path.to_path_buf(), ast.source.to_string()))
+        })
+    }
 
     fn write(root: &Path, rel: &str, contents: &str) -> PathBuf {
         let path = root.join(rel);

@@ -38,7 +38,7 @@ use alias_resolve::{AliasResolveState, resolve_alias_pairs_kinded};
 mod visitors;
 pub(crate) use visitors::{
     extract_config_array_nested_string_or_array, object_nested_is_disabled, object_nested_string,
-    object_nested_string_or_array, visit_config_array_objects, visit_config_objects,
+    object_nested_string_or_array,
 };
 #[path = "config_parser_parent_relative.rs"]
 mod parent_relative;
@@ -46,9 +46,6 @@ pub(crate) use parent_relative::{parent_relative_config_path, parent_relative_pa
 #[path = "config_parser_vite_plugin_call.rs"]
 pub(crate) mod vite_plugin_call;
 use vite_plugin_call::{PluginImportBindings, is_plugin_binding_call};
-pub(crate) use vite_plugin_call::{
-    extract_vite_plugin_call_option_path, extract_vite_plugin_named_call_option_path,
-};
 #[path = "config_parser_wrapped_config.rs"]
 mod wrapped_config;
 use wrapped_config::{
@@ -65,16 +62,7 @@ mod wrapped_const_tests;
 /// Extract all import source specifiers from JS/TS source code.
 #[must_use]
 pub(crate) fn extract_imports(source: &str, path: &Path) -> Vec<String> {
-    extract_from_source(source, path, |program| {
-        let mut sources = Vec::new();
-        for stmt in &program.body {
-            if let Statement::ImportDeclaration(decl) = stmt {
-                sources.push(decl.source.value.text().into_owned());
-            }
-        }
-        Some(sources)
-    })
-    .unwrap_or_default()
+    with_config_ast(source, path, |ast| ast.imports()).unwrap_or_default()
 }
 
 /// Extract import sources and top-level `require('...')` statements.
@@ -110,12 +98,7 @@ pub(crate) fn extract_config_string_array(
     path: &Path,
     prop_path: &[&str],
 ) -> Vec<String> {
-    extract_from_source(source, path, |program| {
-        read_each_config(program, |obj| {
-            get_nested_string_array_from_object(obj, prop_path)
-        })
-    })
-    .unwrap_or_default()
+    with_config_ast(source, path, |ast| ast.string_array(prop_path)).unwrap_or_default()
 }
 
 /// Extract a single string from a property at a nested path.
@@ -125,9 +108,7 @@ pub(crate) fn extract_config_string(
     path: &Path,
     prop_path: &[&str],
 ) -> Option<String> {
-    extract_from_source(source, path, |program| {
-        read_last_config(program, prop_path, get_nested_string_from_object)
-    })
+    with_config_ast(source, path, |ast| ast.string(prop_path)).unwrap_or_default()
 }
 
 /// Extract a shell command string from a property at a nested path.
@@ -146,28 +127,13 @@ pub(crate) fn extract_config_command(
 /// `module.exports` object.
 #[must_use]
 pub(crate) fn extract_config_property_strings(source: &str, path: &Path, key: &str) -> Vec<String> {
-    extract_from_source(source, path, |program| {
-        read_each_config(program, |obj| {
-            let mut values = Vec::new();
-            if let Some(prop) = find_property(obj, key) {
-                collect_all_string_values(&prop.value, &mut values);
-            }
-            Some(values)
-        })
-    })
-    .unwrap_or_default()
+    with_config_ast(source, path, |ast| ast.property_strings(key)).unwrap_or_default()
 }
 
 /// Extract only top-level string values from a property's array.
 #[must_use]
 pub(crate) fn extract_config_shallow_strings(source: &str, path: &Path, key: &str) -> Vec<String> {
-    extract_from_source(source, path, |program| {
-        read_each_config(program, |obj| {
-            let prop = find_property(obj, key)?;
-            Some(collect_shallow_string_values(&prop.value))
-        })
-    })
-    .unwrap_or_default()
+    with_config_ast(source, path, |ast| ast.shallow_strings(key)).unwrap_or_default()
 }
 
 /// Extract top-level string values from a config array, including object entries.
@@ -192,22 +158,15 @@ pub(crate) fn extract_config_shallow_strings_or_object_property(
 
 /// Extract shallow strings from an array property inside a nested object path.
 #[must_use]
-pub(crate) fn extract_config_nested_shallow_strings(
+#[cfg(test)]
+fn extract_config_nested_shallow_strings(
     source: &str,
     path: &Path,
     outer_path: &[&str],
     key: &str,
 ) -> Vec<String> {
-    extract_from_source(source, path, |program| {
-        read_each_config(program, |obj| {
-            let nested = get_nested_expression(obj, outer_path)?;
-            if let Expression::ObjectExpression(nested_obj) = nested {
-                let prop = find_property(nested_obj, key)?;
-                Some(collect_shallow_string_values(&prop.value))
-            } else {
-                None
-            }
-        })
+    with_config_ast(source, path, |ast| {
+        ast.nested_shallow_strings(outer_path, key)
     })
     .unwrap_or_default()
 }
@@ -296,13 +255,7 @@ pub(crate) fn extract_config_truthy_bool_or_object(
     path: &Path,
     prop_path: &[&str],
 ) -> bool {
-    extract_from_source(source, path, |program| {
-        read_last_config(program, prop_path, |obj, key_path| {
-            let expr = get_nested_expression(obj, key_path)?;
-            Some(is_truthy_bool_or_object(expr))
-        })
-    })
-    .unwrap_or(false)
+    with_config_ast(source, path, |ast| ast.truthy_bool_or_object(prop_path)).unwrap_or_default()
 }
 
 fn is_truthy_bool_or_object(expr: &Expression<'_>) -> bool {
@@ -323,10 +276,7 @@ pub(crate) fn extract_config_object_keys(
     path: &Path,
     prop_path: &[&str],
 ) -> Vec<String> {
-    extract_from_source(source, path, |program| {
-        read_each_config(program, |obj| get_nested_object_keys(obj, prop_path))
-    })
-    .unwrap_or_default()
+    with_config_ast(source, path, |ast| ast.object_keys(prop_path)).unwrap_or_default()
 }
 
 /// Extract a value that may be a single string, string array, or object with
@@ -337,12 +287,7 @@ pub(crate) fn extract_config_string_or_array(
     path: &Path,
     prop_path: &[&str],
 ) -> Vec<String> {
-    extract_from_source(source, path, |program| {
-        read_each_config(program, |obj| {
-            get_nested_string_or_array(obj, prop_path, PathScope::Program(program))
-        })
-    })
-    .unwrap_or_default()
+    with_config_ast(source, path, |ast| ast.string_or_array(prop_path)).unwrap_or_default()
 }
 
 /// Extract a string, array, or object-map value from each config of a
@@ -384,55 +329,7 @@ pub(crate) fn extract_config_path(
     path: &Path,
     prop_path: &[&str],
 ) -> Option<PathBuf> {
-    extract_from_source(source, path, |program| {
-        read_last_config(program, prop_path, |obj, key_path| {
-            let expr = get_nested_expression(obj, key_path)?;
-            expression_to_path(expr)
-        })
-    })
-}
-
-/// Extract the string values of each key, one entry per object element of an
-/// array.
-///
-/// Each entry holds one value list per key, in the order of `keys`. A missing
-/// key gives an empty list. Use this function when values of one element must
-/// stay together, for example a `rootDir` and the paths that it anchors.
-#[must_use]
-pub(crate) fn extract_config_array_object_fields(
-    source: &str,
-    path: &Path,
-    array_path: &[&str],
-    keys: &[&str],
-) -> Vec<Vec<Vec<String>>> {
-    extract_from_source(source, path, |program| {
-        read_each_config(program, |obj| {
-            let Expression::ArrayExpression(arr) = get_nested_expression(obj, array_path)? else {
-                return None;
-            };
-            let elements = arr
-                .elements
-                .iter()
-                .filter_map(|element| match element.as_expression() {
-                    Some(Expression::ObjectExpression(element_obj)) => Some(
-                        keys.iter()
-                            .map(|key| {
-                                get_nested_string_or_array(
-                                    element_obj,
-                                    &[key],
-                                    PathScope::Program(program),
-                                )
-                                .unwrap_or_default()
-                            })
-                            .collect(),
-                    ),
-                    _ => None,
-                })
-                .collect();
-            Some(elements)
-        })
-    })
-    .unwrap_or_default()
+    with_config_ast(source, path, |ast| ast.path(prop_path)).unwrap_or_default()
 }
 
 /// Extract string values from a property path, searching inside all values of an object.
@@ -525,10 +422,7 @@ pub(crate) fn extract_config_path_aliases(
     path: &Path,
     prop_path: &[&str],
 ) -> Vec<(String, PathBuf)> {
-    extract_config_aliases_kinded(source, path, prop_path)
-        .into_iter()
-        .map(|(find, replacement, _is_bare)| (find, path_from_config_string(&replacement)))
-        .collect()
+    with_config_ast(source, path, |ast| ast.path_aliases(prop_path)).unwrap_or_default()
 }
 
 /// Like [`extract_config_aliases`] but each tuple carries a bare-string flag.
@@ -538,84 +432,45 @@ pub(crate) fn extract_config_aliases_kinded(
     path: &Path,
     prop_path: &[&str],
 ) -> Vec<(String, String, bool)> {
-    extract_from_source(source, path, |program| {
-        read_each_config(program, |obj| {
-            let expr = get_nested_expression(obj, prop_path)?;
-            let mut state = AliasResolveState::default();
-            let aliases = resolve_alias_pairs_kinded(program, path, expr, &mut state, 0);
-            (!aliases.is_empty()).then_some(aliases)
-        })
-    })
-    .unwrap_or_default()
+    with_config_ast(source, path, |ast| ast.aliases_kinded(prop_path)).unwrap_or_default()
 }
 
 /// Extract kinded alias mappings nested inside an array of config objects.
 ///
 /// Each tuple has the same shape as in [`extract_config_aliases_kinded`].
 #[must_use]
-pub(crate) fn extract_config_array_nested_aliases_kinded(
+#[cfg(test)]
+fn extract_config_array_nested_aliases_kinded(
     source: &str,
     path: &Path,
     array_path: &[&str],
     alias_path: &[&str],
 ) -> Vec<(String, String, bool)> {
-    extract_from_source(source, path, |program| {
-        read_each_config(program, |obj| {
-            let array_expr = get_nested_expression(obj, array_path)?;
-            let Expression::ArrayExpression(arr) = array_expr else {
-                return None;
-            };
-            let mut results = Vec::new();
-            for element in &arr.elements {
-                if let Some(Expression::ObjectExpression(element_obj)) = element.as_expression()
-                    && let Some(alias_expr) = get_nested_expression(element_obj, alias_path)
-                {
-                    results.extend(alias_constant::expression_to_alias_pairs_kinded(
-                        alias_expr,
-                        PathScope::Program(program),
-                    ));
-                }
-            }
-            (!results.is_empty()).then_some(results)
-        })
+    with_config_ast(source, path, |ast| {
+        ast.array_nested_aliases_kinded(array_path, alias_path)
     })
     .unwrap_or_default()
 }
 
 /// Extract kinded aliases from a default-exported ARRAY config.
 #[must_use]
-pub(crate) fn extract_default_export_array_aliases_kinded(
+#[cfg(test)]
+fn extract_default_export_array_aliases_kinded(
     source: &str,
     path: &Path,
     alias_path: &[&str],
 ) -> Vec<(String, String, bool)> {
-    extract_from_source(source, path, |program| {
-        let arr = find_default_export_array(program)?;
-        let mut results = Vec::new();
-        for element in &arr.elements {
-            if let Some(Expression::ObjectExpression(element_obj)) = element.as_expression()
-                && let Some(alias_expr) = get_nested_expression(element_obj, alias_path)
-            {
-                results.extend(alias_constant::expression_to_alias_pairs_kinded(
-                    alias_expr,
-                    PathScope::Program(program),
-                ));
-            }
-        }
-        (!results.is_empty()).then_some(results)
+    with_config_ast(source, path, |ast| {
+        ast.default_export_array_aliases_kinded(alias_path)
     })
     .unwrap_or_default()
 }
 
 /// True when a parsed config has neither an object nor array default export.
 #[must_use]
-pub(crate) fn config_default_export_unreachable(source: &str, path: &Path) -> bool {
-    extract_from_source(source, path, |program| {
-        let reachable =
-            find_config_object(program).is_some() || find_default_export_array(program).is_some();
-        Some(reachable)
-    })
-    .is_some_and(|reachable| !reachable)
+#[cfg(test)]
+fn config_default_export_unreachable(source: &str, path: &Path) -> bool {
+    with_config_ast(source, path, |ast| ast.default_export_unreachable()).unwrap_or_default()
 }
 
 /// Extract string values from a nested array, supporting both string elements and
@@ -630,36 +485,8 @@ pub(crate) fn extract_config_array_object_strings(
     array_path: &[&str],
     key: &str,
 ) -> Vec<String> {
-    extract_from_source(source, path, |program| {
-        read_each_config(program, |obj| {
-            let array_expr = get_nested_expression(obj, array_path)?;
-            let Expression::ArrayExpression(arr) = array_expr else {
-                return None;
-            };
-
-            let mut results = Vec::new();
-            for element in &arr.elements {
-                let Some(expr) = element.as_expression() else {
-                    continue;
-                };
-                match expr {
-                    Expression::ObjectExpression(item) => {
-                        if let Some(prop) = find_property(item, key)
-                            && let Some(value) = expression_to_path_string(&prop.value)
-                        {
-                            results.push(value);
-                        }
-                    }
-                    _ => {
-                        if let Some(value) = expression_to_path_string(expr) {
-                            results.push(value);
-                        }
-                    }
-                }
-            }
-
-            (!results.is_empty()).then_some(results)
-        })
+    with_config_ast(source, path, |ast| {
+        ast.array_object_strings(array_path, key)
     })
     .unwrap_or_default()
 }
@@ -842,33 +669,8 @@ fn lazy_import_specifier(expr: &Expression<'_>) -> Option<String> {
 /// string entries are not returned; read them with
 /// [`extract_config_string_array`].
 #[must_use]
-pub(crate) fn extract_config_array_tuple_heads(
-    source: &str,
-    path: &Path,
-    array_path: &[&str],
-) -> Vec<String> {
-    extract_from_source(source, path, |program| {
-        read_each_config(program, |obj| {
-            let Expression::ArrayExpression(entries) = get_nested_expression(obj, array_path)?
-            else {
-                return None;
-            };
-            let heads = entries
-                .elements
-                .iter()
-                .filter_map(|entry| match entry.as_expression() {
-                    Some(Expression::ArrayExpression(tuple)) => tuple
-                        .elements
-                        .first()
-                        .and_then(ArrayExpressionElement::as_expression)
-                        .and_then(expression_to_string),
-                    _ => None,
-                })
-                .collect();
-            Some(heads)
-        })
-    })
-    .unwrap_or_default()
+fn extract_config_array_tuple_heads(source: &str, path: &Path, array_path: &[&str]) -> Vec<String> {
+    with_config_ast(source, path, |ast| ast.array_tuple_heads(array_path)).unwrap_or_default()
 }
 
 /// Extract a string-like option from a plugin tuple inside a config plugin array.
@@ -973,19 +775,9 @@ const MAX_VITE_PLUGIN_WRAPPER_DEPTH: usize = 3;
 /// `@vitejs/plugin-react`, SWC plugins of `@vitejs/plugin-react-swc`, and
 /// `babelOptions` of `@wyw-in-js/vite`.
 #[must_use]
-pub(crate) fn extract_vite_plugin_option_dependencies(source: &str, path: &Path) -> Vec<String> {
-    let readers: Vec<(&VitePluginOptionReader, &str)> = VITE_PLUGIN_OPTION_READERS
-        .iter()
-        .map(|reader| (reader, reader.package))
-        .collect();
-    vite_plugin_call::extract_vite_plugin_option_deps(
-        source,
-        path,
-        &readers,
-        |call, active, deps| {
-            read_vite_plugin_call(call, active, 0, deps);
-        },
-    )
+#[cfg(test)]
+fn extract_vite_plugin_option_dependencies(source: &str, path: &Path) -> Vec<String> {
+    with_config_ast(source, path, |ast| ast.vite_plugin_option_dependencies()).unwrap_or_default()
 }
 
 fn read_vite_plugin_call(
@@ -1167,23 +959,77 @@ pub(crate) fn extract_from_source<T: Send>(
     path: &Path,
     extractor: impl FnOnce(&Program) -> Option<T> + Send,
 ) -> Option<T> {
-    let is_json = path
+    with_config_ast(source, path, |ast| ast.read(extractor)).flatten()
+}
+
+/// One config and its source. The program cannot leave the bounded parser scope.
+pub(crate) struct ParsedConfigAst<'p, 'a> {
+    pub(crate) path: &'p Path,
+    pub(crate) source: &'p str,
+    program: Option<&'p Program<'a>>,
+}
+
+#[cfg(test)]
+thread_local! {
+    static PARSE_COUNT: std::sync::Arc<std::sync::atomic::AtomicUsize> = std::sync::Arc::default();
+}
+
+/// Parse once and keep all queries inside the stack and inline budgets.
+pub(crate) fn with_config_ast<R: Send>(
+    source: &str,
+    path: &Path,
+    read: impl for<'p, 'a> FnOnce(&ParsedConfigAst<'p, 'a>) -> R + Send,
+) -> Option<R> {
+    let json = path
         .extension()
         .is_some_and(|ext| ext == "json" || ext == "jsonc");
-    if is_json {
-        let wrapped = wrap_json_as_expression(source);
-        return fallow_extract::parse_bounded_or_default(&wrapped, SourceType::mjs(), |parsed| {
-            extractor(&parsed.program)
-        });
-    }
-    let source_type = SourceType::from_path(path).unwrap_or_default();
+    let wrapped;
+    let (input, source_type) = if json {
+        wrapped = wrap_json_as_expression(source);
+        (wrapped.as_str(), SourceType::mjs())
+    } else {
+        (source, SourceType::from_path(path).unwrap_or_default())
+    };
+    #[cfg(test)]
+    let count = PARSE_COUNT.with(std::sync::Arc::clone);
     let parse = carry_project_root(|| {
         let allocator = oxc_allocator::Allocator::default();
-        let mut parsed = oxc_parser::Parser::new(&allocator, source, source_type).parse();
-        const_inline::with_inlined_program(&allocator, &mut parsed.program, source.len(), extractor)
+        #[cfg(test)]
+        count.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let mut parsed = oxc_parser::Parser::new(&allocator, input, source_type).parse();
+        let query = |program: &Program<'_>| {
+            read(&ParsedConfigAst {
+                path,
+                source,
+                program: Some(program),
+            })
+        };
+        if json {
+            query(&parsed.program)
+        } else {
+            const_inline::with_inlined_program(&allocator, &mut parsed.program, source.len(), query)
+        }
     });
-    fallow_extract::parse_bounded(source, parse).flatten()
+    fallow_extract::parse_bounded(input, parse)
 }
+
+/// Keep config-independent defaults when the source exceeds the parse budget.
+pub(crate) fn with_config_or_empty<R: Send>(
+    source: &str,
+    path: &Path,
+    mut read: impl for<'p, 'a> FnMut(&ParsedConfigAst<'p, 'a>) -> R + Send,
+) -> R {
+    with_config_ast(source, path, &mut read).unwrap_or_else(|| {
+        read(&ParsedConfigAst {
+            path,
+            source,
+            program: None,
+        })
+    })
+}
+
+#[path = "config_parser_queries.rs"]
+mod queries;
 
 /// Wrap JSON or JSONC source in parentheses so Oxc parses it as one JavaScript
 /// expression. The newline ends a trailing `//` comment, so the comment cannot

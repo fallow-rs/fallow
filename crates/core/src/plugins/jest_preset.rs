@@ -26,8 +26,7 @@ pub(super) fn is_relative_preset(preset: &str) -> bool {
 /// config that names the preset, so the preset reuses that directory. Jest
 /// does not follow the `preset` of a preset.
 pub(super) fn follow_relative_preset(
-    parse_source: &str,
-    parse_path: &Path,
+    ast: &config_parser::ParsedConfigAst<'_, '_>,
     root: &Path,
     result: &mut PluginResult,
     walk: &mut ProjectWalk<'_>,
@@ -36,11 +35,10 @@ pub(super) fn follow_relative_preset(
     if walk.preset_root_dir.is_some() {
         return;
     }
-    let Some(preset) = config_parser::extract_config_string(parse_source, parse_path, &["preset"])
-    else {
+    let Some(preset) = ast.string(&["preset"]) else {
         return;
     };
-    let root_dir = jest_root_dir(parse_source, parse_path, root);
+    let root_dir = jest_root_dir(ast, root);
     let Some(file) = relative_preset_file(&preset, &root_dir, walk.project_root) else {
         return;
     };

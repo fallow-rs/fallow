@@ -55,53 +55,81 @@ struct GlobChunk {
     members: Vec<usize>,
 }
 
+/// A suffix has the same matcher in every workspace. Entry and support rules
+/// can differ on empty alternatives even when the pattern text is identical.
+#[derive(Default)]
+struct GlobCache<'a> {
+    ids: FxHashMap<(&'a str, bool), usize>,
+    globs: Vec<globset::Glob>,
+}
+
+impl<'a> GlobCache<'a> {
+    fn intern(&mut self, text: &'a str, empty_alternates: bool) -> Result<usize, globset::Error> {
+        let key = (text, empty_alternates);
+        if let Some(&id) = self.ids.get(&key) {
+            return Ok(id);
+        }
+        let glob = IndexGlob::compile(text, empty_alternates)?;
+        let id = self.globs.len();
+        self.globs.push(glob);
+        self.ids.insert(key, id);
+        Ok(id)
+    }
+}
+
 impl PrefixGlobIndex {
     /// Index `globs`. [`Self::matches`] gives the position of each glob in
     /// this list. A glob that does not compile matches no path, and a
     /// warning names it as a `rule_kind`.
     pub fn build(globs: Vec<IndexGlob>, rule_kind: &str) -> Self {
-        let mut grouped: FxHashMap<String, (Vec<usize>, Vec<globset::Glob>)> = FxHashMap::default();
-        for (idx, glob) in globs.into_iter().enumerate() {
-            let Some((prefix, compiled)) = Self::split_prefix(&glob, rule_kind) else {
-                continue;
-            };
-            let (rule_indexes, members) = grouped.entry(prefix).or_default();
-            rule_indexes.push(idx);
-            members.push(compiled);
+        let mut cache = GlobCache::default();
+        let mut grouped: FxHashMap<&str, Vec<(usize, usize)>> = FxHashMap::default();
+        for (idx, glob) in globs.iter().enumerate() {
+            if let Some((prefix, id)) = Self::split_prefix(glob, rule_kind, &mut cache) {
+                grouped.entry(prefix).or_default().push((id, idx));
+            }
         }
-        let mut unique: FxHashMap<&[globset::Glob], Option<Arc<[GlobChunk]>>> =
-            FxHashMap::default();
-        for (_, members) in grouped.values() {
-            unique.entry(members.as_slice()).or_default();
+        // Canonical order lets different rule orders share a set. Each prefix
+        // keeps its original rule positions, and matches return in rule order.
+        let mut sets: FxHashMap<Vec<usize>, Vec<(String, Vec<usize>)>> = FxHashMap::default();
+        for (prefix, mut rules) in grouped {
+            rules.sort_unstable();
+            let (members, indexes) = rules.into_iter().unzip();
+            sets.entry(members)
+                .or_default()
+                .push((prefix.to_string(), indexes));
         }
-        // Each distinct glob list compiles its own regex set, so the lists
-        // compile in parallel. A worker keeps the tracing dispatcher of the
-        // caller, which can silence warnings.
+        // Release the full workspace paths before the regex compiler allocates its tables.
+        let compiled = cache.globs;
+        drop(cache.ids);
+        drop(globs);
         let dispatch = tracing::dispatcher::get_default(Clone::clone);
-        unique.par_iter_mut().for_each(|(members, slot)| {
-            let numbered: Vec<(usize, globset::Glob)> =
-                members.iter().cloned().enumerate().collect();
-            let mut chunks = Vec::new();
-            tracing::dispatcher::with_default(&dispatch, || {
-                build_glob_chunks(&numbered, rule_kind, &mut chunks);
-            });
-            *slot = Some(chunks.into());
-        });
-        let shared: FxHashMap<Vec<globset::Glob>, Arc<[GlobChunk]>> = unique
-            .into_iter()
-            .filter_map(|(members, chunks)| Some((members.to_vec(), chunks?)))
-            .collect();
-        let groups = grouped
-            .into_iter()
-            .filter_map(|(prefix, (rule_indexes, members))| {
-                let chunks = Arc::clone(shared.get(&members)?);
-                (!chunks.is_empty()).then_some((
-                    prefix,
-                    PrefixGroup {
-                        chunks,
-                        rule_indexes,
-                    },
-                ))
+        let groups = sets
+            .into_par_iter()
+            .flat_map_iter(|(members, prefixes)| {
+                let numbered: Vec<_> = members
+                    .into_iter()
+                    .map(|id| compiled[id].clone())
+                    .enumerate()
+                    .collect();
+                let mut chunks = Vec::new();
+                tracing::dispatcher::with_default(&dispatch, || {
+                    build_glob_chunks(&numbered, rule_kind, &mut chunks);
+                });
+                let chunks: Arc<[GlobChunk]> = chunks.into();
+                prefixes
+                    .into_iter()
+                    .filter_map(move |(prefix, rule_indexes)| {
+                        (!chunks.is_empty()).then(|| {
+                            (
+                                prefix,
+                                PrefixGroup {
+                                    chunks: Arc::clone(&chunks),
+                                    rule_indexes,
+                                },
+                            )
+                        })
+                    })
             })
             .collect();
         Self { groups }
@@ -114,17 +142,21 @@ impl PrefixGlobIndex {
     /// A rest that ends in `/` also keeps the whole glob: `globset` reads a
     /// leading `**/` without its final separator, so the rest `**/` matches
     /// `x.ts`, but `packages/a/**/` does not match `packages/a/x.ts`.
-    fn split_prefix(glob: &IndexGlob, rule_kind: &str) -> Option<(String, globset::Glob)> {
+    fn split_prefix<'a>(
+        glob: &'a IndexGlob,
+        rule_kind: &str,
+        cache: &mut GlobCache<'a>,
+    ) -> Option<(&'a str, usize)> {
         let prefix = literal_dir_prefix(&glob.text);
         let rest = glob.text.get(prefix.len() + 1..).unwrap_or_default();
         if !prefix.is_empty()
             && !rest.ends_with('/')
-            && let Ok(rest) = IndexGlob::compile(rest, glob.empty_alternates)
+            && let Ok(rest) = cache.intern(rest, glob.empty_alternates)
         {
-            return Some((prefix.to_string(), rest));
+            return Some((prefix, rest));
         }
-        match IndexGlob::compile(&glob.text, glob.empty_alternates) {
-            Ok(whole) => Some((String::new(), whole)),
+        match cache.intern(&glob.text, glob.empty_alternates) {
+            Ok(whole) => Some(("", whole)),
             Err(err) => {
                 tracing::warn!("{rule_kind} '{}' could not be compiled: {err}", glob.text);
                 None
@@ -301,6 +333,32 @@ pub mod tests {
         assert_eq!(index.matches("packages/b/src/x/y.test.ts"), vec![2]);
         assert!(index.matches("packages/c/vite.config.ts").is_empty());
         assert!(index.matches("vite.config.ts").is_empty());
+    }
+
+    #[test]
+    fn reordered_rules_share_a_set_and_keep_their_own_match_order() {
+        let index = PrefixGlobIndex::build(
+            vec![
+                entry_glob("a/*.{,m}js"),
+                entry_glob("a/*"),
+                entry_glob("b/*"),
+                entry_glob("b/*.{,m}js"),
+                entry_glob("c/*"),
+                IndexGlob {
+                    text: "c/*.{,m}js".into(),
+                    empty_alternates: false,
+                },
+            ],
+            "test pattern",
+        );
+        assert!(std::sync::Arc::ptr_eq(
+            &index.groups["a"].chunks,
+            &index.groups["b"].chunks
+        ));
+        assert_eq!(index.matches("a/file.js"), [0, 1]);
+        assert_eq!(index.matches("b/file.js"), [2, 3]);
+        assert_eq!(index.matches("c/file.js"), [4]);
+        assert_eq!(index.matches("c/file.mjs"), [4, 5]);
     }
 
     #[test]

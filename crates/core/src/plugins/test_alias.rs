@@ -62,85 +62,79 @@ pub(super) fn process_test_alias(
 /// replacement.
 pub(super) fn credit_regex_alias_packages(
     result: &mut PluginResult,
-    source: &str,
-    config_path: &Path,
+    ast: &config_parser::ParsedConfigAst<'_, '_>,
     prop_path: &[&str],
 ) {
-    result.referenced_dependencies.extend(
-        config_parser::alias_entry::extract_config_regex_alias_packages(
-            source,
-            config_path,
-            prop_path,
-        ),
-    );
+    result
+        .referenced_dependencies
+        .extend(config_parser::alias_entry::extract_config_regex_alias_packages(ast, prop_path));
 }
 
 /// Extract and apply the Vitest test-block aliases shared by the Vitest and Vite plugins.
 pub(super) fn apply_test_block_aliases(
     result: &mut PluginResult,
-    source: &str,
-    config_path: &Path,
+    ast: &config_parser::ParsedConfigAst<'_, '_>,
     root: &Path,
 ) {
-    if !source.contains("alias") {
+    let config_path = ast.path;
+    if !ast.source.contains("alias") {
+        return;
+    }
+    for (find, replacement, is_bare) in ast.aliases_kinded(&["test", "alias"]) {
+        process_test_alias(result, &find, &replacement, is_bare, config_path, root);
+    }
+    credit_regex_alias_packages(result, ast, &["test", "alias"]);
+    if !ast.source.contains("projects") {
         return;
     }
     for (find, replacement, is_bare) in
-        config_parser::extract_config_aliases_kinded(source, config_path, &["test", "alias"])
+        ast.array_nested_aliases_kinded(&["test", "projects"], &["test", "alias"])
     {
         process_test_alias(result, &find, &replacement, is_bare, config_path, root);
     }
-    credit_regex_alias_packages(result, source, config_path, &["test", "alias"]);
-    if !source.contains("projects") {
-        return;
-    }
-    for (find, replacement, is_bare) in config_parser::extract_config_array_nested_aliases_kinded(
-        source,
-        config_path,
-        &["test", "projects"],
-        &["test", "alias"],
-    ) {
-        process_test_alias(result, &find, &replacement, is_bare, config_path, root);
-    }
-    for (find, replacement, is_bare) in config_parser::extract_config_array_nested_aliases_kinded(
-        source,
-        config_path,
-        &["test", "projects"],
-        &["resolve", "alias"],
-    ) {
+    for (find, replacement, is_bare) in
+        ast.array_nested_aliases_kinded(&["test", "projects"], &["resolve", "alias"])
+    {
         process_test_alias(result, &find, &replacement, is_bare, config_path, root);
     }
 }
 
 /// Extract and apply aliases from a `vitest.workspace.{ts,js}` array file.
-pub(super) fn apply_workspace_array_aliases(
+#[cfg(test)]
+fn apply_workspace_array_aliases(
     result: &mut PluginResult,
     source: &str,
     config_path: &Path,
     root: &Path,
 ) {
-    if !source.contains("alias") {
+    config_parser::with_config_ast(source, config_path, |ast| {
+        apply_workspace_aliases(result, ast, root);
+    });
+}
+
+pub(super) fn apply_workspace_aliases(
+    result: &mut PluginResult,
+    ast: &config_parser::ParsedConfigAst<'_, '_>,
+    root: &Path,
+) {
+    let config_path = ast.path;
+    if !ast.source.contains("alias") {
         return;
     }
     for alias_path in [["test", "alias"], ["resolve", "alias"]] {
-        for (find, replacement, is_bare) in
-            config_parser::extract_default_export_array_aliases_kinded(
-                source,
-                config_path,
-                &alias_path,
-            )
-        {
+        for (find, replacement, is_bare) in ast.default_export_array_aliases_kinded(&alias_path) {
             process_test_alias(result, &find, &replacement, is_bare, config_path, root);
         }
     }
 }
 
 /// Emit a debug line when a Vitest/Vite config is not statically reachable.
-pub(super) fn debug_unreachable_config(source: &str, config_path: &Path) {
+pub(super) fn debug_unreachable_config(ast: &config_parser::ParsedConfigAst<'_, '_>) {
+    let config_path = ast.path;
     if !tracing::enabled!(tracing::Level::DEBUG) {
         return;
     }
-    if config_parser::config_default_export_unreachable(source, config_path) {
+    if ast.default_export_unreachable() {
         tracing::debug!(
             config = %config_path.display(),
             "test/resolve aliases not extracted: config default export is not a statically \
