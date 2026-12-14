@@ -114,7 +114,7 @@ fn first_dependency_spec(pkg: &PackageJson, name: &str) -> Option<String> {
 
 /// Returns `true` only when every `||`-alternative in `spec` proves a `js-yaml`
 /// version `>= 4.0.0`.
-pub(super) fn version_guarantees_js_yaml_v4(spec: &str) -> bool {
+fn version_guarantees_js_yaml_v4(spec: &str) -> bool {
     let trimmed = spec.trim();
     if trimmed.is_empty() {
         return false;
@@ -145,6 +145,47 @@ fn matches_non_semver_protocol(spec: &str) -> bool {
         || lower.starts_with("github:")
 }
 
+fn parse_semver_comparator<'a>(
+    token: &'a str,
+    tokens: &[&'a str],
+    idx: &mut usize,
+) -> Option<(Option<&'a str>, &'a str)> {
+    if matches!(token, ">=" | "<=" | ">" | "<" | "=" | "^" | "~") {
+        let next = *tokens.get(*idx + 1)?;
+        *idx += 2;
+        return Some((Some(token), next));
+    }
+    *idx += 1;
+    if let Some(rest) = token
+        .strip_prefix(">=")
+        .or_else(|| token.strip_prefix("<="))
+    {
+        let op = if token.starts_with(">=") { ">=" } else { "<=" };
+        return Some((Some(op), rest));
+    }
+    if let Some(first) = token.as_bytes().first()
+        && matches!(first, b'>' | b'<' | b'=' | b'^' | b'~')
+    {
+        return Some((Some(&token[..1]), &token[1..]));
+    }
+    Some((None, token))
+}
+
+fn check_comparator_major(op: Option<&str>, major: u64, has_v4_lower_bound: &mut bool) -> bool {
+    match op {
+        Some("<" | "<=") => major >= 4,
+        Some(">=" | ">" | "^" | "~" | "=") | None => {
+            if major >= 4 {
+                *has_v4_lower_bound = true;
+                true
+            } else {
+                false
+            }
+        }
+        Some(_) => false,
+    }
+}
+
 fn branch_guarantees_major_at_least_4(branch: &str) -> bool {
     let branch = branch.trim();
     if branch.is_empty() || branch.contains(" - ") {
@@ -160,48 +201,15 @@ fn branch_guarantees_major_at_least_4(branch: &str) -> bool {
 
     let mut has_v4_lower_bound = false;
     let mut i = 0;
-    while i < tokens.len() {
-        let token = tokens[i];
-        let (op, ver_str) = if matches!(token, ">=" | "<=" | ">" | "<" | "=" | "^" | "~") {
-            let Some(next) = tokens.get(i + 1) else {
-                return false;
-            };
-            i += 2;
-            (Some(token), *next)
-        } else if let Some(rest) = token
-            .strip_prefix(">=")
-            .or_else(|| token.strip_prefix("<="))
-        {
-            i += 1;
-            let op = if token.starts_with(">=") { ">=" } else { "<=" };
-            (Some(op), rest)
-        } else if let Some(first) = token.as_bytes().first()
-            && matches!(first, b'>' | b'<' | b'=' | b'^' | b'~')
-        {
-            i += 1;
-            (Some(&token[..1]), &token[1..])
-        } else {
-            i += 1;
-            (None, token)
+    while let Some(&token) = tokens.get(i) {
+        let Some((op, ver_str)) = parse_semver_comparator(token, &tokens, &mut i) else {
+            return false;
         };
-
         let Some(major) = parse_major_component(ver_str) else {
             return false;
         };
-        match op {
-            Some("<" | "<=") => {
-                if major < 4 {
-                    return false;
-                }
-            }
-            Some(">=" | ">" | "^" | "~" | "=") | None => {
-                if major >= 4 {
-                    has_v4_lower_bound = true;
-                } else if matches!(op, Some(">=" | "^" | "~" | "=" | ">") | None) {
-                    return false;
-                }
-            }
-            Some(_) => return false,
+        if !check_comparator_major(op, major, &mut has_v4_lower_bound) {
+            return false;
         }
     }
     has_v4_lower_bound

@@ -769,24 +769,26 @@ fn populate_post_detection_findings(input: &mut PostDetectionInput<'_, '_>) {
 }
 
 fn populate_configured_security_findings(input: &mut PostDetectionInput<'_, '_>) {
-    let receivers = &input.config.security.request_receivers;
-    let request_receivers: FxHashSet<String> = receivers.iter().cloned().collect();
-
-    populate_security_findings(
-        &SecurityDetectionContext {
-            graph: input.graph,
-            modules: input.modules,
-            resolved_modules: input.resolved_modules,
-            config: input.config,
-            workspaces: input.workspaces,
-            suppressions: input.suppressions,
-            line_offsets_by_file: input.line_offsets_by_file,
-            declared_deps: input.declared_deps,
-            request_receivers: &request_receivers,
-            plugin_result: input.plugin_result,
-        },
-        input.results,
-    );
+    let request_receivers: FxHashSet<String> = input
+        .config
+        .security
+        .request_receivers
+        .iter()
+        .cloned()
+        .collect();
+    let ctx = SecurityDetectionContext {
+        graph: input.graph,
+        modules: input.modules,
+        resolved_modules: input.resolved_modules,
+        config: input.config,
+        workspaces: input.workspaces,
+        suppressions: input.suppressions,
+        line_offsets_by_file: input.line_offsets_by_file,
+        declared_deps: input.declared_deps,
+        request_receivers: &request_receivers,
+        plugin_result: input.plugin_result,
+    };
+    populate_security_findings(&ctx, input.results);
 }
 
 fn populate_package_and_framework_findings(input: &mut PostDetectionInput<'_, '_>) {
@@ -1719,7 +1721,7 @@ fn populate_security_findings(
     }
 
     if ctx.config.rules.security_sink != Severity::Off {
-        populate_tainted_sink_findings(ctx, results);
+        security::populate_tainted_sink_findings(ctx, results);
     }
 
     fallow_security::retain_enabled_security_findings(&mut results.security_findings, ctx.config);
@@ -1727,42 +1729,6 @@ fn populate_security_findings(
     if !results.security_findings.is_empty() {
         annotate_security_findings(ctx, results);
     }
-}
-
-fn populate_tainted_sink_findings(
-    ctx: &SecurityDetectionContext<'_, '_>,
-    results: &mut AnalysisResults,
-) {
-    let filter = security::CategoryFilter::from_categories(ctx.config.security.categories.as_ref());
-    let client_modules =
-        security::react_router_client_modules(ctx.graph, &ctx.config.root, ctx.plugin_result);
-    let sink_context = security::TaintedSinkContext {
-        category_filter: &filter,
-        request_receivers: ctx.request_receivers,
-        root: &ctx.config.root,
-        workspaces: ctx.workspaces,
-        client_modules: &client_modules,
-    };
-    let (sink_findings, sink_stats) = security::find_tainted_sinks(
-        ctx.graph,
-        ctx.modules,
-        ctx.suppressions,
-        ctx.line_offsets_by_file,
-        ctx.declared_deps,
-        &sink_context,
-    );
-    results.security_findings.extend(sink_findings);
-    results.security_unresolved_callee_sites = sink_stats.sinks_skipped_dynamic_callee;
-    results.security_unresolved_callee_diagnostics = sink_stats.unresolved_callee_diagnostics;
-    results.suppressed_security_findings = sink_stats.suppressed_findings;
-    security::find_hardcoded_secret_candidates(
-        ctx.graph,
-        ctx.modules,
-        ctx.suppressions,
-        ctx.line_offsets_by_file,
-        &sink_context,
-        results,
-    );
 }
 
 fn annotate_security_findings(

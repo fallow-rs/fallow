@@ -77,14 +77,14 @@ mod route_module_split;
 mod tainted_sink;
 
 use export_reads::{ConeImports, ReadReach};
-pub use framework_roots::react_router_client_modules;
+use framework_roots::react_router_client_modules;
 use framework_roots::{ClientRootKind, FrameworkClientRoots};
-pub use hardcoded_secret::find_hardcoded_secret_candidates;
+use hardcoded_secret::find_hardcoded_secret_candidates;
 pub use rank::{
     SecurityRankingInput, annotate_dead_code_cross_links, boundary_crossings_by_file,
     rank_security_findings, reportable_dead_code_for_cross_links,
 };
-pub use tainted_sink::{CategoryFilter, TaintedSinkContext, find_tainted_sinks};
+use tainted_sink::{CategoryFilter, TaintedSinkContext, find_tainted_sinks};
 
 /// Segment-aware callee pattern matcher, re-exported for the boundary
 /// forbidden-call detector (`analyze::boundary_calls`).
@@ -210,6 +210,43 @@ pub struct LeakScanStats {
     /// `"use client"` directive plus the client roots of framework plugins.
     /// Zero means the rule checked nothing.
     pub client_roots: usize,
+}
+
+pub(super) fn populate_tainted_sink_findings(
+    ctx: &super::SecurityDetectionContext<'_, '_>,
+    results: &mut crate::results::AnalysisResults,
+) {
+    let (filter, client_modules) = (
+        CategoryFilter::from_categories(ctx.config.security.categories.as_ref()),
+        react_router_client_modules(ctx.graph, &ctx.config.root, ctx.plugin_result),
+    );
+    let sink_context = TaintedSinkContext {
+        category_filter: &filter,
+        request_receivers: ctx.request_receivers,
+        root: &ctx.config.root,
+        workspaces: ctx.workspaces,
+        client_modules: &client_modules,
+    };
+    let (sink_findings, sink_stats) = find_tainted_sinks(
+        ctx.graph,
+        ctx.modules,
+        ctx.suppressions,
+        ctx.line_offsets_by_file,
+        ctx.declared_deps,
+        &sink_context,
+    );
+    results.security_findings.extend(sink_findings);
+    results.security_unresolved_callee_sites = sink_stats.sinks_skipped_dynamic_callee;
+    results.security_unresolved_callee_diagnostics = sink_stats.unresolved_callee_diagnostics;
+    results.suppressed_security_findings = sink_stats.suppressed_findings;
+    find_hardcoded_secret_candidates(
+        ctx.graph,
+        ctx.modules,
+        ctx.suppressions,
+        ctx.line_offsets_by_file,
+        &sink_context,
+        results,
+    );
 }
 
 /// Run the security MVP rules over the graph. Returns the findings plus the
