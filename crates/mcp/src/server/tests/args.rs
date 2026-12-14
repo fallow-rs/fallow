@@ -816,9 +816,9 @@ fn fix_preview_args_include_dry_run() {
 }
 
 #[test]
-fn fix_apply_args_include_yes_flag() {
-    let args = build_fix_apply_args(&FixParams::default());
-    assert!(args.contains(&"--yes".to_string()));
+fn fix_apply_args_include_plan() {
+    let args = build_fix_apply_args(&FixParams::default(), "plan.json");
+    assert_eq!(args[1..3], ["--plan", "plan.json"]);
     assert!(!args.contains(&"--dry-run".to_string()));
     assert_eq!(args[0], "fix");
 }
@@ -876,12 +876,13 @@ fn fix_apply_args_with_all_options() {
         threads: Some(4),
         max_output_bytes: None,
     };
-    let args = build_fix_apply_args(&params);
+    let args = build_fix_apply_args(&params, "plan.json");
     assert_eq!(
         args,
         [
             "fix",
-            "--yes",
+            "--plan",
+            "plan.json",
             "--format",
             "json",
             "--quiet",

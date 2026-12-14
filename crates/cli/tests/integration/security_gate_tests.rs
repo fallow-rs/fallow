@@ -44,6 +44,11 @@ fn run_security_gate(
             .unwrap();
     }
     let out = child.wait_with_output().unwrap();
+    let code = crate::common::exit_code(&out);
+    if matches!(code, 0 | 8) {
+        let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(report["exit_code"], code);
+    }
     (
         crate::common::exit_code(&out),
         String::from_utf8_lossy(&out.stdout).into_owned(),

@@ -1,11 +1,11 @@
 pub(super) fn dead_file(data: &BaselineData) -> serde_json::Result<String> {
-    serde_json::to_string(&serde_json::json!({"version":4,"deadCode":data}))
+    serde_json::to_string(&serde_json::json!({"version":4,"dead_code":data}))
 }
 
 fn assert_prop_growth(saved: &str, doubled_baseline: &str) {
-    let base_value = serde_json::from_str::<serde_json::Value>(saved).unwrap()["deadCode"].clone();
+    let base_value = serde_json::from_str::<serde_json::Value>(saved).unwrap()["dead_code"].clone();
     let doubled_value =
-        serde_json::from_str::<serde_json::Value>(doubled_baseline).unwrap()["deadCode"].clone();
+        serde_json::from_str::<serde_json::Value>(doubled_baseline).unwrap()["dead_code"].clone();
     let growth = crate::baseline_growth::baseline_growth(
         BaselineKind::DeadCode,
         &base_value,
@@ -82,7 +82,7 @@ fn prop_baselines_match_repeated_occurrences_and_advisory_staleness() {
     .unwrap();
     assert_eq!((pruned.entries_before, pruned.entries_after), (2, 1));
     let mut old: serde_json::Value = serde_json::from_str(&saved).unwrap();
-    old["deadCode"]
+    old["dead_code"]
         .as_object_mut()
         .unwrap()
         .remove("prop_drilling_chains");
@@ -2042,15 +2042,17 @@ fn a_baseline_with_an_unknown_identity_is_refused() {
 #[test]
 fn saved_scope_reasons_reads_only_a_string_array() {
     assert_eq!(
-        saved_scope_reasons(r#"{"deadCode":{"scope_reasons":["package-baselines","production"]}}"#),
+        saved_scope_reasons(
+            r#"{"dead_code":{"scope_reasons":["package-baselines","production"]}}"#
+        ),
         ["package-baselines", "production"]
     );
     assert!(saved_scope_reasons(r#"{"unused_files":[]}"#).is_empty());
     assert!(
-        saved_scope_reasons(r#"{"deadCode":{"scope_reasons":"package-baselines"}}"#).is_empty()
+        saved_scope_reasons(r#"{"dead_code":{"scope_reasons":"package-baselines"}}"#).is_empty()
     );
     assert_eq!(
-        saved_scope_reasons(r#"{"deadCode":{"scope_reasons":["diff",7,null]}}"#),
+        saved_scope_reasons(r#"{"dead_code":{"scope_reasons":["diff",7,null]}}"#),
         ["diff"]
     );
     assert!(saved_scope_reasons("not json").is_empty());

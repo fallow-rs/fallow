@@ -33,7 +33,7 @@ pub fn dead_baseline(files: &[&str], exports: &[&str]) -> String {
     .unwrap();
     section["unused_files"] = serde_json::json!(files);
     section["unused_exports"] = serde_json::json!(exports);
-    serde_json::json!({"version":4,"deadCode":section}).to_string()
+    serde_json::json!({"version":4,"dead_code":section}).to_string()
 }
 
 /// A function with more branches than `health.maxCyclomatic: 2` allows.
@@ -196,9 +196,52 @@ fn assert_config_source(staleness: &Value, matched: u64) {
 }
 
 #[test]
+fn programmatic_reports_use_the_configured_severity_for_the_exit_code() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = project(dir.path(), "{}");
+    for (severity, expected) in [("warn", 0), ("error", 1)] {
+        write(
+            &root,
+            ".fallowrc.json",
+            &serde_json::json!({"rules":{"unused-exports":severity}}).to_string(),
+        );
+        let single = run_dead_code(&DeadCodeOptions {
+            analysis: analysis(&root, false),
+            ..DeadCodeOptions::default()
+        })
+        .and_then(serialize_dead_code_programmatic_json)
+        .unwrap();
+        let combined = run_combined(&CombinedOptions {
+            analysis: analysis(&root, false),
+            ..CombinedOptions::default()
+        })
+        .and_then(serialize_combined_programmatic_json)
+        .unwrap();
+        for report in [&single, &combined] {
+            assert!(
+                report["gate_outcomes"]
+                    .as_object()
+                    .is_some_and(|gates| !gates.is_empty())
+            );
+        }
+        assert_eq!(single["exit_code"], expected, "{single}");
+        assert_eq!(combined["exit_code"], expected, "{combined}");
+        assert!(
+            single["findings"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(
+                    |finding| finding["rule"] == "unused-export" && finding["severity"] == severity
+                )
+        );
+    }
+}
+
+#[test]
 fn dead_code_applies_the_dead_code_key() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let root = project(dir.path(), r#"{"deadCode": "dead-code.json"}"#);
+    let root = project(dir.path(), r#"{"dead_code": "dead-code.json"}"#);
     write(
         &root,
         "dead-code.json",
@@ -222,7 +265,7 @@ fn dead_code_applies_the_dead_code_key() {
 #[test]
 fn an_explicit_baseline_wins_over_the_config_key() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let root = project(dir.path(), r#"{"deadCode": "dead-code.json"}"#);
+    let root = project(dir.path(), r#"{"dead_code": "dead-code.json"}"#);
     write(
         &root,
         "dead-code.json",
@@ -293,7 +336,7 @@ fn combined_applies_each_key_to_its_section() {
 
     let root = project(
         dir.path(),
-        r#"{"deadCode": "dead-code.json", "health": "health.json", "dupes": "dupes.json"}"#,
+        r#"{"dead_code": "dead-code.json", "health": "health.json", "dupes": "dupes.json"}"#,
     );
     write(
         &root,
@@ -326,7 +369,7 @@ fn combined_applies_each_key_to_its_section() {
 #[test]
 fn a_missing_file_fails_with_the_key_as_context() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let root = project(dir.path(), r#"{"deadCode": "missing.json"}"#);
+    let root = project(dir.path(), r#"{"dead_code": "missing.json"}"#);
     let err = run_dead_code(&DeadCodeOptions {
         analysis: analysis(&root, false),
         ..DeadCodeOptions::default()
@@ -339,7 +382,7 @@ fn a_missing_file_fails_with_the_key_as_context() {
     );
     assert_eq!(
         err.context.as_deref(),
-        Some("baselines.deadCode"),
+        Some("baselines.dead_code"),
         "{err:?}"
     );
     assert_eq!(err.exit_code, 2, "{err:?}");
@@ -366,7 +409,7 @@ fn a_runner_without_that_analysis_reads_no_key() {
 #[test]
 fn the_filtered_dead_code_runners_apply_the_dead_code_key() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let root = project(dir.path(), r#"{"deadCode": "dead-code.json"}"#);
+    let root = project(dir.path(), r#"{"dead_code": "dead-code.json"}"#);
     write(
         &root,
         "dead-code.json",

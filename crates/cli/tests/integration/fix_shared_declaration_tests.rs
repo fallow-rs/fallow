@@ -79,7 +79,7 @@ fn preview(root: &Path) -> Preview {
 }
 
 fn apply(root: &Path) {
-    let applied = run_fallow_in_root("fix", root, &["--yes", "--format", "json", "--quiet"]);
+    let applied = crate::common::apply_fix_plan(root, &["--format", "json", "--quiet"]);
     assert_eq!(applied.code, 0, "{}", applied.stderr);
 }
 
@@ -219,7 +219,7 @@ fn fix_removes_the_keyword_of_a_declaration_that_does_not_start_its_line() {
     let preview = preview(root);
     assert_eq!(preview.planned, vec![entry(2, "a"), entry(2, "b")]);
 
-    let applied = run_fallow_in_root("fix", root, &["--yes", "--format", "json", "--quiet"]);
+    let applied = crate::common::apply_fix_plan(root, &["--format", "json", "--quiet"]);
     assert_eq!(applied.code, 0, "{}", applied.stderr);
     assert_eq!(parse_json(&applied)["total_fixed"], 2);
     assert_eq!(

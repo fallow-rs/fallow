@@ -65,11 +65,12 @@ expression: redact_version(&json_str)
       "unused-dev-dependency": 1
     }
   },
+  "exit_code": 0,
   "findings": [
     {
       "rule": "unused-dependency",
       "finding_id": "f1:unused-dependency:8f12bb86a8ef9d8a",
-      "severity": "warn",
+      "severity": "error",
       "location": {
         "path": "packages/ui/package.json",
         "line": 5

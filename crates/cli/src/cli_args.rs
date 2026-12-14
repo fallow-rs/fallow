@@ -535,7 +535,7 @@ pub enum Command {
         #[arg(long, value_name = "FILE", conflicts_with = "dry_run")]
         plan: Option<PathBuf>,
 
-        /// Skip confirmation. Unattended use without --plan emits a warning.
+        /// Skip the interactive prompt. Unattended use requires --plan.
         #[arg(long, alias = "force")]
         yes: bool,
 
@@ -1687,8 +1687,12 @@ pub enum Command {
         subcommand: CiTemplateCli,
     },
 
-    /// Migrate a v3 Fallow, knip, jscpd, or stylelint config file.
+    /// Upgrade a Fallow config or import a knip, jscpd, or stylelint config.
+    #[command(args_conflicts_with_subcommands = true)]
     Migrate {
+        #[command(subcommand)]
+        upgrade: Option<crate::migrate::v4::Upgrade>,
+
         /// Generate `fallow.toml` instead of JSONC.
         #[arg(long, conflicts_with = "jsonc")]
         toml: bool,
@@ -1770,7 +1774,7 @@ pub enum TraceCli {
 /// Baseline kind selected by `fallow baselines prune --only`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, clap::ValueEnum)]
 pub enum BaselineKindArg {
-    /// Dead-code baseline (`baselines.deadCode`).
+    /// Dead-code baseline (`baselines.dead_code`).
     DeadCode,
     /// Health baseline (`baselines.health`).
     Health,
@@ -1793,7 +1797,7 @@ pub enum BaselinesCli {
     /// Remove baseline entries that match no current finding and tighten
     /// downgraded health severity buckets.
     ///
-    /// Reads the files configured under `baselines.deadCode`,
+    /// Reads the files configured under `baselines.dead_code`,
     /// `baselines.health`, and `baselines.dupes`, runs a full-project analysis
     /// (respecting `--production` and the config file), removes entries that
     /// match no current finding, and tightens health severity slots down to the
@@ -1815,7 +1819,7 @@ pub enum BaselinesCli {
         #[arg(long, value_enum, value_delimiter = ',', help_heading = "Scope")]
         only: Vec<BaselineKindArg>,
 
-        /// Dead-code baseline file to prune. Overrides `baselines.deadCode`.
+        /// Dead-code baseline file to prune. Overrides `baselines.dead_code`.
         #[arg(long, value_name = "PATH", help_heading = "Baselines")]
         dead_code_baseline: Option<PathBuf>,
 

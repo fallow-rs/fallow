@@ -880,7 +880,9 @@ try {
       await detectDeadCode(options),
       runCli(binary, parityRoot, ["dead-code", ...scope.cli]),
     ];
+    assert.equal(deadCodeReports[0].exit_code, deadCodeReports[1].exit_code, scope.label);
     for (const report of deadCodeReports) {
+      assert.ok(Number.isInteger(report.exit_code));
       assert.deepEqual(
         findingsFor(report, "deprecated-export-in-use").map((item) => item.severity),
         ["warn"],

@@ -162,7 +162,7 @@ fn component_baselines_filter_reviewed_findings() {
         let saved: Value =
             serde_json::from_str(&std::fs::read_to_string(&baseline).unwrap()).unwrap();
         assert_eq!(
-            saved["deadCode"][collection].as_array().unwrap().len(),
+            saved["dead_code"][collection].as_array().unwrap().len(),
             expected
         );
         let reviewed = dead_code(

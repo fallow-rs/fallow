@@ -56,7 +56,7 @@ Setup and configuration:
   cache             Maintain reusable audit base-snapshot caches
   baselines         Prune committed baselines to remove resolved findings
   recommend         Recommend a project-tailored config file
-  migrate           Migrate a v3 Fallow, knip, jscpd, or stylelint config file
+  migrate           Upgrade a Fallow config or import a knip, jscpd, or stylelint config
   config            Show the resolved config and loaded config file
   plugin-check      Dry-run external plugins and report what they activate
   rule-pack         Manage declarative rule packs (policy-as-code)

@@ -1250,7 +1250,7 @@ fn dupes_stale_baseline_gate_leaves_json_output_unchanged() {
     assert_eq!(
         canonical_report_without_gate_outcomes(&without),
         canonical_report_without_gate_outcomes(&with),
-        "the gate moves nothing in the report but its own armed-ness"
+        "the gate must preserve the analysis results"
     );
     assert_eq!(
         parse_analysis(&without)["baseline_staleness"],
@@ -1347,7 +1347,7 @@ fn dupes_rejects_incompatible_detection_settings_before_comparison() {
         serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
     assert_eq!(saved["dupes"]["settings"]["mode"], "exact");
     assert_eq!(
-        saved["dupes"]["settings"]["thresholds"]["normalization"]["ignoreStringValues"],
+        saved["dupes"]["settings"]["thresholds"]["normalization"]["ignore_string_values"],
         true
     );
     let compare = run_fallow("dupes", "duplicate-code", &["--baseline", path, "--quiet"]);

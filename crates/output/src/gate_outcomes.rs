@@ -36,6 +36,7 @@
 //! so the emitter cannot drift, and a gate added later is an additive optional
 //! key that bumps no `schema_version`.
 
+use crate::exit_code::status_of;
 use serde::Serialize;
 
 pub use fallow_report_protocol::{GateFile, GateFileReason, GateOutcome, GateStatus};
@@ -183,6 +184,15 @@ pub enum GateName {
 }
 
 impl GateName {
+    /// Exit status of an enforced failure.
+    #[must_use]
+    pub const fn failure_code(self) -> u8 {
+        match self {
+            Self::Security => crate::exit_code::SECURITY_GATE_EXIT_CODE,
+            _ => crate::exit_code::EXIT_GATE_FAILED,
+        }
+    }
+
     /// Every gate name this build can emit, in declaration order.
     ///
     /// Exists so a surface that has to cover the set exhaustively, such as the
@@ -244,6 +254,65 @@ impl GateName {
             Self::StaleThresholdOverride => "stale-threshold-override",
         }
     }
+}
+
+/// The number of stale `code-duplication` markers at `error` severity.
+#[must_use]
+pub fn error_severity_count(stale_markers: &[fallow_types::results::StaleSuppression]) -> usize {
+    stale_markers
+        .iter()
+        .filter(|finding| {
+            finding.effective_severity
+                == Some(fallow_types::output_dead_code::EffectiveSeverity::Error)
+        })
+        .count()
+}
+
+/// All formats use the count of errors after any warning promotion.
+#[must_use]
+pub fn error_severity_outcome(error_findings: usize, enforced: bool) -> GateOutcome {
+    error_count_outcome(error_findings, enforced)
+}
+
+/// A gate that fails on any finding at `error` severity, with the number of
+/// these findings as `observed`.
+fn error_count_outcome(error_findings: usize, enforced: bool) -> GateOutcome {
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "a finding count never approaches the f64 integer limit"
+    )]
+    let observed = error_findings as f64;
+    GateOutcome::counted(status_of(error_findings > 0), enforced, observed, "error")
+}
+
+/// The default exit rule of `health`: a complexity finding whose
+/// `complexity-*` rule is `error` fails the run.
+/// Also the verdict of the health section of the combined run.
+///
+/// `observed` is the number of findings at `error` severity, so a reader of
+/// the envelope sees how many findings fail the run.
+#[must_use]
+pub fn health_findings_outcome(blocking: usize, enforced: bool) -> GateOutcome {
+    error_count_outcome(blocking, enforced)
+}
+
+/// The duplication threshold gate, `None` when no threshold was configured.
+#[must_use]
+pub fn duplication_threshold_outcome(
+    threshold: Option<f64>,
+    duplication_percentage: f64,
+    enforced: bool,
+) -> Option<GateOutcome> {
+    let threshold = threshold?;
+    Some(GateOutcome::measured(
+        status_of(duplication_percentage > threshold),
+        // Arming, not the verdict: `enforced` answers "would a failure here
+        // fail the run", so a passing threshold gate on a command that exits
+        // on it still reports true, exactly as the stale-baseline gate does.
+        enforced,
+        duplication_percentage,
+        threshold,
+    ))
 }
 
 /// The verdict of every gate a run evaluated, keyed by [`GateName`].

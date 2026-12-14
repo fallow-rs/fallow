@@ -2,7 +2,7 @@
 
 Run `fallow architecture` for import cycles, boundaries and rule packs. Its JSON report has `kind: "architecture"` or `"architecture-grouped"`. Use `fallow report --from` to render a saved report.
 
-The `dead-code` command excludes these findings. To check both sets of rules, run bare `fallow` or run both commands. Both commands read the `deadCode` baseline section. An unfiltered `dead-code --save-baseline` saves both sets of keys. The `architecture` command saves only the selected keys and does not enforce the stale baseline gate.
+The `dead-code` command excludes these findings. To check both sets of rules, run bare `fallow` or run both commands. Both commands read the `dead_code` baseline section. An unfiltered `dead-code --save-baseline` saves both sets of keys. The `architecture` command saves only the selected keys and does not enforce the stale baseline gate.
 
 | Flag | Selects |
 |---|---|

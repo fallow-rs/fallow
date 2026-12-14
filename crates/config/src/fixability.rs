@@ -81,7 +81,7 @@ pub fn classify_config_fix_plan(
     ConfigFixPlan::Create { target }
 }
 
-/// Whether `fallow fix --yes` can apply config edits at `root` with default
+/// Whether `fallow fix --plan <FILE>` can apply config edits at `root` with default
 /// config-creation behavior. Drives JSON `auto_fixable` for config actions.
 #[must_use]
 pub fn is_config_fixable(root: &Path, explicit: Option<&PathBuf>) -> bool {

@@ -126,6 +126,7 @@ expression: redact_version(&json_str)
       "reason": "see per-decision-point contributions for a hotspot"
     }
   ],
+  "exit_code": 0,
   "findings": [
     {
       "rule": "complexity",

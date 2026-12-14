@@ -121,7 +121,7 @@ args_flag_values() {
   done
 }
 
-# Print the path that the config names for one baseline key (`deadCode`,
+# Print the path that the config names for one baseline key (`dead_code`,
 # `health` or `dupes`), when the run reads it. The CLI reads no config
 # baseline under `--no-baseline`, or for a baseline that the run saves. A
 # second argument "saves" marks that the run saves this baseline. Prints
@@ -151,7 +151,7 @@ is_dead_code_baseline_command() {
   local saves=""
   run_saves_baseline && saves=saves
   load_config_baselines || true
-  [ -n "$(config_baseline_for_run deadCode "$saves")" ]
+  [ -n "$(config_baseline_for_run dead_code "$saves")" ]
 }
 
 repo_relative_root() {

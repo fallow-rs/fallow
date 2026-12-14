@@ -109,6 +109,7 @@ describe("generated/output-contract.d.ts", () => {
   it("exposes CombinedOutput with optional dead_code/dupes/health branches", () => {
     const sample: CombinedOutput = {
       protocol_version: 1,
+      exit_code: 0,
       type_aware: { enabled: false, version: null },
       schema_version: schemaVersion<CombinedSchemaVersion>(),
       summary: { by_rule: {} },
@@ -123,6 +124,7 @@ describe("generated/output-contract.d.ts", () => {
   it("requires the schema_version / version / elapsed_ms / total_issues envelope on CheckOutput", () => {
     const sample: CheckOutput = {
       protocol_version: 1,
+      exit_code: 0,
       type_aware: { enabled: false, version: null },
       schema_version: schemaVersion<CheckSchemaVersion>(),
       version: "0.0.0-test",
@@ -214,6 +216,7 @@ describe("generated/output-contract.d.ts", () => {
     const sample: SecurityOutput = {
       schema_version: 1,
       protocol_version: 1,
+      exit_code: 0,
       type_aware: { enabled: false, version: null },
       version: "test",
       elapsed_ms: 0,

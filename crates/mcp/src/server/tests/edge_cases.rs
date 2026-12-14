@@ -72,7 +72,7 @@ fn fix_args_pass_show_cascade_only_when_true() {
         let expected = show_cascade == Some(true);
         for args in [
             build_fix_preview_args(&params),
-            build_fix_apply_args(&params),
+            build_fix_apply_args(&params, "plan.json"),
         ] {
             assert_eq!(
                 args.contains(&"--show-cascade".to_string()),

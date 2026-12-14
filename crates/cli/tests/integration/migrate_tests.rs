@@ -802,3 +802,262 @@ fn migrate_roundtrip_entry_globs_match_knip_documented_semantics() {
 
     cleanup(&dir);
 }
+
+#[test]
+fn migrate_v4_previews_then_applies_config_and_all_baselines() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let source = r#"{
+        // Keep this project setting.
+        "entry": ["src/index.ts"],
+        "audit": {"deadCodeBaseline":"dead.json","dupesBaseline":"dup.json","healthBaseline":"health.json","dupes":true},
+        "duplicates": {"mode":"weak","minTokens":75},
+        "health": {"maxCyclomatic":17,"ignore":["lib/**"],"crapCoverage":"measured",
+            "thresholdOverrides":[{"files":["src/**"],"maxCyclomatic":12,"reason":"Local limit"}]},
+        "regression": {"baseline":{"totalIssues":3,"unusedExports":2}},
+        "rules": {"unused-exportss":"off"},
+        "overrides": [{"files":["src/**"],"rules":{"unused_files":"warn"}}],
+    }"#;
+    let dead = r#"{"kind":"dead-code","identity":"dc1","scope_reasons":["production"],
+        "unused_files":[],"unused_exports":["unused-export:a.ts:x","unused-export:a.ts:x"],
+        "unused_types":[],"unused_dependencies":[],"unused_dev_dependencies":[]}"#;
+    let health = r#"{"file_lines_categories":true,"identity_finding_counts":{"a.ts\u0000run":{"complexity_high":{"count":2}}},
+        "runtime_coverage_findings":["id"],"target_keys":["a.ts:size"]}"#;
+    let dupes = r#"{"clone_groups":["a.ts:1-9"],"normalized_clone_fingerprints":["dup:0123abcd0123abcd:2"]}"#;
+    let files = [
+        (".fallowrc.jsonc", source),
+        ("dead.json", dead),
+        ("health.json", health),
+        ("dup.json", dupes),
+    ];
+    for (name, content) in files {
+        fs::write(root.join(name), content).unwrap();
+    }
+    let run = |arg| {
+        run_fallow_raw(&[
+            "migrate",
+            "v4",
+            arg,
+            "--preserve-v3-severities",
+            "--root",
+            root.to_str().unwrap(),
+            "--format",
+            "json",
+            "--quiet",
+        ])
+    };
+    let preview = run("--dry-run");
+    assert_eq!(preview.code, 0, "{} {}", preview.stdout, preview.stderr);
+    let output = parse_json(&preview);
+    assert_eq!(output["dry_run"], true);
+    assert_eq!(output["changes"].as_array().unwrap().len(), 5);
+    assert!(preview.stdout.contains("overrides[0].rules.unused_files"));
+    for (name, content) in files {
+        assert_eq!(fs::read_to_string(root.join(name)).unwrap(), content);
+    }
+    assert!(!root.join("fallow-regression.json").exists());
+    let write = run("--write");
+    assert_eq!(write.code, 0, "{} {}", write.stdout, write.stderr);
+    assert_eq!(parse_json(&write)["changes"], output["changes"]);
+    let read = |name| fs::read_to_string(root.join(name)).unwrap();
+    let json = |name| serde_json::from_str::<serde_json::Value>(&read(name)).unwrap();
+    let text = read(".fallowrc.jsonc");
+    assert!(text.contains("// Keep this project setting."));
+    let config: serde_json::Value = fallow_config::jsonc::parse_to_value(&text).unwrap();
+    assert_eq!(config["audit"], serde_json::json!({"dupes":true}));
+    assert_eq!(
+        config["baselines"],
+        serde_json::json!({"dead_code":"dead.json","health":"health.json","dupes":"dup.json"})
+    );
+    assert_eq!(config["duplicates"]["mode"], "exact");
+    assert_eq!(config["rules"]["unused-exports"], "off");
+    assert_eq!(config["rules"]["unused-files"], "error");
+    assert_eq!(config["overrides"][0]["rules"]["unused-files"], "warn");
+    assert!(config.get("regression").is_none());
+    let counts = json("fallow-regression.json");
+    assert_eq!(counts["schema_version"], 3);
+    assert_eq!(counts["dead_code"]["total_issues"], 3);
+    assert_eq!(counts["dead_code"]["unused_exports"], 2);
+    let code = &json("dead.json")["dead_code"];
+    assert_eq!(code["settings"]["production"], true);
+    assert_eq!(code["identity"], "dc1");
+    assert_eq!(
+        code["unused_exports"],
+        serde_json::json!(["unused-export:a.ts:x", "unused-export:a.ts:x"])
+    );
+    let health = &json("health.json")["health"];
+    let limits = &health["settings"]["thresholds"];
+    assert_eq!(limits["max_cyclomatic"], 17);
+    assert_eq!(limits["ignore"][0], "lib/**");
+    assert_eq!(limits["crap_coverage"], "measured");
+    assert_eq!(limits["threshold_overrides"][0]["max_cyclomatic"], 12);
+    assert!(limits["threshold_overrides"][0].get("reason").is_none());
+    assert_eq!(
+        health["identity_finding_counts"]["a.ts\0run"]["complexity_high"]["count"],
+        2
+    );
+    assert_eq!(health["target_keys"][0], "a.ts:size");
+    assert_eq!(health["runtime_coverage_findings"][0], "id");
+    let dupes = &json("dup.json")["dupes"];
+    assert_eq!(dupes["settings"]["mode"], "exact");
+    assert_eq!(dupes["settings"]["thresholds"]["min_tokens"], 75);
+    assert_eq!(dupes["settings"]["thresholds"]["ignore_symlinks"], false);
+    assert!(dupes["settings"]["thresholds"]["threshold"].is_null());
+    assert_eq!(
+        dupes["settings"]["thresholds"]["normalization"]["ignore_string_values"],
+        true
+    );
+    assert_eq!(
+        dupes["normalized_clone_fingerprints"][0],
+        "dup:0123abcd0123abcd:2"
+    );
+    let again = run("--write");
+    assert_eq!(again.code, 0, "{}", again.stdout);
+    assert_eq!(parse_json(&again)["changes"], serde_json::json!([]));
+}
+
+#[test]
+fn migrate_v4_toml_keeps_inline_settings_and_previews_by_default() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("fallow.toml");
+    let source = "# Keep\r\nduplicates = {threshold = 2.5}\r\n[[overrides]]\r\nfiles = ['src/**']\r\n[overrides.rules]\r\nunused_files = 'warn'\r\n";
+    fs::write(&path, source).unwrap();
+    let args = [
+        "migrate",
+        "v4",
+        "--root",
+        dir.path().to_str().unwrap(),
+        "--write",
+    ];
+    let conflict = run_fallow_raw(&[
+        "migrate",
+        "v4",
+        "--write",
+        "--dry-run",
+        "--root",
+        dir.path().to_str().unwrap(),
+    ]);
+    assert_eq!(conflict.code, 2);
+    let preview = run_fallow_raw(&args[..4]);
+    assert_eq!(preview.code, 0, "{}", preview.stderr);
+    assert!(preview.stdout.contains("--- v3/fallow.toml"));
+    assert!(preview.stdout.contains("+++ v4/fallow.toml"));
+    assert_eq!(fs::read_to_string(&path).unwrap(), source);
+    let write = run_fallow_raw(&args);
+    assert_eq!(write.code, 0, "{}", write.stderr);
+    let result = fs::read_to_string(path).unwrap();
+    assert!(result.starts_with("# Keep\r\n"));
+    let value: toml::Value = fallow_config::toml_input::from_str(&result).unwrap();
+    assert_eq!(value["duplicates"]["mode"].as_str(), Some("exact"));
+    assert_eq!(
+        value["overrides"][0]["rules"]["unused-files"].as_str(),
+        Some("warn")
+    );
+}
+
+#[test]
+fn migrate_v4_invalid_inputs_leave_all_files_in_place() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let original = r#"{"identity_finding_counts":{},"target_keys":[]}"#;
+    fs::write(root.join("health.json"), original).unwrap();
+    fs::write(root.join("fallow-regression.json"), "keep").unwrap();
+    for config in [
+        r#"{"baselines":{"health":"health.json","dupes":"health.json"}}"#,
+        r#"{"baselines":{"health":"health.json","dupes":"../outside.json"}}"#,
+        r#"{"rules":{"not-a-real-rule":"off"}}"#,
+        r#"{"regression":{"baseline":{"totalIssues":42}}}"#,
+    ] {
+        let path = root.join(".fallowrc.json");
+        fs::write(&path, config).unwrap();
+        let output = run_fallow_raw(&[
+            "migrate",
+            "v4",
+            "--write",
+            "--root",
+            root.to_str().unwrap(),
+            "--format",
+            "json",
+            "--quiet",
+        ]);
+        assert_eq!(output.code, 2, "{config}: {}", output.stdout);
+        assert_eq!(parse_json(&output)["error"], true);
+        assert_eq!(fs::read_to_string(&path).unwrap(), config);
+        assert_eq!(
+            fs::read_to_string(root.join("health.json")).unwrap(),
+            original
+        );
+        assert_eq!(
+            fs::read_to_string(root.join("fallow-regression.json")).unwrap(),
+            "keep"
+        );
+    }
+}
+
+#[test]
+fn migrate_v4_resolves_inherited_rules_without_editing_the_base() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let parent = r#"{"rules":{"unused-export":"off"},"duplicates":{"threshold":5}}"#;
+    fs::write(root.join("base.json"), parent).unwrap();
+    let path = root.join("custom.json");
+    let run = || {
+        run_fallow_raw(&[
+            "migrate",
+            "v4",
+            "--write",
+            "--preserve-v3-severities",
+            "--root",
+            root.to_str().unwrap(),
+            "--config",
+            "custom.json",
+            "--format",
+            "json",
+        ])
+    };
+    for input in [
+        r#"{"extends":"./base.json","duplicates":{"threshold":0}}"#,
+        r#"{"extends":"./base.json","rules":{"unused-exportss":"warn"}}"#,
+    ] {
+        fs::write(&path, input).unwrap();
+        let result = run();
+        assert_eq!(result.code, 2, "{}", result.stdout);
+        assert_eq!(fs::read_to_string(&path).unwrap(), input);
+    }
+    fs::write(&path, r#"{"extends":"./base.json"}"#).unwrap();
+    let result = run();
+    assert_eq!(result.code, 0, "{}", result.stdout);
+    let config: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(config["extends"], "./base.json");
+    assert_eq!(config["duplicates"]["mode"], "exact");
+    assert_eq!(config["duplicates"]["ignoreSymlinks"], false);
+    assert!(config["rules"].get("unused-exports").is_none());
+    assert_eq!(config["rules"]["unused-types"], "error");
+    assert_eq!(parse_json(&run())["changes"], serde_json::json!([]));
+    assert_eq!(fs::read_to_string(root.join("base.json")).unwrap(), parent);
+}
+
+#[test]
+#[cfg(unix)]
+fn migrate_v4_does_not_follow_external_baseline_links() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("project");
+    fs::create_dir(&root).unwrap();
+    let target = dir.path().join("external.json");
+    let original = r#"{"clone_groups":[]}"#;
+    fs::write(&target, original).unwrap();
+    std::os::unix::fs::symlink(&target, root.join("dup.json")).unwrap();
+    let config = r#"{"audit":{"dupesBaseline":"dup.json"}}"#;
+    fs::write(root.join(".fallowrc.json"), config).unwrap();
+    for flag in ["--write", "--dry-run"] {
+        let result = run_fallow_raw(&["migrate", "v4", flag, "--root", root.to_str().unwrap()]);
+        assert_eq!(result.code, 2, "{}", result.stdout);
+        assert!(result.stderr.contains("dup.json"), "{}", result.stderr);
+    }
+    assert_eq!(fs::read_to_string(&target).unwrap(), original);
+    assert_eq!(
+        fs::read_to_string(root.join(".fallowrc.json")).unwrap(),
+        config
+    );
+}

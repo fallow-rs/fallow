@@ -64,6 +64,7 @@ expression: redact_version(&json_str)
       "stale-suppression": 2
     }
   },
+  "exit_code": 0,
   "findings": [
     {
       "rule": "stale-suppression",

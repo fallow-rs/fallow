@@ -114,7 +114,7 @@ fn baseline_preserves_other_component_with_same_prop_and_callers_do_not_own_scop
     write(dir.path(), "baseline.json", &{
         let mut file: Value =
             serde_json::from_str(&super::config_baselines::dead_baseline(&[], &[])).unwrap();
-        file["deadCode"]["absent_component_props"] =
+        file["dead_code"]["absent_component_props"] =
             serde_json::json!(["absent-component-prop:src/Cards.tsx:Card:flag"]);
         file.to_string()
     });

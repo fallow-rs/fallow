@@ -153,6 +153,7 @@ export interface FeatureFlagFinding {
 }
 
 export interface FeatureFlagsReport {
+  exit_code: number;
   kind: 'feature-flags';
   schema_version: number;
   version: string;
@@ -418,6 +419,7 @@ export interface ConstantParameterFinding {
 }
 
 export interface DeadCodeReport {
+  exit_code: number;
   schema_version: number;
   version: string;
   elapsed_ms: number;
@@ -499,6 +501,7 @@ export interface DuplicationStats {
 }
 
 export interface DuplicationReport {
+  exit_code: number;
   schema_version: number;
   version: string;
   elapsed_ms: number;
@@ -687,6 +690,7 @@ export interface SimilarCodeDiagnostic {
 }
 
 export interface SimilarCodeReport {
+  exit_code: number;
   kind: 'similar-code';
   schema_version: '1';
   version: string;
@@ -801,6 +805,7 @@ export interface ChangeCouplingReport {
 }
 
 export interface HealthReport {
+  exit_code: number;
   schema_version: number;
   version: string;
   elapsed_ms: number;

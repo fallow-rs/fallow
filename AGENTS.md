@@ -124,7 +124,8 @@ ownership and high-value paths. Important invariants:
   Use `--report-only` to keep findings and verdicts without enforcing gates.
   An incomplete required comparison exits 2 even when a report is available.
 - Apply a fix only after a `fix --dry-run` preview and an approval of that
-  preview. Then run `fix --yes` in a non-interactive process.
+  preview. In a non-interactive process, pass the saved JSON preview to
+  `fix --plan <FILE>`.
 - The released skill `npm/fallow/skills/fallow/SKILL.md` holds the full agent
   CLI contract: fix previews, exit codes, and `gate_outcomes`.
 

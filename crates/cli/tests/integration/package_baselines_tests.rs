@@ -263,6 +263,7 @@ fn package_baselines_scope_each_workspace_and_global_ref_overrides() {
         stood_down.stderr
     );
     let stood_down_json = parse_json(&stood_down);
+    assert_eq!(stood_down_json["exit_code"], stood_down.code);
     assert!(stood_down_json.get("package_baselines").is_none());
     let outcome = &stood_down_json["request_outcomes"]["package-baselines"];
     assert_eq!(outcome["status"], "not-applied");
@@ -589,7 +590,7 @@ fn a_baseline_saved_under_the_map_records_its_scope() {
         serde_json::from_str(&fs::read_to_string(baseline).expect("saved baseline"))
             .expect("baseline JSON");
     assert_eq!(
-        saved["deadCode"]["scope_reasons"],
+        saved["dead_code"]["scope_reasons"],
         serde_json::json!(["package-baselines"])
     );
     let wider = run_in(

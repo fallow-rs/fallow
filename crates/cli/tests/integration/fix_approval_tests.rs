@@ -200,14 +200,21 @@ fn fix_plan_reports_hidden_duplicate_after_config_creation() {
 }
 
 #[test]
-fn fix_yes_warns_only_for_an_unbound_unattended_write() {
+fn unattended_fix_requires_a_plan_before_writing() {
     let dir = project();
     let root = dir.path();
-    let result = run_fallow_in_root("fix", root, &["--yes", "--format", "json", "--quiet"]);
-    assert_eq!(result.code, 0, "{}", result.stderr);
-    assert!(result.stderr.contains("unattended fix --yes"));
-    assert!(result.stderr.contains("--plan"));
-    assert_eq!(parse_json(&result)["total_fixed"], 2);
+    for flag in ["--yes", "--force"] {
+        let result = run_fallow_in_root("fix", root, &[flag, "--format", "json", "--quiet"]);
+        assert_eq!(result.code, 2, "{}", result.stderr);
+        let report = parse_json(&result);
+        assert_eq!(report["exit_code"], 2);
+        assert!(report["help"].as_str().unwrap().contains("--plan"));
+        assert_eq!(fs::read_to_string(root.join("lib.js")).unwrap(), LIB);
+        assert_eq!(
+            fs::read_to_string(root.join("package.json")).unwrap(),
+            PACKAGE
+        );
+    }
 }
 
 #[test]

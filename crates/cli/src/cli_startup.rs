@@ -860,16 +860,19 @@ fn flag_scope_error(cli: &Cli, root: &Path) -> Option<String> {
         .as_ref()
         .is_some_and(|path| path.as_deref().is_none_or(str::is_empty))
     {
-        return Some("--save-regression-baseline needs a PATH. Run `fallow migrate` to move regression.baseline out of the config.".to_owned());
+        return Some(format!(
+            "--save-regression-baseline needs a PATH. {}",
+            fallow_types::MIGRATE_V4_HINT
+        ));
     }
     if matches!(
         cli.baseline_mode,
         Some(crate::cli_args::BaselineModeArg::Count)
     ) {
-        return Some(
-            "--baseline-mode count was removed. Run `fallow migrate` and use identity matching."
-                .to_owned(),
-        );
+        return Some(format!(
+            "--baseline-mode count was removed. Use identity matching. {}",
+            fallow_types::MIGRATE_V4_HINT
+        ));
     }
     sarif_file_without_sarif_error(cli)
         .or_else(|| json_file_without_report_error(cli))

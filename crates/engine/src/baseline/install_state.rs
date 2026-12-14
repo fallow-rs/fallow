@@ -58,7 +58,7 @@ impl BaselineData {
 pub fn saved_node_modules_state(json: &str) -> Option<NodeModulesState> {
     let value = serde_json::from_str::<serde_json::Value>(json).ok()?;
     let state = value
-        .get("deadCode")?
+        .get("dead_code")?
         .get("analysis_identity")?
         .get("node_modules")?;
     serde_json::from_value(state.clone()).ok()
@@ -108,10 +108,10 @@ mod tests {
         let json = saved(Some(NodeModulesState::Present));
         let value: serde_json::Value = serde_json::from_str(&json).expect("json");
         assert_eq!(
-            value["deadCode"]["analysis_identity"]["node_modules"],
+            value["dead_code"]["analysis_identity"]["node_modules"],
             "present"
         );
-        assert_eq!(value["deadCode"]["analysis_identity"]["mode"], "syntactic");
+        assert_eq!(value["dead_code"]["analysis_identity"]["mode"], "syntactic");
         assert_eq!(
             saved_node_modules_state(&json),
             Some(NodeModulesState::Present)
@@ -146,7 +146,7 @@ mod tests {
         let json = saved(Some(NodeModulesState::Missing));
         let value: serde_json::Value = serde_json::from_str(&json).expect("json");
         let identity: SemanticAnalysisIdentity =
-            serde_json::from_value(value["deadCode"]["analysis_identity"].clone())
+            serde_json::from_value(value["dead_code"]["analysis_identity"].clone())
                 .expect("older read");
         assert_eq!(identity, SemanticAnalysisIdentity::syntactic());
     }

@@ -50,6 +50,7 @@ describe("buildAuditArgs remote extends", () => {
 const passAudit: AuditOutput = {
   schema_version: 1,
   protocol_version: 1,
+  exit_code: 0,
   type_aware: { enabled: false, version: null },
   version: "2.88.3",
   command: "audit",
@@ -87,6 +88,7 @@ const passAudit: AuditOutput = {
 const failAudit: AuditOutput = {
   schema_version: 1,
   protocol_version: 1,
+  exit_code: 1,
   type_aware: { enabled: false, version: null },
   version: "2.88.3",
   command: "audit",

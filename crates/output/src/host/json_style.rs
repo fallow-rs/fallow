@@ -24,6 +24,23 @@ pub struct LeanStyle {
 }
 
 impl JsonStyle {
+    /// Render a dead-code or architecture report with the host comparison status.
+    pub fn serialize_check(
+        self,
+        document: crate::json_output::CheckJsonOutputInput<'_>,
+    ) -> Result<String, serde_json::Error> {
+        let (pretty, lean) = match self {
+            JsonStyle::Compact => (false, false),
+            JsonStyle::Pretty => (true, false),
+            JsonStyle::Lean(style) => (style.pretty, true),
+        };
+        if crate::exit_code::comparison_failed() {
+            let model = crate::json_output::check_render_model(document)?;
+            return self.serialize(&model);
+        }
+        crate::json_output::render_check_json(document, pretty, lean)
+    }
+
     /// Apply the requested presentation and the report wire format.
     pub fn serialize<T: Serialize + ?Sized>(self, value: &T) -> Result<String, serde_json::Error> {
         let mut document = serde_json::to_value(value)?;
@@ -36,6 +53,9 @@ impl JsonStyle {
             || document.get("error") == Some(&serde_json::Value::Bool(true))
         {
             document = crate::wire::into_report(document);
+            if crate::exit_code::comparison_failed() && document.get("error").is_none() {
+                document["exit_code"] = crate::exit_code::EXIT_INVALID_INPUT.into();
+            }
         }
         if matches!(
             self,

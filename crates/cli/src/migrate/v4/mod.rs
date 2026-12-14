@@ -1,0 +1,233 @@
+mod config;
+mod files;
+
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+
+use fallow_config::{ConfigFormat, FallowConfig, OutputFormat, render_config_edits};
+use fallow_engine::baseline::{
+    BaselineConfigKeys, BaselineFile, BaselineKind, configured_baseline,
+};
+use serde_json::{Value, json};
+
+use crate::DispatchContext;
+use files::{Edit, Plan};
+
+#[derive(Clone, Copy, clap::Subcommand)]
+pub enum Upgrade {
+    /// Preview the v4 upgrade of the Fallow config and its baseline files.
+    ///
+    /// Check the diff before you use --write. The new files require v4.
+    /// Use --config to select a config in the project.
+    V4 {
+        /// Apply the changes to the config and baseline files.
+        #[arg(long, conflicts_with = "dry_run")]
+        write: bool,
+
+        /// Show changes without writing files (default).
+        #[arg(long)]
+        dry_run: bool,
+
+        /// Set implicit rule severities to their v3 values.
+        #[arg(long)]
+        preserve_v3_severities: bool,
+    },
+}
+
+pub fn run(dispatch: &DispatchContext<'_>, command: Upgrade) -> ExitCode {
+    let Upgrade::V4 {
+        write,
+        preserve_v3_severities,
+        ..
+    } = command;
+    let result = plan(
+        dispatch.root,
+        dispatch.cli.config.as_deref(),
+        preserve_v3_severities,
+    )
+    .and_then(|plan| {
+        if write {
+            plan.apply()?;
+        }
+        report(dispatch, &plan, write)
+    });
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(message) => crate::error::emit_input_error(&message, dispatch.output),
+    }
+}
+
+fn report(dispatch: &DispatchContext<'_>, plan: &Plan, write: bool) -> Result<(), String> {
+    let changes = plan.changes();
+    if matches!(dispatch.output, OutputFormat::Json) {
+        let output =
+            json!({"kind":"migrate-v4","dry_run":!write,"changes":changes,"notes":plan.notes});
+        println!(
+            "{}",
+            dispatch
+                .json_style
+                .serialize(&output)
+                .map_err(|e| e.to_string())?
+        );
+    } else {
+        for note in &plan.notes {
+            println!("Note: {note}");
+        }
+        if changes.is_empty() {
+            println!("No v4 migration changes required.");
+            return Ok(());
+        }
+        for change in changes {
+            print!("{}", change.diff);
+        }
+        if write {
+            println!("Applied the v4 migration.");
+        } else {
+            println!("Preview only. Review the changes, then repeat the command with --write.");
+        }
+    }
+    Ok(())
+}
+
+fn parse(source: &str, format: ConfigFormat) -> Result<Value, String> {
+    let source = source.trim_start_matches('\u{feff}');
+    match format {
+        ConfigFormat::Json => {
+            fallow_config::jsonc::parse_to_value(source).map_err(|e| e.to_string())
+        }
+        ConfigFormat::Toml => {
+            let value: toml::Value =
+                fallow_config::toml_input::from_str(source).map_err(|e| e.to_string())?;
+            serde_json::to_value(value).map_err(|e| e.to_string())
+        }
+    }
+}
+
+fn plan(root: &Path, explicit: Option<&Path>, preserve: bool) -> Result<Plan, String> {
+    let root = dunce::canonicalize(root).map_err(|e| e.to_string())?;
+    let path = explicit
+        .map(|path| root.join(path))
+        .or_else(|| fallow_engine::project_config::find_config_file(&root))
+        .ok_or("No Fallow config found. Use --config to select a project config.")?;
+    let mut plan = Plan::new(&root);
+    let mut file = Edit::read(&root, &path)?;
+    let format = if path.extension().is_some_and(|ext| ext == "toml") {
+        ConfigFormat::Toml
+    } else {
+        ConfigFormat::Json
+    };
+    let before = parse(&file.before, format)?;
+    let effective = if before.get("extends").is_some() {
+        FallowConfig::migration_input(&root, &path).map_err(|e| e.to_string())?
+    } else {
+        before.clone()
+    };
+    let mut after = before.clone();
+    config::upgrade(&mut after, &effective, preserve, &mut plan.notes)?;
+    if let Some(value) = before
+        .pointer("/regression/baseline")
+        .filter(|v| !v.is_null())
+    {
+        let baseline = serde_json::from_value(value.clone()).map_err(|e| e.to_string())?;
+        // The embedded format has no timestamp. Use the config modification
+        // time so a preview and a write produce the same file.
+        let modified = path
+            .metadata()
+            .and_then(|m| m.modified())
+            .map_err(|e| e.to_string())?;
+        let content = crate::regression::external_baseline(&baseline, modified)?;
+        plan.create(PathBuf::from("fallow-regression.json"), content)?;
+    } else {
+        let path = root.join("fallow-regression.json");
+        if path.try_exists().map_err(|e| e.to_string())? {
+            let mut edit = Edit::read(&root, &path)?;
+            if let Some(content) = crate::regression::upgrade_external_baseline(&edit.before)? {
+                edit.after = content;
+                plan.add(edit)?;
+            }
+        }
+    }
+    let mut merged = effective;
+    if merged == before {
+        merged = after.clone();
+    } else {
+        config::upgrade(&mut merged, &before, preserve, &mut Vec::new())?;
+    }
+    // The resolver has already applied the parent configs.
+    merged
+        .as_object_mut()
+        .ok_or("Expected a config object")?
+        .remove("extends");
+    let settings =
+        serde_json::from_value(merged).map_err(|e| format!("Invalid Fallow config: {e}"))?;
+    let saved_symlinks = add_baselines(&mut plan, &settings)?;
+    // A v4 container records the symlink policy. Keep it when the config
+    // leaves the policy implicit and the upgrade would pin the v3 default.
+    if let Some(ignore) = saved_symlinks
+        && before.pointer("/duplicates/ignoreSymlinks").is_none()
+        && let Some(setting) = after.pointer_mut("/duplicates/ignoreSymlinks")
+    {
+        *setting = ignore.into();
+    }
+    if before != after {
+        file.after = render_config_edits(
+            &file.before,
+            format,
+            before.as_object().ok_or("Expected a config object")?,
+            after.as_object().ok_or("Expected a config object")?,
+        )
+        .map_err(|e| e.to_string())?;
+        if parse(&file.after, format)? != after {
+            return Err("Cannot represent the migration in this config. No files written.".into());
+        }
+        plan.add(file)?;
+    }
+    Ok(plan)
+}
+
+fn add_baselines(plan: &mut Plan, config: &FallowConfig) -> Result<Option<bool>, String> {
+    let mut saved_symlinks = None;
+    let keys = BaselineConfigKeys {
+        baselines: &config.baselines,
+    };
+    for kind in [
+        BaselineKind::DeadCode,
+        BaselineKind::Health,
+        BaselineKind::Dupes,
+    ] {
+        let Some(path) = configured_baseline(&plan.root, kind, keys) else {
+            continue;
+        };
+        let mut edit = Edit::read(&plan.root, &path)?;
+        let source: Value = serde_json::from_str(&edit.before).map_err(|e| e.to_string())?;
+        let upgrade = if source.get("version").is_some() {
+            if matches!(kind, BaselineKind::Dupes) {
+                saved_symlinks = source
+                    .pointer("/dupes/settings/thresholds/ignore_symlinks")
+                    .or_else(|| source.pointer("/dupes/settings/thresholds/ignoreSymlinks"))
+                    .and_then(Value::as_bool);
+            }
+            BaselineFile::migrate_keys(source)?
+        } else {
+            Some(super::baseline::convert(source, config)?)
+        };
+        let file = BaselineFile::parse(upgrade.as_deref().unwrap_or(&edit.before))?;
+        let present = match kind {
+            BaselineKind::DeadCode => file.dead_code.is_some(),
+            BaselineKind::Health => file.health.is_some(),
+            BaselineKind::Dupes => file.dupes.is_some(),
+        };
+        if !present {
+            return Err(format!(
+                "Expected a {} baseline in {}",
+                kind.as_str(),
+                path.display()
+            ));
+        }
+        if let Some(content) = upgrade {
+            edit.after = content;
+            plan.add(edit)?;
+        }
+    }
+    Ok(saved_symlinks)
+}

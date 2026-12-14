@@ -61,19 +61,17 @@ pub fn run_fix_with_count(opts: &FixOptions<'_>) -> (ExitCode, usize) {
 
 fn run_fix_impl(opts: &FixOptions<'_>, fix_count: &mut usize) -> ExitCode {
     let unattended = !opts.dry_run && opts.plan.is_none() && !std::io::stdin().is_terminal();
-    if unattended && opts.yes {
-        eprintln!(
-            "Warning: unattended fix --yes can apply edits that differ from the preview. Save `fallow fix --dry-run --format json` and use `fallow fix --plan <FILE>` after review."
-        );
-    }
-    if unattended && !opts.yes {
-        let msg = "fix command requires --yes (or --force) or --plan in non-interactive environments. \
-                   Use --dry-run --format json to preview changes first, then pass --plan <FILE>.";
+    if unattended {
+        let msg = if opts.yes {
+            "Unattended fixes require --plan <FILE>. The --yes and --force flags cannot approve edits."
+        } else {
+            "Unattended fixes require --plan <FILE>."
+        };
         return crate::error::emit_programmatic_error(
             &fallow_api::ProgrammaticError::new(msg, 2)
                 .with_code("FALLOW_FIX_CONFIRMATION_REQUIRED")
                 .with_help(
-                    "Save `fallow fix --dry-run --format json`, review the preview, then use --plan <FILE> or --yes.",
+                    "Save `fallow fix --dry-run --format json`, review the preview, then run `fallow fix --plan <FILE>` with the same options.",
                 ),
             opts.output,
             crate::error::requested_json_style(),
@@ -247,6 +245,17 @@ fn finalize_fix_run(
         if let Err(error) = approval::validate(approved, current, fixes) {
             return approval::error(opts, &error);
         }
+        // Planning collects config diagnostics in the JSON preview.
+        if matches!(opts.output, OutputFormat::Human) {
+            for fix in fixes
+                .iter()
+                .filter(|fix| fix["type"] == "add_ignore_exports" && fix["skipped"] == true)
+            {
+                if let Some(message) = fix["description"].as_str() {
+                    eprintln!("{message}");
+                }
+            }
+        }
     }
     let commit_outcome = commit_fix_plan(opts, plan, fixes);
     strip_target_sidechannel(fixes);
@@ -271,6 +280,7 @@ fn finalize_fix_run(
 
     if opts.emit_output
         && let Err(code) = emit_fix_output(&FixOutputInput {
+            had_write_error,
             output: opts.output,
             json_style: opts.json_style,
             quiet: opts.quiet,
@@ -351,6 +361,7 @@ fn emit_empty_fix_output(opts: &FixOptions<'_>) -> ExitCode {
 }
 
 struct FixOutputInput<'a> {
+    had_write_error: bool,
     plan: Option<&'a fallow_output::FixEditPlan>,
     recheck: Option<&'a fallow_output::FixRecheck>,
     output: OutputFormat,
@@ -398,13 +409,18 @@ fn emit_fix_output(input: &FixOutputInput<'_>) -> Result<(), ExitCode> {
             Ok(envelope) if matches!(input.output, OutputFormat::GithubSummary) => {
                 let _ = crate::report::github_summary::print_fix_summary(&envelope);
             }
-            Ok(envelope) => match input.json_style.serialize(&envelope) {
-                Ok(json) => crate::report::sink::stdoutln!("{json}"),
-                Err(e) => {
-                    eprintln!("Error: failed to serialize fix output: {e}");
-                    return Err(exit_invalid_input());
+            Ok(mut envelope) => {
+                if input.had_write_error {
+                    envelope["exit_code"] = fallow_output::exit_code::EXIT_INVALID_INPUT.into();
                 }
-            },
+                match input.json_style.serialize(&envelope) {
+                    Ok(json) => crate::report::sink::stdoutln!("{json}"),
+                    Err(e) => {
+                        eprintln!("Error: failed to serialize fix output: {e}");
+                        return Err(exit_invalid_input());
+                    }
+                }
+            }
             Err(e) => {
                 eprintln!("Error: failed to serialize fix output: {e}");
                 return Err(exit_invalid_input());

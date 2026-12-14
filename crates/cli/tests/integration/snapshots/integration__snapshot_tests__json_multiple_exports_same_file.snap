@@ -71,11 +71,12 @@ expression: redact_version(&json_str)
       "reason": "verify an export is truly unused before deleting"
     }
   ],
+  "exit_code": 0,
   "findings": [
     {
       "rule": "unused-export",
       "finding_id": "f1:unused-export:b587a896824acf23",
-      "severity": "warn",
+      "severity": "error",
       "location": {
         "path": "src/utils.ts",
         "line": 10,
@@ -107,7 +108,7 @@ expression: redact_version(&json_str)
     {
       "rule": "unused-export",
       "finding_id": "f1:unused-export:9eee20383994e12c",
-      "severity": "warn",
+      "severity": "error",
       "location": {
         "path": "src/utils.ts",
         "line": 25,
@@ -139,7 +140,7 @@ expression: redact_version(&json_str)
     {
       "rule": "unused-export",
       "finding_id": "f1:unused-export:4d51b8643584c1cf",
-      "severity": "warn",
+      "severity": "error",
       "location": {
         "path": "src/helpers.ts",
         "line": 1,

@@ -198,6 +198,7 @@ expression: "json_str.replace(&format!(\"\\\"version\\\": \\\"{}\\\"\", env!(\"C
       ]
     }
   ],
+  "exit_code": 0,
   "findings": [
     {
       "rule": "code-duplication",

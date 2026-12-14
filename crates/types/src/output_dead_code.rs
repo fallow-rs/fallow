@@ -1075,11 +1075,9 @@ impl_caveated_finding!(
 /// finding and does not gate it.
 ///
 /// The `fallow dead-code` findings gate fails when a finding is `error`.
-/// Other gates (regression, stale baseline) decide on their own inputs. Two
-/// commands differ: the `fallow audit` `new-only` gate fails only on introduced
-/// findings, so an inherited `error` finding does not fail the audit, and the
-/// combined command (`fallow` without a subcommand) exits 0 for machine
-/// formats unless `--fail-on-issues` or `--ci` is set.
+/// Regression and stale baseline gates use their own inputs. The
+/// `fallow audit` `new-only` gate fails only for new findings. All output
+/// formats use the same exit policy. Read `exit_code` for the final result.
 ///
 /// Complexity findings carry the same type. The `complexity-cyclomatic`,
 /// `complexity-cognitive` and `complexity-crap` rules set it, and the

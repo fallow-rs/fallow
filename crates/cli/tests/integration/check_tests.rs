@@ -3631,7 +3631,7 @@ fn fail_on_stale_baseline_leaves_json_output_unchanged() {
     assert_eq!(
         canonical_report_without_gate_outcomes(&without),
         canonical_report_without_gate_outcomes(&with),
-        "the gate moves nothing in the report but its own armed-ness"
+        "the gate must preserve the analysis results"
     );
     // 3.26.0 promised the flag changed nothing but the exit code and one stderr
     // line, because no envelope carried a gate verdict then. `gate_outcomes`
@@ -3743,7 +3743,7 @@ fn fail_on_stale_baseline_gates_the_bare_run_in_json() {
     assert_eq!(
         canonical_report_without_gate_outcomes(&without),
         canonical_report_without_gate_outcomes(&with),
-        "the gate moves nothing in the combined envelope but its own armed-ness"
+        "the gate must preserve the analysis results"
     );
     assert_eq!(
         parse_json(&without)["baseline_staleness"]["dead_code"],

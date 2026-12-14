@@ -605,7 +605,7 @@ variables:
         CONFIG_BASELINES_STATE=failed
         return 1
       }
-      # Print the path that the config names for one baselines key (deadCode,
+      # Print the path that the config names for one baselines key (dead_code,
       # health or dupes), when the run reads it. The CLI reads no config
       # baseline under --no-baseline, or for a baseline that the run saves.
       # A second argument "saves" marks that the run saves this baseline.
@@ -674,7 +674,7 @@ variables:
       RESOLVED_HEALTH_BASELINE=""
       RESOLVED_DUPES_BASELINE=""
       case "$FALLOW_COMMAND" in
-        ""|dead-code|check|architecture) CONFIG_BASELINE_KEY=deadCode ;;
+        ""|dead-code|check|architecture) CONFIG_BASELINE_KEY=dead_code ;;
         health) CONFIG_BASELINE_KEY=health ;;
         dupes) CONFIG_BASELINE_KEY=dupes ;;
         *) CONFIG_BASELINE_KEY="" ;;

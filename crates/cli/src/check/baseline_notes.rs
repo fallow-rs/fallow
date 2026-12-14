@@ -215,7 +215,7 @@ mod tests {
         for category in categories {
             value[*category] = serde_json::json!(["entry"]);
         }
-        serde_json::json!({"version":4,"deadCode":value}).to_string()
+        serde_json::json!({"version":4,"dead_code":value}).to_string()
     }
 
     fn filter(flag: &str) -> IssueFilters {

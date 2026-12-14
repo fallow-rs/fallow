@@ -1376,7 +1376,7 @@ fi
 # The baselines config section names a baseline that every command reads
 # without a flag (issue #5726). The checks before the run read it through
 # fallow config, and the checks after the run read the envelope.
-for config_case in 'check:deadCode' 'dead-code:deadCode' 'health:health' 'dupes:dupes'; do
+for config_case in 'check:dead_code' 'dead-code:dead_code' 'health:health' 'dupes:dupes'; do
   config_command=${config_case%%:*}
   config_key=${config_case##*:}
   rm -rf "$STALE_WORK"; mkdir -p "$STALE_WORK"
@@ -1403,7 +1403,7 @@ done
 for config_case in \
   'health key:{"baselines":{"health":"h.json"}}:' \
   'audit key:{"audit":{"deadCodeBaseline":"d.json"}}:' \
-  'no-baseline flag:{"baselines":{"deadCode":"d.json"}}:--no-baseline'
+  'no-baseline flag:{"baselines":{"dead_code":"d.json"}}:--no-baseline'
 do
   config_label=${config_case%%:*}
   config_rest=${config_case#*:}
@@ -1424,7 +1424,7 @@ OUT=$(run_generated_gitlab_fixture "$STALE_WORK" \
   MOCK_BASELINE_STALENESS=1 \
   FALLOW_COMMAND=check \
   FALLOW_SAVE_BASELINE=new.json \
-  MOCK_CONFIG_JSON='{"baselines":{"deadCode":"d.json"}}' \
+  MOCK_CONFIG_JSON='{"baselines":{"dead_code":"d.json"}}' \
   FALLOW_FAIL_ON_STALE_BASELINE=true 2>&1)
 assert_contains "$OUT" "has no baseline to judge" \
   "config baselines: a save run reads no config baseline"
@@ -1436,7 +1436,7 @@ OUT=$(run_generated_gitlab_fixture "$STALE_WORK" \
   MOCK_BASELINE_STALENESS=1 \
   FALLOW_BASELINE=baseline.json \
   MOCK_CONFIG_LOG="$CONFIG_LOG" \
-  MOCK_CONFIG_JSON='{"baselines":{"deadCode":"d.json"}}' \
+  MOCK_CONFIG_JSON='{"baselines":{"dead_code":"d.json"}}' \
   FALLOW_FAIL_ON_STALE_BASELINE=true 2>&1)
 assert_contains "$OUT" "entries in baseline.json matched nothing" \
   "config baselines: FALLOW_BASELINE wins over the config"
@@ -1454,7 +1454,7 @@ OUT=$(run_generated_gitlab_fixture "$STALE_WORK" \
   FALLOW_TEST_LOG="$STALE_LOG" \
   FALLOW_CHANGED_SINCE=abc123 \
   FALLOW_ROOT=. \
-  MOCK_CONFIG_JSON='{"baselines":{"deadCode":"fallow-baselines/dead-code.json"}}' \
+  MOCK_CONFIG_JSON='{"baselines":{"dead_code":"fallow-baselines/dead-code.json"}}' \
   FALLOW_FAIL_ON_STALE_BASELINE=true 2>&1)
 assert_contains "$OUT" "Re-reading the baseline over the whole project" \
   "config baselines: a scoped pipeline re-reads the config baseline unscoped"
@@ -1512,10 +1512,10 @@ OUT=$(run_generated_gitlab_fixture "$STALE_WORK" \
   MOCK_BASELINE_STALENESS=1 \
   FALLOW_COMMAND= \
   FALLOW_ROOT=. \
-  MOCK_CONFIG_JSON='{"baselines":{"deadCode":"fallow-baselines/dead-code.json"}}' \
+  MOCK_CONFIG_JSON='{"baselines":{"dead_code":"fallow-baselines/dead-code.json"}}' \
   FALLOW_FAIL_ON_STALE_BASELINE=true 2>&1)
 assert_contains "$OUT" "ERROR: Fallow baseline gate failed: 5 of 8 entries in fallow-baselines/dead-code.json" \
-  "config baselines: the bare run judges the deadCode key"
+  "config baselines: the bare run judges the dead_code key"
 
 rm -rf "$STALE_WORK"; mkdir -p "$STALE_WORK"
 OUT=$(run_generated_gitlab_fixture "$STALE_WORK" \
@@ -1546,7 +1546,7 @@ rm -rf "$STALE_WORK"; mkdir -p "$STALE_WORK"
 OUT=$(run_generated_gitlab_fixture "$STALE_WORK" \
   MOCK_BASELINE_STALENESS=1 \
   FALLOW_ARGS="$(printf -- '--quiet\t--no-baseline')" \
-  MOCK_CONFIG_JSON='{"baselines":{"deadCode":"d.json"}}' \
+  MOCK_CONFIG_JSON='{"baselines":{"dead_code":"d.json"}}' \
   FALLOW_FAIL_ON_STALE_BASELINE=true 2>&1)
 assert_contains "$OUT" "has no baseline to judge" \
   "config baselines: --no-baseline after a tab turns the config baseline off"
@@ -1556,8 +1556,8 @@ rm -rf "$STALE_WORK"; mkdir -p "$STALE_WORK"
 CONFIG_EXIT=0
 OUT=$(run_generated_gitlab_fixture "$STALE_WORK" \
   MOCK_BASELINE_STALENESS=1 \
-  MOCK_CONFIG_JSON='{"baselines":{"deadCode":"b.json\nERROR: injected"}}' 2>&1) || CONFIG_EXIT=$?
-assert_contains "$OUT" "ERROR: baselines.deadCode in the config must not contain ASCII control characters" \
+  MOCK_CONFIG_JSON='{"baselines":{"dead_code":"b.json\nERROR: injected"}}' 2>&1) || CONFIG_EXIT=$?
+assert_contains "$OUT" "ERROR: baselines.dead_code in the config must not contain ASCII control characters" \
   "config baselines: a control character in a config path is rejected"
 assert_not_contains "$OUT" "ERROR: injected" \
   "config baselines: a config path cannot forge a log line"

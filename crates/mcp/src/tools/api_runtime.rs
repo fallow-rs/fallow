@@ -420,7 +420,7 @@ pub(super) fn baselines_config_project(baselines: &str) -> tempfile::TempDir {
     );
     std::fs::write(
         project.path().join("d.json"),
-        serde_json::json!({"version": 4, "deadCode": dead}).to_string(),
+        serde_json::json!({"version": 4, "dead_code": dead}).to_string(),
     )
     .expect("write dead-code baseline");
     let settings =

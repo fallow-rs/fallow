@@ -17,10 +17,10 @@ use crate::{
     },
 };
 use fallow_output::{
-    AUDIT_SCHEMA_VERSION, CheckOutput, GroupByMode, build_decision_surface_output,
-    serialize_architecture_json_output, serialize_check_json_output,
-    serialize_decision_surface_json_output, serialize_dupes_json_output,
-    serialize_feature_flags_json_output, strip_root_prefix,
+    AUDIT_SCHEMA_VERSION, AuditVerdict, CheckOutput, GateName, GateOutcome, GateOutcomes,
+    GateStatus, GroupByMode, build_decision_surface_output, serialize_architecture_json_output,
+    serialize_check_json_output, serialize_decision_surface_json_output,
+    serialize_dupes_json_output, serialize_feature_flags_json_output, strip_root_prefix,
 };
 use fallow_types::envelope::{ElapsedMs, SchemaVersion, ToolVersion};
 use fallow_types::workspace::{WorkspaceDiagnostic, merge_workspace_diagnostics};
@@ -29,6 +29,15 @@ use std::path::Path;
 use std::time::Duration;
 
 type ProgrammaticResult<T> = Result<T, ProgrammaticError>;
+
+fn health_gate(report: &fallow_output::HealthReport) -> GateOutcome {
+    let errors = report
+        .findings
+        .iter()
+        .filter(|finding| finding.blocks())
+        .count();
+    fallow_output::health_findings_outcome(errors, true)
+}
 
 /// Serialize typed combined output into the stable JSON compatibility contract.
 ///
@@ -52,6 +61,30 @@ pub fn serialize_combined_programmatic_json(
     } = output;
     let workspace_diagnostics =
         combined_workspace_diagnostics(dead_code.as_ref(), health.as_ref(), duplication.as_ref());
+    let mut gates = dead_code
+        .as_ref()
+        .and_then(|run| run.output.gate_outcomes.clone())
+        .unwrap_or_default();
+    if let Some(dupes) = duplication
+        .as_ref()
+        .and_then(|run| run.output.gate_outcomes.as_ref())
+    {
+        gates.insert_if(
+            GateName::DuplicationThreshold,
+            dupes.get(&GateName::DuplicationThreshold).cloned(),
+        );
+        if let Some(stale) = dupes.get(&GateName::ErrorSeverityFindings) {
+            let mut merged = stale.clone();
+            if let Some(errors) = gates.get(&GateName::ErrorSeverityFindings) {
+                merged.observed =
+                    Some(errors.observed.unwrap_or_default() + stale.observed.unwrap_or_default());
+            }
+            gates.insert(GateName::ErrorSeverityFindings, merged);
+        }
+    }
+    if let Some(run) = &health {
+        gates.insert(GateName::HealthFindings, health_gate(&run.report));
+    }
     fallow_output::combined_output::combined_render_model(crate::CombinedJsonOutputInput {
         package_baselines: crate::first_package_baselines([
             dead_code
@@ -61,7 +94,7 @@ pub fn serialize_combined_programmatic_json(
                 .as_ref()
                 .map(|run| run.output.package_baselines.as_slice()),
         ]),
-        gate_outcomes: None,
+        gate_outcomes: gates.into_option(),
         request_outcomes,
         check: dead_code
             .as_ref()
@@ -190,9 +223,16 @@ pub fn serialize_audit_programmatic_json(
         .map(|complexity| serialize_audit_complexity(complexity, base_snapshot))
         .transpose()?;
 
+    let mut gates = GateOutcomes::new();
+    let status = match output.verdict {
+        AuditVerdict::Pass => GateStatus::Pass,
+        AuditVerdict::Warn => GateStatus::Warn,
+        AuditVerdict::Fail => GateStatus::Fail,
+    };
+    gates.insert(GateName::AuditVerdict, GateOutcome::new(status, true));
     fallow_output::audit_output::audit_render_model(
         crate::AuditJsonOutputInput {
-            gate_outcomes: None,
+            gate_outcomes: gates.into_option(),
             header: crate::AuditJsonHeaderInput {
                 schema_version: SchemaVersion(AUDIT_SCHEMA_VERSION),
                 version: ToolVersion(env!("CARGO_PKG_VERSION").to_string()),
@@ -677,8 +717,10 @@ pub fn serialize_health_programmatic_json(
             grouping.filter,
         )
     });
+    let mut gates = GateOutcomes::new();
+    gates.insert(GateName::HealthFindings, health_gate(&report));
     serialize_health_report_json(HealthJsonReportInput {
-        gate_outcomes: None,
+        gate_outcomes: gates.into_option(),
         request_outcomes,
         report,
         root: &root,

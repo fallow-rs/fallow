@@ -843,7 +843,7 @@ export type CheckFinding = ({
 rule: "unused-file"
 finding_id: string
 location: FindingLocation
-severity: string
+severity: EffectiveSeverity
 /**
  * Suggested next steps: a `delete-file` primary and a `suppress-file`
  * secondary. Always emitted (possibly empty for forward-compat).
@@ -857,7 +857,7 @@ details: UnusedFileFindingDetails
 rule: "unused-export"
 finding_id: string
 location: FindingLocation
-severity: string
+severity: EffectiveSeverity
 /**
  * Suggested next steps. Always emitted (possibly empty for
  * forward-compat).
@@ -871,7 +871,7 @@ details: UnusedExportFindingDetails
 rule: "unused-type"
 finding_id: string
 location: FindingLocation
-severity: string
+severity: EffectiveSeverity
 /**
  * Suggested next steps. Always emitted (possibly empty for
  * forward-compat).
@@ -885,7 +885,7 @@ details: UnusedTypeFindingDetails
 rule: "private-type-leak"
 finding_id: string
 location: FindingLocation
-severity: string
+severity: EffectiveSeverity
 /**
  * Suggested next steps. Always emitted (possibly empty for
  * forward-compat).
@@ -899,7 +899,7 @@ details: PrivateTypeLeakFindingDetails
 rule: "deprecated-export-in-use"
 finding_id: string
 location: FindingLocation
-severity: string
+severity: EffectiveSeverity
 /**
  * Suggested next steps. Always emitted (possibly empty for
  * forward-compat).
@@ -913,7 +913,7 @@ details: DeprecatedExportInUseFindingDetails
 rule: "unused-dependency"
 finding_id: string
 location: FindingLocation
-severity: string
+severity: EffectiveSeverity
 /**
  * Suggested next steps. Always emitted (possibly empty for
  * forward-compat).
@@ -927,7 +927,7 @@ details: UnusedDependencyFindingDetails
 rule: "unused-dev-dependency"
 finding_id: string
 location: FindingLocation
-severity: string
+severity: EffectiveSeverity
 /**
  * Suggested next steps. Always emitted (possibly empty for
  * forward-compat).
@@ -941,7 +941,7 @@ details: UnusedDevDependencyFindingDetails
 rule: "unused-optional-dependency"
 finding_id: string
 location: FindingLocation
-severity: string
+severity: EffectiveSeverity
 /**
  * Suggested next steps. Always emitted (possibly empty for
  * forward-compat).
@@ -955,7 +955,7 @@ details: UnusedOptionalDependencyFindingDetails
 rule: "unused-enum-member"
 finding_id: string
 location: FindingLocation
-severity: string
+severity: EffectiveSeverity
 /**
  * Suggested next steps. Always emitted (possibly empty for
  * forward-compat).
@@ -969,7 +969,7 @@ details: UnusedEnumMemberFindingDetails
 rule: "unused-class-member"
 finding_id: string
 location: FindingLocation
-severity: string
+severity: EffectiveSeverity
 /**
  * Suggested next steps. Always emitted (possibly empty for
  * forward-compat).
@@ -983,7 +983,7 @@ details: UnusedClassMemberFindingDetails
 rule: "unused-protected-class-member"
 finding_id: string
 location: FindingLocation
-severity: string
+severity: EffectiveSeverity
 /**
  * Suggested next steps. Always emitted (possibly empty for
  * forward-compat).
@@ -997,7 +997,7 @@ details: UnusedProtectedClassMemberFindingDetails
 rule: "namespace-escape"
 finding_id: string
 location: FindingLocation
-severity: string
+severity: EffectiveSeverity
 /**
  * Suggested next steps. Always emitted (possibly empty for
  * forward-compat).
@@ -1011,7 +1011,7 @@ details: NamespaceEscapeFindingDetails
 rule: "test-only-export"
 finding_id: string
 location: FindingLocation
-severity: string
+severity: EffectiveSeverity
 /**
  * Suggested next steps. Always emitted (possibly empty for
  * forward-compat).
@@ -1025,7 +1025,7 @@ details: TestOnlyExportFindingDetails
 rule: "low-signal-test"
 finding_id: string
 location: FindingLocation
-severity: string
+severity: EffectiveSeverity
 /**
  * Suggested next steps. Always emitted (possibly empty for
  * forward-compat).
@@ -1039,7 +1039,7 @@ details: LowSignalTestFindingDetails
 rule: "unused-namespace-member"
 finding_id: string
 location: FindingLocation
-severity: string
+severity: EffectiveSeverity
 /**
  * Suggested next steps. Always emitted (possibly empty for
  * forward-compat).
@@ -1053,7 +1053,7 @@ details: UnusedNamespaceMemberFindingDetails
 rule: "unused-store-member"
 finding_id: string
 location: FindingLocation
-severity: string
+severity: EffectiveSeverity
 /**
  * Suggested next steps. Always emitted (possibly empty for
  * forward-compat).
@@ -1067,7 +1067,7 @@ details: UnusedStoreMemberFindingDetails
 rule: "unresolved-import"
 finding_id: string
 location: FindingLocation
-severity: string
+severity: EffectiveSeverity
 /**
  * Suggested next steps. Always emitted (possibly empty for
  * forward-compat).
@@ -1081,7 +1081,7 @@ details: UnresolvedImportFindingDetails
 rule: "unlisted-dependency"
 finding_id: string
 location: FindingLocation
-severity: string
+severity: EffectiveSeverity
 /**
  * Suggested next steps. Always emitted (possibly empty for
  * forward-compat).
@@ -1095,7 +1095,7 @@ details: UnlistedDependencyFindingDetails
 rule: "unlisted-binary"
 finding_id: string
 location: FindingLocation
-severity: string
+severity: EffectiveSeverity
 /**
  * Suggested next steps. Always emitted (possibly empty for
  * forward-compat).
@@ -1109,7 +1109,7 @@ details: UnlistedBinaryFindingDetails
 rule: "duplicate-export"
 finding_id: string
 location: FindingLocation
-severity: string
+severity: EffectiveSeverity
 /**
  * Suggested next steps. Always emitted (possibly empty for
  * forward-compat).
@@ -1123,7 +1123,7 @@ details: DuplicateExportFindingDetails
 rule: "duplicate-export-alias"
 finding_id: string
 location: FindingLocation
-severity: string
+severity: EffectiveSeverity
 /**
  * Suggested next steps. Always emitted (possibly empty for
  * forward-compat).
@@ -1137,7 +1137,7 @@ details: DuplicateExportAliasFindingDetails
 rule: "type-only-dependency"
 finding_id: string
 location: FindingLocation
-severity: string
+severity: EffectiveSeverity
 /**
  * Suggested next steps. Always emitted (possibly empty for
  * forward-compat).
@@ -1151,7 +1151,7 @@ details: TypeOnlyDependencyFindingDetails
 rule: "test-only-dependency"
 finding_id: string
 location: FindingLocation
-severity: string
+severity: EffectiveSeverity
 /**
  * Suggested next steps. Always emitted (possibly empty for
  * forward-compat).
@@ -1165,7 +1165,7 @@ details: TestOnlyDependencyFindingDetails
 rule: "dev-dependency-in-production"
 finding_id: string
 location: FindingLocation
-severity: string
+severity: EffectiveSeverity
 /**
  * Suggested next steps. Always emitted (possibly empty for
  * forward-compat).
@@ -1179,7 +1179,7 @@ details: DevDependencyInProductionFindingDetails
 rule: "circular-dependency"
 finding_id: string
 location: FindingLocation
-severity: string
+severity: EffectiveSeverity
 /**
  * Suggested next steps. Always emitted (possibly empty for
  * forward-compat).
@@ -1193,7 +1193,7 @@ details: CircularDependencyFindingDetails
 rule: "re-export-cycle"
 finding_id: string
 location: FindingLocation
-severity: string
+severity: EffectiveSeverity
 /**
  * Suggested next steps. Always emitted (possibly empty for
  * forward-compat).
@@ -1207,7 +1207,7 @@ details: ReExportCycleFindingDetails
 rule: "package-cycle"
 finding_id: string
 location: FindingLocation
-severity: string
+severity: EffectiveSeverity
 /**
  * Suggested next steps. Always emitted (possibly empty for
  * forward-compat).
@@ -1221,7 +1221,7 @@ details: PackageCycleFindingDetails
 rule: "boundary-violation"
 finding_id: string
 location: FindingLocation
-severity: string
+severity: EffectiveSeverity
 /**
  * Suggested next steps. Always emitted (possibly empty for
  * forward-compat).
@@ -1235,7 +1235,7 @@ details: BoundaryViolationFindingDetails
 rule: "boundary-coverage"
 finding_id: string
 location: FindingLocation
-severity: string
+severity: EffectiveSeverity
 /**
  * Suggested next steps.
  */
@@ -1248,7 +1248,7 @@ details: BoundaryCoverageViolationFindingDetails
 rule: "boundary-call-violation"
 finding_id: string
 location: FindingLocation
-severity: string
+severity: EffectiveSeverity
 /**
  * Suggested next steps.
  */
@@ -1261,7 +1261,7 @@ details: BoundaryCallViolationFindingDetails
 rule: "policy-violation"
 finding_id: string
 location: FindingLocation
-severity: string
+severity: EffectiveSeverity
 /**
  * Suggested next steps.
  */
@@ -1274,7 +1274,7 @@ details: PolicyViolationFindingDetails
 rule: "invalid-client-export"
 finding_id: string
 location: FindingLocation
-severity: string
+severity: EffectiveSeverity
 /**
  * Suggested next steps. Always emitted (possibly empty for
  * forward-compat).
@@ -1288,7 +1288,7 @@ details: InvalidClientExportFindingDetails
 rule: "mixed-client-server-barrel"
 finding_id: string
 location: FindingLocation
-severity: string
+severity: EffectiveSeverity
 /**
  * Suggested next steps. Always emitted (possibly empty for
  * forward-compat).
@@ -1302,7 +1302,7 @@ details: MixedClientServerBarrelFindingDetails
 rule: "misplaced-directive"
 finding_id: string
 location: FindingLocation
-severity: string
+severity: EffectiveSeverity
 /**
  * Suggested next steps. Always emitted (possibly empty for
  * forward-compat).
@@ -1316,7 +1316,7 @@ details: MisplacedDirectiveFindingDetails
 rule: "unprovided-inject"
 finding_id: string
 location: FindingLocation
-severity: string
+severity: EffectiveSeverity
 /**
  * Suggested next steps. Always emitted (possibly empty for
  * forward-compat).
@@ -1330,7 +1330,7 @@ details: UnprovidedInjectFindingDetails
 rule: "unrendered-component"
 finding_id: string
 location: FindingLocation
-severity: string
+severity: EffectiveSeverity
 /**
  * Suggested next steps. Always emitted (possibly empty for
  * forward-compat).
@@ -1344,7 +1344,7 @@ details: UnrenderedComponentFindingDetails
 rule: "unused-component-prop"
 finding_id: string
 location: FindingLocation
-severity: string
+severity: EffectiveSeverity
 /**
  * Suggested next steps. Always emitted (possibly empty for
  * forward-compat).
@@ -1358,7 +1358,7 @@ details: UnusedComponentPropFindingDetails
 rule: "absent-component-prop"
 finding_id: string
 location: FindingLocation
-severity: string
+severity: EffectiveSeverity
 /**
  * Suggested next steps. Always emitted (possibly empty for
  * forward-compat).
@@ -1372,7 +1372,7 @@ details: AbsentComponentPropFindingDetails
 rule: "constant-parameter"
 finding_id: string
 location: FindingLocation
-severity: string
+severity: EffectiveSeverity
 /**
  * Suggested next steps. Always emitted.
  */
@@ -1385,7 +1385,7 @@ details: ConstantParameterFindingDetails
 rule: "unused-component-emit"
 finding_id: string
 location: FindingLocation
-severity: string
+severity: EffectiveSeverity
 /**
  * Suggested next steps. Always emitted (possibly empty for
  * forward-compat).
@@ -1399,7 +1399,7 @@ details: UnusedComponentEmitFindingDetails
 rule: "unused-component-input"
 finding_id: string
 location: FindingLocation
-severity: string
+severity: EffectiveSeverity
 /**
  * Suggested next steps. Always emitted (possibly empty for
  * forward-compat).
@@ -1413,7 +1413,7 @@ details: UnusedComponentInputFindingDetails
 rule: "unused-component-output"
 finding_id: string
 location: FindingLocation
-severity: string
+severity: EffectiveSeverity
 /**
  * Suggested next steps. Always emitted (possibly empty for
  * forward-compat).
@@ -1427,7 +1427,7 @@ details: UnusedComponentOutputFindingDetails
 rule: "unused-svelte-event"
 finding_id: string
 location: FindingLocation
-severity: string
+severity: EffectiveSeverity
 /**
  * Suggested next steps. Always emitted (possibly empty for
  * forward-compat).
@@ -1441,7 +1441,7 @@ details: UnusedSvelteEventFindingDetails
 rule: "unused-server-action"
 finding_id: string
 location: FindingLocation
-severity: string
+severity: EffectiveSeverity
 /**
  * Suggested next steps. Always emitted (possibly empty for
  * forward-compat).
@@ -1455,7 +1455,7 @@ details: UnusedServerActionFindingDetails
 rule: "unused-load-data-key"
 finding_id: string
 location: FindingLocation
-severity: string
+severity: EffectiveSeverity
 /**
  * Suggested next steps. Always emitted (possibly empty for
  * forward-compat).
@@ -1469,7 +1469,7 @@ details: UnusedLoadDataKeyFindingDetails
 rule: "unused-effect-layer"
 finding_id: string
 location: FindingLocation
-severity: string
+severity: EffectiveSeverity
 /**
  * Suggested next steps. Always emitted (possibly empty for
  * forward-compat).
@@ -1483,7 +1483,7 @@ details: UnusedEffectLayerFindingDetails
 rule: "unused-tagged-error"
 finding_id: string
 location: FindingLocation
-severity: string
+severity: EffectiveSeverity
 /**
  * Suggested next steps. Always emitted (possibly empty for
  * forward-compat).
@@ -1497,7 +1497,7 @@ details: UnusedTaggedErrorFindingDetails
 rule: "unproduced-catch-tag"
 finding_id: string
 location: FindingLocation
-severity: string
+severity: EffectiveSeverity
 /**
  * Suggested next steps. Always emitted (possibly empty for
  * forward-compat).
@@ -1511,7 +1511,7 @@ details: UnproducedCatchTagFindingDetails
 rule: "route-collision"
 finding_id: string
 location: FindingLocation
-severity: string
+severity: EffectiveSeverity
 /**
  * Suggested next steps. Always emitted (possibly empty for
  * forward-compat).
@@ -1525,7 +1525,7 @@ details: RouteCollisionFindingDetails
 rule: "dynamic-segment-name-conflict"
 finding_id: string
 location: FindingLocation
-severity: string
+severity: EffectiveSeverity
 /**
  * Suggested next steps. Always emitted (possibly empty for
  * forward-compat).
@@ -1539,7 +1539,7 @@ details: DynamicSegmentNameConflictFindingDetails
 rule: ("stale-suppression" | "missing-suppression-reason")
 finding_id: string
 location: FindingLocation
-severity: string
+severity: EffectiveSeverity
 /**
  * Suggested next steps. Always emitted.
  */
@@ -1552,7 +1552,7 @@ details: StaleSuppressionDetails
 rule: "unused-catalog-entry"
 finding_id: string
 location: FindingLocation
-severity: string
+severity: EffectiveSeverity
 /**
  * Suggested next steps. Always emitted.
  */
@@ -1565,7 +1565,7 @@ details: UnusedCatalogEntryFindingDetails
 rule: "empty-catalog-group"
 finding_id: string
 location: FindingLocation
-severity: string
+severity: EffectiveSeverity
 /**
  * Suggested next steps. Always emitted.
  */
@@ -1578,7 +1578,7 @@ details: EmptyCatalogGroupFindingDetails
 rule: "unresolved-catalog-reference"
 finding_id: string
 location: FindingLocation
-severity: string
+severity: EffectiveSeverity
 /**
  * Suggested next steps. Always emitted; position 0 is the discriminated
  * primary (see struct docs).
@@ -1592,7 +1592,7 @@ details: UnresolvedCatalogReferenceFindingDetails
 rule: "unused-dependency-override"
 finding_id: string
 location: FindingLocation
-severity: string
+severity: EffectiveSeverity
 /**
  * Suggested next steps. Always emitted.
  */
@@ -1605,7 +1605,7 @@ details: UnusedDependencyOverrideFindingDetails
 rule: "misconfigured-dependency-override"
 finding_id: string
 location: FindingLocation
-severity: string
+severity: EffectiveSeverity
 /**
  * Suggested next steps. Always emitted.
  */
@@ -1618,7 +1618,7 @@ details: MisconfiguredDependencyOverrideFindingDetails
 rule: "prop-drilling"
 finding_id: string
 location: FindingLocation
-severity: string
+severity: EffectiveSeverity
 /**
  * Suggested next steps. Always emitted (possibly empty for
  * forward-compat).
@@ -1632,7 +1632,7 @@ details: PropDrillingChainFindingDetails
 rule: "thin-wrapper"
 finding_id: string
 location: FindingLocation
-severity: string
+severity: EffectiveSeverity
 /**
  * Suggested next steps. Always emitted (possibly empty for
  * forward-compat).
@@ -1646,7 +1646,7 @@ details: ThinWrapperFindingDetails
 rule: "duplicate-prop-shape"
 finding_id: string
 location: FindingLocation
-severity: string
+severity: EffectiveSeverity
 /**
  * Suggested next steps. Always emitted (possibly empty for
  * forward-compat).
@@ -1657,6 +1657,25 @@ attribution?: {
 }
 details: DuplicatePropShapeFindingDetails
 })
+/**
+ * Gate severity of one finding after rule resolution.
+ *
+ * It is the severity that `rules` and the matching `overrides[].rules` give
+ * the finding for its path. `--fail-on-issues` raises `warn` to `error`. A
+ * finding whose rule is `off` is not reported, so there is no `off` value.
+ * The type is separate from the health `severity` band, which ranks a
+ * finding and does not gate it.
+ *
+ * The `fallow dead-code` findings gate fails when a finding is `error`.
+ * Regression and stale baseline gates use their own inputs. The
+ * `fallow audit` `new-only` gate fails only for new findings. All output
+ * formats use the same exit policy. Read `exit_code` for the final result.
+ *
+ * Complexity findings carry the same type. The `complexity-cyclomatic`,
+ * `complexity-cognitive` and `complexity-crap` rules set it, and the
+ * `fallow health` findings gate and the audit verdict read it.
+ */
+export type EffectiveSeverity = ("error" | "warn")
 /**
  * A suggested action attached to a finding in the JSON output. Each finding
  * carries an `actions` array; consumers (agents, IDE clients, CI bots) can
@@ -1768,27 +1787,6 @@ export type AddToConfigValue = (string | IgnoreExportsRule[] | {
  * hold `Option<AuditIntroduced>`. Renders to the JSON wire as a bare boolean.
  */
 export type AuditIntroduced = boolean
-/**
- * Gate severity of one finding after rule resolution.
- *
- * It is the severity that `rules` and the matching `overrides[].rules` give
- * the finding for its path. `--fail-on-issues` raises `warn` to `error`. A
- * finding whose rule is `off` is not reported, so there is no `off` value.
- * The type is separate from the health `severity` band, which ranks a
- * finding and does not gate it.
- *
- * The `fallow dead-code` findings gate fails when a finding is `error`.
- * Other gates (regression, stale baseline) decide on their own inputs. Two
- * commands differ: the `fallow audit` `new-only` gate fails only on introduced
- * findings, so an inherited `error` finding does not fail the audit, and the
- * combined command (`fallow` without a subcommand) exits 0 for machine
- * formats unless `--fail-on-issues` or `--ci` is set.
- *
- * Complexity findings carry the same type. The `complexity-cyclomatic`,
- * `complexity-cognitive` and `complexity-crap` rules set it, and the
- * `fallow health` findings gate and the audit verdict read it.
- */
-export type EffectiveSeverity = ("error" | "warn")
 /**
  * A per-finding caveat on a dead-code verdict that a file this run never
  * fully analyzed can distort.
@@ -3268,6 +3266,7 @@ type_aware: {
 enabled: boolean
 version: (string | null)
 }
+exit_code: number
 }
 /**
  * Per-category summary counts for the audit result.
@@ -14378,6 +14377,7 @@ type_aware: {
 enabled: boolean
 version: (string | null)
 }
+exit_code: number
 }
 /**
  * One file of the example project of a rule.
@@ -14417,6 +14417,7 @@ type_aware: {
 enabled: boolean
 version: (string | null)
 }
+exit_code: number
 }
 /**
  * Graph identity facts for a file target. `Value`-typed fields carry the
@@ -14833,6 +14834,7 @@ type_aware: {
 enabled: boolean
 version: (string | null)
 }
+exit_code: number
 }
 /**
  * A direct reference to an export.
@@ -15009,6 +15011,7 @@ type_aware: {
 enabled: boolean
 version: (string | null)
 }
+exit_code: number
 }
 /**
  * Result of tracing all edges for a file.
@@ -15064,6 +15067,7 @@ type_aware: {
 enabled: boolean
 version: (string | null)
 }
+exit_code: number
 }
 /**
  * An export with usage information.
@@ -15236,6 +15240,7 @@ type_aware: {
 enabled: boolean
 version: (string | null)
 }
+exit_code: number
 }
 /**
  * Why the unused-dependency check counts a dependency as used tooling
@@ -15580,6 +15585,7 @@ type_aware: {
 enabled: boolean
 version: (string | null)
 }
+exit_code: number
 }
 /**
  * One clone group returned from a clone trace request.
@@ -15641,6 +15647,7 @@ type_aware: {
 enabled: boolean
 version: (string | null)
 }
+exit_code: number
 }
 /**
  * One coordination-gap entry in an [`ImpactClosureTrace`].
@@ -15724,6 +15731,7 @@ type_aware: {
 enabled: boolean
 version: (string | null)
 }
+exit_code: number
 }
 /**
  * One import edge on an [`ImportPathTrace`].
@@ -15825,6 +15833,7 @@ type_aware: {
 enabled: boolean
 version: (string | null)
 }
+exit_code: number
 }
 /**
  * One hop in a caller / callee chain.
@@ -15919,6 +15928,7 @@ type_aware: {
 enabled: boolean
 version: (string | null)
 }
+exit_code: number
 }
 /**
  * Result of resolving a runtime stack trace against the project graph.
@@ -15957,6 +15967,7 @@ type_aware: {
 enabled: boolean
 version: (string | null)
 }
+exit_code: number
 }
 /**
  * One frame read from the input stack trace.
@@ -16139,6 +16150,7 @@ type_aware: {
 enabled: boolean
 version: (string | null)
 }
+exit_code: number
 }
 /**
  * Summary block on [`ReviewEnvelopeOutput`].
@@ -16337,6 +16349,7 @@ type_aware: {
 enabled: boolean
 version: (string | null)
 }
+exit_code: number
 }
 /**
  * `fallow coverage setup --json` envelope.
@@ -16405,6 +16418,7 @@ type_aware: {
 enabled: boolean
 version: (string | null)
 }
+exit_code: number
 }
 /**
  * Per-workspace-member setup guidance inside [`CoverageSetupOutput::members`].
@@ -16603,6 +16617,7 @@ type_aware: {
 enabled: boolean
 version: (string | null)
 }
+exit_code: number
 }
 /**
  * Envelope emitted by `fallow list --boundaries --format json`. Surfaces
@@ -16622,6 +16637,7 @@ type_aware: {
 enabled: boolean
 version: (string | null)
 }
+exit_code: number
 }
 /**
  * `boundaries` block carried by [`ListBoundariesOutput`].
@@ -16795,6 +16811,7 @@ type_aware: {
 enabled: boolean
 version: (string | null)
 }
+exit_code: number
 }
 /**
  * One workspace package emitted by `fallow workspaces --format json`.
@@ -17051,6 +17068,7 @@ type_aware: {
 enabled: boolean
 version: (string | null)
 }
+exit_code: number
 }
 /**
  * A health report scoped to a single group.
@@ -17331,6 +17349,7 @@ type_aware: {
 enabled: boolean
 version: (string | null)
 }
+exit_code: number
 }
 /**
  * A single grouped duplication bucket. Per-group `stats` are dedup-aware and
@@ -17555,6 +17574,7 @@ type_aware: {
 enabled: boolean
 version: (string | null)
 }
+exit_code: number
 }
 /**
  * Single resolver bucket inside `CheckGroupedOutput`. Carries the group's
@@ -17693,6 +17713,7 @@ type_aware: {
 enabled: boolean
 version: (string | null)
 }
+exit_code: number
 }
 /**
  * The rendered impact report, derived purely from the store.
@@ -17810,6 +17831,7 @@ type_aware: {
 enabled: boolean
 version: (string | null)
 }
+exit_code: number
 }
 /**
  * Per-category issue counts captured at a recorded run.
@@ -17982,6 +18004,7 @@ type_aware: {
 enabled: boolean
 version: (string | null)
 }
+exit_code: number
 }
 /**
  * The cross-repo aggregate report, `fallow impact --all --format json`.
@@ -18016,6 +18039,7 @@ type_aware: {
 enabled: boolean
 version: (string | null)
 }
+exit_code: number
 }
 /**
  * Grand totals across every tracked project (including repos whose directory no
@@ -18258,6 +18282,7 @@ type_aware: {
 enabled: boolean
 version: (string | null)
 }
+exit_code: number
 }
 /**
  * Allowlisted config context for `fallow security --format json`.
@@ -18917,6 +18942,7 @@ type_aware: {
 enabled: boolean
 version: (string | null)
 }
+exit_code: number
 }
 /**
  * Aggregate counts for `fallow security --summary --format json`.
@@ -19063,6 +19089,7 @@ type_aware: {
 enabled: boolean
 version: (string | null)
 }
+exit_code: number
 }
 /**
  * Aggregate counts for survivor rendering.
@@ -19258,6 +19285,7 @@ type_aware: {
 enabled: boolean
 version: (string | null)
 }
+exit_code: number
 }
 /**
  * Aggregate counts for blind-spot output.
@@ -19485,6 +19513,7 @@ type_aware: {
 enabled: boolean
 version: (string | null)
 }
+exit_code: number
 }
 /**
  * Per-category issue counts for dead-code analysis. Always present in
@@ -19921,6 +19950,7 @@ type_aware: {
 enabled: boolean
 version: (string | null)
 }
+exit_code: number
 }
 /**
  * Bare `fallow --format json` envelope.
@@ -20012,6 +20042,7 @@ type_aware: {
 enabled: boolean
 version: (string | null)
 }
+exit_code: number
 }
 /**
  * Optional `_meta` block for [`CombinedOutput`].
@@ -20118,6 +20149,7 @@ type_aware: {
 enabled: boolean
 version: (string | null)
 }
+exit_code: number
 }
 /**
  * One feature flag finding in JSON output.
@@ -20719,6 +20751,7 @@ type_aware: {
 enabled: boolean
 version: (string | null)
 }
+exit_code: number
 }
 /**
  * The ranked, capped decision surface plus the set of signal_ids the
@@ -22189,6 +22222,7 @@ type_aware: {
 enabled: boolean
 version: (string | null)
 }
+exit_code: number
 }
 /**
  * One decision plus its structured `actions[]`.
@@ -22325,6 +22359,7 @@ type_aware: {
 enabled: boolean
 version: (string | null)
 }
+exit_code: number
 }
 /**
  * The full `fallow audit --brief --format json` envelope. Carries the
@@ -22565,6 +22600,7 @@ type_aware: {
 enabled: boolean
 version: (string | null)
 }
+exit_code: number
 }
 /**
  * One accepted judgment: the real anchored signal passed through with the
@@ -22676,6 +22712,7 @@ type_aware: {
 enabled: boolean
 version: (string | null)
 }
+exit_code: number
 }
 /**
  * Project-level totals for the suppression inventory.
@@ -22809,6 +22846,7 @@ type_aware: {
 enabled: boolean
 version: (string | null)
 }
+exit_code: number
 }
 /**
  * Counts for every per-check status.
@@ -22913,6 +22951,7 @@ type_aware: {
 enabled: boolean
 version: (string | null)
 }
+exit_code: number
 }
 /**
  * Raw `fallow similar-code --format json` output.
@@ -22940,6 +22979,7 @@ type_aware: {
 enabled: boolean
 version: (string | null)
 }
+exit_code: number
 }
 /**
  * Complete provenance needed to reproduce candidate generation.
@@ -23297,6 +23337,7 @@ type_aware: {
 enabled: boolean
 version: (string | null)
 }
+exit_code: number
 }
 /**
  * Bounded source-grounded packet for one immutable candidate.
@@ -23432,6 +23473,7 @@ type_aware: {
 enabled: boolean
 version: (string | null)
 }
+exit_code: number
 }
 /**
  * Digests that make the review join reproducible without exposing source.
@@ -23653,6 +23695,7 @@ type_aware: {
 enabled: boolean
 version: (string | null)
 }
+exit_code: number
 }
 /**
  * Result of explicitly clearing the derived project-namespaced vector cache.
@@ -23677,6 +23720,7 @@ type_aware: {
 enabled: boolean
 version: (string | null)
 }
+exit_code: number
 }
 /**
  * The envelope of `fallow mutation`.
@@ -23818,6 +23862,7 @@ type_aware: {
 enabled: boolean
 version: (string | null)
 }
+exit_code: number
 }
 /**
  * The completion status of a run.
@@ -25603,6 +25648,7 @@ type_aware: {
 enabled: boolean
 version: (string | null)
 }
+exit_code: number
 }
 /**
  * The totals of a plan.
@@ -25905,6 +25951,7 @@ type_aware: {
 enabled: boolean
 version: (string | null)
 }
+exit_code: number
 }
 /**
  * The code of one mutant, from the current file.
@@ -26078,6 +26125,7 @@ type_aware: {
 enabled: boolean
 version: (string | null)
 }
+exit_code: number
 }
 /**
  * The scope of the run of a tasks batch. A mutant of a file in `files`
@@ -26279,6 +26327,7 @@ type_aware: {
 enabled: boolean
 version: (string | null)
 }
+exit_code: number
 }
 /**
  * The number of claims for each verdict.
@@ -26381,6 +26430,7 @@ type_aware: {
 enabled: boolean
 version: (string | null)
 }
+exit_code: number
 }
 /**
  * The fixed values of the calls of a law check.
@@ -26566,6 +26616,7 @@ type_aware: {
 enabled: boolean
 version: (string | null)
 }
+exit_code: number
 }
 /**
  * The base code of the check.
@@ -26745,9 +26796,6 @@ error: boolean
  * Human-readable error message.
  */
 message: string
-/**
- * The process exit code the CLI returns alongside this document.
- */
 exit_code: number
 /**
  * Stable machine-readable code such as `FALLOW_INVALID_COVERAGE_PATH`,

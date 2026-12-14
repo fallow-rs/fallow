@@ -167,7 +167,7 @@ fn prop_drilling_baseline_roundtrip_and_prune_preserve_occurrences() {
     );
     let saved: Value = serde_json::from_str(&std::fs::read_to_string(&baseline).unwrap()).unwrap();
     assert_eq!(
-        saved["deadCode"]["prop_drilling_chains"]
+        saved["dead_code"]["prop_drilling_chains"]
             .as_array()
             .map_or(0, Vec::len),
         1
@@ -209,7 +209,7 @@ fn prop_drilling_baseline_roundtrip_and_prune_preserve_occurrences() {
     assert_eq!(pruned.code, 0, "{}", pruned.stderr);
     let saved: Value = serde_json::from_str(&std::fs::read_to_string(&baseline).unwrap()).unwrap();
     assert!(
-        saved["deadCode"]["prop_drilling_chains"]
+        saved["dead_code"]["prop_drilling_chains"]
             .as_array()
             .unwrap()
             .is_empty()
@@ -732,7 +732,24 @@ fn finding<'a>(envelope: &'a Value, key: &str, path: &str) -> &'a Value {
 #[test]
 fn json_findings_carry_the_effective_severity_after_overrides() {
     let dir = project();
-    let envelope = parse_analysis(&dead_code(dir.path(), "json", &[]));
+    let run = dead_code(dir.path(), "json", &[]);
+    let wire = crate::common::parse_json(&run);
+    let sarif = parse_analysis(&dead_code(dir.path(), "sarif", &[]));
+    for row in wire["findings"].as_array().expect("findings") {
+        let path = row["location"]["path"].as_str().expect("path");
+        let rule = row["rule"].as_str().expect("rule");
+        let level = sarif_level(&sarif, &format!("fallow/{rule}"), path);
+        assert_eq!(
+            row["severity"],
+            if level == "warning" {
+                "warn"
+            } else {
+                level.as_str()
+            },
+            "{row}"
+        );
+    }
+    let envelope = parse_analysis(&run);
 
     assert_eq!(
         finding(&envelope, "unused_exports", HELPERS)["effective_severity"],

@@ -140,6 +140,10 @@
             "status": "rejected",
             "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
             "command": "type-aware"
+          },
+          {
+            "status": "supported",
+            "command": "migrate v4"
           }
         ]
       }
@@ -3563,7 +3567,7 @@
           "name": "--yes",
           "type": "bool",
           "required": false,
-          "description": "Skip confirmation. Unattended use without --plan emits a warning",
+          "description": "Skip the interactive prompt. Unattended use requires --plan",
           "possible_values": [
             "true",
             "false"
@@ -5125,7 +5129,7 @@
     },
     {
       "name": "migrate",
-      "description": "Migrate a v3 Fallow, knip, jscpd, or stylelint config file",
+      "description": "Upgrade a Fallow config or import a knip, jscpd, or stylelint config",
       "flags": [
         {
           "name": "--toml",
@@ -5163,6 +5167,9 @@
           "required": false,
           "description": "Source config or saved baseline. Baseline conversion prints JSON to stdout"
         }
+      ],
+      "subcommands": [
+        "v4"
       ]
     },
     {
@@ -10834,7 +10841,7 @@
         "name": "fix_apply",
         "kind": "fix",
         "description": "Apply auto-fixes: removes unused exports, dependencies, and enum members (mutates files)",
-        "cli_command": "fallow fix --yes --format json --quiet",
+        "cli_command": "fallow fix --plan <FILE> --format json --quiet",
         "key_params": [
           "no_create_config"
         ],

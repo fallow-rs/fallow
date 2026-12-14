@@ -27,10 +27,13 @@ pub(super) fn from_file(root: &Path, path: &Path) -> Option<Result<String, Strin
     {
         return None;
     }
-    Some(convert(data))
+    Some(convert(data, &fallow_config::FallowConfig::default()))
 }
 
-fn convert(mut data: Value) -> Result<String, String> {
+pub(super) fn convert(
+    mut data: Value,
+    config: &fallow_config::FallowConfig,
+) -> Result<String, String> {
     let reasons: Vec<String> = serde_json::from_value(
         data.get("scope_reasons")
             .cloned()
@@ -41,7 +44,7 @@ fn convert(mut data: Value) -> Result<String, String> {
     let kind = data["kind"].as_str();
     let file = if data.get("unused_files").is_some() || kind == Some("dead-code") {
         convert_dead_code(&mut data, mode)?;
-        json!({"version":4,"deadCode":data})
+        json!({"version":4,"dead_code":data})
     } else if kind == Some("dupes")
         || data.get("clone_groups").is_some()
         || data.get("normalized_clone_fingerprints").is_some()
@@ -62,10 +65,16 @@ fn convert(mut data: Value) -> Result<String, String> {
                     .into(),
             );
         }
-        let settings =
-            BaselineSettings::dupes(&fallow_config::DuplicatesConfig::default(), mode.production);
+        let settings = BaselineSettings::dupes(&config.duplicates, mode.production);
         json!({"version":4,"dupes":{"settings":settings,"normalized_clone_fingerprints":keys.map_or(&[][..], Vec::as_slice)}})
     } else {
+        if kind != Some("health")
+            && !["identity_finding_counts", "finding_counts", "findings"]
+                .iter()
+                .any(|key| data.get(*key).is_some())
+        {
+            return Err("Expected a Fallow baseline".into());
+        }
         let fields = data.as_object_mut().ok_or("invalid health baseline")?;
         let missing = fields
             .get("identity_finding_counts")
@@ -98,11 +107,15 @@ fn convert(mut data: Value) -> Result<String, String> {
         fields
             .entry("identity_finding_counts")
             .or_insert_with(|| json!({}));
+        let mut identity = fallow_types::semantic::SemanticAnalysisIdentity::syntactic();
+        if config.type_aware.enabled {
+            identity.mode = fallow_types::semantic::SemanticAnalysisMode::TypeAware;
+        }
         data["settings"] = json!(BaselineSettings::health(
-            &fallow_config::HealthConfig::default(),
+            &config.health,
             fallow_engine::health::HealthThresholdOverrides::default(),
             mode.production,
-            &fallow_types::semantic::SemanticAnalysisIdentity::syntactic()
+            &identity
         ));
         json!({"version":4,"health":data})
     };
@@ -289,10 +302,11 @@ mod tests {
                 old["unused_exports"] = json!(["unused-export:src/a.ts:x"]);
             }
             let file: Value =
-                serde_json::from_str(&convert(old)?).map_err(|error| error.to_string())?;
-            assert_eq!(file["deadCode"]["identity"], "dc1");
+                serde_json::from_str(&convert(old, &fallow_config::FallowConfig::default())?)
+                    .map_err(|error| error.to_string())?;
+            assert_eq!(file["dead_code"]["identity"], "dc1");
             assert_eq!(
-                file["deadCode"]["unused_exports"],
+                file["dead_code"]["unused_exports"],
                 json!(["unused-export:src/a.ts:x"])
             );
         }
@@ -302,11 +316,12 @@ mod tests {
     #[test]
     fn health_needs_identities_and_keeps_each_severity() -> Result<(), String> {
         let mut old = json!({"kind":"health","file_lines_categories":true,"finding_counts":{"a.ts":{"complexity_high":{"count":1}}}});
-        assert!(convert(old.clone()).is_err());
+        assert!(convert(old.clone(), &fallow_config::FallowConfig::default()).is_err());
         let keys = json!({"a.ts\0parse":{"complexity_high":{"count":1}}});
         old["identity_finding_counts"] = keys.clone();
         let file: Value =
-            serde_json::from_str(&convert(old)?).map_err(|error| error.to_string())?;
+            serde_json::from_str(&convert(old, &fallow_config::FallowConfig::default())?)
+                .map_err(|error| error.to_string())?;
         assert_eq!(file["health"]["identity_finding_counts"], keys);
         assert!(file["health"].get("finding_counts").is_none());
         Ok(())

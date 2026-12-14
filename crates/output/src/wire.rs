@@ -3,8 +3,10 @@
 
 use std::collections::BTreeMap;
 
+use crate::exit_code::EXIT_OK;
 use fallow_types::identity::fnv1a64_parts;
 use fallow_types::issue_meta::result_issue_metas;
+use fallow_types::rules::Rule;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
@@ -108,7 +110,7 @@ fn anchor(row: &Value) -> Location {
     }
 }
 
-fn finding(rule: &str, row: Value) -> Value {
+fn finding(kind: &str, rule: &str, row: Value) -> Value {
     let location = anchor(&row);
     let Value::Object(mut details) = row else {
         return row;
@@ -116,7 +118,21 @@ fn finding(rule: &str, row: Value) -> Value {
     let severity = ["effective_severity", "severity"]
         .into_iter()
         .find_map(|key| details.get(key)?.as_str())
-        .unwrap_or("warn")
+        .filter(|level| !is_check(kind) || matches!(*level, "error" | "warn"))
+        .unwrap_or_else(|| {
+            if is_check(kind)
+                && Rule::from_code(rule)
+                    .and_then(Rule::issue_kind)
+                    .is_some_and(|kind| {
+                        fallow_config::default_severity_for_kind(kind)
+                            == fallow_config::Severity::Error
+                    })
+            {
+                "error"
+            } else {
+                "warn"
+            }
+        })
         .to_owned();
     let actions = match details.remove("actions") {
         Some(Value::Array(actions)) => actions,
@@ -181,6 +197,13 @@ const DUPES: &[(&str, &str)] = &[
 ];
 const SECURITY: &[(&str, &str)] = &[("security_findings", "security")];
 
+fn is_check(kind: &str) -> bool {
+    matches!(
+        kind,
+        "dead-code" | "architecture" | "dead-code-grouped" | "architecture-grouped"
+    )
+}
+
 fn families(kind: &str) -> impl Iterator<Item = (&'static str, &'static str)> {
     let extra = match kind {
         "health" => HEALTH,
@@ -188,10 +211,7 @@ fn families(kind: &str) -> impl Iterator<Item = (&'static str, &'static str)> {
         "security" => SECURITY,
         _ => &[],
     };
-    let check = matches!(
-        kind,
-        "dead-code" | "architecture" | "dead-code-grouped" | "architecture-grouped"
-    );
+    let check = is_check(kind);
     result_issue_metas()
         .filter(move |_| check)
         .map(|meta| (meta.result_key, meta.code))
@@ -218,7 +238,7 @@ fn project_rows(body: &mut Object, kind: &str, counts: &mut Counts) {
             for row in rows {
                 let rule = rule_for(default, &row).to_owned();
                 *counts.entry(rule.clone()).or_default() += 1;
-                findings.push(finding(&rule, row));
+                findings.push(finding(kind, &rule, row));
             }
         }
     }
@@ -355,12 +375,31 @@ fn project_sections(root: &mut Object) {
     root.entry("summary").or_insert_with(|| json!({}))["by_rule"] = json!(totals);
 }
 
+fn report_exit_code(root: &Object) -> u8 {
+    let Some(gates) = root.get("gate_outcomes") else {
+        return EXIT_OK;
+    };
+    crate::GateName::ALL
+        .into_iter()
+        .filter(|name| {
+            let gate = &gates[name.as_str()];
+            gate["enforced"] == true && gate["status"] == "fail"
+        })
+        .map(crate::GateName::failure_code)
+        .max()
+        .unwrap_or(EXIT_OK)
+}
+
 /// Convert a complete render model into a Fallow JSON report.
 #[must_use]
 pub fn into_report(mut value: Value) -> Value {
     let Some(root) = value.as_object_mut() else {
         return value;
     };
+    if !root.contains_key("exit_code") {
+        let code = report_exit_code(root);
+        root.insert("exit_code".into(), json!(code));
+    }
     if root.contains_key("protocol_version") {
         return value;
     }
@@ -689,6 +728,9 @@ pub fn read_report(value: &mut Value) -> Result<(), String> {
         .and_then(Value::as_str)
         .unwrap_or_default()
         .to_owned();
+    if !root.contains_key("error") {
+        root.remove("exit_code");
+    }
     let semantic = root.remove("type_aware").ok_or("missing type_aware")?;
     if !semantic["enabled"].is_boolean()
         || !semantic

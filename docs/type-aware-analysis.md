@@ -539,8 +539,9 @@ Preview and apply class-member cleanup only when Fallow has complete
 closed-world evidence and an exact declaration guard:
 
 ```bash
-fallow fix --type-aware --dry-run --format json --quiet
-fallow fix --type-aware --yes --format json --quiet
+fallow fix --type-aware --dry-run --format json --quiet > plan.json
+# Review plan.json before you apply the edits.
+fallow fix --type-aware --plan plan.json --format json --quiet
 ```
 
 ### Call evidence for `constant-parameter`

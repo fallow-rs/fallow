@@ -618,7 +618,7 @@ fn namespace_escapes_in_unused_files_are_cascade_hidden() {
         serde_json::from_str(&std::fs::read_to_string(&baseline).expect("read baseline"))
             .expect("baseline json");
     assert_eq!(
-        saved_baseline["deadCode"]["namespace_escapes"]
+        saved_baseline["dead_code"]["namespace_escapes"]
             .as_array()
             .expect("namespace_escapes array")
             .len(),

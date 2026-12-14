@@ -435,7 +435,14 @@ const fn regression_row(
 /// `--save-regression-baseline` come first in an error.
 pub const GLOBAL_OPTION_SUPPORT: &[GlobalOptionSupport] = &[
     row("--root", &[NO_PROJECT_ROOT]),
-    row("--config", &[NO_PROJECT_COMMANDS, NO_CONFIG_COMMANDS]),
+    row(
+        "--config",
+        &[
+            NO_PROJECT_COMMANDS,
+            NO_CONFIG_COMMANDS,
+            &[supported("migrate v4")],
+        ],
+    ),
     row("--allow-remote-extends", &[DOCTOR]),
     row("--format", &[]),
     row("--pretty", &[]),

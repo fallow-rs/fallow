@@ -81,7 +81,7 @@ fn finding_ids(results: &AnalysisResults) -> Vec<Option<String>> {
 
 fn dead_code_baseline(results: &AnalysisResults, root: &Path) -> String {
     serde_json::to_string(
-        &serde_json::json!({"version":4,"deadCode":BaselineData::from_results_with_identity(
+        &serde_json::json!({"version":4,"dead_code":BaselineData::from_results_with_identity(
             results,
             root,
             SemanticAnalysisIdentity::syntactic(),

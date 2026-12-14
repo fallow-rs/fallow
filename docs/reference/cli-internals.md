@@ -692,7 +692,7 @@ incomparable scopes. A valid empty diff passes.
   before staging any file on disk. Only the local planner supplies writes.
   The SHA-256 policy hash includes the merged config and scope. The analysis
   fingerprint also covers the effective analysis settings and resolver inputs.
-  Non-interactive `--yes` without a plan emits a warning.
+  Unattended `fix` without a plan exits with code 2, including with `--yes` or `--force`.
 - After writes, `recheck` compares the original finding ids with the raw
   analysis of the edited files and the scoped report. When a fix writes a
   config, the raw analysis uses the original policy and the report uses the
@@ -742,7 +742,7 @@ incomparable scopes. A valid empty diff passes.
   file. A guard before an edit (`KeptReExport`, `SharedDeclarationInUse`, the
   enum value pins) stays: it gives a skip record or a safe edit, and the
   post-edit check catches each shape that no guard knows.
-  `fix_output_keeps_program_meaning` runs `fix --yes` on each fixture with a
+  `fix_output_keeps_program_meaning` runs `fix --plan <FILE>` on each fixture with a
   planned source fix and checks the result.
 - `fallow impact statusline` stays path-free, read-only, plain text, and
   epilogue-free. Its trend compares only whole-project scans.

@@ -64,6 +64,7 @@ expression: "json_str.replace(&format!(\"\\\"version\\\": \\\"{}\\\"\", env!(\"C
       "type-only-dependency": 2
     }
   },
+  "exit_code": 0,
   "findings": [
     {
       "rule": "type-only-dependency",

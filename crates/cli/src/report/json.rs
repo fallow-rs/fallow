@@ -20,7 +20,6 @@ use fallow_types::envelope::{
 };
 
 use super::emit_report_json;
-use crate::json_style::JsonStyle;
 use crate::report::grouping::{OwnershipResolver, ResultGroup};
 use fallow_config::WorkspaceDiagnostic;
 use fallow_output::{GroupByMode, runtime_output::health_report_render_model};
@@ -84,12 +83,7 @@ pub(super) fn render_json(input: &PrintJsonInput<'_>) -> Result<String, serde_js
         next_steps: check_steps(input.results, input.root, input.envelope),
         telemetry_analysis_run_id: run_id.as_deref(),
     };
-    let (pretty, lean) = match input.json_style {
-        JsonStyle::Compact => (false, false),
-        JsonStyle::Pretty => (true, false),
-        JsonStyle::Lean(style) => (style.pretty, true),
-    };
-    fallow_api::json_output::render_check_json(document, pretty, lean)
+    input.json_style.serialize_check(document)
 }
 
 #[must_use]

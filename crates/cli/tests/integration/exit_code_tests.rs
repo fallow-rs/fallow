@@ -503,7 +503,7 @@ fn save_baseline_distinguishes_same_unused_dep_across_workspaces() {
     let baseline: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(&baseline_path).expect("read baseline"))
             .expect("baseline should be valid JSON");
-    let deps: Vec<&str> = baseline["deadCode"]["unused_dependencies"]
+    let deps: Vec<&str> = baseline["dead_code"]["unused_dependencies"]
         .as_array()
         .expect("unused_dependencies should be an array")
         .iter()
@@ -1042,7 +1042,7 @@ fn regression_baseline_schema_mismatch_json_format_emits_structured_error_envelo
         .as_str()
         .expect("message should be a string");
     assert!(msg.contains("schema_version 99"), "msg: {msg}");
-    assert!(msg.contains("expects 2"), "msg: {msg}");
+    assert!(msg.contains("expects 3"), "msg: {msg}");
     assert!(msg.contains("fallow 9.9.9"), "msg: {msg}");
     assert!(
         msg.contains("fallow dead-code --save-regression-baseline"),

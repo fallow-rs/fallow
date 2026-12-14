@@ -92,7 +92,7 @@ fn fix_leaves_export_assignment_forwarder_intact() {
     let root = dir.path();
     write_project(root, "import './fwd';\n");
 
-    let applied = run_fallow_in_root("fix", root, &["--yes", "--format", "json", "--quiet"]);
+    let applied = crate::common::apply_fix_plan(root, &["--format", "json", "--quiet"]);
     assert_ne!(applied.code, 2, "{}", applied.stderr);
     let applied = parse_analysis(&applied);
     let export_fixes: Vec<_> = applied["fixes"]

@@ -98,6 +98,18 @@ impl From<ErrorExitCode> for ExitCode {
     }
 }
 
+static INCOMPLETE_COMPARISON: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+
+/// Record a required comparison that the host could not complete.
+pub fn incomplete_comparison() {
+    let _ = INCOMPLETE_COMPARISON.set(());
+}
+
+/// A failed comparison overrides the gate status even with `--report-only`.
+pub fn comparison_failed() -> bool {
+    INCOMPLETE_COMPARISON.get().is_some()
+}
+
 /// All sections, including those on worker threads, share the CLI invocation's
 /// enforcement policy. It applies only to analysis gates.
 static REPORT_ONLY: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
@@ -134,10 +146,7 @@ pub fn gate_exit_code(gate: GateName, status: GateStatus) -> u8 {
         return EXIT_OK;
     }
     match status {
-        GateStatus::Fail => match gate {
-            GateName::Security => SECURITY_GATE_EXIT_CODE,
-            _ => EXIT_GATE_FAILED,
-        },
+        GateStatus::Fail => gate.failure_code(),
         _ => EXIT_OK,
     }
 }

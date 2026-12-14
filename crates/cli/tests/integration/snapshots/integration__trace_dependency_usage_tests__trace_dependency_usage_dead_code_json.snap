@@ -23,6 +23,7 @@ expression: "serde_json::to_string_pretty(&trace).unwrap()"
   "used_in_scripts": false,
   "is_used": true,
   "import_count": 8,
+  "exit_code": 0,
   "type_aware": {
     "enabled": false,
     "version": null

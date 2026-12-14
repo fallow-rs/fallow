@@ -64,6 +64,7 @@ expression: redact_version(&json_str)
       "re-export-cycle": 2
     }
   },
+  "exit_code": 0,
   "findings": [
     {
       "rule": "re-export-cycle",

@@ -1008,7 +1008,7 @@ mod tests {
         assert!(!args.contains(&"--type-aware".to_string()), "{args:?}");
     }
 
-    /// `baselines.deadCode` makes `fallow dead-code` hide the findings of
+    /// `baselines.dead_code` makes `fallow dead-code` hide the findings of
     /// that file. The typed route applies it too for every family, so the
     /// tool needs no CLI.
     #[tokio::test]
@@ -1016,7 +1016,7 @@ mod tests {
         use super::super::api_runtime::{
             MISSING_FALLBACK_BINARY, baselines_config_project, typed_result_json,
         };
-        let project = baselines_config_project(r#"{"deadCode":"d.json"}"#);
+        let project = baselines_config_project(r#"{"dead_code":"d.json"}"#);
 
         for issue_types in [None, Some(vec!["circular-deps".to_string()])] {
             let params = AnalyzeParams {

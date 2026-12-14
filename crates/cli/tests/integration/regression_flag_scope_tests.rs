@@ -220,7 +220,7 @@ fn recovery_preserves_remote_config_permission_and_a_dash_prefixed_filename() {
     assert_eq!(run_fallow_raw_in_dir(&root, &args).code, 0);
     let baseline: serde_json::Value =
         serde_json::from_slice(&std::fs::read(root.join("--quiet")).unwrap()).unwrap();
-    assert!(baseline["check"].is_object());
+    assert!(baseline["dead_code"].is_object());
 }
 
 #[test]
@@ -316,7 +316,7 @@ fn regression_deltas_only_use_counts_the_baseline_can_store() {
     );
 
     let file = "zero.json";
-    std::fs::write(root.join(file), r#"{"schema_version":2,"fallow_version":"3","timestamp":"t","check":{"unused_component_props":0}}"#).unwrap();
+    std::fs::write(root.join(file), r#"{"schema_version":3,"fallow_version":"3","timestamp":"t","dead_code":{"unused_component_props":0}}"#).unwrap();
     let check = run_fallow_raw_in_dir(
         root,
         &[
@@ -389,7 +389,7 @@ fn recovery_saves_the_production_counts() {
     let counts = |path: &str| {
         let saved: serde_json::Value =
             serde_json::from_slice(&std::fs::read(root.join(path)).unwrap()).unwrap();
-        saved["check"].clone()
+        saved["dead_code"].clone()
     };
     for (flag, path) in [
         ("--no-production", "all.json"),

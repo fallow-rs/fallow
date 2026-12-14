@@ -346,6 +346,31 @@ pub fn run_fallow_in_root(subcommand: &str, root: &Path, args: &[&str]) -> Comma
     execute(cmd)
 }
 
+/// Bind a fixture write to the preview of the same project and options.
+pub fn apply_fix_plan(root: &Path, args: &[&str]) -> CommandOutput {
+    let run = |options: &[&str]| {
+        let mut cmd = fallow_command();
+        if args.contains(&"--type-aware") {
+            configure_type_aware_sidecar(&mut cmd);
+        }
+        cmd.arg("fix")
+            .arg("--root")
+            .arg(root)
+            .args(args)
+            .args(options);
+        execute(cmd)
+    };
+    let mut flags = vec!["--dry-run", "--no-cache"];
+    if !args.contains(&"--format") {
+        flags.extend(["--format", "json"]);
+    }
+    let preview = run(&flags);
+    assert_eq!(preview.code, 0, "{} {}", preview.stdout, preview.stderr);
+    let plan = tempfile::NamedTempFile::new().unwrap();
+    std::fs::write(plan.path(), preview.stdout).unwrap();
+    run(&["--plan", plan.path().to_str().unwrap()])
+}
+
 /// Run fallow with no subcommand (combined mode) against a fixture.
 pub fn run_fallow_combined(fixture: &str, args: &[&str]) -> CommandOutput {
     let mut cmd = fallow_command();
@@ -532,12 +557,13 @@ pub fn canonical_report(output: &CommandOutput) -> String {
 /// [`canonical_report`] with `gate_outcomes` removed, at the root and inside
 /// each combined section.
 ///
-/// For the comparisons that ask whether an opt-in gate flag changed the report.
-/// `gate_outcomes[g].enforced` records whether a verdict is armed, so it is the
-/// one member such a flag is meant to move; everything else must stay put.
+/// Check the process status separately. An opt-in gate can change the
+/// enforcement flag and the exit code while the findings stay the same.
 pub fn canonical_report_without_gate_outcomes(output: &CommandOutput) -> String {
     let mut value = parse_json(output);
     strip_volatile_fields(&mut value);
+    assert_eq!(value["exit_code"], output.code);
+    value.as_object_mut().expect("report").remove("exit_code");
     strip_gate_outcomes(&mut value);
     serde_json::to_string(&value).expect("re-serialize canonical report")
 }
