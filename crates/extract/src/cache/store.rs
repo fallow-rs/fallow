@@ -1,5 +1,6 @@
 //! Cache store: load, save, and query cached module data.
 
+use std::borrow::Cow;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -520,18 +521,23 @@ impl CacheStore {
     /// A path outside the root keeps its own normalised spelling. It is still
     /// stable within one root, which is all a lookup needs, and no root-
     /// relative spelling of it exists to prefer.
-    fn key_for(&self, path: &Path) -> String {
+    fn key_for<'a>(&self, path: &'a Path) -> Cow<'a, str> {
+        if let Some(text) = path.to_str()
+            && !text.contains('\\')
+        {
+            return Cow::Borrowed(self.relative_key(text));
+        }
         let text = path.to_string_lossy().replace('\\', "/");
+        Cow::Owned(self.relative_key(&text).to_owned())
+    }
+
+    fn relative_key<'a>(&self, text: &'a str) -> &'a str {
         if self.root.is_empty() {
             return text;
         }
-        match text
-            .strip_prefix(&self.root)
+        text.strip_prefix(&self.root)
             .and_then(|rest| rest.strip_prefix('/'))
-        {
-            Some(relative) => relative.to_owned(),
-            None => text,
-        }
+            .unwrap_or(text)
     }
 
     /// Rebuild the absolute path an entry key refers to under the current root.
@@ -550,7 +556,7 @@ impl CacheStore {
     /// Returns None if not cached or hash mismatch.
     #[must_use]
     pub fn get(&self, path: &Path, content_hash: u64) -> Option<&CachedModule> {
-        let entry = self.entries.get(&self.key_for(path))?;
+        let entry = self.get_by_path_only(path)?;
         if entry.content_hash == content_hash {
             Some(entry)
         } else {
@@ -561,7 +567,7 @@ impl CacheStore {
     /// Insert or update a cached module.
     pub fn insert(&mut self, path: &Path, module: CachedModule) {
         let key = self.key_for(path);
-        self.entries.insert(key, module);
+        self.entries.insert(key.into_owned(), module);
     }
 
     /// Replace the source fingerprint of the entry for `path`, and keep the
@@ -577,7 +583,7 @@ impl CacheStore {
         fingerprint: fallow_types::source_fingerprint::SourceFingerprint,
     ) -> bool {
         let key = self.key_for(path);
-        let Some(entry) = self.entries.get_mut(&key) else {
+        let Some(entry) = self.entries.get_mut(key.as_ref()) else {
             return false;
         };
         entry.mtime_ns = fingerprint.mtime_ns;
@@ -602,11 +608,13 @@ impl CacheStore {
         needs: crate::ParseNeeds,
     ) -> bool {
         let key = self.key_for(path);
-        let Some(cached) = self.entries.get_mut(&key).filter(|cached| {
+        let Some(cached) = self.entries.get_mut(key.as_ref()).filter(|cached| {
             cached.content_hash == module.content_hash && cached.rejected.get().is_none()
         }) else {
-            self.entries
-                .insert(key, module_to_cached(module, fingerprint, needs));
+            self.entries.insert(
+                key.into_owned(),
+                module_to_cached(module, fingerprint, needs),
+            );
             return true;
         };
         if cached.extracted().covers(needs) {
@@ -628,7 +636,7 @@ impl CacheStore {
     /// Look up a cached module by path only (ignoring hash).
     #[must_use]
     pub fn get_by_path_only(&self, path: &Path) -> Option<&CachedModule> {
-        self.entries.get(&self.key_for(path))
+        self.entries.get(self.key_for(path).as_ref())
     }
 
     /// Remove cache entries for files that no longer exist on disk, and mark
@@ -657,7 +665,10 @@ impl CacheStore {
     /// large the blob may grow.
     pub fn retain_paths(&mut self, files: &[fallow_types::discover::DiscoveredFile]) -> bool {
         use rustc_hash::FxHashSet;
-        let current_keys: FxHashSet<String> = files.iter().map(|f| self.key_for(&f.path)).collect();
+        let current_keys: FxHashSet<String> = files
+            .iter()
+            .map(|f| self.key_for(&f.path).into_owned())
+            .collect();
         let before = self.entries.len();
         let retained: FxHashSet<String> = self
             .entries

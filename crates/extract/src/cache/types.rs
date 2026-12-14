@@ -12,7 +12,7 @@ use crate::MemberKind;
 /// extraction semantics change, and give the reason in the commit message and
 /// the CHANGELOG. A stale version serves old extraction results from a warm
 /// cache. The `assert_cached_type_size!` guards below catch shape changes.
-pub(super) const CACHE_VERSION: u32 = 546;
+pub(super) const CACHE_VERSION: u32 = 547;
 
 /// Duplication token cache version. Bump it when duplicate tokenization,
 /// normalization, or the on-disk token cache schema changes, and give the
@@ -58,9 +58,9 @@ macro_rules! assert_cached_type_size {
     };
 }
 
-assert_cached_type_size!(CachedModule, 288);
-// The size of a byte block does not reflect the layout of its contents.
-assert_cached_type_size!(super::conversion::Payload, 568);
+assert_cached_type_size!(CachedModule, 280);
+// A pointer or byte block hides the layout of its contents.
+assert_cached_type_size!(super::conversion::Payload, 360);
 assert_cached_type_size!(super::conversion::FlagPayload, 32);
 assert_cached_type_size!(fallow_types::extract::SecurityFacts, 152);
 assert_cached_type_size!(fallow_types::extract::BoundaryFacts, 120);
@@ -161,8 +161,8 @@ pub struct CachedModule {
     pub imported_call_sites: Arc<[fallow_types::extract::ImportedCallSite]>,
     /// References to import bindings.
     pub import_binding_references: Arc<[fallow_types::extract::ImportBindingReference]>,
-    /// The cache keeps the other facts as bytes. Each reader owns its decoded data.
-    pub(super) payload: Box<[u8]>,
+    /// Base facts that the store encodes and decodes once per file.
+    pub(super) payload: Arc<super::conversion::Payload>,
     /// A failed read requires a fresh entry even if the source hash still matches.
     #[bitcode(skip)]
     pub(super) rejected: std::sync::OnceLock<()>,
