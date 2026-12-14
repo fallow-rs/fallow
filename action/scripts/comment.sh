@@ -6,8 +6,7 @@ source "$(dirname -- "${BASH_SOURCE[0]}")/artifacts.sh"
 prepare_artifacts "${FALLOW_ARTIFACTS_DIR:-.}" \
   fallow-pr-comment.md \
   fallow-pr-comment-envelope.json fallow-pr-decision.json fallow-pr-details.json \
-  fallow-comment-stderr.log fallow-pr-comment-plan.json fallow-check-run.json \
-  fallow-check-run-stderr.log fallow-check-run-decision.json || exit 2
+  fallow-comment-stderr.log fallow-pr-comment-plan.json || exit 2
 
 # Post or update a PR comment with analysis results
 # Env contract: see this script's step env block in action.yml, the
@@ -22,8 +21,11 @@ prepare_artifacts "${FALLOW_ARTIFACTS_DIR:-.}" \
 # Rust post adapter may later overwrite `post_skipped_reason` for clean runs,
 # and a failed lookup of the existing comment sets `dedup_lookup_failed`.
 if [ -n "${GITHUB_OUTPUT:-}" ]; then
-  echo "post_skipped_reason=none" >> "$GITHUB_OUTPUT"
-  echo "dedup_lookup_failed=false" >> "$GITHUB_OUTPUT"
+  {
+    echo "post_skipped_reason=none"
+    echo "dedup_lookup_failed=false"
+    echo "decision_file="
+  } >> "$GITHUB_OUTPUT"
 fi
 
 # Track mktemp files so an EXIT trap cleans them up on signal or early exit.
@@ -38,7 +40,8 @@ case "${FALLOW_SUMMARY_SCOPE:-all}" in
     export FALLOW_SUMMARY_SCOPE="${FALLOW_SUMMARY_SCOPE:-all}"
     ;;
   *)
-    echo "::warning::Unsupported FALLOW_SUMMARY_SCOPE '${FALLOW_SUMMARY_SCOPE}', expected 'all' or 'diff'; using 'all'"
+    printf '::warning::Unsupported FALLOW_SUMMARY_SCOPE '\''%s'\'', expected '\''all'\'' or '\''diff'\''; using '\''all'\''\n' \
+      "$(escape_command_data "${FALLOW_SUMMARY_SCOPE}")"
     export FALLOW_SUMMARY_SCOPE="all"
     ;;
 esac
@@ -62,11 +65,19 @@ PR_COMMENT_FILE=$(artifact_path fallow-pr-comment.md)
 PR_COMMENT_ENVELOPE_FILE=$(artifact_path fallow-pr-comment-envelope.json)
 PR_DECISION_FILE=$(artifact_path fallow-pr-decision.json)
 PR_DETAILS_FILE=$(artifact_path fallow-pr-details.json)
+PLAN_FILE=$(artifact_path fallow-pr-comment-plan.json)
+# Remove stale output artifacts after prepare_artifacts validated every path so
+# a sidecar write failure cannot leak an earlier or repo-committed decision.
+rm -f -- "$PR_COMMENT_FILE" "$PR_COMMENT_ENVELOPE_FILE" "$PR_DECISION_FILE" "$PR_DETAILS_FILE" "$PLAN_FILE"
 if FALLOW_PR_COMMENT_ENVELOPE_FILE="$PR_COMMENT_ENVELOPE_FILE" \
    FALLOW_PR_DECISION_FILE="$PR_DECISION_FILE" \
    FALLOW_PR_DETAILS_FILE="$PR_DETAILS_FILE" \
    render_comment "$PR_COMMENT_FILE"; then
-  PLAN_FILE=$(artifact_path fallow-pr-comment-plan.json)
+  # Record the fresh decision before posting the comment so a comment failure
+  # does not block the check-run or annotation steps from reusing it.
+  if is_valid_pr_decision "$PR_DECISION_FILE"; then
+    [ -z "${GITHUB_OUTPUT:-}" ] || echo "decision_file=${PR_DECISION_FILE}" >> "$GITHUB_OUTPUT"
+  fi
   POST_COMMENT_ARGS=(
     ci post-pr-comment
     --provider github
@@ -92,31 +103,6 @@ if FALLOW_PR_COMMENT_ENVELOPE_FILE="$PR_COMMENT_ENVELOPE_FILE" \
   REASON=$(jq -r '.skip_reason // "none"' "$PLAN_FILE")
   if [ "$ACTION" = "skip" ] && [ -n "${GITHUB_OUTPUT:-}" ]; then
     echo "post_skipped_reason=${REASON}" >> "$GITHUB_OUTPUT"
-  fi
-  CHECK_HEAD_SHA="${PR_HEAD_SHA:-${GITHUB_SHA:-}}"
-  if [ -f "$PR_DECISION_FILE" ] && [ -n "$CHECK_HEAD_SHA" ]; then
-    CHECK_RUN_DECISION_FILE="$PR_DECISION_FILE"
-    # The workflow annotations already mark each finding on the diff. A second
-    # copy from the check run shows every finding twice in the Files changed
-    # tab and in the run's annotation list.
-    if [ "${FALLOW_WORKFLOW_ANNOTATIONS:-false}" = "true" ]; then
-      CHECK_RUN_DECISION_FILE=$(artifact_path fallow-check-run-decision.json)
-      jq '.annotations = []' "$PR_DECISION_FILE" > "$CHECK_RUN_DECISION_FILE" \
-        || CHECK_RUN_DECISION_FILE="$PR_DECISION_FILE"
-    fi
-    CHECK_RUN_ARGS=(
-      ci post-check-run
-      --provider github
-      --decision "$CHECK_RUN_DECISION_FILE"
-      --repo "$GH_REPO"
-      --head-sha "$CHECK_HEAD_SHA"
-    )
-    [ -n "${GITHUB_API_URL:-}" ] && CHECK_RUN_ARGS+=(--api-url "$GITHUB_API_URL")
-    if ! fallow "${CHECK_RUN_ARGS[@]}" \
-        > "$(artifact_path fallow-check-run.json)" \
-        2> "$(artifact_path fallow-check-run-stderr.log)"; then
-      echo "::warning::Failed to post Fallow check run"
-    fi
   fi
   echo "PR comment action: ${ACTION} (${REASON})"
   exit 0

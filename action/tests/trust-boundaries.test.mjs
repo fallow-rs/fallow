@@ -160,8 +160,14 @@ const outputs = {
     "fallow-pr-details.json",
     "fallow-comment-stderr.log",
     "fallow-pr-comment-plan.json",
+  ],
+  "check-run.sh": [
+    "fallow-pr-decision.json",
+    "fallow-pr-details.json",
+    "fallow-check-run-render-stderr.log",
     "fallow-check-run.json",
     "fallow-check-run-stderr.log",
+    "fallow-check-run-decision.json",
   ],
   "review.sh": [
     "fallow-review.json",
@@ -177,13 +183,19 @@ const outputs = {
     "fallow-mutation-stderr.log",
   ],
 };
-const postingEnv = { GH_TOKEN: "test-token", GH_REPO: "test/repo", PR_NUMBER: "1" };
+const postingEnv = {
+  GH_TOKEN: "test-token",
+  GH_REPO: "test/repo",
+  PR_NUMBER: "1",
+  EVENT_NAME: "pull_request",
+  PR_HEAD_SHA: "abc1234",
+};
 
 for (const [script, names] of Object.entries(outputs)) {
   test(`${script} preflights every destination before writing artifacts`, (t) => {
     const { root, work, run } = fixture(t);
     const sentinel = join(root, "sentinel");
-    if (script === "comment.sh" || script === "review.sh") {
+    if (script === "comment.sh" || script === "check-run.sh" || script === "review.sh") {
       writeFileSync(join(work, "fallow-results.json"), cleanResult);
     }
     writeFileSync(sentinel, "untouched\n");

@@ -40,6 +40,22 @@ post_error_message() {
   jq -r '.message // empty' "$1" 2> /dev/null | head -n 1 | grep . || printf 'see the job log\n'
 }
 
+# True when the file holds exactly one JSON object matching the required
+# fallow-pr-decision/v1 fields consumed by post-check-run and annotate.sh.
+is_valid_pr_decision() {
+  [ -s "$1" ] && jq -es '
+    length == 1
+    and (.[0] | type == "object"
+      and .schema == "fallow-pr-decision/v1"
+      and (.title | type == "string")
+      and (.conclusion | type == "string")
+      and (.gates | type == "array")
+      and (.annotations | type == "array")
+      and (.details | type == "object")
+      and (.details.summary_markdown | type == "string"))
+  ' "$1" > /dev/null 2>&1
+}
+
 MUTATION_RENDER_ARGS=()
 
 # Sets MUTATION_RENDER_ARGS to the mutation arguments of `fallow report`. The

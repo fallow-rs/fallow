@@ -2501,7 +2501,19 @@ printf 'fallow %s\n' "$*" >> "$MOCK_LOG"
 printf 'summary_scope=%s\n' "${FALLOW_SUMMARY_SCOPE:-}" >> "$MOCK_LOG"
 if [ "${1:-}" = "ci" ]; then
   if [ "${2:-}" = "post-pr-comment" ]; then
+    if [ "${MOCK_POST_COMMENT_FAIL:-}" = "1" ]; then
+      printf '{"error":true,"message":"403 Resource not accessible by integration"}\n'
+      exit 1
+    fi
     printf '{"action":"create","marker_id":"fallow-results","body":"smoke"}\n'
+    exit 0
+  fi
+  if [ "${2:-}" = "post-check-run" ]; then
+    if [ "${MOCK_POST_CHECK_RUN_FAIL:-}" = "1" ]; then
+      printf '{"error":true,"message":"403 Resource not accessible by integration\\n::error::injected"}\n'
+      exit 1
+    fi
+    printf '[{"id":1,"name":"Fallow","head_sha":"head456"}]\n'
     exit 0
   fi
   if [ "${2:-}" = "post-review" ]; then
@@ -2555,9 +2567,11 @@ case "$format" in
     # MOCK_BASELINE_ADVISORY mirrors what the real renderer emits for a rotted
     # baseline with the gate armed: the advisory plus the gate inventory in the
     # body's status blockquote, and one decision row per armed gate.
-    if [ -n "${FALLOW_PR_DECISION_FILE:-}" ]; then
-      if [ "${MOCK_BASELINE_ADVISORY:-}" = "1" ]; then
-        printf '{"schema":"fallow-pr-decision/v1","title":"Fallow","conclusion":"success","gates":[{"id":"check","label":"Dead code","status":"success","observed":"0 findings","threshold":null,"scope":"new code"},{"id":"stale-baseline","label":"Stale baseline","status":"failure","observed":"fail","threshold":null,"scope":"this run"}],"annotations":[],"details":{"summary_markdown":"Clean","full_report_path":null,"details_url":null}}\n' > "$FALLOW_PR_DECISION_FILE"
+    if [ -n "${FALLOW_PR_DECISION_FILE:-}" ] && [ "${MOCK_SKIP_DECISION_SIDECAR:-}" != "1" ]; then
+      if [ "${MOCK_MALFORMED_DECISION_SIDECAR:-}" = "1" ]; then
+        printf '{"schema":"fallow-pr-decision/v1"}\n' > "$FALLOW_PR_DECISION_FILE"
+      elif [ "${MOCK_BASELINE_ADVISORY:-}" = "1" ]; then
+        printf '{"schema":"fallow-pr-decision/v1","title":"Fallow","conclusion":"success","gates":[{"id":"check","label":"Dead code","status":"success","observed":"0 findings","threshold":null,"scope":"new code"},{"id":"stale-baseline","label":"Stale baseline","status":"failure","observed":"fail","threshold":null,"scope":"this run"}],"annotations":[{"path":"src/a.ts","line":12,"level":"warning","title":"fallow/unused-export","message":"Unused export","raw_details":null}],"details":{"summary_markdown":"Clean","full_report_path":null,"details_url":null}}\n' > "$FALLOW_PR_DECISION_FILE"
       else
         printf '{"schema":"fallow-pr-decision/v1","title":"Fallow","conclusion":"success","gates":[],"annotations":[],"details":{"summary_markdown":"Clean","full_report_path":null,"details_url":null}}\n' > "$FALLOW_PR_DECISION_FILE"
       fi
@@ -2636,12 +2650,24 @@ printf 'FALLOW_ANALYSIS_ARGS=(check --format json --root .)\n' > "$ACTION_TYPED_
     GH_REPO="owner/repo" \
     GITHUB_SHA="abc123" \
     GITHUB_API_URL="https://ghe.example/api/v3" \
-    PR_HEAD_SHA="head456" \
+    GITHUB_OUTPUT="$ACTION_TYPED_WORK/comment-step.out" \
     FALLOW_COMMAND="check" \
     FALLOW_RENDER_PATH_PREFIX_SET="1" \
     FALLOW_RENDER_PATH_PREFIX="custom/base" \
     FALLOW_SUMMARY_SCOPE="diff" \
     bash "$SCRIPTS_DIR/comment.sh" > /dev/null
+  COMMENT_DECISION_OUT=$(awk -F= '/^decision_file=/{v=$2} END{print v}' "$ACTION_TYPED_WORK/comment-step.out")
+  PATH="$ACTION_TYPED_BIN:$PATH" \
+    MOCK_LOG="$ACTION_TYPED_LOG" \
+    GH_TOKEN="test" \
+    EVENT_NAME="pull_request" \
+    GH_REPO="owner/repo" \
+    GITHUB_SHA="abc123" \
+    GITHUB_API_URL="https://ghe.example/api/v3" \
+    PR_HEAD_SHA="head456" \
+    FALLOW_COMMAND="check" \
+    FALLOW_PRE_RENDERED_DECISION="$COMMENT_DECISION_OUT" \
+    bash "$SCRIPTS_DIR/check-run.sh" > /dev/null
   PATH="$ACTION_TYPED_BIN:$PATH" \
     MOCK_LOG="$ACTION_TYPED_LOG" \
     GH_TOKEN="test" \
@@ -2762,12 +2788,12 @@ assert_json_value "$(cat "$ACTION_V3_POSTED" 2>/dev/null || echo '{}')" '.commen
 assert_contains "$(cat "$ACTION_V3_POSTED" 2>/dev/null)" "fallow-fingerprint:v3: 0123456789abcdef" \
   "review.sh keeps the v3 marker in the posted comment body"
 assert_contains "$ACTION_TYPED_OUT" "fallow ci post-pr-comment --provider github" "comment.sh invokes GitHub PR comment post command"
-assert_contains "$ACTION_TYPED_OUT" "fallow ci post-check-run --provider github" "comment.sh invokes GitHub Check Run post command"
+assert_contains "$ACTION_TYPED_OUT" "fallow ci post-check-run --provider github" "check-run.sh invokes GitHub Check Run post command"
 for operation in post-pr-comment post-review post-check-run; do
   assert_contains "$(grep -F "fallow ci $operation " <<< "$ACTION_TYPED_OUT")" "--api-url https://ghe.example/api/v3" \
     "$operation uses the GitHub runner API URL"
 done
-assert_contains "$ACTION_TYPED_OUT" "--head-sha head456" "comment.sh posts Check Run against the PR head SHA"
+assert_contains "$ACTION_TYPED_OUT" "--head-sha head456" "check-run.sh posts Check Run against the PR head SHA"
 assert_contains "$(cat "$ACTION_TYPED_WORK/comment-render-failure.out")" \
   'saved audit envelope is missing required field `version`' \
   "comment.sh surfaces saved-render stderr"
@@ -2777,21 +2803,36 @@ assert_contains "$(cat "$ACTION_TYPED_WORK/review-render-failure.out")" \
 assert_not_contains "$ACTION_TYPED_OUT" "fallow check " "malformed saved artifacts do not trigger direct-analysis fallback"
 
 # #2675: the advisory and the gate row are rendered by the CLI, so the action's
-# job is to carry them to the surfaces people read. The body it posts and the
-# decision it hands to `ci post-check-run` are the two files that do that.
+# job is to carry them to the surfaces people read. comment.sh writes the fresh
+# decision and publishes its path before posting; check-run.sh reuses that
+# verified decision (even when comment posting fails) and posts the Check Run.
 ACTION_BASELINE_LOG="$ACTION_TYPED_WORK/baseline-comment.log"
+ACTION_BASELINE_OUT="$ACTION_TYPED_WORK/baseline-comment.outputs"
 : > "$ACTION_BASELINE_LOG"
+: > "$ACTION_BASELINE_OUT"
 (
   cd "$ACTION_TYPED_WORK"
   PATH="$ACTION_TYPED_BIN:$PATH" \
     MOCK_LOG="$ACTION_BASELINE_LOG" \
     MOCK_BASELINE_ADVISORY="1" \
+    MOCK_POST_COMMENT_FAIL="1" \
     GH_TOKEN="test" \
     PR_NUMBER="123" \
     GH_REPO="owner/repo" \
-    PR_HEAD_SHA="head456" \
+    GITHUB_OUTPUT="$ACTION_BASELINE_OUT" \
     FALLOW_COMMAND="check" \
     bash "$SCRIPTS_DIR/comment.sh" > /dev/null
+  BASELINE_DECISION_OUT=$(awk -F= '/^decision_file=/{v=$2} END{print v}' "$ACTION_BASELINE_OUT")
+  PATH="$ACTION_TYPED_BIN:$PATH" \
+    MOCK_LOG="$ACTION_BASELINE_LOG" \
+    MOCK_BASELINE_ADVISORY="1" \
+    GH_TOKEN="test" \
+    EVENT_NAME="pull_request" \
+    GH_REPO="owner/repo" \
+    PR_HEAD_SHA="head456" \
+    FALLOW_COMMAND="check" \
+    FALLOW_PRE_RENDERED_DECISION="$BASELINE_DECISION_OUT" \
+    bash "$SCRIPTS_DIR/check-run.sh" > /dev/null
 )
 ACTION_BASELINE_BODY=$(cat "$ACTION_TYPED_WORK/fallow-pr-comment.md")
 ACTION_BASELINE_DECISION=$(cat "$ACTION_TYPED_WORK/fallow-pr-decision.json")
@@ -2803,32 +2844,280 @@ assert_contains "$ACTION_BASELINE_DECISION" '"id":"stale-baseline"' \
   "the decision sidecar carries the stale-baseline gate row"
 assert_contains "$(cat "$ACTION_BASELINE_LOG")" \
   "ci post-check-run --provider github --decision fallow-pr-decision.json" \
-  "the sidecar carrying the gate row is the one posted as the Check Run"
+  "check-run.sh reuses the fresh decision even when comment posting fails"
+if [ "$(grep -c 'format pr-comment-github' "$ACTION_BASELINE_LOG")" = "1" ]; then
+  pass "check-run.sh avoids re-rendering when comment.sh provided a verified decision"
+else
+  fail "check-run.sh avoids re-rendering when comment.sh provided a verified decision" "$(cat "$ACTION_BASELINE_LOG")"
+fi
 
 # The inline annotations step marks each finding on the diff, so the check
-# run that the same job posts leaves out its copy of the annotations.
-ACTION_DEDUPE_LOG="$ACTION_TYPED_WORK/dedupe-comment.log"
+# run strips annotations on a copy while keeping fallow-pr-decision.json intact.
+ACTION_DEDUPE_LOG="$ACTION_TYPED_WORK/dedupe-check-run.log"
 : > "$ACTION_DEDUPE_LOG"
 (
   cd "$ACTION_TYPED_WORK"
+  rm -f fallow-pr-comment.md
   PATH="$ACTION_TYPED_BIN:$PATH" \
     MOCK_LOG="$ACTION_DEDUPE_LOG" \
     MOCK_BASELINE_ADVISORY="1" \
     FALLOW_WORKFLOW_ANNOTATIONS="true" \
     GH_TOKEN="test" \
-    PR_NUMBER="123" \
+    EVENT_NAME="pull_request" \
     GH_REPO="owner/repo" \
     PR_HEAD_SHA="head456" \
     FALLOW_COMMAND="check" \
-    bash "$SCRIPTS_DIR/comment.sh" > /dev/null
+    bash "$SCRIPTS_DIR/check-run.sh" > /dev/null
 )
 assert_contains "$(cat "$ACTION_DEDUPE_LOG")" \
   "ci post-check-run --provider github --decision fallow-check-run-decision.json" \
-  "with workflow annotations on, the check run posts the decision without annotations"
+  "with workflow annotations on, check-run.sh posts the decision copy without annotations"
 assert_contains "$(jq -c '.annotations' "$ACTION_TYPED_WORK/fallow-check-run-decision.json")" "[]" \
-  "the posted check-run decision has no annotations"
+  "the posted check-run decision copy has no annotations"
+assert_json_value "$(cat "$ACTION_TYPED_WORK/fallow-pr-decision.json")" '.annotations | length' "1" \
+  "fallow-pr-decision.json preserves its original annotations for downstream steps"
 assert_contains "$(jq -c '.gates' "$ACTION_TYPED_WORK/fallow-check-run-decision.json")" '"id":"stale-baseline"' \
   "the posted check-run decision keeps the gate rows"
+if [ ! -e "$ACTION_TYPED_WORK/fallow-pr-comment.md" ]; then
+  pass "standalone check-run.sh does not write fallow-pr-comment.md"
+else
+  fail "standalone check-run.sh does not write fallow-pr-comment.md" "unexpected fallow-pr-comment.md"
+fi
+
+# Stale or repo-committed decision sidecars must never spoof a check run:
+# when FALLOW_PRE_RENDERED_DECISION is unset and the renderer omits a fresh
+# sidecar, check-run.sh removes the seeded file and skips posting.
+ACTION_STALE_LOG="$ACTION_TYPED_WORK/stale-check-run.log"
+ACTION_STALE_OUT="$ACTION_TYPED_WORK/stale-check-run.out"
+ACTION_STALE_GHOUT="$ACTION_TYPED_WORK/stale-check-run.outputs"
+: > "$ACTION_STALE_LOG"
+: > "$ACTION_STALE_GHOUT"
+printf '{"schema":"fallow-pr-decision/v1","title":"Spoofed","conclusion":"success","gates":[],"annotations":[],"details":{"summary_markdown":"Spoofed","full_report_path":null,"details_url":null}}\n' \
+  > "$ACTION_TYPED_WORK/fallow-pr-decision.json"
+(
+  cd "$ACTION_TYPED_WORK"
+  PATH="$ACTION_TYPED_BIN:$PATH" \
+    MOCK_LOG="$ACTION_STALE_LOG" \
+    MOCK_SKIP_DECISION_SIDECAR="1" \
+    GH_TOKEN="test" \
+    EVENT_NAME="pull_request" \
+    GH_REPO="owner/repo" \
+    PR_HEAD_SHA="head456" \
+    GITHUB_OUTPUT="$ACTION_STALE_GHOUT" \
+    FALLOW_COMMAND="check" \
+    bash "$SCRIPTS_DIR/check-run.sh" > "$ACTION_STALE_OUT"
+)
+assert_not_contains "$(cat "$ACTION_STALE_LOG")" "ci post-check-run" \
+  "check-run.sh refuses to post a seeded stale decision when render omits a fresh sidecar"
+assert_contains "$(cat "$ACTION_STALE_OUT")" "did not write a valid PR decision surface" \
+  "check-run.sh warns when render writes no decision sidecar"
+if [ -z "$(awk -F= '/^decision_file=/{v=$2} END{print v}' "$ACTION_STALE_GHOUT")" ]; then
+  pass "check-run.sh emits empty decision_file when no fresh decision was written"
+else
+  fail "check-run.sh emits empty decision_file when no fresh decision was written" "$(cat "$ACTION_STALE_GHOUT")"
+fi
+
+# comment.sh also removes a seeded stale decision before rendering.
+ACTION_COMMENT_STALE_GHOUT="$ACTION_TYPED_WORK/stale-comment.outputs"
+: > "$ACTION_COMMENT_STALE_GHOUT"
+printf '{"schema":"fallow-pr-decision/v1","title":"Spoofed","conclusion":"success","gates":[],"annotations":[],"details":{"summary_markdown":"Spoofed","full_report_path":null,"details_url":null}}\n' \
+  > "$ACTION_TYPED_WORK/fallow-pr-decision.json"
+(
+  cd "$ACTION_TYPED_WORK"
+  PATH="$ACTION_TYPED_BIN:$PATH" \
+    MOCK_LOG="$ACTION_STALE_LOG" \
+    MOCK_SKIP_DECISION_SIDECAR="1" \
+    GH_TOKEN="test" \
+    PR_NUMBER="123" \
+    GH_REPO="owner/repo" \
+    GITHUB_OUTPUT="$ACTION_COMMENT_STALE_GHOUT" \
+    FALLOW_COMMAND="check" \
+    bash "$SCRIPTS_DIR/comment.sh" > /dev/null
+)
+if [ -z "$(awk -F= '/^decision_file=/{v=$2} END{print v}' "$ACTION_COMMENT_STALE_GHOUT")" ]; then
+  pass "comment.sh emits empty decision_file when render writes no fresh sidecar"
+else
+  fail "comment.sh emits empty decision_file when render writes no fresh sidecar" "$(cat "$ACTION_COMMENT_STALE_GHOUT")"
+fi
+
+# Schema-only malformed decision sidecars must also be rejected by both
+# comment.sh and check-run.sh before emitting decision_file or posting.
+ACTION_MALFORMED_LOG="$ACTION_TYPED_WORK/malformed-decision.log"
+ACTION_MALFORMED_GHOUT="$ACTION_TYPED_WORK/malformed-decision.outputs"
+: > "$ACTION_MALFORMED_LOG"
+: > "$ACTION_MALFORMED_GHOUT"
+(
+  cd "$ACTION_TYPED_WORK"
+  PATH="$ACTION_TYPED_BIN:$PATH" \
+    MOCK_LOG="$ACTION_MALFORMED_LOG" \
+    MOCK_MALFORMED_DECISION_SIDECAR="1" \
+    GH_TOKEN="test" \
+    EVENT_NAME="pull_request" \
+    PR_HEAD_SHA="head456" \
+    GH_REPO="owner/repo" \
+    GITHUB_OUTPUT="$ACTION_MALFORMED_GHOUT" \
+    FALLOW_COMMAND="check" \
+    bash "$SCRIPTS_DIR/check-run.sh" > "$ACTION_TYPED_WORK/malformed-cr.out"
+)
+assert_not_contains "$(cat "$ACTION_MALFORMED_LOG")" "ci post-check-run" \
+  "check-run.sh rejects a schema-only malformed decision sidecar"
+if [ -z "$(awk -F= '/^decision_file=/{v=$2} END{print v}' "$ACTION_MALFORMED_GHOUT")" ]; then
+  pass "check-run.sh emits empty decision_file for a schema-only malformed decision"
+else
+  fail "check-run.sh emits empty decision_file for a schema-only malformed decision" "$(cat "$ACTION_MALFORMED_GHOUT")"
+fi
+
+# Multiline FALLOW_SUMMARY_SCOPE must be escaped so it cannot inject a second
+# GitHub workflow command in either comment.sh or check-run.sh.
+BAD_SCOPE_VAL=$'bad\r\n::notice::injected'
+BAD_SCOPE_COMMENT_OUT=$(
+  cd "$ACTION_TYPED_WORK"
+  PATH="$ACTION_TYPED_BIN:$PATH" \
+    MOCK_LOG="$ACTION_MALFORMED_LOG" \
+    GH_TOKEN="test" \
+    PR_NUMBER="123" \
+    GH_REPO="owner/repo" \
+    FALLOW_SUMMARY_SCOPE="$BAD_SCOPE_VAL" \
+    FALLOW_COMMAND="check" \
+    bash "$SCRIPTS_DIR/comment.sh"
+)
+BAD_SCOPE_CR_OUT=$(
+  cd "$ACTION_TYPED_WORK"
+  PATH="$ACTION_TYPED_BIN:$PATH" \
+    MOCK_LOG="$ACTION_MALFORMED_LOG" \
+    GH_TOKEN="test" \
+    EVENT_NAME="pull_request" \
+    PR_HEAD_SHA="head456" \
+    GH_REPO="owner/repo" \
+    FALLOW_SUMMARY_SCOPE="$BAD_SCOPE_VAL" \
+    FALLOW_COMMAND="check" \
+    bash "$SCRIPTS_DIR/check-run.sh"
+)
+assert_contains "$BAD_SCOPE_COMMENT_OUT" "%0D%0A::notice::injected" \
+  "comment.sh escapes CR/LF in unsupported FALLOW_SUMMARY_SCOPE warnings"
+if printf '%s\n' "$BAD_SCOPE_COMMENT_OUT" | grep -q '^::notice::injected$'; then
+  fail "comment.sh blocks injected workflow commands from FALLOW_SUMMARY_SCOPE" "$BAD_SCOPE_COMMENT_OUT"
+else
+  pass "comment.sh blocks injected workflow commands from FALLOW_SUMMARY_SCOPE"
+fi
+assert_contains "$BAD_SCOPE_CR_OUT" "%0D%0A::notice::injected" \
+  "check-run.sh escapes CR/LF in unsupported FALLOW_SUMMARY_SCOPE warnings"
+if printf '%s\n' "$BAD_SCOPE_CR_OUT" | grep -q '^::notice::injected$'; then
+  fail "check-run.sh blocks injected workflow commands from FALLOW_SUMMARY_SCOPE" "$BAD_SCOPE_CR_OUT"
+else
+  pass "check-run.sh blocks injected workflow commands from FALLOW_SUMMARY_SCOPE"
+fi
+
+# Event allowlist and SHA selection: merge_group uses MERGE_GROUP_HEAD_SHA,
+# push uses GITHUB_SHA, and pull_request_target is skipped without posting
+# (even when fallback GITHUB_SHA is populated).
+ACTION_MG_LOG="$ACTION_TYPED_WORK/mg-check-run.log"
+ACTION_PRT_LOG="$ACTION_TYPED_WORK/prt-check-run.log"
+: > "$ACTION_MG_LOG"
+: > "$ACTION_PRT_LOG"
+(
+  cd "$ACTION_TYPED_WORK"
+  PATH="$ACTION_TYPED_BIN:$PATH" \
+    MOCK_LOG="$ACTION_MG_LOG" \
+    GH_TOKEN="test" \
+    EVENT_NAME="merge_group" \
+    MERGE_GROUP_HEAD_SHA="mghead999" \
+    GITHUB_SHA="fallback111" \
+    GH_REPO="owner/repo" \
+    FALLOW_COMMAND="audit" \
+    bash "$SCRIPTS_DIR/check-run.sh" > /dev/null
+  PATH="$ACTION_TYPED_BIN:$PATH" \
+    MOCK_LOG="$ACTION_MG_LOG" \
+    GH_TOKEN="test" \
+    EVENT_NAME="push" \
+    PR_HEAD_SHA="ignored_pr_sha" \
+    GITHUB_SHA="pushsha777" \
+    GH_REPO="owner/repo" \
+    FALLOW_COMMAND="audit" \
+    bash "$SCRIPTS_DIR/check-run.sh" > /dev/null
+  PATH="$ACTION_TYPED_BIN:$PATH" \
+    MOCK_LOG="$ACTION_PRT_LOG" \
+    GH_TOKEN="test" \
+    EVENT_NAME="pull_request_target" \
+    PR_HEAD_SHA="forksha555" \
+    GITHUB_SHA="basesha666" \
+    GH_REPO="owner/repo" \
+    FALLOW_COMMAND="audit" \
+    bash "$SCRIPTS_DIR/check-run.sh" > "$ACTION_TYPED_WORK/prt-check-run.out"
+)
+assert_contains "$(cat "$ACTION_MG_LOG")" "--head-sha mghead999" \
+  "check-run.sh posts against MERGE_GROUP_HEAD_SHA on merge_group"
+assert_contains "$(cat "$ACTION_MG_LOG")" "--head-sha pushsha777" \
+  "check-run.sh posts against GITHUB_SHA on push and ignores PR_HEAD_SHA"
+assert_not_contains "$(cat "$ACTION_PRT_LOG")" "ci post-check-run" \
+  "check-run.sh skips pull_request_target without posting under any SHA"
+assert_contains "$(cat "$ACTION_TYPED_WORK/prt-check-run.out")" "not eligible for check-run publication" \
+  "check-run.sh warns when skipping pull_request_target"
+
+# Missing token or denied Checks API call warns cleanly and exits 0.
+ACTION_CR_ERR_OUT="$ACTION_TYPED_WORK/cr-err.out"
+(
+  cd "$ACTION_TYPED_WORK"
+  PATH="$ACTION_TYPED_BIN:$PATH" \
+    MOCK_LOG="$ACTION_MG_LOG" \
+    MOCK_POST_CHECK_RUN_FAIL="1" \
+    GH_TOKEN="test" \
+    EVENT_NAME="pull_request" \
+    PR_HEAD_SHA="head456" \
+    GH_REPO="owner/repo" \
+    FALLOW_COMMAND="audit" \
+    bash "$SCRIPTS_DIR/check-run.sh" > "$ACTION_CR_ERR_OUT"
+)
+if [ "$?" -eq 0 ]; then
+  pass "check-run.sh exits 0 on denied Checks API post"
+else
+  fail "check-run.sh exits 0 on denied Checks API post" "non-zero exit"
+fi
+(
+  cd "$ACTION_TYPED_WORK"
+  PATH="$ACTION_TYPED_BIN:$PATH" \
+    MOCK_LOG="$ACTION_MG_LOG" \
+    GH_TOKEN="" \
+    EVENT_NAME="pull_request" \
+    PR_HEAD_SHA="head456" \
+    GH_REPO="owner/repo" \
+    FALLOW_COMMAND="audit" \
+    bash "$SCRIPTS_DIR/check-run.sh" > "$ACTION_TYPED_WORK/cr-notoken.out"
+)
+if [ "$?" -eq 0 ]; then
+  pass "check-run.sh exits 0 when GH_TOKEN is empty"
+else
+  fail "check-run.sh exits 0 when GH_TOKEN is empty" "non-zero exit"
+fi
+assert_contains "$(cat "$ACTION_CR_ERR_OUT")" \
+  "::warning::Failed to post Fallow check run: 403 Resource not accessible by integration" \
+  "check-run.sh surfaces escaped API error message on denied post"
+assert_not_contains "$(cat "$ACTION_CR_ERR_OUT")" "::error::injected" \
+  "check-run.sh escapes newlines in check-run error messages"
+assert_contains "$(cat "$ACTION_TYPED_WORK/cr-notoken.out")" "no GitHub token is available" \
+  "check-run.sh warns cleanly when GH_TOKEN is empty"
+
+# Invalid check-run values fail fast with exit 2 in install.sh and check-run.sh.
+for bad_cr in "" "TRUE" "yes"; do
+  BAD_INSTALL_OUT=$(INPUT_CHECK_RUN="$bad_cr" FALLOW_INSTALL_DRY_RUN="true" bash "$SCRIPTS_DIR/install.sh" 2>&1)
+  BAD_INSTALL_EXIT=$?
+  BAD_CR_OUT=$(INPUT_CHECK_RUN="$bad_cr" GH_REPO="owner/repo" EVENT_NAME="pull_request" bash "$SCRIPTS_DIR/check-run.sh" 2>&1)
+  BAD_CR_EXIT=$?
+  if [ "$BAD_INSTALL_EXIT" = "2" ]; then
+    pass "install.sh rejects invalid check-run '${bad_cr}' with exit 2"
+  else
+    fail "install.sh rejects invalid check-run '${bad_cr}' with exit 2" "got exit $BAD_INSTALL_EXIT: $BAD_INSTALL_OUT"
+  fi
+  assert_contains "$BAD_INSTALL_OUT" "::error::Invalid 'check-run' input. Use 'auto', 'true', or 'false'." \
+    "install.sh prints fixed error for invalid check-run '${bad_cr}'"
+  if [ "$BAD_CR_EXIT" = "2" ]; then
+    pass "check-run.sh rejects invalid check-run '${bad_cr}' with exit 2"
+  else
+    fail "check-run.sh rejects invalid check-run '${bad_cr}' with exit 2" "got exit $BAD_CR_EXIT: $BAD_CR_OUT"
+  fi
+  assert_contains "$BAD_CR_OUT" "::error::Invalid 'check-run' input. Use 'auto', 'true', or 'false'." \
+    "check-run.sh prints fixed error for invalid check-run '${bad_cr}'"
+done
 
 : > "$ACTION_TYPED_LOG"
 (
@@ -2928,9 +3217,20 @@ assert_contains "$(cat "$DIR/../../action.yml")" "FALLOW_SUMMARY_SCOPE: \${{ inp
 assert_contains "$(cat "$DIR/../../action.yml")" "comment-layout:" "action.yml exposes comment-layout input"
 assert_contains "$(cat "$DIR/../../action.yml")" "FALLOW_PR_COMMENT_LAYOUT: \${{ inputs.comment-layout }}" "action.yml maps comment-layout to comment env"
 assert_contains "$(cat "$DIR/../../action.yml")" "FALLOW_PR_COMMENT_ENVELOPE_FILE: \${{ inputs.artifacts-dir }}/fallow-pr-comment-envelope.json" "action.yml maps typed envelope to job summary"
-assert_contains "$(cat "$DIR/../../action.yml")" "FALLOW_PR_DECISION_FILE: \${{ inputs.artifacts-dir }}/fallow-pr-decision.json" "action.yml maps typed decision to annotations"
+assert_contains "$(cat "$DIR/../../action.yml")" "FALLOW_PR_DECISION_FILE: \${{ steps.check-run.outputs.decision_file || steps.comment.outputs.decision_file }}" "action.yml maps verified typed decision output to annotations"
 assert_contains "$(cat "$DIR/../../action.yml")" "FALLOW_ARTIFACTS_DIR: \${{ inputs.artifacts-dir }}" "action.yml maps artifacts dir to typed scripts"
 assert_contains "$(cat "$DIR/../../action.yml")" "PR_HEAD_SHA: \${{ github.event.pull_request.head.sha }}" "action.yml maps PR head SHA for native Check Runs"
+assert_contains "$(cat "$DIR/../../action.yml")" "MERGE_GROUP_HEAD_SHA: \${{ github.event.merge_group.head_sha }}" "action.yml maps merge_group head SHA for native Check Runs"
+assert_contains "$(cat "$DIR/../../action.yml")" "MERGE_GROUP_BASE_SHA: \${{ github.event.merge_group.base_sha }}" "action.yml maps merge_group base SHA for auto-changed-since"
+assert_contains "$(grep -A3 '^  check-run:' "$DIR/../../action.yml")" "default: 'auto'" "action.yml: check-run defaults to auto"
+CHECK_RUN_STEP=$(sed -n '/name: Post check run/,/run: bash/p' "$DIR/../../action.yml")
+assert_contains "$CHECK_RUN_STEP" "inputs.check-run != 'false'" "action.yml: Post check run respects check-run: false"
+assert_contains "$CHECK_RUN_STEP" "inputs.check-run == 'true'" "action.yml: Post check run supports standalone check-run: true"
+assert_contains "$CHECK_RUN_STEP" "inputs.check-run == 'auto'" "action.yml: Post check run preserves check-run: auto with comment"
+assert_contains "$CHECK_RUN_STEP" "github.event_name == 'merge_group'" "action.yml: Post check run allowlists merge_group"
+assert_not_contains "$CHECK_RUN_STEP" "pull_request_target" "action.yml: Post check run excludes pull_request_target"
+assert_contains "$CHECK_RUN_STEP" "inputs.command != 'fix'" "action.yml: Post check run skips fix"
+assert_contains "$CHECK_RUN_STEP" "inputs.command != 'security'" "action.yml: Post check run skips security"
 assert_contains "$(cat "$DIR/../../crates/cli/src/ci.rs")" "with_rate_limit_retry(\"GitHub\"" "Rust CI adapter wraps GitHub API calls with retry"
 assert_contains "$(cat "$DIR/../../crates/cli/src/ci.rs")" "rate-limited" "Rust CI adapter reports GitHub rate-limit retries"
 assert_contains "$(cat "$SCRIPTS_DIR/comment.sh")" "Unsupported FALLOW_SUMMARY_SCOPE" "comment.sh warns on invalid summary scope"

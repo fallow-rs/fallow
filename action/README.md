@@ -12,9 +12,17 @@ Sticky PR comments are posted through `fallow ci post-pr-comment`, so lookup, re
 
 Clean pull requests do not create a new sticky PR comment. If a previous fallow sticky comment exists, the action updates it to the clean result so stale warnings disappear.
 
-GitHub Check Runs are posted from the typed PR decision sidecar against the PR head SHA, falling back to `GITHUB_SHA` when no PR head is available. Grant `permissions: checks: write` to let the Fallow check appear as a native PR gate; without that permission the action keeps the comment flow and emits a warning. The same render step also writes `fallow-pr-details.json` as a CI artifact for full finding drilldown.
+GitHub Check Runs are posted from the typed PR decision sidecar by a dedicated `Post check run` step. Control this step with the `check-run` input:
+
+- `auto` (default): posts a `Fallow` Check Run when `comment: true` on a `pull_request` event.
+- `true`: posts a `Fallow` Check Run independently of `comment` on `pull_request`, `merge_group`, `push`, `schedule`, and `workflow_dispatch` events (skipped for `command: fix` and `command: security`). `pull_request_target` is excluded.
+- `false`: disables Check Run publication even when `comment: true`.
+
+Grant `permissions: checks: write` to publish the native Check Run; without that permission (including read-only `GITHUB_TOKEN` on fork PRs) the step warns and exits 0. On public repositories with fork PRs, make the workflow job itself the required branch-protection check rather than the API-posted Check Run. The render step also writes `fallow-pr-details.json` as a CI artifact for full finding drilldown.
 
 Set `comment-layout: gate-only` to use the native Check Run for the full result and keep the PR timeline compact.
+
+On `pull_request`, `pull_request_target`, and `merge_group` events, `auto-changed-since: true` (default) resolves the event base SHA (`pull_request.base.sha` or `merge_group.base_sha`) automatically when `changed-since` is unset.
 
 ### Baselines
 

@@ -712,5 +712,147 @@ else
 fi
 assert_not_contains "$OUT" "no merge base" "merge base: PR head checkout gets a merge base"
 
+# --- merge_group auto-changed-since ---
+MG_WORK="$SC_TMP/merge-group"
+mkdir -p "$MG_WORK/src"
+sc_git init -q -b main "$MG_WORK"
+printf 'export const base = 1;\n' > "$MG_WORK/src/base.ts"
+sc_git -C "$MG_WORK" add . && sc_git -C "$MG_WORK" commit -qm "base"
+MG_BASE=$(sc_git -C "$MG_WORK" rev-parse HEAD)
+printf 'export const queued = 2;\n' > "$MG_WORK/src/queued.ts"
+sc_git -C "$MG_WORK" add . && sc_git -C "$MG_WORK" commit -qm "queued"
+
+MG_OUT=$(sc_run_scope "$MG_WORK" \
+  INPUT_ROOT="." \
+  INPUT_COMMAND="audit" \
+  INPUT_AUTO_CHANGED_SINCE="true" \
+  EVENT_NAME="merge_group" \
+  MERGE_GROUP_BASE_SHA="$MG_BASE")
+MG_EXIT=$?
+if [ "$MG_EXIT" -eq 0 ]; then
+  pass "merge_group: auto-changed-since succeeds"
+else
+  fail "merge_group: auto-changed-since succeeds" "exit $MG_EXIT: $MG_OUT"
+fi
+assert_contains "$MG_OUT" "merge group base ${MG_BASE:0:7}" \
+  "merge_group: emits notice naming the merge group base SHA"
+assert_contains "$(cat "$MG_WORK.env")" "FALLOW_SCOPE_CHANGED_SINCE=${MG_BASE}" \
+  "merge_group: exports MERGE_GROUP_BASE_SHA as FALLOW_SCOPE_CHANGED_SINCE"
+assert_contains "$(cat "$MG_WORK.runner/fallow-scope/changed-files.json")" "src/queued.ts" \
+  "merge_group: scopes changed files against MERGE_GROUP_BASE_SHA"
+
+# Explicit changed-since wins over MERGE_GROUP_BASE_SHA.
+MG_EXPLICIT="$SC_TMP/merge-group-explicit"
+cp -R "$MG_WORK" "$MG_EXPLICIT"
+sc_run_scope "$MG_EXPLICIT" \
+  INPUT_ROOT="." \
+  INPUT_COMMAND="audit" \
+  INPUT_CHANGED_SINCE="HEAD~1" \
+  INPUT_AUTO_CHANGED_SINCE="true" \
+  EVENT_NAME="merge_group" \
+  MERGE_GROUP_BASE_SHA="$MG_BASE" > /dev/null
+assert_contains "$(cat "$MG_EXPLICIT.env")" "FALLOW_SCOPE_CHANGED_SINCE=HEAD~1" \
+  "merge_group: explicit changed-since takes precedence over MERGE_GROUP_BASE_SHA"
+
+# Missing MERGE_GROUP_BASE_SHA warns and leaves run unscoped.
+MG_MISSING="$SC_TMP/merge-group-missing"
+cp -R "$MG_WORK" "$MG_MISSING"
+MG_MISSING_OUT=$(sc_run_scope "$MG_MISSING" \
+  INPUT_ROOT="." \
+  INPUT_COMMAND="audit" \
+  INPUT_AUTO_CHANGED_SINCE="true" \
+  EVENT_NAME="merge_group" \
+  MERGE_GROUP_BASE_SHA="")
+MG_MISSING_EXIT=$?
+if [ "$MG_MISSING_EXIT" -eq 0 ]; then
+  pass "merge_group: missing base SHA exits 0"
+else
+  fail "merge_group: missing base SHA exits 0" "exit $MG_MISSING_EXIT: $MG_MISSING_OUT"
+fi
+assert_contains "$MG_MISSING_OUT" "merge_group event has no base SHA" \
+  "merge_group: warns when MERGE_GROUP_BASE_SHA is empty"
+if grep -qx 'FALLOW_SCOPE_CHANGED_SINCE=' "$MG_MISSING.env"; then
+  pass "merge_group: leaves FALLOW_SCOPE_CHANGED_SINCE empty when base SHA is missing"
+else
+  fail "merge_group: leaves FALLOW_SCOPE_CHANGED_SINCE empty when base SHA is missing" "$(cat "$MG_MISSING.env")"
+fi
+
+# A second invocation in the same job inherits FALLOW_DIFF_FILE from $GITHUB_ENV
+# while passing an explicit empty INPUT_DIFF_FILE. scope.sh must honor the empty
+# input and regenerate pr.diff rather than keeping a deleted path.
+MG_REPEAT="$SC_TMP/merge-group-repeat"
+cp -R "$MG_WORK" "$MG_REPEAT"
+sc_run_scope "$MG_REPEAT" \
+  INPUT_ROOT="." \
+  INPUT_COMMAND="audit" \
+  INPUT_DIFF_FILE="" \
+  INPUT_AUTO_CHANGED_SINCE="true" \
+  EVENT_NAME="merge_group" \
+  MERGE_GROUP_BASE_SHA="$MG_BASE" > /dev/null
+MG_FIRST_DIFF=$(awk -F= '/^FALLOW_DIFF_FILE=/{v=$2} END{print v}' "$MG_REPEAT.env")
+sc_run_scope "$MG_REPEAT" \
+  INPUT_ROOT="." \
+  INPUT_COMMAND="audit" \
+  INPUT_DIFF_FILE="" \
+  FALLOW_DIFF_FILE="$MG_FIRST_DIFF" \
+  INPUT_AUTO_CHANGED_SINCE="true" \
+  EVENT_NAME="merge_group" \
+  MERGE_GROUP_BASE_SHA="$MG_BASE" > /dev/null
+if [ -s "$MG_REPEAT.runner/fallow-scope/pr.diff" ]; then
+  pass "merge_group: repeated invocation regenerates pr.diff when INPUT_DIFF_FILE is empty"
+else
+  fail "merge_group: repeated invocation regenerates pr.diff when INPUT_DIFF_FILE is empty" "pr.diff missing or empty"
+fi
+
+# Option-like MERGE_GROUP_BASE_SHA is rejected in both scope.sh and analyze.sh.
+MG_BAD="$SC_TMP/merge-group-bad"
+cp -R "$MG_WORK" "$MG_BAD"
+MG_BAD_SCOPE_OUT=$(sc_run_scope "$MG_BAD" \
+  INPUT_ROOT="." \
+  INPUT_COMMAND="audit" \
+  INPUT_AUTO_CHANGED_SINCE="true" \
+  EVENT_NAME="merge_group" \
+  MERGE_GROUP_BASE_SHA="--upload-pack=evil")
+MG_BAD_SCOPE_EXIT=$?
+if [ "$MG_BAD_SCOPE_EXIT" -eq 2 ]; then
+  pass "merge_group: scope.sh rejects option-like MERGE_GROUP_BASE_SHA with exit 2"
+else
+  fail "merge_group: scope.sh rejects option-like MERGE_GROUP_BASE_SHA with exit 2" "exit $MG_BAD_SCOPE_EXIT: $MG_BAD_SCOPE_OUT"
+fi
+assert_contains "$MG_BAD_SCOPE_OUT" "changed-since must not begin with '-'" \
+  "merge_group: scope.sh reports option-like base SHA error"
+
+MG_BAD_ANALYZE_OUT=$(sc_run_analyze "$MG_BAD" \
+  INPUT_ROOT="." \
+  INPUT_COMMAND="audit" \
+  INPUT_FORMAT="json" \
+  INPUT_AUTO_CHANGED_SINCE="true" \
+  EVENT_NAME="merge_group" \
+  MERGE_GROUP_BASE_SHA="--upload-pack=evil")
+MG_BAD_ANALYZE_EXIT=$?
+if [ "$MG_BAD_ANALYZE_EXIT" -eq 2 ]; then
+  pass "merge_group: analyze.sh rejects option-like MERGE_GROUP_BASE_SHA with exit 2"
+else
+  fail "merge_group: analyze.sh rejects option-like MERGE_GROUP_BASE_SHA with exit 2" "exit $MG_BAD_ANALYZE_EXIT: $MG_BAD_ANALYZE_OUT"
+fi
+
+# analyze.sh revalidates FALLOW_SCOPE_CHANGED_SINCE read from GITHUB_ENV.
+MG_ENV_INJECT="$SC_TMP/merge-group-env-inject"
+cp -R "$MG_WORK" "$MG_ENV_INJECT"
+printf 'FALLOW_SCOPE_CHANGED_SINCE=--upload-pack=evil\n' > "$MG_ENV_INJECT.env"
+MG_ENV_OUT=$(sc_run_analyze "$MG_ENV_INJECT" \
+  INPUT_ROOT="." \
+  INPUT_COMMAND="dead-code" \
+  INPUT_FORMAT="json" \
+  INPUT_AUTO_CHANGED_SINCE="false")
+MG_ENV_EXIT=$?
+if [ "$MG_ENV_EXIT" -eq 2 ]; then
+  pass "analyze.sh rejects option-like FALLOW_SCOPE_CHANGED_SINCE from GITHUB_ENV"
+else
+  fail "analyze.sh rejects option-like FALLOW_SCOPE_CHANGED_SINCE from GITHUB_ENV" "exit $MG_ENV_EXIT: $MG_ENV_OUT"
+fi
+assert_contains "$MG_ENV_OUT" "changed-since must not begin with '-'" \
+  "analyze.sh reports option-like GITHUB_ENV changed-since error"
+
 rm -rf "$SC_TMP"
 [ "$SC_ERREXIT" = "1" ] && set -e
