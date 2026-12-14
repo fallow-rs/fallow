@@ -198,7 +198,6 @@ const DESCRIPTION_BUDGET_EXCEPTIONS: &[(&str, usize)] = &[
     ("analyze", 2_150),
     ("check_runtime_coverage", 2_350),
     ("impact", 2_250),
-    ("security_candidates", 2_250),
     ("impact_all", 2_100),
 ];
 
