@@ -1,29 +1,16 @@
 //! Auto-fix for `unused-catalog-entries` and `empty-catalog-groups` findings.
 //!
-//! The fixer groups the findings by file and reads each `pnpm-workspace.yaml`
-//! one time. It asks `fallow_config::pnpm_catalog_edit::plan_catalog_edits`
-//! for all edits of that file, stages the result one time, and writes one
-//! record for each finding. The planner finds each key by its path in the
-//! text that the fixer reads, and it refuses an edit that would change
-//! other parts of the YAML. A dry run and an apply run use the same plan.
-//!
-//! Entries whose `hardcoded_consumers` is non-empty are skipped: removing
-//! the catalog entry while a workspace package still references it via
-//! the `catalog:` protocol would break the user's next `pnpm install`.
-//! The skip is reported in the fix output (and in human stderr) so the
-//! user knows to migrate the consumer first.
-//!
-//! Multi-document YAML files (`---` document separators) are rejected
-//! with a skip record because line edits cannot reliably attribute lines
-//! to documents.
+//! The CLI reads each workspace file once. It records each decision from
+//! the shared plan and stages the edits together after confirmation.
 
 use std::path::Path;
 
 use fallow_config::pnpm_catalog_edit::{
-    CatalogEditPlan, CatalogEditRefusal, CatalogRemoval, CatalogRemovalOutcome,
-    PlannedCatalogRemoval, apply_line_edits, is_multi_document_yaml, plan_catalog_edits,
+    CatalogEditPlan, CatalogEditRefusal, PlannedCatalogRemoval, apply_line_edits,
+    is_multi_document_yaml,
 };
 use fallow_config::{CatalogPrecedingCommentPolicy, OutputFormat};
+use fallow_engine::fix_plan::catalog::{CatalogPlan, CatalogSkip, CatalogTarget};
 use fallow_types::catalog_source::is_pnpm_catalog_source;
 use fallow_types::output_dead_code::{EmptyCatalogGroupFinding, UnusedCatalogEntryFinding};
 use fallow_types::results::{EmptyCatalogGroup, UnusedCatalogEntry};
@@ -127,22 +114,6 @@ struct CatalogFile<'a, 'b> {
     summary: &'b mut CatalogFixSummary,
 }
 
-/// What the fixer does with one finding of a file.
-#[derive(Clone, Copy)]
-enum Slot {
-    HardcodedConsumers,
-    Removal(usize),
-    Duplicate,
-}
-
-fn slot_for<'a>(removal: CatalogRemoval<'a>, removals: &mut Vec<CatalogRemoval<'a>>) -> Slot {
-    if removals.contains(&removal) {
-        return Slot::Duplicate;
-    }
-    removals.push(removal);
-    Slot::Removal(removals.len() - 1)
-}
-
 /// Plan, record and stage the catalog fixes of one file.
 fn fix_catalog_file(file: &mut CatalogFile<'_, '_>) {
     let FileFindings { entries, groups } = file.findings;
@@ -164,42 +135,37 @@ fn fix_catalog_file(file: &mut CatalogFile<'_, '_>) {
         return;
     }
 
-    let (removals, entry_slots, group_slots) = removals_of(entries, groups);
-    let edit_plan = plan_catalog_edits(&content, &removals, file.policy);
-    let outcome = |index: usize| -> Result<&PlannedCatalogRemoval, CatalogEditRefusal> {
-        match &edit_plan {
-            Err(refusal) => Err(*refusal),
-            Ok(plan) => match &plan.outcomes[index] {
-                CatalogRemovalOutcome::Planned(planned) => Ok(planned),
-                CatalogRemovalOutcome::Refused(refusal) => Err(*refusal),
-            },
-        }
-    };
-
+    let targets = entries
+        .iter()
+        .copied()
+        .map(CatalogTarget::Entry)
+        .chain(groups.iter().copied().map(CatalogTarget::Group));
+    let edit_plan = CatalogPlan::new(&content, targets, file.policy);
+    let mut decisions = edit_plan.decisions();
     let mut planned = PlannedRemovals::default();
-    for (entry, slot) in entries.iter().zip(&entry_slots) {
-        match slot {
-            Slot::HardcodedConsumers => skip_hardcoded_catalog_consumers(entry, file),
-            Slot::Duplicate => {}
-            Slot::Removal(index) => match outcome(*index) {
-                Ok(removal) => planned.entries.push((removal, entry)),
-                Err(refusal) => {
-                    let (reason, description) = refusal_reason(refusal);
-                    file.summary.skipped += 1;
-                    let record =
-                        skip_record(entry, reason, description, file.output, file.relative_path);
-                    file.records.entries.push(record);
-                }
-            },
+    for (entry, decision) in entries.iter().zip(&mut decisions) {
+        match decision {
+            Err(CatalogSkip::HardcodedConsumers) => skip_hardcoded_catalog_consumers(entry, file),
+            Err(CatalogSkip::Duplicate | CatalogSkip::UnsupportedSource) => {}
+            Ok(removal) => planned.entries.push((removal, entry)),
+            Err(CatalogSkip::Refused(refusal)) => {
+                let (reason, description) = refusal_reason(refusal);
+                file.summary.skipped += 1;
+                let record =
+                    skip_record(entry, reason, description, file.output, file.relative_path);
+                file.records.entries.push(record);
+            }
         }
     }
-    for (group, slot) in groups.iter().zip(&group_slots) {
-        let Slot::Removal(index) = slot else {
-            continue;
-        };
-        match outcome(*index) {
+    for (group, decision) in groups.iter().zip(decisions) {
+        match decision {
             Ok(removal) => planned.groups.push((removal, group)),
-            Err(refusal) => {
+            Err(
+                CatalogSkip::Duplicate
+                | CatalogSkip::UnsupportedSource
+                | CatalogSkip::HardcodedConsumers,
+            ) => {}
+            Err(CatalogSkip::Refused(refusal)) => {
                 let (reason, description) = refusal_reason(refusal);
                 file.summary.skipped += 1;
                 let record =
@@ -209,43 +175,10 @@ fn fix_catalog_file(file: &mut CatalogFile<'_, '_>) {
         }
     }
 
-    if let (false, Ok(plan)) = (file.dry_run, &edit_plan) {
+    if let (false, Some(plan)) = (file.dry_run, edit_plan.edits()) {
         stage_catalog_edits(file, &absolute, &content, &meta, plan);
     }
     record_planned_removals(file, &absolute, planned);
-}
-
-/// The removal requests of one file, with the slot of each entry finding
-/// and each group finding.
-fn removals_of<'a>(
-    entries: &[&'a UnusedCatalogEntry],
-    groups: &[&'a EmptyCatalogGroup],
-) -> (Vec<CatalogRemoval<'a>>, Vec<Slot>, Vec<Slot>) {
-    let mut removals: Vec<CatalogRemoval<'a>> = Vec::new();
-    let entry_slots: Vec<Slot> = entries
-        .iter()
-        .map(|entry| {
-            if entry.hardcoded_consumers.is_empty() {
-                let removal = CatalogRemoval::Entry {
-                    catalog: &entry.catalog_name,
-                    entry: &entry.entry_name,
-                };
-                slot_for(removal, &mut removals)
-            } else {
-                Slot::HardcodedConsumers
-            }
-        })
-        .collect();
-    let group_slots: Vec<Slot> = groups
-        .iter()
-        .map(|group| {
-            let removal = CatalogRemoval::Group {
-                catalog: &group.catalog_name,
-            };
-            slot_for(removal, &mut removals)
-        })
-        .collect();
-    (removals, entry_slots, group_slots)
 }
 
 #[derive(Default)]

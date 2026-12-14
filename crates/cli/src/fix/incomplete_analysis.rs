@@ -12,6 +12,7 @@ use std::path::Path;
 use fallow_config::{ResolvedConfig, WorkspaceDiagnostic, WorkspaceDiagnosticKind};
 use fallow_output::IncompleteAnalysisDiagnostic;
 
+use super::plan::SkipMessage;
 use super::plan::SkipReason;
 
 /// Lines of the human list before the rest collapses into one count line.

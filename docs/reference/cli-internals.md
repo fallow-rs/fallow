@@ -700,7 +700,7 @@ line states exit code 0.
   config file still stage whole files.
 - Post-edit check of `fallow fix`: before the plan writes, or before a
   preview prints its JSON, `SourceSnapshots::check_edits`
-  (`crates/cli/src/fix/source_edits_post_edit.rs`) applies the queued edits
+  (`crates/engine/src/fix_plan/snapshots/verify.rs`) applies the queued edits
   of each file and compares the facts of the text before and after
   (`fallow_engine::post_edit::SourceFacts`). Each `queue` call is one group.
   The check drops a group when the edited text does not parse, when a kept

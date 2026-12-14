@@ -8,16 +8,13 @@ use std::path::Path;
 use ls_types::*;
 
 use fallow_api::EditorAnalysisResults as AnalysisResults;
-use fallow_config::CatalogPrecedingCommentPolicy;
-use fallow_config::pnpm_catalog_edit::{
-    CatalogEditPlan, CatalogRemoval, CatalogRemovalOutcome, plan_catalog_edits,
-};
-use fallow_types::catalog_source::is_pnpm_catalog_source;
+use fallow_api::fix_plan::catalog::CatalogTarget;
+use fallow_config::pnpm_catalog_edit::CatalogEditPlan;
 use fallow_types::output_dead_code::MutationEvidence;
 
 use crate::diagnostics::FIRST_LINE_RANGE;
 use crate::position::PositionMapper;
-use fallow_api::{post_edit::check_edits, source_edits::SourceEditIndex};
+use fallow_api::fix_plan::exports::{ExportKind, ExportRemoval, plan_export_keyword_removals};
 
 /// Typed input for unused export quick-fix code actions.
 #[derive(Clone, Copy)]
@@ -51,22 +48,7 @@ impl<'a> RemoveExportActionInput<'a> {
 
 /// Build quick-fix code actions for unused exports (remove the `export` keyword).
 ///
-/// A finding the run lacks the evidence for offers NO action here. The quick
-/// fix builds its own `WorkspaceEdit` in process rather than shelling out to
-/// `fallow fix`, so the CLI-side withholding protects nothing in the editor,
-/// and the editor is where a single keystroke applies the edit. Withholding is
-/// the consistent choice: `fallow fix` declines the same removal for the same
-/// reason. The finding is still reported, and its diagnostic names the caveat
-/// so the absent quick fix reads as a stated limit rather than a missing
-/// feature.
-///
-/// An export that a test-side file imports (production mode, issue #5251)
-/// offers no action either: the removal breaks that import.
-///
-/// The edit comes from the syntax spans of the live document text. The
-/// action is offered only for a statement that the parser finds, and only
-/// when each name that its `export` keyword exports is an unused finding. A
-/// document that does not parse gets no action.
+/// The engine checks the evidence and the live text before the editor offers an edit.
 pub fn build_remove_export_actions(input: RemoveExportActionInput<'_>) -> Vec<CodeActionOrCommand> {
     let RemoveExportActionInput {
         results,
@@ -75,41 +57,15 @@ pub fn build_remove_export_actions(input: RemoveExportActionInput<'_>) -> Vec<Co
         cursor_range,
         source,
     } = input;
-    let in_file = |export: &&fallow_api::editor_results::UnusedExport| export.path == file_path;
-    let unused: Vec<(&fallow_api::editor_results::UnusedExport, &str)> = results
-        .unused_exports
-        .iter()
-        .filter(|f| f.may_auto_apply_mutation() && f.test_importers.is_none())
-        .map(|f| (&f.export, "Export"))
-        .chain(
-            results
-                .unused_types
-                .iter()
-                .filter(|f| f.may_auto_apply_mutation() && f.test_importers.is_none())
-                .map(|f| (&f.export, "Type export")),
-        )
-        .filter(|(export, _)| in_file(export))
-        .collect();
-    let candidates: Vec<&(&fallow_api::editor_results::UnusedExport, &str)> = unused
-        .iter()
-        .filter(|(export, _)| {
-            let line = export.line.saturating_sub(1);
-            cursor_range.start.line <= line && line <= cursor_range.end.line
-        })
-        .collect();
-    if candidates.is_empty() {
-        return Vec::new();
-    }
-    let Some(index) = SourceEditIndex::parse(file_path, source) else {
-        return Vec::new();
-    };
-    let file = (file_path, source);
-    candidates
-        .into_iter()
-        .filter_map(|(export, msg_prefix)| {
-            remove_export_action(&index, &unused, export, msg_prefix, uri, file)
-        })
-        .collect()
+    plan_export_keyword_removals(
+        results,
+        file_path,
+        source,
+        cursor_range.start.line..=cursor_range.end.line,
+    )
+    .into_iter()
+    .filter_map(|removal| remove_export_action(removal, uri, source))
+    .collect()
 }
 
 #[cfg(test)]
@@ -135,25 +91,15 @@ fn build_remove_export_actions_for_test(
     reason = "serde JSON deserialization produces std HashMap"
 )]
 fn remove_export_action(
-    index: &SourceEditIndex,
-    unused: &[(&fallow_api::editor_results::UnusedExport, &str)],
-    export: &fallow_api::editor_results::UnusedExport,
-    msg_prefix: &str,
+    removal: ExportRemoval<'_>,
     uri: &Uri,
-    (file_path, source): (&Path, &str),
+    source: &str,
 ) -> Option<CodeActionOrCommand> {
-    let statement = index
-        .export_statement(&export.export_name, export.line, export.col)
-        .ok()?;
-    let (first, last) = index.line_range(statement.start, statement.end);
-    let removable = |name: &str| {
-        unused.iter().any(|(finding, _)| {
-            finding.export_name == name
-                && (first..=last).contains(&(finding.line.saturating_sub(1) as usize))
-        })
+    let ExportRemoval { export, kind, edit } = removal;
+    let msg_prefix = match kind {
+        ExportKind::Value => "Export",
+        ExportKind::Type => "Type export",
     };
-    let edit = statement.keyword_edit()?;
-    check_edits(file_path, source, std::slice::from_ref(&edit), removable).ok()?;
     let mut changes = HashMap::new();
     changes.insert(
         uri.clone(),
@@ -162,7 +108,7 @@ fn remove_export_action(
                 start: lsp_position(source, edit.start)?,
                 end: lsp_position(source, edit.end)?,
             },
-            new_text: String::new(),
+            new_text: edit.replacement,
         }],
     );
 
@@ -293,9 +239,13 @@ pub fn build_remove_catalog_entry_actions(
 
     for entry in &results.unused_catalog_entries {
         let entry = &entry.entry;
-        let Some((entry_line, plan)) =
-            catalog_entry_delete_span(entry, root, uri, cursor_range, file_lines)
-        else {
+        let Some((entry_line, plan)) = catalog_removal_at_cursor(
+            CatalogTarget::Entry(entry),
+            root,
+            uri,
+            cursor_range,
+            file_lines,
+        ) else {
             continue;
         };
         actions.push(remove_catalog_entry_action(
@@ -323,38 +273,20 @@ fn build_remove_catalog_entry_actions_for_test(
     ))
 }
 
-fn catalog_entry_delete_span(
-    entry: &fallow_api::editor_results::UnusedCatalogEntry,
+fn catalog_removal_at_cursor(
+    target: CatalogTarget<'_>,
     root: &Path,
     uri: &Uri,
     cursor_range: &Range,
     file_lines: &[&str],
 ) -> Option<(u32, CatalogEditPlan)> {
-    if !entry.hardcoded_consumers.is_empty() {
+    let (path, line) = target.location();
+    if !(cursor_range.start.line..=cursor_range.end.line).contains(&line)
+        || Uri::from_file_path(root.join(path))? != *uri
+    {
         return None;
     }
-    if !is_pnpm_catalog_source(&entry.path) {
-        return None;
-    }
-
-    let entry_uri = Uri::from_file_path(root.join(&entry.path))?;
-    if entry_uri != *uri {
-        return None;
-    }
-
-    let entry_line = entry.line.saturating_sub(1);
-    if entry_line < cursor_range.start.line || entry_line > cursor_range.end.line {
-        return None;
-    }
-
-    if entry_line as usize >= file_lines.len() {
-        return None;
-    }
-    let removal = CatalogRemoval::Entry {
-        catalog: &entry.catalog_name,
-        entry: &entry.entry_name,
-    };
-    plan_catalog_removal_at(file_lines, removal, entry_line).map(|plan| (entry_line, plan))
+    target.plan_at(file_lines).map(|plan| (line, plan))
 }
 
 #[expect(
@@ -534,9 +466,13 @@ pub fn build_remove_empty_catalog_group_actions(
 
     for group in &results.empty_catalog_groups {
         let group = &group.group;
-        let Some((group_line, plan)) =
-            empty_catalog_group_delete_line(group, root, uri, cursor_range, file_lines)
-        else {
+        let Some((group_line, plan)) = catalog_removal_at_cursor(
+            CatalogTarget::Group(group),
+            root,
+            uri,
+            cursor_range,
+            file_lines,
+        ) else {
             continue;
         };
         actions.push(remove_empty_catalog_group_action(
@@ -562,38 +498,6 @@ fn build_remove_empty_catalog_group_actions_for_test(
         cursor_range,
         file_lines,
     ))
-}
-
-/// Validate that an empty-catalog-group finding is within the cursor range
-/// and that the open buffer still has the empty group on the line of the
-/// finding. Returns the 0-based line of the group and its edit plan.
-fn empty_catalog_group_delete_line(
-    group: &fallow_api::editor_results::EmptyCatalogGroup,
-    root: &Path,
-    uri: &Uri,
-    cursor_range: &Range,
-    file_lines: &[&str],
-) -> Option<(u32, CatalogEditPlan)> {
-    if !is_pnpm_catalog_source(&group.path) {
-        return None;
-    }
-    let group_uri = Uri::from_file_path(root.join(&group.path))?;
-    if group_uri != *uri {
-        return None;
-    }
-
-    let group_line = group.line.saturating_sub(1);
-    if group_line < cursor_range.start.line || group_line > cursor_range.end.line {
-        return None;
-    }
-
-    if group_line as usize >= file_lines.len() {
-        return None;
-    }
-    let removal = CatalogRemoval::Group {
-        catalog: &group.catalog_name,
-    };
-    plan_catalog_removal_at(file_lines, removal, group_line).map(|plan| (group_line, plan))
 }
 
 /// Build the deletion code action for an empty catalog group.
@@ -645,27 +549,6 @@ fn remove_empty_catalog_group_action(
         }]),
         ..Default::default()
     })
-}
-
-/// Plans `removal` on the open buffer with `plan_catalog_edits`. Returns
-/// the plan only when the key is on `expected_line` (0-based), the line of
-/// the diagnostic. The quick fix never deletes a comment block, even when
-/// `fallow fix` uses the default `fix.catalog.deletePrecedingComments =
-/// "auto"` policy.
-fn plan_catalog_removal_at(
-    file_lines: &[&str],
-    removal: CatalogRemoval<'_>,
-    expected_line: u32,
-) -> Option<CatalogEditPlan> {
-    let source = file_lines.join("\n");
-    let plan =
-        plan_catalog_edits(&source, &[removal], CatalogPrecedingCommentPolicy::Never).ok()?;
-    match plan.outcomes.first()? {
-        CatalogRemovalOutcome::Planned(planned) if planned.key_line == expected_line as usize => {
-            Some(plan)
-        }
-        _ => None,
-    }
 }
 
 /// Typed input for unused file delete quick-fix code actions.
