@@ -396,6 +396,7 @@ mod tests {
                 "test/b.ts::b".to_owned(),
                 "test/c.ts::c".to_owned(),
             ],
+            reliability_notes: Vec::new(),
             static_mutant: false,
             duration_ms: None,
             test_reach: None,

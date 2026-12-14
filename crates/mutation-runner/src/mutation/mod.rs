@@ -138,7 +138,7 @@ fn refuse_symlink(path: &Path) -> std::io::Result<()> {
 }
 
 pub use fallow_engine::programmatic::mutation::{
-    DEFAULT_MUTANT_TIME_CAP, DEFAULT_REACH_SELECTION, MutantTimeCap, MutationRunScope,
+    DEFAULT_MUTANT_TIME_CAP, DEFAULT_REACH_SELECTION, DryRunScope, MutantTimeCap, MutationRunScope,
     ReachSelectionMode, ReachSelectionSource, RecordArgsMode, RetryScope,
 };
 

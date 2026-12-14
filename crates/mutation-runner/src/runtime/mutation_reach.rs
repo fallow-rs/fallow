@@ -23,7 +23,7 @@ use crate::mutation::runner_select::Runner;
 use crate::mutation::scheduler::{
     KeptBy, ReachConfig, ReachLookup, ScheduleIssue, ScheduleOutcome,
 };
-use crate::mutation::{MutationRunOptions, ReachSelectionMode, ReachSelectionSource};
+use crate::mutation::{DryRunScope, MutationRunOptions, ReachSelectionMode, ReachSelectionSource};
 
 /// The most entries of `kept_by` in the report.
 const MAX_KEPT_BY: usize = 50;
@@ -65,7 +65,8 @@ pub(super) fn run_files(plan: &MutationPlan) -> Vec<RunFile<'_>> {
 /// other than Vitest needs no probes. With `auto`, the runner is known only
 /// after the first plan, and [`keeps_probes`] decides before the probe step.
 pub(super) fn enabled(options: &MutationRunOptions, configured: MutationRunner) -> bool {
-    options.reach_selection != ReachSelectionMode::Off
+    options.dry_run_scope == DryRunScope::StaticReach
+        && options.reach_selection != ReachSelectionMode::Off
         && !options.analysis.no_cache
         && options.kill_matrix_targets.is_empty()
         && (options.reach_selection_source != ReachSelectionSource::Default
@@ -399,6 +400,33 @@ pub(super) fn reaching_test_files(plan: &MutationPlan) -> BTreeMap<String, Vec<S
         }
     }
     reaching
+}
+
+/// Keep the audit even if no test ran. Each mutant gets at most one note.
+pub(super) fn take_audit(
+    options: &MutationRunOptions,
+    execution: &mut super::mutation::Execution,
+    results: &mut [fallow_output::MutantResult],
+) -> Option<fallow_output::MutationReachAudit> {
+    if options.dry_run_scope == DryRunScope::StaticReach {
+        return None;
+    }
+    let audit = execution
+        .outcome
+        .as_mut()
+        .and_then(|outcome| outcome.reach_audit.take())
+        .unwrap_or_default();
+    let ids: FxHashSet<&str> = audit
+        .unplanned_edges
+        .iter()
+        .flat_map(|edge| edge.mutants.iter().map(String::as_str))
+        .collect();
+    for result in results {
+        if ids.contains(result.location.mutant_id.as_str()) {
+            result.reliability_notes.push("unplanned-reach".to_owned());
+        }
+    }
+    Some(audit)
 }
 
 #[cfg(test)]

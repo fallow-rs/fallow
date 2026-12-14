@@ -1365,6 +1365,73 @@ pub(super) mod end_to_end {
     }
 
     #[test]
+    fn reach_audit_measures_a_module_only_a_dynamic_import_reaches() {
+        use crate::mutation::{DryRunScope, discovery::RuntimeKind};
+        if child_runner_package("node-test", RuntimeKind::Node).is_none() {
+            return;
+        }
+        let project = super::small_project();
+        let root = dunce::canonicalize(project.path()).expect("root");
+        fs::write(
+            root.join("package.json"),
+            r#"{"type":"module","main":"src/a.ts","scripts":{"test":"node --test"}}"#,
+        )
+        .expect("package");
+        fs::write(
+            root.join("dynamic.test.ts"),
+            r#"import { test } from "node:test";
+import assert from "node:assert/strict";
+test("adds", async () => {
+    const path = [".", "src", "a.ts"].join("/");
+    const { add } = await import(path);
+    assert.equal(add(1, 2), 3);
+});
+"#,
+        )
+        .expect("test");
+        commit_all(&root);
+        let mut run = options(
+            &root,
+            MutationRunScope::Paths(vec![PathBuf::from("src/a.ts")]),
+        );
+        run.analysis.no_cache = false;
+        let baseline = run_mutation(&run).expect("static reach");
+        assert!(!baseline.mutants.is_empty());
+        assert!(
+            baseline
+                .mutants
+                .iter()
+                .all(|m| m.status == MutantStatus::NoCoverage)
+        );
+        let json = serde_json::to_value(&baseline).expect("report");
+        assert!(json.get("reach_audit").is_none());
+        assert!(json["mutants"][0].get("reliability_notes").is_none());
+
+        run.dry_run_scope = DryRunScope::AllListed;
+        let report = run_mutation(&run).expect("reach audit");
+        let audit = report.reach_audit.as_ref().expect("audit");
+        assert_eq!(audit.test_files, ["dynamic.test.ts"]);
+        let [edge] = audit.unplanned_edges.as_slice() else {
+            panic!("expected one unplanned edge: {report:#?}");
+        };
+        assert_eq!(edge.test_file, "dynamic.test.ts");
+        assert_eq!(edge.file, "src/a.ts");
+        let mut ids: Vec<_> = baseline
+            .mutants
+            .iter()
+            .map(|m| &m.location.mutant_id)
+            .collect();
+        ids.sort_unstable();
+        assert_eq!(edge.mutants.iter().collect::<Vec<_>>(), ids);
+        assert_eq!(report.mutants.len(), baseline.mutants.len());
+        for mutant in &report.mutants {
+            assert_eq!(mutant.reliability_notes, ["unplanned-reach"]);
+            assert_eq!(mutant.status, MutantStatus::Killed, "{mutant:#?}");
+            assert_eq!(mutant.killed_by.as_deref(), Some("dynamic.test.ts::adds"));
+        }
+    }
+
+    #[test]
     fn the_embedded_companion_runs_node_test_against_the_fixture_end_to_end() {
         use crate::mutation::discovery::RuntimeKind;
         let Some(package) = child_runner_package("node-test", RuntimeKind::Node) else {

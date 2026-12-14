@@ -890,6 +890,16 @@ fn render_status_lines(out: &mut String, report: &MutationReport, options: &RunR
 /// The lines about the workers, the cache, the resume and the retry scope of
 /// a run.
 fn render_run_facts(out: &mut String, report: &MutationReport, concurrency_source: Option<&str>) {
+    if let Some(audit) = &report.reach_audit {
+        let files = audit.test_files.len();
+        let edges = audit.unplanned_edges.len();
+        let _ = writeln!(
+            out,
+            "Reach audit  {files} test {}  {edges} unplanned {}",
+            plural(files, "file", "files"),
+            plural(edges, "path", "paths")
+        );
+    }
     if let Some(runner) = &report.runner {
         let workers = plural(runner.concurrency, "runner process", "runner processes");
         let _ = match concurrency_source {

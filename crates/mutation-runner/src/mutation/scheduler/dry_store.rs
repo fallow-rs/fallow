@@ -201,11 +201,9 @@ fn reuse(
 ) -> Reuse {
     // A stored dry run can describe inputs that changed since, so the second
     // dry run of `--repeat-dry-run` compares with a fresh first dry run.
-    let Some(store) = config
-        .dry_runs
-        .as_deref()
-        .filter(|_| !config.repeat_dry_run)
-    else {
+    let Some(store) = config.dry_runs.as_deref().filter(|_| {
+        !config.repeat_dry_run && config.dry_run_scope == super::DryRunScope::StaticReach
+    }) else {
         return Reuse {
             stored: Vec::new(),
             run: dry_files.to_vec(),

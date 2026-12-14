@@ -375,6 +375,7 @@ mod tests {
                 }
                 _ => vec!["test/a.test.ts::t1".to_owned()],
             },
+            reliability_notes: Vec::new(),
             static_mutant: false,
             duration_ms: None,
             test_reach: None,
@@ -404,6 +405,7 @@ mod tests {
         }
         MutationReport {
             schema_version: MutationSchemaVersion::V1,
+            reach_audit: None,
             version: ToolVersion("0.0.0".to_owned()),
             elapsed_ms: ElapsedMs(0),
             completion: MutationCompletion::from_reasons(Vec::new()),

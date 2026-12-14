@@ -3204,6 +3204,16 @@
           ]
         },
         {
+          "name": "--reach-audit",
+          "type": "bool",
+          "required": false,
+          "description": "Run each test file that the runner lists without the dry-run cache. Report which tests reach mutants outside the static import map. This overrides reach selection and can run more tests",
+          "possible_values": [
+            "true",
+            "false"
+          ]
+        },
+        {
           "name": "--reach-selection",
           "type": "string",
           "required": false,

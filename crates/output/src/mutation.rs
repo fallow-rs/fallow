@@ -418,6 +418,10 @@ pub struct MutantResult {
     pub location: MutantLocation,
     /// The final status.
     pub status: MutantStatus,
+    /// Evidence about this result. `unplanned-reach` means that a test file
+    /// hit the mutant without a path in the static test map.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reliability_notes: Vec<String>,
     /// Why a `pruned` mutant did not run, kebab-case (a static rule,
     /// `no-target-coverage`, `not-selected`, or `ignored-static`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1245,6 +1249,28 @@ pub enum MutationRetryScopeOutput {
     Covering,
 }
 
+/// Test reach observed during a dry run of all listed test files.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct MutationReachAudit {
+    /// The test files in the dry run, sorted by project-relative path.
+    pub test_files: Vec<String>,
+    /// Paths absent from the static map, sorted by test file and source file.
+    pub unplanned_edges: Vec<MutationUnplannedEdge>,
+}
+
+/// A test file that hit mutants outside its static reach.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct MutationUnplannedEdge {
+    /// The project-relative test file path.
+    pub test_file: String,
+    /// The project-relative source file path.
+    pub file: String,
+    /// The distinct mutant IDs that the test file hit, sorted by ID.
+    pub mutants: Vec<String>,
+}
+
 /// The envelope of `fallow mutation`.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -1265,6 +1291,9 @@ pub struct MutationReport {
     /// test file reaches a mutant.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub runner: Option<MutationRunnerOutput>,
+    /// Test paths outside the static map. Present only with `--reach-audit`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reach_audit: Option<MutationReachAudit>,
     /// The result cache. Absent with `--no-cache`, and when no companion
     /// started.
     #[serde(default, skip_serializing_if = "Option::is_none")]

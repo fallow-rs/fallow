@@ -525,6 +525,7 @@ fn outcome(results: &[(&str, MutantStatus, bool)], keys: &[(&str, &str)]) -> Sch
         dry_run_miss_reasons: BTreeMap::new(),
         dry_run_entries: Vec::new(),
         reach: None,
+        reach_audit: None,
         interrupted: false,
         ready: None,
         results: results
@@ -937,6 +938,8 @@ fn each_run_option_has_a_result_key_decision() {
         // Not keyed: a test that the second dry run drops leaves the
         // covering tests, and `key` hashes the covering tests.
         repeat_dry_run: _,
+        // The result key includes each covering test of the selected scope.
+        dry_run_scope: _,
         // Keyed: `key` holds the runtime version of the companion.
         runtime: _,
         // Keyed: `key_files` adds the file to the support files.

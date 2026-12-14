@@ -457,6 +457,7 @@ mod tests {
             kill_matrix_complete: false,
             killed_by: None,
             covering_tests: vec!["src/a.test.ts > a".to_owned()],
+            reliability_notes: Vec::new(),
             static_mutant: false,
             duration_ms: None,
             test_reach: None,

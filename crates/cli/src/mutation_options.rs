@@ -7,7 +7,7 @@ use crate::json_style::JsonStyle;
 use clap::{Args, Subcommand};
 use fallow_api::{AnalysisOptions, ProgrammaticError};
 use fallow_config::{MutationConfig, OutputFormat};
-use fallow_engine::programmatic::mutation::MutationRunScope;
+use fallow_engine::programmatic::mutation::{DryRunScope, MutationRunScope};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -275,6 +275,11 @@ pub struct MutationArgs {
     /// the changed value. The cause never changes the status or the score.
     #[arg(long, help_heading = "Detection")]
     pub survivor_causes: bool,
+    /// Run each test file that the runner lists without the dry-run cache.
+    /// Report which tests reach mutants outside the static import map.
+    /// This overrides reach selection and can run more tests.
+    #[arg(long, conflicts_with = "plan", help_heading = "Run")]
+    pub reach_audit: bool,
     /// Select the dry-run test files by recorded function reach (default:
     /// `on` for Vitest, `off` for other runners). `on` records in the cache
     /// which functions each test file enters, and leaves a test file out of a
@@ -708,6 +713,11 @@ pub fn run_options(input: &MutationCliInput<'_>) -> Result<MutationRunOptions, P
         reach_selection_source,
         retry_scope: retry_scope(input),
         mutant_time_cap,
+        dry_run_scope: if input.args.reach_audit {
+            DryRunScope::AllListed
+        } else {
+            DryRunScope::StaticReach
+        },
         repeat_dry_run: input.args.repeat_dry_run,
         #[cfg(not(feature = "mutation"))]
         authored: Vec::new(),
@@ -788,6 +798,9 @@ fn reach_selection(
 > {
     use fallow_config::MutationReachSelection;
     use fallow_engine::programmatic::mutation::{ReachSelectionMode, ReachSelectionSource};
+    if input.args.reach_audit {
+        return Ok((ReachSelectionMode::Off, ReachSelectionSource::Flag));
+    }
     let selected = match input.args.reach_selection {
         Some(ReachSelectionFlag::Off) => (ReachSelectionMode::Off, ReachSelectionSource::Flag),
         Some(ReachSelectionFlag::On) => (ReachSelectionMode::On, ReachSelectionSource::Flag),

@@ -239,6 +239,7 @@ fn mutant_result(mutant: &PlannedMutant, outcome: Option<&ScheduleOutcome>) -> M
         kill_matrix_complete: false,
         killed_by: None,
         covering_tests: Vec::new(),
+        reliability_notes: Vec::new(),
         static_mutant: false,
         duration_ms: None,
         test_reach: None,
@@ -810,6 +811,7 @@ mod tests {
             dry_run_miss_reasons: BTreeMap::new(),
             dry_run_entries: Vec::new(),
             reach: None,
+            reach_audit: None,
             interrupted: false,
             ready: None,
             results: results
@@ -1797,6 +1799,7 @@ mod tests {
     fn baseline_blocked_run_allows_all_ignored_static_but_still_blocks_uncovered_mutants() {
         let make_report = |mutants: Vec<MutantResult>| MutationReport {
             schema_version: fallow_output::MutationSchemaVersion::V1,
+            reach_audit: None,
             version: tool_version(),
             elapsed_ms: fallow_types::envelope::ElapsedMs(1),
             completion: MutationCompletion::from_reasons(vec![

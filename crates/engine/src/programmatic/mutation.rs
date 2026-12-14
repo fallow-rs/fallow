@@ -43,6 +43,27 @@ pub enum RecordArgsMode {
     Values,
 }
 
+/// Which test files to run before the mutant runs.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DryRunScope {
+    /// Start with the test files in the static reach map.
+    #[default]
+    StaticReach,
+    /// Run each test file that the runner lists and check the static map.
+    AllListed,
+}
+
+impl DryRunScope {
+    #[expect(
+        clippy::trivially_copy_pass_by_ref,
+        reason = "serde passes each field by reference to the skip predicate"
+    )]
+    const fn is_static(&self) -> bool {
+        matches!(self, Self::StaticReach)
+    }
+}
+
 /// The selection of the dry-run test files by recorded function reach. A run
 /// with reach selection probes each file that a dry-run test file reaches,
 /// keeps the functions that each test file entered in the dry-run cache, and
@@ -260,6 +281,9 @@ pub struct RunOptions<Operators, Authored> {
     /// Run an observe pass after the mutant runs and give each `survived`
     /// mutant of a pure expression site an advisory `cause`. Off by default.
     pub survivor_causes: bool,
+    /// The test files to include in the dry run.
+    #[serde(skip_serializing_if = "DryRunScope::is_static")]
+    pub dry_run_scope: DryRunScope,
     /// The selection of the dry-run test files by recorded function reach.
     /// Off by default for programmatic callers; the CLI resolves unset
     /// inputs to [`DEFAULT_REACH_SELECTION`] with

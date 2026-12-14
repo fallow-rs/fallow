@@ -8,7 +8,9 @@ use rustc_hash::FxHashSet;
 use super::super::protocol::{LinkFault, Ready, Request, Response};
 use super::super::runner_select::Runner;
 use super::super::transport::{CompanionLink, CompanionSpawner};
-use super::{ScheduleConfig, ScheduleError, SchedulePlan, start_link};
+use super::{
+    DryRunScope, ScheduleConfig, ScheduleError, ScheduleOutcome, SchedulePlan, start_link,
+};
 
 /// The first companion after `ready`, with the test files to dry-run.
 pub(super) struct Primary {
@@ -46,6 +48,26 @@ pub(super) fn start_primary(
         dry_files,
         undiscovered,
     })
+}
+
+/// The runner has already applied the project selection to its list.
+pub(super) fn dry_run_files(
+    config: &ScheduleConfig,
+    ready: &Ready,
+    mapped: Vec<String>,
+    outcome: &mut ScheduleOutcome,
+) -> Vec<String> {
+    match config.dry_run_scope {
+        DryRunScope::StaticReach => {
+            super::reach_select::narrow(config.reach.as_ref(), ready, mapped, outcome)
+        }
+        DryRunScope::AllListed => {
+            let mut listed = ready.test_files.clone();
+            listed.sort_unstable();
+            listed.dedup();
+            listed
+        }
+    }
 }
 
 /// Gives the config of each later companion of the run. A runner that finds

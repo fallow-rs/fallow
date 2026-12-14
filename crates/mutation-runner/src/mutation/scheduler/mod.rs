@@ -20,7 +20,7 @@ use super::protocol::{
 };
 use super::setup_timeout::{self_check_help, setup_timeout_hint};
 use super::transport::{CompanionLink, CompanionSpawner, SpawnFailure};
-use super::{MutationProgress, MutationProgressSink, RetryScope};
+use super::{DryRunScope, MutationProgress, MutationProgressSink, RetryScope};
 use reserve::{CompanionStart, PhaseDeadline, Retry};
 
 mod adopt;
@@ -144,6 +144,24 @@ pub struct SchedulePlan {
 }
 
 impl SchedulePlan {
+    /// A reach audit can find tests even if the static map is empty.
+    fn has_switch_work(&self, scope: DryRunScope) -> bool {
+        (scope == DryRunScope::AllListed || !self.test_files.is_empty())
+            && (!self.mutants.is_empty() || !self.unreached.is_empty())
+    }
+
+    /// A target run skips overlays. Other runs need a test for an overlay.
+    pub fn needs_runner(&self, scope: DryRunScope, targeted: bool) -> bool {
+        !self.mutants.is_empty()
+            || self.has_switch_work(scope)
+            || (!targeted
+                && !self.overlays.is_empty()
+                && self
+                    .overlay_file_test_files
+                    .values()
+                    .any(|files| !files.is_empty()))
+    }
+
     /// The number of planned mutants inside the `--max-mutants` limit.
     fn limited_count(&self) -> usize {
         self.mutants
@@ -182,6 +200,8 @@ pub struct ScheduleConfig {
     pub clock: Arc<dyn clock::Clock>,
     /// The result cache. `None` runs each covered mutant.
     pub cache: Option<Arc<dyn ResultLookup>>,
+    /// Which test files to dry-run.
+    pub dry_run_scope: DryRunScope,
     /// The stored dry-run facts of each test file. `None` dry-runs each file.
     pub dry_runs: Option<Arc<dyn DryRunLookup>>,
     /// The reach selection of the dry-run files, when the run selects by reach.
@@ -342,6 +362,8 @@ pub struct ScheduleOutcome {
     pub dry_run_entries: Vec<DryRunEntry>,
     /// The reach selection and the probe ids of the dry run.
     pub reach: Option<ReachOutcome>,
+    /// The test files and observed paths of an audit.
+    pub reach_audit: Option<fallow_output::MutationReachAudit>,
     /// A signal stopped the mutant runs. Each mutant whose run did not end
     /// before the signal is `pending`.
     pub interrupted: bool,
@@ -373,6 +395,7 @@ impl ScheduleOutcome {
             dry_run_miss_reasons: BTreeMap::new(),
             dry_run_entries: Vec::new(),
             reach: None,
+            reach_audit: None,
             interrupted: false,
         }
     }
@@ -1730,10 +1753,6 @@ fn finish_no_dry_run(
     Ok(())
 }
 
-fn has_switch_work(plan: &SchedulePlan) -> bool {
-    !(plan.test_files.is_empty() || plan.mutants.is_empty() && plan.unreached.is_empty())
-}
-
 /// Runs the plan: dry run, mutant runs, and retries of survivors and
 /// timeouts. `progress` receives the baseline, mutant and retry events.
 ///
@@ -1747,7 +1766,8 @@ pub fn run_schedule_with_progress(
     progress: MutationProgressSink<'_>,
 ) -> Result<ScheduleOutcome, ScheduleError> {
     let mut outcome = ScheduleOutcome::empty();
-    let (has_switch, has_overlays) = (has_switch_work(plan), has_overlay_tests(plan, config));
+    let has_switch = plan.has_switch_work(config.dry_run_scope);
+    let has_overlays = has_overlay_tests(plan, config);
     if !has_switch && !has_overlays && config.targets.is_empty() {
         no_coverage_for_all(plan, config.targets.is_empty(), &mut outcome);
         return Ok(outcome);
@@ -1761,7 +1781,7 @@ pub fn run_schedule_with_progress(
         undiscovered,
     } = start_primary(spawner, plan, config)?;
     let config = &*with_listed_test_files(config, Some(&ready));
-    let dry_files = reach_select::narrow(config.reach.as_ref(), &ready, dry_files, &mut outcome);
+    let dry_files = primary::dry_run_files(config, &ready, dry_files, &mut outcome);
     outcome.issues.extend(undiscovered_issue(&undiscovered));
     outcome.undiscovered_test_files = undiscovered;
     let memo = ControlMemo::default();
@@ -1791,8 +1811,7 @@ pub fn run_schedule_with_progress(
         return Ok(outcome);
     }
     let inputs = (plan, &ready, dry_files.as_slice());
-    let mut phase = joined_dry_phase(spawner, link, inputs, config, (progress, &mut outcome))?;
-    let foreign_durations = std::mem::take(&mut phase.foreign_durations);
+    let phase = joined_dry_phase(spawner, link, inputs, config, (progress, &mut outcome))?;
     runner.first_dry_run = phase.serial;
     let (mut facts, mut target_ids, links) = read_dry_phase(
         plan,
@@ -1802,7 +1821,7 @@ pub fn run_schedule_with_progress(
         &mut outcome,
         phase.links,
     )?;
-    facts.foreign_durations = foreign_durations;
+    facts.foreign_durations = phase.foreign_durations;
     let repeat = (spawner, plan, config, runner.caps);
     if let Err(error) = repeat_dry::repeat_dry_run(
         repeat,
@@ -1822,6 +1841,8 @@ pub fn run_schedule_with_progress(
     let mutants_started = config.clock.now();
     let (jobs, phase_files, links) =
         checked_jobs(runner, plan, &mut facts, &context, links, &mut outcome)?;
+    outcome.reach_audit = (config.dry_run_scope == DryRunScope::AllListed)
+        .then(|| dry_facts::reach_audit(plan, &facts, &dry_files, &phase.shares));
     let start = JobStart::for_run(plan, config, &outcome);
     let first = (jobs, phase_files.as_slice(), links, &start);
     let attempts = run_first_pass(runner, &facts, first, &mut outcome)?;

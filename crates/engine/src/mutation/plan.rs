@@ -323,7 +323,11 @@ pub(super) fn build_staged(
 
     let runnable: FxHashSet<&str> = mutants
         .iter()
-        .filter(|entry| is_ranked(entry.disposition))
+        .filter(|entry| {
+            is_ranked(entry.disposition)
+                || (request.dry_run_scope == crate::programmatic::mutation::DryRunScope::AllListed
+                    && entry.disposition == MutantDisposition::NoCoverage)
+        })
         .map(|entry| entry.file.as_str())
         .collect();
     files.retain(|file| runnable.contains(file.path.as_str()));

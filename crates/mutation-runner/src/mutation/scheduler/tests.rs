@@ -362,6 +362,7 @@ fn config(concurrency: usize) -> ScheduleConfig {
         journal: None,
         retry_scope: RetryScope::File,
         mutant_time_cap: None,
+        dry_run_scope: DryRunScope::StaticReach,
         repeat_dry_run: false,
         ignore_static: false,
     }

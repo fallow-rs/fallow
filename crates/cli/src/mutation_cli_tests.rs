@@ -443,6 +443,7 @@ fn mutant(id: &str, file: &str, rank: u32, status: MutantStatus) -> MutantResult
         },
         killing_tests: Vec::new(),
         kill_matrix_complete: false,
+        reliability_notes: Vec::new(),
         static_mutant: false,
         duration_ms: Some(3),
         test_reach: None,
@@ -468,6 +469,7 @@ fn report(mutants: Vec<MutantResult>, reasons: Vec<MutationIncompleteReason>) ->
     }
     MutationReport {
         schema_version: MutationSchemaVersion::V1,
+        reach_audit: None,
         version: ToolVersion("0.0.0".to_owned()),
         elapsed_ms: ElapsedMs(0),
         completion: MutationCompletion::from_reasons(reasons),

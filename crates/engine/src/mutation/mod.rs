@@ -138,6 +138,8 @@ pub struct MutationPlanRequest {
     /// of the original code with the value of each mutant of the site. Only
     /// the survivor cause pass loads a plan with observers.
     pub observe: bool,
+    /// Keep switches for mutants with no static test path in a reach audit.
+    pub dry_run_scope: crate::programmatic::mutation::DryRunScope,
     /// Add entry probes to the instrumented files and give a probed copy of
     /// each other script file that a test file reaches (see
     /// [`MutationPlan::probes`]).
@@ -174,6 +176,7 @@ impl MutationPlanRequest {
             mutant_ids: None,
             record_exports: false,
             observe: false,
+            dry_run_scope: crate::programmatic::mutation::DryRunScope::StaticReach,
             probes: false,
             base_sources: std::sync::Arc::new(BTreeMap::new()),
             authored: Vec::new(),
@@ -498,7 +501,8 @@ pub struct MutationPlanCounts {
 /// The static mutation plan.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct MutationPlan {
-    /// The files with a planned or pending mutant, sorted by path.
+    /// The instrumented files, sorted by path. A reach audit also includes
+    /// files with only statically uncovered mutants.
     pub files: Vec<PlannedFile>,
     /// Each mutant. Ranked mutants come first in rank order, then the other
     /// mutants by file, span and id.

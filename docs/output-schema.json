@@ -34702,6 +34702,17 @@
           ],
           "description": "The runner. Absent when no companion started, for example when no\ntest file reaches a mutant."
         },
+        "reach_audit": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/MutationReachAudit"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Test paths outside the static map. Present only with `--reach-audit`."
+        },
         "cache": {
           "anyOf": [
             {
@@ -35826,6 +35837,13 @@
         "status": {
           "description": "The final status.",
           "$ref": "#/definitions/MutantStatus"
+        },
+        "reliability_notes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Evidence about this result. `unplanned-reach` means that a test file\nhit the mutant without a path in the static test map."
         },
         "prune_reason": {
           "type": [
@@ -45974,6 +45992,56 @@
         "enabled"
       ],
       "description": "Type analysis status on the report root."
+    },
+    "MutationReachAudit": {
+      "type": "object",
+      "properties": {
+        "test_files": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The test files in the dry run, sorted by project-relative path."
+        },
+        "unplanned_edges": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/MutationUnplannedEdge"
+          },
+          "description": "Paths absent from the static map, sorted by test file and source file."
+        }
+      },
+      "required": [
+        "test_files",
+        "unplanned_edges"
+      ],
+      "description": "Test reach observed during a dry run of all listed test files."
+    },
+    "MutationUnplannedEdge": {
+      "type": "object",
+      "properties": {
+        "test_file": {
+          "type": "string",
+          "description": "The project-relative test file path."
+        },
+        "file": {
+          "type": "string",
+          "description": "The project-relative source file path."
+        },
+        "mutants": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The distinct mutant IDs that the test file hit, sorted by ID."
+        }
+      },
+      "required": [
+        "test_file",
+        "file",
+        "mutants"
+      ],
+      "description": "A test file that hit mutants outside its static reach."
     },
     "FindingLocation": {
       "type": "object",

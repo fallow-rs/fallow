@@ -3409,6 +3409,24 @@ same variables.
 
 The cost of the probes in the test step is not measured yet (#5595).
 
+## Reach audit
+
+Use `fallow mutation --reach-audit src/math.ts` when a test loads a module
+through a path that Fallow cannot resolve, such as `import(path)`. The
+default dry run can miss the test and report `no_coverage`. The audit keeps
+the same mutation scope and runs each test file that the runner lists for
+the selected projects. It bypasses reach selection, saved test-run facts
+and the dry-run cache. The result cache still applies to mutant runs.
+Use `--no-cache` to measure those runs again.
+
+The JSON report lists the test files in `reach_audit.test_files`. Each
+entry in `reach_audit.unplanned_edges` pairs a `test_file` with a source
+`file` and lists the IDs of the `mutants` that the test file hit. A hit
+during module load identifies a test file only when the runner reports
+it for that file alone. Each affected mutant has `unplanned-reach` in
+`reliability_notes`. The note does not change the status or score.
+Without the flag, the report omits `reach_audit`.
+
 ## Reach selection
 
 A changed-code run dry-runs each test file that reaches a changed file

@@ -22,7 +22,7 @@ use fallow_output::{
 use fallow_types::envelope::ElapsedMs;
 use rustc_hash::FxHashSet;
 
-use super::mutation_after_run::{AfterRun, reverted_section, scored_results};
+use super::mutation_after_run::{reverted_section, scored_results};
 pub(super) use super::mutation_authored::schedule_plan;
 use super::mutation_authored::{guard_mutant_ids, has_unretried, validated_authored, write_run};
 use super::mutation_cache::{dry_run_cache, key_files, open_result_cache, store_results};
@@ -33,6 +33,7 @@ use super::mutation_test_run_facts::TestRunFacts;
 use super::mutation_witness::WitnessSearch;
 use crate::ProgrammaticError;
 use crate::analysis_context::{AnalysisContext, resolve_context};
+use crate::mutation::DryRunScope;
 use crate::mutation::authored_run_dir::{AuthoredRunDir, sweep_authored};
 use crate::mutation::companion::{COMPANION_FILES, install};
 use crate::mutation::discovery::{JsRuntime, discover_runtime};
@@ -403,6 +404,7 @@ pub(super) fn plan_with_wraps(
             .then(|| options.mutant_ids.iter().cloned().collect()),
         record_exports: variant == PlanVariant::Record,
         observe: variant == PlanVariant::Observe,
+        dry_run_scope: options.dry_run_scope,
         probes: variant == PlanVariant::Run
             && super::mutation_reach::enabled(options, configured)
             && !super::mutation_reach::yields_to_test_run(options, &cache_dir, resolved.root()),
@@ -1151,19 +1153,10 @@ fn execute(
 ) -> ProgrammaticResult<Execution> {
     let plan = &planned.plan;
     let schedule = schedule_plan(plan, &options.authored, &options.mutant_ids);
-    let has_overlay_tests = !schedule.overlays.is_empty()
-        && options.kill_matrix_targets.is_empty()
-        && schedule
-            .overlay_file_test_files
-            .values()
-            .any(|files| !files.is_empty());
-    // With no planned mutant the dry run still runs the static test files,
-    // because a hit on a statically unreached mutant is a static map miss
-    // and whole-file overlay edits need baseline test results.
-    if schedule.mutants.is_empty()
-        && (schedule.unreached.is_empty() || schedule.test_files.is_empty())
-        && !has_overlay_tests
-    {
+    if !schedule.needs_runner(
+        options.dry_run_scope,
+        !options.kill_matrix_targets.is_empty(),
+    ) {
         return Ok(Execution::without_runs(options, planned));
     }
     progress(MutationProgress::Setup {
@@ -1195,10 +1188,13 @@ fn execute(
     let (result_cache, run_journal) =
         open_stores(options, planned, &mutation_cache, &runtime_label, &run_dir)?;
     let init = init_request(planned, &root, &run_dir);
-    let dry_cache = result_cache.as_ref().map(|keys| {
-        let operators = planned.operators.as_deref();
-        dry_run_cache(keys, &mutation_cache, (planned, &root), operators, &init)
-    });
+    let dry_cache = result_cache
+        .as_ref()
+        .filter(|_| options.dry_run_scope == DryRunScope::StaticReach)
+        .map(|keys| {
+            let operators = planned.operators.as_deref();
+            dry_run_cache(keys, &mutation_cache, (planned, &root), operators, &init)
+        });
     let test_run = TestRunFacts::open_for(&mutation_cache, dry_cache.as_ref(), &root);
     let config = ScheduleConfig {
         init,
@@ -1218,6 +1214,7 @@ fn execute(
         reach: super::mutation_reach::schedule_config(options, plan, dry_cache.as_ref()),
         retry_scope: options.retry_scope,
         mutant_time_cap: options.mutant_time_cap.resolve(options.kill_matrix),
+        dry_run_scope: options.dry_run_scope,
         repeat_dry_run: options.repeat_dry_run,
         ignore_static: planned.ignore_static,
     };
@@ -1433,18 +1430,12 @@ pub fn run_with_typechecker(
     let execution = execute(options, &planned, deadline, progress);
     progress(MutationProgress::Finalize);
     let settle = || settle_run(start_snapshot.as_ref(), &planned, &options.output_paths);
-    let execution = execution.map_err(|error| with_worktree_facts(error, &settle()))?;
-    let outcome = execution.outcome.as_ref();
-    let (scored_plan, results, after, authored) =
+    let mut execution = execution.map_err(|error| with_worktree_facts(error, &settle()))?;
+    let (scored_plan, mut results, after, authored) =
         scored_results(options, &planned, &execution, checker);
+    let reach_audit = super::mutation_reach::take_audit(options, &mut execution, &mut results);
+    let outcome = execution.outcome.as_ref();
     let plan = scored_plan.as_ref();
-    let AfterRun {
-        typecheck,
-        overlay_typecheck,
-        recording,
-        survivor_causes,
-        divergences,
-    } = after;
     let WorktreeEnd {
         changed_paths,
         check_error,
@@ -1461,17 +1452,17 @@ pub fn run_with_typechecker(
         unloaded_paths: outcome.map_or(&[], |outcome| outcome.unloaded_paths.as_slice()),
         undiscovered_test_files: outcome
             .map_or(&[], |outcome| outcome.undiscovered_test_files.as_slice()),
-        typecheck_failed: typecheck.issue.is_some(),
+        typecheck_failed: after.typecheck.issue.is_some(),
         promoted: outcome.map_or(&[], |outcome| outcome.promoted.as_slice()),
     });
     let mut errors = run_issues(plan, outcome, &changed_paths, check_error);
-    errors.extend(typecheck.issue);
-    errors.extend(overlay_typecheck.issue);
+    errors.extend(after.typecheck.issue);
+    errors.extend(after.overlay_typecheck.issue);
     let timings = run_timings(
         outcome,
         execution.setup_ms,
         plan_ms,
-        typecheck.elapsed + overlay_typecheck.elapsed,
+        after.typecheck.elapsed + after.overlay_typecheck.elapsed,
     );
     let mut report = MutationReport {
         schema_version: MutationSchemaVersion::V1,
@@ -1494,7 +1485,11 @@ pub fn run_with_typechecker(
         summary: fallow_output::MutationSummary::from_results(&results),
         functions: function_results(plan, &results),
         mutants: results,
-        no_test_files: plan.no_test_files,
+        no_test_files: plan.no_test_files
+            && reach_audit
+                .as_ref()
+                .is_none_or(|audit| audit.test_files.is_empty()),
+        reach_audit,
         baseline_failures: baseline,
         skipped_files: skipped_files(plan),
         unmatched_paths: unmatched_paths(plan),
@@ -1505,17 +1500,17 @@ pub fn run_with_typechecker(
         timings,
         files: plan_files(plan),
         verdicts: None,
-        typecheck: typecheck.output,
+        typecheck: after.typecheck.output,
         recheck: None,
         compare: None,
         gate_outcomes: None,
-        recording,
+        recording: after.recording,
         reverted_changes: None,
-        survivor_causes,
+        survivor_causes: after.survivor_causes,
         authored,
         journal_run_id: execution.journal_run_id,
     };
-    report.reverted_changes = reverted_section(&planned, plan, &report.mutants, divergences);
+    report.reverted_changes = reverted_section(&planned, plan, &report.mutants, after.divergences);
     report.withhold_target_first_scores();
     Ok(report)
 }
