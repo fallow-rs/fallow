@@ -449,6 +449,7 @@ fn graph_cache_check(config: &fallow_config::ResolvedConfig) -> DoctorCheck {
 /// companion finds counts.
 /// The `node-test` and `bun-test` runners skip the check too: their range
 /// applies to the runtime that a run selects.
+#[cfg(feature = "mutation")]
 fn mutation_runner_check(root: &Path, configured: fallow_config::MutationRunner) -> DoctorCheck {
     use crate::mutation::runner_select::{Runner, declares_vitest, select_runner};
     use crate::mutation::runner_version::{
@@ -519,6 +520,15 @@ fn mutation_runner_check(root: &Path, configured: fallow_config::MutationRunner)
             ),
             true,
         )),
+    )
+}
+
+#[cfg(not(feature = "mutation"))]
+fn mutation_runner_check(_: &Path, _: fallow_config::MutationRunner) -> DoctorCheck {
+    skipped(
+        DoctorCheckId::MutationRunner,
+        DoctorCheckCategory::Companion,
+        "This build delegates mutation testing to an extension.",
     )
 }
 

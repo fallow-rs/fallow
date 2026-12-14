@@ -13,45 +13,9 @@ use serde::{Deserialize, Serialize};
 use super::manifest::{MUTANT_TYPECHECK_OPERATION, WIRE_PROTOCOL_VERSION};
 use super::transport::{TypeAwareError, run_semantic_request};
 
-/// One mutant to type-check: the byte span in the original file and the
-/// replacement text.
-#[derive(Debug, Clone, Serialize)]
-pub struct TypecheckMutant {
-    /// The mutant id.
-    pub id: String,
-    /// The byte offset of the span start.
-    pub start: u32,
-    /// The byte offset of the span end.
-    pub end: u32,
-    /// The text that replaces the span.
-    pub replacement: String,
-}
-
-/// The mutants of one file.
-#[derive(Debug, Clone, Serialize)]
-pub struct TypecheckFile {
-    /// The root-relative path, with forward slashes.
-    pub path: String,
-    /// The SHA-256 digest of the file at plan time. The companion skips the
-    /// file when the digest no longer matches.
-    pub source_sha256: String,
-    /// The mutants of the file.
-    pub mutants: Vec<TypecheckMutant>,
-}
-
-/// The result of one mutant.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum TypecheckOutcome {
-    /// The mutated file has no new error.
-    Compiles,
-    /// The mutated file has new errors, with these diagnostic codes.
-    CompileError(Vec<u32>),
-    /// The mutated file has no new error, and the checker gives an advisory
-    /// hint that the mutant may be equivalent.
-    Hinted(MutantEquivalenceHint),
-    /// The checker did not check the file.
-    Unchecked(MutationTypecheckSkipReason),
-}
+#[cfg(test)]
+use fallow_mutation_runner::type_aware::TypecheckMutant;
+use fallow_mutation_runner::type_aware::{TypecheckFile, TypecheckOutcome};
 
 #[derive(Serialize)]
 struct Request<'a> {

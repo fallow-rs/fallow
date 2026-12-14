@@ -9,25 +9,38 @@
 //! the exit code of the command.
 
 use std::ffi::OsString;
+#[cfg(any(feature = "mutation", test))]
 use std::fmt::Write as _;
 use std::process::{Command, ExitCode, ExitStatus};
 
-use fallow_api::{MutationTestRunPreparation, TEST_RUN_PLAN_ENV, prepare_mutation_test_run};
+#[cfg(feature = "mutation")]
+use fallow_api::prepare_mutation_test_run;
+use fallow_engine::programmatic::mutation::{MutationTestRunPreparation, TEST_RUN_PLAN_ENV};
+#[cfg(any(feature = "mutation", test))]
 use fallow_output::{MutationTestRunFactsOutput, test_run_reason};
+#[cfg(not(feature = "mutation"))]
+use fallow_process::extension::VerifiedExtension;
 
-use crate::mutation_cli::{MutationCliInput, run_options};
+use crate::mutation_cli::MutationCliInput;
+#[cfg(feature = "mutation")]
+use crate::mutation_cli::run_options;
 
-/// The name of the subcommand. The help texts and the notes use it.
-pub const TEST_RUN_COMMAND: &str = "test-run";
+use crate::mutation_cli::TEST_RUN_COMMAND;
 
 /// The exit code when the test command does not start.
 const NOT_STARTED_EXIT_CODE: u8 = 2;
 
 /// The plan of the test run: the plan file to give to the command, or why
 /// the command runs without one.
-fn prepare(input: &MutationCliInput<'_>) -> Result<(OsString, String), String> {
-    let options = run_options(input).map_err(|error| error.message)?;
-    match prepare_mutation_test_run(&options).map_err(|error| error.message)? {
+fn prepare(
+    input: &MutationCliInput<'_>,
+    #[cfg(not(feature = "mutation"))] extension: &VerifiedExtension,
+) -> Result<(OsString, String), String> {
+    #[cfg(feature = "mutation")]
+    let result = run_options(input).and_then(|options| prepare_mutation_test_run(&options));
+    #[cfg(not(feature = "mutation"))]
+    let result = crate::mutation_cli::prepare(input, extension);
+    match result.map_err(|error| error.message)? {
         MutationTestRunPreparation::Armed {
             plan_file,
             mutants,
@@ -66,14 +79,22 @@ fn exit_code(status: ExitStatus) -> ExitCode {
     clippy::print_stderr,
     reason = "the one-line note goes to stderr next to the output of the test command"
 )]
-pub fn run(input: &MutationCliInput<'_>, command: &[String]) -> ExitCode {
+pub fn run(
+    input: &MutationCliInput<'_>,
+    command: &[String],
+    #[cfg(not(feature = "mutation"))] extension: &VerifiedExtension,
+) -> ExitCode {
     let Some((program, args)) = command.split_first() else {
         eprintln!("fallow mutation {TEST_RUN_COMMAND}: give the test command after `--`");
         return ExitCode::from(NOT_STARTED_EXIT_CODE);
     };
     let mut process = Command::new(program);
     process.args(args).env_remove(TEST_RUN_PLAN_ENV);
-    match prepare(input) {
+    match prepare(
+        input,
+        #[cfg(not(feature = "mutation"))]
+        extension,
+    ) {
         Ok((plan_file, note)) => {
             process.env(TEST_RUN_PLAN_ENV, plan_file);
             if !input.quiet {
@@ -112,6 +133,7 @@ fn start(mut process: Command) -> std::io::Result<ExitStatus> {
 }
 
 /// The human line of a run that found the facts of a test run.
+#[cfg(any(feature = "mutation", test))]
 pub fn human_line(test_run: &MutationTestRunFactsOutput) -> String {
     if let Some(reason) = &test_run.refused {
         let mut line = format!(

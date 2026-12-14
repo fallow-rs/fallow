@@ -170,6 +170,7 @@ The workspace follows the ownership boundaries in
 | `crates/security/` | Shared security matcher catalogue and candidate helpers. |
 | `crates/core/` | Internal detector backend used by `fallow-engine` for private detector phases. Product adapters use the workspace facade instead. |
 | `crates/mutation/` | Mutant site discovery and mutation-switching instrumentation used by the mutation engine. |
+| `crates/mutation-runner/` | Mutation test scheduling, the result cache, the JavaScript companion and the `fallow-mutation` Wire v1 extension. |
 | `crates/engine/` | Analysis sessions, discovery, parsing, graph construction, and typed analysis orchestration. |
 | `crates/report-protocol/` | Language-neutral report contract: the error envelope, gate outcomes, and exit codes. |
 | `crates/output/` | Shared output contracts, action builders, summaries, SARIF builders, and reusable formatter pieces. |

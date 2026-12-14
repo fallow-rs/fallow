@@ -30,13 +30,13 @@ const SKILL_CLI_REFERENCE_FILES = Object.freeze(
 );
 
 /**
- * The mutation runner companion files that `fallow-api` embeds, as paths
+ * The mutation runner companion files that `fallow-mutation-runner` embeds, as paths
  * relative to `tools/mutation-runner/src`. The generator copies each file to
- * `crates/api/src/mutation/companion/`, because a published crate cannot read
+ * `crates/mutation-runner/src/mutation/companion/`, because a published crate cannot read
  * a file outside its own directory.
  */
 export const MUTATION_COMPANION_SOURCE_ROOT = "tools/mutation-runner/src";
-export const MUTATION_COMPANION_TARGET_ROOT = "crates/api/src/mutation/companion";
+export const MUTATION_COMPANION_TARGET_ROOT = "crates/mutation-runner/src/mutation/companion";
 export const MUTATION_COMPANION_FILES = Object.freeze([
   "adapters/bun-test.mjs",
   "adapters/child-process.mjs",
@@ -194,7 +194,7 @@ export const contractSurfaces = Object.freeze([
   },
   {
     id: "mutation-runner-protocol",
-    owner: "crates/api/mutation-runner-protocol.json",
+    owner: "crates/mutation-runner/mutation-runner-protocol.json",
     generatedPaths: [`${MUTATION_COMPANION_SOURCE_ROOT}/generated-protocol.mjs`],
     checkCommand: "npm run generate:contracts:check",
     docs: [],

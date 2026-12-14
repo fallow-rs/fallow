@@ -34,9 +34,14 @@ fn audit_repo_ref_orchestration_routes_through_engine() {
 
     // The copy that drifted and caused #2699 lived on the CLI side, so the
     // same rule holds for the CLI entry point into the detection. Both routes
-    // resolve the base through the one audit resolver in fallow-api.
-    let resolver_path = "crates/api/src/audit_run/base_ref.rs";
+    // use the engine resolver that fallow-api exports.
+    let resolver_path = "crates/engine/src/programmatic/audit_base.rs";
     let resolver = read_source_without_line_comments(resolver_path).expect("read base resolver");
+    assert!(
+        read_source_without_line_comments("crates/api/src/audit_run/mod.rs")
+            .is_ok_and(|api| api.contains("pub use fallow_engine::programmatic::audit_base::")),
+        "the API must export the shared audit resolver"
+    );
     assert!(
         resolver.contains("repo_refs::auto_detect_audit_base_ref")
             && !resolver.contains("Command::new(\"git\")"),

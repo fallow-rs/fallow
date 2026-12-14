@@ -140,7 +140,7 @@ protocol and package parity.
   `--no-cache` run. The cache model tests in
   `crates/engine/tests/integration/cache_model` check this for the graph,
   extract and dupes caches over edit sequences. The tests in
-  `crates/api/src/mutation/cache_model` check it for the mutation result
+  `crates/mutation-runner/src/mutation/cache_model` check it for the mutation result
   cache: they run the real Vitest and `bun test` runners, trace the project
   files that each runner reads, and check that an edit of each traced file
   changes the result cache key. A new runner input needs a key part and a

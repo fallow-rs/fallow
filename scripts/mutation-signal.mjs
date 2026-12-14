@@ -143,7 +143,7 @@ const hasDependency = (pkg, name) =>
 
 /**
  * The runner that the `auto` selection of `fallow mutation` picks, in its
- * order (`crates/api/src/mutation/runner_select.rs`):
+ * order (`crates/mutation-runner/src/mutation/runner_select.rs`):
  *
  * 1. A `vitest` dependency.
  * 2. The test module that the most test files import (a tie goes to Vitest,

@@ -41,7 +41,8 @@ required-features = ["test-sidecar-key"]
 
 [features]
 # Keep the default feature sets identical in CLI and workspace builds.
-default = ["viz", "network", "coverage", "fallow-api/default", "fallow-engine/default"]
+mutation = ["dep:fallow-mutation", "fallow-api/mutation", "fallow-engine/mutation"]
+default = ["mutation", "viz", "network", "coverage", "fallow-api/default", "fallow-engine/default"]
 # Match the Tokio feature of fallow-mcp in default workspace builds.
 network = [
     "dep:ureq", "dep:rustls", "dep:http", "dep:httparse",
@@ -81,10 +82,10 @@ schema-emit = [
 fallow-api = { workspace = true, default-features = false }
 fallow-engine = { workspace = true, default-features = false }
 fallow-io = { workspace = true }
-fallow-mutation = { workspace = true }
+fallow-mutation = { workspace = true, optional = true }
 fallow-config = { workspace = true }
 fallow-output = { workspace = true }
-fallow-process = { workspace = true }
+fallow-process = { workspace = true, features = ["extension"] }
 fallow-security = { workspace = true }
 fallow-types = { workspace = true }
 fallow-v8-coverage = { version = "3.58.0", path = "../v8-coverage", optional = true }

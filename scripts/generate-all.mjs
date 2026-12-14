@@ -39,7 +39,7 @@ const AGENT_DOCS_TARGETS = ["npm/fallow/skills/fallow"];
 const AGENT_DOCS_SEED_RECORD_PATH = "scripts/agent-doc-curated-seeds.json";
 const TYPE_AWARE_MANIFEST_PATH = "crates/api/type-aware-protocol.json";
 const TYPE_AWARE_MODULE_PATH = "tools/type-aware-sidecar/src/generated-protocol.mjs";
-const MUTATION_RUNNER_MANIFEST_PATH = "crates/api/mutation-runner-protocol.json";
+const MUTATION_RUNNER_MANIFEST_PATH = "crates/mutation-runner/mutation-runner-protocol.json";
 const MUTATION_RUNNER_PROTOCOL_FILE = "generated-protocol.mjs";
 const EXTENSION_CODEGEN_PATH = "editors/vscode/scripts/codegen-contracts.mjs";
 
@@ -444,7 +444,7 @@ export const RUNNERS = MUTATION_RUNNER_PROTOCOL.runners;\n`,
 };
 
 /**
- * Copies the companion runtime files into `fallow-api`. The copy of the
+ * Copies the companion runtime files into `fallow-mutation-runner`. The copy of the
  * constants module comes from the staging root, so one generation run gives
  * the same text in both places.
  */

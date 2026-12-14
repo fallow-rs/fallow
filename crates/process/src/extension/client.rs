@@ -95,7 +95,21 @@ impl ExtensionClient {
         args: &[OsString],
         options: ClientOptions,
     ) -> Result<Self, ClientError> {
+        Self::spawn_with_search_path(extension, args, options, None)
+    }
+
+    /// Start a verified extension that needs an explicit search path for its
+    /// child tools. Discovery and the executable path never use this value.
+    pub fn spawn_with_search_path(
+        extension: &VerifiedExtension,
+        args: &[OsString],
+        options: ClientOptions,
+        search_path: Option<&std::ffi::OsStr>,
+    ) -> Result<Self, ClientError> {
         let mut command = extension.command(args).map_err(ClientError::Trust)?;
+        if let Some(path) = search_path {
+            command.env("PATH", path);
+        }
         command
             .current_dir(extension.root())
             .stdin(Stdio::piped())

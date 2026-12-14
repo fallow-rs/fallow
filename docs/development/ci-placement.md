@@ -122,14 +122,14 @@ seed range that runs them again. Add the sequence to `REGRESSIONS` in
 cause. The sweep does not gate a release.
 
 A second job runs the seed sweep of the mutation result cache model in
-`crates/api/src/mutation/cache_model`. Each of its steps runs the real Vitest
+`crates/mutation-runner/src/mutation/cache_model`. Each of its steps runs the real Vitest
 or `bun test` runner, so a step costs much more than an analysis run. Pull
 request CI runs its regression sequences, two fixed seeds, and the read-set
 tests in the `Test` job, which installs Node, Bun and the
 `tools/mutation-runner` packages. The scheduled job runs 100 new seeds a day.
 
 The same job runs the seed sweep of the reach selection differential in
-`crates/api/src/mutation/cache_model/reach_differential.rs`. Each seed
+`crates/mutation-runner/src/mutation/cache_model/reach_differential.rs`. Each seed
 generates a small Vitest project and one change of it (see `reach_gen.rs`).
 The test writes the reach record before the change. After the change, it
 compares a run with `--reach-selection on` with a full run: reach selection
@@ -143,7 +143,7 @@ known wrong drop is taken out. Run more seeds by hand:
 ```bash
 FALLOW_MUTATION_E2E_REQUIRED=1 FALLOW_MUTATION_REACH_MODEL_SEEDS=50 \
   FALLOW_MUTATION_REACH_MODEL_SEED_START=1000 \
-  cargo test -p fallow-api --lib mutation::cache_model::reach_differential::reach_seed_sweep -- --ignored --exact
+  cargo test -p fallow-mutation-runner --lib mutation::cache_model::reach_differential::reach_seed_sweep -- --ignored --exact
 ```
 
 The scheduled job also runs 100 new seeds of the reach selection differential a day.
@@ -211,7 +211,7 @@ pull requests or in a release.
 An oracle is a test that compares two results that must agree, for example a
 warm cache run and a `--no-cache` run. The cache model tests in
 `crates/engine/tests/integration/cache_model` are an oracle. The result
-cache model tests in `crates/api/src/mutation/cache_model`, the permutation
+cache model tests in `crates/mutation-runner/src/mutation/cache_model`, the permutation
 oracle in `crates/cli/tests/integration/permutation`, the platform oracle in
 `crates/cli/tests/integration/platform` and the surface differential in
 `crates/mcp/tests/integration/surface_differential` are others. Each

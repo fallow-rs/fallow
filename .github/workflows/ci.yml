@@ -160,7 +160,7 @@ jobs:
               - 'crates/graph/src/graph/types.rs'
               - 'crates/core/src/discover/walk.rs'
               - 'crates/api/src/type_aware/setup_store.rs'
-              - 'crates/api/src/runtime/mutation_workers.rs'
+              - 'crates/mutation-runner/src/runtime/mutation_workers.rs'
               - 'crates/cli/src/type_aware_setup/archive.rs'
               - 'crates/core/src/plugins/manifest_entries.rs'
               - 'crates/core/src/plugins/mod.rs'
@@ -211,7 +211,7 @@ jobs:
               - 'crates/engine/src/write_guard.rs'
               - 'crates/graph/src/missed_probes.rs'
               - 'crates/graph/src/read_trace.rs'
-              - 'crates/api/src/mutation/run_dir.rs'
+              - 'crates/mutation-runner/src/mutation/run_dir.rs'
               - 'crates/engine/tests/integration/cache_model/read_set.rs'
               - 'crates/engine/Cargo.toml'
               - 'crates/engine/src/health/scoring.rs'
@@ -277,8 +277,8 @@ jobs:
               - 'crates/config/**'
               - 'crates/types/**'
               - 'crates/io/**'
-              - 'crates/api/src/mutation/companion_temp.rs'
-              - 'crates/api/src/mutation/discovery.rs'
+              - 'crates/mutation-runner/src/mutation/companion_temp.rs'
+              - 'crates/mutation-runner/src/mutation/discovery.rs'
               - 'crates/api/src/similar_code/cache.rs'
               - 'crates/api/src/similar_code/transport.rs'
               - 'crates/api/src/type_aware/client/mod.rs'
@@ -413,7 +413,7 @@ jobs:
             # runtime floors. The floors live in the protocol file.
             mutation-runner:
               - 'tools/mutation-runner/**'
-              - 'crates/api/mutation-runner-protocol.json'
+              - 'crates/mutation-runner/mutation-runner-protocol.json'
               - 'scripts/check-temp-leaks.mjs'
               - '.github/workflows/ci.yml'
               - 'scripts/workflow-policy.test.mjs'
@@ -627,7 +627,7 @@ jobs:
       - name: Install type-aware sidecar dependencies
         run: npm ci --prefix tools/type-aware-sidecar --no-audit --no-fund --ignore-scripts
 
-      # The end-to-end mutation tests in fallow-api run the companion against
+      # The end-to-end mutation tests in fallow-mutation-runner run the companion against
       # Vitest from this install, and the bun-test runner against Bun.
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
@@ -904,7 +904,7 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
       - name: Clippy platform-specific paths
-        run: cargo clippy -p fallow-cli -p fallow-core -p fallow-engine -p fallow-lsp -p fallow-mcp -p fallow-graph -p fallow-api -p fallow-multicall -p fallow-config -p fallow-process -p fallow-types -p fallow-io --all-targets -- -D warnings
+        run: cargo clippy -p fallow-cli -p fallow-core -p fallow-engine -p fallow-lsp -p fallow-mcp -p fallow-graph -p fallow-api -p fallow-multicall -p fallow-mutation-runner -p fallow-config -p fallow-process -p fallow-types -p fallow-io --all-targets -- -D warnings
 
   # The drift harness runs in its own Windows job, in parallel with the job
   # above. It has the same trigger, so a change that the job above tests also
@@ -1175,7 +1175,7 @@ jobs:
 
   # The JS Lint job runs the companion tests on the current Node.js 26 and
   # without Bun. This job runs them on the lowest Node.js and Bun versions
-  # that crates/api/mutation-runner-protocol.json declares, so that a range
+  # that crates/mutation-runner/mutation-runner-protocol.json declares, so that a range
   # floor that no longer works fails here.
   mutation-runner-floor:
     name: Mutation runner floor versions
@@ -1192,7 +1192,7 @@ jobs:
       - name: Read the runtime floors
         id: floor
         run: |
-          protocol=crates/api/mutation-runner-protocol.json
+          protocol=crates/mutation-runner/mutation-runner-protocol.json
           floor() { jq -er --arg name "$1" '.runners[] | select(.name == $name) | .min_version' "$protocol"; }
           node=$(floor node-test)
           bun=$(floor bun-test)

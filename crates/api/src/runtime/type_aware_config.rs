@@ -20,11 +20,7 @@ use crate::{
     analysis_context::ProgrammaticAnalysisContext, run::ResolvedRun,
 };
 
-/// Error code of the typed runners when the environment or the project config
-/// turns on type-aware analysis that the caller did not request through
-/// [`crate::TypeAwareOptions`]. Callers that can run the `fallow` CLI instead,
-/// such as the MCP tools, fall back on it.
-pub const TYPE_AWARE_CONFIG_UNSUPPORTED: &str = "FALLOW_TYPE_AWARE_CONFIG_UNSUPPORTED";
+pub use fallow_engine::programmatic::run::TYPE_AWARE_CONFIG_UNSUPPORTED;
 
 const TYPE_AWARE_ENV: &str = EnvVar::TypeAware.name();
 

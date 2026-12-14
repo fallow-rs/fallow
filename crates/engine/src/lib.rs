@@ -95,10 +95,12 @@ pub mod list_inventory;
 pub mod module_graph;
 /// The static half of mutation testing: mutant selection, test mapping,
 /// pruning and ranking.
+#[cfg(feature = "mutation")]
 pub mod mutation;
 pub mod package_baselines;
 pub mod plugins;
 pub mod post_edit;
+pub mod programmatic;
 pub mod project_analysis;
 pub mod project_config;
 mod public_api;
@@ -109,6 +111,7 @@ pub mod resolved_run;
 mod result_scope;
 mod results;
 mod run_beside;
+mod runner_entry;
 pub mod saved_file;
 pub mod search_visibility;
 mod security;

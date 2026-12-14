@@ -156,7 +156,7 @@ fn support_entry(graph: &ModuleGraph, entry: &EntryPoint) -> Option<FileId> {
         return None;
     }
     let name = entry.path.file_name()?.to_str()?.to_ascii_lowercase();
-    if crate::mutation::has_test_file_marker(&name) {
+    if crate::runner_entry::has_test_file_marker(&name) {
         return None;
     }
     let module = graph

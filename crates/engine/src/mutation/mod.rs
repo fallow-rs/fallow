@@ -29,7 +29,6 @@ mod plan;
 mod probes;
 mod reach;
 mod revert_sinks;
-mod runner_entry;
 mod sampling;
 mod skipped_tests;
 #[cfg(test)]
@@ -53,7 +52,6 @@ pub use fallow_mutation::{
 pub use fallow_output::DiffIndex;
 pub use layout::{export_containing, instrument_source, is_component_file};
 pub use probes::{PlanProbes, ProbedFile, outline_source};
-pub(crate) use runner_entry::{has_test_file_marker, runner_runs_test_entry};
 pub use skipped_tests::{SkipKind, SkippedTest};
 
 use crate::EngineError;
@@ -888,27 +886,3 @@ fn config_file_globs(patterns: &[String]) -> globset::GlobSet {
         .build()
         .unwrap_or_else(|_| globset::GlobSet::empty())
 }
-
-/// Import sources of database clients, ORMs and query builders. A subpath
-/// such as `drizzle-orm/libsql` matches its package.
-pub(crate) const DATABASE_PACKAGES: [&str; 19] = [
-    "@libsql/client",
-    "@neondatabase/serverless",
-    "@planetscale/database",
-    "@prisma/client",
-    "@vercel/postgres",
-    "better-sqlite3",
-    "drizzle-orm",
-    "knex",
-    "kysely",
-    "libsql",
-    "mongodb",
-    "mongoose",
-    "mysql",
-    "mysql2",
-    "pg",
-    "postgres",
-    "sequelize",
-    "sqlite3",
-    "typeorm",
-];

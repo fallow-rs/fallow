@@ -71,7 +71,7 @@ test("a test pin covers the floor of the vitest range", () => {
       `${floor.major}.${floor.minor}.x (pins: ${testedPins.map((pin) => pin.version).join(", ")}). ` +
       `Pin vitest ${floor.major}.${floor.minor}.x: ` +
       `${pinHint(`vitest${floor.major}${floor.minor}`, `${floor.major}.${floor.minor}.<patch>`)}. ` +
-      `Or raise min_version in crates/api/mutation-runner-protocol.json to a tested minor.`,
+      `Or raise min_version in crates/mutation-runner/mutation-runner-protocol.json to a tested minor.`,
   );
 });
 

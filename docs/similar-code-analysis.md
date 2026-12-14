@@ -326,7 +326,7 @@ Ownership is split as follows:
   vector persistence, and local transport.
 - `crates/api/src/runtime/similar_code.rs` owns orchestration, scope, inspect
   enrichment, and verdict joining.
-- `crates/api/src/runtime/similar_code_runtime.rs` owns the runtime check of
+- `crates/mutation-runner/src/runtime/similar_code_runtime.rs` owns the runtime check of
   equivalence claims.
 - `crates/output/src/similar_code.rs` owns independent public envelopes.
 - `tools/similar-code-sidecar/` owns model setup and Candle inference.

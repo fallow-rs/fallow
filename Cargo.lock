@@ -1128,14 +1128,13 @@ dependencies = [
  "fallow-config",
  "fallow-engine",
  "fallow-io",
- "fallow-mutation",
+ "fallow-mutation-runner",
  "fallow-output",
  "fallow-process",
  "fallow-types",
  "flate2",
  "globset",
  "jsonschema",
- "libc",
  "ml-dsa",
  "rayon",
  "rustc-hash",
@@ -1530,6 +1529,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "fallow-mutation-runner"
+version = "3.58.0"
+dependencies = [
+ "dunce",
+ "fallow-config",
+ "fallow-engine",
+ "fallow-io",
+ "fallow-mutation",
+ "fallow-output",
+ "fallow-process",
+ "fallow-types",
+ "libc",
+ "rustc-hash",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "xxhash-rust",
+]
+
+[[package]]
 name = "fallow-node"
 version = "3.58.0"
 dependencies = [
@@ -1564,6 +1584,7 @@ dependencies = [
 name = "fallow-process"
 version = "3.58.0"
 dependencies = [
+ "ed25519-dalek",
  "libc",
  "rustc-hash",
  "serde",

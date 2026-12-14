@@ -40,6 +40,7 @@ fn zero_config_is_ready_with_stable_order() {
 }
 
 #[test]
+#[cfg(feature = "mutation")]
 fn mutation_runner_check_reads_the_vitest_of_a_listed_toolchain() {
     let root = tempfile::tempdir().expect("temp root");
     let toolchain = root.path().join("node_modules/toolchain");

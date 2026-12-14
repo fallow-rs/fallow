@@ -9,7 +9,9 @@ use serde::Serialize;
 /// signal and drops redundant ones. The other operators of [`Operator::ALL`]
 /// are opt-in: they make more mutants, many of them equivalent or killed by
 /// any test, so they run only when a run names them.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, serde::Deserialize,
+)]
 #[serde(rename_all = "kebab-case")]
 pub enum Operator {
     /// `+` and `-` swap, `*` and `/` swap, `%` becomes `*`. The compound

@@ -60,7 +60,7 @@ const NAME_OWNERS: &[NameOwner] = &[
         why: "the source of the cache directory names the variable of the snapshot value",
     },
     NameOwner {
-        path: "crates/api/src/run.rs",
+        path: "crates/engine/src/programmatic/run.rs",
         names: 1,
         why: "the error of an invalid type-aware variable names it",
     },
@@ -110,7 +110,7 @@ const NAME_OWNERS: &[NameOwner] = &[
         why: "the topic name of a tool guide",
     },
     NameOwner {
-        path: "crates/api/src/audit_run/base_ref.rs",
+        path: "crates/engine/src/programmatic/audit_base.rs",
         names: 1,
         why: "the audit base of the callers without a resolved run",
     },
