@@ -29,7 +29,7 @@ use crate::graph::ModuleGraph;
 use crate::plugins::is_export_ignored;
 use crate::resolve::ResolvedModule;
 use crate::results::{DuplicateExportAlias, DuplicateExportAliasLocation};
-use crate::suppress::{IssueKind, SuppressionContext};
+use crate::suppress::{Rule, SuppressionContext};
 
 use super::unused_exports::ignore_matchers_for_module;
 use super::{LineOffsetsMap, byte_offset_to_line_col};
@@ -88,7 +88,7 @@ pub(super) fn find_duplicate_export_aliases(
         if !is_candidate_module(graph, module) {
             continue;
         }
-        if suppressions.is_file_suppressed(module.file_id, IssueKind::DuplicateExportAlias) {
+        if suppressions.is_file_suppressed(module.file_id, Rule::DuplicateExportAlias) {
             continue;
         }
         let matching_ignore = ignore_matchers_for_module(
@@ -284,7 +284,7 @@ fn is_any_line_suppressed(
     let lines: FxHashSet<u32> = locations.iter().map(|location| location.line).collect();
     let mut suppressed = false;
     for line in lines {
-        suppressed |= suppressions.is_suppressed(file_id, line, IssueKind::DuplicateExportAlias);
+        suppressed |= suppressions.is_suppressed(file_id, line, Rule::DuplicateExportAlias);
     }
     suppressed
 }

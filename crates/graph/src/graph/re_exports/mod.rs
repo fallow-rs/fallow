@@ -84,7 +84,7 @@ pub struct GraphReExportCycle {
     pub files: Vec<PathBuf>,
     /// Parallel array to `files`: the FileId for each member. Kept alongside
     /// the paths so the core-layer detector can call
-    /// `suppressions.is_file_suppressed(id, IssueKind::ReExportCycle)`
+    /// `suppressions.is_file_suppressed(id, Rule::ReExportCycle)`
     /// without an extra path-to-FileId lookup.
     pub file_ids: Vec<FileId>,
     /// `true` for single-file self-re-exports (`export * from './'`), `false`

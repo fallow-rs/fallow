@@ -10,7 +10,7 @@ use crate::extract::{MemberInfo, MemberKind, ModuleInfo};
 use crate::graph::{AmbiguityParticipants, ModuleGraph};
 use crate::resolve::ResolvedModule;
 use crate::results::UnusedMember;
-use crate::suppress::{IssueKind, SuppressionContext};
+use crate::suppress::{Rule, SuppressionContext};
 use fallow_types::extract::{
     PlaywrightConditionalFixtureDefinitionFact, PlaywrightFixtureAliasFact,
     PlaywrightFixtureDefinitionFact, PlaywrightFixtureTypeFact, PlaywrightFixtureUseFact,
@@ -1627,12 +1627,12 @@ fn build_unsuppressed_unused_member(
     let (line, col) = byte_offset_to_line_col(line_offsets_by_file, file_id, member.span.start);
     let issue_kind = match member.kind {
         MemberKind::ClassMethod | MemberKind::ClassProperty if member.is_protected => {
-            IssueKind::UnusedProtectedClassMember
+            Rule::UnusedProtectedClassMember
         }
-        MemberKind::EnumMember => IssueKind::UnusedEnumMember,
-        MemberKind::ClassMethod | MemberKind::ClassProperty => IssueKind::UnusedClassMember,
-        MemberKind::StoreMember => IssueKind::UnusedStoreMember,
-        MemberKind::NamespaceMember => IssueKind::UnusedNamespaceMember,
+        MemberKind::EnumMember => Rule::UnusedEnumMember,
+        MemberKind::ClassMethod | MemberKind::ClassProperty => Rule::UnusedClassMember,
+        MemberKind::StoreMember => Rule::UnusedStoreMember,
+        MemberKind::NamespaceMember => Rule::UnusedNamespaceMember,
     };
     let build = || UnusedMember {
         path: path.to_path_buf(),
@@ -1642,7 +1642,7 @@ fn build_unsuppressed_unused_member(
         line,
         col,
     };
-    let suppressed = if issue_kind == IssueKind::UnusedClassMember && class_member_rule_active {
+    let suppressed = if issue_kind == Rule::UnusedClassMember && class_member_rule_active {
         suppressions.suppress_refinable_candidate(file_id, line, issue_kind, None, || {
             crate::results::SuppressedSemanticCandidate::ClassMember(build())
         })

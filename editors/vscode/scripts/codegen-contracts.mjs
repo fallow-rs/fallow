@@ -76,7 +76,7 @@ const ISSUE_TYPES_BANNER = `/**
  * Generated from \`fallow schema\` by
  * \`editors/vscode/scripts/codegen-contracts.mjs\`.
  *
- * The schema rows are derived from Rust's \`IssueKindMeta\` registry. Update
+ * The schema rows are derived from Rust's \`RuleDescriptor\` registry. Update
  * \`crates/types/src/issue_meta.rs\`, then run
  * \`pnpm --dir editors/vscode run codegen:contracts\`.
  */
@@ -422,10 +422,10 @@ function publicDiagnosticCategories(diagnosticCategories) {
 
 function assertIssueRegistryHasRows(issueTypeDefaults, diagnosticCategories) {
   if (Object.keys(issueTypeDefaults).length === 0) {
-    throw new Error("No IssueKindMeta-derived config keys found in fallow schema");
+    throw new Error("No RuleDescriptor-derived config keys found in fallow schema");
   }
   if (diagnosticCategories.length === 0) {
-    throw new Error("No IssueKindMeta-derived LSP diagnostic categories found in fallow schema");
+    throw new Error("No RuleDescriptor-derived LSP diagnostic categories found in fallow schema");
   }
 }
 

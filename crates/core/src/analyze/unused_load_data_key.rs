@@ -37,7 +37,7 @@ use fallow_types::extract::ModuleInfo;
 use crate::discover::FileId;
 use crate::graph::{ModuleGraph, ModuleNode};
 use crate::results::UnusedLoadDataKey;
-use crate::suppress::{IssueKind, SuppressionContext};
+use crate::suppress::{Rule, SuppressionContext};
 
 use super::{LineOffsetsMap, byte_offset_to_line_col};
 
@@ -443,10 +443,10 @@ fn append_unused_keys_for_producer(
             byte_offset_to_line_col(input.line_offsets_by_file, input.file_id, key.span_start);
         if input
             .suppressions
-            .is_suppressed(input.file_id, line, IssueKind::UnusedLoadDataKey)
+            .is_suppressed(input.file_id, line, Rule::UnusedLoadDataKey)
             || input
                 .suppressions
-                .is_file_suppressed(input.file_id, IssueKind::UnusedLoadDataKey)
+                .is_file_suppressed(input.file_id, Rule::UnusedLoadDataKey)
         {
             continue;
         }

@@ -10,36 +10,24 @@ fn severity_for_kind_maps_configured_fields_and_default() {
         ..RulesConfig::default()
     };
 
+    assert_eq!(rules.severity_for_kind(Rule::UnusedExport), Severity::Warn);
+    assert_eq!(rules.severity_for_kind(Rule::UnusedType), Severity::Off);
     assert_eq!(
-        rules.severity_for_kind(IssueKind::UnusedExport),
+        rules.severity_for_kind(Rule::UnresolvedImport),
         Severity::Warn
     );
     assert_eq!(
-        rules.severity_for_kind(IssueKind::UnusedType),
+        rules.severity_for_kind(Rule::BoundaryViolation),
         Severity::Off
     );
+    assert_eq!(rules.severity_for_kind(Rule::UnusedFile), Severity::Error);
     assert_eq!(
-        rules.severity_for_kind(IssueKind::UnresolvedImport),
-        Severity::Warn
-    );
-    assert_eq!(
-        rules.severity_for_kind(IssueKind::BoundaryViolation),
+        rules.severity_for_kind(Rule::PrivateTypeLeak),
         Severity::Off
     );
+    assert_eq!(rules.severity_for_kind(Rule::Complexity), Severity::Error);
     assert_eq!(
-        rules.severity_for_kind(IssueKind::UnusedFile),
-        Severity::Error
-    );
-    assert_eq!(
-        rules.severity_for_kind(IssueKind::PrivateTypeLeak),
-        Severity::Off
-    );
-    assert_eq!(
-        rules.severity_for_kind(IssueKind::Complexity),
-        Severity::Error
-    );
-    assert_eq!(
-        rules.severity_for_kind(IssueKind::CodeDuplication),
+        rules.severity_for_kind(Rule::CodeDuplication),
         Severity::Error
     );
 }
@@ -462,11 +450,11 @@ fn diff_risk_rules_default_and_parse_from_kebab_keys() {
     assert_eq!(merged.added_dependency, Severity::Warn);
     assert_eq!(merged.added_suppression, Severity::Warn);
     assert_eq!(
-        merged.severity_for_kind(IssueKind::WeakenedTests),
+        merged.severity_for_kind(Rule::WeakenedTests),
         Severity::Error
     );
     assert_eq!(
-        merged.severity_for_kind(IssueKind::AddedDependency),
+        merged.severity_for_kind(Rule::AddedDependency),
         Severity::Warn
     );
 }
@@ -838,8 +826,8 @@ fn cap_semantic_refinable_lowers_partial_overrides() {
 /// symbol-use query does not cover them.
 #[test]
 fn private_type_leaks_are_refinable_but_not_symbol_use() {
-    assert!(SEMANTIC_REFINABLE_KINDS.contains(&IssueKind::PrivateTypeLeak));
-    assert!(!SYMBOL_USE_REFINABLE_KINDS.contains(&IssueKind::PrivateTypeLeak));
+    assert!(SEMANTIC_REFINABLE_KINDS.contains(&Rule::PrivateTypeLeak));
+    assert!(!SYMBOL_USE_REFINABLE_KINDS.contains(&Rule::PrivateTypeLeak));
     for kind in SYMBOL_USE_REFINABLE_KINDS {
         assert!(SEMANTIC_REFINABLE_KINDS.contains(&kind), "{kind:?}");
     }

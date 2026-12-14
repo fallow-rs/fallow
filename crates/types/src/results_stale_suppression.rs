@@ -21,7 +21,7 @@ pub enum SuppressionOrigin {
         /// `is_file_level` is `false`). Omitted from the wire when `false`.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         is_range: bool,
-        /// Whether `issue_kind` parses to a known `IssueKind`. False when the
+        /// Whether `issue_kind` parses to a known `Rule`. False when the
         /// token is a typo or refers to a kind that was renamed or removed in
         /// a newer fallow release. JSON consumers (CI annotations, MCP agents,
         /// VS Code) branch on this to choose the right next-step text.

@@ -896,13 +896,13 @@ fn retain_paths_with_empty_files_clears_cache() {
 
 #[test]
 fn module_to_cached_roundtrip_suppressions_with_kinds() {
-    use crate::suppress::{IssueKind, Suppression};
+    use crate::suppress::{Rule, Suppression};
 
     let module = ModuleInfo {
         suppressions: vec![
             Suppression::all(0, 1),
-            Suppression::issue(5, 4, IssueKind::UnusedExport),
-            Suppression::issue(10, 9, IssueKind::UnusedFile),
+            Suppression::issue(5, 4, Rule::UnusedExport),
+            Suppression::issue(10, 9, Rule::UnusedFile),
             Suppression::policy_rule(12, 11, "team-policy", "no-child-process"),
         ],
         ..ModuleInfo::empty(FileId(0))
@@ -917,12 +917,12 @@ fn module_to_cached_roundtrip_suppressions_with_kinds() {
     assert_eq!(restored.suppressions[1].line, 5);
     assert_eq!(
         restored.suppressions[1].issue_kind_target(),
-        Some(IssueKind::UnusedExport)
+        Some(Rule::UnusedExport)
     );
     assert_eq!(restored.suppressions[2].line, 10);
     assert_eq!(
         restored.suppressions[2].issue_kind_target(),
-        Some(IssueKind::UnusedFile)
+        Some(Rule::UnusedFile)
     );
     assert_eq!(restored.suppressions[3].line, 12);
     let policy = restored.suppressions[3]

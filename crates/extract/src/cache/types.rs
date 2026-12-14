@@ -12,12 +12,12 @@ use crate::MemberKind;
 /// extraction semantics change, and give the reason in the commit message and
 /// the CHANGELOG. A stale version serves old extraction results from a warm
 /// cache. The `assert_cached_type_size!` guards below catch shape changes.
-pub(super) const CACHE_VERSION: u32 = 549;
+pub(super) const CACHE_VERSION: u32 = 550;
 
 /// Duplication token cache version. Bump it when duplicate tokenization,
 /// normalization, or the on-disk token cache schema changes, and give the
 /// reason in the commit message and the CHANGELOG.
-pub const DUPES_CACHE_VERSION: u32 = 35;
+pub const DUPES_CACHE_VERSION: u32 = 36;
 
 /// Default maximum cache size (256 MB). Overridable per-project via
 /// `cache.maxSizeMb` in the config file or `FALLOW_CACHE_MAX_SIZE` env var.
@@ -244,7 +244,7 @@ pub struct CachedSuppression<S = String> {
     pub(crate) line: u32,
     /// 1-based line where the comment itself appears.
     pub(crate) comment_line: u32,
-    /// 0 = suppress all, otherwise `IssueKind` discriminant.
+    /// 0 = suppress all, otherwise one-based `Rule` cache index.
     pub(crate) kind: u8,
     /// Rule-pack name for scoped policy suppressions. Empty for all other
     /// suppression targets.

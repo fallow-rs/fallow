@@ -7,7 +7,7 @@ use crate::graph::{
     EdgeSymbols, EffectiveExportBinding, EffectiveExportResolution, ExportNamespace,
     ImportedNameRef, ModuleGraph, ModuleNode,
 };
-use crate::suppress::{IssueKind, SuppressionContext};
+use crate::suppress::{Rule, SuppressionContext};
 use fallow_types::results::{BoundaryViolation, BoundaryViolationReason};
 
 use super::{LineOffsetsMap, byte_offset_to_line_col};
@@ -140,7 +140,7 @@ fn collect_node_boundary_violations(
     }
     if ctx
         .suppressions
-        .is_file_suppressed(node.file_id, IssueKind::BoundaryViolation)
+        .is_file_suppressed(node.file_id, Rule::BoundaryViolation)
     {
         return;
     }
@@ -457,7 +457,7 @@ fn push_boundary_violation(
     });
     if ctx
         .suppressions
-        .is_suppressed(node.file_id, line, IssueKind::BoundaryViolation)
+        .is_suppressed(node.file_id, line, Rule::BoundaryViolation)
     {
         return;
     }
@@ -923,7 +923,7 @@ mod tests {
             &[(0, 1, false)],
         );
 
-        let supps = vec![Suppression::issue(0, 1, IssueKind::BoundaryViolation)];
+        let supps = vec![Suppression::issue(0, 1, Rule::BoundaryViolation)];
         let mut supp_map = FxHashMap::default();
         supp_map.insert(FileId(0), supps.as_slice());
         let suppressions = SuppressionContext::from_map(supp_map);

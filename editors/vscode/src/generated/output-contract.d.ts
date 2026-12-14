@@ -1905,7 +1905,7 @@ is_file_level: boolean
  */
 is_range?: boolean
 /**
- * Whether `issue_kind` parses to a known `IssueKind`. False when the
+ * Whether `issue_kind` parses to a known `Rule`. False when the
  * token is a typo or refers to a kind that was renamed or removed in
  * a newer fallow release. JSON consumers (CI annotations, MCP agents,
  * VS Code) branch on this to choose the right next-step text.
@@ -6182,8 +6182,7 @@ reachability_caveats?: ReachabilityCaveat[]
  * Wire-shape envelope for an [`UnusedDependency`] finding consumed under
  * the `unused_optional_dependencies` key. Same bare struct as
  * [`UnusedDependencyFinding`]; the fix description points at
- * `optionalDependencies`. Reuses the `unused-dependency` suppress
- * `IssueKind` because there is no dedicated variant for optional deps.
+ * `optionalDependencies`. Reuses the `unused-dependency` suppression.
  */
 export interface UnusedOptionalDependencyFindingDetails {
 /**
@@ -14264,14 +14263,14 @@ head: number
  * into a first-class, severity-aware, suppressible finding surfaced in
  * `fallow audit`. The styling domain's OWN finding type (not borrowed into the
  * dead-code `AnalysisResults`, and not glued in the CLI). `code` is the kebab
- * IssueKind code (e.g. `css-token-drift`), so severity / inline suppression /
+ * Rule code (e.g. `css-token-drift`), so severity / inline suppression /
  * SARIF / MCP all resolve via the shared `issue_meta` contract through
- * `IssueKind::parse(code)`. One `Vec<StylingFinding>` carries every styling
+ * `Rule::parse(code)`. One `Vec<StylingFinding>` carries every styling
  * family; the `code` discriminates.
  */
 export interface StylingFindingDetails {
 /**
- * The kebab IssueKind code, e.g. `css-token-drift`.
+ * The kebab Rule code, e.g. `css-token-drift`.
  */
 code: string
 /**
@@ -27492,8 +27491,7 @@ reachability_caveats?: ReachabilityCaveat[]
  * Wire-shape envelope for an [`UnusedDependency`] finding consumed under
  * the `unused_optional_dependencies` key. Same bare struct as
  * [`UnusedDependencyFinding`]; the fix description points at
- * `optionalDependencies`. Reuses the `unused-dependency` suppress
- * `IssueKind` because there is no dedicated variant for optional deps.
+ * `optionalDependencies`. Reuses the `unused-dependency` suppression.
  */
 export interface UnusedOptionalDependencyFinding {
 /**
@@ -29632,14 +29630,14 @@ effective_severity?: (EffectiveSeverity | null)
  * into a first-class, severity-aware, suppressible finding surfaced in
  * `fallow audit`. The styling domain's OWN finding type (not borrowed into the
  * dead-code `AnalysisResults`, and not glued in the CLI). `code` is the kebab
- * IssueKind code (e.g. `css-token-drift`), so severity / inline suppression /
+ * Rule code (e.g. `css-token-drift`), so severity / inline suppression /
  * SARIF / MCP all resolve via the shared `issue_meta` contract through
- * `IssueKind::parse(code)`. One `Vec<StylingFinding>` carries every styling
+ * `Rule::parse(code)`. One `Vec<StylingFinding>` carries every styling
  * family; the `code` discriminates.
  */
 export interface StylingFinding {
 /**
- * The kebab IssueKind code, e.g. `css-token-drift`.
+ * The kebab Rule code, e.g. `css-token-drift`.
  */
 code: string
 /**

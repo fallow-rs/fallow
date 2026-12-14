@@ -12,7 +12,7 @@ use super::{
     matches_virtual_prefix, relative_module_path,
 };
 use crate::plugins::CheckedAliasPrefix;
-use crate::suppress::{IssueKind, SuppressionContext};
+use crate::suppress::{Rule, SuppressionContext};
 
 /// Plumbing for the per-spec skip checks in `find_unresolved_imports`.
 pub(super) struct UnresolvedImportFilters<'a> {
@@ -134,6 +134,5 @@ pub(super) fn unresolved_import_suppressed(
 
     let first = statement_line.min(anchor_line);
     let last = statement_line.max(anchor_line);
-    (first..=last)
-        .any(|line| suppressions.is_suppressed(file_id, line, IssueKind::UnresolvedImport))
+    (first..=last).any(|line| suppressions.is_suppressed(file_id, line, Rule::UnresolvedImport))
 }

@@ -33,7 +33,7 @@ use fallow_config::{ResolvedConfig, WorkspaceInfo};
 use crate::discover::FileId;
 use crate::graph::ModuleGraph;
 use crate::results::RouteCollision;
-use crate::suppress::{IssueKind, SuppressionContext};
+use crate::suppress::{Rule, SuppressionContext};
 
 use super::route_tree::{classify_route_file, collect_pkg_roots};
 
@@ -105,7 +105,7 @@ fn append_route_collision_bucket(
     // Path-sort for stable `conflicting_paths` / fingerprints (ADR-004).
     files.sort_by(|a, b| a.1.cmp(b.1));
     for &(file_id, path) in &files {
-        if suppressions.is_file_suppressed(file_id, IssueKind::RouteCollision) {
+        if suppressions.is_file_suppressed(file_id, Rule::RouteCollision) {
             continue;
         }
         let conflicting_paths: Vec<PathBuf> = files

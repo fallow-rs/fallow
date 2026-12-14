@@ -1576,13 +1576,13 @@ fn summary_has_no_em_dashes() {
 }
 
 // ---------------------------------------------------------------------------
-// Per-IssueKind drift guard (advisor plan 027 Phase A)
+// Per-Rule drift guard (advisor plan 027 Phase A)
 //
 // The bundled action's shell drift guard (`action/tests/issuekind-drift-guard.sh`,
 // `assert_issuekind_summary_coverage`) asserts that every counted dead-code
-// IssueKind's serialized `result_key` reaches the GitHub summary + annotation
+// Rule's serialized `result_key` reaches the GitHub summary + annotation
 // surfaces. Those surfaces render natively since v3.4.2, but no Rust test held
-// the same line: a new `counts_in_total` IssueKind could land in
+// the same line: a new `counts_in_total` Rule could land in
 // `ISSUE_RESULT_META` and silently miss `render_summary` / `render_annotations`.
 // These tests iterate the registry (the `counts_in_total == true` rows the shell
 // guard gates) and assert each kind renders in BOTH github-summary and
@@ -1596,10 +1596,10 @@ fn counted_dead_code_metas() -> impl Iterator<Item = &'static IssueResultMeta> {
     ISSUE_RESULT_META.iter().filter(|meta| meta.counts_in_total)
 }
 
-/// Number of counted dead-code IssueKinds the GitHub surfaces must carry. This
+/// Number of counted dead-code rules the GitHub surfaces must carry. This
 /// mirrors the shell drift guard's gated set size (verified equal by running
 /// `action/tests/issuekind-drift-guard.sh`); bump it in lockstep when a counted
-/// IssueKind lands so the Rust guard and the shell guard keep agreeing.
+/// Rule lands so the Rust guard and the shell guard keep agreeing.
 const COUNTED_DEAD_CODE_KINDS: usize = 59;
 
 /// Sentinel path embedded per kind so an annotation for that kind is uniquely
@@ -1676,7 +1676,7 @@ fn every_dead_code_kind_envelope() -> Value {
 
 /// Trip-wire that keeps the two coverage tests honest: the fixture must carry
 /// one finding array per counted `result_key`, no more, no fewer. A new counted
-/// IssueKind that is not added here fails this before the coverage tests even
+/// Rule that is not added here fails this before the coverage tests even
 /// run, and the count pins agreement with the shell guard's gated set.
 #[test]
 fn fixture_tracks_the_counted_registry_exactly() {
@@ -1701,7 +1701,7 @@ fn fixture_tracks_the_counted_registry_exactly() {
     );
 }
 
-/// Every counted dead-code IssueKind must surface a category row in
+/// Every counted dead-code Rule must surface a category row in
 /// github-summary. The frozen legacy `summary-check.jq` has no such guard.
 #[test]
 fn summary_covers_every_counted_dead_code_kind() {
@@ -1711,14 +1711,14 @@ fn summary_covers_every_counted_dead_code_kind() {
         let marker = format!("[{}](", meta.summary_label);
         assert!(
             rendered.contains(&marker),
-            "github-summary omits the dead-code category row for `{}` (label {:?}): a counted IssueKind is not wired into render_summary",
+            "github-summary omits the dead-code category row for `{}` (label {:?}): a counted Rule is not wired into render_summary",
             meta.result_key,
             meta.summary_label,
         );
     }
 }
 
-/// Every counted dead-code IssueKind must surface an annotation in
+/// Every counted dead-code Rule must surface an annotation in
 /// github-annotations. The frozen legacy `annotations-check.jq` has no such
 /// guard.
 #[test]
@@ -1729,7 +1729,7 @@ fn annotations_cover_every_counted_dead_code_kind() {
         let marker = kind_sentinel(meta.result_key);
         assert!(
             rendered.contains(&marker),
-            "github-annotations omits an annotation for `{}`: a counted IssueKind is not wired into render_annotations",
+            "github-annotations omits an annotation for `{}`: a counted Rule is not wired into render_annotations",
             meta.result_key,
         );
     }

@@ -7,7 +7,7 @@ use crate::graph::{
 };
 use crate::resolve::{ResolvedImport, ResolvedModule};
 use crate::results::{AbsentComponentProp, ComponentPropCallSite};
-use crate::suppress::IssueKind;
+use crate::suppress::Rule;
 use fallow_types::extract::{
     ComponentFramework, ComponentPropDeclaration, ComponentReference, ExportName, ImportedName,
     ModuleInfo, angular_template_member_names,
@@ -777,7 +777,7 @@ pub(super) fn populate(input: &mut super::FrameworkSpecificFindingsInput<'_>) {
     .map(crate::results::AbsentComponentPropFinding::with_actions)
     .collect();
     input.results.absent_component_props =
-        super::retain_unsuppressed(input, findings, IssueKind::AbsentComponentProp, |finding| {
+        super::retain_unsuppressed(input, findings, Rule::AbsentComponentProp, |finding| {
             Some((finding.prop.path.as_path(), finding.prop.line))
         });
 }

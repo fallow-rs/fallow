@@ -1,7 +1,7 @@
 /**
  * Tree-view category keys. The mapping groups output arrays under the
  * category names the existing tree view expects, while labels are read from
- * the generated IssueKindMeta registry surface.
+ * the generated RuleDescriptor registry surface.
  */
 
 import { DIAGNOSTIC_CATEGORIES } from "./generated/issue-types.js";

@@ -263,7 +263,7 @@ pub mod editor_security {
 
 /// Inline-suppression contracts re-exported for editor adapters.
 pub mod editor_suppress {
-    pub use fallow_types::suppress::{IssueKind, is_suppressed};
+    pub use fallow_types::suppress::{Rule, is_suppressed};
 }
 
 /// Editor-boundary alias for the typed dead-code analysis results.

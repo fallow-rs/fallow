@@ -24,7 +24,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use super::detect::CloneDetector;
 use super::types::{CloneGroup, DuplicatesConfig};
 use super::{TokenizedFile, near, shingle_filter};
-use crate::suppress::{IssueKind, Suppression};
+use crate::suppress::{Rule, Suppression};
 
 /// The `code-duplication` markers of one file, each with its usage flag.
 struct FileMarkers {
@@ -45,7 +45,7 @@ impl FileMarkers {
         }
         let stale_hiders = suppressions
             .iter()
-            .filter(|s| s.issue_kind_target() == Some(IssueKind::StaleSuppression))
+            .filter(|s| s.issue_kind_target() == Some(Rule::StaleSuppression))
             .cloned()
             .collect();
         Some(Self {
@@ -113,10 +113,7 @@ struct MarkerUsage {
 }
 
 const fn is_duplication_marker(suppression: &Suppression) -> bool {
-    matches!(
-        suppression.issue_kind_target(),
-        Some(IssueKind::CodeDuplication)
-    )
+    matches!(suppression.issue_kind_target(), Some(Rule::CodeDuplication))
 }
 
 /// Whether a clone instance on the lines `start..=end` uses `marker`.
@@ -153,7 +150,7 @@ pub(super) fn stale_check_markers(suppressions: &[Suppression]) -> Vec<Suppressi
         .iter()
         .filter(|suppression| {
             is_duplication_marker(suppression)
-                || suppression.issue_kind_target() == Some(IssueKind::StaleSuppression)
+                || suppression.issue_kind_target() == Some(Rule::StaleSuppression)
         })
         .cloned()
         .collect()

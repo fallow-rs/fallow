@@ -52,7 +52,7 @@ use crate::graph::{
 };
 use crate::resolve::{ResolvedImport, ResolvedModule};
 use crate::results::UnrenderedComponent;
-use crate::suppress::{IssueKind, SuppressionContext};
+use crate::suppress::{Rule, SuppressionContext};
 
 use super::{LineOffsetsMap, byte_offset_to_line_col};
 
@@ -252,13 +252,12 @@ fn evaluate_unrendered_sfc(
     // A component file has no explicit default-export statement; the finding
     // anchors at the file head (line 1), so honor both a line-1 inline
     // suppression and a file-level suppression.
-    if scan.suppressions.is_suppressed(
-        module.file_id,
-        COMPONENT_LINE,
-        IssueKind::UnrenderedComponent,
-    ) || scan
+    if scan
         .suppressions
-        .is_file_suppressed(module.file_id, IssueKind::UnrenderedComponent)
+        .is_suppressed(module.file_id, COMPONENT_LINE, Rule::UnrenderedComponent)
+        || scan
+            .suppressions
+            .is_file_suppressed(module.file_id, Rule::UnrenderedComponent)
     {
         return None;
     }
@@ -619,8 +618,8 @@ fn build_lit_unrendered_finding(
     suppressions: &SuppressionContext<'_>,
 ) -> Option<UnrenderedComponent> {
     let (line, col) = byte_offset_to_line_col(line_offsets_by_file, node.file_id, reg.span_start);
-    if suppressions.is_suppressed(node.file_id, line, IssueKind::UnrenderedComponent)
-        || suppressions.is_file_suppressed(node.file_id, IssueKind::UnrenderedComponent)
+    if suppressions.is_suppressed(node.file_id, line, Rule::UnrenderedComponent)
+        || suppressions.is_file_suppressed(node.file_id, Rule::UnrenderedComponent)
     {
         return None;
     }
@@ -1193,8 +1192,8 @@ fn angular_component_suppressed(
     file_id: FileId,
     line: u32,
 ) -> bool {
-    suppressions.is_suppressed(file_id, line, IssueKind::UnrenderedComponent)
-        || suppressions.is_file_suppressed(file_id, IssueKind::UnrenderedComponent)
+    suppressions.is_suppressed(file_id, line, Rule::UnrenderedComponent)
+        || suppressions.is_file_suppressed(file_id, Rule::UnrenderedComponent)
 }
 
 fn build_angular_unrendered_component(

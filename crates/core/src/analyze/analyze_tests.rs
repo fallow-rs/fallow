@@ -426,7 +426,7 @@ mod orchestration {
         use crate::extract::ModuleInfo;
         use crate::graph::ModuleGraph;
         use crate::resolve::ResolvedModule;
-        use crate::suppress::{IssueKind, Suppression};
+        use crate::suppress::{Rule, Suppression};
         use rustc_hash::FxHashSet;
 
         let files = vec![
@@ -475,7 +475,7 @@ mod orchestration {
         let graph = ModuleGraph::build(&resolved, &entry_points, &files);
 
         let modules = vec![ModuleInfo {
-            suppressions: vec![Suppression::issue(0, 1, IssueKind::UnusedFile)],
+            suppressions: vec![Suppression::issue(0, 1, Rule::UnusedFile)],
             ..ModuleInfo::empty(FileId(1))
         }];
 

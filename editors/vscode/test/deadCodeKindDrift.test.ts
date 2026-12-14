@@ -575,7 +575,7 @@ const canonicalLabel = (code: string): string => {
   return category?.label ?? "";
 };
 
-describe("dead-code IssueKind drift guard", () => {
+describe("dead-code Rule drift guard", () => {
   it("renders an absent optional prop candidate at its declaration for manual review", () => {
     const provider = new DeadCodeTreeProvider();
     const check = checkWith("absent_component_props", absentProp);

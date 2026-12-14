@@ -38,7 +38,7 @@ use fallow_config::{ResolvedConfig, WorkspaceInfo};
 use crate::discover::FileId;
 use crate::graph::ModuleGraph;
 use crate::results::DynamicSegmentNameConflict;
-use crate::suppress::{IssueKind, SuppressionContext};
+use crate::suppress::{Rule, SuppressionContext};
 
 use super::route_tree::{DynKind, classify_route_file, collect_pkg_roots};
 
@@ -132,7 +132,7 @@ fn append_conflicts_for_position(
     involved.dedup_by(|a, b| a.1 == b.1);
 
     for &(file_id, path) in &involved {
-        if suppressions.is_file_suppressed(file_id, IssueKind::DynamicSegmentNameConflict) {
+        if suppressions.is_file_suppressed(file_id, Rule::DynamicSegmentNameConflict) {
             continue;
         }
         let conflicting_paths: Vec<PathBuf> = involved

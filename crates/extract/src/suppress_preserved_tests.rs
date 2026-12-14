@@ -20,7 +20,7 @@ fn both(source: &str) -> [ParsedSuppressions; 2] {
     [parse_oxc(source), parse_suppressions_from_source(source)]
 }
 
-fn targets(parsed: &ParsedSuppressions) -> Vec<(u32, u32, Option<IssueKind>)> {
+fn targets(parsed: &ParsedSuppressions) -> Vec<(u32, u32, Option<Rule>)> {
     parsed
         .suppressions
         .iter()
@@ -32,7 +32,7 @@ fn targets(parsed: &ParsedSuppressions) -> Vec<(u32, u32, Option<IssueKind>)> {
 fn single_line_preserved_next_line_marker() {
     let source = "/*! fallow-ignore-next-line complexity */\nexport function f() {}\n";
     for parsed in both(source) {
-        assert_eq!(targets(&parsed), vec![(1, 2, Some(IssueKind::Complexity))]);
+        assert_eq!(targets(&parsed), vec![(1, 2, Some(Rule::Complexity))]);
         assert!(parsed.unknown_kinds.is_empty());
     }
 }
@@ -41,10 +41,7 @@ fn single_line_preserved_next_line_marker() {
 fn single_line_preserved_file_marker() {
     let source = "/*! fallow-ignore-file unused-export */\nexport const foo = 1;\n";
     for parsed in both(source) {
-        assert_eq!(
-            targets(&parsed),
-            vec![(1, 0, Some(IssueKind::UnusedExport))]
-        );
+        assert_eq!(targets(&parsed), vec![(1, 0, Some(Rule::UnusedExport))]);
     }
 }
 
@@ -52,10 +49,7 @@ fn single_line_preserved_file_marker() {
 fn single_line_preserved_marker_without_space() {
     let source = "/*!fallow-ignore-next-line unused-export*/\nexport const foo = 1;\n";
     for parsed in both(source) {
-        assert_eq!(
-            targets(&parsed),
-            vec![(1, 2, Some(IssueKind::UnusedExport))]
-        );
+        assert_eq!(targets(&parsed), vec![(1, 2, Some(Rule::UnusedExport))]);
     }
 }
 
@@ -63,10 +57,7 @@ fn single_line_preserved_marker_without_space() {
 fn multi_line_preserved_marker_on_opening_line() {
     let source = "/*! fallow-ignore-next-line unused-export\n * Kept for the legacy path.\n */\nexport const foo = 1;\n";
     for parsed in both(source) {
-        assert_eq!(
-            targets(&parsed),
-            vec![(1, 4, Some(IssueKind::UnusedExport))]
-        );
+        assert_eq!(targets(&parsed), vec![(1, 4, Some(Rule::UnusedExport))]);
     }
 }
 
@@ -74,10 +65,7 @@ fn multi_line_preserved_marker_on_opening_line() {
 fn multi_line_preserved_marker_after_bare_opener() {
     let source = "/*!\n * fallow-ignore-file code-duplication\n */\nexport const foo = 1;\n";
     for parsed in both(source) {
-        assert_eq!(
-            targets(&parsed),
-            vec![(2, 0, Some(IssueKind::CodeDuplication))]
-        );
+        assert_eq!(targets(&parsed), vec![(2, 0, Some(Rule::CodeDuplication))]);
     }
 }
 
@@ -138,10 +126,7 @@ fn multi_line_preserved_marker_with_crlf_line_ends() {
     let source =
         "/*!\r\n * fallow-ignore-next-line unused-export\r\n */\r\nexport const foo = 1;\r\n";
     for parsed in both(source) {
-        assert_eq!(
-            targets(&parsed),
-            vec![(2, 4, Some(IssueKind::UnusedExport))]
-        );
+        assert_eq!(targets(&parsed), vec![(2, 4, Some(Rule::UnusedExport))]);
     }
 }
 

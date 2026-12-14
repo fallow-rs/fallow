@@ -104,7 +104,7 @@ pub(super) fn collect_findings_with_resolver(
             if crate::suppress::is_suppressed(
                 &module.suppressions,
                 fc.line,
-                crate::suppress::IssueKind::Complexity,
+                crate::suppress::Rule::Complexity,
             ) {
                 // Recorded before the skip, mirroring `record_crap`: the
                 // tracker is what registers the entry as matched, so skipping
@@ -737,7 +737,7 @@ fn crap_is_suppressed(
     >,
 ) -> bool {
     suppressions_by_path.get(path).is_some_and(|sups| {
-        crate::suppress::is_suppressed(sups, pf.line, crate::suppress::IssueKind::Complexity)
+        crate::suppress::is_suppressed(sups, pf.line, crate::suppress::Rule::Complexity)
     })
 }
 

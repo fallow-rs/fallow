@@ -4,7 +4,7 @@ use std::fmt::Write;
 
 use fallow_config::PnpmCatalogData;
 use fallow_config::yaml::{self, YamlNode};
-use fallow_types::suppress::IssueKind;
+use fallow_types::suppress::Rule;
 use rustc_hash::FxHashSet;
 
 const MARKER_PREFIX: &str = "fallow_yaml_comment_";
@@ -57,7 +57,7 @@ fn suppression_candidates(source: &str, data: &PnpmCatalogData) -> FxHashSet<u32
                 .any(|suppression| {
                     suppression.line != 0
                         && suppression
-                            .matches_issue_kind(suppression.line, IssueKind::PnpmCatalogEntry)
+                            .matches_issue_kind(suppression.line, Rule::UnusedCatalogEntry)
                 })
                 .then_some(entry.line)
         })

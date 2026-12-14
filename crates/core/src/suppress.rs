@@ -5,7 +5,7 @@ use fallow_config::{ResolvedConfig, RulesConfig, Severity};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 pub use fallow_types::suppress::{
-    IssueKind, PolicyRuleSuppression, Suppression, UnknownSuppressionKind, is_file_suppressed,
+    PolicyRuleSuppression, Rule, Suppression, UnknownSuppressionKind, is_file_suppressed,
     is_suppressed, issue_kind_to_kebab,
 };
 use fallow_types::suppress::{RangeMarkerProblem, RangeMarkerProblemKind, SuppressionScope};
@@ -42,7 +42,7 @@ pub struct SuppressionContext<'a> {
     /// Whether `suppress_refinable_candidate` should capture suppressed
     /// candidates for a subsequent type-aware stale-suppression pass.
     collect_refinable: bool,
-    /// Suppression tokens that did not parse to any known `IssueKind`.
+    /// Suppression tokens that did not parse to any known `Rule`.
     /// Emitted as `StaleSuppression` with `kind_known: false` in `find_stale`.
     /// See issue #449.
     unknown_kinds: FxHashMap<FileId, &'a [UnknownSuppressionKind]>,
@@ -52,7 +52,7 @@ pub struct SuppressionContext<'a> {
     /// The issue kinds that a detector asked about on the target line of a
     /// next-line marker that names another kind, by file and marker index.
     /// A stale marker names these kinds in its message (issue #5164).
-    other_kinds_on_line: Mutex<FxHashMap<(FileId, usize), Vec<IssueKind>>>,
+    other_kinds_on_line: Mutex<FxHashMap<(FileId, usize), Vec<Rule>>>,
 }
 
 fn empty_flags(by_file: &FxHashMap<FileId, &[Suppression]>) -> FxHashMap<FileId, Vec<AtomicBool>> {
@@ -146,7 +146,7 @@ impl<'a> SuppressionContext<'a> {
     /// Check if a specific issue at a given line should be suppressed,
     /// and mark the matching suppression as consumed.
     #[must_use]
-    pub(crate) fn is_suppressed(&self, file_id: FileId, line: u32, kind: IssueKind) -> bool {
+    pub(crate) fn is_suppressed(&self, file_id: FileId, line: u32, kind: Rule) -> bool {
         self.check_line(file_id, line, kind, true)
     }
 
@@ -158,7 +158,7 @@ impl<'a> SuppressionContext<'a> {
         &self,
         file_id: FileId,
         line: u32,
-        kind: IssueKind,
+        kind: Rule,
     ) -> bool {
         self.check_line(file_id, line, kind, false)
     }
@@ -171,8 +171,8 @@ impl<'a> SuppressionContext<'a> {
         &self,
         file_id: FileId,
         line: u32,
-        kind: IssueKind,
-        compat_kind: Option<IssueKind>,
+        kind: Rule,
+        compat_kind: Option<Rule>,
         make_candidate: impl FnOnce() -> SuppressedSemanticCandidate,
     ) -> bool {
         let Some(supps) = self.by_file.get(&file_id) else {
@@ -234,7 +234,7 @@ impl<'a> SuppressionContext<'a> {
         drop(map);
     }
 
-    fn check_line(&self, file_id: FileId, line: u32, kind: IssueKind, record: bool) -> bool {
+    fn check_line(&self, file_id: FileId, line: u32, kind: Rule, record: bool) -> bool {
         let Some(supps) = self.by_file.get(&file_id) else {
             return false;
         };
@@ -265,7 +265,7 @@ impl<'a> SuppressionContext<'a> {
 
     /// Record that a detector asked about `kind` on the target line of each
     /// next-line marker in `markers`.
-    fn record_other_kind(&self, file_id: FileId, markers: &[usize], kind: IssueKind) {
+    fn record_other_kind(&self, file_id: FileId, markers: &[usize], kind: Rule) {
         let mut other_kinds = self
             .other_kinds_on_line
             .lock()
@@ -282,7 +282,7 @@ impl<'a> SuppressionContext<'a> {
     /// Check if the entire file is suppressed for the given kind,
     /// and mark the matching suppression as consumed.
     #[must_use]
-    pub(crate) fn is_file_suppressed(&self, file_id: FileId, kind: IssueKind) -> bool {
+    pub(crate) fn is_file_suppressed(&self, file_id: FileId, kind: Rule) -> bool {
         let Some(supps) = self.by_file.get(&file_id) else {
             return false;
         };
@@ -304,7 +304,7 @@ impl<'a> SuppressionContext<'a> {
     /// [`Self::is_file_suppressed`], this check does not mark the
     /// suppression as consumed.
     #[must_use]
-    pub(crate) fn has_file_suppression(&self, file_id: FileId, kind: IssueKind) -> bool {
+    pub(crate) fn has_file_suppression(&self, file_id: FileId, kind: Rule) -> bool {
         self.by_file.get(&file_id).is_some_and(|supps| {
             supps
                 .iter()
@@ -409,7 +409,7 @@ impl<'a> SuppressionContext<'a> {
                     &mut warned_unknown_policy_targets,
                 ) {
                     if s.scope == SuppressionScope::Line {
-                        let kinds: Vec<IssueKind> = other_kinds
+                        let kinds: Vec<Rule> = other_kinds
                             .get(&(file_id, i))
                             .into_iter()
                             .flatten()
@@ -449,7 +449,7 @@ impl<'a> SuppressionContext<'a> {
             .filter(|(_, supps)| {
                 supps
                     .iter()
-                    .any(|s| s.issue_kind_target() == Some(IssueKind::StaleSuppression))
+                    .any(|s| s.issue_kind_target() == Some(Rule::StaleSuppression))
             })
             .map(|(&file_id, _)| (graph.modules()[file_id.0 as usize].path.as_path(), file_id))
             .collect();
@@ -700,7 +700,7 @@ impl<'a> SuppressionContext<'a> {
 fn add_next_line_hint(
     entry: &mut StaleSuppression,
     s: &Suppression,
-    kinds: &[IssueKind],
+    kinds: &[Rule],
     root: &std::path::Path,
     source: &std::cell::OnceCell<Option<String>>,
 ) {
@@ -739,18 +739,18 @@ fn range_problem_kind_token(problem: &RangeMarkerProblem) -> Option<String> {
         | RangeMarkerProblemKind::UnmatchedEnd
         | RangeMarkerProblemKind::NestedStart
         | RangeMarkerProblemKind::NotOwnLine => {
-            Some(issue_kind_to_kebab(IssueKind::CodeDuplication).to_string())
+            Some(issue_kind_to_kebab(Rule::CodeDuplication).to_string())
         }
     }
 }
 
 /// Map a suppressed semantic candidate to the rule kind that produced it.
-const fn candidate_issue_kind(candidate: &SuppressedSemanticCandidate) -> IssueKind {
+const fn candidate_issue_kind(candidate: &SuppressedSemanticCandidate) -> Rule {
     match candidate {
-        SuppressedSemanticCandidate::ClassMember(_) => IssueKind::UnusedClassMember,
-        SuppressedSemanticCandidate::UnusedExport(_) => IssueKind::UnusedExport,
-        SuppressedSemanticCandidate::UnusedType(_) => IssueKind::UnusedType,
-        SuppressedSemanticCandidate::TestOnlyExport { .. } => IssueKind::TestOnlyExport,
+        SuppressedSemanticCandidate::ClassMember(_) => Rule::UnusedClassMember,
+        SuppressedSemanticCandidate::UnusedExport(_) => Rule::UnusedExport,
+        SuppressedSemanticCandidate::UnusedType(_) => Rule::UnusedType,
+        SuppressedSemanticCandidate::TestOnlyExport { .. } => Rule::TestOnlyExport,
     }
 }
 
@@ -782,7 +782,7 @@ fn stale_entry_for_suppression(
     if config.production
         && matches!(
             s.issue_kind_target(),
-            Some(IssueKind::TestOnlyExport | IssueKind::LowSignalTest)
+            Some(Rule::TestOnlyExport | Rule::LowSignalTest)
         )
     {
         return None;
@@ -829,7 +829,7 @@ fn stale_entry_for_suppression(
 }
 
 /// Build a [`StaleSuppression`] entry for a suppression token that parsed to no
-/// known [`IssueKind`]. `missing_reason` controls the corresponding flags.
+/// known [`Rule`]. `missing_reason` controls the corresponding flags.
 fn unknown_kind_stale_entry(
     path: &std::path::Path,
     u: &UnknownSuppressionKind,
@@ -892,7 +892,7 @@ mod tests {
 
     /// Run one check against a context that holds `supps` for one file, and
     /// return whether it matched plus how many entries it marked as consumed.
-    fn run_check(supps: &[Suppression], line: Option<u32>, kind: IssueKind) -> (bool, usize) {
+    fn run_check(supps: &[Suppression], line: Option<u32>, kind: Rule) -> (bool, usize) {
         let file = FileId(0);
         let mut by_file = FxHashMap::default();
         by_file.insert(file, supps);
@@ -908,13 +908,13 @@ mod tests {
     /// as consumed.
     #[test]
     fn context_line_check_matches_line_and_kind() {
-        let export = IssueKind::UnusedExport;
+        let export = Rule::UnusedExport;
         let cases = [
             (
                 "blanket file-wide, any line",
                 vec![Suppression::all(0, 1)],
                 10,
-                IssueKind::UnusedFile,
+                Rule::UnusedFile,
                 true,
             ),
             (
@@ -928,7 +928,7 @@ mod tests {
                 "file-wide kind, other kind",
                 vec![Suppression::issue(0, 1, export)],
                 5,
-                IssueKind::UnusedType,
+                Rule::UnusedType,
                 false,
             ),
             (
@@ -949,7 +949,7 @@ mod tests {
                 "kind next-line, other kind",
                 vec![Suppression::issue(5, 4, export)],
                 5,
-                IssueKind::UnusedType,
+                Rule::UnusedType,
                 false,
             ),
             (
@@ -963,27 +963,27 @@ mod tests {
                 "two kinds on one line, second kind",
                 vec![
                     Suppression::issue(5, 4, export),
-                    Suppression::issue(5, 4, IssueKind::UnusedType),
+                    Suppression::issue(5, 4, Rule::UnusedType),
                 ],
                 5,
-                IssueKind::UnusedType,
+                Rule::UnusedType,
                 true,
             ),
             (
                 "two kinds on one line, third kind",
                 vec![
                     Suppression::issue(5, 4, export),
-                    Suppression::issue(5, 4, IssueKind::UnusedType),
+                    Suppression::issue(5, 4, Rule::UnusedType),
                 ],
                 5,
-                IssueKind::UnusedFile,
+                Rule::UnusedFile,
                 false,
             ),
             (
                 "scoped policy rule, generic policy kind",
                 vec![Suppression::policy_rule(5, 4, "team-policy", "no-fs")],
                 5,
-                IssueKind::PolicyViolation,
+                Rule::PolicyViolation,
                 false,
             ),
         ];
@@ -1001,19 +1001,19 @@ mod tests {
             (
                 "blanket file-wide",
                 vec![Suppression::all(0, 1)],
-                IssueKind::CodeDuplication,
+                Rule::CodeDuplication,
                 true,
             ),
             (
                 "file-wide kind, other kind",
-                vec![Suppression::issue(0, 1, IssueKind::UnusedFile)],
-                IssueKind::UnusedExport,
+                vec![Suppression::issue(0, 1, Rule::UnusedFile)],
+                Rule::UnusedExport,
                 false,
             ),
             (
                 "blanket next-line is not file-wide",
                 vec![Suppression::all(5, 4)],
-                IssueKind::UnusedFile,
+                Rule::UnusedFile,
                 false,
             ),
         ];
@@ -1024,7 +1024,7 @@ mod tests {
         }
     }
 
-    /// Every `IssueKind` must be in exactly one of two sets. `core_kinds` holds
+    /// Every `Rule` must be in exactly one of two sets. `core_kinds` holds
     /// the kinds whose suppressions a core detector consumes through
     /// `SuppressionContext`. `NON_CORE_KINDS` holds the kinds that are checked
     /// outside `find_dead_code_full` or that have no file-scoped suppression.
@@ -1033,59 +1033,59 @@ mod tests {
     #[test]
     fn all_issue_kinds_classified_for_stale_detection() {
         let core_kinds = [
-            IssueKind::UnusedFile,
-            IssueKind::UnusedExport,
-            IssueKind::UnusedType,
-            IssueKind::PrivateTypeLeak,
-            IssueKind::DeprecatedExportInUse,
-            IssueKind::UnusedEnumMember,
-            IssueKind::UnusedClassMember,
-            IssueKind::UnusedStoreMember,
-            IssueKind::UnusedNamespaceMember,
-            IssueKind::UnusedProtectedClassMember,
-            IssueKind::NamespaceEscape,
-            IssueKind::TestOnlyExport,
-            IssueKind::LowSignalTest,
-            IssueKind::UnprovidedInject,
-            IssueKind::UnresolvedImport,
-            IssueKind::DuplicateExport,
-            IssueKind::DuplicateExportAlias,
-            IssueKind::CircularDependency,
-            IssueKind::ReExportCycle,
-            IssueKind::PackageCycle,
-            IssueKind::BoundaryViolation,
-            IssueKind::SecurityClientServerLeak,
-            IssueKind::SecuritySink,
-            IssueKind::PolicyViolation,
-            IssueKind::InvalidClientExport,
-            IssueKind::MixedClientServerBarrel,
-            IssueKind::MisplacedDirective,
-            IssueKind::RouteCollision,
-            IssueKind::DynamicSegmentNameConflict,
-            IssueKind::UnrenderedComponent,
-            IssueKind::UnusedComponentProp,
-            IssueKind::AbsentComponentProp,
-            IssueKind::ConstantParameter,
-            IssueKind::UnusedComponentEmit,
-            IssueKind::UnusedComponentInput,
-            IssueKind::UnusedComponentOutput,
-            IssueKind::UnusedSvelteEvent,
-            IssueKind::UnusedEffectLayer,
-            IssueKind::UnusedTaggedError,
-            IssueKind::UnproducedCatchTag,
-            IssueKind::UnusedServerAction,
-            IssueKind::UnusedLoadDataKey,
-            IssueKind::PropDrilling,
-            IssueKind::ThinWrapper,
-            IssueKind::DuplicatePropShape,
+            Rule::UnusedFile,
+            Rule::UnusedExport,
+            Rule::UnusedType,
+            Rule::PrivateTypeLeak,
+            Rule::DeprecatedExportInUse,
+            Rule::UnusedEnumMember,
+            Rule::UnusedClassMember,
+            Rule::UnusedStoreMember,
+            Rule::UnusedNamespaceMember,
+            Rule::UnusedProtectedClassMember,
+            Rule::NamespaceEscape,
+            Rule::TestOnlyExport,
+            Rule::LowSignalTest,
+            Rule::UnprovidedInject,
+            Rule::UnresolvedImport,
+            Rule::DuplicateExport,
+            Rule::DuplicateExportAlias,
+            Rule::CircularDependency,
+            Rule::ReExportCycle,
+            Rule::PackageCycle,
+            Rule::BoundaryViolation,
+            Rule::SecurityClientServerLeak,
+            Rule::SecuritySink,
+            Rule::PolicyViolation,
+            Rule::InvalidClientExport,
+            Rule::MixedClientServerBarrel,
+            Rule::MisplacedDirective,
+            Rule::RouteCollision,
+            Rule::DynamicSegmentNameConflict,
+            Rule::UnrenderedComponent,
+            Rule::UnusedComponentProp,
+            Rule::AbsentComponentProp,
+            Rule::ConstantParameter,
+            Rule::UnusedComponentEmit,
+            Rule::UnusedComponentInput,
+            Rule::UnusedComponentOutput,
+            Rule::UnusedSvelteEvent,
+            Rule::UnusedEffectLayer,
+            Rule::UnusedTaggedError,
+            Rule::UnproducedCatchTag,
+            Rule::UnusedServerAction,
+            Rule::UnusedLoadDataKey,
+            Rule::PropDrilling,
+            Rule::ThinWrapper,
+            Rule::DuplicatePropShape,
         ];
 
-        for &kind in IssueKind::ALL {
+        for &kind in Rule::ALL {
             let in_core = core_kinds.contains(&kind);
             let in_non_core = kind.is_non_core_stale_kind();
             assert!(
                 in_core != in_non_core,
-                "IssueKind::{kind:?} must be in exactly one of core_kinds and NON_CORE_KINDS \
+                "Rule::{kind:?} must be in exactly one of core_kinds and NON_CORE_KINDS \
                  (core: {in_core}, non-core: {in_non_core}). Use NON_CORE_KINDS when no core \
                  detector consumes its suppressions through SuppressionContext."
             );
@@ -1117,13 +1117,13 @@ mod tests {
         );
         let supps = [
             // 0: single refinable class-member marker (kept)
-            Suppression::issue(4, 3, IssueKind::UnusedClassMember),
+            Suppression::issue(4, 3, Rule::UnusedClassMember),
             // 1: blanket marker consumed by both refinable and non-refinable (excluded)
             Suppression::all(8, 7),
             // 2: marker hidden by stale-suppression comment on line 11 (excluded)
-            Suppression::issue(13, 12, IssueKind::UnusedClassMember),
+            Suppression::issue(13, 12, Rule::UnusedClassMember),
             // 3: hider for marker 2
-            Suppression::issue(12, 11, IssueKind::StaleSuppression),
+            Suppression::issue(12, 11, Rule::StaleSuppression),
         ];
         let mut by_file = FxHashMap::default();
         by_file.insert(FileId(0), supps.as_slice());
@@ -1143,22 +1143,22 @@ mod tests {
         assert!(ctx.suppress_refinable_candidate(
             FileId(0),
             4,
-            IssueKind::UnusedClassMember,
+            Rule::UnusedClassMember,
             None,
             || member("live", 4),
         ));
         assert!(ctx.suppress_refinable_candidate(
             FileId(0),
             8,
-            IssueKind::UnusedClassMember,
+            Rule::UnusedClassMember,
             None,
             || member("mixed", 8),
         ));
-        assert!(ctx.is_suppressed(FileId(0), 8, IssueKind::UnusedEnumMember));
+        assert!(ctx.is_suppressed(FileId(0), 8, Rule::UnusedEnumMember));
         assert!(ctx.suppress_refinable_candidate(
             FileId(0),
             13,
-            IssueKind::UnusedClassMember,
+            Rule::UnusedClassMember,
             None,
             || member("hidden", 13),
         ));
@@ -1199,9 +1199,9 @@ mod tests {
             // 0: blanket marker consumed only by a refinable class member (must stay excluded)
             Suppression::all(4, 3),
             // 1: compat-alias unused-export marker covering an UnusedType disabled by per-file override
-            Suppression::issue(9, 8, IssueKind::UnusedExport),
+            Suppression::issue(9, 8, Rule::UnusedExport),
             // 2: explicit unused-class-member marker on an active rule (kept)
-            Suppression::issue(14, 13, IssueKind::UnusedClassMember),
+            Suppression::issue(14, 13, Rule::UnusedClassMember),
         ];
         let mut by_file = FxHashMap::default();
         by_file.insert(FileId(0), supps.as_slice());
@@ -1221,15 +1221,15 @@ mod tests {
         assert!(ctx.suppress_refinable_candidate(
             FileId(0),
             4,
-            IssueKind::UnusedClassMember,
+            Rule::UnusedClassMember,
             None,
             || member("blanketComplex", 4),
         ));
         assert!(ctx.suppress_refinable_candidate(
             FileId(0),
             9,
-            IssueKind::UnusedType,
-            Some(IssueKind::UnusedExport),
+            Rule::UnusedType,
+            Some(Rule::UnusedExport),
             || SuppressedSemanticCandidate::UnusedType(UnusedExport {
                 path: path.clone(),
                 export_name: "Schema".to_string(),
@@ -1245,7 +1245,7 @@ mod tests {
         assert!(ctx.suppress_refinable_candidate(
             FileId(0),
             14,
-            IssueKind::UnusedClassMember,
+            Rule::UnusedClassMember,
             None,
             || member("active", 14),
         ));
@@ -1262,7 +1262,7 @@ mod tests {
         assert!(ctx_off.suppress_refinable_candidate(
             FileId(0),
             14,
-            IssueKind::UnusedClassMember,
+            Rule::UnusedClassMember,
             None,
             || {
                 called = true;

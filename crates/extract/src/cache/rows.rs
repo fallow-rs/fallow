@@ -375,8 +375,7 @@ fn cached_suppressions_to_module(
         .map(|suppression| {
             let target = if suppression.kind == 0 {
                 None
-            } else if suppression.kind
-                == crate::suppress::IssueKind::PolicyViolation.to_discriminant()
+            } else if suppression.kind == crate::suppress::Rule::PolicyViolation.cache_index()
                 && !suppression.policy_pack.is_empty()
                 && !suppression.policy_rule_id.is_empty()
             {
@@ -385,7 +384,7 @@ fn cached_suppressions_to_module(
                     suppression.policy_rule_id,
                 )))
             } else {
-                crate::suppress::IssueKind::from_discriminant(suppression.kind)
+                crate::suppress::Rule::from_cache_index(suppression.kind)
                     .map(SuppressionTarget::Issue)
             };
             crate::suppress::Suppression {
@@ -693,9 +692,9 @@ fn module_suppressions_to_cached(
         .map(|suppression| {
             let (kind, policy_pack, policy_rule_id) = match &suppression.target {
                 None => (0, "", ""),
-                Some(SuppressionTarget::Issue(kind)) => (kind.to_discriminant(), "", ""),
+                Some(SuppressionTarget::Issue(kind)) => (kind.cache_index(), "", ""),
                 Some(SuppressionTarget::PolicyRule(target)) => (
-                    crate::suppress::IssueKind::PolicyViolation.to_discriminant(),
+                    crate::suppress::Rule::PolicyViolation.cache_index(),
                     target.pack.as_str(),
                     target.rule_id.as_str(),
                 ),

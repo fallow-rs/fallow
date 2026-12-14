@@ -5,7 +5,7 @@
 //! are credited as used (no false `unused-dependency`). This test pins that
 //! coverage so a future refactor that accidentally credits a dead styled binding
 //! as used, or flags a CSS-in-JS library as unused, is caught. 3a adds NO new
-//! detection code and NO new `IssueKind`; this is a no-regression characterization.
+//! detection code and NO new `Rule`; this is a no-regression characterization.
 
 use super::common::{create_config, fixture_path};
 

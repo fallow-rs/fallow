@@ -88,7 +88,7 @@ pub fn inline_complexity(
                 || crate::suppress::is_suppressed(
                     &module.suppressions,
                     function.line,
-                    crate::suppress::IssueKind::Complexity,
+                    crate::suppress::Rule::Complexity,
                 )
             {
                 continue;

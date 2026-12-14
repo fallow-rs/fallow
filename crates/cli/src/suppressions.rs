@@ -364,8 +364,8 @@ fn print_suppressions_human(
             .iter()
             .map(String::as_str)
             .partition(|kind| {
-                fallow_types::suppress::IssueKind::parse(kind)
-                    .is_some_and(fallow_types::suppress::IssueKind::is_non_core_stale_kind)
+                fallow_types::suppress::Rule::parse(kind)
+                    .is_some_and(fallow_types::suppress::Rule::is_non_core_stale_kind)
             });
         if let Some(note) = format_non_core_unchecked_note(&non_core_unchecked) {
             eprintln!("  {}", note.dimmed());

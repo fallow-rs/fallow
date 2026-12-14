@@ -11,18 +11,18 @@ use fallow_types::inline_threshold::{
     INLINE_THRESHOLD_MARKER, InlineThresholdOverrides, parse_inline_threshold_override,
 };
 pub use fallow_types::suppress::{
-    IssueKind, RangeMarkerProblem, RangeMarkerProblemKind, Suppression, SuppressionScope,
+    RangeMarkerProblem, RangeMarkerProblemKind, Rule, Suppression, SuppressionScope,
     SuppressionTarget, UnknownSuppressionKind, parse_suppression_target,
 };
 
 /// Parsed suppressions plus any tokens that did not resolve to a known kind.
 ///
 /// `unknown_kinds` are tokens from a `// fallow-ignore-*` marker that did
-/// not parse to any `IssueKind`. Known tokens on the same marker are still
+/// not parse to any `Rule`. Known tokens on the same marker are still
 /// recorded as normal `Suppression` entries.
 #[derive(Debug, Default, Clone)]
 pub struct ParsedSuppressions {
-    /// Suppressions for tokens that parsed to a known `IssueKind`.
+    /// Suppressions for tokens that parsed to a known `Rule`.
     pub suppressions: Vec<Suppression>,
     /// Tokens from suppression markers that did not parse.
     pub unknown_kinds: Vec<UnknownSuppressionKind>,
@@ -47,7 +47,7 @@ pub struct LineMarkerAt {
 }
 
 /// The only issue kind that a range marker supports.
-const RANGE_KIND: IssueKind = IssueKind::CodeDuplication;
+const RANGE_KIND: Rule = Rule::CodeDuplication;
 
 /// A `fallow-ignore-start` or `fallow-ignore-end` marker before pairing.
 #[derive(Debug, Clone)]
@@ -809,7 +809,7 @@ mod tests {
         assert_eq!(suppressions[0].line, 0);
         assert_eq!(
             suppressions[0].issue_kind_target(),
-            Some(IssueKind::UnusedExport)
+            Some(Rule::UnusedExport)
         );
     }
 
@@ -831,7 +831,7 @@ mod tests {
         assert_eq!(suppressions[0].reason.as_deref(), Some("legacy public API"));
         assert_eq!(
             suppressions[0].issue_kind_target(),
-            Some(IssueKind::UnusedExport)
+            Some(Rule::UnusedExport)
         );
     }
 
@@ -857,13 +857,10 @@ mod tests {
         assert_eq!(suppressions[0].line, 2);
         assert_eq!(
             suppressions[0].issue_kind_target(),
-            Some(IssueKind::UnusedExport)
+            Some(Rule::UnusedExport)
         );
         assert_eq!(suppressions[1].line, 2);
-        assert_eq!(
-            suppressions[1].issue_kind_target(),
-            Some(IssueKind::Complexity)
-        );
+        assert_eq!(suppressions[1].issue_kind_target(), Some(Rule::Complexity));
     }
 
     #[test]
@@ -874,13 +871,10 @@ mod tests {
         assert_eq!(suppressions[0].line, 2);
         assert_eq!(
             suppressions[0].issue_kind_target(),
-            Some(IssueKind::UnusedExport)
+            Some(Rule::UnusedExport)
         );
         assert_eq!(suppressions[1].line, 2);
-        assert_eq!(
-            suppressions[1].issue_kind_target(),
-            Some(IssueKind::Complexity)
-        );
+        assert_eq!(suppressions[1].issue_kind_target(), Some(Rule::Complexity));
     }
 
     #[test]
@@ -905,7 +899,7 @@ mod tests {
         assert!(suppressions[0].policy_rule_target().is_some());
         assert_eq!(
             suppressions[1].issue_kind_target(),
-            Some(IssueKind::UnusedExport)
+            Some(Rule::UnusedExport)
         );
     }
 
@@ -980,7 +974,7 @@ mod tests {
         );
         assert_eq!(
             parsed.suppressions[0].issue_kind_target(),
-            Some(IssueKind::UnusedExport)
+            Some(Rule::UnusedExport)
         );
         assert_eq!(parsed.unknown_kinds.len(), 1);
         assert_eq!(parsed.unknown_kinds[0].token, "complexity-typo");
@@ -1042,7 +1036,7 @@ mod tests {
         assert_eq!(suppressions[1].line, 3);
         assert_eq!(
             suppressions[1].issue_kind_target(),
-            Some(IssueKind::UnusedExport)
+            Some(Rule::UnusedExport)
         );
     }
 
@@ -1061,10 +1055,7 @@ mod tests {
         let suppressions = parse_suppressions_from_source(source).suppressions;
         assert_eq!(suppressions.len(), 1);
         assert_eq!(suppressions[0].line, 0);
-        assert_eq!(
-            suppressions[0].issue_kind_target(),
-            Some(IssueKind::Complexity)
-        );
+        assert_eq!(suppressions[0].issue_kind_target(), Some(Rule::Complexity));
     }
 
     #[test]
@@ -1075,7 +1066,7 @@ mod tests {
         assert_eq!(suppressions[0].line, 2);
         assert_eq!(
             suppressions[0].issue_kind_target(),
-            Some(IssueKind::UnusedExport)
+            Some(Rule::UnusedExport)
         );
     }
 
@@ -1085,10 +1076,7 @@ mod tests {
         let suppressions = parse_suppressions_from_source(source).suppressions;
         assert_eq!(suppressions.len(), 1);
         assert_eq!(suppressions[0].line, 2);
-        assert_eq!(
-            suppressions[0].issue_kind_target(),
-            Some(IssueKind::Complexity)
-        );
+        assert_eq!(suppressions[0].issue_kind_target(), Some(Rule::Complexity));
     }
 
     #[test]
@@ -1099,13 +1087,10 @@ mod tests {
         assert_eq!(suppressions[0].line, 2);
         assert_eq!(
             suppressions[0].issue_kind_target(),
-            Some(IssueKind::UnusedExport)
+            Some(Rule::UnusedExport)
         );
         assert_eq!(suppressions[1].line, 3);
-        assert_eq!(
-            suppressions[1].issue_kind_target(),
-            Some(IssueKind::UnusedType)
-        );
+        assert_eq!(suppressions[1].issue_kind_target(), Some(Rule::UnusedType));
     }
 
     #[test]
@@ -1114,35 +1099,32 @@ mod tests {
         let suppressions = parse_suppressions_from_source(source).suppressions;
         assert_eq!(suppressions.len(), 2);
         assert_eq!(suppressions[0].line, 0);
-        assert_eq!(
-            suppressions[0].issue_kind_target(),
-            Some(IssueKind::UnusedFile)
-        );
+        assert_eq!(suppressions[0].issue_kind_target(), Some(Rule::UnusedFile));
         assert_eq!(suppressions[1].line, 3);
         assert_eq!(
             suppressions[1].issue_kind_target(),
-            Some(IssueKind::UnusedExport)
+            Some(Rule::UnusedExport)
         );
     }
 
     #[test]
     fn parse_suppression_all_issue_kinds() {
         let kinds = [
-            ("unused-file", IssueKind::UnusedFile),
-            ("unused-export", IssueKind::UnusedExport),
-            ("unused-type", IssueKind::UnusedType),
-            ("unused-dependency", IssueKind::UnusedDependency),
-            ("unused-dev-dependency", IssueKind::UnusedDevDependency),
-            ("unused-enum-member", IssueKind::UnusedEnumMember),
-            ("unused-class-member", IssueKind::UnusedClassMember),
-            ("unresolved-import", IssueKind::UnresolvedImport),
-            ("unlisted-dependency", IssueKind::UnlistedDependency),
-            ("duplicate-export", IssueKind::DuplicateExport),
-            ("duplicate-export-alias", IssueKind::DuplicateExportAlias),
-            ("duplicate-export-aliases", IssueKind::DuplicateExportAlias),
-            ("code-duplication", IssueKind::CodeDuplication),
-            ("circular-dependency", IssueKind::CircularDependency),
-            ("circular-dependencies", IssueKind::CircularDependency),
+            ("unused-file", Rule::UnusedFile),
+            ("unused-export", Rule::UnusedExport),
+            ("unused-type", Rule::UnusedType),
+            ("unused-dependency", Rule::UnusedDependency),
+            ("unused-dev-dependency", Rule::UnusedDevDependency),
+            ("unused-enum-member", Rule::UnusedEnumMember),
+            ("unused-class-member", Rule::UnusedClassMember),
+            ("unresolved-import", Rule::UnresolvedImport),
+            ("unlisted-dependency", Rule::UnlistedDependency),
+            ("duplicate-export", Rule::DuplicateExport),
+            ("duplicate-export-alias", Rule::DuplicateExportAlias),
+            ("duplicate-export-aliases", Rule::DuplicateExportAlias),
+            ("code-duplication", Rule::CodeDuplication),
+            ("circular-dependency", Rule::CircularDependency),
+            ("circular-dependencies", Rule::CircularDependency),
         ];
         for (token, expected_kind) in &kinds {
             let source = format!("// fallow-ignore-file {token}\nexport const foo = 1;\n");
@@ -1194,10 +1176,7 @@ mod tests {
         let suppressions = parse_suppressions(&parser_return.program.comments, source).suppressions;
         assert_eq!(suppressions.len(), 1);
         assert_eq!(suppressions[0].line, 0);
-        assert_eq!(
-            suppressions[0].issue_kind_target(),
-            Some(IssueKind::UnusedFile)
-        );
+        assert_eq!(suppressions[0].issue_kind_target(), Some(Rule::UnusedFile));
     }
 
     #[test]
@@ -1219,7 +1198,7 @@ mod tests {
         assert_eq!(parsed.suppressions[0].comment_line, 1);
         assert_eq!(
             parsed.suppressions[0].issue_kind_target(),
-            Some(IssueKind::UnusedExport)
+            Some(Rule::UnusedExport)
         );
         assert!(
             parsed.unknown_kinds.is_empty(),
@@ -1262,7 +1241,7 @@ mod tests {
         assert_eq!(parsed.suppressions[0].comment_line, 1);
         assert_eq!(
             parsed.suppressions[0].issue_kind_target(),
-            Some(IssueKind::UnusedExport)
+            Some(Rule::UnusedExport)
         );
         assert!(parsed.unknown_kinds.is_empty());
     }
@@ -1289,7 +1268,7 @@ mod tests {
         assert_eq!(parsed.suppressions[0].line, 0);
         assert_eq!(
             parsed.suppressions[0].issue_kind_target(),
-            Some(IssueKind::UnusedExport)
+            Some(Rule::UnusedExport)
         );
     }
 
@@ -1319,12 +1298,12 @@ mod tests {
         assert_eq!(parsed.suppressions[0].line, 0);
         assert_eq!(
             parsed.suppressions[0].issue_kind_target(),
-            Some(IssueKind::CodeDuplication)
+            Some(Rule::CodeDuplication)
         );
         assert_eq!(parsed.suppressions[1].line, 3);
         assert_eq!(
             parsed.suppressions[1].issue_kind_target(),
-            Some(IssueKind::UnusedExport)
+            Some(Rule::UnusedExport)
         );
         assert!(parsed.unknown_kinds.is_empty());
     }
@@ -1339,7 +1318,7 @@ mod tests {
         assert_eq!(parsed.suppressions[0].comment_line, 2);
         assert_eq!(
             parsed.suppressions[0].issue_kind_target(),
-            Some(IssueKind::CodeDuplication)
+            Some(Rule::CodeDuplication)
         );
     }
 
@@ -1385,7 +1364,7 @@ mod tests {
             assert_eq!(parsed.suppressions.len(), 1);
             assert_eq!(
                 parsed.suppressions[0].issue_kind_target(),
-                Some(IssueKind::UnusedExport)
+                Some(Rule::UnusedExport)
             );
             assert_eq!(
                 parsed.suppressions[0].reason.as_deref(),
@@ -1440,7 +1419,7 @@ mod tests {
         assert_eq!(parsed.suppressions[0].comment_line, 4);
         assert_eq!(
             parsed.suppressions[0].issue_kind_target(),
-            Some(IssueKind::CodeDuplication)
+            Some(Rule::CodeDuplication)
         );
     }
 
@@ -1473,7 +1452,7 @@ mod tests {
     fn jsdoc_block_with_two_marker_lines_records_both() {
         let source = "/**\n * fallow-ignore-file code-duplication\n * fallow-ignore-next-line unused-export\n */\nexport const foo = 1;\n";
         for parsed in [parse_oxc(source), parse_suppressions_from_source(source)] {
-            let found: Vec<(u32, Option<IssueKind>)> = parsed
+            let found: Vec<(u32, Option<Rule>)> = parsed
                 .suppressions
                 .iter()
                 .map(|s| (s.line, s.issue_kind_target()))
@@ -1481,8 +1460,8 @@ mod tests {
             assert_eq!(
                 found,
                 vec![
-                    (0, Some(IssueKind::CodeDuplication)),
-                    (5, Some(IssueKind::UnusedExport)),
+                    (0, Some(Rule::CodeDuplication)),
+                    (5, Some(Rule::UnusedExport)),
                 ]
             );
         }
@@ -1509,9 +1488,9 @@ mod tests {
         assert_eq!(suppressions.len(), 1);
         assert_eq!(
             suppressions[0].issue_kind_target(),
-            Some(IssueKind::DuplicateExport)
+            Some(Rule::DuplicateExport)
         );
-        assert!(!suppressions[0].matches_issue_kind(2, IssueKind::DuplicateExportAlias));
+        assert!(!suppressions[0].matches_issue_kind(2, Rule::DuplicateExportAlias));
     }
 
     #[test]
@@ -1527,7 +1506,7 @@ mod tests {
             assert_eq!(parsed.suppressions[0].line, 0);
             assert_eq!(
                 parsed.suppressions[1].issue_kind_target(),
-                Some(IssueKind::UnusedExport)
+                Some(Rule::UnusedExport)
             );
             assert!(parsed.suppressions[2].matches_policy_rule(
                 5,

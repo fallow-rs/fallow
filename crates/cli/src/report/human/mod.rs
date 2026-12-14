@@ -30,8 +30,8 @@ use std::path::Path;
 use std::sync::{Mutex, OnceLock};
 
 use crate::report::colorize::Colorize;
-use fallow_types::issue_meta::{issue_meta_by_kind, issue_meta_for_contract_token};
-use fallow_types::suppress::{IssueKind, issue_kind_to_kebab};
+use fallow_types::issue_meta::issue_meta_for_contract_token;
+use fallow_types::suppress::{Rule, issue_kind_to_kebab};
 use rustc_hash::FxHashSet;
 
 use super::{Level, format_display_path, plural, relative_path, split_dir_filename};
@@ -361,54 +361,54 @@ fn section_component_footer_text(title: &str) -> Option<(&'static str, &'static 
 /// suppression token and file-level flag is then derived from the registry in
 /// [`fallow_types::rules::RULES`], so the printed hint can never
 /// drift from what [`fallow_types::suppress::parse_suppression_target`] accepts.
-fn section_issue_kind(title: &str) -> Option<IssueKind> {
+fn section_issue_kind(title: &str) -> Option<Rule> {
     Some(match title {
-        "Unused files" => IssueKind::UnusedFile,
-        "Unused exports" => IssueKind::UnusedExport,
-        "Unused type exports" => IssueKind::UnusedType,
-        "Private type leaks" => IssueKind::PrivateTypeLeak,
-        "Deprecated exports in use" => IssueKind::DeprecatedExportInUse,
-        "Unused dependencies" => IssueKind::UnusedDependency,
-        "Unused devDependencies" => IssueKind::UnusedDevDependency,
-        // "Unused optionalDependencies" has no backing IssueKind and its findings
+        "Unused files" => Rule::UnusedFile,
+        "Unused exports" => Rule::UnusedExport,
+        "Unused type exports" => Rule::UnusedType,
+        "Private type leaks" => Rule::PrivateTypeLeak,
+        "Deprecated exports in use" => Rule::DeprecatedExportInUse,
+        "Unused dependencies" => Rule::UnusedDependency,
+        "Unused devDependencies" => Rule::UnusedDevDependency,
+        // "Unused optionalDependencies" has no backing Rule and its findings
         // live in package.json (no inline comment surface), so it maps to nothing
         // and emits no suppress hint.
-        "Unused enum members" => IssueKind::UnusedEnumMember,
-        "Unused class members" => IssueKind::UnusedClassMember,
-        "Unused namespace members" => IssueKind::UnusedNamespaceMember,
-        "Unused protected class members" => IssueKind::UnusedProtectedClassMember,
-        "Namespace escapes" => IssueKind::NamespaceEscape,
-        "Test-only exports" => IssueKind::TestOnlyExport,
-        "Low-signal tests" => IssueKind::LowSignalTest,
-        "Unused store members" => IssueKind::UnusedStoreMember,
-        "Unresolved imports" => IssueKind::UnresolvedImport,
-        "Unlisted dependencies" => IssueKind::UnlistedDependency,
-        "Duplicate exports" => IssueKind::DuplicateExport,
-        "Circular dependencies" => IssueKind::CircularDependency,
-        "Package cycles" => IssueKind::PackageCycle,
-        "Boundary violations" => IssueKind::BoundaryViolation,
-        "Unused catalog entries" => IssueKind::PnpmCatalogEntry,
-        "Unresolved catalog references" => IssueKind::UnresolvedCatalogReference,
-        "Unused dependency overrides" => IssueKind::UnusedDependencyOverride,
-        "Misconfigured dependency overrides" => IssueKind::MisconfiguredDependencyOverride,
-        "Invalid client exports" => IssueKind::InvalidClientExport,
-        "Mixed client/server barrels" => IssueKind::MixedClientServerBarrel,
-        "Misplaced directives" => IssueKind::MisplacedDirective,
-        "Unprovided injects" => IssueKind::UnprovidedInject,
-        "Unrendered components" => IssueKind::UnrenderedComponent,
-        "Unused component props" => IssueKind::UnusedComponentProp,
-        "Prop drilling" => IssueKind::PropDrilling,
-        "Thin wrappers" => IssueKind::ThinWrapper,
-        "Duplicate prop shapes" => IssueKind::DuplicatePropShape,
-        "Unused component emits" => IssueKind::UnusedComponentEmit,
-        "Unused component inputs" => IssueKind::UnusedComponentInput,
-        "Unused component outputs" => IssueKind::UnusedComponentOutput,
-        "Unused Svelte events" => IssueKind::UnusedSvelteEvent,
-        "Unused Effect layers" => IssueKind::UnusedEffectLayer,
-        "Unused tagged errors" => IssueKind::UnusedTaggedError,
-        "Unproduced catch tags" => IssueKind::UnproducedCatchTag,
-        "Unused server actions" => IssueKind::UnusedServerAction,
-        "Unused load data keys" => IssueKind::UnusedLoadDataKey,
+        "Unused enum members" => Rule::UnusedEnumMember,
+        "Unused class members" => Rule::UnusedClassMember,
+        "Unused namespace members" => Rule::UnusedNamespaceMember,
+        "Unused protected class members" => Rule::UnusedProtectedClassMember,
+        "Namespace escapes" => Rule::NamespaceEscape,
+        "Test-only exports" => Rule::TestOnlyExport,
+        "Low-signal tests" => Rule::LowSignalTest,
+        "Unused store members" => Rule::UnusedStoreMember,
+        "Unresolved imports" => Rule::UnresolvedImport,
+        "Unlisted dependencies" => Rule::UnlistedDependency,
+        "Duplicate exports" => Rule::DuplicateExport,
+        "Circular dependencies" => Rule::CircularDependency,
+        "Package cycles" => Rule::PackageCycle,
+        "Boundary violations" => Rule::BoundaryViolation,
+        "Unused catalog entries" => Rule::UnusedCatalogEntry,
+        "Unresolved catalog references" => Rule::UnresolvedCatalogReference,
+        "Unused dependency overrides" => Rule::UnusedDependencyOverride,
+        "Misconfigured dependency overrides" => Rule::MisconfiguredDependencyOverride,
+        "Invalid client exports" => Rule::InvalidClientExport,
+        "Mixed client/server barrels" => Rule::MixedClientServerBarrel,
+        "Misplaced directives" => Rule::MisplacedDirective,
+        "Unprovided injects" => Rule::UnprovidedInject,
+        "Unrendered components" => Rule::UnrenderedComponent,
+        "Unused component props" => Rule::UnusedComponentProp,
+        "Prop drilling" => Rule::PropDrilling,
+        "Thin wrappers" => Rule::ThinWrapper,
+        "Duplicate prop shapes" => Rule::DuplicatePropShape,
+        "Unused component emits" => Rule::UnusedComponentEmit,
+        "Unused component inputs" => Rule::UnusedComponentInput,
+        "Unused component outputs" => Rule::UnusedComponentOutput,
+        "Unused Svelte events" => Rule::UnusedSvelteEvent,
+        "Unused Effect layers" => Rule::UnusedEffectLayer,
+        "Unused tagged errors" => Rule::UnusedTaggedError,
+        "Unproduced catch tags" => Rule::UnproducedCatchTag,
+        "Unused server actions" => Rule::UnusedServerAction,
+        "Unused load data keys" => Rule::UnusedLoadDataKey,
         _ => return None,
     })
 }
@@ -425,7 +425,7 @@ fn section_issue_kind(title: &str) -> Option<IssueKind> {
 /// print a YAML comment, see [`is_yaml_comment_only`].
 fn section_suppress_rule(title: &str) -> Option<&'static str> {
     let kind = section_issue_kind(title)?;
-    let meta = issue_meta_by_kind(kind)?;
+    let meta = kind.descriptor();
     let token = issue_kind_to_kebab(kind);
     if meta.suppress_token().is_none()
         && !is_yaml_comment_only(token)
@@ -977,9 +977,7 @@ mod tests {
 
             let kind = section_issue_kind(title)
                 .expect("a section with a suppress rule has a mapped issue kind");
-            let registry_file_level = issue_meta_by_kind(kind)
-                .expect("mapped issue kind has a registry row")
-                .suppress_file_level();
+            let registry_file_level = kind.descriptor().suppress_file_level();
             assert_eq!(
                 is_file_level_only(rule),
                 registry_file_level,

@@ -26,7 +26,7 @@ use fallow_types::extract::{ExportName, ModuleInfo};
 use crate::discover::FileId;
 use crate::graph::ModuleGraph;
 use crate::results::InvalidClientExport;
-use crate::suppress::{IssueKind, SuppressionContext};
+use crate::suppress::{Rule, SuppressionContext};
 
 use super::route_tree::app_router_entry_stem;
 use super::{LineOffsetsMap, byte_offset_to_line_col};
@@ -88,7 +88,7 @@ const ROUTE_HANDLER_EXPORTS: &[&str] =
 /// in [`ILLEGAL_CLIENT_EXPORTS`] is reported. A route HTTP method name is
 /// reported only in a `route` file. The default export is never reported (it
 /// is the client component itself). Suppression is routed through
-/// [`SuppressionContext`] with [`IssueKind::InvalidClientExport`] so a
+/// [`SuppressionContext`] with [`Rule::InvalidClientExport`] so a
 /// `// fallow-ignore-next-line invalid-client-export` comment works and is
 /// recorded as consumed.
 #[must_use]
@@ -170,7 +170,7 @@ fn append_invalid_client_exports_for_module(
 
         let (line, col) =
             byte_offset_to_line_col(line_offsets_by_file, module.file_id, export.span.start);
-        if suppressions.is_suppressed(module.file_id, line, IssueKind::InvalidClientExport) {
+        if suppressions.is_suppressed(module.file_id, line, Rule::InvalidClientExport) {
             continue;
         }
 

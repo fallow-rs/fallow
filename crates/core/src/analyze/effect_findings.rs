@@ -27,11 +27,11 @@ pub(super) fn populate_effect_findings(input: &mut FrameworkSpecificFindingsInpu
     };
     let suppressions = input.suppressions;
     let findings = effect::find_effect_findings(&effect_input, |file_id, line| {
-        suppressions.is_suppressed(file_id, line, IssueKind::UnusedTaggedError)
-            || suppressions.is_file_suppressed(file_id, IssueKind::UnusedTaggedError)
+        suppressions.is_suppressed(file_id, line, Rule::UnusedTaggedError)
+            || suppressions.is_file_suppressed(file_id, Rule::UnusedTaggedError)
     });
     input.results.unused_effect_layers =
-        retain_unsuppressed(input, findings.layers, IssueKind::UnusedEffectLayer, |f| {
+        retain_unsuppressed(input, findings.layers, Rule::UnusedEffectLayer, |f| {
             Some((f.path.as_path(), f.line))
         })
         .into_iter()
@@ -42,13 +42,11 @@ pub(super) fn populate_effect_findings(input: &mut FrameworkSpecificFindingsInpu
         .into_iter()
         .map(UnusedTaggedErrorFinding::with_actions)
         .collect();
-    input.results.unproduced_catch_tags = retain_unsuppressed(
-        input,
-        findings.catch_tags,
-        IssueKind::UnproducedCatchTag,
-        |f| Some((f.path.as_path(), f.line)),
-    )
-    .into_iter()
-    .map(UnproducedCatchTagFinding::with_actions)
-    .collect();
+    input.results.unproduced_catch_tags =
+        retain_unsuppressed(input, findings.catch_tags, Rule::UnproducedCatchTag, |f| {
+            Some((f.path.as_path(), f.line))
+        })
+        .into_iter()
+        .map(UnproducedCatchTagFinding::with_actions)
+        .collect();
 }

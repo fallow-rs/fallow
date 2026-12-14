@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Shared drift guard: every canonical dead-code IssueKind must surface in the
+# Shared drift guard: every canonical dead-code Rule must surface in the
 # tables that are supposed to carry the full dead-code set. A new fallow
-# IssueKind that is not wired into one of those surfaces would otherwise vanish
+# Rule that is not wired into one of those surfaces would otherwise vanish
 # silently from PR/MR output (the class of gap this guard exists to catch). The
 # gated surfaces:
 #
@@ -34,7 +34,7 @@
 # dead-code kind ("all") or a documented subset. A surface keyed "all" fails
 # the moment any canonical kind is absent. A subset surface lists the kebab ids
 # it is permitted to omit; those ids are skipped (reported, never failed) while
-# every OTHER kind is still gated. This means a brand-new 38th IssueKind that
+# every OTHER kind is still gated. This means a brand-new 38th Rule that
 # fails to reach a subset surface STILL fails the guard; only the explicitly
 # enumerated, documented omissions are tolerated.
 
@@ -361,7 +361,7 @@ assert_issuekind_summary_coverage() {
   ids="$(fallow_dead_code_ids 2>/dev/null)"
 
   if [ -z "$ids" ]; then
-    fail "$label: canonical IssueKind set resolved" "no dead-code ids derived"
+    fail "$label: canonical Rule set resolved" "no dead-code ids derived"
     return
   fi
 
@@ -403,27 +403,27 @@ assert_issuekind_summary_coverage() {
   fi
 
   if [ "${#unmapped[@]}" -gt 0 ]; then
-    fail "$label: every dead-code IssueKind has a JSON key mapping" \
+    fail "$label: every dead-code Rule has a JSON key mapping" \
       "no mapping for: ${unmapped[*]} (add to issuekind_json_key)"
     return
   fi
 
   if [ "${#missing[@]}" -gt 0 ]; then
-    fail "$label: every gated dead-code IssueKind appears in the surface" \
+    fail "$label: every gated dead-code Rule appears in the surface" \
       "absent JSON key(s): ${missing[*]}"
     return
   fi
 
-  pass "$label: every gated dead-code IssueKind appears in the surface"
+  pass "$label: every gated dead-code Rule appears in the surface"
 }
 
 # Assert the VS Code extension's DIAGNOSTIC_CATEGORIES, the LSP diagnostic-code
 # catalog that drives the mute filter, carries every canonical dead-code
-# IssueKind that actually has an LSP diagnostic. DIAGNOSTIC_CATEGORIES keys on
+# Rule that actually has an LSP diagnostic. DIAGNOSTIC_CATEGORIES keys on
 # the singular kebab rule-id (e.g. `code: "unused-file"`), which equals the
 # `fallow schema` issue-type id for LSP-visible rows. Same single source as the
 # jq surfaces, with documented skips for rule identities that are SARIF /
-# CodeClimate / audit-only and deliberately have `lsp: false` in IssueKindMeta.
+# CodeClimate / audit-only and deliberately have `lsp: false` in RuleDescriptor.
 # This closes the last LSP surface a new diagnostic kind could silently miss.
 # The catalog is provider-agnostic, so this runs once (from the GitHub runner).
 assert_issuekind_vscode_category_coverage() {
@@ -444,7 +444,7 @@ assert_issuekind_vscode_category_coverage() {
   ids="$(fallow_dead_code_ids 2>/dev/null)"
 
   if [ -z "$ids" ]; then
-    fail "$label: canonical IssueKind set resolved" "no dead-code ids derived"
+    fail "$label: canonical Rule set resolved" "no dead-code ids derived"
     return
   fi
 
@@ -494,13 +494,13 @@ assert_issuekind_vscode_category_coverage() {
   fi
 
   if [ "${#unmapped[@]}" -gt 0 ]; then
-    fail "$label: every dead-code IssueKind has a JSON key mapping" \
+    fail "$label: every dead-code Rule has a JSON key mapping" \
       "no mapping for: ${unmapped[*]} (add to issuekind_json_key)"
     return
   fi
 
   if [ "${#missing[@]}" -gt 0 ]; then
-    fail "$label: every dead-code IssueKind appears in DIAGNOSTIC_CATEGORIES" \
+    fail "$label: every dead-code Rule appears in DIAGNOSTIC_CATEGORIES" \
       "absent diagnostic code(s): ${missing[*]} (add to editors/vscode/src/generated/issue-types.ts via codegen)"
     return
   fi
@@ -511,5 +511,5 @@ assert_issuekind_vscode_category_coverage() {
     return
   fi
 
-  pass "$label: every dead-code IssueKind appears in DIAGNOSTIC_CATEGORIES"
+  pass "$label: every dead-code Rule appears in DIAGNOSTIC_CATEGORIES"
 }

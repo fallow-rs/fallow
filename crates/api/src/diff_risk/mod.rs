@@ -38,7 +38,7 @@ use fallow_output::{
     DiffRiskRule, DiffRiskSeverity, DiffRiskSuppression, WeakenedTestsKind,
 };
 use fallow_types::duplicates::CloneGroup;
-use fallow_types::suppress::{IssueKind, Suppression, SuppressionTarget};
+use fallow_types::suppress::{Rule, Suppression, SuppressionTarget};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::audit_run::{BaseFileReader, BaseRead};
@@ -1084,13 +1084,13 @@ fn detect_diverged_clones(
     }
 }
 
-const fn issue_kind(rule: DiffRiskRule) -> IssueKind {
+const fn issue_kind(rule: DiffRiskRule) -> Rule {
     match rule {
-        DiffRiskRule::WeakenedTests => IssueKind::WeakenedTests,
-        DiffRiskRule::AddedSuppression => IssueKind::AddedSuppression,
-        DiffRiskRule::TestOnlyBranch => IssueKind::TestOnlyBranch,
-        DiffRiskRule::DivergedCloneSibling => IssueKind::DivergedCloneSibling,
-        DiffRiskRule::AddedDependency => IssueKind::AddedDependency,
+        DiffRiskRule::WeakenedTests => Rule::WeakenedTests,
+        DiffRiskRule::AddedSuppression => Rule::AddedSuppression,
+        DiffRiskRule::TestOnlyBranch => Rule::TestOnlyBranch,
+        DiffRiskRule::DivergedCloneSibling => Rule::DivergedCloneSibling,
+        DiffRiskRule::AddedDependency => Rule::AddedDependency,
     }
 }
 
@@ -1155,7 +1155,7 @@ fn added_fallow_ignore(list: &[Suppression], finding: &RawFinding) -> Option<Dif
         reason = reason.or_else(|| suppression.reason.clone());
         names_security |= matches!(
             suppression.issue_kind_target(),
-            Some(IssueKind::SecuritySink | IssueKind::SecurityClientServerLeak)
+            Some(Rule::SecuritySink | Rule::SecurityClientServerLeak)
         );
         if let Some(token) = suppression.target_token() {
             kinds.push(token);

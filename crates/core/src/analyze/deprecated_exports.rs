@@ -17,7 +17,7 @@ use crate::discover::FileId;
 use crate::graph::{
     ExportSymbol, ModuleGraph, ModuleNode, ReExportEdge, ReferenceKind, SymbolReference,
 };
-use crate::suppress::{IssueKind, SuppressionContext};
+use crate::suppress::{Rule, SuppressionContext};
 
 use super::LineOffsetsMap;
 use super::byte_offset_to_line_col;
@@ -109,7 +109,7 @@ fn deprecated_export_finding(
         byte_offset_to_line_col(ctx.line_offsets_by_file, module.file_id, export.span.start);
     if ctx
         .suppressions
-        .is_suppressed(module.file_id, line, IssueKind::DeprecatedExportInUse)
+        .is_suppressed(module.file_id, line, Rule::DeprecatedExportInUse)
     {
         return None;
     }

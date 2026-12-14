@@ -2204,7 +2204,7 @@ fn default_import_maps_to_default_export() {
 
 #[test]
 fn suppressed_enum_member_not_flagged() {
-    use crate::suppress::{IssueKind, Suppression};
+    use crate::suppress::{Rule, Suppression};
 
     let mut graph = build_graph(&[("/src/entry.ts", true), ("/src/enums.ts", false)]);
     graph.set_reachable(1);
@@ -2218,7 +2218,7 @@ fn suppressed_enum_member_not_flagged() {
         )],
     );
 
-    let supps = vec![Suppression::issue(1, 0, IssueKind::UnusedEnumMember)];
+    let supps = vec![Suppression::issue(1, 0, Rule::UnusedEnumMember)];
     let mut supp_map: FxHashMap<FileId, &[Suppression]> = FxHashMap::default();
     supp_map.insert(FileId(1), &supps);
     let suppressions = SuppressionContext::from_map(supp_map);
@@ -2240,7 +2240,7 @@ fn suppressed_enum_member_not_flagged() {
 
 #[test]
 fn suppressed_class_member_not_flagged() {
-    use crate::suppress::{IssueKind, Suppression};
+    use crate::suppress::{Rule, Suppression};
 
     let mut graph = build_graph(&[("/src/entry.ts", true), ("/src/service.ts", false)]);
     graph.set_reachable(1);
@@ -2254,7 +2254,7 @@ fn suppressed_class_member_not_flagged() {
         )],
     );
 
-    let supps = vec![Suppression::issue(1, 0, IssueKind::UnusedClassMember)];
+    let supps = vec![Suppression::issue(1, 0, Rule::UnusedClassMember)];
     let mut supp_map: FxHashMap<FileId, &[Suppression]> = FxHashMap::default();
     supp_map.insert(FileId(1), &supps);
     let suppressions = SuppressionContext::from_map(supp_map);

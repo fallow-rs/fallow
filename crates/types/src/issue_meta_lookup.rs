@@ -1,8 +1,7 @@
 //! Lookups over the issue metadata tables.
 
 use super::{
-    CODECLIMATE_RESULT_CODES, ISSUE_RESULT_META, IssueKind, IssueResultMeta, RULES, Rule,
-    RuleDescriptor,
+    CODECLIMATE_RESULT_CODES, ISSUE_RESULT_META, IssueResultMeta, RULES, Rule, RuleDescriptor,
 };
 
 /// SARIF rule ids used by CI formatters for a canonical issue code.
@@ -74,12 +73,6 @@ pub fn issue_meta_matches_contract_token(meta: &RuleDescriptor, token: &str) -> 
         || meta.hosts.mcp.binding() == Some(normalized.as_str())
         || meta.suppress_token() == Some(normalized.as_str())
         || meta.filter_flag().map(|flag| flag.trim_start_matches("--")) == Some(normalized.as_str())
-}
-
-/// Lookup metadata by backing issue kind.
-#[must_use]
-pub fn issue_meta_by_kind(kind: IssueKind) -> Option<&'static RuleDescriptor> {
-    Some(Rule::from(kind).descriptor())
 }
 
 /// Lookup serialized result metadata by canonical issue code.
