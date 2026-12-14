@@ -690,19 +690,15 @@ fn traced_imported_by(
     module: &crate::graph::ModuleNode,
 ) -> Vec<PathBuf> {
     graph
-        .reverse_deps
-        .get(module.file_id.0 as usize)
-        .map(|deps| {
-            deps.iter()
-                .filter_map(|fid| {
-                    graph
-                        .modules()
-                        .get(fid.0 as usize)
-                        .map(|m| m.path.strip_prefix(root).unwrap_or(&m.path).to_path_buf())
-                })
-                .collect()
+        .reverse_deps(module.file_id)
+        .iter()
+        .filter_map(|fid| {
+            graph
+                .modules()
+                .get(fid.0 as usize)
+                .map(|m| m.path.strip_prefix(root).unwrap_or(&m.path).to_path_buf())
         })
-        .unwrap_or_default()
+        .collect()
 }
 
 /// Map a module's re-exports to [`TracedReExport`] entries with relativized source paths.

@@ -1195,11 +1195,7 @@ fn partition_by_common_importer(
     // a common importer.
     let mut importer_to_entries: FxHashMap<FileId, Vec<usize>> = FxHashMap::default();
     for (i, entry) in entries.iter().enumerate() {
-        let idx = entry.file_id.0 as usize;
-        if idx >= graph.reverse_deps.len() {
-            continue;
-        }
-        for &importer in &graph.reverse_deps[idx] {
+        for &importer in graph.reverse_deps(entry.file_id) {
             if !entry.connects_importer(graph, importer, export_name) {
                 continue;
             }
@@ -1226,11 +1222,7 @@ fn partition_by_common_importer(
         entry_index_by_file_id.entry(entry.file_id).or_insert(i);
     }
     for (i, entry) in entries.iter().enumerate() {
-        let idx = entry.file_id.0 as usize;
-        if idx >= graph.reverse_deps.len() {
-            continue;
-        }
-        for &importer in &graph.reverse_deps[idx] {
+        for &importer in graph.reverse_deps(entry.file_id) {
             if !entry.connects_importer(graph, importer, export_name) {
                 continue;
             }

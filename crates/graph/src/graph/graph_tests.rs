@@ -730,6 +730,7 @@ fn graph_postcard_round_trip_is_lossless() {
     assert_eq!(decoded.module_count(), graph.module_count());
     assert_eq!(decoded.edge_count(), graph.edge_count());
     assert_eq!(decoded.namespace_imported, graph.namespace_imported);
+    assert_eq!(decoded.reverse_deps, graph.reverse_deps);
 
     // Export + reference + member surface survives byte-for-byte.
     let utils = &decoded.modules[1];
@@ -979,8 +980,8 @@ fn graph_find_import_span_start_source_out_of_bounds() {
 #[test]
 fn graph_reverse_deps_populated() {
     let graph = build_simple_graph();
-    assert!(graph.reverse_deps[1].contains(&FileId(0)));
-    assert!(graph.reverse_deps[0].is_empty());
+    assert!(graph.reverse_deps(FileId(1)).contains(&FileId(0)));
+    assert!(graph.reverse_deps(FileId(0)).is_empty());
 }
 
 #[test]

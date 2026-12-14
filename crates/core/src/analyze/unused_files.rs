@@ -72,11 +72,7 @@ pub fn find_unused_file_scan(
 
 /// Check if any reachable module has an edge to this file.
 fn has_reachable_importer(file_id: FileId, graph: &ModuleGraph) -> bool {
-    let idx = file_id.0 as usize;
-    if idx >= graph.reverse_deps.len() {
-        return false;
-    }
-    graph.reverse_deps[idx].iter().any(|&dep_id| {
+    graph.reverse_deps(file_id).iter().any(|&dep_id| {
         let dep_idx = dep_id.0 as usize;
         dep_idx < graph.module_count() && graph.modules()[dep_idx].is_reachable()
     })

@@ -628,7 +628,7 @@ fn template_inherit_context_for_node(
     if !is_template_inherit_candidate(node, module_by_id, file_paths) {
         return None;
     }
-    let importers = graph.reverse_deps.get(node.file_id.0 as usize)?;
+    let importers = graph.reverse_deps(node.file_id);
     template_inherit_context_from_importers(
         importers,
         graph,
@@ -2695,11 +2695,7 @@ fn compute_one_file_score(
     node: &fallow_graph::graph::ModuleNode,
     path: &std::path::Path,
 ) -> FileHealthScore {
-    let fan_in = ctx
-        .graph
-        .reverse_deps
-        .get(node.file_id.0 as usize)
-        .map_or(0, Vec::len);
+    let fan_in = ctx.graph.reverse_deps(node.file_id).len();
     let fan_out = node.edge_range.len();
 
     let (total_cyclomatic, total_cognitive, function_count, lines) = ctx

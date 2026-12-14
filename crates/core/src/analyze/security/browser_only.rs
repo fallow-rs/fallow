@@ -186,10 +186,7 @@ fn browser_only_files(
             .iter()
             .filter(|node| !files.contains(&node.file_id) && !node.is_entry_point())
             .filter(|node| {
-                let importers = graph
-                    .reverse_deps
-                    .get(node.file_id.0 as usize)
-                    .map_or(&[][..], Vec::as_slice);
+                let importers = graph.reverse_deps(node.file_id);
                 !importers.is_empty() && importers.iter().all(|importer| files.contains(importer))
             })
             .map(|node| node.file_id)

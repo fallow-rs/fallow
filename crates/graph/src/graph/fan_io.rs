@@ -129,11 +129,8 @@ impl ModuleGraph {
 
     /// Distinct count of files importing `file` (fan-in), excluding `file`.
     fn fan_in_count(&self, file: FileId) -> u32 {
-        let Some(importers) = self.reverse_deps.get(file.0 as usize) else {
-            return 0;
-        };
         let mut distinct: FxHashSet<FileId> = FxHashSet::default();
-        for &importer in importers {
+        for &importer in self.reverse_deps(file) {
             if importer != file {
                 distinct.insert(importer);
             }

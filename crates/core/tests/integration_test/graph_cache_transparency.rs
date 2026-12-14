@@ -273,7 +273,7 @@ fn assert_resolver_cache_hit_matches_cold(fixture: &str) {
     store.graph.entry_points.clear();
     store.graph.runtime_entry_points.clear();
     store.graph.test_entry_points.clear();
-    store.graph.reverse_deps.clear();
+    store.graph.set_reverse_deps_for_test(&[]);
 
     assert!(
         !store.manifest.matches_inputs(&current),
