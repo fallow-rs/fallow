@@ -1,4 +1,4 @@
-//! Diagnostics for exported values that only test-side files use.
+//! Diagnostics for exports that only test-side files use.
 
 use fallow_api::EditorAnalysisResults as AnalysisResults;
 use fallow_types::output_dead_code::{EffectiveSeverity, TestOnlyExportFinding};

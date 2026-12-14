@@ -2,7 +2,7 @@
 //!
 //! The pass runs the unused-export rules a second time, with the references
 //! from test-side files left out. An export that this run reports, and that
-//! a test-side file references as a value, is test-only. The pass uses
+//! a test-side file references in its namespace, is test-only. The pass uses
 //! `ignoreExportsUsedInFile.testOnlyExports` for same-file references.
 //! Entry exports, `keepExportTags`, `ignoreExports` and plugin `usedExports`
 //! rules keep the export as they do in a production run. Only a
@@ -18,10 +18,11 @@ use crate::suppress::SuppressionContext;
 
 use super::namespace_escapes::export_index;
 use super::{
-    ReferenceView, UnusedExportInput, find_unused_exports_for_module, with_unused_export_context,
+    ReferenceView, UnusedExportInput, export_name_str, find_unused_exports_for_module,
+    with_unused_export_context,
 };
 
-/// A value export that only test-side files use.
+/// An export that only test-side files use.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TestOnlyCandidate {
     /// The file that declares the export.
@@ -32,7 +33,7 @@ pub struct TestOnlyCandidate {
     pub importers: Vec<FileId>,
 }
 
-/// Find the value exports of production files that only test-side files
+/// Find the exports of production files that only test-side files
 /// use. Empty in a production run, because its graph has no test-side file.
 pub fn find_test_only_export_candidates(input: UnusedExportInput<'_>) -> Vec<TestOnlyCandidate> {
     let config = input.config;
@@ -60,11 +61,17 @@ pub fn find_test_only_export_candidates(input: UnusedExportInput<'_>) -> Vec<Tes
                 .iter()
                 .enumerate()
                 .filter(|(_, export)| {
-                    !export.is_type_only
-                        && export.references.iter().any(|reference| {
-                            reference.namespace == ExportNamespace::Value
-                                && test_side.contains(&reference.from_file)
-                        })
+                    let namespace = if export.is_type_only {
+                        if !config.test_only_exports.include_types {
+                            return false;
+                        }
+                        ExportNamespace::Type
+                    } else {
+                        ExportNamespace::Value
+                    };
+                    export
+                        .references_in(namespace)
+                        .any(|reference| test_side.contains(&reference.from_file))
                 })
                 .map(|(index, _)| index)
                 .collect();
@@ -88,28 +95,34 @@ pub fn find_test_only_export_candidates(input: UnusedExportInput<'_>) -> Vec<Tes
             asked
                 .par_iter()
                 .flat_map_iter(|(module, only)| {
-                    let (exports, _, _) = find_unused_exports_for_module(module, ctx, Some(only));
-                    exports.into_iter().filter_map(move |finding| {
-                        let index = export_index(
-                            module,
-                            &finding.export_name,
-                            finding.is_type_only,
-                            finding.span_start,
-                        )?;
-                        let mut importers: Vec<FileId> = module.exports[index]
-                            .references
-                            .iter()
-                            .map(|reference| reference.from_file)
-                            .filter(|file| test_side.contains(file))
-                            .collect();
-                        importers.sort_unstable_by_key(|file| file.0);
-                        importers.dedup();
-                        Some(TestOnlyCandidate {
-                            file: module.file_id,
-                            export_index: index,
-                            importers,
+                    let (exports, types, _) =
+                        find_unused_exports_for_module(module, ctx, Some(only));
+                    // Effect schemas can be reported as unused types but are runtime values.
+                    let type_exports = types.into_iter().filter(|finding| finding.is_type_only);
+                    exports
+                        .into_iter()
+                        .chain(type_exports)
+                        .filter_map(move |finding| {
+                            let index = export_index(
+                                module,
+                                &finding.export_name,
+                                finding.is_type_only,
+                                finding.span_start,
+                            )?;
+                            let mut importers: Vec<FileId> = module.exports[index]
+                                .references
+                                .iter()
+                                .map(|reference| reference.from_file)
+                                .filter(|file| test_side.contains(file))
+                                .collect();
+                            importers.sort_unstable_by_key(|file| file.0);
+                            importers.dedup();
+                            Some(TestOnlyCandidate {
+                                file: module.file_id,
+                                export_index: index,
+                                importers,
+                            })
                         })
-                    })
                 })
                 .collect()
         });
@@ -125,12 +138,16 @@ fn drop_forwarding_barrels(
     graph: &crate::graph::ModuleGraph,
     candidates: &mut Vec<TestOnlyCandidate>,
 ) {
-    let reported: FxHashSet<(FileId, String)> = candidates
+    let reported: FxHashSet<(FileId, &str, bool)> = candidates
         .iter()
         .filter_map(|candidate| {
             let module = graph.module(candidate.file)?;
             let export = module.exports.get(candidate.export_index)?;
-            Some((candidate.file, export.name.to_string()))
+            Some((
+                candidate.file,
+                export_name_str(&export.name),
+                export.is_type_only,
+            ))
         })
         .collect();
     candidates.retain(|candidate| {
@@ -140,10 +157,28 @@ fn drop_forwarding_barrels(
         let Some(export) = module.exports.get(candidate.export_index) else {
             return true;
         };
-        let name = export.name.to_string();
+        let name = export_name_str(&export.name);
+        // An intermediate `export *` has no named slot. Resolve through it
+        // so a suppressed type declaration cannot resurface on the barrel.
+        if export.is_type_only
+            && let Some(origin) =
+                graph.resolve_export_origin(candidate.file, name, ExportNamespace::Type)
+            && origin.file_id() != candidate.file
+            && reported.contains(&(
+                origin.file_id(),
+                export_name_str(&origin.export().name),
+                true,
+            ))
+        {
+            return false;
+        }
         !module.re_exports.iter().any(|edge| {
             edge.exported_name == name
-                && reported.contains(&(edge.source_file, edge.imported_name.clone()))
+                && reported.contains(&(
+                    edge.source_file,
+                    edge.imported_name.as_str(),
+                    export.is_type_only,
+                ))
         })
     });
 }

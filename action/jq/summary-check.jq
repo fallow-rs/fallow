@@ -135,7 +135,7 @@ else
     "Namespace imports used as a whole value, so fallow does not check the exports of the module.\n\n| File | Line | Binding | Module | Hidden exports |\n|------|-----:|---------|--------|---------------:|\n";
     "| `\(.path)` | \(.line) | `\(.local_name)` | `\(.module)` | \(.hidden_exports) |") +
   section("Test-only exports"; "test_only_exports";
-    "Exported values that only test-side files use. Production code does not use them.\n\n| File | Line | Export | Colocated |\n|------|-----:|--------|-----------|\n";
+    "Exports that only test-side files use. Production code does not use them.\n\n| File | Line | Export | Colocated |\n|------|-----:|--------|-----------|\n";
     "| `\(.path)` | \(.line) | `\(.export_name)` | \(if .colocated_only then "yes" else "no" end) |") +
   section("Low-signal tests"; "low_signal_tests";
     "Tests that provide weak or noisy verification signal.\n\n| File | Line | Category | Evidence |\n|------|-----:|----------|----------|\n";

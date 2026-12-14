@@ -139,7 +139,7 @@ pub const ISSUE_RESULT_META: &[IssueResultMeta] = &[
     IssueResultMeta {
         code: "test-only-export",
         sarif_description: "Export is used only by test-side files",
-        meta_description: "Exported values that only test-side files use: test, story, fixture and bench files, production.ignore files, and test helpers. Production code does not use them.",
+        meta_description: "Exports that only test-side files use: test, story, fixture and bench files, production.ignore files, and test helpers. Production code does not use them.",
         meta_docs_path: "rules/test-only-export",
         meta_name: "Test-Only Exports",
         summary_label: "Test-only exports",

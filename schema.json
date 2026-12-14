@@ -346,6 +346,10 @@
       "description": "Options for projects that use the Effect library, containing `schemaExportsAsTypes` (default: `false`).\n\nSet `{ \"schemaExportsAsTypes\": true }` to report unused exported Effect schemas under `unused-types` instead of `unused-exports`, so `\"unused-types\": \"off\"` hides them. Recognized schemas include classes extending `Schema` class factories (`Schema.Class`, `Schema.TaggedClass`, `Schema.TaggedError`, and the other `Schema` factories), `const` schemas (`Schema.Struct({...})`, `Schema.String.pipe(Schema.brand(\"Id\"))`), re-exports of schemas from other modules, and in modules that import Effect, chains on imported schemas (`Imported.pipe(Schema.brand(\"Id\"))`, `Imported.annotations({...})`) and aliases (`export const Copy = Imported`).\n\nAlso recognized: calls to local or imported functions whose every `return` produces a schema (`export const User = makeUser()`), conditional expressions where both branches are schemas (`flag ? Schema.String : Schema.Number`), namespace-import members (`Imported.makeUser()`), calls to functions that return a schema argument (`identity(Schema.String)`), members of local `const` object or array literals (`schemas[0]`, `factories.make()`) and destructured exports of them, and calls to lowercase `Schema` members whose declared return type in Effect 3 or Effect 4 is a schema (`Schema.optional(...)`). Decoders, encoders, guards, and annotation IDs (such as `Schema.BrandSchemaId`) do not count. `Schema` must come from `effect`, `effect/Schema`, or `@effect/schema`.",
       "$ref": "#/$defs/EffectConfig"
     },
+    "testOnlyExports": {
+      "description": "Set `includeTypes` to `true` to check type-only exports alongside values.\nEnable the rule with `rules.test-only-exports` or `--test-only-exports`.",
+      "$ref": "#/$defs/TestOnlyExportsConfig"
+    },
     "lowSignalTests": {
       "description": "Options for the `low-signal-tests` rule: `categories` (subset of `smoke`, `mock-call-mirror`, `real-timer-wait`, `wall-clock-perf`, `duplicate-table-case`) and `keep` (root-relative globs whose static-import-reachable test files produce no findings).",
       "$ref": "#/$defs/LowSignalTestsConfig"
@@ -2540,6 +2544,18 @@
       "properties": {
         "schemaExportsAsTypes": {
           "description": "Report unused exported Effect schemas under `unused-types` instead of `unused-exports` (default: `false`). Because an Effect schema defines both a runtime value and a type (`typeof User.Type`), teams that keep exported types as contracts can hide unused schemas with `\"unused-types\": \"off\"`.\n\nRecognized schemas include classes extending a `Schema` class factory (`Schema.Class`, `Schema.TaggedClass`, `Schema.TaggedError`, `Schema.TaggedRequest`, `Schema.Error`, `Schema.Opaque`) and `const` bindings built from `Schema` constructors, members, or `pipe` chains (`Schema.Struct({...})`, `Schema.String.pipe(Schema.brand(\"Id\"))`). Each `pipe` argument must be a `Schema` transform or an `HttpApiSchema` transform call such as `HttpApiSchema.status(201)`.\n\nFallow also recognizes `const` calls to local or imported functions whose every `return` statement produces a schema (`const makeUser = () => Schema.Struct({...}); export const User = makeUser()`, while the exported function itself remains an unused export), conditional expressions where both branches are schemas, namespace-import members, calls to functions that return a schema argument, members of local `const` object or array literals and destructured exports of them, and calls to lowercase `Schema` members whose declared return type in Effect 3 or Effect 4 is a schema (`Schema.optional(...)`, `Schema.mutable(...)`). Decoders, encoders, guards, filters, and annotation IDs do not count. `Schema` must be imported from `effect`, `effect/Schema`, or `@effect/schema`.",
+          "type": "boolean",
+          "default": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "TestOnlyExportsConfig": {
+      "description": "Options for the `test-only-exports` rule.",
+      "type": "object",
+      "properties": {
+        "includeTypes": {
+          "description": "Include type-only exports such as type aliases and interfaces. Defaults to `false`.",
           "type": "boolean",
           "default": false
         }

@@ -213,6 +213,8 @@ pub enum SuppressedSemanticCandidate {
         path: PathBuf,
         /// Exported symbol name.
         export_name: String,
+        /// Whether the symbol belongs to the type namespace.
+        is_type_only: bool,
         /// 1-based declaration line.
         line: u32,
         /// 0-based byte column.
@@ -257,6 +259,7 @@ impl SuppressedSemanticCandidate {
                 export_name,
                 line,
                 col,
+                ..
             } => (
                 path.as_path(),
                 *line,

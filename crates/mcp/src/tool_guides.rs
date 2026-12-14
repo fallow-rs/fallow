@@ -173,8 +173,8 @@ const ANALYZE_SECTIONS: &[ToolGuideSection] = &[
     },
     ToolGuideSection {
         topic: "test_only_exports",
-        summary: "Exported values that only test-side files use.",
-        detail: r#"Select issue_types: ["test-only-exports"] to enable this default-off rule. It runs in the default scope only; with production=true the same export is an unused-exports finding. Each finding carries the export, test_importers (at most 5 files, plus a remaining count) and colocated_only. Remove the export together with its tests, or test through the public interface of the module and make the item internal. A removal of the export alone breaks the test-side importers, so its actions are not auto-fixable."#,
+        summary: "Exports that only test-side files use.",
+        detail: r#"Select issue_types: ["test-only-exports"] to enable this default-off rule. Set testOnlyExports.includeTypes to true in the project config to include type-only exports. With production=true only unused-exports or unused-types can report these exports. Each finding carries the export, test_importers (at most 5 files, plus a remaining count) and colocated_only. For is_type_only=true, derive the type from the public API or move it into test code. For a value, remove the export together with its tests, or test through the public interface of the module and make the item internal. A removal of the export alone breaks the test-side importers, so its actions are not auto-fixable."#,
     },
     ToolGuideSection {
         topic: "low_signal_tests",

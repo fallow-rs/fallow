@@ -164,7 +164,7 @@ pub const CHECK_RULES: &[RuleDef] = &[
         category: "Dead code",
         name: "Test-Only Exports",
         short: "Export is used only by test-side files",
-        full: "An exported value used only by test-side files and never by production code. Test-side files are those excluded by `--production`: tests, stories, fixtures, benchmarks, `production.ignore` globs, and helpers reachable only from tests. Any file reachable from a runtime or support entry point counts as production code. In default mode, test imports prevent `unused-export` from reporting the export; in `--production` mode, `unused-export` reports it and this rule does not run, so an export is never reported under both issue types in the same run. Only value exports are checked (not type exports). Entry-point exports, `keepExportTags`, `ignoreExports`, and plugin rules exempt exports just as in `unused-export`. `colocated_only` is true if every test-side importer is in the same directory as the declaring file, which often indicates an intentional test seam. Test-only usage does not mark an `@expected-unused` tag as stale. Defaults to `off`.",
+        full: "An export used only by test-side files. By default the rule checks values. Set `testOnlyExports.includeTypes` to `true` to include type aliases and interfaces. Test-side files are those excluded by `--production`: tests, stories, fixtures, benchmarks, `production.ignore` globs, and helpers reachable only from tests. Any file reachable from a runtime or support entry point counts as production code. In default mode, test imports count as uses. In `--production` mode, this rule does not run and `unused-export` or `unused-type` can report the export. Entry-point exports, `keepExportTags`, `ignoreExports`, and plugin rules exempt exports just as in `unused-export`. `colocated_only` is true if every test-side importer is in the same directory as the declaring file, which often indicates an intentional test seam. Test-only usage does not mark an `@expected-unused` tag as stale. Defaults to `off`.",
         docs_path: "rules/test-only-export",
     },
     RuleDef {
@@ -912,7 +912,7 @@ fn test_rule_guide(id: &str) -> Option<RuleGuide> {
     Some(match id {
         "fallow/test-only-export" => RuleGuide {
             example: "`src/price.ts` exports `legacyFormat`, which only `src/price.test.ts` imports and no production file calls.",
-            how_to_fix: "If the export is unused production code kept around only by its tests, remove both the export and those tests. If it is a test-only seam, test the behavior through the module's public functions and make the helper internal. If the export is intentional, add `// fallow-ignore-next-line test-only-export` above it. See also `unused-export`.",
+            how_to_fix: "For a type, derive it from the public API or move it into test code. If a value is unused production code kept around only by its tests, remove both the export and those tests. If it is a test-only seam, test the behavior through the module's public functions and make the helper internal. If the export is intentional, add `// fallow-ignore-next-line test-only-export` above it. See also `unused-export`.",
         },
         "fallow/low-signal-test" => RuleGuide {
             example: "`src/price.test.ts` defines a test `applies the discount` that calls `applyDiscount(100)` with no assertion.",

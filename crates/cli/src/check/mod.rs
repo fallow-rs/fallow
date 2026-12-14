@@ -945,7 +945,7 @@ fn complete_check_execution(input: CheckCompletionInput<'_>) -> CheckResult {
 fn warn_test_side_filters_in_production(filters: &IssueFilters) {
     if filters.test_only_exports {
         eprintln!(
-            "Warning: --test-only-exports finds nothing in production mode. A production run reports these exports as unused exports."
+            "Warning: --test-only-exports finds nothing in production mode. A production run can report unused exports and unused types."
         );
     }
     if filters.low_signal_tests {

@@ -156,7 +156,7 @@ pub(super) fn check_sections_core() -> Vec<SectionSpec> {
         SectionSpec {
             name: "Test-only exports",
             key: "test_only_exports",
-            header: "Exported values that only test-side files use. Production code does not use them.\n\n| File | Line | Export | Colocated |\n|------|-----:|--------|-----------|\n",
+            header: "Exports that only test-side files use. Production code does not use them.\n\n| File | Line | Export | Colocated |\n|------|-----:|--------|-----------|\n",
             row: |it| {
                 format!(
                     "| {} | {} | {} | {} |",

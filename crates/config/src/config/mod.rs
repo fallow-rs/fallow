@@ -418,6 +418,25 @@ impl FallowConfig {
     }
 }
 
+/// Options for the `test-only-exports` rule.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(default, deny_unknown_fields, rename_all = "camelCase")]
+pub struct TestOnlyExportsConfig {
+    /// Include type-only exports such as type aliases and interfaces. Defaults to `false`.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "schema", schemars(extend("default" = false)))]
+    pub include_types: bool,
+}
+
+impl TestOnlyExportsConfig {
+    /// Omit the section when only value exports are checked.
+    #[must_use]
+    pub const fn is_default(&self) -> bool {
+        !self.include_types
+    }
+}
+
 /// Options for projects that use the Effect library.
 ///
 /// By default, Effect exports are reported like any other export.
@@ -696,6 +715,11 @@ pub struct FallowConfig {
     ///
     /// Also recognized: calls to local or imported functions whose every `return` produces a schema (`export const User = makeUser()`), conditional expressions where both branches are schemas (`flag ? Schema.String : Schema.Number`), namespace-import members (`Imported.makeUser()`), calls to functions that return a schema argument (`identity(Schema.String)`), members of local `const` object or array literals (`schemas[0]`, `factories.make()`) and destructured exports of them, and calls to lowercase `Schema` members whose declared return type in Effect 3 or Effect 4 is a schema (`Schema.optional(...)`). Decoders, encoders, guards, and annotation IDs (such as `Schema.BrandSchemaId`) do not count. `Schema` must come from `effect`, `effect/Schema`, or `@effect/schema`.
     pub effect: EffectConfig,
+
+    /// Set `includeTypes` to `true` to check type-only exports alongside values.
+    /// Enable the rule with `rules.test-only-exports` or `--test-only-exports`.
+    #[serde(default, skip_serializing_if = "TestOnlyExportsConfig::is_default")]
+    pub test_only_exports: TestOnlyExportsConfig,
 
     #[serde(default, skip_serializing_if = "LowSignalTestsConfig::is_default")]
     /// Options for the `low-signal-tests` rule: `categories` (subset of `smoke`, `mock-call-mirror`, `real-timer-wait`, `wall-clock-perf`, `duplicate-table-case`) and `keep` (root-relative globs whose static-import-reachable test files produce no findings).
