@@ -1158,18 +1158,11 @@ fn fx_evidence(
 fn runtime_coverage_top_applies_after_baseline_filtering() {
     let root = Path::new("/project");
     let baseline = HealthBaselineData {
-        scope_reasons: Vec::new(),
-        kind: None,
-        findings: vec![],
-        finding_counts: std::collections::BTreeMap::new(),
-        identity_finding_counts: std::collections::BTreeMap::new(),
         runtime_coverage_findings: vec![
             "fallow:prod:aaaaaaaa".to_owned(),
             "fallow:prod:bbbbbbbb".to_owned(),
         ],
-        runtime_coverage_source_hashes: vec![],
-        target_keys: vec![],
-        file_lines_categories: false,
+        ..HealthBaselineData::from_findings(&[], &[], &[], root)
     };
     let mut report = fallow_output::RuntimeCoverageReport {
         cloud_context: None,
@@ -1290,15 +1283,8 @@ fn runtime_coverage_top_applies_after_baseline_filtering() {
 fn runtime_coverage_baseline_refreshes_to_clean_when_only_baselined_findings_remain() {
     let root = Path::new("/project");
     let baseline = HealthBaselineData {
-        scope_reasons: Vec::new(),
-        kind: None,
-        findings: vec![],
-        finding_counts: std::collections::BTreeMap::new(),
-        identity_finding_counts: std::collections::BTreeMap::new(),
         runtime_coverage_findings: vec!["fallow:prod:aaaaaaaa".to_owned()],
-        runtime_coverage_source_hashes: vec![],
-        target_keys: vec![],
-        file_lines_categories: false,
+        ..HealthBaselineData::from_findings(&[], &[], &[], root)
     };
     let mut report = fallow_output::RuntimeCoverageReport {
         cloud_context: None,

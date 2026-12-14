@@ -148,10 +148,36 @@ impl ReadCase {
 /// The line that `watch` prints on stderr when its first report is ready.
 const WATCH_READY: &str = "Watching for changes";
 
+fn save_health_baseline(project: &Path, baseline: &Path, type_aware: bool) {
+    let mut save = Command::new(fallow_bin());
+    scrub_analysis_env(&mut save);
+    if type_aware {
+        configure_type_aware_sidecar(&mut save);
+        save.arg("--type-aware");
+    }
+    let output = save
+        .current_dir(project)
+        .args(["health", "--save-baseline"])
+        .arg(baseline)
+        .arg("--quiet")
+        .output()
+        .expect("save health baseline");
+    assert!(
+        baseline.is_file(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
 /// The arguments that run `command` on `project` without interaction, or
 /// `None` for a command that the test does not know. `scratch` holds the
 /// input files, outside the project.
-fn command_args(command: &str, project: &Path, scratch: &Path) -> Option<Vec<String>> {
+fn command_args(
+    command: &str,
+    project: &Path,
+    scratch: &Path,
+    type_aware: bool,
+) -> Option<Vec<String>> {
     let path = |p: &Path| p.to_str().expect("utf8 path").to_owned();
     let args: Vec<String> = match command {
         BARE_RUN => Vec::new(),
@@ -186,10 +212,8 @@ fn command_args(command: &str, project: &Path, scratch: &Path) -> Option<Vec<Str
         "trace-error" => vec!["trace-error".into(), "src/index.ts".into()],
         "guard" => vec!["guard".into(), "src/index.ts".into()],
         "baselines" => {
-            // A health baseline records no type-aware mode, so the prune of the
-            // base command works with and without type-aware analysis.
             let baseline = scratch.join("health-baseline.json");
-            run_quiet(project, &["health", "--save-baseline", &path(&baseline)]);
+            save_health_baseline(project, &baseline, type_aware);
             vec![
                 "baselines".into(),
                 "prune".into(),
@@ -646,7 +670,7 @@ fn each_supported_file_option_writes_its_file() {
         let scratch = tempfile::tempdir().expect("scratch dir");
         let home = scratch.path().join("home");
         std::fs::create_dir_all(&home).expect("home dir");
-        let Some(args) = command_args(command, project.path(), scratch.path()) else {
+        let Some(args) = command_args(command, project.path(), scratch.path(), false) else {
             local.push(format!(
                 "{command} {option}: the table marks the pair as supported, but the test has no command line for {command}"
             ));
@@ -808,7 +832,7 @@ fn each_supported_read_option_reads_its_path() {
         let scratch = tempfile::tempdir().expect("scratch dir");
         let home = scratch.path().join("home");
         std::fs::create_dir_all(&home).expect("home dir");
-        let Some(args) = command_args(command, project.path(), scratch.path()) else {
+        let Some(args) = command_args(command, project.path(), scratch.path(), case.sidecar) else {
             return vec![format!(
                 "{command} {}: the table marks the pair as supported, but the test has no command line for {command}",
                 case.option
@@ -982,7 +1006,7 @@ fn each_supported_dupes_override_changes_the_result() {
         }
         commit_project(project.path());
         let scratch = tempfile::tempdir().expect("scratch dir");
-        let Some(mut args) = command_args(command, project.path(), scratch.path()) else {
+        let Some(mut args) = command_args(command, project.path(), scratch.path(), false) else {
             failures.push(format!(
                 "{command} {option}: the test has no command line for {command}"
             ));

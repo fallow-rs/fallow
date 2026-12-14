@@ -832,10 +832,7 @@ mod tests {
             clone_groups: vec![pair(7, "a"), pair(13, "c"), pair(29, "e")],
             ..Default::default()
         };
-        let baseline = DuplicationBaselineData::from_report(
-            &baseline_report,
-            &fallow_config::DuplicatesConfig::default(),
-        );
+        let baseline = DuplicationBaselineData::from_report(&baseline_report, root);
 
         let mut current = baseline_report.clone_groups;
         current.push(pair(3, "g"));
@@ -918,10 +915,8 @@ mod tests {
         };
         let fingerprints = CloneFingerprintSet::from_groups(&original.clone_groups);
         let reviewed = fingerprints.ignored_clone_key_for_group(&original.clone_groups[0]);
-        let baseline = DuplicationBaselineData::from_report(
-            &original,
-            &fallow_config::DuplicatesConfig::default(),
-        );
+        let baseline =
+            DuplicationBaselineData::from_report(&original, Path::new("/original/checkout"));
         let root = Path::new("/relocated/with spaces/café");
         let mut relocated = DuplicationReport {
             clone_groups: relocated_collision_groups(root),
@@ -942,10 +937,8 @@ mod tests {
         );
         assert_eq!(ignored.stats.clone_groups_ignored, 1);
 
-        let mut partial_baseline = DuplicationBaselineData::from_report(
-            &original,
-            &fallow_config::DuplicatesConfig::default(),
-        );
+        let mut partial_baseline =
+            DuplicationBaselineData::from_report(&original, Path::new("/original/checkout"));
         partial_baseline.normalized_clone_fingerprints = vec![reviewed.clone()];
         // The baseline filter returns the report order, so the instance order
         // of the reversed input does not survive. The location still names

@@ -350,7 +350,7 @@ fn baseline_keys(root: &Path) -> Value {
     let saved: Value =
         serde_json::from_str(&std::fs::read_to_string(root.join(BASELINE)).expect("read baseline"))
             .expect("baseline is JSON");
-    saved["policy_violations"].clone()
+    saved["deadCode"]["policy_violations"].clone()
 }
 
 #[test]

@@ -33,14 +33,12 @@ impl EmailModeParam {
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, JsonSchema, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum BaselineModeParam {
-    Count,
     Identity,
 }
 
 impl BaselineModeParam {
     pub const fn as_cli(self) -> &'static str {
         match self {
-            Self::Count => "count",
             Self::Identity => "identity",
         }
     }
@@ -100,9 +98,7 @@ pub struct AnalyzeParams {
     /// `change_scoped` first, because a run narrowed to part of the project can
     /// report `matched_entries: 0` on a perfectly healthy baseline.
     /// `scope_reasons` names the channels that narrowed it.
-    /// `unrecognised_format: true` means the file is not this command's baseline.
-    /// It suppressed nothing, so use another path and do not re-save.
-    /// `saved_by` then names the command that wrote it, when fallow knows it.
+    /// An incompatible file or a missing analysis section fails the comparison.
     pub baseline: Option<String>,
 
     /// Ignore the `baselines` config section, which hides findings by
@@ -359,9 +355,7 @@ pub struct CheckChangedParams {
     /// `change_scoped` first, because a run narrowed to part of the project can
     /// report `matched_entries: 0` on a perfectly healthy baseline.
     /// `scope_reasons` names the channels that narrowed it.
-    /// `unrecognised_format: true` means the file is not this command's baseline.
-    /// It suppressed nothing, so use another path and do not re-save.
-    /// `saved_by` then names the command that wrote it, when fallow knows it.
+    /// An incompatible file or a missing analysis section fails the comparison.
     pub baseline: Option<String>,
 
     /// Ignore the `baselines` config section, which hides findings by
@@ -625,9 +619,7 @@ pub struct FindDupesParams {
     /// and read `change_scoped` first, because a run narrowed to part of the
     /// project can report `matched_entries: 0` on a healthy baseline.
     /// `scope_reasons` names the channels that narrowed it.
-    /// `unrecognised_format: true` means the file is not this command's baseline.
-    /// It suppressed nothing, so use another path and do not re-save.
-    /// `saved_by` then names the command that wrote it, when fallow knows it.
+    /// An incompatible file or a missing analysis section fails the comparison.
     pub baseline: Option<String>,
 
     /// Ignore the `baselines` config section, which hides findings by
@@ -1670,10 +1662,7 @@ pub struct AuditParams {
     /// the CLI's `--health-baseline` flag.
     pub health_baseline: Option<String>,
 
-    /// How `health_baseline` matches complexity findings: "count" (per file
-    /// and category, the CLI default) or "identity" (per function identity,
-    /// strict; requires a baseline saved with `--baseline-mode identity`).
-    /// Passed through to the CLI's `--baseline-mode` flag.
+    /// Match health findings by function identity.
     pub health_baseline_mode: Option<BaselineModeParam>,
 
     /// Path to a duplication baseline file (produced by `fallow dupes
@@ -1682,7 +1671,7 @@ pub struct AuditParams {
     /// `--dupes-baseline` flag.
     pub dupes_baseline: Option<String>,
 
-    /// Ignore the `baselines` and `audit.*Baseline` config keys, which hide
+    /// Ignore the `baselines` config keys, which hide
     /// findings by default, and count every finding. Not with a baseline
     /// parameter.
     pub no_baseline: Option<bool>,

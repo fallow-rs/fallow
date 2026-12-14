@@ -22,7 +22,19 @@ use serde_json::Value;
 
 use crate::common::write;
 
-const DEAD_CODE_BASELINE: &str = r#"{"unused_files":[],"unused_exports":["src/a.js:unusedA"],"unused_types":[],"unused_dependencies":[],"unused_dev_dependencies":[]}"#;
+pub fn dead_baseline(files: &[&str], exports: &[&str]) -> String {
+    let mut section = serde_json::to_value(
+        fallow_engine::baseline::BaselineData::from_results_with_identity(
+            &fallow_types::results::AnalysisResults::default(),
+            Path::new(""),
+            fallow_types::semantic::SemanticAnalysisIdentity::syntactic(),
+        ),
+    )
+    .unwrap();
+    section["unused_files"] = serde_json::json!(files);
+    section["unused_exports"] = serde_json::json!(exports);
+    serde_json::json!({"version":4,"deadCode":section}).to_string()
+}
 
 /// A function with more branches than `health.maxCyclomatic: 2` allows.
 const BRANCHY: &str = "export function branchy(a, b, c) {\n  if (a) { return 1; }\n  if (b) { return 2; }\n  if (c) { return 3; }\n  return 4;\n}\n";
@@ -132,35 +144,46 @@ fn clone_group_count(report: &Value) -> usize {
     report["clone_groups"].as_array().map_or(0, Vec::len)
 }
 
-/// The legacy health key of each finding: `path:name:line`.
-fn health_baseline(report: &Value) -> String {
-    let keys: Vec<String> = report["findings"]
+pub fn health_baseline(report: &Value) -> String {
+    let mut identities = serde_json::json!({});
+    for finding in report["findings"].as_array().into_iter().flatten() {
+        let key = format!(
+            "{}\0{}",
+            finding["path"].as_str().unwrap(),
+            finding["name"].as_str().unwrap()
+        );
+        identities[key] = serde_json::json!({"complexity_critical":{"count":1}});
+    }
+    let settings = fallow_engine::baseline::BaselineSettings::health(
+        &fallow_config::HealthConfig {
+            max_cyclomatic: 2,
+            ..Default::default()
+        },
+        fallow_engine::health::HealthThresholdOverrides::default(),
+        false,
+        &fallow_types::semantic::SemanticAnalysisIdentity::syntactic(),
+    );
+    serde_json::json!({"version":4,"health":{"settings":settings,"identity_finding_counts":identities}}).to_string()
+}
+
+fn dupes_baseline(report: &Value) -> String {
+    let keys: Vec<String> = report["clone_groups"]
         .as_array()
         .into_iter()
         .flatten()
-        .map(|finding| {
+        .map(|group| {
             format!(
-                "{}:{}:{}",
-                finding["path"].as_str().unwrap(),
-                finding["name"].as_str().unwrap(),
-                finding["line"]
+                "{}:{}",
+                group["fingerprint"].as_str().unwrap(),
+                group["instances"].as_array().unwrap().len()
             )
         })
         .collect();
-    serde_json::json!({ "findings": keys }).to_string()
-}
-
-/// The location key of each clone group: `path:start-end` per instance,
-/// sorted and joined with `|`.
-fn dupes_baseline(report: &Value) -> String {
-    let report = serde_json::from_value(report.clone()).expect("read clone groups");
-    serde_json::to_string(
-        &fallow_engine::baseline::DuplicationBaselineData::from_report(
-            &report,
-            &fallow_config::DuplicatesConfig::default(),
-        ),
-    )
-    .unwrap()
+    let settings = fallow_engine::baseline::BaselineSettings::dupes(
+        &fallow_config::DuplicatesConfig::default(),
+        false,
+    );
+    serde_json::json!({"version":4,"dupes":{"settings":settings,"normalized_clone_fingerprints":keys}}).to_string()
 }
 
 fn assert_config_source(staleness: &Value, matched: u64) {
@@ -172,7 +195,11 @@ fn assert_config_source(staleness: &Value, matched: u64) {
 fn dead_code_applies_the_dead_code_key() {
     let dir = tempfile::tempdir().expect("tempdir");
     let root = project(dir.path(), r#"{"deadCode": "dead-code.json"}"#);
-    write(&root, "dead-code.json", DEAD_CODE_BASELINE);
+    write(
+        &root,
+        "dead-code.json",
+        &dead_baseline(&[], &["unused-export:src/a.js:unusedA"]),
+    );
 
     let report = dead_code(&root, false);
     assert_eq!(unused_export_names(&report), ["unusedB"], "{report:#}");
@@ -192,11 +219,15 @@ fn dead_code_applies_the_dead_code_key() {
 fn an_explicit_baseline_wins_over_the_config_key() {
     let dir = tempfile::tempdir().expect("tempdir");
     let root = project(dir.path(), r#"{"deadCode": "dead-code.json"}"#);
-    write(&root, "dead-code.json", DEAD_CODE_BASELINE);
+    write(
+        &root,
+        "dead-code.json",
+        &dead_baseline(&[], &["unused-export:src/a.js:unusedA"]),
+    );
     write(
         &root,
         "explicit.json",
-        r#"{"unused_files":[],"unused_exports":["src/a.js:unusedB"],"unused_types":[],"unused_dependencies":[],"unused_dev_dependencies":[]}"#,
+        &dead_baseline(&[], &["unused-export:src/a.js:unusedB"]),
     );
     let options = DeadCodeOptions {
         analysis: analysis(&root, false),
@@ -259,7 +290,11 @@ fn combined_applies_each_key_to_its_section() {
         dir.path(),
         r#"{"deadCode": "dead-code.json", "health": "health.json", "dupes": "dupes.json"}"#,
     );
-    write(&root, "dead-code.json", DEAD_CODE_BASELINE);
+    write(
+        &root,
+        "dead-code.json",
+        &dead_baseline(&[], &["unused-export:src/a.js:unusedA"]),
+    );
     write(&root, "health.json", &health_file);
     write(&root, "dupes.json", &dupes_file);
     let report = combined(&root);
@@ -327,7 +362,11 @@ fn a_runner_without_that_analysis_reads_no_key() {
 fn the_filtered_dead_code_runners_apply_the_dead_code_key() {
     let dir = tempfile::tempdir().expect("tempdir");
     let root = project(dir.path(), r#"{"deadCode": "dead-code.json"}"#);
-    write(&root, "dead-code.json", DEAD_CODE_BASELINE);
+    write(
+        &root,
+        "dead-code.json",
+        &dead_baseline(&[], &["unused-export:src/a.js:unusedA"]),
+    );
     let options = DeadCodeOptions {
         analysis: analysis(&root, false),
         ..DeadCodeOptions::default()

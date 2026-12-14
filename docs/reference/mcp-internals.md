@@ -518,8 +518,7 @@ gets the skill of the same version as the tools, with no separate install.
   does. `fallow_engine::baseline::effective_baseline` picks each file with the
   CLI precedence: the dead-code, circular-dependency, boundary, architecture,
   health, duplication and combined runners read the top-level `baselines`
-  section, and the audit head pass also reads the `audit.*Baseline` keys after
-  it. The audit base pass applies no baseline. The entry point records the
+  section. The audit head pass reads the same keys. The audit base pass applies no baseline. The entry point records the
   files on its `ProgrammaticAnalysisContext`, and each analysis reads its file
   from there, so the shared-session paths of combined and audit apply them
   too. A key that names a missing file fails with

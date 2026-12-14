@@ -49,19 +49,11 @@ pub(super) fn dispatch_baselines_command(
         Err(code) => return code,
     };
     let config = run.config();
-    if !dispatch.quiet {
-        for warning in
-            crate::config_baselines::conflicting_audit_keys(&config.baselines, &config.audit)
-        {
-            eprintln!("warning: {warning}");
-        }
-    }
     let baseline_flags = [dead_code_baseline, health_baseline, dupes_baseline];
     let targets = baselines::prune_targets(
         root,
         crate::config_baselines::BaselineConfigKeys {
             baselines: &config.baselines,
-            audit: Some(&config.audit),
         },
         baseline_flags,
         &only_kinds,

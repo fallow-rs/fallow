@@ -12,8 +12,7 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
 use fallow_engine::baseline::{
-    BaselineData, DeadCodeBaselineOutcome, DuplicationBaselineData, apply_dead_code_baseline,
-    filter_new_clone_groups,
+    BaselineData, DuplicationBaselineData, apply_dead_code_baseline, filter_new_clone_groups,
 };
 use fallow_types::duplicates::{CloneGroup, CloneInstance, DuplicationReport};
 use fallow_types::identity::stamp_dead_code_finding_ids;
@@ -81,28 +80,27 @@ fn finding_ids(results: &AnalysisResults) -> Vec<Option<String>> {
 }
 
 fn dead_code_baseline(results: &AnalysisResults, root: &Path) -> String {
-    serde_json::to_string(&BaselineData::from_results_with_identity(
-        results,
-        root,
-        SemanticAnalysisIdentity::syntactic(),
-    ))
+    serde_json::to_string(
+        &serde_json::json!({"version":4,"deadCode":BaselineData::from_results_with_identity(
+            results,
+            root,
+            SemanticAnalysisIdentity::syntactic(),
+        )}),
+    )
     .expect("serialize baseline")
 }
 
 /// Apply `baseline` to `results` and return the number of findings left.
 fn left_after_baseline(mut results: AnalysisResults, baseline: &str, root: &Path) -> usize {
-    let outcome = apply_dead_code_baseline(
+    apply_dead_code_baseline(
         &mut results,
         baseline,
         root,
         &SemanticAnalysisIdentity::syntactic(),
+        fallow_output::BaselineMode::default(),
         false,
     )
     .expect("apply baseline");
-    assert!(
-        matches!(outcome, DeadCodeBaselineOutcome::Applied { .. }),
-        "the file is not a dead-code baseline"
-    );
     results.total_issues()
 }
 
@@ -209,8 +207,8 @@ proptest! {
         let root_path = Path::new(&root);
         let unix = clone_report(&root, &files, false, lines, false);
         let windows = clone_report(&root, &files, true, lines, true);
-        let unix_baseline = DuplicationBaselineData::from_report(&unix, &fallow_config::DuplicatesConfig::default());
-        let windows_baseline = DuplicationBaselineData::from_report(&windows, &fallow_config::DuplicatesConfig::default());
+        let unix_baseline = DuplicationBaselineData::from_report(&unix, root_path);
+        let windows_baseline = DuplicationBaselineData::from_report(&windows, root_path);
         prop_assert_eq!(
             serde_json::to_string(&unix_baseline).expect("serialize baseline"),
             serde_json::to_string(&windows_baseline).expect("serialize baseline")

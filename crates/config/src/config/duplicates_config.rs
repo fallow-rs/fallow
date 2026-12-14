@@ -51,7 +51,9 @@ where
     Ok(values)
 }
 
-fn is_valid_ignored_clone_key(value: &str) -> bool {
+/// Check the content fingerprint and instance count in a saved clone key.
+#[must_use]
+pub fn is_valid_ignored_clone_key(value: &str) -> bool {
     let Some((fingerprint, count)) = value.rsplit_once(':') else {
         return false;
     };
@@ -282,9 +284,6 @@ const NO_AUDIT_KEYS: &super::AuditConfig = &super::AuditConfig {
     dupes: None,
     css: None,
     css_deep: None,
-    dead_code_baseline: None,
-    health_baseline: None,
-    dupes_baseline: None,
     cache_max_age_days: None,
     cache_max_size_mb: None,
     type_aware: None,

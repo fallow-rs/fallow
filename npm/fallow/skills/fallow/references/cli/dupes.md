@@ -9,7 +9,7 @@ By default, `fallow dupes` skips generated framework and tool output matching `*
 <!-- generated:flags:dupes:start -->
 | Flag | Type | Default | Description |
 |---|---|---|---|
-| `--mode` | `exact\|structural\|loose\|weak` | - | Match exact tokens (default), local renames (structural) or all names and literals (loose). The v3 aliases strict, mild, weak and semantic are deprecated |
+| `--mode` | `exact\|structural\|loose` | - | Match exact tokens (default), local renames (structural) or all names and literals (loose). The v3 aliases strict, mild, weak and semantic are deprecated |
 | `--near` | `bool` | `false` | Enable function-scoped near-miss clone detection |
 | `--min-tokens` | `string` | - | Minimum token count for a clone group. Defaults to the config file value, or `50` if unset |
 | `--min-lines` | `string` | - | Minimum line count for a clone group. Defaults to the config file value, or `5` if unset |

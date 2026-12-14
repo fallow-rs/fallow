@@ -79,14 +79,14 @@ fn a_dead_code_baseline_hides_the_findings_it_holds() {
     write(
         root,
         "baseline.json",
-        r#"{"unused_files":[],"unused_exports":["src/a.ts:unusedA"],"unused_types":[],"unused_dependencies":[],"unused_dev_dependencies":[]}"#,
+        &super::config_baselines::dead_baseline(&[], &["unused-export:src/a.ts:unusedA"]),
     );
     let report = run(root, Some(Path::new("baseline.json")));
     assert_eq!(unused_export_names(&report), ["unusedB"]);
 }
 
 #[test]
-fn a_baseline_of_another_command_hides_nothing() {
+fn rejects_a_legacy_baseline() {
     let dir = project();
     let root = dir.path();
     write(
@@ -94,8 +94,10 @@ fn a_baseline_of_another_command_hides_nothing() {
         "dupes-baseline.json",
         r#"{"kind":"dupes","clone_groups":[]}"#,
     );
-    let report = run(root, Some(Path::new("dupes-baseline.json")));
-    assert_eq!(unused_export_names(&report), ["unusedA", "unusedB"]);
+    let error = run_dead_code_with_baseline(&options(root), Some(Path::new("dupes-baseline.json")))
+        .unwrap_err();
+    assert_eq!(error.exit_code, 2);
+    assert!(error.message.contains("fallow migrate"));
 }
 
 #[test]

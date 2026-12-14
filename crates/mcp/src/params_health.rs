@@ -135,9 +135,7 @@ pub struct HealthParams {
     /// to see whether entries have gone stale (re-save with `save_baseline`), and read `change_scoped`
     /// first, because a narrowed run can report `matched_entries: 0` on a healthy baseline.
     /// `scope_reasons` names the channels that narrowed it.
-    /// `unrecognised_format: true` means the file is not this command's baseline.
-    /// It suppressed nothing, so use another path and do not re-save.
-    /// `saved_by` then names the command that wrote it, when fallow knows it.
+    /// An incompatible file or a missing analysis section fails the comparison.
     pub baseline: Option<String>,
 
     /// Ignore the `baselines` config section, which hides findings by
@@ -150,13 +148,7 @@ pub struct HealthParams {
     /// server, not against `root`, so pass an absolute path.
     pub save_baseline: Option<String>,
 
-    /// How `baseline` matches health findings and which buckets `save_baseline`
-    /// writes: "count" (per file and category, the CLI default) or "identity"
-    /// (per function identity, strict; requires a baseline saved in identity
-    /// mode). When refreshing a baseline that was saved in identity mode, pass
-    /// "identity" to preserve its identity buckets: a count-mode save drops
-    /// them and is refused unless "count" is passed explicitly. Passed through
-    /// to the CLI's `--baseline-mode` flag.
+    /// Match health findings by function identity.
     pub baseline_mode: Option<BaselineModeParam>,
 
     /// Disable the incremental parse cache.

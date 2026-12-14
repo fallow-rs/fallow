@@ -2,8 +2,8 @@
 //! --baseline` does.
 
 use fallow_engine::baseline::{
-    BaselineKind, DeadCodeBaselineError, DeadCodeBaselineOutcome, LoadedBaselineFacts,
-    apply_dead_code_baseline, compare_with_saved_baseline,
+    BaselineKind, DeadCodeBaselineError, LoadedBaselineFacts, apply_dead_code_baseline,
+    compare_with_saved_baseline,
 };
 use fallow_engine::session::AnalysisSession;
 use fallow_output::BaselineScopeReasons;
@@ -64,11 +64,12 @@ pub(super) fn apply_run_dead_code_baseline(
     let identity = type_aware_meta
         .and_then(|meta| meta.identity.clone())
         .unwrap_or_default();
-    let outcome = apply_dead_code_baseline(
+    let staleness = apply_dead_code_baseline(
         results,
         &content,
         root,
         &identity,
+        fallow_output::BaselineMode::from_reasons(run_reasons),
         !comparison.reasons.is_empty(),
     )
     .map_err(|err| match err {
@@ -89,16 +90,6 @@ pub(super) fn apply_run_dead_code_baseline(
         .with_code("FALLOW_BASELINE_IDENTITY_INCOMPATIBLE")
         .with_context("baseline"),
     })?;
-    let (staleness, unrecognised_format, saved_by, legacy_keys) = match outcome {
-        DeadCodeBaselineOutcome::Applied {
-            staleness,
-            legacy_keys,
-        } => (staleness, false, None, legacy_keys),
-        DeadCodeBaselineOutcome::NotDeadCode {
-            staleness,
-            saved_by,
-        } => (staleness, true, saved_by, false),
-    };
     let install_state = fallow_engine::baseline::install_state_diagnostic(
         root,
         &path,
@@ -110,9 +101,9 @@ pub(super) fn apply_run_dead_code_baseline(
             0,
             LoadedBaselineFacts {
                 scope_reasons: comparison.reasons,
-                unrecognised_format,
-                saved_by,
-                legacy_keys,
+                unrecognised_format: false,
+                saved_by: None,
+                legacy_keys: false,
                 source: Some(baseline.source),
             },
         ),

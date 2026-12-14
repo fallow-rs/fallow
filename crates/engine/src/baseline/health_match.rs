@@ -13,12 +13,10 @@ use super::health_categories::{
     HealthFindingDimension, health_finding_categories, health_finding_counts,
     severity_counts_for_dimension, severity_index,
 };
-use super::identity_counts::{
-    PlaceholderLoan, match_severity_slots, placeholder_loans, severity_tightenings,
-};
+use super::identity_counts::{match_severity_slots, severity_tightenings};
 use super::{
     HealthBaselineCount, HealthBaselineData, HealthBaselineMode, HealthFindingCountMap,
-    health_bucket_key, health_finding_key, moved_identity_bucket_remaps,
+    health_bucket_key, moved_identity_bucket_remaps,
 };
 
 /// The match of all saved buckets against all current buckets.
@@ -26,12 +24,10 @@ pub(super) struct HealthMatch {
     /// Per current bucket: the categories with more findings than slots.
     overflow: FxHashMap<String, FxHashSet<&'static str>>,
     /// Per saved bucket, under the key that the file stores: the slots per
-    /// category that a current finding uses. A lent slot counts in the
-    /// placeholder bucket that owns it.
+    /// category that a current finding uses.
     used: HealthFindingCountMap,
     /// Per saved bucket, under the key that the file stores: the tightened
-    /// severity counts corresponding to the matched current findings. A lent
-    /// slot stays at its owning placeholder's category.
+    /// severity counts of the current findings.
     covered: HealthFindingCountMap,
     /// Used slots in the buckets that matched through a followed file move.
     moved_entries: usize,
@@ -112,31 +108,15 @@ fn add_slots(counts: &mut HealthFindingCountMap, bucket: &str, category: &str, c
 
 /// Match the saved slots of one count map against the current findings.
 ///
-/// In identity mode a saved bucket follows a moved file, and a placeholder
-/// bucket lends the slots that it does not use to named functions of its file.
 pub(super) fn match_health_baseline(
     saved: &HealthFindingCountMap,
     current: &HealthFindingCountMap,
-    mode: HealthBaselineMode,
+    _mode: HealthBaselineMode,
     root: &Path,
 ) -> HealthMatch {
-    let identity = mode == HealthBaselineMode::Identity;
-    let remaps = if identity {
-        moved_identity_bucket_remaps(saved, current, root)
-    } else {
-        Vec::new()
-    };
-    let mut pool = slots_under_current_keys(saved, &remaps);
-    let loans = if identity {
-        placeholder_loans(&pool, current)
-    } else {
-        Vec::new()
-    };
-    for loan in &loans {
-        add_slots(&mut pool, &loan.to, loan.category, loan.count);
-    }
-    let (overflow, mut used, mut covered) = match_buckets(&pool, current, &loans);
-    return_loans(&mut used, &mut covered, &loans);
+    let remaps = moved_identity_bucket_remaps(saved, current, root);
+    let pool = slots_under_current_keys(saved, &remaps);
+    let (overflow, mut used, mut covered) = match_buckets(&pool, current);
     let mut moved_entries = 0;
     for (saved_key, current_key) in remaps {
         if let Some(counts) = used.remove(&current_key) {
@@ -182,7 +162,6 @@ fn slots_under_current_keys(
 fn match_buckets(
     pool: &HealthFindingCountMap,
     current: &HealthFindingCountMap,
-    loans: &[PlaceholderLoan],
 ) -> (
     FxHashMap<String, FxHashSet<&'static str>>,
     HealthFindingCountMap,
@@ -191,15 +170,6 @@ fn match_buckets(
     let mut overflow: FxHashMap<String, FxHashSet<&'static str>> = FxHashMap::default();
     let mut used = HealthFindingCountMap::new();
     let mut covered = HealthFindingCountMap::new();
-    // Placeholder slots that were actually lent stay at their saved severity
-    // after pruning and remain available to lend on the next run.
-    let lent_file_sevs: FxHashSet<(&str, HealthFindingDimension, usize)> = loans
-        .iter()
-        .filter_map(|loan| {
-            let (path, _) = super::identity_bucket_parts(&loan.from)?;
-            Some((path, loan.dimension, severity_index(loan.severity)))
-        })
-        .collect();
     let buckets: BTreeSet<&String> = pool.keys().chain(current.keys()).collect();
     for bucket in buckets {
         for dimension in HEALTH_FINDING_DIMENSIONS {
@@ -208,24 +178,7 @@ fn match_buckets(
                 current_slots,
                 severity_counts_for_dimension(pool.get(bucket), dimension),
             );
-            // Do not tighten a named bucket when lowering a slot would create
-            // unmet demand at a severity that a placeholder bucket lent in the
-            // same file; that new demand would change placeholder loans on the
-            // next run.
-            let blocks_loan_stability = !lent_file_sevs.is_empty()
-                && super::identity_bucket_parts(bucket).is_some_and(|(path, name)| {
-                    !super::is_anonymous_function_name(name)
-                        && (0..3).any(|idx| {
-                            matched.covered[idx] < matched.used[idx]
-                                && current_slots[idx] > matched.covered[idx]
-                                && lent_file_sevs.contains(&(path, dimension, idx))
-                        })
-                });
-            let bucket_covered = if blocks_loan_stability {
-                matched.used
-            } else {
-                matched.covered
-            };
+            let bucket_covered = matched.covered;
             for severity in SEVERITIES {
                 let index = severity_index(severity);
                 let category = HealthFindingCategory {
@@ -246,56 +199,6 @@ fn match_buckets(
         }
     }
     (overflow, used, covered)
-}
-
-/// Count each lent slot in the placeholder bucket that owns it. The match
-/// uses every lent slot: a loan never exceeds the current count of its
-/// category above the slots that the recipient owns.
-///
-/// The lent slot stays at its saved severity in `covered[from]`, and its share
-/// is deducted from `covered[to]` at `loan.severity` or lower (highest first)
-/// so the recipient's own slots keep valid tightened counts.
-fn return_loans(
-    used: &mut HealthFindingCountMap,
-    covered: &mut HealthFindingCountMap,
-    loans: &[PlaceholderLoan],
-) {
-    for loan in loans {
-        if let Some(entry) = used
-            .get_mut(&loan.to)
-            .and_then(|counts| counts.get_mut(loan.category))
-        {
-            entry.count = entry.count.saturating_sub(loan.count);
-        }
-        add_slots(used, &loan.from, loan.category, loan.count);
-
-        let mut remaining = loan.count;
-        if let Some(counts) = covered.get_mut(&loan.to) {
-            let max_idx = severity_index(loan.severity);
-            for idx in (0..=max_idx).rev() {
-                if remaining == 0 {
-                    break;
-                }
-                let category = HealthFindingCategory {
-                    dimension: loan.dimension,
-                    severity: SEVERITIES[idx],
-                }
-                .key();
-                if let Some(entry) = counts.get_mut(category) {
-                    let take = remaining.min(entry.count);
-                    entry.count -= take;
-                    remaining -= take;
-                }
-            }
-        }
-        add_slots(covered, &loan.from, loan.category, loan.count);
-    }
-    for map in [used, covered] {
-        map.retain(|_, counts| {
-            counts.retain(|_, entry| entry.count > 0);
-            !counts.is_empty()
-        });
-    }
 }
 
 /// Overlap counts produced when matching a health baseline against current
@@ -326,41 +229,8 @@ pub struct HealthBaselineComparison {
 }
 
 impl HealthBaselineData {
-    #[cfg(test)]
-    pub(super) fn finding_entry_count(&self) -> usize {
-        self.finding_entry_count_for_mode(HealthBaselineMode::Count)
-    }
-
-    /// Total saved finding entries in the map selected by `mode`.
-    pub(crate) fn finding_entry_count_for_mode(&self, mode: HealthBaselineMode) -> usize {
-        let counts = self.counts_for(mode);
-        if counts.is_empty() {
-            if mode == HealthBaselineMode::Count {
-                self.findings.len()
-            } else {
-                0
-            }
-        } else {
-            counts
-                .values()
-                .flat_map(BTreeMap::values)
-                .map(|entry| entry.count)
-                .sum()
-        }
-    }
-
-    /// Total saved slots across every count map that `prune_health_baseline`
-    /// prunes (`finding_counts` plus `identity_finding_counts`), so
-    /// `entries_before - entries_after == sum(removed)` holds for both count
-    /// and identity baselines.
-    pub(super) fn prunable_slot_count(&self) -> usize {
-        let map_total = |map: &HealthFindingCountMap| -> usize {
-            map.values()
-                .flat_map(BTreeMap::values)
-                .map(|entry| entry.count)
-                .sum()
-        };
-        map_total(&self.finding_counts) + map_total(&self.identity_finding_counts)
+    pub(crate) fn finding_entry_count(&self) -> usize {
+        self.identity_finding_counts.values().map(slot_total).sum()
     }
 
     /// Compare current findings with this baseline in one match.
@@ -370,27 +240,12 @@ impl HealthBaselineData {
         root: &Path,
         mode: HealthBaselineMode,
     ) -> HealthBaselineComparison {
-        let saved = self.counts_for(mode);
-        if saved.is_empty() {
-            // A file with only the `findings` key list has no slots.
-            let keys: FxHashSet<&str> = self.findings.iter().map(String::as_str).collect();
-            let before = findings.len();
-            findings.retain(|finding| !keys.contains(health_finding_key(finding, root).as_str()));
-            return HealthBaselineComparison {
-                overlap: HealthBaselineOverlap {
-                    matched: before - findings.len(),
-                    moved: 0,
-                    tightenable: 0,
-                },
-                new_findings: findings,
-            };
-        }
-        let counting = self.file_length_counting();
-        let current = health_finding_counts(&findings, root, mode, counting);
+        let saved = &self.identity_finding_counts;
+        let current = health_finding_counts(&findings, root, mode);
         let matched = match_health_baseline(saved, &current, mode, root);
         findings.retain(|finding| {
             let bucket = health_bucket_key(finding, root, mode);
-            health_finding_categories(finding, counting)
+            health_finding_categories(finding)
                 .into_iter()
                 .flatten()
                 .any(|category| matched.overflows(&bucket, category.key()))

@@ -413,28 +413,24 @@ pub(super) fn baselines_config_project(baselines: &str) -> tempfile::TempDir {
         format!(r#"{{"baselines":{baselines}}}"#),
     )
     .expect("write config");
+    let dead = fallow_api::BaselineData::from_results_with_identity(
+        &fallow_types::results::AnalysisResults::default(),
+        project.path(),
+        fallow_types::semantic::SemanticAnalysisIdentity::syntactic(),
+    );
     std::fs::write(
         project.path().join("d.json"),
-        r#"{"unused_files":[],"unused_exports":[],"unused_types":[],"unused_dependencies":[],"unused_dev_dependencies":[]}"#,
+        serde_json::json!({"version": 4, "deadCode": dead}).to_string(),
     )
     .expect("write dead-code baseline");
-    std::fs::write(
-        project.path().join("x.json"),
-        serde_json::json!({
-            "kind": "dupes", "normalized_clone_fingerprints": [],
-            "settings": {
-                "mode": "exact",
-                "normalization": {
-                    "localsOnly": false, "ignoreIdentifiers": false, "ignoreStringValues": false,
-                    "ignoreNumericValues": false, "consistentIdentifiers": false
-                },
-                "minTokens": 50, "minLines": 5, "minOccurrences": 2, "crossLanguage": false,
-                "ignoreImports": true, "ignoreSymlinks": true, "skipLocal": false, "tests": {}
-            }
-        })
-        .to_string(),
-    )
-    .expect("write duplication baseline");
+    let settings =
+        fallow_api::BaselineSettings::dupes(&fallow_api::DuplicatesConfig::default(), false);
+    let dupes = serde_json::json!({
+        "version": 4,
+        "dupes": {"settings": settings, "normalized_clone_fingerprints": []}
+    });
+    std::fs::write(project.path().join("x.json"), dupes.to_string())
+        .expect("write duplication baseline");
     project
 }
 

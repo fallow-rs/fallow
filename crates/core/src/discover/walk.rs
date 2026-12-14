@@ -2368,7 +2368,6 @@ mod tests {
                 plugins: vec![],
                 rule_packs: vec![],
                 overrides: vec![],
-                regression: None,
                 codeowners: None,
                 public_packages: vec![],
                 flags: FlagsConfig::default(),

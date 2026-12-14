@@ -250,19 +250,7 @@ pub struct Cli {
     )]
     pub baseline: Option<PathBuf>,
 
-    /// How `--baseline` matches health findings: `count` (per file and
-    /// category, default) or `identity` (per function identity).
-    ///
-    /// `identity` mode requires a baseline saved with
-    /// `--baseline-mode identity` (such a baseline can still be read in `count`
-    /// mode). A function's identity is its file path and function name, so
-    /// renaming or moving a baselined function reports it as new; re-save the
-    /// baseline after that refactor. Functions with the same name in one file,
-    /// or unnamed functions, share an identity and can mask each other.
-    ///
-    /// Defaults to `count` if omitted. Saving without this flag refuses to
-    /// overwrite an identity baseline; pass `--baseline-mode count` explicitly
-    /// to downgrade it.
+    /// Match health findings by file, function name and category.
     #[arg(
         hide_short_help = true,
         long = "baseline-mode",
@@ -300,8 +288,7 @@ pub struct Cli {
     )]
     pub save_baseline: Option<PathBuf>,
 
-    /// Ignore baseline files configured under `baselines` (and `audit.*Baseline`
-    /// on `fallow audit`) for this run, reporting all findings. Cannot be
+    /// Ignore files configured under `baselines` for this run. Cannot be
     /// combined with a baseline file flag. Unlike `--no-package-baselines`,
     /// this does not affect `workspaces.changedSince` refs.
     #[arg(
@@ -508,10 +495,8 @@ pub struct Cli {
     /// Applies in every output format. JSON output always includes
     /// `gate_outcomes["stale-baseline"]`; this flag marks it `enforced`, sets
     /// the exit code to 1, and prints a line to stderr. Inactive if no baseline
-    /// is loaded, on partial-project runs, on `health` or `dupes` in production
-    /// mode, under `health --report-only`, or on `fallow audit` (which always
-    /// analyzes changed files only); in those cases Fallow notes why the gate
-    /// was skipped.
+    /// is loaded, on partial-project runs, under `health --report-only`, or
+    /// on `fallow audit`. Fallow reports why the gate was skipped.
     #[arg(hide_short_help = true, long, global = true, help_heading = "Gates")]
     pub fail_on_stale_baseline: bool,
 
@@ -520,8 +505,7 @@ pub struct Cli {
     ///
     /// Keeps committed baselines shrink-only: adding a finding and re-saving
     /// the baseline in the same commit fails this gate and lists each new key
-    /// on stderr. Renamed files and moved lines produce new keys and count as
-    /// growth. Compares against `--baseline-base`, or the `fallow audit` base
+    /// on stderr. A line shift keeps the same finding key. Compares against `--baseline-base`, or the `fallow audit` base
     /// (`--changed-since` or `--base`, then `FALLOW_AUDIT_BASE`, then the
     /// merge-base with the upstream or remote default branch). A baseline file
     /// that does not exist at the base ref passes with a note; an unresolvable
@@ -572,9 +556,6 @@ pub struct Cli {
     pub tolerance: String,
 
     /// Path to the regression baseline file.
-    ///
-    /// Without this flag, fallow uses `regression.baseline` from the config
-    /// file.
     #[arg(
         hide_short_help = true,
         long,
@@ -584,14 +565,10 @@ pub struct Cli {
     )]
     pub regression_baseline: Option<PathBuf>,
 
-    /// Save the current finding counts as a regression baseline. Omit PATH to
-    /// update regression.baseline in the discovered fallow config (or create
-    /// .fallowrc.json when none exists), or pass PATH to write a standalone
-    /// file. PATH must resolve inside the project root, its Git work tree,
-    /// the CI workspace, or a temp directory.
+    /// Save the current finding counts in the specified regression baseline file.
     #[expect(
         clippy::option_option,
-        reason = "clap pattern: None=not passed, Some(None)=flag only (write to config), Some(Some(path))=write to file"
+        reason = "clap pattern: None=not passed, Some(None)=flag only (migration error), Some(Some(path))=write to file"
     )]
     #[arg(hide_short_help = true, long, global = true, value_name = "PATH", num_args = 0..=1, default_missing_value = "", help_heading = "Baselines")]
     pub save_regression_baseline: Option<Option<String>>,

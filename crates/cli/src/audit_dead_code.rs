@@ -199,8 +199,6 @@ fn run_audit_check<'a>(
         diff_index: None,
         use_shared_diff_index: true,
         baseline: opts.dead_code_baseline,
-        baseline_flag: "--dead-code-baseline",
-        bare_run: false,
         save_baseline: None,
         // The gate is answered once by `note_stale_baseline_gate_inert`;
         // this sub-pass is change-scoped and could only stand down again.
@@ -448,7 +446,6 @@ fn build_audit_dupes_options<'a>(
         },
         top: None,
         baseline_path: opts.dupes_baseline,
-        baseline_flag: "--dupes-baseline",
         save_baseline_path: None,
         // See the dead-code sub-pass: audit answers the flag once itself.
         fail_on_stale_baseline: false,

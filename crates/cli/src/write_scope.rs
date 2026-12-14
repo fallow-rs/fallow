@@ -10,8 +10,7 @@
 //! is inside that tree too, or inside a shared directory (`GITHUB_WORKSPACE`,
 //! `CI_PROJECT_DIR` and `RUNNER_TEMP` when they are set, and the system temp
 //! directory). An existing character device or named pipe is allowed too.
-//! The default destinations of a bare `--save-snapshot` and a bare
-//! `--save-regression-baseline` are checked the same way.
+//! A bare `--save-snapshot` uses the same checks.
 //! The work tree keeps the monorepo form working, where a job runs from the
 //! repository root with `--root packages/app` and saves to a
 //! repository-relative path. The CI workspace keeps the Action form working
@@ -362,33 +361,21 @@ fn write_targets(cli: &Cli, root: &Path) -> Vec<(&'static str, PathBuf, WriteTar
 
 /// Every file that a save flag writes.
 ///
-/// An explicit path is checked as given. A bare `--save-snapshot` writes into
-/// `<root>/.fallow/snapshots`, and a bare `--save-regression-baseline`
-/// rewrites the config file, so their default destinations are checked too:
-/// a committed `.fallow` or config symlink must not carry the write out of
-/// the project.
+/// A bare `--save-snapshot` writes into `<root>/.fallow/snapshots`.
+/// Check this path to keep writes through symlinks inside the project.
 fn save_targets(cli: &Cli, root: &Path) -> Vec<(&'static str, PathBuf, WriteTarget)> {
     let mut targets = Vec::new();
     if let Some(path) = cli.save_baseline.as_deref() {
         targets.push(("--save-baseline", path.to_path_buf(), WriteTarget::Path));
     }
-    if let Some(value) = cli.save_regression_baseline.as_ref() {
-        match value.as_deref().filter(|path| !path.is_empty()) {
-            Some(path) => targets.push((
-                "--save-regression-baseline",
-                PathBuf::from(path),
-                WriteTarget::Path,
-            )),
-            None => targets.push((
-                "--save-regression-baseline",
-                crate::regression::regression_config_target(cli.config.as_deref(), root),
-                if cli.config.is_some() {
-                    WriteTarget::Path
-                } else {
-                    WriteTarget::DiscoveredConfig
-                },
-            )),
-        }
+    if let Some(Some(path)) = &cli.save_regression_baseline
+        && !path.is_empty()
+    {
+        targets.push((
+            "--save-regression-baseline",
+            PathBuf::from(path),
+            WriteTarget::Path,
+        ));
     }
     let health_snapshot = match cli.command.as_ref() {
         Some(Command::Health { save_snapshot, .. }) => save_snapshot.as_ref(),

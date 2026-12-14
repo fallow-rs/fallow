@@ -103,7 +103,6 @@ pub fn run_combined(options: &CombinedOptions) -> ProgrammaticResult<CombinedPro
                     dupes: options.duplication,
                 },
                 explicit_dead_code: None,
-                audit_keys: false,
             },
         )?;
         let production_modes = run.production_modes();

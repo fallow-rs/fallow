@@ -63,7 +63,7 @@ pub use config_regex::{compile_config_regex, config_regex_error_reason};
 pub use dependency_ignore::{IgnoreDependencyMatcher, is_dependency_glob};
 pub use duplicates_config::{
     DetectionMode, DuplicatesConfig, DuplicatesTestsConfig, NormalizationConfig,
-    ResolvedNormalization,
+    ResolvedNormalization, is_valid_ignored_clone_key,
 };
 pub use entry_effect::EntryEffectRecord;
 pub use entry_span::ConfigEntrySpan;
@@ -771,15 +771,11 @@ pub struct FallowConfig {
     #[serde(default)]
     pub public_packages: Vec<String>,
 
-    /// Embedded finding-count baseline compared by `--fail-on-regression`, which fails only if finding counts grow past the configured tolerance. Usually written by `--save-regression-baseline` rather than edited by hand. Contains a single `baseline` object with `totalIssues` and per-issue-type counts (such as `unusedExports`, `boundaryViolations`, and `policyViolations`), each defaulting to `0`. Omit when no embedded baseline is used.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub regression: Option<RegressionConfig>,
-
-    /// In-repo defaults for `fallow audit` (the changed-code check), so CLI flags do not need to be repeated on every run. Supports `gate` (`new-only` or `all`), `worsened` (`warn`, `error`, or `off`), `failOnWarnings` (fail the verdict on a counted `warn` finding), sub-analysis toggles (`deadCode`, `health`, `dupes`, `css`, `cssDeep`), `typeAware`, `cacheMaxAgeDays` (retention window in days for reusable base-snapshot worktree caches), and deprecated per-analysis baseline paths (`deadCodeBaseline`, `healthBaseline`, `dupesBaseline`; prefer top-level `baselines`). The matching CLI flag overrides each field.
+    /// In-repo defaults for `fallow audit` (the changed-code check), so CLI flags do not need to be repeated on every run. Supports `gate` (`new-only` or `all`), `worsened` (`warn`, `error`, or `off`), `failOnWarnings` (fail the verdict on a counted `warn` finding), sub-analysis toggles (`deadCode`, `health`, `dupes`, `css`, `cssDeep`), `typeAware`, `cacheMaxAgeDays` (retention window in days for reusable base-snapshot worktree caches). The matching CLI flag overrides each field.
     #[serde(default, skip_serializing_if = "AuditConfig::is_empty")]
     pub audit: AuditConfig,
 
-    /// Shared baseline file paths (`deadCode`, `health`, and `dupes`), resolved relative to the project root and read by every command that accepts that baseline without a CLI flag. A baseline flag overrides the matching key for that run, and `--no-baseline` disables all baselines for that run. Prefer these keys over `audit.deadCodeBaseline`, `audit.healthBaseline`, and `audit.dupesBaseline` (which `fallow audit` and `fallow baselines prune` still fall back to if unset here). Older fallow versions reject this key as unknown, so pair it with `minimumVersion`.
+    /// Shared baseline file paths (`deadCode`, `health`, and `dupes`), resolved relative to the project root and read by every command that accepts that baseline without a CLI flag. A baseline flag overrides the matching key for that run, and `--no-baseline` disables all baselines for that run. Use one file for all analyses or a different path for each analysis.
     #[serde(default, skip_serializing_if = "BaselinesConfig::is_empty")]
     pub baselines: BaselinesConfig,
 
@@ -1125,24 +1121,6 @@ pub struct AuditConfig {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub css_deep: Option<bool>,
 
-    /// Deprecated: use `baselines.deadCode`, which every command reads.
-    ///
-    /// Path to a saved dead-code baseline file (created by `fallow dead-code --save-baseline`), resolved relative to the project root, to suppress pre-existing dead-code findings in `fallow audit`. Overridden by `--dead-code-baseline`. Uses a separate format from `healthBaseline` and `dupesBaseline`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub dead_code_baseline: Option<String>,
-
-    /// Deprecated: use `baselines.health`, which every command reads.
-    ///
-    /// Path to a saved health baseline file (created by `fallow health --save-baseline`), resolved relative to the project root, to suppress pre-existing complexity and health findings in `fallow audit`. Overridden by `--health-baseline`. Uses a separate format from `deadCodeBaseline` and `dupesBaseline`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub health_baseline: Option<String>,
-
-    /// Deprecated: use `baselines.dupes`, which every command reads.
-    ///
-    /// Path to a saved duplication baseline file (created by `fallow dupes --save-baseline`), resolved relative to the project root, to suppress pre-existing clone groups in `fallow audit`. Overridden by `--dupes-baseline`. Uses a separate format from `deadCodeBaseline` and `healthBaseline`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub dupes_baseline: Option<String>,
-
     /// Retention window, in whole days, for the reusable base-snapshot worktree caches created by `fallow audit` (default: `30` days; `0` disables cleanup; overridden by `FALLOW_AUDIT_CACHE_MAX_AGE_DAYS`).
     ///
     /// Each audit run removes cached entries older than this window, including abandoned entries from deleted or moved repositories and other git worktrees whose owner root does not exist (entries whose owner root still exists follow that repository's own setting). The same window applies to base-snapshot files in the project cache directory based on last use, and `fallow audit` always keeps at most the newest 32 of those files.
@@ -1182,9 +1160,6 @@ impl AuditConfig {
             && self.dupes.is_none()
             && self.css.is_none()
             && self.css_deep.is_none()
-            && self.dead_code_baseline.is_none()
-            && self.health_baseline.is_none()
-            && self.dupes_baseline.is_none()
             && self.cache_max_age_days.is_none()
             && self.cache_max_size_mb.is_none()
             && self.type_aware.is_none()
@@ -1238,18 +1213,6 @@ impl AuditWorsened {
     pub const fn is_default(&self) -> bool {
         matches!(self, Self::Warn)
     }
-}
-
-/// Configuration for `regression`, storing the saved finding-count baseline for `--fail-on-regression`.
-#[derive(Debug, Default, Clone, Deserialize, Serialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields, rename_all = "camelCase")]
-pub struct RegressionConfig {
-    /// Saved per-issue-type finding counts compared by `--fail-on-regression`, which fails only if counts grow past the configured tolerance.
-    ///
-    /// Usually written by `--save-regression-baseline` rather than edited by hand. Each count (`totalIssues` and per-issue-type fields such as `unusedExports`, `boundaryViolations`, and `policyViolations`) defaults to `0` if omitted. Leave unset when no baseline is embedded in the config file.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub baseline: Option<RegressionBaseline>,
 }
 
 #[expect(
@@ -1641,29 +1604,6 @@ mod tests {
             !json.contains("extends"),
             "extends field should be skipped in serialization"
         );
-    }
-
-    #[test]
-    fn regression_config_deserialize_json() {
-        let json = r#"{
-            "regression": {
-                "baseline": {
-                    "totalIssues": 42,
-                    "unusedFiles": 10,
-                    "unusedExports": 5,
-                    "circularDependencies": 2
-                }
-            }
-        }"#;
-        let config: FallowConfig = serde_json::from_str(json).unwrap();
-        let regression = config.regression.unwrap();
-        let baseline = regression.baseline.unwrap();
-        assert_eq!(baseline.total_issues, 42);
-        assert_eq!(baseline.unused_files, 10);
-        assert_eq!(baseline.unused_exports, 5);
-        assert_eq!(baseline.circular_dependencies, 2);
-        assert_eq!(baseline.unused_types, 0);
-        assert_eq!(baseline.boundary_violations, 0);
     }
 
     #[test]

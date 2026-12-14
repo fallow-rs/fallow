@@ -150,10 +150,6 @@ pub struct DupesOptions<'a> {
     pub scope: Option<std::path::PathBuf>,
     pub top: Option<usize>,
     pub baseline_path: Option<&'a std::path::Path>,
-    /// Which argument carried `baseline_path`, so the note about a baseline
-    /// another command saved names an argument this run accepts. `fallow audit`
-    /// passes `--dupes-baseline`; every other caller passes `--baseline`.
-    pub baseline_flag: &'a str,
     pub save_baseline_path: Option<&'a std::path::Path>,
     /// Fail the run when a loaded `baseline_path` has entries that match nothing.
     pub fail_on_stale_baseline: bool,
@@ -418,9 +414,10 @@ fn execute_dupes_inner(
 
     validate_dupes_flag_combination(opts)?;
 
-    let config = opts.run.config().clone();
+    let mut config = opts.run.config().clone();
 
     let dupes_config = build_dupes_config(opts, &config.duplicates);
+    config.duplicates = dupes_config.clone();
 
     let (changed_files_from_since, opened_session) =
         analysis::resolve_changed_since_and_session(opts, &config, pre_discovered.is_some());
@@ -497,14 +494,9 @@ fn execute_dupes_inner(
     // A global ref narrows detection itself, so the baseline sees the scoped
     // report and records the scope. The package map scopes only the report
     // below: the baseline compares the full report and nothing is hidden.
-    save_duplication_baseline(&report, &config, &dupes_config, opts)?;
-    let baseline_staleness = apply_duplication_baseline(
-        &mut report,
-        &config,
-        &dupes_config,
-        opts,
-        effective_changed_files,
-    )?;
+    save_duplication_baseline(&report, &config, opts)?;
+    let baseline_staleness =
+        apply_duplication_baseline(&mut report, &config, opts, effective_changed_files)?;
     filter_dupes_report(&mut report, opts, &config, &change_scope)?;
 
     let elapsed = start.elapsed();
@@ -538,20 +530,24 @@ fn execute_dupes_inner(
 fn save_duplication_baseline(
     report: &DuplicationReport,
     config: &ResolvedConfig,
-    detection: &fallow_config::DuplicatesConfig,
     opts: &DupesOptions<'_>,
 ) -> Result<(), ExitCode> {
     let Some(path) = opts.save_baseline_path else {
         return Ok(());
     };
 
-    if let Some(refusal) = fallow_engine::baseline::refuse_baseline_kind_overwrite(
-        path,
-        fallow_engine::baseline::BaselineKind::Dupes,
-    ) {
-        return Err(emit_input_error(&refusal, opts.output));
-    }
-    let json = serialize_duplication_baseline(report, config, detection, opts.output)?;
+    let mut file = fallow_engine::baseline::BaselineFile::for_update(&config.root, path)
+        .map_err(|message| emit_input_error(&message, opts.output))?;
+    let mut data = DuplicationBaselineData::from_report(report, &config.root);
+    data.settings =
+        fallow_engine::baseline::BaselineSettings::dupes(&config.duplicates, config.production);
+    file.dupes = Some(data);
+    let json = serde_json::to_string_pretty(&file).map_err(|error| {
+        emit_input_error(
+            &format!("failed to serialize duplication baseline: {error}"),
+            opts.output,
+        )
+    })?;
     match fallow_engine::write_guard::replace_file(
         path,
         json.as_bytes(),
@@ -576,22 +572,6 @@ fn save_duplication_baseline(
     }
     fallow_engine::baseline_location::warn_if_in_cache_dir(path, &config.cache_dir, &config.root);
     Ok(())
-}
-
-fn serialize_duplication_baseline(
-    report: &DuplicationReport,
-    config: &ResolvedConfig,
-    detection: &fallow_config::DuplicatesConfig,
-    output: OutputFormat,
-) -> Result<String, ExitCode> {
-    let baseline_data =
-        DuplicationBaselineData::from_report(report, detection).with_production(config.production);
-    serde_json::to_string_pretty(&baseline_data).map_err(|e| {
-        emit_input_error(
-            &format!("failed to serialize duplication baseline: {e}"),
-            output,
-        )
-    })
 }
 
 #[path = "dupes_analysis.rs"]
@@ -677,11 +657,9 @@ fn print_scoped_dupes_result(
 }
 
 pub fn run_dupes(opts: &DupesOptions<'_>) -> ExitCode {
-    if let Some(code) = crate::baseline_gate::refuse_save_before_analysis(
-        opts.save_baseline_path,
-        fallow_engine::baseline::BaselineKind::Dupes,
-        opts.output,
-    ) {
+    if let Some(code) =
+        crate::baseline_gate::refuse_save_before_analysis(opts.save_baseline_path, opts.output)
+    {
         return code;
     }
     let _probes =
@@ -1230,7 +1208,6 @@ mod tests {
             },
             top: None,
             baseline_path: None,
-            baseline_flag: "--baseline",
             save_baseline_path: None,
             fail_on_stale_baseline: false,
             fail_on_issues: false,
@@ -1985,6 +1962,7 @@ mod tests {
 
     #[test]
     fn baseline_save_load_round_trip() {
+        let root = Path::new("/project");
         let group = make_group(
             vec![
                 instance("/project/src/a.ts", 1, 10),
@@ -1994,25 +1972,11 @@ mod tests {
             10,
         );
         let report = make_report(vec![group], 10, 1000);
-        let baseline = DuplicationBaselineData::from_report(
-            &report,
-            &fallow_config::DuplicatesConfig::default(),
-        );
+        let baseline = DuplicationBaselineData::from_report(&report, root);
 
         let json = serde_json::to_string_pretty(&baseline).unwrap();
         let loaded: DuplicationBaselineData = serde_json::from_str(&json).unwrap();
-        assert_eq!(loaded.entry_count(), 1);
-        let value: serde_json::Value = serde_json::from_str(&json).unwrap();
-        assert_eq!(value["settings"]["mode"], "exact");
-        assert_eq!(
-            value["normalized_clone_fingerprints"][0]
-                .as_str()
-                .unwrap()
-                .len(),
-            "dup:0123456789abcdef:2".len()
-        );
-        assert!(value.get("clone_groups").is_none());
-        assert!(value.get("clone_fingerprints").is_none());
+        assert_eq!(loaded.entry_count(), baseline.entry_count());
     }
 
     #[test]
@@ -2027,10 +1991,7 @@ mod tests {
             10,
         );
         let report = make_report(vec![group], 10, 1000);
-        let baseline = DuplicationBaselineData::from_report(
-            &report,
-            &fallow_config::DuplicatesConfig::default(),
-        );
+        let baseline = DuplicationBaselineData::from_report(&report, root);
 
         let filtered = filter_new_clone_groups(report, &baseline, root);
         assert!(filtered.clone_groups.is_empty());
@@ -2059,10 +2020,7 @@ mod tests {
         );
 
         let baseline_report = make_report(vec![old_group.clone()], 10, 1000);
-        let baseline = DuplicationBaselineData::from_report(
-            &baseline_report,
-            &fallow_config::DuplicatesConfig::default(),
-        );
+        let baseline = DuplicationBaselineData::from_report(&baseline_report, root);
 
         let report = make_report(vec![old_group, new_group], 10, 1000);
         let filtered = filter_new_clone_groups(report, &baseline, root);
@@ -2402,6 +2360,31 @@ mod tests {
     }
 
     #[test]
+    fn location_keys_require_migration() {
+        assert!(serde_json::from_str::<DuplicationBaselineData>(r#"{"clone_groups":[]}"#).is_err());
+    }
+
+    #[test]
+    fn baseline_entry_count_prefers_fingerprints() {
+        let root = Path::new("/project");
+        let report = make_report(
+            vec![make_group(
+                vec![
+                    instance("/project/src/a.ts", 1, 10),
+                    instance("/project/src/b.ts", 1, 10),
+                ],
+                50,
+                10,
+            )],
+            10,
+            1000,
+        );
+        let baseline = DuplicationBaselineData::from_report(&report, root);
+
+        assert_eq!(baseline.entry_count(), 1);
+    }
+
+    #[test]
     fn families_rebuilt_after_baseline_filter() {
         let root = Path::new("/project");
         let group1 = make_group(
@@ -2422,10 +2405,7 @@ mod tests {
         );
 
         let baseline_report = make_report(vec![group1.clone()], 10, 1000);
-        let baseline = DuplicationBaselineData::from_report(
-            &baseline_report,
-            &fallow_config::DuplicatesConfig::default(),
-        );
+        let baseline = DuplicationBaselineData::from_report(&baseline_report, root);
 
         let report = make_report(vec![group1, group2], 10, 1000);
         let filtered = filter_new_clone_groups(report, &baseline, root);

@@ -947,7 +947,7 @@ mod tests {
         assert_eq!(overridden["verdict"], "pass", "{overridden}");
     }
 
-    /// The typed route applies a baseline from the `audit` config section to
+    /// The typed route applies a baseline from the `baselines` section to
     /// the head pass, as `fallow audit` does, so the tool needs no CLI.
     /// `no_baseline` turns the key off.
     #[tokio::test]
@@ -955,12 +955,16 @@ mod tests {
         let project = audit_fixture();
         std::fs::write(
             project.path().join(".fallowrc.json"),
-            r#"{"audit":{"deadCodeBaseline":"dead-code-baseline.json"}}"#,
+            r#"{"baselines":{"deadCode":"dead-code-baseline.json"}}"#,
         )
         .expect("write config baseline");
         std::fs::write(
             project.path().join("dead-code-baseline.json"),
-            r#"{"unused_files":["src/feature.ts"],"unused_exports":[],"unused_types":[],"unused_dependencies":[],"unused_dev_dependencies":[]}"#,
+            serde_json::json!({"version":4,"deadCode":{
+                "settings":{"mode":"dead-code","production":false,"typeAware":false,"thresholds":{"includeEntryExports":false}},
+                "analysis_identity":fallow_types::semantic::SemanticAnalysisIdentity::syntactic(),
+                "identity":"dc1","unused_files":["unused-file:src/feature.ts"],"unused_exports":[],"unused_types":[],"unused_dependencies":[],"unused_dev_dependencies":[]
+            }}).to_string(),
         )
         .expect("write baseline");
         let params = AuditParams {
@@ -980,7 +984,7 @@ mod tests {
             "{audit}"
         );
         assert_eq!(
-            dead_code["baseline_staleness"]["source"], "audit_config",
+            dead_code["baseline_staleness"]["source"], "config",
             "{audit}"
         );
 

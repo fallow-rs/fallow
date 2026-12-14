@@ -43,7 +43,6 @@ pub fn run_duplication(
                     dupes: true,
                 },
                 explicit_dead_code: None,
-                audit_keys: false,
             },
         )?;
         run_duplication_inner(options, &resolved, &run, true)
@@ -234,7 +233,7 @@ fn apply_run_dupes_baseline(
     resolved: &ProgrammaticAnalysisContext,
     session: &AnalysisSession,
     focused_on_changed_files: bool,
-    detection: &DuplicatesConfig,
+    config: &fallow_config::DuplicatesConfig,
 ) -> ProgrammaticResult<Option<fallow_output::BaselineStaleness>> {
     use fallow_engine::baseline::{BaselineKind, LoadedBaselineFacts};
 
@@ -263,7 +262,7 @@ fn apply_run_dupes_baseline(
         &content,
         session.root(),
         scope_reasons,
-        detection,
+        &fallow_engine::baseline::BaselineSettings::dupes(config, session.config().production),
     )
     .map_err(|position| {
         crate::ProgrammaticError::new(
@@ -279,10 +278,10 @@ fn apply_run_dupes_baseline(
     Ok(Some(applied.staleness.to_loaded_envelope(
         0,
         LoadedBaselineFacts {
-            scope_reasons,
-            unrecognised_format: applied.unrecognised_format,
-            saved_by: applied.saved_by,
-            legacy_keys: applied.legacy_keys,
+            scope_reasons: applied.scope_reasons,
+            unrecognised_format: false,
+            saved_by: None,
+            legacy_keys: false,
             source: Some(baseline.source),
         },
     )))

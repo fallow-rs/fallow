@@ -10,7 +10,7 @@ Migrates configuration from knip and/or jscpd to fallow. Auto-detects config fil
 | `--toml` | `bool` | `false` | Generate `fallow.toml` instead of JSONC |
 | `--jsonc` | `bool` | `false` | Write `.fallowrc.jsonc` instead of `.fallowrc.json`. Both contain the same JSONC with comments, while `.jsonc` helps editors enable comment highlighting. By default, Fallow mirrors the source extension (`knip.jsonc` writes `.fallowrc.jsonc`; `knip.json` writes `.fallowrc.json`) |
 | `--dry-run` | `bool` | `false` | Preview the generated config file without writing it |
-| `--from` | `string` | - | Path to the source config file (auto-detected if omitted) |
+| `--from` | `string` | - | Source config or saved baseline. Baseline conversion prints JSON to stdout |
 
 Common global flags for this command: [`--root`](global-flags.md), [`--config`](global-flags.md).
 <!-- generated:flags:migrate:end -->

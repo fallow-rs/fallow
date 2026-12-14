@@ -15,7 +15,6 @@ use crate::error::emit_input_error;
 pub(super) fn apply_duplication_baseline(
     report: &mut DuplicationReport,
     config: &ResolvedConfig,
-    detection: &fallow_config::DuplicatesConfig,
     opts: &super::DupesOptions<'_>,
     effective_changed_files: Option<&rustc_hash::FxHashSet<std::path::PathBuf>>,
 ) -> Result<Option<crate::baseline_gate::LoadedBaselineStaleness>, ExitCode> {
@@ -33,19 +32,20 @@ pub(super) fn apply_duplication_baseline(
         config,
         effective_changed_files.is_some(),
     );
-    let applied = apply_saved_baseline(report, &json, &config.root, scope_reasons, detection)
-        .map_err(|position| {
-            let message = format!("failed to apply duplication baseline: {position}");
-            emit_input_error(&message, opts.output)
-        })?;
+    let applied = apply_saved_baseline(
+        report,
+        &json,
+        &config.root,
+        scope_reasons,
+        &fallow_engine::baseline::BaselineSettings::dupes(&config.duplicates, config.production),
+    )
+    .map_err(|position| {
+        let message = format!("failed to apply duplication baseline: {position}");
+        emit_input_error(&message, opts.output)
+    })?;
     if !opts.quiet {
         let shown = fallow_output::display_path(path);
         eprintln!("Comparing against duplication baseline: {shown}");
-        if applied.legacy_keys && matches!(opts.output, fallow_config::OutputFormat::Human) {
-            eprintln!(
-                "Note: {shown} has clone keys that older versions shared between unrelated groups. Run --save-baseline to rewrite them."
-            );
-        }
         BaselineKind::Dupes.warn_on_staleness(
             applied.staleness,
             path,
@@ -53,16 +53,9 @@ pub(super) fn apply_duplication_baseline(
             &config.root,
         );
     }
-    crate::baseline_gate::note_unrecognised_baseline(
-        Some(path),
-        applied.unrecognised_format,
-        applied.saved_by,
-        BaselineKind::Dupes,
-        opts.baseline_flag,
-    );
-
+    let scope_reasons = applied.scope_reasons;
     crate::output_runtime::set_loaded_baseline(crate::output_runtime::LoadedBaselineRecheck {
-        saved_mode: fallow_output::BaselineMode::default(),
+        saved_mode: applied.saved_mode,
         command: "dupes",
         path: path.display().to_string(),
         baseline_entries: applied.staleness.entries,
@@ -74,9 +67,9 @@ pub(super) fn apply_duplication_baseline(
         staleness: applied.staleness,
         path: path.to_path_buf(),
         scope_reasons,
-        unrecognised_format: applied.unrecognised_format,
-        saved_by: applied.saved_by,
-        legacy_keys: applied.legacy_keys,
+        unrecognised_format: false,
+        saved_by: None,
+        legacy_keys: false,
         install_state: None,
         source: crate::config_baselines::recorded_source(BaselineKind::Dupes),
     }))

@@ -159,7 +159,9 @@ fn prop_drilling_baseline_roundtrip_and_prune_preserve_occurrences() {
     );
     let saved: Value = serde_json::from_str(&std::fs::read_to_string(&baseline).unwrap()).unwrap();
     assert_eq!(
-        saved["prop_drilling_chains"].as_array().map_or(0, Vec::len),
+        saved["deadCode"]["prop_drilling_chains"]
+            .as_array()
+            .map_or(0, Vec::len),
         1
     );
     let reviewed = dead_code(project.path(), "json", &["--baseline", baseline_arg]);
@@ -198,7 +200,12 @@ fn prop_drilling_baseline_roundtrip_and_prune_preserve_occurrences() {
     );
     assert_eq!(pruned.code, 0, "{}", pruned.stderr);
     let saved: Value = serde_json::from_str(&std::fs::read_to_string(&baseline).unwrap()).unwrap();
-    assert!(saved["prop_drilling_chains"].as_array().unwrap().is_empty());
+    assert!(
+        saved["deadCode"]["prop_drilling_chains"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
 }
 
 #[test]

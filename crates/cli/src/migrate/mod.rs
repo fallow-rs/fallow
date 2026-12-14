@@ -1,3 +1,4 @@
+mod baseline;
 mod duplication;
 mod jscpd;
 mod jsonc;
@@ -110,6 +111,21 @@ pub fn run_migrate(
     dry_run: bool,
     from: Option<&Path>,
 ) -> ExitCode {
+    if let Some(result) = from.and_then(|path| baseline::from_file(root, path)) {
+        return match result {
+            Ok(json) => {
+                eprintln!(
+                    "Review the analysis settings before use. Missing settings use the defaults."
+                );
+                println!("{json}");
+                ExitCode::SUCCESS
+            }
+            Err(error) => {
+                eprintln!("Error: {error}");
+                exit_invalid_input()
+            }
+        };
+    }
     if !dry_run && let Some(code) = reject_existing_fallow_config(root) {
         return code;
     }

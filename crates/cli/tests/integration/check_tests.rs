@@ -3584,30 +3584,19 @@ fn fail_on_stale_baseline_says_why_it_stood_down_on_a_scoped_run() {
     );
 }
 
-/// Production mode narrows through the config rather than a scope flag, and
-/// reaches the same guard and the same note.
 #[test]
-fn fail_on_stale_baseline_says_why_it_stood_down_in_production_mode() {
+fn the_stale_gate_rejects_incompatible_production_settings() {
     let project = rotted_baseline_project(4, 2);
     let output = run_with_baseline(
         project.path(),
         &["--production", "--quiet", "--fail-on-stale-baseline"],
     );
+    assert_eq!(output.code, 2, "{}", output.stderr);
     assert!(
         output
             .stderr
-            .contains("--fail-on-stale-baseline did not run"),
-        "the note survives --quiet, like the gate line: {}",
-        output.stderr
-    );
-    assert!(
-        !output.stderr.contains("Baseline gate failed"),
-        "production mode drops files, so the comparison is partial: {}",
-        output.stderr
-    );
-    assert_eq!(
-        output.code, 0,
-        "a stood-down gate does not fail the run: {}",
+            .contains("incompatible baseline settings (production)"),
+        "{}",
         output.stderr
     );
 }

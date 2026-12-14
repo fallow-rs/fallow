@@ -1,0 +1,240 @@
+//! A save replaces one analysis and preserves the other analyses in the file.
+
+use std::path::Path;
+
+use fallow_types::semantic::{SemanticAnalysisIdentity, SemanticAnalysisMode};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+use super::{
+    BASELINE_KEY_SCHEME, BaselineData, BaselineKind, DuplicationBaselineData, HealthBaselineData,
+};
+
+const VERSION: u32 = 4;
+const MIGRATE: &str = "Run `fallow migrate` to convert a legacy baseline.";
+
+/// Effective options that determine which identities a run can compare.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct BaselineSettings {
+    mode: String,
+    production: bool,
+    type_aware: bool,
+    thresholds: Value,
+}
+
+impl BaselineSettings {
+    /// Record the mode of the shared dead-code and architecture pass.
+    #[must_use]
+    pub fn dead_code(
+        identity: &SemanticAnalysisIdentity,
+        mode: fallow_output::BaselineMode,
+    ) -> Self {
+        Self {
+            mode: "dead-code".into(),
+            production: mode.production,
+            type_aware: identity.mode == SemanticAnalysisMode::TypeAware,
+            thresholds: json!({"includeEntryExports":mode.include_entry_exports}),
+        }
+    }
+
+    /// Use the detector options after command line overrides.
+    #[must_use]
+    pub fn dupes(config: &fallow_config::DuplicatesConfig, production: bool) -> Self {
+        Self {
+            mode: match config.mode {
+                fallow_config::DetectionMode::Weak => "exact".to_owned(),
+                mode => mode.to_string(),
+            },
+            production,
+            type_aware: false,
+            thresholds: json!({
+                "minTokens":config.min_tokens, "minLines":config.min_lines,
+                "minOccurrences":config.min_occurrences, "threshold":config.threshold,
+                "tests":config.tests,
+                "normalization":fallow_config::ResolvedNormalization::resolve(
+                    config.mode, &config.normalization
+                ),
+                "ignoreImports":config.ignore_imports, "crossLanguage":config.cross_language,
+                "skipLocal":config.skip_local, "ignoreSymlinks":config.ignore_symlinks,
+                "ignoreDefaults":config.ignore_defaults, "ignore":config.ignore,
+                "ignoredClones":config.ignored_clones,
+            }),
+        }
+    }
+
+    /// Use the effective ceilings, including per-file overrides.
+    #[must_use]
+    pub fn health(
+        config: &fallow_config::HealthConfig,
+        thresholds: crate::health::HealthThresholdOverrides,
+        production: bool,
+        identity: &SemanticAnalysisIdentity,
+    ) -> Self {
+        let mut overrides = config.threshold_overrides.clone();
+        for entry in &mut overrides {
+            entry.reason = None;
+        }
+        Self {
+            mode: "identity".into(),
+            production,
+            type_aware: identity.mode == SemanticAnalysisMode::TypeAware,
+            thresholds: json!({
+                "maxCyclomatic":thresholds.max_cyclomatic.unwrap_or(config.max_cyclomatic),
+                "maxCognitive":thresholds.max_cognitive.unwrap_or(config.max_cognitive),
+                "maxCrap":thresholds.max_crap.unwrap_or(config.max_crap),
+                "maxFileLines":thresholds.max_file_lines.unwrap_or(config.max_file_lines),
+                "maxUnitSize":config.max_unit_size, "cyclomaticPolicy":config.cyclomatic_policy,
+                "thresholdOverrides":overrides, "ignore":config.ignore,
+                "crapCoverage":config.crap_coverage,
+                "inlineThresholdOverrides": config.inline_threshold_overrides,
+            }),
+        }
+    }
+
+    pub(crate) fn check(&self, run: &Self) -> Result<(), String> {
+        let mut fields = Vec::new();
+        if self.mode != run.mode {
+            fields.push("mode");
+        }
+        if self.production != run.production {
+            fields.push("production");
+        }
+        if self.type_aware != run.type_aware {
+            fields.push("typeAware");
+        }
+        if self.thresholds != run.thresholds {
+            fields.push("thresholds");
+        }
+        if fields.is_empty() {
+            return Ok(());
+        }
+        Err(format!(
+            "incompatible baseline settings ({}). Use the saved options or run --save-baseline with the intended settings. {MIGRATE}",
+            fields.join(", ")
+        ))
+    }
+
+    pub(crate) fn production(&self) -> bool {
+        self.production
+    }
+}
+
+/// The versioned baseline. Architecture uses the same dc1 rule keys as dead code.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct BaselineFile {
+    version: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    /// Dead-code and architecture identities.
+    pub dead_code: Option<BaselineData>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    /// Clone fingerprints and instance counts.
+    pub dupes: Option<DuplicationBaselineData>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    /// Function identities and severity counts.
+    pub health: Option<HealthBaselineData>,
+}
+
+impl Default for BaselineFile {
+    fn default() -> Self {
+        Self {
+            version: VERSION,
+            dead_code: None,
+            dupes: None,
+            health: None,
+        }
+    }
+}
+
+impl BaselineFile {
+    /// Validate every section before a comparison or a rewrite.
+    pub fn parse(content: &str) -> Result<Self, String> {
+        let file: Self = serde_json::from_str(content).map_err(|error| {
+            format!(
+                "invalid v4 baseline at {}. {MIGRATE}",
+                crate::saved_file::json_error_position(&error)
+            )
+        })?;
+        if file.version != VERSION
+            || (file.dead_code.is_none() && file.health.is_none() && file.dupes.is_none())
+        {
+            return Err(format!(
+                "expected a version {VERSION} baseline with at least one analysis. {MIGRATE}"
+            ));
+        }
+        if let Some(data) = &file.dead_code {
+            if data.identity != BASELINE_KEY_SCHEME {
+                return Err(format!(
+                    "unknown baseline identity. Expected {BASELINE_KEY_SCHEME}. {MIGRATE}"
+                ));
+            }
+            data.settings.check(&BaselineSettings::dead_code(
+                data.analysis_identity(),
+                fallow_output::BaselineMode::from_saved_names(&data.scope_reasons),
+            ))?;
+        }
+        if let Some(data) = &file.health
+            && (data.settings.mode != "identity"
+                || data
+                    .identity_finding_counts
+                    .keys()
+                    .any(|key| !key.contains('\0')))
+        {
+            return Err(format!(
+                "health baseline requires function identities. {MIGRATE}"
+            ));
+        }
+        if let Some(data) = &file.dupes {
+            if data.has_unparsed_collision_keys() {
+                return Err(format!("unsupported shared clone keys. {MIGRATE}"));
+            }
+            if data
+                .normalized_clone_fingerprints
+                .iter()
+                .any(|key| !fallow_config::is_valid_ignored_clone_key(key))
+            {
+                return Err("clone keys need 16 hex digits and an instance count. Run fallow dupes --save-baseline <path> to create a new baseline".into());
+            }
+        }
+        Ok(file)
+    }
+
+    /// Read the destination before a save. Missing files and output streams start empty.
+    pub fn for_update(root: &Path, path: &Path) -> Result<Self, String> {
+        // A pipe or device has no saved sections. A read can block the writer.
+        if crate::write_guard::is_null_device(path) || crate::write_guard::is_stream_target(path) {
+            return Ok(Self::default());
+        }
+        match std::fs::symlink_metadata(path) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
+            Err(error) => Err(format!("cannot read baseline {}: {error}", path.display())),
+            Ok(_) => {
+                let content = crate::saved_file::read_saved_file(root, path)
+                    .map_err(|error| format!("cannot read baseline {}: {error}", path.display()))?;
+                Self::parse(&content)
+            }
+        }
+    }
+
+    pub(crate) fn missing(kind: BaselineKind) -> String {
+        format!(
+            "no {} section in the baseline. Save it with `fallow {} --save-baseline <path>`. {MIGRATE}",
+            kind.as_str(),
+            kind.as_str()
+        )
+    }
+
+    pub(crate) fn section(&self, kind: BaselineKind) -> Result<Value, String> {
+        let value = match kind {
+            BaselineKind::DeadCode => serde_json::to_value(&self.dead_code),
+            BaselineKind::Dupes => serde_json::to_value(&self.dupes),
+            BaselineKind::Health => serde_json::to_value(&self.health),
+        }
+        .map_err(|error| error.to_string())?;
+        if value.is_null() {
+            return Err(Self::missing(kind));
+        }
+        Ok(value)
+    }
+}

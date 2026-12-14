@@ -153,12 +153,68 @@ fn no_baseline_and_a_baseline_flag_conflict() {
 }
 
 #[test]
-fn dead_code_does_not_read_the_audit_baseline_keys() {
-    let dir = project(r#"{"audit":{"deadCodeBaseline":"missing.json"}}"#);
-    let output = run(&dir, &["dead-code"]);
-    assert_eq!(output.code, 1, "{}", output.stderr);
-    let json = parse_json(&output);
-    assert_eq!(unused_export_count(&json), 1, "{json}");
+fn removed_keys_fail_with_migration_advice() {
+    for config in [
+        r#"{"audit":{"deadCodeBaseline":"missing.json"}}"#,
+        r#"{"audit":{"healthBaseline":null}}"#,
+        r#"{"audit":{"dupesBaseline":"old.json"}}"#,
+        r#"{"regression":{"baseline":{}}}"#,
+    ] {
+        let dir = project(config);
+        let output = run(&dir, &["dead-code", "--no-baseline"]);
+        assert_eq!(output.code, 2, "{config}: {}", output.stdout);
+        assert!(
+            output.stdout.contains("fallow migrate"),
+            "{}",
+            output.stdout
+        );
+    }
+}
+
+#[test]
+fn shared_file_keeps_each_section_and_refuses_incompatible_settings() {
+    let dir =
+        project(r#"{"baselines":{"health":"all.json","deadCode":"all.json","dupes":"all.json"}}"#);
+    for command in ["dead-code", "architecture", "health", "dupes"] {
+        save(&dir, command, "all.json");
+    }
+    let path = dir.path().join("all.json");
+    let bytes = std::fs::read(&path).unwrap();
+    let file: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(file["version"], 4);
+    assert_eq!(file["deadCode"]["identity"], "dc1");
+    assert_eq!(
+        file["deadCode"]["unused_exports"],
+        serde_json::json!(["unused-export:src/lib.js:unused"])
+    );
+    let counts = run(
+        &dir,
+        &[
+            "dead-code",
+            "--save-regression-baseline",
+            path.to_str().unwrap(),
+        ],
+    );
+    assert_eq!(counts.code, 2, "{}", counts.stdout);
+    assert_eq!(file["health"]["settings"]["mode"], "identity");
+    assert!(file["health"].get("finding_counts").is_none());
+    assert!(file["dupes"].get("clone_groups").is_none());
+    let json = parse_json(&run(&dir, &[]));
+    assert_eq!(unused_export_count(&json["check"]), 0, "{json}");
+    for flags in [
+        &["dead-code", "--production"][..],
+        &["health", "--max-cyclomatic", "3"],
+        &["dupes", "--min-tokens", "63"],
+    ] {
+        let output = run(&dir, flags);
+        assert_eq!(output.code, 2, "{flags:?}: {}", output.stdout);
+        assert!(
+            output.stdout.contains("incompatible baseline settings"),
+            "{}",
+            output.stdout
+        );
+    }
+    assert_eq!(std::fs::read(path).unwrap(), bytes);
 }
 
 #[test]
@@ -243,9 +299,7 @@ fn baseline_staleness_names_the_source_of_the_baseline_path() {
 
 #[test]
 fn audit_names_the_config_section_of_each_baseline() {
-    let dir = project(
-        r#"{"baselines":{"health":"health.json"},"audit":{"deadCodeBaseline":"dead-code.json"}}"#,
-    );
+    let dir = project(r#"{"baselines":{"health":"health.json","deadCode":"dead-code.json"}}"#);
     git(dir.path(), &["init", "-b", "main"]);
     commit_all(dir.path(), "initial");
     save(&dir, "dead-code", "dead-code.json");
@@ -258,7 +312,7 @@ fn audit_names_the_config_section_of_each_baseline() {
 
     let json = parse_json(&run(&dir, &["audit", "--base", "main"]));
     assert_eq!(
-        json["dead_code"]["baseline_staleness"]["source"], "audit_config",
+        json["dead_code"]["baseline_staleness"]["source"], "config",
         "{json}"
     );
     assert_eq!(

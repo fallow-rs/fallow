@@ -275,35 +275,34 @@ fn entry_weight_gate_without_a_baseline_path_recovers_the_selected_project_and_c
 }
 
 #[test]
-fn embedded_identity_hint_saves_into_the_config() {
+fn pathless_save_requires_migration() {
     let (_dir, root) = write_project();
     let save = run(&root, &["dead-code"], &["--save-regression-baseline"]);
-    assert_eq!(save.code, 0, "{}", save.stdout);
-    let path = root.join(".fallowrc.json");
-    let mut config: serde_json::Value =
-        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-    config["regression"]["baseline"]["analysisIdentity"]["mode"] = "type-aware".into();
-    std::fs::write(&path, config.to_string()).unwrap();
-    let rejected = run_fallow_raw_in_dir(
-        &root,
-        &["dead-code", "--fail-on-regression", "--format", "json"],
-    );
-    assert_eq!(rejected.code, 2);
-    let message = error_message(&rejected);
-    assert!(
-        message.ends_with("fallow dead-code --save-regression-baseline"),
-        "{message}"
-    );
+    assert_eq!(save.code, 2, "{}", save.stdout);
+    assert!(error_message(&save).contains("fallow migrate"));
+    assert!(!root.join(".fallowrc.json").exists());
 }
 
 #[test]
 fn regression_deltas_only_use_counts_the_baseline_can_store() {
     let fixture = crate::common::copy_fixture("unused-component-prop");
     let root = fixture.path();
-    let save = run(root, &["dead-code"], &["--save-regression-baseline"]);
+    let save = run(
+        root,
+        &["dead-code"],
+        &["--save-regression-baseline", "saved.json"],
+    );
     assert_eq!(save.code, 0, "{}", save.stdout);
     std::fs::write(root.join("src/orphan.ts"), "export const orphan = 1;").unwrap();
-    let check = run_fallow_raw_in_dir(root, &["dead-code", "--fail-on-regression"]);
+    let check = run_fallow_raw_in_dir(
+        root,
+        &[
+            "dead-code",
+            "--fail-on-regression",
+            "--regression-baseline",
+            "saved.json",
+        ],
+    );
     assert_eq!(check.code, 1);
     assert!(
         check.stderr.contains("unused_files: +1"),

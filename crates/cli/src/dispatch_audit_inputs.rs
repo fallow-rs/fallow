@@ -55,7 +55,6 @@ pub(super) fn resolve_audit_inputs(
     // mistake; a configured one is dropped so the baseline gates do not see it.
     let keys = crate::config_baselines::BaselineConfigKeys {
         baselines: &config.baselines,
-        audit: Some(&audit_cfg),
     };
     let baseline = |enabled: bool,
                     kind: fallow_engine::baseline::BaselineKind,
@@ -92,13 +91,6 @@ pub(super) fn resolve_audit_inputs(
         }
         Ok(None)
     };
-    if !dispatch.quiet {
-        for warning in
-            crate::config_baselines::conflicting_audit_keys(&config.baselines, &audit_cfg)
-        {
-            eprintln!("warning: {warning}");
-        }
-    }
     let resolved_dead_code_baseline = baseline(
         analyses.dead_code,
         fallow_engine::baseline::BaselineKind::DeadCode,
