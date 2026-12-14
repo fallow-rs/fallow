@@ -784,11 +784,8 @@ async fn e2e_trace_clone_returns_json() {
             && !matched_file.contains(":/"),
         "matched_instance.file should be relative, got {matched_file}",
     );
-    for group in json["findings"].as_array().expect("clone_groups array") {
-        for inst in group["details"]["instances"]
-            .as_array()
-            .expect("instances array")
-        {
+    for group in json["clone_groups"].as_array().expect("clone_groups array") {
+        for inst in group["instances"].as_array().expect("instances array") {
             let file = inst["file"].as_str().expect("instance.file string");
             assert!(
                 !file.starts_with('/') && !file.contains(":\\") && !file.contains(":/"),
