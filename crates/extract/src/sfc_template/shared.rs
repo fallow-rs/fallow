@@ -107,7 +107,7 @@ fn merge_snippet_usage(
     imported_bindings: &FxHashSet<String>,
     locals: &[String],
     allow_dollar_prefixed_refs: bool,
-) {
+) -> Vec<String> {
     analyze_template_snippet_into(
         usage,
         &TemplateSnippet {
@@ -118,7 +118,7 @@ fn merge_snippet_usage(
             locals,
             allow_dollar_prefixed_refs,
         },
-    );
+    )
 }
 
 struct BoundSnippetUsageInput<'a> {
@@ -237,6 +237,25 @@ pub(super) fn merge_pattern_binding_usage(
     imported_bindings: &FxHashSet<String>,
     locals: &[String],
 ) -> Vec<String> {
+    // Vue passes slot props and v-for aliases as function parameters. Parse
+    // typed parameters together so commas in generic types stay inside the
+    // annotation and destructuring keys do not become references (#6444).
+    let params = trim_outer_parens(pattern.trim());
+    if params.contains(':') && split_top_level_once(params, ':').is_some() {
+        // Vue allows an omitted loop alias in `(item: Row, , index)`.
+        // Only top-level holes are invalid in an arrow parameter list.
+        let mut aliases = split_top_level(params, ',');
+        aliases.retain(|alias| !alias.trim().is_empty());
+        return merge_snippet_usage(
+            usage,
+            &aliases.join(","),
+            TemplateSnippetKind::Parameters,
+            imported_bindings,
+            locals,
+            false,
+        );
+    }
+
     let mut bindings = Vec::new();
     collect_pattern_usage(usage, pattern, imported_bindings, locals, &mut bindings);
     bindings
