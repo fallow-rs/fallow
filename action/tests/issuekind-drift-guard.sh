@@ -23,7 +23,7 @@
 # Canonical set: the dead-code issue-type ids, result keys, and count policy
 # from `fallow schema` (issue_types[].command == "dead-code"). When the binary
 # is unavailable or too old to expose result metadata, the fallback derives the
-# same row contract from crates/types/src/issue_meta.rs `ISSUE_RESULT_META`.
+# same row contract from crates/types/src/issue_meta_results.rs `ISSUE_RESULT_META`.
 #
 # Non-dead-code kinds (security-*, code-duplication, complexity, coverage-gaps,
 # feature-flag) are NOT summarised by these dead-code surfaces: they belong to
@@ -43,7 +43,7 @@ FALLOW_DEAD_CODE_SCHEMA_ROWS_CACHE="__unset__"
 fallow_dead_code_source_rows() {
   local repo_root source_file
   repo_root="$(cd "$GUARD_DIR/../.." && pwd)"
-  source_file="$repo_root/crates/types/src/issue_meta.rs"
+  source_file="$repo_root/crates/types/src/issue_meta_results.rs"
   if [ ! -f "$source_file" ]; then
     return 1
   fi

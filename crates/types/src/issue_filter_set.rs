@@ -1,5 +1,38 @@
 //! Dead-code selections shared by the CLI, Rust API and Node bindings.
 
+/// A caller can explicitly supply the default value, including `false`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Given<T> {
+    /// The caller supplied no value.
+    #[default]
+    Omitted,
+    /// The caller supplied this value.
+    Explicit(T),
+}
+
+impl<T> Given<T> {
+    /// Use the fallback only when the caller supplied no value.
+    #[must_use]
+    pub fn resolve(self, fallback: T) -> T {
+        match self {
+            Self::Omitted => fallback,
+            Self::Explicit(value) => value,
+        }
+    }
+}
+
+/// A selection before the host applies its defaults.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Selection<S> {
+    /// Use the host defaults.
+    #[default]
+    Default,
+    /// Select exactly these members. An empty set selects nothing.
+    Only(S),
+    /// Select all members except these.
+    AllExcept(S),
+}
+
 /// Pass each filter to an adapter with its Rust field and registry name.
 /// The groups determine which fields each adapter must supply.
 #[macro_export]
@@ -198,6 +231,44 @@ impl DeadCodeFilterSet {
     }
 }
 
+impl Selection<DeadCodeFilterSet> {
+    const ALL: DeadCodeFilterSet = {
+        let mut set = DeadCodeFilterSet::empty();
+        let mut filters = DeadCodeFilter::ALL;
+        while let [filter, rest @ ..] = filters {
+            set.insert(*filter);
+            filters = rest;
+        }
+        set
+    };
+
+    /// Resolve the selection over all known filters. The result represents literal
+    /// membership. The v3 adapters interpret an empty filter set as unrestricted.
+    #[must_use]
+    pub const fn resolve(self, defaults: DeadCodeFilterSet) -> DeadCodeFilterSet {
+        match self {
+            Self::Default => defaults,
+            Self::Only(set) => set,
+            Self::AllExcept(excluded) => DeadCodeFilterSet([
+                Self::ALL.0[0] & !excluded.0[0],
+                Self::ALL.0[1] & !excluded.0[1],
+            ]),
+        }
+    }
+
+    /// Check membership without a conversion to v3 filter semantics.
+    #[must_use]
+    pub const fn contains(self, filter: DeadCodeFilter, defaults: DeadCodeFilterSet) -> bool {
+        self.resolve(defaults).contains(filter)
+    }
+
+    /// Return true if the selection includes no filter.
+    #[must_use]
+    pub const fn is_empty(self, defaults: DeadCodeFilterSet) -> bool {
+        self.resolve(defaults).is_empty()
+    }
+}
+
 struct SelectedFilters([u64; 2]);
 
 impl Iterator for SelectedFilters {
@@ -242,6 +313,32 @@ const _: () = {
 mod tests {
     use super::*;
     use crate::issue_meta::{MCP_ISSUE_TYPE_FLAGS, issue_meta_by_code};
+
+    #[test]
+    fn explicit_false_overrides_an_enabled_default() {
+        assert!(Given::Omitted.resolve(true));
+        assert!(!Given::Explicit(false).resolve(true));
+        assert_ne!(Given::Explicit(false), Given::Omitted);
+    }
+
+    #[test]
+    fn selections_distinguish_omission_inclusion_and_exclusion() {
+        let empty = DeadCodeFilterSet::empty();
+        let defaults = empty.with(DeadCodeFilter::UnusedFiles);
+        let all = Selection::AllExcept(empty).resolve(defaults);
+        assert!(all.iter().eq(DeadCodeFilter::ALL.iter().copied()));
+        assert!(Selection::Only(empty).is_empty(defaults));
+        assert!(Selection::AllExcept(all).is_empty(defaults));
+        let other = empty.with(DeadCodeFilter::SharedState);
+        assert_eq!(Selection::Default.resolve(defaults), defaults);
+        assert_eq!(Selection::Only(other).resolve(defaults), other);
+        for &filter in DeadCodeFilter::ALL {
+            assert_eq!(
+                Selection::AllExcept(other).contains(filter, defaults),
+                filter != DeadCodeFilter::SharedState
+            );
+        }
+    }
 
     #[test]
     fn registry_and_adapter_selections_cover_the_same_filters() {

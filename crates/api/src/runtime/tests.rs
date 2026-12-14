@@ -2182,3 +2182,41 @@ fn programmatic_architecture_reads_the_selectors_not_the_filters() {
         requested("circular-dependencies", "--cycles")
     );
 }
+
+#[test]
+fn dead_code_fields_match_the_host_matrix() {
+    use fallow_types::issue_filter_set::DeadCodeFilter;
+    use fallow_types::issue_meta::ISSUE_KIND_META;
+    use std::collections::BTreeMap;
+
+    macro_rules! fields {
+        (
+            registered { $($variant:ident $field:ident $selector:literal,)* }
+            inventory { $inventory:ident $inventory_field:ident $inventory_code:literal }
+            baseline { $($local:tt)* }
+        ) => {
+            BTreeMap::from([
+                $((stringify!($field), DeadCodeFilters { $field: true, ..DeadCodeFilters::default() }),)*
+                (stringify!($inventory_field), DeadCodeFilters { $inventory_field: true, ..DeadCodeFilters::default() }),
+            ])
+        };
+    }
+
+    let fields = fallow_types::dead_code_filter_fields!(fields);
+    let mut declared = std::collections::BTreeSet::new();
+    for row in ISSUE_KIND_META {
+        if let Some(field) = row.hosts.api.binding() {
+            declared.insert(field);
+            let expected = match row.filter_flag {
+                Some(flag) => DeadCodeFilter::from_cli_flag(flag).expect(flag),
+                None => DeadCodeFilter::SharedState,
+            };
+            assert!(
+                fields[field].to_filter_set().iter().eq([expected]),
+                "{}",
+                row.code
+            );
+        }
+    }
+    assert!(fields.keys().copied().eq(declared));
+}

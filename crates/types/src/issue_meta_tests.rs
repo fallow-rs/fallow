@@ -350,3 +350,64 @@ fn counted_result_keys_match_total_issue_fields() {
         .collect();
     assert_eq!(from_total, from_meta);
 }
+
+#[test]
+fn rule_ids_round_trip_without_registry_positions() {
+    let mut numbers = BTreeSet::new();
+    for row in ISSUE_KIND_META {
+        assert!(numbers.insert(row.rule_id.code_number()), "{}", row.code);
+        assert_eq!(row.rule_id.meta(), row);
+        assert_eq!(RuleId::from_code(row.code), Some(row.rule_id));
+    }
+    assert_eq!(numbers.len(), ALL_RULES.len());
+    assert_eq!(RuleId::from_code("unused-dev-deps"), None);
+}
+
+#[test]
+fn host_bindings_match_v3_selectors_and_diagnostics() {
+    for row in ISSUE_KIND_META {
+        let hosts = row.hosts;
+        assert_eq!(hosts.cli.binding(), row.filter_flag, "{}", row.code);
+        assert_eq!(
+            matches!(hosts.cli, LegacyAlias(_)),
+            row.architecture_flag().is_some(),
+            "{}",
+            row.code
+        );
+        assert_eq!(
+            hosts.api.binding().is_some(),
+            row.filter_flag.is_some() || row.rule_id == RuleId::SharedState,
+            "{}",
+            row.code
+        );
+        assert_eq!(
+            hosts.napi.binding().is_some(),
+            row.filter_flag.is_some(),
+            "{}",
+            row.code
+        );
+        assert_eq!(hosts.mcp.binding(), row.mcp_issue_type, "{}", row.code);
+        assert_eq!(
+            hosts.lsp.binding(),
+            row.lsp.then_some(row.code),
+            "{}",
+            row.code
+        );
+        for capability in [hosts.cli, hosts.api, hosts.mcp, hosts.lsp, hosts.napi] {
+            if let Unavailable(reason) = capability {
+                assert!(
+                    matches!(
+                        reason,
+                        "no-filter"
+                            | "no-diagnostic"
+                            | "baseline-only"
+                            | "shared-filter"
+                            | "architecture-inventory"
+                    ),
+                    "{}",
+                    row.code
+                );
+            }
+        }
+    }
+}

@@ -905,6 +905,15 @@ async fn fallow_issue_types_request_is_served() {
         .expect("issue type response should be ok")
         .as_array()
         .expect("issue type response should be an array");
+    let declared: Vec<_> = fallow_types::issue_meta::ISSUE_KIND_META
+        .iter()
+        .filter_map(|row| row.hosts.lsp.binding())
+        .collect();
+    let served: Vec<_> = result
+        .iter()
+        .map(|row| row["code"].as_str().expect("diagnostic code"))
+        .collect();
+    assert_eq!(served, declared);
     assert_eq!(
         result.first().and_then(|v| v["code"].as_str()),
         Some("code-duplication")
