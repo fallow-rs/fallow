@@ -21,8 +21,8 @@ use crate::{
         ProgrammaticAnalysisContext, changed_files_for_run, resolve_programmatic_analysis_context,
     },
     audit_run::{
-        AuditAnalyses, AuditAnalysesView, AuditBackend, AuditRun, AuditRunInput, DeadCodeView,
-        DuplicationView, HealthView,
+        AuditAnalyses, AuditAnalysesView, AuditBackend, AuditRun, DeadCodeView, DuplicationView,
+        HealthView, RepositoryAudit,
     },
     run::{AnalysisSlot, ProgrammaticEntry, ResolvedRun, RouteSettings, resolve_route_run},
 };
@@ -72,47 +72,36 @@ pub fn run_audit(options: &AuditOptions) -> ProgrammaticResult<AuditProgrammatic
     // too.
     load_audit_baselines(&resolved, &run, options)?;
 
-    if changed_files.is_empty() {
-        return Ok(empty_audit_output(
-            options,
-            resolved_base,
-            resolved.root(),
-            changed_files_count,
-            start.elapsed(),
-        ));
-    }
-
-    type_aware_config::reject_config_type_aware(
-        &options.analysis.type_aware,
-        &run,
-        type_aware_config::TypeAwareCommand::Audit,
-    )?;
-    let backend = ProgrammaticAuditBackend {
-        options,
-        analysis: &analysis,
-        resolved: &resolved,
-        run: &run,
-        config,
+    let request = RepositoryAudit {
+        root: resolved.root(),
+        base: &resolved_base,
+        scope: None,
+        walkthrough_file: None,
+        cache_dir: &config.cache_dir,
+        gate: options.gate.unwrap_or_default(),
+        worsened: options.worsened.unwrap_or_default(),
+        fail_on_warnings: options.fail_on_warnings.unwrap_or(false),
+        gate_test_files: options.gate_test_files.unwrap_or(false),
+        compare_line_counts: config.health.file_lines_check_enabled(),
     };
     let Some(AuditRun {
         analyses,
         outcome,
         changed_files: _,
-    }) = crate::audit_run::run(
-        &backend,
-        AuditRunInput {
-            root: resolved.root(),
-            gate: options.gate.unwrap_or_default(),
-            worsened: options.worsened.unwrap_or_default(),
-            fail_on_warnings: options.fail_on_warnings.unwrap_or(false),
-            gate_test_files: options.gate_test_files.unwrap_or(false),
-            base_ref: &resolved_base.git_ref,
-            cache_dir: Some(&config.cache_dir),
-            changed_files,
-            inherited_base_refs: &resolved_base.inherited_refs,
-            compare_line_counts: config.health.file_lines_check_enabled(),
-        },
-    )?
+    }) = request.run_with_files(changed_files, || {
+        type_aware_config::reject_config_type_aware(
+            &options.analysis.type_aware,
+            &run,
+            type_aware_config::TypeAwareCommand::Audit,
+        )?;
+        Ok(ProgrammaticAuditBackend {
+            options,
+            analysis: &analysis,
+            resolved: &resolved,
+            run: &run,
+            config,
+        })
+    })?
     else {
         return Ok(empty_audit_output(
             options,

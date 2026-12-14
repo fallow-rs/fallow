@@ -1,9 +1,6 @@
-use std::path::PathBuf;
 use std::process::ExitCode;
 
 use fallow_api::audit_run::{AuditBaseError, AuditBaseOrigin, audit_base_override};
-
-use rustc_hash::FxHashSet;
 
 use crate::base_worktree::git_rev_parse;
 use crate::error::emit_input_error;
@@ -27,32 +24,22 @@ pub fn resolve_base_ref(
     }
 }
 
-/// The files an audit compares, or the exit-2 document naming why git could
-/// not say.
-///
-/// Resolved without the shared `--changed-since` warning on purpose. That
-/// sentence says the report covers the whole project instead of the changed
-/// files, which is what every command that WIDENS does; audit widens nothing,
-/// it stops here. It also names `--changed-since`, and audit's flag is
-/// `--base`. The cause travels into the error document instead, folded onto one
-/// line so a CI log keeps one fact per record.
-pub(super) fn audit_changed_files(
+pub(super) fn diff_error(
     opts: &AuditOptions<'_>,
     base_ref: &str,
-) -> Result<FxHashSet<PathBuf>, ExitCode> {
-    crate::check::try_get_changed_files(opts.root, base_ref).map_err(|err| {
-        let cause = err
-            .describe()
-            .split_whitespace()
-            .collect::<Vec<_>>()
-            .join(" ");
-        emit_input_error(
-            &format!(
-                "could not determine changed files for base ref '{base_ref}': {cause}. Verify the ref exists in this git repository"
-            ),
-            opts.output,
-        )
-    })
+    err: fallow_engine::changed_files::ChangedFilesError,
+) -> ExitCode {
+    let cause = err
+        .describe()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    emit_input_error(
+        &format!(
+            "could not determine changed files for base ref '{base_ref}': {cause}. Verify the ref exists in this git repository"
+        ),
+        opts.output,
+    )
 }
 
 /// Whether an audit with no changed file compared HEAD with itself because a

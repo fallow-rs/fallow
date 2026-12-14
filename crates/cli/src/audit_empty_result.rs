@@ -7,12 +7,12 @@ pub(super) fn empty_audit_result(
     base_ref: String,
     base_description: Option<String>,
     opts: &AuditOptions<'_>,
+    shas: AuditShas,
     elapsed: Duration,
 ) -> AuditResult {
     crate::telemetry::note_final_result_count(0);
 
-    let base_sha = crate::base_worktree::git_short_merge_base(opts.root, &base_ref);
-    let head_sha = short_head_sha(opts.root);
+    let AuditShas { base_sha, head_sha } = shas;
     // An empty changeset is a valid graph state: pin a hash on the brief path so
     // the walkthrough guide still carries a stable snapshot pin (no findings, so
     // the hash folds only the base ref + head sha).
