@@ -1,4 +1,5 @@
 mod banned_deps;
+pub(in crate::analyze) use banned_deps::load_root_catalogs;
 mod gdp;
 mod proof_forging;
 mod prover_leaks;

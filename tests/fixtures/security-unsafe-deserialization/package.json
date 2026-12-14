@@ -3,7 +3,7 @@
   "version": "0.0.0",
   "private": true,
   "dependencies": {
-    "js-yaml": "4.1.0",
+    "js-yaml": "^3.14.1",
     "node-serialize": "0.0.4"
   }
 }

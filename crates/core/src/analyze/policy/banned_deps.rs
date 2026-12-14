@@ -77,7 +77,7 @@ pub(super) fn collect_banned_dependencies(
 /// Load `pnpm-workspace.yaml` or root `package.json` catalog definitions
 /// through the bounded project-root readers so `catalog:` references pointing
 /// at `npm:<banned>` aliases are detected safely.
-fn load_root_catalogs(root: &Path) -> Option<PnpmCatalogData> {
+pub(in crate::analyze) fn load_root_catalogs(root: &Path) -> Option<PnpmCatalogData> {
     match fallow_types::read_guard::read_to_string_inside(
         root,
         Path::new("pnpm-workspace.yaml"),

@@ -2670,33 +2670,6 @@
       ]
     },
     {
-      "rule": "unsafe-deserialization",
-      "command": "security",
-      "args": [],
-      "fallow_version": "3.58.0",
-      "reviewed_on": "2026-12-13",
-      "sample_size": 30,
-      "reviews": 1,
-      "agreement_percent": null,
-      "projects": [
-        {
-          "project": "hoppscotch",
-          "commit": "6177eae1875ea4cc8fc46604d65bf85478912d85",
-          "findings": 2,
-          "sampled": 2,
-          "real": 0,
-          "noise": 2,
-          "unsure": 0
-        }
-      ],
-      "noise_classes": [
-        {
-          "class": "safe default schema in js-yaml 4",
-          "count": 2
-        }
-      ]
-    },
-    {
       "rule": "weak-crypto",
       "command": "security",
       "args": [],

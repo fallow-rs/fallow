@@ -28,6 +28,8 @@ pub mod callee_roots;
 pub(super) mod canonical_call;
 #[path = "visit_impl_security_local_callees.rs"]
 mod local_callees;
+#[path = "visit_impl_security_sinks_yaml.rs"]
+mod yaml_sinks;
 
 struct ArgSinkSiteInput<'site, 'ast> {
     callee_path: &'site str,
@@ -451,6 +453,9 @@ fn is_spawn_callee(callee_path: &str) -> bool {
 /// the options can enable a shell, so its argument array gets no options and
 /// the call gives one candidate.
 fn argument_array_gets_options(callee_path: &str, arguments: &[Argument<'_>]) -> bool {
+    if !is_spawn_callee(callee_path) {
+        return false;
+    }
     let Some(second) = arguments.get(1).and_then(Argument::as_expression) else {
         return false;
     };
@@ -480,30 +485,14 @@ fn argument_array_gets_options(callee_path: &str, arguments: &[Argument<'_>]) ->
 /// non-literal value of a later duplicate leaves no literal property to read.
 fn spawn_call_options(arguments: &[Argument<'_>]) -> SinkCallOptions {
     let known = |expr: Option<&Expression<'_>>| match expr {
-        None => SinkCallOptions {
-            properties: Vec::new(),
-            keys: Vec::new(),
-            keys_complete: true,
-        },
-        Some(expr) => {
-            let keys = object_key_metadata(expr);
-            SinkCallOptions {
-                properties: object_literal_properties(expr),
-                keys: keys.keys,
-                keys_complete: keys.complete && !has_duplicate_static_key(expr),
-            }
-        }
-    };
-    let unknown = || SinkCallOptions {
-        properties: Vec::new(),
-        keys: Vec::new(),
-        keys_complete: false,
+        None => yaml_sinks::empty_complete_call_options(),
+        Some(expr) => yaml_sinks::object_call_options(expr),
     };
     let Some(second) = arguments.get(1) else {
         return known(None);
     };
     let Some(second) = second.as_expression() else {
-        return unknown();
+        return yaml_sinks::unknown_call_options();
     };
     if matches!(unwrap_static_expr(second), Expression::ObjectExpression(_)) {
         return known(Some(second));
@@ -511,9 +500,9 @@ fn spawn_call_options(arguments: &[Argument<'_>]) -> SinkCallOptions {
     match arguments.get(2) {
         Some(third) => third
             .as_expression()
-            .map_or_else(unknown, |third| known(Some(third))),
+            .map_or_else(yaml_sinks::unknown_call_options, |third| known(Some(third))),
         None if matches!(unwrap_static_expr(second), Expression::ArrayExpression(_)) => known(None),
-        None => unknown(),
+        None => yaml_sinks::unknown_call_options(),
     }
 }
 
@@ -1066,8 +1055,15 @@ impl ModuleInfoExtractor {
             CallForm::Call => call_url_arg_literal(call.arguments),
             CallForm::New => None,
         };
-        let mut call_options = (call.form == CallForm::Call && is_spawn_callee(callee_path))
-            .then(|| Box::new(spawn_call_options(call.arguments)));
+        let mut call_options = if call.form == CallForm::Call {
+            if is_spawn_callee(callee_path) {
+                Some(Box::new(spawn_call_options(call.arguments)))
+            } else {
+                yaml_sinks::yaml_load_call_options_for_callee(callee_path, call.arguments)
+            }
+        } else {
+            None
+        };
         let args_get_options =
             call_options.is_some() && argument_array_gets_options(callee_path, call.arguments);
         for arg in call.args() {
