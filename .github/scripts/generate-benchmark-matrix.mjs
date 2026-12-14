@@ -78,6 +78,7 @@ export const FAST_BENCHMARKS = [
       "crates/cli/src/rule_pack/",
       "crates/cli/src/security.rs",
       "crates/cli/src/viz/",
+      "crates/viz/",
       "crates/cli/src/watch.rs",
       "crates/config/",
       "crates/core/",

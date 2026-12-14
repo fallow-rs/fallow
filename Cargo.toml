@@ -671,3 +671,17 @@ opt-level = "z"
 opt-level = "z"
 [profile.release.package.tracing-subscriber]
 opt-level = "z"
+
+# Command construction, report formatting, file watching and text diffs.
+[profile.release.package.fallow-cli]
+opt-level = "z"
+# A package override resets the strip setting in Cargo 1.100.
+strip = "symbols"
+[profile.release-debug.package.fallow-cli]
+strip = "none"
+[profile.release.package.fallow-output]
+opt-level = "z"
+[profile.release.package.notify]
+opt-level = "z"
+[profile.release.package.similar]
+opt-level = "z"

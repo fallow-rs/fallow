@@ -269,8 +269,8 @@ line states exit code 0.
   the read-only readiness report assembled by `crates/api/src/doctor.rs`.
 - `crates/cli/src/coverage/` and `license/`: runtime coverage and license
   command orchestration.
-- `crates/cli/src/viz/mod.rs`: the self-contained HTML map, plus the DOT and
-  Mermaid text renderings of the import graph.
+- `crates/cli/src/viz/command.rs` sends the graph to `crates/viz/` for HTML,
+  DOT or Mermaid rendering and writes the result.
 - `crates/cli/src/telemetry.rs`: local opt-in telemetry state and spooling.
 - `crates/cli/src/cli_impact.rs`, `impact.rs` and `impact_store.rs`: local
   Impact history, attribution, aggregation, and the status-bar surface. Each
@@ -1272,16 +1272,19 @@ produce function findings. These rows describe metrics, not findings.
 ## Viz lenses and availability
 
 `fallow viz` runs one engine-owned project analysis with complexity artifacts
-and the graph retained, then feeds `fallow_engine::viz::VizData` into a
-self-contained HTML shell. `render_html` inlines the CSS, the frontend bundle,
-and the payload into one file, so producer and consumer always ship together
-and the payload carries no version of its own. The prebuilt TypeScript
-frontend lives in `tools/viz-frontend/` and is embedded from
-`crates/cli/viz-assets/viz.js` and `viz.css`; rebuild it with
-`cd tools/viz-frontend && npm ci && npm run build` rather than editing the bundle.
+and the graph retained. The CLI calls `fallow-viz` in process by default.
+Without the `viz` feature, it looks beside the host executable for the signed
+`fallow-viz` extension before analysis. The extension renders one document
+over Wire v1. The CLI retains the output path and checks each file write.
+
+For HTML, `crates/viz/src/render.rs` embeds the serialized
+`fallow_engine::viz::VizData`, CSS and frontend script in one file.
+DOT and Mermaid use only paths, file status and edges.
+Run `cd tools/viz-frontend && npm ci && npm run build` to build
+`crates/viz/assets/viz.js` and `viz.css`.
 
 The payload travels in `type="application/json"` script tags, not as a
-script literal. `crates/cli/src/viz/payload.rs` writes the core (files,
+script literal. `crates/viz/src/payload.rs` writes the core (files,
 edges, summary and each availability) into `#fallow-data`, and each large
 finding list into its own `data-fallow-lazy` tag. The per-file function
 lists travel as one column that aligns with `files`. The frontend
@@ -1293,7 +1296,7 @@ one fixture for this encoding. Code that the first paint runs must not read
 a lazy section, or the deferral is lost.
 
 The page body starts with a static frame from `tools/viz-frontend/src/shell.html`,
-which the frontend build copies to `crates/cli/viz-assets/shell.html`. It has
+which the frontend build copies to `crates/viz/assets/shell.html`. It has
 the page rows (top bar with the project name, toolbar, context strip, stage and
 status line) with the ids in `tools/viz-frontend/src/shell.ts`, so each row takes the
 same box before and after the script replaces the frame. Keep counts and other

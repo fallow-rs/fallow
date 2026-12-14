@@ -12,7 +12,7 @@ import type { VizData } from "./types";
  * Arrays of objects can arrive as tables: `{"$k": keys, "$r": rows}`. A
  * `null` cell or a missing trailing cell means that the key is absent.
  * The core tag has a `data-tables` attribute only when tables are in use.
- * The Rust side (`crates/cli/src/viz/payload.rs`) owns the encoder.
+ * The Rust side (`crates/viz/src/payload.rs`) owns the encoder.
  */
 
 /** One deferred payload section. `text` is called at most once. */

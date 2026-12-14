@@ -142,7 +142,8 @@ test("stable CLI production changes select the stable programmatic shard", () =>
     "crates/cli/src/output_runtime.rs",
     "crates/cli/src/rule_pack/mod.rs",
     "crates/cli/src/security.rs",
-    "crates/cli/src/viz/mod.rs",
+    "crates/cli/src/viz/command.rs",
+    "crates/viz/src/render.rs",
     "crates/cli/src/watch.rs",
   ]) {
     assert.deepEqual(names(selectFastTargets([file])), ["programmatic_stable"]);

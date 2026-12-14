@@ -1188,6 +1188,7 @@ dependencies = [
  "fallow-security",
  "fallow-types",
  "fallow-v8-coverage",
+ "fallow-viz",
  "flate2",
  "globset",
  "hashbrown 0.17.2",
@@ -1204,7 +1205,6 @@ dependencies = [
  "mimalloc",
  "ml-dsa",
  "notify",
- "open",
  "oxc_allocator",
  "oxc_ast",
  "oxc_ast_visit",
@@ -1637,6 +1637,20 @@ dependencies = [
  "proptest",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "fallow-viz"
+version = "3.58.0"
+dependencies = [
+ "ed25519-dalek",
+ "fallow-process",
+ "open",
+ "rustc-hash",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
 ]
 
 [[package]]

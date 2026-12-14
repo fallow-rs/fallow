@@ -21,8 +21,6 @@
 use rustc_hash::FxHashSet;
 use serde_json::{Map, Value};
 
-use fallow_engine::viz::VizData;
-
 /// Sections that the first paint does not read. Each path names an object
 /// key, with `.` between the levels.
 const LAZY_SECTIONS: &[&str] = &[
@@ -46,7 +44,7 @@ const TABLE_ROWS: &str = "$r";
 const RESERVED_PREFIX: char = '$';
 
 /// The encoded payload: the core JSON and one JSON text per lazy section.
-pub(super) struct EncodedPayload {
+pub struct EncodedPayload {
     pub core: String,
     pub lazy: Vec<(&'static str, String)>,
     /// Whether the texts can hold tables that the decoder must expand.
@@ -54,11 +52,7 @@ pub(super) struct EncodedPayload {
 }
 
 /// Split and encode the viz payload for the HTML page.
-pub(super) fn encode_payload(data: &VizData) -> Result<EncodedPayload, serde_json::Error> {
-    encode_value(serde_json::to_value(data)?)
-}
-
-fn encode_value(mut root: Value) -> Result<EncodedPayload, serde_json::Error> {
+pub fn encode_value(mut root: Value) -> Result<EncodedPayload, serde_json::Error> {
     let tables = !has_reserved_key(&root);
     let finish = |value: Value| {
         let value = if tables { encode_tables(value) } else { value };
