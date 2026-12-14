@@ -138,3 +138,37 @@ impl BoundaryViolation {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_violation(reason: BoundaryViolationReason) -> BoundaryViolation {
+        BoundaryViolation {
+            from_path: PathBuf::from("src/ui/page.ts"),
+            to_path: PathBuf::from("src/db/internal.ts"),
+            from_zone: "ui".to_string(),
+            to_zone: "db".to_string(),
+            import_specifier: "src/db/internal.ts".to_string(),
+            line: 1,
+            col: 0,
+            via_path: None,
+            reason,
+            public_files: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn refactor_action_text_matches_violation_reason() {
+        let disallowed = sample_violation(BoundaryViolationReason::DisallowedZone);
+        let (disallowed_desc, disallowed_note) = disallowed.refactor_action_text();
+        assert!(disallowed_desc.contains("an allowed zone"));
+        assert!(disallowed_note.contains("architecture boundary"));
+
+        let internal = sample_violation(BoundaryViolationReason::InternalFile);
+        let (internal_desc, internal_note) = internal.refactor_action_text();
+        assert!(internal_desc.contains("public entry file"));
+        assert!(internal_note.contains("publicFiles"));
+        assert!(internal_note.contains("public entry files"));
+    }
+}

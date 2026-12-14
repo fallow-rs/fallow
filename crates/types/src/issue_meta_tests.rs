@@ -59,6 +59,32 @@ fn mcp_issue_type_flags_match_metadata() {
 }
 
 #[test]
+fn mcp_pair_returns_selector_and_flag_only_when_both_exist() {
+    let populated = issue_meta_by_code("unused-file")
+        .unwrap_or_else(|| panic!("unused-file metadata row missing"));
+    assert_eq!(
+        populated.mcp_pair(),
+        Some(("unused-files", "--unused-files"))
+    );
+
+    let neither = issue_meta_by_code("code-duplication")
+        .unwrap_or_else(|| panic!("code-duplication metadata row missing"));
+    assert_eq!(neither.mcp_pair(), None);
+
+    let missing_flag = IssueKindMeta {
+        filter_flag: None,
+        ..*populated
+    };
+    assert_eq!(missing_flag.mcp_pair(), None);
+
+    let missing_mcp_type = IssueKindMeta {
+        mcp_issue_type: None,
+        ..*populated
+    };
+    assert_eq!(missing_mcp_type.mcp_pair(), None);
+}
+
+#[test]
 fn lsp_exposes_only_actual_diagnostic_codes() {
     let codes: BTreeSet<&str> = diagnostic_issue_metas().map(|meta| meta.code).collect();
     assert!(codes.contains("boundary-violation"));
