@@ -112,61 +112,64 @@ impl Plugin for PlaywrightPlugin {
         ]
     }
 
-    fn resolve_config(&self, config_path: &Path, source: &str, root: &Path) -> PluginResult {
-        config_parser::with_config_or_empty(source, config_path, |ast| {
-            let mut result = PluginResult::default();
+    fn resolve_config(
+        &self,
+        ast: &config_parser::ParsedConfigAst<'_, '_>,
+        root: &Path,
+    ) -> PluginResult {
+        let config_path = ast.path;
+        let mut result = PluginResult::default();
 
-            let config_dir = config_path
-                .parent()
-                .filter(|parent| parent.is_absolute())
-                .unwrap_or(root);
+        let config_dir = config_path
+            .parent()
+            .filter(|parent| parent.is_absolute())
+            .unwrap_or(root);
 
-            let imports = ast.imports();
-            for imp in &imports {
-                let dep = crate::resolve::extract_package_name(imp);
-                result.referenced_dependencies.push(dep);
+        let imports = ast.imports();
+        for imp in &imports {
+            let dep = crate::resolve::extract_package_name(imp);
+            result.referenced_dependencies.push(dep);
+        }
+
+        for key in ["globalSetup", "globalTeardown"] {
+            for file in branch_strings(ast, key) {
+                add_loaded_module(&mut result, &file, root, config_dir);
             }
+        }
 
-            for key in ["globalSetup", "globalTeardown"] {
-                for file in branch_strings(ast, key) {
-                    add_loaded_module(&mut result, &file, root, config_dir);
+        add_reporters(&mut result, ast, root, config_dir);
+
+        let web_server = collect_web_server(ast, root, config_dir);
+        result
+            .referenced_dependencies
+            .extend(web_server.referenced_dependencies);
+        result.setup_files.extend(web_server.setup_files);
+        result.web_server_app_dirs.extend(web_server.app_dirs);
+
+        // Every config states its full set of test entries, so that two
+        // configs in one project keep the entries of both. A config without
+        // static test locations restates the defaults.
+        match test_entry_patterns(ast, root, config_dir) {
+            Some(entries) => {
+                result.extend_entry_patterns(TEST_FILE_NAME_PATTERNS.iter().copied());
+                result.entry_patterns.extend(entries.patterns);
+                if entries.untranslated_regex {
+                    result
+                        .config_diagnostics
+                        .push(super::PluginConfigDiagnostic::unreadable(
+                            config_path,
+                            "playwright",
+                            "testMatch",
+                            "regex-not-translated",
+                        ));
                 }
             }
+            None => result.extend_entry_patterns(DEFAULT_TEST_ENTRY_PATTERNS.iter().copied()),
+        }
+        result.replace_entry_patterns = true;
+        result.accumulate_config_entry_patterns = true;
 
-            add_reporters(&mut result, ast, root, config_dir);
-
-            let web_server = collect_web_server(ast, root, config_dir);
-            result
-                .referenced_dependencies
-                .extend(web_server.referenced_dependencies);
-            result.setup_files.extend(web_server.setup_files);
-            result.web_server_app_dirs.extend(web_server.app_dirs);
-
-            // Every config states its full set of test entries, so that two
-            // configs in one project keep the entries of both. A config without
-            // static test locations restates the defaults.
-            match test_entry_patterns(ast, root, config_dir) {
-                Some(entries) => {
-                    result.extend_entry_patterns(TEST_FILE_NAME_PATTERNS.iter().copied());
-                    result.entry_patterns.extend(entries.patterns);
-                    if entries.untranslated_regex {
-                        result
-                            .config_diagnostics
-                            .push(super::PluginConfigDiagnostic::unreadable(
-                                config_path,
-                                "playwright",
-                                "testMatch",
-                                "regex-not-translated",
-                            ));
-                    }
-                }
-                None => result.extend_entry_patterns(DEFAULT_TEST_ENTRY_PATTERNS.iter().copied()),
-            }
-            result.replace_entry_patterns = true;
-            result.accumulate_config_entry_patterns = true;
-
-            result
-        })
+        result
     }
 }
 
@@ -212,7 +215,7 @@ fn add_reporters(
 }
 
 /// The top-level string values of `key` in each config object, as
-/// `extract_config_shallow_strings` gives them. This reader also reads each
+/// `ParsedConfigAst::shallow_strings` gives them. This reader also reads each
 /// branch of `a ? x : y` and the operands of `a || x` and `a ?? x`, because
 /// a config can pick a reporter or a setup file by environment. A branch
 /// without a static string, such as `undefined`, adds nothing.

@@ -8,7 +8,6 @@
 
 use std::path::Path;
 
-use super::config_parser;
 use super::{Plugin, PluginResult};
 
 const ENABLERS: &[&str] = &["drizzle-orm"];
@@ -28,22 +27,22 @@ define_plugin! {
     config_patterns: CONFIG_PATTERNS,
     always_used: ALWAYS_USED,
     tooling_dependencies: TOOLING_DEPENDENCIES,
-    resolve_config(config_path, source, _root) {
+    resolve_config(ast, _root) {
         let mut result = PluginResult::default();
 
-        let imports = config_parser::extract_imports(source, config_path);
+        let imports = ast.imports();
         for imp in &imports {
             let dep = crate::resolve::extract_package_name(imp);
             result.referenced_dependencies.push(dep);
         }
 
         let schema_paths =
-            config_parser::extract_config_string_or_array(source, config_path, &["schema"]);
+            ast.string_or_array(&["schema"]);
         for path in &schema_paths {
             result.extend_entry_patterns(schema_path_to_entry_patterns(path));
         }
 
-        if let Some(out_dir) = config_parser::extract_config_string(source, config_path, &["out"]) {
+        if let Some(out_dir) = ast.string(&["out"]) {
             let out = out_dir.trim_start_matches("./").trim_end_matches('/');
             if out != "drizzle" {
                 result.push_entry_pattern(format!("{out}/**/*.{{ts,js}}"));
@@ -126,7 +125,7 @@ mod tests {
             });
         "#;
         let plugin = DrizzlePlugin;
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             Path::new("drizzle.config.ts"),
             source,
             Path::new("/project"),
@@ -149,7 +148,7 @@ mod tests {
             };
         "#;
         let plugin = DrizzlePlugin;
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             Path::new("drizzle.config.ts"),
             source,
             Path::new("/project"),
@@ -167,7 +166,7 @@ mod tests {
             };
         "#;
         let plugin = DrizzlePlugin;
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             Path::new("drizzle.config.ts"),
             source,
             Path::new("/project"),
@@ -185,7 +184,7 @@ mod tests {
             };
         "#;
         let plugin = DrizzlePlugin;
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             Path::new("drizzle.config.ts"),
             source,
             Path::new("/project"),
@@ -208,7 +207,7 @@ mod tests {
             };
         "#;
         let plugin = DrizzlePlugin;
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             Path::new("drizzle.config.js"),
             source,
             Path::new("/project"),

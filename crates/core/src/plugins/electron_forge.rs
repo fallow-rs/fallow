@@ -5,8 +5,6 @@
 //! from `new VitePlugin({ build, renderer })`, or from the plugin object form
 //! `{ name: "@electron-forge/plugin-vite", config: { build, renderer } }`.
 
-use std::path::Path;
-
 use fallow_extract::JsText;
 use oxc_ast::ast::{
     Argument, BindingPattern, Expression, ImportDeclaration, ImportDeclarationSpecifier,
@@ -34,8 +32,8 @@ pub(super) struct ForgeVite {
 }
 
 /// Read the Vite plugin options of a Forge config.
-pub(super) fn read_forge_vite(source: &str, path: &Path) -> ForgeVite {
-    config_parser::extract_from_source(source, path, |program| {
+pub(super) fn read_forge_vite(ast: &config_parser::ParsedConfigAst<'_, '_>) -> ForgeVite {
+    ast.read(|program| {
         let mut visitor = ForgeViteVisitor {
             bindings: vite_plugin_bindings(program),
             result: ForgeVite::default(),

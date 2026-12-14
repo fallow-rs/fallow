@@ -4,6 +4,7 @@
 //! declared through schema `@plugin(...)` decorators, and Vite projects consume
 //! `@varlock/vite-integration` through Vite's plugin pipeline.
 
+use crate::plugins::config_parser::ParsedConfigAst;
 use std::path::{Path, PathBuf};
 
 use super::config_parser::is_package_specifier;
@@ -65,7 +66,9 @@ impl Plugin for VarlockPlugin {
         TOOLING_DEPENDENCIES
     }
 
-    fn resolve_config(&self, config_path: &Path, source: &str, _root: &Path) -> PluginResult {
+    fn resolve_config(&self, ast: &ParsedConfigAst<'_, '_>, _root: &Path) -> PluginResult {
+        let config_path = ast.path;
+        let source = ast.source;
         if !is_env_schema_path(config_path) {
             return PluginResult::default();
         }
@@ -188,7 +191,7 @@ mod tests {
             # @plugin(`@scope/varlock-provider@latest`)
         "#;
         let plugin = VarlockPlugin;
-        let result = plugin.resolve_config(Path::new(".env.schema"), source, Path::new("/repo"));
+        let result = plugin.resolve_fixture(Path::new(".env.schema"), source, Path::new("/repo"));
 
         assert_eq!(
             result.referenced_dependencies,
@@ -214,7 +217,7 @@ mod tests {
             # @plugin( )
         ";
         let plugin = VarlockPlugin;
-        let result = plugin.resolve_config(Path::new(".env.schema"), source, Path::new("/repo"));
+        let result = plugin.resolve_fixture(Path::new(".env.schema"), source, Path::new("/repo"));
 
         assert_eq!(
             result.referenced_dependencies,
@@ -225,7 +228,7 @@ mod tests {
     #[test]
     fn resolve_config_ignores_non_schema_files() {
         let plugin = VarlockPlugin;
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             Path::new("vite.config.ts"),
             "# @plugin(@varlock/google-secret-manager-plugin)",
             Path::new("/repo"),

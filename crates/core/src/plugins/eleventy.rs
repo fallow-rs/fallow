@@ -144,7 +144,13 @@ impl Plugin for EleventyPlugin {
         result
     }
 
-    fn resolve_config(&self, config_path: &Path, source: &str, root: &Path) -> PluginResult {
+    fn resolve_config(
+        &self,
+        ast: &config_parser::ParsedConfigAst<'_, '_>,
+        root: &Path,
+    ) -> PluginResult {
+        let config_path = ast.path;
+
         let mut result = PluginResult::default();
         if is_shadowed_config(config_path) {
             return result;
@@ -156,9 +162,9 @@ impl Plugin for EleventyPlugin {
                     relative,
                 )));
         }
-        super::add_import_referenced_dependencies(&mut result, source, config_path);
+        super::add_import_referenced_dependencies(&mut result, ast);
 
-        let settings = read_settings(source, config_path);
+        let settings = read_settings(ast);
         if let Some(dirs) = template_dirs(&settings, root) {
             credit_convention_files(&mut result, &settings, &dirs);
             super::eleventy_includes::credit_template_includes(
@@ -301,8 +307,8 @@ fn split_formats(value: &str) -> Vec<String> {
         .collect()
 }
 
-fn read_settings(source: &str, config_path: &Path) -> EleventySettings {
-    config_parser::extract_from_source(source, config_path, |program| {
+fn read_settings(ast: &config_parser::ParsedConfigAst<'_, '_>) -> EleventySettings {
+    ast.read(|program| {
         let exported = exported_config_object(program)
             .map(ObjectSettings::from_object)
             .unwrap_or_default();
@@ -718,11 +724,15 @@ mod tests {
     use super::*;
 
     fn settings(source: &str) -> EleventySettings {
-        read_settings(source, Path::new("/project/eleventy.config.js"))
+        config_parser::ParsedConfigAst::with(
+            source,
+            Path::new("/project/eleventy.config.js"),
+            read_settings,
+        )
     }
 
     fn resolve(source: &str) -> PluginResult {
-        EleventyPlugin.resolve_config(
+        EleventyPlugin.resolve_fixture(
             Path::new("/project/eleventy.config.js"),
             source,
             Path::new("/project"),
@@ -895,12 +905,12 @@ mod tests {
         std::fs::write(root.join("eleventy.config.js"), "export default {};").expect("write");
         let cjs = root.join("eleventy.config.cjs");
         std::fs::write(&cjs, "require('./old.cjs');").expect("write");
-        let result = EleventyPlugin.resolve_config(&cjs, "require('./old.cjs');", root);
+        let result = EleventyPlugin.resolve_fixture(&cjs, "require('./old.cjs');", root);
         assert!(result.always_used_files.is_empty());
         assert!(result.entry_patterns.is_empty());
 
         let js = root.join("eleventy.config.js");
-        let result = EleventyPlugin.resolve_config(&js, "export default {};", root);
+        let result = EleventyPlugin.resolve_fixture(&js, "export default {};", root);
         assert_eq!(result.always_used_files, vec!["eleventy.config.js"]);
     }
 }

@@ -12,7 +12,6 @@ use std::path::Path;
 use fallow_config::EntryPointRole;
 use oxc_ast::ast::{Expression, ObjectExpression, ObjectPropertyKind};
 
-use super::config_parser::vite_plugin_call::read_each_vite_plugin_call;
 use super::{PathRule, Plugin, PluginResult, config_parser};
 
 const PACKAGE: &str = "vite-plugin-pwa";
@@ -61,10 +60,15 @@ impl Plugin for VitePluginPwaPlugin {
         CONFIG_PATTERNS
     }
 
-    fn resolve_config(&self, config_path: &Path, source: &str, root: &Path) -> PluginResult {
+    fn resolve_config(
+        &self,
+        ast: &config_parser::ParsedConfigAst<'_, '_>,
+        root: &Path,
+    ) -> PluginResult {
+        let config_path = ast.path;
         let mut result = PluginResult::default();
-        let workers =
-            read_each_vite_plugin_call(source, config_path, PACKAGE, EXPORT, |config, options| {
+        let workers = ast
+            .read_each_vite_plugin_call(PACKAGE, EXPORT, |config, options| {
                 service_worker(config, options?)
             })
             .unwrap_or_default();
@@ -153,7 +157,7 @@ mod tests {
 
     fn entry_rules(source: &str) -> Vec<(String, bool)> {
         VitePluginPwaPlugin
-            .resolve_config(
+            .resolve_fixture(
                 Path::new("/project/packages/web/vite.config.ts"),
                 source,
                 Path::new("/project/packages/web"),

@@ -3,7 +3,6 @@
 //! Detects Tailwind projects and marks config files as always used.
 //! Parses tailwind.config to extract content globs and plugin dependencies.
 
-use super::config_parser;
 use super::{Plugin, PluginResult};
 
 const ENABLERS: &[&str] = &["tailwindcss", "@tailwindcss/postcss"];
@@ -20,8 +19,8 @@ define_plugin! {
     config_patterns: CONFIG_PATTERNS,
     always_used: ALWAYS_USED,
     tooling_dependencies: TOOLING_DEPENDENCIES,
-    resolve_config(config_path, source, _root) {
-        config_parser::with_config_ast(source, config_path, |ast| {
+    resolve_config(ast, _root) {
+        ast.query(|ast| {
             let mut result = PluginResult::default();
 
             let imports = ast.imports();
@@ -72,7 +71,7 @@ mod tests {
             };
         "#;
         let plugin = TailwindPlugin;
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             std::path::Path::new("tailwind.config.js"),
             source,
             std::path::Path::new("/project"),
@@ -90,7 +89,7 @@ mod tests {
             };
         "#;
         let plugin = TailwindPlugin;
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             std::path::Path::new("tailwind.config.js"),
             source,
             std::path::Path::new("/project"),
@@ -110,7 +109,7 @@ mod tests {
             };
         "#;
         let plugin = TailwindPlugin;
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             std::path::Path::new("tailwind.config.ts"),
             source,
             std::path::Path::new("/project"),
@@ -131,7 +130,7 @@ mod tests {
             };
         "#;
         let plugin = TailwindPlugin;
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             std::path::Path::new("tailwind.config.js"),
             source,
             std::path::Path::new("/project"),
@@ -147,7 +146,7 @@ mod tests {
     fn resolve_config_empty() {
         let source = r"module.exports = {};";
         let plugin = TailwindPlugin;
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             std::path::Path::new("tailwind.config.js"),
             source,
             std::path::Path::new("/project"),
@@ -164,7 +163,7 @@ mod tests {
             };
         "#;
         let plugin = TailwindPlugin;
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             std::path::Path::new("tailwind.config.js"),
             source,
             std::path::Path::new("/project"),

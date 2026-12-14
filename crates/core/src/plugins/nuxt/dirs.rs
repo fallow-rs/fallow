@@ -216,7 +216,7 @@ mod tests {
                 }
             });
         "#;
-        let result = NuxtPlugin.resolve_config(
+        let result = NuxtPlugin.resolve_fixture(
             Path::new("/project/nuxt.config.ts"),
             source,
             Path::new("/project"),
@@ -266,7 +266,7 @@ mod tests {
             });
         "#;
         let config_path = temp.path().join("nuxt.config.ts");
-        let result = NuxtPlugin.resolve_config(&config_path, source, temp.path());
+        let result = NuxtPlugin.resolve_fixture(&config_path, source, temp.path());
 
         for pattern in [
             format!("app/client-plugins/*.{DIR_SCRIPT_EXTS}"),
@@ -283,12 +283,12 @@ mod tests {
                 dir: { plugins: pickDir("custom-plugins"), middleware: process.env.GUARDS }
             });
         "#;
-        let result = NuxtPlugin.resolve_config(
+        let result = NuxtPlugin.resolve_fixture(
             Path::new("/project/nuxt.config.ts"),
             source,
             Path::new("/project"),
         );
-        let without_dir = NuxtPlugin.resolve_config(
+        let without_dir = NuxtPlugin.resolve_fixture(
             Path::new("/project/nuxt.config.ts"),
             "export default defineNuxtConfig({});",
             Path::new("/project"),

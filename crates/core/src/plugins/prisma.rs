@@ -42,14 +42,16 @@ define_plugin! {
     config_patterns: CONFIG_PATTERNS,
     always_used: ALWAYS_USED,
     tooling_dependencies: TOOLING_DEPENDENCIES,
-    resolve_config(config_path, source, root) {
+    resolve_config(ast, root) {
+        let config_path = ast.path;
+        let source = ast.source;
         let mut result = PluginResult::default();
         if config_path.extension().is_some_and(|ext| ext == "prisma") {
             result
                 .referenced_dependencies
                 .extend(parse_generator_providers(source));
         } else if is_prisma_config_path(config_path)
-            && let Some(schema) = config_parser::extract_config_string(source, config_path, &["schema"])
+            && let Some(schema) = ast.string(&["schema"])
         {
             add_configured_schema(&mut result, config_path, root, &schema);
         }
@@ -228,7 +230,7 @@ mod tests {
 
     fn deps_for(source: &str) -> Vec<String> {
         let plugin = PrismaPlugin;
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             Path::new("prisma/schema.prisma"),
             source,
             Path::new("/project"),
@@ -347,7 +349,7 @@ generator x {
     #[test]
     fn non_prisma_path_returns_empty() {
         let plugin = PrismaPlugin;
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             Path::new("other.config.ts"),
             r#"generator x { provider = "should-not-fire" }"#,
             Path::new("/project"),
@@ -370,7 +372,7 @@ generator x {
         .expect("schema");
 
         let plugin = PrismaPlugin;
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             &root.join(".config/prisma.ts"),
             r#"export default { schema: "../db/schema.prisma" }"#,
             root,
@@ -406,7 +408,7 @@ generator x {
         .expect("nested schema");
 
         let plugin = PrismaPlugin;
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             &root.join(".config/prisma.ts"),
             r#"export default { schema: "../db/schema" }"#,
             root,

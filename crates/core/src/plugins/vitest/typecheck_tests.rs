@@ -3,7 +3,7 @@ use std::path::Path;
 use super::*;
 
 fn resolve_vite_config(source: &str) -> PluginResult {
-    VitestPlugin.resolve_config(
+    VitestPlugin.resolve_fixture(
         Path::new("/project/packages/app/vite.config.ts"),
         source,
         Path::new("/project"),
@@ -69,7 +69,7 @@ fn disabled_typecheck_adds_no_type_tests() {
 
 #[test]
 fn typecheck_entries_survive_a_replacing_test_include() {
-    let result = VitestPlugin.resolve_config(
+    let result = VitestPlugin.resolve_fixture(
         Path::new("/project/vitest.config.ts"),
         r"export default {
             test: { include: ['src/**/*.test.ts'], typecheck: { enabled: true } },
@@ -122,7 +122,7 @@ fn write(dir: &Path, name: &str, contents: &str) {
 fn resolve_in(dir: &Path, name: &str) -> PluginResult {
     let path = dir.join(name);
     let source = std::fs::read_to_string(&path).expect("read config");
-    VitestPlugin.resolve_config(&path, &source, dir)
+    VitestPlugin.resolve_fixture(&path, &source, dir)
 }
 
 #[test]
@@ -215,7 +215,9 @@ fn typecheck_flag_reads_the_config_argument() {
     let script_config = |name: &str| {
         let path = dir.join(name);
         let source = std::fs::read_to_string(&path).expect("read config");
-        VitestPlugin.resolve_script_config(&path, &source, dir, dir)
+        crate::plugins::config_parser::ParsedConfigAst::with(&source, &path, |ast| {
+            VitestPlugin.resolve_script_config(ast, dir, dir)
+        })
     };
     let named = script_config("vitest.checks.ts");
     assert!(matches(&named, "src/a.check.ts"));

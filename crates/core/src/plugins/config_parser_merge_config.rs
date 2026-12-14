@@ -300,14 +300,11 @@ fn callee_name<'a>(callee: &'a Expression<'_>) -> Option<&'a str> {
 mod tests {
     use std::path::PathBuf;
 
-    use super::super::{
-        extract_config_string, extract_config_string_or_array, extract_from_source,
-    };
     use super::find_merged_config_objects;
 
     fn merged_object_count(source: &str) -> usize {
-        extract_from_source(source, &ts_path(), |program| {
-            Some(find_merged_config_objects(program).len())
+        crate::plugins::config_parser::ParsedConfigAst::with(source, &ts_path(), |ast| {
+            ast.read(|program| Some(find_merged_config_objects(program).len()))
         })
         .unwrap_or_default()
     }
@@ -324,7 +321,9 @@ mod tests {
             export default defineConfig(mergeConfig(base, { test: { environment: "jsdom" } }));
         "#;
         assert_eq!(
-            extract_config_string(source, &ts_path(), &["test", "environment"]).as_deref(),
+            crate::plugins::config_parser::ParsedConfigAst::with(source, &ts_path(), |ast| ast
+                .string(&["test", "environment"]))
+            .as_deref(),
             Some("jsdom")
         );
     }
@@ -347,11 +346,14 @@ mod tests {
             );
         "#;
         assert_eq!(
-            extract_config_string_or_array(source, &ts_path(), &["test", "setupFiles"]),
+            crate::plugins::config_parser::ParsedConfigAst::with(source, &ts_path(), |ast| ast
+                .string_or_array(&["test", "setupFiles"])),
             vec!["./base.setup.ts", "./src/a.setup.ts", "./src/b.setup.ts"]
         );
         assert_eq!(
-            extract_config_string(source, &ts_path(), &["test", "environment"]).as_deref(),
+            crate::plugins::config_parser::ParsedConfigAst::with(source, &ts_path(), |ast| ast
+                .string(&["test", "environment"]))
+            .as_deref(),
             Some("jsdom"),
             "the last argument overrides a single value, as in Vite"
         );
@@ -369,7 +371,8 @@ mod tests {
             export default config;
         "#;
         assert_eq!(
-            extract_config_string_or_array(source, &ts_path(), &["test", "setupFiles"]),
+            crate::plugins::config_parser::ParsedConfigAst::with(source, &ts_path(), |ast| ast
+                .string_or_array(&["test", "setupFiles"])),
             vec!["./shared.setup.ts", "./own.setup.ts"]
         );
     }
@@ -381,7 +384,8 @@ mod tests {
             module.exports = vite.mergeConfig({ test: {} }, { test: { include: ["a.test.ts"] } });
         "#;
         assert_eq!(
-            extract_config_string_or_array(source, &ts_path(), &["test", "include"]),
+            crate::plugins::config_parser::ParsedConfigAst::with(source, &ts_path(), |ast| ast
+                .string_or_array(&["test", "include"])),
             vec!["a.test.ts"]
         );
     }
@@ -397,7 +401,8 @@ mod tests {
             );
         "#;
         assert_eq!(
-            extract_config_string_or_array(source, &ts_path(), &["test", "setupFiles"]),
+            crate::plugins::config_parser::ParsedConfigAst::with(source, &ts_path(), |ast| ast
+                .string_or_array(&["test", "setupFiles"])),
             vec!["./a.ts"]
         );
     }
@@ -412,7 +417,8 @@ mod tests {
             );
         "#;
         assert_eq!(
-            extract_config_string_or_array(source, &ts_path(), &["test", "setupFiles"]),
+            crate::plugins::config_parser::ParsedConfigAst::with(source, &ts_path(), |ast| ast
+                .string_or_array(&["test", "setupFiles"])),
             vec!["./a.ts", "./b.ts", "./c.ts"]
         );
     }
@@ -429,7 +435,8 @@ mod tests {
             );
         "#;
         assert_eq!(
-            extract_config_string(source, &ts_path(), &["test", "environment"]),
+            crate::plugins::config_parser::ParsedConfigAst::with(source, &ts_path(), |ast| ast
+                .string(&["test", "environment"])),
             None
         );
     }
@@ -450,7 +457,9 @@ mod tests {
         let start = std::time::Instant::now();
         assert_eq!(merged_object_count(&source), 64);
         let setup_files =
-            extract_config_string_or_array(&source, &ts_path(), &["test", "setupFiles"]);
+            crate::plugins::config_parser::ParsedConfigAst::with(&source, &ts_path(), |ast| {
+                ast.string_or_array(&["test", "setupFiles"])
+            });
         assert_eq!(setup_files.len(), 64);
         assert_eq!(setup_files[..3], ["./a.ts", "./b.ts", "./c.ts"]);
         let elapsed = start.elapsed();
@@ -470,7 +479,8 @@ mod tests {
             export default mergeConfig(x, shared, { test: { setupFiles: ["./o.ts"] } });
         "#;
         assert_eq!(
-            extract_config_string_or_array(source, &ts_path(), &["test", "setupFiles"]),
+            crate::plugins::config_parser::ParsedConfigAst::with(source, &ts_path(), |ast| ast
+                .string_or_array(&["test", "setupFiles"])),
             vec!["./s.ts", "./x.ts", "./s.ts", "./o.ts"]
         );
     }
@@ -485,7 +495,8 @@ mod tests {
             export default mergeConfig(shared, { test: { setupFiles: ["./c.ts"] } });
         "#;
         assert_eq!(
-            extract_config_string_or_array(source, &ts_path(), &["test", "setupFiles"]),
+            crate::plugins::config_parser::ParsedConfigAst::with(source, &ts_path(), |ast| ast
+                .string_or_array(&["test", "setupFiles"])),
             vec!["./a.ts", "./b.ts", "./c.ts"]
         );
     }
@@ -498,7 +509,8 @@ mod tests {
             export default mergeConfig(mid, { test: { setupFiles: ["./c.ts"] } });
         "#;
         assert_eq!(
-            extract_config_string_or_array(source, &ts_path(), &["test", "setupFiles"]),
+            crate::plugins::config_parser::ParsedConfigAst::with(source, &ts_path(), |ast| ast
+                .string_or_array(&["test", "setupFiles"])),
             vec!["./a.ts", "./c.ts"]
         );
     }
@@ -512,7 +524,9 @@ mod tests {
             export default mergeConfig(shared, { test: { environment: "override" } }, shared);
         "#;
         assert_eq!(
-            extract_config_string(source, &ts_path(), &["test", "environment"]).as_deref(),
+            crate::plugins::config_parser::ParsedConfigAst::with(source, &ts_path(), |ast| ast
+                .string(&["test", "environment"]))
+            .as_deref(),
             Some("shared")
         );
     }
@@ -526,7 +540,8 @@ mod tests {
             export default mergeConfig(a);
         "#;
         assert_eq!(
-            extract_config_string_or_array(cycle, &ts_path(), &["test", "include"]),
+            crate::plugins::config_parser::ParsedConfigAst::with(cycle, &ts_path(), |ast| ast
+                .string_or_array(&["test", "include"])),
             vec!["b.ts", "a.ts"]
         );
         let chain = (1..20_000)
@@ -551,7 +566,8 @@ mod tests {
             );
         "#;
         assert_eq!(
-            extract_config_string_or_array(source, &ts_path(), &["test", "include"]),
+            crate::plugins::config_parser::ParsedConfigAst::with(source, &ts_path(), |ast| ast
+                .string_or_array(&["test", "include"])),
             vec!["a.ts", "b.ts", "c.ts"]
         );
     }

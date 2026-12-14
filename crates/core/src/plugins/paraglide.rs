@@ -56,11 +56,17 @@ impl Plugin for ParaglidePlugin {
         TOOLING_DEPENDENCIES
     }
 
-    fn resolve_config(&self, config_path: &Path, source: &str, root: &Path) -> PluginResult {
+    fn resolve_config(
+        &self,
+        ast: &config_parser::ParsedConfigAst<'_, '_>,
+        root: &Path,
+    ) -> PluginResult {
+        let config_path = ast.path;
+        let source = ast.source;
         let mut result = PluginResult::default();
 
         if is_paraglide_config(config_path) {
-            credit_package_imports(&mut result, source, config_path);
+            credit_package_imports(&mut result, ast);
             if let Some(project_dir) = config_path.parent() {
                 credit_settings_modules(&mut result, root, project_dir);
             }
@@ -84,8 +90,12 @@ impl Plugin for ParaglidePlugin {
 /// option of `paraglideVitePlugin` names, and credit the packages that its
 /// settings load. The Vite plugin calls this for each Vite config.
 #[cfg(test)]
-fn credit_vite_project(result: &mut PluginResult, source: &str, config_path: &Path, root: &Path) {
-    config_parser::with_config_ast(source, config_path, |ast| credit_project(result, ast, root));
+fn credit_vite_project(
+    result: &mut PluginResult,
+    ast: &config_parser::ParsedConfigAst<'_, '_>,
+    root: &Path,
+) {
+    ast.query(|ast| credit_project(result, ast, root));
 }
 
 pub(super) fn credit_project(
@@ -168,8 +178,8 @@ fn node_modules_package(module: &str) -> Option<String> {
 
 /// Credit the packages that the config file imports, such as a shared
 /// strategy helper. Paraglide JS loads the file at build time.
-fn credit_package_imports(result: &mut PluginResult, source: &str, config_path: &Path) {
-    for specifier in config_parser::extract_imports_and_requires(source, config_path) {
+fn credit_package_imports(result: &mut PluginResult, ast: &config_parser::ParsedConfigAst<'_, '_>) {
+    for specifier in ast.imports_and_requires() {
         if !specifier.starts_with('.') && !specifier.starts_with('/') && !specifier.is_empty() {
             result
                 .referenced_dependencies
@@ -203,7 +213,9 @@ mod tests {
     fn resolve(source: &str) -> PluginResult {
         let root = Path::new("/project");
         let mut result = PluginResult::default();
-        credit_vite_project(&mut result, source, &root.join("vite.config.ts"), root);
+        config_parser::ParsedConfigAst::with(source, &root.join("vite.config.ts"), |ast| {
+            credit_vite_project(&mut result, ast, root);
+        });
         result
     }
 
@@ -297,7 +309,7 @@ mod tests {
     #[test]
     fn config_file_package_imports_are_credited() {
         let root = Path::new("/project");
-        let result = ParaglidePlugin.resolve_config(
+        let result = ParaglidePlugin.resolve_fixture(
             &root.join("project.inlang/paraglide.config.ts"),
             "import { strategy } from \"@acme/i18n-strategy/paraglide\";\n\
              import local from \"./local\";\n\

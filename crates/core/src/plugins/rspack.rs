@@ -4,7 +4,6 @@
 //! Parses rspack.config to extract entry points, loader dependencies,
 //! and plugin packages -- using the same webpack-compatible config format.
 
-use super::config_parser;
 use super::{Plugin, PluginResult};
 
 const ENABLERS: &[&str] = &["@rspack/core", "@rspack/cli"];
@@ -37,10 +36,12 @@ define_plugin! {
     config_patterns: CONFIG_PATTERNS,
     always_used: ALWAYS_USED,
     tooling_dependencies: TOOLING_DEPENDENCIES,
-    resolve_config(config_path, source, root) {
+    resolve_config(ast, root) {
+        let config_path = ast.path;
+
         let mut result = PluginResult::default();
 
-        let imports = config_parser::extract_imports(source, config_path);
+        let imports = ast.imports();
         for imp in &imports {
             let dep = crate::resolve::extract_package_name(imp);
             result.referenced_dependencies.push(dep);
@@ -48,34 +49,31 @@ define_plugin! {
 
         let base = super::webpack::apply_entries(
             &mut result,
-            source,
+            ast,
             super::webpack::ConfigFile { path: config_path, root },
             &["entry"],
             "context",
         );
 
-        let require_deps =
-            config_parser::extract_each_config_require_strings(source, config_path, "plugins");
+        let require_deps = ast.each_config_require_strings("plugins");
         for dep in &require_deps {
             result
                 .referenced_dependencies
                 .push(crate::resolve::extract_package_name(dep));
         }
 
-        let externals =
-            config_parser::extract_each_config_shallow_strings(source, config_path, "externals");
+        let externals = ast.each_config_shallow_strings("externals");
         for ext in &externals {
             result
                 .referenced_dependencies
                 .push(crate::resolve::extract_package_name(ext));
         }
 
-        super::webpack::parse_webpack_loaders(source, config_path, &mut result);
+        super::webpack::add_webpack_loaders(ast, &mut result);
 
-        super::module_federation::apply_bundler_plugin_options(
+        super::module_federation::apply_bundler_options(
             &mut result,
-            source,
-            config_path,
+            ast,
             root,
             super::module_federation::FederationBase {
                 context: base.as_deref(),
@@ -100,7 +98,7 @@ mod tests {
                 { entry: "./src/b.js", plugins: [require("my-plugin")] },
             ];
         "#;
-        let result = RspackPlugin.resolve_config(
+        let result = RspackPlugin.resolve_fixture(
             std::path::Path::new("/project/rspack.config.js"),
             source,
             std::path::Path::new("/project"),
@@ -118,7 +116,7 @@ mod tests {
     fn resolve_config_entry_string() {
         let source = r#"module.exports = { entry: "./src/app.tsx" };"#;
         let plugin = RspackPlugin;
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             std::path::Path::new("rspack.config.js"),
             source,
             std::path::Path::new("/project"),
@@ -133,7 +131,7 @@ mod tests {
             export default defineConfig({ entry: "./src/main.ts" });
         "#;
         let plugin = RspackPlugin;
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             std::path::Path::new("rspack.config.ts"),
             source,
             std::path::Path::new("/project"),
@@ -154,7 +152,7 @@ mod tests {
             };
         "#;
         let plugin = RspackPlugin;
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             std::path::Path::new("/project/rspack.config.js"),
             source,
             std::path::Path::new("/project"),
@@ -180,7 +178,7 @@ mod tests {
             };
         ";
         let plugin = RspackPlugin;
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             std::path::Path::new("rspack.config.js"),
             source,
             std::path::Path::new("/project"),
@@ -206,7 +204,7 @@ mod tests {
             };
         "#;
         let plugin = RspackPlugin;
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             std::path::Path::new("/project/rspack.config.js"),
             source,
             std::path::Path::new("/project"),
@@ -227,7 +225,7 @@ mod tests {
                 ],
             };
         "#;
-        let result = RspackPlugin.resolve_config(
+        let result = RspackPlugin.resolve_fixture(
             std::path::Path::new("/project/rspack.config.js"),
             source,
             std::path::Path::new("/project"),

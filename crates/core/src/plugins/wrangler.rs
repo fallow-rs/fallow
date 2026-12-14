@@ -28,10 +28,12 @@ define_plugin! {
     config_patterns: CONFIG_PATTERNS,
     always_used: ALWAYS_USED,
     tooling_dependencies: TOOLING_DEPENDENCIES,
-    resolve_config(config_path, source, root) {
+    resolve_config(ast, root) {
+        let config_path = ast.path;
+
         let mut result = PluginResult::default();
         if !has_higher_precedence_sibling(config_path) {
-            result.extend_entry_patterns(extract_main_entries(config_path, source, root));
+            result.extend_entry_patterns(extract_main_entries(ast, root));
         }
         result
     },
@@ -58,11 +60,13 @@ fn has_higher_precedence_sibling(config_path: &Path) -> bool {
 
 const WRANGLER_CONFIG_PRECEDENCE: &[&str] = &["wrangler.json", "wrangler.jsonc", "wrangler.toml"];
 
-fn extract_main_entries(config_path: &Path, source: &str, root: &Path) -> Vec<String> {
+fn extract_main_entries(ast: &config_parser::ParsedConfigAst<'_, '_>, root: &Path) -> Vec<String> {
+    let source = ast.source;
+    let config_path = ast.path;
     let extension = config_path.extension().and_then(|ext| ext.to_str());
     let literal_paths = match extension {
         Some("toml") => extract_toml_main_entries(config_path, source, root),
-        _ => extract_js_main_entries(config_path, source, root),
+        _ => extract_js_main_entries(ast, root),
     };
     // Each entry is a literal file path, not a glob.
     let mut entries: Vec<String> = literal_paths
@@ -74,19 +78,18 @@ fn extract_main_entries(config_path: &Path, source: &str, root: &Path) -> Vec<St
     entries
 }
 
-fn extract_js_main_entries(config_path: &Path, source: &str, root: &Path) -> Vec<String> {
+fn extract_js_main_entries(
+    ast: &config_parser::ParsedConfigAst<'_, '_>,
+    root: &Path,
+) -> Vec<String> {
+    let config_path = ast.path;
     let mut entries = Vec::new();
-    if let Some(raw) = config_parser::extract_config_path(source, config_path, &["main"])
+    if let Some(raw) = ast.path(&["main"])
         && let Some(path) = config_parser::normalize_config_path(&raw, config_path, root)
     {
         entries.push(path);
     }
-    let env_entries = config_parser::extract_config_object_nested_strings(
-        source,
-        config_path,
-        &["env"],
-        &["main"],
-    );
+    let env_entries = ast.object_nested_strings(&["env"], &["main"]);
     entries.extend(
         env_entries
             .into_iter()
@@ -147,7 +150,7 @@ mod tests {
             "[".repeat(REPEATS),
             "]".repeat(REPEATS)
         );
-        let result = WranglerPlugin.resolve_config(
+        let result = WranglerPlugin.resolve_fixture(
             Path::new("/repo/wrangler.toml"),
             &source,
             Path::new("/repo"),
@@ -158,7 +161,7 @@ mod tests {
     #[test]
     fn jsonc_config_main_entries_are_entry_patterns() {
         let plugin = WranglerPlugin;
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             Path::new("/repo/apps/site/wrangler.jsonc"),
             r#"{
                 "main": "src/worker.tsx",
@@ -182,7 +185,7 @@ mod tests {
     #[test]
     fn toml_config_main_entries_are_entry_patterns() {
         let plugin = WranglerPlugin;
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             Path::new("/repo/wrangler.toml"),
             r#"
                 name = "demo"
@@ -217,7 +220,7 @@ mod tests {
         std::fs::write(root.join("wrangler.json"), r#"{ "name": "demo" }"#).expect("json config");
 
         let plugin = WranglerPlugin;
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             &root.join("wrangler.jsonc"),
             r#"{ "main": "src/jsonc-worker.ts" }"#,
             root,
@@ -236,7 +239,7 @@ mod tests {
         std::fs::write(root.join("wrangler.json"), r#"{ "name": "demo" }"#).expect("json config");
 
         let plugin = WranglerPlugin;
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             &root.join("wrangler.toml"),
             r#"main = "src/toml-worker.ts""#,
             root,
@@ -255,7 +258,7 @@ mod tests {
         std::fs::write(root.join("wrangler.jsonc"), r#"{ "name": "demo" }"#).expect("jsonc config");
 
         let plugin = WranglerPlugin;
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             &root.join("wrangler.toml"),
             r#"main = "src/toml-worker.ts""#,
             root,
@@ -274,7 +277,7 @@ mod tests {
         std::fs::write(root.join("wrangler.json"), "{").expect("invalid json config");
 
         let plugin = WranglerPlugin;
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             &root.join("wrangler.toml"),
             r#"main = "src/toml-worker.ts""#,
             root,
@@ -297,7 +300,7 @@ mod tests {
         std::fs::write(app_b.join("wrangler.json"), r#"{ "name": "demo" }"#).expect("json config");
 
         let plugin = WranglerPlugin;
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             &app_a.join("wrangler.toml"),
             r#"main = "src/toml-worker.ts""#,
             root,
@@ -316,7 +319,7 @@ mod tests {
 
     #[test]
     fn main_entry_with_brackets_is_literal() {
-        let result = WranglerPlugin.resolve_config(
+        let result = WranglerPlugin.resolve_fixture(
             Path::new("/repo/wrangler.jsonc"),
             r#"{ "main": "src/[worker].ts" }"#,
             Path::new("/repo"),

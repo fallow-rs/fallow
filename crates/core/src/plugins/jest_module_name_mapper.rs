@@ -59,11 +59,12 @@ mod tests {
                 }
             };
         "#;
-        let mut targets =
-            config_parser::with_config_ast(source, std::path::Path::new("jest.config.js"), |ast| {
-                targets(ast)
-            })
-            .unwrap();
+        let mut targets = config_parser::ParsedConfigAst::with(
+            source,
+            std::path::Path::new("jest.config.js"),
+            |ast| ast.query(|ast| targets(ast)),
+        )
+        .unwrap();
         targets.packages.sort();
         assert_eq!(
             targets.packages,

@@ -3,7 +3,6 @@
 //! Detects semantic-release projects and marks config files as always used.
 //! Parses config to extract plugin references as dependencies.
 
-use super::config_parser;
 use super::{Plugin, PluginResult};
 
 const ENABLERS: &[&str] = &["semantic-release"];
@@ -33,11 +32,11 @@ define_plugin! {
     config_patterns: CONFIG_PATTERNS,
     always_used: ALWAYS_USED,
     tooling_dependencies: TOOLING_DEPENDENCIES,
-    resolve_config(config_path, source, _root) {
+    resolve_config(ast, _root) {
         let mut result = PluginResult::default();
-        super::add_import_referenced_dependencies(&mut result, source, config_path);
+        super::add_import_referenced_dependencies(&mut result, ast);
 
-        let plugins = config_parser::extract_config_shallow_strings(source, config_path, "plugins");
+        let plugins = ast.shallow_strings("plugins");
         for plugin in &plugins {
             let dep = crate::resolve::extract_package_name(plugin);
             result.referenced_dependencies.push(dep);
@@ -66,7 +65,7 @@ mod tests {
             };
         "#;
         let plugin = SemanticReleasePlugin;
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             Path::new("release.config.js"),
             source,
             Path::new("/project"),
@@ -90,7 +89,7 @@ mod tests {
             };
         "#;
         let plugin = SemanticReleasePlugin;
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             Path::new("release.config.js"),
             source,
             Path::new("/project"),
@@ -109,7 +108,7 @@ mod tests {
             };
         "#;
         let plugin = SemanticReleasePlugin;
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             Path::new("release.config.mjs"),
             source,
             Path::new("/project"),
@@ -127,7 +126,7 @@ mod tests {
             };
         "#;
         let plugin = SemanticReleasePlugin;
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             Path::new("release.config.js"),
             source,
             Path::new("/project"),
@@ -146,7 +145,7 @@ mod tests {
         }"#;
         let plugin = SemanticReleasePlugin;
         let result =
-            plugin.resolve_config(Path::new(".releaserc.json"), source, Path::new("/project"));
+            plugin.resolve_fixture(Path::new(".releaserc.json"), source, Path::new("/project"));
         let deps = &result.referenced_dependencies;
         assert!(
             deps.contains(&"conventional-changelog-conventionalcommits".to_string()),

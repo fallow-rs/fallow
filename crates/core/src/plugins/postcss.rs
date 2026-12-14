@@ -8,9 +8,9 @@
 //! `PostCSS`, so a project can have the config file without a declared `postcss`
 //! package. The config file alone also activates the plugin.
 
+use crate::plugins::config_parser::ParsedConfigAst;
 use std::path::Path;
 
-use super::config_parser;
 use super::registry::find_config_file;
 use super::{Plugin, PluginResult};
 
@@ -58,8 +58,8 @@ impl Plugin for PostCssPlugin {
         TOOLING_DEPENDENCIES
     }
 
-    fn resolve_config(&self, config_path: &Path, source: &str, _root: &Path) -> PluginResult {
-        config_parser::with_config_ast(source, config_path, |ast| {
+    fn resolve_config(&self, ast: &ParsedConfigAst<'_, '_>, _root: &Path) -> PluginResult {
+        ast.query(|ast| {
             let mut result = PluginResult::default();
 
             let imports = ast.imports();
@@ -116,7 +116,7 @@ mod tests {
             };
         "#;
         let plugin = PostCssPlugin;
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             std::path::Path::new("postcss.config.js"),
             source,
             std::path::Path::new("/project"),
@@ -137,7 +137,7 @@ mod tests {
             };
         ";
         let plugin = PostCssPlugin;
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             std::path::Path::new("postcss.config.js"),
             source,
             std::path::Path::new("/project"),

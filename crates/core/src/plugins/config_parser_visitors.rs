@@ -1,5 +1,3 @@
-use std::path::Path;
-
 use oxc_ast::ast::{Expression, ObjectExpression, Program};
 
 use super::{
@@ -9,7 +7,10 @@ use super::{
 
 impl super::ParsedConfigAst<'_, '_> {
     /// Visits each config object in this program with its program scope.
-    pub fn visit_config_objects(&self, mut visit: impl FnMut(&ObjectExpression<'_>, &Program<'_>)) {
+    pub(crate) fn visit_config_objects(
+        &self,
+        mut visit: impl FnMut(&ObjectExpression<'_>, &Program<'_>),
+    ) {
         let _ = self.read(move |program| {
             let _ = read_each_config(program, |obj| {
                 visit(obj, program);
@@ -21,7 +22,7 @@ impl super::ParsedConfigAst<'_, '_> {
 
     /// Visits each object element of the array at `array_path` across every config
     /// object in this program, with its program scope.
-    pub fn visit_config_array_objects(
+    pub(crate) fn visit_config_array_objects(
         &self,
         array_path: &[&str],
         mut visit: impl FnMut(&ObjectExpression<'_>, &Program<'_>),
@@ -61,22 +62,8 @@ pub fn object_nested_is_disabled(obj: &ObjectExpression<'_>, path: &[&str]) -> b
     get_nested_expression(obj, path).is_some_and(is_disabled_expression)
 }
 
-/// Extract string values from a property path, also searching inside array elements.
-#[must_use]
-pub fn extract_config_array_nested_string_or_array(
-    source: &str,
-    path: &Path,
-    array_path: &[&str],
-    inner_path: &[&str],
-) -> Vec<String> {
-    super::with_config_ast(source, path, |ast| {
-        ast.array_nested_string_or_array(array_path, inner_path)
-    })
-    .unwrap_or_default()
-}
-
 impl super::ParsedConfigAst<'_, '_> {
-    pub fn array_nested_string_or_array(
+    pub(crate) fn array_nested_string_or_array(
         &self,
         array_path: &[&str],
         inner_path: &[&str],

@@ -64,27 +64,26 @@ pub(super) fn object_alias_pair(
     }
 }
 
-/// Extract the packages that alias entries with a regular expression `find`
-/// name as their replacement, such as `identity-obj-proxy` in
-/// `{ find: /\.css$/, replacement: 'identity-obj-proxy' }`.
-///
-/// The prefix alias model can not express most of these entries, but Vite
-/// still loads the replacement package. The walk follows array spreads and
-/// local bindings. It does not read imported alias modules.
-#[must_use]
-pub fn extract_config_regex_alias_packages(
-    ast: &super::ParsedConfigAst<'_, '_>,
-    prop_path: &[&str],
-) -> Vec<String> {
-    ast.read(|program| {
-        read_each_config(program, |obj| {
-            let expr = get_nested_expression(obj, prop_path)?;
-            let mut packages = Vec::new();
-            regex_alias_packages(program, expr, 0, &mut packages);
-            (!packages.is_empty()).then_some(packages)
+impl super::ParsedConfigAst<'_, '_> {
+    /// Extract the packages that alias entries with a regular expression `find`
+    /// name as their replacement, such as `identity-obj-proxy` in
+    /// `{ find: /\.css$/, replacement: 'identity-obj-proxy' }`.
+    ///
+    /// The prefix alias model can not express most of these entries, but Vite
+    /// still loads the replacement package. The walk follows array spreads and
+    /// local bindings. It does not read imported alias modules.
+    #[must_use]
+    pub(crate) fn regex_alias_packages(&self, prop_path: &[&str]) -> Vec<String> {
+        self.read(|program| {
+            read_each_config(program, |obj| {
+                let expr = get_nested_expression(obj, prop_path)?;
+                let mut packages = Vec::new();
+                regex_alias_packages(program, expr, 0, &mut packages);
+                (!packages.is_empty()).then_some(packages)
+            })
         })
-    })
-    .unwrap_or_default()
+        .unwrap_or_default()
+    }
 }
 
 fn regex_alias_packages(

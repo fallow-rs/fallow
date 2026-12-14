@@ -92,9 +92,15 @@ impl Plugin for RstestPlugin {
         SCRIPT_CONFIG_BINARIES
     }
 
-    fn resolve_config(&self, config_path: &Path, source: &str, root: &Path) -> PluginResult {
+    fn resolve_config(
+        &self,
+        ast: &config_parser::ParsedConfigAst<'_, '_>,
+        root: &Path,
+    ) -> PluginResult {
+        let config_path = ast.path;
+
         let mut result = PluginResult::default();
-        let Some(config) = read_runner_config(source, config_path) else {
+        let Some(config) = read_runner_config(ast) else {
             return result;
         };
         let config_dir = config_path.parent().unwrap_or(root);
@@ -164,8 +170,8 @@ struct RunnerConfig {
     coverage_provider: Option<String>,
 }
 
-fn read_runner_config(source: &str, config_path: &Path) -> Option<RunnerConfig> {
-    config_parser::extract_from_source(source, config_path, |program| {
+fn read_runner_config(ast: &config_parser::ParsedConfigAst<'_, '_>) -> Option<RunnerConfig> {
+    ast.read(|program| {
         let obj = config_parser::find_config_object(program)?;
         let projects = config_parser::property_expr(obj, "projects")
             .and_then(config_parser::array_expression)
@@ -408,7 +414,8 @@ impl ResolveContext<'_> {
         let Some(source) = crate::discover::project_read::read_project_file(self.root, file) else {
             return;
         };
-        let Some(config) = read_runner_config(&source, file) else {
+        let Some(config) = config_parser::ParsedConfigAst::with(&source, file, read_runner_config)
+        else {
             return;
         };
         match &config.projects {
@@ -517,7 +524,7 @@ mod tests {
 
     fn resolve(path: &str, source: &str) -> PluginResult {
         let root = project_root();
-        RstestPlugin.resolve_config(&root.join(path), source, &root)
+        RstestPlugin.resolve_fixture(&root.join(path), source, &root)
     }
 
     fn entry_patterns(result: &PluginResult) -> Vec<String> {

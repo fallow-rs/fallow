@@ -112,18 +112,23 @@ impl Plugin for ServerlessFrameworkPlugin {
         TOOLING_DEPENDENCIES
     }
 
-    fn resolve_config(&self, config_path: &Path, source: &str, root: &Path) -> PluginResult {
-        resolve_serverless_config(config_path, source, root)
+    fn resolve_config(
+        &self,
+        ast: &config_parser::ParsedConfigAst<'_, '_>,
+        root: &Path,
+    ) -> PluginResult {
+        resolve_serverless_config(ast, root)
     }
 }
 
 /// Read a Serverless Framework config and return the handler entries, the
 /// credited plugin packages and the esbuild references.
 pub(super) fn resolve_serverless_config(
-    config_path: &Path,
-    source: &str,
+    ast: &config_parser::ParsedConfigAst<'_, '_>,
     root: &Path,
 ) -> PluginResult {
+    let source = ast.source;
+    let config_path = ast.path;
     let mut result = PluginResult::default();
     if !is_yaml_config(config_path) && !is_service_directory(config_path, root) {
         return result;
@@ -131,7 +136,7 @@ pub(super) fn resolve_serverless_config(
     let references = if is_yaml_config(config_path) {
         yaml_references(config_path, source, root)
     } else {
-        config_parser::with_config_ast(source, config_path, |ast| {
+        ast.query(|ast| {
             for import in ast.imports() {
                 result
                     .referenced_dependencies
@@ -482,7 +487,7 @@ mod tests {
     }
 
     fn resolve(config: &str, source: &str) -> PluginResult {
-        ServerlessFrameworkPlugin.resolve_config(&abs(config), source, &abs("/project"))
+        ServerlessFrameworkPlugin.resolve_fixture(&abs(config), source, &abs("/project"))
     }
 
     #[test]
@@ -793,7 +798,7 @@ functions:
   - optional: ${file(./optional.yml):function, self:custom.fallback}
 ";
         let result =
-            ServerlessFrameworkPlugin.resolve_config(&root.join("serverless.yml"), source, root);
+            ServerlessFrameworkPlugin.resolve_fixture(&root.join("serverless.yml"), source, root);
         let entries = entry_patterns(&result);
         assert!(
             entries.contains(&"src/users.{js,mjs,cjs,ts,mts,cts}".to_string()),

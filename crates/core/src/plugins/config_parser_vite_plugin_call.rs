@@ -1,8 +1,6 @@
 //! Read the options of a known plugin call in a Vite-style `plugins` list,
 //! including lists wrapped in `lazyPlugins(...)` from `vite-plus`.
 
-use std::path::Path;
-
 use fallow_extract::JsText;
 use oxc_ast::ast::*;
 
@@ -636,26 +634,6 @@ pub(super) fn extract_vite_plugin_option_deps<R: Copy + Sync>(
 }
 
 /// Extract a path string at `option_path` in the options object of a call to
-/// the default export of `package` in a Vite-style `plugins` array, such as
-/// `vuetify({ styles: { configFile: "src/settings.scss" } })`.
-///
-/// The call must use a binding that an `import` of `package` declares, so an
-/// unrelated local function with the same name never matches.
-#[must_use]
-#[cfg(test)]
-fn extract_vite_plugin_call_option_path(
-    source: &str,
-    path: &Path,
-    package: &str,
-    option_path: &[&str],
-) -> Option<String> {
-    super::with_config_ast(source, path, |ast| {
-        ast.vite_plugin_option_path(package, "default", option_path)
-    })
-    .flatten()
-}
-
-/// Extract a path string at `option_path` in the options object of a call to
 /// the export `export` of `package` in a Vite-style `plugins` array, such as
 /// `paraglideVitePlugin({ project: "./project.inlang" })`.
 ///
@@ -689,36 +667,38 @@ pub enum StringListOption {
     Unreadable,
 }
 
-/// Extract string-list options of a call to the default export of `package`
-/// in a Vite-style `plugins` array, such as
-/// `Pages({ dirs: ["src/pages", { dir: "src/admin" }] })`.
-///
-/// Returns one entry for each key of `keys`, or `None` when no call matches
-/// or the options argument is not an object literal. A call without
-/// arguments gives [`StringListOption::Missing`] for each key. A string gives
-/// one value. An array gives each string element, and the string at
-/// `object_key` of each object element.
-#[must_use]
-pub fn extract_vite_plugin_call_string_lists(
-    source: &str,
-    path: &Path,
-    package: &str,
-    keys: &[&str],
-    object_key: &str,
-) -> Option<Vec<StringListOption>> {
-    read_vite_plugin_call_options(source, path, package, "default", |options| {
-        Some(
-            keys.iter()
-                .map(|key| {
-                    options
-                        .and_then(|options| find_property(options, key))
-                        .map_or(StringListOption::Missing, |property| {
-                            string_list(&property.value, object_key)
-                        })
-                })
-                .collect(),
-        )
-    })
+impl super::ParsedConfigAst<'_, '_> {
+    /// Extract string-list options of a call to the default export of `package`
+    /// in a Vite-style `plugins` array, such as
+    /// `Pages({ dirs: ["src/pages", { dir: "src/admin" }] })`.
+    ///
+    /// Returns one entry for each key of `keys`, or `None` when no call matches
+    /// or the options argument is not an object literal. A call without
+    /// arguments gives [`StringListOption::Missing`] for each key. A string gives
+    /// one value. An array gives each string element, and the string at
+    /// `object_key` of each object element.
+    #[must_use]
+    pub(crate) fn vite_plugin_call_string_lists(
+        &self,
+        package: &str,
+        keys: &[&str],
+        object_key: &str,
+    ) -> Option<Vec<StringListOption>> {
+        self.read_each_vite_plugin_call(package, "default", |_, options| {
+            Some(
+                keys.iter()
+                    .map(|key| {
+                        options
+                            .and_then(|options| find_property(options, key))
+                            .map_or(StringListOption::Missing, |property| {
+                                string_list(&property.value, object_key)
+                            })
+                    })
+                    .collect(),
+            )
+        })?
+        .pop()
+    }
 }
 
 fn string_list(expression: &Expression<'_>, object_key: &str) -> StringListOption {
@@ -741,36 +721,23 @@ fn string_list(expression: &Expression<'_>, object_key: &str) -> StringListOptio
     values.map_or(StringListOption::Unreadable, StringListOption::Values)
 }
 
-/// Read the options of the last call to the export `export` of `package` in
-/// a Vite-style `plugins` list. `read` gets `None` for a call without
-/// arguments. A call whose first argument is not an object literal is
-/// skipped, because its options are unknown.
-fn read_vite_plugin_call_options<T: Send>(
-    source: &str,
-    path: &Path,
-    package: &str,
-    export: &'static str,
-    read: impl Fn(Option<&ObjectExpression<'_>>) -> Option<T> + Send + Sync,
-) -> Option<T> {
-    read_each_vite_plugin_call(source, path, package, export, |_, options| read(options))?.pop()
-}
-
-/// Read the options of each call to the export `export` of `package` in a
-/// Vite-style `plugins` list, in source order. `read` gets the config object
-/// that holds the list, and `None` for a call without arguments. A call whose
-/// first argument is not an object literal is skipped, because its options
-/// are unknown. Returns `None` when no call gives a value.
-pub fn read_each_vite_plugin_call<T: Send>(
-    source: &str,
-    path: &Path,
-    package: &str,
-    export: &'static str,
-    read: impl Fn(&ObjectExpression<'_>, Option<&ObjectExpression<'_>>) -> Option<T> + Send + Sync,
-) -> Option<Vec<T>> {
-    if !source.contains(package) {
-        return None;
+impl super::ParsedConfigAst<'_, '_> {
+    /// Read the options of each call to the export `export` of `package` in a
+    /// Vite-style `plugins` list, in source order. `read` gets the config object
+    /// that holds the list, and `None` for a call without arguments. A call whose
+    /// first argument is not an object literal is skipped, because its options
+    /// are unknown. Returns `None` when no call gives a value.
+    pub(crate) fn read_each_vite_plugin_call<T>(
+        &self,
+        package: &str,
+        export: &'static str,
+        read: impl Fn(&ObjectExpression<'_>, Option<&ObjectExpression<'_>>) -> Option<T> + Send + Sync,
+    ) -> Option<Vec<T>> {
+        if !self.source.contains(package) {
+            return None;
+        }
+        read_calls(self, package, export, read)
     }
-    super::with_config_ast(source, path, |ast| read_calls(ast, package, export, read)).flatten()
 }
 
 fn read_calls<T>(
@@ -929,7 +896,6 @@ mod tests {
     use std::path::Path;
 
     use super::*;
-    use crate::plugins::config_parser::extract_vite_plugin_option_dependencies;
 
     fn ts_path() -> &'static Path {
         Path::new("/project/vite.config.ts")
@@ -952,7 +918,8 @@ mod tests {
             });
         "#;
         assert_eq!(
-            extract_vite_plugin_option_dependencies(source, ts_path()),
+            crate::plugins::config_parser::ParsedConfigAst::with(source, ts_path(), |ast| ast
+                .vite_plugin_option_dependencies()),
             vec!["babel-plugin-lazy"]
         );
     }
@@ -976,26 +943,22 @@ mod tests {
             });
         "#;
         assert_eq!(
-            extract_vite_plugin_option_dependencies(source, ts_path()),
+            crate::plugins::config_parser::ParsedConfigAst::with(source, ts_path(), |ast| ast
+                .vite_plugin_option_dependencies()),
             vec!["babel-plugin-async"]
         );
         assert_eq!(
-            extract_vite_plugin_call_option_path(
-                source,
-                ts_path(),
-                "vite-plugin-vuetify",
-                &["styles", "configFile"],
-            ),
+            crate::plugins::config_parser::ParsedConfigAst::with(source, ts_path(), |ast| ast
+                .vite_plugin_option_path(
+                    "vite-plugin-vuetify",
+                    "default",
+                    &["styles", "configFile"]
+                )),
             Some("src/styles/settings.scss".to_string())
         );
         assert_eq!(
-            extract_vite_plugin_call_string_lists(
-                source,
-                ts_path(),
-                "vite-plugin-pages",
-                &["dirs"],
-                "dir",
-            ),
+            crate::plugins::config_parser::ParsedConfigAst::with(source, ts_path(), |ast| ast
+                .vite_plugin_call_string_lists("vite-plugin-pages", &["dirs"], "dir")),
             Some(vec![StringListOption::Values(vec![
                 "src/views".to_string()
             ])])
@@ -1021,16 +984,17 @@ mod tests {
             });
         "#;
         assert_eq!(
-            extract_vite_plugin_option_dependencies(source, ts_path()),
+            crate::plugins::config_parser::ParsedConfigAst::with(source, ts_path(), |ast| ast
+                .vite_plugin_option_dependencies()),
             vec!["babel-plugin-parallel"]
         );
         assert_eq!(
-            extract_vite_plugin_call_option_path(
-                source,
-                ts_path(),
-                "vite-plugin-vuetify",
-                &["styles", "configFile"],
-            ),
+            crate::plugins::config_parser::ParsedConfigAst::with(source, ts_path(), |ast| ast
+                .vite_plugin_option_path(
+                    "vite-plugin-vuetify",
+                    "default",
+                    &["styles", "configFile"]
+                )),
             Some("src/parallel.scss".to_string())
         );
     }
@@ -1050,12 +1014,12 @@ mod tests {
             });
         "#;
         assert_eq!(
-            extract_vite_plugin_call_option_path(
-                source,
-                ts_path(),
-                "vite-plugin-vuetify",
-                &["styles", "configFile"],
-            ),
+            crate::plugins::config_parser::ParsedConfigAst::with(source, ts_path(), |ast| ast
+                .vite_plugin_option_path(
+                    "vite-plugin-vuetify",
+                    "default",
+                    &["styles", "configFile"]
+                )),
             Some("src/theme.scss".to_string())
         );
     }
@@ -1075,7 +1039,8 @@ mod tests {
             });
         "#;
         assert_eq!(
-            extract_vite_plugin_option_dependencies(logical_and, ts_path()),
+            crate::plugins::config_parser::ParsedConfigAst::with(logical_and, ts_path(), |ast| ast
+                .vite_plugin_option_dependencies()),
             vec!["babel-plugin-and"]
         );
 
@@ -1092,7 +1057,8 @@ mod tests {
             });
         "#;
         assert_eq!(
-            extract_vite_plugin_option_dependencies(conditional, ts_path()),
+            crate::plugins::config_parser::ParsedConfigAst::with(conditional, ts_path(), |ast| ast
+                .vite_plugin_option_dependencies()),
             vec!["babel-plugin-cond"]
         );
     }
@@ -1112,7 +1078,11 @@ mod tests {
                 }),
             });
         "#;
-        assert!(extract_vite_plugin_option_dependencies(source, ts_path()).is_empty());
+        assert!(
+            crate::plugins::config_parser::ParsedConfigAst::with(source, ts_path(), |ast| ast
+                .vite_plugin_option_dependencies())
+            .is_empty()
+        );
     }
 
     #[test]
@@ -1126,13 +1096,8 @@ mod tests {
             });
         "#;
         assert_eq!(
-            extract_vite_plugin_call_string_lists(
-                source,
-                ts_path(),
-                "vite-plugin-pages",
-                &["dirs"],
-                "dir",
-            ),
+            crate::plugins::config_parser::ParsedConfigAst::with(source, ts_path(), |ast| ast
+                .vite_plugin_call_string_lists("vite-plugin-pages", &["dirs"], "dir")),
             Some(vec![StringListOption::Values(vec![
                 "src/views".to_string()
             ])])
@@ -1155,6 +1120,10 @@ mod tests {
                 ]),
             });
         "#;
-        assert!(extract_vite_plugin_option_dependencies(source, ts_path()).is_empty());
+        assert!(
+            crate::plugins::config_parser::ParsedConfigAst::with(source, ts_path(), |ast| ast
+                .vite_plugin_option_dependencies())
+            .is_empty()
+        );
     }
 }

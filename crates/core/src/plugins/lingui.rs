@@ -9,8 +9,6 @@
 //! `runtimeConfigModule` names, because the macro imports them into the code
 //! that it compiles.
 
-use std::path::Path;
-
 use oxc_ast::ast::Expression;
 
 use super::{Plugin, PluginResult, config_parser};
@@ -49,20 +47,12 @@ define_plugin! {
     tooling_dependencies: TOOLING_DEPENDENCIES,
     package_json_config_key: "lingui",
     script_config_binaries: SCRIPT_CONFIG_BINARIES,
-    resolve_config(config_path, source, _root) {
+    resolve_config(ast, _root) {
         let mut result = PluginResult::default();
-        // `.linguirc` has no extension, but it holds JSON.
-        let json_path;
-        let parse_path = if config_path.extension().is_none() {
-            json_path = config_path.with_extension("json");
-            json_path.as_path()
-        } else {
-            config_path
-        };
-        crate::plugins::add_import_referenced_dependencies(&mut result, source, parse_path);
+        crate::plugins::add_import_referenced_dependencies(&mut result, ast);
         result
             .referenced_dependencies
-            .extend(runtime_config_module_packages(source, parse_path));
+            .extend(runtime_config_module_packages(ast));
         result
     },
 }
@@ -70,8 +60,8 @@ define_plugin! {
 /// The packages that `runtimeConfigModule` names. The value is a
 /// `[module, export]` tuple, or an object that maps `i18n`, `Trans` and
 /// `useLingui` to such tuples.
-fn runtime_config_module_packages(source: &str, path: &Path) -> Vec<String> {
-    config_parser::extract_from_source(source, path, |program| {
+fn runtime_config_module_packages(ast: &config_parser::ParsedConfigAst<'_, '_>) -> Vec<String> {
+    ast.read(|program| {
         let config = config_parser::find_config_object(program)?;
         let value = &config_parser::find_property(config, "runtimeConfigModule")?.value;
         let mut modules = Vec::new();
@@ -109,7 +99,7 @@ mod tests {
 
     fn credited(file: &str, source: &str) -> Vec<String> {
         LinguiPlugin
-            .resolve_config(Path::new(file), source, Path::new("/p"))
+            .resolve_fixture(Path::new(file), source, Path::new("/p"))
             .referenced_dependencies
     }
 

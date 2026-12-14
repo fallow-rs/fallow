@@ -4,6 +4,7 @@
 //! Metro/Babel config files as always used. Reads the package names that the
 //! Metro config maps with `resolver.extraNodeModules`.
 
+use crate::plugins::config_parser::ParsedConfigAst;
 use std::path::Path;
 
 use super::{Plugin, PluginResult};
@@ -64,9 +65,9 @@ impl Plugin for ReactNativePlugin {
         TOOLING_DEPENDENCIES
     }
 
-    fn resolve_config(&self, config_path: &Path, source: &str, root: &Path) -> PluginResult {
+    fn resolve_config(&self, ast: &ParsedConfigAst<'_, '_>, root: &Path) -> PluginResult {
         let mut result = PluginResult::default();
-        metro::add_extra_node_modules(&mut result, source, config_path, root);
+        metro::add_extra_node_modules(&mut result, ast, root);
         result
     }
 }

@@ -197,8 +197,8 @@ fn credit_v5_entry(entry: &str, result: &mut PluginResult) {
 ///   (e.g. `resources/views/**/*.edge`, `newrelic.js`). Surfaced as
 ///   `always_used_files` so they aren't flagged as orphans.
 /// - `types`: extra `.ts` declaration files loaded at boot.
-fn resolve_v5_adonisrc(config_path: &Path, source: &str) -> PluginResult {
-    config_parser::with_config_ast(source, config_path, |ast| {
+fn resolve_v5_adonisrc(ast: &config_parser::ParsedConfigAst<'_, '_>) -> PluginResult {
+    ast.query(|ast| {
         let mut result = PluginResult::default();
 
         for key in V5_PATH_ARRAY_KEYS {
@@ -291,49 +291,47 @@ const V6_LAZY_IMPORT_NESTED_ARRAY_PATHS: &[&[&str]] = &[
 ///   `package.json` is therefore the authoritative source: it adapts to
 ///   whatever mapping the project actually uses without us hardcoding
 ///   conventional layouts that may diverge.
-fn resolve_v6_adonisrc(config_path: &Path, source: &str, root: &Path) -> PluginResult {
-    config_parser::with_config_or_empty(source, config_path, |ast| {
-        let mut result = PluginResult::default();
+fn resolve_v6_adonisrc(ast: &config_parser::ParsedConfigAst<'_, '_>, root: &Path) -> PluginResult {
+    let mut result = PluginResult::default();
 
-        for key in V6_LAZY_IMPORT_ARRAY_KEYS {
-            for spec in ast.lazy_imports_in_array(&[key]) {
-                classify_v6_specifier(&spec, &mut result);
+    for key in V6_LAZY_IMPORT_ARRAY_KEYS {
+        for spec in ast.lazy_imports_in_array(&[key]) {
+            classify_v6_specifier(&spec, &mut result);
+        }
+    }
+
+    for path in V6_LAZY_IMPORT_NESTED_ARRAY_PATHS {
+        for spec in ast.lazy_imports_in_array(path) {
+            classify_v6_specifier(&spec, &mut result);
+        }
+    }
+
+    let directory_keys = ast.object_keys(&["directories"]);
+    for key in &directory_keys {
+        let Some(dir_path) = ast.string(&["directories", key]) else {
+            continue;
+        };
+        let trimmed = dir_path.trim_start_matches("./").trim_end_matches('/');
+        if !trimmed.is_empty() {
+            result
+                .entry_patterns
+                .push(PathRule::new(format!("{trimmed}/**/*.{{ts,js}}")));
+        }
+    }
+
+    for pattern in ast.array_object_strings(&["metaFiles"], "pattern") {
+        result.always_used_files.push(pattern);
+    }
+
+    if let Some(pairs) = read_subpath_imports(root) {
+        for (find, replacement) in pairs {
+            if let Some(alias) = subpath_import_to_path_alias(&find, &replacement) {
+                result.path_aliases.push(alias);
             }
         }
+    }
 
-        for path in V6_LAZY_IMPORT_NESTED_ARRAY_PATHS {
-            for spec in ast.lazy_imports_in_array(path) {
-                classify_v6_specifier(&spec, &mut result);
-            }
-        }
-
-        let directory_keys = ast.object_keys(&["directories"]);
-        for key in &directory_keys {
-            let Some(dir_path) = ast.string(&["directories", key]) else {
-                continue;
-            };
-            let trimmed = dir_path.trim_start_matches("./").trim_end_matches('/');
-            if !trimmed.is_empty() {
-                result
-                    .entry_patterns
-                    .push(PathRule::new(format!("{trimmed}/**/*.{{ts,js}}")));
-            }
-        }
-
-        for pattern in ast.array_object_strings(&["metaFiles"], "pattern") {
-            result.always_used_files.push(pattern);
-        }
-
-        if let Some(pairs) = read_subpath_imports(root) {
-            for (find, replacement) in pairs {
-                if let Some(alias) = subpath_import_to_path_alias(&find, &replacement) {
-                    result.path_aliases.push(alias);
-                }
-            }
-        }
-
-        result
-    })
+    result
 }
 
 /// Route a single v6 lazy-import specifier to the correct result bucket.
@@ -414,15 +412,17 @@ define_plugin! {
     always_used: ALWAYS_USED,
     tooling_dependencies: TOOLING_DEPENDENCIES,
     virtual_module_prefixes: VIRTUAL_MODULE_PREFIXES,
-    resolve_config(config_path, source, root) {
+    resolve_config(ast, root) {
+        let config_path = ast.path;
+
         let filename = config_path
             .file_name()
             .and_then(|n| n.to_str())
             .unwrap_or("");
 
         match filename {
-            ".adonisrc.json" => resolve_v5_adonisrc(config_path, source),
-            "adonisrc.ts" | "adonisrc.js" => resolve_v6_adonisrc(config_path, source, root),
+            ".adonisrc.json" => resolve_v5_adonisrc(ast),
+            "adonisrc.ts" | "adonisrc.js" => resolve_v6_adonisrc(ast, root),
             _ => PluginResult::default(),
         }
     }
@@ -507,7 +507,7 @@ mod tests {
                 "./start/events"
             ]
         }"#;
-        let result = resolve_v5_adonisrc(rc_path(), source);
+        let result = config_parser::ParsedConfigAst::with(source, rc_path(), resolve_v5_adonisrc);
         assert!(has_entry_pattern(&result, "start/socket.{ts,js}"));
         assert!(has_entry_pattern(&result, "start/events.{ts,js}"));
     }
@@ -520,7 +520,7 @@ mod tests {
                 "./providers/AceProvider"
             ]
         }"#;
-        let result = resolve_v5_adonisrc(rc_path(), source);
+        let result = config_parser::ParsedConfigAst::with(source, rc_path(), resolve_v5_adonisrc);
         assert!(has_entry_pattern(&result, "providers/AceProvider.{ts,js}"));
         assert!(
             result
@@ -536,7 +536,7 @@ mod tests {
                 "App": "./app"
             }
         }"#;
-        let result = resolve_v5_adonisrc(rc_path(), source);
+        let result = config_parser::ParsedConfigAst::with(source, rc_path(), resolve_v5_adonisrc);
         assert!(
             result
                 .path_aliases
@@ -547,7 +547,7 @@ mod tests {
     #[test]
     fn resolve_v5_ignores_non_adonisrc_filenames() {
         let plugin = AdonisPlugin;
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             Path::new("some-other.json"),
             r#"{ "preloads": ["./should-not-be-extracted"] }"#,
             Path::new("/project"),
@@ -599,7 +599,7 @@ mod tests {
             "types": ["./contracts/logger.ts"]
         }"#;
 
-        let result = resolve_v5_adonisrc(rc_path(), source);
+        let result = config_parser::ParsedConfigAst::with(source, rc_path(), resolve_v5_adonisrc);
 
         for preload in [
             "start/routes.{ts,js}",
@@ -719,7 +719,9 @@ mod tests {
             })
         ";
 
-        let result = resolve_v6_adonisrc(rc_ts_path(), source, Path::new("/non-existent-root"));
+        let result = config_parser::ParsedConfigAst::with(source, rc_ts_path(), |ast| {
+            resolve_v6_adonisrc(ast, Path::new("/non-existent-root"))
+        });
 
         for ext in ["@adonisjs/core", "@adonisjs/lucid"] {
             assert!(
@@ -746,7 +748,9 @@ mod tests {
                 },
             })
         ";
-        let result = resolve_v6_adonisrc(rc_ts_path(), source, Path::new("/non-existent-root"));
+        let result = config_parser::ParsedConfigAst::with(source, rc_ts_path(), |ast| {
+            resolve_v6_adonisrc(ast, Path::new("/non-existent-root"))
+        });
         assert!(has_entry_pattern(
             &result,
             "app/graphql/resolvers/**/*.{ts,js}"
@@ -780,7 +784,9 @@ mod tests {
                 },
             })
         ";
-        let result = resolve_v6_adonisrc(rc_ts_path(), source, Path::new("/non-existent-root"));
+        let result = config_parser::ParsedConfigAst::with(source, rc_ts_path(), |ast| {
+            resolve_v6_adonisrc(ast, Path::new("/non-existent-root"))
+        });
 
         for pkg in ["@adonisjs/vite", "my-package", "@scope/dev-tools"] {
             assert!(
@@ -806,7 +812,9 @@ mod tests {
                 ],
             })
         ";
-        let result = resolve_v6_adonisrc(rc_ts_path(), source, Path::new("/non-existent-root"));
+        let result = config_parser::ParsedConfigAst::with(source, rc_ts_path(), |ast| {
+            resolve_v6_adonisrc(ast, Path::new("/non-existent-root"))
+        });
         assert!(result.always_used_files.contains(&"public/**".to_string()));
         assert!(
             result
@@ -822,7 +830,9 @@ mod tests {
                 providers: [() => import('@adonisjs/core/providers/app_provider')],
             })
         ";
-        let result = resolve_v6_adonisrc(rc_ts_path(), source, Path::new("/non-existent-root"));
+        let result = config_parser::ParsedConfigAst::with(source, rc_ts_path(), |ast| {
+            resolve_v6_adonisrc(ast, Path::new("/non-existent-root"))
+        });
         assert!(result.path_aliases.is_empty());
         assert!(
             result
@@ -885,7 +895,10 @@ mod tests {
         )
         .expect("write package.json");
 
-        let result = resolve_v6_adonisrc(&root.join("adonisrc.ts"), source, root);
+        let result =
+            config_parser::ParsedConfigAst::with(source, &root.join("adonisrc.ts"), |ast| {
+                resolve_v6_adonisrc(ast, root)
+            });
 
         for pkg in [
             "@adonisjs/core",

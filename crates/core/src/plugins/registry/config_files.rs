@@ -1,0 +1,101 @@
+//! Group config readers by file and keep the original merge order.
+
+use std::path::{Path, PathBuf};
+
+use rayon::prelude::*;
+use rustc_hash::FxHashMap;
+
+use super::{Plugin, PluginResult, config_scope, project_read};
+use crate::plugins::config_parser::ParsedConfigAst;
+
+pub(super) fn matching_files<'a>(
+    plugins: &[(&'a dyn Plugin, Vec<fallow_config::PathMatcher>)],
+    files: &'a [(PathBuf, String)],
+) -> Vec<(&'a Path, &'a dyn Plugin)> {
+    plugins
+        .par_iter()
+        .flat_map(|(plugin, matchers)| {
+            files.par_iter().filter_map(move |(path, relative)| {
+                matchers
+                    .iter()
+                    .any(|matcher| matcher.is_match(relative.as_str()))
+                    .then_some((path.as_path(), *plugin))
+            })
+        })
+        .collect()
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum ConfigMode {
+    /// The index of the first file from the filesystem fallback.
+    Discovered(usize),
+    Script,
+}
+
+/// Each worker owns the arena for one file. Only the results cross threads.
+/// The indices put them back in plugin order, then file order.
+pub(super) fn resolve_files(
+    files: &[(&Path, &dyn Plugin)],
+    root: &Path,
+    project_root: &Path,
+    mode: ConfigMode,
+) -> Vec<Option<PluginResult>> {
+    let mut by_path = FxHashMap::<_, Vec<usize>>::default();
+    for (index, &(path, _)) in files.iter().enumerate() {
+        by_path.entry(path).or_default().push(index);
+    }
+    let trace = crate::trace_context::TraceContext::current();
+    let resolved: Vec<_> = by_path
+        .into_par_iter()
+        .filter_map(|(path, indices)| {
+            trace.run(|| {
+                let source = project_read::read_project_file(project_root, path)?;
+                let relative = path.strip_prefix(project_root).unwrap_or(path);
+                let _span = tracing::warn_span!("config", path = %relative.display()).entered();
+                let results = project_read::with_project_root(project_root, || {
+                    ParsedConfigAst::with(&source, path, |ast| {
+                        indices
+                            .iter()
+                            .map(|&index| {
+                                let plugin = files[index].1;
+                                let result = mode.resolve(plugin, ast, index, root, project_root);
+                                (index, result)
+                            })
+                            .collect::<Vec<_>>()
+                    })
+                });
+                Some(results)
+            })
+        })
+        .collect();
+    let mut results: Vec<_> = std::iter::repeat_with(|| None).take(files.len()).collect();
+    for (index, result) in resolved.into_iter().flatten() {
+        results[index] = Some(result);
+    }
+    results
+}
+
+impl ConfigMode {
+    fn resolve(
+        self,
+        plugin: &dyn Plugin,
+        ast: &ParsedConfigAst<'_, '_>,
+        index: usize,
+        root: &Path,
+        project_root: &Path,
+    ) -> PluginResult {
+        let mut result = match self {
+            Self::Script => {
+                let mut result = plugin.resolve_script_config(ast, root, project_root);
+                config_scope::credit_script_config_package(plugin, &mut result, root, project_root);
+                result
+            }
+            Self::Discovered(first) if index >= first && root == project_root => {
+                plugin.resolve_config(ast, root)
+            }
+            Self::Discovered(_) => plugin.resolve_config_in_project(ast, root, project_root),
+        };
+        config_scope::scope_config_dependencies(plugin, &mut result, ast.path, project_root);
+        result
+    }
+}

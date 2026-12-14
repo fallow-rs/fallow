@@ -3,7 +3,6 @@
 //! Stryker loads its config files from the CLI. This keeps default config files
 //! alive and credits statically named runner, checker, and plugin dependencies.
 
-use super::config_parser;
 use super::{Plugin, PluginResult};
 
 const ENABLERS: &[&str] = &["@stryker-mutator/core", "stryker"];
@@ -29,8 +28,8 @@ define_plugin! {
     config_patterns: CONFIG_PATTERNS,
     always_used: ALWAYS_USED,
     tooling_dependencies: TOOLING_DEPENDENCIES,
-    resolve_config(config_path, source, _root) {
-        config_parser::with_config_ast(source, config_path, |ast| {
+    resolve_config(ast, _root) {
+        ast.query(|ast| {
             let mut result = PluginResult::default();
 
             for specifier in ast.imports_and_requires() {
@@ -105,7 +104,7 @@ mod tests {
         "#;
         let plugin = StrykerPlugin;
         let result =
-            plugin.resolve_config(Path::new("stryker.conf.cjs"), source, Path::new("/project"));
+            plugin.resolve_fixture(Path::new("stryker.conf.cjs"), source, Path::new("/project"));
 
         assert!(
             result
@@ -131,7 +130,7 @@ mod tests {
             "checkers": ["typescript"]
         }"#;
         let plugin = StrykerPlugin;
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             Path::new("stryker.conf.json"),
             source,
             Path::new("/project"),
@@ -156,7 +155,7 @@ mod tests {
             appendPlugins: ["@org/stryker-plugin"]
         };"#;
         let plugin = StrykerPlugin;
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             Path::new("stryker.config.mjs"),
             source,
             Path::new("/project"),
@@ -190,7 +189,7 @@ mod tests {
             plugins: ["./local-plugin.js", "/absolute/plugin.js", "../parent/plugin.js"]
         };"#;
         let plugin = StrykerPlugin;
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             Path::new("stryker.config.mjs"),
             source,
             Path::new("/project"),

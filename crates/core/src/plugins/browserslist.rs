@@ -10,6 +10,7 @@
 //! query string or an array. A config file holds queries separated by line
 //! breaks or commas, `#` comments, and `[environment]` section headers.
 
+use crate::plugins::config_parser::ParsedConfigAst;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
@@ -82,7 +83,9 @@ impl Plugin for BrowserslistPlugin {
         Some("browserslist")
     }
 
-    fn resolve_config(&self, config_path: &Path, source: &str, _root: &Path) -> PluginResult {
+    fn resolve_config(&self, ast: &ParsedConfigAst<'_, '_>, _root: &Path) -> PluginResult {
+        let config_path = ast.path;
+        let source = ast.source;
         let queries = if config_path.extension().is_some_and(|ext| ext == "json") {
             json_queries(source)
         } else {
@@ -200,7 +203,7 @@ mod tests {
 
     fn deps(plugin: &BrowserslistPlugin, path: &str, source: &str) -> Vec<String> {
         plugin
-            .resolve_config(Path::new(path), source, Path::new("/project"))
+            .resolve_fixture(Path::new(path), source, Path::new("/project"))
             .referenced_dependencies
     }
 

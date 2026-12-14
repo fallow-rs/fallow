@@ -554,7 +554,7 @@ type ProgramKey = (usize, usize, usize, usize);
 
 thread_local! {
     /// The changed names of the last program that [`changed_names`] read.
-    /// [`with_inlined_program`] clears it each time the program changes.
+    /// [`inline_program`] clears it each time the program changes.
     static CHANGED_NAMES: RefCell<Option<(ProgramKey, Rc<FxHashSet<String>>)>> =
         const { RefCell::new(None) };
 }
@@ -586,23 +586,22 @@ fn changed_names(program: &Program<'_>) -> Rc<FxHashSet<String>> {
     names
 }
 
-/// Run both inline passes on `program`, then `read` it. The cache of
-/// [`changed_names`] is cleared before and after each step, because each
-/// inline pass changes the program.
-pub(super) fn with_inlined_program<'a, R>(
+/// The cache key includes arena addresses. Drop it before the arena is freed.
+pub(super) fn clear_changed_names() {
+    CHANGED_NAMES.set(None);
+}
+
+/// Each pass changes the program and invalidates the cached names.
+pub(super) fn inline_program<'a>(
     allocator: &'a Allocator,
     program: &mut Program<'a>,
     source_len: usize,
-    read: impl FnOnce(&Program<'a>) -> R,
-) -> R {
-    CHANGED_NAMES.set(None);
+) {
+    clear_changed_names();
     inline_value_constants(allocator, program, source_len);
-    CHANGED_NAMES.set(None);
+    clear_changed_names();
     super::local_inline::inline_callback_locals(allocator, program, source_len);
-    CHANGED_NAMES.set(None);
-    let result = read(program);
-    CHANGED_NAMES.set(None);
-    result
+    clear_changed_names();
 }
 
 /// Whether a top-level `const` or `let` statement declares `name`. A `var` is
@@ -855,10 +854,7 @@ fn member_root<'e>(expr: &'e Expression<'_>) -> Option<&'e str> {
 mod tests {
     use std::path::Path;
 
-    use super::super::{
-        extract_config_aliases, extract_config_array_nested_string_or_array, extract_config_string,
-        extract_config_string_or_array,
-    };
+    use super::super::ParsedConfigAst;
 
     fn ts_path() -> &'static Path {
         Path::new("config.ts")
@@ -881,7 +877,8 @@ mod tests {
                 },
             });
         "##;
-        let mut got = extract_config_aliases(source, js_path(), &["resolve", "alias"]);
+        let mut got =
+            ParsedConfigAst::with(source, js_path(), |ast| ast.aliases(&["resolve", "alias"]));
         got.sort();
         got.dedup();
         assert_eq!(
@@ -904,14 +901,16 @@ mod tests {
         ];
         for source in cases {
             assert_eq!(
-                extract_config_string_or_array(source, path, &["setupFiles"]),
+                crate::plugins::config_parser::ParsedConfigAst::with(source, path, |ast| ast
+                    .string_or_array(&["setupFiles"])),
                 vec!["./a.ts"],
                 "{source}"
             );
         }
         let source = r#"const OPTS = { files: ["./a.ts"] }; const f = OPTS.files; export default { x: OPTS };"#;
         assert_eq!(
-            extract_config_string_or_array(source, path, &["x", "files"]),
+            crate::plugins::config_parser::ParsedConfigAst::with(source, path, |ast| ast
+                .string_or_array(&["x", "files"])),
             vec!["./a.ts"]
         );
     }
@@ -926,7 +925,9 @@ mod tests {
         ];
         for source in cases {
             assert!(
-                extract_config_string_or_array(source, path, &["x", "files"]).is_empty(),
+                crate::plugins::config_parser::ParsedConfigAst::with(source, path, |ast| ast
+                    .string_or_array(&["x", "files"]))
+                .is_empty(),
                 "{source}"
             );
         }
@@ -937,7 +938,8 @@ mod tests {
         let path = Path::new("vitest.config.ts");
         let source = r#"const OPTS = { files: ["./a.ts"] }; let f = OPTS.files; f = []; export default { x: OPTS };"#;
         assert_eq!(
-            extract_config_string_or_array(source, path, &["x", "files"]),
+            crate::plugins::config_parser::ParsedConfigAst::with(source, path, |ast| ast
+                .string_or_array(&["x", "files"])),
             vec!["./a.ts"]
         );
     }
@@ -951,11 +953,13 @@ mod tests {
             export default { items: [ITEM], single: SETUP };
         "#;
         assert_eq!(
-            extract_config_array_nested_string_or_array(source, ts_path(), &["items"], &["files"]),
+            crate::plugins::config_parser::ParsedConfigAst::with(source, ts_path(), |ast| ast
+                .array_nested_string_or_array(&["items"], &["files"])),
             vec!["./b.ts", "./a.ts"]
         );
         assert_eq!(
-            extract_config_string(source, ts_path(), &["single"]),
+            crate::plugins::config_parser::ParsedConfigAst::with(source, ts_path(), |ast| ast
+                .string(&["single"])),
             Some("./a.ts".to_string())
         );
     }
@@ -970,11 +974,20 @@ mod tests {
             export default { a: WITH_FN, b: SHADOWED, c: SELF };
         "#;
         assert_eq!(
-            extract_config_string_or_array(source, js_path(), &["a", "files"]),
+            crate::plugins::config_parser::ParsedConfigAst::with(source, js_path(), |ast| ast
+                .string_or_array(&["a", "files"])),
             vec!["./a.ts"]
         );
-        assert!(extract_config_string_or_array(source, js_path(), &["b"]).is_empty());
-        assert!(extract_config_string_or_array(source, js_path(), &["c"]).is_empty());
+        assert!(
+            crate::plugins::config_parser::ParsedConfigAst::with(source, js_path(), |ast| ast
+                .string_or_array(&["b"]))
+            .is_empty()
+        );
+        assert!(
+            crate::plugins::config_parser::ParsedConfigAst::with(source, js_path(), |ast| ast
+                .string_or_array(&["c"]))
+            .is_empty()
+        );
     }
 
     /// A mutated array is not inlined as a constant. The string reader still
@@ -993,15 +1006,18 @@ mod tests {
             export default { a: PUSHED, b: ASSERTED, c: READ };
         "#;
         assert_eq!(
-            extract_config_string_or_array(source, ts_path(), &["a"]),
+            crate::plugins::config_parser::ParsedConfigAst::with(source, ts_path(), |ast| ast
+                .string_or_array(&["a"])),
             vec!["./a.ts", "./b.ts"]
         );
         assert_eq!(
-            extract_config_string_or_array(source, ts_path(), &["b"]),
+            crate::plugins::config_parser::ParsedConfigAst::with(source, ts_path(), |ast| ast
+                .string_or_array(&["b"])),
             vec!["./c.ts"]
         );
         assert_eq!(
-            extract_config_string_or_array(source, ts_path(), &["c"]),
+            crate::plugins::config_parser::ParsedConfigAst::with(source, ts_path(), |ast| ast
+                .string_or_array(&["c"])),
             vec!["./d.ts"]
         );
     }

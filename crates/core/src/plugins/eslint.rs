@@ -97,20 +97,23 @@ impl Plugin for EslintPlugin {
         )]
     }
 
-    fn resolve_config(&self, config_path: &Path, source: &str, root: &Path) -> PluginResult {
-        self.resolve_config_in_project(config_path, source, root, root)
+    fn resolve_config(
+        &self,
+        ast: &config_parser::ParsedConfigAst<'_, '_>,
+        root: &Path,
+    ) -> PluginResult {
+        self.resolve_config_in_project(ast, root, root)
     }
 
     fn resolve_config_in_project(
         &self,
-        config_path: &Path,
-        source: &str,
+        ast: &config_parser::ParsedConfigAst<'_, '_>,
         root: &Path,
         project_root: &Path,
     ) -> PluginResult {
         let mut result = PluginResult::default();
         let mut walk = ExtendsWalk::new(project_root);
-        extract_eslint_config(config_path, source, root, &mut result, &mut walk, 0);
+        extract_eslint_config(ast, root, &mut result, &mut walk, 0);
         result
     }
 }
@@ -127,13 +130,14 @@ const MAX_EXTENDS_DEPTH: usize = 8;
 /// are credited as used. Cycle protection via canonicalized-path set;
 /// depth bounded by [`MAX_EXTENDS_DEPTH`].
 fn extract_eslint_config(
-    config_path: &Path,
-    source: &str,
+    ast: &config_parser::ParsedConfigAst<'_, '_>,
     root: &Path,
     result: &mut PluginResult,
     walk: &mut ExtendsWalk<'_>,
     depth: usize,
 ) {
+    let source = ast.source;
+    let config_path = ast.path;
     if depth >= MAX_EXTENDS_DEPTH {
         return;
     }
@@ -142,9 +146,7 @@ fn extract_eslint_config(
         return;
     }
 
-    let json;
-    let json_path;
-    let (source, path) = if let Some(format) = legacy_data_format(config_path) {
+    let fields = if let Some(format) = legacy_data_format(config_path) {
         let converted = match format {
             LegacyDataFormat::CommentedYaml => yaml_config_as_json(&strip_js_comments(source)),
             LegacyDataFormat::Yaml => yaml_config_as_json(source),
@@ -152,16 +154,13 @@ fn extract_eslint_config(
         let Some(converted) = converted else {
             return;
         };
-        json = converted;
-        json_path = config_path.with_extension("json");
-        (json.as_str(), json_path.as_path())
+        config_parser::ParsedConfigAst::with(
+            &converted,
+            &config_path.with_extension("json"),
+            read_eslint_config,
+        )
     } else {
-        (source, config_path)
-    };
-
-    // Release the syntax tree before the walk follows another config file.
-    let Some(fields) = config_parser::with_config_ast(source, path, read_eslint_config) else {
-        return;
+        read_eslint_config(ast)
     };
     add_eslint_import_dependencies(root, walk.project_root(), result, &fields.imports);
     result.referenced_dependencies.extend(fields.plugins);
@@ -283,7 +282,9 @@ fn add_eslint_import_dependencies(
         if let Some((entry_source, entry_path)) =
             read_package_entry_for_specifier(root, project_root, imp, &pkg_name)
         {
-            let nested = config_parser::extract_imports(&entry_source, &entry_path);
+            let nested = config_parser::ParsedConfigAst::with(&entry_source, &entry_path, |ast| {
+                ast.imports()
+            });
             for nested_imp in &nested {
                 result
                     .referenced_dependencies
@@ -404,7 +405,9 @@ fn follow_chained_config(
     };
     push_setup_file_once(result, path.to_path_buf());
     let named_before = result.referenced_dependencies.len();
-    extract_eslint_config(path, &chained_source, root, result, walk, depth + 1);
+    config_parser::ParsedConfigAst::with(&chained_source, path, |ast| {
+        extract_eslint_config(ast, root, result, walk, depth + 1);
+    });
     // ESLint loads the parser and the `extends` entries of the chained file
     // from its folder, and the plugins from the folder of the entry config.
     // The packages thus count for the package of each file.
@@ -928,7 +931,7 @@ mod tests {
 
     fn legacy_data_config_deps(file: &str, source: &str) -> Vec<String> {
         EslintPlugin
-            .resolve_config(
+            .resolve_fixture(
                 std::path::Path::new(file),
                 source,
                 std::path::Path::new("/project"),
@@ -1016,7 +1019,7 @@ mod tests {
         let config = root.join("packages/a/.eslintrc.json");
         let source = r#"{"extends": "../b/base.json"}"#;
 
-        let result = EslintPlugin.resolve_config(&config, source, root);
+        let result = EslintPlugin.resolve_fixture(&config, source, root);
 
         assert!(
             result
@@ -1039,7 +1042,7 @@ mod tests {
             };
         "#;
         let plugin = EslintPlugin;
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             std::path::Path::new(".eslintrc.js"),
             source,
             std::path::Path::new("/project"),
@@ -1061,7 +1064,7 @@ mod tests {
             export default [{}];
         ";
         let plugin = EslintPlugin;
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             std::path::Path::new("eslint.config.js"),
             source,
             std::path::Path::new("/project"),
@@ -1100,7 +1103,7 @@ mod tests {
             export default [...config];
         ";
         let plugin = EslintPlugin;
-        let result = plugin.resolve_config(std::path::Path::new("eslint.config.js"), source, root);
+        let result = plugin.resolve_fixture(std::path::Path::new("eslint.config.js"), source, root);
 
         let deps = &result.referenced_dependencies;
         assert!(
@@ -1198,7 +1201,7 @@ mod tests {
             export default antfu({ formatters: true }).append({ rules: {} });
         ";
         let plugin = EslintPlugin;
-        let result = plugin.resolve_config(std::path::Path::new("eslint.config.js"), source, root);
+        let result = plugin.resolve_fixture(std::path::Path::new("eslint.config.js"), source, root);
         let deps = &result.referenced_dependencies;
 
         assert!(deps.contains(&"@eslint-react/eslint-plugin".to_string()));
@@ -1232,7 +1235,7 @@ mod tests {
             export default [{ plugins: { import: importPlugin } }];
         ";
         let plugin = EslintPlugin;
-        let result = plugin.resolve_config(std::path::Path::new("eslint.config.js"), source, root);
+        let result = plugin.resolve_fixture(std::path::Path::new("eslint.config.js"), source, root);
         let deps = &result.referenced_dependencies;
 
         assert!(deps.contains(&"eslint-plugin-import".to_string()));
@@ -1246,7 +1249,7 @@ mod tests {
             export default [...config];
         ";
         let plugin = EslintPlugin;
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             std::path::Path::new("eslint.config.js"),
             source,
             std::path::Path::new("/nonexistent"),
@@ -1355,7 +1358,7 @@ mod tests {
         std::fs::write(&eslint_config_path, source).unwrap();
 
         let plugin = EslintPlugin;
-        let result = plugin.resolve_config(&eslint_config_path, source, &app_dir);
+        let result = plugin.resolve_fixture(&eslint_config_path, source, &app_dir);
 
         let deps = &result.referenced_dependencies;
         assert!(
@@ -1409,7 +1412,7 @@ mod tests {
         std::fs::write(&eslint_config_path, source).unwrap();
 
         let plugin = EslintPlugin;
-        let result = plugin.resolve_config(&eslint_config_path, source, &app_dir);
+        let result = plugin.resolve_fixture(&eslint_config_path, source, &app_dir);
 
         let deps = &result.referenced_dependencies;
         assert!(
@@ -1479,7 +1482,7 @@ mod tests {
             ("@repo/lint/blocked", None),
         ] {
             let source = format!("import config from '{specifier}'; export default config;");
-            let result = EslintPlugin.resolve_config(
+            let result = EslintPlugin.resolve_fixture(
                 &dir.path().join("eslint.config.mjs"),
                 &source,
                 dir.path(),
@@ -1524,7 +1527,7 @@ mod tests {
             ("@repo/lint/feature", "eslint-plugin-vue"),
         ] {
             let source = format!("import config from '{specifier}'; export default config;");
-            let result = EslintPlugin.resolve_config(
+            let result = EslintPlugin.resolve_fixture(
                 &dir.path().join("eslint.config.mjs"),
                 &source,
                 dir.path(),
@@ -1576,7 +1579,8 @@ mod tests {
         for case in cases.as_array().unwrap() {
             let specifier = case["specifier"].as_str().unwrap();
             let source = format!("import config from '{specifier}'; export default config;");
-            let result = EslintPlugin.resolve_config(&app.join("eslint.config.mjs"), &source, &app);
+            let result =
+                EslintPlugin.resolve_fixture(&app.join("eslint.config.mjs"), &source, &app);
             let mut expected = vec!["@repo/lint".to_string()];
             if let Some(dependency) = case["dependency"].as_str() {
                 expected.push(dependency.to_string());
@@ -1620,7 +1624,7 @@ mod tests {
             };
         "#;
         let plugin = EslintPlugin;
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             std::path::Path::new(".eslintrc.js"),
             source,
             std::path::Path::new("/project"),
@@ -1647,7 +1651,7 @@ mod tests {
             };
         "#;
         let plugin = EslintPlugin;
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             std::path::Path::new(".eslintrc.js"),
             source,
             std::path::Path::new("/project"),
@@ -1673,7 +1677,7 @@ mod tests {
             });
         "#;
         let plugin = EslintPlugin;
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             std::path::Path::new("eslint.config.mjs"),
             source,
             std::path::Path::new("/project"),
@@ -1693,7 +1697,7 @@ mod tests {
             "overrides": [{ "files": ["*.ts"], "parser": "@typescript-eslint/parser" }]
         }"#;
         let plugin = EslintPlugin;
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             std::path::Path::new(".eslintrc.json"),
             source,
             std::path::Path::new("/project"),
@@ -1722,7 +1726,7 @@ mod tests {
             };
         "#;
         let plugin = EslintPlugin;
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             std::path::Path::new(".eslintrc.js"),
             source,
             std::path::Path::new("/project"),
@@ -1767,7 +1771,7 @@ mod tests {
         std::fs::write(&root_config, source).unwrap();
 
         let plugin = EslintPlugin;
-        let result = plugin.resolve_config(&root_config, source, root);
+        let result = plugin.resolve_fixture(&root_config, source, root);
 
         let deps = &result.referenced_dependencies;
         assert!(
@@ -1804,7 +1808,7 @@ mod tests {
         std::fs::write(&root_config, source).unwrap();
 
         let plugin = EslintPlugin;
-        let result = plugin.resolve_config(&root_config, source, root);
+        let result = plugin.resolve_fixture(&root_config, source, root);
 
         let deps = &result.referenced_dependencies;
         assert!(
@@ -1834,7 +1838,7 @@ mod tests {
         std::fs::write(&root_config, source).unwrap();
 
         let plugin = EslintPlugin;
-        let result = plugin.resolve_config(&root_config, source, root);
+        let result = plugin.resolve_fixture(&root_config, source, root);
 
         assert!(
             result
@@ -1864,7 +1868,7 @@ mod tests {
         std::fs::write(&b, r"module.exports = { extends: ['./a.js', 'prettier'] };").unwrap();
 
         let plugin = EslintPlugin;
-        let result = plugin.resolve_config(&a, &std::fs::read_to_string(&a).unwrap(), root);
+        let result = plugin.resolve_fixture(&a, &std::fs::read_to_string(&a).unwrap(), root);
 
         let deps = &result.referenced_dependencies;
         assert!(deps.contains(&"eslint-config-airbnb".to_string()));
@@ -1881,7 +1885,7 @@ mod tests {
         std::fs::write(&root_config, source).unwrap();
 
         let plugin = EslintPlugin;
-        let result = plugin.resolve_config(&root_config, source, root);
+        let result = plugin.resolve_fixture(&root_config, source, root);
 
         assert!(
             result

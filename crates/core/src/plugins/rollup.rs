@@ -3,7 +3,6 @@
 //! Detects Rollup projects and marks config files as always used.
 //! Parses rollup config to extract imports and plugin references as dependencies.
 
-use super::config_parser;
 use super::{Plugin, PluginResult};
 
 const ENABLERS: &[&str] = &["rollup"];
@@ -25,20 +24,16 @@ define_plugin! {
     config_patterns: CONFIG_PATTERNS,
     always_used: ALWAYS_USED,
     tooling_dependencies: TOOLING_DEPENDENCIES,
-    resolve_config(config_path, source, root) {
+    resolve_config(ast, root) {
         let mut result = PluginResult::default();
-        super::add_import_referenced_dependencies(&mut result, source, config_path);
+        super::add_import_referenced_dependencies(&mut result, ast);
 
         // A rollup config can export an array with one config per output.
-        let inputs = config_parser::extract_config_array_or_object_string_or_array(
-            source,
-            config_path,
-            &["input"],
-        );
+        let inputs = ast.array_or_object_string_or_array(&["input"]);
         result.extend_entry_patterns_and_dependencies(inputs, root);
 
         let external =
-            config_parser::extract_config_shallow_strings(source, config_path, "external");
+            ast.shallow_strings("external");
         for ext in &external {
             result
                 .referenced_dependencies
@@ -60,7 +55,7 @@ mod tests {
         let source = r#"export default { input: "./src/index.js" };"#;
         let plugin = RollupPlugin;
         let result =
-            plugin.resolve_config(Path::new("rollup.config.js"), source, Path::new("/project"));
+            plugin.resolve_fixture(Path::new("rollup.config.js"), source, Path::new("/project"));
         assert_eq!(result.entry_patterns, vec!["src/index.js"]);
     }
 
@@ -73,7 +68,7 @@ mod tests {
         "#;
         let plugin = RollupPlugin;
         let result =
-            plugin.resolve_config(Path::new("rollup.config.js"), source, Path::new("/project"));
+            plugin.resolve_fixture(Path::new("rollup.config.js"), source, Path::new("/project"));
         assert_eq!(result.entry_patterns, vec!["src/index.js", "src/cli.js"]);
     }
 
@@ -89,7 +84,7 @@ mod tests {
         "#;
         let plugin = RollupPlugin;
         let result =
-            plugin.resolve_config(Path::new("rollup.config.js"), source, Path::new("/project"));
+            plugin.resolve_fixture(Path::new("rollup.config.js"), source, Path::new("/project"));
         assert_eq!(result.entry_patterns, vec!["src/main.js", "src/vendor.js"]);
     }
 
@@ -103,7 +98,7 @@ mod tests {
         "#;
         let plugin = RollupPlugin;
         let result =
-            plugin.resolve_config(Path::new("rollup.config.js"), source, Path::new("/project"));
+            plugin.resolve_fixture(Path::new("rollup.config.js"), source, Path::new("/project"));
         let deps = &result.referenced_dependencies;
         assert!(deps.contains(&"lodash".to_string()));
         assert!(deps.contains(&"react".to_string()));
@@ -121,7 +116,7 @@ mod tests {
         "#;
         let plugin = RollupPlugin;
         let result =
-            plugin.resolve_config(Path::new("rollup.config.js"), source, Path::new("/project"));
+            plugin.resolve_fixture(Path::new("rollup.config.js"), source, Path::new("/project"));
         let deps = &result.referenced_dependencies;
         assert!(deps.contains(&"@rollup/plugin-node-resolve".to_string()));
         assert!(deps.contains(&"@rollup/plugin-commonjs".to_string()));
@@ -136,7 +131,7 @@ mod tests {
         "#;
         let plugin = RollupPlugin;
         let result =
-            plugin.resolve_config(Path::new("rollup.config.js"), source, Path::new("/project"));
+            plugin.resolve_fixture(Path::new("rollup.config.js"), source, Path::new("/project"));
         assert!(result.entry_patterns.is_empty());
     }
 
@@ -173,7 +168,7 @@ mod tests {
                 { input: "src/sdk/billing/index.ts", output: { file: "dist/billing.d.ts" } }
             ];
         "#;
-        let result = RollupPlugin.resolve_config(
+        let result = RollupPlugin.resolve_fixture(
             Path::new("rollup.config.sdk-dts.mjs"),
             source,
             Path::new("/project"),
@@ -194,7 +189,7 @@ mod tests {
     #[test]
     fn a_bare_input_credits_the_package_and_keeps_the_entry_pattern() {
         let source = r#"export default { input: ["my-lib/client", "src/app", "./src/main.js"] };"#;
-        let result = RollupPlugin.resolve_config(
+        let result = RollupPlugin.resolve_fixture(
             Path::new("rollup.config.js"),
             source,
             Path::new("/project"),

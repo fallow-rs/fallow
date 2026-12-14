@@ -6,6 +6,7 @@
 //! `metadata.json` and seeds the two files only when the manifest has the
 //! `uuid` and `shell-version` keys that GNOME Shell requires.
 
+use crate::plugins::config_parser::ParsedConfigAst;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
@@ -58,7 +59,9 @@ impl Plugin for GnomeShellExtensionPlugin {
         ALWAYS_USED
     }
 
-    fn resolve_config(&self, config_path: &Path, source: &str, root: &Path) -> PluginResult {
+    fn resolve_config(&self, ast: &ParsedConfigAst<'_, '_>, root: &Path) -> PluginResult {
+        let config_path = ast.path;
+        let source = ast.source;
         let mut result = PluginResult::default();
         let is_extension = serde_json::from_str::<Value>(source)
             .is_ok_and(|manifest| is_extension_manifest(&manifest));
@@ -101,7 +104,7 @@ mod tests {
 
     #[test]
     fn a_metadata_file_of_another_tool_seeds_nothing() {
-        let result = GnomeShellExtensionPlugin.resolve_config(
+        let result = GnomeShellExtensionPlugin.resolve_fixture(
             Path::new("/project/data/metadata.json"),
             r#"{ "name": "dataset", "rows": 12 }"#,
             Path::new("/project"),
@@ -111,7 +114,7 @@ mod tests {
 
     #[test]
     fn an_extension_manifest_seeds_the_files_of_its_folder() {
-        let result = GnomeShellExtensionPlugin.resolve_config(
+        let result = GnomeShellExtensionPlugin.resolve_fixture(
             Path::new("/project/apps/desktop/gnome-extension/metadata.json"),
             r#"{ "uuid": "capture@example.org", "shell-version": ["47"] }"#,
             Path::new("/project"),
