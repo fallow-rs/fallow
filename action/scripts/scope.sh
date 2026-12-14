@@ -23,8 +23,9 @@
 #
 # Env: INPUT_ROOT, INPUT_CHANGED_SINCE, INPUT_AUTO_CHANGED_SINCE,
 # INPUT_DIFF_FILE (or FALLOW_DIFF_FILE), INPUT_ARTIFACTS_DIR, INPUT_COMMAND,
-# INPUT_BASELINE, INPUT_SAVE_BASELINE, INPUT_ARGS, INPUT_CONFIG, PR_BASE_SHA, PR_NUMBER, EVENT_NAME, GH_REPO,
-# GH_TOKEN, GITHUB_WORKSPACE.
+# INPUT_BASELINE, INPUT_SAVE_BASELINE, INPUT_ARGS, INPUT_CONFIG, PR_BASE_SHA,
+# MERGE_GROUP_BASE_SHA, PR_NUMBER, EVENT_NAME, GH_REPO, GH_TOKEN,
+# GITHUB_WORKSPACE.
 
 # shellcheck source=workflow-command.sh
 . "$(dirname -- "${BASH_SOURCE[0]}")/workflow-command.sh"
@@ -308,24 +309,56 @@ fallow_scope_fetch_pr_diff() {
   rm -f "$raw"
 }
 
+# Resolve automatic changed-since from the event context when the user left
+# INPUT_CHANGED_SINCE empty and enabled INPUT_AUTO_CHANGED_SINCE.
+# Sets RESOLVED_AUTO_CHANGED_SINCE and RESOLVED_AUTO_CHANGED_SINCE_SOURCE
+# ("pr", "merge_group", or "").
+resolve_auto_changed_since() {
+  RESOLVED_AUTO_CHANGED_SINCE=""
+  RESOLVED_AUTO_CHANGED_SINCE_SOURCE=""
+  [ -z "${INPUT_CHANGED_SINCE:-}" ] || return 0
+  [ "${INPUT_AUTO_CHANGED_SINCE:-}" = "true" ] || return 0
+  case "${EVENT_NAME:-}" in
+    pull_request|pull_request_target)
+      if [ -n "${PR_BASE_SHA:-}" ]; then
+        RESOLVED_AUTO_CHANGED_SINCE="$PR_BASE_SHA"
+        RESOLVED_AUTO_CHANGED_SINCE_SOURCE="pr"
+      fi
+      ;;
+    merge_group)
+      if [ -n "${MERGE_GROUP_BASE_SHA:-}" ]; then
+        RESOLVED_AUTO_CHANGED_SINCE="$MERGE_GROUP_BASE_SHA"
+        RESOLVED_AUTO_CHANGED_SINCE_SOURCE="merge_group"
+      fi
+      ;;
+  esac
+}
+
+# Reject a changed-since ref that Git could read as an option or that carries
+# ASCII control characters. Shared by scope.sh and analyze.sh.
+validate_changed_since_value() {
+  local value=$1
+  if [[ "$value" = -* ]]; then
+    printf '%s\n' "::error::changed-since must not begin with '-'"
+    return 1
+  fi
+  if contains_ascii_control "$value"; then
+    printf '%s\n' "::error::changed-since must not contain ASCII control characters"
+    return 1
+  fi
+}
+
 # Refuse a ref or a path that Git could read as an option, or that could add a
 # line to `$GITHUB_ENV`, before the step runs Git or writes a file command.
 fallow_scope_validate_inputs() {
   local changed_since="${INPUT_CHANGED_SINCE:-}"
   local diff_file=$1
 
-  if [ -z "$changed_since" ] && [ "${INPUT_AUTO_CHANGED_SINCE:-}" = "true" ] && \
-     { [ "${EVENT_NAME:-}" = "pull_request" ] || [ "${EVENT_NAME:-}" = "pull_request_target" ]; }; then
-    changed_since="${PR_BASE_SHA:-}"
+  resolve_auto_changed_since
+  if [ -z "$changed_since" ] && [ -n "$RESOLVED_AUTO_CHANGED_SINCE" ]; then
+    changed_since="$RESOLVED_AUTO_CHANGED_SINCE"
   fi
-  if [[ "$changed_since" = -* ]]; then
-    printf '%s\n' "::error::changed-since must not begin with '-'"
-    return 1
-  fi
-  if contains_ascii_control "$changed_since"; then
-    printf '%s\n' "::error::changed-since must not contain ASCII control characters"
-    return 1
-  fi
+  validate_changed_since_value "$changed_since" || return 1
   if contains_ascii_control "$diff_file"; then
     printf '%s\n' "::error::diff-file must not contain ASCII control characters"
     return 1
@@ -425,18 +458,24 @@ fallow_scope_main() {
   FALLOW_DIFF_FILE="$user_diff_input"
   CHANGED_FILES_UNAVAILABLE=false
 
-  # --- Auto-detect changed-since in PR context ---
+  # --- Auto-detect changed-since in PR and merge_group context ---
 
   AUTO_CHANGED_SINCE=false
   USER_DIFF_FILE=false
   [ -n "${FALLOW_DIFF_FILE:-}" ] && USER_DIFF_FILE=true
 
-  if [ -z "${INPUT_CHANGED_SINCE:-}" ] && [ "${INPUT_AUTO_CHANGED_SINCE:-}" = "true" ] && \
-     { [ "${EVENT_NAME:-}" = "pull_request" ] || [ "${EVENT_NAME:-}" = "pull_request_target" ]; } && \
-     [ -n "${PR_BASE_SHA:-}" ]; then
-    INPUT_CHANGED_SINCE="$PR_BASE_SHA"
+  resolve_auto_changed_since
+  if [ -n "$RESOLVED_AUTO_CHANGED_SINCE" ]; then
+    INPUT_CHANGED_SINCE="$RESOLVED_AUTO_CHANGED_SINCE"
     AUTO_CHANGED_SINCE=true
-    echo "::notice::Fallow analyzes the files changed since the PR base ${PR_BASE_SHA:0:7}."
+    if [ "$RESOLVED_AUTO_CHANGED_SINCE_SOURCE" = "merge_group" ]; then
+      echo "::notice::Fallow analyzes the files changed since the merge group base ${MERGE_GROUP_BASE_SHA:0:7}."
+    else
+      echo "::notice::Fallow analyzes the files changed since the PR base ${PR_BASE_SHA:0:7}."
+    fi
+  elif [ -z "${INPUT_CHANGED_SINCE:-}" ] && [ "${INPUT_AUTO_CHANGED_SINCE:-}" = "true" ] && \
+       [ "${EVENT_NAME:-}" = "merge_group" ] && [ -z "${MERGE_GROUP_BASE_SHA:-}" ]; then
+    echo "::warning::fallow: merge_group event has no base SHA; auto-changed-since could not scope this run. Pass changed-since explicitly to scope merge queue runs."
   fi
 
   if [ -n "${INPUT_CHANGED_SINCE:-}" ]; then

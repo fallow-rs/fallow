@@ -50,7 +50,7 @@ inputs:
     description: 'Sets the git ref that is the base of the changed-code check. Fallow reports the findings in the files that changed since this ref. Some findings stay outside the changed files: project-level dependency findings and clone groups with one changed instance. With the default new-only gate, audit also keeps an unused file or export that the change made unused. A shallow checkout works: the action fetches the base commit when it needs it.'
     required: false
   auto-changed-since:
-    description: 'In a pull request, the action uses the PR base SHA as changed-since. A shallow checkout works: the action fetches the base commit when it needs it. The action ignores this input when changed-since is set.'
+    description: 'On a pull request or merge_group event, the action uses the event base SHA (`pull_request.base.sha` or `merge_group.base_sha`) as changed-since. A shallow checkout works: the action fetches the base commit when it needs it. The action ignores this input when changed-since is set.'
     required: false
     default: 'true'
   baseline:
@@ -76,15 +76,19 @@ inputs:
     required: false
     default: '.'
   comment:
-    description: 'Post results as a PR comment and Fallow Check Run (requires pull-requests: write for the comment and checks: write for the check)'
+    description: 'Post results as a sticky PR comment (requires pull-requests: write). With default `check-run: auto`, also posts a native Fallow Check Run on pull requests (requires checks: write). Set `check-run: false` to post only the comment.'
     required: false
     default: 'false'
+  check-run:
+    description: 'Post a native GitHub Check Run (`Fallow`) from the analysis results (requires checks: write). `auto` (default) posts a Check Run when `comment` is true on a pull_request event. `true` posts a Check Run independently of `comment` on pull_request, merge_group, push, schedule and workflow_dispatch events (skipped for fix and security). `false` disables the Check Run even when `comment` is true.'
+    required: false
+    default: 'auto'
   github-token:
     description: 'GitHub token for PR comments and SARIF upload'
     required: false
     default: ${{ github.token }}
   branded-token:
-    description: 'Post PR comments and reviews as the Fallow app (branded) when the workflow grants `permissions: id-token: write`. The action requests the branded token only when `comment` or `review-comments` is true. `auto` (default) falls back to github-token silently when id-token is unavailable. `true` does the same, but logs one notice for the fallback. `false` always posts with github-token.'
+    description: 'Post PR comments, check runs and reviews as the Fallow app (branded) when the workflow grants `permissions: id-token: write`. The action requests the branded token only on pull_request events when `comment`, `check-run`, or `review-comments` is true. `auto` (default) falls back to github-token silently when id-token is unavailable. `true` does the same, but logs one notice for the fallback. `false` always posts with github-token.'
     required: false
     default: 'auto'
   broker-url:
@@ -454,6 +458,7 @@ runs:
         INPUT_ROOT: ${{ inputs.root }}
         INPUT_CONFIG: ${{ inputs.config }}
         INPUT_TYPE_AWARE: ${{ inputs.type-aware }}
+        INPUT_CHECK_RUN: ${{ inputs.check-run }}
       run: bash "${GITHUB_ACTION_PATH}/action/scripts/install.sh"
 
     - name: Fallow branded token
@@ -462,6 +467,7 @@ runs:
         github.event_name == 'pull_request' &&
         inputs.command != 'security' &&
         (inputs.comment == 'true' ||
+          (inputs.check-run == 'true' && inputs.command != 'fix') ||
           (inputs.review-comments == 'true' && inputs.command != 'fix'))
       shell: bash
       env:
@@ -525,6 +531,7 @@ runs:
         INPUT_DIFF_FILE: ${{ inputs.diff-file }}
         INPUT_ARTIFACTS_DIR: ${{ inputs.artifacts-dir }}
         PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        MERGE_GROUP_BASE_SHA: ${{ github.event.merge_group.base_sha }}
         PR_NUMBER: ${{ github.event.pull_request.number }}
         EVENT_NAME: ${{ github.event_name }}
         GH_TOKEN: ${{ inputs.github-token }}
@@ -614,6 +621,7 @@ runs:
         INPUT_CHANGED_SINCE: ${{ inputs.changed-since }}
         INPUT_AUTO_CHANGED_SINCE: ${{ inputs.auto-changed-since }}
         PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        MERGE_GROUP_BASE_SHA: ${{ github.event.merge_group.base_sha }}
         PR_NUMBER: ${{ github.event.pull_request.number }}
         EVENT_NAME: ${{ github.event_name }}
         GH_TOKEN: ${{ inputs.github-token }}
@@ -722,7 +730,6 @@ runs:
       env:
         GH_TOKEN: ${{ steps.fallow-token.outputs.token || inputs.github-token }}
         PR_NUMBER: ${{ github.event.pull_request.number }}
-        PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         GH_REPO: ${{ github.repository }}
         FALLOW_COMMAND: ${{ steps.analyze.outputs.command }}
         CHANGED_SINCE: ${{ steps.analyze.outputs.changed_since }}
@@ -735,15 +742,55 @@ runs:
         FALLOW_PR_COMMENT_LAYOUT: ${{ inputs.comment-layout }}
         FALLOW_DIFF_FILTER: ${{ inputs.diff-filter }}
         FALLOW_ARTIFACTS_DIR: ${{ inputs.artifacts-dir }}
-        # The inline annotations step shows the same findings, so the check
-        # run leaves out its own copy when that step runs.
-        FALLOW_WORKFLOW_ANNOTATIONS: ${{ inputs.annotations == 'true' && inputs.review-comments != 'true' && inputs.command != 'fix' && inputs.command != 'security' }}
         # FALLOW_DIFF_FILE and the FALLOW_MUTATION_* result paths come from
         # the scope and mutation steps through $GITHUB_ENV. Declaring them
         # here would override that value.
         FALLOW_API_RETRIES: ${{ inputs.api-retries }}
         FALLOW_API_RETRY_DELAY: ${{ inputs.api-retry-delay }}
       run: bash "${GITHUB_ACTION_PATH}/action/scripts/comment.sh"
+
+    - name: Post check run
+      id: check-run
+      if: >-
+        always() &&
+        inputs.check-run != 'false' &&
+        inputs.command != 'fix' &&
+        inputs.command != 'security' &&
+        steps.analyze.outputs.issues != '' &&
+        steps.analyze.outputs.results != '' &&
+        (inputs.check-run == 'true' ||
+          (inputs.check-run == 'auto' &&
+            inputs.comment == 'true' &&
+            github.event_name == 'pull_request'))
+      shell: bash
+      env:
+        GH_TOKEN: ${{ steps.fallow-token.outputs.token || inputs.github-token }}
+        EVENT_NAME: ${{ github.event_name }}
+        PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        MERGE_GROUP_HEAD_SHA: ${{ github.event.merge_group.head_sha }}
+        GH_REPO: ${{ github.repository }}
+        INPUT_CHECK_RUN: ${{ inputs.check-run }}
+        FALLOW_COMMAND: ${{ steps.analyze.outputs.command }}
+        CHANGED_SINCE: ${{ steps.analyze.outputs.changed_since }}
+        INPUT_ROOT: ${{ inputs.root }}
+        INPUT_CONFIG: ${{ inputs.config }}
+        INPUT_WORKSPACE: ${{ inputs.workspace }}
+        FALLOW_RESULTS_FILE: ${{ steps.analyze.outputs.results }}
+        FALLOW_COMMENT_ID: ${{ inputs.comment-id }}
+        FALLOW_SUMMARY_SCOPE: ${{ inputs.summary-scope }}
+        FALLOW_PR_COMMENT_LAYOUT: ${{ inputs.comment-layout }}
+        FALLOW_DIFF_FILTER: ${{ inputs.diff-filter }}
+        FALLOW_ARTIFACTS_DIR: ${{ inputs.artifacts-dir }}
+        FALLOW_PRE_RENDERED_DECISION: ${{ steps.comment.outputs.decision_file }}
+        # The inline annotations step marks each finding on the diff when it
+        # runs, so the check run leaves out its own copy under the same rule.
+        FALLOW_WORKFLOW_ANNOTATIONS: ${{ inputs.annotations == 'true' && inputs.review-comments != 'true' && inputs.command != 'fix' && inputs.command != 'security' && steps.analyze.outputs.issues != '' && (steps.analyze.outputs.issues != '0' || steps.mutation.outputs.report_rendered == 'true') }}
+        # FALLOW_DIFF_FILE and the FALLOW_MUTATION_* result paths come from
+        # the scope and mutation steps through $GITHUB_ENV. Declaring them
+        # here would override that value.
+        FALLOW_API_RETRIES: ${{ inputs.api-retries }}
+        FALLOW_API_RETRY_DELAY: ${{ inputs.api-retry-delay }}
+      run: bash "${GITHUB_ACTION_PATH}/action/scripts/check-run.sh"
 
     - name: Emit inline annotations
       if: >-
@@ -764,7 +811,7 @@ runs:
         FALLOW_RESULTS_FILE: ${{ steps.analyze.outputs.results }}
         FALLOW_SCOPED_RESULTS_FILE: ${{ inputs.artifacts-dir }}/fallow-results-scoped.json
         FALLOW_CHANGED_FILES_FILE: ${{ inputs.artifacts-dir }}/fallow-changed-files.json
-        FALLOW_PR_DECISION_FILE: ${{ inputs.artifacts-dir }}/fallow-pr-decision.json
+        FALLOW_PR_DECISION_FILE: ${{ steps.check-run.outputs.decision_file || steps.comment.outputs.decision_file }}
       run: bash "${GITHUB_ACTION_PATH}/action/scripts/annotate.sh"
 
     - name: Job summary

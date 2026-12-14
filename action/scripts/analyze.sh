@@ -293,19 +293,12 @@ validate_action_scalars() {
   local diff_file="${FALLOW_DIFF_FILE:-}"
   local baseline="${INPUT_BASELINE:-}"
 
-  if [ -z "$changed_since" ] && [ "${INPUT_AUTO_CHANGED_SINCE:-}" = "true" ] && \
-     { [ "${EVENT_NAME:-}" = "pull_request" ] || [ "${EVENT_NAME:-}" = "pull_request_target" ]; }; then
-    changed_since="${PR_BASE_SHA:-}"
+  resolve_auto_changed_since
+  if [ -z "$changed_since" ] && [ -n "$RESOLVED_AUTO_CHANGED_SINCE" ]; then
+    changed_since="$RESOLVED_AUTO_CHANGED_SINCE"
   fi
 
-  if [[ "$changed_since" = -* ]]; then
-    printf '%s\n' "::error::changed-since must not begin with '-'"
-    exit 2
-  fi
-  if contains_ascii_control "$changed_since"; then
-    printf '%s\n' "::error::changed-since must not contain ASCII control characters"
-    exit 2
-  fi
+  validate_changed_since_value "$changed_since" || exit 2
   if contains_ascii_control "$diff_file"; then
     printf '%s\n' "::error::diff-file must not contain ASCII control characters"
     exit 2
@@ -587,6 +580,9 @@ if [ -z "${FALLOW_SCOPE_CHANGED_SINCE+set}" ]; then
   fallow_scope_main
 fi
 INPUT_CHANGED_SINCE="${FALLOW_SCOPE_CHANGED_SINCE:-}"
+# FALLOW_SCOPE_CHANGED_SINCE comes from $GITHUB_ENV, which the mutation step
+# can reach, so validate it again before passing it to git or fallow.
+validate_changed_since_value "$INPUT_CHANGED_SINCE" || exit 2
 HAS_NATIVE_REPORT="${HAS_NATIVE_REPORT:-false}"
 
 # The step env sets FALLOW_DIFF_FILE from the diff-file input, which hides the
