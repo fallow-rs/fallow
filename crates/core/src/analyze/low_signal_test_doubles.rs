@@ -76,15 +76,39 @@ impl DoubleFactoryFinder {
     }
 }
 
+fn is_factory_double_expr(
+    expr: &Expression<'_>,
+    local_doubles: &FxHashSet<&str>,
+    no_factories: &FxHashSet<String>,
+) -> bool {
+    match expr.get_inner_expression() {
+        Expression::Identifier(id) => local_doubles.contains(id.name.as_str()),
+        Expression::ConditionalExpression(cond) => {
+            is_factory_double_expr(&cond.consequent, local_doubles, no_factories)
+                && is_factory_double_expr(&cond.alternate, local_doubles, no_factories)
+        }
+        Expression::LogicalExpression(logic)
+            if matches!(
+                logic.operator,
+                LogicalOperator::Coalesce | LogicalOperator::Or
+            ) =>
+        {
+            is_factory_double_expr(&logic.right, local_doubles, no_factories)
+        }
+        inner => is_function_double(inner, no_factories),
+    }
+}
+
 fn returns_double(body: CallbackBody<'_, '_>) -> bool {
     let no_factories = FxHashSet::default();
+    let empty_locals = FxHashSet::default();
     let statements = match body {
         CallbackBody::Arrow(arrow) => match arrow.as_function_body() {
             Some(block) => &block.statements,
             None => {
-                return arrow
-                    .as_expression()
-                    .is_some_and(|expr| is_function_double(expr, &no_factories));
+                return arrow.as_expression().is_some_and(|expr| {
+                    is_factory_double_expr(expr, &empty_locals, &no_factories)
+                });
             }
         },
         CallbackBody::Function(function) => &function.statements,
@@ -95,10 +119,9 @@ fn returns_double(body: CallbackBody<'_, '_>) -> bool {
             Statement::VariableDeclaration(decl) => {
                 for declarator in &decl.declarations {
                     if let BindingPattern::BindingIdentifier(id) = &declarator.id
-                        && declarator
-                            .init
-                            .as_ref()
-                            .is_some_and(|init| is_function_double(init, &no_factories))
+                        && declarator.init.as_ref().is_some_and(|init| {
+                            is_factory_double_expr(init, &local_doubles, &no_factories)
+                        })
                     {
                         local_doubles.insert(id.name.as_str());
                     }
@@ -108,11 +131,7 @@ fn returns_double(body: CallbackBody<'_, '_>) -> bool {
                 let Some(argument) = &ret.argument else {
                     continue;
                 };
-                let returns_local = matches!(
-                    argument.get_inner_expression(),
-                    Expression::Identifier(id) if local_doubles.contains(id.name.as_str())
-                );
-                if returns_local || is_function_double(argument, &no_factories) {
+                if is_factory_double_expr(argument, &local_doubles, &no_factories) {
                     return true;
                 }
             }
