@@ -84,7 +84,7 @@ fn test_edges(pairs: &[(u32, u32)]) -> Vec<Edge> {
         .map(|&(source, target)| Edge {
             source: FileId(source),
             target: FileId(target),
-            symbols: Vec::new(),
+            symbol_end: 0,
         })
         .collect()
 }

@@ -27,7 +27,7 @@ use crate::resolve::ResolvedModule;
 use fallow_types::discover::FileId;
 
 use super::types::{ReferencePathInterner, RoutedReferenceKey};
-use super::{Edge, ModuleGraph};
+use super::{EdgeTable, ModuleGraph};
 
 use propagate::{
     EffectiveDeclarationRouteCache, ImportBindingUsageIndex, NamedPropagationScratch,
@@ -556,7 +556,7 @@ struct ReExportFixpointInput<'a> {
 #[cfg(test)]
 struct LegacyReExportFullScan<'a> {
     modules: &'a mut [super::types::ModuleNode],
-    edges: &'a [Edge],
+    edges: &'a EdgeTable,
     re_export_info: &'a [ReExportTuple],
     open_star_barrels: &'a FxHashSet<FileId>,
     edges_by_target: &'a FxHashMap<FileId, Vec<usize>>,
@@ -681,7 +681,7 @@ impl ModuleGraph {
         let total = self.modules.len();
         let mut asset_loaded = FixedBitSet::with_capacity(total);
         let mut run_loaded = FixedBitSet::with_capacity(total);
-        for edge in &self.edges {
+        for edge in self.edges.iter() {
             let target = edge.target.0 as usize;
             if target >= total {
                 continue;
@@ -925,7 +925,7 @@ impl ModuleGraph {
     /// Index every edge by its target file for fast star-propagation lookups.
     fn build_edges_by_target(&self) -> FxHashMap<FileId, Vec<usize>> {
         let mut edges_by_target: FxHashMap<FileId, Vec<usize>> = FxHashMap::default();
-        for (idx, edge) in self.edges.iter().enumerate() {
+        for (idx, edge) in self.edges.headers.iter().enumerate() {
             edges_by_target.entry(edge.target).or_default().push(idx);
         }
         edges_by_target
@@ -1034,8 +1034,8 @@ impl ModuleGraph {
             .sum::<usize>();
         let named_inputs = self
             .edges
+            .edge_symbols
             .iter()
-            .flat_map(|edge| &edge.symbols)
             .filter(|symbol| {
                 matches!(
                     &symbol.imported_name,
@@ -1073,7 +1073,7 @@ impl ModuleGraph {
     /// Propagate references for one re-export edge, dispatching star vs named.
     fn propagate_re_export_entry(
         modules: &mut [super::types::ModuleNode],
-        edges: &[Edge],
+        edges: &EdgeTable,
         entry: &ReExportTuple,
         context: &mut ReExportContext<'_>,
     ) -> bool {

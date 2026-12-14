@@ -120,8 +120,9 @@ impl ModuleGraph {
     /// and that runs target code in a test.
     fn maskable_edge_start(&self, importer: FileId, collaborator: FileId) -> Option<u32> {
         let node = self.modules.get(importer.0 as usize)?;
-        let edge = self.edges[node.edge_range.clone()]
-            .iter()
+        let edge = self
+            .edges
+            .range(node.edge_range.clone())
             .find(|edge| edge.target == collaborator)?;
         let esm_only = edge
             .symbols

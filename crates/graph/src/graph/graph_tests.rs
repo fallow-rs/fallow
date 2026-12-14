@@ -755,6 +755,23 @@ fn graph_postcard_round_trip_is_lossless() {
 }
 
 #[test]
+fn graph_decode_rejects_invalid_symbol_offsets_before_namespace_reconstruction() {
+    for ends in [vec![u32::MAX], vec![0], vec![2, 1], vec![1, 1], vec![]] {
+        let mut graph = build_simple_graph();
+        graph.edges.headers = ends
+            .into_iter()
+            .map(|symbol_end| Edge {
+                source: FileId(0),
+                target: FileId(1),
+                symbol_end,
+            })
+            .collect();
+        let bytes = postcard::to_allocvec(&graph).expect("encode invalid graph");
+        assert!(postcard::from_bytes::<ModuleGraph>(&bytes).is_err());
+    }
+}
+
+#[test]
 fn graph_cjs_exports_tracked() {
     let files = vec![DiscoveredFile {
         id: FileId(0),

@@ -48,7 +48,7 @@ impl ModuleGraph {
             return None;
         }
         let module = &self.modules[idx];
-        for edge in &self.edges[module.edge_range.clone()] {
+        for edge in self.edges.range(module.edge_range.clone()) {
             if edge.target == target {
                 let symbol = edge
                     .symbols

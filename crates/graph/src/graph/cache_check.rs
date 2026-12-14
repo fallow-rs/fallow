@@ -75,6 +75,7 @@ impl ModuleGraph {
             && self.external_files.keys().all(in_range)
             && self
                 .edges
+                .headers
                 .iter()
                 .all(|edge| in_range(&edge.source) && in_range(&edge.target))
             && self.reverse_deps.is_valid(module_count, self.edges.len())

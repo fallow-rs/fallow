@@ -134,7 +134,7 @@ impl ModuleGraph {
             let start = all_succs.len();
             seen_set.clear();
             let mut elision = ImporterElision::new(&module.path);
-            for edge in &self.edges[module.edge_range.clone()] {
+            for edge in self.edges.range(module.edge_range.clone()) {
                 let mut is_runtime = |s: &ImportedSymbol| {
                     !s.is_type_only
                         && s.loads_target()

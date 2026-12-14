@@ -16,7 +16,7 @@ use super::import_elision::{BindingUse, BindingUses};
 use super::narrowing::{AttachContext, ReferenceDedup, attach_symbol_reference};
 use super::types::{ExportSymbol, ReExportEdge};
 use super::types::{ModuleNode, ReferencePathInterner};
-use super::{EagerPackageImport, Edge, ImportedSymbol, ModuleGraph};
+use super::{EagerPackageImport, EdgeTable, ImportedSymbol, ModuleGraph};
 
 impl ModuleGraph {
     /// Build the effective export index and mark the entry points that
@@ -197,7 +197,7 @@ fn record_package_usage(
     }
 }
 
-/// Process a single resolved import (static or dynamic), adding it to the edge map.
+/// Record a static import for an edge test.
 ///
 /// Internal module imports create an `ImportedSymbol` entry grouped by target.
 /// Namespace imports are also recorded in the namespace-imported bitset.
@@ -206,7 +206,7 @@ fn record_package_usage(
 fn collect_import_edge(
     import: &ResolvedImport,
     file_id: FileId,
-    edges_by_target: &mut FxHashMap<FileId, Vec<ImportedSymbol>>,
+    pending: &mut Vec<(FileId, ImportedSymbol)>,
     acc: &mut EdgeAccumulator<'_>,
 ) {
     collect_import_edge_with_kind(
@@ -214,7 +214,7 @@ fn collect_import_edge(
         file_id,
         ImportLoadKind::Static,
         &BindingUses::unknown(&FxHashSet::default()),
-        edges_by_target,
+        pending,
         acc,
     );
 }
@@ -228,7 +228,7 @@ fn collect_import_edge_with_kind(
     file_id: FileId,
     load_kind: ImportLoadKind,
     uses: &BindingUses<'_>,
-    edges_by_target: &mut FxHashMap<FileId, Vec<ImportedSymbol>>,
+    pending: &mut Vec<(FileId, ImportedSymbol)>,
     acc: &mut EdgeAccumulator<'_>,
 ) {
     let loader = LoaderEdge::new(
@@ -264,10 +264,9 @@ fn collect_import_edge_with_kind(
             record_namespace_import(target_id, &mut acc.namespace_imported, acc.total_capacity);
         }
         let binding_use = uses.of_binding(&local_name);
-        edges_by_target
-            .entry(target_id)
-            .or_default()
-            .push(ImportedSymbol {
+        pending.push((
+            target_id,
+            ImportedSymbol {
                 imported_name,
                 local_name,
                 import_span: import.info.span,
@@ -280,7 +279,8 @@ fn collect_import_edge_with_kind(
                 },
                 load_kind: loader.load_kind,
                 binding_use,
-            });
+            },
+        ));
     }
 }
 
@@ -366,16 +366,13 @@ fn pattern_load_kind(
         .unwrap_or(ImportLoadKind::DynamicPattern)
 }
 
-/// Collect edges from a resolved module's static imports, re-exports, dynamic imports,
-/// and dynamic import patterns into a grouped edge map.
-///
-/// Returns the grouped edges sorted by target `FileId` for deterministic ordering.
-fn collect_edges_for_module(
+/// Collect one module in import order. The caller reuses the buffer for the next module.
+fn collect_module_symbols(
     resolved: &ResolvedModule,
     file_id: FileId,
     acc: &mut EdgeAccumulator<'_>,
-) -> Vec<(FileId, Vec<ImportedSymbol>)> {
-    let mut edges_by_target: FxHashMap<FileId, Vec<ImportedSymbol>> = FxHashMap::default();
+    pending: &mut Vec<(FileId, ImportedSymbol)>,
+) {
     let load_kind_overrides = import_load_kind_overrides(resolved);
     let reads = &BindingUses::of(resolved);
 
@@ -384,7 +381,7 @@ fn collect_edges_for_module(
             .get(&import.info.span.start)
             .copied()
             .unwrap_or(ImportLoadKind::Static);
-        collect_import_edge_with_kind(import, file_id, load_kind, reads, &mut edges_by_target, acc);
+        collect_import_edge_with_kind(import, file_id, load_kind, reads, pending, acc);
     }
 
     for re_export in &resolved.re_exports {
@@ -414,10 +411,9 @@ fn collect_edges_for_module(
             } else {
                 ImportedName::SideEffect
             };
-            edges_by_target
-                .entry(target_id)
-                .or_default()
-                .push(ImportedSymbol {
+            pending.push((
+                target_id,
+                ImportedSymbol {
                     imported_name,
                     local_name: String::new(),
                     import_span: oxc_span::Span::new(0, 0),
@@ -426,7 +422,8 @@ fn collect_edges_for_module(
                     mechanism: ModuleLoadMechanism::EsModule,
                     load_kind: loader.load_kind,
                     binding_use: BindingUse::Value,
-                });
+                },
+            ));
         }
     }
 
@@ -435,65 +432,70 @@ fn collect_edges_for_module(
             .get(&import.info.span.start)
             .copied()
             .unwrap_or(ImportLoadKind::Dynamic);
-        collect_import_edge_with_kind(import, file_id, load_kind, reads, &mut edges_by_target, acc);
+        collect_import_edge_with_kind(import, file_id, load_kind, reads, pending, acc);
     }
 
-    // Patterns from `import()`, `import.meta.glob`, and `require.context` each
-    // resolve to a set of target files. A single importer can hold many patterns
-    // whose match sets overlap heavily, so duplicate matches would otherwise add
-    // redundant namespace symbols and references. Deduplicate by target and load
-    // mechanism: matches with the same mechanism carry no additional information,
-    // while ESM and CommonJS matches must remain distinct for mock-aware coverage.
-    // The set is per-file, so different importers still create their own edges.
-    //
-    // The load kind is part of the key too: an eager `import.meta.glob` and a
-    // lazy template `import()` that match the same file must both stay, so the
-    // eager match keeps the target on the startup path. The imported name is
-    // part of the key because a raw glob and a module glob of the same file
-    // credit different exports.
-    let mut credited_pattern_targets: FxHashSet<(
+    for (target_id, mechanism, load_kind, imported_name) in
+        pattern_targets(resolved, &load_kind_overrides)
+    {
+        if matches!(imported_name, ImportedName::Namespace) {
+            record_namespace_import(target_id, &mut acc.namespace_imported, acc.total_capacity);
+        }
+        pending.push((
+            target_id,
+            ImportedSymbol {
+                imported_name: imported_name.clone(),
+                local_name: String::new(),
+                import_span: oxc_span::Span::new(0, 0),
+                is_type_only: false,
+                is_type_only_star: false,
+                mechanism,
+                load_kind,
+                binding_use: BindingUse::Value,
+            },
+        ));
+    }
+}
+
+/// Overlapping globs share a symbol only when the target, mechanism, load kind and name match.
+fn pattern_targets<'a>(
+    resolved: &'a ResolvedModule,
+    overrides: &'a FxHashMap<u32, ImportLoadKind>,
+) -> impl Iterator<
+    Item = (
         FileId,
         ModuleLoadMechanism,
         ImportLoadKind,
-        &ImportedName,
-    )> = FxHashSet::default();
-    for (pattern, matched_ids) in &resolved.resolved_dynamic_patterns {
-        let load_kind = pattern_load_kind(pattern, &load_kind_overrides);
-        for target_id in matched_ids {
-            if !credited_pattern_targets.insert((
-                *target_id,
-                pattern.mechanism,
-                load_kind,
-                &pattern.imported_name,
-            )) {
-                continue;
-            }
-            if matches!(pattern.imported_name, ImportedName::Namespace) {
-                record_namespace_import(
-                    *target_id,
-                    &mut acc.namespace_imported,
-                    acc.total_capacity,
-                );
-            }
-            edges_by_target
-                .entry(*target_id)
-                .or_default()
-                .push(ImportedSymbol {
-                    imported_name: pattern.imported_name.clone(),
-                    local_name: String::new(),
-                    import_span: oxc_span::Span::new(0, 0),
-                    is_type_only: false,
-                    is_type_only_star: false,
-                    mechanism: pattern.mechanism,
-                    load_kind,
-                    binding_use: BindingUse::Value,
-                });
-        }
-    }
+        &'a ImportedName,
+    ),
+> {
+    let mut seen = FxHashSet::default();
+    resolved
+        .resolved_dynamic_patterns
+        .iter()
+        .flat_map(move |(pattern, targets)| {
+            let kind = pattern_load_kind(pattern, overrides);
+            targets
+                .iter()
+                .map(move |&id| (id, pattern.mechanism, kind, &pattern.imported_name))
+        })
+        .filter(move |key| seen.insert(*key))
+}
 
-    let mut sorted: Vec<_> = edges_by_target.into_iter().collect();
-    sorted.sort_by_key(|(target_id, _)| target_id.0);
-    sorted
+/// Count only internal imports. A sum of raw glob matches can far exceed the number of symbols.
+fn symbol_count(module: &ResolvedModule) -> usize {
+    let direct = module
+        .resolved_imports
+        .iter()
+        .chain(&module.resolved_dynamic_imports)
+        .map(|import| &import.target)
+        .chain(module.re_exports.iter().map(|export| &export.target))
+        .filter(|target| target.internal_file_id().is_some())
+        .count();
+    if module.resolved_dynamic_patterns.is_empty() {
+        return direct;
+    }
+    direct + pattern_targets(module, &import_load_kind_overrides(module)).count()
 }
 
 /// Build a `ModuleNode` for a file, including exports, re-export edges, and metadata.
@@ -703,7 +705,12 @@ impl ModuleGraph {
         let test_entry_point_ids = input.test_entry_point_ids;
         let module_count = input.module_count;
         let total_capacity = input.total_capacity;
-        let mut all_edges = Vec::new();
+        let symbol_count = module_by_id
+            .values()
+            .map(|module| symbol_count(module))
+            .fold(0_usize, usize::saturating_add);
+        let mut all_edges = EdgeTable::with_capacity(symbol_count);
+        let mut pending = Vec::new();
         let mut modules = Vec::with_capacity(module_count);
         let mut namespace_features = NamespaceFeatures::default();
         let mut acc = EdgeAccumulator {
@@ -721,15 +728,8 @@ impl ModuleGraph {
             let edge_start = all_edges.len();
 
             if let Some(resolved) = module_by_id.get(&file.id) {
-                let sorted_edges = collect_edges_for_module(resolved, file.id, &mut acc);
-
-                for (target_id, symbols) in sorted_edges {
-                    all_edges.push(Edge {
-                        source: file.id,
-                        target: target_id,
-                        symbols,
-                    });
-                }
+                collect_module_symbols(resolved, file.id, &mut acc, &mut pending);
+                all_edges.append_module(file.id, &mut pending);
             }
 
             let edge_end = all_edges.len();
@@ -749,7 +749,10 @@ impl ModuleGraph {
         (
             Self {
                 modules,
-                reverse_deps: super::reverse_deps::ReverseDeps::build(total_capacity, &all_edges),
+                reverse_deps: super::reverse_deps::ReverseDeps::build(
+                    total_capacity,
+                    &all_edges.headers,
+                ),
                 edges: all_edges,
                 package_usage: acc.package_usage,
                 type_only_package_usage: acc.type_only_package_usage,
@@ -797,15 +800,14 @@ impl ModuleGraph {
         let mut dedup = ReferenceDedup::default();
         let mut export_indices: FxHashMap<usize, ExportNameIndex> = FxHashMap::default();
         let mut whole_module_targets = super::re_exports::WholeModuleObservations::default();
-        for edge_idx in 0..self.edges.len() {
-            let source_id = self.edges[edge_idx].source;
-            let target_id = self.edges[edge_idx].target;
+        for edge in self.edges.iter() {
+            let source_id = edge.source;
+            let target_id = edge.target;
             let target_idx = target_id.0 as usize;
             if target_idx >= self.modules.len() {
                 continue;
             }
-            for sym_idx in 0..self.edges[edge_idx].symbols.len() {
-                let sym = &self.edges[edge_idx].symbols[sym_idx];
+            for sym in edge.symbols {
                 if matches!(sym.imported_name, ImportedName::SideEffect) {
                     // Preserve the direct path interned by `attach_symbol_reference`.
                     // Side-effect imports affect reachability but never reference an
@@ -1289,7 +1291,7 @@ mod tests {
     #[test]
     fn collect_import_edge_named_internal() {
         let mut acc = make_acc(4);
-        let mut edges: FxHashMap<FileId, Vec<ImportedSymbol>> = FxHashMap::default();
+        let mut edges = Vec::new();
         let import = make_import(
             ImportedName::Named("foo".to_string()),
             ResolveResult::InternalModule(FileId(2)),
@@ -1297,22 +1299,19 @@ mod tests {
         collect_import_edge(&import, FileId(0), &mut edges, &mut acc);
 
         assert_eq!(edges.len(), 1);
-        assert_eq!(edges[&FileId(2)].len(), 1);
+        assert_eq!(edges[0].0, FileId(2));
         assert!(matches!(
-            edges[&FileId(2)][0].imported_name,
+            edges[0].1.imported_name,
             ImportedName::Named(ref n) if n == "foo"
         ));
         assert!(!acc.namespace_imported.contains(2));
-        assert_eq!(
-            edges[&FileId(2)][0].mechanism,
-            ModuleLoadMechanism::EsModule
-        );
+        assert_eq!(edges[0].1.mechanism, ModuleLoadMechanism::EsModule);
     }
 
     #[test]
     fn collect_import_edge_retains_commonjs_mechanism() {
         let mut acc = make_acc(4);
-        let mut edges: FxHashMap<FileId, Vec<ImportedSymbol>> = FxHashMap::default();
+        let mut edges = Vec::new();
         let import = make_import(
             ImportedName::Namespace,
             ResolveResult::CommonJsInternalModule(FileId(2)),
@@ -1320,33 +1319,28 @@ mod tests {
 
         collect_import_edge(&import, FileId(0), &mut edges, &mut acc);
 
-        assert_eq!(
-            edges[&FileId(2)][0].mechanism,
-            ModuleLoadMechanism::CommonJsRequire
-        );
+        assert_eq!(edges[0].1.mechanism, ModuleLoadMechanism::CommonJsRequire);
     }
 
     #[test]
     fn collect_import_edge_default_internal() {
         let mut acc = make_acc(4);
-        let mut edges: FxHashMap<FileId, Vec<ImportedSymbol>> = FxHashMap::default();
+        let mut edges = Vec::new();
         let import = make_import(
             ImportedName::Default,
             ResolveResult::InternalModule(FileId(1)),
         );
         collect_import_edge(&import, FileId(0), &mut edges, &mut acc);
 
-        assert_eq!(edges[&FileId(1)].len(), 1);
-        assert!(matches!(
-            edges[&FileId(1)][0].imported_name,
-            ImportedName::Default
-        ));
+        assert_eq!(edges.len(), 1);
+        assert_eq!(edges[0].0, FileId(1));
+        assert!(matches!(edges[0].1.imported_name, ImportedName::Default));
     }
 
     #[test]
     fn collect_import_edge_namespace_sets_bitset() {
         let mut acc = make_acc(4);
-        let mut edges: FxHashMap<FileId, Vec<ImportedSymbol>> = FxHashMap::default();
+        let mut edges = Vec::new();
         let import = make_import(
             ImportedName::Namespace,
             ResolveResult::InternalModule(FileId(3)),
@@ -1354,31 +1348,30 @@ mod tests {
         collect_import_edge(&import, FileId(0), &mut edges, &mut acc);
 
         assert!(acc.namespace_imported.contains(3));
-        assert_eq!(edges[&FileId(3)].len(), 1);
+        assert_eq!(edges.len(), 1);
+        assert_eq!(edges[0].0, FileId(3));
     }
 
     #[test]
     fn collect_import_edge_side_effect_internal() {
         let mut acc = make_acc(4);
-        let mut edges: FxHashMap<FileId, Vec<ImportedSymbol>> = FxHashMap::default();
+        let mut edges = Vec::new();
         let import = make_import(
             ImportedName::SideEffect,
             ResolveResult::InternalModule(FileId(1)),
         );
         collect_import_edge(&import, FileId(0), &mut edges, &mut acc);
 
-        assert_eq!(edges[&FileId(1)].len(), 1);
-        assert!(matches!(
-            edges[&FileId(1)][0].imported_name,
-            ImportedName::SideEffect
-        ));
+        assert_eq!(edges.len(), 1);
+        assert_eq!(edges[0].0, FileId(1));
+        assert!(matches!(edges[0].1.imported_name, ImportedName::SideEffect));
         assert!(!acc.namespace_imported.contains(1));
     }
 
     #[test]
     fn collect_import_edge_npm_package() {
         let mut acc = make_acc(4);
-        let mut edges: FxHashMap<FileId, Vec<ImportedSymbol>> = FxHashMap::default();
+        let mut edges = Vec::new();
         let import = make_import(
             ImportedName::Named("merge".to_string()),
             ResolveResult::NpmPackage("lodash".to_string()),
@@ -1392,7 +1385,7 @@ mod tests {
     #[test]
     fn collect_import_edge_npm_type_only() {
         let mut acc = make_acc(4);
-        let mut edges: FxHashMap<FileId, Vec<ImportedSymbol>> = FxHashMap::default();
+        let mut edges = Vec::new();
         let import = ResolvedImport {
             info: fallow_types::extract::ImportInfo {
                 source: "react".to_string(),
@@ -1416,7 +1409,7 @@ mod tests {
     #[test]
     fn collect_import_edge_external_file_ignored() {
         let mut acc = make_acc(4);
-        let mut edges: FxHashMap<FileId, Vec<ImportedSymbol>> = FxHashMap::default();
+        let mut edges = Vec::new();
         let import = make_import(
             ImportedName::Named("x".to_string()),
             ResolveResult::ExternalFile(std::path::PathBuf::from("/node_modules/foo/index.js")),
@@ -1430,7 +1423,7 @@ mod tests {
     #[test]
     fn an_import_of_a_file_without_a_node_records_its_path() {
         let mut acc = make_acc(4);
-        let mut edges: FxHashMap<FileId, Vec<ImportedSymbol>> = FxHashMap::default();
+        let mut edges = Vec::new();
         let data = std::env::temp_dir().join("project/src/data.json");
         for target in [
             data.clone(),
@@ -1450,7 +1443,7 @@ mod tests {
     #[test]
     fn collect_import_edge_unresolvable_ignored() {
         let mut acc = make_acc(4);
-        let mut edges: FxHashMap<FileId, Vec<ImportedSymbol>> = FxHashMap::default();
+        let mut edges = Vec::new();
         let import = make_import(
             ImportedName::Named("x".to_string()),
             ResolveResult::Unresolvable("./missing".to_string()),
@@ -1460,12 +1453,25 @@ mod tests {
         assert!(edges.is_empty());
     }
 
+    fn collect_edges_for_module(
+        resolved: &ResolvedModule,
+        file_id: FileId,
+        acc: &mut EdgeAccumulator<'_>,
+    ) -> EdgeTable {
+        let mut edges = EdgeTable::with_capacity(symbol_count(resolved));
+        let mut pending = Vec::new();
+        collect_module_symbols(resolved, file_id, acc, &mut pending);
+        edges.append_module(file_id, &mut pending);
+        assert_eq!(edges.edge_symbols.len(), symbol_count(resolved));
+        edges
+    }
+
     #[test]
     fn collect_edges_sorted_by_target_id() {
         let resolved = ResolvedModule {
             file_id: FileId(0),
             path: std::path::PathBuf::from("/project/entry.ts"),
-            resolved_imports: [("c", 0, 3), ("a", 10, 1)]
+            resolved_imports: [("c", 0, 3), ("a", 10, 1), ("b", 20, 3), ("c", 30, 3)]
                 .into_iter()
                 .map(|(name, start, target)| ResolvedImport {
                     info: fallow_types::extract::ImportInfo {
@@ -1488,8 +1494,16 @@ mod tests {
         let sorted = collect_edges_for_module(&resolved, FileId(0), &mut acc);
 
         assert_eq!(sorted.len(), 2);
-        assert_eq!(sorted[0].0, FileId(1));
-        assert_eq!(sorted[1].0, FileId(3));
+        assert_eq!(sorted.at(0).target, FileId(1));
+        assert_eq!(sorted.at(1).target, FileId(3));
+        assert_eq!(sorted.at(0).symbols[0].local_name, "a");
+        let names: Vec<_> = sorted
+            .at(1)
+            .symbols
+            .iter()
+            .map(|symbol| symbol.local_name.as_str())
+            .collect();
+        assert_eq!(names, ["c", "b", "c"]);
     }
 
     #[test]
@@ -1517,9 +1531,9 @@ mod tests {
         let sorted = collect_edges_for_module(&resolved, FileId(0), &mut acc);
 
         assert_eq!(sorted.len(), 1);
-        assert_eq!(sorted[0].0, FileId(1));
+        assert_eq!(sorted.at(0).target, FileId(1));
         assert!(matches!(
-            sorted[0].1[0].imported_name,
+            sorted.at(0).symbols[0].imported_name,
             ImportedName::SideEffect
         ));
     }
@@ -1548,7 +1562,10 @@ mod tests {
         let mut acc = make_acc(4);
         let sorted = collect_edges_for_module(&resolved, FileId(0), &mut acc);
 
-        assert!(sorted.is_empty(), "npm re-exports should not create edges");
+        assert!(
+            sorted.headers.is_empty(),
+            "npm re-exports should not create edges"
+        );
         assert_eq!(acc.package_usage["react"], vec![FileId(0)]);
     }
 
@@ -1653,10 +1670,10 @@ mod tests {
         assert_eq!(sorted.len(), 2, "two distinct targets (FileId 1 and 2)");
         let target_one = sorted
             .iter()
-            .find(|(t, _)| *t == FileId(1))
+            .find(|edge| edge.target == FileId(1))
             .expect("target 1 present");
         assert_eq!(
-            target_one.1.len(),
+            target_one.symbols.len(),
             1,
             "FileId(1) credited once despite three matching patterns"
         );
@@ -1704,8 +1721,8 @@ mod tests {
             1,
             "importer B independently creates its own edge to target 2"
         );
-        assert_eq!(edges_a[0].0, FileId(2));
-        assert_eq!(edges_b[0].0, FileId(2));
+        assert_eq!(edges_a.at(0).target, FileId(2));
+        assert_eq!(edges_b.at(0).target, FileId(2));
     }
 
     #[test]
@@ -1733,10 +1750,15 @@ mod tests {
         let mut acc = make_acc(2);
 
         let edges = collect_edges_for_module(&resolved, FileId(0), &mut acc);
-        let mechanisms: FxHashSet<_> = edges[0].1.iter().map(|symbol| symbol.mechanism).collect();
+        let mechanisms: FxHashSet<_> = edges
+            .at(0)
+            .symbols
+            .iter()
+            .map(|symbol| symbol.mechanism)
+            .collect();
 
         assert_eq!(edges.len(), 1);
-        assert_eq!(edges[0].1.len(), 2);
+        assert_eq!(edges.at(0).symbols.len(), 2);
         assert_eq!(
             mechanisms,
             FxHashSet::from_iter([
@@ -1771,8 +1793,8 @@ mod tests {
         let edges = collect_edges_for_module(&resolved, FileId(0), &mut acc);
         let names: Vec<Vec<ImportedName>> = edges
             .iter()
-            .map(|(_, symbols)| {
-                symbols
+            .map(|edge| {
+                edge.symbols
                     .iter()
                     .map(|symbol| symbol.imported_name.clone())
                     .collect()

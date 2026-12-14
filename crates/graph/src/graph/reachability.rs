@@ -9,7 +9,7 @@ use crate::resolve::ResolvedReplacedModuleTarget;
 use fallow_types::discover::FileId;
 use fallow_types::extract::ModuleLoadMechanism;
 
-use super::{Edge, ModuleGraph, TestReachabilityIndex};
+use super::{EdgeRef, ModuleGraph, TestReachabilityIndex};
 
 /// Upper bound on distinct replacement-mask profiles before profiled
 /// reachability falls back to the legacy coarse bitset pass.
@@ -271,7 +271,7 @@ impl ProfileWorklist {
             let Some(module) = graph.modules.get(file_index) else {
                 continue;
             };
-            for edge in &graph.edges[module.edge_range.clone()] {
+            for edge in graph.edges.range(module.edge_range.clone()) {
                 let target_idx = edge.target.0 as usize;
                 if target_idx >= self.all_reachable.len() || !edge.runs_target_code_in_tests() {
                     continue;
@@ -329,15 +329,15 @@ impl ModuleGraph {
         entry_points: &FxHashSet<FileId>,
         total_capacity: usize,
     ) -> FixedBitSet {
-        self.collect_reachable_along(entry_points, total_capacity, Edge::runs_target_code)
+        self.collect_reachable_along(entry_points, total_capacity, EdgeRef::runs_target_code)
     }
 
     /// BFS over the edges that `follows` accepts.
-    pub(super) fn collect_reachable_along(
-        &self,
+    pub(super) fn collect_reachable_along<'graph>(
+        &'graph self,
         entry_points: &FxHashSet<FileId>,
         total_capacity: usize,
-        follows: fn(&Edge) -> bool,
+        follows: fn(&EdgeRef<'graph>) -> bool,
     ) -> FixedBitSet {
         #[cfg(test)]
         tests::record_traversal();
@@ -357,11 +357,11 @@ impl ModuleGraph {
                 continue;
             }
             let module = &self.modules[file_id.0 as usize];
-            for edge in &self.edges[module.edge_range.clone()] {
+            for edge in self.edges.range(module.edge_range.clone()) {
                 // An asset reference keeps its target in use through
                 // `has_reachable_importer`, but the target never runs, so its
                 // own imports stay out of reach.
-                if !follows(edge) {
+                if !follows(&edge) {
                     continue;
                 }
                 let target_idx = edge.target.0 as usize;
@@ -397,7 +397,7 @@ impl ModuleGraph {
                 reachable: self.collect_reachable_along(
                     roots,
                     total_capacity,
-                    Edge::runs_target_code_in_tests,
+                    EdgeRef::runs_target_code_in_tests,
                 ),
                 capped,
             },

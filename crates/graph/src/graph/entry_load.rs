@@ -186,7 +186,7 @@ impl ModuleGraph {
         }
         while let Some(current) = stack.pop() {
             let range = self.modules[current.0 as usize].edge_range.clone();
-            for edge in &self.edges[range] {
+            for edge in self.edges.range(range) {
                 let idx = edge.target.0 as usize;
                 if idx < capacity
                     && !visited.contains(idx)
@@ -234,7 +234,7 @@ impl EagerSubgraph {
             let Some(module) = graph.modules.get(source.0 as usize) else {
                 continue;
             };
-            for edge in &graph.edges[module.edge_range.clone()] {
+            for edge in graph.edges.range(module.edge_range.clone()) {
                 let Some(&target_idx) = local.get(&edge.target) else {
                     continue;
                 };
