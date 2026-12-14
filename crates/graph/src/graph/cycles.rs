@@ -134,7 +134,7 @@ impl ModuleGraph {
             let start = all_succs.len();
             seen_set.clear();
             let mut elision = ImporterElision::new(&module.path);
-            for edge in self.edges.range(module.edge_range.clone()) {
+            for edge in self.edges.range(module.edge_range()) {
                 let mut is_runtime = |s: ImportedSymbolRef<'_>| {
                     !s.is_type_only
                         && s.loads_target()
@@ -906,10 +906,10 @@ mod tests {
                 let mut node = ModuleNode {
                     file_id: FileId(i as u32),
                     path: PathBuf::from(format!("/project/file{i}.ts")),
-                    edge_range: 0..0,
+                    edge_start: 0,
+                    edge_end: 0,
                     exports: vec![],
                     re_exports: vec![],
-                    statement_spans: Box::default(),
                     flags: ModuleNode::flags_from(i == 0, true, false),
                 };
                 node.set_reachable(true);

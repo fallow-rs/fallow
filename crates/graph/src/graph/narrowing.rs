@@ -8,7 +8,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::resolve::ResolvedModule;
 use fallow_types::discover::FileId;
-use fallow_types::extract::{ImportedName, SemanticFact, VisibilityTag};
+use fallow_types::extract::{ImportedName, SemanticFact};
 
 use super::namespace_escapes::{NamespaceEscape, NamespaceEscapeReason};
 use super::types::{
@@ -390,25 +390,22 @@ pub(super) fn create_synthetic_exports_for_star_re_exports_at_site(
             }
             continue;
         }
-        exports.push(ExportSymbol {
-            name: fallow_types::extract::ExportName::Named(member.clone()),
-            is_type_only: namespace == ExportNamespace::Type,
-            is_side_effect_used: false,
-            visibility: VisibilityTag::None,
-            expected_unused_reason: None,
-            span: oxc_span::Span::new(0, 0),
-            references: vec![SymbolReference {
+        let mut export = ExportSymbol::new(
+            fallow_types::extract::ExportName::Named(member.clone()),
+            namespace == ExportNamespace::Type,
+            oxc_span::Span::new(0, 0),
+        );
+        export.push_reference(
+            SymbolReference {
                 from_file: site.from_file,
                 kind: ReferenceKind::NamespaceImport,
                 namespace,
                 import_span: site.import_span,
                 decorator_metadata: None,
-            }],
-            reference_paths: site.path.map(|path| vec![Some(path)]).unwrap_or_default(),
-            members: Vec::new(),
-            deprecated: false,
-            deprecated_reason: None,
-        });
+            },
+            site.path,
+        );
+        exports.push(export);
     }
 }
 

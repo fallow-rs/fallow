@@ -122,7 +122,7 @@ impl ModuleGraph {
         let node = self.modules.get(importer.0 as usize)?;
         let edge = self
             .edges
-            .range(node.edge_range.clone())
+            .range(node.edge_range())
             .find(|edge| edge.target == collaborator)?;
         let esm_only = edge
             .symbols

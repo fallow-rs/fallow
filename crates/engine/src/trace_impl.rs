@@ -408,7 +408,7 @@ pub fn semantic_symbol_for_class_member(
         .iter()
         .filter_map(|export| {
             export
-                .members
+                .members()
                 .iter()
                 .find(|member| member.name == member_name)
                 .map(|member| (export, member))
@@ -483,7 +483,7 @@ pub fn semantic_symbol_for_exact_class_method(
         return Err(SemanticClassMethodResolutionError::AmbiguousSymbol);
     }
     let mut members = owner
-        .members
+        .members()
         .iter()
         .filter(|member| member.name == member_name);
     let member = members
@@ -535,7 +535,7 @@ pub fn trace_class_member(
         .iter()
         .filter_map(|export| {
             export
-                .members
+                .members()
                 .iter()
                 .find(|member| member.name == member_name)
                 .map(|member| (export, member.kind, member.is_protected))
@@ -2504,7 +2504,7 @@ mod tests {
                 Err(expected),
             );
         }
-        graph.modules_mut()[0].exports[0].members[2].kind = MemberKind::ClassProperty;
+        graph.modules_mut()[0].exports[0].members_mut()[2].kind = MemberKind::ClassProperty;
         assert_eq!(
             semantic_symbol_for_exact_class_method(
                 &graph,
@@ -2515,7 +2515,7 @@ mod tests {
             ),
             Err(SemanticClassMethodResolutionError::UnsupportedSyntax),
         );
-        graph.modules_mut()[0].exports[0].members[2].kind = MemberKind::ClassMethod;
+        graph.modules_mut()[0].exports[0].members_mut()[2].kind = MemberKind::ClassMethod;
         std::fs::remove_file(&graph.modules()[0].path).expect("remove fixture source");
         assert_eq!(
             semantic_symbol_for_exact_class_method(

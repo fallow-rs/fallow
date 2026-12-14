@@ -169,7 +169,7 @@ fn is_member_needed_in_production(
         || module
             .exports
             .iter()
-            .all(|export| export.members.is_empty())
+            .all(|export| export.members().is_empty())
     {
         return false;
     }

@@ -409,7 +409,7 @@ fn stale_expected_unused_suppression(
         col,
         origin: SuppressionOrigin::JsdocTag {
             export_name: export.name.to_string(),
-            reason: export.expected_unused_reason.clone(),
+            reason: export.expected_unused_reason().map(str::to_owned),
         },
         missing_reason: false,
         next_line_kinds: Vec::new(),
@@ -430,7 +430,7 @@ fn record_expected_unused_stale(
     stale_expected_unused: &mut Vec<StaleSuppression>,
 ) {
     if ctx.config.rules.require_suppression_reason != Severity::Off
-        && export.expected_unused_reason.is_none()
+        && export.expected_unused_reason().is_none()
     {
         let (line, col) =
             byte_offset_to_line_col(ctx.line_offsets_by_file, module.file_id, export.span.start);
@@ -899,7 +899,7 @@ fn build_unused_export(
         span_start: export.span.start,
         is_re_export,
         deprecated: export.deprecated,
-        deprecated_reason: export.deprecated_reason.as_deref().map(str::to_owned),
+        deprecated_reason: export.deprecated_reason().map(str::to_owned),
     }
 }
 

@@ -5,7 +5,41 @@ use fallow_types::discover::FileId;
 use super::ModuleGraph;
 use super::types::ReferencePathNode;
 
+// Serde derives the wire format on ModuleGraph. The decoder checks offsets
+// and provenance before a caller can index the graph. File identity belongs
+// to the reuse check because a new file order can still reuse resolver data.
+impl serde::Serialize for ModuleGraph {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        Self::serialize(self, serializer)
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for ModuleGraph {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let graph = Self::deserialize(deserializer)?;
+        if !graph.has_valid_module_storage() {
+            return Err(serde::de::Error::custom("invalid module graph"));
+        }
+        Ok(graph)
+    }
+}
+
 impl ModuleGraph {
+    fn has_valid_module_storage(&self) -> bool {
+        let mut next = 0;
+        self.modules.iter().all(|module| {
+            let range = module.edge_range();
+            if range.start != next || range.start > range.end || range.end > self.edges.len() {
+                return false;
+            }
+            next = range.end;
+            module
+                .exports
+                .iter()
+                .all(|export| export.has_valid_extras(self.reference_paths.len()))
+        })
+    }
+
     /// True when every `FileId`, edge range and reference path id of the
     /// graph is in bounds, and each re-export cycle names its members by the
     /// paths of their modules. A graph that a cache file supplies can break
@@ -18,8 +52,6 @@ impl ModuleGraph {
         let path_in_range = |index: usize| index < path_count;
         let modules_valid = self.modules.iter().enumerate().all(|(index, module)| {
             module.file_id.0 as usize == index
-                && module.edge_range.start <= module.edge_range.end
-                && module.edge_range.end <= self.edges.len()
                 && module
                     .re_exports
                     .iter()
@@ -29,11 +61,6 @@ impl ModuleGraph {
                         .references
                         .iter()
                         .all(|reference| in_range(&reference.from_file))
-                        && export
-                            .reference_paths
-                            .iter()
-                            .flatten()
-                            .all(|path| path_in_range(path.index()))
                 })
         });
         let paths_valid = self.reference_paths.iter().all(|node| {
@@ -67,6 +94,19 @@ impl ModuleGraph {
             .iter()
             .all(|escape| in_range(&escape.consumer) && in_range(&escape.target));
         modules_valid
+            && self.has_valid_module_storage()
+            && self
+                .modules
+                .last()
+                .map_or(0, |module| module.edge_range().end)
+                == self.edges.len()
+            && self
+                .statement_spans
+                .iter()
+                .all(|entry| in_range(&entry.file))
+            && self
+                .statement_spans
+                .is_sorted_by_key(|entry| (entry.file.0, entry.span.start))
             && paths_valid
             && usage_valid
             && cycles_valid

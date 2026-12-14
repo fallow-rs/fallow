@@ -492,7 +492,7 @@ pub(super) fn public_export_origin_keys(
 }
 
 fn export_has_class_members(export: &crate::graph::ExportSymbol) -> bool {
-    export.members.iter().any(|member| {
+    export.members().iter().any(|member| {
         matches!(
             member.kind,
             MemberKind::ClassMethod | MemberKind::ClassProperty
@@ -621,7 +621,7 @@ fn build_thenable_class_export_keys(
 
     for module in graph.modules() {
         for export in &module.exports {
-            let declares_instance_then = export.members.iter().any(|member| {
+            let declares_instance_then = export.members().iter().any(|member| {
                 is_class_member_kind(member.kind) && !member.is_static && member.name == "then"
             });
             if declares_instance_then {
@@ -1017,7 +1017,7 @@ impl MemberReportContext<'_, '_> {
         }
         store_only_scan
             && !export
-                .members
+                .members()
                 .iter()
                 .any(|m| m.kind == MemberKind::StoreMember)
     }
@@ -1045,7 +1045,7 @@ impl MemberReportContext<'_, '_> {
                 (super_class.as_deref(), interfaces.as_slice())
             });
 
-        for member in &export.members {
+        for member in export.members() {
             self.collect_member(
                 target,
                 member,
@@ -1537,7 +1537,7 @@ fn propagate_computed_enum_key_accesses(
     }
     for module in graph.modules() {
         for export in &module.exports {
-            for member in &export.members {
+            for member in export.members() {
                 if matches!(
                     member.kind,
                     MemberKind::ClassMethod | MemberKind::ClassProperty
@@ -1605,7 +1605,7 @@ fn should_skip_export_member_scan(
     module: &crate::graph::ModuleNode,
     export: &crate::graph::ExportSymbol,
 ) -> bool {
-    export.members.is_empty()
+    export.members().is_empty()
         || (export.references.is_empty()
             && !export.is_side_effect_used
             && !graph.has_namespace_import(module.file_id))
@@ -1794,7 +1794,7 @@ fn record_seen_ignore_decorators(graph: &ModuleGraph, ignore_decorators: &Ignore
     }
     for module in graph.modules() {
         for export in &module.exports {
-            for member in &export.members {
+            for member in export.members() {
                 for decorator in &member.decorator_names {
                     ignore_decorators.record_seen(decorator);
                 }

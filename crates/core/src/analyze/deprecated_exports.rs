@@ -131,7 +131,7 @@ fn deprecated_export_finding(
         line,
         col,
         span_start: export.span.start,
-        deprecated_reason: export.deprecated_reason.as_deref().map(str::to_owned),
+        deprecated_reason: export.deprecated_reason().map(str::to_owned),
         consumer_count,
         consumers,
         public_api,

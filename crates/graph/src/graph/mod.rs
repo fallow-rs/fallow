@@ -79,7 +79,7 @@ pub use symbols::ImportedNameRef;
 pub use test_reach::{ExportTestReach, ExportTestReachResult, TestMaskingState};
 pub use types::{
     ExportSymbol, ModuleNode, ReExportEdge, ReachabilityRoots, ReferenceKind, ReferencePathId,
-    SymbolReference,
+    SymbolReference, SymbolReferences,
 };
 
 /// Direct declaration selected by one unique effective export binding.
@@ -160,6 +160,14 @@ pub fn is_declaration_file_path(path: &Path) -> bool {
         })
 }
 
+/// A multi-line import or re-export that can carry a suppression comment.
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
+struct StatementSpan {
+    file: FileId,
+    #[serde(with = "crate::cache::span_serde")]
+    span: oxc_span::Span,
+}
+
 /// The core module dependency graph.
 ///
 /// Derives `serde` so the whole graph can be persisted to `.fallow/graph-cache.bin`
@@ -168,6 +176,7 @@ pub fn is_declaration_file_path(path: &Path) -> bool {
 /// set on cache load (`reconstruct_namespace_imported`), so it is
 /// `#[serde(skip, default)]` rather than persisted.
 #[derive(Debug, serde::Serialize, serde::Deserialize)]
+#[serde(remote = "Self")]
 pub struct ModuleGraph {
     /// All modules indexed by `FileId`.
     ///
@@ -179,6 +188,8 @@ pub struct ModuleGraph {
     /// lookup, so callers do not build a per-call `FxHashMap<FileId, &ModuleNode>`.
     /// The field is private so that only this crate can break the invariant.
     modules: Vec<ModuleNode>,
+    /// Multi-line statements in file and source order.
+    statement_spans: Vec<StatementSpan>,
     /// Flat edge storage for cache-friendly iteration.
     #[serde(deserialize_with = "EdgeTable::deserialize_checked")]
     edges: EdgeTable,
@@ -1388,7 +1399,7 @@ impl ModuleGraph {
             .count();
         if self
             .edges
-            .range(importer_module.edge_range.clone())
+            .range(importer_module.edge_range())
             .any(|edge| edge.target == source && edge.symbols.len() > re_export_count)
         {
             return true;
@@ -1444,11 +1455,8 @@ impl ModuleGraph {
         if idx >= self.modules.len() {
             return Vec::new();
         }
-        let range = &self.modules[idx].edge_range;
-        self.edges.headers[range.clone()]
-            .iter()
-            .map(|e| e.target)
-            .collect()
+        let range = self.modules[idx].edge_range();
+        self.edges.headers[range].iter().map(|e| e.target).collect()
     }
 
     /// The target `FileId`s of the outgoing edges of a module that run target
@@ -1460,9 +1468,9 @@ impl ModuleGraph {
         if idx >= self.modules.len() {
             return Vec::new();
         }
-        let range = &self.modules[idx].edge_range;
+        let range = self.modules[idx].edge_range();
         self.edges
-            .range(range.clone())
+            .range(range)
             .filter(|edge| edge.runs_target_code_in_tests())
             .map(|edge| edge.target)
             .collect()
@@ -1479,7 +1487,7 @@ impl ModuleGraph {
     ) -> impl Iterator<Item = (FileId, EdgeSymbols<'_>)> + '_ {
         let idx = file_id.0 as usize;
         let range = if idx < self.modules.len() {
-            self.modules[idx].edge_range.clone()
+            self.modules[idx].edge_range()
         } else {
             0..0
         };
@@ -1506,7 +1514,7 @@ impl ModuleGraph {
             .filter(move |&source| {
                 self.modules.get(source.0 as usize).is_some_and(|node| {
                     self.edges
-                        .range(node.edge_range.clone())
+                        .range(node.edge_range())
                         .any(|edge| edge.target == target && edge.runs_target_code_in_tests())
                 })
             })
@@ -1525,7 +1533,7 @@ impl ModuleGraph {
                 continue;
             };
             let mut symbols = Vec::new();
-            for edge in self.edges.range(source_node.edge_range.clone()) {
+            for edge in self.edges.range(source_node.edge_range()) {
                 if edge.target != target {
                     continue;
                 }
@@ -1615,7 +1623,7 @@ impl ModuleGraph {
         } else {
             anchor.import_span.start
         };
-        node.statement_start(start)
+        self.statement_start(source, start)
     }
 
     /// Iterate outgoing edges with the symbols of each edge.
@@ -1664,7 +1672,7 @@ impl ModuleGraph {
     ) -> impl Iterator<Item = (FileId, bool, Option<u32>, bool)> + 'a {
         let idx = file_id.0 as usize;
         let range = if idx < self.modules.len() {
-            self.modules[idx].edge_range.clone()
+            self.modules[idx].edge_range()
         } else {
             0..0
         };
@@ -1700,7 +1708,7 @@ impl ModuleGraph {
         let range = self
             .modules
             .get(file_id.0 as usize)
-            .map_or(0..0, |node| node.edge_range.clone());
+            .map_or(0..0, ModuleNode::edge_range);
         self.edges
             .range(range)
             .filter(move |edge| edge.target == target)

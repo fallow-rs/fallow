@@ -157,6 +157,7 @@ jobs:
               - 'scripts/nextest-run-tmpdir.sh'
               - 'rust-toolchain.toml'
             windows-rust:
+              - 'crates/graph/src/graph/types.rs'
               - 'crates/core/src/discover/walk.rs'
               - 'crates/api/src/type_aware/setup_store.rs'
               - 'crates/api/src/runtime/mutation_workers.rs'

@@ -821,7 +821,7 @@ fn nearest_declaration_at_or_above(
     };
     for (export_index, export) in module.exports.iter().enumerate() {
         consider(export_index, None, declaration_line(export.span.start));
-        for (member_index, member) in export.members.iter().enumerate() {
+        for (member_index, member) in export.members().iter().enumerate() {
             consider(
                 export_index,
                 Some(member_index),
@@ -832,7 +832,7 @@ fn nearest_declaration_at_or_above(
 
     let (export_index, member_index, declared) = nearest?;
     let export = module.exports.get(export_index)?;
-    let name = match member_index.and_then(|index| export.members.get(index)) {
+    let name = match member_index.and_then(|index| export.members().get(index)) {
         Some(member) => format!("{}.{}", export.name, member.name),
         None => export.name.to_string(),
     };
@@ -891,7 +891,7 @@ fn collect_candidates(
                 });
             }
             if owner.is_some_and(|owner| export.name.matches_str(owner)) {
-                for member in &export.members {
+                for member in export.members() {
                     if member.name == name {
                         candidates.push(LocatedCandidate {
                             file_id: module.file_id,

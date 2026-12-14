@@ -229,19 +229,11 @@ fn signature_backing_types_need_a_live_backer() {
 }
 
 fn make_export(name: &str, span_start: u32, span_end: u32) -> ExportSymbol {
-    ExportSymbol {
-        name: ExportName::Named(name.to_string()),
-        is_type_only: false,
-        is_side_effect_used: false,
-        visibility: VisibilityTag::None,
-        expected_unused_reason: None,
-        span: Span::new(span_start, span_end),
-        references: vec![],
-        reference_paths: Vec::new(),
-        members: vec![],
-        deprecated: false,
-        deprecated_reason: None,
-    }
+    ExportSymbol::new(
+        ExportName::Named(name.to_string()),
+        false,
+        Span::new(span_start, span_end),
+    )
 }
 
 #[expect(
@@ -438,33 +430,17 @@ fn duplicate_exports_skips_default_exports() {
         ("/src/b.ts", false),
     ]);
     graph.modules_mut()[1].set_reachable(true);
-    graph.modules_mut()[1].exports = vec![ExportSymbol {
-        name: ExportName::Default,
-        is_type_only: false,
-        is_side_effect_used: false,
-        visibility: VisibilityTag::None,
-        expected_unused_reason: None,
-        span: Span::new(10, 20),
-        references: vec![],
-        reference_paths: Vec::new(),
-        members: vec![],
-        deprecated: false,
-        deprecated_reason: None,
-    }];
+    graph.modules_mut()[1].exports = vec![ExportSymbol::new(
+        ExportName::Default,
+        false,
+        Span::new(10, 20),
+    )];
     graph.modules_mut()[2].set_reachable(true);
-    graph.modules_mut()[2].exports = vec![ExportSymbol {
-        name: ExportName::Default,
-        is_type_only: false,
-        is_side_effect_used: false,
-        visibility: VisibilityTag::None,
-        expected_unused_reason: None,
-        span: Span::new(10, 20),
-        references: vec![],
-        reference_paths: Vec::new(),
-        members: vec![],
-        deprecated: false,
-        deprecated_reason: None,
-    }];
+    graph.modules_mut()[2].exports = vec![ExportSymbol::new(
+        ExportName::Default,
+        false,
+        Span::new(10, 20),
+    )];
     let suppressions = SuppressionContext::empty();
     let config = test_config();
     let result = find_duplicate_exports(&graph, &config, &suppressions, &FxHashMap::default(), &[]);
@@ -1041,22 +1017,11 @@ fn dynamic_import_then_member_not_flagged_as_duplicate() {
 
 #[test]
 fn dynamic_import_without_then_default_not_flagged_as_duplicate() {
-    use crate::extract::{ExportName, ImportedName, VisibilityTag};
+    use crate::extract::{ExportName, ImportedName};
     use crate::graph::ExportSymbol;
 
-    let make_default_export = || ExportSymbol {
-        name: ExportName::Default,
-        is_type_only: false,
-        is_side_effect_used: false,
-        visibility: VisibilityTag::None,
-        expected_unused_reason: None,
-        span: oxc_span::Span::new(0, 10),
-        references: vec![],
-        reference_paths: Vec::new(),
-        members: vec![],
-        deprecated: false,
-        deprecated_reason: None,
-    };
+    let make_default_export =
+        || ExportSymbol::new(ExportName::Default, false, oxc_span::Span::new(0, 10));
 
     let mut graph = build_graph(&[
         ("/src/entry.ts", true),
@@ -1330,19 +1295,11 @@ fn make_plugin_result(
 }
 
 fn make_type_export(name: &str, span_start: u32, span_end: u32) -> ExportSymbol {
-    ExportSymbol {
-        name: ExportName::Named(name.to_string()),
-        is_type_only: true,
-        is_side_effect_used: false,
-        visibility: VisibilityTag::None,
-        expected_unused_reason: None,
-        span: Span::new(span_start, span_end),
-        references: vec![],
-        reference_paths: Vec::new(),
-        members: vec![],
-        deprecated: false,
-        deprecated_reason: None,
-    }
+    ExportSymbol::new(
+        ExportName::Named(name.to_string()),
+        true,
+        Span::new(span_start, span_end),
+    )
 }
 
 #[test]
@@ -1419,19 +1376,9 @@ fn unused_exports_skips_public_export() {
         ("/tmp/test/src/utils.ts", false),
     ]);
     graph.modules_mut()[1].set_reachable(true);
-    graph.modules_mut()[1].exports = vec![ExportSymbol {
-        name: ExportName::Named("publicFn".to_string()),
-        is_type_only: false,
-        is_side_effect_used: false,
-        visibility: VisibilityTag::Public,
-        expected_unused_reason: None,
-        span: Span::new(10, 20),
-        references: vec![],
-        reference_paths: Vec::new(),
-        members: vec![],
-        deprecated: false,
-        deprecated_reason: None,
-    }];
+    let mut export = make_export("publicFn", 10, 20);
+    export.visibility = VisibilityTag::Public;
+    graph.modules_mut()[1].exports = vec![export];
     let config = test_config();
     let suppressions = SuppressionContext::empty();
     let (exports, types, _stale) = find_unused_exports(
@@ -1931,7 +1878,9 @@ fn named_import_from(file: u32, start: u32, end: u32) -> SymbolReference {
 fn collect_usages_counts_two_import_sites_in_one_file_as_one_file() {
     let mut graph = build_graph(&[("/src/utils.ts", true), ("/src/app.ts", false)]);
     let mut export = make_export("helper", 10, 20);
-    export.references = vec![named_import_from(1, 0, 10), named_import_from(1, 20, 30)];
+    export.references = [named_import_from(1, 0, 10), named_import_from(1, 20, 30)]
+        .into_iter()
+        .collect();
     graph.modules_mut()[0].exports = vec![export];
 
     let result = collect_export_usages(&graph, &FxHashMap::default());
@@ -1947,11 +1896,13 @@ fn collect_usages_counts_distinct_importing_files() {
         ("/src/page.ts", false),
     ]);
     let mut export = make_export("helper", 10, 20);
-    export.references = vec![
+    export.references = [
         named_import_from(1, 0, 10),
         named_import_from(2, 0, 10),
         named_import_from(1, 20, 30),
-    ];
+    ]
+    .into_iter()
+    .collect();
     graph.modules_mut()[0].exports = vec![export];
 
     let result = collect_export_usages(&graph, &FxHashMap::default());
@@ -1962,7 +1913,7 @@ fn collect_usages_counts_distinct_importing_files() {
 fn collect_usages_counts_file_whose_import_has_no_span() {
     let mut graph = build_graph(&[("/src/utils.ts", true), ("/src/app.ts", false)]);
     let mut export = make_export("helper", 10, 20);
-    export.references = vec![named_import_from(1, 0, 0)];
+    export.references.push(named_import_from(1, 0, 0));
     graph.modules_mut()[0].exports = vec![export];
 
     let result = collect_export_usages(&graph, &FxHashMap::default());

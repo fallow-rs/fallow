@@ -234,7 +234,7 @@ fn compute_changed_file_score(
     per_function_crap: &mut rustc_hash::FxHashMap<std::path::PathBuf, Vec<PerFunctionCrap>>,
 ) -> FileHealthScore {
     let fan_in = ctx.graph.reverse_deps(node.file_id).len();
-    let fan_out = node.edge_range.len();
+    let fan_out = node.edge_range().len();
     let (total_cyclomatic, total_cognitive, function_count, lines) = ctx
         .module_by_id
         .get(&node.file_id)

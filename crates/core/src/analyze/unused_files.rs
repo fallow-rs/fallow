@@ -426,7 +426,6 @@ mod tests {
 mod barrel_tests {
     use super::is_barrel_with_reachable_sources;
     use crate::discover::{DiscoveredFile, EntryPoint, EntryPointSource, FileId};
-    use crate::extract::VisibilityTag;
     use crate::graph::{ExportSymbol, ModuleGraph, ReExportEdge};
     use crate::resolve::ResolvedModule;
 
@@ -509,19 +508,11 @@ mod barrel_tests {
             is_type_only: false,
             span: oxc_span::Span::default(),
         }];
-        graph.modules_mut()[1].exports = vec![ExportSymbol {
-            name: crate::extract::ExportName::Named("localFn".to_string()),
-            is_type_only: false,
-            is_side_effect_used: false,
-            visibility: VisibilityTag::None,
-            expected_unused_reason: None,
-            span: oxc_span::Span::new(10, 50),
-            references: vec![],
-            reference_paths: Vec::new(),
-            members: vec![],
-            deprecated: false,
-            deprecated_reason: None,
-        }];
+        graph.modules_mut()[1].exports = vec![ExportSymbol::new(
+            crate::extract::ExportName::Named("localFn".to_string()),
+            false,
+            oxc_span::Span::new(10, 50),
+        )];
         assert!(!is_barrel_with_reachable_sources(
             &graph.modules()[1],
             &graph
@@ -567,19 +558,11 @@ mod barrel_tests {
             is_type_only: false,
             span: oxc_span::Span::default(),
         }];
-        graph.modules_mut()[1].exports = vec![ExportSymbol {
-            name: crate::extract::ExportName::Named("helper".to_string()),
-            is_type_only: false,
-            is_side_effect_used: false,
-            visibility: VisibilityTag::None,
-            expected_unused_reason: None,
-            span: oxc_span::Span::new(0, 0),
-            references: vec![],
-            reference_paths: Vec::new(),
-            members: vec![],
-            deprecated: false,
-            deprecated_reason: None,
-        }];
+        graph.modules_mut()[1].exports = vec![ExportSymbol::new(
+            crate::extract::ExportName::Named("helper".to_string()),
+            false,
+            oxc_span::Span::new(0, 0),
+        )];
         assert!(is_barrel_with_reachable_sources(
             &graph.modules()[1],
             &graph

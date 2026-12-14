@@ -504,7 +504,7 @@ fn build_module_node(
     file: &DiscoveredFile,
     module_by_id: &FxHashMap<FileId, &ResolvedModule>,
     entry_point_ids: &FxHashSet<FileId>,
-    edge_range: std::ops::Range<usize>,
+    edge_range: std::ops::Range<u32>,
 ) -> (ModuleNode, NamespaceFeatures) {
     let resolved = module_by_id.get(&file.id).copied();
 
@@ -520,11 +520,10 @@ fn build_module_node(
     let mut node = ModuleNode {
         file_id: file.id,
         path: file.path.clone(),
-        edge_range,
+        edge_start: edge_range.start,
+        edge_end: edge_range.end,
         exports,
         re_exports: re_export_edges,
-        statement_spans: resolved
-            .map_or_else(Box::default, |m| m.multiline_statement_spans.clone()),
         flags: ModuleNode::flags_from(entry_point_ids.contains(&file.id), false, has_cjs_exports),
     };
     if resolved.is_some_and(|m| {
@@ -547,24 +546,7 @@ fn build_module_node(
 /// (references start empty; they are populated in Phase 2).
 fn build_export_symbols(resolved: Option<&ResolvedModule>) -> Vec<ExportSymbol> {
     resolved
-        .map(|m| {
-            m.exports
-                .iter()
-                .map(|e| ExportSymbol {
-                    name: e.name.clone(),
-                    is_type_only: e.is_type_only,
-                    is_side_effect_used: e.is_side_effect_used,
-                    visibility: e.visibility,
-                    expected_unused_reason: e.expected_unused_reason.clone(),
-                    deprecated: e.deprecated,
-                    deprecated_reason: e.deprecated_reason.clone(),
-                    span: e.span,
-                    references: Vec::new(),
-                    reference_paths: Vec::new(),
-                    members: e.members.clone(),
-                })
-                .collect()
-        })
+        .map(|m| m.exports.iter().map(ExportSymbol::from_export).collect())
         .unwrap_or_default()
 }
 
@@ -638,19 +620,12 @@ fn push_re_export_stub(
     name: ExportName,
     re_export: &crate::resolve::ResolvedReExport,
 ) {
-    exports.push(ExportSymbol {
-        name,
-        is_type_only: re_export.info.is_type_only,
-        is_side_effect_used: false,
-        visibility: re_export.info.visibility,
-        expected_unused_reason: re_export.info.expected_unused_reason.clone(),
-        span: re_export.info.span,
-        references: Vec::new(),
-        reference_paths: Vec::new(),
-        members: Vec::new(),
-        deprecated: false,
-        deprecated_reason: None,
-    });
+    let mut symbol = ExportSymbol::new(name, re_export.info.is_type_only, re_export.info.span);
+    symbol.visibility = re_export.info.visibility;
+    if let Some(reason) = &re_export.info.expected_unused_reason {
+        symbol.set_expected_unused_reason(reason);
+    }
+    exports.push(symbol);
 }
 
 /// Build the internal re-export edge list for a module (external re-export
@@ -713,6 +688,7 @@ impl ModuleGraph {
         let mut names = FxHashMap::default();
         let mut pending = Vec::new();
         let mut modules = Vec::with_capacity(module_count);
+        let mut statement_spans = Vec::new();
         let mut namespace_features = NamespaceFeatures::default();
         let mut acc = EdgeAccumulator {
             files,
@@ -725,15 +701,25 @@ impl ModuleGraph {
             total_capacity,
         };
 
+        let mut edge_end = 0;
         for file in files {
-            let edge_start = all_edges.len();
+            let edge_start = edge_end;
 
             if let Some(resolved) = module_by_id.get(&file.id) {
+                statement_spans.extend(resolved.multiline_statement_spans.iter().map(|&span| {
+                    super::StatementSpan {
+                        file: file.id,
+                        span,
+                    }
+                }));
                 collect_module_symbols(resolved, file.id, &mut acc, &mut pending);
                 all_edges.append_module(file.id, &mut pending, &mut names);
             }
 
-            let edge_end = all_edges.len();
+            let Ok(end) = u32::try_from(all_edges.len()) else {
+                panic!("the graph supports at most u32::MAX edges");
+            };
+            edge_end = end;
 
             let (module, features) = build_module_node(
                 files,
@@ -752,6 +738,7 @@ impl ModuleGraph {
         (
             Self {
                 modules,
+                statement_spans,
                 reverse_deps: super::reverse_deps::ReverseDeps::build(
                     total_capacity,
                     &all_edges.headers,
@@ -1022,19 +1009,7 @@ mod tests {
     use fallow_types::extract::{ImportedName, VisibilityTag};
 
     fn make_export(name: ExportName) -> ExportSymbol {
-        ExportSymbol {
-            name,
-            is_type_only: false,
-            is_side_effect_used: false,
-            visibility: VisibilityTag::None,
-            expected_unused_reason: None,
-            span: oxc_span::Span::new(0, 0),
-            references: Vec::new(),
-            reference_paths: Vec::new(),
-            members: Vec::new(),
-            deprecated: false,
-            deprecated_reason: None,
-        }
+        ExportSymbol::new(name, false, oxc_span::Span::new(0, 0))
     }
 
     #[test]

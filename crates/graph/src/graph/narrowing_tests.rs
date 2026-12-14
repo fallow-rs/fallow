@@ -172,32 +172,16 @@ fn extract_accessed_members_none_module() {
 fn mark_all_exports_referenced_adds_refs() {
     let mut reference_paths = ReferencePathInterner::default();
     let mut exports = vec![
-        ExportSymbol {
-            name: ExportName::Named("a".to_string()),
-            is_type_only: false,
-            is_side_effect_used: false,
-            visibility: VisibilityTag::None,
-            expected_unused_reason: None,
-            span: oxc_span::Span::new(0, 5),
-            references: Vec::new(),
-            reference_paths: Vec::new(),
-            members: Vec::new(),
-            deprecated: false,
-            deprecated_reason: None,
-        },
-        ExportSymbol {
-            name: ExportName::Named("b".to_string()),
-            is_type_only: false,
-            is_side_effect_used: false,
-            visibility: VisibilityTag::None,
-            expected_unused_reason: None,
-            span: oxc_span::Span::new(10, 15),
-            references: Vec::new(),
-            reference_paths: Vec::new(),
-            members: Vec::new(),
-            deprecated: false,
-            deprecated_reason: None,
-        },
+        ExportSymbol::new(
+            ExportName::Named("a".to_string()),
+            false,
+            oxc_span::Span::new(0, 5),
+        ),
+        ExportSymbol::new(
+            ExportName::Named("b".to_string()),
+            false,
+            oxc_span::Span::new(10, 15),
+        ),
     ];
     mark_all(&mut exports, FileId(5), &mut reference_paths);
     assert_eq!(exports[0].references.len(), 1);
@@ -208,24 +192,23 @@ fn mark_all_exports_referenced_adds_refs() {
 #[test]
 fn mark_all_exports_referenced_deduplicates() {
     let mut reference_paths = ReferencePathInterner::default();
-    let mut exports = vec![ExportSymbol {
-        name: ExportName::Named("a".to_string()),
-        is_type_only: false,
-        is_side_effect_used: false,
-        visibility: VisibilityTag::None,
-        expected_unused_reason: None,
-        span: oxc_span::Span::new(0, 5),
-        references: vec![SymbolReference {
-            from_file: FileId(5),
-            kind: ReferenceKind::NamedImport,
-            namespace: ExportNamespace::Value,
-            import_span: oxc_span::Span::new(0, 10),
-            decorator_metadata: None,
-        }],
-        reference_paths: vec![reference_paths.direct(TARGET, ModuleLoadMechanism::EsModule)],
-        members: Vec::new(),
-        deprecated: false,
-        deprecated_reason: None,
+    let mut exports = vec![{
+        let mut symbol = ExportSymbol::new(
+            ExportName::Named("a".to_string()),
+            false,
+            oxc_span::Span::new(0, 5),
+        );
+        symbol.push_reference(
+            SymbolReference {
+                from_file: FileId(5),
+                kind: ReferenceKind::NamedImport,
+                namespace: ExportNamespace::Value,
+                import_span: oxc_span::Span::new(0, 10),
+                decorator_metadata: None,
+            },
+            reference_paths.direct(TARGET, ModuleLoadMechanism::EsModule),
+        );
+        symbol
     }];
     mark_all(&mut exports, FileId(5), &mut reference_paths);
     assert_eq!(exports[0].references.len(), 1);
@@ -233,19 +216,11 @@ fn mark_all_exports_referenced_deduplicates() {
 
 #[test]
 fn untracked_reference_sites_preserve_distinct_import_spans() {
-    let mut export = ExportSymbol {
-        name: ExportName::Named("a".to_string()),
-        is_type_only: false,
-        is_side_effect_used: false,
-        visibility: VisibilityTag::None,
-        expected_unused_reason: None,
-        span: oxc_span::Span::new(0, 5),
-        references: Vec::new(),
-        reference_paths: Vec::new(),
-        members: Vec::new(),
-        deprecated: false,
-        deprecated_reason: None,
-    };
+    let mut export = ExportSymbol::new(
+        ExportName::Named("a".to_string()),
+        false,
+        oxc_span::Span::new(0, 5),
+    );
 
     let mut dedup = ReferenceDedup::default();
     attach_reference(
@@ -277,19 +252,11 @@ fn untracked_reference_sites_preserve_distinct_import_spans() {
 
 #[test]
 fn attach_reference_dedup_matches_linear_scan_across_threshold() {
-    let mut export = ExportSymbol {
-        name: ExportName::Named("hot".to_string()),
-        is_type_only: false,
-        is_side_effect_used: false,
-        visibility: VisibilityTag::None,
-        expected_unused_reason: None,
-        span: oxc_span::Span::new(0, 5),
-        references: Vec::new(),
-        reference_paths: Vec::new(),
-        members: Vec::new(),
-        deprecated: false,
-        deprecated_reason: None,
-    };
+    let mut export = ExportSymbol::new(
+        ExportName::Named("hot".to_string()),
+        false,
+        oxc_span::Span::new(0, 5),
+    );
     let mut dedup = ReferenceDedup::default();
     let total = u32::try_from(REFERENCE_DEDUP_THRESHOLD * 3).unwrap_or(u32::MAX);
     for _ in 0..2 {
@@ -313,27 +280,20 @@ fn attach_reference_dedup_matches_linear_scan_across_threshold() {
 
 #[test]
 fn attach_reference_dedup_seeds_from_existing_references() {
-    let mut export = ExportSymbol {
-        name: ExportName::Named("hot".to_string()),
-        is_type_only: false,
-        is_side_effect_used: false,
-        visibility: VisibilityTag::None,
-        expected_unused_reason: None,
-        span: oxc_span::Span::new(0, 5),
-        references: (0..u32::try_from(REFERENCE_DEDUP_THRESHOLD).unwrap_or(u32::MAX))
-            .map(|consumer| SymbolReference {
-                from_file: FileId(consumer),
-                kind: ReferenceKind::NamedImport,
-                namespace: ExportNamespace::Value,
-                import_span: oxc_span::Span::new(0, 10),
-                decorator_metadata: None,
-            })
-            .collect(),
-        reference_paths: Vec::new(),
-        members: Vec::new(),
-        deprecated: false,
-        deprecated_reason: None,
-    };
+    let mut export = ExportSymbol::new(
+        ExportName::Named("hot".to_string()),
+        false,
+        oxc_span::Span::new(0, 5),
+    );
+    export.references = (0..u32::try_from(REFERENCE_DEDUP_THRESHOLD).unwrap_or(u32::MAX))
+        .map(|consumer| SymbolReference {
+            from_file: FileId(consumer),
+            kind: ReferenceKind::NamedImport,
+            namespace: ExportNamespace::Value,
+            import_span: oxc_span::Span::new(0, 10),
+            decorator_metadata: None,
+        })
+        .collect();
 
     let mut dedup = ReferenceDedup::default();
     attach_reference(
@@ -361,32 +321,16 @@ fn attach_reference_dedup_seeds_from_existing_references() {
 fn mark_member_exports_referenced_only_accessed() {
     let mut reference_paths = ReferencePathInterner::default();
     let mut exports = vec![
-        ExportSymbol {
-            name: ExportName::Named("foo".to_string()),
-            is_type_only: false,
-            is_side_effect_used: false,
-            visibility: VisibilityTag::None,
-            expected_unused_reason: None,
-            span: oxc_span::Span::new(0, 5),
-            references: Vec::new(),
-            reference_paths: Vec::new(),
-            members: Vec::new(),
-            deprecated: false,
-            deprecated_reason: None,
-        },
-        ExportSymbol {
-            name: ExportName::Named("bar".to_string()),
-            is_type_only: false,
-            is_side_effect_used: false,
-            visibility: VisibilityTag::None,
-            expected_unused_reason: None,
-            span: oxc_span::Span::new(10, 15),
-            references: Vec::new(),
-            reference_paths: Vec::new(),
-            members: Vec::new(),
-            deprecated: false,
-            deprecated_reason: None,
-        },
+        ExportSymbol::new(
+            ExportName::Named("foo".to_string()),
+            false,
+            oxc_span::Span::new(0, 5),
+        ),
+        ExportSymbol::new(
+            ExportName::Named("bar".to_string()),
+            false,
+            oxc_span::Span::new(10, 15),
+        ),
     ];
     let accessed = vec!["foo".to_string()];
     let found = mark_members(&mut exports, FileId(0), &accessed, &mut reference_paths);
@@ -399,19 +343,11 @@ fn mark_member_exports_referenced_only_accessed() {
 
 #[test]
 fn create_synthetic_exports_with_star_re_export() {
-    let mut exports = vec![ExportSymbol {
-        name: ExportName::Named("existing".to_string()),
-        is_type_only: false,
-        is_side_effect_used: false,
-        visibility: VisibilityTag::None,
-        expected_unused_reason: None,
-        span: oxc_span::Span::new(0, 5),
-        references: Vec::new(),
-        reference_paths: Vec::new(),
-        members: Vec::new(),
-        deprecated: false,
-        deprecated_reason: None,
-    }];
+    let mut exports = vec![ExportSymbol::new(
+        ExportName::Named("existing".to_string()),
+        false,
+        oxc_span::Span::new(0, 5),
+    )];
     let re_exports = vec![ReExportEdge {
         source_file: FileId(2),
         imported_name: "*".to_string(),
@@ -1332,19 +1268,11 @@ fn type_only_package_usage_tracked_through_build() {
 #[test]
 fn mark_member_exports_referenced_default_export() {
     let mut reference_paths = ReferencePathInterner::default();
-    let mut exports = vec![ExportSymbol {
-        name: ExportName::Default,
-        is_type_only: false,
-        is_side_effect_used: false,
-        visibility: VisibilityTag::None,
-        expected_unused_reason: None,
-        span: oxc_span::Span::new(0, 5),
-        references: Vec::new(),
-        reference_paths: Vec::new(),
-        members: Vec::new(),
-        deprecated: false,
-        deprecated_reason: None,
-    }];
+    let mut exports = vec![ExportSymbol::new(
+        ExportName::Default,
+        false,
+        oxc_span::Span::new(0, 5),
+    )];
     let accessed = vec!["default".to_string()];
     let found = mark_members(&mut exports, FileId(0), &accessed, &mut reference_paths);
     assert_eq!(exports[0].references.len(), 1);
@@ -1354,24 +1282,23 @@ fn mark_member_exports_referenced_default_export() {
 #[test]
 fn mark_member_exports_referenced_deduplicates() {
     let mut reference_paths = ReferencePathInterner::default();
-    let mut exports = vec![ExportSymbol {
-        name: ExportName::Named("foo".to_string()),
-        is_type_only: false,
-        is_side_effect_used: false,
-        visibility: VisibilityTag::None,
-        expected_unused_reason: None,
-        span: oxc_span::Span::new(0, 5),
-        references: vec![SymbolReference {
-            from_file: FileId(0),
-            kind: ReferenceKind::NamedImport,
-            namespace: ExportNamespace::Value,
-            import_span: oxc_span::Span::new(0, 10),
-            decorator_metadata: None,
-        }],
-        reference_paths: vec![reference_paths.direct(TARGET, ModuleLoadMechanism::EsModule)],
-        members: Vec::new(),
-        deprecated: false,
-        deprecated_reason: None,
+    let mut exports = vec![{
+        let mut symbol = ExportSymbol::new(
+            ExportName::Named("foo".to_string()),
+            false,
+            oxc_span::Span::new(0, 5),
+        );
+        symbol.push_reference(
+            SymbolReference {
+                from_file: FileId(0),
+                kind: ReferenceKind::NamedImport,
+                namespace: ExportNamespace::Value,
+                import_span: oxc_span::Span::new(0, 10),
+                decorator_metadata: None,
+            },
+            reference_paths.direct(TARGET, ModuleLoadMechanism::EsModule),
+        );
+        symbol
     }];
     let accessed = vec!["foo".to_string()];
     let found = mark_members(&mut exports, FileId(0), &accessed, &mut reference_paths);
@@ -1382,18 +1309,12 @@ fn mark_member_exports_referenced_deduplicates() {
 #[test]
 fn mark_member_exports_referenced_skips_other_namespace_slot() {
     let mut reference_paths = ReferencePathInterner::default();
-    let slot = |is_type_only: bool, start: u32| ExportSymbol {
-        name: ExportName::Named("foo".to_string()),
-        is_type_only,
-        is_side_effect_used: false,
-        visibility: VisibilityTag::None,
-        expected_unused_reason: None,
-        span: oxc_span::Span::new(start, start + 5),
-        references: Vec::new(),
-        reference_paths: Vec::new(),
-        members: Vec::new(),
-        deprecated: false,
-        deprecated_reason: None,
+    let slot = |is_type_only: bool, start: u32| {
+        ExportSymbol::new(
+            ExportName::Named("foo".to_string()),
+            is_type_only,
+            oxc_span::Span::new(start, start + 5),
+        )
     };
     let mut exports = vec![slot(false, 0), slot(true, 10)];
     let accessed = vec!["foo".to_string()];
@@ -1410,19 +1331,11 @@ fn mark_member_exports_referenced_skips_other_namespace_slot() {
 #[test]
 fn mark_member_exports_referenced_empty_accessed() {
     let mut reference_paths = ReferencePathInterner::default();
-    let mut exports = vec![ExportSymbol {
-        name: ExportName::Named("foo".to_string()),
-        is_type_only: false,
-        is_side_effect_used: false,
-        visibility: VisibilityTag::None,
-        expected_unused_reason: None,
-        span: oxc_span::Span::new(0, 5),
-        references: Vec::new(),
-        reference_paths: Vec::new(),
-        members: Vec::new(),
-        deprecated: false,
-        deprecated_reason: None,
-    }];
+    let mut exports = vec![ExportSymbol::new(
+        ExportName::Named("foo".to_string()),
+        false,
+        oxc_span::Span::new(0, 5),
+    )];
     let accessed: Vec<String> = vec![];
     let found = mark_members(&mut exports, FileId(0), &accessed, &mut reference_paths);
     assert!(exports[0].references.is_empty());
