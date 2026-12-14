@@ -69,7 +69,7 @@ fn assert_char_boundaries(source: &str, info: &ModuleInfo) {
             "the {kind} span {start}..{end} is not on a character boundary"
         );
     }
-    for &offset in &info.line_offsets {
+    for &offset in &*info.line_offsets {
         assert!(
             source.is_char_boundary(offset as usize),
             "the line offset {offset} is not on a character boundary"
