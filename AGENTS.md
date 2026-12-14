@@ -70,8 +70,8 @@ An objective is done only when all of these are true:
   repository;
 - every needed follow-up that the work found is fixed, or has a GitHub issue
   that the final report links (for a repository outside `fallow-rs`, a draft
-  issue in the final report). An improvement idea with no known need goes
-  under "Possible follow-ups" in the PR body, not in an issue;
+  issue in the final report). Drop speculative ideas and minor nits with no
+  known need instead of recording them;
 - the touched branches and worktrees are clean.
 
 A note in `.plans/`, in `/tmp`, or in the chat report does not track a

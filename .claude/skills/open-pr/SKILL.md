@@ -19,11 +19,11 @@ asks for a draft, because a draft does not start the review.
 5. Push the branch. GitHub refuses a PR for a branch with no commits; make an
    intentional empty coordination commit before the first push when the
    branch is fresh.
-6. Write a short PR body. Sort open items into the three groups in
+6. Write a short PR body. Sort open items into the two groups in
    `CONTRIBUTING.md`:
-   - Link an issue for needed work.
-   - Put an improvement idea under "Possible follow-ups".
+   - Link an issue for needed work that does not fit in this pull request.
    - Put an accepted limit under "Known limits".
+   Drop speculative improvement ideas and minor nits with no known need.
    Call a docs change a companion `fallow-docs` PR, not a follow-up.
 7. Open a ready PR with a clear conventional title and that body. Report any
    skipped check in the body. After a title edit, do not rerun the failed

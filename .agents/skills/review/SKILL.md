@@ -21,9 +21,9 @@ change" in `AGENTS.md`), but it still runs the gates.
    `team-assembly` lists the lenses and when each one applies.
 4. Review public contracts, all affected output formats, filters, integrations,
    generated surfaces, security boundaries, and companion parity.
-5. Check each open item of the PR body against the three groups in
+5. Check each open item of the PR body against the two groups in
    `CONTRIBUTING.md`. A defect or an unfinished part of the task under
-   "Possible follow-ups" or "Known limits" is a `BLOCK`.
+   "Known limits" is a `BLOCK`.
 6. When runtime behavior changed, run the behavior comparison on public
    projects from `docs/development/quality-gates.md` and explain every
    difference. When the change rejects input that was accepted before, also
