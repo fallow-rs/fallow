@@ -331,7 +331,10 @@ fn audit_cache_prune_ignores_a_config_that_does_not_load() {
             &envs,
         );
         assert_eq!(output.code, 0, "{config}: {}", output.stderr);
-        assert_eq!(output.stderr, "", "{config}");
+        assert_eq!(
+            output.stderr, "warning: fallow audit-cache is deprecated. In v4 use fallow cache.\n",
+            "{config}"
+        );
         let json = parse_json(&output);
         assert_eq!(json["complete"], serde_json::json!(true), "{config}");
     }
