@@ -103,7 +103,6 @@ fn load_dead_code_baseline(
                 dupes: false,
             },
             explicit_dead_code: baseline,
-            audit_keys: false,
         },
     )
 }

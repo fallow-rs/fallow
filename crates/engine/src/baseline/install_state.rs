@@ -20,9 +20,7 @@ use super::BaselineData;
 
 /// The `analysis_identity` object of a dead-code baseline file.
 ///
-/// The semantic identity is flattened, so the file keeps its shape and a
-/// legacy file without `node_modules` still loads. An older fallow that reads
-/// a new file ignores the extra key.
+/// The semantic fields and the optional install state share one object.
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub(super) struct BaselineAnalysisIdentity {
     #[serde(flatten)]
@@ -59,7 +57,10 @@ impl BaselineData {
 #[must_use]
 pub fn saved_node_modules_state(json: &str) -> Option<NodeModulesState> {
     let value = serde_json::from_str::<serde_json::Value>(json).ok()?;
-    let state = value.get("analysis_identity")?.get("node_modules")?;
+    let state = value
+        .get("deadCode")?
+        .get("analysis_identity")?
+        .get("node_modules")?;
     serde_json::from_value(state.clone()).ok()
 }
 
@@ -99,20 +100,26 @@ mod tests {
             Some(state) => data.with_node_modules(state),
             None => data,
         };
-        serde_json::to_string(&data).expect("serializes")
+        super::super::tests::dead_file(&data).expect("serializes")
     }
 
     #[test]
     fn a_saved_baseline_records_the_install_state_inside_the_analysis_identity() {
         let json = saved(Some(NodeModulesState::Present));
         let value: serde_json::Value = serde_json::from_str(&json).expect("json");
-        assert_eq!(value["analysis_identity"]["node_modules"], "present");
-        assert_eq!(value["analysis_identity"]["mode"], "syntactic");
+        assert_eq!(
+            value["deadCode"]["analysis_identity"]["node_modules"],
+            "present"
+        );
+        assert_eq!(value["deadCode"]["analysis_identity"]["mode"], "syntactic");
         assert_eq!(
             saved_node_modules_state(&json),
             Some(NodeModulesState::Present)
         );
-        let loaded: BaselineData = serde_json::from_str(&json).expect("loads");
+        let loaded = super::super::BaselineFile::parse(&json)
+            .unwrap()
+            .dead_code
+            .unwrap();
         assert_eq!(
             loaded.analysis_identity(),
             &SemanticAnalysisIdentity::syntactic()
@@ -120,14 +127,14 @@ mod tests {
     }
 
     #[test]
-    fn a_legacy_baseline_has_no_install_state_and_still_loads() {
+    fn a_baseline_without_install_state_still_needs_an_identity() {
         let json = saved(None);
         assert!(!json.contains("node_modules"));
         assert_eq!(saved_node_modules_state(&json), None);
-        assert!(serde_json::from_str::<BaselineData>(&json).is_ok());
+        assert!(super::super::BaselineFile::parse(&json).is_ok());
         let without_identity = r#"{"unused_files":[],"unused_exports":[],"unused_types":[],
             "unused_dependencies":[],"unused_dev_dependencies":[]}"#;
-        assert!(serde_json::from_str::<BaselineData>(without_identity).is_ok());
+        assert!(super::super::BaselineFile::parse(without_identity).is_err());
         assert_eq!(saved_node_modules_state(without_identity), None);
         assert_eq!(saved_node_modules_state("not json"), None);
     }
@@ -139,7 +146,8 @@ mod tests {
         let json = saved(Some(NodeModulesState::Missing));
         let value: serde_json::Value = serde_json::from_str(&json).expect("json");
         let identity: SemanticAnalysisIdentity =
-            serde_json::from_value(value["analysis_identity"].clone()).expect("older read");
+            serde_json::from_value(value["deadCode"]["analysis_identity"].clone())
+                .expect("older read");
         assert_eq!(identity, SemanticAnalysisIdentity::syntactic());
     }
 

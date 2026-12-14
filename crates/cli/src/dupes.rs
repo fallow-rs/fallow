@@ -148,10 +148,6 @@ pub struct DupesOptions<'a> {
     pub scope: Option<std::path::PathBuf>,
     pub top: Option<usize>,
     pub baseline_path: Option<&'a std::path::Path>,
-    /// Which argument carried `baseline_path`, so the note about a baseline
-    /// another command saved names an argument this run accepts. `fallow audit`
-    /// passes `--dupes-baseline`; every other caller passes `--baseline`.
-    pub baseline_flag: &'a str,
     pub save_baseline_path: Option<&'a std::path::Path>,
     /// Fail the run when a loaded `baseline_path` has entries that match nothing.
     pub fail_on_stale_baseline: bool,
@@ -420,9 +416,10 @@ fn execute_dupes_inner(
 
     validate_dupes_flag_combination(opts)?;
 
-    let config = opts.run.config().clone();
+    let mut config = opts.run.config().clone();
 
     let dupes_config = build_dupes_config(opts, &config.duplicates);
+    config.duplicates = dupes_config.clone();
 
     let (changed_files_from_since, opened_session) =
         analysis::resolve_changed_since_and_session(opts, &config, pre_discovered.is_some());
@@ -541,13 +538,18 @@ fn save_duplication_baseline(
         return Ok(());
     };
 
-    if let Some(refusal) = fallow_engine::baseline::refuse_baseline_kind_overwrite(
-        path,
-        fallow_engine::baseline::BaselineKind::Dupes,
-    ) {
-        return Err(emit_input_error(&refusal, opts.output));
-    }
-    let json = serialize_duplication_baseline(report, config, opts.output)?;
+    let mut file = fallow_engine::baseline::BaselineFile::for_update(&config.root, path)
+        .map_err(|message| emit_input_error(&message, opts.output))?;
+    let mut data = DuplicationBaselineData::from_report(report, &config.root);
+    data.settings =
+        fallow_engine::baseline::BaselineSettings::dupes(&config.duplicates, config.production);
+    file.dupes = Some(data);
+    let json = serde_json::to_string_pretty(&file).map_err(|error| {
+        emit_input_error(
+            &format!("failed to serialize duplication baseline: {error}"),
+            opts.output,
+        )
+    })?;
     match fallow_engine::write_guard::replace_file(
         path,
         json.as_bytes(),
@@ -572,21 +574,6 @@ fn save_duplication_baseline(
     }
     fallow_engine::baseline_location::warn_if_in_cache_dir(path, &config.cache_dir, &config.root);
     Ok(())
-}
-
-fn serialize_duplication_baseline(
-    report: &DuplicationReport,
-    config: &ResolvedConfig,
-    output: OutputFormat,
-) -> Result<String, ExitCode> {
-    let baseline_data = DuplicationBaselineData::from_report(report, &config.root)
-        .with_production(config.production);
-    serde_json::to_string_pretty(&baseline_data).map_err(|e| {
-        emit_input_error(
-            &format!("failed to serialize duplication baseline: {e}"),
-            output,
-        )
-    })
 }
 
 #[path = "dupes_analysis.rs"]
@@ -672,11 +659,9 @@ fn print_scoped_dupes_result(
 }
 
 pub fn run_dupes(opts: &DupesOptions<'_>) -> ExitCode {
-    if let Some(code) = crate::baseline_gate::refuse_save_before_analysis(
-        opts.save_baseline_path,
-        fallow_engine::baseline::BaselineKind::Dupes,
-        opts.output,
-    ) {
+    if let Some(code) =
+        crate::baseline_gate::refuse_save_before_analysis(opts.save_baseline_path, opts.output)
+    {
         return code;
     }
     let _probes =
@@ -1223,7 +1208,6 @@ mod tests {
             },
             top: None,
             baseline_path: None,
-            baseline_flag: "--baseline",
             save_baseline_path: None,
             fail_on_stale_baseline: false,
             fail_on_issues: false,
@@ -1992,7 +1976,7 @@ mod tests {
 
         let json = serde_json::to_string_pretty(&baseline).unwrap();
         let loaded: DuplicationBaselineData = serde_json::from_str(&json).unwrap();
-        assert_eq!(loaded.clone_groups, baseline.clone_groups);
+        assert_eq!(loaded.entry_count(), baseline.entry_count());
     }
 
     #[test]
@@ -2376,13 +2360,8 @@ mod tests {
     }
 
     #[test]
-    fn baseline_empty_json_object_uses_defaults() {
-        let result = serde_json::from_str::<DuplicationBaselineData>(r#"{"clone_groups": []}"#);
-        assert!(result.is_ok());
-        let baseline = result.unwrap();
-        assert!(baseline.clone_groups.is_empty());
-        assert!(baseline.clone_fingerprints.is_empty());
-        assert_eq!(baseline.entry_count(), 0);
+    fn location_keys_require_migration() {
+        assert!(serde_json::from_str::<DuplicationBaselineData>(r#"{"clone_groups":[]}"#).is_err());
     }
 
     #[test]
@@ -2401,7 +2380,7 @@ mod tests {
             1000,
         );
         let baseline = DuplicationBaselineData::from_report(&report, root);
-        assert_eq!(baseline.clone_fingerprints.len(), 1);
+
         assert_eq!(baseline.entry_count(), 1);
     }
 

@@ -591,7 +591,7 @@ fn a_baseline_saved_under_the_map_records_its_scope() {
         serde_json::from_str(&fs::read_to_string(baseline).expect("saved baseline"))
             .expect("baseline JSON");
     assert_eq!(
-        saved["scope_reasons"],
+        saved["deadCode"]["scope_reasons"],
         serde_json::json!(["package-baselines"])
     );
     let wider = run_in(

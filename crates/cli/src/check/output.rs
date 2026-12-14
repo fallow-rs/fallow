@@ -606,7 +606,6 @@ mod tests {
             semantic_refinable_capped: false,
             workspace_changed_since: std::collections::BTreeMap::default(),
             workspace_patterns: Vec::new(),
-            regression: None,
             audit: fallow_config::AuditConfig::default(),
             codeowners: None,
             public_packages: vec![],

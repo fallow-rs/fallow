@@ -114,7 +114,7 @@ fn a_saved_baseline_hides_every_finding_after_a_line_shift() {
     let baseline = dir.path().join("fallow-baseline.json");
     save_baseline(dir.path(), &baseline);
     let saved: Value = serde_json::from_str(&read(dir.path(), "fallow-baseline.json")).unwrap();
-    assert_eq!(saved["identity"], "dc1");
+    assert_eq!(saved["deadCode"]["identity"], "dc1");
 
     shift_every_source(dir.path());
     let before = run_json(dir.path(), &["dead-code"]);
@@ -134,52 +134,24 @@ fn a_saved_baseline_hides_every_finding_after_a_line_shift() {
 }
 
 #[test]
-fn a_legacy_baseline_still_matches_and_is_rewritten_on_save() {
+fn a_legacy_file_is_not_overwritten_on_save() {
     let dir = copy_fixture(BASIC);
-    let baseline = dir.path().join("legacy-baseline.json");
-    write(
-        dir.path(),
-        "legacy-baseline.json",
-        r#"{
-  "unused_files": ["src/orphan.ts"],
-  "unused_exports": ["src/utils.ts:helper"],
-  "unused_types": [],
-  "unused_dependencies": ["package.json:left-pad"],
-  "unused_dev_dependencies": []
-}"#,
-    );
-
-    let json = run_json(
-        dir.path(),
-        &["dead-code", "--baseline", root_arg(&baseline)],
-    );
-    let names: Vec<&str> = json["unused_exports"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter_map(|item| item["export_name"].as_str())
-        .collect();
-    assert!(json["unused_files"].as_array().unwrap().is_empty());
-    assert!(json["unused_dependencies"].as_array().unwrap().is_empty());
+    let path = write_legacy_baseline(dir.path());
+    let before = std::fs::read(&path).unwrap();
+    let output = run_fallow_raw(&[
+        "dead-code",
+        "--root",
+        root_arg(dir.path()),
+        "--save-baseline",
+        root_arg(&path),
+    ]);
+    assert_eq!(output.code, 2, "{}", output.stderr);
     assert!(
-        !names.contains(&"helper"),
-        "legacy key must still match: {names:?}"
+        output.stderr.contains("fallow migrate"),
+        "{}",
+        output.stderr
     );
-    assert!(
-        names.contains(&"unusedFn"),
-        "other findings stay: {names:?}"
-    );
-
-    save_baseline(dir.path(), &baseline);
-    let saved: Value = serde_json::from_str(&read(dir.path(), "legacy-baseline.json")).unwrap();
-    assert_eq!(saved["identity"], "dc1");
-    assert!(
-        saved["unused_exports"]
-            .as_array()
-            .unwrap()
-            .contains(&Value::from("unused-export:src/utils.ts:helper")),
-        "{saved:#}"
-    );
+    assert_eq!(before, std::fs::read(path).unwrap());
 }
 
 #[test]
@@ -274,26 +246,24 @@ fn write_legacy_baseline(root: &Path) -> std::path::PathBuf {
 }
 
 fn human_run(root: &Path, baseline: &Path) -> crate::common::CommandOutput {
-    let output = run_fallow_raw(&[
+    run_fallow_raw(&[
         "dead-code",
         "--root",
         root_arg(root),
         "--no-cache",
         "--baseline",
         root_arg(baseline),
-    ]);
-    assert!(output.code == 0 || output.code == 1, "{}", output.stderr);
-    output
+    ])
 }
 
 #[test]
-fn a_legacy_baseline_prints_a_hint_in_human_output_and_marks_the_json() {
+fn a_legacy_baseline_fails_with_a_migration_hint_in_human_and_json_output() {
     let dir = copy_fixture(BASIC);
     let baseline = write_legacy_baseline(dir.path());
 
     let human = human_run(dir.path(), &baseline);
-    assert!(human.stderr.contains(LEGACY_HINT), "{}", human.stderr);
-    assert!(human.stderr.contains("--save-baseline"), "{}", human.stderr);
+    assert_eq!(human.code, 2);
+    assert!(human.stderr.contains("fallow migrate"), "{}", human.stderr);
 
     let json = run_fallow_raw(&[
         "dead-code",
@@ -306,9 +276,11 @@ fn a_legacy_baseline_prints_a_hint_in_human_output_and_marks_the_json() {
         root_arg(&baseline),
     ]);
     assert!(!json.stderr.contains(LEGACY_HINT), "{}", json.stderr);
-    assert_eq!(
-        parse_analysis(&json)["baseline_staleness"]["format"],
-        "legacy"
+    assert_eq!(json.code, 2);
+    assert!(
+        crate::common::parse_json(&json)
+            .to_string()
+            .contains("fallow migrate")
     );
 }
 

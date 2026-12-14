@@ -1,16 +1,14 @@
 //! Picks the baseline file of one analysis from a flag or from the config.
 //!
 //! Precedence: a baseline flag, then `--no-baseline`, then the `baselines`
-//! section. `fallow audit` and `fallow baselines prune` also read the older
-//! `audit.*Baseline` keys after `baselines`. Other commands never read those
-//! keys, so a config that sets only them keeps its meaning there.
+//! section.
 //!
 //! The CLI and the typed runners of `fallow_api` share these rules, so both
 //! load the same file for the same config.
 
 use std::path::{Path, PathBuf};
 
-use fallow_config::{AuditConfig, BaselinesConfig};
+use fallow_config::BaselinesConfig;
 use fallow_output::BaselineSource;
 use fallow_types::path_util::is_absolute_path_any_platform;
 
@@ -36,9 +34,6 @@ pub struct BaselineRequest<'a> {
 pub struct BaselineConfigKeys<'a> {
     /// The top-level `baselines` section.
     pub baselines: &'a BaselinesConfig,
-    /// The `audit` section, only for the commands that read
-    /// `audit.*Baseline`.
-    pub audit: Option<&'a AuditConfig>,
 }
 
 /// The baseline file of one analysis.
@@ -118,19 +113,7 @@ fn config_value(
         BaselineKind::Health => (keys.baselines.health.as_deref(), "baselines.health"),
         BaselineKind::Dupes => (keys.baselines.dupes.as_deref(), "baselines.dupes"),
     };
-    if let Some(value) = value {
-        return Some((value, key, BaselineSource::Config));
-    }
-    let audit = keys.audit?;
-    let (value, key) = match kind {
-        BaselineKind::DeadCode => (
-            audit.dead_code_baseline.as_deref(),
-            "audit.deadCodeBaseline",
-        ),
-        BaselineKind::Health => (audit.health_baseline.as_deref(), "audit.healthBaseline"),
-        BaselineKind::Dupes => (audit.dupes_baseline.as_deref(), "audit.dupesBaseline"),
-    };
-    value.map(|value| (value, key, BaselineSource::AuditConfig))
+    value.map(|value| (value, key, BaselineSource::Config))
 }
 
 fn resolve_against_root(root: &Path, value: &str) -> PathBuf {
@@ -147,40 +130,6 @@ fn missing_file_message(kind: BaselineKind, key: &str, value: &str) -> String {
         "{key} names {value}, which does not exist. Save it with `fallow {} --save-baseline {value}`, or pass --no-baseline for this run.",
         kind.as_str()
     )
-}
-
-/// A warning when `baselines` and `audit.*Baseline` name different files for
-/// one analysis. `baselines` wins.
-#[must_use]
-pub fn conflicting_audit_keys(baselines: &BaselinesConfig, audit: &AuditConfig) -> Vec<String> {
-    [
-        (
-            baselines.dead_code.as_deref(),
-            audit.dead_code_baseline.as_deref(),
-            "deadCode",
-            "deadCodeBaseline",
-        ),
-        (
-            baselines.health.as_deref(),
-            audit.health_baseline.as_deref(),
-            "health",
-            "healthBaseline",
-        ),
-        (
-            baselines.dupes.as_deref(),
-            audit.dupes_baseline.as_deref(),
-            "dupes",
-            "dupesBaseline",
-        ),
-    ]
-    .into_iter()
-    .filter_map(|(new, old, new_key, old_key)| match (new, old) {
-        (Some(new), Some(old)) if new != old => Some(format!(
-            "baselines.{new_key} ({new}) and audit.{old_key} ({old}) name different files. fallow uses baselines.{new_key}. Remove audit.{old_key}."
-        )),
-        _ => None,
-    })
-    .collect()
 }
 
 #[cfg(test)]

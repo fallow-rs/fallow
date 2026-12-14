@@ -76,10 +76,7 @@ impl BaselineCommand<'_> {
         if let Some(path) = file {
             append_path(&mut command, "--save-regression-baseline", path);
         } else {
-            command.push_str(match self {
-                Self::Check { .. } => " --save-regression-baseline",
-                Self::Flags(_) | Self::EntryWeight(_) => " --save-regression-baseline <PATH>",
-            });
+            command.push_str(" --save-regression-baseline <PATH>");
         }
         if let Some(cli) = args.cli {
             append_scope(&mut command, cli, self, args);

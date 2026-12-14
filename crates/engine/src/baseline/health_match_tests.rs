@@ -22,7 +22,6 @@ fn finding(name: &str, severity: FindingSeverity) -> fallow_output::ComplexityVi
 /// A baseline saved the way `--baseline-mode identity` saves it.
 fn identity_baseline(findings: &[fallow_output::ComplexityViolation]) -> HealthBaselineData {
     HealthBaselineData::from_findings(findings, &[], &[], Path::new(ROOT))
-        .with_identity(findings, Path::new(ROOT))
 }
 
 #[test]
@@ -70,10 +69,11 @@ fn a_slot_below_the_current_severity_is_not_a_matched_entry() {
         root,
     );
     let current = vec![finding("parse", FindingSeverity::Critical)];
-    let overlap = baseline.overlap_entries(&current, root, HealthBaselineMode::Count);
+    let overlap = baseline.overlap_entries(&current, root, HealthBaselineMode::Identity);
     assert_eq!(overlap.matched, 0, "the filter reports the finding");
     assert_eq!(overlap.moved, 0);
-    let filtered = filter_new_health_findings(current, &baseline, root, HealthBaselineMode::Count);
+    let filtered =
+        filter_new_health_findings(current, &baseline, root, HealthBaselineMode::Identity);
     assert_eq!(filtered.len(), 1);
 }
 
@@ -86,26 +86,8 @@ fn compare_gives_the_filter_and_the_overlap_of_one_match() {
         finding("render", FindingSeverity::High),
     ];
 
-    let count = HealthBaselineData::from_findings(&saved, &[], &[], root);
-    let compared = count.compare(current.clone(), root, HealthBaselineMode::Count);
-    assert_eq!(
-        compared.new_findings.len(),
-        2,
-        "count mode reports every finding of a category that overflows"
-    );
-    assert_eq!(compared.overlap.matched, 1);
-
     let identity = identity_baseline(&saved);
-    let compared = identity.compare(current.clone(), root, HealthBaselineMode::Identity);
-    assert_eq!(compared.new_findings.len(), 1);
-    assert_eq!(compared.new_findings[0].name, "render");
-    assert_eq!(compared.overlap.matched, 1);
-
-    let legacy: HealthBaselineData = serde_json::from_value(serde_json::json!({
-        "findings": ["src/utils.ts:parse:1"],
-    }))
-    .unwrap();
-    let compared = legacy.compare(current, root, HealthBaselineMode::Count);
+    let compared = identity.compare(current, root, HealthBaselineMode::Identity);
     assert_eq!(compared.new_findings.len(), 1);
     assert_eq!(compared.new_findings[0].name, "render");
     assert_eq!(compared.overlap.matched, 1);
@@ -127,7 +109,6 @@ mod invariants {
         "file_lines_high",
         "file_lines_critical",
     ];
-    const FILE_BUCKETS: [&str; 3] = ["src/a.ts", "src/b.ts", "src/c.ts"];
     /// One file, so no bucket follows a move.
     const FUNCTION_BUCKETS: [&str; 5] = [
         "src/a.ts\0<anonymous>",
@@ -219,7 +200,6 @@ mod invariants {
             }
         }
         let field = match mode {
-            HealthBaselineMode::Count => "finding_counts",
             HealthBaselineMode::Identity => "identity_finding_counts",
         };
         let base_json = serde_json::json!({ "file_lines_categories": true, field: saved });
@@ -237,14 +217,6 @@ mod invariants {
     }
 
     proptest! {
-        #[test]
-        fn count_match_is_stable_under_prune(
-            saved in count_map(&FILE_BUCKETS),
-            current in count_map(&FILE_BUCKETS),
-        ) {
-            check(&saved, &current, HealthBaselineMode::Count)?;
-        }
-
         #[test]
         fn identity_match_is_stable_under_prune(
             saved in count_map(&FUNCTION_BUCKETS),

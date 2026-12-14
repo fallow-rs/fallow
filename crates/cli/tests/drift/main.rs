@@ -1662,7 +1662,7 @@ fn i5_audit_sub_analysis_keys_agree_across_surfaces() {
 /// - Gate and styling keys: every surface takes its typed or CLI path and
 ///   reports the gate of the config.
 /// - Baseline key: the CLI, MCP (both paths) and `fallow_api` all apply the
-///   configured `audit.deadCodeBaseline` and report the same split.
+///   configured `baselines.deadCode` and report the same split.
 #[test]
 #[ignore = "needs the fallow-mcp binary; run with: cargo build -p fallow-mcp && cargo test -p fallow-cli --test drift -- --include-ignored"]
 fn i5_audit_config_section_agrees_across_surfaces() {
@@ -1697,14 +1697,14 @@ fn i5_audit_config_section_agrees_across_surfaces() {
     // resolve inside the project scope base.
     let baseline = std::fs::read_to_string(&baseline).expect("read the saved baseline");
     let project = audit_config_project_with_file(
-        r#"{ "audit": { "deadCodeBaseline": "dead-code-baseline.json" } }"#,
+        r#"{ "baselines": { "deadCode": "dead-code-baseline.json" } }"#,
         ("dead-code-baseline.json", &baseline),
     );
     let cli = audit_keys(&cli_audit(&project.root));
     assert_ne!(
         cli,
         audit_keys(&cli_audit(&unbaselined.root)),
-        "the `audit.deadCodeBaseline` baseline changed no CLI audit finding"
+        "the `baselines.deadCode` baseline changed no CLI audit finding"
     );
     let results = vec![
         ("CLI".to_string(), cli),
@@ -2738,7 +2738,7 @@ fn check_all_verdict_commands(project: &Project, context: &str) {
 }
 
 /// Members of a saved baseline that identify the file, not its entries.
-const BASELINE_HEADER_MEMBERS: &[&str] = &["kind", "analysis_identity"];
+const BASELINE_HEADER_MEMBERS: &[&str] = &["settings", "scope_reasons", "analysis_identity"];
 
 /// Keep entry `i` of the saved baseline when `mask[i % len]` is set. Entries
 /// are array items and object members below the header.
@@ -2753,7 +2753,11 @@ fn subset_baseline(saved: &Value, mask: &[bool]) -> Value {
     let Some(map) = out.as_object_mut() else {
         return out;
     };
-    for (member, value) in map.iter_mut() {
+    for (member, value) in map
+        .values_mut()
+        .filter_map(Value::as_object_mut)
+        .flat_map(|section| section.iter_mut())
+    {
         if BASELINE_HEADER_MEMBERS.contains(&member.as_str()) {
             continue;
         }

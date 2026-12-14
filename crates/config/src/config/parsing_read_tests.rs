@@ -182,8 +182,8 @@ fn config_path_keys_must_stay_inside_the_project() {
             "health.coverage",
         ),
         (
-            r#"{"audit": {"healthBaseline": "/a.json"}}"#,
-            "audit.healthBaseline",
+            r#"{"baselines": {"health": "/a.json"}}"#,
+            "baselines.health",
         ),
     ] {
         std::fs::write(&config, body).unwrap();
@@ -212,7 +212,7 @@ fn absolute_config_path_keys_inside_the_scope_base_load() {
     let body = serde_json::json!({
         "codeowners": codeowners,
         "health": {"coverage": coverage},
-        "audit": {"deadCodeBaseline": root.join("sub/../baselines/dead.json")},
+        "baselines": {"deadCode": root.join("sub/../baselines/dead.json")},
     });
     let config = root.join(".fallowrc.json");
     std::fs::write(&config, body.to_string()).unwrap();
@@ -229,7 +229,7 @@ fn relative_config_path_keys_load() {
         &config,
         r#"{"codeowners": ".github/CODEOWNERS",
             "health": {"coverage": "coverage/coverage-final.json"},
-            "audit": {"deadCodeBaseline": "baselines/dead.json"}}"#,
+            "baselines": {"deadCode": "baselines/dead.json"}}"#,
     )
     .unwrap();
     FallowConfig::load(&config).unwrap();
@@ -308,14 +308,14 @@ fn package_config_path_keys_may_name_files_up_to_the_git_top_level() {
     let inside: FallowConfig = serde_json::from_str(
         r#"{"codeowners": "../../.github/CODEOWNERS",
             "health": {"coverage": "../../coverage/coverage-final.json"},
-            "audit": {"deadCodeBaseline": "../../baselines/dead.json"}}"#,
+            "baselines": {"deadCode": "../../baselines/dead.json"}}"#,
     )
     .unwrap();
     assert!(inside.check_file_path_keys_inside(&package).is_ok());
 
     for body in [
         r#"{"codeowners": "../../../CODEOWNERS"}"#,
-        r#"{"audit": {"dupesBaseline": "x/../../../../a.json"}}"#,
+        r#"{"baselines": {"dupes": "x/../../../../a.json"}}"#,
     ] {
         let config: FallowConfig = serde_json::from_str(body).unwrap();
         assert!(

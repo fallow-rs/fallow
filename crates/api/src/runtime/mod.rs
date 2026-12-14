@@ -306,7 +306,6 @@ impl ProgrammaticHealthRunner for EngineHealthRunner {
                         dupes: false,
                     },
                     explicit_dead_code: None,
-                    audit_keys: false,
                 },
             )?;
             run_programmatic_health_on_engine(&resolved, options, &run, true)
@@ -434,15 +433,6 @@ fn annotate_health_baseline(
         return;
     };
     staleness.source = Some(baseline.source);
-    if staleness.unrecognised_format {
-        staleness.saved_by = std::fs::read_to_string(&baseline.path)
-            .ok()
-            .and_then(|content| {
-                fallow_engine::baseline::classify_baseline_file(&content, BaselineKind::Health)
-                    .saved_by()
-            })
-            .map(BaselineKind::as_str);
-    }
 }
 
 fn programmatic_health_error(
@@ -508,7 +498,7 @@ fn derive_programmatic_health_execution_options<'a>(
             .baseline(fallow_engine::baseline::BaselineKind::Health)
             .map(|baseline| baseline.path.as_path()),
         save_baseline: None,
-        baseline_mode: fallow_engine::baseline::HealthBaselineMode::Count,
+        baseline_mode: fallow_engine::baseline::HealthBaselineMode::Identity,
         baseline_mode_explicit: false,
         complexity: run.sections.complexity,
         file_scores: run.sections.file_scores,

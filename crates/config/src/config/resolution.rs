@@ -414,8 +414,6 @@ pub struct ResolvedConfig {
     /// Workspace package root globs from `workspaces.patterns`, added to the
     /// patterns that the manifests declare.
     pub workspace_patterns: Vec<String>,
-    /// Saved regression baseline for `--fail-on-regression`, when embedded.
-    pub regression: Option<super::RegressionConfig>,
     /// In-repo `fallow audit` defaults, passed through unchanged.
     pub audit: super::AuditConfig,
     /// Configured CODEOWNERS path override; `None` probes the standard
@@ -1240,7 +1238,6 @@ impl FallowConfig {
             semantic_refinable_capped: false,
             workspace_changed_since,
             workspace_patterns,
-            regression: self.regression,
             audit: self.audit,
             codeowners: self.codeowners,
             public_packages: self.public_packages,

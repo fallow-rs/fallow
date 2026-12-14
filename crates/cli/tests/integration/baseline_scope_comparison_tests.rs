@@ -277,78 +277,20 @@ fn the_stale_advisory_of_a_same_mode_run_keeps_the_mode_in_its_remedy() {
     );
 }
 
-/// Case B: a file with no production record stays inert under a production run.
 #[test]
-fn a_production_run_does_not_judge_a_file_without_a_production_record() {
-    let dir = project();
-    save(&dir, "dead-code", &[]);
-
-    let (output, json) = gate(&dir, &["--production"]);
-
-    assert_eq!(output.code, 0, "{}", output.stderr);
-    assert_eq!(scope_reasons(&json), ["production"], "{json}");
-    assert_eq!(json["gate_outcomes"]["stale-baseline"]["status"], "skipped");
-    assert!(
-        output.stderr.contains(
-            "does not record production mode and this run uses it. Save it again with \
-             --production, or run without --production, to gate on it."
-        ),
-        "{}",
-        output.stderr
-    );
+fn production_mismatches_fail_in_both_directions() {
+    for (saved, run) in [
+        (&["--production"][..], &[][..]),
+        (&[][..], &["--production"][..]),
+    ] {
+        let dir = project();
+        save(&dir, "dead-code", saved);
+        let (output, json) = gate(&dir, run);
+        assert_eq!(output.code, 2, "{json}");
+        assert!(json.to_string().contains("production"), "{json}");
+    }
 }
 
-/// Case C: a whole-project run sees findings that a production file never held.
-/// The gate failed here, and its remedy removed every valid entry.
-#[test]
-fn a_run_without_production_does_not_fail_on_a_production_baseline() {
-    let dir = project();
-    save(&dir, "dead-code", &["--production"]);
-
-    let (output, json) = gate(&dir, &[]);
-
-    assert_eq!(output.code, 0, "{}", output.stderr);
-    assert!(
-        !output.stderr.contains("Baseline gate failed"),
-        "{}",
-        output.stderr
-    );
-    assert_eq!(scope_reasons(&json), ["production"], "{json}");
-    assert_eq!(json["baseline_staleness"]["gate_trips"], false, "{json}");
-    assert_eq!(json["gate_outcomes"]["stale-baseline"]["status"], "skipped");
-    assert!(
-        output.stderr.contains(
-            "was saved with --production and this run does not use it. Add --production to gate \
-             on it."
-        ),
-        "{}",
-        output.stderr
-    );
-    assert!(
-        !output.stderr.contains("Save it again from a run without"),
-        "the two lines must give one remedy: {}",
-        output.stderr
-    );
-}
-
-/// An agent cannot read the direction from `scope_reasons`, so the step carries it.
-#[test]
-fn the_recheck_step_of_a_run_without_production_adds_the_flag() {
-    let dir = project();
-    save(&dir, "dead-code", &["--production"]);
-
-    let (_, json) = gate(&dir, &[]);
-
-    let recheck = step(&json, "recheck-baseline").unwrap_or_else(|| panic!("no step in {json}"));
-    let command = recheck["command"].as_str().unwrap();
-    assert!(command.ends_with(" --production"), "{command}");
-    assert_eq!(
-        recheck["reason"],
-        "the baseline was saved with --production and this run was not"
-    );
-}
-
-/// Case D: equal reason names do not mean equal scope.
 #[test]
 fn a_filter_that_does_not_cover_the_file_stays_skipped() {
     let dir = project();
@@ -467,29 +409,9 @@ fn include_entry_exports_follows_the_same_rule_at_the_gate() {
     assert_eq!(same["baseline_staleness"]["change_scoped"], false, "{same}");
     assert_eq!(same["gate_outcomes"]["stale-baseline"]["status"], "pass");
 
-    let (plain_output, plain) = gate(&dir, &[]);
-    assert_eq!(plain_output.code, 0, "{}", plain_output.stderr);
-    assert_eq!(scope_reasons(&plain), ["include-entry-exports"], "{plain}");
-    assert!(
-        plain_output
-            .stderr
-            .contains("was saved with --include-entry-exports and this run does not use it"),
-        "{}",
-        plain_output.stderr
-    );
-
-    let dir = project();
-    save(&dir, "dead-code", &[]);
-    let (output, json) = gate(&dir, &["--include-entry-exports"]);
-    assert_eq!(output.code, 0, "{}", output.stderr);
-    assert_eq!(scope_reasons(&json), ["include-entry-exports"], "{json}");
-    assert!(
-        output
-            .stderr
-            .contains("does not record --include-entry-exports and this run uses it"),
-        "{}",
-        output.stderr
-    );
+    let (other, json) = gate(&dir, &[]);
+    assert_eq!(other.code, 2, "{json}");
+    assert!(json.to_string().contains("incompatible baseline settings"));
 }
 
 /// Cases F and H: the plain prune removed every valid entry with exit 0.
@@ -678,28 +600,15 @@ fn a_health_baseline_saved_in_production_prunes_in_production_only() {
     );
 }
 
-/// The health gate stays inert in production mode and says what is true.
 #[test]
-fn the_health_gate_stays_inert_in_production_mode() {
+fn health_compares_matching_production_settings() {
     let dir = health_project();
     save(&dir, "health", &["--production"]);
-
-    let (output, _) = gate_command(&dir, "health", &["--production"]);
-
-    assert_eq!(output.code, 0, "{}", output.stderr);
-    assert!(
-        output
-            .stderr
-            .contains("fallow does not gate a health baseline in production mode")
-            && output
-                .stderr
-                .contains("Run without --production to gate on it."),
-        "{}",
-        output.stderr
-    );
+    let (output, json) = gate_command(&dir, "health", &["--production"]);
+    assert_eq!(output.code, 0, "{json}");
+    assert_eq!(json["baseline_staleness"]["change_scoped"], false, "{json}");
 }
 
-/// A function long enough to form a clone group with a copy of itself.
 fn clone_source(name: &str) -> String {
     format!(
         "export function {name}(items, factor) {{
@@ -746,7 +655,9 @@ fn prune_refuses_a_dupes_baseline_without_a_production_record() {
     let path = save(&dir, "dupes", &[]);
     let before = std::fs::read_to_string(&path).unwrap();
     assert!(
-        before.contains("a.stories.js"),
+        serde_json::from_str::<Value>(&before).unwrap()["dupes"]["normalized_clone_fingerprints"]
+            .as_array()
+            .is_some_and(|keys| !keys.is_empty()),
         "the fixture needs a clone group: {before}"
     );
 
@@ -761,18 +672,10 @@ fn prune_refuses_a_dupes_baseline_without_a_production_record() {
 }
 
 #[test]
-fn the_dupes_gate_stays_inert_in_production_mode() {
+fn dupes_refuses_incompatible_production_settings() {
     let dir = dupes_project();
     save(&dir, "dupes", &[]);
-
-    let (output, _) = gate_command(&dir, "dupes", &["--production"]);
-
-    assert_eq!(output.code, 0, "{}", output.stderr);
-    assert!(
-        output
-            .stderr
-            .contains("fallow does not gate a dupes baseline in production mode"),
-        "{}",
-        output.stderr
-    );
+    let (output, json) = gate_command(&dir, "dupes", &["--production"]);
+    assert_eq!(output.code, 2, "{json}");
+    assert!(json.to_string().contains("production"));
 }

@@ -19,10 +19,10 @@ use serde_json::Value;
 use tempfile::TempDir;
 
 const CONFIG: &str = r#"{
-  "audit": {
-    "deadCodeBaseline": "baselines/dead-code.json",
-    "healthBaseline": "baselines/health.json",
-    "dupesBaseline": "baselines/dupes.json"
+  "baselines": {
+    "deadCode": "baselines/dead-code.json",
+    "health": "baselines/health.json",
+    "dupes": "baselines/dupes.json"
   }
 }
 "#;
@@ -220,7 +220,7 @@ fn prune_runs_duplication_for_a_dupes_baseline_when_the_config_disables_it() {
         ".fallowrc.json",
         r#"{
   "duplicates": { "enabled": false },
-  "audit": { "dupesBaseline": "baselines/dupes.json" }
+  "baselines": { "dupes": "baselines/dupes.json" }
 }
 "#,
     );
@@ -275,20 +275,12 @@ fn prune_skips_a_baseline_with_shared_clone_keys() {
     assert_eq!(output.code, 2, "{}", output.stderr);
     let dupes = file_status(&json, "dupes");
     assert_eq!(dupes["status"], "refused");
-    assert_eq!(dupes["reason_code"], "shared-clone-keys");
+    assert_eq!(dupes["reason_code"], "parse-error");
     assert_eq!(
         std::fs::read_to_string(dir.path().join("baselines/dupes.json")).unwrap(),
         legacy
     );
-    assert!(
-        json["actions"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|action| action["type"] == "resave-baseline"
-                && action["command"] == "fallow dupes --save-baseline baselines/dupes.json"),
-        "{json}"
-    );
+    assert!(json.to_string().contains("fallow migrate"));
 }
 
 #[test]
@@ -764,7 +756,7 @@ fn assert_downgrade_prune_and_tighten(dir: &TempDir, baseline_str: &str) {
     assert_eq!(
         file["tightened"],
         serde_json::json!([{
-            "key": "src/work.ts",
+            "key": "src/work.ts\0work",
             "from": "complexity_high",
             "to": "complexity_moderate",
             "count": 1

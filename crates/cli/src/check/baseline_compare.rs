@@ -13,9 +13,7 @@ pub(super) fn load_and_compare_baseline(
     baseline_path: &std::path::Path,
     io: &BaselineIo<'_>,
 ) -> Result<LoadedBaselineStaleness, ExitCode> {
-    use fallow_engine::baseline::{
-        DeadCodeBaselineError, DeadCodeBaselineOutcome, apply_dead_code_baseline,
-    };
+    use fallow_engine::baseline::{DeadCodeBaselineError, apply_dead_code_baseline};
 
     let content = fallow_engine::saved_file::read_saved_file(&io.config.root, baseline_path)
         .map_err(|e| emit_input_error(&format!("failed to read baseline: {e}"), io.output))?;
@@ -24,11 +22,12 @@ pub(super) fn load_and_compare_baseline(
         baseline_notes::compare_with_saved_baseline(&content, io.scope_reasons, io.filters);
     let install_state =
         baseline_notes::warn_about_another_install_state(&content, baseline_path, io);
-    let outcome = apply_dead_code_baseline(
+    let staleness = apply_dead_code_baseline(
         results,
         &content,
         &io.config.root,
         io.analysis_identity,
+        fallow_output::BaselineMode::from_reasons(io.scope_reasons),
         !comparison.reasons.is_empty(),
     )
     .map_err(|err| match err {
@@ -45,35 +44,15 @@ pub(super) fn load_and_compare_baseline(
             io.output,
         ),
     })?;
-    let (staleness, unrecognised_format, saved_by, legacy_keys) = match outcome {
-        DeadCodeBaselineOutcome::Applied {
-            staleness,
-            legacy_keys,
-        } => (staleness, false, None, legacy_keys),
-        DeadCodeBaselineOutcome::NotDeadCode {
-            staleness,
-            saved_by,
-        } => (staleness, true, saved_by, false),
-    };
     if !io.quiet {
         let shown = fallow_output::display_path(baseline_path);
         eprintln!("Comparing against baseline: {shown}");
-        if legacy_keys && matches!(io.output, OutputFormat::Human) {
-            eprintln!(
-                "Note: {shown} uses the old baseline key format. Run --save-baseline to rewrite it without line numbers."
-            );
-        }
-        if !unrecognised_format {
-            fallow_engine::baseline::BaselineKind::DeadCode.warn_on_staleness(
-                staleness,
-                baseline_path,
-                comparison.saved_mode,
-                &io.config.root,
-            );
-        }
-    }
-    if unrecognised_format {
-        baseline_notes::note_unrecognised_file(baseline_path, saved_by, io);
+        fallow_engine::baseline::BaselineKind::DeadCode.warn_on_staleness(
+            staleness,
+            baseline_path,
+            comparison.saved_mode,
+            &io.config.root,
+        );
     }
     crate::output_runtime::set_loaded_baseline(crate::output_runtime::LoadedBaselineRecheck {
         command: io.command,
@@ -88,9 +67,9 @@ pub(super) fn load_and_compare_baseline(
         scope_reasons: comparison.reasons,
         saved_mode: comparison.saved_mode,
         uncovered_categories: comparison.uncovered_categories,
-        unrecognised_format,
-        saved_by,
-        legacy_keys,
+        unrecognised_format: false,
+        saved_by: None,
+        legacy_keys: false,
         install_state,
         source: crate::config_baselines::recorded_source(
             fallow_engine::baseline::BaselineKind::DeadCode,
@@ -198,8 +177,6 @@ mod tests {
         let io = BaselineIo {
             save_path: None,
             load_path: None,
-            load_flag: "--baseline",
-            bare_run: false,
             command: surface.command(),
             config: &config,
             quiet: true,

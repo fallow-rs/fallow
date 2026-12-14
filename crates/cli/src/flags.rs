@@ -301,11 +301,6 @@ fn run_regression_gate(
     report.regression = compare_flags_regression(&regression, &counts, &reasons)?;
     match regression.save_target {
         SaveRegressionTarget::None => Ok(()),
-        SaveRegressionTarget::Config => Err(emit_input_error(
-            "fallow flags --save-regression-baseline needs a PATH: \
-             the config file holds no flags baseline",
-            opts.output,
-        )),
         SaveRegressionTarget::File(_) if regression.scoped => {
             if !opts.quiet {
                 eprintln!(

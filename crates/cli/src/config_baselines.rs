@@ -8,8 +8,7 @@ use std::sync::Mutex;
 use fallow_config::BaselinesConfig;
 use fallow_engine::baseline::BaselineKind;
 pub use fallow_engine::baseline::{
-    BaselineConfigKeys, BaselineRequest, EffectiveBaseline, configured_baseline,
-    conflicting_audit_keys, effective_baseline,
+    BaselineConfigKeys, BaselineRequest, EffectiveBaseline, configured_baseline, effective_baseline,
 };
 
 pub use fallow_output::BaselineSource;
@@ -171,7 +170,6 @@ impl crate::DispatchContext<'_> {
             baselines: pending
                 .config()
                 .map_or(&no_keys, |config| &config.baselines),
-            audit: None,
         };
         let mut resolved: [Option<EffectiveBaseline>; N] = std::array::from_fn(|_| None);
         for (slot, request) in resolved.iter_mut().zip(requests) {

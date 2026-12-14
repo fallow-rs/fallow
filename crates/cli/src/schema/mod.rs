@@ -716,6 +716,7 @@ fn build_arg_schema(arg: &clap::Arg) -> serde_json::Value {
     let possible: Vec<String> = arg
         .get_possible_values()
         .iter()
+        .filter(|value| !value.is_hide_set())
         .map(|v| v.get_name().to_string())
         .collect();
 

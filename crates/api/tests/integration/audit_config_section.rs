@@ -1,8 +1,6 @@
 //! `fallow_api::run_audit` reads the `audit` config section as `fallow audit`
 //! does: `audit.gate`, `audit.css` and `audit.cssDeep` apply when the option is
-//! unset, and an explicit option wins. The baseline keys of the section, which
-//! the typed audit cannot apply, fail with a stable code instead of being
-//! ignored.
+//! unset, and an explicit option wins. The baselines section applies to the head pass.
 
 #![expect(
     clippy::unwrap_used,
@@ -44,6 +42,10 @@ fn audit(options: &AuditOptions) -> Value {
 /// the only dead-code finding in the changed files is inherited. `audit` is
 /// the `audit` config section.
 fn inherited_finding_repository(audit: &str) -> (tempfile::TempDir, PathBuf) {
+    finding_repository("audit", audit)
+}
+
+fn finding_repository(section: &str, audit: &str) -> (tempfile::TempDir, PathBuf) {
     let dir = tempfile::tempdir().expect("tempdir");
     let root = dir.path().join("project");
     fs::create_dir_all(&root).unwrap();
@@ -56,7 +58,7 @@ fn inherited_finding_repository(audit: &str) -> (tempfile::TempDir, PathBuf) {
     write(
         &root,
         ".fallowrc.json",
-        &format!(r#"{{"audit": {audit}, "entry": ["src/index.js"]}}"#),
+        &format!(r#"{{"{section}": {audit}, "entry": ["src/index.js"]}}"#),
     );
     write(&root, "src/index.js", "export const ready = true;\n");
     write(&root, "src/orphan.js", "export const orphan = 1;\n");
@@ -210,7 +212,7 @@ fn css_option_turns_styling_off_but_not_on() {
 /// too. A key that names an existing file does not.
 #[test]
 fn config_baseline_on_an_empty_changeset_fails_only_for_a_missing_file() {
-    let (_dir, root) = inherited_finding_repository(r#"{"healthBaseline": "baseline.json"}"#);
+    let (_dir, root) = finding_repository("baselines", r#"{"health": "baseline.json"}"#);
     let err = run_audit(&options(&root, "HEAD")).expect_err("a missing file must fail");
     assert_eq!(
         err.code.as_deref(),
@@ -218,7 +220,11 @@ fn config_baseline_on_an_empty_changeset_fails_only_for_a_missing_file() {
         "{err:?}"
     );
 
-    write(&root, "baseline.json", r#"{"findings":[]}"#);
+    write(
+        &root,
+        "baseline.json",
+        &super::config_baselines::health_baseline(&Value::Null),
+    );
     commit(&root, "baseline");
     let report = audit(&options(&root, "HEAD"));
     assert_eq!(report["changed_files_count"], 0, "{report:#}");
@@ -227,9 +233,9 @@ fn config_baseline_on_an_empty_changeset_fails_only_for_a_missing_file() {
 
 #[test]
 fn a_missing_config_baseline_fails_with_its_key() {
-    for key in ["deadCodeBaseline", "healthBaseline", "dupesBaseline"] {
+    for key in ["deadCode", "health", "dupes"] {
         let (_dir, root) =
-            inherited_finding_repository(&format!(r#"{{"{key}": "baseline.json"}}"#));
+            finding_repository("baselines", &format!(r#"{{"{key}": "baseline.json"}}"#));
         let err = run_audit(&options(&root, "HEAD~1")).expect_err("a missing file must fail");
         assert_eq!(
             err.code.as_deref(),
@@ -238,24 +244,24 @@ fn a_missing_config_baseline_fails_with_its_key() {
         );
         assert_eq!(
             err.context.as_deref(),
-            Some(&*format!("audit.{key}")),
+            Some(&*format!("baselines.{key}")),
             "{err:?}"
         );
         assert_eq!(err.exit_code, 2, "{err:?}");
     }
 }
 
-/// The head pass applies `audit.deadCodeBaseline`, as `fallow audit` does.
+/// The head pass applies `baselines.deadCode`, as `fallow audit` does.
 #[test]
 fn an_audit_baseline_key_hides_its_findings() {
     let (_dir, root) =
-        inherited_finding_repository(r#"{"deadCodeBaseline": "dead-code-baseline.json"}"#);
+        finding_repository("baselines", r#"{"deadCode": "dead-code-baseline.json"}"#);
     let unused_files =
         |report: &Value| report["dead_code"]["unused_files"].as_array().map(Vec::len);
     write(
         &root,
         "dead-code-baseline.json",
-        r#"{"unused_files":[],"unused_exports":[],"unused_types":[],"unused_dependencies":[],"unused_dev_dependencies":[]}"#,
+        &super::config_baselines::dead_baseline(&[], &[]),
     );
     let unfiltered = audit(&options(&root, "HEAD~1"));
     assert_eq!(unused_files(&unfiltered), Some(1), "{unfiltered:#}");
@@ -263,12 +269,12 @@ fn an_audit_baseline_key_hides_its_findings() {
     write(
         &root,
         "dead-code-baseline.json",
-        r#"{"unused_files":["src/orphan.js"],"unused_exports":[],"unused_types":[],"unused_dependencies":[],"unused_dev_dependencies":[]}"#,
+        &super::config_baselines::dead_baseline(&["unused-file:src/orphan.js"], &[]),
     );
     let report = audit(&options(&root, "HEAD~1"));
     assert_eq!(unused_files(&report), Some(0), "{report:#}");
     assert_eq!(
-        report["dead_code"]["baseline_staleness"]["source"], "audit_config",
+        report["dead_code"]["baseline_staleness"]["source"], "config",
         "{report:#}"
     );
 }

@@ -158,180 +158,22 @@ fn compare_with_baseline(
     run(&args)
 }
 
-/// Every pairing of a baseline with a command that did not write it: the file
-/// says which command saved it, so each of the three reports the mismatch
-/// instead of one of them crashing and the other two going green (#2738).
 #[test]
-fn a_baseline_another_command_saved_suppresses_nothing_on_all_three_commands() {
+fn a_missing_analysis_is_an_input_error_with_or_without_the_gate() {
     let project = cloned_project();
-    let commands = ["dead-code", "dupes", "health"];
-    let mut baselines = Vec::new();
-    for command in commands {
-        let path = project.path().join(format!("{command}-baseline.json"));
+    for command in ["dead-code", "dupes", "health"] {
+        let path = project.path().join(format!("{command}.json"));
         save_baseline(command, &project, &path);
-        baselines.push((command, path));
-    }
-
-    for (wrote, path) in &baselines {
-        for reads in commands {
-            if reads == *wrote {
+        for reader in ["dead-code", "dupes", "health"] {
+            if command == reader {
                 continue;
             }
-            let output = compare_with_baseline(reads, &project, path, false);
-            let envelope = parse_json(&output);
-            let staleness = envelope["baseline_staleness"].clone();
-            assert_eq!(
-                staleness["unrecognised_format"], true,
-                "{reads} must report a {wrote} baseline as a file it cannot read: {envelope}"
-            );
-            assert_eq!(
-                staleness["saved_by"], *wrote,
-                "{reads} names the command that saved the {wrote} baseline: {envelope}"
-            );
-            assert_eq!(
-                staleness["baseline_entries"], 0,
-                "and it suppresses nothing: {envelope}"
-            );
-            assert_eq!(
-                staleness["gate_trips"], true,
-                "and the gate rule holds, so an armed repository hears about it: {envelope}"
-            );
-            assert!(
-                output.stderr.contains(&format!("`fallow {wrote}`"))
-                    && output.stderr.contains(&format!("`fallow {reads}`")),
-                "the note names the command that saved it and the one reading it: {}",
-                output.stderr
-            );
-            assert_eq!(
-                output.code, 0,
-                "without the gate the exit code does not move: {}",
-                output.stderr
-            );
-
-            let gated = compare_with_baseline(reads, &project, path, true);
-            assert_eq!(
-                gated.code, 1,
-                "with the gate armed the run fails instead of gating on a file nobody reads: {}",
-                gated.stderr
-            );
-            assert_eq!(
-                gate(&parse_json(&gated), "stale-baseline")["status"],
-                "fail",
-                "and the published verdict agrees with the exit code: {}",
-                gated.stdout
-            );
+            for gate in [false, true] {
+                let output = compare_with_baseline(reader, &project, &path, gate);
+                assert_eq!(output.code, 2, "{reader}: {}", output.stdout);
+                assert!(output.stdout.contains("section"), "{}", output.stdout);
+            }
         }
-    }
-}
-
-/// A file that names no known writer gets no `saved_by`: an empty object, and a
-/// `kind` token this version does not know. The stderr note then uses the
-/// hedged wording, so the note and the envelope agree.
-#[test]
-fn a_baseline_with_no_known_writer_omits_saved_by() {
-    let project = cloned_project();
-    for command in ["dead-code", "dupes", "health"] {
-        for (label, body) in [("empty", "{}"), ("unknown-kind", r#"{"kind":"future"}"#)] {
-            let path = project.path().join(format!("{label}-{command}.json"));
-            std::fs::write(&path, body).expect("baseline");
-            let output = compare_with_baseline(command, &project, &path, false);
-            let envelope = parse_json(&output);
-            let staleness = envelope["baseline_staleness"].clone();
-            assert_eq!(
-                staleness["unrecognised_format"], true,
-                "{command} {label}: {envelope}"
-            );
-            assert!(
-                staleness.get("saved_by").is_none(),
-                "{command} {label}: no known writer, so no saved_by (and never null): {envelope}"
-            );
-            assert!(
-                output
-                    .stderr
-                    .contains("has no entries this command recognises"),
-                "{command} {label}: the note uses the hedged wording: {}",
-                output.stderr
-            );
-        }
-    }
-}
-
-/// Bare `fallow` publishes `saved_by` in each section, from the same load sites
-/// as the standalone commands.
-#[test]
-fn bare_fallow_names_the_writer_of_each_foreign_baseline() {
-    let project = cloned_project();
-    let mut paths = Vec::new();
-    for command in ["dead-code", "dupes", "health"] {
-        let path = project.path().join(format!("{command}-baseline.json"));
-        save_baseline(command, &project, &path);
-        paths.push(path);
-    }
-    let output = run(&[
-        "--root",
-        root_arg(&project),
-        "--format",
-        "json",
-        "--quiet",
-        "--baseline",
-        paths[2].to_str().expect("utf8"),
-        "--dupes-baseline",
-        paths[0].to_str().expect("utf8"),
-        "--health-baseline",
-        paths[1].to_str().expect("utf8"),
-    ]);
-    let envelope = parse_json(&output);
-    for (staleness, wrote) in [
-        (&envelope["baseline_staleness"]["dead_code"], "health"),
-        (&envelope["baseline_staleness"]["dupes"], "dead-code"),
-        (&envelope["baseline_staleness"]["health"], "dupes"),
-    ] {
-        assert_eq!(staleness["unrecognised_format"], true, "{envelope}");
-        assert_eq!(staleness["saved_by"], wrote, "{envelope}");
-    }
-}
-
-/// A baseline the previous release saved carries no `kind`, so the keys decide,
-/// and all three commands must read their own exactly as they do today.
-#[test]
-fn a_baseline_saved_before_the_kind_member_still_loads_on_its_own_command() {
-    let project = cloned_project();
-    for (command, body) in [
-        (
-            "dead-code",
-            r#"{"unused_files":[],"unused_exports":[],"unused_types":[],"unused_dependencies":[],"unused_dev_dependencies":[]}"#,
-        ),
-        (
-            "dupes",
-            r#"{"clone_groups":[],"clone_fingerprints":[],"normalized_clone_fingerprints":[]}"#,
-        ),
-        (
-            "health",
-            r#"{"runtime_coverage_findings":[],"target_keys":[]}"#,
-        ),
-    ] {
-        let path = project.path().join(format!("legacy-{command}.json"));
-        std::fs::write(&path, body).expect("legacy baseline");
-        let output = compare_with_baseline(command, &project, &path, true);
-        let envelope = parse_json(&output);
-        let staleness = envelope["baseline_staleness"].clone();
-        assert!(
-            staleness["unrecognised_format"].is_null(),
-            "a kind-less baseline of this command's own format is not a foreign file: {envelope}"
-        );
-        assert!(
-            staleness.get("saved_by").is_none(),
-            "a baseline of this command's own format names no other writer: {envelope}"
-        );
-        assert_eq!(
-            staleness["gate_trips"], false,
-            "an empty baseline has no entry to go unmatched: {envelope}"
-        );
-        assert_eq!(
-            output.code, 0,
-            "and the armed gate passes: {}",
-            output.stderr
-        );
     }
 }
 
@@ -376,42 +218,17 @@ fn a_broken_dead_code_baseline_is_still_fatal_rather_than_read_as_empty() {
     }
 }
 
-/// A `--save-baseline` aimed at another command's file would overwrite it with
-/// no way back, so it is refused before anything is written.
 #[test]
-fn a_save_over_another_commands_baseline_is_refused() {
+fn successive_saves_preserve_the_other_analyses() {
     let project = cloned_project();
-    let path = project.path().join("shared-baseline.json");
-    save_baseline("dead-code", &project, &path);
-    let written = std::fs::read_to_string(&path).expect("baseline file");
-
-    for command in ["dupes", "health"] {
-        let mut args = vec![command, "--root", root_arg(&project)];
-        if command == "health" {
-            args.push("--complexity");
-        }
-        args.extend(["--save-baseline", path.to_str().expect("utf8")]);
-        let output = run(&args);
-        assert_eq!(
-            output.code, 2,
-            "a {command} save over a dead-code baseline is refused: {}",
-            output.stderr
-        );
-        assert!(
-            output.stderr.contains("`fallow dead-code`")
-                && output.stderr.contains(&format!("`fallow {command}`"))
-                && output.stderr.contains(&path.display().to_string()),
-            "the refusal names both kinds and the path: {}",
-            output.stderr
-        );
-        assert_eq!(
-            std::fs::read_to_string(&path).expect("baseline file"),
-            written,
-            "and the file it refused to overwrite is untouched"
-        );
+    let path = project.path().join("shared.json");
+    for command in ["dead-code", "dupes", "health", "dead-code"] {
+        save_baseline(command, &project, &path);
     }
-
-    save_baseline("dead-code", &project, &path);
+    for reader in ["dead-code", "dupes", "health"] {
+        let output = compare_with_baseline(reader, &project, &path, true);
+        assert_eq!(output.code, 0, "{reader}: {}", output.stdout);
+    }
 }
 
 /// The destination is known before anything is analyzed, so the refusal costs
@@ -423,10 +240,10 @@ fn a_save_over_another_commands_baseline_is_refused() {
 /// command decides it before the analysis. `dupes` is not in the loop, because it
 /// compares and saves before any scope resolution.
 #[test]
-fn a_save_over_another_commands_baseline_is_refused_before_the_analysis_runs() {
+fn a_save_over_an_invalid_file_is_refused_before_analysis() {
     let project = cloned_project();
     let path = project.path().join("preflight-baseline.json");
-    save_baseline("dupes", &project, &path);
+    std::fs::write(&path, "{}").unwrap();
 
     for command in ["dead-code", "health"] {
         let mut args = vec![command, "--root", root_arg(&project)];
@@ -442,7 +259,7 @@ fn a_save_over_another_commands_baseline_is_refused_before_the_analysis_runs() {
         let output = run(&args);
         assert_eq!(output.code, 2, "{}", output.stderr);
         assert!(
-            output.stderr.contains("refusing to overwrite the baseline"),
+            output.stderr.contains("fallow migrate"),
             "the destination is known at argument time, so the refusal precedes \
              the scope resolution the analysis does: {}",
             output.stderr
@@ -1338,8 +1155,23 @@ fn assert_scope_projection_agrees(staleness: &Value, expected: &[&str]) {
     );
 }
 
+fn save_production_baseline(command: &str, project: &TempDir, path: &str) {
+    let saved = run(&[
+        command,
+        "--root",
+        root_arg(project),
+        "--format",
+        "json",
+        "--quiet",
+        "--production",
+        "--save-baseline",
+        path,
+    ]);
+    assert!(matches!(saved.code, 0 | 1), "{}", saved.stderr);
+}
+
 #[test]
-fn dead_code_names_every_channel_that_narrowed_the_run() {
+fn dead_code_only_reports_the_issue_filter_when_production_matches() {
     let project = orphan_project(3);
     let root = project.path();
     let baseline = root.join("baseline.json");
@@ -1381,6 +1213,7 @@ fn dead_code_names_every_channel_that_narrowed_the_run() {
         unscoped["baseline_staleness"]
     );
 
+    save_production_baseline("dead-code", &project, baseline_arg);
     let narrowed = parse_json(&run(&[
         "dead-code",
         "--root",
@@ -1393,18 +1226,11 @@ fn dead_code_names_every_channel_that_narrowed_the_run() {
         "--production",
         "--unused-exports",
     ]));
-    assert_scope_projection_agrees(
-        &narrowed["baseline_staleness"],
-        &["issue-type-filter", "production"],
-    );
+    assert_scope_projection_agrees(&narrowed["baseline_staleness"], &["issue-type-filter"]);
 }
 
-/// `dupes` compares and saves before the report-narrowing filters run, so its
-/// predicate sees a resolved changed-file set and production mode and nothing
-/// else. It reports `changed-files` rather than the flag that produced it,
-/// because by then the flag is gone.
 #[test]
-fn dupes_reports_the_two_channels_that_narrow_its_comparison() {
+fn dupes_does_not_narrow_the_comparison_when_production_matches() {
     let project = cloned_project();
     let baseline = project.path().join("dupes-baseline.json");
     let baseline_arg = baseline.to_str().expect("utf8");
@@ -1436,7 +1262,8 @@ fn dupes_reports_the_two_channels_that_narrow_its_comparison() {
     ]));
     assert_scope_projection_agrees(&unscoped["baseline_staleness"], &[]);
 
-    let narrowed = parse_json(&run(&[
+    save_production_baseline("dupes", &project, baseline_arg);
+    let production = parse_json(&run(&[
         "dupes",
         "--root",
         root_arg(&project),
@@ -1447,13 +1274,11 @@ fn dupes_reports_the_two_channels_that_narrow_its_comparison() {
         baseline_arg,
         "--production",
     ]));
-    assert_scope_projection_agrees(&narrowed["baseline_staleness"], &["production"]);
+    assert_scope_projection_agrees(&production["baseline_staleness"], &[]);
 }
 
-/// `health` runs its predicate after the flags were resolved, so workspace
-/// roots and a changed-file set have already lost the flag they came from.
 #[test]
-fn health_reports_the_coarser_channels_its_predicate_can_see() {
+fn health_does_not_narrow_the_comparison_when_production_matches() {
     let project = complex_project();
     let root = project.path();
     let baseline = root.join("health-baseline.json");
@@ -1488,7 +1313,8 @@ fn health_reports_the_coarser_channels_its_predicate_can_see() {
     ]));
     assert_scope_projection_agrees(&unscoped["baseline_staleness"], &[]);
 
-    let narrowed = parse_json(&run(&[
+    save_production_baseline("health", &project, baseline_arg);
+    let production = parse_json(&run(&[
         "health",
         "--root",
         root_arg(&project),
@@ -1500,7 +1326,7 @@ fn health_reports_the_coarser_channels_its_predicate_can_see() {
         baseline_arg,
         "--production",
     ]));
-    assert_scope_projection_agrees(&narrowed["baseline_staleness"], &["production"]);
+    assert_scope_projection_agrees(&production["baseline_staleness"], &[]);
 }
 
 /// A rotted baseline on a project with nothing left to report is the run where
@@ -1622,70 +1448,6 @@ fn a_narrowed_combined_run_points_at_the_unscoped_recheck() {
     assert!(
         suppressed,
         "a diff that survives the printed command must suppress the step: {with_diff}"
-    );
-}
-
-/// A baseline with no entries this command recognises suppresses nothing, so the
-/// run says so and the gate rule holds: a repository that pointed `--baseline`
-/// at a baseline another command saved, or at an empty file, would otherwise
-/// gate on it forever and never be told.
-///
-/// The file here carries no `kind`, which is what a baseline saved before that
-/// member existed looks like, so the keys decide and a file with none of this
-/// format's keys is unrecognised. The kind-based reading is pinned by
-/// [`a_baseline_another_command_saved_suppresses_nothing_on_all_three_commands`].
-#[test]
-fn a_dupes_run_says_so_when_the_baseline_is_another_commands() {
-    let project = orphan_project(2);
-    let legacy_dead_code_baseline = project.path().join("dead-code-baseline.json");
-    let baseline_arg = legacy_dead_code_baseline.to_str().expect("utf8");
-    std::fs::write(
-        &legacy_dead_code_baseline,
-        r#"{"unused_files":["src/orphan0.ts"],"unused_exports":[],"unused_types":[],"unused_dependencies":[],"unused_dev_dependencies":[]}"#,
-    )
-    .expect("legacy dead-code baseline");
-
-    let output = run(&[
-        "dupes",
-        "--root",
-        root_arg(&project),
-        "--format",
-        "json",
-        "--quiet",
-        "--baseline",
-        baseline_arg,
-    ]);
-    let envelope = parse_json(&output);
-    assert_eq!(
-        envelope["baseline_staleness"]["baseline_entries"], 0,
-        "the wrong-kind file loads as zero entries: {envelope}"
-    );
-    assert_eq!(
-        gate(&envelope, "stale-baseline")["status"],
-        "fail",
-        "and a file nothing read cannot report a pass: {envelope}"
-    );
-    assert!(
-        output
-            .stderr
-            .contains("has no entries this command recognises"),
-        "the fact must reach stderr even under --quiet, because it appears in \
-         no human report and --ci implies --quiet: {}",
-        output.stderr
-    );
-    // Hedged, because the file may equally be an empty object of nobody's, which
-    // no remedy fits. A note with no remedy at all leaves the reader to guess.
-    assert!(
-        output.stderr.contains(
-            "If another command saved it, point --baseline at this command's own baseline."
-        ),
-        "the fallback note offers a remedy too: {}",
-        output.stderr
-    );
-    assert_eq!(
-        output.code, 0,
-        "the verdict is published either way and only the flag fails a run: {}",
-        output.stderr
     );
 }
 

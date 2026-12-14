@@ -1344,6 +1344,22 @@ impl FallowConfig {
     ) -> Result<Self, miette::Report> {
         let outside_keys = super::outside_root::OutsideKeys::from_values(local_values);
         assert_binary_meets_minimum_version(path, &merged, &outside_keys)?;
+        for (section, key) in [
+            ("audit", "deadCodeBaseline"),
+            ("audit", "healthBaseline"),
+            ("audit", "dupesBaseline"),
+            ("regression", "baseline"),
+        ] {
+            if merged
+                .get(section)
+                .and_then(|value| value.get(key))
+                .is_some()
+            {
+                return Err(miette::miette!(
+                    "{section}.{key} was removed in v4. Run `fallow migrate` to update the config."
+                ));
+            }
+        }
         let outside = super::outside_root::has_outside(local_values);
         if outside {
             for value in local_values.iter().filter(|value| value.inside) {
@@ -1485,7 +1501,7 @@ impl FallowConfig {
     }
 
     /// The config keys that name one file, with their values.
-    pub(super) fn file_path_keys(&self) -> [(Option<String>, &'static str); 8] {
+    pub(super) fn file_path_keys(&self) -> [(Option<String>, &'static str); 5] {
         let coverage = self
             .health
             .coverage
@@ -1494,12 +1510,6 @@ impl FallowConfig {
         [
             (self.codeowners.clone(), "codeowners"),
             (coverage, "health.coverage"),
-            (
-                self.audit.dead_code_baseline.clone(),
-                "audit.deadCodeBaseline",
-            ),
-            (self.audit.health_baseline.clone(), "audit.healthBaseline"),
-            (self.audit.dupes_baseline.clone(), "audit.dupesBaseline"),
             (self.baselines.dead_code.clone(), "baselines.deadCode"),
             (self.baselines.health.clone(), "baselines.health"),
             (self.baselines.dupes.clone(), "baselines.dupes"),

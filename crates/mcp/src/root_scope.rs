@@ -645,18 +645,24 @@ mod tests {
     fn a_new_or_fallow_save_target_is_accepted() {
         let dir = tempfile::tempdir().unwrap();
         let cwd = dir.path();
+        let dead = fallow_api::BaselineData::from_results_with_identity(
+            &fallow_types::results::AnalysisResults::default(),
+            cwd,
+            fallow_types::semantic::SemanticAnalysisIdentity::syntactic(),
+        );
         std::fs::write(
             cwd.join("dead.json"),
-            r#"{"kind":"dupes","clone_groups":[]}"#,
+            serde_json::json!({"version": 4, "deadCode": dead}).to_string(),
         )
-        .unwrap();
+        .expect("write dead-code baseline");
         std::fs::write(cwd.join("old.json"), r#"{"clone_groups":[]}"#).unwrap();
         std::fs::write(
             cwd.join("regression.json"),
             r#"{"schema_version":1,"fallow_version":"3.0.0","timestamp":"2026-01-01T00:00:00Z","check":{}}"#,
         )
         .unwrap();
-        for path in ["new.json", "dead.json", "old.json", "regression.json", ""] {
+        assert!(refused(cwd, "save_baseline", "old.json"));
+        for path in ["new.json", "dead.json", "regression.json", ""] {
             let arguments = args(json!({
                 "save_baseline": path,
                 "save_regression_baseline": path,

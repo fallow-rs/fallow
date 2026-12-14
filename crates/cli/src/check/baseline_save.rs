@@ -8,20 +8,25 @@ pub(super) fn save_baseline_file(
     baseline_path: &std::path::Path,
     io: &BaselineIo<'_>,
 ) -> Result<(), ExitCode> {
-    if let Some(refusal) = fallow_engine::baseline::refuse_baseline_kind_overwrite(
-        baseline_path,
-        fallow_engine::baseline::BaselineKind::DeadCode,
-    ) {
-        return Err(emit_input_error(&refusal, io.output));
-    }
-    let baseline_data = BaselineData::from_results_with_identity(
+    let mut file =
+        fallow_engine::baseline::BaselineFile::for_update(&io.config.root, baseline_path)
+            .map_err(|message| emit_input_error(&message, io.output))?;
+    let mut baseline_data = BaselineData::from_results_with_identity(
         results,
         &io.config.root,
         io.analysis_identity.clone(),
     )
     .with_scope_reasons(io.scope_reasons)
     .with_node_modules(fallow_config::node_modules_state(&io.config.root));
-    let mut json = serde_json::to_string_pretty(&baseline_data)
+    if io.command == "architecture"
+        && let Some(previous) = file.dead_code.take()
+    {
+        baseline_data
+            .preserve_other_categories(previous, |name| io.filters.reports_baseline_category(name))
+            .map_err(|message| emit_input_error(&message, io.output))?;
+    }
+    file.dead_code = Some(baseline_data);
+    let mut json = serde_json::to_string_pretty(&file)
         .map_err(|e| emit_input_error(&format!("failed to serialize baseline: {e}"), io.output))?;
     json.push('\n');
     match fallow_engine::write_guard::replace_file(

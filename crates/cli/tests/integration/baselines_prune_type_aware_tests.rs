@@ -192,7 +192,10 @@ fn prune_keeps_the_entries_of_an_opt_in_rule_that_the_save_filter_selected() {
     let saved: Value =
         serde_json::from_str(&std::fs::read_to_string(&target).unwrap()).expect(&save.stderr);
     assert!(
-        !saved["test_only_exports"].as_array().unwrap().is_empty(),
+        !saved["deadCode"]["test_only_exports"]
+            .as_array()
+            .unwrap()
+            .is_empty(),
         "{saved}"
     );
 
@@ -278,7 +281,7 @@ fn prune_fails_when_the_required_type_aware_analysis_is_incomplete() {
     );
     let saved: Value = serde_json::from_str(&std::fs::read_to_string(&target).unwrap()).unwrap();
     assert_eq!(
-        saved["analysis_identity"]["completeness"], "partial",
+        saved["deadCode"]["analysis_identity"]["completeness"], "partial",
         "{saved}"
     );
 
