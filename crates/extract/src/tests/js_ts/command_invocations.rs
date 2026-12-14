@@ -2,7 +2,7 @@ use crate::tests::parse_ts as parse_source;
 
 fn commands(source: &str) -> Vec<(String, bool)> {
     parse_source(source)
-        .command_invocations
+        .command_invocations()
         .iter()
         .map(|invocation| (invocation.command.clone(), invocation.shell))
         .collect()

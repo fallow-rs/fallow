@@ -11,7 +11,7 @@ fn svelte(source: &str) -> ModuleInfo {
 
 fn dispatched_names(info: &ModuleInfo) -> Vec<&str> {
     let mut names: Vec<&str> = info
-        .svelte_dispatched_events
+        .svelte_dispatched_events()
         .iter()
         .map(|event| event.name.as_str())
         .collect();
@@ -27,8 +27,8 @@ fn svelte_markup_dispatch_is_harvested_at_its_tag() {
     let info = &svelte(source);
     assert_eq!(dispatched_names(info), vec!["save"]);
     let tag_start = source.find("<button").expect("fixture has a button") as u32;
-    assert_eq!(info.svelte_dispatched_events[0].span_start, tag_start);
-    assert!(!info.has_dynamic_dispatch);
+    assert_eq!(info.svelte_dispatched_events()[0].span_start, tag_start);
+    assert!(!info.has_dynamic_dispatch());
 }
 
 #[test]
@@ -40,11 +40,11 @@ fn svelte_markup_dispatch_shadowed_by_each_local_is_not_harvested() {
           {#each handlers as dispatch}<button on:click={() => dispatch('save')}>x</button>{/each}",
     );
     assert!(
-        info.svelte_dispatched_events.is_empty(),
+        info.svelte_dispatched_events().is_empty(),
         "an each local named dispatch is not the dispatcher: {:?}",
-        info.svelte_dispatched_events
+        info.svelte_dispatched_events()
     );
-    assert!(!info.has_dynamic_dispatch);
+    assert!(!info.has_dynamic_dispatch());
 }
 
 #[test]
@@ -55,7 +55,7 @@ fn svelte_dynamic_markup_dispatch_sets_abstain() {
           let name = 'x';</script>
           <button on:click={() => dispatch(name)}>x</button>",
     );
-    assert!(info.has_dynamic_dispatch);
+    assert!(info.has_dynamic_dispatch());
 }
 
 fn vue_emits(source: &str) -> ModuleInfo {
@@ -63,7 +63,7 @@ fn vue_emits(source: &str) -> ModuleInfo {
 }
 
 fn used_emit_names(info: &ModuleInfo) -> Vec<&str> {
-    info.component_emits
+    info.component_emits()
         .iter()
         .filter(|emit| emit.used)
         .map(|emit| emit.name.as_str())
@@ -77,7 +77,7 @@ fn vue_template_emit_calls_mark_emits_used() {
 <template><button @click="fire('close')" @dblclick="$emit(`open`)">x</button></template>"#,
     );
     assert_eq!(used_emit_names(&info), vec!["close", "open"]);
-    assert!(!info.has_dynamic_emit);
+    assert!(!info.has_dynamic_emit());
 }
 
 #[test]
@@ -86,7 +86,7 @@ fn vue_template_emit_with_dynamic_name_sets_abstain() {
         r#"<script setup>const emit = defineEmits(['close']); const name = 'close';</script>
 <template><button @click="emit(name)">x</button></template>"#,
     );
-    assert!(info.has_dynamic_emit);
+    assert!(info.has_dynamic_emit());
 }
 
 #[test]
@@ -105,7 +105,7 @@ fn vue_template_emit_in_an_unparsed_expression_sets_abstain() {
 <template><button @click="emit('close') +* )">x</button></template>"#,
     );
     assert!(
-        info.has_dynamic_emit,
+        info.has_dynamic_emit(),
         "an expression that does not parse can hide an emit call"
     );
 }
@@ -132,7 +132,7 @@ fn vue_template_member_emit_call_is_not_an_emit() {
 <template><button @click="bus.emit('close')">x</button></template>"#,
     );
     assert!(used_emit_names(&info).is_empty());
-    assert!(!info.has_dynamic_emit);
+    assert!(!info.has_dynamic_emit());
 }
 
 #[test]
@@ -141,7 +141,7 @@ fn vue_pug_template_abstains_from_emit_findings() {
         r#"<script setup>const emit = defineEmits(['a','never'])</script><template lang="pug">button(@click="emit('a')") x</template>"#,
     );
     assert!(
-        info.has_dynamic_emit,
+        info.has_dynamic_emit(),
         "the tag scan cannot read a Pug template, so the component abstains"
     );
 }
@@ -151,7 +151,7 @@ fn vue_html_template_lang_keeps_emit_findings() {
     let info = vue_emits(
         r#"<script setup>const emit = defineEmits(['a','never'])</script><template lang="html"><button @click="emit('a')">x</button></template>"#,
     );
-    assert!(!info.has_dynamic_emit);
+    assert!(!info.has_dynamic_emit());
     assert_eq!(used_emit_names(&info), vec!["a"]);
 }
 
@@ -166,7 +166,7 @@ fn vue_lang_like_attributes_keep_emit_findings() {
             r#"<script setup>const emit = defineEmits(['a','never'])</script>{open}<button @click="emit('a')">x</button></template>"#
         );
         let info = vue_emits(&source);
-        assert!(!info.has_dynamic_emit, "{open} must not abstain");
+        assert!(!info.has_dynamic_emit(), "{open} must not abstain");
         assert_eq!(used_emit_names(&info), vec!["a"], "{open}");
     }
 }

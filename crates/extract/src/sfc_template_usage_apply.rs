@@ -62,7 +62,9 @@ pub(super) fn apply_template_usage(input: TemplateUsageInput<'_>) {
     // A route component that passes the whole `data` prop in markup
     // (`{data}`, `data={data}`, `{...data}`, `fn(data)`) lets a child read any
     // load key, so the unused-load-data-key detector must abstain.
-    combined.has_load_data_whole_use |= credit_load_data && template_usage.uses_whole("data");
+    combined.update_loader_facts(|facts| {
+        facts.has_load_data_whole_use |= credit_load_data && template_usage.uses_whole("data");
+    });
     apply_prop_template_credit(&template_usage, props_return_binding, combined);
     merge_template_usage_into_combined(template_usage, combined);
 }

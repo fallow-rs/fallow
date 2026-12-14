@@ -8,7 +8,7 @@ fn with_call(function: &str) -> String {
 
 fn has_merge_sink(source: &str) -> bool {
     parse_source(source)
-        .security_sinks
+        .security_sinks()
         .iter()
         .any(|sink| sink.callee_path == "merge")
 }
@@ -28,7 +28,7 @@ fn assert_merge_sink(function: &str) {
 }
 
 fn inert_exports(source: &str) -> Vec<String> {
-    let mut names = parse_source(source).inert_function_exports;
+    let mut names = parse_source(source).inert_function_exports().to_vec();
     names.sort();
     names
 }

@@ -454,16 +454,18 @@ pub(crate) fn parse_sfc_to_module_with_mode(
     // `v-bind="$props"`, `v-bind="props"`) can consume a prop indirectly, so the
     // `unused-component-prop` detector must abstain on the whole file.
     if kind == SfcKind::Vue
-        && !combined.component_props.is_empty()
+        && !combined.component_props().is_empty()
         && PROPS_ATTRS_SPREAD_RE.is_match(source)
     {
-        combined.has_props_attrs_fallthrough = true;
+        combined.update_sfc_facts(|facts| facts.has_props_attrs_fallthrough = true);
     }
 
     // The template can call `$emit` and the `defineEmits()` binding. A template in
     // another language (`lang="pug"`) is not scanned, so the component abstains.
-    if kind == SfcKind::Vue && !combined.component_emits.is_empty() {
-        combined.has_dynamic_emit |= crate::sfc_template::vue_template_is_not_html(source);
+    if kind == SfcKind::Vue && !combined.component_emits().is_empty() {
+        combined.update_sfc_facts(|facts| {
+            facts.has_dynamic_emit |= crate::sfc_template::vue_template_is_not_html(source);
+        });
         script_binding_context
             .emit_bindings
             .insert("$emit".to_string());
@@ -494,8 +496,10 @@ pub(crate) fn parse_sfc_to_module_with_mode(
     // these project-wide to decide which dispatched events are dead. The name
     // is an attribute name, which the snippet visitor cannot see.
     if kind == SfcKind::Svelte {
-        combined.svelte_listened_events =
-            crate::sfc_template::collect_svelte_listened_events(source);
+        combined.update_sfc_facts(|facts| {
+            facts.svelte_listened_events =
+                crate::sfc_template::collect_svelte_listened_events(source);
+        });
     }
 
     append_template_asset_imports(source, &html_template_assets, &mut combined);
@@ -538,8 +542,10 @@ fn dedup_import_binding_lists(combined: &mut ModuleInfo) {
     combined.type_referenced_import_bindings.dedup();
     combined.value_referenced_import_bindings.sort_unstable();
     combined.value_referenced_import_bindings.dedup();
-    combined.auto_import_candidates.sort_unstable();
-    combined.auto_import_candidates.dedup();
+    combined.update_resolver_facts(|facts| {
+        facts.auto_import_candidates.sort_unstable();
+        facts.auto_import_candidates.dedup();
+    });
 }
 
 fn sfc_kind(path: &Path) -> SfcKind {
@@ -656,10 +662,9 @@ fn merge_script_binding_usage(
         .combined
         .value_referenced_import_bindings
         .extend(binding_usage.value_referenced.iter().cloned());
-    input
-        .combined
-        .auto_import_candidates
-        .extend(auto_import_candidates);
+    input.combined.update_resolver_facts(|facts| {
+        facts.auto_import_candidates.extend(auto_import_candidates);
+    });
 }
 
 /// Carry an instance script's import locals and binding-target names into the
@@ -708,16 +713,14 @@ fn merge_svelte_props_into(
     byte_offset: usize,
 ) {
     let harvest = crate::sfc_props::harvest_svelte_props(program);
-    if harvest.has_unharvestable_props {
-        combined.has_unharvestable_props = true;
-    }
-    if harvest.has_props_attrs_fallthrough {
-        combined.has_props_attrs_fallthrough = true;
-    }
-    for mut prop in harvest.props {
-        prop.span_start += byte_offset as u32;
-        combined.component_props.push(prop);
-    }
+    combined.update_sfc_facts(|facts| {
+        facts.has_unharvestable_props |= harvest.has_unharvestable_props;
+        facts.has_props_attrs_fallthrough |= harvest.has_props_attrs_fallthrough;
+        for mut prop in harvest.props {
+            prop.span_start += byte_offset as u32;
+            facts.component_props.push(prop);
+        }
+    });
 }
 
 /// Harvest Vue prop/emit declarations into `combined`, remapping body-relative
@@ -770,18 +773,16 @@ fn apply_props_harvest(
     byte_offset: u32,
     extractor: &mut ModuleInfoExtractor,
 ) {
-    if harvest.has_unharvestable_props {
-        input.combined.has_unharvestable_props = true;
-    }
-    if harvest.has_props_attrs_fallthrough {
-        input.combined.has_props_attrs_fallthrough = true;
-    }
-    if harvest.has_define_expose {
-        input.combined.has_define_expose = true;
-    }
-    if harvest.has_define_model {
-        input.combined.has_define_model = true;
-    }
+    input.combined.update_sfc_facts(|facts| {
+        facts.has_unharvestable_props |= harvest.has_unharvestable_props;
+        facts.has_props_attrs_fallthrough |= harvest.has_props_attrs_fallthrough;
+        facts.has_define_expose |= harvest.has_define_expose;
+        facts.has_define_model |= harvest.has_define_model;
+        for mut prop in harvest.props {
+            prop.span_start += byte_offset;
+            facts.component_props.push(prop);
+        }
+    });
     if let Some(binding) = harvest.props_return_binding {
         *input.props_return_binding = Some(binding);
     }
@@ -797,10 +798,6 @@ fn apply_props_harvest(
             .array_binding_element_types_mut()
             .insert(format!("props.{field_name}"), element_type);
     }
-    for mut prop in harvest.props {
-        prop.span_start += byte_offset;
-        input.combined.component_props.push(prop);
-    }
 }
 
 /// Fold an emit harvest (setup `defineEmits` or Options-API `emits:`) into
@@ -813,9 +810,15 @@ fn apply_emits_harvest(
     harvest: crate::sfc_props::DefineEmitsHarvest,
     byte_offset: u32,
 ) {
-    input.combined.has_unharvestable_emits |= harvest.has_unharvestable_emits;
-    input.combined.has_dynamic_emit |= harvest.has_dynamic_emit;
-    input.combined.has_emit_whole_object_use |= harvest.has_emit_whole_object_use;
+    input.combined.update_sfc_facts(|facts| {
+        facts.has_unharvestable_emits |= harvest.has_unharvestable_emits;
+        facts.has_dynamic_emit |= harvest.has_dynamic_emit;
+        facts.has_emit_whole_object_use |= harvest.has_emit_whole_object_use;
+        for mut emit in harvest.emits {
+            emit.span_start += byte_offset;
+            facts.component_emits.push(emit);
+        }
+    });
     if let Some(binding) = harvest.emit_binding {
         *input.emit_return_binding = Some(binding);
     }
@@ -823,10 +826,6 @@ fn apply_emits_harvest(
         .script_binding_context
         .model_ref_events
         .extend(harvest.model_refs);
-    for mut emit in harvest.emits {
-        emit.span_start += byte_offset;
-        input.combined.component_emits.push(emit);
-    }
 }
 
 fn add_script_src_import(module: &mut ModuleInfo, source: &str, source_span: Option<Span>) {
@@ -978,8 +977,8 @@ fn build_template_credited_set(
     if credit_load_data {
         credited.insert("data".to_string());
     }
-    if !combined.component_props.is_empty() {
-        for prop in &combined.component_props {
+    if !combined.component_props().is_empty() {
+        for prop in combined.component_props() {
             // Credit both the declared name (Vue exposes props by name in the
             // template) and the destructure local (a renamed prop is used via it).
             credited.insert(prop.name.clone());
@@ -1027,7 +1026,9 @@ fn apply_prop_template_credit(
     props_return_binding: Option<&str>,
     combined: &mut ModuleInfo,
 ) {
-    if !combined.component_props.is_empty() {
+    if let Some(facts) = &mut combined.sfc_facts
+        && !facts.component_props.is_empty()
+    {
         let member_used: FxHashSet<&str> = template_usage
             .member_accesses
             .iter()
@@ -1037,7 +1038,7 @@ fn apply_prop_template_credit(
             })
             .map(|access| access.member.as_str())
             .collect();
-        for prop in &mut combined.component_props {
+        for prop in &mut facts.component_props {
             if template_usage.used_bindings.contains(&prop.name)
                 || template_usage.used_bindings.contains(&prop.local)
                 || member_used.contains(prop.name.as_str())
@@ -1054,7 +1055,7 @@ fn apply_prop_template_credit(
                 .iter()
                 .any(|used| used == binding))
     {
-        combined.has_props_attrs_fallthrough = true;
+        combined.update_sfc_facts(|facts| facts.has_props_attrs_fallthrough = true);
     }
 }
 
@@ -1075,14 +1076,16 @@ fn merge_template_usage_into_combined(
     let mut whole_object_uses = std::mem::take(&mut combined.whole_object_uses).to_vec();
     whole_object_uses.extend(template_usage.whole_object_uses);
     combined.whole_object_uses = whole_object_uses.into();
-    combined
-        .security_sinks
-        .extend(template_usage.security_sinks);
+    combined.update_security_facts(|facts| {
+        facts.security_sinks.extend(template_usage.security_sinks);
+    });
     if !template_usage.unresolved_tag_names.is_empty() {
         let mut names: Vec<String> = template_usage.unresolved_tag_names.into_iter().collect();
         names.sort_unstable();
-        combined.auto_import_candidates.extend(names);
-        combined.auto_import_candidates.dedup();
+        combined.update_resolver_facts(|facts| {
+            facts.auto_import_candidates.extend(names);
+            facts.auto_import_candidates.dedup();
+        });
     }
 }
 
@@ -1699,7 +1702,7 @@ export const foo = 1;
 
     fn prop_names(info: &crate::ModuleInfo) -> Vec<String> {
         let mut names: Vec<String> = info
-            .component_props
+            .component_props()
             .iter()
             .map(|p| p.name.clone())
             .collect();
@@ -1712,7 +1715,7 @@ export const foo = 1;
         // AC-3: `let { a, b } = $props()` harvests `a`, `b` with `local == name`.
         let info = &svelte_props(r"<script>let { a, b } = $props();</script>")[0];
         assert_eq!(prop_names(info), vec!["a", "b"]);
-        for prop in &info.component_props {
+        for prop in info.component_props() {
             assert_eq!(prop.local, prop.name);
         }
     }
@@ -1724,7 +1727,7 @@ export const foo = 1;
         let info =
             &svelte_props(r"<script>let { a: alias } = $props(); console.log(alias);</script>")[0];
         assert_eq!(prop_names(info), vec!["a"]);
-        let prop = &info.component_props[0];
+        let prop = &info.component_props()[0];
         assert_eq!(prop.local, "alias");
         assert!(
             prop.used_in_script,
@@ -1736,7 +1739,7 @@ export const foo = 1;
     fn svelte_unreferenced_prop_is_unused_in_script() {
         let info = &svelte_props(r"<script>let { a } = $props();</script>")[0];
         assert_eq!(prop_names(info), vec!["a"]);
-        assert!(!info.component_props[0].used_in_script);
+        assert!(!info.component_props()[0].used_in_script);
     }
 
     #[test]
@@ -1758,22 +1761,22 @@ export const foo = 1;
     fn svelte_rest_element_sets_fallthrough_abstain() {
         // AC-6: `let { a, ...rest } = $props()` sets has_props_attrs_fallthrough.
         let info = &svelte_props(r"<script>let { a, ...rest } = $props();</script>")[0];
-        assert!(info.has_props_attrs_fallthrough);
+        assert!(info.has_props_attrs_fallthrough());
     }
 
     #[test]
     fn svelte_bare_identifier_binding_sets_unharvestable_abstain() {
         // AC-7: `let p = $props()` (no destructure) sets has_unharvestable_props.
         let info = &svelte_props(r"<script>let p = $props(); console.log(p.x);</script>")[0];
-        assert!(info.has_unharvestable_props);
-        assert!(info.component_props.is_empty());
+        assert!(info.has_unharvestable_props());
+        assert!(info.component_props().is_empty());
     }
 
     #[test]
     fn svelte_nested_destructure_sets_unharvestable_abstain() {
         // A nested destructure (`{ a: { x } }`) cannot be flattened. Abstain.
         let info = &svelte_props(r"<script>let { a: { x } } = $props();</script>")[0];
-        assert!(info.has_unharvestable_props);
+        assert!(info.has_unharvestable_props());
     }
 
     #[test]
@@ -1783,7 +1786,7 @@ export const foo = 1;
         let info = &svelte_props(r"<script>let { a } = $props();</script><p>{a}</p>")[0];
         assert_eq!(prop_names(info), vec!["a"]);
         assert!(
-            info.component_props[0].used_in_template,
+            info.component_props()[0].used_in_template,
             "a is used in markup, so used_in_template should be true"
         );
     }
@@ -1802,7 +1805,7 @@ export const foo = 1;
 
     fn dispatched_names(info: &crate::ModuleInfo) -> Vec<String> {
         let mut names: Vec<String> = info
-            .svelte_dispatched_events
+            .svelte_dispatched_events()
             .iter()
             .map(|e| e.name.clone())
             .collect();
@@ -1818,7 +1821,7 @@ export const foo = 1;
               function save() { dispatch('save'); }</script>",
         )[0];
         assert_eq!(dispatched_names(info), vec!["save"]);
-        assert!(!info.has_dynamic_dispatch);
+        assert!(!info.has_dynamic_dispatch());
     }
 
     #[test]
@@ -1830,7 +1833,7 @@ export const foo = 1;
               const dispatch = createEventDispatcher();
               dispatch('save');</script>",
         )[0];
-        assert!(info.svelte_dispatched_events.is_empty());
+        assert!(info.svelte_dispatched_events().is_empty());
     }
 
     #[test]
@@ -1841,7 +1844,7 @@ export const foo = 1;
               function fire(name) { dispatch(name); }</script>",
         )[0];
         assert!(
-            info.has_dynamic_dispatch,
+            info.has_dynamic_dispatch(),
             "a non-literal dispatch arg must set the abstain flag"
         );
     }
@@ -1854,7 +1857,7 @@ export const foo = 1;
               forward(dispatch);</script>",
         )[0];
         assert!(
-            info.has_dynamic_dispatch,
+            info.has_dynamic_dispatch(),
             "passing the dispatch binding as a whole value must set the abstain flag"
         );
     }
@@ -1864,6 +1867,6 @@ export const foo = 1;
         let info =
             &svelte_props(r"<script>import Child from './Child.svelte';</script><Child on:save />")
                 [0];
-        assert!(info.svelte_listened_events.contains(&"save".to_string()));
+        assert!(info.svelte_listened_events().contains(&"save".to_string()));
     }
 }

@@ -187,10 +187,10 @@ fn collect_shape_buckets(
         let Some(module) = modules_by_id.get(&node.file_id) else {
             continue;
         };
-        if module.component_functions.is_empty() {
+        if module.component_functions().is_empty() {
             continue;
         }
-        components_scanned += module.component_functions.len();
+        components_scanned += module.component_functions().len();
         collect_module_shape_buckets(node.file_id, &node.path, module, &mut buckets);
     }
 
@@ -204,7 +204,7 @@ fn collect_module_shape_buckets(
     buckets: &mut FxHashMap<Vec<String>, Vec<Member>>,
 ) {
     let props_by_comp = props_by_component(module);
-    for func in &module.component_functions {
+    for func in module.component_functions() {
         // A partially-known prop set can never be PROVEN identical to another:
         // abstain (ADR-001). The flag already implies zero rest/spread.
         if func.has_unharvestable_props {
@@ -228,7 +228,7 @@ fn collect_module_shape_buckets(
 
 fn props_by_component(module: &ModuleInfo) -> FxHashMap<&str, Vec<&str>> {
     let mut props_by_comp: FxHashMap<&str, Vec<&str>> = FxHashMap::default();
-    for prop in &module.react_props {
+    for prop in module.react_props() {
         props_by_comp
             .entry(prop.component.as_str())
             .or_default()

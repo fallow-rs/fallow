@@ -19,22 +19,6 @@ use super::types::{
     EVICTION_TARGET_BPS, EVICTION_TRIGGER_BPS,
 };
 
-/// Copy the security facts of `from` into `to`, for a rewrite by a run that
-/// did not capture them.
-fn copy_security_facts(to: &mut CachedModule, from: &CachedModule) {
-    to.security_sinks.clone_from(&from.security_sinks);
-    to.security_sinks_skipped = from.security_sinks_skipped;
-    to.security_unresolved_callee_sites
-        .clone_from(&from.security_unresolved_callee_sites);
-    to.inert_function_exports
-        .clone_from(&from.inert_function_exports);
-    to.tainted_bindings.clone_from(&from.tainted_bindings);
-    to.sanitized_sink_args.clone_from(&from.sanitized_sink_args);
-    to.security_control_sites
-        .clone_from(&from.security_control_sites);
-    to.security_extracted = true;
-}
-
 /// True when the line offsets of `module` are empty, as for a module with
 /// no position data, or have the shape that
 /// [`fallow_types::extract::compute_line_offsets`] gives: a first offset of
@@ -602,16 +586,14 @@ impl CacheStore {
         true
     }
 
-    /// Store the module of this run for `path`. Returns `true` when the store
-    /// changed.
+    /// Store the module for `path` and return whether the store changed.
     ///
-    /// An entry whose content hash still matches is rewritten only when its
-    /// metadata fingerprint moved or when this run adds an optional fact
-    /// (complexity, call facts, feature flags, component contracts, security
-    /// facts) that the entry lacks. A rewrite keeps each optional fact that an earlier run
-    /// stored and this run did not extract: a module of such a run has none
-    /// of them by design, so a copy would strip the entry and make each later
-    /// run that reads them parse the file again.
+    /// Reuse blocks only when the content matches and the reader accepted
+    /// the entry. A rejected entry can contain a corrupt optional block
+    /// that this run did not extract.
+    ///
+    /// For a reusable entry, refresh the fingerprint if necessary. If a
+    /// pass adds facts, keep the blocks from passes that this run skipped.
     pub fn record_module(
         &mut self,
         path: &Path,
@@ -619,49 +601,27 @@ impl CacheStore {
         fingerprint: fallow_types::source_fingerprint::SourceFingerprint,
         needs: crate::ParseNeeds,
     ) -> bool {
-        let Some(cached) = self
-            .get_by_path_only(path)
-            .filter(|cached| cached.content_hash == module.content_hash)
-        else {
-            self.insert(path, module_to_cached(module, fingerprint, needs));
+        let key = self.key_for(path);
+        let Some(cached) = self.entries.get_mut(&key).filter(|cached| {
+            cached.content_hash == module.content_hash && cached.rejected.get().is_none()
+        }) else {
+            self.entries
+                .insert(key, module_to_cached(module, fingerprint, needs));
             return true;
         };
-        let stored = crate::ParseNeeds {
-            complexity: cached.complexity_extracted,
-            call_facts: cached.call_facts.is_some(),
-            flags: cached.flags_extracted,
-            component_contracts: cached.component_contracts_extracted,
-            security: cached.security_extracted,
-        };
-        if stored.covers(needs) {
+        if cached.extracted().covers(needs) {
             return cached.source_fingerprint() != fingerprint
                 && self.refresh_fingerprint(path, fingerprint);
         }
         let mut refreshed = module_to_cached(module, fingerprint, needs);
-        if !needs.complexity && stored.complexity {
-            refreshed.complexity.clone_from(&cached.complexity);
-            refreshed.complexity_extracted = true;
-        }
-        if !needs.call_facts {
-            refreshed.call_facts.clone_from(&cached.call_facts);
-        }
-        if !needs.flags && stored.flags {
-            refreshed.flag_uses.clone_from(&cached.flag_uses);
-            refreshed
-                .flag_registry_facts
-                .clone_from(&cached.flag_registry_facts);
-            refreshed.flags_extracted = true;
-        }
-        if !needs.component_contracts && stored.component_contracts {
-            refreshed
-                .component_contracts
-                .clone_from(&cached.component_contracts);
-            refreshed.component_contracts_extracted = true;
-        }
-        if !needs.security && stored.security {
-            copy_security_facts(&mut refreshed, cached);
-        }
-        self.insert(path, refreshed);
+        refreshed.complexity = refreshed.complexity.or_else(|| cached.complexity.take());
+        refreshed.call_facts = refreshed.call_facts.or_else(|| cached.call_facts.take());
+        refreshed.flags = refreshed.flags.or_else(|| cached.flags.take());
+        refreshed.component_contracts = refreshed
+            .component_contracts
+            .or_else(|| cached.component_contracts.take());
+        refreshed.security = refreshed.security.or_else(|| cached.security.take());
+        *cached = refreshed;
         true
     }
 

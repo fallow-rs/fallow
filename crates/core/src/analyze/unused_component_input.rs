@@ -111,7 +111,7 @@ fn collect_module_unused_component_inputs(
     module: &ModuleInfo,
     findings: &mut Vec<UnusedComponentInput>,
 ) {
-    if module.angular_inputs.is_empty() || component_abstains_inputs(module) {
+    if module.angular_inputs().is_empty() || component_abstains_inputs(module) {
         return;
     }
 
@@ -131,7 +131,7 @@ fn collect_module_unused_component_inputs(
     }
 
     let component_name = component_name_for(&node.path);
-    for input in &module.angular_inputs {
+    for input in module.angular_inputs() {
         if used.contains(input.name.as_str()) || is_js_reserved_word(&input.name) {
             continue;
         }
@@ -295,7 +295,7 @@ pub(super) fn is_js_reserved_word(name: &str) -> bool {
 mod tests {
     use fallow_types::discover::FileId;
     use fallow_types::extract::{
-        AngularInputMember, AngularTemplateMemberAccessFact, AngularThisSpreadFact,
+        AngularFacts, AngularInputMember, AngularTemplateMemberAccessFact, AngularThisSpreadFact,
         ClassHeritageInfo, MemberAccess, SemanticFact,
     };
     use rustc_hash::FxHashSet;
@@ -303,11 +303,15 @@ mod tests {
     use super::*;
     use crate::analyze::test_support::empty_module;
 
-    fn input(name: &str, span: u32) -> AngularInputMember {
-        AngularInputMember {
-            name: name.to_string(),
-            span_start: span,
+    fn facts_with_input(name: &str, span: u32) -> Option<Box<AngularFacts>> {
+        AngularFacts {
+            angular_inputs: vec![AngularInputMember {
+                name: name.to_string(),
+                span_start: span,
+            }],
+            ..Default::default()
         }
+        .into_option()
     }
 
     fn tpl_fact(member: &str) -> SemanticFact {
@@ -330,7 +334,7 @@ mod tests {
     #[test]
     fn unread_input_is_not_in_usage_set() {
         let component = ModuleInfo {
-            angular_inputs: vec![input("label", 10)],
+            angular_facts: facts_with_input("label", 10),
             ..empty_module()
         };
         let used = input_usage_set(&component, &[]);
@@ -343,7 +347,7 @@ mod tests {
     #[test]
     fn template_credited_input_is_used() {
         let component = ModuleInfo {
-            angular_inputs: vec![input("label", 10)],
+            angular_facts: facts_with_input("label", 10),
             semantic_facts: vec![tpl_fact("label")].into(),
             ..empty_module()
         };
@@ -357,7 +361,7 @@ mod tests {
     #[test]
     fn typed_template_fact_credits_input() {
         let component = ModuleInfo {
-            angular_inputs: vec![input("label", 10)],
+            angular_facts: facts_with_input("label", 10),
             semantic_facts: vec![tpl_fact("label")].into(),
             ..empty_module()
         };
@@ -371,7 +375,7 @@ mod tests {
     #[test]
     fn script_credited_input_is_used() {
         let component = ModuleInfo {
-            angular_inputs: vec![input("count", 10)],
+            angular_facts: facts_with_input("count", 10),
             member_accesses: vec![this_access("count")].into(),
             ..empty_module()
         };
@@ -385,7 +389,7 @@ mod tests {
     #[test]
     fn external_template_credited_input_is_used() {
         let component = ModuleInfo {
-            angular_inputs: vec![input("title", 10)],
+            angular_facts: facts_with_input("title", 10),
             has_angular_component_template_url: true,
             ..empty_module()
         };
@@ -404,7 +408,7 @@ mod tests {
     #[test]
     fn extends_abstain_holds() {
         let component = ModuleInfo {
-            angular_inputs: vec![input("label", 10)],
+            angular_facts: facts_with_input("label", 10),
             class_heritage: vec![ClassHeritageInfo {
                 export_name: "Foo".to_string(),
                 super_class: Some("Base".to_string()),
@@ -429,7 +433,7 @@ mod tests {
     #[test]
     fn no_extends_does_not_abstain() {
         let component = ModuleInfo {
-            angular_inputs: vec![input("label", 10)],
+            angular_facts: facts_with_input("label", 10),
             ..empty_module()
         };
         assert!(
@@ -441,7 +445,7 @@ mod tests {
     #[test]
     fn typed_this_spread_fact_abstains_component() {
         let component = ModuleInfo {
-            angular_inputs: vec![input("label", 10)],
+            angular_facts: facts_with_input("label", 10),
             semantic_facts: vec![this_spread_fact()].into(),
             ..empty_module()
         };

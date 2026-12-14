@@ -69,7 +69,7 @@ const NEXT_HEADERS_SERVER_NAMES: &[&str] = &["cookies", "headers", "draftMode"];
 /// is the sanctioned Server Action boundary, not a leak).
 #[must_use]
 pub fn is_server_only_module(module: &ModuleInfo) -> bool {
-    module.directives.iter().any(|d| d == USE_SERVER) || imports_server_only_code(module)
+    module.directives().iter().any(|d| d == USE_SERVER) || imports_server_only_code(module)
 }
 
 /// Whether a module LOADS server-only code through a static import or a
@@ -232,21 +232,21 @@ mod tests {
     #[test]
     fn use_server_directive_is_server_only() {
         let mut module = empty_module();
-        module.directives.push(USE_SERVER.to_string());
+        module.update_boundary_facts(|facts| facts.directives.push(USE_SERVER.to_string()));
         assert!(is_server_only_module(&module));
     }
 
     #[test]
     fn use_server_directive_alone_does_not_import_server_only_code() {
         let mut module = empty_module();
-        module.directives.push(USE_SERVER.to_string());
+        module.update_boundary_facts(|facts| facts.directives.push(USE_SERVER.to_string()));
         assert!(!imports_server_only_code(&module));
     }
 
     #[test]
     fn use_server_module_importing_node_fs_still_imports_server_only_code() {
         let mut module = module_with_import("node:fs", ImportedName::Named("readFile".to_string()));
-        module.directives.push(USE_SERVER.to_string());
+        module.update_boundary_facts(|facts| facts.directives.push(USE_SERVER.to_string()));
         assert!(imports_server_only_code(&module));
     }
 

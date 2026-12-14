@@ -83,7 +83,7 @@ impl<'a> ContractIndex<'a> {
         }
         let mut selectors: FxHashMap<String, Vec<ComponentId>> = FxHashMap::default();
         for module in input.modules {
-            for selector in &module.angular_component_selectors {
+            for selector in module.angular_component_selectors() {
                 let candidates = identities
                     .get(&(module.file_id, selector.class_name.as_str()))
                     .cloned()
@@ -101,7 +101,7 @@ impl<'a> ContractIndex<'a> {
                         .extend(candidates.iter().cloned());
                 }
             }
-            for registration in &module.registered_custom_elements {
+            for registration in module.registered_custom_elements() {
                 let candidates = identities
                     .get(&(module.file_id, registration.class_local_name.as_str()))
                     .cloned()
@@ -622,7 +622,7 @@ fn block_public_and_entries(index: &ContractIndex<'_>, blocked: &mut FxHashSet<C
                 }
             }
         }
-        for name in &module.angular_entry_component_refs {
+        for name in module.angular_entry_component_refs() {
             blocked.extend(
                 index
                     .declarations
@@ -631,7 +631,7 @@ fn block_public_and_entries(index: &ContractIndex<'_>, blocked: &mut FxHashSet<C
                     .cloned(),
             );
         }
-        if module.has_dynamic_component_render {
+        if module.has_dynamic_component_render() {
             index.block_framework(ComponentFramework::Angular, blocked);
         }
     }

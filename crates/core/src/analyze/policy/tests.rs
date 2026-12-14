@@ -1408,7 +1408,7 @@ fn line_and_file_suppressions_are_honored_and_consumed() {
             2,
             crate::suppress::IssueKind::PolicyViolation,
         ));
-    line_module.line_offsets = vec![0, 10, 20, 30];
+    line_module.line_offsets = vec![0, 10, 20, 30].into();
 
     // file.ts: file-wide suppression.
     let mut file_module = module(1, vec![callee("console.log", 0)], Vec::new());

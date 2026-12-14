@@ -112,15 +112,15 @@ fn collect_module_thin_wrappers(
     line_offsets_by_file: &LineOffsetsMap<'_>,
     scan: &mut ThinWrapperScan,
 ) {
-    if module.component_functions.is_empty() {
+    if module.component_functions().is_empty() {
         return;
     }
-    scan.components_scanned += module.component_functions.len();
+    scan.components_scanned += module.component_functions().len();
 
     // A file may declare several components, so render edges are indexed by
     // parent component once before the per-component abstain ladder runs.
     let mut edges_by_parent: FxHashMap<&str, Vec<&RenderEdge>> = FxHashMap::default();
-    for edge in &module.render_edges {
+    for edge in module.render_edges() {
         edges_by_parent
             .entry(edge.parent_component.as_str())
             .or_default()
@@ -145,7 +145,7 @@ fn collect_module_thin_wrappers(
         complexity_by_name: &complexity_by_name,
         hook_counts: &hook_counts,
     };
-    for func in &module.component_functions {
+    for func in module.component_functions() {
         if let Some(wrapper) = classify_thin_wrapper(func, &ctx, resolver, line_offsets_by_file) {
             scan.wrappers.push(wrapper);
         }
@@ -159,16 +159,16 @@ fn collect_module_thin_wrappers(
 /// hook-density belt, since `ComponentFunction` carries no `span_end`.
 fn component_hook_counts(module: &ModuleInfo) -> FxHashMap<u32, usize> {
     let mut counts: FxHashMap<u32, usize> = FxHashMap::default();
-    if module.hook_uses.is_empty() {
+    if module.hook_uses().is_empty() {
         return counts;
     }
     let mut starts: Vec<u32> = module
-        .component_functions
+        .component_functions()
         .iter()
         .map(|c| c.span_start)
         .collect();
     starts.sort_unstable();
-    for hook in &module.hook_uses {
+    for hook in module.hook_uses() {
         // The owning component is the one with the largest start <= hook offset.
         let owner = starts
             .partition_point(|&s| s <= hook.span_start)

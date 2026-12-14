@@ -44,18 +44,17 @@ pub(super) fn apply_component_contracts(kind: SfcKind, source: &str, combined: &
                 });
         }
     }
-    if let Some(facts) = &mut combined.component_contracts {
+    if let (Some(facts), Some(sfc)) = (&mut combined.component_contracts, &combined.sfc_facts) {
         for declaration in &mut facts.declarations {
-            if let Some(prop) = combined
+            if let Some(prop) = sfc
                 .component_props
                 .iter()
                 .find(|prop| prop.name == declaration.name)
             {
                 declaration.is_used |= prop.used_in_template;
             }
-            declaration.incomplete |= combined.has_props_attrs_fallthrough
-                || combined.has_define_expose
-                || combined.has_define_model;
+            declaration.incomplete |=
+                sfc.has_props_attrs_fallthrough || sfc.has_define_expose || sfc.has_define_model;
         }
     }
 

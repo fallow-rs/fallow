@@ -2406,7 +2406,7 @@ fn multiline_statement_spans_keep_only_multi_line_statements() {
     let source =
         "import { a } from './a';\nimport {\n  b,\n} from './b';\nexport {\n  c,\n} from './c';\n";
     let mut module = fallow_types::extract::ModuleInfo::empty(FileId(0));
-    module.line_offsets = fallow_types::extract::compute_line_offsets(source);
+    module.line_offsets = fallow_types::extract::compute_line_offsets(source).into();
     let span_of = |text: &str| {
         let start = u32::try_from(source.find(text).expect("statement in source"))
             .expect("offset fits u32");

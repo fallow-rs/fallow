@@ -86,8 +86,8 @@ fn cache_roundtrip_preserves_unresolved_callee_diagnostics() {
         Path::new("src/security.ts"),
         "client[method](req.body.name);",
     );
-    assert_eq!(module.security_sinks_skipped, 1);
-    assert_eq!(module.security_unresolved_callee_sites.len(), 1);
+    assert_eq!(module.security_sinks_skipped(), 1);
+    assert_eq!(module.security_unresolved_callee_sites().len(), 1);
 
     // Exercise diagnostics without optional semantic facts; the runtime-statement
     // fact must not become a prerequisite for preserving these diagnostics.
@@ -96,11 +96,11 @@ fn cache_roundtrip_preserves_unresolved_callee_diagnostics() {
     assert!(cached.semantic_facts.is_none());
     let restored = cached_to_module(&cached, FileId(7));
     let diagnostic = restored
-        .security_unresolved_callee_sites
+        .security_unresolved_callee_sites()
         .first()
         .expect("diagnostic round-tripped");
 
-    assert_eq!(restored.security_sinks_skipped, 1);
+    assert_eq!(restored.security_sinks_skipped(), 1);
     assert_eq!(
         diagnostic.reason,
         SkippedSecurityCalleeReason::ComputedMember
@@ -124,14 +124,14 @@ fn cache_roundtrip_preserves_origin_guard_observations_without_sanitizers() {
     let decoded: CachedModule = bitcode::decode(&encoded).expect("decode cached module");
     let restored = cached_to_module(&decoded, FileId(0));
     assert_eq!(
-        bitcode::encode(&restored.security_control_sites),
-        bitcode::encode(&module.security_control_sites),
+        bitcode::encode(restored.security_control_sites()),
+        bitcode::encode(module.security_control_sites()),
     );
-    assert!(restored.security_control_sites.iter().any(|control| {
+    assert!(restored.security_control_sites().iter().any(|control| {
         control.callee_path == "origin-equality-guard"
             && source[control.span_start as usize..control.span_end as usize].starts_with("if (")
     }));
-    assert!(restored.sanitized_sink_args.is_empty());
+    assert!(restored.sanitized_sink_args().is_empty());
 }
 
 #[test]
@@ -237,7 +237,7 @@ fn cache_store_refresh_fingerprint_keeps_the_payload() {
         Path::new("test.ts"),
         CachedModule {
             content_hash: 42,
-            complexity_extracted: true,
+            complexity: Some(Box::default()),
             last_seen_secs: 7,
             ..empty_cached_module()
         },
@@ -248,7 +248,7 @@ fn cache_store_refresh_fingerprint_keeps_the_payload() {
     assert!(!store.refresh_fingerprint(Path::new("missing.ts"), fingerprint));
     let entry = store.get(Path::new("test.ts"), 42).expect("entry stays");
     assert_eq!(entry.source_fingerprint(), fingerprint);
-    assert!(entry.complexity_extracted);
+    assert!(entry.complexity.is_some());
     assert_eq!(entry.last_seen_secs, 7);
 }
 
@@ -290,6 +290,17 @@ fn cache_store_overwrite_entry() {
 #[test]
 fn module_to_cached_roundtrip_named_export() {
     let module = ModuleInfo {
+        template_facts: fallow_types::extract::TemplateFacts {
+            iconify_prefixes: vec!["jam".to_string(), "ic".to_string()],
+            iconify_icon_names: vec!["simple-icons-github".to_string()],
+            ..Default::default()
+        }
+        .into_option(),
+        resolver_facts: fallow_types::extract::ResolverExtras {
+            auto_import_candidates: vec!["Card001".to_string(), "BaseButton".to_string()],
+            ..Default::default()
+        }
+        .into_option(),
         exports: vec![ExportInfo {
             name: ExportName::Named("foo".to_string()),
             local_name: Some("foo".to_string()),
@@ -305,9 +316,6 @@ fn module_to_cached_roundtrip_named_export() {
         }]
         .into(),
         content_hash: 123,
-        iconify_prefixes: vec!["jam".to_string(), "ic".to_string()],
-        iconify_icon_names: vec!["simple-icons-github".to_string()],
-        auto_import_candidates: vec!["Card001".to_string(), "BaseButton".to_string()],
         ..ModuleInfo::empty(FileId(0))
     };
 
@@ -316,15 +324,15 @@ fn module_to_cached_roundtrip_named_export() {
     let restored = cached_to_module(&cached, FileId(0));
 
     assert_eq!(
-        restored.iconify_prefixes,
+        restored.iconify_prefixes(),
         vec!["jam".to_string(), "ic".to_string()]
     );
     assert_eq!(
-        restored.iconify_icon_names,
+        restored.iconify_icon_names(),
         vec!["simple-icons-github".to_string()]
     );
     assert_eq!(
-        restored.auto_import_candidates,
+        restored.auto_import_candidates(),
         vec!["Card001".to_string(), "BaseButton".to_string()]
     );
     assert_eq!(restored.exports.len(), 1);
@@ -946,36 +954,43 @@ fn module_to_cached_roundtrip_unknown_suppression_kinds() {
     use fallow_types::suppress::UnknownSuppressionKind;
 
     let module = ModuleInfo {
-        unknown_suppression_kinds: vec![
-            UnknownSuppressionKind {
-                comment_line: 3,
-                is_file_level: false,
-                token: "complexity-typo".to_string(),
-                reason: None,
-            },
-            UnknownSuppressionKind {
-                comment_line: 7,
-                is_file_level: true,
-                token: "unsed-export".to_string(),
-                reason: None,
-            },
-        ],
+        suppression_extras: fallow_types::extract::SuppressionExtras {
+            unknown_suppression_kinds: vec![
+                UnknownSuppressionKind {
+                    comment_line: 3,
+                    is_file_level: false,
+                    token: "complexity-typo".to_string(),
+                    reason: None,
+                },
+                UnknownSuppressionKind {
+                    comment_line: 7,
+                    is_file_level: true,
+                    token: "unsed-export".to_string(),
+                    reason: None,
+                },
+            ],
+            ..Default::default()
+        }
+        .into_option(),
         ..ModuleInfo::empty(FileId(0))
     };
 
     let cached = module_to_cached_from_parts(&module, 0, 0);
     let restored = cached_to_module(&cached, FileId(0));
 
-    assert_eq!(restored.unknown_suppression_kinds.len(), 2);
-    assert_eq!(restored.unknown_suppression_kinds[0].comment_line, 3);
-    assert!(!restored.unknown_suppression_kinds[0].is_file_level);
+    assert_eq!(restored.unknown_suppression_kinds().len(), 2);
+    assert_eq!(restored.unknown_suppression_kinds()[0].comment_line, 3);
+    assert!(!restored.unknown_suppression_kinds()[0].is_file_level);
     assert_eq!(
-        restored.unknown_suppression_kinds[0].token,
+        restored.unknown_suppression_kinds()[0].token,
         "complexity-typo"
     );
-    assert_eq!(restored.unknown_suppression_kinds[1].comment_line, 7);
-    assert!(restored.unknown_suppression_kinds[1].is_file_level);
-    assert_eq!(restored.unknown_suppression_kinds[1].token, "unsed-export");
+    assert_eq!(restored.unknown_suppression_kinds()[1].comment_line, 7);
+    assert!(restored.unknown_suppression_kinds()[1].is_file_level);
+    assert_eq!(
+        restored.unknown_suppression_kinds()[1].token,
+        "unsed-export"
+    );
 }
 
 #[test]
@@ -1008,7 +1023,14 @@ fn module_to_cached_roundtrip_visibility() {
         };
 
         let cached = module_to_cached_from_parts(&module, 0, 0);
-        assert_eq!(cached.exports[0].visibility, encoded, "{visibility:?}");
+        assert_eq!(
+            bitcode::decode::<super::conversion::Payload>(&cached.payload)
+                .unwrap()
+                .exports[0]
+                .visibility,
+            encoded,
+            "{visibility:?}"
+        );
         let restored = cached_to_module(&cached, FileId(0));
         assert_eq!(restored.exports[0].visibility, visibility);
     }
@@ -1575,11 +1597,14 @@ fn warm_cache_load_matches_cold_parse() {
     assert_eq!(warm_module.exports.len(), cold_module.exports.len());
     assert_eq!(warm_module.imports.len(), cold_module.imports.len());
     assert_eq!(
-        warm_module.component_functions.len(),
-        cold_module.component_functions.len()
+        warm_module.component_functions().len(),
+        cold_module.component_functions().len()
     );
-    assert_eq!(warm_module.react_props.len(), cold_module.react_props.len());
-    assert_eq!(warm_module.hook_uses.len(), cold_module.hook_uses.len());
+    assert_eq!(
+        warm_module.react_props().len(),
+        cold_module.react_props().len()
+    );
+    assert_eq!(warm_module.hook_uses().len(), cold_module.hook_uses().len());
     let member_accesses = |module: &ModuleInfo| {
         module
             .member_accesses
@@ -1589,8 +1614,8 @@ fn warm_cache_load_matches_cold_parse() {
     };
     assert_eq!(member_accesses(&warm_module), member_accesses(&cold_module));
     assert_eq!(
-        warm_module.render_edges.len(),
-        cold_module.render_edges.len()
+        warm_module.render_edges().len(),
+        cold_module.render_edges().len()
     );
     assert_eq!(warm_module.semantic_facts, cold_module.semantic_facts);
     assert_eq!(
@@ -2347,7 +2372,7 @@ fn a_run_without_call_facts_keeps_the_stored_facts() {
         "a run that adds complexity rewrites the entry"
     );
     let entry = store.get_by_path_only(path).expect("entry");
-    assert!(entry.complexity_extracted);
+    assert!(entry.complexity.is_some());
     assert_eq!(entry.call_facts, blob);
 }
 
@@ -2533,7 +2558,7 @@ fn cache_load_refuses_a_module_with_malformed_line_offsets() {
         store.insert(
             Path::new("a.ts"),
             CachedModule {
-                line_offsets: offsets.clone(),
+                line_offsets: offsets.clone().into(),
                 ..empty_cached_module()
             },
         );
@@ -2554,7 +2579,7 @@ fn a_run_without_security_facts_keeps_the_stored_facts() {
         Path::new("src/app.ts"),
         "import { exec } from 'node:child_process';\nexport function run(req) { exec(req.query.cmd); }\n",
     );
-    assert!(!module.security_sinks.is_empty());
+    assert!(!module.security_sinks().is_empty());
     let path = Path::new("/project/src/app.ts");
     let needs = |security: bool| crate::ParseNeeds {
         complexity: !security,
@@ -2567,25 +2592,95 @@ fn a_run_without_security_facts_keeps_the_stored_facts() {
     assert!(store.record_module(path, &module, fingerprint(), needs(true)));
 
     let mut blind = module.clone();
-    blind.security_sinks = Vec::new();
+    blind.update_security_facts(|facts| facts.security_sinks.clear());
     let moved = fallow_types::source_fingerprint::SourceFingerprint::new(11, 20);
     assert!(
         store.record_module(path, &blind, moved, needs(false)),
         "a run that adds complexity rewrites the entry"
     );
     let entry = store.get_by_path_only(path).expect("entry");
-    assert!(entry.complexity_extracted);
-    assert!(entry.security_extracted);
+    assert!(entry.complexity.is_some());
+    assert!(entry.security.is_some());
     assert_eq!(
-        format!("{:?}", entry.security_sinks),
-        format!("{:?}", module.security_sinks)
+        format!(
+            "{:?}",
+            bitcode::decode::<fallow_types::extract::SecurityFacts>(
+                entry.security.as_deref().unwrap()
+            )
+            .unwrap()
+            .security_sinks
+        ),
+        format!("{:?}", module.security_sinks())
     );
 
     let restored = cached_hit_to_module(entry, FileId(0), needs(true)).expect("facts stored");
     assert_eq!(
-        format!("{:?}", restored.security_sinks),
-        format!("{:?}", module.security_sinks)
+        format!("{:?}", restored.security_sinks()),
+        format!("{:?}", module.security_sinks())
     );
     let without = cached_hit_to_module(entry, FileId(0), needs(false)).expect("hit");
-    assert!(without.security_sinks.is_empty());
+    assert!(without.security_sinks().is_empty());
+}
+
+#[test]
+fn a_cache_hit_shares_offsets_and_keeps_sparse_groups_absent() {
+    let path = Path::new("types.ts");
+    let module = parse_from_content(FileId(0), path, "export type Name = string;\n");
+    let cached = module_to_cached(&module, fingerprint(), crate::ParseNeeds::ALL);
+    let restored = cached_hit_to_module(&cached, FileId(1), crate::ParseNeeds::ALL).unwrap();
+    assert!(Arc::ptr_eq(&module.line_offsets, &cached.line_offsets));
+    assert!(Arc::ptr_eq(&cached.line_offsets, &restored.line_offsets));
+    assert!(Arc::ptr_eq(
+        &cached.member_accesses,
+        &restored.member_accesses
+    ));
+    assert!(restored.security_facts.is_none());
+    assert!(restored.angular_facts.is_none());
+    assert!(restored.sfc_facts.is_none());
+    assert!(restored.template_facts.is_none());
+    assert!(restored.loader_facts.is_none());
+    assert!(restored.react_facts.is_none());
+    assert!(restored.suppression_extras.is_none());
+    assert!(restored.package_facts.is_none());
+    assert!(restored.security_sinks().is_empty());
+    assert!(!restored.has_dynamic_dispatch());
+}
+
+#[test]
+fn a_failed_payload_read_replaces_the_entry_even_with_the_same_fingerprint() {
+    let path = Path::new("src/data.ts");
+    let module = parse_from_content(FileId(0), path, "export const data = 1;");
+    let needs = crate::ParseNeeds::ALL;
+    let mut cached = module_to_cached(&module, fingerprint(), needs);
+    cached.payload = Box::default();
+    let mut store = CacheStore::new(Path::new(""));
+    store.insert(path, cached);
+    let read = |cache: &CacheStore| {
+        cached_hit_to_module(cache.get_by_path_only(path).unwrap(), FileId(0), needs)
+    };
+    assert!(read(&store).is_none());
+    assert!(store.record_module(path, &module, fingerprint(), needs));
+    let restored = read(&store).expect("replacement entry");
+    assert_eq!(restored.exports[0].name, module.exports[0].name);
+}
+
+#[test]
+fn a_refresh_discards_corrupt_blocks_even_if_the_pass_skips_them() {
+    let path = Path::new("src/flags.ts");
+    let module = parse_from_content(FileId(0), path, "export const debug = false;");
+    let mut entry = module_to_cached(&module, fingerprint(), crate::ParseNeeds::ALL);
+    entry.flags = Some(vec![0xff; 3].into_boxed_slice());
+    let mut store = CacheStore::new(Path::new(""));
+    store.insert(path, entry);
+    let needs = crate::ParseNeeds {
+        flags: false,
+        ..crate::ParseNeeds::ALL
+    };
+    let read = |cache: &CacheStore| {
+        cached_hit_to_module(cache.get_by_path_only(path).unwrap(), FileId(0), needs)
+    };
+    assert!(read(&store).is_none());
+    assert!(store.record_module(path, &module, fingerprint(), needs));
+    assert!(read(&store).is_some());
+    assert!(store.get_by_path_only(path).unwrap().flags.is_none());
 }

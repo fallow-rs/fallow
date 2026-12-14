@@ -14,7 +14,7 @@ fn parse(filename: &str, source: &str) -> ModuleInfo {
 }
 
 fn urls(filename: &str, source: &str) -> Vec<String> {
-    parse(filename, source).runtime_stylesheet_urls
+    parse(filename, source).runtime_stylesheet_urls().to_vec()
 }
 
 const VUE_LINK: &str = r#"<script setup lang="ts">

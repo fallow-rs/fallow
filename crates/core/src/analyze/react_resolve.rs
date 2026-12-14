@@ -77,16 +77,16 @@ impl<'a> ChildResolver<'a> {
             let Some(module) = modules_by_id.get(&node.file_id) else {
                 continue;
             };
-            if module.component_functions.is_empty() {
+            if module.component_functions().is_empty() {
                 continue;
             }
             let set: FxHashSet<&'a str> = module
-                .component_functions
+                .component_functions()
                 .iter()
                 .map(|c| c.name.as_str())
                 .collect();
-            if module.component_functions.len() == 1 {
-                sole_component.insert(node.file_id, module.component_functions[0].name.as_str());
+            if module.component_functions().len() == 1 {
+                sole_component.insert(node.file_id, module.component_functions()[0].name.as_str());
             }
             components_per_file.insert(node.file_id, set);
         }

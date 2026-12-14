@@ -263,6 +263,46 @@ fn line_offsets_empty_string() {
 )]
 fn release_resolution_payload_drops_copied_vectors_only() {
     let mut module = ModuleInfo {
+        security_facts: SecurityFacts {
+            security_sinks_skipped: 1,
+            ..Default::default()
+        }
+        .into_option(),
+        boundary_facts: BoundaryFacts {
+            directives: vec!["use client".to_string()],
+            ..Default::default()
+        }
+        .into_option(),
+        angular_facts: AngularFacts {
+            injection_tokens: vec![("TOKEN".to_string(), "Contract".to_string())],
+            ..Default::default()
+        }
+        .into_option(),
+        sfc_facts: None,
+        template_facts: TemplateFacts {
+            iconify_prefixes: vec!["hero".to_string()],
+            iconify_icon_names: vec!["hero-home".to_string()],
+            ..Default::default()
+        }
+        .into_option(),
+        loader_facts: None,
+        react_facts: None,
+        resolver_facts: ResolverExtras {
+            auto_import_candidates: vec!["useState".to_string()],
+            ..Default::default()
+        }
+        .into_option(),
+        suppression_extras: None,
+        package_facts: PackageFacts {
+            package_path_references: vec!["react".to_string()].into(),
+            type_package_references: vec!["react".to_string()].into(),
+            bin_path_references: vec!["vite".to_string()].into(),
+            package_resolve_sites: vec![("react".to_string(), 0)].into(),
+            package_resolve_specifiers: vec![("react/jsx-runtime".to_string(), 0)].into(),
+            ..Default::default()
+        }
+        .into_option(),
+        module_flags: ModuleFlags::default(),
         file_id: FileId(7),
         exports: vec![ExportInfo {
             name: ExportName::Named("kept".to_string()),
@@ -278,7 +318,6 @@ fn release_resolution_payload_drops_copied_vectors_only() {
             deprecated_reason: None,
         }]
         .into(),
-        runtime_stylesheet_urls: Vec::new(),
         imports: vec![ImportInfo {
             source: "node:child_process".to_string(),
             imported_name: ImportedName::Default,
@@ -327,11 +366,6 @@ fn release_resolution_payload_drops_copied_vectors_only() {
             local_name: Some("required".to_string()),
             is_type_only: false,
         }],
-        package_path_references: vec!["react".to_string()].into(),
-        type_package_references: vec!["react".to_string()].into(),
-        bin_path_references: vec!["vite".to_string()].into(),
-        package_resolve_sites: vec![("react".to_string(), 0)].into(),
-        package_resolve_specifiers: vec![("react/jsx-runtime".to_string(), 0)].into(),
         member_accesses: vec![MemberAccess {
             object: "Status".to_string(),
             member: "Active".to_string(),
@@ -346,13 +380,10 @@ fn release_resolution_payload_drops_copied_vectors_only() {
         parse_panicked: false,
         parse_nesting_too_deep: false,
         suppressions: Vec::new(),
-        unknown_suppression_kinds: Vec::new(),
-        range_marker_problems: Vec::new(),
-        inline_threshold_overrides: crate::inline_threshold::InlineThresholdOverrides::default(),
         unused_import_bindings: vec!["unused".to_string()],
         type_referenced_import_bindings: vec!["TypeOnly".to_string()],
         value_referenced_import_bindings: vec!["Value".to_string()],
-        line_offsets: vec![0, 8],
+        line_offsets: vec![0, 8].into(),
         complexity: vec![FunctionComplexity {
             name: "work".to_string(),
             is_private_member: false,
@@ -414,7 +445,6 @@ fn release_resolution_payload_drops_copied_vectors_only() {
             property: "c".to_string(),
             property_type: "OptDep".to_string(),
         }]),
-        injection_tokens: vec![("TOKEN".to_string(), "Contract".to_string())],
         local_type_declarations: vec![LocalTypeDeclaration {
             name: "Contract".to_string(),
             span: span(),
@@ -430,71 +460,23 @@ fn release_resolution_payload_drops_copied_vectors_only() {
             suffix: "read".to_string(),
             namespace_local: "ns".to_string(),
         }],
-        iconify_prefixes: vec!["hero".to_string()],
-        iconify_icon_names: vec!["hero-home".to_string()],
-        auto_import_candidates: vec!["useState".to_string()],
-        directives: vec!["use client".to_string()],
-        client_only_dynamic_import_spans: Vec::new(),
-        env_reads: Vec::new(),
-        security_sinks: Vec::new(),
-        security_sinks_skipped: 1,
-        security_unresolved_callee_sites: Vec::new(),
-        inert_function_exports: Vec::new(),
-        tainted_bindings: Vec::new(),
-        sanitized_sink_args: Vec::new(),
-        security_control_sites: Vec::new(),
         callee_uses: Vec::new(),
-        command_invocations: Vec::new(),
         imported_call_sites: Arc::default(),
         import_binding_references: Arc::default(),
         proof_facts: None,
-        misplaced_directives: Vec::new(),
-        inline_server_action_exports: Vec::new(),
-        di_key_sites: Vec::new(),
-        has_dynamic_provide: false,
         has_global_declarations: false,
         triple_slash_reference_paths: Box::default(),
-        jsx_runtime_from_config: false,
         referenced_import_bindings: Vec::new(),
-        component_props: Vec::new(),
         component_contracts: None,
         effect_facts: None,
         function_contracts: None,
-        has_props_attrs_fallthrough: false,
-        has_define_expose: false,
-        has_define_model: false,
-        has_unharvestable_props: false,
-        component_emits: Vec::new(),
-        angular_inputs: Vec::new(),
-        angular_outputs: Vec::new(),
-        angular_component_selectors: Vec::new(),
-        registered_custom_elements: Vec::new(),
-        used_custom_element_tags: Vec::new(),
-        angular_used_selectors: Vec::new(),
-        angular_entry_component_refs: Vec::new(),
-        has_dynamic_component_render: false,
-        has_unharvestable_emits: false,
-        has_dynamic_emit: false,
-        has_emit_whole_object_use: false,
-        load_return_keys: Vec::new(),
-        has_unharvestable_load: false,
-        has_load_data_whole_use: false,
-        has_page_data_store_whole_use: false,
-        has_route_loader_data_whole_use: false,
-        component_functions: Vec::new(),
-        react_props: Vec::new(),
-        hook_uses: Vec::new(),
-        render_edges: Vec::new(),
-        svelte_dispatched_events: Vec::new(),
-        svelte_listened_events: Vec::new(),
-        has_dynamic_dispatch: false,
     };
 
     module.release_resolution_payload();
 
     assert_eq!(module.file_id, FileId(7));
     assert_eq!(module.content_hash, 42);
-    assert_eq!(module.line_offsets, vec![0, 8]);
+    assert_eq!(&*module.line_offsets, &[0, 8]);
     assert_eq!(module.imports.len(), 1);
     assert_eq!(module.exports.len(), 1);
     assert_eq!(module.re_exports.len(), 1);
@@ -504,26 +486,26 @@ fn release_resolution_payload_drops_copied_vectors_only() {
     assert_eq!(module.flag_uses.len(), 1);
     assert_eq!(module.class_heritage.len(), 1);
     assert_eq!(module.exported_factory_returns.len(), 1);
-    assert_eq!(module.injection_tokens.len(), 1);
+    assert_eq!(module.injection_tokens().len(), 1);
     assert_eq!(module.local_type_declarations.len(), 1);
     assert_eq!(module.public_signature_type_references.len(), 1);
-    assert_eq!(module.iconify_prefixes.len(), 1);
-    assert_eq!(module.iconify_icon_names.len(), 1);
-    assert_eq!(module.directives.len(), 1);
-    assert_eq!(module.security_sinks_skipped, 1);
-    assert_eq!(module.package_resolve_sites.len(), 1);
-    assert_eq!(module.package_resolve_specifiers.len(), 1);
+    assert_eq!(module.iconify_prefixes().len(), 1);
+    assert_eq!(module.iconify_icon_names().len(), 1);
+    assert_eq!(module.directives().len(), 1);
+    assert_eq!(module.security_sinks_skipped(), 1);
+    assert_eq!(module.package_resolve_sites().len(), 1);
+    assert_eq!(module.package_resolve_specifiers().len(), 1);
     assert_released!(module.dynamic_imports);
     assert_released!(module.require_calls);
-    assert_released!(module.package_path_references);
-    assert_released!(module.type_package_references);
-    assert_released!(module.bin_path_references);
+    assert_released!(module.package_path_references());
+    assert_released!(module.type_package_references());
+    assert_released!(module.bin_path_references());
     assert_released!(module.whole_object_uses);
     assert_released!(module.unused_import_bindings);
     assert_released!(module.type_referenced_import_bindings);
     assert_released!(module.value_referenced_import_bindings);
     assert_released!(module.namespace_object_aliases);
-    assert_released!(module.auto_import_candidates);
+    assert_released!(module.auto_import_candidates());
     assert_eq!(
         module.referenced_import_bindings,
         vec!["childProcess".to_string()]
@@ -760,7 +742,7 @@ fn release_payload_derives_page_data_store_whole_use_from_page_data() {
     let mut m = minimal_module_info();
     m.whole_object_uses = vec!["page.data".to_string()].into();
     m.release_resolution_payload();
-    assert!(m.has_page_data_store_whole_use);
+    assert!(m.has_page_data_store_whole_use());
 }
 
 #[test]
@@ -768,7 +750,7 @@ fn release_payload_does_not_set_page_data_store_whole_use_for_other_names() {
     let mut m = minimal_module_info();
     m.whole_object_uses = vec!["data".to_string(), "page".to_string()].into();
     m.release_resolution_payload();
-    assert!(!m.has_page_data_store_whole_use);
+    assert!(!m.has_page_data_store_whole_use());
 }
 
 #[test]
@@ -776,7 +758,7 @@ fn release_payload_derives_route_loader_data_whole_use() {
     let mut m = minimal_module_info();
     m.whole_object_uses = vec!["$fallow.routeLoaderData".to_string()].into();
     m.release_resolution_payload();
-    assert!(m.has_route_loader_data_whole_use);
+    assert!(m.has_route_loader_data_whole_use());
 }
 
 // --- release_resolution_payload: referenced_import_bindings derivation ---

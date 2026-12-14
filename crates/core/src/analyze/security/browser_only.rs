@@ -200,7 +200,7 @@ fn browser_only_files(
 
 fn is_marked_browser_only(module: &ModuleInfo) -> bool {
     let use_client = module
-        .directives
+        .directives()
         .iter()
         .any(|directive| directive == USE_CLIENT)
         && !module.exports.iter().any(|export| {

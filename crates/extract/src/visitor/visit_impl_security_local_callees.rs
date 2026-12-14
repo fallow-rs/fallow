@@ -576,17 +576,23 @@ fn inert_export_candidates(program: &Program<'_>) -> Vec<(String, Option<String>
 impl ModuleInfoExtractor {
     /// Append the security facts of this extractor to `info`.
     pub(in crate::visitor) fn merge_security_info(&mut self, info: &mut ModuleInfo) {
-        info.security_sinks.append(&mut self.security_sinks);
-        info.security_sinks_skipped += self.security_sinks_skipped;
-        info.security_unresolved_callee_sites
-            .append(&mut self.security_unresolved_callee_sites);
-        info.inert_function_exports
-            .append(&mut self.inert_function_exports);
-        info.tainted_bindings.append(&mut self.tainted_bindings);
-        info.sanitized_sink_args
-            .append(&mut self.sanitized_sink_args);
-        info.security_control_sites
-            .append(&mut self.security_control_sites);
+        info.update_security_facts(|facts| {
+            facts.security_sinks.append(&mut self.security_sinks);
+            facts.security_sinks_skipped += self.security_sinks_skipped;
+            facts
+                .security_unresolved_callee_sites
+                .append(&mut self.security_unresolved_callee_sites);
+            facts
+                .inert_function_exports
+                .append(&mut self.inert_function_exports);
+            facts.tainted_bindings.append(&mut self.tainted_bindings);
+            facts
+                .sanitized_sink_args
+                .append(&mut self.sanitized_sink_args);
+            facts
+                .security_control_sites
+                .append(&mut self.security_control_sites);
+        });
     }
 
     /// The root name of the callee when it is an inert local function, or an

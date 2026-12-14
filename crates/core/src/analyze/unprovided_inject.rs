@@ -121,7 +121,7 @@ fn unprovided_inject_active(input: UnprovidedInjectInput<'_>) -> bool {
     !input
         .modules
         .iter()
-        .any(|module| module.has_dynamic_provide)
+        .any(|module| module.has_dynamic_provide())
 }
 
 /// Pass 1: build the provided-key set liberally (over-crediting a provided key
@@ -136,14 +136,14 @@ fn build_provided_key_set(
             continue;
         };
         if module
-            .di_key_sites
+            .di_key_sites()
             .iter()
             .all(|site| site.role != DiRole::Provide)
         {
             continue;
         }
         let local_to_export_keys = build_local_to_export_keys(resolved);
-        for site in &module.di_key_sites {
+        for site in module.di_key_sites() {
             if site.role != DiRole::Provide {
                 continue;
             }
@@ -181,14 +181,14 @@ fn collect_unprovided_inject_findings(scan: &InjectScanContext<'_>) -> Vec<Unpro
             continue;
         };
         if module
-            .di_key_sites
+            .di_key_sites()
             .iter()
             .all(|site| site.role != DiRole::Inject)
         {
             continue;
         }
         let local_to_export_keys = build_local_to_export_keys(resolved);
-        for site in &module.di_key_sites {
+        for site in module.di_key_sites() {
             if site.role != DiRole::Inject {
                 continue;
             }
@@ -384,7 +384,7 @@ fn is_known_injection_token(
 ) -> bool {
     modules_by_id.get(&key.file_id).is_some_and(|module| {
         module
-            .injection_tokens
+            .injection_tokens()
             .iter()
             .any(|(token_name, _interface)| *token_name == key.export_name)
     })

@@ -441,10 +441,10 @@ fn visit_module_source_sites(
     }
 
     if let Some(module) = module {
-        let resolve_sites = if module.package_resolve_specifiers.is_empty() {
-            &module.package_resolve_sites
+        let resolve_sites = if module.package_resolve_specifiers().is_empty() {
+            module.package_resolve_sites()
         } else {
-            &module.package_resolve_specifiers
+            module.package_resolve_specifiers()
         };
         for (specifier, span_start) in resolve_sites {
             check_site(specifier, false, *span_start);

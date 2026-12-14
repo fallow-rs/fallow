@@ -86,21 +86,21 @@ fn script_auto_import_candidates_capture_zero_import_value_refs() {
     );
 
     assert!(
-        info.auto_import_candidates
+        info.auto_import_candidates()
             .contains(&"formatPrice".to_string())
     );
     assert!(
-        info.auto_import_candidates
+        info.auto_import_candidates()
             .contains(&"useCounter".to_string())
     );
     assert!(
         !info
-            .auto_import_candidates
+            .auto_import_candidates()
             .contains(&"UseTypeOnly".to_string())
     );
     assert!(
         !info
-            .auto_import_candidates
+            .auto_import_candidates()
             .contains(&"localOnly".to_string())
     );
 }
@@ -117,11 +117,11 @@ fn script_auto_import_candidates_skip_explicit_imports() {
 
     assert!(
         !info
-            .auto_import_candidates
+            .auto_import_candidates()
             .contains(&"useCounter".to_string())
     );
     assert!(
-        info.auto_import_candidates
+        info.auto_import_candidates()
             .contains(&"useOther".to_string())
     );
 }

@@ -538,7 +538,7 @@ fn collect_source_uses(
     // The deepest directory that contains a file owns it.
     package_dirs.sort_by_key(|dir| std::cmp::Reverse(dir.components().count()));
     for module in input.modules {
-        if module.command_invocations.is_empty() {
+        if module.command_invocations().is_empty() {
             continue;
         }
         let Some(node) = input.graph.module(module.file_id) else {
@@ -549,7 +549,7 @@ fn collect_source_uses(
             .copied()
             .find(|dir| node.path.starts_with(dir))
             .unwrap_or(input.config.root.as_path());
-        for invocation in &module.command_invocations {
+        for invocation in module.command_invocations() {
             let (line, col) = byte_offset_to_line_col(
                 input.line_offsets_by_file,
                 module.file_id,

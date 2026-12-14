@@ -332,9 +332,10 @@ export class FooComponent {
     );
     // angular_outputs would be populated only for EventEmitter-initialized outputs
     assert!(
-        info.angular_outputs.is_empty() || !info.angular_outputs.iter().any(|o| o.name == "clicks"),
+        info.angular_outputs().is_empty()
+            || !info.angular_outputs().iter().any(|o| o.name == "clicks"),
         "Subject-initialized @Output should not be harvested; outputs={:?}",
-        info.angular_outputs
+        info.angular_outputs()
     );
 }
 
@@ -350,9 +351,9 @@ export class FooComponent {
 ",
     );
     assert!(
-        info.angular_outputs.iter().any(|o| o.name == "clicked"),
+        info.angular_outputs().iter().any(|o| o.name == "clicked"),
         "EventEmitter @Output should be harvested; outputs={:?}",
-        info.angular_outputs
+        info.angular_outputs()
     );
 }
 
@@ -370,9 +371,9 @@ export class FooComponent {
 ",
     );
     assert!(
-        info.angular_inputs.iter().any(|i| i.name == "title"),
+        info.angular_inputs().iter().any(|i| i.name == "title"),
         "input.required() must be harvested as input; inputs={:?}",
-        info.angular_inputs
+        info.angular_inputs()
     );
 }
 
@@ -388,14 +389,14 @@ export class FooComponent {
 ",
     );
     assert!(
-        info.angular_inputs.iter().any(|i| i.name == "count"),
+        info.angular_inputs().iter().any(|i| i.name == "count"),
         "model() must be input; inputs={:?}",
-        info.angular_inputs
+        info.angular_inputs()
     );
     assert!(
-        !info.angular_outputs.iter().any(|o| o.name == "count"),
+        !info.angular_outputs().iter().any(|o| o.name == "count"),
         "model() must NOT be output; outputs={:?}",
-        info.angular_outputs
+        info.angular_outputs()
     );
 }
 
@@ -411,9 +412,9 @@ export class FooComponent {
 ",
     );
     assert!(
-        info.angular_outputs.iter().any(|o| o.name == "stream"),
+        info.angular_outputs().iter().any(|o| o.name == "stream"),
         "outputFromObservable() must be output; outputs={:?}",
-        info.angular_outputs
+        info.angular_outputs()
     );
 }
 
@@ -430,15 +431,15 @@ export class AppComponent {}
     );
     // Selector presence is visible via ModuleInfo.angular_component_selectors
     assert!(
-        !info.angular_component_selectors.is_empty(),
+        !info.angular_component_selectors().is_empty(),
         "selector should be extracted for @Component"
     );
     assert!(
-        info.angular_component_selectors
+        info.angular_component_selectors()
             .iter()
             .any(|s| s.selectors.iter().any(|sel| sel == "app-root")),
         "app-root selector expected; got {:?}",
-        info.angular_component_selectors
+        info.angular_component_selectors()
     );
 }
 
@@ -453,9 +454,9 @@ export class HighlightDirective {}
     );
     // Directive: selector is NOT put into angular_component_selectors
     assert!(
-        info.angular_component_selectors.is_empty(),
+        info.angular_component_selectors().is_empty(),
         "selector should NOT be extracted for @Directive; got {:?}",
-        info.angular_component_selectors
+        info.angular_component_selectors()
     );
 }
 
@@ -620,9 +621,9 @@ export class FooComponent {
 ",
     );
     assert!(
-        info.angular_outputs.iter().any(|o| o.name == "clicked"),
+        info.angular_outputs().iter().any(|o| o.name == "clicked"),
         "core.EventEmitter @Output should be harvested; outputs={:?}",
-        info.angular_outputs
+        info.angular_outputs()
     );
 }
 

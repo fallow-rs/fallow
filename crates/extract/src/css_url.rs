@@ -56,13 +56,15 @@ pub fn mask_style_block(
     let masked = crate::css::mask_css_comments(body, is_scss);
     let packages = package_url_references(&masked);
     if !packages.is_empty() {
-        let mut references = std::mem::take(&mut info.package_path_references).into_vec();
-        for package in packages {
-            if !references.contains(&package) {
-                references.push(package);
+        info.update_package_facts(|facts| {
+            let mut references = std::mem::take(&mut facts.package_path_references).into_vec();
+            for package in packages {
+                if !references.contains(&package) {
+                    references.push(package);
+                }
             }
-        }
-        info.package_path_references = references.into_boxed_slice();
+            facts.package_path_references = references.into_boxed_slice();
+        });
     }
     masked
 }
@@ -220,7 +222,7 @@ mod tests {
         ] {
             let info = parse_sfc(path, source);
             assert_eq!(
-                info.package_path_references.to_vec(),
+                info.package_path_references().to_vec(),
                 vec!["@acme/font-vue".to_string(), "icons-sprite".to_string()],
                 "{path}"
             );
@@ -230,6 +232,6 @@ mod tests {
             "Less.vue",
             r#"<style lang="less">.a { background: url("@acme/font-vue/files/v.woff2"); }</style>"#,
         );
-        assert!(less.package_path_references.is_empty());
+        assert!(less.package_path_references().is_empty());
     }
 }

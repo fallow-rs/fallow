@@ -99,7 +99,7 @@ pub fn find_unused_load_data_keys(
     // branch. Read the persisted `has_page_data_store_whole_use` signal (derived
     // in `release_resolution_payload` from `whole_object_uses` before that
     // vector is released), NOT the now-drained `whole_object_uses` itself.
-    let global_abstain = has_sveltekit && modules.iter().any(|m| m.has_page_data_store_whole_use);
+    let global_abstain = has_sveltekit && modules.iter().any(|m| m.has_page_data_store_whole_use());
 
     let module_indexes = build_module_indexes(graph, modules);
     let global_used = collect_global_page_data_member_accesses(modules);
@@ -173,7 +173,7 @@ fn route_loader_candidate_for_node<'a>(
     root: &Path,
 ) -> Option<ProducerCandidate<'a>> {
     let producer = module_indexes.module_by_id.get(&node.file_id).copied()?;
-    if producer.load_return_keys.is_empty() || producer.has_unharvestable_load {
+    if producer.load_return_keys().is_empty() || producer.has_unharvestable_load() {
         return None;
     }
     if !is_conventional_route_loader_file(&node.path) || !has_default_export(producer) {
@@ -207,7 +207,7 @@ fn has_default_export(module: &ModuleInfo) -> bool {
 }
 
 fn collect_route_loader_used_keys(module: &ModuleInfo) -> Option<FxHashSet<&str>> {
-    if module.has_route_loader_data_whole_use
+    if module.has_route_loader_data_whole_use()
         || module
             .whole_object_uses
             .iter()
@@ -283,7 +283,7 @@ fn producer_candidate_for_node<'a>(
     root: &Path,
 ) -> Option<ProducerCandidate<'a>> {
     let producer = module_indexes.module_by_id.get(&node.file_id).copied()?;
-    if producer.load_return_keys.is_empty() || producer.has_unharvestable_load {
+    if producer.load_return_keys().is_empty() || producer.has_unharvestable_load() {
         return None;
     }
     if !is_page_load_producer(&node.path) {
@@ -435,7 +435,7 @@ fn append_unused_keys_for_producer(
     findings: &mut Vec<UnusedLoadDataKey>,
     input: &ProducerFindingInput<'_>,
 ) {
-    for key in &input.producer.load_return_keys {
+    for key in input.producer.load_return_keys() {
         if input.route_used.contains(key.name.as_str()) {
             continue;
         }
@@ -468,7 +468,7 @@ fn append_unused_keys_for_producer(
 /// `whole_object_uses` vector is released before the detector runs, so it is not
 /// consulted here.
 fn sibling_passes_whole_data(module: &ModuleInfo) -> bool {
-    module.has_load_data_whole_use
+    module.has_load_data_whole_use()
 }
 
 /// Credit every `data.<key>` member access on a consumer SFC into `used`.
@@ -613,22 +613,25 @@ mod tests {
 
         let mut global = empty_module();
         global.file_id = FileId(0);
-        global.has_page_data_store_whole_use = true;
+        global.whole_object_uses = ["page.data".to_string()].into();
+        global.prepare_analysis_facts();
 
         let mut route = with_default_export(empty_module());
         route.file_id = FileId(1);
-        route.load_return_keys = vec![
-            LoadReturnKey {
-                name: "used".to_string(),
-                span_start: 0,
-                span_end: 4,
-            },
-            LoadReturnKey {
-                name: "dead".to_string(),
-                span_start: 6,
-                span_end: 10,
-            },
-        ];
+        route.update_loader_facts(|facts| {
+            facts.load_return_keys = vec![
+                LoadReturnKey {
+                    name: "used".to_string(),
+                    span_start: 0,
+                    span_end: 4,
+                },
+                LoadReturnKey {
+                    name: "dead".to_string(),
+                    span_start: 6,
+                    span_end: 10,
+                },
+            ];
+        });
         route.member_accesses = vec![MemberAccess {
             object: ROUTE_LOADER_DATA_OBJECT.to_string(),
             member: "used".to_string(),
@@ -666,11 +669,13 @@ mod tests {
 
         let mut route = with_default_export(empty_module());
         route.file_id = FileId(0);
-        route.load_return_keys = vec![LoadReturnKey {
-            name: "opaque".to_string(),
-            span_start: 0,
-            span_end: 6,
-        }];
+        route.update_loader_facts(|facts| {
+            facts.load_return_keys = vec![LoadReturnKey {
+                name: "opaque".to_string(),
+                span_start: 0,
+                span_end: 6,
+            }];
+        });
         route.whole_object_uses = vec![ROUTE_LOADER_DATA_OBJECT.to_string()].into();
         route.release_resolution_payload();
 
@@ -703,11 +708,13 @@ mod tests {
         first.file_id = FileId(0);
         let mut producer = with_default_export(empty_module());
         producer.file_id = FileId(2);
-        producer.load_return_keys = vec![LoadReturnKey {
-            name: "dead".to_string(),
-            span_start: 0,
-            span_end: 4,
-        }];
+        producer.update_loader_facts(|facts| {
+            facts.load_return_keys = vec![LoadReturnKey {
+                name: "dead".to_string(),
+                span_start: 0,
+                span_end: 4,
+            }];
+        });
 
         let mut declared_deps = FxHashSet::default();
         declared_deps.insert("react-router".to_string());
@@ -733,11 +740,13 @@ mod tests {
 
         let mut route = empty_module();
         route.file_id = FileId(0);
-        route.load_return_keys = vec![LoadReturnKey {
-            name: "status".to_string(),
-            span_start: 0,
-            span_end: 6,
-        }];
+        route.update_loader_facts(|facts| {
+            facts.load_return_keys = vec![LoadReturnKey {
+                name: "status".to_string(),
+                span_start: 0,
+                span_end: 6,
+            }];
+        });
 
         let mut declared_deps = FxHashSet::default();
         declared_deps.insert("react-router".to_string());

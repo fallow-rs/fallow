@@ -31,7 +31,7 @@ use std::path::{Path, PathBuf};
 /// Build a minimal `ModuleInfo` with only the fields `collect_findings` needs.
 fn make_module(file_id: FileId, complexity: Vec<FunctionComplexity>) -> ModuleInfo {
     ModuleInfo {
-        line_offsets: vec![0],
+        line_offsets: vec![0].into(),
         complexity,
         ..ModuleInfo::empty(file_id)
     }

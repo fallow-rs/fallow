@@ -2,7 +2,7 @@ use crate::tests::parse_ts as parse_source;
 
 fn sink_paths(source: &str) -> Vec<String> {
     parse_source(source)
-        .security_sinks
+        .security_sinks()
         .iter()
         .map(|sink| sink.callee_path.clone())
         .collect()

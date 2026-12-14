@@ -197,22 +197,94 @@ impl ModuleInfoExtractor {
         );
         self.semantic_facts.extend(additional.federation);
         self.apply_alchemy_mains(additional.alchemy);
+        let (suppressions, suppression_extras) = parsed.into_module_parts();
         ModuleInfo {
+            security_facts: fallow_types::extract::SecurityFacts {
+                security_sinks: self.security_sinks,
+                security_sinks_skipped: self.security_sinks_skipped,
+                security_unresolved_callee_sites: self.security_unresolved_callee_sites,
+                inert_function_exports: self.inert_function_exports,
+                tainted_bindings: self.tainted_bindings,
+                sanitized_sink_args: self.sanitized_sink_args,
+                security_control_sites: self.security_control_sites,
+            }
+            .into_option(),
+            boundary_facts: fallow_types::extract::BoundaryFacts {
+                directives: self.directives,
+                env_reads: self.env_reads,
+                client_only_dynamic_import_spans: self.client_only_dynamic_import_spans,
+                misplaced_directives: self.misplaced_directives,
+                inline_server_action_exports: self.inline_server_action_exports,
+            }
+            .into_option(),
+            angular_facts: fallow_types::extract::AngularFacts {
+                angular_inputs: self.angular_inputs,
+                angular_outputs: self.angular_outputs,
+                angular_component_selectors: self.angular_component_selectors,
+                angular_used_selectors: self.angular_used_selectors,
+                angular_entry_component_refs: self.angular_entry_component_refs,
+                injection_tokens: self.injection_tokens,
+                has_dynamic_component_render: self.has_dynamic_component_render,
+            }
+            .into_option(),
+            sfc_facts: fallow_types::extract::SfcComponentFacts {
+                di_key_sites: self.di_key_sites,
+                has_dynamic_provide: self.has_dynamic_provide,
+                svelte_dispatched_events: self.svelte_dispatched_events,
+                has_dynamic_dispatch: self.has_dynamic_dispatch,
+                ..Default::default()
+            }
+            .into_option(),
+            template_facts: fallow_types::extract::TemplateFacts {
+                registered_custom_elements: self.registered_custom_elements,
+                used_custom_element_tags: {
+                    let mut tags: Vec<String> = self.used_custom_element_tags.into_iter().collect();
+                    tags.sort_unstable();
+                    tags
+                },
+                ..Default::default()
+            }
+            .into_option(),
+            loader_facts: fallow_types::extract::RouteLoaderFacts {
+                load_return_keys: self.load_return_keys,
+                has_unharvestable_load: self.has_unharvestable_load,
+                has_load_data_whole_use: self.has_load_data_whole_use,
+            }
+            .into_option(),
+            react_facts: fallow_types::extract::ReactFacts {
+                component_functions: self.component_functions,
+                react_props: self.react_props,
+                hook_uses: self.hook_uses,
+                render_edges: self.render_edges,
+            }
+            .into_option(),
+            resolver_facts: fallow_types::extract::ResolverExtras {
+                runtime_stylesheet_urls,
+                auto_import_candidates: self.og_image_template_candidates,
+            }
+            .into_option(),
+            suppression_extras,
+            package_facts: fallow_types::extract::PackageFacts {
+                package_path_references: self.package_path_references.into_boxed_slice(),
+                type_package_references: self.type_package_references.into_boxed_slice(),
+                bin_path_references: self.bin_path_references.into_boxed_slice(),
+                package_resolve_sites: finish_package_resolve_sites(self.package_resolve_sites),
+                package_resolve_specifiers: finish_package_resolve_sites(
+                    self.package_resolve_specifiers,
+                ),
+                command_invocations: self.command_invocations,
+            }
+            .into_option(),
+            module_flags: fallow_types::extract::ModuleFlags::from_script(
+                self.jsx_runtime_from_config,
+            ),
             file_id,
             exports: self.exports.into(),
             imports: self.imports,
-            runtime_stylesheet_urls,
             re_exports: self.re_exports,
             dynamic_imports: self.dynamic_imports,
             dynamic_import_patterns: self.dynamic_import_patterns,
             require_calls: self.require_calls,
-            package_path_references: self.package_path_references.into_boxed_slice(),
-            type_package_references: self.type_package_references.into_boxed_slice(),
-            bin_path_references: self.bin_path_references.into_boxed_slice(),
-            package_resolve_sites: finish_package_resolve_sites(self.package_resolve_sites),
-            package_resolve_specifiers: finish_package_resolve_sites(
-                self.package_resolve_specifiers,
-            ),
             member_accesses: self.member_accesses.into(),
             semantic_facts: self.semantic_facts.into(),
             whole_object_uses: self.whole_object_uses.into(),
@@ -222,14 +294,11 @@ impl ModuleInfoExtractor {
             parse_error_count: 0, // Set by the parse layer, like the two below.
             parse_panicked: false,
             parse_nesting_too_deep: false,
-            suppressions: parsed.suppressions,
-            unknown_suppression_kinds: parsed.unknown_kinds,
-            range_marker_problems: parsed.range_problems,
-            inline_threshold_overrides: parsed.inline_thresholds,
+            suppressions,
             unused_import_bindings: Vec::new(),
             type_referenced_import_bindings: Vec::new(),
             value_referenced_import_bindings: Vec::new(),
-            line_offsets: Vec::new(),
+            line_offsets: std::sync::Arc::default(),
             complexity: Vec::new(),
             flag_uses: Vec::new(),
             flag_registry_facts: None,
@@ -237,75 +306,21 @@ impl ModuleInfoExtractor {
             exported_factory_returns: exported_factory_returns.into(),
             exported_factory_return_object_shapes: exported_factory_return_object_shapes.into(),
             type_member_types: type_member_types.into(),
-            injection_tokens: self.injection_tokens,
             local_type_declarations: self.local_type_declarations,
             public_signature_type_references: self.public_signature_type_references,
             namespace_object_aliases,
-            iconify_prefixes: Vec::new(),
-            iconify_icon_names: Vec::new(),
-            auto_import_candidates: self.og_image_template_candidates,
-            directives: self.directives,
-            client_only_dynamic_import_spans: self.client_only_dynamic_import_spans,
-            env_reads: self.env_reads,
-            security_sinks: self.security_sinks,
-            security_sinks_skipped: self.security_sinks_skipped,
-            security_unresolved_callee_sites: self.security_unresolved_callee_sites,
-            inert_function_exports: self.inert_function_exports,
-            tainted_bindings: self.tainted_bindings,
-            sanitized_sink_args: self.sanitized_sink_args,
-            security_control_sites: self.security_control_sites,
             callee_uses: self.callee_uses,
-            command_invocations: self.command_invocations,
             imported_call_sites: self.imported_call_sites.into(),
             import_binding_references: self.import_binding_references.into(),
             proof_facts: proof_sites::module_facts(self.proof_facts),
-            misplaced_directives: self.misplaced_directives,
-            inline_server_action_exports: self.inline_server_action_exports,
-            di_key_sites: self.di_key_sites,
-            has_dynamic_provide: self.has_dynamic_provide,
             has_global_declarations: self.has_global_declarations,
             triple_slash_reference_paths: self.triple_slash_reference_paths.into_boxed_slice(),
-            jsx_runtime_from_config: self.jsx_runtime_from_config,
             // Populated in `release_resolution_payload`; empty at construction.
             referenced_import_bindings: Vec::new(),
-            component_props: Vec::new(),
             component_contracts: None,
             effect_facts: None,
             function_contracts: (!self.function_contracts.is_empty())
                 .then(|| Box::new(self.function_contracts)),
-            has_props_attrs_fallthrough: false,
-            has_define_expose: false,
-            has_define_model: false,
-            has_unharvestable_props: false,
-            component_emits: Vec::new(),
-            angular_inputs: self.angular_inputs,
-            angular_outputs: self.angular_outputs,
-            angular_component_selectors: self.angular_component_selectors,
-            registered_custom_elements: self.registered_custom_elements,
-            used_custom_element_tags: {
-                let mut tags: Vec<String> = self.used_custom_element_tags.into_iter().collect();
-                tags.sort_unstable();
-                tags
-            },
-            angular_used_selectors: self.angular_used_selectors,
-            angular_entry_component_refs: self.angular_entry_component_refs,
-            has_dynamic_component_render: self.has_dynamic_component_render,
-            has_unharvestable_emits: false,
-            has_dynamic_emit: false,
-            has_emit_whole_object_use: false,
-            load_return_keys: self.load_return_keys,
-            has_unharvestable_load: self.has_unharvestable_load,
-            has_load_data_whole_use: self.has_load_data_whole_use,
-            // Both derived in `release_resolution_payload` from `whole_object_uses`.
-            has_page_data_store_whole_use: false,
-            has_route_loader_data_whole_use: false,
-            component_functions: self.component_functions,
-            react_props: self.react_props,
-            hook_uses: self.hook_uses,
-            render_edges: self.render_edges,
-            svelte_dispatched_events: self.svelte_dispatched_events,
-            svelte_listened_events: Vec::new(),
-            has_dynamic_dispatch: self.has_dynamic_dispatch,
         }
     }
 
@@ -318,8 +333,11 @@ impl ModuleInfoExtractor {
         self.finalize_worker_script_urls();
         self.finalize_import_load_kinds();
         let namespace_object_aliases = self.finalize_resolution_phase();
-        info.auto_import_candidates
-            .append(&mut self.og_image_template_candidates);
+        info.update_resolver_facts(|facts| {
+            facts
+                .auto_import_candidates
+                .append(&mut self.og_image_template_candidates);
+        });
         self.merge_module_graph(info, namespace_object_aliases);
         self.merge_security_info(info);
         self.merge_framework_info(info);
@@ -346,28 +364,34 @@ impl ModuleInfoExtractor {
         info.dynamic_import_patterns
             .append(&mut self.dynamic_import_patterns);
         info.require_calls.append(&mut self.require_calls);
-        let mut package_path_references =
-            std::mem::take(&mut info.package_path_references).into_vec();
-        package_path_references.append(&mut self.package_path_references);
-        info.package_path_references = package_path_references.into_boxed_slice();
-        let mut type_package_references =
-            std::mem::take(&mut info.type_package_references).into_vec();
-        type_package_references.append(&mut self.type_package_references);
-        info.type_package_references = type_package_references.into_boxed_slice();
-        let mut bin_path_references = std::mem::take(&mut info.bin_path_references).into_vec();
-        bin_path_references.append(&mut self.bin_path_references);
-        info.bin_path_references = bin_path_references.into_boxed_slice();
-        let mut package_resolve_sites = std::mem::take(&mut info.package_resolve_sites).into_vec();
-        package_resolve_sites.extend(finish_package_resolve_sites(std::mem::take(
-            &mut self.package_resolve_sites,
-        )));
-        info.package_resolve_sites = package_resolve_sites.into_boxed_slice();
-        let mut package_resolve_specifiers =
-            std::mem::take(&mut info.package_resolve_specifiers).into_vec();
-        package_resolve_specifiers.extend(finish_package_resolve_sites(std::mem::take(
-            &mut self.package_resolve_specifiers,
-        )));
-        info.package_resolve_specifiers = package_resolve_specifiers.into_boxed_slice();
+        info.update_package_facts(|facts| {
+            let mut package_path_references =
+                std::mem::take(&mut facts.package_path_references).into_vec();
+            package_path_references.append(&mut self.package_path_references);
+            facts.package_path_references = package_path_references.into_boxed_slice();
+            let mut type_package_references =
+                std::mem::take(&mut facts.type_package_references).into_vec();
+            type_package_references.append(&mut self.type_package_references);
+            facts.type_package_references = type_package_references.into_boxed_slice();
+            let mut bin_path_references = std::mem::take(&mut facts.bin_path_references).into_vec();
+            bin_path_references.append(&mut self.bin_path_references);
+            facts.bin_path_references = bin_path_references.into_boxed_slice();
+            let mut package_resolve_sites =
+                std::mem::take(&mut facts.package_resolve_sites).into_vec();
+            package_resolve_sites.extend(finish_package_resolve_sites(std::mem::take(
+                &mut self.package_resolve_sites,
+            )));
+            facts.package_resolve_sites = package_resolve_sites.into_boxed_slice();
+            let mut package_resolve_specifiers =
+                std::mem::take(&mut facts.package_resolve_specifiers).into_vec();
+            package_resolve_specifiers.extend(finish_package_resolve_sites(std::mem::take(
+                &mut self.package_resolve_specifiers,
+            )));
+            facts.package_resolve_specifiers = package_resolve_specifiers.into_boxed_slice();
+            facts
+                .command_invocations
+                .append(&mut self.command_invocations);
+        });
         record_extend::append_shared(&mut info.member_accesses, &mut self.member_accesses);
         record_extend::append_shared(&mut info.whole_object_uses, &mut self.whole_object_uses);
         // Carry typed semantic facts through the SFC merge path; without this
@@ -400,7 +424,7 @@ impl ModuleInfoExtractor {
             merged.append(&mut type_member_types);
             info.type_member_types = merged.into();
         }
-        info.injection_tokens.append(&mut self.injection_tokens);
+
         info.local_type_declarations
             .append(&mut self.local_type_declarations);
         Self::deduplicate_local_type_declarations(&mut info.local_type_declarations);
@@ -408,13 +432,8 @@ impl ModuleInfoExtractor {
             .append(&mut self.public_signature_type_references);
         info.namespace_object_aliases
             .append(&mut namespace_object_aliases);
-        info.directives.append(&mut self.directives);
-        info.client_only_dynamic_import_spans
-            .append(&mut self.client_only_dynamic_import_spans);
-        info.env_reads.append(&mut self.env_reads);
         info.callee_uses.append(&mut self.callee_uses);
-        info.command_invocations
-            .append(&mut self.command_invocations);
+
         if !self.imported_call_sites.is_empty() {
             let mut calls = std::mem::take(&mut info.imported_call_sites).to_vec();
             calls.append(&mut self.imported_call_sites);
@@ -423,27 +442,47 @@ impl ModuleInfoExtractor {
     }
 
     fn merge_framework_info(&mut self, info: &mut ModuleInfo) {
-        info.misplaced_directives
-            .append(&mut self.misplaced_directives);
-        info.inline_server_action_exports
-            .append(&mut self.inline_server_action_exports);
-        info.di_key_sites.append(&mut self.di_key_sites);
-        info.has_dynamic_provide |= self.has_dynamic_provide;
-        info.load_return_keys.append(&mut self.load_return_keys);
-        info.has_unharvestable_load |= self.has_unharvestable_load;
-        info.has_load_data_whole_use |= self.has_load_data_whole_use;
-        info.angular_inputs.append(&mut self.angular_inputs);
-        info.angular_outputs.append(&mut self.angular_outputs);
-        info.angular_component_selectors
-            .append(&mut self.angular_component_selectors);
-        info.angular_used_selectors
-            .append(&mut self.angular_used_selectors);
-        info.angular_entry_component_refs
-            .append(&mut self.angular_entry_component_refs);
-        info.has_dynamic_component_render |= self.has_dynamic_component_render;
-        info.svelte_dispatched_events
-            .append(&mut self.svelte_dispatched_events);
-        info.has_dynamic_dispatch |= self.has_dynamic_dispatch;
+        info.update_boundary_facts(|facts| {
+            facts.directives.append(&mut self.directives);
+            facts
+                .client_only_dynamic_import_spans
+                .append(&mut self.client_only_dynamic_import_spans);
+            facts.env_reads.append(&mut self.env_reads);
+            facts
+                .misplaced_directives
+                .append(&mut self.misplaced_directives);
+            facts
+                .inline_server_action_exports
+                .append(&mut self.inline_server_action_exports);
+        });
+        info.update_loader_facts(|facts| {
+            facts.load_return_keys.append(&mut self.load_return_keys);
+            facts.has_unharvestable_load |= self.has_unharvestable_load;
+            facts.has_load_data_whole_use |= self.has_load_data_whole_use;
+        });
+        info.update_angular_facts(|facts| {
+            facts.injection_tokens.append(&mut self.injection_tokens);
+            facts.angular_inputs.append(&mut self.angular_inputs);
+            facts.angular_outputs.append(&mut self.angular_outputs);
+            facts
+                .angular_component_selectors
+                .append(&mut self.angular_component_selectors);
+            facts
+                .angular_used_selectors
+                .append(&mut self.angular_used_selectors);
+            facts
+                .angular_entry_component_refs
+                .append(&mut self.angular_entry_component_refs);
+            facts.has_dynamic_component_render |= self.has_dynamic_component_render;
+        });
+        info.update_sfc_facts(|facts| {
+            facts.di_key_sites.append(&mut self.di_key_sites);
+            facts.has_dynamic_provide |= self.has_dynamic_provide;
+            facts
+                .svelte_dispatched_events
+                .append(&mut self.svelte_dispatched_events);
+            facts.has_dynamic_dispatch |= self.has_dynamic_dispatch;
+        });
         self.merge_template_emits(info);
     }
 }

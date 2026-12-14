@@ -181,7 +181,7 @@ fn classify_re_export_origin<'a>(
     }
 
     let span_start = re.info.span.start;
-    if client.is_none() && origin.directives.iter().any(|d| d == USE_CLIENT) {
+    if client.is_none() && origin.directives().iter().any(|d| d == USE_CLIENT) {
         *client = Some(OffendingOrigin {
             source: re.info.source.as_str(),
             span_start,

@@ -1166,7 +1166,7 @@ fn merge_into_ors_cjs_flag() {
 fn security_literal_sink_capture_records_literal_argument() {
     let info = parse(r#"postMessage({ status: "ready" }, "*");"#);
     let sink = info
-        .security_sinks
+        .security_sinks()
         .iter()
         .find(|sink| sink.callee_path == "postMessage" && sink.arg_index == 1)
         .expect("postMessage target-origin sink captured");
@@ -1185,9 +1185,9 @@ fn security_literal_sink_capture_records_literal_argument() {
 fn security_unresolved_callee_records_computed_member_call() {
     let info = parse("client[method](req.body.name);");
 
-    assert_eq!(info.security_sinks_skipped, 1);
+    assert_eq!(info.security_sinks_skipped(), 1);
     let diagnostic = info
-        .security_unresolved_callee_sites
+        .security_unresolved_callee_sites()
         .first()
         .expect("diagnostic recorded");
     assert_eq!(
@@ -1204,9 +1204,9 @@ fn security_unresolved_callee_records_computed_member_call() {
 fn security_unresolved_callee_records_dynamic_dispatch() {
     let info = parse("factory()(req.body.name);");
 
-    assert_eq!(info.security_sinks_skipped, 1);
+    assert_eq!(info.security_sinks_skipped(), 1);
     let diagnostic = info
-        .security_unresolved_callee_sites
+        .security_unresolved_callee_sites()
         .first()
         .expect("diagnostic recorded");
     assert_eq!(
@@ -1225,9 +1225,9 @@ fn security_member_assignment_object_keeps_call_and_this_roots() {
         "getElement().innerHTML = a;\nthis.shadowRoot!.innerHTML = b;\n(el as HTMLElement).outerHTML = c;",
     );
 
-    assert_eq!(info.security_sinks_skipped, 0);
+    assert_eq!(info.security_sinks_skipped(), 0);
     let paths: Vec<&str> = info
-        .security_sinks
+        .security_sinks()
         .iter()
         .map(|sink| sink.callee_path.as_str())
         .collect();
@@ -1245,9 +1245,9 @@ fn security_member_assignment_object_keeps_call_and_this_roots() {
 fn security_unresolved_callee_records_member_assignment_object() {
     let info = parse("(primary || fallback).innerHTML = req.body.name;");
 
-    assert_eq!(info.security_sinks_skipped, 1);
+    assert_eq!(info.security_sinks_skipped(), 1);
     let diagnostic = info
-        .security_unresolved_callee_sites
+        .security_unresolved_callee_sites()
         .first()
         .expect("diagnostic recorded");
     assert_eq!(
@@ -1264,8 +1264,8 @@ fn security_unresolved_callee_records_member_assignment_object() {
 fn security_unresolved_callee_skips_redos_regex_application() {
     let info = parse("pattern.test(req.body.name);");
 
-    assert_eq!(info.security_sinks_skipped, 0);
-    assert!(info.security_unresolved_callee_sites.is_empty());
+    assert_eq!(info.security_sinks_skipped(), 0);
+    assert!(info.security_unresolved_callee_sites().is_empty());
 }
 
 #[test]
@@ -1276,7 +1276,7 @@ fn network_sink_captures_literal_url_destination() {
         r#"const t = process.env.SECRET; fetch("https://api.stripe.com", { headers: { authorization: t } });"#,
     );
     let sink = info
-        .security_sinks
+        .security_sinks()
         .iter()
         .find(|s| s.callee_path == "fetch" && s.arg_index == 1)
         .expect("fetch options sink captured");
@@ -1298,7 +1298,7 @@ fn html_sink_template_with_string_enum_member_is_not_non_literal() {
 
     assert!(
         !info
-            .security_sinks
+            .security_sinks()
             .iter()
             .any(|s| s.callee_path.ends_with("insertAdjacentHTML")),
         "a string enum member must resolve like a const string"
@@ -1310,7 +1310,7 @@ fn html_sink_template_with_string_enum_member_is_not_non_literal() {
 fn html_sink_receivers(source: &str) -> Vec<String> {
     let info = parse(source);
     let mut sinks: Vec<_> = info
-        .security_sinks
+        .security_sinks()
         .iter()
         .filter(|s| s.callee_path.ends_with(".insertAdjacentHTML"))
         .collect();
@@ -1400,7 +1400,7 @@ fn html_sink_template_with_redeclared_enum_name_stays_non_literal() {
 fn network_sink_dynamic_url_has_no_literal_destination() {
     let info = parse(r"const t = process.env.SECRET; fetch(buildUrl(), { headers: { x: t } });");
     let sink = info
-        .security_sinks
+        .security_sinks()
         .iter()
         .find(|s| s.callee_path == "fetch" && s.arg_index == 1)
         .expect("fetch options sink captured");
@@ -1416,7 +1416,7 @@ fn network_sink_classifies_static_base_template_url_shape() {
         r#"const API_URL = "https://api.example.com"; fetch(`${API_URL}/v1/${encodeURIComponent(token)}`);"#,
     );
     let sink = info
-        .security_sinks
+        .security_sinks()
         .iter()
         .find(|s| s.callee_path == "fetch" && s.arg_index == 0)
         .expect("fetch URL sink captured");
@@ -1431,7 +1431,7 @@ fn network_sink_classifies_static_base_template_url_shape() {
 fn network_sink_classifies_dynamic_base_template_url_shape() {
     let info = parse(r"fetch(`${origin}/v1/${encodeURIComponent(token)}`);");
     let sink = info
-        .security_sinks
+        .security_sinks()
         .iter()
         .find(|s| s.callee_path == "fetch" && s.arg_index == 0)
         .expect("fetch URL sink captured");
@@ -1448,14 +1448,14 @@ fn public_env_is_not_a_secret_source() {
         r"const a = process.env.NEXT_PUBLIC_X; const b = import.meta.env.VITE_Y; console.log(process.env.NEXT_PUBLIC_Z);",
     );
     assert!(
-        info.tainted_bindings
+        info.tainted_bindings()
             .iter()
             .all(|binding| binding.source_path != "process.env"
                 && binding.source_path != "import.meta.env"),
         "public env reads must not create secret-source bindings"
     );
     if let Some(sink) = info
-        .security_sinks
+        .security_sinks()
         .iter()
         .find(|s| s.callee_path == "console.log")
     {
@@ -1481,14 +1481,14 @@ fn public_ci_metadata_env_is_not_a_secret_source() {
     );
 
     assert!(
-        info.tainted_bindings
+        info.tainted_bindings()
             .iter()
             .all(|binding| binding.source_path != "process.env"
                 && binding.source_path != "import.meta.env"),
         "public CI metadata env reads must not create secret-source bindings"
     );
     assert!(
-        info.security_sinks
+        info.security_sinks()
             .iter()
             .all(|sink| sink.arg_source_paths.is_empty()),
         "public CI metadata env sink args must not record env source paths"
@@ -1501,7 +1501,7 @@ fn import_meta_env_secret_binds_as_a_source() {
     // like `process.env`, via the new flatten_member_path MetaProperty arm.
     let info = parse("const key = import.meta.env.SERVER_KEY; doThing(key);");
     assert!(
-        info.tainted_bindings
+        info.tainted_bindings()
             .iter()
             .any(|binding| binding.local == "key" && binding.source_path == "import.meta.env"),
         "import.meta.env secret should bind as a source"
@@ -1510,7 +1510,7 @@ fn import_meta_env_secret_binds_as_a_source() {
 
 fn has_tainted_binding(source: &str, local: &str, source_path: &str) -> bool {
     let info = parse(source);
-    info.tainted_bindings
+    info.tainted_bindings()
         .iter()
         .any(|binding| binding.local == local && binding.source_path == source_path)
 }
@@ -1557,12 +1557,12 @@ fn non_concat_binary_expression_does_not_bind_as_source() {
 fn two_hop_template_chain_binds_with_the_original_source_metadata() {
     let info = parse("const a = req.query.id;\nconst b = `wrap-${a}`;");
     let root = info
-        .tainted_bindings
+        .tainted_bindings()
         .iter()
         .find(|binding| binding.local == "a" && binding.source_path == "req.query")
         .expect("direct source binding for `a`");
     let chained = info
-        .tainted_bindings
+        .tainted_bindings()
         .iter()
         .find(|binding| binding.local == "b" && binding.source_path == "req.query")
         .expect("chained binding for `b` carrying the original source path");
@@ -1651,12 +1651,12 @@ fn direct_capture_keeps_its_full_chain_budget_when_also_chained() {
 fn destructure_from_tainted_local_chains_with_the_original_source() {
     let info = parse("const a = req.query;\nconst { id } = a;");
     let root = info
-        .tainted_bindings
+        .tainted_bindings()
         .iter()
         .find(|binding| binding.local == "a" && binding.source_path == "req.query")
         .expect("direct source binding for `a`");
     let chained = info
-        .tainted_bindings
+        .tainted_bindings()
         .iter()
         .find(|binding| binding.local == "id" && binding.source_path == "req.query")
         .expect("chained destructure binding for `id`");
@@ -1677,7 +1677,9 @@ fn destructure_from_a_call_result_does_not_chain() {
 
 fn redos_regex_sink(source: &str) -> fallow_types::extract::SinkSite {
     let info = parse(source);
-    info.security_sinks
+    info.security_facts
+        .expect("security facts")
+        .security_sinks
         .into_iter()
         .find(|sink| sink.callee_path == "RegExp.redos")
         .expect("ReDoS regex sink captured")
@@ -1704,7 +1706,7 @@ fn security_sink_arg_idents_recurse_into_array_nested_object() {
          openai.chat.completions.create({ messages: [{ role: \"user\", content: prompt }] });",
     );
     let sink = info
-        .security_sinks
+        .security_sinks()
         .iter()
         .find(|sink| sink.callee_path == "openai.chat.completions.create")
         .expect("LLM-call sink captured");
@@ -1725,7 +1727,7 @@ fn security_sink_arg_idents_include_computed_keys_and_spreads() {
          res.writeHead(302, { [name]: \"x\", ...extra, plain: \"y\" });",
     );
     let sink = info
-        .security_sinks
+        .security_sinks()
         .iter()
         .find(|sink| sink.callee_path == "res.writeHead")
         .expect("writeHead sink captured");
@@ -1763,22 +1765,25 @@ fn security_control_capture_records_validation_and_auth_calls() {
         "#,
     );
 
-    assert!(info.security_control_sites.iter().any(|control| {
+    assert!(info.security_control_sites().iter().any(|control| {
         control.kind == SecurityControlKind::Validation && control.callee_path == "schema.parse"
     }));
-    assert!(info.security_control_sites.iter().any(|control| {
+    assert!(info.security_control_sites().iter().any(|control| {
         control.kind == SecurityControlKind::Authentication
             && control.callee_path == "passport.authenticate"
     }));
-    assert!(info.security_control_sites.iter().any(|control| {
+    assert!(info.security_control_sites().iter().any(|control| {
         control.kind == SecurityControlKind::Authorization && control.callee_path == "authorize"
     }));
 }
 
 fn has_validation_control(source: &str, callee: &str) -> bool {
-    parse(source).security_control_sites.iter().any(|control| {
-        control.kind == SecurityControlKind::Validation && control.callee_path == callee
-    })
+    parse(source)
+        .security_control_sites()
+        .iter()
+        .any(|control| {
+            control.kind == SecurityControlKind::Validation && control.callee_path == callee
+        })
 }
 
 #[test]
@@ -1801,7 +1806,7 @@ fn security_origin_guard_observations_preserve_unsanitized_sinks() {
         );
         let info = parse(&source);
         let control = info
-            .security_control_sites
+            .security_control_sites()
             .iter()
             .find(|control| control.callee_path == "origin-equality-guard")
             .unwrap_or_else(|| panic!("missing origin comparison observation: {guard}"));
@@ -1811,11 +1816,11 @@ fn security_origin_guard_observations_preserve_unsanitized_sinks() {
             guard
         );
         assert!(
-            info.sanitized_sink_args.is_empty(),
+            info.sanitized_sink_args().is_empty(),
             "observations must not sanitize: {guard}"
         );
         assert!(
-            info.security_sinks
+            info.security_sinks()
                 .iter()
                 .any(|sink| sink.callee_path == "fetch")
         );
@@ -1835,16 +1840,16 @@ fn security_same_origin_path_prefix_records_no_control_site() {
         ",
     );
     assert!(
-        info.sanitized_sink_args
+        info.sanitized_sink_args()
             .iter()
             .any(|arg| arg.scope == SanitizerScope::SameOriginPath),
         "{:?}",
-        info.sanitized_sink_args
+        info.sanitized_sink_args()
     );
     assert!(
-        info.security_control_sites.is_empty(),
+        info.security_control_sites().is_empty(),
         "{:?}",
-        info.security_control_sites
+        info.security_control_sites()
     );
 }
 
@@ -1966,7 +1971,7 @@ fn security_control_capture_skips_generic_declarative_shapes_without_framework_e
         "#,
     );
 
-    assert!(!info.security_control_sites.iter().any(|control| {
+    assert!(!info.security_control_sites().iter().any(|control| {
         matches!(
             control.callee_path.as_str(),
             "elysia.route.validation"
@@ -1995,7 +2000,7 @@ fn security_redos_regex_capture_skips_safe_literal_regex() {
 
     assert!(
         !info
-            .security_sinks
+            .security_sinks()
             .iter()
             .any(|sink| sink.callee_path == "RegExp.redos")
     );
@@ -2007,7 +2012,7 @@ fn security_redos_regex_capture_skips_mutable_regex_binding() {
 
     assert!(
         !info
-            .security_sinks
+            .security_sinks()
             .iter()
             .any(|sink| sink.callee_path == "RegExp.redos")
     );
@@ -2017,7 +2022,7 @@ fn security_redos_regex_capture_skips_mutable_regex_binding() {
 fn security_literal_sink_capture_unwraps_ts_assertions() {
     let info = parse(r#"postMessage({ status: "ready" }, "*" as const);"#);
     let sink = info
-        .security_sinks
+        .security_sinks()
         .iter()
         .find(|sink| sink.callee_path == "postMessage" && sink.arg_index == 1)
         .expect("postMessage target-origin sink captured");
@@ -2034,7 +2039,7 @@ fn security_literal_sink_capture_unwraps_ts_assertions() {
 fn security_cleartext_call_capture_records_literal_argument() {
     let info = parse(r#"fetch("http://api.example.com/status");"#);
     let sink = info
-        .security_sinks
+        .security_sinks()
         .iter()
         .find(|sink| sink.callee_path == "fetch" && sink.arg_index == 0)
         .expect("cleartext fetch sink captured");
@@ -2055,7 +2060,7 @@ fn security_cleartext_call_capture_records_literal_argument() {
 fn security_cleartext_websocket_capture_records_constructor_argument() {
     let info = parse(r#"const socket = new WebSocket("ws://socket.example.com/events");"#);
     let sink = info
-        .security_sinks
+        .security_sinks()
         .iter()
         .find(|sink| sink.callee_path == "WebSocket" && sink.arg_index == 0)
         .expect("cleartext WebSocket sink captured");
@@ -2083,7 +2088,7 @@ fn security_cleartext_literal_capture_rejects_encrypted_schemes() {
     );
 
     assert!(
-        info.security_sinks.is_empty(),
+        info.security_sinks().is_empty(),
         "encrypted URL literals must not be captured as cleartext security sinks"
     );
 }
@@ -2092,7 +2097,7 @@ fn security_cleartext_literal_capture_rejects_encrypted_schemes() {
 fn security_tls_env_assignment_capture_records_literal_argument() {
     let info = parse(r#"process.env.NODE_TLS_REJECT_UNAUTHORIZED = "0";"#);
     let sink = info
-        .security_sinks
+        .security_sinks()
         .iter()
         .find(|sink| sink.callee_path == "process.env.NODE_TLS_REJECT_UNAUTHORIZED")
         .expect("TLS env assignment sink captured");
@@ -2111,7 +2116,7 @@ fn security_tls_env_assignment_capture_records_literal_argument() {
 fn security_new_expression_capture_records_constructor_argument() {
     let info = parse(r#"const compiled = new Function("return 1");"#);
     let sink = info
-        .security_sinks
+        .security_sinks()
         .iter()
         .find(|sink| sink.callee_path == "Function")
         .expect("Function constructor sink captured");
@@ -2135,7 +2140,7 @@ fn security_object_sink_capture_unwraps_ts_satisfies() {
         "#,
     );
     let sink = info
-        .security_sinks
+        .security_sinks()
         .iter()
         .find(|sink| sink.callee_path == "cors" && sink.arg_index == 0)
         .expect("cors option-object sink captured");
@@ -2169,7 +2174,7 @@ fn security_object_sink_capture_records_nested_literal_properties() {
         ",
     );
     let sink = info
-        .security_sinks
+        .security_sinks()
         .iter()
         .find(|sink| sink.callee_path == "BrowserWindow" && sink.arg_index == 0)
         .expect("BrowserWindow option object sink captured");
@@ -2217,7 +2222,7 @@ fn security_write_head_static_headers_are_not_captured() {
     for &(source, expected) in cases {
         let info = parse(source);
         let arguments: Vec<_> = info
-            .security_sinks
+            .security_sinks()
             .iter()
             .filter(|sink| sink.callee_path == "res.writeHead")
             .map(|sink| sink.arg_index)
@@ -2230,7 +2235,7 @@ fn security_write_head_static_headers_are_not_captured() {
 fn security_chmod_capture_records_integer_literal_argument() {
     let info = parse(r"fs.chmodSync(file, 0o777);");
     let sink = info
-        .security_sinks
+        .security_sinks()
         .iter()
         .find(|sink| sink.callee_path == "fs.chmodSync" && sink.arg_index == 1)
         .expect("chmod integer mode sink captured");
@@ -2253,7 +2258,7 @@ fn security_sink_constant_string_coercion_is_classified_as_literal() {
 
     assert!(
         !info
-            .security_sinks
+            .security_sinks()
             .iter()
             .any(|sink| sink.callee_path == "sql.raw"),
         "a numeric constant coerced through String() must not be captured as a non-literal raw SQL sink"
@@ -2271,7 +2276,7 @@ fn security_sink_constant_template_is_classified_as_literal() {
         "#,
     );
     let sink = info
-        .security_sinks
+        .security_sinks()
         .iter()
         .find(|sink| sink.callee_path == "fetch" && sink.arg_index == 0)
         .expect("cleartext fetch sink captured");
@@ -2297,7 +2302,7 @@ fn security_sink_shadowed_constant_stays_dynamic() {
         ",
     );
     let sink = info
-        .security_sinks
+        .security_sinks()
         .iter()
         .find(|sink| sink.callee_path == "sql.raw")
         .expect("shadowed constant sink stays captured");
@@ -2310,7 +2315,7 @@ fn security_sink_shadowed_constant_stays_dynamic() {
 fn security_temp_file_capture_records_literal_path_argument() {
     let info = parse(r#"fs.writeFileSync("/tmp/fallow-token", token);"#);
     let sink = info
-        .security_sinks
+        .security_sinks()
         .iter()
         .find(|sink| sink.callee_path == "fs.writeFileSync" && sink.arg_index == 0)
         .expect("temp path literal sink captured");
@@ -2329,7 +2334,7 @@ fn security_temp_file_capture_records_literal_path_argument() {
 fn security_call_capture_records_dynamic_regex_argument() {
     let info = parse("const compiled = RegExp(pattern);");
     let sink = info
-        .security_sinks
+        .security_sinks()
         .iter()
         .find(|sink| sink.callee_path == "RegExp")
         .expect("RegExp call sink captured");
@@ -2345,7 +2350,7 @@ fn security_call_capture_records_dynamic_regex_argument() {
 fn security_new_expression_capture_records_dynamic_regex_argument() {
     let info = parse("const compiled = new RegExp(pattern);");
     let sink = info
-        .security_sinks
+        .security_sinks()
         .iter()
         .find(|sink| sink.callee_path == "RegExp")
         .expect("RegExp constructor sink captured");
@@ -2361,7 +2366,7 @@ fn security_new_expression_capture_records_dynamic_regex_argument() {
 fn security_zero_arg_member_call_capture_records_token_context() {
     let info = parse("const sessionToken = Math.random().toString(36);");
     let sink = info
-        .security_sinks
+        .security_sinks()
         .iter()
         .find(|sink| sink.callee_path == "Math.random")
         .expect("Math.random context sink captured");
@@ -2377,7 +2382,7 @@ fn security_zero_arg_member_call_capture_records_token_context() {
 fn security_hardcoded_secret_capture_records_variable_literal() {
     let info = parse(r#"const apiKey = "mF9a7Qp2Lx8Nz4Rv6Ts0";"#);
     let sink = info
-        .security_sinks
+        .security_sinks()
         .iter()
         .find(|sink| sink.callee_path == "apiKey")
         .expect("secret literal sink captured");
@@ -2397,7 +2402,7 @@ fn security_hardcoded_secret_capture_records_variable_literal() {
 fn security_hardcoded_secret_capture_records_template_literal() {
     let info = parse("const accessToken = `R8vK2mP9qL4xZ7nT1sB6`;");
     let sink = info
-        .security_sinks
+        .security_sinks()
         .iter()
         .find(|sink| sink.callee_path == "accessToken")
         .expect("template secret literal sink captured");
@@ -2413,7 +2418,7 @@ fn security_hardcoded_secret_capture_records_template_literal() {
 fn security_hardcoded_secret_capture_records_object_property_literal() {
     let info = parse(r#"const config = { clientSecret: "n7Pq4Zx9Lm2Qa8Rt5Vb3" };"#);
     let sink = info
-        .security_sinks
+        .security_sinks()
         .iter()
         .find(|sink| sink.callee_path == "clientSecret")
         .expect("object property secret literal sink captured");
@@ -2431,7 +2436,7 @@ fn security_hardcoded_secret_capture_skips_entropy_only_context() {
 
     assert!(
         !info
-            .security_sinks
+            .security_sinks()
             .iter()
             .any(|sink| sink.callee_path == "cacheHash")
     );
@@ -2443,7 +2448,7 @@ fn security_hardcoded_secret_capture_skips_auth_header_context() {
 
     assert!(
         !info
-            .security_sinks
+            .security_sinks()
             .iter()
             .any(|sink| sink.callee_path == "WWW-Authenticate")
     );
@@ -2451,7 +2456,9 @@ fn security_hardcoded_secret_capture_skips_auth_header_context() {
 
 fn jwt_verify_options_sink(source: &str) -> fallow_types::extract::SinkSite {
     let info = parse(source);
-    info.security_sinks
+    info.security_facts
+        .expect("security facts")
+        .security_sinks
         .into_iter()
         .find(|sink| sink.callee_path == "jwt.verify" && sink.arg_index == 2)
         .expect("jwt.verify options sink captured")
@@ -9210,10 +9217,10 @@ fn angular_injection_token_records_interface_type_argument() {
     );
 
     assert!(
-        info.injection_tokens
+        info.injection_tokens()
             .contains(&("GREETER".to_string(), "Greeter".to_string())),
         "new InjectionToken<Greeter>(...) should record (GREETER, Greeter), found: {:?}",
-        info.injection_tokens
+        info.injection_tokens()
     );
 }
 
@@ -9228,9 +9235,9 @@ fn non_angular_injection_token_is_not_recorded() {
     );
 
     assert!(
-        info.injection_tokens.is_empty(),
+        info.injection_tokens().is_empty(),
         "InjectionToken not imported from @angular/core must not be recorded, found: {:?}",
-        info.injection_tokens
+        info.injection_tokens()
     );
 }
 
@@ -9249,10 +9256,10 @@ fn untyped_injection_token_is_recorded_with_empty_interface() {
     // reference to bridge to, so the #920 template-member bridge (which credits
     // implementers of the named interface) finds no interface "" and skips it.
     assert_eq!(
-        info.injection_tokens,
+        info.injection_tokens(),
         vec![("GREETER".to_string(), String::new())],
         "an untyped InjectionToken should be recorded with an empty interface, found: {:?}",
-        info.injection_tokens
+        info.injection_tokens()
     );
 }
 
@@ -10829,18 +10836,18 @@ fn post_import_use_client_lands_in_misplaced_directives() {
     let info = parse("import { x } from './x';\n\"use client\";\nexport const y = x;\n");
 
     assert_eq!(
-        info.misplaced_directives.len(),
+        info.misplaced_directives().len(),
         1,
         "post-import \"use client\" must be captured as misplaced: {:?}",
-        info.misplaced_directives
+        info.misplaced_directives()
     );
     assert!(
-        !info.misplaced_directives[0].is_server,
+        !info.misplaced_directives()[0].is_server,
         "\"use client\" is a client directive"
     );
     // It is NOT a honored prologue directive.
     assert!(
-        !info.directives.iter().any(|d| d == "use client"),
+        !info.directives().iter().any(|d| d == "use client"),
         "a misplaced directive must not appear in program.directives"
     );
 }
@@ -10849,9 +10856,9 @@ fn post_import_use_client_lands_in_misplaced_directives() {
 fn post_statement_use_server_lands_in_misplaced_directives() {
     let info = parse("const a = 1;\n\"use server\";\nexport const b = a;\n");
 
-    assert_eq!(info.misplaced_directives.len(), 1);
+    assert_eq!(info.misplaced_directives().len(), 1);
     assert!(
-        info.misplaced_directives[0].is_server,
+        info.misplaced_directives()[0].is_server,
         "\"use server\" is a server directive"
     );
 }
@@ -10861,12 +10868,12 @@ fn leading_use_client_is_a_prologue_directive_not_misplaced() {
     let info = parse("\"use client\";\nimport { x } from './x';\nexport const y = x;\n");
 
     assert!(
-        info.misplaced_directives.is_empty(),
+        info.misplaced_directives().is_empty(),
         "a leading directive is honored and must not be flagged: {:?}",
-        info.misplaced_directives
+        info.misplaced_directives()
     );
     assert!(
-        info.directives.iter().any(|d| d == "use client"),
+        info.directives().iter().any(|d| d == "use client"),
         "a leading directive lands in program.directives"
     );
 }
@@ -10876,9 +10883,9 @@ fn misplaced_use_strict_is_out_of_scope() {
     let info = parse("import { x } from './x';\n\"use strict\";\nexport const y = x;\n");
 
     assert!(
-        info.misplaced_directives.is_empty(),
+        info.misplaced_directives().is_empty(),
         "a misplaced \"use strict\" is harmless and out of scope: {:?}",
-        info.misplaced_directives
+        info.misplaced_directives()
     );
 }
 
@@ -10886,7 +10893,7 @@ fn misplaced_use_strict_is_out_of_scope() {
 fn exported_function_with_inline_use_server_is_captured() {
     let info = parse("export async function f() { \"use server\"; await g(); }\n");
     assert_eq!(
-        info.inline_server_action_exports,
+        info.inline_server_action_exports(),
         vec!["f".to_string()],
         "an exported function with an inline \"use server\" body is an inline action"
     );
@@ -10896,7 +10903,7 @@ fn exported_function_with_inline_use_server_is_captured() {
 fn exported_const_arrow_with_inline_use_server_is_captured() {
     let info = parse("export const f = async () => { \"use server\"; await g(); };\n");
     assert_eq!(
-        info.inline_server_action_exports,
+        info.inline_server_action_exports(),
         vec!["f".to_string()],
         "an exported const-arrow with an inline \"use server\" body is an inline action"
     );
@@ -10905,7 +10912,7 @@ fn exported_const_arrow_with_inline_use_server_is_captured() {
 #[test]
 fn exported_const_function_expr_with_inline_use_server_is_captured() {
     let info = parse("export const f = function () { \"use server\"; };\n");
-    assert_eq!(info.inline_server_action_exports, vec!["f".to_string()]);
+    assert_eq!(info.inline_server_action_exports(), vec!["f".to_string()]);
 }
 
 #[test]
@@ -10914,9 +10921,9 @@ fn non_exported_function_with_inline_use_server_is_not_captured() {
     // recorded (and could not be an unused-EXPORT anyway).
     let info = parse("async function f() { \"use server\"; }\nexport const x = 1;\n");
     assert!(
-        info.inline_server_action_exports.is_empty(),
+        info.inline_server_action_exports().is_empty(),
         "a non-exported function must not be captured: {:?}",
-        info.inline_server_action_exports
+        info.inline_server_action_exports()
     );
 }
 
@@ -10924,14 +10931,14 @@ fn non_exported_function_with_inline_use_server_is_not_captured() {
 fn exported_function_without_use_server_is_not_captured() {
     let info = parse("export async function f() { await g(); }\n");
     assert!(
-        info.inline_server_action_exports.is_empty(),
+        info.inline_server_action_exports().is_empty(),
         "an ordinary exported function is not an inline action: {:?}",
-        info.inline_server_action_exports
+        info.inline_server_action_exports()
     );
 }
 
 fn di_sites(info: &crate::ModuleInfo) -> Vec<(String, DiRole, DiFramework)> {
-    info.di_key_sites
+    info.di_key_sites()
         .iter()
         .map(|s| (s.key_local.clone(), s.role, s.framework))
         .collect()
@@ -10959,7 +10966,7 @@ fn records_vue_provide_and_inject_identifier_keys() {
         sites.contains(&("KEY".to_string(), DiRole::Inject, DiFramework::Vue)),
         "inject(KEY) should record a Vue inject site: {sites:?}"
     );
-    assert!(!info.has_dynamic_provide);
+    assert!(!info.has_dynamic_provide());
 }
 
 #[test]
@@ -11013,11 +11020,11 @@ fn string_literal_di_key_is_not_recorded() {
         ",
     );
     assert!(
-        info.di_key_sites.is_empty(),
+        info.di_key_sites().is_empty(),
         "string-literal DI keys are a different identity space and must not be recorded: {:?}",
-        info.di_key_sites
+        info.di_key_sites()
     );
-    assert!(!info.has_dynamic_provide);
+    assert!(!info.has_dynamic_provide());
 }
 
 #[test]
@@ -11032,9 +11039,9 @@ fn shadowed_provide_callee_is_not_a_vue_provide() {
         ",
     );
     assert!(
-        info.di_key_sites.is_empty(),
+        info.di_key_sites().is_empty(),
         "a local provide() shadowing the Vue import must not be recorded: {:?}",
-        info.di_key_sites
+        info.di_key_sites()
     );
 }
 
@@ -11050,9 +11057,9 @@ fn provide_from_non_vue_source_is_not_recorded() {
         ",
     );
     assert!(
-        info.di_key_sites.is_empty(),
+        info.di_key_sites().is_empty(),
         "provide() not imported from vue must not be recorded: {:?}",
-        info.di_key_sites
+        info.di_key_sites()
     );
 }
 
@@ -11068,13 +11075,16 @@ fn loop_variable_provide_key_sets_dynamic_provide() {
         ",
     );
     assert!(
-        info.has_dynamic_provide,
+        info.has_dynamic_provide(),
         "a provide keyed by a transient loop variable must set has_dynamic_provide"
     );
     assert!(
-        !info.di_key_sites.iter().any(|s| s.role == DiRole::Provide),
+        !info
+            .di_key_sites()
+            .iter()
+            .any(|s| s.role == DiRole::Provide),
         "the loop-variable provide must not record a clean provide site: {:?}",
-        info.di_key_sites
+        info.di_key_sites()
     );
 }
 
@@ -11090,7 +11100,7 @@ fn spread_provide_key_sets_dynamic_provide() {
         ",
     );
     assert!(
-        info.has_dynamic_provide,
+        info.has_dynamic_provide(),
         "a spread provide argument must set has_dynamic_provide"
     );
 }
@@ -11110,9 +11120,9 @@ fn string_bound_const_di_key_is_dropped() {
         "#,
     );
     assert!(
-        info.di_key_sites.is_empty(),
+        info.di_key_sites().is_empty(),
         "an inject keyed by a string-bound const must be dropped (string identity): {:?}",
-        info.di_key_sites
+        info.di_key_sites()
     );
 }
 
@@ -11129,11 +11139,11 @@ fn symbol_bound_const_di_key_is_kept() {
         ",
     );
     assert!(
-        info.di_key_sites
+        info.di_key_sites()
             .iter()
             .any(|s| s.key_local == "KEY" && s.role == DiRole::Inject),
         "an inject keyed by a Symbol()-bound const must be recorded: {:?}",
-        info.di_key_sites
+        info.di_key_sites()
     );
 }
 
@@ -11167,9 +11177,9 @@ fn angular_optional_inject_records_nothing() {
         ",
     );
     assert!(
-        info.di_key_sites.is_empty(),
+        info.di_key_sites().is_empty(),
         "inject(TOKEN, {{ optional: true }}) is designed to be unprovided and must record nothing: {:?}",
-        info.di_key_sites
+        info.di_key_sites()
     );
 }
 
@@ -11189,7 +11199,7 @@ fn angular_provide_object_records_provide_site() {
         "a {{ provide: TOKEN, useValue: x }} object should record an Angular provide site: {sites:?}"
     );
     assert!(
-        !info.has_dynamic_provide,
+        !info.has_dynamic_provide(),
         "a stable-identifier provide key must not set has_dynamic_provide"
     );
 }
@@ -11236,7 +11246,7 @@ fn angular_import_providers_from_sets_dynamic_provide() {
         ",
     );
     assert!(
-        info.has_dynamic_provide,
+        info.has_dynamic_provide(),
         "importProvidersFrom(...) builds an opaque provider bundle and must set has_dynamic_provide"
     );
 }
@@ -11252,7 +11262,7 @@ fn angular_make_environment_providers_sets_dynamic_provide() {
         ",
     );
     assert!(
-        info.has_dynamic_provide,
+        info.has_dynamic_provide(),
         "makeEnvironmentProviders(...) must set has_dynamic_provide"
     );
 }
@@ -11268,7 +11278,7 @@ fn angular_providers_spread_sets_dynamic_provide() {
         ",
     );
     assert!(
-        info.has_dynamic_provide,
+        info.has_dynamic_provide(),
         "a spread inside a providers array must set has_dynamic_provide"
     );
 }
@@ -11284,7 +11294,7 @@ fn angular_computed_provide_key_sets_dynamic_provide() {
         ",
     );
     assert!(
-        info.has_dynamic_provide,
+        info.has_dynamic_provide(),
         "a non-identifier provide key (a call) must set has_dynamic_provide"
     );
 }
@@ -11319,9 +11329,9 @@ fn angular_optional_param_inject_decorator_records_nothing() {
         ",
     );
     assert!(
-        info.di_key_sites.is_empty(),
+        info.di_key_sites().is_empty(),
         "an @Optional() @Inject(TOKEN) param is designed to be unprovided and must record nothing: {:?}",
-        info.di_key_sites
+        info.di_key_sites()
     );
 }
 
@@ -11387,7 +11397,7 @@ fn sveltekit_load_with_pageserverload_type_annotation_harvests_keys() {
         ",
     );
     let key_names: Vec<_> = info
-        .load_return_keys
+        .load_return_keys()
         .iter()
         .map(|k| k.name.as_str())
         .collect();
@@ -11417,7 +11427,7 @@ fn sveltekit_load_with_if_else_returns_abstains() {
         ",
     );
     assert!(
-        info.has_unharvestable_load,
+        info.has_unharvestable_load(),
         "multi-return load (if/else) should set has_unharvestable_load"
     );
 }
@@ -11435,7 +11445,7 @@ fn sveltekit_load_with_try_returns_abstains() {
         ",
     );
     assert!(
-        info.has_unharvestable_load,
+        info.has_unharvestable_load(),
         "multi-return load (try/catch) should set has_unharvestable_load"
     );
 }
@@ -11455,7 +11465,7 @@ fn sveltekit_load_with_switch_returns_abstains() {
         ",
     );
     assert!(
-        info.has_unharvestable_load,
+        info.has_unharvestable_load(),
         "multi-return load (switch) should set has_unharvestable_load"
     );
 }
@@ -11474,7 +11484,7 @@ fn sveltekit_load_with_for_return_abstains() {
         ",
     );
     assert!(
-        info.has_unharvestable_load,
+        info.has_unharvestable_load(),
         "multi-return load (for) should set has_unharvestable_load"
     );
 }
@@ -11590,13 +11600,13 @@ fn security_sink_arg_via_conditional_expression_collects_source_paths() {
         ",
     );
     let sink = info
-        .security_sinks
+        .security_sinks()
         .iter()
         .find(|s| s.callee_path == "node:child_process.execSync");
     assert!(
         sink.is_some(),
         "execSync with conditional arg should be captured: {:#?}",
-        info.security_sinks
+        info.security_sinks()
     );
     let paths = &sink.unwrap().arg_source_paths;
     assert!(
@@ -11618,13 +11628,13 @@ fn security_sink_arg_via_await_expression_collects_source_paths() {
         ",
     );
     let sink = info
-        .security_sinks
+        .security_sinks()
         .iter()
         .find(|s| s.callee_path == "node:child_process.exec");
     assert!(
         sink.is_some(),
         "exec with await-wrapped arg should be captured: {:#?}",
-        info.security_sinks
+        info.security_sinks()
     );
 }
 
@@ -11645,7 +11655,7 @@ fn security_sink_ident_collected_through_template_literal_expression() {
         ",
     );
     let sink = info
-        .security_sinks
+        .security_sinks()
         .iter()
         .find(|s| s.callee_path == "node:child_process.execSync");
     assert!(
@@ -11669,11 +11679,14 @@ fn security_sink_ident_collected_through_object_expression_value() {
         eval({ key: userId })
         ",
     );
-    let sink = info.security_sinks.iter().find(|s| s.callee_path == "eval");
+    let sink = info
+        .security_sinks()
+        .iter()
+        .find(|s| s.callee_path == "eval");
     assert!(
         sink.is_some(),
         "eval with object arg should be captured: {:#?}",
-        info.security_sinks
+        info.security_sinks()
     );
 }
 
@@ -11813,13 +11826,13 @@ fn di_template_literal_no_sub_provide_key_does_not_record_site() {
         ",
     );
     assert!(
-        !info.has_dynamic_provide,
+        !info.has_dynamic_provide(),
         "no-substitution template-literal provide key must not set has_dynamic_provide"
     );
     assert!(
-        info.di_key_sites.is_empty(),
+        info.di_key_sites().is_empty(),
         "no-substitution template literal has string identity: {:#?}",
-        info.di_key_sites
+        info.di_key_sites()
     );
 }
 
@@ -11836,7 +11849,7 @@ fn di_dynamic_expression_provide_key_sets_dynamic_provide() {
         ",
     );
     assert!(
-        info.has_dynamic_provide,
+        info.has_dynamic_provide(),
         "a call-expression provide key should set has_dynamic_provide"
     );
 }
@@ -11857,14 +11870,14 @@ fn svelte_dispatch_template_literal_event_name_is_recorded() {
         ",
     );
     assert!(
-        info.svelte_dispatched_events
+        info.svelte_dispatched_events()
             .iter()
             .any(|e| e.name == "click"),
         "template-literal dispatch event name should be recorded: {:#?}",
-        info.svelte_dispatched_events
+        info.svelte_dispatched_events()
     );
     assert!(
-        !info.has_dynamic_dispatch,
+        !info.has_dynamic_dispatch(),
         "a no-substitution template literal event name should not set has_dynamic_dispatch"
     );
 }
@@ -11886,7 +11899,7 @@ fn svelte_dispatch_passed_as_spread_arg_sets_dynamic_dispatch() {
         ",
     );
     assert!(
-        info.has_dynamic_dispatch,
+        info.has_dynamic_dispatch(),
         "spread of a dispatch binding into another call should set has_dynamic_dispatch"
     );
 }
@@ -11912,9 +11925,9 @@ fn di_string_key_const_template_literal_value_is_recorded() {
     // A const with template-literal value = string identity: inject(KEY) must
     // NOT produce a DI site (would be dropped by finalize_di_key_sites).
     assert!(
-        info.di_key_sites.is_empty(),
+        info.di_key_sites().is_empty(),
         "a const bound to a template literal is string-identity: inject(KEY) must not record a site: {:#?}",
-        info.di_key_sites
+        info.di_key_sites()
     );
 }
 
@@ -16362,7 +16375,9 @@ fn spawn_command_sink(source: &str) -> fallow_types::extract::SinkSite {
     let info = parse(&format!(
         "import {{ spawn }} from \"node:child_process\";\n{source}"
     ));
-    info.security_sinks
+    info.security_facts
+        .expect("security facts")
+        .security_sinks
         .into_iter()
         .find(|sink| sink.callee_path.ends_with("spawn") && sink.arg_index == 0)
         .expect("spawn command sink captured")

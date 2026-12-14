@@ -667,7 +667,7 @@ fn resolve_module_imports(
 
     let resolve = || {
         let mut all_imports = resolve_static_imports(ctx, file_path, &module.imports);
-        drop_runtime_stylesheet_urls(&mut all_imports, &module.runtime_stylesheet_urls);
+        drop_runtime_stylesheet_urls(&mut all_imports, module.runtime_stylesheet_urls());
         all_imports.extend(resolve_config_jsx_runtime_imports(
             ctx,
             file_path,

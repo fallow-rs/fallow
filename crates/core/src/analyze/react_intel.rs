@@ -96,7 +96,7 @@ pub fn compute_react_component_intel(
         let Some(module) = modules_by_id.get(&node.file_id) else {
             continue;
         };
-        if module.component_functions.is_empty() {
+        if module.component_functions().is_empty() {
             continue;
         }
         collect_module_intel(node.file_id, node.path.as_path(), module, &ctx, &mut intel);
@@ -152,7 +152,7 @@ fn aggregate_render_edges(
         let Some(module) = modules_by_id.get(&node.file_id) else {
             continue;
         };
-        for edge in &module.render_edges {
+        for edge in module.render_edges() {
             let Some(child_key) = resolver.resolve(node.file_id, &edge.child_component_name) else {
                 // Spread-only / dynamic / member-expression child: undercount.
                 continue;
@@ -189,7 +189,7 @@ fn collect_module_intel(
     ctx: &ReactIntelContext<'_, '_>,
     intel: &mut Vec<ReactComponentIntel>,
 ) {
-    for component in &module.component_functions {
+    for component in module.component_functions() {
         let key = CompKey {
             file: file_id,
             name: component.name.clone(),
@@ -217,7 +217,7 @@ fn collect_module_intel(
             distinct_parents,
             prop_count: u16::try_from(
                 module
-                    .react_props
+                    .react_props()
                     .iter()
                     .filter(|p| p.component == component.name)
                     .count(),
@@ -236,7 +236,7 @@ fn collect_component_props(
     ctx: &ReactIntelContext<'_, '_>,
 ) -> Vec<ReactPropIntel> {
     module
-        .react_props
+        .react_props()
         .iter()
         .filter(|p| p.component == key.name)
         .map(|prop| {
@@ -323,7 +323,7 @@ fn build_drill_map(
 /// (empty `component`) is never attributed.
 fn summarize_hooks(component_name: &str, module: &ModuleInfo) -> ReactHookSummary {
     let mut summary = ReactHookSummary::default();
-    for hook in &module.hook_uses {
+    for hook in module.hook_uses() {
         if hook.component != component_name {
             continue;
         }

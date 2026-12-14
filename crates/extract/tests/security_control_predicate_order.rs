@@ -21,7 +21,7 @@ fn skips_unrelated_calls_with_framework_evidence() {
         "#,
     );
 
-    assert!(!module.security_control_sites.iter().any(|control| {
+    assert!(!module.security_control_sites().iter().any(|control| {
         matches!(
             control.callee_path.as_str(),
             "elysia.route.validation"

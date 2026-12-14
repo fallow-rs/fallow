@@ -16,7 +16,7 @@ fn loads(source: &str) -> Vec<String> {
 }
 
 fn package_references(source: &str) -> Vec<String> {
-    parse_source(source).package_path_references.to_vec()
+    parse_source(source).package_path_references().to_vec()
 }
 
 fn relative_references(source: &str) -> Vec<String> {

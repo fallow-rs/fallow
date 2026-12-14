@@ -739,7 +739,7 @@ pub(crate) fn parse_mdx_to_module_with_mode(
     extend_whole_object_uses(&mut info, body_whole_object_uses);
     let statement_whole_object_uses = collect_unexplained_statement_mentions(&scan, &info);
     extend_whole_object_uses(&mut info, statement_whole_object_uses);
-    info.line_offsets = line_offsets;
+    info.line_offsets = line_offsets.into();
     crate::visitor::mark_template_callers(&mut info);
     info
 }
@@ -1161,7 +1161,7 @@ import { Visible } from './Visible'
             "the file-level suppression must survive the retry"
         );
         assert_eq!(
-            info.unknown_suppression_kinds.len(),
+            info.unknown_suppression_kinds().len(),
             1,
             "the unknown suppression token must survive the retry"
         );
