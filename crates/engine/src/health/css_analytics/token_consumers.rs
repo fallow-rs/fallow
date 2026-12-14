@@ -195,6 +195,9 @@ pub(super) struct CssInJsDefiner {
 /// index, and the set of normalized definer paths for relative-import resolution).
 pub(super) struct CssInJsDefiners {
     pub(super) entries: Vec<CssInJsDefiner>,
+    theme_candidates: rustc_hash::FxHashSet<fallow_types::discover::FileId>,
+    #[cfg(test)]
+    consumer_reads: std::sync::Mutex<Vec<fallow_types::discover::FileId>>,
     pub(super) index: rustc_hash::FxHashMap<(std::path::PathBuf, String), usize>,
     pub(super) by_path: rustc_hash::FxHashMap<std::path::PathBuf, Vec<(usize, String)>>,
     pub(super) paths: rustc_hash::FxHashSet<std::path::PathBuf>,
@@ -230,8 +233,12 @@ fn source_mentions_token_definer(source: &str) -> bool {
         || source.contains("defineConfig")
 }
 
-fn source_mentions_theme_definer(source: &str) -> bool {
-    source.contains("theme") || source.contains("Theme")
+/// `ThemeConsumerCollector` requires `theme` or `props.theme`. Without a literal
+/// `theme`, the identifier must use a Unicode escape or the computed key on
+/// `props` must contain a string escape.
+fn may_have_escaped_theme_read(source: &str) -> bool {
+    memchr::memchr(b'\\', source.as_bytes()).is_some()
+        && (source.contains("\\u") || source.contains("props"))
 }
 
 pub(super) fn is_theme_provider_source(specifier: &str) -> bool {
@@ -561,9 +568,20 @@ fn resolve_css_in_js_definer_import(
         .copied()
 }
 
-/// Definer pass: re-parse every token-lib-importing file that mentions a
-/// token-definition function, collecting each `(file, binding)` token-definition
-/// site plus the lookup structures the consumer pass needs.
+fn token_source<'a>(
+    path: &std::path::Path,
+    overrides: Option<&'a rustc_hash::FxHashMap<std::path::PathBuf, String>>,
+) -> Option<std::borrow::Cow<'a, str>> {
+    if let Some(text) = overrides.and_then(|map| map.get(path)) {
+        return Some(std::borrow::Cow::Borrowed(text));
+    }
+    std::fs::read_to_string(path)
+        .ok()
+        .map(std::borrow::Cow::Owned)
+}
+
+/// Record possible theme readers while the definition scan has their source.
+/// A theme object can reside in any module when the project imports a provider.
 pub(super) fn collect_css_in_js_definers(
     modules: &[fallow_types::extract::ModuleInfo],
     path_by_id: &rustc_hash::FxHashMap<fallow_types::discover::FileId, &std::path::Path>,
@@ -590,30 +608,36 @@ pub(super) fn collect_css_in_js_definers(
                 return None;
             }
             let abs = path_by_id.get(&module.file_id).copied()?;
-            let owned_source;
-            let source = match source_overrides.and_then(|map| map.get(abs)) {
-                Some(text) => text.as_str(),
-                None => {
-                    owned_source = std::fs::read_to_string(abs).ok()?;
-                    owned_source.as_str()
-                }
+            let source = token_source(abs, source_overrides)?;
+            let source = source.as_ref();
+            let library = imports_token_lib && source_mentions_token_definer(source);
+            let literal_theme =
+                has_theme_provider && memchr::memmem::find(source.as_bytes(), b"theme").is_some();
+            let theme = literal_theme || (has_theme_provider && source.contains("Theme"));
+            let defs = match (library, theme) {
+                (true, true) => fallow_extract::css_in_js_all_token_defs(source, abs),
+                (true, false) => fallow_extract::css_in_js_token_defs(source, abs),
+                (false, true) => fallow_extract::css_in_js_theme_token_defs(source, abs),
+                (false, false) => Vec::new(),
             };
-            let mut defs = Vec::new();
-            if imports_token_lib && source_mentions_token_definer(source) {
-                defs.extend(fallow_extract::css_in_js_token_defs(source, abs));
-            }
-            if has_theme_provider && source_mentions_theme_definer(source) {
-                defs.extend(fallow_extract::css_in_js_theme_token_defs(source, abs));
-            }
-            if defs.is_empty() {
-                return None;
-            }
-            let rel = relative_to_root(abs, &config.root)?;
-            Some((lexical_normalize(abs), rel, defs))
+            let candidate =
+                literal_theme || (has_theme_provider && may_have_escaped_theme_read(source));
+            (candidate || !defs.is_empty()).then_some((module.file_id, candidate, abs, defs))
         })
         .collect();
 
-    for (norm, rel, defs) in per_module {
+    let mut theme_candidates = rustc_hash::FxHashSet::default();
+    for (id, candidate, abs, defs) in per_module {
+        if candidate {
+            theme_candidates.insert(id);
+        }
+        if defs.is_empty() {
+            continue;
+        }
+        let Some(rel) = relative_to_root(abs, &config.root) else {
+            continue;
+        };
+        let norm = lexical_normalize(abs);
         for def in defs {
             let idx = definers.len();
             definer_index.insert((norm.clone(), def.binding.clone()), idx);
@@ -632,16 +656,17 @@ pub(super) fn collect_css_in_js_definers(
     }
     CssInJsDefiners {
         entries: definers,
+        theme_candidates,
+        #[cfg(test)]
+        consumer_reads: std::sync::Mutex::default(),
         index: definer_index,
         by_path: definers_by_path,
         paths: definer_paths,
     }
 }
 
-/// Consumer pass: for each file whose named imports resolve to a definer binding
-/// through the shared graph resolver or local relative fallback, re-parse it and
-/// collect located member-access reads, deduped by `(consumer file, line)` per
-/// `(definer, leaf token path)`.
+/// Scan local bindings, imports and possible theme reads. Credit each
+/// consumer location once per definition and leaf path.
 fn collect_css_in_js_consumers(
     modules: &[fallow_types::extract::ModuleInfo],
     path_by_id: &rustc_hash::FxHashMap<fallow_types::discover::FileId, &std::path::Path>,
@@ -652,41 +677,26 @@ fn collect_css_in_js_consumers(
 ) -> CssInJsConsumerHits {
     let mut hits: CssInJsConsumerHits = rustc_hash::FxHashMap::default();
 
-    // Precompute per-definer data ONCE. The old pass rebuilt a leaf_set per
-    // (definer, alias) pair and re-parsed each consumer source once per definer
-    // (and once per theme definer for EVERY module). Here every consumer file is
-    // parsed exactly once and all its queries run against that single parse.
     let leaf_sets: Vec<rustc_hash::FxHashSet<String>> = definers
         .entries
         .iter()
         .map(|definer| definer.leaves.iter().map(|t| t.path.clone()).collect())
         .collect();
-    let theme_definer_indices: Vec<usize> = definers
-        .entries
-        .iter()
-        .enumerate()
-        .filter(|(_, definer)| definer.origin == fallow_extract::CssInJsTokenOrigin::Theme)
-        .map(|(idx, _)| idx)
-        .collect();
-    let panda_definer_indices: Vec<usize> = definers
-        .entries
-        .iter()
-        .enumerate()
-        .filter(|(_, definer)| definer.origin == fallow_extract::CssInJsTokenOrigin::Panda)
-        .map(|(idx, _)| idx)
-        .collect();
-    let stylex_definer_indices: rustc_hash::FxHashSet<usize> = definers
-        .entries
-        .iter()
-        .enumerate()
-        .filter(|(_, definer)| definer.origin == fallow_extract::CssInJsTokenOrigin::StyleX)
-        .map(|(idx, _)| idx)
-        .collect();
-    let has_theme_definers = !theme_definer_indices.is_empty();
+    let indices_for = |origin| {
+        definers
+            .entries
+            .iter()
+            .enumerate()
+            .filter_map(move |(idx, definer)| (definer.origin == origin).then_some(idx))
+    };
+    let theme_definer_indices: Vec<_> =
+        indices_for(fallow_extract::CssInJsTokenOrigin::Theme).collect();
+    let panda_definer_indices: Vec<_> =
+        indices_for(fallow_extract::CssInJsTokenOrigin::Panda).collect();
+    let stylex_definer_indices = indices_for(fallow_extract::CssInJsTokenOrigin::StyleX).collect();
     let query_definers = DefinerQuerySets {
         leaf_sets: &leaf_sets,
         stylex: &stylex_definer_indices,
-        theme: &theme_definer_indices,
         panda: &panda_definer_indices,
     };
 
@@ -701,29 +711,33 @@ fn collect_css_in_js_consumers(
                 path_by_id,
                 resolved_targets,
             );
-            let has_panda_generated_alias = has_panda_generated_alias(module);
-            if matches.is_empty() && !has_panda_generated_alias && !has_theme_definers {
+            let themes = if definers.theme_candidates.contains(&module.file_id) {
+                theme_definer_indices.as_slice()
+            } else {
+                &[]
+            };
+            if themes.is_empty() && matches.is_empty() && !has_panda_generated_alias(module) {
                 return None;
             }
-            let owned_source;
-            let source = match source_overrides.and_then(|map| map.get(consumer_abs)) {
-                Some(text) => text.as_str(),
-                None => {
-                    owned_source = std::fs::read_to_string(consumer_abs).ok()?;
-                    owned_source.as_str()
-                }
-            };
+            #[cfg(test)]
+            definers
+                .consumer_reads
+                .lock()
+                .expect("consumer reads")
+                .push(module.file_id);
+            let source = token_source(consumer_abs, source_overrides)?;
             let consumer_rel = relative_to_root(consumer_abs, &config.root)?;
             let token_aliases = module_panda_token_aliases(module);
             let style_aliases = module_panda_style_aliases(module);
             let (queries, attribution) = build_module_consumer_queries(
                 &matches,
                 &query_definers,
+                themes,
                 &token_aliases,
                 &style_aliases,
             );
             let module_hits: Vec<_> =
-                fallow_extract::css_in_js_consumer_scan(source, consumer_abs, &queries)
+                fallow_extract::css_in_js_consumer_scan(&source, consumer_abs, &queries)
                     .into_iter()
                     .map(|(query_pos, hit)| {
                         let (definer_idx, kind) = attribution[query_pos];
@@ -843,7 +857,6 @@ type ConsumerQueryPlan<'a> = (
 struct DefinerQuerySets<'a> {
     leaf_sets: &'a [rustc_hash::FxHashSet<String>],
     stylex: &'a rustc_hash::FxHashSet<usize>,
-    theme: &'a [usize],
     panda: &'a [usize],
 }
 
@@ -854,6 +867,7 @@ struct DefinerQuerySets<'a> {
 fn build_module_consumer_queries<'a>(
     matches: &[(usize, &'a str)],
     definers: &'a DefinerQuerySets<'a>,
+    themes: &[usize],
     token_aliases: &[&'a str],
     style_aliases: &'a rustc_hash::FxHashSet<String>,
 ) -> ConsumerQueryPlan<'a> {
@@ -902,9 +916,7 @@ fn build_module_consumer_queries<'a>(
         }
     }
 
-    // styled-components / Emotion theme reads (`theme.colors.x`): unconditional
-    // per theme definer for every surviving module (matching the old pass).
-    for &idx in definers.theme {
+    for &idx in themes {
         queries.push(ConsumerQuery::ThemeReads {
             leaf_paths: &definers.leaf_sets[idx],
         });
@@ -1025,7 +1037,7 @@ fn consumer_kind_rank(kind: fallow_output::ConsumerKind) -> u8 {
 }
 
 #[cfg(test)]
-mod narrowed_resolve_tests {
+mod tests {
     use super::*;
     use fallow_types::discover::{DiscoveredFile, FileId};
 
@@ -1045,6 +1057,129 @@ mod narrowed_resolve_tests {
             path,
             size_bytes: content.len() as u64,
         }
+    }
+
+    fn theme_files(root: &std::path::Path) -> (Vec<DiscoveredFile>, u32) {
+        let cases = [
+            (
+                "tokens.ts",
+                "import { defineVars } from '@stylexjs/stylex';\n\
+                import { ThemeProvider } from 'styled-components';\n\
+                export const vars = defineVars({ accent: 'red' });\n\
+                export const appTheme = { colors: { brand: 'red' } };",
+            ),
+            (
+                "callback.ts",
+                "export const css = ({ theme }) => theme.colors.brand;",
+            ),
+            (
+                "hook.ts",
+                "const theme = useTheme();\nexport const x = theme['colors'].brand;",
+            ),
+            (
+                "computed.ts",
+                "export const x = props[`theme`].colors['brand'];",
+            ),
+            ("escaped.ts", r"export const x = th\u0065me.colors.brand;"),
+            (
+                "key.ts",
+                r"export const x = props['th\x65me'].colors.brand;",
+            ),
+            (
+                "alias.ts",
+                "import { appTheme as t } from './tokens'; export const x = t.colors.brand;",
+            ),
+            ("direct.ts", "export const x = useTheme().colors.brand;"),
+            (
+                "jsx.tsx",
+                "export const x = <div css={theme => theme.colors.brand} />;",
+            ),
+        ];
+        let mut files: Vec<_> = (0..)
+            .zip(cases)
+            .map(|(id, (name, body))| write_discovered(root, id, name, body))
+            .collect();
+        let first_util = u32::try_from(files.len()).expect("file id");
+        files.extend((first_util..).take(200).map(|id| {
+            write_discovered(
+                root,
+                id,
+                &format!("util{id}.ts"),
+                "export const get = obj => obj.value;",
+            )
+        }));
+        (files, first_util)
+    }
+
+    #[test]
+    fn theme_scan_skips_unrelated_modules_and_preserves_every_hit() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path();
+        let (files, first_util) = theme_files(root);
+        let modules: Vec<_> = files
+            .iter()
+            .map(|f| {
+                let src = std::fs::read_to_string(&f.path).expect("read source");
+                fallow_extract::parse_source_to_module(f.id, &f.path, &src, 0, false)
+            })
+            .collect();
+        let config = fallow_config::FallowConfig::default().resolve(
+            root.to_path_buf(),
+            fallow_config::OutputFormat::Json,
+            1,
+            true,
+            true,
+            None,
+        );
+        let paths = files.iter().map(|f| (f.id, f.path.as_path())).collect();
+        let definers = collect_css_in_js_definers(&modules, &paths, &config, None);
+        let scan = |defs: &CssInJsDefiners| {
+            collect_css_in_js_consumers(
+                &modules,
+                &paths,
+                &config,
+                defs,
+                &ResolvedCssInJsImportTargets::default(),
+                None,
+            )
+        };
+        let hits = scan(&definers);
+        assert_eq!(definers.entries[0].binding, "vars");
+        assert_eq!(definers.entries[1].binding, "appTheme");
+        let mut locations: Vec<_> = hits[&(1, "colors.brand".to_owned())]
+            .iter()
+            .map(|(path, line, _)| (path.as_str(), *line))
+            .collect();
+        locations.sort_unstable();
+        assert_eq!(
+            locations,
+            [
+                ("alias.ts", 1),
+                ("callback.ts", 1),
+                ("computed.ts", 1),
+                ("escaped.ts", 1),
+                ("hook.ts", 2),
+                ("jsx.tsx", 1),
+                ("key.ts", 1),
+            ]
+        );
+
+        let mut exhaustive = definers;
+        let reads = exhaustive.consumer_reads.get_mut().expect("consumer reads");
+        assert!(reads.iter().all(|id| id.0 < first_util));
+        reads.clear();
+        exhaustive
+            .theme_candidates
+            .extend(files.iter().map(|f| f.id));
+        assert_eq!(hits, scan(&exhaustive));
+        assert_eq!(
+            exhaustive
+                .consumer_reads
+                .get_mut()
+                .expect("consumer reads")
+                .len(),
+            files.len()
+        );
     }
 
     #[test]
