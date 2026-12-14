@@ -1462,10 +1462,14 @@ fn is_mock_call_matcher(matcher: &str) -> bool {
     matches!(
         matcher,
         "toHaveBeenCalled"
+            | "toHaveBeenCalledOnce"
             | "toHaveBeenCalledTimes"
             | "toHaveBeenCalledWith"
+            | "toHaveBeenCalledExactlyOnceWith"
             | "toHaveBeenLastCalledWith"
             | "toHaveBeenNthCalledWith"
+            | "toHaveBeenCalledBefore"
+            | "toHaveBeenCalledAfter"
             | "toBeCalled"
             | "toBeCalledTimes"
             | "toBeCalledWith"
