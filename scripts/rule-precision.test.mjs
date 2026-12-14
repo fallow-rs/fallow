@@ -438,6 +438,25 @@ test("the tracked ledger is valid and its summary is current", () => {
   assert.equal(summary, renderSummary(ledger));
 });
 
+test("default security categories meet the measured precision floor", () => {
+  const { rows } = JSON.parse(
+    readFileSync(resolve(REPO_ROOT, "benchmarks/rule-precision.json"), "utf8"),
+  );
+  const { security_categories } = JSON.parse(
+    readFileSync(resolve(REPO_ROOT, "npm/fallow/capabilities.json"), "utf8"),
+  );
+  const defaults = security_categories.categories.filter((c) => c.default_without_source);
+  assert.ok(defaults.length > 0);
+  for (const { id } of defaults) {
+    const measurement = rows.find(
+      (r) => r.command === "security" && r.args.length === 0 && r.rule === id,
+    );
+    assert.ok(measurement, `Missing security measurement for ${id}`);
+    const { result } = stratifiedPrecision(measurement.projects);
+    assert.ok(result && result.estimate >= 90, `${id} needs at least 90% precision`);
+  }
+});
+
 const review = (pairs) => ({
   reviewed_on: "2026-11-25",
   verdicts: pairs.map(([id, verdict, cls]) => ({

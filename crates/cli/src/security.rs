@@ -1,12 +1,7 @@
 //! `fallow security` command: opt-in local security-candidate surface.
 //!
-//! Ships the graph-structural `client-server-leak` rule plus the data-driven
-//! `tainted-sink` catalogue (one `TaintedSink` kind covering every CWE category
-//! in `security_matchers.toml`). Findings are CANDIDATES for downstream agent
-//! verification, NOT verified vulnerabilities.
-//! This command is the ONLY surface for security findings: they never appear under bare `fallow`
-//! or the `audit` gate. There is no `confidence` or `signal_strength` field; structural traces
-//! and reachability context are the only honest signals.
+//! The report selects candidates for verification after scope and reachability
+//! checks. All formats and exit codes use the same findings.
 
 use crate::report::colorize::Colorize;
 use crate::report::plural;
@@ -72,6 +67,8 @@ mod runtime_health;
 use runtime_health::analyze_security_runtime;
 #[path = "security_sarif.rs"]
 mod sarif;
+#[path = "security_selection.rs"]
+mod selection;
 #[path = "security_survivors_input.rs"]
 mod survivors_input;
 #[path = "security_survivors_join.rs"]
@@ -150,12 +147,10 @@ pub struct SecurityOptions<'a> {
     pub changed_workspaces: Option<&'a str>,
     /// `--file <PATH>`: scope findings to selected files or trace hops.
     pub file: &'a [PathBuf],
-    /// Positional `[PATH]` scope: root-joined absolute file or directory inside
-    /// the root. Appended to the workspace-roots channel, so it composes with
-    /// `--workspace` the way multiple workspace roots compose (union), and
-    /// intersects with `--changed-since` / `--diff-file` like every other
-    /// scope flag. `None` means whole-project scope.
+    /// Positional path scope joins workspace roots and intersects diff filters.
     pub scope: Option<PathBuf>,
+    /// Include unverified matches from all enabled categories.
+    pub candidates: bool,
     /// `--surface`: include the top-level attack-surface inventory in JSON.
     pub surface: bool,
     /// `--gate <mode>`: opt-in regression gate. `new` requires a diff source and
@@ -306,6 +301,7 @@ pub fn benchmark_security_json(root: &Path, threads: usize) -> Result<(usize, us
         workspace: None,
         changed_workspaces: None,
         file: files,
+        candidates: false,
         surface: false,
         scope: None,
         gate: None,
@@ -355,6 +351,7 @@ pub fn create_security_survivors_benchmark_corpus(
         workspace: None,
         changed_workspaces: None,
         file: files,
+        candidates: true,
         surface: false,
         scope: None,
         gate: None,
@@ -522,6 +519,7 @@ fn build_security_command_output(
 
     let gate_mode = apply_security_gate(opts, &config, &mut analysis.results, gate_new_diff)?;
 
+    selection::select_findings(opts, &config, &mut analysis.results.security_findings)?;
     let unresolved_edge_files = analysis.results.security_unresolved_edge_files;
     let unresolved_callee_sites = analysis.results.security_unresolved_callee_sites;
     let unresolved_callee_diagnostics = unresolved_callee_diagnostics(
@@ -3594,6 +3592,7 @@ mod tests {
             workspace: None,
             changed_workspaces: None,
             file: &[],
+            candidates: false,
             surface: false,
             scope: None,
             gate: None,

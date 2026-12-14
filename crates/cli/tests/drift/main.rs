@@ -2381,7 +2381,14 @@ const VERDICT_COMMANDS: &[VerdictCommand] = &[
         shard: VerdictShard::CombinedAndRegression,
     },
     VerdictCommand {
-        args: &["security", "--gate", "new", "--changed-since", BASE_REF],
+        args: &[
+            "security",
+            "--candidates",
+            "--gate",
+            "new",
+            "--changed-since",
+            BASE_REF,
+        ],
         rule: ExitRule::Enforced,
         requires_object: true,
         grouped: false,

@@ -205,6 +205,9 @@ fn project(example: &RuleExample) -> TempDir {
 
 fn run(example: &RuleExample, command: &str, root: &Path, format: &str) -> CommandOutput {
     let mut args: Vec<&str> = example.args.to_vec();
+    if command == "security" {
+        args.push("--candidates");
+    }
     if !example.base.is_empty() {
         args.extend(["--base", "HEAD~1"]);
     }

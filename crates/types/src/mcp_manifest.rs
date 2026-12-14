@@ -197,7 +197,7 @@ pub const MCP_TOOLS: &[McpToolInfo] = &[
         name: "security_candidates",
         kind: "analysis",
         description: "Find unverified local security candidates (tainted sinks) for follow-up review",
-        cli_command: Some("fallow security --format json --quiet"),
+        cli_command: Some("fallow security --candidates --format json --quiet"),
         key_params: &["gate", "surface", "changed_since", "paths"],
         license: McpToolLicense::Free,
         license_note: None,

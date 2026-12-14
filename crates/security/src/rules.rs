@@ -3,6 +3,47 @@
 use fallow_config::{ResolvedConfig, RulesConfig, Severity};
 use fallow_types::results::{SecurityFinding, SecurityFindingKind};
 
+/// Categories that meet the precision floor without a source trace.
+/// The ledger test checks this list against reviewed security findings.
+pub const DEFAULT_SECURITY_CATEGORIES: &[&str] = &[
+    "client-server-leak",
+    "insecure-randomness",
+    "postmessage-wildcard-origin",
+    "weak-crypto",
+];
+
+/// A list of sink categories does not change the independent client boundary
+/// rule. To restrict that rule, name one or both of its graph categories.
+#[must_use]
+pub fn report_security_finding(
+    finding: &SecurityFinding,
+    categories: Option<&fallow_config::SecurityCategories>,
+    candidates: bool,
+) -> bool {
+    let Some(id) = finding.category.as_deref() else {
+        return false;
+    };
+    if let Some(categories) = categories {
+        if categories
+            .exclude
+            .as_ref()
+            .is_some_and(|ids| ids.iter().any(|entry| entry == id))
+        {
+            return false;
+        }
+        if let Some(include) = &categories.include
+            && (finding.kind == SecurityFindingKind::TaintedSink
+                || include.iter().any(|name| {
+                    matches!(name.as_str(), "client-server-leak" | "server-only-import")
+                }))
+        {
+            return include.iter().any(|entry| entry == id);
+        }
+    }
+    !crate::is_include_required_category(id)
+        && (candidates || finding.source_backed || DEFAULT_SECURITY_CATEGORIES.contains(&id))
+}
+
 /// Enable the advisory security rules for a dedicated security-aware surface.
 ///
 /// Explicit user severities are preserved. Only the default `off` state is

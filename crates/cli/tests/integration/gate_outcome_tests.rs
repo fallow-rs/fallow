@@ -826,6 +826,7 @@ fn the_security_entry_agrees_with_the_gate_verdict_and_exit_8() {
 
     let output = run(&[
         "security",
+        "--candidates",
         "--root",
         root.to_str().expect("utf8"),
         "--format",

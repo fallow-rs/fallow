@@ -31,8 +31,8 @@ pub use call_forms::{ArgumentSelector, CallForms};
 pub use identity::stamp_security_finding_ids;
 pub use provenance::{AliasedCallee, ProvenanceBindings, WrittenCallee, import_source_matches};
 pub use rules::{
-    enable_security_rules, resolve_security_finding_severity, retain_enabled_security_findings,
-    security_rules_can_error,
+    DEFAULT_SECURITY_CATEGORIES, enable_security_rules, report_security_finding,
+    resolve_security_finding_severity, retain_enabled_security_findings, security_rules_can_error,
 };
 pub use severity::{derive_security_severity, security_catalogue_title};
 pub use stable_id::{
@@ -644,7 +644,7 @@ pub struct SecurityCategory {
 /// `security.categories.include` / `exclude`, deduped by id and sorted.
 ///
 /// This is the canonical, machine-readable vocabulary for the `security`
-/// config surface: the embedded catalogue's distinct sink categories plus the
+/// config surface. It includes graph checks, catalogue sinks and the
 /// standalone hardcoded-secret detector. Because the catalogue is
 /// `include_str!`-embedded, the set is deterministic per build.
 #[must_use]
@@ -661,13 +661,25 @@ pub fn security_categories() -> Vec<SecurityCategory> {
             });
         }
     }
-    if seen.insert(HARDCODED_SECRET_CATEGORY_ID.to_owned()) {
-        out.push(SecurityCategory {
-            id: HARDCODED_SECRET_CATEGORY_ID.to_owned(),
-            title: HARDCODED_SECRET_CATEGORY_TITLE.to_owned(),
-            cwe: None,
-            include_required: true,
-        });
+    for (id, title) in [
+        (
+            HARDCODED_SECRET_CATEGORY_ID,
+            HARDCODED_SECRET_CATEGORY_TITLE,
+        ),
+        ("client-server-leak", "Client code reads a server secret"),
+        (
+            "server-only-import",
+            "Client code imports a server-only module",
+        ),
+    ] {
+        if seen.insert(id.to_owned()) {
+            out.push(SecurityCategory {
+                id: id.to_owned(),
+                title: title.to_owned(),
+                cwe: None,
+                include_required: is_include_required_category(id),
+            });
+        }
     }
     out.sort_by(|a, b| a.id.cmp(&b.id));
     out

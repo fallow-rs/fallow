@@ -2401,11 +2401,11 @@ mod tests {
     }
 
     #[test]
-    fn build_tool_args_security_candidates_includes_security_subcommand() {
+    fn security_candidates_requests_the_full_scan() {
         let params = serde_json::json!({});
         let args = build_tool_args(CodeModeTool::SecurityCandidates, params)
             .expect("security_candidates args should build");
-        assert!(args.contains(&"security".to_string()));
+        assert_eq!(&args[..2], ["security", "--candidates"]);
     }
 
     #[test]

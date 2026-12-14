@@ -112,6 +112,7 @@ mod gated {
             let fixture = fixture_path("security-dangerous-html");
             vec![
                 "security".to_owned(),
+                "--candidates".to_owned(),
                 "--root".to_owned(),
                 fixture.to_string_lossy().into_owned(),
                 "--runtime-coverage".to_owned(),

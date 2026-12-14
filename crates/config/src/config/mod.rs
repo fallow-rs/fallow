@@ -703,7 +703,7 @@ pub struct FallowConfig {
 
     /// Settings for the opt-in `fallow security` candidate catalogue.
     ///
-    /// Supports `categories` (an object with `include` and `exclude` arrays of category IDs: `include` restricts analysis to listed categories, `exclude` removes categories from the active set, and leaving both unset enables all standard categories) and `requestReceivers` (project-local HTTP request object names added to the built-in `*.query`, `*.params`, and `*.body` allowlist).
+    /// Use `categories` to select or exclude security findings. Use `requestReceivers` to add HTTP request object names to the built-in `*.query`, `*.params`, and `*.body` allowlist.
     ///
     /// The `hardcoded-secret` and `secret-to-network` categories run only if explicitly listed in `categories.include`. Run `fallow security --help` or inspect the `security_categories` block of `fallow schema` for the list of valid category IDs, titles, CWEs, and include-required flags.
     #[serde(default)]
@@ -824,7 +824,7 @@ pub struct FallowConfig {
 
 /// Configuration for the opt-in `fallow security` candidate catalogue.
 ///
-/// Leaving `categories` unset enables all standard categories. `hardcoded-secret` and `secret-to-network` run only if explicitly listed in `security.categories.include`.
+/// Use `--candidates` to report all standard matches. `hardcoded-secret` and `secret-to-network` run only if explicitly listed in `security.categories.include`.
 #[derive(Debug, Default, Clone, Deserialize, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
@@ -862,12 +862,12 @@ impl SecurityConfig {
 
 /// Include and exclude lists for active security categories.
 ///
-/// If `include` is set, only listed categories run; `exclude` removes categories from the active set. Leaving both unset enables all standard categories. `hardcoded-secret` and `secret-to-network` always require explicit inclusion.
+/// An `include` list selects all matches in the listed categories. The `exclude` list takes precedence. By default, `fallow security` reports high-precision categories and findings with source evidence. `hardcoded-secret` and `secret-to-network` always require explicit inclusion.
 #[derive(Debug, Default, Clone, Deserialize, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct SecurityCategories {
-    /// Category IDs to enable. If set, all unlisted categories are excluded.
+    /// Select the listed sink categories. A list that names `client-server-leak` or `server-only-import` also limits the client boundary checks to the listed categories.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub include: Option<Vec<String>>,
     /// Category IDs to remove from the active set.

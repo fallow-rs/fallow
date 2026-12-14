@@ -1636,14 +1636,11 @@ pub enum Command {
 
     /// Find local security candidates for verification (opt-in).
     ///
-    /// Runs three checks: (1) `client-server-leak`, flagging `"use client"`
-    /// files that transitively import a module reading a non-public
-    /// `process.env` or `import.meta.env` variable; (2) `tainted-sink`,
-    /// matching syntactic sink sites against a CWE matcher catalogue
-    /// (including XSS, command, code, SQL, NoSQL, SSRF, path traversal, open
-    /// redirect, weak crypto, prototype pollution, and related categories);
-    /// and (3) `hardcoded-secret`, an opt-in check for provider-prefix
-    /// literals and high-entropy literals assigned to secret-named variables.
+    /// By default, report `weak-crypto`, `insecure-randomness`,
+    /// `postmessage-wildcard-origin`, `client-server-leak`, and sinks whose
+    /// arguments trace to an untrusted source. Use `security.categories.include`
+    /// to select specific categories, including their unverified matches.
+    /// `hardcoded-secret` and `secret-to-network` always require this list.
     ///
     /// All findings are candidates to verify, not confirmed vulnerabilities.
     /// Security findings appear only under `fallow security`, never under bare
@@ -1686,6 +1683,9 @@ pub enum Command {
         /// SARIF output holds the verdict in `run.properties.fallowGate`.
         #[arg(long, value_name = "MODE")]
         gate: Option<security::SecurityGateArg>,
+        /// Include unverified matches from all enabled categories for review.
+        #[arg(long)]
+        candidates: bool,
         /// Include the attack-surface inventory in JSON output.
         #[arg(long)]
         surface: bool,

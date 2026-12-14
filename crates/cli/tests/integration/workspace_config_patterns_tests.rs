@@ -13,18 +13,18 @@ const FIXTURE: &str = "workspaces-config-patterns";
 const SELECTED_FILE: &str = "apps/deep/one/src/index.ts";
 
 fn run_scoped(subcommand: &str) -> CommandOutput {
-    run_fallow(
-        subcommand,
-        FIXTURE,
-        &[
-            "--workspace",
-            "@test/one",
-            "--format",
-            "json",
-            "--quiet",
-            "--no-cache",
-        ],
-    )
+    let mut args = vec![
+        "--workspace",
+        "@test/one",
+        "--format",
+        "json",
+        "--quiet",
+        "--no-cache",
+    ];
+    if subcommand == "security" {
+        args.push("--candidates");
+    }
+    run_fallow(subcommand, FIXTURE, &args)
 }
 
 fn scoped_json(subcommand: &str) -> serde_json::Value {

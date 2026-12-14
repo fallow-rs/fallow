@@ -42,7 +42,7 @@ fn findings_with_config(file: &str, source: &str, config: Option<&str>) -> Vec<s
     let output = run_fallow_in_root(
         "security",
         project.path(),
-        &["--no-cache", "--format", "json", "--quiet"],
+        &["--candidates", "--no-cache", "--format", "json", "--quiet"],
     );
     assert_eq!(output.code, 0, "stderr: {}", output.stderr);
     crate::common::parse_analysis(&output)["security_findings"]
