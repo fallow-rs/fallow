@@ -99,7 +99,10 @@ fn combined_health_args(root: &Path) -> Vec<&str> {
 #[test]
 fn combined_cli_coverage_and_root_feed_health_crap_scoring() {
     let dir = create_branchy_project("combined-cli-coverage");
-    write_config(dir.path(), r#"{"health":{"maxCrap":10}}"#);
+    write_config(
+        dir.path(),
+        r#"{"rules":{"complexity-crap":"error"},"health":{"maxCrap":10}}"#,
+    );
 
     let without_coverage = run_fallow_raw(&combined_health_args(dir.path()));
     assert_eq!(
