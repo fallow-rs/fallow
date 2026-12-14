@@ -13,7 +13,8 @@ inventory.
 - `crates/cli/src/check/`, `audit.rs`, `dupes.rs`, `health/`, `security.rs`,
   and `coverage/` translate CLI options into engine or API calls.
 - `crates/cli/src/report/` owns terminal rendering and CLI format dispatch.
-- `crates/cli/src/fix/` owns mutation planning and application.
+- `crates/cli/src/fix/` owns fix previews, approvals, and verified file writes.
+  Edit planning lives in `crates/engine/src/fix_plan/`.
 - `crates/api/` owns reusable typed execution and output assembly.
 - `crates/engine/` owns analysis, duplication, health, discovery, and
   command-neutral project state.
@@ -260,7 +261,8 @@ incomparable scopes. A valid empty diff passes.
 - `crates/cli/src/check/`: dead-code filters, severities, workspaces, and
   baselines.
 - `crates/cli/src/report/`: human and machine-readable rendering.
-- `crates/cli/src/fix/`: dry-run plans and confirmed mutations.
+- `crates/cli/src/fix/`: dry-run previews, approval hashes, and confirmed file
+  writes for plans from `crates/engine/src/fix_plan/`.
 - `crates/cli/src/agent_install/`: one-pass agent onboarding (`fallow agent`),
   composed over `setup_hooks.rs` and `init.rs`; `build.rs` embeds the shipped
   skill for installs without `node_modules/fallow`.
@@ -697,12 +699,12 @@ incomparable scopes. A valid empty diff passes.
   new config. This separates hidden findings from absent findings.
 - Source edits of `fallow fix`: each source fixer (class members, exports,
   enum members) reads a file through `read_source_snapshot`
-  (`crates/cli/src/fix/source_edits.rs`) and gets the text that the analysis
-  read, also after another fixer queued edits for the file. The fixer queues
-  byte edits against that text, and `FixPlan::commit` applies the edits of a
-  file one time. An edit that overlaps a queued edit is not applied and gets
-  no fix record. The fixers of `package.json`, `pnpm-workspace.yaml` and the
-  config file still stage whole files.
+  (`crates/engine/src/fix_plan/snapshot_input.rs`) and gets the text that the
+  analysis read, also after another fixer queued edits for the file. The fixer
+  queues byte edits against that text, and `crates/cli/src/fix/commit.rs`
+  applies the planned edits of a file one time. An edit that overlaps a queued
+  edit is not applied and gets no fix record. The fixers of `package.json`,
+  `pnpm-workspace.yaml` and the config file still stage whole files.
 - Post-edit check of `fallow fix`: before the plan writes, or before a
   preview prints its JSON, `SourceSnapshots::check_edits`
   (`crates/engine/src/fix_plan/snapshots/verify.rs`) applies the queued edits
