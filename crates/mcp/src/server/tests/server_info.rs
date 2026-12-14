@@ -1068,9 +1068,9 @@ fn security_candidates_description_frames_candidates_and_scope() {
         "security_candidates description must lead with candidate framing, got {desc}"
     );
     for expected in [
-        "fallow security --format json",
+        "fallow security --candidates --format json",
         "kind: \"security\"",
-        "security_findings",
+        "findings[].details",
         "category",
         "CWE",
         "severity",

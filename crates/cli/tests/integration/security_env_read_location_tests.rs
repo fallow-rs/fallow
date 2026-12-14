@@ -183,7 +183,10 @@ fn gate_fails_on_a_server_only_import_added_to_an_existing_use_client_file() {
         )],
     );
 
-    let (code, json) = gate_new(dir.path());
+    let (code, json) = security(
+        dir.path(),
+        &["--candidates", "--gate", "new", "--changed-since", "HEAD~1"],
+    );
     assert_eq!(code, 8, "{json:#}");
     let finding = only_finding(&json);
     assert_eq!(finding["category"], "server-only-import");
@@ -283,7 +286,10 @@ fn gate_fails_on_a_server_only_import_added_to_a_transitive_module() {
          export function Banner() {\n\treturn <p>{getConfig().region}</p>\n}\n",
     );
 
-    let (code, json) = gate_new(dir.path());
+    let (code, json) = security(
+        dir.path(),
+        &["--candidates", "--gate", "new", "--changed-since", "HEAD~1"],
+    );
     assert_eq!(code, 8, "{json:#}");
     let finding = only_finding(&json);
     assert_eq!(finding["category"], "server-only-import");

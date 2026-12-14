@@ -252,11 +252,12 @@ fn security_categories_schema() -> serde_json::Value {
                 "title": category.title,
                 "cwe": category.cwe,
                 "include_required": category.include_required,
+                "default_without_source": fallow_security::DEFAULT_SECURITY_CATEGORIES.contains(&category.id.as_str()),
             })
         })
         .collect();
     serde_json::json!({
-        "note": "Valid ids for security.categories.include / exclude. include-required categories (hardcoded-secret, secret-to-network) run only when explicitly listed in categories.include; all others are admitted by default unless an include list restricts to a whitelist.",
+        "note": "Valid ids for security.categories.include / exclude. The default report requires default_without_source or source_backed evidence. Use --candidates to include other matches. An include list selects sinks. It restricts client boundary checks only if it names a client boundary category. Include-required categories always need an explicit entry. Exclude takes precedence.",
         "categories": categories,
     })
 }

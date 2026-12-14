@@ -3,7 +3,7 @@ use crate::common::{copy_fixture, run_fallow_in_root};
 /// The security candidates of a run, without the fields that change from run
 /// to run.
 fn security_candidates(root: &std::path::Path, args: &[&str]) -> serde_json::Value {
-    let mut full_args = vec!["--format", "json", "--quiet"];
+    let mut full_args = vec!["--candidates", "--format", "json", "--quiet"];
     full_args.extend_from_slice(args);
     let output = run_fallow_in_root("security", root, &full_args);
     assert!(

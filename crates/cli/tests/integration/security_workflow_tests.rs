@@ -506,6 +506,7 @@ fn security_survivors_rejects_unsupported_parent_flags() {
         (vec!["--file", "src/a.ts"], "--file"),
         (vec!["--gate", "new"], "--gate"),
         (vec!["--surface"], "--surface"),
+        (vec!["--candidates"], "--candidates"),
     ];
 
     for (flag_args, expected_flag) in cases {
@@ -606,6 +607,7 @@ fn security_blind_spots_rejects_unsupported_parent_flags() {
         (vec!["--min-invocations-hot", "1"], "--min-invocations-hot"),
         (vec!["--gate", "new"], "--gate"),
         (vec!["--surface"], "--surface"),
+        (vec!["--candidates"], "--candidates"),
     ];
 
     for (flag_args, expected_flag) in cases {
@@ -636,7 +638,7 @@ fn security_findings_in(root: &std::path::Path) -> (String, Vec<serde_json::Valu
     let output = run_fallow_in_root(
         "security",
         root,
-        &["--no-cache", "--format", "json", "--quiet"],
+        &["--candidates", "--no-cache", "--format", "json", "--quiet"],
     );
     assert_eq!(output.code, 0, "stderr: {}", output.stderr);
     let findings = crate::common::parse_analysis(&output)["security_findings"]
@@ -792,4 +794,99 @@ fn security_stable_finding_id_hashes_the_assigned_value() {
     let work = tempfile::tempdir().expect("work dir");
     let stale = run_survivors(work.path(), &only_html_json, &[&safe_id]);
     assert_eq!(stale.code, 2, "stdout: {}", stale.stdout);
+}
+
+#[test]
+fn security_defaults_require_measured_precision_or_a_source_trace() {
+    let dir = tempfile::tempdir().expect("project");
+    let root = dir.path();
+    std::fs::write(
+        root.join("package.json"),
+        r#"{"name":"sample","main":"index.js"}"#,
+    )
+    .expect("package");
+    std::fs::write(
+        root.join("index.js"),
+        r#"export function render(req, html) {
+  const value = req.query.value;
+  document.body.innerHTML = html;
+  document.body.innerHTML = value;
+  window.postMessage(value, "*");
+}"#,
+    )
+    .expect("source");
+    let scan = |extra: &[&str]| {
+        let mut args = vec!["--format", "json", "--quiet"];
+        args.extend_from_slice(extra);
+        let output = run_fallow_in_root("security", root, &args);
+        assert_eq!(output.code, 0, "{}", output.stdout);
+        let mut findings = parse_json(&output)["findings"]
+            .as_array()
+            .expect("findings")
+            .clone();
+        findings.sort_by_key(|row| row["location"]["line"].as_u64());
+        findings
+    };
+    let all = scan(&["--candidates"]);
+    assert_eq!(all.len(), 3);
+    assert_eq!(all[0]["details"]["category"], "dangerous-html");
+    assert_eq!(all[1]["details"]["source_backed"], true);
+    assert_eq!(all[2]["details"]["category"], "postmessage-wildcard-origin");
+    assert_eq!(scan(&[]), all[1..]);
+
+    let config = root.join(".fallowrc.json");
+    std::fs::write(
+        &config,
+        r#"{"security":{"categories":{"include":["dangerous-html"]}}}"#,
+    )
+    .expect("include");
+    assert_eq!(scan(&[]), all[..2]);
+    assert_eq!(scan(&["--candidates"]), all[..2]);
+    std::fs::write(
+        &config,
+        r#"{"security":{"categories":{"exclude":["dangerous-html"]}}}"#,
+    )
+    .expect("exclude");
+    assert_eq!(scan(&[]), all[2..]);
+    assert_eq!(scan(&["--candidates"]), all[2..]);
+}
+
+#[test]
+fn security_sink_include_keeps_the_client_boundary_gate() {
+    let project = crate::common::copy_fixture("security-client-server-leak");
+    let config = project.path().join(".fallowrc.json");
+    std::fs::write(
+        &config,
+        r#"{"security":{"categories":{"include":["dangerous-html"]}}}"#,
+    )
+    .expect("config");
+    let scan = || {
+        let output = run_fallow_in_root(
+            "security",
+            project.path(),
+            &["--format", "json", "--quiet", "--fail-on-issues"],
+        );
+        assert_eq!(output.code, 1, "{}", output.stdout);
+        parse_json(&output)["findings"]
+            .as_array()
+            .expect("findings")
+            .clone()
+    };
+    assert!(
+        scan()
+            .iter()
+            .any(|row| row["details"]["category"] == "client-server-leak")
+    );
+    std::fs::write(
+        &config,
+        r#"{"security":{"categories":{"include":["server-only-import"]}}}"#,
+    )
+    .expect("config");
+    let findings = scan();
+    assert!(!findings.is_empty());
+    assert!(
+        findings
+            .iter()
+            .all(|row| row["details"]["category"] == "server-only-import")
+    );
 }

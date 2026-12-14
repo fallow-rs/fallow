@@ -4,31 +4,35 @@
 
 The workflow uses these Fallow commands and contracts:
 
-- `fallow security --format json --surface` for the candidate list and attack-surface inventory.
+- `fallow security --candidates --format json --surface` for the candidate list and attack-surface inventory.
 - The candidate contract: fallow fills `source_kind`, `sink`, `boundary`, `severity`, and reachability context; the verifier owns `impact`.
 - `fallow security survivors --candidates fallow-security.json --verdicts verdicts.json --format json` to render verifier-retained survivors without rewriting the raw candidate output.
 - `fallow security blind-spots --format json` to group unresolved callee diagnostics into action-oriented blind-spot output.
 - The MCP `security_candidates` tool for agent edit loops that need the same JSON shape without shelling out directly.
+
+The default report includes `weak-crypto`, `insecure-randomness`, `postmessage-wildcard-origin`, `client-server-leak`, and findings with `source_backed: true`. A module import path alone does not qualify. Use `--candidates` for the full v3 scan. To select all matches in specific categories, set `security.categories.include`. A list of sink categories leaves the client boundary checks independent. To restrict those checks, name `client-server-leak` or `server-only-import` in the list. Exclusions take precedence. The `hardcoded-secret` and `secret-to-network` checks always require an explicit include list.
+
+If the v4 defaults would remove all findings that fail a gate, the command exits 2 with a migration hint. Add `--candidates` to keep the v3 gate or set an explicit include list.
 
 ## CLI Flow
 
 Run the candidate producer with surface inventory enabled:
 
 ```bash
-fallow security --format json --surface --quiet > fallow-security.json
+fallow security --candidates --format json --surface --quiet > fallow-security.json
 ```
 
 The JSON envelope contains:
 
 - `kind: "security"`
-- `security_findings[]`, the raw candidates
+- `findings[]`, one row per candidate
 - `attack_surface[]`, present only when `--surface` is passed
 - `unresolved_edge_files` and `unresolved_callee_sites`, the in-band blind-spot counters
 - `unresolved_callee_diagnostics`, when present, a bounded sample plus top files and reason counts for unresolved callee blind spots
 
 See [`docs/output-schema.json`](output-schema.json) for the generated fallow output contract. The verifier packet below is a harness-owned convention, not a field fallow emits. The verdict schema below is a supported CLI input contract for `fallow security survivors`; fallow parses it, validates it, and renders survivors, but still does not produce verifier verdicts.
 
-For each `security_findings[]` item, build a verifier packet from these fields:
+Read `finding_id` from each `findings[]` row. Read the other candidate fields from its `details` object to build a verifier packet.
 
 - `finding_id`, the location-based correlation id
 - `stable_finding_id`, the line-independent correlation id for verdicts that must survive edits

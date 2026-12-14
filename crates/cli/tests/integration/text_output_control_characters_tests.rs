@@ -541,7 +541,7 @@ fn a_sink_candidate_keeps_its_file_name_on_its_line_with_color_on_and_off() {
     .unwrap();
 
     for color in [false, true] {
-        let output = run_with_color(root, &["security"], color);
+        let output = run_with_color(root, &["security", "--candidates"], color);
         assert!(
             output.stdout.contains("CWE-78"),
             "color {color}: the fixture must give a sink candidate:\n{}",

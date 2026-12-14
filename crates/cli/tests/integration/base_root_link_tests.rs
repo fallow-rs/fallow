@@ -84,6 +84,7 @@ fn security_base_pass_does_not_follow_a_base_link_out_of_the_worktree() {
     let root = temp.path().join("repo").join("packages").join("app");
     let output = run_fallow_raw(&[
         "security",
+        "--candidates",
         "--root",
         root.to_str().unwrap(),
         "--gate",

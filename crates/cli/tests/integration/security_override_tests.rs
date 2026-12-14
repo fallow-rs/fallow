@@ -40,10 +40,17 @@ fn write_project(root: &Path, overrides: &str) {
     .expect("config");
 }
 
-/// Run `fallow security --format json` and return `(exit_code, sink paths)`.
+/// Run `fallow security --candidates --format json` and return `(exit_code, sink paths)`.
 fn run_security(root: &Path) -> (i32, Vec<String>) {
     let out = Command::new(fallow_bin())
-        .args(["security", "--format", "json", "--quiet", "--no-cache"])
+        .args([
+            "security",
+            "--candidates",
+            "--format",
+            "json",
+            "--quiet",
+            "--no-cache",
+        ])
         .arg("--root")
         .arg(root)
         .env("RUST_LOG", "")
@@ -232,11 +239,18 @@ fn security_client_server_leak_override_on_the_server_module_does_not_apply() {
     );
 }
 
-/// Run `fallow security --format json` and return the `dead_code.kind` of each
+/// Run `fallow security --candidates --format json` and return the `dead_code.kind` of each
 /// tainted-sink candidate, keyed by path (issue #3853).
 fn run_security_dead_code(root: &Path) -> Vec<(String, Option<String>)> {
     let out = Command::new(fallow_bin())
-        .args(["security", "--format", "json", "--quiet", "--no-cache"])
+        .args([
+            "security",
+            "--candidates",
+            "--format",
+            "json",
+            "--quiet",
+            "--no-cache",
+        ])
         .arg("--root")
         .arg(root)
         .env("RUST_LOG", "")

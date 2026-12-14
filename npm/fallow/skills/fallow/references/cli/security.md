@@ -4,6 +4,10 @@ Surfaces local security candidates for agent or human verification. The first ru
 
 Findings are not confirmed vulnerabilities. Use the structural trace to verify whether the value can actually reach client-bundled code. Public env conventions (`NODE_ENV`, `NEXT_PUBLIC_*`, `VITE_*`, `NUXT_PUBLIC_*`, `REACT_APP_*`, `PUBLIC_*`, `GATSBY_*`, `EXPO_PUBLIC_*`, `STORYBOOK_*`) are excluded.
 
+The default report includes `weak-crypto`, `insecure-randomness`, `postmessage-wildcard-origin`, `client-server-leak`, and findings with `source_backed: true`. A module import path alone does not qualify. Use `--candidates` for the full v3 scan. To select all matches in specific categories, set `security.categories.include`. A list of sink categories leaves the client boundary checks independent. To restrict those checks, name `client-server-leak` or `server-only-import` in the list. Exclusions take precedence. The `hardcoded-secret` and `secret-to-network` checks always require an explicit include list.
+
+If the v4 defaults would remove all findings that fail a gate, the command exits 2 with a migration hint. Add `--candidates` to keep the v3 gate or set an explicit include list.
+
 The second rule family is a data-driven `tainted-sink` catalogue: syntactic dangerous-sink candidates across the catalogue categories listed below. Most rows require a non-literal argument; narrowly literal-aware rows flag deterministic unsafe literals such as wildcard `postMessage` origins, weak crypto algorithms, disabled TLS validation, and JWT algorithm issues. Fallow prefers false-negatives over false-positives.
 
 | Category | CWE | Sink |
@@ -68,6 +72,7 @@ Build-config and test files are excluded from candidate generation. The open-red
 | `--min-invocations-hot` | `string` | `100` | Minimum invocation count to classify a function as a hot path when `--runtime-coverage` is set |
 | `--file` | `string` | - | Only report security candidates in or reachable from the specified files (repeatable). Fallow still builds the full project graph and scopes output to matching anchors or trace hops |
 | `--gate` | `new\|newly-reachable` | - | Opt-in regression gate: exit with code 8 when the change adds a security-sink candidate (`new`) or makes one reachable from an entry point (`newly-reachable`). `new` needs a diff source (`--changed-since`, `--diff-file`, or `--diff-stdin`) and checks changed lines only. `newly-reachable` compares with the base tree of `--changed-since <ref>`; a diff-only input exits with code 2. On a failed verdict, human output says `REVIEW REQUIRED`. JSON output adds a `gate` block (`mode`, `verdict`, `new_count`), and SARIF output holds the verdict in `run.properties.fallowGate`. |
+| `--candidates` | `bool` | `false` | Include unverified matches from all enabled categories for review |
 | `--surface` | `bool` | `false` | Include the attack-surface inventory in JSON output |
 
 Common global flags for this command: [`--format`](global-flags.md), [`--quiet`](global-flags.md), [`--changed-since`](global-flags.md), [`--diff-file`](global-flags.md), [`--diff-stdin`](global-flags.md), [`--workspace`](global-flags.md), [`--changed-workspaces`](global-flags.md).
@@ -198,7 +203,7 @@ Every finding also carries an agent-actionable `candidate { source_kind, sink, b
 1. Save the candidates:
 
    ```bash
-   fallow security --format json --surface --quiet > fallow-security.json
+   fallow security --candidates --format json --surface --quiet > fallow-security.json
    ```
 
 2. Write a verdict file. Each verdict needs `schema_version` with the exact value `"fallow-security-verdict/v1"`, `finding_id` and `verdict`. A missing or different `schema_version` makes the command exit 2.

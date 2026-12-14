@@ -130,9 +130,20 @@ const NON_SINK_DIFF: &str = "diff --git a/src/component.tsx b/src/component.tsx\
 +// a fresh comment line\n";
 
 #[test]
-fn gate_exits_8_when_diff_adds_a_new_sink() {
+fn gate_requires_a_choice_when_the_default_would_hide_a_failure() {
     let root = fixture_path("security-dangerous-html");
     let (code, stdout) = run_security_gate_new(&root, &["--diff-stdin"], Some(SINK_DIFF));
+    assert_eq!(code, 2, "{stdout}");
+    assert!(parse_gate(&stdout).to_string().contains("--candidates"));
+    let (code, stdout) = run_security_gate_new(&root, &["--diff-stdin"], Some(NON_SINK_DIFF));
+    assert_eq!(code, 0, "{stdout}");
+}
+
+#[test]
+fn gate_exits_8_when_diff_adds_a_new_sink() {
+    let root = fixture_path("security-dangerous-html");
+    let (code, stdout) =
+        run_security_gate_new(&root, &["--candidates", "--diff-stdin"], Some(SINK_DIFF));
     assert_eq!(
         code, 8,
         "a new sink in changed lines must exit 8; stdout: {stdout}"
@@ -145,7 +156,11 @@ fn gate_exits_8_when_diff_adds_a_new_sink() {
 #[test]
 fn gate_exits_0_when_diff_touches_file_but_not_sink_line() {
     let root = fixture_path("security-dangerous-html");
-    let (code, stdout) = run_security_gate_new(&root, &["--diff-stdin"], Some(NON_SINK_DIFF));
+    let (code, stdout) = run_security_gate_new(
+        &root,
+        &["--candidates", "--diff-stdin"],
+        Some(NON_SINK_DIFF),
+    );
     assert_eq!(
         code, 0,
         "a pre-existing sink in a touched file (anchor not added) must exit 0; stdout: {stdout}"
@@ -173,7 +188,7 @@ fn gate_supersedes_fail_on_issues_when_no_new_sink() {
     let root = fixture_path("security-dangerous-html");
     let (code, stdout) = run_security_gate_new(
         &root,
-        &["--diff-stdin", "--fail-on-issues"],
+        &["--candidates", "--diff-stdin", "--fail-on-issues"],
         Some(NON_SINK_DIFF),
     );
     assert_eq!(
@@ -188,7 +203,7 @@ fn newly_reachable_gate_exits_8_when_existing_sink_becomes_entry_reachable() {
     let (code, stdout) = run_security_gate(
         repo.path(),
         "newly-reachable",
-        &["--changed-since", "HEAD~1", "--no-cache"],
+        &["--candidates", "--changed-since", "HEAD~1", "--no-cache"],
         None,
     );
     assert_eq!(
@@ -206,7 +221,7 @@ fn newly_reachable_gate_exits_0_when_sink_was_already_reachable_in_base() {
     let (code, stdout) = run_security_gate(
         repo.path(),
         "newly-reachable",
-        &["--changed-since", "HEAD~1", "--no-cache"],
+        &["--candidates", "--changed-since", "HEAD~1", "--no-cache"],
         None,
     );
     assert_eq!(
@@ -223,7 +238,7 @@ fn newly_reachable_gate_exits_0_when_sink_remains_unreachable_in_head() {
     let (code, stdout) = run_security_gate(
         repo.path(),
         "newly-reachable",
-        &["--changed-since", "HEAD~1", "--no-cache"],
+        &["--candidates", "--changed-since", "HEAD~1", "--no-cache"],
         None,
     );
     assert_eq!(
@@ -269,7 +284,7 @@ fn newly_reachable_gate_reads_the_base_config_on_the_base_side() {
     let (code, stdout) = run_security_gate(
         dir.path(),
         "newly-reachable",
-        &["--changed-since", "HEAD~1", "--no-cache"],
+        &["--candidates", "--changed-since", "HEAD~1", "--no-cache"],
         None,
     );
     assert_eq!(code, 8, "stdout: {stdout}");
@@ -296,7 +311,7 @@ fn newly_reachable_gate_reads_the_head_config_when_the_base_config_does_not_load
     let (code, stdout) = run_security_gate(
         dir.path(),
         "newly-reachable",
-        &["--changed-since", "HEAD~1", "--no-cache"],
+        &["--candidates", "--changed-since", "HEAD~1", "--no-cache"],
         None,
     );
     assert_eq!(code, 0, "stdout: {stdout}");

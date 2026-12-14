@@ -481,6 +481,7 @@ fn dispatch_security_command(command: Command, dispatch: &DispatchContext<'_>) -
         min_invocations_hot,
         file,
         gate,
+        candidates,
         surface,
         path,
     } = command
@@ -503,6 +504,7 @@ fn dispatch_security_command(command: Command, dispatch: &DispatchContext<'_>) -
         min_invocations_hot,
         file: file.as_slice(),
         gate,
+        candidates,
         surface,
     };
     if let Some(code) = try_run_security_survivors(subcommand.as_ref(), &derived_flags) {
@@ -577,6 +579,7 @@ fn run_security_blind_spots_or_default(
             workspace: dispatch.cli.workspace.as_deref(),
             changed_workspaces: dispatch.cli.changed_workspaces.as_deref(),
             file: inputs.scoped_files,
+            candidates: blind_spots || derived_flags.candidates,
             surface: inputs.surface,
             scope: inputs.scope.clone(),
             gate: inputs.gate,
@@ -642,6 +645,7 @@ struct SecurityDerivedFlagState<'a> {
     min_invocations_hot: u64,
     file: &'a [PathBuf],
     gate: Option<security::SecurityGateMode>,
+    candidates: bool,
     surface: bool,
 }
 
@@ -654,6 +658,8 @@ fn validate_security_survivors_flags(flags: &SecurityDerivedFlagState<'_>) -> Op
         Some("--file")
     } else if flags.gate.is_some() {
         Some("--gate")
+    } else if flags.candidates {
+        Some("--candidates")
     } else if flags.surface {
         Some("--surface")
     } else {
@@ -672,6 +678,8 @@ fn validate_security_blind_spots_flags(flags: &SecurityDerivedFlagState<'_>) -> 
         Some("--min-invocations-hot")
     } else if flags.gate.is_some() {
         Some("--gate")
+    } else if flags.candidates {
+        Some("--candidates")
     } else if flags.surface {
         Some("--surface")
     } else {

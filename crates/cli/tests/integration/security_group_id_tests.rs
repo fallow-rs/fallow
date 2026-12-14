@@ -104,7 +104,7 @@ fn security_json(root: &Path) -> (String, Vec<serde_json::Value>) {
     let output = run_fallow_in_root(
         "security",
         root,
-        &["--no-cache", "--format", "json", "--quiet"],
+        &["--candidates", "--no-cache", "--format", "json", "--quiet"],
     );
     assert_eq!(output.code, 0, "stderr: {}", output.stderr);
     let findings = crate::common::parse_analysis(&output)["security_findings"]
@@ -280,7 +280,7 @@ fn suppression_in_shared_module_keeps_the_blind_spot_count() {
         let output = run_fallow_in_root(
             "security",
             project.path(),
-            &["--no-cache", "--format", "json", "--quiet"],
+            &["--candidates", "--no-cache", "--format", "json", "--quiet"],
         );
         let json = crate::common::parse_analysis(&output);
         (
@@ -364,7 +364,7 @@ fn shared_module_suppression_with_a_self_import_terminates() {
     let output = run_fallow_in_root(
         "security",
         project.path(),
-        &["--no-cache", "--format", "json", "--quiet"],
+        &["--candidates", "--no-cache", "--format", "json", "--quiet"],
     );
     assert_eq!(output.code, 0, "stderr: {}", output.stderr);
     let findings = crate::common::parse_analysis(&output)["security_findings"].clone();

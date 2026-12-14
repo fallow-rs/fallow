@@ -1141,7 +1141,10 @@ fn saved_future_schema_fails_with_precise_exit_two_error() {
 #[test]
 fn saved_security_report_preserves_native_sarif_and_rejects_codeclimate() {
     let root = workspace_fixture("tests/fixtures/security-dangerous-html");
-    let json = run(&root, &analysis_args(Some("security"), &root, "json", &[]));
+    let json = run(
+        &root,
+        &analysis_args(Some("security"), &root, "json", &["--candidates"]),
+    );
     assert!(
         matches!(json.status.code(), Some(0 | 1)),
         "security JSON failed: {}",
@@ -1151,7 +1154,10 @@ fn saved_security_report_preserves_native_sarif_and_rejects_codeclimate() {
     let saved_path = saved_dir.path().join("security.json");
     std::fs::write(&saved_path, &json.stdout).expect("write saved security report");
 
-    let direct_sarif = run(&root, &analysis_args(Some("security"), &root, "sarif", &[]));
+    let direct_sarif = run(
+        &root,
+        &analysis_args(Some("security"), &root, "sarif", &["--candidates"]),
+    );
     let saved_sarif = run(
         &root,
         &[

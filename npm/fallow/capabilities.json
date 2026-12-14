@@ -5570,6 +5570,16 @@
           ]
         },
         {
+          "name": "--candidates",
+          "type": "bool",
+          "required": false,
+          "description": "Include unverified matches from all enabled categories for review",
+          "possible_values": [
+            "true",
+            "false"
+          ]
+        },
+        {
           "name": "--surface",
           "type": "bool",
           "required": false,
@@ -11055,295 +11065,357 @@
     }
   ],
   "security_categories": {
-    "note": "Valid ids for security.categories.include / exclude. include-required categories (hardcoded-secret, secret-to-network) run only when explicitly listed in categories.include; all others are admitted by default unless an include list restricts to a whitelist.",
+    "note": "Valid ids for security.categories.include / exclude. The default report requires default_without_source or source_backed evidence. Use --candidates to include other matches. An include list selects sinks. It restricts client boundary checks only if it names a client boundary category. Include-required categories always need an explicit entry. Exclude takes precedence.",
     "categories": [
       {
         "id": "angular-trusted-html",
         "title": "Angular bypassSecurityTrust sink",
         "cwe": 79,
-        "include_required": false
+        "include_required": false,
+        "default_without_source": false
       },
       {
         "id": "cleartext-transport",
         "title": "Cleartext transport URL",
         "cwe": 319,
-        "include_required": false
+        "include_required": false,
+        "default_without_source": false
+      },
+      {
+        "id": "client-server-leak",
+        "title": "Client code reads a server secret",
+        "cwe": null,
+        "include_required": false,
+        "default_without_source": true
       },
       {
         "id": "code-injection",
         "title": "Code injection sink",
         "cwe": 94,
-        "include_required": false
+        "include_required": false,
+        "default_without_source": false
       },
       {
         "id": "command-injection",
         "title": "OS command injection sink",
         "cwe": 78,
-        "include_required": false
+        "include_required": false,
+        "default_without_source": false
       },
       {
         "id": "dangerous-html",
         "title": "Dangerous HTML sink",
         "cwe": 79,
-        "include_required": false
+        "include_required": false,
+        "default_without_source": false
       },
       {
         "id": "deprecated-cipher",
         "title": "Deprecated cipher constructor",
         "cwe": 327,
-        "include_required": false
+        "include_required": false,
+        "default_without_source": false
       },
       {
         "id": "dom-document-write",
         "title": "DOM document.write sink",
         "cwe": 79,
-        "include_required": false
+        "include_required": false,
+        "default_without_source": false
       },
       {
         "id": "dynamic-module-load",
         "title": "Dynamic module load sink",
         "cwe": 95,
-        "include_required": false
+        "include_required": false,
+        "default_without_source": false
       },
       {
         "id": "dynamic-regex",
         "title": "Dynamic regular expression sink",
         "cwe": 1333,
-        "include_required": false
+        "include_required": false,
+        "default_without_source": false
       },
       {
         "id": "electron-unsafe-webpreferences",
         "title": "Unsafe Electron BrowserWindow preferences",
         "cwe": 1188,
-        "include_required": false
+        "include_required": false,
+        "default_without_source": false
       },
       {
         "id": "hardcoded-secret",
         "title": "Hardcoded secret candidate",
         "cwe": null,
-        "include_required": true
+        "include_required": true,
+        "default_without_source": false
       },
       {
         "id": "header-injection",
         "title": "HTTP response header injection sink",
         "cwe": 113,
-        "include_required": false
+        "include_required": false,
+        "default_without_source": false
       },
       {
         "id": "insecure-cookie",
         "title": "Insecure cookie options",
         "cwe": 614,
-        "include_required": false
+        "include_required": false,
+        "default_without_source": false
       },
       {
         "id": "insecure-randomness",
         "title": "Insecure randomness sink",
         "cwe": 338,
-        "include_required": false
+        "include_required": false,
+        "default_without_source": true
       },
       {
         "id": "insecure-temp-file",
         "title": "Predictable temporary file path",
         "cwe": 377,
-        "include_required": false
+        "include_required": false,
+        "default_without_source": false
       },
       {
         "id": "jquery-html",
         "title": "jQuery .html() sink",
         "cwe": 79,
-        "include_required": false
+        "include_required": false,
+        "default_without_source": false
       },
       {
         "id": "jwt-alg-none",
         "title": "JWT alg none",
         "cwe": 347,
-        "include_required": false
+        "include_required": false,
+        "default_without_source": false
       },
       {
         "id": "jwt-verify-missing-algorithms",
         "title": "JWT verify missing algorithms allowlist",
         "cwe": 347,
-        "include_required": false
+        "include_required": false,
+        "default_without_source": false
       },
       {
         "id": "llm-call-injection",
         "title": "Untrusted input reaches an LLM call",
         "cwe": 1427,
-        "include_required": false
+        "include_required": false,
+        "default_without_source": false
       },
       {
         "id": "mass-assignment",
         "title": "Mass assignment sink",
         "cwe": 915,
-        "include_required": false
+        "include_required": false,
+        "default_without_source": false
       },
       {
         "id": "mysql-multiple-statements",
         "title": "MySQL multiple statements enabled",
         "cwe": 89,
-        "include_required": false
+        "include_required": false,
+        "default_without_source": false
       },
       {
         "id": "nextjs-open-redirect",
         "title": "Next.js open redirect sink",
         "cwe": 601,
-        "include_required": false
+        "include_required": false,
+        "default_without_source": false
       },
       {
         "id": "nosql-injection",
         "title": "NoSQL injection sink",
         "cwe": 943,
-        "include_required": false
+        "include_required": false,
+        "default_without_source": false
       },
       {
         "id": "open-redirect",
         "title": "Open redirect sink",
         "cwe": 601,
-        "include_required": false
+        "include_required": false,
+        "default_without_source": false
       },
       {
         "id": "path-traversal",
         "title": "Path traversal sink",
         "cwe": 22,
-        "include_required": false
+        "include_required": false,
+        "default_without_source": false
       },
       {
         "id": "permissive-cors",
         "title": "Permissive CORS policy",
         "cwe": 942,
-        "include_required": false
+        "include_required": false,
+        "default_without_source": false
       },
       {
         "id": "postmessage-wildcard-origin",
         "title": "Wildcard postMessage target origin",
         "cwe": 346,
-        "include_required": false
+        "include_required": false,
+        "default_without_source": true
       },
       {
         "id": "prototype-pollution",
         "title": "Prototype pollution sink",
         "cwe": 1321,
-        "include_required": false
+        "include_required": false,
+        "default_without_source": false
       },
       {
         "id": "react-router-open-redirect",
         "title": "React Router open redirect sink",
         "cwe": 601,
-        "include_required": false
+        "include_required": false,
+        "default_without_source": false
       },
       {
         "id": "redos-regex",
         "title": "ReDoS regex sink",
         "cwe": 1333,
-        "include_required": false
+        "include_required": false,
+        "default_without_source": false
       },
       {
         "id": "remix-open-redirect",
         "title": "Remix open redirect sink",
         "cwe": 601,
-        "include_required": false
+        "include_required": false,
+        "default_without_source": false
       },
       {
         "id": "resource-amplification",
         "title": "Resource amplification sink",
         "cwe": 400,
-        "include_required": false
+        "include_required": false,
+        "default_without_source": false
       },
       {
         "id": "route-send-file",
         "title": "Route file-send path traversal sink",
         "cwe": 22,
-        "include_required": false
+        "include_required": false,
+        "default_without_source": false
       },
       {
         "id": "secret-pii-log",
         "title": "Secret or PII logged",
         "cwe": 532,
-        "include_required": false
+        "include_required": false,
+        "default_without_source": false
       },
       {
         "id": "secret-to-network",
         "title": "Secret reaches a network request",
         "cwe": 201,
-        "include_required": true
+        "include_required": true,
+        "default_without_source": false
+      },
+      {
+        "id": "server-only-import",
+        "title": "Client code imports a server-only module",
+        "cwe": null,
+        "include_required": false,
+        "default_without_source": false
       },
       {
         "id": "sql-injection",
         "title": "SQL injection sink",
         "cwe": 89,
-        "include_required": false
+        "include_required": false,
+        "default_without_source": false
       },
       {
         "id": "ssrf",
         "title": "Server-side request forgery sink",
         "cwe": 918,
-        "include_required": false
+        "include_required": false,
+        "default_without_source": false
       },
       {
         "id": "ssti",
         "title": "Server-side template injection sink",
         "cwe": 1336,
-        "include_required": false
+        "include_required": false,
+        "default_without_source": false
       },
       {
         "id": "template-escape-bypass",
         "title": "Template escape bypass sink",
         "cwe": 79,
-        "include_required": false
+        "include_required": false,
+        "default_without_source": false
       },
       {
         "id": "tls-validation-disabled",
         "title": "TLS validation disabled",
         "cwe": 295,
-        "include_required": false
+        "include_required": false,
+        "default_without_source": false
       },
       {
         "id": "unsafe-buffer-alloc",
         "title": "Unsafe Buffer allocation sink",
         "cwe": 1188,
-        "include_required": false
+        "include_required": false,
+        "default_without_source": false
       },
       {
         "id": "unsafe-deserialization",
         "title": "Unsafe deserialization sink",
         "cwe": 502,
-        "include_required": false
+        "include_required": false,
+        "default_without_source": false
       },
       {
         "id": "weak-crypto",
         "title": "Runtime-selectable crypto algorithm",
         "cwe": 327,
-        "include_required": false
+        "include_required": false,
+        "default_without_source": true
       },
       {
         "id": "webview-injection",
         "title": "WebView injected-script sink",
         "cwe": 94,
-        "include_required": false
+        "include_required": false,
+        "default_without_source": false
       },
       {
         "id": "world-writable-permission",
         "title": "World-writable chmod mode",
         "cwe": 732,
-        "include_required": false
+        "include_required": false,
+        "default_without_source": false
       },
       {
         "id": "xpath-injection",
         "title": "XPath injection sink",
         "cwe": 643,
-        "include_required": false
+        "include_required": false,
+        "default_without_source": false
       },
       {
         "id": "xxe",
         "title": "XML external entity (XXE) sink",
         "cwe": 611,
-        "include_required": false
+        "include_required": false,
+        "default_without_source": false
       },
       {
         "id": "zip-slip",
         "title": "Archive path-traversal (zip-slip) sink",
         "cwe": 22,
-        "include_required": false
+        "include_required": false,
+        "default_without_source": false
       }
     ]
   },
@@ -11425,7 +11497,7 @@
         "name": "security_candidates",
         "kind": "analysis",
         "description": "Find unverified local security candidates (tainted sinks) for follow-up review",
-        "cli_command": "fallow security --format json --quiet",
+        "cli_command": "fallow security --candidates --format json --quiet",
         "key_params": [
           "gate",
           "surface",

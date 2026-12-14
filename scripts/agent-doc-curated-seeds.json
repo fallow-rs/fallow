@@ -450,7 +450,7 @@
       "section": "commands",
       "row": "security",
       "column": "Key Flags",
-      "seed": "`--runtime-coverage`, `--min-invocations-hot`, `--file`, `--gate`, `--surface`, `path`"
+      "seed": "`--runtime-coverage`, `--min-invocations-hot`, `--file`, `--gate`, `--candidates`, `--surface`, `path`"
     },
     {
       "section": "commands",

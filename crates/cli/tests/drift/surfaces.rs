@@ -711,9 +711,12 @@ pub fn api_dead_code_envelope_with_baseline(root: &Path, baseline: &Path) -> Val
         )
 }
 
-/// Run `fallow security` through the CLI and return its envelope.
+/// Run `fallow security --candidates` through the CLI and return its envelope.
 pub fn cli_security(root: &Path) -> Value {
-    cli_envelope(&run_cli(root, &["security".to_string()]))
+    cli_envelope(&run_cli(
+        root,
+        &["security".to_string(), "--candidates".to_string()],
+    ))
 }
 
 /// Run the MCP `security_candidates` tool. The tool has no typed path: it

@@ -28,6 +28,7 @@ pub(super) fn base_snapshot_security_options<'a>(
         workspace: opts.workspace,
         changed_workspaces: None,
         file: &[],
+        candidates: opts.candidates,
         surface: false,
         // Deliberately unscoped: the base pass runs in another worktree whose
         // path spelling differs, so a head-root scope would empty the base

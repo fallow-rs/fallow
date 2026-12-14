@@ -302,7 +302,10 @@ fn check_changed_args_with_all_options() {
 #[test]
 fn security_candidates_args_minimal() {
     let args = build_security_candidates_args(&SecurityCandidatesParams::default()).unwrap();
-    assert_eq!(args, ["security", "--format", "json", "--quiet"]);
+    assert_eq!(
+        args,
+        ["security", "--candidates", "--format", "json", "--quiet"]
+    );
 }
 
 #[test]
@@ -326,6 +329,7 @@ fn security_candidates_args_with_scope_and_performance_options() {
         args,
         [
             "security",
+            "--candidates",
             "--format",
             "json",
             "--quiet",
@@ -353,7 +357,14 @@ fn security_candidates_args_support_surface_inventory() {
     let args = build_security_candidates_args(&params).unwrap();
     assert_eq!(
         args,
-        ["security", "--format", "json", "--quiet", "--surface"]
+        [
+            "security",
+            "--candidates",
+            "--format",
+            "json",
+            "--quiet",
+            "--surface"
+        ]
     );
 }
 
@@ -371,6 +382,7 @@ fn security_candidates_args_support_paths() {
         args,
         [
             "security",
+            "--candidates",
             "--format",
             "json",
             "--quiet",
