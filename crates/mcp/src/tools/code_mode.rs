@@ -2365,14 +2365,12 @@ mod tests {
 
     #[test]
     fn build_tool_args_combined_uses_bare_command_flags() {
-        let params = serde_json::json!({ "root": "/tmp/proj", "dupes_mode": "semantic" });
+        let params = serde_json::json!({ "root": "/tmp/proj" });
         let args =
             build_tool_args(CodeModeTool::Combined, params).expect("combined args should build");
         assert!(!args.contains(&"dead-code".to_string()));
         assert!(args.contains(&"--format".to_string()));
         assert!(args.contains(&"json".to_string()));
-        assert!(args.contains(&"--dupes-mode".to_string()));
-        assert!(args.contains(&"semantic".to_string()));
     }
 
     #[test]

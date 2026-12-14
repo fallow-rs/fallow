@@ -238,7 +238,7 @@ fn audit_accepts_production_health_flag() {
 #[test]
 fn workspace_scoping_limits_output_to_package() {
     let output = run_fallow(
-        "check",
+        "dead-code",
         "workspace-project",
         &["--workspace", "shared", "--format", "json", "--quiet"],
     );
@@ -280,7 +280,7 @@ fn regression_baseline_round_trip() {
     let baseline_path = dir.join("regression.json");
 
     let output = run_fallow(
-        "check",
+        "dead-code",
         "basic-project",
         &[
             "--save-regression-baseline",
@@ -300,7 +300,7 @@ fn regression_baseline_round_trip() {
     );
 
     let output = run_fallow(
-        "check",
+        "dead-code",
         "basic-project",
         &[
             "--fail-on-regression",

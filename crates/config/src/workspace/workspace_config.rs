@@ -9,14 +9,14 @@ use serde::{Deserialize, Serialize};
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct WorkspaceConfig {
     /// Extra workspace package globs in addition to those declared in the root
-    /// `package.json` or workspace manifest. Also accepts the alias `packages`.
-    #[serde(default, alias = "packages")]
+    /// `package.json` or workspace manifest.
+    #[serde(default)]
     pub patterns: Vec<String>,
     /// Map of workspace roots to Git refs for per-workspace changed-file
     /// scoping. Keys are workspace paths relative to the project root, as
     /// printed by `fallow list --workspaces`.
     ///
-    /// Applies to `check`, `dead-code`, `dupes`, and editor diagnostics;
+    /// Applies to `dead-code`, `dupes`, and editor diagnostics;
     /// `health`, `security`, and `audit` ignore it. A global `--changed-since`
     /// flag takes precedence, and unlisted workspaces and root files stay in
     /// full scope.

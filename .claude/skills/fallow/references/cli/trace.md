@@ -29,3 +29,7 @@ Each `--path` hop carries `type_only` and `dynamic`. A `dynamic` hop loads its t
 
 Common global flags for this command: [`--format`](global-flags.md), [`--quiet`](global-flags.md), [`--root`](global-flags.md), [`--config`](global-flags.md).
 <!-- generated:flags:trace:end -->
+
+## Runtime errors
+
+Use `fallow trace error [FILE|-]` to resolve stack frames to definitions. Pass `-` to read the trace from standard input.

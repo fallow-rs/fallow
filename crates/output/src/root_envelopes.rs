@@ -484,7 +484,7 @@ pub enum FallowOutput<
     /// `fallow trace <symbol> --format json`.
     #[serde(rename = "trace")]
     Trace(Trace),
-    /// `fallow trace-error [FILE|-] --format json`.
+    /// `fallow trace error [FILE|-] --format json`.
     #[serde(rename = "trace-error")]
     TraceError(TraceError),
     /// `fallow --format review-github` / `--format review-gitlab`.
@@ -553,10 +553,10 @@ pub enum FallowOutput<
     /// `fallow decision-surface --format json`.
     #[serde(rename = "decision-surface")]
     DecisionSurface(DecisionSurface),
-    /// `fallow review --walkthrough-guide --format json`.
+    /// `fallow audit --walkthrough-guide --format json`.
     #[serde(rename = "review-walkthrough-guide")]
     WalkthroughGuide(WalkthroughGuide),
-    /// `fallow review --walkthrough-file --format json`.
+    /// `fallow audit --walkthrough-file --format json`.
     #[serde(rename = "review-walkthrough-validation")]
     WalkthroughValidation(WalkthroughValidation),
     /// `fallow suppressions --format json`.

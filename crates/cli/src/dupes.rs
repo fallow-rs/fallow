@@ -46,12 +46,7 @@ impl From<fallow_config::DetectionMode> for DupesMode {
     }
 }
 
-/// Per-run overrides of the `duplicates` config, from one CLI parse.
-///
-/// `fallow dupes` fills it from its subcommand flags and the combined run
-/// fills it from the global `--dupes-*` flags. Every field defaults to "not
-/// set", so [`DupesOverrides::is_empty`] tells if the run uses the config as
-/// it is.
+/// Overrides from the `dupes` command. Other commands use the project config.
 #[derive(Clone, Copy, Default)]
 pub struct DupesOverrides {
     /// Detection mode. `None` falls back to the config value.
@@ -80,44 +75,6 @@ pub struct DupesOverrides {
 }
 
 impl DupesOverrides {
-    /// The first set override, named by its global `--dupes-*` flag. Commands
-    /// that do not run duplicate detection reject this flag.
-    pub fn first_global_flag(&self) -> Option<&'static str> {
-        [
-            (self.mode.is_some(), "--dupes-mode"),
-            (self.near, "--dupes-near"),
-            (self.threshold.is_some(), "--dupes-threshold"),
-            (self.min_tokens.is_some(), "--dupes-min-tokens"),
-            (self.min_lines.is_some(), "--dupes-min-lines"),
-            (self.min_occurrences.is_some(), "--dupes-min-occurrences"),
-            (self.skip_local, "--dupes-skip-local"),
-            (
-                self.ignore_symlinks == Some(true),
-                "--dupes-ignore-symlinks",
-            ),
-            (
-                self.ignore_symlinks == Some(false),
-                "--dupes-no-ignore-symlinks",
-            ),
-            (self.cross_language, "--dupes-cross-language"),
-            (self.ignore_imports == Some(true), "--dupes-ignore-imports"),
-            (
-                self.ignore_imports == Some(false),
-                "--dupes-no-ignore-imports",
-            ),
-        ]
-        .into_iter()
-        .find_map(|(set, flag)| set.then_some(flag))
-    }
-
-    /// Whether no override is set, so the run uses the config as it is.
-    pub fn is_empty(&self) -> bool {
-        self.first_global_flag().is_none()
-    }
-
-    /// The overrides as duplication inputs. A switch without a negative flag
-    /// (`--dupes-near`, `--dupes-skip-local`, `--dupes-cross-language`) is an
-    /// input only when it is set.
     pub fn inputs(&self) -> fallow_config::DupesInputs {
         fallow_config::DupesInputs {
             mode: self.mode.map(fallow_config::DetectionMode::from),
@@ -217,6 +174,9 @@ fn run_clone_trace(
     output: OutputFormat,
     json_style: crate::json_style::JsonStyle,
 ) -> ExitCode {
+    if let Err(message) = fallow_config::reject_legacy_clone_handle(trace_spec) {
+        return emit_input_error(message, output);
+    }
     let (trace_result, not_found) = if let Some(fp) =
         trace_spec.strip_prefix(fallow_engine::duplicates::FINGERPRINT_PREFIX)
     {
@@ -244,7 +204,7 @@ fn run_clone_trace(
 /// The `DuplicatesConfig` of a `fallow dupes` run: the CLI overrides over
 /// the config file, through [`fallow_config::DuplicatesConfig::merged`]. An
 /// absent flag keeps the value of the config, so `duplicates.minLines = 8` in
-/// the config holds without `--dupes-min-lines`.
+/// the config holds without `--min-lines`.
 fn build_dupes_config(
     opts: &DupesOptions<'_>,
     toml_dupes: &fallow_config::DuplicatesConfig,
@@ -599,10 +559,6 @@ pub struct DupesRenderOptions<'a> {
 }
 
 /// Print duplication results for bare `fallow` and return its exit code.
-///
-/// Combined mode honors the `--dupes-` prefixed globals, so notes printed
-/// from here route to those. `fallow audit` parses the same globals and then
-/// drops them, so it renders through [`print_audit_dupes_result`] instead.
 #[expect(
     clippy::too_many_arguments,
     reason = "duplication rendering carries independent report, grouping, and presentation options"
@@ -626,17 +582,13 @@ pub fn print_dupes_result(
             show_explain_tip,
             json_style,
         },
-        DupesOptOutScope::Combined,
+        DupesOptOutScope::Config,
     )
 }
 
 /// Print duplication results for `fallow audit` and return its exit code.
-///
-/// Audit builds its `DupesOptions` from `DuplicatesConfig` alone, so the
-/// `--dupes-` globals parse there and then change nothing; its notes route to
-/// the config keys, which are what actually move the outcome.
 pub fn print_audit_dupes_result(options: &DupesRenderOptions<'_>) -> ExitCode {
-    print_scoped_dupes_result(options, DupesOptOutScope::Audit)
+    print_scoped_dupes_result(options, DupesOptOutScope::Config)
 }
 
 fn print_scoped_dupes_result(
@@ -959,7 +911,7 @@ fn min_occurrences_note_lines(hidden: usize, min: usize, scope: DupesOptOutScope
 /// Emit the `minOccurrences` note for `fallow audit`, whose clean-duplication
 /// path returns before the shared renderer that would otherwise print it.
 pub fn print_audit_min_occurrences_note(result: &DupesResult, quiet: bool) {
-    print_min_occurrences_note(result, quiet, DupesOptOutScope::Audit);
+    print_min_occurrences_note(result, quiet, DupesOptOutScope::Config);
 }
 
 /// Emit a stderr note when `minOccurrences` hid clone groups. Human-format
@@ -1050,23 +1002,12 @@ fn print_near_candidates_skipped_note(result: &DupesResult, quiet: bool) {
 
 /// Which spelling of the duplication opt-outs the printing mode honors.
 ///
-/// The three modes take three different answers, and one shared renderer prints
-/// the notes, so the mode has to carry its labels in. `--no-ignore-imports` and
-/// `--min-occurrences` are declared on the `dupes` subcommand without `global`,
-/// so bare `fallow` and `fallow audit` answer both with "unexpected argument"
-/// and need the `--dupes-` prefixed spellings. Bare `fallow` honors those
-/// prefixed flags; `fallow audit` parses them and then builds its
-/// `DupesOptions` from `DuplicatesConfig` alone, so only the config keys change
-/// what audit reports.
+/// The settings available for the duplication note in each command.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum DupesOptOutScope {
     /// `fallow dupes`, where the opt-outs are subcommand-scoped flags.
     Subcommand,
-    /// Bare `fallow`, where they are `--dupes-` prefixed globals.
-    Combined,
-    /// `fallow audit`, where the globals parse but only config moves the
-    /// outcome.
-    Audit,
+    Config,
 }
 
 impl DupesOptOutScope {
@@ -1074,8 +1015,7 @@ impl DupesOptOutScope {
     const fn ignore_imports_opt_out(self) -> &'static str {
         match self {
             Self::Subcommand => "--no-ignore-imports",
-            Self::Combined => "--dupes-no-ignore-imports",
-            Self::Audit => "duplicates.ignoreImports: false",
+            Self::Config => "duplicates.ignoreImports: false",
         }
     }
 
@@ -1083,8 +1023,7 @@ impl DupesOptOutScope {
     const fn min_occurrences_control(self) -> &'static str {
         match self {
             Self::Subcommand => "--min-occurrences",
-            Self::Combined => "--dupes-min-occurrences",
-            Self::Audit => "duplicates.minOccurrences",
+            Self::Config => "duplicates.minOccurrences",
         }
     }
 }
@@ -1315,13 +1254,7 @@ mod tests {
             ]
         );
         assert_eq!(
-            min_occurrences_note_lines(3, 2, DupesOptOutScope::Combined)[1],
-            "  (lower --dupes-min-occurrences from 2 to see them)"
-        );
-        // Audit rebuilds its `DupesOptions` from `DuplicatesConfig`, so both
-        // flag spellings are inert there and the note has to name the key.
-        assert_eq!(
-            min_occurrences_note_lines(3, 2, DupesOptOutScope::Audit)[1],
+            min_occurrences_note_lines(3, 2, DupesOptOutScope::Config)[1],
             "  (lower duplicates.minOccurrences from 2 to see them)"
         );
         assert_eq!(
@@ -1387,37 +1320,15 @@ mod tests {
             ]
         );
         assert_eq!(
-            ignore_imports_note_lines(DupesOptOutScope::Combined),
-            vec![
-                "note: module wiring excluded from clones".to_string(),
-                "  (--dupes-no-ignore-imports to include it)".to_string(),
-            ]
-        );
-        assert_eq!(
-            ignore_imports_note_lines(DupesOptOutScope::Audit),
+            ignore_imports_note_lines(DupesOptOutScope::Config),
             vec![
                 "note: module wiring excluded from clones".to_string(),
                 "  (duplicates.ignoreImports: false to include it)".to_string(),
             ]
         );
 
-        // Combined mode's spelling is the subcommand flag under a `--dupes-`
-        // prefix: clap declares the subcommand one without `global`, so bare
-        // `fallow` answers it with "unexpected argument". Audit deliberately
-        // breaks that pattern, because the prefixed flag parses there and then
-        // changes nothing; `crates/cli/tests/dupes_tests.rs` pins both against
-        // the built binary.
-        assert_eq!(
-            DupesOptOutScope::Combined.ignore_imports_opt_out(),
-            format!(
-                "--dupes-{}",
-                DupesOptOutScope::Subcommand
-                    .ignore_imports_opt_out()
-                    .trim_start_matches("--")
-            )
-        );
         assert!(
-            !DupesOptOutScope::Audit
+            !DupesOptOutScope::Config
                 .ignore_imports_opt_out()
                 .starts_with('-'),
             "audit's opt-out is a config key, not a flag"

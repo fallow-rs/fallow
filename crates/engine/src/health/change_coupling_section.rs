@@ -49,7 +49,7 @@ pub(super) fn compute_change_coupling(
         .retain(|pair| scope.contains(&pair.path_a, &pair.path_b));
 
     let report = ChangeCouplingReport {
-        since: churn_fetch.history.display.clone(),
+        since: churn_fetch.since.display.clone(),
         commits_analyzed: analysis.commits_analyzed,
         commits_skipped: analysis.commits_skipped,
         total_pairs: analysis.hidden_pairs.len(),

@@ -1,4 +1,4 @@
-//! `fallow audit --brief` (alias `fallow review`): a deterministic rendering
+//! `fallow audit --brief`: a deterministic rendering
 //! mode layered over the existing audit analysis.
 //!
 //! The brief answers "where do I look?" rather than "will CI block this?". It
@@ -1595,7 +1595,7 @@ fn effort_label(effort: ReviewEffort) -> &'static str {
 
 /// Print the brief and return an exit code that is ALWAYS `SUCCESS`.
 ///
-/// This is the exit-0 seam: `fallow review` (and `fallow audit --brief`) never
+/// This is the exit-0 seam: `fallow audit --brief` never
 /// gate on the audit verdict. The verdict is still carried in the JSON output
 /// informationally. Format dispatch mirrors `print_audit_result`, but every arm
 /// forces success: JSON renders the brief envelope; human / compact / markdown

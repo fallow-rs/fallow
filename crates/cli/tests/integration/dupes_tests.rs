@@ -5,7 +5,6 @@
 )]
 
 #[cfg(unix)]
-use crate::common::run_fallow_raw;
 use crate::common::{
     CommandOutput, canonical_report_without_gate_outcomes, fallow_bin, fixture_path, git,
     parse_analysis, redact_all, run_fallow, run_fallow_combined, run_fallow_in_root,
@@ -1437,9 +1436,17 @@ fn dupes_standalone_exits_zero_when_duplication_below_threshold() {
 #[test]
 fn dupes_threshold_verdict_matches_between_standalone_and_combined() {
     let standalone = run_fallow("dupes", "duplicate-code", &["--threshold", "1", "--quiet"]);
+    let config = tempfile::NamedTempFile::with_suffix(".json").unwrap();
+    std::fs::write(config.path(), r#"{"duplicates":{"threshold":1}}"#).unwrap();
     let combined = run_fallow_combined(
         "duplicate-code",
-        &["--dupes-threshold", "1", "--quiet", "--skip", "health"],
+        &[
+            "--config",
+            config.path().to_str().unwrap(),
+            "--quiet",
+            "--skip",
+            "health",
+        ],
     );
     assert_eq!(
         standalone.code, 1,
@@ -1500,15 +1507,7 @@ fn the_grouped_dupes_envelope_carries_baseline_staleness() {
 
 // --- scoped note routing ---------------------------------------------------
 //
-// The two scoped notes render from one shared printer, so each mode has to
-// carry in the control it honors. `--no-ignore-imports` and
-// `--min-occurrences` are declared on the `dupes` subcommand without `global`,
-// so bare `fallow` and `fallow audit` answer both with "unexpected argument";
-// bare `fallow` honors the `--dupes-` prefixed spellings; `fallow audit`
-// parses those and then rebuilds its `DupesOptions` from `DuplicatesConfig`,
-// so only the config keys move what audit reports. These tests run the built
-// binary because that relationship lives in clap and in audit's options
-// builder, not in the note renderer the unit tests reach.
+// Bare runs and audits read the config. Only the dupes command accepts overrides.
 
 const WIRING_NOTE: &str = "note: module wiring excluded from clones";
 const GATE_NOTE: &str = "note: hid 1 clone group below minOccurrences";
@@ -1654,36 +1653,30 @@ fn dupes_subcommand_notes_route_to_the_subcommand_flags() {
 }
 
 #[test]
-fn combined_notes_route_to_the_dupes_prefixed_globals() {
+fn combined_notes_route_to_the_config_keys() {
     let dir = tempdir().expect("temp dir");
     write_scoped_note_fixture(dir.path(), 3, true);
 
     let noted = run_combined_in_root(dir.path(), &["--no-cache", "--skip", "health"]);
     assert!(
         noted.stderr.contains(&format!(
-            "{GATE_NOTE}\n  (lower --dupes-min-occurrences from 3 to see them)"
+            "{GATE_NOTE}\n  (lower duplicates.minOccurrences from 3 to see them)"
         )),
         "stderr: {}",
         noted.stderr
     );
     assert!(
         noted.stderr.contains(&format!(
-            "{WIRING_NOTE}\n  (--dupes-no-ignore-imports to include it)"
+            "{WIRING_NOTE}\n  (duplicates.ignoreImports: false to include it)"
         )),
         "stderr: {}",
         noted.stderr
     );
 
+    write_scoped_note_fixture(dir.path(), 2, false);
     assert_opt_outs_took_effect(&run_combined_in_root(
         dir.path(),
-        &[
-            "--no-cache",
-            "--skip",
-            "health",
-            "--dupes-no-ignore-imports",
-            "--dupes-min-occurrences",
-            "2",
-        ],
+        &["--no-cache", "--skip", "health"],
     ));
 }
 
@@ -1759,29 +1752,6 @@ fn audit_notes_route_to_the_config_keys_audit_honors() {
         )),
         "stderr: {}",
         noted.stderr
-    );
-
-    // Audit builds its `DupesOptions` from config alone, so it rejects the
-    // global flags and names the config key instead.
-    let flagged = run_fallow_in_root(
-        "audit",
-        dir.path(),
-        &[
-            "--base",
-            "HEAD",
-            "--no-cache",
-            "--dupes-no-ignore-imports",
-            "--dupes-min-occurrences",
-            "2",
-        ],
-    );
-    assert_eq!(flagged.code, 2, "stderr: {}", flagged.stderr);
-    assert!(
-        flagged.stderr.contains(
-            "`fallow audit` does not read `--dupes-min-occurrences`. Set `duplicates.minOccurrences` in the config"
-        ),
-        "audit rejects the `--dupes-` globals and names the config key. stderr: {}",
-        flagged.stderr
     );
 
     write_scoped_note_fixture(dir.path(), 2, false);
@@ -1945,24 +1915,16 @@ fn dupes_marks_symlinked_instances_and_ignore_symlinks_omits_them() {
         "symlinked files leave the corpus statistics"
     );
 
-    let root = dir.path().to_str().unwrap();
-    let combined = parse_analysis(&run_fallow_raw(&[
-        "--root",
-        root,
-        "--only",
-        "dupes",
-        "--format",
-        "json",
-        "--quiet",
-        "--dupes-ignore-symlinks",
-    ]));
-    assert_eq!(clone_group_files(&combined["dupes"]), vec![real.clone()]);
-
     std::fs::write(
         dir.path().join(".fallowrc.json"),
         r#"{"duplicates":{"ignoreSymlinks":true}}"#,
     )
     .unwrap();
+    let combined = parse_analysis(&run_combined_in_root(
+        dir.path(),
+        &["--only", "dupes", "--format", "json", "--quiet"],
+    ));
+    assert_eq!(clone_group_files(&combined["dupes"]), vec![real.clone()]);
     let from_config = parse_analysis(&run_fallow_in_root("dupes", dir.path(), &json_args));
     assert_eq!(clone_group_files(&from_config), vec![real.clone()]);
 

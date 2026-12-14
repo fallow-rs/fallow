@@ -554,6 +554,11 @@ fn validate_trace_clone_target(target: &TraceCloneTarget) -> ProgrammaticResult<
         }
         TraceCloneTarget::Fingerprint(fingerprint) => {
             validate_non_empty("fingerprint", fingerprint)?;
+            fallow_config::reject_legacy_clone_handle(fingerprint).map_err(|message| {
+                ProgrammaticError::new(message, 2)
+                    .with_code("FALLOW_INVALID_TRACE_OPTIONS")
+                    .with_context("trace_clone.fingerprint")
+            })?;
         }
     }
     Ok(())

@@ -24,7 +24,7 @@ fn check_with(extra: &str) -> (i32, String) {
         ".fallowrc.json",
         &format!(r#"{{ "entry": ["src/main.ts"], {extra} }}"#),
     );
-    let output = run_fallow_in_root("check", root, &["--quiet"]);
+    let output = run_fallow_in_root("dead-code", root, &["--quiet"]);
     (output.code, output.stderr)
 }
 
@@ -121,7 +121,7 @@ fn embedded_regression_counts_require_migration() {
     let (code, stderr) =
         check_with(r#""regression": { "baseline": { "totalIssues": 0, "aNewCount": 0 } }"#);
     assert_eq!(code, 2, "{stderr}");
-    assert!(stderr.contains("fallow migrate"), "{stderr}");
+    assert!(stderr.contains("--regression-baseline"), "{stderr}");
 }
 
 /// Run `check` in a project with the config file `name` set to `body`, and
@@ -132,7 +132,7 @@ fn check_with_file(name: &str, body: &str) -> (i32, String) {
     write(root, "package.json", r#"{ "name": "unknown-keys" }"#);
     write(root, "src/main.ts", "export const a = 1;\n");
     write(root, name, body);
-    let output = run_fallow_in_root("check", root, &["--quiet"]);
+    let output = run_fallow_in_root("dead-code", root, &["--quiet"]);
     (output.code, output.stderr)
 }
 
@@ -179,7 +179,7 @@ fn an_unknown_key_in_an_extended_config_names_that_file() {
         ".fallowrc.json",
         r#"{ "extends": ["./config/base.json"], "entry": ["src/main.ts"] }"#,
     );
-    let output = run_fallow_in_root("check", root, &["--quiet"]);
+    let output = run_fallow_in_root("dead-code", root, &["--quiet"]);
     assert_eq!(output.code, 2, "{}", output.stderr);
     assert!(
         output.stderr.contains("unknown field `minToken`"),

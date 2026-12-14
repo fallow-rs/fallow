@@ -5,7 +5,7 @@
 )]
 
 //! End-to-end integration test for the runtime-weighted focus map on
-//! `fallow review` (the alias of `fallow audit --brief`).
+//! `fallow audit --brief`.
 //!
 //! Drives the full CLI -> sidecar pipeline with a signed stub sidecar that
 //! reports a hot path (`src/sink.ts::render`, 250 invocations), against a temp
@@ -104,7 +104,7 @@ mod gated {
         tmp
     }
 
-    /// Run `fallow review --format json` against `repo`. With `runtime`, attaches
+    /// Run `fallow audit --brief --format json` against `repo`. With `runtime`, attaches
     /// the signed stub + a runtime-coverage license + the `security-hot` stub mode
     /// so the sidecar reports a hot path. `home` isolates license/cache state.
     fn run_review(repo: &Path, home: &Path, stub: &Path, runtime: bool) -> CommandOutput {
@@ -120,7 +120,8 @@ mod gated {
         cmd.env_remove("FALLOW_QUIET");
         cmd.env("HOME", home).env("USERPROFILE", home);
         cmd.args([
-            "review",
+            "audit",
+            "--brief",
             "--root",
             &repo.to_string_lossy(),
             "--base",

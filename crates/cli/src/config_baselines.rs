@@ -96,13 +96,13 @@ impl crate::DispatchContext<'_> {
                 BaselineRequest {
                     kind: BaselineKind::Health,
                     flag_name: "--health-baseline",
-                    flag: cli.health_baseline.as_deref(),
+                    flag: None,
                     skip_config: !analyses.run_health,
                 },
                 BaselineRequest {
                     kind: BaselineKind::Dupes,
                     flag_name: "--dupes-baseline",
-                    flag: cli.dupes_baseline.as_deref(),
+                    flag: None,
                     skip_config: !analyses.run_dupes,
                 },
             ],

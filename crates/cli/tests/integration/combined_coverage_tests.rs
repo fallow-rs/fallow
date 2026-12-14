@@ -97,43 +97,6 @@ fn combined_health_args(root: &Path) -> Vec<&str> {
 }
 
 #[test]
-fn combined_cli_coverage_and_root_feed_health_crap_scoring() {
-    let dir = create_branchy_project("combined-cli-coverage");
-    write_config(
-        dir.path(),
-        r#"{"rules":{"complexity-crap":"error"},"health":{"maxCrap":10}}"#,
-    );
-
-    let without_coverage = run_fallow_raw(&combined_health_args(dir.path()));
-    assert_eq!(
-        without_coverage.code, 1,
-        "the static estimate exceeds the CRAP threshold: {}",
-        without_coverage.stderr
-    );
-    let json = parse_json(&without_coverage);
-    assert_eq!(combined_health_model(&json), Some("static_estimated"));
-
-    let coverage_path = dir.path().join("artifacts/coverage-final.json");
-    write_branchy_istanbul_coverage(&coverage_path, "/ci/workspace/src/index.ts");
-
-    let mut args = combined_health_args(dir.path());
-    args.extend([
-        "--coverage",
-        coverage_path.to_str().unwrap(),
-        "--coverage-root",
-        "/ci/workspace",
-    ]);
-    let with_coverage = run_fallow_raw(&args);
-    assert_eq!(
-        with_coverage.code, 0,
-        "Istanbul coverage should lower CRAP below the combined health threshold. stderr: {}",
-        with_coverage.stderr
-    );
-    let json = parse_json(&with_coverage);
-    assert_eq!(combined_health_model(&json), Some("istanbul"));
-}
-
-#[test]
 fn combined_config_coverage_fallback_feeds_health_crap_scoring() {
     let dir = create_branchy_project("combined-config-coverage");
     let coverage_path = dir.path().join("artifacts/coverage-final.json");
@@ -158,23 +121,6 @@ fn mixed_precedence_resolves_coverage_and_root_independently() {
     let dir = create_branchy_project("combined-coverage-precedence");
     let coverage_path = dir.path().join("artifacts/coverage-final.json");
     write_branchy_istanbul_coverage(&coverage_path, "/ci/workspace/src/index.ts");
-    write_config(
-        dir.path(),
-        r#"{"health":{"maxCrap":10,"coverageRoot":"/wrong/root"}}"#,
-    );
-
-    let mut args = combined_health_args(dir.path());
-    args.extend(["--coverage", coverage_path.to_str().unwrap()]);
-    let cli_coverage_env_root =
-        run_fallow_raw_with_env(&args, &[("FALLOW_COVERAGE_ROOT", "/ci/workspace")]);
-    assert_eq!(
-        cli_coverage_env_root.code, 0,
-        "env coverage root should pair with CLI coverage. stderr: {}",
-        cli_coverage_env_root.stderr
-    );
-    let json = parse_json(&cli_coverage_env_root);
-    assert_eq!(combined_health_model(&json), Some("istanbul"));
-
     let env_coverage_config_root = {
         write_config(
             dir.path(),
@@ -191,26 +137,6 @@ fn mixed_precedence_resolves_coverage_and_root_independently() {
         env_coverage_config_root.stderr
     );
     let json = parse_json(&env_coverage_config_root);
-    assert_eq!(combined_health_model(&json), Some("istanbul"));
-
-    write_config(
-        dir.path(),
-        r#"{"health":{"maxCrap":10,"coverageRoot":"/wrong/root"}}"#,
-    );
-    let mut args = combined_health_args(dir.path());
-    args.extend([
-        "--coverage",
-        coverage_path.to_str().unwrap(),
-        "--coverage-root",
-        "/ci/workspace",
-    ]);
-    let cli_root_overrides_config = run_fallow_raw(&args);
-    assert_eq!(
-        cli_root_overrides_config.code, 0,
-        "CLI coverage root should override config coverage root. stderr: {}",
-        cli_root_overrides_config.stderr
-    );
-    let json = parse_json(&cli_root_overrides_config);
     assert_eq!(combined_health_model(&json), Some("istanbul"));
 }
 
@@ -271,7 +197,7 @@ fn health_excluded_bare_runs_ignore_a_relative_config_coverage_root() {
     );
     let root = dir.path().to_str().unwrap();
 
-    for exclusion in [["--only", "check"], ["--skip", "health"]] {
+    for exclusion in [["--only", "dead-code"], ["--skip", "health"]] {
         let output = run_fallow_raw(&[
             "--root",
             root,
@@ -321,7 +247,7 @@ fn bare_coverage_flags_before_subcommand_are_rejected() {
     assert_eq!(json["error"], serde_json::json!(true));
     let message = json["message"].as_str().expect("message should be present");
     assert!(
-        message.contains("bare combined-mode flags"),
+        message.contains("fallow health --coverage"),
         "unexpected error message: {message}"
     );
 }

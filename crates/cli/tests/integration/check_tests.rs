@@ -12,7 +12,8 @@ use crate::common::{
 
 #[test]
 fn check_with_issues_exits_1() {
-    let output = run_fallow("check", "basic-project", &["--format", "json", "--quiet"]);
+    let args = ["--format", "json", "--quiet"];
+    let output = run_fallow("dead-code", "basic-project", &args);
     assert_eq!(
         output.code, 1,
         "check should exit 1 when error-severity issues found"
@@ -31,7 +32,7 @@ fn check_with_issues_exits_1() {
 #[test]
 fn check_warn_severity_exits_0_without_fail_flag() {
     let output = run_fallow(
-        "check",
+        "dead-code",
         "config-file-project",
         &["--unused-files", "--format", "json", "--quiet"],
     );
@@ -49,7 +50,7 @@ fn check_warn_severity_exits_0_without_fail_flag() {
 #[test]
 fn check_warn_severity_exits_1_with_fail_on_issues() {
     let output = run_fallow(
-        "check",
+        "dead-code",
         "config-file-project",
         &[
             "--unused-files",
@@ -1821,7 +1822,7 @@ export const run = (): void => {};
     .expect("write entry module");
 
     let output = run_fallow_in_root(
-        "check",
+        "dead-code",
         root,
         &["--format", "sarif", "--quiet", "--no-cache"],
     );
@@ -1857,7 +1858,7 @@ export const run = (): void => {};
 #[test]
 fn check_gitlab_codequality_alias_is_array() {
     let output = run_fallow(
-        "check",
+        "dead-code",
         "basic-project",
         &["--format", "gitlab-codequality", "--quiet"],
     );
@@ -1876,7 +1877,7 @@ fn check_gitlab_codequality_alias_is_array() {
 #[test]
 fn check_json_error_format() {
     let output = run_fallow_raw(&[
-        "check",
+        "dead-code",
         "--root",
         "/nonexistent/path/xyz",
         "--format",
@@ -1897,19 +1898,15 @@ fn check_json_error_format() {
 }
 
 #[test]
-fn check_human_output_unused_files_only() {
-    let output = run_fallow("check", "basic-project", &["--unused-files", "--quiet"]);
+fn dead_code_human_output_for_individual_filters() {
     let root = fixture_path("basic-project");
-    let redacted = redact_all(&output.stdout, &root);
-    insta::assert_snapshot!("check_human_unused_files_only", redacted);
-}
-
-#[test]
-fn check_human_output_unused_exports_only() {
-    let output = run_fallow("check", "basic-project", &["--unused-exports", "--quiet"]);
-    let root = fixture_path("basic-project");
-    let redacted = redact_all(&output.stdout, &root);
-    insta::assert_snapshot!("check_human_unused_exports_only", redacted);
+    for (flag, name) in [
+        ("--unused-files", "check_human_unused_files_only"),
+        ("--unused-exports", "check_human_unused_exports_only"),
+    ] {
+        let output = run_fallow("dead-code", "basic-project", &[flag, "--quiet"]);
+        insta::assert_snapshot!(name, redact_all(&output.stdout, &root));
+    }
 }
 
 fn combined_check_unused_export_names(json: &serde_json::Value) -> Vec<String> {
@@ -2656,13 +2653,13 @@ fn combined_json_root_carries_analysis_stage_workspace_diagnostics() {
 }
 
 /// Issue #2366: the carrier is unconditional, so a combined run that drops the
-/// `check` section still reports what its analyses recorded. `--skip check,architecture`
+/// `check` section still reports what its analyses recorded. `--skip dead-code,architecture`
 /// and `--only health` both still run a dead-code analyze pass, which is what
 /// records the analysis-stage kinds and warns on stderr.
 #[test]
 fn combined_json_carries_workspace_diagnostics_without_a_check_section() {
     for section_flags in [
-        ["--skip", "check,architecture"].as_slice(),
+        ["--skip", "dead-code,architecture"].as_slice(),
         ["--only", "health"].as_slice(),
     ] {
         let mut args = vec!["--format", "json", "--quiet", "--no-cache"];
@@ -3226,7 +3223,7 @@ fn analysis_envelopes_agree_with_the_workspace_listing_on_undeclared_workspaces(
         "the combined root reports what the workspace listing reports",
     );
 
-    for command in ["dead-code", "check", "health", "dupes"] {
+    for command in ["dead-code", "health", "dupes"] {
         let output = parse_json(&run_fallow_raw(&[
             command,
             "--root",

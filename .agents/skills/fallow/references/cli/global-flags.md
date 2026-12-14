@@ -9,7 +9,7 @@ Available on all commands:
 | `-r, --root` | `string` | - | Project root directory |
 | `-c, --config` | `string` | - | Path to a config file (`.fallowrc.json`, `.fallowrc.jsonc`, `fallow.toml`, or `.fallow.toml`) |
 | `--allow-remote-extends` | `bool` | `false` | Allow trusted config files to extend HTTPS URLs |
-| `-f, --format` | `human\|json\|sarif\|compact\|markdown\|codeclimate\|pr-comment-github\|pr-comment-gitlab\|review-github\|review-gitlab\|badge\|github-annotations\|github-summary` | `human` | Output format (alias: `--output`) |
+| `-f, --format` | `human\|json\|sarif\|compact\|markdown\|codeclimate\|pr-comment-github\|pr-comment-gitlab\|review-github\|review-gitlab\|badge\|github-annotations\|github-summary` | `human` | Output format |
 | `--pretty` | `bool` | `false` | Indent JSON output for readability. Requires JSON output |
 | `--lean` | `bool` | `false` | Compact JSON output for dead-code, health, and combined reports by omitting empty arrays and zero summary counts, grouping workspace diagnostics, capping health tables, and moving repeated action text to `_meta.actions`. Exits with code 2 on unsupported commands or non-JSON output. Run without `--lean` for the full diagnostic list and uncapped tables. |
 | `--full-tables` | `bool` | `false` | With `--lean`, keep all rows in health tables (`hotspots`, `file_scores`, `large_functions`) |
@@ -18,9 +18,8 @@ Available on all commands:
 | `--no-package-baselines` | `bool` | `false` | Ignore per-package refs in `workspaces.changedSince` for this run. Analyzes every workspace in full scope, such as when saving or gating a whole-project baseline. Global `--changed-since`, `--workspace`, and `--diff-file` scopes still apply. |
 | `--diff-file` | `string` | - | Unified diff file for line-level scoping. Pass `-` to read from stdin. Project-level findings still appear. If both `--diff-file` and `--changed-since` are set, the diff controls finding scope while `--changed-since` controls file discovery |
 | `--diff-stdin` | `bool` | `false` | Read a unified diff from stdin. Equivalent to `--diff-file -` |
-| `--churn-file` | `string` | - | Import change history from a `fallow-churn/v1` JSON file instead of `git log`. Enables hotspots, ownership, and refactoring targets in projects without Git (such as Arc, Mercurial, or Perforce), resolved relative to `--root`. Affects `health --hotspots`, `--ownership`, and `--targets` only; `audit`, `impact`, and `--changed-since` still require Git |
 | `--max-file-size` | `string` | - | Skip source files larger than this size in megabytes (default: 5). Pass `0` for no limit. Prevents out-of-memory errors from multi-megabyte generated or vendored files. Declaration files (`.d.ts`) are always analyzed. Skipped files are reported and excluded from analysis. Also settable via `FALLOW_MAX_FILE_SIZE`. |
-| `--baseline` | `string` | - | Compare findings against a saved baseline file. Supported by bare `fallow`, `dead-code`, `architecture`, `dupes`, and `health`; other subcommands reject it. In bare combined mode, this applies to dead-code findings only; use `--health-baseline` and `--dupes-baseline` for the other analyses |
+| `--baseline` | `string` | - | Compare findings against a saved baseline file. Supported by bare `fallow`, `dead-code`, `architecture`, `dupes`, and `health`; other subcommands reject it. In bare combined mode, this applies to dead-code findings only. Set `baselines.health` and `baselines.dupes` for the other analyses |
 | `--baseline-mode` | `identity` | - | Match health findings by file, function name and category |
 | `--parent-run` | `string` | - | Correlate this run with a previous opt-in telemetry run. Used only for opt-in telemetry follow-up measurement. Not treated as a path, repository, package, or user identifier. |
 | `--save-baseline` | `string` | - | Save the current findings as a baseline file. Supported by bare `fallow`, `dead-code`, `architecture`, `dupes`, and `health`; other subcommands reject it. In bare combined mode, this saves the dead-code baseline only; save the others with `fallow health --save-baseline health-baseline.json` and `fallow dupes --save-baseline dupes-baseline.json`. The path must resolve inside the project root, its Git work tree, the CI workspace, or a temp directory |
@@ -52,28 +51,8 @@ Available on all commands:
 | `--tolerance` | `string` | `0` | Allowed finding count increase before flagging a regression (default: 0). With `list --entry-weight`, sets the allowed growth in eager source bytes per entry point as a byte count (for example `1024`) or percentage (for example `5%`). |
 | `--regression-baseline` | `string` | - | Path to the regression baseline file |
 | `--save-regression-baseline` | `string` | - | Save the current finding counts in the specified regression baseline file |
-| `--only` | `dead-code\|dupes\|health\|architecture` | - | Run only the specified analyses in bare combined mode (comma-separated). Values: `dead-code` (alias `check`), `dupes`, `health`, `architecture`. Use `--only architecture` for cycles, boundaries and policy rules. |
-| `--skip` | `dead-code\|dupes\|health\|architecture` | - | Skip the specified analyses in bare combined mode (comma-separated). Values: `dead-code` (alias `check`), `dupes`, `health`, `architecture`. Use `--skip architecture` to omit cycles, boundaries and policy rules. |
-| `--dupes-mode` | `exact\|structural\|loose` | - | Override duplication detection mode in combined mode |
-| `--dupes-near` | `bool` | `false` | Enable function-scoped near-miss clone detection in combined mode |
-| `--dupes-threshold` | `string` | - | Override duplication threshold percentage in combined mode |
-| `--dupes-min-tokens` | `string` | - | Override the minimum token count for a clone group in combined mode |
-| `--dupes-min-lines` | `string` | - | Override the minimum line count for a clone group in combined mode |
-| `--dupes-min-occurrences` | `string` | - | Override the minimum number of instances for a clone group in combined mode (must be >= 2) |
-| `--dupes-skip-local` | `bool` | `false` | Report only the clone groups with instances in two or more directories in combined mode |
-| `--dupes-cross-language` | `bool` | `false` | Enable cross-language duplicate detection in combined mode |
-| `--dupes-ignore-imports` | `bool` | `false` | Exclude imports, re-exports and top-level static `require` bindings from duplicate detection in combined mode (default). Pass `--dupes-no-ignore-imports` to include them |
-| `--dupes-no-ignore-imports` | `bool` | `false` | Include imports, re-exports and top-level static `require` bindings in duplicate detection in combined mode, overriding the default exclusion |
-| `--dupes-ignore-symlinks` | `bool` | `false` | Exclude symlinked clone instances in combined mode |
-| `--dupes-no-ignore-symlinks` | `bool` | `false` | Include symlinked clone instances in combined mode, overriding `duplicates.ignoreSymlinks: true` in the config file |
-| `--score` | `bool` | `false` | Compute the health score in combined mode |
-| `--trend` | `bool` | `false` | Compare current health metrics against the most recent saved snapshot. Implies `--score`. Snapshots are in `.fallow/snapshots/`. Without a snapshot, fallow prints a note to stderr and the run continues. |
-| `--trend-from` | `string` | - | Compare current health metrics against a specific snapshot file in combined mode. Implies `--trend` and `--score` |
-| `--save-snapshot` | `string` | - | Save a health snapshot for trend tracking in combined mode. Omit `PATH` to write under `.fallow/snapshots/`, or pass a path inside the project root, its Git work tree, the CI workspace, or a temp directory |
-| `--coverage` | `string` | - | Path to Istanbul or raw V8 coverage data for measured CRAP scores in combined mode. Also settable via `FALLOW_COVERAGE` or `health.coverage` |
-| `--coverage-root` | `string` | - | Absolute path prefix to strip from coverage file paths in combined mode. Also settable via `FALLOW_COVERAGE_ROOT` or `health.coverageRoot` |
-| `--dupes-baseline` | `string` | - | Compare clone groups against a saved baseline in combined mode (created by `fallow dupes --save-baseline`) |
-| `--health-baseline` | `string` | - | Compare health findings against a saved baseline in combined mode (created by `fallow health --save-baseline`) |
+| `--only` | `dead-code\|dupes\|health\|architecture` | - | Run only the specified analyses in bare combined mode (comma-separated). Values: `dead-code`, `dupes`, `health`, `architecture`. Use `--only architecture` for cycles, boundaries and policy rules. |
+| `--skip` | `dead-code\|dupes\|health\|architecture` | - | Skip the specified analyses in bare combined mode (comma-separated). Values: `dead-code`, `dupes`, `health`, `architecture`. Use `--skip architecture` to omit cycles, boundaries and policy rules. |
 | `--include-entry-exports` | `bool` | `false` | Report unused exports in entry points instead of marking them as used |
 | `--show-cascade` | `bool` | `false` | Include unused exports, types, class members, enum members, and namespace escapes inside unused files. Hidden by default (since deleting the file removes them) and counted in `cascade_hidden` |
 | `--type-aware` | `bool` | `false` | Enable opt-in TypeScript type-aware analysis for project-wide symbol resolution. Does not emit compiler diagnostics or typed lint findings |
@@ -99,26 +78,13 @@ guarded edits.
 <!-- generated:flags:fallow-combined:start -->
 | Flag | Type | Default | Description |
 |---|---|---|---|
-| `--only` | `dead-code\|dupes\|health\|architecture` | - | Run only the specified analyses in bare combined mode (comma-separated). Values: `dead-code` (alias `check`), `dupes`, `health`, `architecture`. Use `--only architecture` for cycles, boundaries and policy rules. |
-| `--skip` | `dead-code\|dupes\|health\|architecture` | - | Skip the specified analyses in bare combined mode (comma-separated). Values: `dead-code` (alias `check`), `dupes`, `health`, `architecture`. Use `--skip architecture` to omit cycles, boundaries and policy rules. |
+| `--only` | `dead-code\|dupes\|health\|architecture` | - | Run only the specified analyses in bare combined mode (comma-separated). Values: `dead-code`, `dupes`, `health`, `architecture`. Use `--only architecture` for cycles, boundaries and policy rules. |
+| `--skip` | `dead-code\|dupes\|health\|architecture` | - | Skip the specified analyses in bare combined mode (comma-separated). Values: `dead-code`, `dupes`, `health`, `architecture`. Use `--skip architecture` to omit cycles, boundaries and policy rules. |
 | `--production` | `bool` | `false` | Enable production mode: exclude test, story, and dev files, keep only start and build scripts, and report type-only dependencies |
 | `--no-production` | `bool` | `false` | Disable production mode for every analysis, overriding `production: true` in the config file and `FALLOW_PRODUCTION`. Conflicts with `--production` |
 | `--production-dead-code` | `bool` | `false` | Run dead-code analysis in production mode during a bare combined run. `FALLOW_PRODUCTION_DEAD_CODE` sets the same mode and takes precedence over `FALLOW_PRODUCTION`. |
 | `--production-health` | `bool` | `false` | Run health analysis in production mode during a bare combined run. `FALLOW_PRODUCTION_HEALTH` sets the same mode and takes precedence over `FALLOW_PRODUCTION`. |
 | `--production-dupes` | `bool` | `false` | Run duplication analysis in production mode during a bare combined run. `FALLOW_PRODUCTION_DUPES` sets the same mode and takes precedence over `FALLOW_PRODUCTION`. |
-| `--dupes-mode` | `exact\|structural\|loose` | - | Override duplication detection mode in combined mode |
-| `--dupes-threshold` | `string` | - | Override duplication threshold percentage in combined mode |
-| `--dupes-min-tokens` | `string` | - | Override the minimum token count for a clone group in combined mode |
-| `--dupes-min-lines` | `string` | - | Override the minimum line count for a clone group in combined mode |
-| `--dupes-min-occurrences` | `string` | - | Override the minimum number of instances for a clone group in combined mode (must be >= 2) |
-| `--dupes-skip-local` | `bool` | `false` | Report only the clone groups with instances in two or more directories in combined mode |
-| `--dupes-cross-language` | `bool` | `false` | Enable cross-language duplicate detection in combined mode |
-| `--dupes-ignore-imports` | `bool` | `false` | Exclude imports, re-exports and top-level static `require` bindings from duplicate detection in combined mode (default). Pass `--dupes-no-ignore-imports` to include them |
-| `--score` | `bool` | `false` | Compute the health score in combined mode |
-| `--trend` | `bool` | `false` | Compare current health metrics against the most recent saved snapshot. Implies `--score`. Snapshots are in `.fallow/snapshots/`. Without a snapshot, fallow prints a note to stderr and the run continues. |
-| `--save-snapshot` | `string` | - | Save a health snapshot for trend tracking in combined mode. Omit `PATH` to write under `.fallow/snapshots/`, or pass a path inside the project root, its Git work tree, the CI workspace, or a temp directory |
-| `--coverage` | `string` | - | Path to Istanbul or raw V8 coverage data for measured CRAP scores in combined mode. Also settable via `FALLOW_COVERAGE` or `health.coverage` |
-| `--coverage-root` | `string` | - | Absolute path prefix to strip from coverage file paths in combined mode. Also settable via `FALLOW_COVERAGE_ROOT` or `health.coverageRoot` |
 
 These are global flags with behavior specific to bare `fallow` combined mode.
 <!-- generated:flags:fallow-combined:end -->

@@ -17,7 +17,6 @@ fn init_opts(root: &Path, agents: bool) -> InitOptions<'_> {
         use_toml: false,
         agents,
         hooks: false,
-        branch: None,
         decline: false,
         quiet: true,
     }
@@ -26,7 +25,6 @@ fn init_opts(root: &Path, agents: bool) -> InitOptions<'_> {
 fn hooks_install(root: &Path, force: bool) -> ExitCode {
     run_git_hooks_install(&GitHooksInstallOptions {
         root,
-        branch: Some("main"),
         dry_run: false,
         force,
         prune_baselines: false,

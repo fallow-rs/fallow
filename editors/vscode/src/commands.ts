@@ -763,7 +763,11 @@ export const runAnalysis = async (
       outputChannel,
     );
 
-    const { args: analysisArgs, skipped } = buildAnalysisArgs({
+    const {
+      args: analysisArgs,
+      skipped,
+      needsDuplicationConfig,
+    } = buildAnalysisArgs({
       production: getProductionOverride(),
       changedSince: getChangedSince(),
       packageBaselines: getPackageBaselines(),
@@ -793,6 +797,11 @@ export const runAnalysis = async (
     }
 
     noteSkippedCapabilities(skipped, cliBinary, outputChannel);
+    if (needsDuplicationConfig) {
+      showBinarySkewToastOnce(
+        "Fallow v4 uses the duplicates section of your project config for combined analysis. Move your duplication settings there to apply them in the sidebar.",
+      );
+    }
 
     const output = await execFallowTolerant(analysisArgs, root, cliBinary, outputChannel, {
       env: buildAnalysisProcessEnv(process.env, getTypeAwareTimeoutSeconds()),

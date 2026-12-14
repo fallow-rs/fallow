@@ -7,30 +7,32 @@ use issue_filters::{check_issue_filters_core, check_issue_filters_framework};
 mod coverage_upload;
 use coverage_upload::path_from_env;
 
-use std::io::IsTerminal as _;
+#[path = "dispatch_cache.rs"]
+mod cache;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use crate::check::{CheckOptions, IssueFilters, TraceOptions};
 use crate::cli_agent::{AgentCli, run_agent_command};
 use crate::cli_args::{
-    AuditCacheCli, AuditGateArg, AuditWorsenedArg, BaselinesCli, CiCli, CiTemplateCli, Cli,
-    Command, CrapCoverageArg, EffortFilter, EmailModeArg, HealthSeverityCli, RulePackCli,
+    AuditGateArg, AuditWorsenedArg, BaselinesCli, CiCli, CiTemplateCli, Cli, Command,
+    CrapCoverageArg, EffortFilter, EmailModeArg, HealthSeverityCli, RulePackCli,
     SecuritySubcommand, TypeAwareRequireArg,
 };
-use crate::cli_hooks::{run_hooks_command, run_setup_hooks_command};
+use crate::cli_hooks::run_hooks_command;
 use crate::cli_impact::{ImpactCrossRepoOpts, dispatch_impact};
 use crate::cli_production::{DeadCodeRun, ProductionModes};
 use crate::dupes::{DupesOptions, DupesOverrides};
+use crate::error::emit_input_error;
 use crate::health::HealthOptions;
 use crate::list::ListOptions;
 use crate::runtime_support::AnalysisKind;
 use crate::{
-    DEFAULT_MIN_INVOCATIONS_HOT, DispatchContext, audit, audit_cache_prune, base_worktree,
-    baseline_gate, baseline_growth, baselines, check, ci_template, cli_report, combined, config,
-    dupes, explain, fix, flags, guard, health, init, json_style, list, migrate, onboarding,
-    plugin_check, regression, report, resolve_audit_baseline_path, rule_pack, security,
-    suppressions, trace_chain, trace_dependency, trace_error, trace_path, watch,
+    DEFAULT_MIN_INVOCATIONS_HOT, DispatchContext, audit, baseline_gate, baseline_growth, baselines,
+    check, ci_template, cli_report, combined, config, dupes, explain, fix, flags, guard, health,
+    init, json_style, list, migrate, onboarding, plugin_check, regression,
+    resolve_audit_baseline_path, rule_pack, security, suppressions, trace_chain, trace_dependency,
+    trace_error, trace_path, watch,
 };
 #[cfg(feature = "network")]
 use crate::{ci, cli_args::CiProviderArg};
@@ -39,7 +41,6 @@ use crate::{
     cli_args::{CoverageCli, LicenseCli},
     coverage, license,
 };
-use crate::{error::emit_input_error, exit_codes::exit_invalid_input};
 use fallow_config::PlannedAnalysis;
 use fallow_engine::resolved_run::ResolvedRun;
 
@@ -114,6 +115,7 @@ pub fn dispatch_subcommand(command: Command, dispatch: &DispatchContext<'_>) -> 
         }
         inspect @ Command::Inspect { .. } => inspect_dispatch::dispatch_inspect(dispatch, inspect),
         Command::Trace {
+            subcommand: None,
             symbol,
             dependency,
             specifier,
@@ -152,18 +154,19 @@ pub fn dispatch_subcommand(command: Command, dispatch: &DispatchContext<'_>) -> 
                 },
             )
         }
-        Command::TraceError { trace_file } => {
-            trace_error::run_trace_error(&trace_error::TraceErrorOptions {
-                root: dispatch.root,
-                output: dispatch.output,
-                json_style: dispatch.json_style,
-                quiet: dispatch.quiet,
-                resolve: &|| dispatch.resolve_run(),
-                trace_file: trace_file.as_deref(),
-            })
-        }
+        Command::Trace {
+            subcommand: Some(crate::cli_args::TraceCli::Error { trace_file }),
+            ..
+        } => trace_error::run_trace_error(&trace_error::TraceErrorOptions {
+            root: dispatch.root,
+            output: dispatch.output,
+            json_style: dispatch.json_style,
+            quiet: dispatch.quiet,
+            resolve: &|| dispatch.resolve_run(),
+            trace_file: trace_file.as_deref(),
+        }),
         fix @ Command::Fix { .. } => dispatch_fix_command(&fix, dispatch),
-        init @ Command::Init { .. } => dispatch_init_command(init, root, quiet),
+        init @ Command::Init { .. } => dispatch_init_command(&init, root, quiet),
         Command::Hooks { subcommand } => {
             run_hooks_command(root, subcommand, output, dispatch.json_style)
         }
@@ -177,10 +180,7 @@ pub fn dispatch_subcommand(command: Command, dispatch: &DispatchContext<'_>) -> 
         Command::Ci { subcommand } => {
             ci::run(map_ci_subcommand(subcommand), output, dispatch.json_style)
         }
-        Command::ConfigSchema => init::run_config_schema(dispatch.json_style),
-        Command::PluginSchema => init::run_plugin_schema(dispatch.json_style),
         Command::PluginCheck => plugin_check::run_plugin_check(dispatch),
-        Command::RulePackSchema => init::run_rule_pack_schema(dispatch.json_style),
         Command::RulePack { subcommand } => dispatch_rule_pack_command(dispatch, subcommand),
         Command::Guard { files } => dispatch_guard_command(dispatch, &files),
         Command::CiTemplate { subcommand } => dispatch_ci_template_command(subcommand),
@@ -217,7 +217,7 @@ pub fn dispatch_subcommand(command: Command, dispatch: &DispatchContext<'_>) -> 
             explain::run_explain(&issue_type.join(" "), output, dispatch.json_style)
         }
         audit @ Command::Audit { .. } => dispatch_audit_command(audit, dispatch),
-        Command::AuditCache { subcommand } => dispatch_audit_cache_command(dispatch, &subcommand),
+        Command::Cache { subcommand } => cache::run(dispatch, &subcommand),
         Command::Baselines { subcommand } => dispatch_baselines_command(dispatch, &subcommand),
         Command::DecisionSurface { max_decisions } => {
             dispatch_decision_surface(dispatch, max_decisions)
@@ -279,9 +279,6 @@ pub fn dispatch_subcommand(command: Command, dispatch: &DispatchContext<'_>) -> 
         Command::Telemetry { .. } | Command::Feedback(_) => unreachable!("handled before dispatch"),
         #[cfg(feature = "coverage")]
         Command::Coverage { subcommand } => dispatch_coverage_command(dispatch, &subcommand),
-        setup_hooks @ Command::SetupHooks { .. } => {
-            run_setup_hooks_command(&setup_hooks, dispatch.root)
-        }
     }
 }
 
@@ -755,14 +752,13 @@ fn dispatch_agent_command(dispatch: &DispatchContext<'_>, subcommand: AgentCli) 
     )
 }
 
-fn dispatch_init_command(command: Command, root: &Path, quiet: bool) -> ExitCode {
+fn dispatch_init_command(command: &Command, root: &Path, quiet: bool) -> ExitCode {
     let Command::Init {
         toml,
         agents,
         hooks,
-        branch,
         decline,
-    } = command
+    } = *command
     else {
         unreachable!("init dispatcher only handles init commands");
     };
@@ -772,7 +768,6 @@ fn dispatch_init_command(command: Command, root: &Path, quiet: bool) -> ExitCode
         use_toml: toml,
         agents,
         hooks,
-        branch: branch.as_deref(),
         decline,
         quiet,
     })
@@ -880,6 +875,7 @@ fn dispatch_health_command(command: Command, dispatch: &DispatchContext<'_>) -> 
         fail_on_stale_threshold_override,
         no_fail_on_stale_threshold_override,
         since,
+        churn_file,
         min_commits,
         save_snapshot,
         trend,
@@ -935,6 +931,7 @@ fn dispatch_health_command(command: Command, dispatch: &DispatchContext<'_>) -> 
             no_fail_on_stale_threshold_override,
         ),
         since: since.as_deref(),
+        churn_file: churn_file.as_deref(),
         min_commits,
         save_snapshot: save_snapshot.as_ref(),
         trend: trend || trend_from.is_some(),
@@ -953,84 +950,6 @@ fn dispatch_health_command(command: Command, dispatch: &DispatchContext<'_>) -> 
         scope,
     };
     dispatch_health(dispatch, &args)
-}
-
-fn dispatch_audit_cache_command(
-    dispatch: &DispatchContext<'_>,
-    subcommand: &AuditCacheCli,
-) -> ExitCode {
-    match subcommand {
-        AuditCacheCli::Remove { dry_run, yes } => {
-            if !*dry_run && !*yes && !std::io::stdin().is_terminal() {
-                return emit_input_error(
-                    "audit-cache remove requires --yes (or --force) in non-interactive environments. Use --dry-run to preview removal first, then pass --yes to confirm.",
-                    dispatch.output,
-                );
-            }
-            match base_worktree::remove_reusable_audit_caches(dispatch.root, *dry_run) {
-                Ok(report) => {
-                    let action = if *dry_run { "would remove" } else { "removed" };
-                    if matches!(dispatch.output, fallow_config::OutputFormat::Json) {
-                        let value = serde_json::json!({
-                            "kind": "audit-cache-remove",
-                            "schema_version": 1,
-                            "command": "audit-cache remove",
-                            "root": dispatch.root,
-                            "dry_run": report.dry_run,
-                            "found": report.found,
-                            "would_remove": report.found.saturating_sub(report.skipped),
-                            "removed": report.removed,
-                            "skipped": report.skipped,
-                            "complete": report.skipped == 0,
-                        });
-                        let output_code = report::emit_report_json(
-                            &value,
-                            "audit cache removal",
-                            dispatch.json_style,
-                        );
-                        if output_code != ExitCode::SUCCESS {
-                            return output_code;
-                        }
-                    } else if !dispatch.quiet {
-                        println!(
-                            "audit cache: {action} {}, skipped {} for {}",
-                            if *dry_run {
-                                report.found.saturating_sub(report.skipped)
-                            } else {
-                                report.removed
-                            },
-                            report.skipped,
-                            dispatch.root.display(),
-                        );
-                    }
-                    if report.skipped == 0 {
-                        ExitCode::SUCCESS
-                    } else {
-                        exit_invalid_input()
-                    }
-                }
-                Err(error) => emit_input_error(
-                    &format!(
-                        "failed to remove audit caches for {}: {error}",
-                        dispatch.root.display()
-                    ),
-                    dispatch.output,
-                ),
-            }
-        }
-        AuditCacheCli::Prune { dry_run, limits } => {
-            audit_cache_prune::run_audit_cache_prune(&audit_cache_prune::AuditCachePruneOptions {
-                root: dispatch.root,
-                config_path: dispatch.cli.config.as_ref(),
-                allow_remote_extends: dispatch.cli.allow_remote_extends,
-                dry_run: *dry_run,
-                limits: (*limits).into(),
-                output: dispatch.output,
-                json_style: dispatch.json_style,
-                quiet: dispatch.quiet,
-            })
-        }
-    }
 }
 
 fn dispatch_flags_command(
@@ -1693,6 +1612,7 @@ struct HealthDispatchArgs<'a> {
     fail_on_stale_baseline: bool,
     fail_on_parse_error: bool,
     since: Option<&'a str>,
+    churn_file: Option<&'a std::path::Path>,
     min_commits: Option<u32>,
     save_snapshot: Option<&'a Option<String>>,
     trend: bool,
@@ -1932,7 +1852,7 @@ fn run_health_dispatch(
             coverage_inputs: run.coverage_inputs,
             performance: cli.performance,
             runtime_coverage: run.runtime_coverage,
-            churn_file: cli.churn_file.as_deref(),
+            churn_file: args.churn_file,
             analysis_identity: fallow_types::semantic::SemanticAnalysisIdentity::default(),
             complexity_breakdown: args.complexity_breakdown,
             group_by: cli.group_by.map(Into::into),

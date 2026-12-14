@@ -173,7 +173,7 @@ fn dupes_outside_root_path_is_exit_two() {
 #[test]
 fn check_file_scope_narrows_to_the_file() {
     let tmp = create_scope_fixture();
-    let output = run_fallow_in_root("check", tmp.path(), &["src/a.ts"]);
+    let output = run_fallow_in_root("dead-code", tmp.path(), &["src/a.ts"]);
     let stdout = slashed(&output.stdout);
     assert!(
         stdout.contains("src/a.ts"),
@@ -188,7 +188,7 @@ fn check_file_scope_narrows_to_the_file() {
 #[test]
 fn check_dir_scope_narrows_to_the_directory() {
     let tmp = create_scope_fixture();
-    let output = run_fallow_in_root("check", tmp.path(), &["src"]);
+    let output = run_fallow_in_root("dead-code", tmp.path(), &["src"]);
     let stdout = slashed(&output.stdout);
     assert!(
         stdout.contains("src/a.ts") || stdout.contains("src/b.ts"),

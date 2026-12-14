@@ -2105,7 +2105,7 @@ jobs:
       # Bundle the JSON schema into the fallow npm package so consumers
       # can reference it from `node_modules/fallow/schema.json`. Without
       # this, users either pin to a remote URL that drifts from the
-      # installed CLI version, or have to run `fallow config-schema`
+      # installed CLI version, or have to run `fallow schema config`
       # themselves and refresh on every upgrade. See
       # https://github.com/fallow-rs/fallow/issues/275.
       - name: Bundle schema.json into fallow package

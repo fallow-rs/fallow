@@ -125,11 +125,11 @@ export const issueRegistry = (capabilitySchema) => {
 const generateSchemaFiles = (stagingRoot) => {
   // Generate both copies from the Rust types, even when the packaged files are stale.
   for (const [command, file] of [
-    ["config-schema", "schema.json"],
-    ["plugin-schema", "plugin-schema.json"],
-    ["rule-pack-schema", "rule-pack-schema.json"],
+    ["config", "schema.json"],
+    ["plugin", "plugin-schema.json"],
+    ["rule-pack", "rule-pack-schema.json"],
   ]) {
-    const schema = ensureTrailingNewline(cargoFallow(command, "--pretty"));
+    const schema = ensureTrailingNewline(cargoFallow("schema", command, "--pretty"));
     writeStaged(stagingRoot, file, schema);
     writeStaged(stagingRoot, `crates/config/schemas/${file}`, schema);
   }

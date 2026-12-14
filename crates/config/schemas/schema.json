@@ -253,7 +253,7 @@
       "$ref": "#/$defs/TypeAwareConfig"
     },
     "rules": {
-      "description": "Per-issue-type severity settings keyed by kebab-case issue type: `error` reports findings and fails CI (exit code 1), `warn` reports without failing, and `off` disables detection and reporting (for example, `{ \"unused-files\": \"error\", \"unused-exports\": \"warn\", \"private-type-leaks\": \"off\" }`).\n\nMost rules default to `warn`. The rule descriptions give the defaults. Singular aliases (such as `unused-file`) and the severity aliases `warning` and `none` are also accepted.",
+      "description": "Per-issue-type severity settings keyed by kebab-case issue type: `error` reports findings and fails CI (exit code 1), `warn` reports without failing, and `off` disables detection and reporting (for example, `{ \"unused-files\": \"error\", \"unused-exports\": \"warn\", \"private-type-leaks\": \"off\" }`).\n\nMost rules default to `warn`. The rule descriptions give the defaults. Use singular rule IDs such as `unused-file`. Plural keys such as `unused-files` remain valid aliases.",
       "$ref": "#/$defs/RulesConfig",
       "default": {
         "unused-files": "error",
@@ -875,7 +875,7 @@
       "type": "object",
       "properties": {
         "patterns": {
-          "description": "Extra workspace package globs in addition to those declared in the root\n`package.json` or workspace manifest. Also accepts the alias `packages`.",
+          "description": "Extra workspace package globs in addition to those declared in the root\n`package.json` or workspace manifest.",
           "type": "array",
           "items": {
             "type": "string"
@@ -883,7 +883,7 @@
           "default": []
         },
         "changedSince": {
-          "description": "Map of workspace roots to Git refs for per-workspace changed-file\nscoping. Keys are workspace paths relative to the project root, as\nprinted by `fallow list --workspaces`.\n\nApplies to `check`, `dead-code`, `dupes`, and editor diagnostics;\n`health`, `security`, and `audit` ignore it. A global `--changed-since`\nflag takes precedence, and unlisted workspaces and root files stay in\nfull scope.\n\nIf a key matches no workspace or Git cannot resolve a ref, fallow logs\na warning and analyzes every package in full scope.",
+          "description": "Map of workspace roots to Git refs for per-workspace changed-file\nscoping. Keys are workspace paths relative to the project root, as\nprinted by `fallow list --workspaces`.\n\nApplies to `dead-code`, `dupes`, and editor diagnostics;\n`health`, `security`, and `audit` ignore it. A global `--changed-since`\nflag takes precedence, and unlisted workspaces and root files stay in\nfull scope.\n\nIf a key matches no workspace or Git cannot resolve a ref, fallow logs\na warning and analyzes every package in full scope.",
           "type": "object",
           "additionalProperties": {
             "type": "string"
@@ -1140,7 +1140,7 @@
           "type": "array",
           "items": {
             "type": "string",
-            "pattern": "^dup:[0-9a-f]{16}(?:-r?[1-9][0-9]*)?:(?:[2-9]|[1-9][0-9]+)$"
+            "pattern": "^dup:[0-9a-f]{16}(?:-r[1-9][0-9]*)?:(?:[2-9]|[1-9][0-9]+)$"
           },
           "default": []
         },
@@ -4069,7 +4069,7 @@
           ]
         },
         "deadCode": {
-          "description": "Run the dead-code pass in `fallow audit` (unused files, exports, types, members, and dependencies, plus boundary violations and circular dependencies). Enabled by default when unset.\n\nSet to `false` to omit dead-code analysis from the verdict, summary, and base-snapshot comparison. `--skip dead-code` disables it for one run, and `--only` replaces this selection. Review briefs (`--brief` and `fallow review`) always run all passes because they need the module graph.",
+          "description": "Run the dead-code pass in `fallow audit` (unused files, exports, types, members, and dependencies, plus boundary violations and circular dependencies). Enabled by default when unset.\n\nSet to `false` to omit dead-code analysis from the verdict, summary, and base-snapshot comparison. `--skip dead-code` disables it for one run, and `--only` replaces this selection. Review briefs (`--brief`) always run all passes because they need the module graph.",
           "type": [
             "boolean",
             "null"

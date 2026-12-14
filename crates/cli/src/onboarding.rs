@@ -396,10 +396,10 @@ impl Recommendation {
             "decisions": decisions,
             "note": "proposed_config is the safe, detection-derived baseline; resolve every \
                      taste decision with the user before finalizing. For the full set of valid \
-                     config keys and their shapes, run `fallow config-schema`. Zero config is a \
+                     config keys and their shapes, run `fallow schema config`. Zero config is a \
                      valid stop: fallow's defaults are strong, so writing no config at all is \
                      fully supported.",
-            "config_schema_command": "fallow config-schema",
+            "config_schema_command": "fallow schema config",
         })
     }
 }

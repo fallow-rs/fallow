@@ -218,6 +218,9 @@ fn bare_failed_line_omits_health_when_the_baseline_hides_every_finding() {
         &["--no-cache", "--save-baseline", &baseline],
     );
     write(dir.path(), "src/unused.js", "export const unused = 1;\n");
+    let mut config: serde_json::Value = serde_json::from_str(CONFIG).expect("config");
+    config["baselines"] = serde_json::json!({"health":"health-baseline.json"});
+    write(dir.path(), ".fallowrc.json", &config.to_string());
 
     let output = run_fallow_raw(&[
         "--root",
@@ -225,8 +228,6 @@ fn bare_failed_line_omits_health_when_the_baseline_hides_every_finding() {
         "--no-cache",
         "--skip",
         "dupes",
-        "--health-baseline",
-        &baseline,
     ]);
     assert_eq!(output.code, 1, "{}", output.stderr);
     assert!(

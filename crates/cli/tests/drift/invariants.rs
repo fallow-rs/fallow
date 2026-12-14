@@ -49,10 +49,9 @@ pub fn keys_subset(label_sub: &str, sub: &KeySet, label_sup: &str, sup: &KeySet)
     ))
 }
 
-/// I1: `check` is byte-identical to `dead-code` after the volatile fields are
-/// removed, and both runs exit with the same code.
-pub fn i1_alias_identical(check: &CommandOutput, dead_code: &CommandOutput) -> Verdict {
-    reports_identical(("dead-code", dead_code), ("check", check))
+/// I1 compares the full reports with one worker and the default worker count.
+pub fn i1_reports_identical(single: &CommandOutput, dead_code: &CommandOutput) -> Verdict {
+    reports_identical(("dead-code", dead_code), ("dead-code --threads 1", single))
 }
 
 /// I14 checks each emitted rule against its registered command.
@@ -488,7 +487,7 @@ pub fn i11_finding_id_query_agrees(
 }
 
 /// I9: the `--performance` work counters are equal for every run of the same
-/// project, whatever the thread count and whether `check` or `dead-code` ran.
+/// project, whatever the thread count.
 pub fn i9_work_counters_agree(runs: &[(&str, &CommandOutput)]) -> Verdict {
     let mut first: Option<(&str, serde_json::Value)> = None;
     for (label, output) in runs {

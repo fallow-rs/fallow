@@ -2,8 +2,8 @@
 //! `fallow-config` for embedders that must not depend on the config crate
 //! directly (the MCP server's `fallow://schema/*` and `fallow://issue-types`
 //! resources). Each function returns the exact document the matching CLI
-//! command prints (`fallow config-schema`, `fallow plugin-schema`,
-//! `fallow rule-pack-schema`), so a cached resource and a CLI dump agree.
+//! command prints (`fallow schema config`, `fallow schema plugin`,
+//! `fallow schema rule-pack`), so a cached resource and a CLI dump agree.
 
 use std::sync::LazyLock;
 
@@ -16,19 +16,19 @@ static DEFAULT_RULE_SEVERITIES: LazyLock<serde_json::Value> = LazyLock::new(|| {
         .unwrap_or_else(|_| serde_json::Value::Object(serde_json::Map::new()))
 });
 
-/// JSON Schema of the fallow config file (`fallow config-schema`).
+/// JSON Schema of the fallow config file (`fallow schema config`).
 #[must_use]
 pub fn config_schema() -> serde_json::Value {
     FallowConfig::json_schema()
 }
 
-/// JSON Schema of a user-authored external plugin (`fallow plugin-schema`).
+/// JSON Schema of a user-authored external plugin (`fallow schema plugin`).
 #[must_use]
 pub fn plugin_schema() -> serde_json::Value {
     ExternalPluginDef::json_schema()
 }
 
-/// JSON Schema of a declarative rule pack (`fallow rule-pack-schema`).
+/// JSON Schema of a declarative rule pack (`fallow schema rule-pack`).
 #[must_use]
 pub fn rule_pack_schema() -> serde_json::Value {
     RulePackDef::json_schema()

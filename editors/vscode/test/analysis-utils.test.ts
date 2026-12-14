@@ -107,6 +107,17 @@ const dupesResult = (
 });
 
 describe("buildAnalysisArgs", () => {
+  it("uses project duplication settings with the v4 combined command", () => {
+    const result = buildAnalysisArgs({
+      ...baseOptions,
+      cliVersion: "4.0.0",
+      dupesMode: "exact",
+      dupesIgnoreImports: false,
+    });
+    expect(result.args).toEqual(buildAnalysisArgs(baseOptions).args);
+    expect(result.needsDuplicationConfig).toBe(true);
+  });
+
   it("sidebar argv includes --allow-remote-extends when the setting is on", () => {
     expect(buildAnalysisArgs(baseOptions).args).not.toContain("--allow-remote-extends");
     const { args, skipped } = buildAnalysisArgs({ ...baseOptions, allowRemoteExtends: true });

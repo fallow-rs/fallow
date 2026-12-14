@@ -103,7 +103,7 @@ pub struct HealthParams {
 
     /// Git history window for hotspot analysis. Accepts durations (6m, 90d, 1y) or ISO dates.
     /// It also sets the window for change coupling and change dispersion. When absent,
-    /// hotspots read 6 months and change coupling and dispersion read 12 months.
+    /// hotspots, change coupling and change dispersion read 12 months.
     pub since: Option<String>,
 
     /// Minimum commits for a file to appear in hotspot ranking.

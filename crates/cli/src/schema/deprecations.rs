@@ -23,11 +23,7 @@ pub struct Deprecation {
 }
 
 /// Deprecated commands and options.
-pub const DEPRECATIONS: &[Deprecation] = &[Deprecation {
-    command: "setup-hooks",
-    option: None,
-    replacement: Some("fallow agent install"),
-}];
+pub const DEPRECATIONS: &[Deprecation] = &[];
 
 /// The deprecation of a command (`option` is `None`) or of one of its options.
 #[must_use]

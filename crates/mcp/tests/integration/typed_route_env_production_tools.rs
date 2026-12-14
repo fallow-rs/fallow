@@ -187,7 +187,7 @@ fn trace_error_ignores_fallow_production_like_the_cli() {
     let cli = cli_json(
         &root,
         &env,
-        &["trace-error", &trace_file.display().to_string()],
+        &["trace", "error", &trace_file.display().to_string()],
     );
     let typed = typed_json(
         &env,

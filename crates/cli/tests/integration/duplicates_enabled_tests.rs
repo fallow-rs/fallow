@@ -127,26 +127,6 @@ fn bare_run_ignores_the_audit_dupes_key() {
 }
 
 #[test]
-fn bare_run_names_a_dupes_baseline_that_has_no_effect() {
-    let tmp = project(DISABLED);
-    let baseline = tmp.path().join("dupes-baseline.json");
-    let output = run(
-        tmp.path(),
-        &["--dupes-baseline", baseline.to_str().unwrap()],
-    );
-
-    assert!(output.code == 0 || output.code == 1, "{}", output.stdout);
-    let json = parse_analysis(&output);
-    let inert = json["workspace_diagnostics"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|entry| entry["kind"] == "inert-flag" && entry["flag"] == "--dupes-baseline")
-        .count();
-    assert_eq!(inert, 1, "{json:#}");
-}
-
-#[test]
 fn health_score_measures_duplication_by_default() {
     let tmp = project("{}");
     let json = parse_analysis(&run(tmp.path(), &["health", "--score", "--quiet"]));
@@ -194,21 +174,11 @@ fn include_dupes_runs_the_cross_reference_with_duplicates_enabled_false() {
     );
 }
 
-/// The score of a project does not depend on the analyses that one run
-/// selects, so a run that names duplication gives the same score.
+/// An explicit selection runs both analyses even when the config disables duplication.
 #[test]
-fn a_named_duplication_run_does_not_change_the_health_score() {
+fn a_named_duplication_run_keeps_the_health_section() {
     let tmp = project(DISABLED);
-    let json = parse_analysis(&run(
-        tmp.path(),
-        &["--only", "dupes,health", "--score", "--quiet"],
-    ));
-
+    let json = parse_analysis(&run(tmp.path(), &["--only", "dupes,health", "--quiet"]));
     assert_eq!(clone_groups(&json["dupes"]), 1, "{json:#}");
-    assert!(
-        json["health"]["health_score"]["penalties"]
-            .get("duplication")
-            .is_none(),
-        "{json:#}"
-    );
+    assert!(json["health"].is_object(), "{json:#}");
 }

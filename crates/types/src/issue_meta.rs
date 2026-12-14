@@ -15,10 +15,6 @@ use derived::{
 
 #[path = "issue_meta_kind_methods.rs"]
 mod kind_methods;
-#[path = "issue_meta_ts_alias.rs"]
-mod ts_alias;
-pub use ts_alias::ISSUE_TS_ALIAS_META;
-
 /// Shared contract facts for issue-like diagnostics.
 ///
 /// Curated prose stays with the surface that owns it. This table is only for
@@ -1713,24 +1709,6 @@ pub struct IssueResultMeta {
     pub counts_in_total: bool,
 }
 
-/// TypeScript backwards-compat alias emitted for a dead-code result row.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct TsAliasMeta {
-    /// Bare alias name kept available from the published `fallow/types` subpath.
-    pub name: &'static str,
-    /// Generated `*Finding` wrapper type the alias resolves to.
-    pub parent: &'static str,
-}
-
-/// TypeScript backwards-compat alias row for a dead-code result code.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct IssueTsAliasMeta {
-    /// Canonical issue code that owns this alias.
-    pub code: &'static str,
-    /// Published TypeScript alias policy.
-    pub alias: TsAliasMeta,
-}
-
 #[path = "issue_meta_results.rs"]
 mod results;
 pub use results::ISSUE_RESULT_META;
@@ -1765,15 +1743,6 @@ pub fn issue_sarif_rule_description(rule_id: &str) -> Option<&'static str> {
         return Some("Suppression comment omits a required reason");
     }
     issue_result_meta_by_code(code).map(|meta| meta.sarif_description)
-}
-
-/// Published TypeScript alias policy for backwards-compatible bare names.
-#[must_use]
-pub fn issue_ts_alias(code: &str) -> Option<TsAliasMeta> {
-    ISSUE_TS_ALIAS_META
-        .iter()
-        .find(|meta| meta.code == code)
-        .map(|meta| meta.alias)
 }
 
 #[path = "issue_meta_lookup.rs"]

@@ -555,7 +555,6 @@ mod tests {
             security_facts_requested: false,
             shared_state_allowlist: Vec::new(),
             detection_config_digest: String::new(),
-            legacy_glob_groups: Vec::new(),
             root: std::path::PathBuf::from("/project"),
             entry_patterns: vec![],
             support_entry_patterns: vec![],

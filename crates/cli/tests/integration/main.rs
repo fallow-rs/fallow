@@ -210,7 +210,6 @@ mod json_file_tests;
 mod json_format_tests;
 mod keep_export_tags_tests;
 mod lean_json_tests;
-mod legacy_glob_warning_tests;
 #[cfg(feature = "coverage")]
 mod license_refresh_tests;
 mod line_free_baseline_tests;

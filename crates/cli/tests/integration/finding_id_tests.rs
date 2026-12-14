@@ -451,7 +451,6 @@ fn every_envelope_carries_the_pinned_ids() {
     insta::assert_snapshot!("finding_ids_basic_dead_code", dead_code.join("\n"));
 
     for (label, args) in [
-        ("check", vec!["check"]),
         ("grouped", vec!["dead-code", "--group-by", "directory"]),
         ("combined", vec![]),
     ] {

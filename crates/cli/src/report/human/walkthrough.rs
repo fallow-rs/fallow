@@ -1,4 +1,4 @@
-//! Human terminal renderer for `fallow review --walkthrough`.
+//! Human terminal renderer for `fallow audit --walkthrough`.
 //!
 //! Renders the EXISTING [`StandardWalkthroughGuide`] (already built by
 //! `crate::audit_walkthrough::build_guide_from_result`) as a staged, codiff-style

@@ -33,7 +33,7 @@ Fallow automatically discovers `fallow-plugin-*` files in your project root.
 All formats use `camelCase` field names. We recommend JSONC for its comment support and `$schema` IDE autocomplete. Generate the schema with:
 
 ```bash
-fallow plugin-schema
+fallow schema plugin
 ```
 
 ## Plugin File Format
@@ -468,7 +468,7 @@ Share external plugin files with the rest of your configuration:
 Generate the JSON Schema for plugin files to enable IDE autocomplete and validation:
 
 ```bash
-fallow plugin-schema > plugin-schema.json
+fallow schema plugin > plugin-schema.json
 ```
 
 Reference it in your plugin files:

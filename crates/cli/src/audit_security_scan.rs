@@ -1,5 +1,5 @@
 //! The brief-local security scan of `fallow audit --brief` and
-//! `fallow review`. It reads the base and the head text of each changed file
+//! `fallow audit --brief`. It reads the base and the head text of each changed file
 //! and gives `security-check-removed` signals: removed security steps in CI
 //! files, and security sink substitution in non-test source files.
 

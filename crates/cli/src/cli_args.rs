@@ -8,16 +8,12 @@ use crate::cli_agent::AgentCli;
 use crate::cli_format::Format;
 use crate::cli_hooks::HooksCli;
 use crate::cli_impact::{ImpactCli, ImpactSortCli};
-use crate::dispatch::resolve_negatable_flag;
-use crate::dupes::{DupesMode, DupesOverrides};
+use crate::dupes::DupesMode;
 use crate::health::SortBy;
 use crate::runtime_support::{AnalysisKind, GroupBy};
 #[path = "cli_args_min_occurrences.rs"]
 mod min_occurrences;
-use crate::{
-    audit_decision_surface, doctor, flags, mutation_cli, security, setup_hooks, similar_code_cli,
-    viz,
-};
+use crate::{audit_decision_surface, doctor, flags, mutation_cli, security, similar_code_cli, viz};
 use min_occurrences::parse_min_occurrences;
 
 #[path = "cli_args_root.rs"]
@@ -30,7 +26,7 @@ mod overrides;
 #[derive(Subcommand)]
 pub enum Command {
     /// Analyze a project for unused code and dependency hygiene.
-    #[command(name = "dead-code", alias = "check")]
+    #[command(name = "dead-code")]
     Check {
         /// Only report unused files.
         #[arg(long, help_heading = "Issue types")]
@@ -415,7 +411,11 @@ pub enum Command {
     /// `--path <FROM> <TO>` finds the shortest import chain from one module to
     /// another. Type-only hops are included, and an unreachable pair reports
     /// `reachable: false` instead of failing.
+    #[command(subcommand_negates_reqs = true)]
     Trace {
+        #[command(subcommand)]
+        subcommand: Option<TraceCli>,
+
         /// Target symbol formatted as `FILE:SYMBOL` (for example
         /// `src/utils.ts:formatDate`). Omit if using `--path` or `--dependency`.
         #[arg(
@@ -507,27 +507,6 @@ pub enum Command {
         depth: Option<u32>,
     },
 
-    /// Resolve runtime stack-trace frames to project definitions (best-effort,
-    /// syntactic).
-    ///
-    /// Reads a V8, Node.js, SpiderMonkey, or JavaScriptCore stack trace from a
-    /// file or stdin, classifies each frame as in-project, `node_modules`, or
-    /// outside the project, and looks up definitions for in-project frames.
-    ///
-    /// Frames matching multiple definitions report `ambiguous` with every
-    /// match. Frames with no match report `not_found`, and skipped frames
-    /// report `not_attempted`. All frames stay in input order, and `counts`
-    /// lists totals per outcome. Source maps are not read, so frames in
-    /// generated build output are flagged as build output instead of mapped
-    /// with a potentially stale source map.
-    #[command(name = "trace-error")]
-    TraceError {
-        /// Stack trace file, or `-` to read from stdin (default: stdin).
-        /// Relative paths resolve against the project root.
-        #[arg(value_name = "FILE")]
-        trace_file: Option<String>,
-    },
-
     /// Auto-fix safe findings: remove unused exports, dependencies, and enum
     /// members, and add duplicate-export rules to the config file.
     ///
@@ -589,7 +568,7 @@ pub enum Command {
         /// Fills in only the commands that fallow can read from the project,
         /// and leaves the other lines blank. Does not overwrite an existing
         /// `AGENTS.md`.
-        #[arg(long, conflicts_with_all = ["toml", "hooks", "branch"])]
+        #[arg(long, conflicts_with_all = ["toml", "hooks"])]
         agents: bool,
 
         /// Install a Git pre-commit hook in `.git/hooks/` that runs fallow on
@@ -597,14 +576,9 @@ pub enum Command {
         #[arg(long)]
         hooks: bool,
 
-        /// Deprecated no-op. The pre-commit hook always runs `fallow audit
-        /// --staged` against `HEAD`.
-        #[arg(long, requires = "hooks", hide = true)]
-        branch: Option<String>,
-
         /// Record that this project intentionally stays without a config file,
         /// suppressing setup prompts. Writes no config file and is idempotent.
-        #[arg(long, conflicts_with_all = ["toml", "agents", "hooks", "branch"])]
+        #[arg(long, conflicts_with_all = ["toml", "agents", "hooks"])]
         decline: bool,
     },
 
@@ -634,17 +608,8 @@ pub enum Command {
         subcommand: CiCli,
     },
 
-    /// Print the JSON Schema for fallow config files.
-    ConfigSchema,
-
-    /// Print the JSON Schema for external plugin files.
-    PluginSchema,
-
     /// Dry-run external plugins and report what each activates and seeds.
     PluginCheck,
-
-    /// Print the JSON Schema for rule pack files.
-    RulePackSchema,
 
     /// Manage declarative rule packs (policy-as-code).
     RulePack {
@@ -1040,7 +1005,11 @@ pub enum Command {
         )]
         no_fail_on_stale_threshold_override: bool,
 
-        /// Git history window for hotspot analysis (default: `6m`). Accepts
+        /// Import change history from a `fallow-churn/v1` file for hotspots, ownership and targets.
+        #[arg(long, value_name = "PATH", help_heading = "Detection")]
+        churn_file: Option<PathBuf>,
+
+        /// Git history for hotspots, change coupling and dispersion (default: `12m`). Accepts
         /// durations (`6m`, `90d`, `1y`, `2w`) or ISO dates (`2025-06-01`).
         ///
         /// Has no effect with `--churn-file`.
@@ -1266,7 +1235,7 @@ pub enum Command {
     /// files and returns a verdict (`pass`, `warn`, or `fail`).
     ///
     /// `fallow audit` gates CI by exiting with code 1 on a `fail` verdict.
-    /// `fallow review` (or `--brief`) runs the same analysis as a deterministic
+    /// `--brief` runs the same analysis as a deterministic
     /// review brief and exits 0, unless a `--type-aware-require complete` gate
     /// fails. `--format` works with both modes. If
     /// `--changed-since` (or `--base`) is unset, the base ref is the git
@@ -1282,7 +1251,6 @@ pub enum Command {
     /// Global `--baseline` and `--save-baseline` are rejected on `audit`; use
     /// `--dead-code-baseline`, `--health-baseline`, and `--dupes-baseline`
     /// instead because each analysis uses its own baseline format.
-    #[command(visible_alias = "review")]
     Audit {
         /// Run dead-code analysis in production mode for this audit.
         #[arg(long = "production-dead-code", help_heading = "Scope")]
@@ -1341,8 +1309,7 @@ pub enum Command {
 
         /// Run only these analyses (comma-separated: `dead-code`,
         /// `architecture`, `dupes`, `health`), replacing `audit.deadCode`,
-        /// `audit.health`, and `audit.dupes`. Review briefs (`--brief` or
-        /// `fallow review`) always run every analysis.
+        /// `audit.health`, and `audit.dupes`. Review briefs (`--brief`) always run every analysis.
         #[arg(
             long,
             value_delimiter = ',',
@@ -1475,8 +1442,7 @@ pub enum Command {
 
         /// Render the deterministic review brief instead of the gating audit
         /// report. The brief reports the verdict informationally and exits 0,
-        /// unless a `--type-aware-require complete` gate fails. Implied by
-        /// `fallow review` and compatible with any `--format`.
+        /// unless a `--type-aware-require complete` gate fails. Compatible with any `--format`.
         #[arg(long, help_heading = "Review")]
         brief: bool,
 
@@ -1531,7 +1497,7 @@ pub enum Command {
         show_cleared: bool,
 
         /// Expand deprioritized files in the human focus map of the review
-        /// brief (`--brief` or `fallow review`). JSON output always includes
+        /// brief (`--brief`). JSON output always includes
         /// the `deprioritized` list.
         #[arg(long, help_heading = "Review")]
         show_deprioritized: bool,
@@ -1541,7 +1507,7 @@ pub enum Command {
         /// the change made eager, each with one import chain, and the modules
         /// that left the closure. The path is relative to the project root;
         /// a path without an extension also matches `main.ts` or `main.js`.
-        /// Needs `--brief` or `fallow review`.
+        /// Needs `--brief`.
         #[arg(long, value_name = "PATH", help_heading = "Review")]
         critical_entry: Vec<String>,
 
@@ -1552,9 +1518,9 @@ pub enum Command {
     },
 
     /// Maintain reusable audit base-snapshot caches.
-    AuditCache {
+    Cache {
         #[command(subcommand)]
-        subcommand: AuditCacheCli,
+        subcommand: CacheCli,
     },
 
     /// Maintain committed baseline files configured in the project.
@@ -1568,7 +1534,7 @@ pub enum Command {
     ///
     /// Reports 3 to 5 ranked decisions across coupling and boundaries, public
     /// API contracts, and dependencies. Runs the same changed-code analysis as
-    /// `fallow review` and outputs only the decisions. Coupling and public API
+    /// `fallow audit --brief` and outputs only the decisions. Coupling and public API
     /// decisions can be suppressed with `// fallow-ignore`; dependency
     /// decisions anchor on `package.json` and cannot be suppressed. Exits 0
     /// on success, 1 when `--type-aware-require complete` finds an incomplete
@@ -1771,44 +1737,6 @@ pub enum Command {
         subcommand: CoverageCli,
     },
 
-    /// Deprecated: install or remove a coding-agent commit gate hook for
-    /// `git commit` and `git push`.
-    ///
-    /// Use `fallow agent install` (full setup) or
-    /// `fallow hooks install --target agent` (commit gate only) instead. Writes
-    /// `.claude/settings.json` and `.claude/hooks/fallow-gate.sh` for Claude
-    /// Code, or `.codex/hooks.json`, `.codex/hooks/fallow-gate.sh`, and an
-    /// `AGENTS.md` block for Codex. For a Git pre-commit hook in
-    /// `.git/hooks/`, use `fallow hooks install --target git`.
-    SetupHooks {
-        /// Target coding agent (default: auto-detect).
-        #[arg(long, value_enum)]
-        agent: Option<setup_hooks::HookAgentArg>,
-
-        /// Print what would be written or removed without modifying the filesystem.
-        #[arg(long)]
-        dry_run: bool,
-
-        /// Overwrite an edited hook script or invalid `settings.json`, or
-        /// remove an edited script during uninstall.
-        #[arg(long)]
-        force: bool,
-
-        /// Write to the user's home directory instead of the project root.
-        #[arg(long)]
-        user: bool,
-
-        /// Append `.claude/` to the project's `.gitignore`.
-        #[arg(long)]
-        gitignore_claude: bool,
-
-        /// Remove the fallow-gate handler, hook script, and managed `AGENTS.md`
-        /// block instead of installing them. Idempotent if nothing is
-        /// installed.
-        #[arg(long)]
-        uninstall: bool,
-    },
-
     /// Generate an interactive HTML map of the codebase.
     Viz {
         /// Output file path (default: `fallow-viz.html` in the project root).
@@ -1822,6 +1750,16 @@ pub enum Command {
         /// Visualization output format.
         #[arg(long = "viz-format", default_value = "html")]
         viz_format: viz::VizFormat,
+    },
+}
+
+#[derive(Subcommand)]
+pub enum TraceCli {
+    /// Resolve stack trace frames to project definitions. Source maps do not apply.
+    Error {
+        /// Read the stack trace from FILE relative to the project root, or from stdin with `-`.
+        #[arg(value_name = "FILE")]
+        trace_file: Option<String>,
     },
 }
 

@@ -62,7 +62,7 @@ tests are in `crates/engine/src/changed_files.rs`,
 
 | ID | Rule | Status |
 |---|---|---|
-| I1 | `check` output equals `dead-code` output | Checked by the harness |
+| I1 | `dead-code` output is independent of the thread count | Checked by the harness |
 | I2 | Finding sets are equal on every surface | Checked by the harness |
 | I3 | Each section of bare `fallow` equals its standalone command | Checked by the harness |
 | I4 | Audit attribution covers the head findings in changed files | Checked by the harness |
@@ -70,7 +70,7 @@ tests are in `crates/engine/src/changed_files.rs`,
 | I6 | A suppression or a baseline entry never adds a finding | Checked by the harness |
 | I7 | Every machine envelope carries the verdict of the human run | Checked by the harness |
 | I8 | Scope flags narrow the same way on every command and surface | Checked by the harness |
-| I9 | The `--performance` work counters do not depend on the thread count or the command alias | Checked by the harness |
+| I9 | The `--performance` work counters do not depend on the thread count | Checked by the harness |
 | I10 | Every dead-code finding has a `finding_id` that is unique in the run and equal on every surface | Checked by the harness |
 | I11 | A finding-id query gives the same findings and the same answer on every surface | Checked by the harness |
 | I12 | Every security finding has a `finding_id` that is unique in the run and equal on every surface | Checked by the harness |
@@ -79,9 +79,9 @@ tests are in `crates/engine/src/changed_files.rs`,
 | I15 | The language server counts each category as the CLI run of the VS Code sidebar does | Checked by the harness |
 | I16 | Edit-only in-memory audit base replay equals worktree audit | Checked by the harness |
 
-### I1: `check` is an alias of `dead-code`
+### I1: `dead-code` output is deterministic
 
-- **Statement**: `fallow check` and `fallow dead-code` with the same flags give
+- **Statement**: `fallow dead-code` with one worker and the default worker count gives
   byte-identical JSON and the same exit code.
 - **Surfaces**: CLI.
 - **Comparison**: the full JSON report, after the volatile fields are removed.
@@ -318,11 +318,10 @@ tests are in `crates/engine/src/changed_files.rs`,
 ### I9: work counters are deterministic
 
 - **Statement**: the `counters` object of `--performance` is the same for
-  `dead-code` with one thread, `dead-code` with four threads and `check` with
-  four threads on the same project.
-- **Surfaces**: CLI `dead-code` and `check`, with `--performance --no-cache`.
+  `dead-code` with one thread and four threads on the same project.
+- **Surfaces**: CLI `dead-code`, with `--performance --no-cache`.
 - **Comparison**: the full `counters` object, with exact equality. The
-  dead-code findings of the three runs also have the same `finding_id`
+  dead-code findings of both runs also have the same `finding_id`
   values.
 - **Designed exceptions**: none. The millisecond fields are not compared,
   because they change from run to run.

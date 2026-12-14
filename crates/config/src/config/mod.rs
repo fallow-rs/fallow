@@ -16,7 +16,6 @@ mod health;
 mod ignore_list_effect;
 mod ignore_patterns;
 mod keep_export_tags;
-mod legacy_glob;
 mod markup_extensions;
 mod mutation;
 mod outside_root;
@@ -63,7 +62,7 @@ pub use config_regex::{compile_config_regex, config_regex_error_reason};
 pub use dependency_ignore::{IgnoreDependencyMatcher, is_dependency_glob};
 pub use duplicates_config::{
     DetectionMode, DuplicatesConfig, DuplicatesTestsConfig, NormalizationConfig,
-    ResolvedNormalization, is_valid_ignored_clone_key,
+    ResolvedNormalization, is_valid_ignored_clone_key, reject_legacy_clone_handle,
 };
 pub use entry_effect::EntryEffectRecord;
 pub use entry_span::ConfigEntrySpan;
@@ -81,10 +80,6 @@ pub use health::{
 pub use ignore_list_effect::{IgnoreExportName, IgnoreListEffect, OverrideGlob};
 pub use ignore_patterns::{IgnorePatternSet, UNLIFTABLE_IGNORE_SEGMENTS};
 pub use keep_export_tags::{KeepExportTag, KeepExportTags};
-pub use legacy_glob::{
-    LegacyGlobGroup, LegacyGlobNarrowing, find_legacy_glob_narrowings, has_single_segment_wildcard,
-    suggest_cross_directory_rewrite,
-};
 pub use markup_extensions::{
     DEFAULT_MARKUP_EXTENSIONS, resolve_markup_extensions, template_markup_extension,
 };
@@ -651,7 +646,7 @@ pub struct FallowConfig {
 
     /// Per-issue-type severity settings keyed by kebab-case issue type: `error` reports findings and fails CI (exit code 1), `warn` reports without failing, and `off` disables detection and reporting (for example, `{ "unused-files": "error", "unused-exports": "warn", "private-type-leaks": "off" }`).
     ///
-    /// Most rules default to `warn`. The rule descriptions give the defaults. Singular aliases (such as `unused-file`) and the severity aliases `warning` and `none` are also accepted.
+    /// Most rules default to `warn`. The rule descriptions give the defaults. Use singular rule IDs such as `unused-file`. Plural keys such as `unused-files` remain valid aliases.
     #[serde(default, deserialize_with = "rules::deserialize_project_rules")]
     pub rules: RulesConfig,
 
@@ -1097,7 +1092,7 @@ pub struct AuditConfig {
 
     /// Run the dead-code pass in `fallow audit` (unused files, exports, types, members, and dependencies, plus boundary violations and circular dependencies). Enabled by default when unset.
     ///
-    /// Set to `false` to omit dead-code analysis from the verdict, summary, and base-snapshot comparison. `--skip dead-code` disables it for one run, and `--only` replaces this selection. Review briefs (`--brief` and `fallow review`) always run all passes because they need the module graph.
+    /// Set to `false` to omit dead-code analysis from the verdict, summary, and base-snapshot comparison. `--skip dead-code` disables it for one run, and `--only` replaces this selection. Review briefs (`--brief`) always run all passes because they need the module graph.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dead_code: Option<bool>,
 
@@ -1512,20 +1507,6 @@ mod tests {
                     members: vec!["execute".to_string()],
                 }),
             ]
-        );
-    }
-
-    #[test]
-    fn workspaces_packages_key_is_accepted_as_patterns_alias() {
-        // An older `fallow init --toml` wrote `[workspaces]` with a `packages`
-        // key; the back-compat serde alias keeps those existing configs scoping
-        // instead of silently dropping the (unknown) key and losing the patterns.
-        let config: FallowConfig =
-            toml::from_str("[workspaces]\npackages = [\"packages/*\", \"apps/*\"]").unwrap();
-        assert_eq!(
-            config.workspaces.map(|w| w.patterns).unwrap_or_default(),
-            vec!["packages/*".to_string(), "apps/*".to_string()],
-            "the `packages` alias must populate `patterns`"
         );
     }
 

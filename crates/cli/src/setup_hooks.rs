@@ -1,4 +1,4 @@
-//! `fallow setup-hooks`: generate or remove the Claude Code and Codex
+//! `fallow hooks install --target agent`: generate or remove the Claude Code and Codex
 //! PreToolUse gate files for this repo. For Codex it also maintains a routing
 //! block in `AGENTS.md`.
 //!
@@ -11,12 +11,6 @@
 //! the agent can read `_meta.docs` links and `actions`, fix the findings,
 //! and retry.
 //!
-//! `fallow setup-hooks` itself is deprecated (removed in the next major);
-//! the engine stays because `fallow hooks install --target agent` and
-//! `fallow agent install` run through it. For the *git pre-commit* hook
-//! scaffolder, see `fallow hooks install --target git`. The two targets write
-//! to different surfaces: Git hooks write into `.git/hooks/` or `.husky/`, and
-//! agent hooks write into `.claude/` / `AGENTS.md`.
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -43,7 +37,7 @@ pub enum HookAgentArg {
     Codex,
 }
 
-/// CLI options for `fallow setup-hooks`.
+/// CLI options for `fallow hooks install --target agent`.
 pub struct SetupHooksOptions<'a> {
     pub root: &'a Path,
     pub agent: Option<HookAgentArg>,
@@ -107,7 +101,7 @@ pub const AGENTS_BLOCK_START: &str = "<!-- fallow:setup-hooks:start -->";
 /// Managed-block end marker for the AGENTS.md routing block.
 pub const AGENTS_BLOCK_END: &str = "<!-- fallow:setup-hooks:end -->";
 
-// The managed block that `fallow setup-hooks` maintains in `AGENTS.md`
+// The managed block that `fallow hooks install --target agent` maintains in `AGENTS.md`
 // states the gate and points to the `fallow` skill; the PreToolUse hooks do
 // the enforcement. `AGENTS.md` loads in every session, so the task map stays
 // in the skill, which loads only on demand. The `start` and `end` markers
@@ -192,9 +186,9 @@ impl Mode {
     }
 }
 
-/// Entry point for the `fallow setup-hooks` subcommand.
-pub fn run_setup_hooks(opts: &SetupHooksOptions<'_>) -> ExitCode {
-    run_setup_hooks_with_label(opts, "fallow setup-hooks")
+#[cfg(test)]
+fn run_setup_hooks(opts: &SetupHooksOptions<'_>) -> ExitCode {
+    run_setup_hooks_with_label(opts, "fallow hooks install --target agent")
 }
 
 /// Entry point used by the `fallow hooks ... --target agent` namespace while

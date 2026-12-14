@@ -274,6 +274,15 @@ fn telemetry_analysis_mode_for_command(command: Option<&Command>) -> telemetry::
     }
 }
 
+fn ci_workflow(output: OutputFormat) -> telemetry::Workflow {
+    match output {
+        OutputFormat::ReviewGitlab | OutputFormat::PrCommentGitlab | OutputFormat::CodeClimate => {
+            telemetry::Workflow::GitlabCi
+        }
+        _ => telemetry::Workflow::GithubAction,
+    }
+}
+
 pub fn telemetry_workflow_for_command(
     command: Option<&Command>,
     output: OutputFormat,
@@ -287,12 +296,7 @@ pub fn telemetry_workflow_for_command(
         Some(Command::Dupes { .. }) => telemetry::Workflow::Dupes,
         Some(Command::Health { .. }) => telemetry::Workflow::Health,
         Some(Command::Audit { .. } | Command::DecisionSurface { .. }) => telemetry::Workflow::Audit,
-        Some(Command::Ci { .. }) => match output {
-            OutputFormat::ReviewGitlab
-            | OutputFormat::PrCommentGitlab
-            | OutputFormat::CodeClimate => telemetry::Workflow::GitlabCi,
-            _ => telemetry::Workflow::GithubAction,
-        },
+        Some(Command::Ci { .. }) => ci_workflow(output),
         Some(Command::Coverage { .. }) => telemetry::Workflow::RuntimeCoverageSetup,
         // `report` re-renders a saved envelope for a GitHub workflow surface
         // (github-annotations / github-summary are the only accepted formats).
@@ -317,11 +321,10 @@ pub fn telemetry_workflow_for_command(
             Command::Inspect { .. }
             | Command::Guard { .. }
             | Command::Trace { .. }
-            | Command::TraceError { .. }
             | Command::List { .. }
             | Command::Workspaces
             | Command::Suppressions { .. }
-            | Command::Schema(_)
+            | Command::Schema(crate::schema::SchemaArgs { target: None, .. })
             | Command::Viz { .. },
         ) => telemetry::Workflow::ProjectInventory,
         Some(Command::License { .. } | Command::Cloud { .. }) => telemetry::Workflow::License,
@@ -330,10 +333,7 @@ pub fn telemetry_workflow_for_command(
             | Command::Init { .. }
             | Command::Hooks { .. }
             | Command::Agent { .. }
-            | Command::ConfigSchema
-            | Command::PluginSchema
             | Command::PluginCheck
-            | Command::RulePackSchema
             | Command::RulePack { .. }
             | Command::Config(_)
             | Command::Recommend
@@ -343,8 +343,10 @@ pub fn telemetry_workflow_for_command(
             | Command::Feedback(_)
             | Command::TypeAware { .. }
             | Command::Doctor
-            | Command::SetupHooks { .. }
-            | Command::AuditCache { .. }
+            | Command::Schema(crate::schema::SchemaArgs {
+                target: Some(_), ..
+            })
+            | Command::Cache { .. }
             | Command::Baselines { .. },
         ) => telemetry::Workflow::Setup,
     }

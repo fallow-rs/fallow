@@ -37,7 +37,7 @@ use fallow_output::GateOutcome;
 /// The command that armed the gate, so only its envelope carries the entry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GrowthOwner {
-    /// `fallow dead-code` or `fallow check`.
+    /// `fallow dead-code`.
     DeadCode,
     /// `fallow dupes`.
     Dupes,
@@ -232,7 +232,7 @@ pub fn run_gated(
         return usage_error(
             ctx,
             "--fail-on-baseline-growth needs a baseline to compare. Pass --baseline (on bare \
-             `fallow`: --baseline, --dupes-baseline or --health-baseline; on `fallow audit`: \
+             `fallow`: --baseline or the baselines config, on `fallow audit`: \
              --dead-code-baseline, --health-baseline or --dupes-baseline), set the `baselines` \
              section of the config, or remove the flag.",
         );

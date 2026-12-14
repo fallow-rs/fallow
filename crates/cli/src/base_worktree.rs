@@ -844,7 +844,7 @@ impl SweepReport {
 const GC_LOCK_CONTEXT: &str = "gc sweep skips the entry";
 
 /// Emit one `tracing::debug!` line per considered entry. Shared by the
-/// implicit per-audit sweep and `fallow audit-cache prune`, so both surfaces
+/// implicit per-audit sweep and `fallow cache prune`, so both surfaces
 /// produce identical diagnostics under an explicit `RUST_LOG` directive.
 pub fn log_sweep_entries(report: &SweepReport, mode: SweepMode, max_age: Option<Duration>) {
     let threshold_days = max_age.map(|age| age.as_secs() / SECONDS_PER_DAY);
@@ -873,7 +873,7 @@ pub fn log_sweep_entries(report: &SweepReport, mode: SweepMode, max_age: Option<
 
 /// Report-producing body shared by the per-audit GC sweep
 /// ([`sweep_old_reusable_caches`], [`SweepMode::Apply`], sizes skipped)
-/// and `fallow audit-cache prune` (both modes, sizes measured). Running the
+/// and `fallow cache prune` (both modes, sizes measured). Running the
 /// same code path is what guarantees prune "runs the same reclaim logic"
 /// (issue #2221) by construction.
 pub fn sweep_reusable_caches_with_report(
@@ -1284,7 +1284,7 @@ enum OwnerGate {
 /// decision order of [`reclaim_reusable_cache_entry`] /
 /// [`reclaim_foreign_cache_entry`] exactly, minus locks and mutation, so a
 /// preview predicts what an apply run would do (modulo concurrent runs, the
-/// same caveat `audit-cache remove --dry-run` accepts).
+/// same caveat `cache clear --dry-run` accepts).
 fn classify_entry_dry_run(
     path: &Path,
     max_age: Option<Duration>,

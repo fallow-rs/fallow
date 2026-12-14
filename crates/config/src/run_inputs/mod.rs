@@ -82,7 +82,7 @@ pub enum CommandKind {
     TracePath,
     /// `fallow trace` for a re-export chain.
     TraceChain,
-    /// `fallow trace-error`.
+    /// `fallow trace error`.
     TraceError,
     /// `fallow security`.
     Security,

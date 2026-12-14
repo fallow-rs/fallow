@@ -518,7 +518,7 @@ mod tests {
     }
 
     fn assert_valid(step: &NextStep) {
-        const MUTATING_VERBS: [&str; 5] = ["fix", "init", "hooks", "migrate", "setup-hooks"];
+        const MUTATING_VERBS: [&str; 5] = ["fix", "init", "hooks", "migrate", "cache"];
 
         assert!(
             !step.command.contains('<') && !step.command.contains('>'),

@@ -167,7 +167,6 @@ fn security_rejects_the_analysis_options() {
             &["--save-regression-baseline"],
             "--save-regression-baseline",
         ),
-        (&["--dupes-mode", "semantic"], "--dupes-mode"),
         (&["--include-entry-exports"], "--include-entry-exports"),
         (&["--show-cascade"], "--show-cascade"),
         (&["--performance"], "--performance"),
@@ -230,7 +229,7 @@ fn commands_without_a_report_reject_the_output_and_gate_options() {
     for args in [
         &["init", "--ci"][..],
         &["schema", "--output-file", "x.json"],
-        &["config-schema", "--fail-on-issues"],
+        &["schema", "config", "--fail-on-issues"],
         &["explain", "unused-files", "--sarif-file", "x.sarif"],
     ] {
         assert_eq!(rejection(args).as_deref(), Some(message), "{args:?}");
@@ -322,16 +321,13 @@ fn analysis_commands_without_a_regression_baseline_reject_the_regression_options
 }
 
 /// The pairs of a file option and a command that ignore the option on
-/// purpose. `audit-cache` must clean up when the config does not load
+/// purpose. `cache` must clean up when the config does not load
 /// (`audit_cache_prune_ignores_a_config_that_does_not_load`). The schema
 /// commands, `telemetry` and `feedback` read no project, and accept `--root` because a
 /// caller can pass it to each command
 /// (`rule_pack_schema_matches_legacy_top_level_command`).
 const INTENTIONALLY_IGNORED: &[(&str, &str)] = &[
-    ("--config", "audit-cache"),
-    ("--root", "config-schema"),
-    ("--root", "plugin-schema"),
-    ("--root", "rule-pack-schema"),
+    ("--config", "cache"),
     ("--root", "schema"),
     ("--root", "telemetry"),
     ("--root", "feedback"),
@@ -351,7 +347,6 @@ fn no_command_ignores_an_option_that_names_a_file() {
         "--sarif-file",
         "--output-file",
         "--diff-file",
-        "--churn-file",
         "--config",
         "--root",
         "--type-aware-project",
@@ -570,12 +565,6 @@ fn a_command_that_does_not_read_a_file_option_rejects_it() {
         format!("`fallow {command}` does not read `{option}`, so the option has no effect.")
     };
     assert_eq!(
-        rejection(&["dead-code", "--churn-file", "c.json"]),
-        Some(not_read("dead-code", "--churn-file"))
-    );
-    assert_eq!(rejection(&["health", "--churn-file", "c.json"]), None);
-    assert_eq!(rejection(&["--churn-file", "c.json"]), None);
-    assert_eq!(
         rejection(&["explain", "unused-files", "--config", "f.json"]),
         Some(not_read("explain", "--config"))
     );
@@ -584,10 +573,7 @@ fn a_command_that_does_not_read_a_file_option_rejects_it() {
         rejection(&["schema", "--config", "f.json"]),
         Some(not_read("schema", "--config"))
     );
-    assert_eq!(
-        rejection(&["audit-cache", "prune", "--config", "f.json"]),
-        None
-    );
+    assert_eq!(rejection(&["cache", "prune", "--config", "f.json"]), None);
     assert_eq!(
         rejection(&["impact", "statusline", "--diff-file", "d.patch"]),
         Some(not_read("impact statusline", "--diff-file"))
@@ -600,26 +586,4 @@ fn a_command_that_does_not_read_a_file_option_rejects_it() {
         rejection(&["dead-code", "--type-aware-project", "tsconfig.json"]),
         None
     );
-}
-
-#[test]
-fn only_the_bare_run_reads_the_global_duplication_overrides() {
-    assert_eq!(rejection(&["--dupes-min-lines", "40"]), None);
-    assert_eq!(
-        rejection(&["audit", "--dupes-min-lines", "40"]).as_deref(),
-        Some(
-            "`fallow audit` does not read `--dupes-min-lines`. Set `duplicates.minLines` in the config, or pass `--dupes-min-lines` to bare `fallow`."
-        )
-    );
-    assert_eq!(
-        rejection(&["dupes", "--dupes-no-ignore-imports"]).as_deref(),
-        Some(
-            "`fallow dupes` does not read `--dupes-no-ignore-imports`. Use `fallow dupes --no-ignore-imports`, or set `duplicates.ignoreImports` in the config."
-        )
-    );
-    for command in ["health", "dead-code", "fix", "watch"] {
-        let message = rejection(&[command, "--dupes-mode", "semantic"])
-            .unwrap_or_else(|| panic!("{command} rejects --dupes-mode"));
-        assert!(message.contains("`duplicates.mode`"), "{message}");
-    }
 }

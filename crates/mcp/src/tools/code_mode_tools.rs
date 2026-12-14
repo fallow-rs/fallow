@@ -448,6 +448,20 @@ fn build_project_tool_args(
         }
         CodeModeTool::Combined => {
             let params: CombinedParams = parse_params(params)?;
+            if params.dupes_mode.is_some()
+                || params.dupes_near.is_some()
+                || params.dupes_min_tokens.is_some()
+                || params.dupes_min_lines.is_some()
+                || params.dupes_min_occurrences.is_some()
+                || params.dupes_threshold.is_some()
+                || params.dupes_skip_local.is_some()
+                || params.dupes_cross_language.is_some()
+                || params.dupes_ignore_imports.is_some()
+                || params.dupes_ignore_symlinks.is_some()
+                || params.score == Some(true)
+            {
+                return Err("The combined CLI cannot apply these overrides. Use find_dupes or check_health, or set the options in your config.".into());
+            }
             Ok(build_combined_args(&params))
         }
         CodeModeTool::CheckChanged => {
@@ -678,66 +692,7 @@ fn build_combined_args(params: &CombinedParams) -> Vec<String> {
     if params.no_baseline == Some(true) {
         args.push("--no-baseline".to_string());
     }
-    push_combined_duplication_args(&mut args, params);
-    if params.score == Some(true) {
-        args.push("--score".to_string());
-    }
     args
-}
-
-fn push_combined_duplication_args(args: &mut Vec<String>, params: &CombinedParams) {
-    push_opt_arg(args, "--dupes-mode", params.dupes_mode.as_deref());
-    if params.dupes_near == Some(true) {
-        args.push("--dupes-near".to_string());
-    }
-    push_opt_arg(
-        args,
-        "--dupes-min-tokens",
-        params
-            .dupes_min_tokens
-            .map(|value| value.to_string())
-            .as_deref(),
-    );
-    push_opt_arg(
-        args,
-        "--dupes-min-lines",
-        params
-            .dupes_min_lines
-            .map(|value| value.to_string())
-            .as_deref(),
-    );
-    push_opt_arg(
-        args,
-        "--dupes-min-occurrences",
-        params
-            .dupes_min_occurrences
-            .map(|value| value.to_string())
-            .as_deref(),
-    );
-    push_opt_arg(
-        args,
-        "--dupes-threshold",
-        params
-            .dupes_threshold
-            .map(|value| value.to_string())
-            .as_deref(),
-    );
-    if params.dupes_skip_local == Some(true) {
-        args.push("--dupes-skip-local".to_string());
-    }
-    if params.dupes_cross_language == Some(true) {
-        args.push("--dupes-cross-language".to_string());
-    }
-    match params.dupes_ignore_symlinks {
-        Some(true) => args.push("--dupes-ignore-symlinks".to_string()),
-        Some(false) => args.push("--dupes-no-ignore-symlinks".to_string()),
-        None => {}
-    }
-    match params.dupes_ignore_imports {
-        Some(true) => args.push("--dupes-ignore-imports".to_string()),
-        Some(false) => args.push("--dupes-no-ignore-imports".to_string()),
-        None => {}
-    }
 }
 
 fn push_opt_arg(args: &mut Vec<String>, flag: &str, value: Option<&str>) {
@@ -1075,40 +1030,20 @@ mod tests {
         };
         let options = combined_options_from_params(&params, None, EnvSnapshot::capture())
             .expect("combined options");
-        let args = build_combined_args(&params);
-
         assert_eq!(options.duplication_options.near, Some(true));
-        assert!(args.contains(&"--dupes-near".to_string()));
     }
 
     #[test]
     fn combined_forwards_ignore_symlinks_in_both_directions() {
-        for (value, flag, other) in [
-            (
-                true,
-                "--dupes-ignore-symlinks",
-                "--dupes-no-ignore-symlinks",
-            ),
-            (
-                false,
-                "--dupes-no-ignore-symlinks",
-                "--dupes-ignore-symlinks",
-            ),
-        ] {
+        for value in [true, false] {
             let params = CombinedParams {
                 dupes_ignore_symlinks: Some(value),
                 ..CombinedParams::default()
             };
             let options = combined_options_from_params(&params, None, EnvSnapshot::capture())
                 .expect("combined options");
-            let args = build_combined_args(&params);
-
             assert_eq!(options.duplication_options.ignore_symlinks, Some(value));
-            assert!(args.contains(&flag.to_string()), "{args:?}");
-            assert!(!args.contains(&other.to_string()), "{args:?}");
         }
-        let args = build_combined_args(&CombinedParams::default());
-        assert!(!args.iter().any(|arg| arg.contains("ignore-symlinks")));
     }
 
     #[test]
@@ -1124,22 +1059,10 @@ mod tests {
     }
 
     #[test]
-    fn combined_args_preserve_ignore_imports_override() {
-        let args = build_combined_args(&CombinedParams {
-            dupes_ignore_imports: Some(true),
-            ..CombinedParams::default()
-        });
-
-        assert!(args.contains(&"--dupes-ignore-imports".to_string()));
-        assert!(!args.contains(&"--dupes-no-ignore-imports".to_string()));
-
-        let args = build_combined_args(&CombinedParams {
-            dupes_ignore_imports: Some(false),
-            ..CombinedParams::default()
-        });
-
-        assert!(args.contains(&"--dupes-no-ignore-imports".to_string()));
-        assert!(!args.contains(&"--dupes-ignore-imports".to_string()));
+    fn combined_fallback_explains_how_to_apply_overrides() {
+        let params = serde_json::json!({"dupes_mode": "semantic"});
+        let error = build_tool_args(CodeModeTool::Combined, params).unwrap_err();
+        assert!(error.contains("find_dupes"));
     }
 
     #[test]

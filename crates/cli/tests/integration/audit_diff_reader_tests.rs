@@ -48,7 +48,7 @@ fn a_moved_manifest_adds_no_dependency_to_the_brief() {
     );
 
     let output = Command::new(fallow_bin())
-        .args(["review", "--brief", "--base", "main", "--format", "json"])
+        .args(["audit", "--brief", "--base", "main", "--format", "json"])
         .current_dir(dir)
         .output()
         .expect("review runs");

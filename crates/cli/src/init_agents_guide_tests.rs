@@ -9,7 +9,6 @@ fn agents_opts(root: &Path) -> InitOptions<'_> {
         use_toml: false,
         agents: true,
         hooks: false,
-        branch: None,
         decline: false,
         quiet: false,
     }

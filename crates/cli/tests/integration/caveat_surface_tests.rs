@@ -88,7 +88,7 @@ fn run_format(root: &Path, format: &str) -> String {
         .env("NO_COLOR", "1")
         .env("RUST_LOG", "")
         .env("FALLOW_MAX_FILE_SIZE", SIZE_LIMIT_MB)
-        .args(["check", "--format", format, "--quiet", "--no-cache"])
+        .args(["dead-code", "--format", format, "--quiet", "--no-cache"])
         .output()
         .expect("run fallow check");
     String::from_utf8_lossy(&output.stdout).into_owned()
@@ -134,9 +134,9 @@ fn the_summary_view_states_the_caveat() {
         .env("NO_COLOR", "1")
         .env("RUST_LOG", "")
         .env("FALLOW_MAX_FILE_SIZE", SIZE_LIMIT_MB)
-        .args(["check", "--summary", "--quiet", "--no-cache"])
+        .args(["dead-code", "--summary", "--quiet", "--no-cache"])
         .output()
-        .expect("run fallow check --summary");
+        .expect("run fallow dead-code --summary");
     let stdout = String::from_utf8_lossy(&output.stdout);
 
     assert!(
@@ -544,7 +544,7 @@ fn the_withheld_fix_note_needs_fallow_root_under_an_external_root() {
         &root,
         elsewhere,
         None,
-        &["check", "--format", "review-github"],
+        &["dead-code", "--format", "review-github"],
     ))
     .expect("review envelope");
     let body = without["comments"][0]["body"]
@@ -563,7 +563,7 @@ fn the_withheld_fix_note_needs_fallow_root_under_an_external_root() {
         &root,
         elsewhere,
         Some(&root),
-        &["check", "--format", "review-github"],
+        &["dead-code", "--format", "review-github"],
     ))
     .expect("review envelope");
     let body = with["comments"][0]["body"]

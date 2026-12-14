@@ -5,7 +5,7 @@ When the agent is about to...
   delete an "unused" dependency            fallow dead-code --trace-dependency <name>
   migrate a dependency                     fallow trace --dependency <name> --sites
   commit or open a PR                      fallow audit --base <ref>
-  read a diff before approving it          fallow review --base <ref> --brief
+  read a diff before approving it          fallow audit --base <ref> --brief
   prioritize refactoring                   fallow health --hotspots --targets
   ask who owns code                        fallow health --ownership
   check untested-but-reachable code        fallow health --coverage-gaps

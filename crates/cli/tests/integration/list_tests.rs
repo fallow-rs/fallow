@@ -605,10 +605,9 @@ fn every_envelope_reports_one_entry_per_directory_for_a_glob_in_two_manifests() 
 
     for args in [
         ["--format", "json", "--quiet"].as_slice(),
-        ["--skip", "check", "--format", "json", "--quiet"].as_slice(),
+        ["--skip", "dead-code", "--format", "json", "--quiet"].as_slice(),
         ["--only", "health", "--format", "json", "--quiet"].as_slice(),
         ["dead-code", "--format", "json", "--quiet"].as_slice(),
-        ["check", "--format", "json", "--quiet"].as_slice(),
         ["health", "--format", "json", "--quiet"].as_slice(),
         ["dupes", "--format", "json", "--quiet"].as_slice(),
         ["list", "--format", "json", "--quiet"].as_slice(),
@@ -668,7 +667,6 @@ fn a_dotted_glob_declared_once_reports_the_undotted_spelling_everywhere() {
 
     for args in [
         ["dead-code", "--format", "json", "--quiet"].as_slice(),
-        ["check", "--format", "json", "--quiet"].as_slice(),
         ["health", "--format", "json", "--quiet"].as_slice(),
         ["dupes", "--format", "json", "--quiet"].as_slice(),
         ["list", "--format", "json", "--quiet"].as_slice(),
@@ -1093,7 +1091,7 @@ fn configured_workspace_patterns_add_workspaces_to_the_listing() {
 #[test]
 fn workspace_selection_finds_a_workspace_declared_by_config_patterns() {
     let output = run_fallow(
-        "check",
+        "dead-code",
         "workspaces-config-patterns",
         &[
             "--workspace",

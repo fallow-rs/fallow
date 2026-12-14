@@ -430,8 +430,8 @@ pub use inspect_envelopes::{
 pub use issue_contract::{
     ACTIONS_AUTO_FIXABLE_FIELD_DEFINITION, ACTIONS_FIELD_DEFINITION, ARCHITECTURE_DOCS,
     ARCHITECTURE_RESULT_KEYS, CHECK_DOCS, CODECLIMATE_RESULT_CODES, IssueOutputContract,
-    TsAliasMeta, architecture_meta, check_meta, issue_output_contract_by_code,
-    issue_output_contracts, retain_reported_rules, rule_docs_url,
+    architecture_meta, check_meta, issue_output_contract_by_code, issue_output_contracts,
+    retain_reported_rules, rule_docs_url,
 };
 pub use json_output::{CheckJsonExtraOutputs, CheckJsonPayloadInput, serialize_check_json_payload};
 pub use json_paths::{normalize_uri, strip_root_prefix};

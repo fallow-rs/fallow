@@ -119,7 +119,7 @@ fn critical_entry_selectors(
     }
     if !brief {
         return Err(crate::error::emit_input_error(
-            "--critical-entry needs the review brief: add --brief, or run fallow review",
+            "--critical-entry needs the review brief: add --brief",
             output,
         ));
     }

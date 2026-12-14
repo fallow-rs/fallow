@@ -214,7 +214,7 @@ const SARIF_OTHER_MESSAGE: &str = "This command does not write a SARIF file, so 
 // Reasons.
 
 const NO_PROJECT_ROOT_REASON: &str = "The command reads no project. It accepts `--root` because a caller can pass it to each command.";
-const AUDIT_CACHE_CONFIG_REASON: &str = "`fallow audit-cache` removes cache folders without the config, so a config that does not load cannot block the cleanup.";
+const AUDIT_CACHE_CONFIG_REASON: &str = "`fallow cache` removes cache folders without the config, so a config that does not load cannot block the cleanup.";
 const FULL_TABLES_REASON: &str = "`--full-tables` changes only the health tables of `--lean`.";
 const SECURITY_TOLERANCE_REASON: &str =
     "`fallow security` has no regression gate, and `--tolerance` sets only the gate.";
@@ -243,10 +243,7 @@ const BASELINE_COMMANDS: &[CommandSupport] = &[
 /// options.
 const OUTPUT_GATE_REJECTED: &[CommandSupport] = &[
     rejected("init", OUTPUT_GATE_MESSAGE),
-    rejected("config-schema", OUTPUT_GATE_MESSAGE),
-    rejected("plugin-schema", OUTPUT_GATE_MESSAGE),
     rejected("plugin-check", OUTPUT_GATE_MESSAGE),
-    rejected("rule-pack-schema", OUTPUT_GATE_MESSAGE),
     rejected("schema", OUTPUT_GATE_MESSAGE),
     rejected("explain", OUTPUT_GATE_MESSAGE),
     rejected("ci-template", OUTPUT_GATE_MESSAGE),
@@ -261,16 +258,12 @@ const OUTPUT_GATE_REJECTED: &[CommandSupport] = &[
     rejected("cloud", OUTPUT_GATE_MESSAGE),
     rejected("coverage", OUTPUT_GATE_MESSAGE),
     rejected("hooks", OUTPUT_GATE_MESSAGE),
-    rejected("setup-hooks", OUTPUT_GATE_MESSAGE),
-    rejected("audit-cache", OUTPUT_GATE_MESSAGE),
+    rejected("cache", OUTPUT_GATE_MESSAGE),
 ];
 
 /// The commands that read no project and so reject `--config` and
 /// `--diff-file`.
 const NO_PROJECT_COMMANDS: &[CommandSupport] = &[
-    rejected("config-schema", NOT_READ_MESSAGE),
-    rejected("plugin-schema", NOT_READ_MESSAGE),
-    rejected("rule-pack-schema", NOT_READ_MESSAGE),
     rejected("schema", NOT_READ_MESSAGE),
     rejected("telemetry", NOT_READ_MESSAGE),
     rejected("feedback", NOT_READ_MESSAGE),
@@ -279,9 +272,6 @@ const NO_PROJECT_COMMANDS: &[CommandSupport] = &[
 /// The commands that read no project. A caller can pass `--root` to each
 /// command, so these commands accept it.
 const NO_PROJECT_ROOT: &[CommandSupport] = &[
-    ignored("config-schema", NO_PROJECT_ROOT_REASON),
-    ignored("plugin-schema", NO_PROJECT_ROOT_REASON),
-    ignored("rule-pack-schema", NO_PROJECT_ROOT_REASON),
     ignored("schema", NO_PROJECT_ROOT_REASON),
     ignored("telemetry", NO_PROJECT_ROOT_REASON),
     ignored("feedback", NO_PROJECT_ROOT_REASON),
@@ -290,7 +280,7 @@ const NO_PROJECT_ROOT: &[CommandSupport] = &[
 /// The commands that read a project but load no config file.
 const NO_CONFIG_COMMANDS: &[CommandSupport] = &[
     rejected("agent", NOT_READ_MESSAGE),
-    ignored("audit-cache", AUDIT_CACHE_CONFIG_REASON),
+    ignored("cache", AUDIT_CACHE_CONFIG_REASON),
     rejected("ci", NOT_READ_MESSAGE),
     rejected("ci-template", NOT_READ_MESSAGE),
     rejected("cloud", NOT_READ_MESSAGE),
@@ -303,12 +293,8 @@ const NO_CONFIG_COMMANDS: &[CommandSupport] = &[
     rejected("recommend", NOT_READ_MESSAGE),
     rejected("rule-pack schema", NOT_READ_MESSAGE),
     rejected("security survivors", NOT_READ_MESSAGE),
-    rejected("setup-hooks", NOT_READ_MESSAGE),
     rejected("type-aware", NOT_READ_MESSAGE),
 ];
-
-/// The commands that read `--churn-file`.
-const CHURN_FILE_COMMANDS: &[CommandSupport] = &[supported(BARE_RUN), supported("health")];
 
 /// The commands that pass `--type-aware-project` to the type-aware run.
 const TYPE_AWARE_PROJECT_COMMANDS: &[CommandSupport] = &[
@@ -442,49 +428,6 @@ const fn regression_row(
     }
 }
 
-/// A row of a global duplication override. Only the bare run reads the
-/// global overrides. `fallow dupes` takes the same setting as its own option
-/// `$local`, and the other commands read the setting from the config key
-/// `$key`.
-macro_rules! dupes_row {
-    ($option:literal, $key:literal, $local:literal) => {
-        GlobalOptionSupport {
-            option: $option,
-            default: Support::Rejected {
-                message: concat!(
-                    "`fallow <command>` does not read `",
-                    $option,
-                    "`. Set `",
-                    $key,
-                    "` in the config, or pass `",
-                    $option,
-                    "` to bare `fallow`."
-                ),
-            },
-            commands: &[
-                &[
-                    supported(BARE_RUN),
-                    rejected(
-                        "dupes",
-                        concat!(
-                            "`fallow dupes` does not read `",
-                            $option,
-                            "`. Use `fallow dupes ",
-                            $local,
-                            "`, or set `",
-                            $key,
-                            "` in the config."
-                        ),
-                    ),
-                ],
-                SECURITY,
-                DOCTOR,
-                SIMILAR_CODE,
-            ],
-        }
-    };
-}
-
 /// The support of each global option. The startup check reads the rows in
 /// this order and reports the first rejected option. The order is the clap
 /// definition order, except that `--tolerance` follows the other regression
@@ -530,7 +473,6 @@ pub const GLOBAL_OPTION_SUPPORT: &[GlobalOptionSupport] = &[
         ],
     ),
     row("--diff-stdin", &[DOCTOR]),
-    not_read_row("--churn-file", &[CHURN_FILE_COMMANDS, DOCTOR, SIMILAR_CODE]),
     row("--max-file-size", &[DOCTOR]),
     baseline_row(
         "--baseline",
@@ -716,42 +658,6 @@ pub const GLOBAL_OPTION_SUPPORT: &[GlobalOptionSupport] = &[
             DOCTOR,
             SIMILAR_CODE,
         ],
-    ),
-    dupes_row!("--dupes-mode", "duplicates.mode", "--mode"),
-    dupes_row!("--dupes-near", "duplicates.near", "--near"),
-    dupes_row!("--dupes-threshold", "duplicates.threshold", "--threshold"),
-    dupes_row!("--dupes-min-tokens", "duplicates.minTokens", "--min-tokens"),
-    dupes_row!("--dupes-min-lines", "duplicates.minLines", "--min-lines"),
-    dupes_row!(
-        "--dupes-min-occurrences",
-        "duplicates.minOccurrences",
-        "--min-occurrences"
-    ),
-    dupes_row!("--dupes-skip-local", "duplicates.skipLocal", "--skip-local"),
-    dupes_row!(
-        "--dupes-cross-language",
-        "duplicates.crossLanguage",
-        "--cross-language"
-    ),
-    dupes_row!(
-        "--dupes-ignore-imports",
-        "duplicates.ignoreImports",
-        "--ignore-imports"
-    ),
-    dupes_row!(
-        "--dupes-no-ignore-imports",
-        "duplicates.ignoreImports",
-        "--no-ignore-imports"
-    ),
-    dupes_row!(
-        "--dupes-ignore-symlinks",
-        "duplicates.ignoreSymlinks",
-        "--ignore-symlinks"
-    ),
-    dupes_row!(
-        "--dupes-no-ignore-symlinks",
-        "duplicates.ignoreSymlinks",
-        "--no-ignore-symlinks"
     ),
     row("--include-entry-exports", &[SECURITY, DOCTOR, SIMILAR_CODE]),
     row("--show-cascade", &[SECURITY, DOCTOR, SIMILAR_CODE]),

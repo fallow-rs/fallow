@@ -131,7 +131,7 @@ fn flags_json_omits_the_unconfigured_detector_diagnostics_of_the_dead_code_pass(
 /// `--baseline` accepts it, and it is inert when no baseline is loaded.
 #[test]
 fn fail_on_stale_baseline_is_a_global_flag() {
-    for subcommand in ["dead-code", "check", "dupes", "health", "audit"] {
+    for subcommand in ["dead-code", "dupes", "health", "audit"] {
         let mut args = vec!["--no-cache", "--quiet", "--fail-on-stale-baseline"];
         if subcommand == "audit" {
             // The fixture lives inside this repository, and a detached CI

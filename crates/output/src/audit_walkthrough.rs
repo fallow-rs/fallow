@@ -161,14 +161,14 @@ pub const fn agent_schema() -> AgentSchema {
     }
 }
 
-/// The `fallow review --walkthrough-guide` envelope: the current digest + schema
+/// The `fallow audit --walkthrough-guide` envelope: the current digest + schema
 /// the agent fetches. The tool owns this; the skill stays thin (it fetches this
 /// rather than embedding a frozen copy). Always emitted with exit 0.
 #[derive(Debug, Clone, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(
     feature = "schema",
-    schemars(title = "fallow review --walkthrough-guide --format json")
+    schemars(title = "fallow audit --walkthrough-guide --format json")
 )]
 pub struct WalkthroughGuide<Digest> {
     /// Pinned to the brief schema version (the spec versions the guide by
@@ -196,7 +196,7 @@ pub struct WalkthroughGuide<Digest> {
     pub injection_note: &'static str,
 }
 
-/// The standard walkthrough guide shape emitted by `fallow review`.
+/// The standard walkthrough guide shape emitted by `fallow audit --brief`.
 pub type StandardWalkthroughGuide = WalkthroughGuide<crate::audit_brief::StandardReviewBriefOutput>;
 
 /// The agent's returned judgment JSON.
@@ -284,13 +284,13 @@ pub struct RejectedJudgment {
     pub invalid_value: Option<String>,
 }
 
-/// The `fallow review --walkthrough-file` validation envelope: the result of
+/// The `fallow audit --walkthrough-file` validation envelope: the result of
 /// post-validating the agent's judgment against the live graph. Always exit 0.
 #[derive(Debug, Clone, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(
     feature = "schema",
-    schemars(title = "fallow review --walkthrough-file --format json")
+    schemars(title = "fallow audit --walkthrough-file --format json")
 )]
 pub struct WalkthroughValidation {
     /// Pinned to the brief schema version.

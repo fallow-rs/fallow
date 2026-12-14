@@ -181,7 +181,7 @@ fn deep_modules_without_a_module_folder_exits_2() {
     write_config(root, r#"{ "preset": "deep-modules" }"#);
     write(root, "src/main.ts", "export const a = 1;\n");
 
-    let output = run_fallow_in_root("check", root, &["--quiet"]);
+    let output = run_fallow_in_root("dead-code", root, &["--quiet"]);
     assert_eq!(output.code, 2, "stderr: {}", output.stderr);
     assert!(
         output.stderr.contains("src/modules") && output.stderr.contains("src/features"),
@@ -323,7 +323,7 @@ fn preset_public_files_without_a_supporting_preset_exits_2() {
         write(root, "package.json", r#"{ "name": "skew" }"#);
         write_config(root, boundaries);
         write(root, "src/main.ts", "export const a = 1;\n");
-        let output = run_fallow_in_root("check", root, &["--quiet"]);
+        let output = run_fallow_in_root("dead-code", root, &["--quiet"]);
         assert_eq!(output.code, 2, "{boundaries}: {}", output.stderr);
         assert!(
             output.stderr.contains("presetPublicFiles"),

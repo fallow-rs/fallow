@@ -62,7 +62,7 @@ fn write_config(root: &Path, web_ref: &str) {
 }
 
 fn unused_export_paths(root: &Path, args: &[&str]) -> Vec<String> {
-    let mut command = vec!["check", "--root", root.to_str().expect("root path")];
+    let mut command = vec!["dead-code", "--root", root.to_str().expect("root path")];
     command.extend_from_slice(args);
     command.extend_from_slice(&["--format", "json", "--quiet"]);
     let output = run_fallow_raw(&command);
@@ -157,7 +157,7 @@ fn package_baselines_scope_each_workspace_and_global_ref_overrides() {
 
     let paths = unused_export_paths(root, &[]);
     let report = run_fallow_raw(&[
-        "check",
+        "dead-code",
         "--root",
         root.to_str().unwrap(),
         "--format",
@@ -192,7 +192,7 @@ fn package_baselines_scope_each_workspace_and_global_ref_overrides() {
     );
 
     let query_report = run_fallow_raw(&[
-        "check",
+        "dead-code",
         "--root",
         root.to_str().unwrap(),
         "--finding-id",
@@ -218,7 +218,7 @@ fn package_baselines_scope_each_workspace_and_global_ref_overrides() {
     write_config(root, "missing-ref");
     let global_paths = unused_export_paths(root, &["--changed-since", "HEAD"]);
     let global_report = run_fallow_raw(&[
-        "check",
+        "dead-code",
         "--root",
         root.to_str().unwrap(),
         "--changed-since",
@@ -247,7 +247,7 @@ fn package_baselines_scope_each_workspace_and_global_ref_overrides() {
     // unresolved `--changed-since` does: full scope, a warning, and a
     // `not-applied` request outcome.
     let stood_down = run_fallow_raw(&[
-        "check",
+        "dead-code",
         "--root",
         root.to_str().expect("root path"),
         "--format",
@@ -282,7 +282,7 @@ fn package_baselines_scope_each_workspace_and_global_ref_overrides() {
     // A malformed ref is invalid input, as it is for `--changed-since`.
     write_config(root, "-malformed");
     let failed = run_fallow_raw(&[
-        "check",
+        "dead-code",
         "--root",
         root.to_str().expect("root path"),
         "--format",

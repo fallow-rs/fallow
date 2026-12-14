@@ -13,13 +13,12 @@ use fallow_types::workspace::glob_first_literal_segment;
 use ignore::WalkBuilder;
 use rustc_hash::FxHashMap;
 
-use super::legacy_glob::should_emit_note_once;
 use super::source_partition::{
     SizedFile, excluded_zone_file, excluded_zone_probe, is_declaration_file, partition_by_size,
     partition_minified_generated_js, record_excluded_zones,
 };
 use super::walk_types::{walk_file_types, walk_skips_file};
-use super::{ALLOWED_HIDDEN_DIRS, SCRIPT_SCOPE_DENYLIST};
+use super::{ALLOWED_HIDDEN_DIRS, SCRIPT_SCOPE_DENYLIST, should_emit_note_once};
 
 /// Dot-prefixed directories the walk dropped, collected inside the parallel
 /// walker's `filter_entry` predicate.
@@ -1378,7 +1377,6 @@ pub fn discover_files_config_candidates_and_diagnostics(
         .collect();
 
     note_largest_files(config, &files);
-    super::legacy_glob::warn_legacy_glob_narrowings(config, &files);
 
     DiscoveredSources {
         files,

@@ -268,7 +268,12 @@ pub(super) fn error_rules_with_warn_default(config: &Value) -> Vec<&'static str>
         .filter(|name| defaults_to_warn(&defaults, name))
         .filter(|name| {
             rules
-                .and_then(|rules| rules.get(*name))
+                .and_then(|rules| {
+                    rules.get(*name).or_else(|| {
+                        let meta = fallow_types::issue_meta::issue_meta_for_contract_token(name)?;
+                        rules.get(meta.code)
+                    })
+                })
                 .and_then(parse_severity)
                 == Some(DEFAULT_SEVERITY)
         })

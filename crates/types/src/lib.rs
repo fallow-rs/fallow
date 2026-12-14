@@ -137,7 +137,7 @@ pub mod telemetry_opt_out;
 pub mod trace;
 /// Symbol-level trace-chain output contracts.
 pub mod trace_chain;
-/// Stack-trace frame resolution output contracts (`fallow trace-error`).
+/// Stack-trace frame resolution output contracts (`fallow trace error`).
 pub mod trace_error;
 /// Per-specifier dependency usage contracts (`fallow trace --dependency`).
 pub mod trace_usage;

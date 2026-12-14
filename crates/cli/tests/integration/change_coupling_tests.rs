@@ -326,7 +326,7 @@ fn audit_repo() -> tempfile::TempDir {
 fn audit_brief_points_at_a_hidden_partner_missing_from_the_diff() {
     let dir = audit_repo();
     let output = run_fallow_raw(&[
-        "review",
+        "audit",
         "--root",
         dir.path().to_str().unwrap(),
         "--base",
@@ -356,7 +356,7 @@ fn audit_brief_skips_a_gap_whose_partner_is_in_health_ignore() {
         r#"{"health":{"ignore":["src/b.ts"]}}"#,
     );
     let output = run_fallow_raw(&[
-        "review",
+        "audit",
         "--root",
         dir.path().to_str().unwrap(),
         "--base",
@@ -381,7 +381,7 @@ fn audit_brief_has_no_gap_when_the_diff_changes_both_sides() {
     // Control: the same repository reports the gap while only one side changed,
     // so the assertion below cannot pass because gaps are never computed.
     let before = run_fallow_raw(&[
-        "review",
+        "audit",
         "--root",
         dir.path().to_str().unwrap(),
         "--base",
@@ -402,7 +402,7 @@ fn audit_brief_has_no_gap_when_the_diff_changes_both_sides() {
     );
     commit_all(dir.path(), "change b too");
     let output = run_fallow_raw(&[
-        "review",
+        "audit",
         "--root",
         dir.path().to_str().unwrap(),
         "--base",

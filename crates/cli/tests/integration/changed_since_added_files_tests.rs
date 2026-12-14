@@ -210,7 +210,7 @@ fn collect_paths(items: &serde_json::Value) -> Vec<String> {
 fn check_changed_since_keeps_added_file_findings() {
     let tmp = build_fixture();
     let output = run_fallow_raw(&[
-        "check",
+        "dead-code",
         "--root",
         tmp.path().to_str().unwrap(),
         "--changed-since",
@@ -241,7 +241,7 @@ fn check_changed_since_keeps_added_file_findings() {
 fn check_changed_since_keeps_dirty_modified_file_type_findings() {
     let tmp = build_dirty_modified_fixture();
     let output = run_fallow_raw(&[
-        "check",
+        "dead-code",
         "--root",
         tmp.path().to_str().unwrap(),
         "--changed-since",
@@ -276,7 +276,7 @@ fn check_changed_since_keeps_dirty_modified_file_type_findings() {
 fn check_changed_since_keeps_staged_added_file_type_findings() {
     let tmp = build_staged_added_export_fixture();
     let output = run_fallow_raw(&[
-        "check",
+        "dead-code",
         "--root",
         tmp.path().to_str().unwrap(),
         "--changed-since",
@@ -311,7 +311,7 @@ fn check_changed_since_keeps_staged_added_file_type_findings() {
 fn check_changed_since_keeps_untracked_added_file_type_findings() {
     let tmp = build_untracked_added_export_fixture();
     let output = run_fallow_raw(&[
-        "check",
+        "dead-code",
         "--root",
         tmp.path().to_str().unwrap(),
         "--changed-since",

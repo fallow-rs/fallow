@@ -90,7 +90,7 @@ fn changed_workspaces_scopes_to_workspaces_with_changes() {
     );
 
     let output = run_fallow_raw(&[
-        "check",
+        "dead-code",
         "--root",
         dir.to_str().unwrap(),
         "--changed-workspaces",
@@ -147,7 +147,7 @@ fn changed_workspaces_scopes_to_workspace_with_untracked_file() {
     .unwrap();
 
     let output = run_fallow_raw(&[
-        "check",
+        "dead-code",
         "--root",
         dir.to_str().unwrap(),
         "--changed-workspaces",
@@ -199,7 +199,7 @@ fn workspace_and_changed_workspaces_are_mutually_exclusive() {
     let dir = tmp.path();
 
     let output = run_fallow_raw(&[
-        "check",
+        "dead-code",
         "--root",
         dir.to_str().unwrap(),
         "--workspace",
@@ -226,7 +226,7 @@ fn changed_workspaces_bad_ref_is_hard_error() {
     let dir = tmp.path();
 
     let output = run_fallow_raw(&[
-        "check",
+        "dead-code",
         "--root",
         dir.to_str().unwrap(),
         "--changed-workspaces",
@@ -262,7 +262,7 @@ fn changed_workspaces_without_monorepo_errors() {
     git_init_and_commit(dir);
 
     let output = run_fallow_raw(&[
-        "check",
+        "dead-code",
         "--root",
         dir.to_str().unwrap(),
         "--changed-workspaces",
@@ -300,8 +300,8 @@ fn workspace_errors_without_monorepo_name_the_config_key() {
     let root = dir.to_str().unwrap();
 
     for args in [
-        &["check", "--workspace", "web"][..],
-        &["check", "--group-by", "package"][..],
+        &["dead-code", "--workspace", "web"][..],
+        &["dead-code", "--group-by", "package"][..],
     ] {
         let mut full = vec!["--root", root, "--quiet"];
         full.extend_from_slice(args);
@@ -328,7 +328,7 @@ fn changed_workspaces_root_only_diff_scopes_to_empty() {
     );
 
     let output = run_fallow_raw(&[
-        "check",
+        "dead-code",
         "--root",
         dir.to_str().unwrap(),
         "--changed-workspaces",

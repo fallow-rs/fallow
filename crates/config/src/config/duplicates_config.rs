@@ -51,6 +51,21 @@ where
     Ok(values)
 }
 
+/// Numeric collision ordinals do not identify the same group in a new report.
+pub fn reject_legacy_clone_handle(value: &str) -> Result<(), &'static str> {
+    if let Some((hash, ordinal)) = value.strip_prefix("dup:").and_then(|s| s.split_once('-'))
+        && hash.len() == 16
+        && hash.bytes().all(|b| b.is_ascii_hexdigit())
+        && !ordinal.is_empty()
+        && ordinal.bytes().all(|b| b.is_ascii_digit())
+    {
+        return Err(
+            "Numeric clone handles were removed. Run fallow dupes --format json and select the current fingerprint.",
+        );
+    }
+    Ok(())
+}
+
 /// Check the content fingerprint and instance count in a saved clone key.
 #[must_use]
 pub fn is_valid_ignored_clone_key(value: &str) -> bool {
@@ -85,7 +100,9 @@ pub fn is_valid_ignored_clone_key(value: &str) -> bool {
     match suffix {
         None => true,
         Some(suffix) => {
-            let ordinal = suffix.strip_prefix('r').unwrap_or(suffix);
+            let Some(ordinal) = suffix.strip_prefix('r') else {
+                return false;
+            };
             !ordinal.starts_with('0')
                 && ordinal.bytes().all(|byte| byte.is_ascii_digit())
                 && ordinal.parse::<usize>().is_ok_and(|ordinal| ordinal > 0)
@@ -166,7 +183,7 @@ pub struct DuplicatesConfig {
     #[cfg_attr(
         feature = "schema",
         schemars(inner(regex(
-            pattern = r"^dup:[0-9a-f]{16}(?:-r?[1-9][0-9]*)?:(?:[2-9]|[1-9][0-9]+)$"
+            pattern = r"^dup:[0-9a-f]{16}(?:-r[1-9][0-9]*)?:(?:[2-9]|[1-9][0-9]+)$"
         )))
     )]
     pub ignored_clones: Vec<String>,
@@ -652,7 +669,7 @@ mod tests {
             "minOccurrences": 3,
             "threshold": 5.0,
             "ignore": ["**/vendor/**"],
-            "ignoredClones": ["dup:6f12ab341234abcd:2", "dup:0123456789abcdef-1:3"],
+            "ignoredClones": ["dup:6f12ab341234abcd:2", "dup:0123456789abcdef-r1:3"],
             "ignoreDefaults": false,
             "skipLocal": true,
             "crossLanguage": true,
@@ -669,7 +686,7 @@ mod tests {
         assert_eq!(config.ignore, vec!["**/vendor/**"]);
         assert_eq!(
             config.ignored_clones,
-            vec!["dup:6f12ab341234abcd:2", "dup:0123456789abcdef-1:3"]
+            vec!["dup:6f12ab341234abcd:2", "dup:0123456789abcdef-r1:3"]
         );
         assert!(!config.ignore_defaults);
         assert!(config.skip_local);
@@ -690,12 +707,12 @@ mod tests {
     }
 
     #[test]
-    fn ignored_clones_accepts_corrected_and_legacy_collision_handles() {
-        let keys = ["dup:0123456789abcdef-r1:2", "dup:0123456789abcdef-1:2"];
+    fn ignored_clones_accepts_report_scoped_collision_handles() {
+        let keys = ["dup:0123456789abcdef-r1:2"];
         let config: DuplicatesConfig = serde_json::from_value(serde_json::json!({
             "ignoredClones": keys
         }))
-        .expect("both collision generations remain valid config input");
+        .expect("report-scoped key");
         assert_eq!(config.ignored_clones, keys);
     }
 
@@ -708,6 +725,7 @@ mod tests {
             "dup:6F12AB34:2",
             "dup:6f12ab34:1",
             "dup:6f12ab34:02",
+            "dup:0123456789abcdef-1:2",
             "dup:0123456789abcdef-0:2",
             "dup:0123456789abcdef-01:2",
             "dup:0123456789abcdef-extra:2",

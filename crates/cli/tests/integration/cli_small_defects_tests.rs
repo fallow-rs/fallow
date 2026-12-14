@@ -82,7 +82,7 @@ fn a_health_only_badge_run_without_a_score_exits_with_invalid_input() {
         assert_eq!(
             output
                 .stderr
-                .matches("badge format requires --score")
+                .matches("badge format is only supported for the health command")
                 .count(),
             1,
             "{args:?} stderr:\n{}",
@@ -90,10 +90,7 @@ fn a_health_only_badge_run_without_a_score_exits_with_invalid_input() {
         );
     }
 
-    let scored = run_fallow_raw_in_dir(
-        dir.path(),
-        &["--only", "health", "--score", "--format", "badge"],
-    );
+    let scored = run_fallow_raw_in_dir(dir.path(), &["health", "--score", "--format", "badge"]);
     assert_eq!(scored.code, 0, "stderr:\n{}", scored.stderr);
     assert!(scored.stdout.contains("<svg"), "stdout:\n{}", scored.stdout);
 }
@@ -130,7 +127,7 @@ fn config_schema_into_a_closed_pipe_exits_cleanly() {
 
     let mut child = Command::new(fallow_bin())
         .env("RUST_LOG", "")
-        .arg("config-schema")
+        .args(["schema", "config"])
         .arg("--pretty")
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

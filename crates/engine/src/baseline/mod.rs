@@ -215,7 +215,7 @@ pub const fn stale_baseline_gate_trips(
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum BaselineKind {
-    /// Saved by `fallow dead-code` (or `fallow check`), and by
+    /// Saved by `fallow dead-code`, and by
     /// `fallow architecture`.
     ///
     /// The kind names the baseline format, not the command: `fallow

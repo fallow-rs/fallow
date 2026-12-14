@@ -505,7 +505,7 @@ fn a_component_hook_keeps_the_patterns_in_every_shape() {
 fn the_check_envelope_carries_the_advisory_too() {
     let project = federation_project("export default { name: 'host', exposes: buildExposes() };\n");
     let envelope = parse_json(&run_fallow_raw(&[
-        "check",
+        "dead-code",
         "--root",
         &root_arg(&project),
         "--format",

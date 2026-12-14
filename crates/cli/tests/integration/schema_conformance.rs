@@ -378,7 +378,7 @@ fn run_fact_documents_conform_to_output_schema() {
     );
 }
 
-/// `fallow trace-error` is its own published root kind. Both extremes are
+/// `fallow trace error` is its own published root kind. Both extremes are
 /// validated: a trace that resolves something, and a trace nothing in it is
 /// recognised from, which has the emptiest body and is the one a schema
 /// regression would let through.
@@ -404,7 +404,7 @@ fn trace_error_documents_conform_to_output_schema() {
     std::fs::write(root.join("empty.txt"), "").unwrap();
 
     for trace in ["resolving.txt", "unrecognised.txt", "empty.txt"] {
-        run_and_validate(&schema, root, &["trace-error", trace], "trace-error");
+        run_and_validate(&schema, root, &["trace", "error", trace], "trace-error");
     }
 }
 

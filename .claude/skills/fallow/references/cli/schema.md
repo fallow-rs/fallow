@@ -15,3 +15,13 @@ Top-level blocks:
 - `plugins`: built-in framework plugin count + names, derived live from the registry.
 - `environment_variables`: every user-facing `FALLOW_*` variable (internal plumbing excluded).
 - `output_formats`, `exit_codes`, `severity_levels`, `suppression_comments`.
+
+## JSON schemas
+
+Select a target to get the JSON schema for a configuration file, an external plugin or a rule pack.
+
+```bash
+fallow schema config > schema.json
+fallow schema plugin > plugin-schema.json
+fallow schema rule-pack > rule-pack-schema.json
+```

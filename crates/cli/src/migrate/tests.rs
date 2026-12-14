@@ -1159,7 +1159,7 @@ fn migrate_knip_value(
 #[test]
 fn knip_rule_severity_is_written_in_canonical_form() {
     let (config_map, warnings) = migrate_knip_value(&serde_json::json!({
-        "rules": {"files": "Warning", "exports": "OFF", "duplicates": "warn"}
+        "rules": {"files": "Warn", "exports": "OFF", "duplicates": "warn"}
     }));
     assert!(warnings.is_empty(), "{warnings:?}");
     let rules = &config_map["rules"];
@@ -1202,7 +1202,7 @@ fn knip_rule_with_an_invalid_severity_warns_once_and_is_skipped() {
 #[test]
 fn knip_namespace_rule_matches_its_base_rule_in_any_spelling() {
     for rules in [
-        serde_json::json!({"exports": "warn", "nsExports": "Warning"}),
+        serde_json::json!({"exports": "warn", "nsExports": "WARN"}),
         serde_json::json!({"exports": "Warn", "nsExports": "warn"}),
         serde_json::json!({"nsExports": "ERROR"}),
     ] {

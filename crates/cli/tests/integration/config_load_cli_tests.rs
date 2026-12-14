@@ -302,7 +302,7 @@ fn report_from_a_saved_file_ignores_a_broken_discovered_config() {
     }
 }
 
-/// `audit-cache prune` reads `cache.dir` from the config. An explicit config
+/// `cache prune` reads `cache.dir` from the config. An explicit config
 /// that does not load gives the default cache dir, so prune does not fail.
 #[test]
 fn audit_cache_prune_ignores_a_config_that_does_not_load() {
@@ -320,7 +320,7 @@ fn audit_cache_prune_ignores_a_config_that_does_not_load() {
         let output = run(
             &root,
             &[
-                "audit-cache",
+                "cache",
                 "prune",
                 "--dry-run",
                 "--format",

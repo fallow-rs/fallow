@@ -56,7 +56,7 @@ pub(crate) use status::{
     semantic_status, type_aware_meta_status,
 };
 
-/// The three line-groups of a human `fallow review --walkthrough` render: the
+/// The three line-groups of a human `fallow audit --walkthrough` render: the
 /// orientation header and final status (stderr), and the staged tour body
 /// (stdout). The entry point in `audit_brief.rs` owns the stream split; this
 /// keeps the pure line builder behind the private `human` module while exposing

@@ -1017,7 +1017,7 @@ fn capture_unknown_rule_warnings<F: FnOnce() -> R, R>(
 /// `MAJOR.MINOR.PATCH` as a comparable triple. Deliberately not a full semver
 /// parser: the config field mirrors the release tag format, which the release
 /// workflow already constrains to exactly three numbers.
-pub(super) fn version_triple(value: &str) -> Option<(u64, u64, u64)> {
+fn version_triple(value: &str) -> Option<(u64, u64, u64)> {
     let mut parts = value.split('.');
     let triple = (
         parts.next()?.parse().ok()?,
@@ -1344,11 +1344,12 @@ impl FallowConfig {
     ) -> Result<Self, miette::Report> {
         let outside_keys = super::outside_root::OutsideKeys::from_values(local_values);
         assert_binary_meets_minimum_version(path, &merged, &outside_keys)?;
-        for (section, key) in [
-            ("audit", "deadCodeBaseline"),
-            ("audit", "healthBaseline"),
-            ("audit", "dupesBaseline"),
-            ("regression", "baseline"),
+        for (section, key, replacement) in [
+            ("workspaces", "packages", "workspaces.patterns"),
+            ("audit", "deadCodeBaseline", "baselines.deadCode"),
+            ("audit", "healthBaseline", "baselines.health"),
+            ("audit", "dupesBaseline", "baselines.dupes"),
+            ("regression", "baseline", "the --regression-baseline option"),
         ] {
             if merged
                 .get(section)
@@ -1356,7 +1357,7 @@ impl FallowConfig {
                 .is_some()
             {
                 return Err(miette::miette!(
-                    "{section}.{key} was removed in v4. Run `fallow migrate` to update the config."
+                    "{section}.{key} was removed in v4. Use {replacement}."
                 ));
             }
         }

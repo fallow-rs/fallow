@@ -32,7 +32,8 @@ Angular templates contribute synthetic `<template>` complexity findings whenever
 | `--min-severity` | `moderate\|high\|critical` | - | Fail only on findings at or above this severity (for example `--min-severity critical` to ignore moderate and high findings). Combines with `--min-score` (fails if either gate trips). Rules set to `warn` never fail the run regardless of severity |
 | `--fail-on-stale-threshold-override` | `no-match\|stale` | - | Fail when a `health.thresholdOverrides` entry is out of date. `no-match` (the default value) fails on an entry that matches no analyzed file or function. `stale` also fails on an entry that changes no result for one of its threshold dimensions. Write the value with `=`, for example `--fail-on-stale-threshold-override=stale`. The `stale-threshold-override` entry of `gate_outcomes` reports the result. A run that analyzes part of the project (`--changed-since`, `--workspace`, a diff, or production mode) skips the gate. Also configurable via `health.failOnStaleThresholdOverride`. |
 | `--no-fail-on-stale-threshold-override` | `bool` | `false` | Turn the stale-threshold-override gate off for this run, also when the config sets `health.failOnStaleThresholdOverride` |
-| `--since` | `string` | - | Git history window for hotspot analysis (default: `6m`). Accepts durations (`6m`, `90d`, `1y`, `2w`) or ISO dates (`2025-06-01`). Has no effect with `--churn-file`. |
+| `--churn-file` | `string` | - | Import change history from a `fallow-churn/v1` file for hotspots, ownership and targets |
+| `--since` | `string` | - | Git history for hotspots, change coupling and dispersion (default: `12m`). Accepts durations (`6m`, `90d`, `1y`, `2w`) or ISO dates (`2025-06-01`). Has no effect with `--churn-file`. |
 | `--min-commits` | `string` | - | Minimum number of commits for a file to appear in hotspot rankings (default: 3) |
 | `--save-snapshot` | `string` | - | Save a health snapshot for trend tracking. Defaults to `.fallow/snapshots/{timestamp}.json` (adding `-2`, `-3` on collisions), or writes to a given path inside the project root, its Git work tree, the CI workspace, or a temp directory. Forces file-score, hotspot, and health-score computation |
 | `--trend` | `bool` | `false` | Compare current metrics against the most recent saved snapshot in `.fallow/snapshots/`. Implies `--score` |
@@ -47,7 +48,7 @@ Angular templates contribute synthetic `<template>` complexity findings whenever
 | `--min-observation-volume` | `string` | - | Minimum total trace volume required before runtime coverage reports high-confidence `safe_to_delete` or `review_required` verdicts (default 5000). Below this volume, confidence is capped at `medium` to avoid overconfident verdicts on low-traffic services |
 | `--low-traffic-threshold` | `string` | - | Fraction of total traces below which an invoked function is classified as `low_traffic` instead of `active`, as a decimal (default 0.001, or 0.1%) |
 
-Common global flags for this command: [`--format`](global-flags.md), [`--quiet`](global-flags.md), [`--changed-since`](global-flags.md), [`--churn-file`](global-flags.md), [`--workspace`](global-flags.md), [`--group-by`](global-flags.md), [`--baseline`](global-flags.md), [`--baseline-mode`](global-flags.md), [`--save-baseline`](global-flags.md), [`--production`](global-flags.md), [`--no-production`](global-flags.md), [`--explain`](global-flags.md).
+Common global flags for this command: [`--format`](global-flags.md), [`--quiet`](global-flags.md), [`--changed-since`](global-flags.md), [`--workspace`](global-flags.md), [`--group-by`](global-flags.md), [`--baseline`](global-flags.md), [`--baseline-mode`](global-flags.md), [`--save-baseline`](global-flags.md), [`--production`](global-flags.md), [`--no-production`](global-flags.md), [`--explain`](global-flags.md).
 <!-- generated:flags:health:end -->
 
 With `--workspace`, vital signs, the health score, hotspots, file scores, findings, and `summary.files_analyzed` are all recomputed against the scoped subset.
@@ -267,7 +268,7 @@ With `--hotspots`, the JSON output includes a `hotspots` array and `hotspot_summ
 }
 ```
 
-`median_files_per_commit` and `median_lines_per_commit` measure change dispersion. They are the medians over the commits that changed the file, and they count analyzed files only. A commit with more analyzed files than `health.changeCoupling.maxFilesPerCommit` (default 30) is not counted. Both fields are absent when the history has no commit ids, for example imported churn without the `commit` field. Without `--since`, they read 12 months of history, while the hotspot score keeps 6 months.
+`median_files_per_commit` and `median_lines_per_commit` measure change dispersion. They are the medians over the commits that changed the file, and they count analyzed files only. A commit with more analyzed files than `health.changeCoupling.maxFilesPerCommit` (default 30) is not counted. Both fields are absent when the history has no commit ids, for example imported churn without the `commit` field. By default, change dispersion and hotspots use the same 12 months of history.
 
 When the hotspots section runs on git history, the JSON output also includes a `change_coupling` object. It lists hidden pairs: two files that change together while no import or re-export chain connects them. An agent that follows imports does not find the second file of such a pair.
 
