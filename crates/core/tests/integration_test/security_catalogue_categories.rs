@@ -1180,6 +1180,50 @@ export function parseResolved(input: string): unknown {
     );
 }
 
+#[test]
+fn unsafe_deserialization_js_yaml_v3_workspace_under_v4_root_still_fires() {
+    let tmp = tempfile::tempdir().expect("create tempdir");
+    let root = tmp.path();
+    std::fs::write(
+        root.join("package.json"),
+        r#"{"name":"root","private":true,"workspaces":["packages/*"],"main":"packages/legacy/src/index.ts","dependencies":{"js-yaml":"^4.3.2"}}"#,
+    )
+    .expect("write root pkg");
+    std::fs::create_dir_all(root.join("node_modules/js-yaml")).expect("create root node_modules");
+    std::fs::write(
+        root.join("node_modules/js-yaml/package.json"),
+        r#"{"name":"js-yaml","version":"4.3.2"}"#,
+    )
+    .expect("write root installed js-yaml");
+    std::fs::create_dir_all(root.join("packages/legacy/src")).expect("create legacy dir");
+    std::fs::write(
+        root.join("packages/legacy/package.json"),
+        r#"{"name":"legacy","version":"0.0.0","dependencies":{"js-yaml":"^3.14.1"}}"#,
+    )
+    .expect("write legacy pkg");
+    std::fs::write(
+        root.join("packages/legacy/src/index.ts"),
+        r#"import yaml from "js-yaml";
+
+export function parseLegacy(input: string): unknown {
+  return yaml.load(input);
+}
+"#,
+    )
+    .expect("write legacy index.ts");
+
+    let config = create_config_with_rules(root.to_path_buf(), |rules| {
+        rules.security_sink = Severity::Warn;
+    });
+    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    assert_eq!(
+        category_count(&results, "unsafe-deserialization"),
+        1,
+        "workspace declaring js-yaml ^3.14.1 under a v4 root must still fire: {:?}",
+        results.security_findings
+    );
+}
+
 // ── prototype-pollution (CWE-1321), ungated (broad tier) ─────────────────────
 
 #[test]

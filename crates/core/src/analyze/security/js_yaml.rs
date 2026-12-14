@@ -18,6 +18,27 @@ use super::super::policy::load_root_catalogs;
 const JS_YAML_PKG: &str = "js-yaml";
 const UNSAFE_DESERIALIZATION_ID: &str = "unsafe-deserialization";
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SpecV4Status {
+    /// Every alternative in the spec guarantees `js-yaml >= 4.0.0`.
+    V4,
+    /// The spec explicitly allows a version `< 4.0.0` (or a non-semver target).
+    NotV4,
+    /// Unpinned wildcard/protocol (`*`, `latest`, `workspace:*`, unresolved `catalog:`).
+    Ambiguous,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ComparatorOp {
+    Lt,
+    Lte,
+    Gte,
+    Gt,
+    Caret,
+    Tilde,
+    Exact,
+}
+
 /// Pre-resolved `js-yaml` major-version guarantees (`>= 4`) for the root
 /// project and each workspace package directory.
 pub(super) struct JsYamlVersionResolver {
@@ -30,7 +51,10 @@ impl JsYamlVersionResolver {
         let catalogs = load_root_catalogs(root);
         let root_installed = installed_js_yaml_is_v4(root);
         let root_is_v4 = root_installed
-            .or_else(|| manifest_js_yaml_is_v4(root, catalogs.as_ref()))
+            .or_else(|| {
+                manifest_js_yaml_status(root, catalogs.as_ref())
+                    .map(|status| status == SpecV4Status::V4)
+            })
             .unwrap_or(false);
 
         let workspace_v4 = workspaces
@@ -38,7 +62,13 @@ impl JsYamlVersionResolver {
             .filter(|ws| ws.root != root)
             .map(|ws| {
                 let is_v4 = installed_js_yaml_is_v4(&ws.root).or_else(|| {
-                    manifest_js_yaml_spec_v4(&ws.root, catalogs.as_ref(), root_installed)
+                    manifest_js_yaml_status(&ws.root, catalogs.as_ref()).and_then(|status| {
+                        match status {
+                            SpecV4Status::V4 => Some(true),
+                            SpecV4Status::NotV4 => Some(false),
+                            SpecV4Status::Ambiguous => None,
+                        }
+                    })
                 });
                 (ws.root.clone(), is_v4)
             })
@@ -62,26 +92,10 @@ impl JsYamlVersionResolver {
     }
 }
 
-fn manifest_js_yaml_is_v4(dir: &Path, catalogs: Option<&PnpmCatalogData>) -> Option<bool> {
+fn manifest_js_yaml_status(dir: &Path, catalogs: Option<&PnpmCatalogData>) -> Option<SpecV4Status> {
     let raw_spec = declared_js_yaml_spec(dir)?;
     let spec = resolve_catalog_spec(raw_spec.as_str(), catalogs);
-    Some(version_guarantees_js_yaml_v4(spec))
-}
-
-fn manifest_js_yaml_spec_v4(
-    dir: &Path,
-    catalogs: Option<&PnpmCatalogData>,
-    root_installed: Option<bool>,
-) -> Option<bool> {
-    let raw_spec = declared_js_yaml_spec(dir)?;
-    let spec = resolve_catalog_spec(raw_spec.as_str(), catalogs);
-    if version_guarantees_js_yaml_v4(spec) {
-        return Some(true);
-    }
-    if spec.trim().starts_with("workspace:") {
-        return None;
-    }
-    root_installed
+    Some(classify_js_yaml_spec(spec))
 }
 
 fn resolve_catalog_spec<'a>(spec: &'a str, catalogs: Option<&'a PnpmCatalogData>) -> &'a str {
@@ -110,6 +124,28 @@ fn first_dependency_spec(pkg: &PackageJson, name: &str) -> Option<String> {
     .into_iter()
     .flatten()
     .find_map(|map| map.get(name).cloned())
+}
+
+fn classify_js_yaml_spec(spec: &str) -> SpecV4Status {
+    let trimmed = spec.trim();
+    if is_ambiguous_spec(trimmed) {
+        return SpecV4Status::Ambiguous;
+    }
+    if version_guarantees_js_yaml_v4(trimmed) {
+        SpecV4Status::V4
+    } else {
+        SpecV4Status::NotV4
+    }
+}
+
+fn is_ambiguous_spec(trimmed: &str) -> bool {
+    if trimmed.is_empty() || matches!(trimmed, "*" | "x" | "X") {
+        return true;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    matches!(lower.as_str(), "latest" | "next" | "canary" | "beta")
+        || lower.starts_with("workspace:")
+        || lower.starts_with("catalog:")
 }
 
 /// Returns `true` only when every `||`-alternative in `spec` proves a `js-yaml`
@@ -145,45 +181,31 @@ fn matches_non_semver_protocol(spec: &str) -> bool {
         || lower.starts_with("github:")
 }
 
-fn parse_semver_comparator<'a>(
-    token: &'a str,
-    tokens: &[&'a str],
-    idx: &mut usize,
-) -> Option<(Option<&'a str>, &'a str)> {
-    if matches!(token, ">=" | "<=" | ">" | "<" | "=" | "^" | "~") {
-        let next = *tokens.get(*idx + 1)?;
-        *idx += 2;
-        return Some((Some(token), next));
-    }
-    *idx += 1;
-    if let Some(rest) = token
-        .strip_prefix(">=")
-        .or_else(|| token.strip_prefix("<="))
-    {
-        let op = if token.starts_with(">=") { ">=" } else { "<=" };
-        return Some((Some(op), rest));
-    }
-    if let Some(first) = token.as_bytes().first()
-        && matches!(first, b'>' | b'<' | b'=' | b'^' | b'~')
-    {
-        return Some((Some(&token[..1]), &token[1..]));
-    }
-    Some((None, token))
+fn parse_op_prefix(token: &str) -> Option<(ComparatorOp, &str)> {
+    const PREFIXES: [(&str, ComparatorOp); 7] = [
+        (">=", ComparatorOp::Gte),
+        ("<=", ComparatorOp::Lte),
+        (">", ComparatorOp::Gt),
+        ("<", ComparatorOp::Lt),
+        ("=", ComparatorOp::Exact),
+        ("^", ComparatorOp::Caret),
+        ("~", ComparatorOp::Tilde),
+    ];
+    PREFIXES
+        .into_iter()
+        .find_map(|(prefix, op)| token.strip_prefix(prefix).map(|rest| (op, rest)))
 }
 
-fn check_comparator_major(op: Option<&str>, major: u64, has_v4_lower_bound: &mut bool) -> bool {
-    match op {
-        Some("<" | "<=") => major >= 4,
-        Some(">=" | ">" | "^" | "~" | "=") | None => {
-            if major >= 4 {
-                *has_v4_lower_bound = true;
-                true
-            } else {
-                false
-            }
+fn parse_comparator<'a>(tokens: &[&'a str], idx: usize) -> Option<(ComparatorOp, &'a str, usize)> {
+    let token = tokens[idx];
+    if let Some((op, rest)) = parse_op_prefix(token) {
+        if rest.is_empty() {
+            let next = *tokens.get(idx + 1)?;
+            return Some((op, next, idx + 2));
         }
-        Some(_) => false,
+        return Some((op, rest, idx + 1));
     }
+    Some((ComparatorOp::Exact, token, idx + 1))
 }
 
 fn branch_guarantees_major_at_least_4(branch: &str) -> bool {
@@ -201,15 +223,19 @@ fn branch_guarantees_major_at_least_4(branch: &str) -> bool {
 
     let mut has_v4_lower_bound = false;
     let mut i = 0;
-    while let Some(&token) = tokens.get(i) {
-        let Some((op, ver_str)) = parse_semver_comparator(token, &tokens, &mut i) else {
+    while i < tokens.len() {
+        let Some((op, ver_str, next_i)) = parse_comparator(&tokens, i) else {
             return false;
         };
+        i = next_i;
         let Some(major) = parse_major_component(ver_str) else {
             return false;
         };
-        if !check_comparator_major(op, major, &mut has_v4_lower_bound) {
+        if major < 4 {
             return false;
+        }
+        if !matches!(op, ComparatorOp::Lt | ComparatorOp::Lte) {
+            has_v4_lower_bound = true;
         }
     }
     has_v4_lower_bound
@@ -312,6 +338,7 @@ mod tests {
             "^3.14.1",
             ">=3.14.0",
             ">3.14.0",
+            "<=4.0.0",
             "^3.0.0 || ^4.0.0",
             "*",
             "latest",
@@ -326,5 +353,22 @@ mod tests {
                 "{unsafe_or_unknown:?} must not assume js-yaml >= 4"
             );
         }
+    }
+
+    #[test]
+    fn classify_spec_distinguishes_explicit_v3_from_ambiguous_specs() {
+        assert_eq!(classify_js_yaml_spec("^4.1.0"), SpecV4Status::V4);
+        assert_eq!(classify_js_yaml_spec("^3.14.1"), SpecV4Status::NotV4);
+        assert_eq!(
+            classify_js_yaml_spec("file:../js-yaml"),
+            SpecV4Status::NotV4
+        );
+        assert_eq!(classify_js_yaml_spec("*"), SpecV4Status::Ambiguous);
+        assert_eq!(classify_js_yaml_spec("latest"), SpecV4Status::Ambiguous);
+        assert_eq!(
+            classify_js_yaml_spec("workspace:*"),
+            SpecV4Status::Ambiguous
+        );
+        assert_eq!(classify_js_yaml_spec("catalog:"), SpecV4Status::Ambiguous);
     }
 }

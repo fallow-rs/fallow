@@ -2,7 +2,6 @@ use oxc_ast::ast::{Argument, Expression, ObjectPropertyKind};
 
 use fallow_types::extract::{SinkCallOptions, SinkLiteralValue, SinkObjectProperty};
 
-use super::canonical_call::CallForm;
 use super::{
     flatten_callee_path, has_duplicate_static_key, object_key_metadata, object_literal_properties,
     unwrap_static_expr,
@@ -33,21 +32,17 @@ pub(super) fn object_call_options(expr: &Expression<'_>) -> SinkCallOptions {
     }
 }
 
-pub(super) fn call_options_for_sink(
-    form: CallForm,
+/// Extract options metadata for `js-yaml` `load(text, options?)` and
+/// `loadAll(text, iterator?, options?)` only when an object literal specifies a
+/// `schema` property. Returning `None` when no `schema` key is present avoids
+/// allocating on unrelated `.load()` calls while preserving v3 and v4 analysis
+/// behavior.
+pub(super) fn yaml_load_call_options_for_callee(
     callee_path: &str,
     arguments: &[Argument<'_>],
-    spawn_options: fn(&[Argument<'_>]) -> SinkCallOptions,
-    is_spawn: fn(&str) -> bool,
 ) -> Option<Box<SinkCallOptions>> {
-    if form != CallForm::Call {
-        return None;
-    }
-    if is_spawn(callee_path) {
-        return Some(Box::new(spawn_options(arguments)));
-    }
-    is_yaml_load_callee(callee_path)
-        .map(|is_load_all| Box::new(yaml_load_call_options(is_load_all, arguments)))
+    let is_load_all = is_yaml_load_callee(callee_path)?;
+    yaml_load_call_options(is_load_all, arguments).map(Box::new)
 }
 
 fn is_yaml_load_callee(callee_path: &str) -> Option<bool> {
@@ -105,23 +100,18 @@ fn yaml_static_schema_property(obj: &oxc_ast::ast::ObjectExpression<'_>) -> Opti
     })
 }
 
-fn yaml_load_call_options(is_load_all: bool, arguments: &[Argument<'_>]) -> SinkCallOptions {
-    let Some(options_arg) = yaml_load_options_arg(is_load_all, arguments) else {
-        return empty_complete_call_options();
-    };
-    let Some(expr) = options_arg.as_expression() else {
-        return unknown_call_options();
-    };
-    let unwrapped = unwrap_static_expr(expr);
-    if matches!(unwrapped, Expression::Identifier(id) if id.name == "undefined")
-        || matches!(unwrapped, Expression::NullLiteral(_))
-    {
-        return empty_complete_call_options();
-    }
-    let Expression::ObjectExpression(obj) = unwrapped else {
-        return unknown_call_options();
+fn yaml_load_call_options(
+    is_load_all: bool,
+    arguments: &[Argument<'_>],
+) -> Option<SinkCallOptions> {
+    let expr = yaml_load_options_arg(is_load_all, arguments)?.as_expression()?;
+    let Expression::ObjectExpression(obj) = unwrap_static_expr(expr) else {
+        return None;
     };
     let mut options = object_call_options(expr);
+    if !options.keys.iter().any(|key| key == "schema") {
+        return None;
+    }
     if !has_duplicate_static_key(expr)
         && !options.properties.iter().any(|prop| prop.key == "schema")
         && let Some(schema_name) = yaml_static_schema_property(obj)
@@ -131,5 +121,5 @@ fn yaml_load_call_options(is_load_all: bool, arguments: &[Argument<'_>]) -> Sink
             value: SinkLiteralValue::String(schema_name.to_string()),
         });
     }
-    options
+    Some(options)
 }

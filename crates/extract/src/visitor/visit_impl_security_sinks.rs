@@ -453,6 +453,9 @@ fn is_spawn_callee(callee_path: &str) -> bool {
 /// the options can enable a shell, so its argument array gets no options and
 /// the call gives one candidate.
 fn argument_array_gets_options(callee_path: &str, arguments: &[Argument<'_>]) -> bool {
+    if !is_spawn_callee(callee_path) {
+        return false;
+    }
     let Some(second) = arguments.get(1).and_then(Argument::as_expression) else {
         return false;
     };
@@ -1052,13 +1055,15 @@ impl ModuleInfoExtractor {
             CallForm::Call => call_url_arg_literal(call.arguments),
             CallForm::New => None,
         };
-        let mut call_options = yaml_sinks::call_options_for_sink(
-            call.form,
-            callee_path,
-            call.arguments,
-            spawn_call_options,
-            is_spawn_callee,
-        );
+        let mut call_options = if call.form == CallForm::Call {
+            if is_spawn_callee(callee_path) {
+                Some(Box::new(spawn_call_options(call.arguments)))
+            } else {
+                yaml_sinks::yaml_load_call_options_for_callee(callee_path, call.arguments)
+            }
+        } else {
+            None
+        };
         let args_get_options =
             call_options.is_some() && argument_array_gets_options(callee_path, call.arguments);
         for arg in call.args() {
