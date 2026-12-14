@@ -370,9 +370,7 @@ fn section_issue_kind(title: &str) -> Option<Rule> {
         "Deprecated exports in use" => Rule::DeprecatedExportInUse,
         "Unused dependencies" => Rule::UnusedDependency,
         "Unused devDependencies" => Rule::UnusedDevDependency,
-        // "Unused optionalDependencies" has no backing Rule and its findings
-        // live in package.json (no inline comment surface), so it maps to nothing
-        // and emits no suppress hint.
+        // Optional dependencies live in package.json, which has no inline suppression.
         "Unused enum members" => Rule::UnusedEnumMember,
         "Unused class members" => Rule::UnusedClassMember,
         "Unused namespace members" => Rule::UnusedNamespaceMember,

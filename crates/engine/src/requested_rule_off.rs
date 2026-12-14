@@ -6,7 +6,7 @@ use fallow_config::{
 };
 #[cfg(test)]
 use fallow_types::issue_meta::DEAD_CODE_FILTER_FLAGS;
-use fallow_types::rules::SELECTORS;
+use fallow_types::rules::{SELECTORS, SelectorSet};
 
 type RuleSeverity = fn(&RulesConfig) -> Severity;
 type RequestedRule = (&'static str, RuleSeverity);
@@ -236,15 +236,16 @@ pub fn architecture_requested_flags(
     .collect()
 }
 
-/// The dead-code filter flags for which `is_active` answers true, in registry
-/// order. The CLI and the typed API share this walk, so a new flag in the
-/// registry reaches both.
+/// Keep diagnostics and baseline replay in rule order. Help uses selector order.
 #[must_use]
-pub fn explicit_filter_flags(is_active: impl Fn(&str) -> bool) -> Vec<&'static str> {
-    SELECTORS
+pub fn explicit_filter_flags(selected: SelectorSet) -> Vec<&'static str> {
+    let mut rows = SELECTORS
         .iter()
+        .filter(|row| selected.contains(row.selector))
+        .collect::<Vec<_>>();
+    rows.sort_unstable_by_key(|row| row.selector.rules().iter().next());
+    rows.into_iter()
         .filter_map(|row| row.selector.filter_flag())
-        .filter(|flag| is_active(flag))
         .collect()
 }
 

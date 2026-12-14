@@ -250,7 +250,9 @@ mod tests {
     #[test]
     fn the_architecture_hint_names_the_selectors() {
         let mut filters = crate::dispatch::architecture_issue_filters(true, false, false);
-        filters.shared_state = true;
+        filters
+            .selected
+            .insert(fallow_types::rules::Selector::SharedState);
         assert_eq!(
             hint(
                 &from_config(false),

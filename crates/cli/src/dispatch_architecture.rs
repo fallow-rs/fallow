@@ -94,23 +94,15 @@ fn architecture_inventory_filters(
     policy: bool,
     shared_state: bool,
 ) -> IssueFilters {
-    let all = !(cycles || boundaries || policy || shared_state);
-    let mut filters = IssueFilters {
+    let options = fallow_api::ArchitectureOptions {
+        cycles,
+        boundaries,
+        policy,
         shared_state,
-        ..IssueFilters::default()
+        ..Default::default()
     };
-    for meta in &fallow_types::rules::RULES {
-        let (Some(architecture_flag), Some(flag)) = (meta.architecture_flag(), meta.filter_flag())
-        else {
-            continue;
-        };
-        let selected = match architecture_flag {
-            "--cycles" => cycles,
-            "--boundaries" => boundaries,
-            "--policy" => policy,
-            other => unreachable!("unknown architecture selection flag {other}"),
-        };
-        enable_check_filter(&mut filters, flag, selected || all);
+    IssueFilters {
+        selected: options.dead_code_filters(),
+        ..IssueFilters::default()
     }
-    filters
 }

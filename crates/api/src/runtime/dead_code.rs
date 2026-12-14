@@ -914,10 +914,7 @@ fn build_dead_code_programmatic_output(
     // every filter. `run_architecture` adds the entries of its own selectors.
     let requested_flags = match envelope {
         CheckEnvelope::DeadCode => {
-            fallow_engine::requested_rule_off::explicit_filter_flags(|flag| {
-                Selector::from_cli_flag(flag)
-                    .is_some_and(|selector| options.selection.explicit().contains(selector))
-            })
+            fallow_engine::requested_rule_off::explicit_filter_flags(options.selection.explicit())
         }
         CheckEnvelope::Architecture => Vec::new(),
     };

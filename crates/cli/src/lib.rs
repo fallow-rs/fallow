@@ -120,6 +120,7 @@ mod regression;
 pub mod report;
 mod requests;
 mod rule_pack;
+mod rule_selection_args;
 mod run_inputs;
 mod runtime_support;
 mod schema;
@@ -1695,14 +1696,14 @@ mod tests {
                 PathBuf::from("packages/web/tsconfig.json")
             ]
         );
-        let Some(Command::Check {
-            unused_class_members,
-            ..
-        }) = cli.command
-        else {
+        let Some(Command::Check { selectors, .. }) = cli.command else {
             panic!("dead-code should parse as the check command");
         };
-        assert!(unused_class_members);
+        assert!(
+            selectors
+                .only
+                .contains(fallow_types::rules::Selector::UnusedClassMembers)
+        );
     }
 
     #[test]

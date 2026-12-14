@@ -178,6 +178,8 @@ selectors! {
             "Only report unused enum members.",
         UnusedClassMembers unused_class_members "unused-class-members" "unusedClassMembers" false
             "Only report unused class members.",
+        UnusedStoreMembers unused_store_members "unused-store-members" "unusedStoreMembers" false
+            "Only report unused store members.",
         UnusedNamespaceMembers unused_namespace_members "unused-namespace-members" "unusedNamespaceMembers" false
             "Only report unused namespace members.",
         UnusedProtectedClassMembers unused_protected_class_members "unused-protected-class-members" "unusedProtectedClassMembers" true
@@ -188,8 +190,6 @@ selectors! {
             "Only report exports used only by test files (enables this opt-in rule).",
         LowSignalTests low_signal_tests "low-signal-tests" "lowSignalTests" true
             "Only report low-signal tests (enables this opt-in rule).",
-        UnusedStoreMembers unused_store_members "unused-store-members" "unusedStoreMembers" false
-            "Only report unused store members.",
         UnprovidedInjects unprovided_injects "unprovided-injects" "unprovidedInjects" false
             "Only report unprovided injects.",
         UnrenderedComponents unrendered_components "unrendered-components" "unrenderedComponents" false

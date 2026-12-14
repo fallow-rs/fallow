@@ -1,8 +1,4 @@
 //! Subcommand dispatch for the `fallow` command line.
-#[path = "dispatch_issue_filters.rs"]
-mod issue_filters;
-use issue_filters::{check_issue_filters_core, check_issue_filters_framework};
-
 #[path = "dispatch_coverage_upload.rs"]
 mod coverage_upload;
 use coverage_upload::path_from_env;
@@ -390,22 +386,13 @@ mod architecture;
 #[cfg(test)]
 pub use architecture::architecture_issue_filters;
 use architecture::dispatch_architecture_command;
-/// Map the `Command::Check` filter flags onto `IssueFilters`. Reads the flags by
-/// reference (all `Copy` bools) so the caller can still move the non-filter
-/// fields out of the same `Command` value afterwards. Split into two halves to
-/// keep each builder within the unit-size limit.
 pub fn check_issue_filters(command: &Command) -> IssueFilters {
-    let mut filters = check_issue_filters_framework(command, &check_issue_filters_core(command));
-    filters.architecture_selection = check::ArchitectureSelection::Exclude;
-    filters
-}
-
-fn enable_check_filter(filters: &mut IssueFilters, flag: &str, active: bool) {
-    if active {
-        assert!(
-            filters.enable_cli_filter_flag(flag),
-            "check command uses unregistered dead-code filter flag {flag}"
-        );
+    let Command::Check { selectors, .. } = command else {
+        unreachable!("check filters require the dead-code command");
+    };
+    IssueFilters {
+        selected: selectors.only,
+        architecture_selection: check::ArchitectureSelection::Exclude,
     }
 }
 

@@ -32,7 +32,7 @@ pub(super) fn prepare_check_config(
         rules: Some(rules),
         type_aware: Some(values.into_section(&config.type_aware)),
         apply_type_aware_defaults: !request.issue_filters_active,
-        shared_state: opts.filters.shared_state,
+        shared_state: opts.filters.selected.contains(Selector::SharedState),
         analysis_snapshot: Some(opts.analysis_snapshot),
         show_cascade: opts.show_cascade,
         fail_on_parse_error: opts.fail_on_parse_error,
