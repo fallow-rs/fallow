@@ -129,6 +129,8 @@ pub struct MarkupModule {
 #[derive(Debug, Default, Clone)]
 pub struct TemplateUsage {
     pub(crate) used_bindings: FxHashSet<String>,
+    /// Type names in markup do not read a prop or a value of the same name.
+    pub(crate) type_bindings: FxHashSet<String>,
     pub(crate) member_accesses: Vec<MemberAccess>,
     pub(crate) whole_object_uses: Vec<String>,
     /// PascalCase tag names that matched no import or local binding.
@@ -188,6 +190,7 @@ impl TemplateUsage {
     pub(crate) fn merge(&mut self, mut other: Self) {
         self.take_markup_sink_from(&mut other);
         self.used_bindings.extend(other.used_bindings);
+        self.type_bindings.extend(other.type_bindings);
         self.unresolved_tag_names.extend(other.unresolved_tag_names);
         self.security_sinks.extend(other.security_sinks);
         for access in other.member_accesses {
@@ -221,6 +224,7 @@ impl TemplateUsage {
     #[cfg(test)]
     pub(crate) fn is_empty(&self) -> bool {
         self.used_bindings.is_empty()
+            && self.type_bindings.is_empty()
             && self.member_accesses.is_empty()
             && self.whole_object_uses.is_empty()
             && self.unresolved_tag_names.is_empty()
@@ -232,6 +236,7 @@ impl TemplateUsage {
 pub enum TemplateSnippetKind {
     Expression,
     Statement,
+    Parameters,
 }
 
 #[cfg(test)]
@@ -286,37 +291,59 @@ pub struct TemplateSnippet<'a> {
     pub(crate) allow_dollar_prefixed_refs: bool,
 }
 
-/// Analyze one markup snippet into `usage`. With a markup sink, the snippet
+/// Analyze one markup snippet into `usage` and return the locals declared by
+/// a parameter list. With a markup sink, the snippet
 /// extractor starts from the script binding context of the component, and
 /// every fact that is not script-only merges into the component module.
 /// Without a sink, only the usage fields of [`TemplateUsage`] are kept.
-pub fn analyze_template_snippet_into(usage: &mut TemplateUsage, input: &TemplateSnippet<'_>) {
+pub fn analyze_template_snippet_into(
+    usage: &mut TemplateUsage,
+    input: &TemplateSnippet<'_>,
+) -> Vec<String> {
     let snippet = input.source.trim();
     let has_sink = usage.markup.is_some();
+    let parameters = input.kind == TemplateSnippetKind::Parameters;
     if snippet.is_empty()
-        || (!has_sink && input.imported_bindings.is_empty() && input.bound_targets.is_empty())
+        || (!parameters
+            && !has_sink
+            && input.imported_bindings.is_empty()
+            && input.bound_targets.is_empty())
     {
-        return;
+        return Vec::new();
     }
 
     let locals = named_locals(snippet, input.locals);
     let wrapped = wrap_snippet(snippet, input.kind, &locals);
     if !crate::nesting::fragment_within_limits(&wrapped) {
-        return;
+        return Vec::new();
     }
     let allocator = Allocator::default();
     let parser_return = Parser::new(&allocator, &wrapped, SourceType::ts()).parse();
+    let bindings = if parameters
+        && let Some(Statement::ExpressionStatement(stmt)) = parser_return.program.body.last()
+        && let Expression::ArrowFunctionExpression(arrow) = &stmt.expression
+    {
+        arrow
+            .params
+            .iter_bindings()
+            .flat_map(oxc_ast::ast::BindingPattern::get_binding_identifiers)
+            .map(|id| id.name.to_string())
+            .collect()
+    } else {
+        Vec::new()
+    };
 
     let semantic_ret = SemanticBuilder::new().build(&parser_return.program);
     let (used_bindings, unresolved_targets) = classify_unresolved_references(
         &semantic_ret,
+        &mut usage.type_bindings,
         input.imported_bindings,
         input.bound_targets,
         input.allow_dollar_prefixed_refs,
     );
 
     if unresolved_targets.is_empty() && !has_sink {
-        return;
+        return bindings;
     }
 
     let mut extractor = ModuleInfoExtractor::new();
@@ -345,6 +372,7 @@ pub fn analyze_template_snippet_into(usage: &mut TemplateUsage, input: &Template
         member_accesses,
         whole_object_uses,
     ));
+    bindings
 }
 
 /// Split a parsed snippet's root unresolved references into the imported
@@ -352,22 +380,27 @@ pub fn analyze_template_snippet_into(usage: &mut TemplateUsage, input: &Template
 /// (imported bindings + bound targets, with optional `$`-prefix stripping).
 fn classify_unresolved_references(
     semantic_ret: &oxc_semantic::SemanticBuilderReturn<'_>,
+    type_bindings: &mut FxHashSet<String>,
     imported_bindings: &FxHashSet<String>,
     bound_targets: &FxHashMap<String, String>,
     allow_dollar_prefixed_refs: bool,
 ) -> (FxHashSet<String>, FxHashSet<String>) {
     let mut used_bindings = FxHashSet::default();
     let mut unresolved_targets = FxHashSet::default();
-    for name in semantic_ret
-        .semantic
-        .scoping()
-        .root_unresolved_references()
-        .keys()
-    {
+    let scoping = semantic_ret.semantic.scoping();
+    for (name, ids) in scoping.root_unresolved_references() {
         let name = name.as_str();
         if imported_bindings.contains(name) {
-            used_bindings.insert(name.to_string());
+            // A qualified type such as Rows.Row still needs member narrowing.
             unresolved_targets.insert(name.to_string());
+            let references = || ids.iter().map(|id| scoping.get_reference(*id));
+            if references().any(oxc_semantic::Reference::is_type) {
+                type_bindings.insert(name.to_string());
+                if !references().any(oxc_semantic::Reference::is_value) {
+                    continue;
+                }
+            }
+            used_bindings.insert(name.to_string());
             continue;
         }
         if bound_targets.contains_key(name) {
@@ -398,6 +431,7 @@ fn build_template_usage(
 ) -> TemplateUsage {
     TemplateUsage {
         used_bindings,
+        type_bindings: FxHashSet::default(),
         member_accesses: dedup_member_accesses(
             member_accesses
                 .into_iter()
@@ -795,6 +829,11 @@ fn wrap_snippet(snippet: &str, kind: TemplateSnippetKind, locals: &[&str]) -> St
             wrapped.push_str("(() => {\n");
             wrapped.push_str(snippet);
             wrapped.push_str("\n})();\n");
+        }
+        TemplateSnippetKind::Parameters => {
+            wrapped.push('(');
+            wrapped.push_str(snippet);
+            wrapped.push_str(") => {};\n");
         }
     }
 

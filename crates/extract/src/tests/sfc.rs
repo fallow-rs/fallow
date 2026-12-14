@@ -1320,19 +1320,16 @@ fn vue_v_for_typed_destructure_full_pipeline() {
     let info = parse_sfc(
         r#"
 <script setup lang="ts">
-import { items } from './data';
+import { items, index } from './data';
 import type { Item } from './types';
 </script>
-<template><li v-for="({ id, name }: Item) in items">{{ id }} {{ name }}</li></template>
+<template><li v-for="({ id, name }: Item, , index) in items">{{ index }} {{ id }} {{ name }}</li></template>
 "#,
         "TypedVFor.vue",
     );
 
-    assert!(
-        !info.unused_import_bindings.contains(&"items".to_string()),
-        "items should be marked as used in v-for iterable, got unused: {:?}",
-        info.unused_import_bindings
-    );
+    assert_eq!(info.unused_import_bindings, ["index"]);
+    assert_eq!(info.type_referenced_import_bindings, ["Item"]);
 }
 
 #[test]
@@ -1341,21 +1338,23 @@ fn vue_v_slot_typed_destructure_full_pipeline() {
         r#"
 <script setup lang="ts">
 import { data } from './store';
+import type { Row, Unused } from './types';
+import type * as State from './state';
 import List from './List.vue';
 </script>
-<template><List v-slot="{ data, loading }: QueryResult">{{ data }}</List></template>
+<template>
+  <List v-slot="{ data, loading }: { data: Row, loading: State.Loading }">{{ data }}</List>
+</template>
 "#,
         "TypedSlot.vue",
     );
 
+    assert_eq!(info.unused_import_bindings, ["Unused", "data"]);
+    assert_eq!(info.type_referenced_import_bindings, ["Row", "State"]);
     assert!(
-        info.unused_import_bindings.contains(&"data".to_string()),
-        "data should be shadowed by v-slot binding, got unused: {:?}",
-        info.unused_import_bindings
-    );
-    assert!(
-        !info.unused_import_bindings.contains(&"List".to_string()),
-        "List component should be used"
+        info.member_accesses
+            .iter()
+            .any(|access| access.object == "State" && access.member == "Loading")
     );
 }
 

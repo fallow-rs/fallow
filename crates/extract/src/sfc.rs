@@ -1067,9 +1067,21 @@ fn merge_template_usage_into_combined(
     template_usage: crate::template_usage::TemplateUsage,
     combined: &mut ModuleInfo,
 ) {
-    combined
-        .unused_import_bindings
-        .retain(|binding| !template_usage.used_bindings.contains(binding));
+    combined.unused_import_bindings.retain(|binding| {
+        !template_usage.used_bindings.contains(binding)
+            && !template_usage.type_bindings.contains(binding)
+    });
+    if !template_usage.type_bindings.is_empty() {
+        for import in &combined.imports {
+            let name = &import.local_name;
+            if template_usage.type_bindings.contains(name) {
+                combined.type_referenced_import_bindings.push(name.clone());
+                if template_usage.used_bindings.contains(name) {
+                    combined.value_referenced_import_bindings.push(name.clone());
+                }
+            }
+        }
+    }
     let mut member_accesses = std::mem::take(&mut combined.member_accesses).to_vec();
     member_accesses.extend(template_usage.member_accesses);
     combined.member_accesses = member_accesses.into();
