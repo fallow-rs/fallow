@@ -336,16 +336,19 @@ rename to nested/packages/web/package.json
         let root_buf = dunce::canonicalize(dir.path()).expect("canonical temp dir");
         let root = root_buf.as_path();
         let git = |args: &[&str]| {
-            let status = std::process::Command::new("git")
+            let status = fallow_engine::changed_files::git_command_in(root)
                 .args(args)
-                .current_dir(root)
+                .env("GIT_AUTHOR_NAME", "Test")
+                .env("GIT_AUTHOR_EMAIL", "test@example.com")
+                .env("GIT_COMMITTER_NAME", "Test")
+                .env("GIT_COMMITTER_EMAIL", "test@example.com")
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
                 .status()
                 .expect("git");
             assert!(status.success(), "git {args:?} failed");
         };
-        git(&["init", "-b", "main"]);
-        git(&["config", "user.email", "test@example.com"]);
-        git(&["config", "user.name", "Test"]);
+        git(&["init", "-q", "-b", "main"]);
         std::fs::create_dir_all(root.join("apps/web")).expect("create apps/web");
         std::fs::write(
             root.join("package.json"),
@@ -358,7 +361,7 @@ rename to nested/packages/web/package.json
         )
         .expect("write web package.json");
         git(&["add", "."]);
-        git(&["commit", "-m", "base"]);
+        git(&["-c", "commit.gpgsign=false", "commit", "-q", "-m", "base"]);
 
         // Add ignored services/api and add a semver dependency on it from apps/web.
         std::fs::create_dir_all(root.join("services/api")).expect("create services/api");
