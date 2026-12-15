@@ -298,7 +298,7 @@ fn health_json_reports_not_checked_framework_detectors() {
 }
 
 /// Run bare `fallow` on the `coverage-gaps` fixture with the given
-/// `coverage-gaps` severity. The dead-code rules are off, so only the health
+/// `coverage-gap` severity. The dead-code rules are off, so only the health
 /// section can decide the exit code.
 fn run_combined_with_coverage_gaps_rule(severity: &str, args: &[&str]) -> CommandOutput {
     let dir = tempfile::tempdir().expect("create temp dir");
@@ -308,7 +308,7 @@ fn run_combined_with_coverage_gaps_rule(severity: &str, args: &[&str]) -> Comman
         format!(
             r#"{{
   "rules": {{
-    "coverage-gaps": "{severity}",
+    "coverage-gap": "{severity}",
     "unused-file": "off",
     "unused-dependency": "off",
     "unused-export": "off",
@@ -337,7 +337,7 @@ fn combined_mode_reports_coverage_gaps_at_warn_without_failing() {
     let json = parse_json(&output);
     assert!(
         json["health"].get("coverage_gaps").is_some(),
-        "an enabled coverage-gaps rule must reach the health section of bare fallow"
+        "an enabled coverage-gap rule must reach the health section of bare fallow"
     );
     assert!(
         json["gate_outcomes"].get("health-coverage-gaps").is_none(),
@@ -350,7 +350,7 @@ fn combined_mode_fails_on_coverage_gaps_at_error() {
     let human = run_combined_with_coverage_gaps_rule("error", &["--quiet"]);
     assert_eq!(
         human.code, 1,
-        "bare fallow must fail like `fallow health` when coverage-gaps is error, stderr:\n{}",
+        "bare fallow must fail like `fallow health` when coverage-gap is error, stderr:\n{}",
         human.stderr
     );
 
@@ -1081,7 +1081,7 @@ fn subcommands_without_a_baseline_reject_global_baseline_flags() {
         &["fix", "--dry-run"],
         &["inspect", "--file", "src/index.ts"],
         &["guard", "src/index.ts"],
-        &["explain", "unused-exports"],
+        &["explain", "unused-export"],
         &["config"],
         &["schema", "config"],
         &["schema"],

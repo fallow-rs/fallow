@@ -215,13 +215,13 @@ pub const TASTE_CHOICES: &[TasteChoice] = &[
         options: &[],
     },
     TasteChoice {
-        id: "coverage-gaps",
+        id: "coverage-gap",
         header: "Cov gaps",
         prompt: "Coverage-gap detection (runtime files/exports with no test dependency path).",
         tier: Tier::Default,
         first_run: false,
         framework_gated: false,
-        config_paths: &["rules.coverage-gaps"],
+        config_paths: &["rules.coverage-gap"],
         default_summary: "Off by default and most useful once runtime coverage data is \
                           available. Not surfaced on a first run because a cold project rarely \
                           has the inputs it needs.",

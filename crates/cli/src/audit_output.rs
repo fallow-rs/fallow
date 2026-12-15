@@ -1003,7 +1003,7 @@ fn print_audit_explain_tip(show_headers: bool) {
     if show_headers && std::io::stdout().is_terminal() && !crate::report::sink::is_redirected() {
         println!(
             "{}",
-            "Tip: run `fallow explain <rule>`; spaces and hyphens both work, e.g. `fallow explain unused files`."
+            "Tip: run `fallow explain <rule-code>`, for example `fallow explain unused-file`."
                 .dimmed()
         );
         println!();
@@ -1958,8 +1958,8 @@ mod tests {
         let report = fallow_output::DiffRiskReport {
             findings: vec![
                 fallow_output::DiffRiskFinding {
-                    rule: fallow_output::DiffRiskRule::WeakenedTests,
-                    kind: Some(fallow_output::WeakenedTestsKind::SkipOnly),
+                    rule: fallow_output::DiffRiskRule::WeakenedTest,
+                    kind: Some(fallow_output::WeakenedTestKind::SkipOnly),
                     path: "src/a.test.ts".to_owned(),
                     line: Some(4),
                     message: "m".to_owned(),
@@ -1989,7 +1989,7 @@ mod tests {
         assert_eq!(
             diff_risk_lines(&report),
             vec![
-                "  src/a.test.ts:4  weakened-tests (skip-only) [warn]  it.skip".to_owned(),
+                "  src/a.test.ts:4  weakened-test (skip-only) [warn]  it.skip".to_owned(),
                 "  src/b.ts  added-suppression [error]  @ts-ignore".to_owned(),
             ]
         );

@@ -38,6 +38,7 @@ fn all_rules_walks_every_registry_in_order() {
         .chain(SECURITY_RULES)
         .chain(AUDIT_RULES)
         .chain(MUTATION_RULES)
+        .chain(FAMILY_RULES)
         .map(|rule| rule.id)
         .collect();
     assert_eq!(ids, expected);
@@ -74,7 +75,7 @@ fn severity_key_follows_the_gating_rule() {
     );
     assert_eq!(
         rule_severity_key(by_id("fallow/untested-file")),
-        Some("coverage-gaps")
+        Some("coverage-gap")
     );
     assert_eq!(
         rule_severity_key(by_id("security/sql-injection")),
@@ -168,48 +169,20 @@ fn registry_dead_code_tokens_resolve_to_explain_rules() {
         else {
             continue;
         };
-        assert_registry_token(expected, meta.code);
-        for token in meta.aliases {
-            assert_registry_token(expected, token);
-        }
-        if let Some(token) = meta.config_key {
-            assert_registry_token(expected, token);
-        }
-        if let Some(token) = meta.hosts.mcp.binding() {
-            assert_registry_token(expected, token);
-        }
-        if let Some(token) = meta.filter_flag() {
-            assert_registry_token(expected, token);
-        }
-        if let Some(token) = meta.suppress_token() {
-            assert_registry_token(expected, token);
-        }
+        assert_eq!(
+            rule_by_token(meta.code).map(|rule| rule.id),
+            Some(expected.id)
+        );
     }
-}
-
-fn assert_registry_token(expected: &RuleDef, token: &str) {
-    if !registry_token_is_unique(token) {
-        return;
+    for old in [
+        "unused-exports",
+        "--unused-exports",
+        "unused_exports",
+        "weakened-tests",
+        "coverage-gaps",
+    ] {
+        assert!(rule_by_token(old).is_none(), "{old}");
     }
-    let actual = rule_by_token(token)
-        .unwrap_or_else(|| panic!("registry token {token} did not resolve to an explain rule"));
-    assert_eq!(
-        actual.id, expected.id,
-        "registry token {token} resolved to the wrong explain rule"
-    );
-}
-
-fn registry_token_is_unique(token: &str) -> bool {
-    fallow_types::rules::RULES
-        .iter()
-        .filter(|meta| {
-            CHECK_RULES
-                .iter()
-                .any(|rule| rule.id.strip_prefix("fallow/") == Some(meta.code))
-                && fallow_types::finding_meta::finding_meta_matches_contract_token(meta, token)
-        })
-        .count()
-        == 1
 }
 
 #[test]

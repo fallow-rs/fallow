@@ -2393,7 +2393,7 @@ fn health_score_flag_with_config_error_fails_without_rendering_coverage_gaps() {
         &config_path,
         r#"{
   "rules": {
-    "coverage-gaps": "error"
+    "coverage-gap": "error"
   }
 }
 "#,
@@ -2414,7 +2414,7 @@ fn health_score_flag_with_config_error_fails_without_rendering_coverage_gaps() {
     );
     assert_eq!(
         output.code, 1,
-        "coverage-gaps=error should still fail score-only health runs"
+        "coverage-gap=error should still fail score-only health runs"
     );
 
     let json = parse_json(&output);
@@ -3114,7 +3114,7 @@ fn health_coverage_gaps_config_error_enforces_without_flag() {
         &config_path,
         r#"{
   "rules": {
-    "coverage-gaps": "error"
+    "coverage-gap": "error"
   }
 }
 "#,
@@ -3134,7 +3134,7 @@ fn health_coverage_gaps_config_error_enforces_without_flag() {
     );
     assert_eq!(
         output.code, 1,
-        "coverage-gaps=error should fail health even without --coverage-gaps"
+        "coverage-gap=error should fail health even without --coverage-gaps"
     );
 
     let json = parse_json(&output);
@@ -3200,7 +3200,7 @@ fn health_coverage_gaps_suppressed_file_excluded() {
 
     write_file(
         &root.join("src/setup-only.ts"),
-        r#"// fallow-ignore-file coverage-gaps
+        r#"// fallow-ignore-file coverage-gap
 export function viaSetup(): string {
   return "setup";
 }
@@ -7276,7 +7276,7 @@ fn health_owned_sections_survive_file_score_selection_and_top() {
     let config_path = config_dir.path().join("fallow.json");
     write_file(
         &config_path,
-        r#"{"rules":{"prop-drilling":"warn","coverage-gaps":"warn"}}"#,
+        r#"{"rules":{"prop-drilling":"warn","coverage-gap":"warn"}}"#,
     );
     let root = fixture_path("prop-drilling");
     let run = |sections: &[&str]| {

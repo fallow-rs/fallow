@@ -5,7 +5,7 @@
 //! base text through one `git cat-file --batch` process at the merge base of
 //! the base ref and `HEAD`.
 //!
-//! - `weakened-tests`: a new skip or focus marker, fewer test cases across the
+//! - `weakened-test`: a new skip or focus marker, fewer test cases across the
 //!   changed test files, fewer assertions in a test file, a less strict
 //!   coverage threshold, a less strict rule severity in the Fallow config, or
 //!   a new or broader ignore entry in the Fallow config.
@@ -35,7 +35,7 @@ use fallow_config::{ApprovedDependencyRule, ResolvedConfig, RulesConfig, Severit
 use fallow_io::read_guard::{self, ReadRefusal};
 use fallow_output::{
     DiffRiskAction, DiffRiskActionType, DiffRiskFinding, DiffRiskLocation, DiffRiskReport,
-    DiffRiskRule, DiffRiskSeverity, DiffRiskSuppression, WeakenedTestsKind,
+    DiffRiskRule, DiffRiskSeverity, DiffRiskSuppression, WeakenedTestKind,
 };
 use fallow_types::duplication::CloneGroup;
 use fallow_types::suppress::{Rule, Suppression, SuppressionTarget};
@@ -131,7 +131,7 @@ struct FileTexts {
 /// A finding before the severity and suppression pass.
 struct RawFinding {
     rule: DiffRiskRule,
-    kind: Option<WeakenedTestsKind>,
+    kind: Option<WeakenedTestKind>,
     path: String,
     line: Option<u32>,
     message: String,
@@ -416,8 +416,8 @@ fn is_tool_config(rel: &str) -> bool {
 }
 
 /// Changes of the Fallow config chain that make the analysis less strict.
-/// The finding keeps the base `weakened-tests` severity as its lowest
-/// severity, so a change that turns off `weakened-tests` still reports.
+/// The finding keeps the base `weakened-test` severity as its lowest
+/// severity, so a change that turns off `weakened-test` still reports.
 ///
 /// Returns the changes of the gate settings and seals, and the plan of the
 /// policy evaluation. They do not depend on a rule severity, so a protected
@@ -494,7 +494,7 @@ fn detect_config_changes(
     if !sides.touched_by(input.changed_files) {
         return (policy_changes, policy_plan);
     }
-    // An opaque base source can set `weakened-tests`. `Off` keeps the head
+    // An opaque base source can set `weakened-test`. `Off` keeps the head
     // severity and still marks the finding as one that no head comment hides.
     let min_severity = rule_severity::weakened_tests_severity(&sides.base).unwrap_or(Severity::Off);
     let mut read_base_text = |abs: &Path| match source.read(abs) {
@@ -503,7 +503,7 @@ fn detect_config_changes(
     };
     for hit in sides.hits(&root, &mut read_base_text) {
         raw.push(RawFinding {
-            rule: DiffRiskRule::WeakenedTests,
+            rule: DiffRiskRule::WeakenedTest,
             kind: Some(hit.kind),
             path: hit.path,
             line: hit.line,
@@ -618,8 +618,8 @@ fn detect_weakened_tests(
     if is_test {
         for hit in text::skip_only_hits(base, head) {
             raw.push(RawFinding {
-                rule: DiffRiskRule::WeakenedTests,
-                kind: Some(WeakenedTestsKind::SkipOnly),
+                rule: DiffRiskRule::WeakenedTest,
+                kind: Some(WeakenedTestKind::SkipOnly),
                 path: rel.to_owned(),
                 line: Some(hit.line),
                 message: format!(
@@ -635,8 +635,8 @@ fn detect_weakened_tests(
     if text::is_coverage_config_path(rel) {
         for hit in thresholds::hits_for_config(rel, base, head) {
             raw.push(RawFinding {
-                rule: DiffRiskRule::WeakenedTests,
-                kind: Some(WeakenedTestsKind::CoverageThreshold),
+                rule: DiffRiskRule::WeakenedTest,
+                kind: Some(WeakenedTestKind::CoverageThreshold),
                 path: rel.to_owned(),
                 line: Some(hit.line),
                 message: format!(
@@ -982,8 +982,8 @@ fn detect_removed_tests(root: &Path, files: &[FileTexts], raw: &mut Vec<RawFindi
         if cases_dropped && count.head_cases < count.base_cases {
             let evidence = format!("test cases: {} -> {}", count.base_cases, count.head_cases);
             raw.push(RawFinding {
-                rule: DiffRiskRule::WeakenedTests,
-                kind: Some(WeakenedTestsKind::RemovedTests),
+                rule: DiffRiskRule::WeakenedTest,
+                kind: Some(WeakenedTestKind::RemovedTests),
                 path: count.rel.to_owned(),
                 line: None,
                 message: format!("The change removes test cases ({evidence})"),
@@ -1001,8 +1001,8 @@ fn detect_removed_tests(root: &Path, files: &[FileTexts], raw: &mut Vec<RawFindi
                 count.base_asserts, count.head_asserts
             );
             raw.push(RawFinding {
-                rule: DiffRiskRule::WeakenedTests,
-                kind: Some(WeakenedTestsKind::AssertionDrop),
+                rule: DiffRiskRule::WeakenedTest,
+                kind: Some(WeakenedTestKind::AssertionDrop),
                 path: count.rel.to_owned(),
                 line: None,
                 message: format!("The change removes assertions ({evidence})"),
@@ -1096,7 +1096,7 @@ fn detect_diverged_clones(
 
 const fn finding_kind(rule: DiffRiskRule) -> Rule {
     match rule {
-        DiffRiskRule::WeakenedTests => Rule::WeakenedTests,
+        DiffRiskRule::WeakenedTest => Rule::WeakenedTest,
         DiffRiskRule::AddedSuppression => Rule::AddedSuppression,
         DiffRiskRule::TestOnlyBranch => Rule::TestOnlyBranch,
         DiffRiskRule::DivergedCloneSibling => Rule::DivergedCloneSibling,
@@ -1723,8 +1723,8 @@ mod tests {
         assert_eq!(
             rules_of(&raw),
             vec![
-                (DiffRiskRule::WeakenedTests, "it.skip"),
-                (DiffRiskRule::WeakenedTests, "test cases: 2 -> 1"),
+                (DiffRiskRule::WeakenedTest, "it.skip"),
+                (DiffRiskRule::WeakenedTest, "test cases: 2 -> 1"),
             ]
         );
     }
@@ -1826,15 +1826,15 @@ mod tests {
 
     #[test]
     fn named_line_suppression_hides_the_finding() {
-        let list = suppressions("// fallow-ignore-next-line weakened-tests\nit.skip('a', f);\n");
-        assert!(is_suppressed(&list, DiffRiskRule::WeakenedTests, Some(2)));
+        let list = suppressions("// fallow-ignore-next-line weakened-test\nit.skip('a', f);\n");
+        assert!(is_suppressed(&list, DiffRiskRule::WeakenedTest, Some(2)));
         assert!(!is_suppressed(&list, DiffRiskRule::TestOnlyBranch, Some(2)));
     }
 
     #[test]
     fn file_suppression_hides_a_file_level_finding() {
-        let list = suppressions("// fallow-ignore-file weakened-tests\n");
-        assert!(is_suppressed(&list, DiffRiskRule::WeakenedTests, None));
+        let list = suppressions("// fallow-ignore-file weakened-test\n");
+        assert!(is_suppressed(&list, DiffRiskRule::WeakenedTest, None));
     }
 
     fn added(evidence: &str, line: u32) -> RawFinding {
@@ -1894,7 +1894,7 @@ mod tests {
             suppression_actions(DiffRiskRule::AddedDependency, "package.json", Some(3), true);
         assert_eq!(actions.len(), 1);
         assert_eq!(actions[0].kind, DiffRiskActionType::SuppressInConfig);
-        let actions = suppression_actions(DiffRiskRule::WeakenedTests, "a.test.ts", None, false);
+        let actions = suppression_actions(DiffRiskRule::WeakenedTest, "a.test.ts", None, false);
         assert_eq!(actions[0].kind, DiffRiskActionType::SuppressInConfig);
     }
 

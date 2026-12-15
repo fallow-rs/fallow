@@ -635,6 +635,8 @@ fn diagnostic_rules_keep_user_order_and_labels() {
             "re-export-cycle",
             "package-cycle",
             "boundary-violation",
+            "boundary-coverage",
+            "boundary-call-violation",
             "policy-violation",
             "invalid-client-export",
             "mixed-client-server-barrel",
@@ -2567,13 +2569,10 @@ fn attach_changed_since_data_leaves_non_object_data_intact() {
 #[test]
 fn rule_mapping_codes_are_singular() {
     for rule in fallow_types::finding_meta::diagnostic_finding_metas() {
-        let Some(config_key) = rule.config_key else {
-            continue;
-        };
         assert!(
             // `alias` is a singular word that ends in `s`.
             !rule.code.ends_with('s') || rule.code.ends_with("ss") || rule.code.ends_with("alias"),
-            "Diagnostic code '{}' for config key '{config_key}' should be singular",
+            "Diagnostic code '{}' should be singular",
             rule.code
         );
     }

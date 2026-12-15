@@ -46,7 +46,7 @@ use std::path::Path;
 use std::sync::{Mutex, OnceLock};
 
 use crate::report::colorize::Colorize;
-use fallow_types::finding_meta::finding_meta_for_contract_token;
+use fallow_types::finding_meta::finding_meta_by_code;
 use fallow_types::suppress::{Rule, finding_kind_to_kebab};
 use rustc_hash::FxHashSet;
 
@@ -82,7 +82,7 @@ fn print_explain_tip_if_tty(has_findings: bool, quiet: bool) {
     {
         println!(
             "{}",
-            "Tip: run `fallow explain <finding label>`; spaces and hyphens both work, e.g. `fallow explain unused files`."
+            "Tip: run `fallow explain <rule-code>`, for example `fallow explain unused-file`."
                 .dimmed()
         );
         println!();
@@ -454,7 +454,7 @@ fn section_suppress_rule(title: &str) -> Option<&'static str> {
 /// the finding registry's `suppress_file_level` flag so the printed hint form
 /// matches how each kind's detector actually consumes suppressions.
 fn is_file_level_only(rule: &str) -> bool {
-    finding_meta_for_contract_token(rule).is_some_and(|meta| meta.suppress_file_level())
+    finding_meta_by_code(rule).is_some_and(|meta| meta.suppress_file_level())
 }
 
 /// Rules whose findings live in YAML files (so the suppression comment must

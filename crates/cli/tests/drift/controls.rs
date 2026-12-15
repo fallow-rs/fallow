@@ -208,10 +208,8 @@ fn suppressed_keys(analysis: Analysis) -> &'static [MarkedFinding] {
     }
 }
 
-/// Positive control of I2, I10, I14 and I15 for all five architecture
-/// categories: `circular_dependencies`, `re_export_cycles`, `package_cycles`,
-/// `boundary_violations` + `boundary_call_violations`, and `policy_violations`
-/// via top-level `bannedDependencies`.
+/// Compare the three cycle rules, the three boundary rules and the
+/// dependency policy across the CLI, API, MCP and language server.
 #[test]
 #[ignore = "needs the fallow-mcp and fallow-lsp binaries; run with: cargo build -p fallow-cli -p fallow-mcp -p fallow-lsp --bin fallow-mcp --bin fallow-lsp --test drift && cargo test -p fallow-cli --test drift -- --include-ignored"]
 fn i14_and_i2_control_covers_all_architecture_kinds() {
@@ -254,6 +252,7 @@ fn i14_and_i2_control_covers_all_architecture_kinds() {
         "re_export_cycles",
         "package_cycles",
         "boundary_violations",
+        "boundary_coverage_violations",
         "boundary_call_violations",
         "policy_violations",
     ] {
@@ -283,7 +282,9 @@ fn i14_and_i2_control_covers_all_architecture_kinds() {
         counts["circularDependencies"] >= 1
             && counts["reExportCycles"] >= 1
             && counts["packageCycles"] >= 1
-            && counts["boundaryViolations"] >= 2
+            && counts["boundaryViolations"] >= 1
+            && counts["boundaryCoverageViolations"] >= 1
+            && counts["boundaryCallViolations"] >= 1
             && counts["policyViolations"] >= 1,
         "LSP missed an architecture category count: {counts:?}"
     );
@@ -300,6 +301,7 @@ fn all_architecture_kinds_files() -> Materialized {
       { "from": "domain", "allow": ["domain"] },
       { "from": "app", "allow": ["app", "domain"] }
     ],
+    "coverage": { "requireAllFiles": true },
     "calls": {
       "forbidden": [
         { "from": "domain", "callee": ["child_process.*"] }

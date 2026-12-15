@@ -465,7 +465,7 @@ pub const MCP_TOOLS: &[McpToolInfo] = &[
     McpToolInfo {
         name: "audit",
         kind: "analysis",
-        description: "Run a changed-code check covering dead code, complexity, duplication, styling, and diff risk with a pass, warn, or fail verdict. Diff-risk rules: weakened-tests, added-suppression, test-only-branch, diverged-clone-sibling, and added-dependency",
+        description: "Run a changed-code check covering dead code, complexity, duplication, styling, and diff risk with a pass, warn, or fail verdict. Diff-risk rules: weakened-test, added-suppression, test-only-branch, diverged-clone-sibling, and added-dependency",
         cli_command: Some("fallow audit --format json --quiet"),
         key_params: &[
             "gate",

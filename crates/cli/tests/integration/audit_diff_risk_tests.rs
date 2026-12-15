@@ -105,7 +105,7 @@ fn skip_marker_suppression_and_test_branch_are_introduced_warnings() {
         rule_lines(&json),
         vec![
             rule(
-                "weakened-tests",
+                "weakened-test",
                 Some("skip-only"),
                 "src/index.test.ts",
                 Some(3)
@@ -131,7 +131,7 @@ fn skip_marker_suppression_and_test_branch_are_introduced_warnings() {
 #[test]
 fn error_severity_fails_and_off_hides() {
     let tmp = fixture(Some(
-        r#"{"rules": {"weakened-tests": "error", "test-only-branch": "off"}}"#,
+        r#"{"rules": {"weakened-test": "error", "test-only-branch": "off"}}"#,
     ));
     let dir = tmp.path();
     fs::write(
@@ -151,7 +151,7 @@ fn error_severity_fails_and_off_hides() {
     assert_eq!(
         rule_lines(&json),
         vec![rule(
-            "weakened-tests",
+            "weakened-test",
             Some("skip-only"),
             "src/index.test.ts",
             Some(3)
@@ -185,7 +185,7 @@ fn moved_tests_do_not_report_but_a_deleted_test_file_does() {
     assert_eq!(
         rule_lines(&json),
         vec![rule(
-            "weakened-tests",
+            "weakened-test",
             Some("removed-tests"),
             "src/index.test.ts",
             None
@@ -221,13 +221,13 @@ fn assertion_drop_and_lowered_threshold_report() {
         rule_lines(&json),
         vec![
             rule(
-                "weakened-tests",
+                "weakened-test",
                 Some("assertion-drop"),
                 "src/index.test.ts",
                 None
             ),
             rule(
-                "weakened-tests",
+                "weakened-test",
                 Some("coverage-threshold"),
                 "vitest.config.ts",
                 Some(1)
@@ -445,7 +445,7 @@ fn sarif_carries_diff_risk_rule_ids() {
         .iter()
         .find(|run| run["automationDetails"]["id"] == "fallow/audit/diff-risk/")
         .expect("diff-risk SARIF run");
-    assert_eq!(run["results"][0]["ruleId"], "fallow/weakened-tests");
+    assert_eq!(run["results"][0]["ruleId"], "fallow/weakened-test");
     assert_eq!(run["results"][0]["level"], "warning");
     assert_eq!(
         run["results"][0]["locations"][0]["physicalLocation"]["region"]["startLine"],
@@ -453,7 +453,7 @@ fn sarif_carries_diff_risk_rule_ids() {
     );
     assert_eq!(
         run["tool"]["driver"]["rules"][0]["id"],
-        "fallow/weakened-tests"
+        "fallow/weakened-test"
     );
 }
 
@@ -483,11 +483,11 @@ fn compact_prints_diff_risk_records_in_the_compact_grammar() {
     let lines: Vec<&str> = output
         .stdout
         .lines()
-        .filter(|line| line.starts_with("weakened-tests:"))
+        .filter(|line| line.starts_with("weakened-test:"))
         .collect();
     assert_eq!(
         lines,
-        vec!["weakened-tests:src/index.test.ts:3:it.skip,severity=warn,kind=skip-only"],
+        vec!["weakened-test:src/index.test.ts:3:it.skip,severity=warn,kind=skip-only"],
         "stdout: {}",
         output.stdout
     );
@@ -595,12 +595,12 @@ fn review_brief_names_a_reasonless_security_suppression() {
 #[test]
 fn turning_off_weakened_tests_reports_at_the_base_severity() {
     let tmp = fixture(Some(
-        "{\n  \"rules\": {\n    \"weakened-tests\": \"error\"\n  }\n}\n",
+        "{\n  \"rules\": {\n    \"weakened-test\": \"error\"\n  }\n}\n",
     ));
     let dir = tmp.path();
     fs::write(
         dir.join(".fallowrc.json"),
-        "{\n  \"rules\": {\n    \"weakened-tests\": \"off\"\n  }\n}\n",
+        "{\n  \"rules\": {\n    \"weakened-test\": \"off\"\n  }\n}\n",
     )
     .unwrap();
     fs::write(
@@ -615,14 +615,14 @@ fn turning_off_weakened_tests_reports_at_the_base_severity() {
     assert_eq!(
         rule_lines(&json),
         vec![rule(
-            "weakened-tests",
+            "weakened-test",
             Some("rule-severity"),
             ".fallowrc.json",
             Some(3)
         )]
     );
     let found = findings(&json);
-    assert_eq!(found[0]["evidence"], "weakened-tests: error -> off");
+    assert_eq!(found[0]["evidence"], "weakened-test: error -> off");
     assert_eq!(found[0]["severity"], "error");
     assert_eq!(found[0]["actions"], serde_json::json!([]));
 }
@@ -633,20 +633,20 @@ fn a_head_comment_does_not_hide_a_lowered_weakened_tests_rule() {
     let dir = tmp.path();
     fs::write(
         dir.join(".fallowrc.jsonc"),
-        "{\n  \"rules\": {\n    \"weakened-tests\": \"error\"\n  }\n}\n",
+        "{\n  \"rules\": {\n    \"weakened-test\": \"error\"\n  }\n}\n",
     )
     .unwrap();
     commit_all(dir, "config");
     fs::write(
         dir.join(".fallowrc.jsonc"),
-        "// fallow-ignore-file weakened-tests\n{\n  \"rules\": {\n    \"weakened-tests\": \"warn\"\n  }\n}\n",
+        "// fallow-ignore-file weakened-test\n{\n  \"rules\": {\n    \"weakened-test\": \"warn\"\n  }\n}\n",
     )
     .unwrap();
     let (_, json) = audit_json(dir, &[]);
     assert_eq!(
         rule_lines(&json),
         vec![rule(
-            "weakened-tests",
+            "weakened-test",
             Some("rule-severity"),
             ".fallowrc.jsonc",
             Some(4)
@@ -695,12 +695,12 @@ fn config_finding(
 fn a_lower_severity_in_an_extended_file_reports_on_that_file() {
     let tmp = extends_fixture(
         r#"{"extends": "./fallow.base.json"}"#,
-        "{\n  \"rules\": {\n    \"weakened-tests\": \"error\"\n  }\n}\n",
+        "{\n  \"rules\": {\n    \"weakened-test\": \"error\"\n  }\n}\n",
     );
     let dir = tmp.path();
     fs::write(
         dir.join("fallow.base.json"),
-        "{\n  \"rules\": {\n    \"weakened-tests\": \"off\"\n  }\n}\n",
+        "{\n  \"rules\": {\n    \"weakened-test\": \"off\"\n  }\n}\n",
     )
     .unwrap();
     fs::write(dir.join("src/index.test.ts"), SKIPPED_TEST).unwrap();
@@ -711,7 +711,7 @@ fn a_lower_severity_in_an_extended_file_reports_on_that_file() {
             "rule-severity",
             "fallow.base.json",
             Some(3),
-            "weakened-tests: error -> off"
+            "weakened-test: error -> off"
         )],
         "{json}"
     );
@@ -722,7 +722,7 @@ fn a_lower_severity_in_an_extended_file_reports_on_that_file() {
 #[test]
 fn new_ignore_entries_report_at_the_base_weakened_tests_severity() {
     let tmp = fixture(Some(
-        "{\n  \"rules\": {\n    \"weakened-tests\": \"error\"\n  }\n}\n",
+        "{\n  \"rules\": {\n    \"weakened-test\": \"error\"\n  }\n}\n",
     ));
     let dir = tmp.path();
     fs::write(

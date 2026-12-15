@@ -430,8 +430,7 @@ fn print_combined_hints(
 
     println!(
         "{}",
-        "Tip: run `fallow explain <rule>`; spaces and hyphens both work, e.g. `fallow explain unused files`."
-            .dimmed()
+        "Tip: run `fallow explain <rule-code>`, for example `fallow explain unused-file`.".dimmed()
     );
     println!();
 
@@ -1122,7 +1121,7 @@ fn combined_identity_incomplete(
 ///
 /// Combined mode accepts none of the health gate flags (`--min-score`,
 /// `--min-severity`, `--threshold`), so the health sub-analysis arms only its
-/// default rule and, when the `coverage-gaps` rule is `error`, the coverage-gaps
+/// default rule and, when the `coverage-gap` rule is `error`, the coverage-gap
 /// gate.
 fn combined_gate_outcomes(
     check_result: Option<&CheckResult>,

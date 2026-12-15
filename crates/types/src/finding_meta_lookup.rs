@@ -47,34 +47,6 @@ pub fn counted_result_finding_metas() -> impl Iterator<Item = &'static FindingRe
     result_finding_metas().filter(|meta| meta.counts_in_total)
 }
 
-/// Lookup metadata by canonical code or alias.
-#[must_use]
-pub fn finding_meta_for_token(token: &str) -> Option<&'static RuleDescriptor> {
-    Rule::from_token(token).map(Rule::descriptor)
-}
-
-/// Lookup metadata by any shared contract token: canonical code, alias,
-/// config key, MCP selector, suppression token, or CLI filter flag.
-#[must_use]
-pub fn finding_meta_for_contract_token(token: &str) -> Option<&'static RuleDescriptor> {
-    let normalized = token.trim().trim_start_matches("--").replace('_', "-");
-    RULES
-        .iter()
-        .find(|meta| finding_meta_matches_contract_token(meta, &normalized))
-}
-
-/// Whether a metadata row owns the provided shared contract token.
-#[must_use]
-pub fn finding_meta_matches_contract_token(meta: &RuleDescriptor, token: &str) -> bool {
-    let normalized = token.trim().trim_start_matches("--").replace('_', "-");
-    meta.code == normalized
-        || meta.aliases.contains(&normalized.as_str())
-        || meta.config_key == Some(normalized.as_str())
-        || meta.hosts.mcp.binding() == Some(normalized.as_str())
-        || meta.suppress_token() == Some(normalized.as_str())
-        || meta.filter_flag().map(|flag| flag.trim_start_matches("--")) == Some(normalized.as_str())
-}
-
 /// Lookup serialized result metadata by canonical rule.
 #[must_use]
 pub fn finding_result_meta_by_code(code: &str) -> Option<&'static FindingResultMeta> {

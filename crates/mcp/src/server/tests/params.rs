@@ -5,11 +5,21 @@ use crate::tools::RULE_FLAGS;
 fn rule_flags_are_complete() {
     let expected = fallow_types::rules::RULES
         .iter()
-        .filter_map(|row| Some((row.hosts.mcp.binding()?, row.filter_flag().expect(row.code))))
+        .filter_map(|row| {
+            Some((
+                row.hosts.mcp.binding()?,
+                row.selector
+                    .and_then(fallow_types::rules::Selector::filter_flag)
+                    .expect(row.code),
+            ))
+        })
         .collect::<Vec<_>>();
     assert_eq!(RULE_FLAGS.as_slice(), expected);
     for &(name, key) in RULE_FLAGS.iter() {
-        let row = fallow_types::finding_meta::finding_meta_for_contract_token(name).expect(name);
+        let row = fallow_types::rules::RULES
+            .iter()
+            .find(|row| row.hosts.mcp.binding() == Some(name))
+            .expect(name);
         let args = crate::tools::build_analyze_args(&AnalyzeParams {
             only_rules: Some(vec![name.to_owned()]),
             ..AnalyzeParams::default()

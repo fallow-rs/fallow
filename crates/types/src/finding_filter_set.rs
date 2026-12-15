@@ -74,7 +74,7 @@ impl Selection<RuleSet> {
     /// Translate the architecture switches of legacy adapters.
     pub fn from_architecture_flags(cycles: bool, boundaries: bool, policy: bool) -> Self {
         let mut flags = SelectorSet::empty();
-        for row in &crate::rules::SELECTORS {
+        for row in &crate::rules::LEGACY_SELECTORS {
             let enabled = match row.selector.architecture_flag() {
                 Some("--cycles") => cycles,
                 Some("--boundaries") => boundaries,
@@ -147,7 +147,7 @@ impl Selection<RuleSet> {
 mod tests {
     use super::*;
     use crate::finding_meta::{MCP_RULE_FLAGS, finding_meta_by_code};
-    use crate::rules::{RULES, SELECTORS, SelectorSurface};
+    use crate::rules::{LEGACY_SELECTORS, RULES, SelectorSurface};
 
     #[test]
     fn explicit_false_overrides_an_enabled_default() {
@@ -176,7 +176,7 @@ mod tests {
 
     #[test]
     fn registry_and_adapter_selections_cover_the_same_filters() {
-        for row in &SELECTORS {
+        for row in &LEGACY_SELECTORS {
             assert_eq!(Selector::from_id(row.id), Some(row.selector));
             assert_eq!(Selector::from_flag(row.flag), Some(row.selector));
             let members = RULES
@@ -196,13 +196,16 @@ mod tests {
         }
 
         let mut special = SelectorSet::empty();
-        for row in SELECTORS
+        for row in LEGACY_SELECTORS
             .iter()
             .filter(|row| row.surface != SelectorSurface::Registered)
         {
             let (filter, code) = (row.selector, row.flag);
             let meta = finding_meta_by_code(code).expect(code);
-            assert_eq!(meta.filter_flag(), None);
+            assert_eq!(
+                meta.selector.and_then(crate::rules::Selector::filter_flag),
+                None
+            );
             assert_eq!(meta.hosts.mcp.binding(), None);
             assert_eq!(Selector::from_registry_selector(code), None);
             assert_ne!(filter.surface(), SelectorSurface::Registered);

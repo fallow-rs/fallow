@@ -15,8 +15,8 @@
 use std::sync::LazyLock;
 
 use fallow_output::explain::{
-    RuleDef, all_rules, bare_rule_id, explain_rule, rule_command, rule_config_key, rule_docs_url,
-    rule_severity_key, serialize_explain_programmatic_json,
+    RuleDef, all_rules, bare_rule_id, explain_rule, rule_command, rule_docs_url, rule_severity_key,
+    serialize_explain_programmatic_json,
 };
 use fallow_types::finding_meta::finding_is_fixable;
 use fallow_types::mcp_manifest::{
@@ -124,8 +124,8 @@ fn rules_payload() -> Value {
                 "category": rule.category,
                 "name": name,
                 "summary": summary,
-                "config_key": rule_config_key(rule),
                 "default_severity": default_severity,
+                "note": fallow_output::explain::shared_severity_note(rule),
                 "opt_in": default_severity.map(|severity| severity == "off"),
                 "fixable": finding_is_fixable(bare),
                 "docs_url": rule_docs_url(rule),
@@ -134,7 +134,7 @@ fn rules_payload() -> Value {
         })
         .collect();
     serde_json::json!({
-        "note": "default_severity is the zero-config rules.* severity of the rule that gates the finding (null when no rules.* key gates it); opt_in is true when that default is off. fallow schema rules carries the full projection (filter flags, suppression comments, result keys, frameworks)",
+        "note": "When default_severity has a value, set rules.<id> unless the row names a shared setting. See rules in fallow schema for selection and suppression details.",
         "rules": rows,
     })
 }
@@ -157,7 +157,7 @@ fn explain_index_payload() -> Value {
         .collect();
     serde_json::json!({
         "template": MCP_EXPLAIN_RESOURCE_TEMPLATE,
-        "note": "Read uri for the full explain document (rationale, example, how to fix, docs URL); rule accepts the bare id, the namespaced rule id, and the CLI filter spelling",
+        "note": "Read uri for the rationale, example, fix guidance and documentation URL. Use the report code or namespaced SARIF ID.",
         "rules": rows,
     })
 }

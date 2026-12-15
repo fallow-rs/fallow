@@ -86,7 +86,7 @@ fn empty_rules_object_matches_default_impl() {
     // absent `rules` key (which fills from `RulesConfig::default()`).
     // A bare `#[serde(default)]` resolves to `Severity::default()` (Error),
     // so any field whose Default-impl value is Warn/Off silently promoted
-    // to Error, flipping exit codes (coverage-gaps gated `fallow health`,
+    // to Error, flipping exit codes (coverage-gap gated `fallow health`,
     // the component/store/inject rules gated CI on Vue/Svelte/Angular).
     let from_empty: RulesConfig = serde_json::from_str("{}").unwrap();
     assert_eq!(
@@ -122,7 +122,7 @@ fn explicit_rule_severity_still_overrides_default() {
     // Control: the fix must not break explicit opt-in. Setting a value
     // still wins over the (now correct) default.
     let rules: RulesConfig =
-        serde_json::from_str(r#"{ "coverage-gaps": "error", "unused-component-prop": "off" }"#)
+        serde_json::from_str(r#"{ "coverage-gap": "error", "unused-component-prop": "off" }"#)
             .unwrap();
     assert_eq!(rules.coverage_gaps, Severity::Error);
     assert_eq!(rules.unused_component_props, Severity::Off);
@@ -156,7 +156,7 @@ fn rules_deserialize_report_codes() {
             "duplicate-export": "off",
             "type-only-dependency": "off",
             "test-only-dependency": "off",
-            "coverage-gaps": "warn",
+            "coverage-gap": "warn",
             "feature-flag": "warn",
             "stale-suppression": "off",
             "missing-suppression-reason": "warn",
@@ -431,7 +431,7 @@ fn diff_risk_rules_default_and_parse_from_kebab_keys() {
     assert_eq!(rules.introduced_clone_group, Severity::Warn);
     assert_eq!(rules.added_dependency, Severity::Off);
 
-    let json = r#"{"weakened-tests": "error", "added-dependency": "warn"}"#;
+    let json = r#"{"weakened-test": "error", "added-dependency": "warn"}"#;
     let partial: PartialRulesConfig = serde_json::from_str(json).expect("partial rules");
     let mut merged = RulesConfig::default();
     merged.apply_partial(&partial);
@@ -439,7 +439,7 @@ fn diff_risk_rules_default_and_parse_from_kebab_keys() {
     assert_eq!(merged.added_dependency, Severity::Warn);
     assert_eq!(merged.added_suppression, Severity::Warn);
     assert_eq!(
-        merged.severity_for_kind(Rule::WeakenedTests),
+        merged.severity_for_kind(Rule::WeakenedTest),
         Severity::Error
     );
     assert_eq!(
@@ -610,7 +610,7 @@ fn partial_rules_all_fields_json() {
             "test-only-dependency": "error",
             "circular-dependency": "warn",
             "boundary-violation": "off",
-            "coverage-gaps": "warn",
+            "coverage-gap": "warn",
             "feature-flag": "error",
             "stale-suppression": "off"
         }"#;

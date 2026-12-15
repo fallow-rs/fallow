@@ -71,7 +71,7 @@ pub struct AuditResult {
     /// computed from git over the changed files. `None` off the brief path.
     pub review_deltas: Option<crate::audit_brief::ReviewDeltas>,
     pub weakening_signals: Vec<weakening::WeakeningSignal>,
-    /// Diff-risk findings of the audit rules (`weakened-tests`,
+    /// Diff-risk findings of the audit rules (`weakened-test`,
     /// `added-suppression`, `test-only-branch`, `diverged-clone-sibling`,
     /// `added-dependency`). Computed on every audit, not only the brief path.
     pub diff_risk: fallow_output::DiffRiskReport,

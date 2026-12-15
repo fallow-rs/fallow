@@ -88,10 +88,8 @@ const SCHEMA = {
       name: "dead-code",
       description: "Analyze project for unused code. Second sentence is cut.",
       flags: [
-        boolFlag("--unused-files", "Only report unused files"),
-        boolFlag("--unused-exports", "Only report unused exports"),
-        boolFlag("--unused-deps", "Only report unused dependencies"),
-        boolFlag("--misplaced-deps", "Only report misplaced dependencies"),
+        stringFlag("--only-rules", "Report only these rules or groups"),
+        stringFlag("--skip-rules", "Exclude these rules or groups"),
         boolFlag("--type-aware", "Type-aware semantic refinement"),
         stringFlag("--type-aware-project", "TypeScript project selection"),
         stringFlag("--type-aware-require", "Type-aware completeness policy"),
@@ -171,7 +169,6 @@ const SCHEMA = {
       id: "unused-file",
       command: "dead-code",
       description: "File is not reachable from any entry point",
-      filter_flag: "--unused-files",
       only_rules: "unused-file",
       fixable: false,
       suppressible: true,
@@ -183,7 +180,6 @@ const SCHEMA = {
       id: "unused-dependency",
       command: "dead-code",
       description: "Unused dependency",
-      filter_flag: "--unused-deps",
       only_rules: "unused-dependency",
       fixable: true,
       suppressible: false,
@@ -194,7 +190,6 @@ const SCHEMA = {
       id: "type-only-dependency",
       command: "dead-code",
       description: "Dependency only used via import type",
-      filter_flag: "--misplaced-deps",
       only_rules: "type-only-dependency",
       fixable: false,
       suppressible: false,
@@ -206,7 +201,6 @@ const SCHEMA = {
       id: "sql-injection",
       command: "security",
       description: "Catalogue security candidate for CWE-89",
-      filter_flag: null,
       fixable: false,
       suppressible: true,
       suppress_comment: "// fallow-ignore-next-line security-sink",
@@ -217,7 +211,6 @@ const SCHEMA = {
       id: "tainted-sink",
       command: "security",
       description: "Syntactic security sink candidates require verification",
-      filter_flag: null,
       fixable: false,
       suppressible: true,
       suppress_comment: "// fallow-ignore-next-line security-sink",
@@ -228,7 +221,6 @@ const SCHEMA = {
       id: "runtime-safe-to-delete",
       command: "health",
       description: "Statically unused AND never invoked in production",
-      filter_flag: null,
       fixable: false,
       suppressible: false,
       suppress_comment: null,
@@ -587,7 +579,8 @@ test("CLI reference keeps finding filters separate from command flags", () => {
     out.indexOf("<!-- generated:flags:dead-code-filters:start -->"),
     out.indexOf("<!-- generated:flags:dead-code-filters:end -->"),
   );
-  assert.doesNotMatch(deadCodeBlock, /--unused-files/);
+  assert.match(deadCodeBlock, /--only-rules/);
+  assert.match(deadCodeBlock, /--skip-rules/);
   assert.match(deadCodeBlock, /--type-aware/);
   assert.match(deadCodeBlock, /--type-aware-project/);
   assert.match(deadCodeBlock, /--type-aware-require/);
@@ -626,7 +619,7 @@ test("CLI reference ignores command arguments that are not flags", () => {
   assert.match(out, /Arguments are hand-written here\./);
   // Scoped past the commands catalogue: no flag table may carry a positional argument.
   const flagTables = out.slice(out.indexOf("<!-- generated:flags:dead-code:start -->"));
-  assert.doesNotMatch(flagTables, /rule/);
+  assert.doesNotMatch(flagTables, /`rule`/);
 });
 
 test("manifest_version and expect-version guards", async () => {

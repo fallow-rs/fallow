@@ -454,8 +454,10 @@ mod tests {
 
     #[test]
     fn each_dead_code_flag_maps_to_the_codes_of_its_filter() {
-        use fallow_types::rules::{RuleSurface, SELECTORS, SelectorSurface, resolve_rule_names};
-        for row in SELECTORS
+        use fallow_types::rules::{
+            LEGACY_SELECTORS, RuleSurface, SelectorSurface, resolve_rule_names,
+        };
+        for row in LEGACY_SELECTORS
             .iter()
             .filter(|row| row.surface == SelectorSurface::Registered)
         {

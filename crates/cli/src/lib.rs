@@ -1256,7 +1256,7 @@ mod tests {
             (vec!["fallow", "security"], telemetry::Workflow::Security),
             (vec!["fallow", "fix"], telemetry::Workflow::Fix),
             (
-                vec!["fallow", "explain", "unused-exports"],
+                vec!["fallow", "explain", "unused-export"],
                 telemetry::Workflow::Explain,
             ),
             (

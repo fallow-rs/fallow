@@ -9,7 +9,7 @@ pub(super) fn known_finding_kind_names_from_meta() -> Vec<&'static str> {
 pub(super) fn dead_code_filter_flags_from_meta() -> Vec<&'static str> {
     let mut flags = Vec::new();
     for meta in &RULES {
-        if let Some(flag) = meta.filter_flag() {
+        if let Some(flag) = meta.selector.and_then(crate::rules::Selector::filter_flag) {
             push_unique(&mut flags, flag);
         }
     }

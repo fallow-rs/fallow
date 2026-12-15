@@ -247,7 +247,7 @@ fn command_args(
             "src/utils.ts:unusedFunction".into(),
         ],
         "trace" => vec!["trace".into(), "src/utils.ts:unusedFunction".into()],
-        "explain" => vec!["explain".into(), "unused-files".into()],
+        "explain" => vec!["explain".into(), "unused-file".into()],
         "hooks" => vec!["hooks".into(), "status".into()],
         "impact" => vec!["impact".into(), "status".into()],
         "impact statusline" => vec!["impact".into(), "statusline".into()],

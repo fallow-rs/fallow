@@ -37,7 +37,7 @@
               "type": "null"
             }
           ],
-          "description": "The verdict of every gate this run evaluated, keyed by name. The CLI\nalways emits it, with the default exit rule of each section that ran\n(`error-severity-findings`, `health-findings`). A `coverage-gaps` rule\nat `error` adds `health-coverage-gaps`. Every format exits 1 if any\nenforced gate fails. `--fail-on-findings` and `--ci` promote warnings\nand add `duplication-findings` for clone groups. `--report-only`\nkeeps the verdicts and sets `enforced` to false for every gate.\nThe typed programmatic API leaves this field absent. See [`crate::GateOutcomes`]."
+          "description": "The verdict of every gate this run evaluated, keyed by name. The CLI\nalways emits it, with the default exit rule of each section that ran\n(`error-severity-findings`, `health-findings`). A `coverage-gap` rule\nat `error` adds `health-coverage-gaps`. Every format exits 1 if any\nenforced gate fails. `--fail-on-findings` and `--ci` promote warnings\nand add `duplication-findings` for clone groups. `--report-only`\nkeeps the verdicts and sets `enforced` to false for every gate.\nThe typed programmatic API leaves this field absent. See [`crate::GateOutcomes`]."
         },
         "request_outcomes": {
           "anyOf": [
@@ -4383,7 +4383,7 @@
             "string",
             "null"
           ],
-          "description": "The file-level comment to insert. Present on `suppress-file`\n(`// fallow-ignore-file coverage-gaps`). Absent on `add-tests`."
+          "description": "The file-level comment to insert. Present on `suppress-file`\n(`// fallow-ignore-file coverage-gap`). Absent on `add-tests`."
         }
       },
       "required": [
@@ -4391,7 +4391,7 @@
         "auto_fixable",
         "description"
       ],
-      "description": "Suggested action attached to an [`UntestedFile`] coverage-gap finding.\n\n`build_untested_file_actions` emits a two-entry array on every\nuntested-file item: an `add-tests` primary action (scaffold tests for\nthe runtime file) and a `suppress-file` action\n(`// fallow-ignore-file coverage-gaps`). Both variants share the same\nstruct shape; the field that is populated (`note` for `add-tests`,\n`comment` for `suppress-file`) depends on the `kind`.\n\n[`UntestedFile`]: ../../fallow-output/src/health_coverage_gaps.rs"
+      "description": "Suggested action attached to an [`UntestedFile`] coverage-gap finding.\n\n`build_untested_file_actions` emits a two-entry array on every\nuntested-file item: an `add-tests` primary action (scaffold tests for\nthe runtime file) and a `suppress-file` action\n(`// fallow-ignore-file coverage-gap`). Both variants share the same\nstruct shape; the field that is populated (`note` for `add-tests`,\n`comment` for `suppress-file`) depends on the `kind`.\n\n[`UntestedFile`]: ../../fallow-output/src/health_coverage_gaps.rs"
     },
     "UntestedExportAction": {
       "type": "object",
@@ -4420,7 +4420,7 @@
             "string",
             "null"
           ],
-          "description": "The file-level comment to insert. Present on `suppress-file`\n(`// fallow-ignore-file coverage-gaps`). Absent on\n`add-test-import`."
+          "description": "The file-level comment to insert. Present on `suppress-file`\n(`// fallow-ignore-file coverage-gap`). Absent on\n`add-test-import`."
         }
       },
       "required": [
@@ -4428,7 +4428,7 @@
         "auto_fixable",
         "description"
       ],
-      "description": "Suggested action attached to an [`UntestedExport`] coverage-gap\nfinding.\n\n`build_untested_export_actions` emits a two-entry array on every\nuntested-export item: an `add-test-import` primary action (import the\nexport from a test-reachable module) and a `suppress-file` action\n(`// fallow-ignore-file coverage-gaps`). The export-specific variant\n`add-test-import` reflects that a test-reachable reference chain, not\njust any test coverage, is what closes the gap.\n\n[`UntestedExport`]: ../../fallow-output/src/health_coverage_gaps.rs"
+      "description": "Suggested action attached to an [`UntestedExport`] coverage-gap\nfinding.\n\n`build_untested_export_actions` emits a two-entry array on every\nuntested-export item: an `add-test-import` primary action (import the\nexport from a test-reachable module) and a `suppress-file` action\n(`// fallow-ignore-file coverage-gap`). The export-specific variant\n`add-test-import` reflects that a test-reachable reference chain, not\njust any test coverage, is what closes the gap.\n\n[`UntestedExport`]: ../../fallow-output/src/health_coverage_gaps.rs"
     },
     "HealthScore": {
       "type": "object",
@@ -31133,7 +31133,7 @@
         {
           "type": "string",
           "const": "health-coverage-gaps",
-          "description": "The coverage-gaps gate, configured through `rules.coverage-gaps`."
+          "description": "The coverage-gap gate, configured through `rules.coverage-gap`."
         },
         {
           "type": "string",
@@ -34487,13 +34487,13 @@
         "kind": {
           "anyOf": [
             {
-              "$ref": "#/definitions/WeakenedTestsKind"
+              "$ref": "#/definitions/WeakenedTestKind"
             },
             {
               "type": "null"
             }
           ],
-          "description": "How the tests were weakened. Present only on `weakened-tests`."
+          "description": "How the tests were weakened. Present only on `weakened-test`."
         },
         "path": {
           "type": "string",
@@ -34563,7 +34563,7 @@
       "oneOf": [
         {
           "type": "string",
-          "const": "weakened-tests",
+          "const": "weakened-test",
           "description": "The diff weakened tests. The `kind` field tells how."
         },
         {
@@ -34588,41 +34588,6 @@
         }
       ],
       "description": "The rule that owns a diff-risk finding."
-    },
-    "WeakenedTestsKind": {
-      "oneOf": [
-        {
-          "type": "string",
-          "const": "skip-only",
-          "description": "A new skip or focus marker (`it.skip`, `xit`, `it.only`)."
-        },
-        {
-          "type": "string",
-          "const": "removed-tests",
-          "description": "Fewer test cases across the changed test files."
-        },
-        {
-          "type": "string",
-          "const": "assertion-drop",
-          "description": "Fewer assertions in a test file, with no test case removed."
-        },
-        {
-          "type": "string",
-          "const": "coverage-threshold",
-          "description": "A coverage threshold that the change made less strict."
-        },
-        {
-          "type": "string",
-          "const": "rule-severity",
-          "description": "A rule severity in a Fallow config that the change made less strict."
-        },
-        {
-          "type": "string",
-          "const": "ignore-pattern",
-          "description": "A new or broader entry in a Fallow config key that removes files or\nfindings from the analysis, or makes code count as used, such as\n`ignorePatterns`, `entry` or `ignoreDependencies`. A removed `!`\nexception also has this kind. The evidence names the key."
-        }
-      ],
-      "description": "How a `weakened-tests` finding weakened the tests."
     },
     "DiffRiskSeverity": {
       "oneOf": [
@@ -46157,7 +46122,7 @@
         "auto_fixable",
         "description"
       ],
-      "description": "Suggested action attached to a mocked-seam coverage-gap entry.\n\nEach entry has two actions: an `add-integration-test` primary action and\na `suppress-file` action (`// fallow-ignore-file coverage-gaps` in the\nimporter). The `note` field is set on `add-integration-test`, and the\n`comment` field is set on `suppress-file`."
+      "description": "Suggested action attached to a mocked-seam coverage-gap entry.\n\nEach entry has two actions: an `add-integration-test` primary action and\na `suppress-file` action (`// fallow-ignore-file coverage-gap` in the\nimporter). The `note` field is set on `add-integration-test`, and the\n`comment` field is set on `suppress-file`."
     },
     "MockedSeamActionType": {
       "oneOf": [
@@ -46403,6 +46368,41 @@
         "mutants"
       ],
       "description": "A test file that hit mutants outside its static reach."
+    },
+    "WeakenedTestKind": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "skip-only",
+          "description": "A new skip or focus marker (`it.skip`, `xit`, `it.only`)."
+        },
+        {
+          "type": "string",
+          "const": "removed-tests",
+          "description": "Fewer test cases across the changed test files."
+        },
+        {
+          "type": "string",
+          "const": "assertion-drop",
+          "description": "Fewer assertions in a test file, with no test case removed."
+        },
+        {
+          "type": "string",
+          "const": "coverage-threshold",
+          "description": "A coverage threshold that the change made less strict."
+        },
+        {
+          "type": "string",
+          "const": "rule-severity",
+          "description": "A rule severity in a Fallow config that the change made less strict."
+        },
+        {
+          "type": "string",
+          "const": "ignore-pattern",
+          "description": "A new or broader entry in a Fallow config key that removes files or\nfindings from the analysis, or makes code count as used, such as\n`ignorePatterns`, `entry` or `ignoreDependencies`. A removed `!`\nexception also has this kind. The evidence names the key."
+        }
+      ],
+      "description": "How a `weakened-test` finding weakened the tests."
     },
     "FindingLocation": {
       "type": "object",

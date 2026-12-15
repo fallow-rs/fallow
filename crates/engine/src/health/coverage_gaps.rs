@@ -47,7 +47,7 @@ fn is_excluded_coverage_extension(path: &std::path::Path) -> bool {
 /// Whether the module opted out of coverage-gap reporting via a file suppression.
 fn module_is_coverage_suppressed(module: Option<&ModuleInfo>) -> bool {
     module.is_some_and(|m| {
-        suppress::is_file_suppressed(&m.suppressions, fallow_types::suppress::Rule::CoverageGaps)
+        suppress::is_file_suppressed(&m.suppressions, fallow_types::suppress::Rule::CoverageGap)
     })
 }
 

@@ -12,7 +12,7 @@ use fallow_config::{ResolvedConfig, Severity};
 
 use super::{HealthError, HealthExecutionOptions, scoring};
 
-/// The `coverage-gaps` severity of a gap in `path`, with `overrides[].rules`
+/// The `coverage-gap` severity of a gap in `path`, with `overrides[].rules`
 /// resolved for that path.
 ///
 /// When the top-level rule is `off`, only the `--coverage-gaps` flag starts

@@ -69,7 +69,7 @@ pub(crate) const FALLOW_IGNORE_TOKEN: &str = "fallow-ignore";
 /// names only these is the suppression the findings ask for, so it is not an
 /// added suppression itself.
 const DIFF_RISK_TOKENS: &[&str] = &[
-    "weakened-tests",
+    "weakened-test",
     "added-suppression",
     "test-only-branch",
     "diverged-clone-sibling",
@@ -917,7 +917,7 @@ export function f() {}
 
     #[test]
     fn fallow_ignore_that_names_only_diff_risk_rules_is_not_an_added_suppression() {
-        let head = "// fallow-ignore-next-line weakened-tests\nit.skip('a', f);\n// fallow-ignore-next-line unused-export\nexport const b = 1;\n// fallow-ignore-file\n";
+        let head = "// fallow-ignore-next-line weakened-test\nit.skip('a', f);\n// fallow-ignore-next-line unused-export\nexport const b = 1;\n// fallow-ignore-file\n";
         let hits = added_suppression_hits("", head);
         let lines: Vec<u32> = hits.iter().map(|hit| hit.line).collect();
         assert_eq!(lines, vec![3, 5]);

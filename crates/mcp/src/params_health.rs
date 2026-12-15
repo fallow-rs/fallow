@@ -81,7 +81,7 @@ pub struct HealthParams {
 
     /// Explicitly request static test coverage gaps: runtime files and exports with
     /// no test dependency path. A provided config file may also enable coverage
-    /// gaps via `rules.coverage-gaps` when no health sections are explicitly
+    /// gaps via `rules.coverage-gap` when no health sections are explicitly
     /// selected.
     pub coverage_gaps: Option<bool>,
 

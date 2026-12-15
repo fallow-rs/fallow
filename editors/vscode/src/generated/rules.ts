@@ -100,6 +100,8 @@ export const RULE_DEFAULTS = {
   "re-export-cycle": true,
   "package-cycle": true,
   "boundary-violation": true,
+  "boundary-coverage": true,
+  "boundary-call-violation": true,
   "policy-violation": true,
   "invalid-client-export": true,
   "mixed-client-server-barrel": true,
@@ -126,6 +128,8 @@ export const RULE_DEFAULTS = {
   "unresolved-catalog-reference": true,
   "unused-dependency-override": true,
   "misconfigured-dependency-override": true,
+  "security-sink": true,
+  "security-client-server-leak": true,
   "prop-drilling": true,
   "thin-wrapper": true,
   "duplicate-prop-shape": true
@@ -254,6 +258,14 @@ export const DIAGNOSTIC_CATEGORIES: ReadonlyArray<DiagnosticCategory> = [
     "label": "Boundary Violations"
   },
   {
+    "code": "boundary-coverage",
+    "label": "Boundary Coverage"
+  },
+  {
+    "code": "boundary-call-violation",
+    "label": "Boundary Call Violations"
+  },
+  {
     "code": "policy-violation",
     "label": "Policy Violations"
   },
@@ -356,6 +368,14 @@ export const DIAGNOSTIC_CATEGORIES: ReadonlyArray<DiagnosticCategory> = [
   {
     "code": "misconfigured-dependency-override",
     "label": "Misconfigured Dependency Overrides"
+  },
+  {
+    "code": "security-sink",
+    "label": "Security Sink Candidates"
+  },
+  {
+    "code": "security-client-server-leak",
+    "label": "Security Client-Server Leaks"
   },
   {
     "code": "prop-drilling",

@@ -37,7 +37,7 @@ fn server_capabilities_omit_pull_diagnostics_when_not_refreshable() {
 }
 
 #[test]
-fn analysis_complete_params_collapses_boundary_subresults() {
+fn analysis_complete_params_counts_each_boundary_rule() {
     let mut results = AnalysisResults {
         boundary_violations: vec![BoundaryViolationFinding::with_actions(BoundaryViolation {
             from_path: "/ui.ts".into(),
@@ -77,12 +77,17 @@ fn analysis_complete_params_collapses_boundary_subresults() {
 
     let params = analysis_complete_params_for_test(&results, &DuplicationReport::default());
 
-    assert_eq!(params.boundary_violations, 3);
+    assert_eq!(params.boundary_violations, 1);
+    assert_eq!(params.boundary_coverage_violations, 1);
+    assert_eq!(params.boundary_call_violations, 1);
     assert_eq!(params.total_findings, 3);
 
     results.boundary_call_violations.clear();
     let params = analysis_complete_params_for_test(&results, &DuplicationReport::default());
-    assert_eq!(params.boundary_violations, 2);
+    assert_eq!(params.boundary_violations, 1);
+    assert_eq!(params.boundary_coverage_violations, 1);
+    assert_eq!(params.boundary_call_violations, 0);
+    assert_eq!(params.total_findings, 2);
 }
 
 #[test]

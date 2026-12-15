@@ -102,7 +102,7 @@ fn real_command_matches_cli() {
     let cli = fallow_cli_binary();
     // Human-format `explain` is fully deterministic; the JSON envelope carries a
     // per-run `analysis_run_id` that would differ between any two invocations.
-    let args = ["explain", "unused-files"];
+    let args = ["explain", "unused-file"];
 
     let multicall_out = Command::new(multicall)
         .args(args)

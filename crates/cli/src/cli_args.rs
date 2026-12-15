@@ -265,11 +265,11 @@ pub enum Command {
 
     /// Explain a rule without running analysis.
     ///
-    /// Prints the rationale, an example, fix guidance, and the docs URL.
-    /// Accepts names such as `unused-export`, `fallow/unused-export`,
-    /// `unused exports`, or `code duplication`.
+    /// Print the rationale, an example, fix guidance and the documentation URL.
+    /// Use a report code such as `unused-export` or `code-duplication`,
+    /// or a SARIF ID such as `fallow/unused-export`.
     Explain {
-        /// Rule, label, or rule ID to explain.
+        /// Report code or SARIF ID to explain.
         #[arg(required = true, num_args = 1.., value_name = "RULE")]
         rule: Vec<String>,
     },

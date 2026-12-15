@@ -2870,7 +2870,7 @@ fn compute_file_score_crap(
 
     let is_coverage_suppressed = crate::suppress::is_file_suppressed(
         &module.suppressions,
-        fallow_types::suppress::Rule::CoverageGaps,
+        fallow_types::suppress::Rule::CoverageGap,
     );
     let is_test_reachable = ctx.test_coverage.covers_file(node.file_id) || is_coverage_suppressed;
     let resolution = resolve_crap_coverage(

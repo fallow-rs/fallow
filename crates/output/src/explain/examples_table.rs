@@ -1419,18 +1419,18 @@ pub(super) const RULE_EXAMPLES: &[RuleExample] = &[
         ],
     },
     RuleExample {
-        rule: "weakened-tests",
+        rule: "weakened-test",
         args: &[],
         anchor: ExampleAnchor::Line,
         base: &[
-            file!("weakened-tests", "base", "package.json", true),
-            file!("weakened-tests", "base", "src/tax.ts", true),
-            file!("weakened-tests", "base", "test/tax.test.ts", false),
+            file!("weakened-test", "base", "package.json", true),
+            file!("weakened-test", "base", "src/tax.ts", true),
+            file!("weakened-test", "base", "test/tax.test.ts", false),
         ],
         files: &[
-            file!("weakened-tests", "files", "package.json", true),
-            file!("weakened-tests", "files", "src/tax.ts", true),
-            file!("weakened-tests", "files", "test/tax.test.ts", false),
+            file!("weakened-test", "files", "package.json", true),
+            file!("weakened-test", "files", "src/tax.ts", true),
+            file!("weakened-test", "files", "test/tax.test.ts", false),
         ],
     },
     RuleExample {

@@ -460,7 +460,7 @@ fallow_types::flag_set! {
         FILE_SCORES,
         /// Request the coverage-gap section.
         COVERAGE_GAPS,
-        /// Let an enabled `coverage-gaps` rule of the config report coverage
+        /// Let an enabled `coverage-gap` rule of the config report coverage
         /// gaps, also when the options request other sections. Without a
         /// requested section the rule always does so. The combined run sets it,
         /// as bare `fallow` does.

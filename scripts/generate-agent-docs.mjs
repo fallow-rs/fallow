@@ -133,7 +133,13 @@ const SECTION_IDS = [
 
 /** Security family rows kept in the SKILL.md rules table; the ~47
  * per-CWE catalogue categories collapse under tainted-sink there. */
-const SECURITY_FAMILY_IDS = new Set(["tainted-sink", "client-server-leak", "hardcoded-secret"]);
+const SECURITY_FAMILY_IDS = new Set([
+  "security-sink",
+  "security-client-server-leak",
+  "tainted-sink",
+  "client-server-leak",
+  "hardcoded-secret",
+]);
 
 const MAX_SEEDED_KEY_FLAGS = 8;
 
@@ -150,7 +156,6 @@ const COMBINED_MODE_FLAGS = [
 const CLI_REFERENCE_FLAG_SECTIONS = {
   "flags:dead-code": {
     command: "dead-code",
-    excludeFindingFilters: true,
     globalRefs: [
       "--format",
       "--quiet",
@@ -409,7 +414,7 @@ const renderRulesSection = (schema, existing) => {
     const seed = issue.note ? `${issue.description}; ${issue.note}` : issue.description;
     return [
       code(issue.id),
-      codeOrDash(issue.only_rules ? `--only-rules ${issue.only_rules}` : issue.filter_flag),
+      codeOrDash(issue.only_rules ? `--only-rules ${issue.only_rules}` : null),
       yesOrDash(issue.fixable),
       codeOrDash(issue.suppress_comment),
       curatedCell(existing, issue.id, "Description", seed),
@@ -541,13 +546,6 @@ const flagRefs = (schema, names) =>
 
 const nonArgumentFlags = (flags) => flags.filter((flag) => flag.name.startsWith("--"));
 
-const deadCodeFilterFlags = (schema) =>
-  new Set(
-    schema.rules
-      .filter((issue) => issue.command === "dead-code" && issue.filter_flag)
-      .map((issue) => issue.filter_flag),
-  );
-
 const renderGlobalFlagsSection = (schema, _existing) =>
   renderTable(["Flag", "Type", "Default", "Description"], flagRows(schema.global_flags ?? []));
 
@@ -558,13 +556,6 @@ const renderCombinedFlagsSection = (schema, _existing) => {
     "",
     "These are global flags with behavior specific to bare `fallow` combined mode.",
   ].join("\n");
-};
-
-const findingFilterSet = (schema, config) => {
-  if (!config.excludeFindingFilters) {
-    return new Set();
-  }
-  return deadCodeFilterFlags(schema);
 };
 
 const globalFlagNote = (schema, names) => {
@@ -581,10 +572,9 @@ const globalFlagNote = (schema, names) => {
 const renderCommandFlags = (schema, existing, sectionId) => {
   const config = CLI_REFERENCE_FLAG_SECTIONS[sectionId];
   const command = commandByName(schema, config.command);
-  const findingFilters = findingFilterSet(schema, config);
   const excludedFlags = new Set(config.excludedFlags ?? []);
   const flags = currentFlags(nonArgumentFlags(command.flags ?? [])).filter(
-    (flag) => !findingFilters.has(flag.name) && !excludedFlags.has(flag.name),
+    (flag) => !excludedFlags.has(flag.name),
   );
   const table = renderTable(["Flag", "Type", "Default", "Description"], flagRows(flags));
   return `${table}${globalFlagNote(schema, config.globalRefs)}`;

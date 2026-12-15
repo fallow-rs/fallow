@@ -19,14 +19,14 @@ use std::path::{Path, PathBuf};
 use fallow_config::{PathMatcher, PlannedAnalysis, ResolvedConfig, Severity};
 use fallow_engine::resolved_run::ResolvedRun;
 use fallow_output::{
-    DiffRiskFinding, DiffRiskReport, DiffRiskRule, PolicyChangeClassification, WeakenedTestsKind,
+    DiffRiskFinding, DiffRiskReport, DiffRiskRule, PolicyChangeClassification, WeakenedTestKind,
 };
 pub use fallow_output::{WeakeningKind, WeakeningSignal};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 /// Project the findings of a diff-risk report onto weakening signals.
 ///
-/// - `weakened-tests` maps to `test-weakened`, except a less strict coverage
+/// - `weakened-test` maps to `test-weakened`, except a less strict coverage
 ///   threshold or a less strict rule severity, which map to
 ///   `threshold-lowered`, and a new ignore entry in the Fallow config, which
 ///   maps to `suppression-added`.
@@ -55,17 +55,17 @@ pub fn signals_from_diff_risk(report: &DiffRiskReport) -> Vec<WeakeningSignal> {
         .filter_map(|finding| {
             let (kind, evidence) = match (finding.rule, finding.kind) {
                 (
-                    DiffRiskRule::WeakenedTests,
-                    Some(WeakenedTestsKind::CoverageThreshold | WeakenedTestsKind::RuleSeverity),
+                    DiffRiskRule::WeakenedTest,
+                    Some(WeakenedTestKind::CoverageThreshold | WeakenedTestKind::RuleSeverity),
                 ) => (WeakeningKind::ThresholdLowered, finding.evidence.clone()),
-                (DiffRiskRule::WeakenedTests, Some(WeakenedTestsKind::IgnorePattern)) => {
+                (DiffRiskRule::WeakenedTest, Some(WeakenedTestKind::IgnorePattern)) => {
                     (WeakeningKind::SuppressionAdded, finding.evidence.clone())
                 }
-                (DiffRiskRule::WeakenedTests, Some(WeakenedTestsKind::SkipOnly)) => (
+                (DiffRiskRule::WeakenedTest, Some(WeakenedTestKind::SkipOnly)) => (
                     WeakeningKind::TestWeakened,
                     format!("{} added", finding.evidence),
                 ),
-                (DiffRiskRule::WeakenedTests, _) => {
+                (DiffRiskRule::WeakenedTest, _) => {
                     (WeakeningKind::TestWeakened, finding.evidence.clone())
                 }
                 (DiffRiskRule::AddedSuppression, _) => (
@@ -528,7 +528,7 @@ mod tests {
 
     fn finding(
         rule: DiffRiskRule,
-        kind: Option<WeakenedTestsKind>,
+        kind: Option<WeakenedTestKind>,
         path: &str,
         evidence: &str,
     ) -> DiffRiskFinding {
@@ -562,38 +562,38 @@ mod tests {
     fn weakened_tests_map_to_test_and_threshold_signals() {
         let signals = project(vec![
             finding(
-                DiffRiskRule::WeakenedTests,
-                Some(WeakenedTestsKind::SkipOnly),
+                DiffRiskRule::WeakenedTest,
+                Some(WeakenedTestKind::SkipOnly),
                 "a.test.ts",
                 "it.skip",
             ),
             finding(
-                DiffRiskRule::WeakenedTests,
-                Some(WeakenedTestsKind::RemovedTests),
+                DiffRiskRule::WeakenedTest,
+                Some(WeakenedTestKind::RemovedTests),
                 "b.test.ts",
                 "test cases: 2 -> 1",
             ),
             finding(
-                DiffRiskRule::WeakenedTests,
-                Some(WeakenedTestsKind::AssertionDrop),
+                DiffRiskRule::WeakenedTest,
+                Some(WeakenedTestKind::AssertionDrop),
                 "c.test.ts",
                 "assertions: 3 -> 1",
             ),
             finding(
-                DiffRiskRule::WeakenedTests,
-                Some(WeakenedTestsKind::CoverageThreshold),
+                DiffRiskRule::WeakenedTest,
+                Some(WeakenedTestKind::CoverageThreshold),
                 "vitest.config.ts",
                 "lines: 90 -> 70",
             ),
             finding(
-                DiffRiskRule::WeakenedTests,
-                Some(WeakenedTestsKind::RuleSeverity),
+                DiffRiskRule::WeakenedTest,
+                Some(WeakenedTestKind::RuleSeverity),
                 ".fallowrc.json",
-                "weakened-tests: error -> off",
+                "weakened-test: error -> off",
             ),
             finding(
-                DiffRiskRule::WeakenedTests,
-                Some(WeakenedTestsKind::IgnorePattern),
+                DiffRiskRule::WeakenedTest,
+                Some(WeakenedTestKind::IgnorePattern),
                 ".fallowrc.json",
                 "ignorePatterns: + src/a.test.ts",
             ),
@@ -620,7 +620,7 @@ mod tests {
                 signal(
                     WeakeningKind::ThresholdLowered,
                     ".fallowrc.json",
-                    "weakened-tests: error -> off"
+                    "weakened-test: error -> off"
                 ),
                 signal(
                     WeakeningKind::SuppressionAdded,

@@ -583,8 +583,7 @@ fn guard_explain_architecture_human_and_audit_integration() {
         human.stdout
     );
 
-    // 3. `fallow explain banned-dependency` resolves to fallow/policy-violation
-    let explain = run_fallow_in_root("explain", root, &["banned-dependency", "--format", "json"]);
+    let explain = run_fallow_in_root("explain", root, &["policy-violation", "--format", "json"]);
     assert_eq!(explain.code, 0, "stderr: {}", explain.stderr);
     let explain_json = parse_analysis(&explain);
     assert_eq!(explain_json["id"], "fallow/policy-violation");
