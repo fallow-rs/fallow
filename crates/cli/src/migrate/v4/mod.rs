@@ -4,6 +4,8 @@ mod files;
 mod invocation_files;
 pub mod invocations;
 mod rule_codes;
+mod suppression_tokens;
+mod suppressions;
 mod yaml_commands;
 
 use std::path::{Path, PathBuf};
@@ -228,6 +230,7 @@ fn plan(
         }
         plan.add(file)?;
     }
+    suppressions::add_edits(&mut plan, &settings)?;
     Ok(plan)
 }
 

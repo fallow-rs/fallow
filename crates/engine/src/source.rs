@@ -21,6 +21,32 @@ pub fn suppressions_from_text(
     fallow_extract::parse_suppressions_for_file(path, source).suppressions
 }
 
+/// The byte offset of the target list of each `fallow-ignore-next-line` and
+/// `fallow-ignore-file` comment in the raw source text of the file at `path`.
+/// A marker inside a string or template literal is not in the list.
+#[must_use]
+pub fn suppression_target_offsets(path: &std::path::Path, source: &str) -> Vec<usize> {
+    fallow_extract::parse_suppressions_for_file(path, source)
+        .line_markers
+        .iter()
+        .map(|marker| marker.offset as usize)
+        .filter(|&offset| {
+            let marker = source.get(..offset).unwrap_or_default().trim_end();
+            marker.ends_with("fallow-ignore-next-line") || marker.ends_with("fallow-ignore-file")
+        })
+        .collect()
+}
+
+/// The source files that an analysis of `config` reads.
+#[must_use]
+pub fn analysis_source_files(config: &fallow_config::ResolvedConfig) -> Vec<std::path::PathBuf> {
+    crate::discover::prepare_analysis_discovery(config)
+        .into_files()
+        .into_iter()
+        .map(|file| file.path)
+        .collect()
+}
+
 /// On-demand, transient function extraction for local similar-code inference.
 pub mod similar_code {
     use std::path::Path;
