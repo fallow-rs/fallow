@@ -642,6 +642,10 @@ fn killed_survived_and_confirmed_timeout_results_are_stored_with_the_not_keyed_l
         "a key change is a miss"
     );
     assert!(reopened.get("unknown", "k1").is_none());
+    crate::mutation::id_epoch::change_store_epoch(
+        &dir.path().join(".fallow/mutation/results.json"),
+    );
+    assert!(open(dir.path()).get("killed", "k1").is_none());
 }
 
 #[test]
@@ -739,25 +743,22 @@ fn a_damaged_or_foreign_cache_file_gives_an_empty_cache() {
     project(dir.path());
     let file = dir.path().join(".fallow/mutation/results.json");
     fs::create_dir_all(file.parent().unwrap()).unwrap();
+    let document = |format, status| {
+        serde_json::json!({
+            "format_version": format, "id_epoch": fallow_engine::mutation::IdEpoch::CURRENT.0,
+            "generation": 1,
+            "entries": {"m1": {"key": "k", "status": status, "not_keyed": [], "generation": 1}}
+        })
+        .to_string()
+    };
     for text in [
         "not json".to_owned(),
-        r#"{"format_version":99,"generation":1,"entries":{"m1":{"key":"k","status":"killed","not_keyed":[],"generation":1}}}"#.to_owned(),
-        format!(
-            r#"{{"format_version":{},"generation":1,"entries":{{"m1":{{"key":"k","status":"killed","not_keyed":[],"generation":1}}}}}}"#,
-            FORMAT_VERSION - 1
-        ),
-        format!(
-            r#"{{"format_version":{FORMAT_VERSION},"generation":1,"entries":{{"m1":{{"key":"k","status":"flaky","not_keyed":[],"generation":1}}}}}}"#
-        ),
-        format!(
-            r#"{{"format_version":{FORMAT_VERSION},"generation":1,"entries":{{"m1":{{"key":"k","status":"pending","not_keyed":[],"generation":1}}}}}}"#
-        ),
-        format!(
-            r#"{{"format_version":{FORMAT_VERSION},"generation":1,"entries":{{"m1":{{"key":"k","status":"runtime_error","not_keyed":[],"generation":1}}}}}}"#
-        ),
-        format!(
-            r#"{{"format_version":{FORMAT_VERSION},"generation":1,"entries":{{"m1":{{"key":"k","status":"timeout","not_keyed":[],"generation":1}}}}}}"#
-        ),
+        document(99, "killed"),
+        document(FORMAT_VERSION - 1, "killed"),
+        document(FORMAT_VERSION, "flaky"),
+        document(FORMAT_VERSION, "pending"),
+        document(FORMAT_VERSION, "runtime_error"),
+        document(FORMAT_VERSION, "timeout"),
     ] {
         fs::write(&file, &text).unwrap();
         assert!(open(dir.path()).get("m1", "k").is_none(), "{text}");

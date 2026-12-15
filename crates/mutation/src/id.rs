@@ -9,6 +9,17 @@ use xxhash_rust::xxh3::xxh3_64;
 
 use crate::{MutantId, Operator};
 
+/// The version of the rules that produce a mutant ID.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct IdEpoch(pub u32);
+
+impl IdEpoch {
+    /// The epoch of documents that have no `id_epoch` field.
+    pub const LEGACY: Self = Self(1);
+    /// The epoch of IDs that this build produces.
+    pub const CURRENT: Self = Self(1);
+}
+
 /// The inputs of one mutant id.
 pub struct IdInput<'a> {
     pub path: &'a str,

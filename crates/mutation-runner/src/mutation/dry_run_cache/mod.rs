@@ -51,7 +51,7 @@ pub use reach::ReachFacts;
 pub const DRY_RUN_CACHE_FILE: &str = "dry-runs.json";
 /// The version of the key and of the file format. A change to the key parts
 /// or to the file shape needs a new version.
-const FORMAT_VERSION: u32 = 12;
+const FORMAT_VERSION: u32 = 13;
 /// The most entries that the file keeps.
 pub const MAX_ENTRIES: usize = 20_000;
 
@@ -82,6 +82,7 @@ struct Entry {
 /// The cache file.
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct CacheFile {
+    id_epoch: u32,
     format_version: u32,
     generation: u64,
     entries: BTreeMap<String, Entry>,
@@ -185,7 +186,10 @@ impl DryRunCache {
         let state = std::fs::read(&file)
             .ok()
             .and_then(|bytes| serde_json::from_slice::<CacheFile>(&bytes).ok())
-            .filter(|state| state.format_version == FORMAT_VERSION)
+            .filter(|state| {
+                state.format_version == FORMAT_VERSION
+                    && state.id_epoch == fallow_engine::mutation::IdEpoch::CURRENT.0
+            })
             .unwrap_or_default();
         let instrumented = instrumented
             .iter()
@@ -326,6 +330,7 @@ impl DryRunCache {
             return Err("the dry-run cache lock is poisoned".to_owned());
         };
         state.format_version = FORMAT_VERSION;
+        state.id_epoch = fallow_engine::mutation::IdEpoch::CURRENT.0;
         state.generation += 1;
         if state.entries.len() > self.max_entries {
             let mut by_age: Vec<(u64, String)> = state
@@ -419,6 +424,7 @@ impl DryRunCache {
 fn shared_part(operators: Option<&[String]>, init: &InitRequest) -> String {
     let mut hasher = Sha256::new();
     feed(&mut hasher, &FORMAT_VERSION.to_string());
+    hasher.update(fallow_engine::mutation::IdEpoch::CURRENT.0.to_le_bytes());
     match operators {
         None => feed(&mut hasher, "default operators"),
         Some(operators) => {

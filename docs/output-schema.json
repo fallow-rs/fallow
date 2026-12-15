@@ -34668,6 +34668,10 @@
     "MutationReport": {
       "type": "object",
       "properties": {
+        "id_epoch": {
+          "type": "integer",
+          "description": "The version of the mutant IDs in this document."
+        },
         "schema_version": {
           "$ref": "#/definitions/MutationSchemaVersion"
         },
@@ -34953,6 +34957,7 @@
         }
       },
       "required": [
+        "id_epoch",
         "schema_version",
         "version",
         "elapsed_ms",
@@ -34979,6 +34984,10 @@
     "MutationPlanOutput": {
       "type": "object",
       "properties": {
+        "id_epoch": {
+          "type": "integer",
+          "description": "The version of the mutant IDs in this document."
+        },
         "schema_version": {
           "$ref": "#/definitions/MutationPlanSchemaVersion"
         },
@@ -35081,6 +35090,7 @@
         }
       },
       "required": [
+        "id_epoch",
         "schema_version",
         "version",
         "elapsed_ms",
@@ -35102,6 +35112,10 @@
     "MutationInspectOutput": {
       "type": "object",
       "properties": {
+        "id_epoch": {
+          "type": "integer",
+          "description": "The version of the mutant IDs in this document."
+        },
         "schema_version": {
           "$ref": "#/definitions/MutationInspectSchemaVersion"
         },
@@ -35341,6 +35355,7 @@
         }
       },
       "required": [
+        "id_epoch",
         "schema_version",
         "version",
         "status",
@@ -35363,6 +35378,13 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
+        "id_epoch": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "The ID epoch of the report that supplied the review keys. Absent means epoch 1."
+        },
         "schema_version": {
           "description": "Independent verdict document schema version.",
           "$ref": "#/definitions/MutationVerdictSchemaVersion"
@@ -36662,6 +36684,11 @@
     },
     "MutationStaleReason": {
       "oneOf": [
+        {
+          "type": "string",
+          "const": "id-epoch-mismatch",
+          "description": "The saved IDs use different rules from this build."
+        },
         {
           "type": "string",
           "const": "file-missing",
@@ -38575,6 +38602,10 @@
     "MutationTasksOutput": {
       "type": "object",
       "properties": {
+        "id_epoch": {
+          "type": "integer",
+          "description": "The version of the mutant IDs in this document."
+        },
         "schema_version": {
           "$ref": "#/definitions/MutationTasksSchemaVersion"
         },
@@ -38655,6 +38686,7 @@
         }
       },
       "required": [
+        "id_epoch",
         "schema_version",
         "version",
         "summary",

@@ -114,6 +114,8 @@ pub struct MutationTasksScope {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct MutationTasksOutput {
+    /// The version of the mutant IDs in this document.
+    pub id_epoch: u32,
     /// Independent schema version.
     pub schema_version: MutationTasksSchemaVersion,
     /// The Fallow version.

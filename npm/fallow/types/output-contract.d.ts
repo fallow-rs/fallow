@@ -3065,7 +3065,7 @@ export type MutationInspectStatus = ("fresh" | "stale")
 /**
  * Why an inspect packet is stale.
  */
-export type MutationStaleReason = ("file-missing" | "no-digest" | "source-changed" | "mutant-not-reproduced" | "patch-missing" | "patch-changed")
+export type MutationStaleReason = ("id-epoch-mismatch" | "file-missing" | "no-digest" | "source-changed" | "mutant-not-reproduced" | "patch-missing" | "patch-changed")
 /**
  * Where the arguments of a replay come from.
  */
@@ -23682,6 +23682,10 @@ version: (string | null)
  * The envelope of `fallow mutation`.
  */
 export interface MutationReport {
+/**
+ * The version of the mutant IDs in this document.
+ */
+id_epoch: number
 schema_version: MutationSchemaVersion
 version: ToolVersion
 elapsed_ms: ElapsedMs
@@ -25553,6 +25557,10 @@ covering_tests: string[]
  * The envelope of `fallow mutation --plan`. It runs no user code.
  */
 export interface MutationPlanOutput {
+/**
+ * The version of the mutant IDs in this document.
+ */
+id_epoch: number
 schema_version: MutationPlanSchemaVersion
 version: ToolVersion
 elapsed_ms: ElapsedMs
@@ -25777,6 +25785,10 @@ help?: (string | null)
  * with `--replay`.
  */
 export interface MutationInspectOutput {
+/**
+ * The version of the mutant IDs in this document.
+ */
+id_epoch: number
 schema_version: MutationInspectSchemaVersion
 version: ToolVersion
 status: MutationInspectStatus
@@ -26045,6 +26057,10 @@ mode?: (AuthoredMutantMode | null)
  * report, as one batch. It runs no user code.
  */
 export interface MutationTasksOutput {
+/**
+ * The version of the mutant IDs in this document.
+ */
+id_epoch: number
 schema_version: MutationTasksSchemaVersion
 version: ToolVersion
 /**

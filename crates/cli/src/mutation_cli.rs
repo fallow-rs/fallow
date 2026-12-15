@@ -113,6 +113,9 @@ fn read_verdicts(path: &Path) -> Result<Vec<u8>, ProgrammaticError> {
 /// still has the digest of the run.
 fn code_lookup(report: &MutationReport, root: &Path) -> CodeLookup {
     let mut lookup = CodeLookup::default();
+    if report.id_epoch != fallow_mutation::IdEpoch::CURRENT.0 {
+        return lookup;
+    }
     let mut sources: rustc_hash::FxHashMap<&str, Option<String>> = rustc_hash::FxHashMap::default();
     for mutant in report.mutants.iter().filter(|mutant| {
         matches!(
@@ -291,8 +294,7 @@ fn run_inner(input: &MutationCliInput<'_>) -> Result<ExitCode, ProgrammaticError
         apply_mutation_verdicts(&mut report, &verdicts)?;
     }
     // After the verdicts: an equivalent mutant is no lost detection.
-    let (compare_section, compare_blocked) = compare_with(baseline.as_ref(), &report);
-    report.compare = compare_section;
+    let compare_blocked = compare::apply(baseline.as_ref(), &mut report)?;
     let blocked = blocked.or(compare_blocked);
     report.gate_outcomes = crate::gates::mutation_gate_outcomes(
         report.summary.score,
@@ -408,24 +410,6 @@ mod authored_human;
 
 #[path = "mutation_compare.rs"]
 mod compare;
-
-/// The compare section of a `--compare` run, or the error of a run that is
-/// not complete. Both are `None` without `--compare`.
-fn compare_with(
-    baseline: Option<&compare::Baseline>,
-    report: &MutationReport,
-) -> (
-    Option<fallow_output::MutationCompare>,
-    Option<ProgrammaticError>,
-) {
-    let Some(baseline) = baseline else {
-        return (None, None);
-    };
-    match compare::guard_run_complete(report) {
-        Some(error) => (None, Some(error)),
-        None => (Some(baseline.compare(&report.mutants)), None),
-    }
-}
 
 /// Narrows the run options to the mutants of a recheck and gives the minimum
 /// score and coverage thresholds. A recheck runs only the selected mutants,
@@ -793,6 +777,9 @@ fn run_inspect(
     let (output, style) = (input.output, input.json_style);
     let packet = inspect_report_path(input, report).and_then(|(path, root)| {
         let saved = crate::mutation_inspect::read_saved_report(&root, &path)?;
+        if replay.is_some() {
+            fallow_api::mutation::id_epoch::require_current(saved.id_epoch, "replay report")?;
+        }
         let document = crate::mutation_authored_saved::authored_document(authored_mutants)?;
         let mut packet = crate::mutation_inspect::inspect(&saved, mutant_id, &root, &document)?;
         if let Some(flags) = replay {

@@ -45,7 +45,7 @@ pub use authored::{
     instrument_authored, unique_match,
 };
 pub use fallow_mutation::{
-    FunctionRef, MEMBER_CALL, Mutant, MutantChange, MutantId, MutantPolicy, MutationError,
+    FunctionRef, IdEpoch, MEMBER_CALL, Mutant, MutantChange, MutantId, MutantPolicy, MutationError,
     MutationOptions, Operator, OperatorTier, Outline, OutlineBody, RESERVED_PREFIX,
     RevertSkipReason, SourceKind, function_probe, module_probe, outline, probe_key,
 };
@@ -501,6 +501,8 @@ pub struct MutationPlanCounts {
 /// The static mutation plan.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct MutationPlan {
+    /// The version of the mutant IDs in the plan.
+    pub id_epoch: u32,
     /// The instrumented files, sorted by path. A reach audit also includes
     /// files with only statically uncovered mutants.
     pub files: Vec<PlannedFile>,
@@ -614,6 +616,8 @@ impl MutationPlan {
 /// An error from [`plan_mutations_for_session`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MutationPlanError {
+    /// Two mutants in the plan have the same ID.
+    IdCollision(MutantId),
     /// The analysis failed.
     Analysis(EngineError),
     /// The analysis did not keep an artifact that the plan reads.
@@ -633,6 +637,7 @@ pub enum MutationPlanError {
 impl std::fmt::Display for MutationPlanError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            Self::IdCollision(id) => write!(f, "two mutants in the plan have ID `{id}`"),
             Self::Analysis(error) => write!(f, "the analysis failed: {error}"),
             Self::MissingArtifact(name) => {
                 write!(
@@ -655,8 +660,10 @@ impl From<EngineError> for MutationPlanError {
 }
 
 /// Builds the mutation plan from the facts of one analysis.
-#[must_use]
-fn plan_mutations(inputs: &MutationPlanInputs<'_>, request: &MutationPlanRequest) -> MutationPlan {
+fn plan_mutations(
+    inputs: &MutationPlanInputs<'_>,
+    request: &MutationPlanRequest,
+) -> Result<MutationPlan, MutationPlanError> {
     plan::build(inputs, request)
 }
 
@@ -669,7 +676,7 @@ fn plan_mutations(inputs: &MutationPlanInputs<'_>, request: &MutationPlanRequest
 ///
 /// # Errors
 ///
-/// Returns an error when the analysis or the plugin stage fails.
+/// Returns an error if analysis or plugin setup fails, or if two mutants share an ID.
 pub fn plan_mutations_for_session(
     session: &AnalysisSession,
     request: &MutationPlanRequest,
@@ -701,7 +708,7 @@ pub struct PlanChoice {
 ///
 /// # Errors
 ///
-/// Returns an error when the analysis or the plugin stage fails.
+/// Returns an error if analysis or plugin setup fails, or if two mutants share an ID.
 pub fn plan_mutations_for_session_with(
     session: &AnalysisSession,
     request: &MutationPlanRequest,
@@ -742,7 +749,7 @@ pub fn plan_mutations_for_session_with(
         mutation_ignore: mutation_ignore.as_ref(),
         test_includes: Some(&test_includes),
     };
-    let staged = plan::build_staged(&inputs, request);
+    let staged = plan::build_staged(&inputs, request)?;
     let choice = decide(&staged.plan);
     let has_component = staged
         .plan
@@ -757,7 +764,7 @@ pub fn plan_mutations_for_session_with(
         probes: request.probes && choice.probes,
         ..request.clone()
     };
-    Ok(plan_mutations(&inputs, &request))
+    plan_mutations(&inputs, &request)
 }
 
 /// The plugin used-export names of each module of the graph. A tool reads

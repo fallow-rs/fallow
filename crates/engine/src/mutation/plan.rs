@@ -21,8 +21,8 @@ use super::reach::{ReachedFiles, TestReach};
 use super::sampling::RankEntry;
 use super::{
     FunctionFacts, MutantDisposition, MutantTestReach, MutationPlan, MutationPlanCounts,
-    MutationPlanInputs, MutationPlanRequest, MutationScope, PlannedFile, PlannedMutant,
-    PruneReason, SkipReason, SkippedFile, UnmatchedPath, UnmatchedReason,
+    MutationPlanError, MutationPlanInputs, MutationPlanRequest, MutationScope, PlannedFile,
+    PlannedMutant, PruneReason, SkipReason, SkippedFile, UnmatchedPath, UnmatchedReason,
 };
 use crate::graph::{ModuleGraph, is_declaration_file_path};
 use crate::module_graph::{
@@ -113,7 +113,10 @@ struct ProbeInput {
 }
 
 /// The result for one file.
+#[derive(Default)]
 struct FileOutcome {
+    /// A fault stops the plan even when the file has no runnable mutants.
+    fault: Option<MutationPlanError>,
     file: Option<PlannedFile>,
     /// The input of the probe step, when the request asked for probes.
     probe: Option<ProbeInput>,
@@ -230,8 +233,8 @@ impl StagedPlan {
 pub(super) fn build(
     inputs: &MutationPlanInputs<'_>,
     request: &MutationPlanRequest,
-) -> MutationPlan {
-    build_staged(inputs, request).finish(inputs.root, request.probes)
+) -> Result<MutationPlan, MutationPlanError> {
+    Ok(build_staged(inputs, request)?.finish(inputs.root, request.probes))
 }
 
 impl<'a> Context<'a> {
@@ -283,7 +286,7 @@ impl<'a> Context<'a> {
 pub(super) fn build_staged(
     inputs: &MutationPlanInputs<'_>,
     request: &MutationPlanRequest,
-) -> StagedPlan {
+) -> Result<StagedPlan, MutationPlanError> {
     let mut context = Context::new(inputs, request);
     let graph = context.graph;
     let (candidates, unmatched_paths) = select_files(&context);
@@ -314,7 +317,7 @@ pub(super) fn build_staged(
         reverts_skipped,
         authored,
         overlay_sources,
-    ) = join_outcomes(outcomes);
+    ) = join_outcomes(outcomes)?;
     let authored = super::authored::complete(&request.authored, authored, &skipped_files);
     let mutants = select_mutants(request, mutants);
 
@@ -352,6 +355,7 @@ pub(super) fn build_staged(
         &overlay_file_test_files,
     );
     let plan = MutationPlan {
+        id_epoch: super::IdEpoch::CURRENT.0,
         probes: None,
         config_support_files,
         setup_support_files: support.setup,
@@ -374,12 +378,12 @@ pub(super) fn build_staged(
         overlay_sources,
         overlay_file_test_files,
     };
-    StagedPlan {
+    Ok(StagedPlan {
         plan,
         probe_inputs,
         workers,
         requested: request.probes,
-    }
+    })
 }
 
 type OverlayInputs = (
@@ -541,9 +545,13 @@ type JoinedOutcomes = (
 /// skipped files, the probe input of each planned file, the skipped
 /// reverts sorted by file and line, the authored outcomes, and the overlay
 /// source texts.
-fn join_outcomes(outcomes: Vec<FileOutcome>) -> JoinedOutcomes {
+fn join_outcomes(mut outcomes: Vec<FileOutcome>) -> Result<JoinedOutcomes, MutationPlanError> {
+    check_ids(&mut outcomes);
     let mut joined: JoinedOutcomes = Default::default();
     for outcome in outcomes {
+        if let Some(error) = outcome.fault {
+            return Err(error);
+        }
         if let Some(file) = &outcome.file {
             if let Some(probe) = outcome.probe {
                 joined.3.insert(file.path.clone(), probe);
@@ -561,7 +569,33 @@ fn join_outcomes(outcomes: Vec<FileOutcome>) -> JoinedOutcomes {
     joined
         .4
         .sort_by(|left, right| (&left.file, left.line).cmp(&(&right.file, right.line)));
-    joined
+    Ok(joined)
+}
+
+/// Check all IDs before selection can hide a collision. Use the bindings
+/// for authored edits because two edits can refer to the same switch.
+fn check_ids(outcomes: &mut [FileOutcome]) {
+    let mut seen = FxHashSet::default();
+    for outcome in outcomes {
+        let ranked = outcome
+            .mutants
+            .iter()
+            .map(|entry| &entry.planned.mutant)
+            .filter(|mutant| mutant.operator != Operator::Authored)
+            .map(|mutant| &mutant.id);
+        let authored = outcome
+            .authored
+            .iter()
+            .filter_map(|entry| match &entry.binding {
+                super::AuthoredBinding::Switch(id) => Some(id),
+                super::AuthoredBinding::Overlay(overlay) => Some(&overlay.id),
+                super::AuthoredBinding::Rejected(_) => None,
+            });
+        if let Some(id) = ranked.chain(authored).find(|&id| !seen.insert(id)) {
+            outcome.fault = Some(MutationPlanError::IdCollision(id.clone()));
+            return;
+        }
+    }
 }
 
 /// The probed files of a plan: `probed`, the probed code of the files with a
@@ -827,16 +861,11 @@ fn in_path(file: &Path, root: &Path, selected: &Path) -> bool {
 
 fn plan_file(context: &Context<'_>, candidate: &Candidate<'_>) -> FileOutcome {
     let skipped = |reason| FileOutcome {
-        file: None,
-        probe: None,
-        overlay_source: None,
-        mutants: Vec::new(),
         skipped: Some(SkippedFile {
             path: candidate.rel.clone(),
             reason,
         }),
-        reverts_skipped: Vec::new(),
-        authored: Vec::new(),
+        ..FileOutcome::default()
     };
     if context.request.skip_component_files && matches!(candidate.layout, Layout::Component(_)) {
         return skipped(SkipReason::RunnerCannotLoad);
@@ -912,6 +941,7 @@ fn plan_file(context: &Context<'_>, candidate: &Candidate<'_>) -> FileOutcome {
         Vec::new()
     };
     FileOutcome {
+        fault: None,
         probe,
         overlay_source: overlay_source_for(&authored.outcomes, source),
         file: Some(planned_file(
@@ -1707,6 +1737,27 @@ fn count(mutants: &[PlannedMutant]) -> MutationPlanCounts {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_duplicate_id_across_files_stops_the_plan() {
+        use super::super::tests::{fixture, plan_all};
+
+        let mut plan = plan_all(&fixture("mutation-plan"));
+        let first = plan.mutants.pop().expect("a planned mutant");
+        let mut other = first.clone();
+        other.file = "another.ts".to_owned();
+        let id = first.mutant.id.clone();
+        let outcomes = [first, other].map(|planned| FileOutcome {
+            mutants: vec![RankEntry {
+                planned,
+                in_diff: false,
+            }],
+            ..FileOutcome::default()
+        });
+        assert!(
+            matches!(join_outcomes(Vec::from(outcomes)), Err(MutationPlanError::IdCollision(found)) if found == id)
+        );
+    }
 
     fn call_site(callee_path: &str) -> SinkSite {
         SinkSite {

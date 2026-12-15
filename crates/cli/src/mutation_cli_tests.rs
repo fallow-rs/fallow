@@ -468,6 +468,7 @@ fn report(mutants: Vec<MutantResult>, reasons: Vec<MutationIncompleteReason>) ->
         counts.add(mutant.status);
     }
     MutationReport {
+        id_epoch: fallow_output::MUTATION_ID_EPOCH,
         schema_version: MutationSchemaVersion::V1,
         reach_audit: None,
         version: ToolVersion("0.0.0".to_owned()),
@@ -876,6 +877,18 @@ fn human_baseline_footer_shows_the_test_error_of_a_control_run_failure() {
 }
 
 #[test]
+fn human_output_keeps_the_saved_results_of_another_epoch() {
+    let mut saved = report(
+        vec![mutant("m1", "src/a.ts", 1, MutantStatus::Survived)],
+        Vec::new(),
+    );
+    let current = run_text(&saved, &OPTIONS);
+    assert!(current.contains("src/a.ts"));
+    saved.id_epoch = 99;
+    assert_eq!(run_text(&saved, &OPTIONS), current);
+}
+
+#[test]
 fn human_run_report_groups_survivors_by_file_in_rank_order() {
     let report = report(
         vec![
@@ -1048,6 +1061,7 @@ fn the_summary_line_names_the_sampled_out_mutants() {
 /// A plan with no mutant, of a project with a supported Vitest.
 fn empty_plan() -> MutationPlanOutput {
     MutationPlanOutput {
+        id_epoch: fallow_output::MUTATION_ID_EPOCH,
         schema_version: MutationPlanSchemaVersion::V1,
         version: ToolVersion("0.0.0".to_owned()),
         elapsed_ms: ElapsedMs(0),
@@ -1588,6 +1602,7 @@ fn a_survivor_type_check_shows_its_counts_and_a_failed_check_says_so() {
 #[test]
 fn inspect_marks_each_line_of_a_multi_line_mutant() {
     let packet = fallow_output::MutationInspectOutput {
+        id_epoch: fallow_output::MUTATION_ID_EPOCH,
         schema_version: fallow_output::MutationInspectSchemaVersion::V1,
         version: ToolVersion("0.0.0".to_owned()),
         status: fallow_output::MutationInspectStatus::Fresh,
@@ -1746,6 +1761,7 @@ fn inspect_packet(
     stale_reason: Option<fallow_output::MutationStaleReason>,
 ) -> fallow_output::MutationInspectOutput {
     fallow_output::MutationInspectOutput {
+        id_epoch: fallow_output::MUTATION_ID_EPOCH,
         schema_version: fallow_output::MutationInspectSchemaVersion::V1,
         version: ToolVersion("0.0.0".to_owned()),
         status,

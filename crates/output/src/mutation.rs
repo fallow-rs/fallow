@@ -28,6 +28,8 @@ pub use crate::mutation_workers::{
 };
 use crate::root_envelopes::serialize_named_json_output;
 
+/// The mutant ID epoch of a new report or plan.
+pub const MUTATION_ID_EPOCH: u32 = 1;
 /// Current mutation report schema version.
 pub const MUTATION_SCHEMA_VERSION: u32 = 1;
 /// Current mutation plan schema version.
@@ -1275,6 +1277,8 @@ pub struct MutationUnplannedEdge {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct MutationReport {
+    /// The version of the mutant IDs in this document.
+    pub id_epoch: u32,
     /// Independent schema version.
     pub schema_version: MutationSchemaVersion,
     /// The Fallow version.
@@ -1566,6 +1570,9 @@ pub struct MutationVerdict {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct MutationVerdictInput {
+    /// The ID epoch of the report that supplied the review keys. Absent means epoch 1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id_epoch: Option<u32>,
     /// Independent verdict document schema version.
     pub schema_version: MutationVerdictSchemaVersion,
     /// The verdicts. Each `review_key` occurs one time.
@@ -1676,6 +1683,8 @@ pub struct MutationPlanCountsOutput {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct MutationPlanOutput {
+    /// The version of the mutant IDs in this document.
+    pub id_epoch: u32,
     /// Independent schema version.
     pub schema_version: MutationPlanSchemaVersion,
     /// The Fallow version.
@@ -1729,6 +1738,8 @@ pub enum MutationInspectStatus {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "kebab-case")]
 pub enum MutationStaleReason {
+    /// The saved IDs use different rules from this build.
+    IdEpochMismatch,
     /// The file does not exist or cannot be read.
     FileMissing,
     /// The report has no digest for the file.
@@ -1765,6 +1776,8 @@ pub struct MutationInspectCode {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct MutationInspectOutput {
+    /// The version of the mutant IDs in this document.
+    pub id_epoch: u32,
     /// Independent schema version.
     pub schema_version: MutationInspectSchemaVersion,
     /// The Fallow version.

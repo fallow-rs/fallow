@@ -179,6 +179,7 @@ impl MutationEvidence {
             Ok(report) => report,
             Err(error) => return Ok(Self::unreadable(&error.to_string())),
         };
+        report.validate_ids()?;
         for mutant in &report.mutants {
             report_relative_path(&mutant.file)?;
         }
@@ -667,6 +668,19 @@ mod tests {
             text.contains("| 1 | 2 (1 by the clock) | 0 | 0 | 100.0% |"),
             "{text}"
         );
+    }
+
+    #[test]
+    fn the_ci_summary_accepts_a_saved_epoch_but_rejects_duplicate_rows() {
+        let dir = project();
+        let row = mutant("m1", "src/age.ts", 1, 33, "survived");
+        let mut saved = report(std::slice::from_ref(&row));
+        saved["id_epoch"] = serde_json::json!(99);
+        let evidence = parse(&saved, dir.path()).unwrap();
+        assert_eq!(evidence.view.state, MutationCiState::Ran);
+        assert_eq!(evidence.survivors.len(), 1);
+        saved["mutants"].as_array_mut().unwrap().push(row);
+        assert_eq!(parse(&saved, dir.path()).err().unwrap().exit_code, 2);
     }
 
     #[test]

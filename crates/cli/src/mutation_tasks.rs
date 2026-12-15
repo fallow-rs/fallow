@@ -116,6 +116,7 @@ pub fn tasks(
     );
     let tasks: Vec<MutationTask> = ranked_tasks.into_iter().map(|(_, _, task)| task).collect();
     Ok(MutationTasksOutput {
+        id_epoch: report.epoch(),
         schema_version: MutationTasksSchemaVersion::V1,
         version: ToolVersion(env!("CARGO_PKG_VERSION").to_owned()),
         report_completion: report
@@ -237,12 +238,14 @@ fn task(
     current: Option<&(Vec<u8>, String)>,
 ) -> (MutationTask, bool) {
     let saved_file = report.saved_file(&mutant.file);
-    let code = mutant_code_and_logger(
-        current.map(|(bytes, _)| bytes.as_slice()),
-        current.map(|(_, digest)| digest.as_str()),
-        saved_file.map(|file| file.source_sha256.as_str()),
-        mutant,
-    );
+    let code = report.check_epoch().and_then(|()| {
+        mutant_code_and_logger(
+            current.map(|(bytes, _)| bytes.as_slice()),
+            current.map(|(_, digest)| digest.as_str()),
+            saved_file.map(|file| file.source_sha256.as_str()),
+            mutant,
+        )
+    });
     let static_test_files = saved_file.map_or(&[][..], |file| file.static_test_files.as_slice());
     let covering_test_files = covering_test_files(&mutant.covering_tests, static_test_files);
     let (original_lines, mutated_lines, stale_reason, reproduced_in_logger_call) = match code {
@@ -288,12 +291,14 @@ fn authored_task(
 ) -> Option<MutationTask> {
     let result = entry.result.as_ref()?;
     let status = crate::mutation_authored_saved::mutant_status(entry.status)?;
-    let code = authored_code(
-        current.map(|(bytes, _)| bytes.as_slice()),
-        current.map(|(_, digest)| digest.as_str()),
-        entry,
-        spec,
-    );
+    let code = report.check_epoch().and_then(|()| {
+        authored_code(
+            current.map(|(bytes, _)| bytes.as_slice()),
+            current.map(|(_, digest)| digest.as_str()),
+            entry,
+            spec,
+        )
+    });
     let (original_lines, mutated_lines, stale_reason) = match code {
         Ok((_, code)) => (Some(code.original_lines), Some(code.mutated_lines), None),
         Err(reason) => (None, None, Some(reason)),
@@ -583,6 +588,9 @@ fn witness_note(witness: &MutationTaskWitness) -> String {
 fn stale_note(task: &MutationTask) -> String {
     use fallow_output::MutationStaleReason;
     match task.stale_reason {
+        Some(MutationStaleReason::IdEpochMismatch) => {
+            "The report uses a different mutant ID epoch. Run `fallow mutation` again to see the code.".to_owned()
+        }
         Some(MutationStaleReason::PatchMissing) => {
             "patch: the report holds no text of an authored edit, so the code is not shown. Pass the authored mutants document of the run with `--mutants <file>`.".to_owned()
         }

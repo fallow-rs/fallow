@@ -53,7 +53,7 @@ pub const RESULT_CACHE_FILE: &str = "results.json";
 const MAX_RESULT_CACHE_BYTES: u64 = 256 * 1024 * 1024;
 /// The version of the key and of the file format. A change to the key
 /// parts or to the file shape needs a new version.
-const FORMAT_VERSION: u32 = 12;
+const FORMAT_VERSION: u32 = 13;
 /// The most entries that the file keeps.
 pub const MAX_ENTRIES: usize = 20_000;
 /// The inputs of a test that the key does not hash.
@@ -285,6 +285,7 @@ struct Entry {
 /// The cache file.
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct CacheFile {
+    id_epoch: u32,
     format_version: u32,
     generation: u64,
     entries: BTreeMap<String, Entry>,
@@ -379,7 +380,10 @@ impl ResultCache {
             .read_file(RESULT_CACHE_FILE, MAX_RESULT_CACHE_BYTES)
             .ok()
             .and_then(|bytes| serde_json::from_slice::<CacheFile>(&bytes).ok())
-            .filter(|state| state.format_version == FORMAT_VERSION)
+            .filter(|state| {
+                state.format_version == FORMAT_VERSION
+                    && state.id_epoch == fallow_engine::mutation::IdEpoch::CURRENT.0
+            })
             .map(|mut state| {
                 state
                     .entries
@@ -401,6 +405,7 @@ impl ResultCache {
         let file = mutation_cache.join(RESULT_CACHE_FILE);
         let mut hasher = Sha256::new();
         feed(&mut hasher, &FORMAT_VERSION.to_string());
+        hasher.update(fallow_engine::mutation::IdEpoch::CURRENT.0.to_le_bytes());
         feed(&mut hasher, env!("CARGO_PKG_VERSION"));
         feed(&mut hasher, runner);
         feed(&mut hasher, &lockfile_digest(root));
@@ -654,6 +659,7 @@ impl ResultCache {
             return Err("the result cache lock is poisoned".to_owned());
         };
         state.format_version = FORMAT_VERSION;
+        state.id_epoch = fallow_engine::mutation::IdEpoch::CURRENT.0;
         state.generation += 1;
         if state.entries.len() > self.max_entries {
             let mut by_age: Vec<(u64, String)> = state

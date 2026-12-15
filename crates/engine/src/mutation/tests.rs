@@ -16,7 +16,15 @@ mod data_file;
 const PLANNED: MutantDisposition = MutantDisposition::Planned;
 const NO_COVERAGE: MutantDisposition = MutantDisposition::NoCoverage;
 
-fn fixture(name: &str) -> PathBuf {
+#[test]
+fn the_output_epoch_matches_the_instrumenter() {
+    assert_eq!(
+        fallow_output::MUTATION_ID_EPOCH,
+        fallow_mutation::IdEpoch::CURRENT.0
+    );
+}
+
+pub(super) fn fixture(name: &str) -> PathBuf {
     let root = PathBuf::from(
         std::env::var_os("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR"),
     )
@@ -63,11 +71,11 @@ fn plans(
     };
     requests
         .iter()
-        .map(|request| plan_mutations(&inputs, request))
+        .map(|request| plan_mutations(&inputs, request).expect("unique mutant IDs"))
         .collect()
 }
 
-fn plan_all(root: &Path) -> MutationPlan {
+pub(super) fn plan_all(root: &Path) -> MutationPlan {
     plans(root, None, &[MutationPlanRequest::new(MutationScope::All)]).remove(0)
 }
 
@@ -100,6 +108,29 @@ fn function_dispositions(plan: &MutationPlan, file: &str) -> BTreeMap<String, Mu
 
 fn set(items: &[MutantDisposition]) -> BTreeSet<MutantDisposition> {
     items.iter().copied().collect()
+}
+
+#[test]
+fn two_authored_edits_cannot_share_a_switch_id() {
+    let session = session(&fixture("mutation-plan"));
+    let edit = AuthoredRequest {
+        key: "subtract".to_owned(),
+        file: "src/math.ts".to_owned(),
+        find: "a + b".to_owned(),
+        replace: "a - b".to_owned(),
+        source_sha256: None,
+    };
+    let mut request = MutationPlanRequest::new(MutationScope::All);
+    request.authored.push(edit.clone());
+    let plan = plan_mutations_for_session(&session, &request).expect("one edit");
+    let AuthoredBinding::Switch(id) = &plan.authored[0].binding else {
+        panic!("the edit needs a switch");
+    };
+    request.authored.push(edit);
+    assert_eq!(
+        plan_mutations_for_session(&session, &request),
+        Err(MutationPlanError::IdCollision(id.clone()))
+    );
 }
 
 #[test]
@@ -1205,7 +1236,8 @@ fn a_graph_file_without_module_facts_is_skipped_with_a_reason() {
         mutation_ignore: None,
         test_includes: None,
     };
-    let plan = plan_mutations(&inputs, &MutationPlanRequest::new(MutationScope::All));
+    let plan = plan_mutations(&inputs, &MutationPlanRequest::new(MutationScope::All))
+        .expect("unique mutant IDs");
     assert!(plan.skipped_files.contains(&SkippedFile {
         path: "src/math.ts".to_owned(),
         reason: SkipReason::NotAnalyzed,
@@ -1678,7 +1710,8 @@ fn a_runner_setup_file_and_its_imports_are_support_files() {
         mutation_ignore: None,
         test_includes: None,
     };
-    let plan = plan_mutations(&inputs, &MutationPlanRequest::new(MutationScope::All));
+    let plan = plan_mutations(&inputs, &MutationPlanRequest::new(MutationScope::All))
+        .expect("unique mutant IDs");
     assert_eq!(
         plan.support_files,
         vec!["src/dependency.ts".to_owned(), "src/wrapper.ts".to_owned()],

@@ -531,6 +531,7 @@ mod tests {
             AuthoredOutcome, AuthoredOverlay, MutantId, MutationPlanCounts,
         };
         MutationPlan {
+            id_epoch: fallow_engine::mutation::IdEpoch::CURRENT.0,
             files: Vec::new(),
             mutants: Vec::new(),
             test_files: Vec::new(),

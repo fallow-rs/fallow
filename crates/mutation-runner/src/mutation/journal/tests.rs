@@ -5,6 +5,7 @@ use std::fs::OpenOptions;
 fn header() -> JournalHeader {
     JournalHeader {
         journal_format: JOURNAL_FORMAT,
+        id_epoch: fallow_engine::mutation::IdEpoch::CURRENT.0,
         fallow_version: "2.0.0".to_owned(),
         runner: "vitest".to_owned(),
         runtime: "node 24.1.0".to_owned(),
@@ -183,6 +184,7 @@ fn a_resume_with_another_fingerprint_names_each_input_that_differs() {
         .to_owned();
 
     let mut changed = header();
+    changed.id_epoch = 99;
     changed.runtime = "node 22.18.0".to_owned();
     changed.run_dir = "fedcba9876543210fedc".to_owned();
     changed.runner_projects = vec!["unit".to_owned()];
@@ -193,6 +195,7 @@ fn a_resume_with_another_fingerprint_names_each_input_that_differs() {
     assert_eq!(
         mismatch.differences,
         vec![
+            "mutant ID epoch (journal: 1, this run: 99)".to_owned(),
             "runtime (journal: node 24.1.0, this run: node 22.18.0)".to_owned(),
             "planned source and instrumentation (journal: 0123456789ab, this run: fedcba987654)"
                 .to_owned(),

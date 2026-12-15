@@ -4161,6 +4161,29 @@ gets no hint.
 - The human report and `fallow mutation tasks` show one line under a hinted
   survivor.
 
+## Mutant ID epochs
+
+The integer `id_epoch` identifies the rules that produce a mutant ID.
+New reports and plans use epoch 1. A report, plan or verdict document
+without this field also uses epoch 1. The epoch is independent of
+`schema_version`. Copy the epoch and the review keys from the same report
+when you write a verdict document.
+
+If the saved epoch differs from the current epoch, CI summaries and human
+output can still show the saved results. Tasks and inspect packets keep the
+saved epoch and omit the code and cached witness values. Inspect returns
+`status: stale` and `stale_reason: id-epoch-mismatch`.
+
+Export, replay, `--compare`, `--recheck` and `--verdicts` require the current
+epoch. A mismatch exits with code 2 and `FALLOW_MUTATION_ID_EPOCH_MISMATCH`.
+Run `fallow mutation --format json` to get a new report. Check the new IDs
+before you use them in a verdict document.
+
+Each mutant ID must be unique in a plan or saved report. When two runs
+share an ID, `--compare` requires the same file and operator in both rows.
+A duplicate ID in the saved report or an inconsistent pair exits with
+code 2 and `FALLOW_MUTATION_REPORT_INVALID`.
+
 ## Verdicts for equivalent mutants
 
 A verdict document replaces an inline suppression comment:
@@ -4168,6 +4191,7 @@ A verdict document replaces an inline suppression comment:
 ```json
 {
   "schema_version": "1",
+  "id_epoch": 1,
   "verdicts": [
     { "review_key": "3fc446a8dd3213b8", "verdict": "equivalent", "note": "same result for each input" }
   ]
