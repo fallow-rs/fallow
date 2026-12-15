@@ -4,7 +4,7 @@
 # build has network access. The scan after it has none, so every crate and npm
 # package that a build or a test needs must be fetched here.
 # Keep the base image tag aligned with rust-toolchain.toml.
-FROM rust:1.100.0-bookworm@sha256:75d26c23c24cc6ea1cdabf0714a6bff8fd7bf3248716043fd7ae86dac7f41b94
+FROM rust:1.100.1-bookworm@sha256:e8e9a26557403bec5a37ba8b0c3f57ec0992f984ade7dee820071ab418a86b85
 
 ENV DEBIAN_FRONTEND=noninteractive \
     CARGO_TERM_COLOR=never \
