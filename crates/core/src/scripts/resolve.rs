@@ -50,6 +50,7 @@ static BINARY_TO_PACKAGE: &[(&str, &[&str])] = &[
     ("napi-raw", &["@napi-rs/cli"]),
     ("taplo", &["@taplo/cli"]),
     ("oxnode", &["@oxc-node/cli"]),
+    ("openapi-ts", &["@hey-api/openapi-ts"]),
     ("ut", &["utoo"]),
     ("utx", &["utoo"]),
     ("vp", &["vite-plus"]),
