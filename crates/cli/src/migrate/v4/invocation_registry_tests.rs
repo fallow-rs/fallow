@@ -33,8 +33,8 @@ fn upgrade_commands_and_options_only_before_the_path_separator() {
             "fallow audit --only-analyses duplication,health",
         ),
         (
-            "fallow baselines prune --skip=dupes",
-            "fallow baselines prune --skip-analyses=duplication",
+            "fallow baselines prune --only=dupes",
+            "fallow baselines prune --only-analyses=duplication",
         ),
         (
             "fallow config --resolved --only health",

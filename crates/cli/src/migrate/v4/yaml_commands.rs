@@ -12,7 +12,7 @@ pub(super) enum Found {
         end: usize,
     },
     /// A folded block (`>`) that joins several lines into one command.
-    Folded { line: usize },
+    Folded { line: usize, end: usize },
     /// A quoted value with an escape sequence.
     Escaped { line: usize },
 }
@@ -101,7 +101,10 @@ fn block(
         .collect();
     if folded && content.len() > 1 {
         if content.iter().any(|index| lines[*index].contains("fallow")) {
-            found.push(Found::Folded { line: content[0] });
+            found.push(Found::Folded {
+                line: content[0],
+                end,
+            });
         }
         return end;
     }
@@ -132,7 +135,11 @@ fn value(lines: &[String], index: usize, at: usize, found: &mut Vec<Found>) -> u
 }
 
 /// Each command under one of `keys`.
-pub(super) fn command_spans(lines: &[String], keys: &[&str]) -> Vec<Found> {
+pub(super) fn command_spans(
+    lines: &[String],
+    keys: &[&str],
+    is_command: impl Fn(usize) -> bool,
+) -> Vec<Found> {
     let mut found = Vec::new();
     let mut index = 0;
     while index < lines.len() {
@@ -140,7 +147,7 @@ pub(super) fn command_spans(lines: &[String], keys: &[&str]) -> Vec<Found> {
             index += 1;
             continue;
         };
-        if !keys.contains(&key) {
+        if !keys.contains(&key) || !is_command(index) {
             index += 1;
             continue;
         }
@@ -178,11 +185,11 @@ mod tests {
 
     fn texts(source: &str, keys: &[&str]) -> Vec<String> {
         let lines = lines(source);
-        command_spans(&lines, keys)
+        command_spans(&lines, keys, |_| true)
             .into_iter()
             .map(|found| match found {
                 Found::Command { line, start, end } => lines[line][start..end].to_owned(),
-                Found::Folded { line } => format!("folded {line}"),
+                Found::Folded { line, .. } => format!("folded {line}"),
                 Found::Escaped { line } => format!("escaped {line}"),
             })
             .collect()

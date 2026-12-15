@@ -1,6 +1,8 @@
 //! Apply the invocation rewrite to the project files that run Fallow:
 //! `package.json` scripts, GitHub workflows and `.gitlab-ci.yml`.
 
+use rustc_hash::FxHashSet;
+
 use super::files::{Edit, Plan};
 use super::invocations::{Command, analysis_list, rewrite_command, rule_list};
 use super::yaml_commands::{Found, command_spans};
@@ -73,11 +75,12 @@ pub(super) fn add(plan: &mut Plan, patterns: &[String]) -> Result<(), String> {
             }
         };
         let display = edit.path.to_string_lossy().replace('\\', "/");
-        plan.notes.extend(
-            notes
-                .into_iter()
-                .map(|(line, note)| format!("{display}:{line}: left unchanged. {note}.")),
-        );
+        plan.notes.extend(notes.into_iter().map(|(line, note)| {
+            format!(
+                "{display}:{line}: left unchanged. {}.",
+                note.trim_end_matches('.')
+            )
+        }));
         if path == root.join(".gitlab-ci.yml") {
             plan.notes.push(format!(
                 "{display}: variables set in the GitLab project or group settings are not visible here. Use FALLOW_ONLY_RULES for FALLOW_ISSUE_TYPES, FALLOW_ONLY_ANALYSES for FALLOW_ONLY, FALLOW_SKIP_ANALYSES for FALLOW_SKIP and FALLOW_FAIL_ON_FINDINGS for FALLOW_FAIL_ON_ISSUES."
@@ -327,11 +330,34 @@ fn split_names(list: &str) -> Vec<&str> {
 }
 
 /// Rewrite the commands of a YAML file under `keys`.
-fn command_lines(lines: &mut [String], keys: &[&str], notes: &mut Vec<Note>) {
-    for found in command_spans(lines, keys) {
+fn command_lines(
+    lines: &mut [String],
+    keys: &[&str],
+    headers: &FxHashSet<usize>,
+    notes: &mut Vec<Note>,
+) {
+    let mut resume = 0;
+    for found in command_spans(lines, keys, |index| headers.contains(&index)) {
         match found {
             Found::Command { line, start, end } => {
                 let command = &lines[line][start..end];
+                if line < resume {
+                    continue;
+                }
+                if command.trim_end().ends_with('\\') {
+                    resume = line + 1;
+                    while resume < lines.len() && lines[resume - 1].trim_end().ends_with('\\') {
+                        resume += 1;
+                    }
+                    let segment = lines[line..resume].concat();
+                    if segment.contains("fallow") {
+                        notes.push((
+                            line + 1,
+                            manual_note("Check the flags in this continued command", &segment),
+                        ));
+                    }
+                    continue;
+                }
                 let rewrite = rewrite_command(command);
                 notes.extend(
                     rewrite
@@ -343,14 +369,16 @@ fn command_lines(lines: &mut [String], keys: &[&str], notes: &mut Vec<Note>) {
                     lines[line].replace_range(start..end, &text);
                 }
             }
-            Found::Folded { line } => notes.push((
+            Found::Folded { line, end } => notes.push((
                 line + 1,
-                "A folded block runs one command over several lines. Check its flags by hand"
-                    .into(),
+                manual_note(
+                    "Check the flags in this folded command",
+                    &lines[line..end].concat(),
+                ),
             )),
             Found::Escaped { line } if lines[line].contains("fallow") => notes.push((
                 line + 1,
-                "A quoted command with an escape sequence. Check its flags by hand".into(),
+                manual_note("Check the flags in this escaped command", &lines[line]),
             )),
             Found::Escaped { .. } => {}
         }
@@ -368,8 +396,55 @@ fn mapping_lines(source: &str, node: fallow_config::yaml::YamlNode<'_>) -> Vec<u
         .collect()
 }
 
-fn action_inputs(source: &str, root: fallow_config::yaml::YamlNode<'_>) -> Vec<Vec<usize>> {
-    let mut groups = Vec::new();
+/// YAML aliases can share an input or a command with unrelated jobs. Keep
+/// anchored values intact and point to each replacement in the preview.
+fn anchored_lines(lines: &[String], notes: &mut Vec<Note>) -> FxHashSet<usize> {
+    let mut shared = FxHashSet::default();
+    let mut parent = None;
+    for (index, line) in lines.iter().enumerate() {
+        let trimmed = line.trim_start();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        let indent = line.len() - trimmed.len();
+        if parent.is_some_and(|depth| indent <= depth) {
+            parent = None;
+        }
+        if parent.is_none()
+            && (trimmed.starts_with("- &")
+                || key_line(line)
+                    .is_some_and(|key| key.quote.is_empty() && key.value.starts_with('&')))
+        {
+            parent = Some(indent);
+        }
+        if parent.is_some() {
+            shared.insert(index);
+            let hints = manual_replacements(line);
+            if !hints.is_empty() {
+                notes.push((index + 1, format!("Check this YAML anchor. {hints}")));
+            }
+        }
+    }
+    shared
+}
+
+#[derive(Default)]
+struct CiLines {
+    headers: FxHashSet<usize>,
+    inputs: Vec<Vec<usize>>,
+}
+
+impl CiLines {
+    fn exclude_anchors(&mut self, shared: &FxHashSet<usize>) {
+        self.headers.retain(|line| !shared.contains(line));
+        for group in &mut self.inputs {
+            group.retain(|line| !shared.contains(line));
+        }
+    }
+}
+
+fn action_inputs(source: &str, root: fallow_config::yaml::YamlNode<'_>) -> CiLines {
+    let mut groups = CiLines::default();
     for job in root
         .get("jobs")
         .and_then(|jobs| jobs.as_mapping())
@@ -382,25 +457,27 @@ fn action_inputs(source: &str, root: fallow_config::yaml::YamlNode<'_>) -> Vec<V
             .into_iter()
             .flatten()
         {
+            groups.headers.extend(mapping_lines(source, step));
             if step
                 .get("uses")
                 .and_then(|node| node.as_str())
                 .is_some_and(|name| name.starts_with("fallow-rs/fallow@"))
                 && let Some(inputs) = step.get("with")
             {
-                groups.push(mapping_lines(source, inputs));
+                groups.inputs.push(mapping_lines(source, inputs));
             }
         }
     }
     groups
 }
 
-fn gitlab_variables(source: &str, root: fallow_config::yaml::YamlNode<'_>) -> Vec<Vec<usize>> {
-    let mut groups = Vec::new();
+fn gitlab_variables(source: &str, root: fallow_config::yaml::YamlNode<'_>) -> CiLines {
+    let mut groups = CiLines::default();
     let jobs = root.as_mapping().into_iter().flat_map(|map| map.values());
     for parent in std::iter::once(root).chain(jobs) {
+        groups.headers.extend(mapping_lines(source, parent));
         if let Some(variables) = parent.get("variables") {
-            groups.push(mapping_lines(source, variables));
+            groups.inputs.push(mapping_lines(source, variables));
         }
     }
     groups
@@ -438,7 +515,9 @@ fn workflow(source: &str, notes: &mut Vec<Note>) -> String {
         return source.to_owned();
     };
     let mut lines: Vec<String> = source.split_inclusive('\n').map(str::to_owned).collect();
-    command_lines(&mut lines, &["run"], notes);
+    let mut groups = action_inputs(source, document.root());
+    groups.exclude_anchors(&anchored_lines(&lines, notes));
+    command_lines(&mut lines, &["run"], &groups.headers, notes);
     for (index, line) in lines.iter().enumerate() {
         if line.contains("${{")
             && line.contains(".outputs.issues")
@@ -450,7 +529,7 @@ fn workflow(source: &str, notes: &mut Vec<Note>) -> String {
             ));
         }
     }
-    for step in action_inputs(source, document.root()) {
+    for step in groups.inputs {
         rewrite_step(&mut lines, &step, notes);
     }
     lines.concat()
@@ -543,7 +622,8 @@ fn issue_types_input(
 ) -> Result<Option<(String, Option<Command>)>, String> {
     let Some(command) = command else {
         return Err(
-            "The issue-types input of a step without a dead-code or architecture command".into(),
+            "Choose command dead-code or architecture and replace issue-types with only-rules"
+                .into(),
         );
     };
     let list = rule_list(command, &split_names(key.value)).map_err(|reason| {
@@ -565,12 +645,15 @@ fn gitlab(source: &str, notes: &mut Vec<Note>) -> String {
         return source.to_owned();
     };
     let mut lines: Vec<String> = source.split_inclusive('\n').map(str::to_owned).collect();
+    let mut groups = gitlab_variables(source, document.root());
+    groups.exclude_anchors(&anchored_lines(&lines, notes));
     command_lines(
         &mut lines,
         &["script", "before_script", "after_script"],
+        &groups.headers,
         notes,
     );
-    for indices in gitlab_variables(source, document.root()) {
+    for indices in groups.inputs {
         rewrite_variables(&mut lines, &indices, notes);
     }
     lines.concat()
@@ -656,25 +739,6 @@ const SKIPPED_DIRS: &[&str] = &[
     ".turbo",
 ];
 
-/// Whether a file can hold a shell command: a script, a Makefile, a CI file
-/// or a Git hook.
-fn command_file(path: &std::path::Path) -> bool {
-    let name = path
-        .file_name()
-        .and_then(|name| name.to_str())
-        .unwrap_or("");
-    let ext = path.extension().and_then(|ext| ext.to_str()).unwrap_or("");
-    matches!(ext, "sh" | "bash" | "zsh" | "mk" | "yml" | "yaml")
-        || matches!(
-            name,
-            "Makefile" | "makefile" | "GNUmakefile" | "justfile" | "Justfile" | "Jenkinsfile"
-        )
-        || path
-            .parent()
-            .and_then(|parent| parent.file_name())
-            .is_some_and(|dir| dir == ".husky")
-}
-
 /// The lines of other project files that run Fallow with a v3 selection
 /// flag. The migration lists them and changes none.
 fn other_files(
@@ -694,31 +758,23 @@ fn other_files(
     found
 }
 
-/// The command files of the project, without symlinks and skipped folders.
+/// Project files can run Fallow from scripts with any name or extension.
 fn command_files(root: &std::path::Path) -> Vec<std::path::PathBuf> {
-    let mut files = Vec::new();
-    let mut stack = vec![root.to_path_buf()];
-    while let Some(dir) = stack.pop() {
-        let Ok(entries) = std::fs::read_dir(&dir) else {
-            continue;
-        };
-        for entry in entries.filter_map(Result::ok) {
-            let Ok(kind) = entry.file_type() else {
-                continue;
-            };
-            let path = entry.path();
-            let skipped = SKIPPED_DIRS.iter().any(|skip| entry.file_name() == *skip);
-            if kind.is_dir() && !skipped {
-                stack.push(path);
-            } else if !kind.is_symlink()
-                && command_file(&path)
-                && entry.metadata().is_ok_and(|meta| meta.is_file())
-            {
-                files.push(path);
-            }
-        }
-    }
-    files
+    ignore::WalkBuilder::new(root)
+        .hidden(false)
+        .parents(false)
+        .git_global(false)
+        .require_git(false)
+        .filter_entry(|entry| {
+            entry.depth() == 0 || !SKIPPED_DIRS.iter().any(|name| entry.file_name() == *name)
+        })
+        .build()
+        .filter_map(Result::ok)
+        .filter(|entry| {
+            !entry.path_is_symlink() && entry.metadata().is_ok_and(|meta| meta.is_file())
+        })
+        .map(ignore::DirEntry::into_path)
+        .collect()
 }
 
 /// The 1-based lines of a file that run Fallow with a v3 selection flag.
@@ -727,6 +783,9 @@ fn old_selection_lines(root: &std::path::Path, path: &std::path::Path) -> Vec<(u
     let Ok(source) = fallow_io::read_guard::read_to_string_inside(root, path, MAX_BYTES) else {
         return Vec::new();
     };
+    if !source.contains("fallow") || source.contains('\0') {
+        return Vec::new();
+    }
     source
         .lines()
         .enumerate()
@@ -738,7 +797,17 @@ fn old_selection_lines(root: &std::path::Path, path: &std::path::Path) -> Vec<(u
             let suggestion = rewrite
                 .text
                 .map(|text| format!("Use `{}`.", text.trim()))
-                .or_else(|| (!rewrite.skipped.is_empty()).then(|| rewrite.skipped.join(". ")))?;
+                .or_else(|| {
+                    (!rewrite.skipped.is_empty())
+                        .then(|| manual_note(&rewrite.skipped.join(". "), line))
+                })
+                .or_else(|| {
+                    if line.contains("fallow list ") || !line.contains("--") {
+                        return None;
+                    }
+                    let hints = manual_replacements(line);
+                    (!hints.is_empty()).then_some(hints)
+                })?;
             Some((index + 1, suggestion))
         })
         .collect()
@@ -806,6 +875,52 @@ jobs:
     }
 
     #[test]
+    fn only_step_commands_outside_anchors_are_rewritten() {
+        let source = "jobs:
+  lint:
+    name: |
+      run: fallow dead-code --unused-files
+    steps:
+      - run: &anchor fallow dead-code --unused-files
+      - run: *anchor
+      - run: |
+          fallow dead-code \\
+            --unused-files
+      - run: >
+          fallow dead-code
+          --unused-types
+      - run: fallow dead-code --unused-exports
+      - uses: fallow-rs/fallow@v3
+        with: &common
+          command: dead-code
+          issue-types: unused-exports
+      - uses: someone/else@v1
+        with: *common
+      - uses: other/action@v1
+        with:
+          run: fallow dead-code --unused-files
+";
+        let mut notes = Vec::new();
+        assert_eq!(
+            workflow(source, &mut notes),
+            source.replace(" --unused-exports", " --only-rules unused-export")
+        );
+        for (line, replacement) in [
+            (6, "unused-file"),
+            (9, "unused-file"),
+            (12, "unused-type"),
+            (18, "only-rules"),
+        ] {
+            assert!(
+                notes
+                    .iter()
+                    .any(|(at, hint)| *at == line && hint.contains(replacement)),
+                "{notes:?}"
+            );
+        }
+    }
+
+    #[test]
     fn gitlab_variables_take_the_v4_names() {
         let source = "\
 variables:
@@ -855,14 +970,23 @@ variables:
             "{\"scripts\":{\"a\":\"fallow dead-code --unused-files\"}}",
         )
         .unwrap();
-        let found = other_files(root, command_files(root), &rustc_hash::FxHashSet::default());
+        std::fs::write(root.join("verify"), "fallow dupes --fail-on-issues\n").unwrap();
+        let handled = FxHashSet::from_iter([root.join("package.json")]);
+        let found = other_files(root, command_files(root), &handled);
         assert_eq!(
             found,
-            vec![(
-                root.join("Makefile"),
-                2,
-                "Use `fallow dead-code --only-rules unused-file`.".into()
-            )]
+            vec![
+                (
+                    root.join("Makefile"),
+                    2,
+                    "Use `fallow dead-code --only-rules unused-file`.".into()
+                ),
+                (
+                    root.join("verify"),
+                    1,
+                    "Use `fallow duplication --fail-on-findings`.".into()
+                )
+            ]
         );
     }
 }
