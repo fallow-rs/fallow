@@ -518,7 +518,7 @@ fn finding_id_rule_is_off(id: &str, config: &ResolvedConfig) -> bool {
     let Some(kind) = id
         .split(':')
         .nth(1)
-        .and_then(fallow_types::suppress::Rule::parse)
+        .and_then(fallow_types::rules::Rule::from_code)
     else {
         return false;
     };

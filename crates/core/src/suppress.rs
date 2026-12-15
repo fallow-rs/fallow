@@ -426,7 +426,7 @@ impl<'a> SuppressionContext<'a> {
         for (&file_id, unknowns) in &self.unknown_kinds {
             let path = &graph.modules()[file_id.0 as usize].path;
             for u in *unknowns {
-                stale.push(unknown_kind_stale_entry(path, u, false));
+                stale.push(unknown_kind_stale_entry(path, u));
             }
         }
 
@@ -572,7 +572,8 @@ impl<'a> SuppressionContext<'a> {
         groups
     }
 
-    /// Collect suppression comments that are missing `-- <reason>`.
+    /// Collect valid suppression comments that are missing `-- <reason>`.
+    /// An unknown target already has a finding with its correction.
     #[must_use]
     pub(crate) fn find_missing_reasons(&self, graph: &ModuleGraph) -> Vec<StaleSuppression> {
         let mut findings = Vec::new();
@@ -596,35 +597,6 @@ impl<'a> SuppressionContext<'a> {
                         is_file_level: s.scope == SuppressionScope::File,
                         is_range: s.range_end_line().is_some(),
                         kind_known: true,
-                    },
-                    missing_reason: true,
-                    next_line_kinds: Vec::new(),
-                    next_line_blank: false,
-                    evidence: None,
-                    actions: StaleSuppression::actions_for(true),
-                    effective_severity: None,
-                });
-            }
-        }
-
-        for (&file_id, unknowns) in &self.unknown_kinds {
-            let path = &graph.modules()[file_id.0 as usize].path;
-            for u in *unknowns {
-                if u.reason.is_some() || !seen.insert((file_id, u.comment_line)) {
-                    continue;
-                }
-
-                findings.push(StaleSuppression {
-                    finding_id: None,
-                    path: path.clone(),
-                    line: u.comment_line,
-                    col: 0,
-                    origin: SuppressionOrigin::Comment {
-                        finding_kind: Some(u.token.clone()),
-                        reason: None,
-                        is_file_level: u.is_file_level,
-                        is_range: false,
-                        kind_known: false,
                     },
                     missing_reason: true,
                     next_line_kinds: Vec::new(),
@@ -828,12 +800,10 @@ fn stale_entry_for_suppression(
     })
 }
 
-/// Build a [`StaleSuppression`] entry for a suppression token that parsed to no
-/// known [`Rule`]. `missing_reason` controls the corresponding flags.
-fn unknown_kind_stale_entry(
+/// Keep the spelling and location of each unknown target for the diagnostic.
+pub(crate) fn unknown_kind_stale_entry(
     path: &std::path::Path,
     u: &UnknownSuppressionKind,
-    missing_reason: bool,
 ) -> StaleSuppression {
     StaleSuppression {
         finding_id: None,
@@ -842,20 +812,16 @@ fn unknown_kind_stale_entry(
         col: 0,
         origin: SuppressionOrigin::Comment {
             finding_kind: Some(u.token.clone()),
-            reason: if missing_reason {
-                None
-            } else {
-                u.reason.clone()
-            },
+            reason: u.reason.clone(),
             is_file_level: u.is_file_level,
             is_range: false,
             kind_known: false,
         },
-        missing_reason,
+        missing_reason: false,
         next_line_kinds: Vec::new(),
         next_line_blank: false,
         evidence: None,
-        actions: StaleSuppression::actions_for(missing_reason),
+        actions: StaleSuppression::actions_for_unknown(&u.token),
         effective_severity: None,
     }
 }
@@ -1054,6 +1020,8 @@ mod tests {
             Rule::ReExportCycle,
             Rule::PackageCycle,
             Rule::BoundaryViolation,
+            Rule::BoundaryCoverage,
+            Rule::BoundaryCallViolation,
             Rule::SecurityClientServerLeak,
             Rule::SecuritySink,
             Rule::PolicyViolation,

@@ -683,17 +683,17 @@ fn package_row(it: &Value) -> String {
 }
 
 fn stale_suppression_description(it: &Value) -> String {
-    let origin = it.get("origin").cloned().unwrap_or(Value::Null);
-    if s(&origin, "type") == "jsdoc_tag" {
-        return format!(
-            "`@expected-unused` on {}",
-            code_cell(&origin, "export_name")
-        );
+    let origin = &it["origin"];
+    if s(origin, "type") == "jsdoc_tag" {
+        return format!("`@expected-unused` on {}", code_cell(origin, "export_name"));
     }
-    if origin.get("kind_known").and_then(Value::as_bool) == Some(false) {
-        return format!("unknown kind {}", code_cell(&origin, "finding_kind"));
-    }
-    match origin.get("finding_kind").and_then(Value::as_str) {
+    match origin["finding_kind"].as_str() {
+        Some(kind) if origin["kind_known"] == false => {
+            let cell = markdown_table_code_span(kind);
+            let hint = fallow_types::suppress::suppression_suggestion(kind);
+            let code = markdown_table_code_span(hint.as_deref().unwrap_or_default());
+            format!("unknown kind {cell}. Did you mean {code}?")
+        }
         Some(kind) => markdown_table_code_span(kind),
         None => "blanket".to_owned(),
     }

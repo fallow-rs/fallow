@@ -433,7 +433,9 @@ fn issue_449_known_kind_suppresses_alongside_unknown_token() {
 #[test]
 fn issue_449_unknown_token_surfaces_as_stale_with_kind_known_false() {
     let root = fixture_path("issue-449-unknown-kind");
-    let config = create_config(root);
+    let config = create_config_with_rules(root, |rules| {
+        rules.require_suppression_reason = Severity::Warn;
+    });
     let results = crate::run(&config).expect("analysis should succeed");
 
     let unknown_findings: Vec<_> = results
@@ -450,6 +452,26 @@ fn issue_449_unknown_token_surfaces_as_stale_with_kind_known_false() {
         })
         .collect();
 
+    assert_eq!(unknown_findings.len(), 4);
+    assert!(
+        unknown_findings
+            .iter()
+            .all(|finding| !finding.missing_reason)
+    );
+    let retired: Vec<_> = unknown_findings.iter().filter(|finding| {
+        matches!(&finding.origin, SuppressionOrigin::Comment { finding_kind: Some(code), .. } if code == "circular-dependencies")
+    }).collect();
+    assert_eq!(retired.len(), 1);
+    let hint = retired[0].explanation();
+    assert!(
+        hint.contains("Did you mean 'circular-dependency'?"),
+        "{hint}"
+    );
+    assert!(
+        serde_json::to_string(&retired[0].actions)
+            .unwrap()
+            .contains(&hint)
+    );
     let tokens: Vec<String> = unknown_findings
         .iter()
         .filter_map(|s| match &s.origin {
@@ -493,7 +515,7 @@ fn issue_449_unknown_token_explanation_carries_next_step_copy() {
 
     let explanation = complexity_typo.explanation();
     assert!(
-        explanation.contains("not a recognized fallow rule"),
+        explanation.contains("Unknown suppression rule"),
         "unknown-kind explanation must say so explicitly. Got: {explanation}"
     );
     assert!(

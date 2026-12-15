@@ -1673,12 +1673,20 @@ fn populate_pnpm_catalog_findings(
     let need_unused = config.rules.unused_catalog_entries != Severity::Off;
     let need_empty_groups = config.rules.empty_catalog_groups != Severity::Off;
     let need_unresolved_refs = config.rules.unresolved_catalog_references != Severity::Off;
-    let Some(states) = (need_unused || need_empty_groups || need_unresolved_refs)
+    let check_comments = config.rules.stale_suppressions != Severity::Off;
+    let Some(states) = (need_unused || need_empty_groups || need_unresolved_refs || check_comments)
         .then(|| gather_pnpm_catalog_states(config, workspaces))
     else {
         return;
     };
 
+    if check_comments {
+        results.stale_suppressions.extend(
+            states
+                .iter()
+                .flat_map(|state| state.unknown_targets(&config.root)),
+        );
+    }
     if need_unused {
         results.unused_catalog_entries = find_unused_catalog_entries(&states)
             .into_iter()

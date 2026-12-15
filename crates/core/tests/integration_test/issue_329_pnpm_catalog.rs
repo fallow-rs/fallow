@@ -132,8 +132,22 @@ fn yaml_catalog_next_line_suppressions_preserve_unrelated_entries() {
         ("default", "multiline-single"),
         ("default", "after-multiline-single"),
         ("future", "retained-neighbor"),
+        ("future", "@sveltejs/adapter-static"),
         ("current", "@sveltejs/adapter-static"),
     ]);
+    let unknown: Vec<_> = results
+        .stale_suppressions
+        .iter()
+        .filter(|finding| finding.path.ends_with("pnpm-workspace.yaml"))
+        .collect();
+    assert_eq!(unknown.len(), 2);
+    for finding in unknown {
+        assert!(
+            finding
+                .explanation()
+                .contains("Did you mean 'unused-catalog-entry'?")
+        );
+    }
     assert_eq!(
         actual, expected,
         "suppressions must target only their entry"

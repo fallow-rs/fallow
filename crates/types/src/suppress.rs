@@ -16,20 +16,10 @@ impl Rule {
         NON_CORE_KINDS.contains(&self)
     }
 
-    /// Parse a suppression token. Some findings share a detector or have no
-    /// suppression of their own. Use [`Rule::from_token`] for rule identity.
+    /// Each token selects exactly the rule with this report code.
     #[must_use]
     pub fn parse(token: &str) -> Option<Self> {
-        Self::from_token(token)?.suppression_rule()
-    }
-
-    pub(crate) const fn suppression_rule(self) -> Option<Self> {
-        match self {
-            Self::UnusedOptionalDependency | Self::BoundaryCoverage => None,
-            Self::BoundaryCallViolation => Some(Self::BoundaryViolation),
-            Self::MissingSuppressionReason => Some(Self::StaleSuppression),
-            _ => Some(self),
-        }
+        Self::from_code(token)
     }
 
     /// One-based index for versioned caches. Zero means suppress all rules.
@@ -111,8 +101,6 @@ impl SuppressionTarget {
 /// and `fallow suppressions` inventory reporting read this list so they stay
 /// in sync.
 pub const NON_CORE_KINDS: &[Rule] = &[
-    Rule::BoundaryCoverage,
-    Rule::BoundaryCallViolation,
     Rule::MissingSuppressionReason,
     Rule::UnusedOptionalDependency,
     Rule::SharedState,
@@ -150,8 +138,7 @@ pub const NON_CORE_KINDS: &[Rule] = &[
 /// Convert a [`Rule`] to its canonical suppression token.
 #[must_use]
 pub fn finding_kind_to_kebab(kind: Rule) -> &'static str {
-    let meta = kind.descriptor();
-    meta.suppress_token().unwrap_or(meta.code)
+    kind.descriptor().code
 }
 
 /// Parse a suppression token into a structured target.
@@ -166,14 +153,9 @@ pub fn parse_suppression_target(token: &str) -> Option<SuppressionTarget> {
 pub const BANNED_DEPENDENCIES_PACK: &str = "banned-dependencies";
 
 /// Parse canonical scoped policy suppression tokens.
-///
-/// The plural prefix is accepted for consistency with the bare legacy alias,
-/// but output always uses singular `policy-violation:`.
 #[must_use]
 pub fn parse_policy_rule_suppression_token(token: &str) -> Option<PolicyRuleSuppression> {
-    let identity = token
-        .strip_prefix("policy-violation:")
-        .or_else(|| token.strip_prefix("policy-violations:"))?;
+    let identity = token.strip_prefix("policy-violation:")?;
     let (pack, rule_id) = identity.split_once('/')?;
     if !is_valid_policy_identifier(pack) {
         return None;
@@ -625,12 +607,54 @@ pub struct UnknownSuppressionKind {
     pub reason: Option<String>,
 }
 
-/// Find the closest known finding-kind name to `input` when it is plausibly a typo.
-///
-/// Applies the policy of [`crate::levenshtein::closest_match`].
+/// The nearest report code. A tie uses registry order. A former shorthand
+/// can be closer to an unrelated rule, so give its exact replacement first.
 #[must_use]
 pub fn closest_known_kind_name(input: &str) -> Option<&'static str> {
-    crate::levenshtein::closest_match(input, KNOWN_FINDING_KIND_NAMES.iter().copied())
+    if input.is_empty() || Rule::from_code(input).is_some() {
+        return None;
+    }
+    let retired = match input {
+        "unused-dev-deps" => Rule::UnusedDevDependency,
+        "unused-optional-deps" => Rule::UnusedOptionalDependency,
+        "boundary-calls" => Rule::BoundaryCallViolation,
+        "boundary-coverage-violations" => Rule::BoundaryCoverage,
+        "catalog" => Rule::UnusedCatalogEntry,
+        "empty-catalog" => Rule::EmptyCatalogGroup,
+        "unresolved-catalog" => Rule::UnresolvedCatalogReference,
+        "unused-override" | "unused-overrides" => Rule::UnusedDependencyOverride,
+        "misconfigured-override" | "misconfigured-overrides" => {
+            Rule::MisconfiguredDependencyOverride
+        }
+        _ => {
+            let lower = input.to_ascii_lowercase();
+            return KNOWN_FINDING_KIND_NAMES
+                .iter()
+                .copied()
+                .min_by_key(|code| crate::levenshtein::levenshtein(&lower, code));
+        }
+    };
+    Some(retired.descriptor().code)
+}
+
+/// Keep the pack and rule ID when a scoped policy token uses the old prefix.
+#[must_use]
+pub fn suppression_suggestion(token: &str) -> Option<String> {
+    if let Some(target) = token.strip_prefix("policy-violations:") {
+        let corrected = format!("policy-violation:{target}");
+        if parse_policy_rule_suppression_token(&corrected).is_some() {
+            return Some(corrected);
+        }
+    }
+    closest_known_kind_name(token).map(str::to_owned)
+}
+
+/// Explain an invalid target independently of the other tokens in its comment.
+#[must_use]
+pub fn unknown_suppression_message(token: &str) -> String {
+    let hint = suppression_suggestion(token)
+        .map_or_else(String::new, |code| format!(" Did you mean '{code}'?"));
+    format!("Unknown suppression rule '{token}'.{hint} Other tokens on this line still apply.")
 }
 
 const _: () = assert!(std::mem::size_of::<Rule>() == 1);
@@ -640,42 +664,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn finding_kind_parse_accepts_registry_codes_and_aliases() {
-        for meta in crate::rules::RULES
-            .iter()
-            .filter(|meta| meta.rule.suppression_rule().is_some())
-        {
-            let expected = meta.rule.suppression_rule();
-            assert_eq!(
-                Rule::parse(meta.code),
-                expected,
-                "canonical registry token {} must parse",
-                meta.code
-            );
-            for alias in meta.aliases {
-                assert_eq!(
-                    Rule::parse(alias),
-                    expected,
-                    "registry alias {alias} must parse as {}",
-                    meta.code
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn finding_kind_parse_accepts_registry_suppression_tokens() {
+    fn suppression_tokens_are_report_codes() {
         for meta in &crate::rules::RULES {
-            let (Some(kind), Some(token)) = (meta.rule.suppression_rule(), meta.suppress_token())
-            else {
-                continue;
-            };
-            assert_eq!(
-                Rule::parse(token),
-                Some(kind),
-                "registry suppression token {token} must parse as {}",
-                meta.code
-            );
+            assert_eq!(Rule::parse(meta.code), Some(meta.rule));
+            assert_eq!(finding_kind_to_kebab(meta.rule), meta.code);
+        }
+        for retired in [
+            "circular-dependencies",
+            "boundary-calls",
+            "catalog",
+            "policy-violations",
+        ] {
+            assert_eq!(Rule::parse(retired), None);
         }
     }
 
@@ -715,16 +715,6 @@ mod tests {
         }
         assert_eq!(Rule::from_cache_index(0), None);
         assert_eq!(Rule::from_cache_index(u8::MAX), None);
-    }
-
-    #[test]
-    fn finding_kind_to_kebab_uses_registry_suppression_token() {
-        for &kind in Rule::ALL.iter().filter(|r| r.suppression_rule().is_some()) {
-            let meta = kind.descriptor();
-            let token = finding_kind_to_kebab(kind);
-            assert_eq!(token, meta.suppress_token().unwrap_or(meta.code));
-            assert_eq!(Rule::parse(token), kind.suppression_rule());
-        }
     }
 
     #[test]
@@ -850,9 +840,24 @@ mod tests {
         miri,
         ignore = "too slow under Miri: edit distance over every rule in safe code"
     )]
-    fn closest_known_kind_name_rejects_novel_strings() {
-        assert_eq!(closest_known_kind_name("xyzzy"), None);
-        assert_eq!(closest_known_kind_name("foo"), None);
+    fn suggest_a_code_for_every_unknown_token() {
+        assert!(
+            closest_known_kind_name("xyzzy")
+                .and_then(Rule::from_code)
+                .is_some()
+        );
+        assert_eq!(
+            closest_known_kind_name("circular-dependencies"),
+            Some("circular-dependency")
+        );
+        assert_eq!(
+            closest_known_kind_name("boundary-calls"),
+            Some("boundary-call-violation")
+        );
+        assert_eq!(
+            suppression_suggestion("policy-violations:pack/id").as_deref(),
+            Some("policy-violation:pack/id")
+        );
         assert_eq!(closest_known_kind_name(""), None);
     }
 

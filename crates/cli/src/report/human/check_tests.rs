@@ -283,9 +283,7 @@ fn boundary_calls_alone_render_structure_section() {
     assert!(text.contains("execSync"));
     assert!(text.contains("child_process.*"));
     assert!(text.contains("zone 'domain'"));
-    // The rule id is boundary-call-violation but the working token is the
-    // family token; the section must teach the literal token.
-    assert!(text.contains("// fallow-ignore-next-line boundary-violation"));
+    assert!(text.contains("// fallow-ignore-next-line boundary-call-violation"));
 }
 
 #[test]

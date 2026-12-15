@@ -117,9 +117,9 @@ pub fn build_cli_schema(cmd: &clap::Command) -> serde_json::Value {
         "default_behavior": "Runs dead code, architecture, duplication and health. Use --only-analyses or --skip-analyses to select.",
         "rules": rules_schema(),
         "suppression_comments": {
-            "next_line": "// fallow-ignore-next-line [rule]",
-            "file": "// fallow-ignore-file [rule]",
-            "note": "Omit [rule] to suppress all rules. Unknown tokens are silently ignored."
+            "next_line": "// fallow-ignore-next-line [rule-code]",
+            "file": "// fallow-ignore-file [rule-code]",
+            "note": "Omit [rule-code] to suppress all rules. Each unknown token produces a stale-suppression finding with a suggested code. Valid tokens still apply."
         },
         "output_formats": output_formats_schema(),
         "exit_codes": exit_codes_schema(),

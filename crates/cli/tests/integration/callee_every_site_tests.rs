@@ -152,7 +152,7 @@ fn forbidden_call_reports_each_site() {
 #[test]
 fn forbidden_call_suppression_covers_only_the_next_site() {
     let dir = boundary_project(
-        "// fallow-ignore-next-line boundary-violation\nexport const a = Date.now();\nexport const b = Date.now();\nexport const c = Date.now();\n",
+        "// fallow-ignore-next-line boundary-call-violation\nexport const a = Date.now();\nexport const b = Date.now();\nexport const c = Date.now();\n",
     );
     assert_eq!(boundary_run(dir.path()), (1, vec![3, 4]));
 }

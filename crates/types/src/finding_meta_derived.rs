@@ -3,17 +3,7 @@
 use super::*;
 
 pub(super) fn known_finding_kind_names_from_meta() -> Vec<&'static str> {
-    let mut names = Vec::new();
-    for meta in RULES
-        .iter()
-        .filter(|meta| meta.rule.suppression_rule().is_some())
-    {
-        push_unique(&mut names, meta.code);
-        for alias in meta.aliases {
-            push_unique(&mut names, *alias);
-        }
-    }
-    names
+    RULES.iter().map(|meta| meta.code).collect()
 }
 
 pub(super) fn dead_code_filter_flags_from_meta() -> Vec<&'static str> {

@@ -44,7 +44,7 @@ pub struct FindingResultMeta {
 mod results;
 pub use results::FINDING_RESULT_META;
 
-/// Canonical names and aliases accepted by `Rule::parse`.
+/// Report codes accepted by `Rule::parse`.
 pub static KNOWN_FINDING_KIND_NAMES: LazyLock<Vec<&'static str>> =
     LazyLock::new(known_finding_kind_names_from_meta);
 

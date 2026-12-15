@@ -129,6 +129,14 @@ impl StaleSuppression {
         Self::actions_with_note(missing_reason, None)
     }
 
+    /// Show the same correction in structured output and text reports.
+    pub fn actions_for_unknown(token: &str) -> Vec<FindingAction> {
+        Self::actions_with_note(
+            false,
+            Some(crate::suppress::unknown_suppression_message(token)),
+        )
+    }
+
     /// Build the non-auto-fixable action list for a type-aware stale
     /// suppression finding.
     #[must_use]

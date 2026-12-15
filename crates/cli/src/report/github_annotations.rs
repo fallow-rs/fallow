@@ -1214,10 +1214,7 @@ fn stale_suppression_message(item: &Value) -> (String, String) {
     if origin.get("kind_known").and_then(Value::as_bool) == Some(false) {
         return (
             "Unknown suppression kind".to_owned(),
-            format!(
-                "'{}' is not a recognized fallow rule. Other tokens on this '{comment_form}' line still apply.\n\nFix the typo or remove the unknown token.",
-                s(&origin, "finding_kind"),
-            ),
+            fallow_types::suppress::unknown_suppression_message(s(&origin, "finding_kind")),
         );
     }
     let kind_clause = origin
