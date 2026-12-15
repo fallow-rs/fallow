@@ -122,7 +122,16 @@ fn starts_windows_path(source: &str) -> bool {
         || source.starts_with("..\\")
         || source.starts_with("\\\\")
         || source.starts_with("node_modules\\")
+        || has_windows_node_modules_segment(source)
         || matches!(source.as_bytes(), [drive, b':', b'\\', ..] if drive.is_ascii_alphabetic())
+}
+
+fn has_windows_node_modules_segment(source: &str) -> bool {
+    let token = source
+        .split(|ch: char| ch.is_whitespace() || matches!(ch, '"' | '\'' | ';' | '&' | '|'))
+        .next()
+        .unwrap_or("");
+    token.contains("\\node_modules\\")
 }
 
 /// Bun runtime boolean flags that may precede an executed file/binary

@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use super::bin_paths::NodeModulesBinPath;
+use super::bin_paths::{NodeModulesBinPath, NodeModulesPath};
 
 /// Known binary-name → package-name mappings where they diverge.
 ///
@@ -214,26 +214,31 @@ fn add_workspace_binaries<'a>(
 ///
 /// A path into a `node_modules/.bin` directory (`./node_modules/.bin/tool`,
 /// `../../node_modules/.bin/tool`) resolves the same as the bare binary name.
-/// The `.bin` link of that directory wins.
+/// The `.bin` link of that directory wins. A direct file path inside a
+/// package (`node_modules/<package>/...`, `node_modules/@scope/<package>/...`)
+/// credits that package directly.
 #[must_use]
 pub fn resolve_binary_to_packages(
     binary: &str,
     root: &Path,
     bin_map: &FxHashMap<String, String>,
 ) -> Vec<String> {
-    if let Some(bin_path) = NodeModulesBinPath::parse(binary) {
-        if let Some(pkg_name) = bin_path.linked_package(root) {
-            return vec![pkg_name];
+    match NodeModulesPath::parse(binary) {
+        Some(NodeModulesPath::Bin(bin_path)) => {
+            if let Some(pkg_name) = bin_path.linked_package(root) {
+                return vec![pkg_name];
+            }
+            let resolved_name =
+                if bin_path.raw_name != bin_path.name && bin_map.contains_key(bin_path.raw_name) {
+                    bin_path.raw_name
+                } else {
+                    bin_path.name
+                };
+            resolve_binary_name(resolved_name, root, bin_map)
         }
-        let resolved_name =
-            if bin_path.raw_name != bin_path.name && bin_map.contains_key(bin_path.raw_name) {
-                bin_path.raw_name
-            } else {
-                bin_path.name
-            };
-        return resolve_binary_name(resolved_name, root, bin_map);
+        Some(NodeModulesPath::Package(pkg_path)) => vec![pkg_path.package_name()],
+        None => resolve_binary_name(binary, root, bin_map),
     }
-    resolve_binary_name(binary, root, bin_map)
 }
 
 /// The name of `binary` without a `node_modules/.bin/` directory, so
