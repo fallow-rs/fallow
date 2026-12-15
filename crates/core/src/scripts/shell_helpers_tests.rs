@@ -406,6 +406,45 @@ fn heredoc_delimiter_forms() {
 }
 
 #[test]
+fn multi_line_quoted_string_is_one_command() {
+    let commands = script_file_commands(
+        "awk '\n  { depth += gsub(/\\{/, \"{\") }\n  # note\n  END { print depth }\n' input.txt\nprintf '%s' \"\nnode scripts/unused.mjs\n\"\nafter-cli\n",
+    );
+    assert_eq!(
+        commands,
+        vec![
+            "awk ' { depth += gsub(/\\{/, \"{\") } # note END { print depth } ' input.txt",
+            "printf '%s' \" node scripts/unused.mjs \"",
+            "after-cli",
+        ]
+    );
+}
+
+#[test]
+fn quote_in_comment_or_escape_does_not_join_lines() {
+    let commands = script_file_commands(
+        "echo ready # don't wait\nfirst-cli\necho it\\'s\nsecond-cli\necho \"a\\\"b\"\nthird-cli\n",
+    );
+    assert_eq!(
+        commands,
+        vec![
+            "echo ready # don't wait",
+            "first-cli",
+            "echo it\\'s",
+            "second-cli",
+            "echo \"a\\\"b\"",
+            "third-cli",
+        ]
+    );
+}
+
+#[test]
+fn unclosed_quote_keeps_the_later_lines_as_commands() {
+    let commands = script_file_commands("echo 'open\nfirst-cli\nsecond-cli\n");
+    assert_eq!(commands, vec!["echo 'open", "first-cli", "second-cli"]);
+}
+
+#[test]
 fn arithmetic_shift_does_not_hide_later_commands() {
     let commands = script_file_commands("x=$((1 << 3))\nafter-cli\n");
     assert_eq!(commands, vec!["x=$((1 << 3))", "after-cli"]);

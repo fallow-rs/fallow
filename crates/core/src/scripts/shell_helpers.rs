@@ -497,12 +497,24 @@ fn changes_directory(command: &str) -> bool {
 
 /// Split a shell script into command lines. Comments, the shebang, blank
 /// lines, `.` sourcing lines and here-document bodies are skipped, and a line
-/// that ends with `\` continues on the next one.
+/// that ends with `\` continues on the next one. A quoted string that spans
+/// lines stays in one command, so its inner lines are not read as commands.
 pub(super) fn script_file_commands(content: &str) -> Vec<String> {
+    let lines: Vec<&str> = content.lines().collect();
+    split_command_lines(&lines, true)
+}
+
+/// Split `lines` into commands. With `join_quotes`, a line that leaves a
+/// quote open continues on the next line. When the quote stays open up to
+/// the end of the script, the quote is not a real multi-line string, so the
+/// lines from its command on are split again without this join.
+fn split_command_lines(lines: &[&str], join_quotes: bool) -> Vec<String> {
     let mut commands = Vec::new();
     let mut pending = String::new();
+    let mut pending_start = 0;
+    let mut quotes = QuoteState::default();
     let mut heredoc_end: Option<String> = None;
-    for line in content.lines() {
+    for (index, line) in lines.iter().enumerate() {
         let trimmed = line.trim();
         if let Some(end) = &heredoc_end {
             if trimmed == end {
@@ -510,24 +522,68 @@ pub(super) fn script_file_commands(content: &str) -> Vec<String> {
             }
             continue;
         }
-        if pending.is_empty()
-            && (trimmed.is_empty() || trimmed.starts_with('#') || trimmed.starts_with(". "))
-        {
-            continue;
+        if pending.is_empty() {
+            if trimmed.is_empty() || trimmed.starts_with('#') || trimmed.starts_with(". ") {
+                continue;
+            }
+            pending_start = index;
         }
         if let Some(continued) = trimmed.strip_suffix('\\') {
+            quotes.read(continued);
             pending.push_str(continued.trim_end());
             pending.push(' ');
             continue;
         }
+        quotes.read(trimmed);
         pending.push_str(trimmed);
+        if join_quotes && quotes.is_open() {
+            pending.push(' ');
+            continue;
+        }
+        quotes = QuoteState::default();
         heredoc_end = heredoc_delimiter(&pending);
         commands.push(std::mem::take(&mut pending));
     }
     if !pending.trim().is_empty() {
-        commands.push(pending);
+        if join_quotes && quotes.is_open() {
+            commands.extend(split_command_lines(&lines[pending_start..], false));
+        } else {
+            commands.push(pending);
+        }
     }
     commands
+}
+
+/// The quote state at the end of the shell text read so far.
+#[derive(Default)]
+struct QuoteState {
+    single: bool,
+    double: bool,
+}
+
+impl QuoteState {
+    /// Read one more piece of `text`. A quote after a `\` or in a comment
+    /// (`# don't`) does not open a string.
+    fn read(&mut self, text: &str) {
+        let bytes = text.as_bytes();
+        let mut i = 0;
+        while i < bytes.len() {
+            match bytes[i] {
+                b'\\' if !self.single => i += 1,
+                b'\'' if !self.double => self.single = !self.single,
+                b'"' if !self.single => self.double = !self.double,
+                b'#' if !self.is_open() && (i == 0 || bytes[i - 1].is_ascii_whitespace()) => {
+                    return;
+                }
+                _ => {}
+            }
+            i += 1;
+        }
+    }
+
+    fn is_open(&self) -> bool {
+        self.single || self.double
+    }
 }
 
 /// The end word of a here-document that `line` opens (`cat <<'EOF'`). A
