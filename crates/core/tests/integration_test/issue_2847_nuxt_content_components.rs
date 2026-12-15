@@ -34,7 +34,10 @@ fn unused_file_paths(results: &AnalysisResults, root: &Path) -> Vec<String> {
 fn analyze_unused_files(fixture: &str, auto_imports: bool) -> Vec<String> {
     let root = fixture_path(fixture);
     let mut config = create_config(root.clone());
-    config.auto_imports = auto_imports;
+    config.runtime = config.runtime.with_value(
+        fallow_config::ResolvedConfigFlags::AUTO_IMPORTS,
+        auto_imports,
+    );
     let results = fallow_core::analyze(&config).expect("analysis should succeed");
     unused_file_paths(&results, &root)
 }

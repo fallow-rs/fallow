@@ -1,3 +1,4 @@
+use fallow_config::ResolvedConfigFlags;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
@@ -35,8 +36,10 @@ pub(super) fn fixture(name: &str) -> PathBuf {
 
 fn session(root: &Path) -> AnalysisSession {
     AnalysisSession::load_with_config(root, None, |config| {
-        config.no_cache = true;
-        config.security_facts_requested = true;
+        config.runtime = config.runtime.with(ResolvedConfigFlags::NO_CACHE);
+        config.runtime = config
+            .runtime
+            .with(ResolvedConfigFlags::SECURITY_FACTS_REQUESTED);
     })
     .expect("fixture loads")
 }

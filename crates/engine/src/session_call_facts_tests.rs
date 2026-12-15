@@ -17,7 +17,9 @@ fn call_facts_follow_the_config_in_every_session_reuse_path() {
     ));
     let session = |reads_call_facts: bool, no_cache: bool| {
         AnalysisSession::load_default_with_config(project.path(), |config| {
-            config.no_cache = no_cache;
+            config.runtime = config
+                .runtime
+                .with_value(fallow_config::ResolvedConfigFlags::NO_CACHE, no_cache);
             if reads_call_facts {
                 config.rules.constant_parameters = fallow_config::Severity::Warn;
             }

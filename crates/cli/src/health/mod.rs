@@ -8,6 +8,7 @@
 //! grouping-resolver construction, the runtime coverage sidecar seam,
 //! telemetry recording, exit-code gating, and human / machine rendering.
 
+use fallow_config::ResolvedConfigFlags;
 pub mod mutation_report;
 mod stale_threshold_override;
 
@@ -206,10 +207,14 @@ pub fn load_health_config_in(
     let t = Instant::now();
     let mut config = run.config().clone();
     if opts.gates.fail_on_parse_error {
-        config.fail_on_parse_error = true;
+        config.runtime = config
+            .runtime
+            .with(ResolvedConfigFlags::FAIL_ON_PARSE_ERROR);
     }
     if opts.shallow_directories {
-        config.call_facts_requested = true;
+        config.runtime = config
+            .runtime
+            .with(ResolvedConfigFlags::CALL_FACTS_REQUESTED);
     }
     let config_ms = t.elapsed().as_secs_f64() * 1000.0;
     Ok((config, config_ms))
@@ -499,7 +504,10 @@ fn standalone_gate_options(
     result: &HealthResult,
 ) -> fallow_engine::health::HealthGateOptions {
     fallow_engine::health::HealthGateOptions {
-        fail_on_parse_error: result.config.fail_on_parse_error,
+        fail_on_parse_error: result
+            .config
+            .runtime
+            .contains(ResolvedConfigFlags::FAIL_ON_PARSE_ERROR),
         stale_threshold_override: opts
             .gates
             .stale_threshold_override

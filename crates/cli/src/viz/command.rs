@@ -1,5 +1,6 @@
 //! Analyze the project once and write the rendered document through the CLI guard.
 
+use fallow_config::ResolvedConfigFlags;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Instant;
@@ -197,7 +198,9 @@ fn build_viz_data_from_options(opts: &VizOptions<'_>) -> Result<VizData, ExitCod
     // The HTML output also holds the feature flag report.
     if opts.format == VizFormat::Html {
         enable_security_rules(&mut config);
-        config.feature_flags_requested = true;
+        config.runtime = config
+            .runtime
+            .with(ResolvedConfigFlags::FEATURE_FLAGS_REQUESTED);
     }
 
     // Coverage feeds the Health lens through the shared precedence order
@@ -267,7 +270,10 @@ fn build_viz_data_from_options(opts: &VizOptions<'_>) -> Result<VizData, ExitCod
 
     let health_options = viz_health_options(
         opts,
-        session.config().production,
+        session
+            .config()
+            .runtime
+            .contains(ResolvedConfigFlags::PRODUCTION),
         coverage_inputs.coverage.as_deref(),
         coverage_inputs.coverage_root.as_deref(),
     );

@@ -256,7 +256,12 @@ mod tests {
 
         let session = load_feature_flags_session(&resolved, &analysis).expect("session loads");
 
-        assert!(session.config().production);
+        assert!(
+            session
+                .config()
+                .runtime
+                .contains(fallow_config::ResolvedConfigFlags::PRODUCTION)
+        );
         assert_eq!(
             session.config().rules.unused_dev_dependencies,
             fallow_config::Severity::Off,

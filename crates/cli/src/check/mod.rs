@@ -1,3 +1,4 @@
+use fallow_config::ResolvedConfigFlags;
 use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -671,7 +672,7 @@ fn resolve_check_regression(
     let selectors = opts.surface.replay_selectors(opts.filters);
     let mut regression_opts = opts.regression_opts;
     regression_opts.args.selectors = &selectors;
-    if config.production {
+    if config.runtime.contains(ResolvedConfigFlags::PRODUCTION) {
         regression_opts.args.production = Some(true);
     }
     regression_opts.args.syntactic_fallback = syntactic_fallback;
@@ -841,7 +842,7 @@ pub fn execute_check(opts: &CheckOptions<'_>) -> Result<CheckResult, ExitCode> {
 
     let adjustments = process_clock::time(ProcessSpan::Config, || prepare_check_config(opts))?;
     let config = opts.run.config();
-    if config.production && !opts.quiet {
+    if config.runtime.contains(ResolvedConfigFlags::PRODUCTION) && !opts.quiet {
         warn_test_side_filters_in_production(opts.filters);
     }
 
@@ -1297,7 +1298,11 @@ fn prepare_print_check(result: &CheckResult, opts: PrintCheckOptions) -> Prepare
     // The config holds the armed state on every route, also on `audit` and the
     // bare run, which own the gate themselves. The status line reads it there
     // too, so no route prints a clean line above a failed gate.
-    let failed_parse_files = if result.config.fail_on_parse_error {
+    let failed_parse_files = if result
+        .config
+        .runtime
+        .contains(ResolvedConfigFlags::FAIL_ON_PARSE_ERROR)
+    {
         degraded_files.len()
     } else {
         0
@@ -1311,7 +1316,10 @@ fn prepare_print_check(result: &CheckResult, opts: PrintCheckOptions) -> Prepare
         fail_on_stale_baseline: result.fail_on_stale_baseline,
         type_aware_require: result.config.type_aware.require,
         type_aware_meta: result.type_aware_meta.as_ref(),
-        type_aware_sidecar_missing: result.config.semantic_refinable_capped,
+        type_aware_sidecar_missing: result
+            .config
+            .runtime
+            .contains(ResolvedConfigFlags::SEMANTIC_REFINABLE_CAPPED),
         parse_error: parse_error.clone(),
     });
     PreparedPrintCheck {
@@ -1648,7 +1656,10 @@ pub fn run_check(opts: &CheckOptions<'_>) -> ExitCode {
             show_explain_tip: true,
             type_aware_scope: None,
             json_style: opts.json_style,
-            fail_on_parse_error: result.config.fail_on_parse_error,
+            fail_on_parse_error: result
+                .config
+                .runtime
+                .contains(ResolvedConfigFlags::FAIL_ON_PARSE_ERROR),
             exit_reason: true,
             architecture_layout: match opts.surface {
                 CheckSurface::DeadCode => report::ArchitectureLayout::Embedded,

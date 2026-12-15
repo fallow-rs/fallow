@@ -154,7 +154,7 @@ fn plugin_packages(
             &ws.root,
             root,
             &root_dependencies,
-            config.production,
+            config.production(),
         );
         packages.push(PluginPackage {
             label: ws

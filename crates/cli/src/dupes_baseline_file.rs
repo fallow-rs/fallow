@@ -37,7 +37,12 @@ pub(super) fn apply_duplication_baseline(
         &json,
         &config.root,
         scope_reasons,
-        &fallow_engine::baseline::BaselineSettings::dupes(&config.duplicates, config.production),
+        &fallow_engine::baseline::BaselineSettings::dupes(
+            &config.duplicates,
+            config
+                .runtime
+                .contains(fallow_config::ResolvedConfigFlags::PRODUCTION),
+        ),
     )
     .map_err(|position| {
         let message = format!("failed to apply duplication baseline: {position}");

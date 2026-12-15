@@ -85,7 +85,10 @@ fn analyze_visible_project(
     )
     .unwrap();
     let mut config = config.resolve(root, OutputFormat::Human, 4, true, true, None);
-    config.auto_imports = deps.get("nuxt").is_some();
+    config.runtime = config.runtime.with_value(
+        fallow_config::ResolvedConfigFlags::AUTO_IMPORTS,
+        deps.get("nuxt").is_some(),
+    );
     fallow_core::analyze(&config).expect("private application analysis")
 }
 

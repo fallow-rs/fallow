@@ -498,8 +498,12 @@ fn save_duplication_baseline(
     let mut file = fallow_engine::baseline::BaselineFile::for_update(&config.root, path)
         .map_err(|message| emit_input_error(&message, opts.output))?;
     let mut data = DuplicationBaselineData::from_report(report, &config.root);
-    data.settings =
-        fallow_engine::baseline::BaselineSettings::dupes(&config.duplicates, config.production);
+    data.settings = fallow_engine::baseline::BaselineSettings::dupes(
+        &config.duplicates,
+        config
+            .runtime
+            .contains(fallow_config::ResolvedConfigFlags::PRODUCTION),
+    );
     file.dupes = Some(data);
     let json = serde_json::to_string_pretty(&file).map_err(|error| {
         emit_input_error(

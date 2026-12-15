@@ -36,7 +36,7 @@ pub struct TestOnlyCandidate {
 /// use. Empty in a production run, because its graph has no test-side file.
 pub fn find_test_only_export_candidates(input: UnusedExportInput<'_>) -> Vec<TestOnlyCandidate> {
     let config = input.config;
-    if config.production {
+    if config.production() {
         return Vec::new();
     }
     let graph = input.graph;

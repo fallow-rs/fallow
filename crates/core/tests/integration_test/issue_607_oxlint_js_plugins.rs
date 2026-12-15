@@ -1,4 +1,5 @@
 use super::common::{create_config, fixture_path};
+use fallow_config::ResolvedConfigFlags;
 
 #[test]
 fn oxlint_js_plugins_credit_dev_dependencies() {
@@ -76,7 +77,9 @@ fn local_js_plugin_default_export_is_used_with_include_entry_exports() {
     // Issue #3871: oxlint loads the default export of a local jsPlugins file.
     let root = fixture_path("issue-607-oxlint-ts-config");
     let mut config = create_config(root);
-    config.include_entry_exports = true;
+    config.runtime = config
+        .runtime
+        .with(ResolvedConfigFlags::INCLUDE_ENTRY_EXPORTS);
     let results = fallow_core::analyze(&config).expect("analysis should succeed");
 
     let plugin_exports: Vec<&str> = results
@@ -104,7 +107,9 @@ fn local_js_plugin_directory_and_extensionless_specifiers_credit_the_resolved_fi
     // `package.json` `main` or `index.js`) or a file without its extension.
     let root = fixture_path("issue-3961-oxlint-js-plugin-directory");
     let mut config = create_config(root.clone());
-    config.include_entry_exports = true;
+    config.runtime = config
+        .runtime
+        .with(ResolvedConfigFlags::INCLUDE_ENTRY_EXPORTS);
     let results = fallow_core::analyze(&config).expect("analysis should succeed");
 
     let mut unused_exports: Vec<String> = results
@@ -152,7 +157,9 @@ fn local_js_plugin_directory_with_build_output_main_credits_the_source_file() {
     // default export of the source file is credited.
     let root = fixture_path("issue-4034-oxlint-js-plugin-dist");
     let mut config = create_config(root.clone());
-    config.include_entry_exports = true;
+    config.runtime = config
+        .runtime
+        .with(ResolvedConfigFlags::INCLUDE_ENTRY_EXPORTS);
     let results = fallow_core::analyze(&config).expect("analysis should succeed");
 
     let mut unused_exports: Vec<String> = results

@@ -11,7 +11,9 @@ fn dumi_markdown_demos_and_local_theme_are_reachable() {
     write_dumi_site(root);
 
     let mut config = create_config(root.to_path_buf());
-    config.include_entry_exports = true;
+    config.runtime = config
+        .runtime
+        .with(fallow_config::ResolvedConfigFlags::INCLUDE_ENTRY_EXPORTS);
     let results = fallow_core::analyze(&config).expect("analysis should succeed");
     let unused_files = unused_file_paths(&results, root);
     let unused_exports = unused_export_names(&results, root);

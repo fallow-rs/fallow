@@ -1,5 +1,6 @@
 //! Parse dispatch using immutable session configuration and cache identity.
 use super::*;
+use fallow_config::ResolvedConfigFlags;
 use fallow_types::discover::FileId;
 
 /// The optional facts that a parse of `config` must give. A fact without a
@@ -135,7 +136,7 @@ fn parse_files_observed(
     let mut cache_rejection = None;
     let mut parse_cache_bytes_read = 0;
     let mut parse_cache_load_ms = 0.0;
-    let mut cache = if config.no_cache {
+    let mut cache = if config.runtime.contains(ResolvedConfigFlags::NO_CACHE) {
         None
     } else {
         let load_start = Instant::now();
@@ -244,7 +245,7 @@ pub(super) fn write_parse_cache(
     cache: &mut Option<fallow_extract::cache::CacheStore>,
     write: &ParseCacheWrite<'_>,
 ) {
-    if config.no_cache {
+    if config.runtime.contains(ResolvedConfigFlags::NO_CACHE) {
         return;
     }
 
@@ -297,6 +298,7 @@ fn source_fingerprint(path: &Path) -> SourceFingerprint {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fallow_config::ResolvedConfigFlags;
 
     const SOURCE: &str = "export const alpha = 1;\n";
     const STORED: SourceFingerprint = SourceFingerprint::with_ctime(10, 20, 24);
@@ -398,7 +400,7 @@ export const enabled = process.env.FEATURE_CHECKOUT === \"1\";\n";
         let project = tempfile::tempdir().expect("project");
         let root = project.path();
         let mut config = scanned_project_config(root, "{}");
-        config.no_cache = true;
+        config.runtime = config.runtime.with(ResolvedConfigFlags::NO_CACHE);
         std::fs::write(root.join("src/a.ts"), CLONE).expect("write a");
         let session = AnalysisSession::from_resolved_config(config).expect("session");
         let tokens = crate::duplicates::SharedParseTokens::new(
@@ -422,7 +424,7 @@ export const enabled = process.env.FEATURE_CHECKOUT === \"1\";\n";
         let project = tempfile::tempdir().expect("project");
         let root = project.path();
         let mut config = scanned_project_config(root, "{}");
-        config.no_cache = true;
+        config.runtime = config.runtime.with(ResolvedConfigFlags::NO_CACHE);
         std::fs::write(root.join("src/a.ts"), CLONE).expect("write a");
         std::fs::write(root.join("src/b.ts"), CLONE).expect("write b");
         let session = AnalysisSession::from_resolved_config(config).expect("session");
@@ -458,7 +460,7 @@ export const enabled = process.env.FEATURE_CHECKOUT === \"1\";\n";
         let project = tempfile::tempdir().expect("project");
         let root = project.path();
         let mut config = scanned_project_config(root, "{}");
-        config.no_cache = true;
+        config.runtime = config.runtime.with(ResolvedConfigFlags::NO_CACHE);
         std::fs::write(root.join("src/a.ts"), CLONE).expect("write a");
         std::fs::write(root.join("src/b.ts"), CLONE).expect("write b");
         let session = AnalysisSession::from_resolved_config(config).expect("session");
@@ -499,7 +501,9 @@ export const enabled = process.env.FEATURE_CHECKOUT === \"1\";\n";
     fn each_reader_turns_on_its_own_scan() {
         let project = tempfile::tempdir().expect("project");
         let mut flags = scanned_project_config(project.path(), "{}");
-        flags.feature_flags_requested = true;
+        flags.runtime = flags
+            .runtime
+            .with(ResolvedConfigFlags::FEATURE_FLAGS_REQUESTED);
         assert_eq!(scan_facts(flags), (true, false));
 
         let contracts = scanned_project_config(

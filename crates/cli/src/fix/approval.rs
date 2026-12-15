@@ -444,7 +444,9 @@ pub(super) fn configured_run<'a>(
     )?;
 
     if opts.show_cascade {
-        config.show_cascade = true;
+        config.runtime = config
+            .runtime
+            .with(fallow_config::ResolvedConfigFlags::SHOW_CASCADE);
     }
 
     Ok((run, config))

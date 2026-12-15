@@ -72,7 +72,7 @@ pub(super) fn push_support_entry_matches(
             continue;
         }
         let path = files[idx].path.clone();
-        if config.production {
+        if config.production() {
             discovery.production_excluded.push(path);
         } else {
             discovery.support_entries.push(EntryPoint {

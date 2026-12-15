@@ -12,6 +12,7 @@
 //!   relative path and for one named by its package name, and for the rules
 //!   of every plugin, such as a Pinia store in a layer.
 
+use fallow_config::ResolvedConfigFlags;
 use std::path::Path;
 
 use super::common::{create_config, fixture_path};
@@ -58,7 +59,7 @@ fn not_modeled_diagnostics(root: &Path) -> Vec<(String, String)> {
 fn namespace_member_access_and_star_re_export_credit_components() {
     let root = fixture_path("nuxt-virtual-module-namespace");
     let mut config = create_config(root.clone());
-    config.auto_imports = true;
+    config.runtime = config.runtime.with(ResolvedConfigFlags::AUTO_IMPORTS);
 
     let results = fallow_core::analyze(&config).expect("analysis should succeed");
     let unused = unused_file_paths(&results, &root);
@@ -92,7 +93,7 @@ fn namespace_member_access_and_star_re_export_credit_components() {
 fn unreadable_namespace_use_credits_every_component_and_records_a_diagnostic() {
     let root = fixture_path("nuxt-virtual-module-namespace-unreadable");
     let mut config = create_config(root.clone());
-    config.auto_imports = true;
+    config.runtime = config.runtime.with(ResolvedConfigFlags::AUTO_IMPORTS);
 
     let results = fallow_core::analyze(&config).expect("analysis should succeed");
     let unused = unused_file_paths(&results, &root);
@@ -113,7 +114,7 @@ fn unreadable_namespace_use_credits_every_component_and_records_a_diagnostic() {
 fn a_component_name_does_not_credit_a_sibling_workspace() {
     let root = fixture_path("nuxt-auto-imports-workspace-scope");
     let mut config = create_config(root.clone());
-    config.auto_imports = true;
+    config.runtime = config.runtime.with(ResolvedConfigFlags::AUTO_IMPORTS);
 
     let results = fallow_core::analyze(&config).expect("analysis should succeed");
     let unused = unused_file_paths(&results, &root);
@@ -143,7 +144,7 @@ fn a_component_name_does_not_credit_a_sibling_workspace() {
 fn sibling_apps_of_one_layer_do_not_credit_each_other() {
     let root = fixture_path("nuxt-auto-imports-shared-layer-siblings");
     let mut config = create_config(root.clone());
-    config.auto_imports = true;
+    config.runtime = config.runtime.with(ResolvedConfigFlags::AUTO_IMPORTS);
 
     let results = fallow_core::analyze(&config).expect("analysis should succeed");
     let mut unused = unused_file_paths(&results, &root);
@@ -169,7 +170,7 @@ fn flag_off_keeps_every_workspace_component_alive() {
     ] {
         let root = fixture_path(fixture);
         let config = create_config(root.clone());
-        assert!(!config.auto_imports, "default is additive (flag off)");
+        assert!(!config.auto_imports(), "default is additive (flag off)");
 
         let results = fallow_core::analyze(&config).expect("analysis should succeed");
         let unused = unused_file_paths(&results, &root);

@@ -59,7 +59,7 @@ pub fn config_pattern_diagnostics(
     } else {
         Vec::new()
     };
-    let checks_redundancy = !config.production;
+    let checks_redundancy = !config.production();
     let redundant_dependencies = if dependencies_reported && checks_redundancy {
         config.ignore_dependencies.redundant_entries()
     } else {

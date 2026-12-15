@@ -86,7 +86,7 @@ pub fn duplication_comparison_scope_reasons(
 ) -> BaselineScopeReasons {
     BaselineScopeReasons::empty()
         .insert_if(focused_on_changed_files, ScopeReason::ChangedFiles)
-        .insert_if(config.production, ScopeReason::Production)
+        .insert_if(config.production(), ScopeReason::Production)
 }
 
 /// Filter a duplication report to only include clone groups not present in the baseline.

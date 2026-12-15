@@ -5,6 +5,7 @@ use crate::health::{
     HealthGroupResolver, HealthPipelineInputs, HealthScopeInputs, HealthSeams,
 };
 use crate::resolved_run::Runnable;
+use fallow_config::ResolvedConfigFlags;
 use std::time::Instant;
 
 /// Discover and parse a standalone health run before the host resolves its scope.
@@ -19,8 +20,12 @@ pub fn prepare_health_pipeline(
 ) -> crate::EngineResult<HealthPipelineInputs> {
     let t = Instant::now();
     let adjustments = crate::resolved_run::SessionAdjustments {
-        fail_on_parse_error: config.fail_on_parse_error,
-        call_facts_requested: config.call_facts_requested,
+        fail_on_parse_error: config
+            .runtime
+            .contains(ResolvedConfigFlags::FAIL_ON_PARSE_ERROR),
+        call_facts_requested: config
+            .runtime
+            .contains(ResolvedConfigFlags::CALL_FACTS_REQUESTED),
         ..Default::default()
     };
     drop(config);

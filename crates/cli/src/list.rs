@@ -215,7 +215,9 @@ fn list_config<'a>(
     ExitCode,
 > {
     let (run, mut config) = crate::cli_production::dead_code_config(opts.run)?;
-    config.quiet = true;
+    config.runtime = config
+        .runtime
+        .with(fallow_config::ResolvedConfigFlags::QUIET);
     Ok((run, config))
 }
 

@@ -401,7 +401,13 @@ fn apply_run_dupes_baseline(
         &content,
         session.root(),
         scope_reasons,
-        &crate::baseline::BaselineSettings::dupes(config, session.config().production),
+        &crate::baseline::BaselineSettings::dupes(
+            config,
+            session
+                .config()
+                .runtime
+                .contains(fallow_config::ResolvedConfigFlags::PRODUCTION),
+        ),
     )
     .map_err(|position| {
         fallow_output::ProgrammaticError::new(

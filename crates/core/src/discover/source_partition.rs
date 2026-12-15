@@ -50,7 +50,7 @@ pub(super) fn partition_minified_generated_js(
 /// The boundaries to record excluded zone files for: only in production mode
 /// and only when the config has zones, so other runs pay nothing.
 pub(super) fn excluded_zone_probe(config: &ResolvedConfig) -> Option<&ResolvedBoundaryConfig> {
-    (config.production && !config.boundaries.zones.is_empty()).then_some(&config.boundaries)
+    (config.production() && !config.boundaries.zones.is_empty()).then_some(&config.boundaries)
 }
 
 /// The path and size of a production-excluded source file that a zone of

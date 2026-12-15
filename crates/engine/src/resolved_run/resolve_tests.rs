@@ -226,7 +226,7 @@ fn resolve_run_gives_fixed_values() {
             panic!("{analysis:?} runs");
         };
         let config = runnable.config();
-        assert_eq!(config.production, production, "{analysis:?}");
+        assert_eq!(config.production(), production, "{analysis:?}");
         assert_eq!(config.production_ignore, ignore, "{analysis:?}");
         assert_eq!(config.max_file_size_bytes, Some(3 * MB), "{analysis:?}");
         assert_eq!(config.cache_dir, root.join("env-cache"), "{analysis:?}");

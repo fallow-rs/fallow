@@ -4,6 +4,7 @@
 //! `production-excluded-file-imported` diagnostic for each pattern that
 //! dropped such a file.
 
+use fallow_config::ResolvedConfigFlags;
 use std::fs;
 use std::path::Path;
 
@@ -64,7 +65,7 @@ fn a_production_import_of_a_file_in_a_test_directory_names_the_pattern() {
     write_runner_project(&root);
 
     let mut config = create_config(root);
-    config.production = true;
+    config.runtime = config.runtime.with(ResolvedConfigFlags::PRODUCTION);
     let _ = fallow_core::analyze(&config).expect("analysis succeeds");
 
     let entries = reported(&config);
@@ -113,7 +114,7 @@ fn a_dropped_file_that_no_production_file_imports_is_not_reported() {
     );
 
     let mut config = create_config(root);
-    config.production = true;
+    config.runtime = config.runtime.with(ResolvedConfigFlags::PRODUCTION);
     let _ = fallow_core::analyze(&config).expect("analysis succeeds");
 
     assert!(reported(&config).is_empty());
@@ -121,7 +122,7 @@ fn a_dropped_file_that_no_production_file_imports_is_not_reported() {
 
 /// Analyze `root` in production mode and return the entries of this kind.
 fn production_entries(mut config: ResolvedConfig) -> Vec<serde_json::Value> {
-    config.production = true;
+    config.runtime = config.runtime.with(ResolvedConfigFlags::PRODUCTION);
     let _ = fallow_core::analyze(&config).expect("analysis succeeds");
     reported(&config)
 }

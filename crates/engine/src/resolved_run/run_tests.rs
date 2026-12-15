@@ -1,3 +1,4 @@
+use fallow_config::ResolvedConfigFlags;
 use std::path::{Path, PathBuf};
 
 use fallow_config::{
@@ -93,8 +94,18 @@ fn each_production_mode_gets_its_own_config() {
     let dupes = runnable(PlannedAnalysis::Duplication);
     let health = runnable(PlannedAnalysis::Health);
     assert_eq!(dead_code.analysis(), PlannedAnalysis::DeadCode);
-    assert!(dead_code.config().production);
-    assert!(!dupes.config().production);
+    assert!(
+        dead_code
+            .config()
+            .runtime
+            .contains(ResolvedConfigFlags::PRODUCTION)
+    );
+    assert!(
+        !dupes
+            .config()
+            .runtime
+            .contains(ResolvedConfigFlags::PRODUCTION)
+    );
     assert!(dead_code.shares_files_with(health));
     assert!(!dead_code.shares_files_with(dupes));
     assert_eq!(
@@ -108,7 +119,12 @@ fn each_production_mode_gets_its_own_config() {
         "the run keeps the config before the production mode is flattened"
     );
     let session = dead_code.open_session();
-    assert!(session.config().production);
+    assert!(
+        session
+            .config()
+            .runtime
+            .contains(ResolvedConfigFlags::PRODUCTION)
+    );
     assert_eq!(
         session.config_path(),
         Some(root.join(".fallowrc.json").as_path())
@@ -145,15 +161,39 @@ fn a_session_adjustment_leaves_the_run_and_other_sessions_unchanged() {
         shared_state: true,
         ..Default::default()
     });
-    assert!(session.config().show_cascade);
-    assert!(!dead_code.config().show_cascade);
+    assert!(
+        session
+            .config()
+            .runtime
+            .contains(ResolvedConfigFlags::SHOW_CASCADE)
+    );
+    assert!(
+        !dead_code
+            .config()
+            .runtime
+            .contains(ResolvedConfigFlags::SHOW_CASCADE)
+    );
     let plain = dead_code.open_session();
-    assert!(!plain.config().show_cascade);
+    assert!(
+        !plain
+            .config()
+            .runtime
+            .contains(ResolvedConfigFlags::SHOW_CASCADE)
+    );
     assert_ne!(
         session.config().cache_config_hash,
         plain.config().cache_config_hash
     );
-    assert_eq!(session.config().production, plain.config().production);
+    assert_eq!(
+        session
+            .config()
+            .runtime
+            .contains(ResolvedConfigFlags::PRODUCTION),
+        plain
+            .config()
+            .runtime
+            .contains(ResolvedConfigFlags::PRODUCTION)
+    );
     assert_eq!(session.config().threads, plain.config().threads);
 }
 
@@ -321,10 +361,13 @@ fn the_own_duplication_scope_keeps_the_given_settings() {
     let dupes = runnable(&run, PlannedAnalysis::Duplication);
     assert_eq!(dupes.config().max_file_size_bytes, Some(MB));
     let own = own_duplication_config(&run);
-    assert!(!own.production);
+    assert!(!own.runtime.contains(ResolvedConfigFlags::PRODUCTION));
     assert_eq!(own.max_file_size_bytes, Some(MB));
     assert_eq!(own.cache_dir, root.join("given-cache"));
-    assert!(own.include_entry_exports);
+    assert!(
+        own.runtime
+            .contains(ResolvedConfigFlags::INCLUDE_ENTRY_EXPORTS)
+    );
     assert_eq!(own.cache_dir, dupes.config().cache_dir);
 }
 
@@ -463,7 +506,12 @@ fn a_rule_adjustment_opens_a_session_after_the_workspace_discovery() {
         show_cascade: true,
         ..Default::default()
     });
-    assert!(session.config().show_cascade);
+    assert!(
+        session
+            .config()
+            .runtime
+            .contains(ResolvedConfigFlags::SHOW_CASCADE)
+    );
     assert!(
         session
             .config()

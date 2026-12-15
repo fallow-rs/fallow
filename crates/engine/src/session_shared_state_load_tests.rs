@@ -34,7 +34,9 @@ fn shared_state_is_opt_in_and_survives_cache_modes() {
         (true, true),
     ] {
         let session = AnalysisSession::load_default_with_config(root, |config| {
-            config.no_cache = no_cache;
+            config.runtime = config
+                .runtime
+                .with_value(fallow_config::ResolvedConfigFlags::NO_CACHE, no_cache);
             if requested {
                 config.request_shared_state();
             }

@@ -195,7 +195,7 @@ fn direct_load_keeps_the_host_fetcher() {
     let options =
         ConfigLoadOptions::new(true).with_remote_fetcher(std::sync::Arc::new(HostFetcher));
     let project = config_for_project_with_load_options(&root, None, options).expect("host config");
-    assert!(project.config.production);
+    assert!(project.config.production());
 }
 
 #[test]
@@ -327,7 +327,7 @@ fn per_analysis_production_flattens_for_the_requested_analysis() {
     ];
     for (wrapper, production) in cases {
         let project = load(wrapper, &root, None).expect("config loads");
-        assert_eq!(project.config.production, production, "{wrapper:?}");
+        assert_eq!(project.config.production(), production, "{wrapper:?}");
         assert_eq!(
             project.config.production_ignore,
             vec!["scripts/**".to_owned()],
@@ -354,6 +354,6 @@ fn production_override_without_a_config_file_reaches_only_the_analysis_entry_poi
     ];
     for (wrapper, production) in cases {
         let project = load(wrapper, &root, None).expect("defaults load");
-        assert_eq!(project.config.production, production, "{wrapper:?}");
+        assert_eq!(project.config.production(), production, "{wrapper:?}");
     }
 }

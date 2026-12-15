@@ -89,22 +89,29 @@ impl DirChain {
     }
 }
 
+fallow_types::flag_set! {
+    /// Flags for [`ParentRules`].
+    pub(super) struct ParentRulesFlags {
+        /// The walk spells paths as canonical paths, so a parent rule matches
+        /// the entry path as it is.
+        ROOT_IS_CANONICAL,
+        PARENTS_HAVE_RULES,
+        PARENTS_HAVE_GIT,
+        /// A parent `.ignore` rule re-includes.
+        FULL,
+    }
+}
+
 pub(super) struct ParentRules {
     id: usize,
     kind: WalkKind,
     root: PathBuf,
     canonical_root: PathBuf,
-    /// The walk spells paths as canonical paths, so a parent rule matches
-    /// the entry path as it is.
-    root_is_canonical: bool,
+    pub(super) flags: ParentRulesFlags,
     scope: PathBuf,
     reads: DirReads,
     /// The rules of each parent directory up to the top level, closest first.
     parents: Vec<DirRules>,
-    parents_have_rules: bool,
-    parents_have_git: bool,
-    /// A parent `.ignore` rule re-includes.
-    full: bool,
     global: Gitignore,
     /// The chain of each walked directory, by its path as the walk spells it.
     chains: RwLock<FxHashMap<PathBuf, Arc<DirChain>>>,
@@ -139,14 +146,16 @@ impl ParentRules {
             kind,
             root: root.to_path_buf(),
             canonical_root: canonical_root.to_path_buf(),
-            root_is_canonical: root == canonical_root,
+            flags: fallow_types::flag_set!(ParentRulesFlags {
+                ROOT_IS_CANONICAL: root == canonical_root,
+                PARENTS_HAVE_RULES: parents.iter().any(|rules| !rules.is_empty()),
+                PARENTS_HAVE_GIT: parents.iter().any(|rules| rules.has_git),
+                FULL: parents
+                    .iter()
+                    .any(|rules| rules.dot_ignore.num_whitelists() > 0),
+            }),
             scope: scope.to_path_buf(),
             reads,
-            parents_have_rules: parents.iter().any(|rules| !rules.is_empty()),
-            parents_have_git: parents.iter().any(|rules| rules.has_git),
-            full: parents
-                .iter()
-                .any(|rules| rules.dot_ignore.num_whitelists() > 0),
             parents,
             global,
             chains: RwLock::default(),
@@ -156,7 +165,7 @@ impl ParentRules {
     /// The crate reads no ignore file of the walk, and each entry gets the
     /// full precedence here.
     pub(super) const fn full(&self) -> bool {
-        self.full
+        self.flags.contains(ParentRulesFlags::FULL)
     }
 
     /// True when the rules ignore the walk entry at `entry_path`.
@@ -165,7 +174,7 @@ impl ParentRules {
             return false;
         };
         let joined;
-        let canonical = if self.root_is_canonical {
+        let canonical = if self.flags.contains(ParentRulesFlags::ROOT_IS_CANONICAL) {
             Some(entry_path)
         } else {
             joined = entry_path
@@ -174,7 +183,9 @@ impl ParentRules {
                 .map(|relative| self.canonical_root.join(relative));
             joined.as_deref()
         };
-        if !self.full && !self.may_ignore(entry_path, canonical, is_dir) {
+        if !self.flags.contains(ParentRulesFlags::FULL)
+            && !self.may_ignore(entry_path, canonical, is_dir)
+        {
             return false;
         }
         self.with_chain(dir, |chain| {
@@ -190,9 +201,12 @@ impl ParentRules {
         canonical: Option<&Path>,
         is_dir: bool,
     ) -> bool {
-        let any_git = chain.has_git || self.parents_have_git;
+        let any_git = chain.has_git || self.flags.contains(ParentRulesFlags::PARENTS_HAVE_GIT);
         let global_applies = any_git && !self.global.is_empty();
-        if !chain.has_rules && !self.parents_have_rules && !global_applies {
+        if !chain.has_rules
+            && !self.flags.contains(ParentRulesFlags::PARENTS_HAVE_RULES)
+            && !global_applies
+        {
             return false;
         }
         let walked = chain
@@ -311,13 +325,14 @@ impl ParentRules {
     }
 }
 
-/// The ignore files that the walk reads, by kind.
-#[derive(Default)]
-struct Found {
-    dot_ignore: bool,
-    git_ignore: bool,
-    git: bool,
-    jj: bool,
+fallow_types::flag_set! {
+    /// The ignore files that the walk reads, by kind.
+    struct Found {
+        DOT_IGNORE,
+        GIT_IGNORE,
+        GIT,
+        JJ,
+    }
 }
 
 /// The rules of a walked directory, read the way the walker `kind` reads
@@ -327,18 +342,20 @@ struct Found {
 fn walked_rules(dir: &Path, reads: DirReads, scope: &Path, kind: WalkKind) -> DirRules {
     let vcs = reads.sources.git_ignore || reads.sources.git_exclude;
     let exists = |read: bool, name: &str| read && std::fs::symlink_metadata(dir.join(name)).is_ok();
-    let mut found = Found {
-        dot_ignore: exists(reads.dot_ignore, ".ignore"),
-        git_ignore: exists(reads.sources.git_ignore, ".gitignore"),
-        git: exists(vcs, ".git"),
-        jj: false,
-    };
-    found.jj = !found.git && exists(vcs, ".jj");
-    let any = found.dot_ignore || found.git_ignore || found.git || found.jj;
+    let mut found = fallow_types::flag_set!(Found {
+        DOT_IGNORE: exists(reads.dot_ignore, ".ignore"),
+        GIT_IGNORE: exists(reads.sources.git_ignore, ".gitignore"),
+        GIT: exists(vcs, ".git"),
+    });
+    found = found.with_value(Found::JJ, !found.contains(Found::GIT) && exists(vcs, ".jj"));
+    let any = found.contains(Found::DOT_IGNORE)
+        || found.contains(Found::GIT_IGNORE)
+        || found.contains(Found::GIT)
+        || found.contains(Found::JJ);
     if any && kind == WalkKind::Parallel {
         found = listed_names(dir);
     }
-    dir_rules(dir, reads, scope, &found)
+    dir_rules(dir, reads, scope, found)
 }
 
 /// The ignore file names of `dir` that its listing spells exactly.
@@ -347,10 +364,10 @@ fn listed_names(dir: &Path) -> Found {
     if let Ok(entries) = std::fs::read_dir(dir) {
         for entry in entries.flatten() {
             match entry.file_name().to_str() {
-                Some(".ignore") => found.dot_ignore = true,
-                Some(".gitignore") => found.git_ignore = true,
-                Some(".git") => found.git = true,
-                Some(".jj") => found.jj = true,
+                Some(".ignore") => found = found.with(Found::DOT_IGNORE),
+                Some(".gitignore") => found = found.with(Found::GIT_IGNORE),
+                Some(".git") => found = found.with(Found::GIT),
+                Some(".jj") => found = found.with(Found::JJ),
                 _ => {}
             }
         }
@@ -360,33 +377,38 @@ fn listed_names(dir: &Path) -> Found {
 
 /// The rules of a parent directory, read by path as the crate reads it.
 fn parent_rules(dir: &Path, reads: DirReads, scope: &Path) -> DirRules {
-    let found = Found {
-        dot_ignore: true,
-        git_ignore: true,
-        git: true,
-        jj: true,
-    };
-    dir_rules(dir, reads, scope, &found)
+    let found = fallow_types::flag_set!(Found {
+        DOT_IGNORE: true,
+        GIT_IGNORE: true,
+        GIT: true,
+        JJ: true,
+    });
+    dir_rules(dir, reads, scope, found)
 }
 
 /// The ignore files of `dir` that the walk reads, rooted at `dir`. A
 /// directory counts as a repository the way the crate counts it: it has a
 /// `.git` or `.jj` entry, and the walk reads `.gitignore` or exclude files.
-fn dir_rules(dir: &Path, reads: DirReads, scope: &Path, found: &Found) -> DirRules {
+fn dir_rules(dir: &Path, reads: DirReads, scope: &Path, found: Found) -> DirRules {
     let vcs = reads.sources.git_ignore || reads.sources.git_exclude;
     let has_git = vcs
-        && ((found.git && dir.join(".git").metadata().is_ok())
-            || (found.jj && dir.join(".jj").exists()));
-    let git_exclude = if reads.sources.git_exclude && found.git && has_git {
+        && ((found.contains(Found::GIT) && dir.join(".git").metadata().is_ok())
+            || (found.contains(Found::JJ) && dir.join(".jj").exists()));
+    let git_exclude = if reads.sources.git_exclude && found.contains(Found::GIT) && has_git {
         git_exclude_rules(dir)
     } else {
         Gitignore::empty()
     };
     DirRules {
-        dot_ignore: file_rules(dir, reads.dot_ignore && found.dot_ignore, ".ignore", scope),
+        dot_ignore: file_rules(
+            dir,
+            reads.dot_ignore && found.contains(Found::DOT_IGNORE),
+            ".ignore",
+            scope,
+        ),
         git_ignore: file_rules(
             dir,
-            reads.sources.git_ignore && found.git_ignore,
+            reads.sources.git_ignore && found.contains(Found::GIT_IGNORE),
             ".gitignore",
             scope,
         ),

@@ -103,7 +103,9 @@ fn exposed_entry_exports_follow_the_entry_export_setting() {
     );
 
     let mut config = create_config(root);
-    config.include_entry_exports = true;
+    config.runtime = config
+        .runtime
+        .with(fallow_config::ResolvedConfigFlags::INCLUDE_ENTRY_EXPORTS);
     let results = fallow_core::analyze(&config).expect("analysis should succeed");
     let reported = unused_exports(&results);
     assert!(

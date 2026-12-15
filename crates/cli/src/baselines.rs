@@ -12,6 +12,7 @@
     reason = "the human report goes to stderr like the other baseline notes"
 )]
 
+use fallow_config::ResolvedConfigFlags;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -433,8 +434,14 @@ fn prune_one(
                 root,
                 &identity,
                 BaselineMode {
-                    production: check.config.production,
-                    include_entry_exports: check.config.include_entry_exports,
+                    production: check
+                        .config
+                        .runtime
+                        .contains(ResolvedConfigFlags::PRODUCTION),
+                    include_entry_exports: check
+                        .config
+                        .runtime
+                        .contains(ResolvedConfigFlags::INCLUDE_ENTRY_EXPORTS),
                 },
             )
         }
@@ -498,8 +505,14 @@ fn run_mode(
                 include_entry_exports: opts.mode_flags.include_entry_exports,
             },
             |check| BaselineMode {
-                production: check.config.production,
-                include_entry_exports: check.config.include_entry_exports,
+                production: check
+                    .config
+                    .runtime
+                    .contains(ResolvedConfigFlags::PRODUCTION),
+                include_entry_exports: check
+                    .config
+                    .runtime
+                    .contains(ResolvedConfigFlags::INCLUDE_ENTRY_EXPORTS),
             },
         ),
         BaselineKind::Health => BaselineMode {

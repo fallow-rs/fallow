@@ -1,6 +1,7 @@
 //! Reasons why a saved baseline does not cover the scope of the current run.
 
 use super::*;
+use fallow_config::ResolvedConfigFlags;
 
 /// Which channels narrowed the run before the baseline comparison, so the
 /// current results cover less than a whole-project baseline ever described. A
@@ -49,9 +50,14 @@ pub(super) fn baseline_scope_reasons(
         .insert_if(opts.scope.is_some(), ScopeReason::Scope)
         .insert_if(!opts.file.is_empty(), ScopeReason::File)
         .insert_if(opts.filters.any_active(), ScopeReason::IssueTypeFilter)
-        .insert_if(config.production, ScopeReason::Production)
         .insert_if(
-            config.include_entry_exports,
+            config.runtime.contains(ResolvedConfigFlags::PRODUCTION),
+            ScopeReason::Production,
+        )
+        .insert_if(
+            config
+                .runtime
+                .contains(ResolvedConfigFlags::INCLUDE_ENTRY_EXPORTS),
             ScopeReason::IncludeEntryExports,
         )
 }

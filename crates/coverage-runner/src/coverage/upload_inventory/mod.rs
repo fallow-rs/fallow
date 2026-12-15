@@ -455,9 +455,14 @@ fn collect_churn(
     let Ok(since) = parse_since(CHURN_SINCE) else {
         return BTreeMap::new();
     };
-    let Some((result, _cache_hit)) =
-        analyze_churn_cached(&config.root, &since, &config.cache_dir, config.no_cache)
-    else {
+    let Some((result, _cache_hit)) = analyze_churn_cached(
+        &config.root,
+        &since,
+        &config.cache_dir,
+        config
+            .runtime
+            .contains(fallow_config::ResolvedConfigFlags::NO_CACHE),
+    ) else {
         return BTreeMap::new();
     };
     if result.shallow_clone {

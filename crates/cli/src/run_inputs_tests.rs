@@ -198,7 +198,7 @@ fn include_entry_exports_reaches_every_analysis_config() {
     ] {
         let runnable = crate::cli_production::runnable(&run, analysis).expect("analysis runs");
         assert!(
-            runnable.config().include_entry_exports,
+            runnable.config().include_entry_exports(),
             "{analysis:?} config keeps the flag"
         );
     }
@@ -265,7 +265,7 @@ fn upload_production_flag_overrides_the_config() {
             let runnable = crate::cli_production::runnable(&run, PlannedAnalysis::DeadCode)
                 .expect("dead code");
             assert_eq!(
-                runnable.config().production,
+                runnable.config().production(),
                 expected,
                 "{upload} {flag_arg}"
             );

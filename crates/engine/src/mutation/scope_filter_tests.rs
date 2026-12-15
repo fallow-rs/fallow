@@ -1,3 +1,4 @@
+use fallow_config::ResolvedConfigFlags;
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -29,8 +30,10 @@ fn write_project(config_json: &str, files: &[(&str, &str)]) -> (tempfile::TempDi
 
 fn load_session(root: &Path) -> AnalysisSession {
     AnalysisSession::load_with_config(root, None, |config| {
-        config.no_cache = true;
-        config.security_facts_requested = true;
+        config.runtime = config.runtime.with(ResolvedConfigFlags::NO_CACHE);
+        config.runtime = config
+            .runtime
+            .with(ResolvedConfigFlags::SECURITY_FACTS_REQUESTED);
     })
     .expect("session loads")
 }
@@ -329,8 +332,10 @@ export function compute(x: number, y: number) {
 fn uncompilable_mutation_glob_set_fails_loud_instead_of_widening_scope() {
     let (_dir, root) = write_project("{}", SAMPLE_FILES);
     let session = AnalysisSession::load_with_config(&root, None, |config| {
-        config.no_cache = true;
-        config.security_facts_requested = true;
+        config.runtime = config.runtime.with(ResolvedConfigFlags::NO_CACHE);
+        config.runtime = config
+            .runtime
+            .with(ResolvedConfigFlags::SECURITY_FACTS_REQUESTED);
         config.mutation.include = vec!["[invalid".to_owned()];
     })
     .expect("session loads");

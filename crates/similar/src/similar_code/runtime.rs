@@ -1348,7 +1348,10 @@ fn enrich_churn(
         session.root(),
         &since,
         &session.config().cache_dir,
-        session.config().no_cache,
+        session
+            .config()
+            .runtime
+            .contains(fallow_config::ResolvedConfigFlags::NO_CACHE),
     ) else {
         result.diagnostics.push(enrichment_diagnostic(
             "FALLOW_SIMILAR_CODE_CHURN_UNAVAILABLE",

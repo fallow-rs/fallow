@@ -1,5 +1,6 @@
 //! Settings that a command can change for one analysis session.
 
+use fallow_config::ResolvedConfigFlags;
 use std::path::PathBuf;
 
 use fallow_config::{
@@ -78,12 +79,42 @@ impl SessionAdjustments {
         if self.shared_state {
             config.request_shared_state();
         }
-        config.feature_flags_requested |= self.feature_flags_requested;
-        config.security_facts_requested |= self.security_facts_requested;
-        config.call_facts_requested |= self.call_facts_requested;
-        config.show_cascade |= self.show_cascade;
-        config.fail_on_parse_error |= self.fail_on_parse_error;
-        config.quiet |= self.quiet;
+        config.runtime = config.runtime.with_value(
+            ResolvedConfigFlags::FEATURE_FLAGS_REQUESTED,
+            config
+                .runtime
+                .contains(ResolvedConfigFlags::FEATURE_FLAGS_REQUESTED)
+                | (self.feature_flags_requested),
+        );
+        config.runtime = config.runtime.with_value(
+            ResolvedConfigFlags::SECURITY_FACTS_REQUESTED,
+            config
+                .runtime
+                .contains(ResolvedConfigFlags::SECURITY_FACTS_REQUESTED)
+                | (self.security_facts_requested),
+        );
+        config.runtime = config.runtime.with_value(
+            ResolvedConfigFlags::CALL_FACTS_REQUESTED,
+            config
+                .runtime
+                .contains(ResolvedConfigFlags::CALL_FACTS_REQUESTED)
+                | (self.call_facts_requested),
+        );
+        config.runtime = config.runtime.with_value(
+            ResolvedConfigFlags::SHOW_CASCADE,
+            config.runtime.contains(ResolvedConfigFlags::SHOW_CASCADE) | (self.show_cascade),
+        );
+        config.runtime = config.runtime.with_value(
+            ResolvedConfigFlags::FAIL_ON_PARSE_ERROR,
+            config
+                .runtime
+                .contains(ResolvedConfigFlags::FAIL_ON_PARSE_ERROR)
+                | (self.fail_on_parse_error),
+        );
+        config.runtime = config.runtime.with_value(
+            ResolvedConfigFlags::QUIET,
+            config.runtime.contains(ResolvedConfigFlags::QUIET) | (self.quiet),
+        );
         if self.human_output {
             config.output = fallow_config::OutputFormat::Human;
         }

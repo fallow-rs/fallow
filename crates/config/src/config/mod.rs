@@ -99,9 +99,10 @@ pub use resolution::{
     CompiledIgnoreDependencyOverrideRule, CompiledIgnoreExportRule, ConfigOverride,
     DEFAULT_IGNORE_PATTERNS, DEFAULT_MAX_FILE_SIZE_BYTES, DEFAULT_MAX_FILE_SIZE_MB,
     IgnoreCatalogReferenceRule, IgnoreDependencyOverrideRule, IgnoreExportRule,
-    PACKAGE_BASELINES_ENV, ResolvedConfig, ResolvedOverride, cache_config_hash,
-    cache_dir_from_env_value, cache_max_size_env_override, cache_max_size_from_env_value,
-    config_cache_dir, package_baselines_disabled_by_env_value, resolve_max_file_size_bytes,
+    PACKAGE_BASELINES_ENV, ResolvedConfig, ResolvedConfigFlags, ResolvedOverride,
+    cache_config_hash, cache_dir_from_env_value, cache_max_size_env_override,
+    cache_max_size_from_env_value, config_cache_dir, package_baselines_disabled_by_env_value,
+    resolve_max_file_size_bytes,
 };
 pub use resolve::ResolveConfig;
 pub use rules::{
@@ -478,6 +479,10 @@ fn extends_schema(_generator: &mut schemars::SchemaGenerator) -> schemars::Schem
 // root object and otherwise flag syntax the loader accepts. They are
 // annotations only: nothing in fallow reads them back.
 #[cfg_attr(feature = "schema", schemars(extend("allowComments" = true, "allowTrailingCommas" = true)))]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "Each field maps to a configuration key"
+)]
 pub struct FallowConfig {
     /// JSON Schema URL used by editors for autocomplete and validation in the config file. Has no effect on analysis, and fallow omits it when saving a config file.
     ///

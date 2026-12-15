@@ -55,7 +55,7 @@ pub fn load_cached_security_base_snapshot(
     config: &fallow_config::ResolvedConfig,
     key: &SecurityBaseSnapshotCacheKey,
 ) -> Option<SecurityKeySnapshot> {
-    if config.no_cache {
+    if config.no_cache() {
         return None;
     }
     let dir = security_base_snapshot_cache_dir(config);
@@ -85,7 +85,7 @@ pub fn save_cached_security_base_snapshot(
     key: &SecurityBaseSnapshotCacheKey,
     snapshot: &SecurityKeySnapshot,
 ) {
-    if config.no_cache {
+    if config.no_cache() {
         return;
     }
     let dir = security_base_snapshot_cache_dir(config);

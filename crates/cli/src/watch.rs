@@ -1,3 +1,4 @@
+use fallow_config::ResolvedConfigFlags;
 use fallow_engine::programmatic::{DeadCodeRetention, SessionDeadCode, run_dead_code};
 use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
@@ -162,7 +163,8 @@ impl WatchFilter {
             selected_configs: FxHashSet::default(),
             ignore_patterns: config.ignore_patterns.clone(),
             production_excludes: config
-                .production
+                .runtime
+                .contains(ResolvedConfigFlags::PRODUCTION)
                 .then(|| build_production_glob_set(&config.production_ignore))
                 .flatten(),
             gitignores,
@@ -774,7 +776,7 @@ fn load_watch_config(opts: &WatchOptions<'_>) -> Result<WatchConfig, ExitCode> {
     };
     let mut config = runnable.config().clone();
     if opts.show_cascade {
-        config.show_cascade = true;
+        config.runtime = config.runtime.with(ResolvedConfigFlags::SHOW_CASCADE);
     }
     crate::check::apply_type_aware_overrides_from(
         Some(&run),
@@ -1050,6 +1052,7 @@ fn handle_root_lifecycle(
 mod tests {
     use super::*;
     use fallow_config::FallowConfig;
+    use fallow_config::ResolvedConfigFlags;
     use notify::event::EventKind;
 
     #[test]
@@ -1390,7 +1393,7 @@ mod tests {
             "the default run watches scripts/"
         );
 
-        config.production = true;
+        config.runtime = config.runtime.with(ResolvedConfigFlags::PRODUCTION);
         let production_filter =
             WatchFilter::new_with_global_gitignore(&config, ignore::gitignore::Gitignore::empty());
         assert!(
@@ -1710,7 +1713,13 @@ mod tests {
         std::fs::rename(replacement, &path).unwrap();
         assert_config_event(&state, &path);
         reload_config_or_keep_previous(&mut state.config, &opts);
-        assert!(state.config.config.production);
+        assert!(
+            state
+                .config
+                .config
+                .runtime
+                .contains(ResolvedConfigFlags::PRODUCTION)
+        );
     }
 
     #[test]
@@ -1768,7 +1777,13 @@ mod tests {
             Instant::now().checked_sub(DEBOUNCE_WINDOW).unwrap(),
         );
         run_ready_reanalysis(&mut state, &opts).expect("the root did not move");
-        assert!(state.config.config.production);
+        assert!(
+            state
+                .config
+                .config
+                .runtime
+                .contains(ResolvedConfigFlags::PRODUCTION)
+        );
 
         let replacement = second.with_extension("tmp");
         std::fs::write(&replacement, "{}").unwrap();
@@ -1822,12 +1837,22 @@ mod tests {
         let resolve = resolver(dir.path(), &[], &[]);
         let opts = make_watch_options(dir.path(), &resolve);
         let mut watch = load_watch_config(&opts).expect("config");
-        assert!(!watch.config.production);
+        assert!(
+            !watch
+                .config
+                .runtime
+                .contains(ResolvedConfigFlags::PRODUCTION)
+        );
 
         std::fs::write(dir.path().join(".fallowrc.json"), r#"{"production":true}"#)
             .expect("config");
         reload_config_or_keep_previous(&mut watch, &opts);
-        assert!(watch.config.production);
+        assert!(
+            watch
+                .config
+                .runtime
+                .contains(ResolvedConfigFlags::PRODUCTION)
+        );
     }
 
     #[test]
@@ -1840,7 +1865,10 @@ mod tests {
             .expect("config");
         reload_config_or_keep_previous(&mut watch, &opts);
         assert!(
-            watch.config.include_entry_exports,
+            watch
+                .config
+                .runtime
+                .contains(ResolvedConfigFlags::INCLUDE_ENTRY_EXPORTS),
             "CLI flag should OR into reloaded config"
         );
     }
@@ -1850,7 +1878,12 @@ mod tests {
         let dir = watch_project(r#"{"production":true}"#);
         let resolve = resolver(dir.path(), &["--no-production"], &[]);
         let watch = load_watch_config(&make_watch_options(dir.path(), &resolve)).expect("config");
-        assert!(!watch.config.production);
+        assert!(
+            !watch
+                .config
+                .runtime
+                .contains(ResolvedConfigFlags::PRODUCTION)
+        );
     }
 
     #[test]
@@ -1858,7 +1891,12 @@ mod tests {
         let dir = watch_project(r#"{"production":true}"#);
         let resolve = resolver(dir.path(), &[], &[("FALLOW_PRODUCTION", "false")]);
         let watch = load_watch_config(&make_watch_options(dir.path(), &resolve)).expect("config");
-        assert!(!watch.config.production);
+        assert!(
+            !watch
+                .config
+                .runtime
+                .contains(ResolvedConfigFlags::PRODUCTION)
+        );
     }
 
     #[test]
@@ -1892,7 +1930,12 @@ mod tests {
             load_watch_config(&make_watch_options(dir.path(), &resolve)).expect("config");
         let fail = || Err(exit_invalid_input());
         reload_config_or_keep_previous(&mut watch, &make_watch_options(dir.path(), &fail));
-        assert!(watch.config.production);
+        assert!(
+            watch
+                .config
+                .runtime
+                .contains(ResolvedConfigFlags::PRODUCTION)
+        );
     }
 }
 

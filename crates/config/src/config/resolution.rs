@@ -231,6 +231,53 @@ impl AnalysisSnapshot {
     }
 }
 
+fallow_types::flag_set! {
+    /// Flags for [`ResolvedConfig`].
+    pub struct ResolvedConfigFlags {
+        /// When true, skip reading and writing the persistent caches for this run.
+        NO_CACHE,
+        /// The run reads the call facts for a section, not for a rule: the
+        /// shallow directories section of `fallow health` reads the module-scope
+        /// functions from them. Set before the session parses.
+        CALL_FACTS_REQUESTED,
+        /// The run reads the feature flag facts of the modules: the feature flag
+        /// report of `fallow flags` and of the HTML `viz` output. Set before the
+        /// session parses.
+        FEATURE_FLAGS_REQUESTED,
+        /// The run reads the security facts of the modules for a section, not
+        /// for a rule: the side-effect check of `fallow mutation` reads the sink
+        /// sites. Set before the session parses.
+        SECURITY_FACTS_REQUESTED,
+        /// Production mode for this analysis pass: test/spec/story/dev files are
+        /// excluded from discovery. Out of [`FallowConfig::resolve`] this is the
+        /// global `production` bool ([`super::ProductionConfig::global`]); the
+        /// per-analysis object form and CLI/env overrides are applied post-resolve.
+        PRODUCTION,
+        /// Quiet mode from the CLI: suppress non-essential progress and warning
+        /// output.
+        QUIET,
+        /// The run lowered the rules of [`super::SEMANTIC_REFINABLE_KINDS`] to
+        /// `warn` because the type-aware pass was requested and no sidecar was
+        /// found. The cap then also wins over the `--fail-on-issues` promotion
+        /// of these rules. Set only by [`ResolvedConfig::cap_semantic_refinable_rules`].
+        SEMANTIC_REFINABLE_CAPPED,
+        /// When true, entry-point exports are subject to `unused-export`
+        /// detection instead of being auto-credited as used.
+        INCLUDE_ENTRY_EXPORTS,
+        /// When true, the report keeps the export, member and namespace-escape
+        /// findings of an unused file. When false, the rule pass hides them.
+        SHOW_CASCADE,
+        /// When true, drop Nuxt convention entry-pattern fallbacks that
+        /// `nuxt.config` does not explicitly declare; auto-import graph edges are
+        /// synthesized regardless.
+        AUTO_IMPORTS,
+        /// When true, a source file that did not parse cleanly fails the run
+        /// through the `parse-error` gate. The CLI flag `--fail-on-parse-error`
+        /// arms the same gate.
+        FAIL_ON_PARSE_ERROR,
+    }
+}
+
 /// Fully resolved configuration with all globs pre-compiled.
 #[derive(Debug, Clone)]
 pub struct ResolvedConfig {
@@ -279,8 +326,8 @@ pub struct ResolvedConfig {
     pub cache_dir: PathBuf,
     /// Worker-thread count, passed through from the CLI at resolve time.
     pub threads: usize,
-    /// When true, skip reading and writing the persistent caches for this run.
-    pub no_cache: bool,
+    /// Settings for this run.
+    pub runtime: ResolvedConfigFlags,
     /// Extraction-cache size ceiling in megabytes (`None` = no ceiling), from
     /// the CLI override, `FALLOW_CACHE_MAX_SIZE`, or `cache.maxSizeMb`.
     pub cache_max_size_mb: Option<u32>,
@@ -290,18 +337,6 @@ pub struct ResolvedConfig {
     pub cache_config_hash: u64,
     /// Optional facts collected for this run. Immutable after session creation.
     pub extraction_mode: fallow_types::shared_state::ExtractionMode,
-    /// The run reads the call facts for a section, not for a rule: the
-    /// shallow directories section of `fallow health` reads the module-scope
-    /// functions from them. Set before the session parses.
-    pub call_facts_requested: bool,
-    /// The run reads the feature flag facts of the modules: the feature flag
-    /// report of `fallow flags` and of the HTML `viz` output. Set before the
-    /// session parses.
-    pub feature_flags_requested: bool,
-    /// The run reads the security facts of the modules for a section, not
-    /// for a rule: the side-effect check of `fallow mutation` reads the sink
-    /// sites. Set before the session parses.
-    pub security_facts_requested: bool,
     /// Exact global root/slot pairs omitted from the inventory.
     pub shared_state_allowlist: Vec<[String; 2]>,
     /// Package names and package-name globs excluded from both
@@ -380,17 +415,9 @@ pub struct ResolvedConfig {
     pub rule_pack_sources: Vec<PathBuf>,
     /// Top-level `bannedDependencies` rules.
     pub banned_dependencies: super::BannedDependenciesConfig,
-    /// Production mode for this analysis pass: test/spec/story/dev files are
-    /// excluded from discovery. Out of [`FallowConfig::resolve`] this is the
-    /// global `production` bool ([`super::ProductionConfig::global`]); the
-    /// per-analysis object form and CLI/env overrides are applied post-resolve.
-    pub production: bool,
     /// The `production.ignore` globs: project-root-relative paths that
     /// discovery drops only when [`Self::production`] is set.
     pub production_ignore: Vec<String>,
-    /// Quiet mode from the CLI: suppress non-essential progress and warning
-    /// output.
-    pub quiet: bool,
     /// External plugin definitions: inline `framework` entries plus those
     /// discovered from `plugins` paths, `.fallow/plugins/`, and root
     /// `fallow-plugin-*` files (first occurrence of a name wins).
@@ -404,11 +431,6 @@ pub struct ResolvedConfig {
     pub markup_extensions: Vec<String>,
     /// Per-file severity overrides with globs pre-compiled, in config order.
     pub overrides: Vec<ResolvedOverride>,
-    /// The run lowered the rules of [`super::SEMANTIC_REFINABLE_KINDS`] to
-    /// `warn` because the type-aware pass was requested and no sidecar was
-    /// found. The cap then also wins over the `--fail-on-issues` promotion
-    /// of these rules. Set only by [`Self::cap_semantic_refinable_rules`].
-    pub semantic_refinable_capped: bool,
     /// Authored Git baseline refs keyed by workspace root; validated against
     /// discovered packages when an analysis requests package-scoped changes.
     pub workspace_changed_since: BTreeMap<String, String>,
@@ -434,20 +456,6 @@ pub struct ResolvedConfig {
     /// Module-resolver settings (extra `exports` conditions), passed through
     /// unchanged.
     pub resolve: ResolveConfig,
-    /// When true, entry-point exports are subject to `unused-export`
-    /// detection instead of being auto-credited as used.
-    pub include_entry_exports: bool,
-    /// When true, the report keeps the export, member and namespace-escape
-    /// findings of an unused file. When false, the rule pass hides them.
-    pub show_cascade: bool,
-    /// When true, drop Nuxt convention entry-pattern fallbacks that
-    /// `nuxt.config` does not explicitly declare; auto-import graph edges are
-    /// synthesized regardless.
-    pub auto_imports: bool,
-    /// When true, a source file that did not parse cleanly fails the run
-    /// through the `parse-error` gate. The CLI flag `--fail-on-parse-error`
-    /// arms the same gate.
-    pub fail_on_parse_error: bool,
     /// Source files strictly larger than this many bytes are skipped at
     /// discovery (never read, parsed, or analyzed), guarding against the
     /// out-of-memory blowup a single multi-MB generated/vendored/bundled file
@@ -1185,13 +1193,18 @@ impl FallowConfig {
             output,
             cache_dir: cache.dir,
             threads,
-            no_cache,
+            runtime: fallow_types::flag_set!(ResolvedConfigFlags {
+                NO_CACHE: no_cache,
+                PRODUCTION: production_rules.production,
+                QUIET: quiet,
+                INCLUDE_ENTRY_EXPORTS: self.include_entry_exports,
+                SHOW_CASCADE: self.show_cascade,
+                AUTO_IMPORTS: self.auto_imports,
+                FAIL_ON_PARSE_ERROR: self.fail_on_parse_error,
+            }),
             cache_max_size_mb: cache.max_size_mb,
             cache_config_hash: cache.config_hash,
             extraction_mode: fallow_types::shared_state::ExtractionMode::Standard,
-            call_facts_requested: false,
-            feature_flags_requested: false,
-            security_facts_requested: false,
             shared_state_allowlist: self.shared_state_allowlist,
             ignore_dependencies: IgnoreDependencyMatcher::compile(&self.ignore_dependencies),
             ignore_binaries: IgnoreDependencyMatcher::compile(&self.ignore_binaries),
@@ -1223,14 +1236,11 @@ impl FallowConfig {
             rule_packs: plugins.rule_packs,
             rule_pack_sources: plugins.rule_pack_sources,
             banned_dependencies: self.banned_dependencies,
-            production: production_rules.production,
             production_ignore,
-            quiet,
             external_plugins: plugins.external_plugins,
             dynamically_loaded: self.dynamically_loaded,
             markup_extensions: super::resolve_markup_extensions(&self.markup_extensions),
             overrides: path_policy.overrides,
-            semantic_refinable_capped: false,
             workspace_changed_since,
             workspace_patterns,
             audit: self.audit,
@@ -1240,10 +1250,6 @@ impl FallowConfig {
             security: normalize_security_config(self.security),
             fix: self.fix,
             resolve: self.resolve,
-            include_entry_exports: self.include_entry_exports,
-            show_cascade: self.show_cascade,
-            auto_imports: self.auto_imports,
-            fail_on_parse_error: self.fail_on_parse_error,
             max_file_size_bytes: Some(DEFAULT_MAX_FILE_SIZE_BYTES),
             analysis_snapshot: AnalysisSnapshot::Current,
             detection_config_digest,
@@ -1263,23 +1269,72 @@ fn sorted_by_name(plugins: &[ExternalPluginDef]) -> Vec<&ExternalPluginDef> {
 /// `#[doc(hidden)]`: the resolver of the engine applies them to each mode
 /// entry of a run, and a host reads the result from the run.
 impl ResolvedConfig {
+    /// Whether this analysis excludes development files.
+    #[must_use]
+    pub const fn production(&self) -> bool {
+        self.runtime.contains(ResolvedConfigFlags::PRODUCTION)
+    }
+
+    /// Whether this run bypasses the persistent caches.
+    #[must_use]
+    pub const fn no_cache(&self) -> bool {
+        self.runtime.contains(ResolvedConfigFlags::NO_CACHE)
+    }
+
+    /// Whether to suppress progress and optional notices.
+    #[must_use]
+    pub const fn quiet(&self) -> bool {
+        self.runtime.contains(ResolvedConfigFlags::QUIET)
+    }
+
+    /// Whether to use framework auto-imports.
+    #[must_use]
+    pub const fn auto_imports(&self) -> bool {
+        self.runtime.contains(ResolvedConfigFlags::AUTO_IMPORTS)
+    }
+
+    /// Whether to check the exports of entry points.
+    #[must_use]
+    pub const fn include_entry_exports(&self) -> bool {
+        self.runtime
+            .contains(ResolvedConfigFlags::INCLUDE_ENTRY_EXPORTS)
+    }
+
+    /// Whether to report findings inside unused files.
+    #[must_use]
+    pub const fn show_cascade(&self) -> bool {
+        self.runtime.contains(ResolvedConfigFlags::SHOW_CASCADE)
+    }
+
+    /// Whether a parse error fails the run.
+    #[must_use]
+    pub const fn fail_on_parse_error(&self) -> bool {
+        self.runtime
+            .contains(ResolvedConfigFlags::FAIL_ON_PARSE_ERROR)
+    }
+
     /// Lower every `error` rule of [`super::SEMANTIC_REFINABLE_KINDS`] to
     /// `warn`, in the base rules and in each override, for a run whose
     /// type-aware pass found no sidecar. See
-    /// [`Self::semantic_refinable_capped`].
+    /// [`ResolvedConfigFlags::SEMANTIC_REFINABLE_CAPPED`].
     pub fn cap_semantic_refinable_rules(&mut self) {
         self.rules.cap_semantic_refinable_at_warn();
         for entry in &mut self.overrides {
             entry.rules.cap_semantic_refinable_at_warn();
         }
-        self.semantic_refinable_capped = true;
+        self.runtime = self
+            .runtime
+            .with(ResolvedConfigFlags::SEMANTIC_REFINABLE_CAPPED);
     }
 
     /// Lower the refinable rules of `rules` to `warn` again when the cap of
-    /// [`Self::cap_semantic_refinable_rules`] is on. Call it after a
+    /// [`ResolvedConfig::cap_semantic_refinable_rules`] is on. Call it after a
     /// `--fail-on-issues` promotion of `rules`, so the cap wins.
     pub fn apply_semantic_refinable_cap(&self, rules: &mut super::RulesConfig) {
-        if self.semantic_refinable_capped {
+        if self
+            .runtime
+            .contains(ResolvedConfigFlags::SEMANTIC_REFINABLE_CAPPED)
+        {
             rules.cap_semantic_refinable_at_warn();
         }
     }
@@ -1289,7 +1344,9 @@ impl ResolvedConfig {
     /// `workspaces.settings` value of `false`.
     #[doc(hidden)]
     pub const fn force_include_entry_exports(&mut self) {
-        self.include_entry_exports = true;
+        self.runtime = self
+            .runtime
+            .with(ResolvedConfigFlags::INCLUDE_ENTRY_EXPORTS);
         self.workspace_settings.force_include_entry_exports();
     }
 
@@ -1297,7 +1354,7 @@ impl ResolvedConfig {
     #[must_use]
     pub fn include_entry_exports_for(&self, path: &Path) -> bool {
         self.workspace_settings
-            .include_entry_exports_for(path, self.include_entry_exports)
+            .include_entry_exports_for(path, self.include_entry_exports())
     }
 
     /// Whether `ignoreDependencies` hides the dependency finding for
@@ -1409,14 +1466,15 @@ impl ResolvedConfig {
     /// Whether the run reads the call facts of the modules: the
     /// `constant-parameter` rule is on, globally or in an override, a
     /// `proof-producer` rule names a `module` factory, or a section set
-    /// [`Self::call_facts_requested`].
+    /// [`ResolvedConfigFlags::CALL_FACTS_REQUESTED`].
     ///
     /// A run for which this is `false` neither stores nor decodes call facts.
     /// The parse cache records which entries hold them, so a later run that
     /// reads them parses only the files whose entry lacks them.
     #[must_use]
     pub fn reads_call_facts(&self) -> bool {
-        self.call_facts_requested
+        self.runtime
+            .contains(ResolvedConfigFlags::CALL_FACTS_REQUESTED)
             || self.constant_parameters_enabled()
             || self.rule_packs.iter().any(|pack| {
                 pack.rules
@@ -1439,26 +1497,28 @@ impl ResolvedConfig {
 
     /// Whether the run reads the feature flag facts of the modules. Only a
     /// surface that reports feature flags sets
-    /// [`Self::feature_flags_requested`]; no rule reads them.
+    /// [`ResolvedConfigFlags::FEATURE_FLAGS_REQUESTED`]. No rule reads them.
     ///
     /// A run for which this is `false` does not walk the modules for flags.
     /// The parse cache records which entries hold the flag facts.
     #[must_use]
     pub const fn reads_feature_flags(&self) -> bool {
-        self.feature_flags_requested
+        self.runtime
+            .contains(ResolvedConfigFlags::FEATURE_FLAGS_REQUESTED)
     }
 
     /// Whether the run reads the security facts of the modules
     /// (`ModuleInfo::security_sinks` and the related fields): a security rule
     /// is on, globally or in an override, or a section set
-    /// [`Self::security_facts_requested`].
+    /// [`ResolvedConfigFlags::SECURITY_FACTS_REQUESTED`].
     ///
     /// A run for which this is `false` does not capture the facts. The parse
     /// cache records which entries hold them.
     #[must_use]
     pub fn reads_security_facts(&self) -> bool {
         let on = |severity: crate::Severity| severity != crate::Severity::Off;
-        self.security_facts_requested
+        self.runtime
+            .contains(ResolvedConfigFlags::SECURITY_FACTS_REQUESTED)
             || on(self.rules.security_sink)
             || on(self.rules.security_client_server_leak)
             || self.overrides.iter().any(|overrides| {

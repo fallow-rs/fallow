@@ -8,6 +8,7 @@
 //! and replays only the modified base files in memory without creating a base
 //! worktree.
 
+use fallow_config::ResolvedConfigFlags;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -233,7 +234,7 @@ fn is_pre_head_eligible(backend: &CliAuditBackend<'_>, input: &AuditRunInput<'_>
         && backend.head.production_modes().all_match()
         && !backend.type_aware.cli_enabled()
         && !head_cfg.type_aware.enabled
-        && !head_cfg.production
+        && !head_cfg.runtime.contains(ResolvedConfigFlags::PRODUCTION)
         && head_cfg.ignore_exports_used_in_file == IgnoreExportsUsedInFileConfig::default()
         && !head_cfg.reads_security_facts()
         && !config_file_in_changed(
@@ -311,7 +312,10 @@ fn head_config_allows_in_memory(
     };
     check.type_aware_meta.is_none()
         && !check.config.type_aware.enabled
-        && !check.config.production
+        && !check
+            .config
+            .runtime
+            .contains(ResolvedConfigFlags::PRODUCTION)
         && check.config.ignore_exports_used_in_file == IgnoreExportsUsedInFileConfig::default()
         && !check.config.reads_security_facts()
         && !config_file_in_changed(backend.base_run().config_path.as_deref(), changed_files)

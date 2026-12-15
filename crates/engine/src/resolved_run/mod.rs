@@ -6,6 +6,7 @@
 //! and each run setting. The result is one [`ResolvedRun`] with a resolved
 //! config per production mode.
 
+use fallow_config::ResolvedConfigFlags;
 mod adjustments;
 mod audit_base;
 mod env_policy;
@@ -401,7 +402,10 @@ impl<'run> Runnable<'run> {
         let entry = self.entry();
         WalkedFiles {
             origin: Arc::clone(&self.run.walk_origin),
-            production: entry.config.production,
+            production: entry
+                .config
+                .runtime
+                .contains(ResolvedConfigFlags::PRODUCTION),
             discovery: crate::discover::prepare_analysis_discovery_with_workspaces(
                 &entry.config,
                 &entry.workspaces,
@@ -420,7 +424,11 @@ impl<'run> Runnable<'run> {
         walked: WalkedFiles,
     ) -> AnalysisSession {
         let reusable = Arc::ptr_eq(&walked.origin, &self.run.walk_origin)
-            && walked.production == self.config().production;
+            && walked.production
+                == self
+                    .config()
+                    .runtime
+                    .contains(ResolvedConfigFlags::PRODUCTION);
         self.session_from_walk(adjustments, reusable.then_some(walked.discovery))
     }
 

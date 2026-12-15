@@ -7,6 +7,7 @@
 //! from their base text, avoiding base worktree creation and duplicate full-repo
 //! parsing.
 
+use fallow_config::ResolvedConfigFlags;
 use fallow_types::extract::ModuleFlags;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -86,7 +87,11 @@ impl AuditDeadCodeDeltaState {
         need_complexity: bool,
         head_results: Option<&AnalysisResults>,
     ) -> Option<BaseDeadCodeDeltaOutput> {
-        if self.config.production {
+        if self
+            .config
+            .runtime
+            .contains(ResolvedConfigFlags::PRODUCTION)
+        {
             return None;
         }
         let modified_paths: Vec<&Path> = base_sources.keys().map(PathBuf::as_path).collect();
@@ -143,7 +148,7 @@ impl AuditDeadCodeDeltaState {
 
         let mut base_config = self.config;
         base_config.analysis_snapshot = fallow_config::AnalysisSnapshot::Base;
-        base_config.no_cache = true;
+        base_config.runtime = base_config.runtime.with(ResolvedConfigFlags::NO_CACHE);
         // Manifest and lockfile detectors only report findings anchored to
         // package.json / pnpm-workspace.yaml, which cannot be in `base_sources`
         // (and are dropped by `scope_dependency_findings`). For uncached audits
@@ -759,7 +764,7 @@ fn run_dead_code_pipeline_capturing_delta(
         &graph.graph,
         &mut detector.results,
     );
-    if config.production {
+    if config.runtime.contains(ResolvedConfigFlags::PRODUCTION) {
         stopped("the test-side import scan")?;
         crate::test_side_imports::attach_test_importers(&mut detector.results, config)?;
     }

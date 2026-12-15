@@ -1,3 +1,4 @@
+use fallow_config::ResolvedConfigFlags;
 use std::process::ExitCode;
 
 use fallow_config::{
@@ -404,9 +405,11 @@ impl SessionOptions for &ResolvedConfig {
         Ok(run.open_session_adjusted(SessionAdjustments {
             rules: Some(self.rules.clone()),
             type_aware: Some(self.type_aware.clone()),
-            show_cascade: self.show_cascade,
-            quiet: self.quiet,
-            feature_flags_requested: self.feature_flags_requested,
+            show_cascade: self.runtime.contains(ResolvedConfigFlags::SHOW_CASCADE),
+            quiet: self.runtime.contains(ResolvedConfigFlags::QUIET),
+            feature_flags_requested: self
+                .runtime
+                .contains(ResolvedConfigFlags::FEATURE_FLAGS_REQUESTED),
             human_output: matches!(self.output, OutputFormat::Human),
             ..Default::default()
         }))

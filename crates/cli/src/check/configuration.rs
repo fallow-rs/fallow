@@ -9,7 +9,12 @@ pub(super) fn prepare_check_config(
     opts: &CheckOptions<'_>,
 ) -> Result<SessionAdjustments, ExitCode> {
     let config = opts.run.config();
-    debug_assert!(!opts.include_entry_exports || config.include_entry_exports);
+    debug_assert!(
+        !opts.include_entry_exports
+            || config
+                .runtime
+                .contains(fallow_config::ResolvedConfigFlags::INCLUDE_ENTRY_EXPORTS)
+    );
     let request = TypeAwareRequest {
         enabled: opts.type_aware,
         config_override: opts.type_aware_config_override,

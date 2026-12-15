@@ -146,10 +146,12 @@ fn audit_gate_outcomes(result: &AuditResult) -> Option<fallow_output::GateOutcom
             .check
             .as_ref()
             .and_then(|check| check.type_aware_meta.as_ref()),
-        result
-            .check
-            .as_ref()
-            .is_some_and(|check| check.config.semantic_refinable_capped),
+        result.check.as_ref().is_some_and(|check| {
+            check
+                .config
+                .runtime
+                .contains(fallow_config::ResolvedConfigFlags::SEMANTIC_REFINABLE_CAPPED)
+        }),
         audit_parse_error_outcome(result),
         result
             .weakening_gate

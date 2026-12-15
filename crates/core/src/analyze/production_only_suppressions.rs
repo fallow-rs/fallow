@@ -152,7 +152,7 @@ fn is_member_needed_in_production(
     production_members: &OnceCell<ProductionMemberView>,
 ) -> bool {
     let (graph, config) = (input.graph, input.config);
-    if config.production {
+    if config.production() {
         return false;
     }
     let mut kinds = MEMBER_KINDS
@@ -351,7 +351,7 @@ fn is_needed_in_production(
     file_id: FileId,
     suppression: &Suppression,
 ) -> bool {
-    if config.production {
+    if config.production() {
         return false;
     }
     let Some(module) = graph.module(file_id) else {

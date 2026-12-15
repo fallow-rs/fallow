@@ -1,3 +1,4 @@
+use fallow_config::ResolvedConfigFlags;
 use std::path::Path;
 use std::time::Instant;
 
@@ -452,9 +453,18 @@ fn run_scope_reasons(
             } || family.narrows(),
             ScopeReason::IssueTypeFilter,
         )
-        .insert_if(session.config().production, ScopeReason::Production)
         .insert_if(
-            session.config().include_entry_exports,
+            session
+                .config()
+                .runtime
+                .contains(ResolvedConfigFlags::PRODUCTION),
+            ScopeReason::Production,
+        )
+        .insert_if(
+            session
+                .config()
+                .runtime
+                .contains(ResolvedConfigFlags::INCLUDE_ENTRY_EXPORTS),
             ScopeReason::IncludeEntryExports,
         )
 }

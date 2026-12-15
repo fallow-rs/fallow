@@ -1,5 +1,6 @@
 //! Health findings pipeline assembly.
 
+use fallow_config::ResolvedConfigFlags;
 use std::time::Instant;
 
 use fallow_config::{ResolvedConfig, Severity};
@@ -128,7 +129,11 @@ pub(super) fn prepare_health_findings(
     let mut threshold_overrides = threshold_state_tracker.into_rows();
     // Production mode drops test, story and dev files before analysis, so an
     // entry for such a file reads `no_match` on a project where it is in use.
-    threshold_overrides.judged = whole_project && !input.config.production;
+    threshold_overrides.judged = whole_project
+        && !input
+            .config
+            .runtime
+            .contains(ResolvedConfigFlags::PRODUCTION);
 
     Ok(HealthFindingsData {
         findings: collected.findings,
@@ -426,7 +431,13 @@ fn baseline_scope_reasons(input: &HealthFindingsInput<'_>) -> fallow_output::Bas
         .insert_if(input.diff_index.is_some(), ScopeReason::Diff)
         .insert_if(input.changed_files.is_some(), ScopeReason::ChangedFiles)
         .insert_if(input.ws_roots.is_some(), ScopeReason::Workspace)
-        .insert_if(input.config.production, ScopeReason::Production)
+        .insert_if(
+            input
+                .config
+                .runtime
+                .contains(ResolvedConfigFlags::PRODUCTION),
+            ScopeReason::Production,
+        )
 }
 
 struct HealthFindingFinalizeResult {
@@ -546,7 +557,7 @@ fn baseline_settings(
     crate::baseline::BaselineSettings::health(
         &health,
         opts.thresholds,
-        config.production,
+        config.runtime.contains(ResolvedConfigFlags::PRODUCTION),
         &opts.analysis_identity,
     )
 }

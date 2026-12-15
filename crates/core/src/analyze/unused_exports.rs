@@ -498,7 +498,7 @@ pub fn find_unused_exports(
             )
         })
     });
-    let test_side = (!config.production && has_expected_unused)
+    let test_side = (!config.production() && has_expected_unused)
         .then(|| crate::test_side::test_side_files(graph, config));
     with_unused_export_context(
         input,
@@ -543,7 +543,7 @@ fn with_unused_export_context<'a, R>(
     let plugin_matchers = compile_plugin_matchers(plugin_result);
     let config_export_credit = ConfigExportCredit::new(
         plugin_result,
-        config.include_entry_exports || config.workspace_settings.any_include_entry_exports(),
+        config.include_entry_exports() || config.workspace_settings.any_include_entry_exports(),
     );
     let module_info_by_id: Option<FxHashMap<FileId, &ModuleInfo>> =
         if config.ignore_exports_used_in_file.is_enabled() {

@@ -10,6 +10,7 @@
 //! - `#layers/<name>/` resolves to a local layer named by its `$meta.name`. A
 //!   `layers/*` directory without one is named by its directory name.
 
+use fallow_config::ResolvedConfigFlags;
 use std::path::Path;
 
 use super::common::{create_config, fixture_path};
@@ -35,7 +36,7 @@ fn unused_file_paths(results: &AnalysisResults, root: &Path) -> Vec<String> {
 fn nested_surface_keys_do_not_keep_convention_patterns() {
     let root = fixture_path("nuxt-auto-imports-nested-keys");
     let mut config = create_config(root.clone());
-    config.auto_imports = true;
+    config.runtime = config.runtime.with(ResolvedConfigFlags::AUTO_IMPORTS);
 
     let results = fallow_core::analyze(&config).expect("analysis should succeed");
     let unused = unused_file_paths(&results, &root);
@@ -77,7 +78,7 @@ const LAYER_FILES_IN_USE: &[&str] = &[
 fn local_layer_conventions_are_entry_points_with_flag_off() {
     let root = fixture_path("nuxt-local-layers");
     let config = create_config(root.clone());
-    assert!(!config.auto_imports);
+    assert!(!config.auto_imports());
 
     let results = fallow_core::analyze(&config).expect("analysis should succeed");
     let unused = unused_file_paths(&results, &root);
@@ -98,7 +99,7 @@ fn local_layer_conventions_are_entry_points_with_flag_off() {
 fn local_layer_sources_are_auto_imported_with_flag_on() {
     let root = fixture_path("nuxt-local-layers");
     let mut config = create_config(root.clone());
-    config.auto_imports = true;
+    config.runtime = config.runtime.with(ResolvedConfigFlags::AUTO_IMPORTS);
 
     let results = fallow_core::analyze(&config).expect("analysis should succeed");
     let unused = unused_file_paths(&results, &root);
