@@ -2502,20 +2502,20 @@ fn filtered_type_aware_dead_code_keeps_unreachable_only_export_evidence() {
 #[test]
 fn type_aware_trace_does_not_credit_an_unreachable_consumer() {
     let root = fixture_path("issue-2390-trace-consistency");
-    let root_arg = root.to_string_lossy();
     let output = run_fallow_raw_with_type_aware_sidecar(&[
         "dead-code",
         "--root",
-        &root_arg,
+        &root.to_string_lossy(),
         "--trace",
         "src/lonely.ts:helper",
         "--type-aware",
-        "--format",
-        "json",
+        "--type-aware-require=complete",
+        "--format=json",
         "--quiet",
         "--no-cache",
     ]);
 
+    assert_eq!(output.code, 1, "stderr: {}", output.stderr);
     let trace = parse_json(&output);
     assert_eq!(trace["is_used"], false);
     assert_eq!(
