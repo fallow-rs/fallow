@@ -48,6 +48,8 @@ mod bundler_nested_config_entry;
 mod caching;
 #[path = "integration_test/callback_wrapper_provenance.rs"]
 mod callback_wrapper_provenance;
+#[path = "integration_test/changesets_local_modules.rs"]
+mod changesets_local_modules;
 #[path = "integration_test/class_factory_property_provenance.rs"]
 mod class_factory_property_provenance;
 #[path = "integration_test/class_member_default_alias.rs"]

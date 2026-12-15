@@ -183,8 +183,8 @@ manifests that the tool resolves the package from: that workspace manifest and
 each manifest above it, up to the root manifest. A sibling workspace that
 declares the same package gets no credit.
 
-A config file of the `browserslist`, `eslint`, `prettier` or `typescript`
-plugin gets the same scope. `config_scope::scope_config_dependencies` finds
+A config file of the `browserslist`, `changesets`, `eslint`, `prettier` or
+`typescript` plugin gets the same scope. `config_scope::scope_config_dependencies` finds
 the nearest `package.json` above the config file. When that manifest is not
 the root manifest, the packages that the config names count as used only in
 that manifest and in each manifest above it. A required dependency, such as a
