@@ -11,9 +11,9 @@ use std::process::ExitCode;
 use crate::check::{CheckOptions, IssueFilters, TraceOptions};
 use crate::cli_agent::{AgentCli, run_agent_command};
 use crate::cli_args::{
-    AuditGateArg, AuditWorsenedArg, BaselinesCli, CiCli, CiTemplateCli, Cli, Command,
-    CrapCoverageArg, EffortFilter, EmailModeArg, HealthSeverityCli, RulePackCli,
-    SecuritySubcommand, TypeAwareRequireArg,
+    AuditGateArg, AuditWorsenedArg, BaselinesCli, CiTemplateCli, Cli, Command, CrapCoverageArg,
+    EffortFilter, EmailModeArg, HealthSeverityCli, RulePackCli, SecuritySubcommand,
+    TypeAwareRequireArg,
 };
 use crate::cli_hooks::run_hooks_command;
 use crate::cli_impact::{ImpactCrossRepoOpts, dispatch_impact};
@@ -30,8 +30,6 @@ use crate::{
     resolve_audit_baseline_path, rule_pack, security, suppressions, trace_chain, trace_dependency,
     trace_error, trace_path, watch,
 };
-#[cfg(feature = "network")]
-use crate::{ci, cli_args::CiProviderArg};
 #[cfg(feature = "coverage")]
 use crate::{
     cli_args::{CoverageCli, LicenseCli},
@@ -57,12 +55,6 @@ use health_options::{
 #[path = "dispatch_baselines.rs"]
 mod baselines_dispatch;
 use baselines_dispatch::dispatch_baselines_command;
-#[cfg(feature = "network")]
-#[path = "dispatch_ci.rs"]
-mod ci_dispatch;
-#[cfg(feature = "network")]
-use ci_dispatch::map_ci_subcommand;
-
 #[path = "dispatch_audit_inputs.rs"]
 mod audit_inputs;
 use audit_inputs::{
@@ -168,15 +160,7 @@ pub fn dispatch_subcommand(command: Command, dispatch: &DispatchContext<'_>) -> 
             run_hooks_command(root, subcommand, output, dispatch.json_style)
         }
         Command::Agent { subcommand } => dispatch_agent_command(dispatch, subcommand),
-        Command::Ci {
-            subcommand: plan @ CiCli::PlanPrComment { .. },
-        } => crate::ci_plan::run(plan, output, dispatch.json_style),
-        #[cfg(not(feature = "network"))]
-        Command::Ci { .. } => crate::ext_dispatch::missing_network(output),
-        #[cfg(feature = "network")]
-        Command::Ci { subcommand } => {
-            ci::run(map_ci_subcommand(subcommand), output, dispatch.json_style)
-        }
+        Command::Connect(command) => crate::ext_dispatch::dispatch_connect(command, dispatch),
         Command::PluginCheck => plugin_check::run_plugin_check(dispatch),
         Command::RulePack { subcommand } => dispatch_rule_pack_command(dispatch, subcommand),
         Command::Guard { files } => dispatch_guard_command(dispatch, &files),
@@ -267,15 +251,10 @@ pub fn dispatch_subcommand(command: Command, dispatch: &DispatchContext<'_>) -> 
         Command::License { subcommand } => {
             dispatch_license_command(subcommand, output, dispatch.json_style)
         }
-        #[cfg(feature = "coverage")]
-        Command::Cloud { subcommand } => {
-            inspect_dispatch::dispatch_cloud(subcommand, output, dispatch.json_style)
-        }
         #[cfg(not(feature = "coverage"))]
-        Command::License { .. } | Command::Cloud { .. } | Command::Coverage { .. } => {
+        Command::License { .. } | Command::Coverage { .. } => {
             crate::ext_dispatch::missing_coverage(output)
         }
-        Command::Telemetry { .. } | Command::Feedback(_) => unreachable!("handled before dispatch"),
         #[cfg(feature = "coverage")]
         Command::Coverage { subcommand } => dispatch_coverage_command(dispatch, &subcommand),
     }

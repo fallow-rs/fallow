@@ -272,7 +272,7 @@ incomparable scopes. A valid empty diff passes.
   command orchestration.
 - `crates/cli/src/viz/command.rs` sends the graph to `crates/viz/` for HTML,
   DOT or Mermaid rendering and writes the result.
-- `crates/cli/src/telemetry.rs`: local opt-in telemetry state and spooling.
+- `crates/connect/src/telemetry.rs`: local opt-in telemetry state and spooling.
 - `crates/cli/src/cli_impact.rs`, `impact.rs` and `impact_store.rs`: local
   Impact history, attribution, aggregation, and the status-bar surface. Each
   change of a project store goes through `transact` in `impact_store.rs`.

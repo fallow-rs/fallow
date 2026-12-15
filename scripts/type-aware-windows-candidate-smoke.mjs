@@ -87,7 +87,7 @@ const main = () => {
     readFileSync(join(repoRoot, "npm", "fallow", "package.json"), "utf8"),
   ).version;
   const backendVersion = JSON.parse(
-    readFileSync(join(repoRoot, "crates", "api", "type-aware-protocol.json"), "utf8"),
+    readFileSync(join(repoRoot, "crates", "engine", "type-aware-protocol.json"), "utf8"),
   ).backend.version;
 
   assertSmokePreconditions({ platform: process.platform, candidateBinary, platformPackage });

@@ -70,7 +70,7 @@ fn do_not_track_with_any_set_value_disables_telemetry() {
 }
 
 #[test]
-#[cfg(feature = "network")]
+#[cfg(feature = "connect")]
 fn do_not_track_with_an_off_value_leaves_telemetry_alone() {
     for value in ["0", "false", ""] {
         assert_eq!(
@@ -194,7 +194,7 @@ fn record_with_telemetry_off_writes_no_spool() {
 }
 
 #[test]
-#[cfg(feature = "network")]
+#[cfg(feature = "connect")]
 fn record_with_telemetry_on_spools_one_event() {
     let home = tempfile::tempdir().expect("temp home");
     let output = run_fallow(
@@ -250,7 +250,7 @@ fn claim(home: &Path, extra_env: &[(&str, &str)]) -> bool {
 }
 
 #[test]
-#[cfg(feature = "network")]
+#[cfg(feature = "connect")]
 fn the_first_claim_asks_and_the_next_claim_waits() {
     let home = tempfile::tempdir().expect("temp home");
     assert!(claim(home.path(), &[]), "the first claim may ask");
@@ -275,7 +275,7 @@ fn no_claim_with_a_kill_switch_an_override_or_in_ci() {
 }
 
 #[test]
-#[cfg(feature = "network")]
+#[cfg(feature = "connect")]
 fn no_claim_after_a_recorded_decision() {
     for decision in ["enable", "disable"] {
         let home = tempfile::tempdir().expect("temp home");

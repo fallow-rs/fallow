@@ -19,7 +19,6 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::path::Path;
 use std::process::ExitCode;
-use std::time::Duration;
 
 use fallow_config::ResolvedConfig;
 use fallow_cov_protocol::{FunctionIdentity, IdentityResolution, function_identity_id};
@@ -34,8 +33,6 @@ use serde::{Deserialize, Serialize};
 
 use crate::report::colorize::Colorize as _;
 
-use crate::api::{SendCompactJson, try_api_agent_with_timeout};
-use crate::api_retry::{Replay, RetryPolicy, UploadRetry, retry_upload};
 use crate::coverage::caller_attribution::{
     CalleeFunction, ImporterEdge, MAX_CALLER_SITES_PER_FN, attribute_importers, merge_same_identity,
 };
@@ -88,11 +85,6 @@ const MAX_SYMBOLS_PER_CALLER_SITE: usize = 64;
 /// near-zero-weight history; six months captures the active hot files without
 /// dragging in stale churn.
 const CHURN_SINCE: &str = "6m";
-
-/// HTTP timeouts for the upload. The body is small (<=200k function entries)
-/// but can take longer than license's 10s global cap on congested networks.
-const UPLOAD_CONNECT_TIMEOUT_SECS: u64 = 5;
-const UPLOAD_TOTAL_TIMEOUT_SECS: u64 = 30;
 
 /// File extensions the inventory walker handles. Plain JS/TS/JSX/TSX only;
 /// SFC / Astro / MDX / CSS / HTML are out of scope for v1 and emit nothing.
@@ -1072,27 +1064,14 @@ fn upload(
         payload.git_sha,
     );
 
-    let agent = try_api_agent_with_timeout(UPLOAD_CONNECT_TIMEOUT_SECS, UPLOAD_TOTAL_TIMEOUT_SECS)
-        .map_err(|err| UploadError::Network(err.to_string()))?;
-    let data: InventoryResponseEnvelope =
-        retry_upload(&upload_retry(Replay::OnlyUnsent), |timeout| {
-            upload_common::send_upload_attempt(
-                "upload-inventory",
-                || {
-                    let mut request = agent
-                        .post(&url)
-                        .config()
-                        .timeout_global(Some(timeout))
-                        .build()
-                        .header("Authorization", &format!("Bearer {api_key}"));
-                    if let Some(id) = deployment_id {
-                        request = request.header(super::vercel_upload::DEPLOYMENT_ID_HEADER, id);
-                    }
-                    request.send_compact_json(payload)
-                },
-                classify_upload_error,
-            )
-        })?;
+    let data: InventoryResponseEnvelope = upload_common::upload(
+        upload_common::UploadKind::Inventory,
+        &url,
+        api_key,
+        payload,
+        deployment_id,
+        classify_upload_error,
+    )?;
 
     let func_count = usize::try_from(data.data.function_count).unwrap_or(usize::MAX);
     println!(
@@ -1110,16 +1089,6 @@ fn upload(
         print_overlap_warning_if_needed(overlap);
     }
     Ok(())
-}
-
-fn upload_retry(replay: Replay) -> UploadRetry<'static> {
-    UploadRetry {
-        policy: RetryPolicy::from_env(),
-        replay,
-        attempt_timeout: Duration::from_secs(UPLOAD_TOTAL_TIMEOUT_SECS),
-        log_prefix: LOG_PREFIX,
-        subject: None,
-    }
 }
 
 fn classify_upload_error(

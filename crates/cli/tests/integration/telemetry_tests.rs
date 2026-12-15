@@ -216,6 +216,25 @@ fn inspect_event(root: &Path, args: &[&str], extra_env: &[(&str, &str)]) -> serd
 }
 
 #[test]
+fn parallel_check_and_dupes_contribute_to_the_same_run() {
+    let dir = tempfile::tempdir().expect("project");
+    init_audit_repo(dir.path());
+    let event = inspect_event(
+        dir.path(),
+        &[
+            "--skip",
+            "health",
+            "--no-cache",
+            "--format",
+            "json",
+            "--quiet",
+        ],
+        &[],
+    );
+    assert!(event["findings_present"].is_boolean(), "{event}");
+}
+
+#[test]
 fn json_output_analysis_run_id_can_drive_followup_telemetry() {
     let dir = tempfile::tempdir().expect("temp project");
     init_audit_repo(dir.path());

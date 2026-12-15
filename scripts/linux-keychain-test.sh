@@ -20,7 +20,7 @@ cd "$repo"
 
 FALLBACK_TEST=cloud_login_linux_keychain_tests::cloud_login_without_a_dbus_session_stores_the_key_in_a_0600_file
 SECRET_SERVICE_TEST=cloud_login_linux_keychain_tests::cloud_login_with_a_secret_service_stores_the_key_in_the_keyring
-KEYCHAIN_ROUND_TRIP_TEST=coverage::credentials::tests::keychain_round_trip
+KEYCHAIN_ROUND_TRIP_TEST=cloud::credentials::tests::keychain_round_trip
 # The password of the temporary keyring. It protects no real secret.
 KEYRING_PASSWORD=fallow-linux-keychain-test
 
@@ -42,7 +42,7 @@ fi
 run_one_test() {
   log=$(mktemp)
   status=0
-  cargo test --locked -p fallow-cli "$@" >"$log" 2>&1 || status=$?
+  cargo test --locked "$@" >"$log" 2>&1 || status=$?
   cat "$log"
   passed=$(grep -c '^test result: ok\. 1 passed;' "$log" || true)
   rm -f "$log"
@@ -59,8 +59,8 @@ run_one_test() {
 # inside the D-Bus session that it starts below.
 if [ "${1:-}" = "--in-session" ]; then
   printf "%s" "$KEYRING_PASSWORD" | gnome-keyring-daemon --unlock --components=secrets >/dev/null
-  run_one_test --test integration -- --ignored --exact "$SECRET_SERVICE_TEST"
-  run_one_test --lib -- --ignored --exact "$KEYCHAIN_ROUND_TRIP_TEST"
+  run_one_test -p fallow-cli --test integration -- --ignored --exact "$SECRET_SERVICE_TEST"
+  run_one_test -p fallow-connect --lib -- --ignored --exact "$KEYCHAIN_ROUND_TRIP_TEST"
   exit 0
 fi
 
@@ -80,7 +80,7 @@ cargo build --locked -p fallow-cli --bin fallow --test integration
 echo "linux-keychain-test: credentials file without a D-Bus session"
 (
   unset DBUS_SESSION_BUS_ADDRESS
-  run_one_test --test integration -- --exact "$FALLBACK_TEST"
+  run_one_test -p fallow-cli --test integration -- --exact "$FALLBACK_TEST"
 )
 
 echo "linux-keychain-test: Secret Service in a D-Bus session"

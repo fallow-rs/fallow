@@ -113,6 +113,10 @@ fn release_publish_list_matches_publishable_workspace_crates() {
     let root = repo_root();
     let listed = release_publish_list(&root);
     let publishable = publishable_crates(&root);
+    assert!(
+        listed.contains("fallow-connect"),
+        "publish the interactive Connect extension"
+    );
 
     assert!(
         !listed.is_empty(),

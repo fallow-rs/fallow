@@ -16,6 +16,7 @@ use crate::dupes::{DupesOptions, DupesResult};
 /// for non-focus files and hydrate surviving clone candidates from disk.
 pub struct CombinedDupesOnParse<'a> {
     dupes_opts: DupesOptions<'a>,
+    worker: crate::run_facts::Worker,
     tokens: SharedParseTokens,
     delta_slot: Option<&'a AuditDupeDeltaSlot>,
     files: Mutex<Option<Vec<DiscoveredFile>>>,
@@ -35,6 +36,7 @@ impl<'a> CombinedDupesOnParse<'a> {
         let tokens = crate::dupes::shared_parse_tokens(&dupes_opts, files.as_ref().map(Vec::len));
         Self {
             dupes_opts,
+            worker: crate::run_facts::Worker::capture(),
             tokens,
             delta_slot,
             files: Mutex::new(files),
@@ -76,12 +78,14 @@ impl DupesOnSharedParse for CombinedDupesOnParse<'_> {
         let Some(files) = self.take_files() else {
             return;
         };
-        let result = crate::dupes::analysis::execute_dupes_sharing_parse_with_delta(
-            &self.dupes_opts,
-            files,
-            &self.tokens,
-            self.delta_slot,
-        );
+        let result = self.worker.collect(|| {
+            crate::dupes::analysis::execute_dupes_sharing_parse_with_delta(
+                &self.dupes_opts,
+                files,
+                &self.tokens,
+                self.delta_slot,
+            )
+        });
         if let Ok(mut slot) = self.result.lock() {
             *slot = Some(result);
         }

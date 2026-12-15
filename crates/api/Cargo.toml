@@ -17,17 +17,15 @@ doctest = false
 
 [dependencies]
 fallow-config = { workspace = true }
-fallow-engine = { workspace = true, default-features = false }
+fallow-engine = { workspace = true, default-features = false, features = ["analysis"] }
 fallow-mutation-runner = { workspace = true, optional = true }
 fallow-io = { workspace = true }
 fallow-output = { workspace = true }
 fallow-process = { workspace = true }
 fallow-types = { workspace = true }
 dunce = { workspace = true }
-ed25519-dalek = { version = "3", default-features = false, features = ["alloc"], optional = true }
 flate2 = { workspace = true }
 globset = { workspace = true }
-ml-dsa = { workspace = true, optional = true }
 rayon = { workspace = true }
 rustc-hash = { workspace = true }
 serde = { workspace = true }
@@ -42,7 +40,7 @@ default = ["remote-extends", "coverage", "release-signatures", "mutation"]
 mutation = ["dep:fallow-mutation-runner", "fallow-engine/mutation"]
 remote-extends = ["fallow-engine/remote-extends"]
 coverage = ["fallow-engine/coverage"]
-release-signatures = ["dep:ed25519-dalek", "dep:ml-dsa"]
+release-signatures = ["fallow-engine/release-signatures"]
 # Test constructors and the parity harness of the resolved run, for the
 # tests of this crate and of other crates. Release builds leave it off.
 testing = ["fallow-engine/testing"]

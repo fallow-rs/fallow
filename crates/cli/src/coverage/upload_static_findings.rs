@@ -26,15 +26,12 @@
 use std::fmt;
 use std::path::Path;
 use std::process::ExitCode;
-use std::time::Duration;
 
 use fallow_config::ResolvedConfig;
 use serde::{Deserialize, Serialize};
 
 use crate::report::colorize::Colorize as _;
 
-use crate::api::{SendCompactJson, try_api_agent_with_timeout};
-use crate::api_retry::{Replay, RetryPolicy, UploadRetry, retry_upload};
 use crate::coverage::upload_common::{
     self, UploadError, display_endpoint_url, format_count, to_posix_string,
 };
@@ -47,11 +44,6 @@ const LOG_PREFIX: &str = "fallow coverage upload-static-findings";
 /// Matches the finding-count limit that the server enforces. The client checks
 /// it first so users see a specific error before a 413 response.
 const STATIC_FINDINGS_MAX: usize = 200_000;
-
-/// HTTP timeouts for the upload. The body is small (<=200k findings) but can
-/// take longer than license's 10s global cap on congested networks.
-const UPLOAD_CONNECT_TIMEOUT_SECS: u64 = 5;
-const UPLOAD_TOTAL_TIMEOUT_SECS: u64 = 30;
 
 /// Stable wire-format kind for an unused export finding.
 const KIND_UNUSED_EXPORT: &str = "unused_export";
@@ -278,24 +270,14 @@ fn upload(
         payload.git_sha,
     );
 
-    let agent = try_api_agent_with_timeout(UPLOAD_CONNECT_TIMEOUT_SECS, UPLOAD_TOTAL_TIMEOUT_SECS)
-        .map_err(|err| UploadError::Network(err.to_string()))?;
-    let data: StaticFindingsResponseEnvelope =
-        retry_upload(&upload_retry(Replay::Safe), |timeout| {
-            upload_common::send_upload_attempt(
-                "upload-static-findings",
-                || {
-                    agent
-                        .post(&url)
-                        .config()
-                        .timeout_global(Some(timeout))
-                        .build()
-                        .header("Authorization", &format!("Bearer {api_key}"))
-                        .send_compact_json(payload)
-                },
-                classify_upload_error,
-            )
-        })?;
+    let data: StaticFindingsResponseEnvelope = upload_common::upload(
+        upload_common::UploadKind::StaticFindings,
+        &url,
+        api_key,
+        payload,
+        None,
+        classify_upload_error,
+    )?;
 
     let count = usize::try_from(data.data.count).unwrap_or(usize::MAX);
     println!(
@@ -315,16 +297,6 @@ fn upload(
 ///
 /// Unlike `upload-inventory`, this endpoint returns **413** (not 400) for the
 /// finding-count cap, so the cap maps off the status code, not a body code.
-fn upload_retry(replay: Replay) -> UploadRetry<'static> {
-    UploadRetry {
-        policy: RetryPolicy::from_env(),
-        replay,
-        attempt_timeout: Duration::from_secs(UPLOAD_TOTAL_TIMEOUT_SECS),
-        log_prefix: LOG_PREFIX,
-        subject: None,
-    }
-}
-
 fn classify_upload_error(
     status: u16,
     _code: Option<&str>,

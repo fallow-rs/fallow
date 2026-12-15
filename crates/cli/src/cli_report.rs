@@ -256,7 +256,9 @@ fn join_mutation_evidence(
     output: OutputFormat,
 ) -> Result<MutationEvidence, ExitCode> {
     let evidence = load_mutation_evidence(request, root).map_err(|mut error| {
-        telemetry::note_failure_reason(telemetry::FailureReason::Validation);
+        crate::run_facts::observe(|facts| {
+            facts.note_failure_reason(telemetry::FailureReason::Validation);
+        });
         // `report` has no JSON format, so the human error line is the only
         // place that can name the code, as the unreadable-report warning does.
         if let Some(code) = &error.code {
@@ -1237,7 +1239,9 @@ fn load_envelope(from: &Path, output: OutputFormat) -> Result<serde_json::Value,
         if let Some(help) = envelope.get("help").and_then(serde_json::Value::as_str) {
             error = error.with_help(help);
         }
-        telemetry::note_failure_reason(telemetry::FailureReason::Validation);
+        crate::run_facts::observe(|facts| {
+            facts.note_failure_reason(telemetry::FailureReason::Validation);
+        });
         return Err(crate::error::emit_programmatic_error(
             &error,
             output,

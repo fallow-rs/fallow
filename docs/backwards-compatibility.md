@@ -14,6 +14,15 @@ the defaults. The binding rejects unknown names and simultaneous lists.
 In Rust, replace `filters` with `selection`. Use `Selection::Default`,
 `Selection::Only(set)` or `Selection::AllExcept(set)` with a `SelectorSet`.
 
+## Connect extension
+
+Default builds include `ci`, `cloud`, `feedback`, `telemetry`, and the type-aware
+installer through `connect`. Root help and the CLI reference group the first four
+commands under `Extensions`. The `network` feature remains an alias. A minimal
+build forwards these commands to a signed, version-matched `fallow-connect`
+beside the host. It runs no telemetry or update hook on exit. The local
+`ci-template` and `type-aware status` commands remain available without Connect.
+
 ## V4 migration for dependency selectors
 
 Use `fallow dead-code --unused-deps --misplaced-deps` to keep the v3 selection.
@@ -628,7 +637,7 @@ or `off` for rule severity. Plural rule keys remain valid aliases.
   and Fallow then names `fallow type-aware setup`.
 - **Exact-version pairing**: the native binary and companion package must have
   the same Fallow version. The backend version and supported operations come
-  from `crates/api/type-aware-protocol.json`.
+  from `crates/engine/type-aware-protocol.json`.
 - **Evolution**: additive response fields may be introduced when older readers
   can ignore them. Removing or changing an operation, envelope, or required
   field requires a new wire protocol version and a documented compatibility

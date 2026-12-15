@@ -9,7 +9,7 @@ pub(super) fn empty_audit_result(
     opts: &AuditOptions<'_>,
     elapsed: Duration,
 ) -> AuditResult {
-    crate::telemetry::note_final_result_count(0);
+    crate::run_facts::observe(|facts| facts.note_final_result_count(0));
 
     let base_sha = crate::base_worktree::git_short_merge_base(opts.root, &base_ref);
     let head_sha = short_head_sha(opts.root);

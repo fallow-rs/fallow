@@ -63,20 +63,16 @@ Setup and configuration:
   type-aware        Manage optional TypeScript type-aware analysis
 
 Automation and CI:
-  ci             Post and reconcile PR or MR comments, reviews, and check runs
   ci-template    Print or vendor CI integration templates
   report         Re-render saved JSON results as GitHub, GitLab, SARIF, or CodeClimate output
   hooks          Install or remove fallow-managed Git and coding-agent hooks
 
 Runtime coverage:
   coverage       Set up or analyze runtime coverage
-  cloud          Log in to Fallow Cloud and store a read-only API key
   license        Manage the runtime coverage license
-  telemetry      Manage opt-in product telemetry
 
 Reference:
   schema         Print CLI capabilities or the config, plugin or rule pack schema
-  feedback       Report a Fallow problem as a GitHub issue
   help           Print this message or the help of a command"
     };
 }

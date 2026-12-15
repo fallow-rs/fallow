@@ -7,12 +7,6 @@ use super::DispatchContext;
 use crate::cli_args::TypeAwareCli;
 use crate::error::emit_input_error;
 
-#[path = "type_aware_setup/cleanup.rs"]
-mod cleanup;
-#[cfg(feature = "network")]
-#[path = "type_aware_setup/mod.rs"]
-mod setup;
-
 /// The word before the backend version. The default backend is TypeScript, and
 /// each other backend has a version scheme of its own, so it keeps its name.
 fn backend_label(family: Option<&str>) -> &str {
@@ -38,21 +32,7 @@ pub(super) fn dispatch_type_aware_command(
     subcommand: &TypeAwareCli,
 ) -> ExitCode {
     match subcommand {
-        #[cfg(feature = "network")]
-        TypeAwareCli::Setup { yes, from } => setup::run_setup(&setup::SetupInput {
-            root: dispatch.root,
-            yes: *yes,
-            from: from.as_deref(),
-            output: dispatch.output,
-            json_style: dispatch.json_style,
-        }),
-        TypeAwareCli::Cleanup { yes } => cleanup::run_cleanup(&cleanup::CleanupInput {
-            yes: *yes,
-            output: dispatch.output,
-            json_style: dispatch.json_style,
-        }),
-        #[cfg(not(feature = "network"))]
-        TypeAwareCli::Setup { .. } => crate::ext_dispatch::missing_network(dispatch.output),
+        TypeAwareCli::Install(command) => crate::ext_dispatch::dispatch_install(command, dispatch),
         TypeAwareCli::Status => {
             let status = fallow_api::type_aware_status(dispatch.root);
             match dispatch.output {

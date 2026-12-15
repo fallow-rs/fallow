@@ -1,4 +1,4 @@
-// Generated from crates/api/type-aware-protocol.json. Do not edit.
+// Generated from crates/engine/type-aware-protocol.json. Do not edit.
 export const TYPE_AWARE_PROTOCOL = Object.freeze({
   schema_version: 1,
   wire_protocol_version: 21,

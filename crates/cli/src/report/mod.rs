@@ -284,22 +284,7 @@ pub(crate) fn emit_json(value: &serde_json::Value, kind: &str) -> ExitCode {
 }
 
 /// Serialize report JSON with the requested presentation style.
-pub(crate) fn emit_report_json(
-    value: &serde_json::Value,
-    kind: &str,
-    style: crate::json_style::JsonStyle,
-) -> ExitCode {
-    match style.serialize(value) {
-        Ok(json) => {
-            outln!("{json}");
-            ExitCode::SUCCESS
-        }
-        Err(e) => {
-            eprintln!("Error: failed to serialize {kind} output: {e}");
-            exit_invalid_input()
-        }
-    }
-}
+pub(crate) use fallow_output::host::emit_report_json;
 
 pub(crate) struct CheckJsonRenderInput<'a> {
     pub(crate) package_baselines: &'a [fallow_api::PackageBaselineStatus],

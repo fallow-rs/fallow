@@ -4,7 +4,7 @@
  * duplication type), so these stay hand-written, mirroring `fix-types.ts`.
  *
  * Source of truth is `LicenseStatusJson` in
- * `crates/cli/src/license/mod.rs`. Keep `LicenseState` in lockstep with the
+ * `crates/connect/src/license/mod.rs`. Keep `LicenseState` in lockstep with the
  * Rust `status_state` match arms; the exhaustive `switch` statements in
  * `statusBar-model.ts` fail to compile when a state is added here without a
  * label.

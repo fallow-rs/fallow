@@ -182,7 +182,7 @@ test("assertMutationRunnerManifest rejects each invalid part", () => {
 test("generateTypeAwareProtocol writes a module that holds the manifest values", async () => {
   await withStagingRoot(async (root) => {
     generateTypeAwareProtocol(root);
-    const manifest = readRepoJson("crates/api/type-aware-protocol.json");
+    const manifest = readRepoJson("crates/engine/type-aware-protocol.json");
     const modulePath = join(root, "tools/type-aware-sidecar/src/generated-protocol.mjs");
     const generated = await import(pathToFileURL(modulePath).href);
     assert.equal(generated.WIRE_PROTOCOL_VERSION, manifest.wire_protocol_version);

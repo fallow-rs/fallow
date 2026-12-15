@@ -235,20 +235,17 @@ fn merge_survivor_issues(mut issues: Vec<CiIssue>, survivors: Vec<CiIssue>) -> V
 /// Record telemetry for body-size or comment-count truncation of the review.
 fn note_review_truncation(truncation: ReviewEnvelopeTruncation) {
     if truncation.body {
-        crate::telemetry::note_report_truncation(
-            true,
-            crate::telemetry::TruncationReason::SizeLimit,
-        );
+        crate::run_facts::observe(|facts| {
+            facts.note_report_truncation(true, crate::telemetry::TruncationReason::SizeLimit);
+        });
     } else if truncation.comment_limit {
-        crate::telemetry::note_report_truncation(
-            true,
-            crate::telemetry::TruncationReason::CommentLimit,
-        );
+        crate::run_facts::observe(|facts| {
+            facts.note_report_truncation(true, crate::telemetry::TruncationReason::CommentLimit);
+        });
     } else {
-        crate::telemetry::note_report_truncation(
-            false,
-            crate::telemetry::TruncationReason::Unknown,
-        );
+        crate::run_facts::observe(|facts| {
+            facts.note_report_truncation(false, crate::telemetry::TruncationReason::Unknown);
+        });
     }
 }
 

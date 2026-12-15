@@ -18,7 +18,9 @@ doctest = false
 [dependencies]
 fallow-config = { workspace = true }
 # fallow-ignore-next-line only-engine-depends-on-core -- fallow-engine is the one backend adapter of fallow-core
-fallow-core = { workspace = true }
+fallow-core = { workspace = true, optional = true }
+ed25519-dalek = { version = "3", default-features = false, features = ["alloc"], optional = true }
+ml-dsa = { workspace = true, optional = true }
 fallow-extract = { workspace = true }
 fallow-graph = { workspace = true }
 fallow-io = { workspace = true }
@@ -64,17 +66,25 @@ rustix = { workspace = true }
 windows-sys = { workspace = true }
 
 [features]
-default = ["remote-extends", "coverage", "mutation"]
-mutation = ["dep:fallow-mutation"]
+analysis = ["dep:fallow-core"]
+release-signatures = ["dep:ed25519-dalek", "dep:ml-dsa"]
+default = ["analysis", "remote-extends", "coverage", "mutation"]
+mutation = ["analysis", "dep:fallow-mutation"]
 coverage = ["dep:oxc_coverage_instrument", "dep:srcmap-sourcemap"]
 remote-extends = ["dep:ureq", "dep:rustls"]
 codspeed = []
 # Test constructors of the resolved run for the tests of this crate and of
 # other crates. Release builds leave it off.
-testing = ["fallow-config/testing"]
+testing = ["analysis", "fallow-config/testing"]
 schema = ["fallow-output/schema", "fallow-types/schema"]
 
+[build-dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+
 [dev-dependencies]
+ed25519-dalek = { version = "3", default-features = false, features = ["alloc"] }
+ml-dsa = { workspace = true }
 # The integration tests build their Git fixtures with `git_fixture`, which
 # only the `testing` feature exports. The entry has no version, so
 # `cargo publish` drops it from the published manifest.

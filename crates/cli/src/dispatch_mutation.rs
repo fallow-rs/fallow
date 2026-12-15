@@ -180,8 +180,13 @@ mod tests {
         crate::run_inputs::command_run_inputs(cli, env).expect("the command loads a config")
     }
 
-    fn context<'a>(cli: &'a Cli, inputs: &'a RunInputs) -> DispatchContext<'a> {
+    fn context<'a>(
+        run: &'a crate::run_facts::TelemetryRun,
+        cli: &'a Cli,
+        inputs: &'a RunInputs,
+    ) -> DispatchContext<'a> {
         DispatchContext {
+            run,
             cli,
             root: Path::new("/repo"),
             output: fallow_config::OutputFormat::Json,
@@ -209,7 +214,8 @@ mod tests {
         let Some(Command::Mutation { subcommand, args }) = cli.command.take() else {
             unreachable!("the argv names the mutation command");
         };
-        let dispatch = context(&cli, &run_inputs);
+        let run = crate::run_facts::test_run(&cli);
+        let dispatch = context(&run, &cli, &run_inputs);
         let input = mutation_input(
             &dispatch,
             fallow_config::MutationConfig::default(),
@@ -224,7 +230,8 @@ mod tests {
         let mut cli = Cli::try_parse_from(["fallow", "similar-code"]).expect("argv parses");
         let run_inputs = inputs(&cli);
         let command = cli.command.take().expect("the argv names a command");
-        let dispatch = context(&cli, &run_inputs);
+        let run = crate::run_facts::test_run(&cli);
+        let dispatch = context(&run, &cli, &run_inputs);
         assert_cli_host(similar_code_input(&dispatch, command, None).host);
     }
 }

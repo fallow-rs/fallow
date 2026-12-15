@@ -505,7 +505,7 @@ test("type-aware manifest keeps every runtime and package surface in parity", ()
   const workspaceVersion = cargo.match(/^\[workspace\.package\]\nversion = "([^"]+)"/mu)?.[1];
   assert.ok(workspaceVersion, "Cargo.toml must declare workspace.package.version");
 
-  const manifest = readJson("crates/api/type-aware-protocol.json");
+  const manifest = readJson("crates/engine/type-aware-protocol.json");
   const sidecarPackage = readJson("tools/type-aware-sidecar/package.json");
   const sidecarLock = readJson("tools/type-aware-sidecar/package-lock.json");
   const generated = readFileSync("tools/type-aware-sidecar/src/generated-protocol.mjs", "utf8");
@@ -582,7 +582,7 @@ test("type-aware manifest keeps every runtime and package surface in parity", ()
   assert.deepEqual(sidecarLock.packages[""].bin, sidecarPackage.bin);
   assert.ok(sidecarPackage.files.includes("fallow-type-aware.mjs"));
   assert.ok(sidecarPackage.files.includes("src"));
-  assert.match(generated, /Generated from crates\/api\/type-aware-protocol\.json/u);
+  assert.match(generated, /Generated from crates\/engine\/type-aware-protocol\.json/u);
   assert.match(vscodePackager, /cpSync\(join\(sourceRoot, "src"\)/u);
   for (const packageName of bundledBackends) {
     assert.match(vscodeTargets, new RegExp(packageName.replace("/", "\\/"), "u"));

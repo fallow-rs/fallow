@@ -176,6 +176,7 @@ The workspace follows the ownership boundaries in
 | `crates/output/` | Shared output contracts, action builders, summaries, SARIF builders, and reusable formatter pieces. |
 | `crates/api/` | Workspace Rust facade and programmatic workflow adapters. Its crate API is not an external semver contract. |
 | `crates/viz/` | HTML, DOT and Mermaid renderer, browser assets and the Wire v1 extension. |
+| `crates/connect/` | Network commands, cloud clients, telemetry delivery, and the signed interactive extension. |
 | `crates/cli/` | CLI protocol adapter, command dispatch, terminal interaction, and protocol-specific serialization. |
 | `crates/lsp/` | LSP adapter for diagnostics, code actions, hover, and code lens. |
 | `crates/mcp/` | MCP adapter exposing fallow as typed tools for AI agents. |

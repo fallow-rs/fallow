@@ -7,7 +7,6 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use clap::CommandFactory;
-#[cfg(not(feature = "coverage"))]
 use fallow_output::OutputFormat;
 use fallow_output::ProgrammaticError;
 use fallow_output::host::HostContext;
@@ -30,14 +29,129 @@ pub struct ExtensionCommand {
 }
 
 /// Interactive commands only. Mutation and viz have typed arguments and use Wire v1.
-pub const EXTENSION_COMMANDS: &[ExtensionCommand] = &[];
+pub const EXTENSION_COMMANDS: &[ExtensionCommand] = &[
+    connect(
+        "ci",
+        "Post and reconcile PR or MR comments, reviews, and check runs",
+    ),
+    connect(
+        "cloud",
+        "Log in to Fallow Cloud and store a read-only API key",
+    ),
+    connect("feedback", "Report a Fallow problem as a GitHub issue"),
+    connect("telemetry", "Manage opt-in product telemetry"),
+];
+
+const fn connect(name: &'static str, about: &'static str) -> ExtensionCommand {
+    ExtensionCommand {
+        name,
+        about,
+        extension: "fallow-connect",
+        install_hint: "Install a signed fallow-connect beside fallow, or rebuild fallow-cli with --features connect.",
+    }
+}
+
+#[cfg(feature = "coverage")]
+pub use fallow_connect::{cloud, http, license};
+
+#[cfg(feature = "connect")]
+pub use fallow_connect::{ConnectCommand, InstallCommand, wait_for_background_tls};
+
+#[cfg(feature = "connect")]
+pub fn after_run(facts: &fallow_output::host::RunFacts, host: &HostContext) -> bool {
+    fallow_connect::after_run(facts, host)
+}
+
+pub fn before_run() {
+    #[cfg(feature = "connect")]
+    fallow_connect::before_run();
+}
+
+#[cfg(not(feature = "connect"))]
+#[derive(clap::Subcommand)]
+pub enum ConnectCommand {}
+#[cfg(not(feature = "connect"))]
+#[derive(Clone, clap::Subcommand)]
+pub enum InstallCommand {}
+
+#[cfg(not(feature = "connect"))]
+pub fn after_run(_: &fallow_output::host::RunFacts, _: &HostContext) -> bool {
+    false
+}
+#[cfg(not(feature = "connect"))]
+pub fn wait_for_background_tls(code: ExitCode) -> ExitCode {
+    code
+}
+
+pub const LINKED: bool = cfg!(feature = "connect");
+
+pub fn command_name(command: Option<&crate::Command>) -> Option<&str> {
+    match command {
+        Some(crate::Command::Extension(args)) => args.first()?.to_str(),
+        #[cfg(feature = "connect")]
+        Some(crate::Command::Connect(command)) => Some(match command {
+            ConnectCommand::Ci { .. } => "ci",
+            ConnectCommand::Telemetry { .. } => "telemetry",
+            ConnectCommand::Feedback(_) => "feedback",
+            ConnectCommand::Cloud { .. } => "cloud",
+        }),
+        _ => None,
+    }
+}
+
+pub fn before_analysis(cli: &mut Cli, fmt: &crate::FormatConfig) -> Option<ExitCode> {
+    if !LINKED && cli.allow_remote_extends {
+        return Some(missing_network(fmt.output));
+    }
+    if !matches!(
+        command_name(cli.command.as_ref()),
+        Some("telemetry" | "feedback")
+    ) {
+        return None;
+    }
+    let host = host_context(cli, fmt);
+    match cli.command.take()? {
+        #[cfg(feature = "connect")]
+        crate::Command::Connect(command) => Some(command.run(&host)),
+        crate::Command::Extension(args) => Some(dispatch_raw(args, &host)),
+        _ => None,
+    }
+}
+
+pub fn dispatch_connect(
+    command: ConnectCommand,
+    dispatch: &crate::DispatchContext<'_>,
+) -> ExitCode {
+    #[cfg(feature = "connect")]
+    return command.run(&dispatch.run.host);
+    #[cfg(not(feature = "connect"))]
+    {
+        let _ = dispatch;
+        match command {}
+    }
+}
+
+pub fn dispatch_install(
+    command: &InstallCommand,
+    dispatch: &crate::DispatchContext<'_>,
+) -> ExitCode {
+    #[cfg(feature = "connect")]
+    return command.run(&dispatch.run.host);
+    #[cfg(not(feature = "connect"))]
+    {
+        let _ = dispatch;
+        match *command {}
+    }
+}
 
 pub fn reference_command() -> clap::Command {
-    Cli::command().subcommands(
-        EXTENSION_COMMANDS
-            .iter()
-            .map(|row| clap::Command::new(row.name).about(row.about)),
-    )
+    let mut root = Cli::command();
+    for row in EXTENSION_COMMANDS {
+        if root.find_subcommand(row.name).is_none() {
+            root = root.subcommand(clap::Command::new(row.name).about(row.about));
+        }
+    }
+    root
 }
 
 pub fn long_help() -> String {
@@ -99,11 +213,10 @@ pub fn missing_coverage(output: OutputFormat) -> ExitCode {
     )
 }
 
-#[cfg(not(feature = "network"))]
-pub fn missing_network(output: OutputFormat) -> ExitCode {
+fn missing_network(output: OutputFormat) -> ExitCode {
     error::emit_error_with_hint(
         "This build does not support network operations.",
-        "Rebuild `fallow-cli` with `--features network`.",
+        "Rebuild `fallow-cli` with `--features connect`.",
         exit_codes::INVALID_INPUT,
         output,
     )
@@ -139,68 +252,128 @@ pub fn unknown(name: &str) -> clap::Error {
     error
 }
 
-#[expect(
-    clippy::needless_pass_by_value,
-    reason = "dispatch takes ownership of the arguments and host context for one invocation"
-)]
-pub fn run(name: &str, args: Vec<OsString>, host: HostContext) -> ExitCode {
-    let Some(row) = EXTENSION_COMMANDS.iter().find(|row| row.name == name) else {
+fn connect_environment() -> ExtensionEnv {
+    // Includes platform directories, the proxy and terminal settings of the
+    // HTTP and clap clients, and the provider credentials used by Connect.
+    ExtensionEnv::from_host(
+        &[
+            "HOME",
+            "USERPROFILE",
+            "APPDATA",
+            "LOCALAPPDATA",
+            "XDG_CONFIG_HOME",
+            "XDG_STATE_HOME",
+            "XDG_DATA_HOME",
+            "PATH",
+            "TMPDIR",
+            "TEMP",
+            "TMP",
+            "CI",
+            "DO_NOT_TRACK",
+            "DBUS_SESSION_BUS_ADDRESS",
+            "HOSTNAME",
+            "COMPUTERNAME",
+            "VERCEL",
+            "VERCEL_DEPLOYMENT_ID",
+            "VSCODE_PID",
+            "TERM_PROGRAM",
+            "GH_TOKEN",
+            "GH_REPO",
+            "PR_HEAD_SHA",
+            "NO_PROXY",
+            "HTTP_PROXY",
+            "HTTPS_PROXY",
+            "ALL_PROXY",
+            "no_proxy",
+            "http_proxy",
+            "https_proxy",
+            "all_proxy",
+            "SSL_CERT_FILE",
+            "SSL_CERT_DIR",
+            "TERM",
+            "NO_COLOR",
+            "CLICOLOR",
+            "CLICOLOR_FORCE",
+        ],
+        &["FALLOW_", "GITHUB_", "GITLAB_", "CI_", "RUNNER_"],
+    )
+}
+
+pub fn run(name: &str, args: Vec<OsString>, host: &HostContext) -> ExitCode {
+    let install = connect("type-aware", "Manage type-aware installs");
+    let Some(row) = EXTENSION_COMMANDS
+        .iter()
+        .chain([&install])
+        .find(|row| row.name == name)
+    else {
         let err = failure(unknown(name)).with_code("FALLOW_INVALID_CLI_ARGUMENTS");
         return error::emit_programmatic_error(&err, host.output, host.json_style);
     };
     let mut argv = vec![OsString::from(row.name)];
     argv.extend(args);
-    let result = find(row.extension, name).and_then(|extension| {
-        let mut command = extension
-            .interactive_command_with_env(&argv, &ExtensionEnv::default())
-            .map_err(failure)?;
-        command.env(
-            "FALLOW_HOST_CONTEXT",
-            serde_json::to_string(&host).map_err(failure)?,
-        );
-        let status = fallow_process::status(&mut command).map_err(failure)?;
-        let code = status
-            .code()
-            .and_then(|code| u8::try_from(code).ok())
-            .ok_or_else(|| failure(format!("{} exited without a valid status", row.extension)))?;
-        Ok(ExitCode::from(code))
-    });
-    result.unwrap_or_else(|err| {
-        error::emit_programmatic_error(
-            &err.with_help(row.install_hint),
-            host.output,
-            host.json_style,
-        )
-    })
+    let result = find(row.extension, name)
+        .map_err(|err| err.with_help(row.install_hint))
+        .and_then(|extension| {
+            let mut command = extension
+                .interactive_command_with_env(&argv, &connect_environment())
+                .map_err(failure)?;
+            command.env(
+                "FALLOW_HOST_CONTEXT",
+                serde_json::to_string(host).map_err(failure)?,
+            );
+            // The host defers opening extension output until verification succeeds.
+            if let Some(path) = &host.output_file
+                && !argv.iter().any(|arg| arg == "--help" || arg == "-h")
+            {
+                use fallow_engine::write_guard::{WriteTarget, create_file};
+                command.stdout(create_file(path, WriteTarget::Path).map_err(failure)?);
+            }
+            let status = fallow_process::status(&mut command).map_err(failure)?;
+            exit_status(row.extension, status)
+        });
+    result.unwrap_or_else(|err| error::emit_programmatic_error(&err, host.output, host.json_style))
+}
+
+fn exit_status(
+    extension: &str,
+    status: std::process::ExitStatus,
+) -> Result<ExitCode, ExtensionError> {
+    status
+        .code()
+        .and_then(|code| u8::try_from(code).ok())
+        .map(ExitCode::from)
+        .ok_or_else(|| failure(format!("{extension} ended with {status}")))
 }
 
 pub fn dispatch(argv: Vec<OsString>, dispatch: &crate::DispatchContext<'_>) -> ExitCode {
+    dispatch_raw(argv, &dispatch.run.host)
+}
+
+fn dispatch_raw(argv: Vec<OsString>, host: &HostContext) -> ExitCode {
     let mut args = argv.into_iter();
     let Some(name) = args.next().and_then(|name| name.into_string().ok()) else {
-        return error::emit_input_error("Expected an extension command name", dispatch.output);
+        return error::emit_input_error("Expected an extension command name", host.output);
     };
-    let cli = dispatch.cli;
-    let core_path = match std::env::current_exe() {
-        Ok(path) => path,
-        Err(err) => return error::emit_input_error(&err.to_string(), dispatch.output),
-    };
-    let host = HostContext {
+    run(&name, args.collect(), host)
+}
+
+pub fn host_context(cli: &Cli, fmt: &crate::FormatConfig) -> HostContext {
+    HostContext {
         protocol: PROTOCOL_VERSION,
         core_version: env!("CARGO_PKG_VERSION").to_owned(),
-        core_path,
-        root: dispatch.root.to_owned(),
+        core_path: std::env::current_exe().unwrap_or_default(),
+        root: std::env::current_dir().unwrap_or_default(),
         config_path: cli.config.clone(),
-        output: dispatch.output,
-        json_style: dispatch.json_style,
-        quiet: dispatch.quiet,
+        output: fmt.output,
+        json_style: fmt.json_style,
+        quiet: fmt.quiet,
         no_cache: cli.no_cache,
-        threads: dispatch.threads,
+        threads: cli.threads.unwrap_or(1),
         explain: cli.explain,
         changed_since: cli.changed_since.clone(),
         allow_remote_extends: cli.allow_remote_extends,
         output_file: cli.output_file.clone(),
-    };
-    run(&name, args.collect(), host)
+    }
 }
 
 /// Send one JSON request to a signed provider for its reserved capability.
@@ -272,6 +445,16 @@ mod tests {
     use ed25519_dalek::{Signer as _, SigningKey};
     use fallow_process::extension::ExtensionManifest;
     use std::fs;
+
+    #[cfg(unix)]
+    #[test]
+    fn signal_exit_reports_the_child_status_without_an_install_hint() {
+        use std::os::unix::process::ExitStatusExt as _;
+        let status = std::process::ExitStatus::from_raw(15);
+        let err = exit_status("fallow-connect", status).expect_err("signal");
+        assert!(err.message.contains(&status.to_string()));
+        assert!(err.help.is_none());
+    }
 
     #[test]
     fn only_a_signed_sibling_can_claim_mutation() -> Result<(), Box<dyn std::error::Error>> {

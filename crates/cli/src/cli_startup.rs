@@ -8,8 +8,8 @@ use fallow_types::ANALYSIS_DIAGNOSTIC_LOG_TARGET;
 use tracing_subscriber::filter::{LevelFilter, Targets};
 
 use crate::cli_format::{Format, FormatConfig, format_from_env, parse_format_arg, resolve_format};
-use crate::cli_telemetry::{TelemetryRun, record_run_epilogue};
 use crate::exit_codes::{ErrorExitCode, INVALID_INPUT};
+use crate::run_facts::{TelemetryRun, record_run_epilogue};
 use crate::{
     Cli, Command, emit_known_failure, emit_known_failure_with_style, rayon_pool, regression,
     report, security_help_target, similar_code_help_target, telemetry,
@@ -260,7 +260,9 @@ fn resolve_validated_root(
         validate::validate_current_dir_root(&raw_root)
     };
     validated.map_err(|e| {
-        telemetry::note_failure_reason(telemetry::FailureReason::Config);
+        crate::run_facts::observe(|facts| {
+            facts.note_failure_reason(telemetry::FailureReason::Config);
+        });
         crate::error::emit_programmatic_error(
             &fallow_api::ProgrammaticError::new(e, 2)
                 .with_code("FALLOW_INVALID_ROOT")
@@ -319,6 +321,10 @@ fn first_subcommand_token<I>(args: I) -> Option<String>
 where
     I: IntoIterator<Item = String>,
 {
+    command_token(args).map(|(name, _)| name)
+}
+
+fn command_token(args: impl IntoIterator<Item = String>) -> Option<(String, bool)> {
     let mut skip_next = false;
     let mut args = args.into_iter().skip(1);
     while let Some(arg) = args.next() {
@@ -334,9 +340,9 @@ where
             continue;
         }
         return if arg == "help" {
-            args.next()
+            args.next().map(|name| (name, true))
         } else {
-            Some(arg)
+            Some((arg, false))
         };
     }
     None
@@ -478,6 +484,53 @@ fn parse_command_line() -> Result<ParsedCommandLine, clap::Error> {
     )
 }
 
+/// Keep the same global options on either side of an interactive command.
+/// The extension owns help, local flags and everything after `--`.
+fn split_host_flags(
+    root: &clap::Command,
+    host: &mut Vec<std::ffi::OsString>,
+    args: Vec<std::ffi::OsString>,
+) -> Vec<std::ffi::OsString> {
+    let globals: Vec<_> = root
+        .get_arguments()
+        .filter(|arg| arg.is_global_set())
+        .flat_map(option_spellings)
+        .collect();
+    let feedback = args.first().is_some_and(|arg| arg == "feedback");
+    let mut forwarded = Vec::new();
+    let mut args = args.into_iter();
+    while let Some(arg) = args.next() {
+        if arg == "--" {
+            forwarded.push(arg);
+            forwarded.extend(args);
+            break;
+        }
+        let flag = arg.to_string_lossy();
+        // A report can quote an entire command, including a host option.
+        if feedback
+            && matches!(
+                flag.as_ref(),
+                "--task" | "--command" | "--expected" | "--actual" | "--agent"
+            )
+        {
+            forwarded.push(arg);
+            forwarded.extend(args.next());
+            continue;
+        }
+        let name = flag.split('=').next().unwrap_or_default();
+        if globals.iter().any(|global| global == name) {
+            let takes_value = global_flag_consumes_next(&flag);
+            host.push(arg);
+            if takes_value {
+                host.extend(args.next());
+            }
+        } else {
+            forwarded.push(arg);
+        }
+    }
+    forwarded
+}
+
 fn parse_host_args(
     mut argv: Vec<std::ffi::OsString>,
     extensions: &[crate::ext_dispatch::ExtensionCommand],
@@ -485,7 +538,7 @@ fn parse_host_args(
     use clap::{CommandFactory, FromArgMatches};
     let root = Cli::command();
     let mut tokens = argv.iter().map(|arg| arg.to_string_lossy().into_owned());
-    let first = first_subcommand_token(&mut tokens);
+    let (first, help) = command_token(&mut tokens).unzip();
     if let Some(name) = &first
         && let Some(replacement) = removed_command(name)
     {
@@ -496,12 +549,28 @@ fn parse_host_args(
     }
     // The optional PATH positional takes priority over clap's external
     // fallback. Split only at a registered command, before parsing its flags.
-    let extension = if first
-        .as_ref()
-        .is_some_and(|name| extensions.iter().any(|row| row.name == name))
-    {
-        let start = argv.len() - tokens.len() - 1;
-        Some(argv.split_off(start))
+    let start = argv.len() - tokens.len() - usize::from(first.is_some());
+    let external = first.as_deref().is_some_and(|name| {
+        (extensions.iter().any(|row| row.name == name) && root.find_subcommand(name).is_none())
+            || (!crate::ext_dispatch::LINKED
+                && name == "type-aware"
+                && matches!(
+                    first_subcommand_token(
+                        argv[start..]
+                            .iter()
+                            .map(|arg| arg.to_string_lossy().into_owned())
+                    )
+                    .as_deref(),
+                    Some("setup" | "cleanup")
+                ))
+    });
+    let extension = if external {
+        let mut args = argv.split_off(start);
+        if help == Some(true) {
+            argv.pop();
+            args.push("--help".into());
+        }
+        Some(split_host_flags(&root, &mut argv, args))
     } else {
         None
     };
@@ -587,8 +656,12 @@ pub fn parse_cli_args() -> Result<(Cli, FormatConfig, Option<String>), ExitCode>
     }
 
     let fmt = resolve_format(&cli);
-    let rejected_option =
-        crate::global_option_support::rejected_option(&root, &matches, fmt.output);
+    let rejected_option = crate::global_option_support::rejected_option(
+        &root,
+        &matches,
+        fmt.output,
+        crate::ext_dispatch::command_name(cli.command.as_ref()),
+    );
     Ok((cli, fmt, rejected_option))
 }
 
@@ -597,20 +670,15 @@ pub fn parse_cli_args() -> Result<(Cli, FormatConfig, Option<String>), ExitCode>
 /// `doctor` and the Impact statusline) record no run, as for their other
 /// errors.
 pub fn reject_global_option(cli: &Cli, fmt: &FormatConfig, message: &str) -> ExitCode {
-    let records_no_run = crate::is_impact_statusline(cli)
-        || matches!(
-            cli.command,
-            Some(
-                Command::Schema(_)
-                    | Command::Telemetry { .. }
-                    | Command::Feedback(_)
-                    | Command::Doctor
-            )
-        );
+    let records_no_run = matches!(
+        crate::ext_dispatch::command_name(cli.command.as_ref()),
+        Some("telemetry" | "feedback")
+    ) || crate::is_impact_statusline(cli)
+        || matches!(cli.command, Some(Command::Schema(_) | Command::Doctor));
     if records_no_run {
         return crate::error::emit_input_error_with_style(message, fmt.output, fmt.json_style);
     }
-    let telemetry_run = crate::cli_telemetry::start_telemetry_run(cli, fmt);
+    let telemetry_run = crate::run_facts::start_telemetry_run(cli, fmt);
     let code = emit_known_failure_with_style(
         message,
         INVALID_INPUT,
@@ -619,7 +687,7 @@ pub fn reject_global_option(cli: &Cli, fmt: &FormatConfig, message: &str) -> Exi
         telemetry::FailureReason::Validation,
     );
     record_run_epilogue(
-        telemetry_run,
+        &telemetry_run,
         code,
         Some(telemetry::FailureReason::Validation),
         cli.parent_run.as_deref(),
@@ -636,7 +704,7 @@ pub fn run_pre_dispatch_checks(
     output: fallow_config::OutputFormat,
     json_style: crate::json_style::JsonStyle,
     quiet: bool,
-    telemetry_run: TelemetryRun,
+    telemetry_run: &TelemetryRun,
 ) -> Result<regression::Tolerance, ExitCode> {
     let fail = |code: ExitCode, reason: telemetry::FailureReason| {
         record_run_epilogue(
@@ -1167,6 +1235,16 @@ mod tests {
             panic!("expected an extension")
         };
         assert_eq!(raw, &args[3..]);
+        let args = ["fallow", "--root", "help", "example", "--format=json", "-q"];
+        let parsed = parse_host_args(args.map(Into::into).to_vec(), &commands).unwrap();
+        assert_eq!(parsed.cli.root.as_deref(), Some(Path::new("help")));
+        assert!(parsed.cli.quiet);
+        assert!(matches!(parsed.cli.command, Some(Command::Extension(raw)) if raw == ["example"]));
+        let args = ["fallow", "help", "example", "status"];
+        let parsed = parse_host_args(args.map(Into::into).to_vec(), &commands).unwrap();
+        assert!(
+            matches!(parsed.cli.command, Some(Command::Extension(raw)) if raw == ["example", "status", "--help"])
+        );
         let paths = ["fallow", "--", "path", "example"];
         assert!(parse_host_args(paths.map(Into::into).to_vec(), &commands).is_err());
     }

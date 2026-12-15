@@ -12,6 +12,16 @@ use fallow_io::read_guard::{
     read_to_string_inside,
 };
 
+/// Fallow state shared across projects.
+#[cfg(not(test))]
+pub fn config_dir() -> Option<std::path::PathBuf> {
+    Some(
+        fallow_process::HostPaths::from_env()
+            .platform_config_base()?
+            .join("fallow"),
+    )
+}
+
 /// Read `path` as text. A missing file is `Ok(None)`. Each other read
 /// error, which includes invalid UTF-8, is `Err`. A file that is not a
 /// regular file, or that has more than

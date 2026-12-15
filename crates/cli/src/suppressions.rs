@@ -114,7 +114,7 @@ pub fn run_suppressions(opts: &SuppressionsOptions<'_>) -> ExitCode {
             Err(code) => return code,
         };
     crate::requests::measure_changed_since_scope(session.files());
-    crate::telemetry::note_result_count(active.len());
+    crate::run_facts::observe(|facts| facts.note_result_count(active.len()));
 
     let output = build_suppression_inventory_output(SuppressionInventoryOutputInput {
         active: &active,

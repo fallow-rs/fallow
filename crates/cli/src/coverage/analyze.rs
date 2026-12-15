@@ -356,20 +356,14 @@ fn git_origin_project_id(root: &Path) -> Option<String> {
 }
 
 pub(super) fn emit_cloud_error(err: &CloudError, output: OutputFormat) -> ExitCode {
-    match err {
-        CloudError::Auth(_) | CloudError::TierRequired(_) => {
-            crate::telemetry::note_failure_reason(crate::telemetry::FailureReason::Auth);
-        }
-        CloudError::Network(_) | CloudError::Server(_) => {
-            crate::telemetry::note_failure_reason(crate::telemetry::FailureReason::Network);
-        }
-        CloudError::Validation(_) => {
-            crate::telemetry::note_failure_reason(crate::telemetry::FailureReason::Validation);
-        }
-        CloudError::NotFound(_) => {
-            crate::telemetry::note_failure_reason(crate::telemetry::FailureReason::Config);
-        }
-    }
+    use crate::telemetry::FailureReason;
+    let reason = match err {
+        CloudError::Auth(_) | CloudError::TierRequired(_) => FailureReason::Auth,
+        CloudError::Network(_) | CloudError::Server(_) => FailureReason::Network,
+        CloudError::Validation(_) => FailureReason::Validation,
+        CloudError::NotFound(_) => FailureReason::Config,
+    };
+    crate::run_facts::observe(|facts| facts.note_failure_reason(reason));
     emit_error(err.message(), err.exit_code(), output)
 }
 

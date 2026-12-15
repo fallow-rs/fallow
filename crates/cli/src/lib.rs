@@ -16,10 +16,6 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 mod analysis_progress;
-#[cfg(feature = "network")]
-mod api;
-#[cfg(feature = "coverage")]
-mod api_retry;
 #[cfg(test)]
 mod architecture_boundaries;
 mod audit;
@@ -32,8 +28,8 @@ mod base_worktree;
 mod baselines;
 #[cfg(test)]
 mod exit_code_tests;
-#[cfg(feature = "network")]
-mod retry_policy;
+#[cfg(test)]
+mod http_contract_tests;
 /// Re-exported for integration tests so they hash reusable-cache roots through
 /// the exact production path (`dunce` canonicalization + platform path-identity
 /// bytes) rather than an approximation that diverges on Windows.
@@ -45,10 +41,6 @@ mod baseline_gate;
 mod baseline_growth;
 mod cache_notice;
 mod check;
-#[cfg(feature = "network")]
-mod ci;
-mod ci_input_file;
-mod ci_plan;
 mod ci_template;
 mod claude_code_hint;
 mod cli_agent;
@@ -72,11 +64,6 @@ mod doctor;
 mod dupes;
 pub mod explain;
 mod ext_dispatch;
-#[cfg(feature = "network")]
-mod feedback;
-#[cfg(not(feature = "network"))]
-#[path = "feedback/args.rs"]
-mod feedback;
 mod fix;
 mod flags;
 mod flags_retirement_formats;
@@ -89,7 +76,7 @@ mod init;
 mod inspect;
 mod json_file;
 #[cfg(feature = "coverage")]
-mod license;
+use ext_dispatch::license;
 mod list;
 mod log_writer;
 mod migrate;
@@ -137,16 +124,14 @@ mod similar_code_help;
 mod state_file;
 mod suppressions;
 mod task_matrix;
-mod telemetry;
+use fallow_output::host::run_facts as telemetry;
 mod trace_chain;
 mod trace_dependency;
 mod trace_error;
 mod trace_path;
 mod type_aware_degrade;
-#[cfg(feature = "network")]
-mod update_check;
 use fallow_engine::vital_signs;
-mod cli_telemetry;
+mod run_facts;
 #[cfg(feature = "viz")]
 mod viz;
 #[cfg(not(feature = "viz"))]
@@ -162,13 +147,13 @@ use cli_format::FormatConfig;
 use cli_format::parse_format_arg;
 use cli_impact::ImpactCli;
 use cli_startup::{parse_cli_args, run_pre_dispatch_checks, setup_tracing, validate_inputs};
-#[cfg(test)]
-use cli_telemetry::{TelemetryRun, fallback_failure_reason_for, telemetry_workflow_for_command};
-use cli_telemetry::{record_run_epilogue, start_telemetry_run};
 use dispatch::{ResolvedHealthCoverageInputs, dispatch_subcommand};
 use error::{emit_error, emit_input_error};
 pub(crate) use fallow_output::exit_code as exit_codes;
 pub(crate) use fallow_output::host::{error_emit as error, json_style};
+#[cfg(test)]
+use run_facts::{fallback_failure_reason_for, telemetry_workflow_for_command};
+use run_facts::{record_run_epilogue, start_telemetry_run};
 pub(crate) use runtime_support::build_ownership_resolver;
 pub(crate) use runtime_support::{AnalysisKind, GroupBy};
 #[cfg(test)]
@@ -213,7 +198,7 @@ fn emit_known_failure(
     output: fallow_config::OutputFormat,
     reason: telemetry::FailureReason,
 ) -> ExitCode {
-    telemetry::note_failure_reason(reason);
+    crate::run_facts::observe(|facts| facts.note_failure_reason(reason));
     emit_error(message, exit_code, output)
 }
 
@@ -224,11 +209,12 @@ fn emit_known_failure_with_style(
     json_style: json_style::JsonStyle,
     reason: telemetry::FailureReason,
 ) -> ExitCode {
-    telemetry::note_failure_reason(reason);
+    crate::run_facts::observe(|facts| facts.note_failure_reason(reason));
     error::emit_error_with_style(message, exit_code, output, json_style)
 }
 
 struct DispatchContext<'a> {
+    run: &'a run_facts::TelemetryRun,
     cli: &'a Cli,
     root: &'a std::path::Path,
     output: fallow_config::OutputFormat,
@@ -418,7 +404,7 @@ fn finalize_report_file(
 /// A stdout write error other than a closed pipe changes the exit code to 2,
 /// so that a cut-off report never looks like a successful run.
 pub fn run() -> ExitCode {
-    signal::after_pending_exit(signal::wait_for_background_tls(
+    signal::after_pending_exit(ext_dispatch::wait_for_background_tls(
         report::sink::finish_stdout(run_command()),
     ))
 }
@@ -447,18 +433,8 @@ fn dispatch_before_analysis(
         return Some(code);
     }
 
-    if let Some(code) =
-        cli_telemetry::run_telemetry_command_if_requested(cli, fmt.output, fmt.json_style)
-    {
+    if let Some(code) = ext_dispatch::before_analysis(cli, fmt) {
         return Some(code);
-    }
-    #[cfg(not(feature = "network"))]
-    if cli.allow_remote_extends || matches!(cli.command, Some(Command::Feedback(_))) {
-        return Some(ext_dispatch::missing_network(fmt.output));
-    }
-    #[cfg(feature = "network")]
-    if let Some(Command::Feedback(args)) = &cli.command {
-        return Some(feedback::run(args, fmt.output, fmt.json_style));
     }
     run_doctor_command_if_requested(cli, fmt)
 }
@@ -491,15 +467,24 @@ fn run_command() -> ExitCode {
         };
         return cli_impact::render_impact_statusline(&root);
     }
-    let telemetry_run = start_telemetry_run(&cli, &fmt);
+    let mut telemetry_run = start_telemetry_run(&cli, &fmt);
 
-    let (root, threads) = match validate_inputs(&cli, fmt.output, fmt.json_style) {
-        Ok(v) => v,
-        Err(code) => {
-            return record_run_epilogue(telemetry_run, code, None, cli.parent_run.as_deref(), None);
-        }
-    };
+    let (root, threads) =
+        match telemetry_run.collect(|| validate_inputs(&cli, fmt.output, fmt.json_style)) {
+            Ok(v) => v,
+            Err(code) => {
+                return record_run_epilogue(
+                    &telemetry_run,
+                    code,
+                    None,
+                    cli.parent_run.as_deref(),
+                    None,
+                );
+            }
+        };
 
+    telemetry_run.host.root.clone_from(&root);
+    telemetry_run.host.threads = threads;
     let FormatConfig {
         output,
         payload_is_json: _,
@@ -508,11 +493,12 @@ fn run_command() -> ExitCode {
         json_style,
     } = fmt;
 
-    let tolerance =
-        match run_pre_dispatch_checks(&cli, &root, output, json_style, quiet, telemetry_run) {
-            Ok(tolerance) => tolerance,
-            Err(code) => return code,
-        };
+    let tolerance = match telemetry_run
+        .collect(|| run_pre_dispatch_checks(&cli, &root, output, json_style, quiet, &telemetry_run))
+    {
+        Ok(tolerance) => tolerance,
+        Err(code) => return code,
+    };
 
     let env = fallow_config::EnvSnapshot::capture();
     if let Some(note) = write_scope::default_cache_dir_note(&cli, &root, &env) {
@@ -534,6 +520,7 @@ fn run_command() -> ExitCode {
     let command = cli.command.take();
     process_clock::record_startup();
     let dispatch = DispatchContext {
+        run: &telemetry_run,
         cli: &cli,
         root: &root,
         output,
@@ -546,12 +533,15 @@ fn run_command() -> ExitCode {
         save_to_config,
         run_inputs: run_inputs.as_ref(),
     };
-    let exit_code = match dispatch_and_finalize(&dispatch, command) {
+    let exit_code = match dispatch
+        .run
+        .collect(|| dispatch_and_finalize(&dispatch, command))
+    {
         Ok(code) => code,
         Err(code) => return code,
     };
     record_run_epilogue(
-        telemetry_run,
+        &telemetry_run,
         exit_code,
         None,
         cli.parent_run.as_deref(),
@@ -1124,7 +1114,7 @@ mod tests {
     use clap::Parser;
 
     use super::*;
-    use crate::cli_args::TOP_LEVEL_AFTER_LONG_HELP;
+
     use crate::dispatch::type_aware_status_output;
     use crate::{cli_format::Format, exit_codes::exit_gate_failed};
 
@@ -1156,6 +1146,7 @@ mod tests {
         let inputs = run_inputs::command_run_inputs(&cli, fallow_config::EnvSnapshot::none());
         let command = cli.command.take().expect("viz command");
         let dispatch = DispatchContext {
+            run: &run_facts::test_run(&cli),
             cli: &cli,
             root: Path::new("."),
             output: fallow_config::OutputFormat::Human,
@@ -1211,7 +1202,7 @@ mod tests {
     fn after_help_lists_every_task_matrix_command() {
         for row in crate::task_matrix::TASK_MATRIX {
             assert!(
-                TOP_LEVEL_AFTER_LONG_HELP.contains(row.command),
+                crate::ext_dispatch::long_help().contains(row.command),
                 "root --help cheat sheet is missing task-matrix command '{}'; \
                  update the top_level_task_cheat_sheet! fragment to match TASK_MATRIX",
                 row.command
@@ -1234,7 +1225,7 @@ mod tests {
                 continue;
             }
             let name = sub.get_name();
-            let listed = TOP_LEVEL_AFTER_LONG_HELP
+            let listed = crate::ext_dispatch::long_help()
                 .lines()
                 .any(|line| line.split_whitespace().next() == Some(name));
             assert!(
@@ -1625,19 +1616,13 @@ mod tests {
         s[line_start..line_end].trim().to_owned()
     }
 
-    fn telemetry_run_for_mode(mode: telemetry::AnalysisMode) -> TelemetryRun {
-        TelemetryRun {
-            workflow: telemetry::Workflow::Health,
-            output: fallow_config::OutputFormat::Json,
-            quiet: true,
-            start: std::time::Instant::now(),
-            context: telemetry::WorkflowContext {
-                run_scope: telemetry::RunScope::FullProject,
-                config_shape: telemetry::ConfigShape::Default,
-                output_destination: telemetry::OutputDestination::Stdout,
-                analysis_mode: mode,
-                audit_mode: None,
-            },
+    fn telemetry_run_for_mode(mode: telemetry::AnalysisMode) -> telemetry::WorkflowContext {
+        telemetry::WorkflowContext {
+            run_scope: telemetry::RunScope::FullProject,
+            config_shape: telemetry::ConfigShape::Default,
+            output_destination: telemetry::OutputDestination::Stdout,
+            analysis_mode: mode,
+            audit_mode: None,
         }
     }
 
@@ -1645,8 +1630,8 @@ mod tests {
     fn fallback_failure_reason_skips_success_and_findings() {
         let run = telemetry_run_for_mode(telemetry::AnalysisMode::Static);
 
-        assert_eq!(fallback_failure_reason_for(&run, ExitCode::SUCCESS), None);
-        assert_eq!(fallback_failure_reason_for(&run, exit_gate_failed()), None);
+        assert_eq!(fallback_failure_reason_for(run, ExitCode::SUCCESS), None);
+        assert_eq!(fallback_failure_reason_for(run, exit_gate_failed()), None);
     }
 
     #[test]
@@ -1655,19 +1640,19 @@ mod tests {
         let cloud_run = telemetry_run_for_mode(telemetry::AnalysisMode::ProductionCoverage);
 
         assert_eq!(
-            fallback_failure_reason_for(&static_run, ExitCode::from(exit_codes::NETWORK_EXIT_CODE)),
+            fallback_failure_reason_for(static_run, ExitCode::from(exit_codes::NETWORK_EXIT_CODE)),
             Some(telemetry::FailureReason::Network),
         );
         assert_eq!(
-            fallback_failure_reason_for(&static_run, ExitCode::from(12)),
+            fallback_failure_reason_for(static_run, ExitCode::from(12)),
             Some(telemetry::FailureReason::Auth),
         );
         assert_eq!(
-            fallback_failure_reason_for(&cloud_run, ExitCode::from(3)),
+            fallback_failure_reason_for(cloud_run, ExitCode::from(3)),
             Some(telemetry::FailureReason::Auth),
         );
         assert_eq!(
-            fallback_failure_reason_for(&static_run, exit_codes::exit_invalid_input()),
+            fallback_failure_reason_for(static_run, exit_codes::exit_invalid_input()),
             Some(telemetry::FailureReason::Analysis),
         );
     }

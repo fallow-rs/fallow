@@ -589,7 +589,7 @@ fn emit_status_json(output: SimilarCodeStatusOutput, style: JsonStyle) -> ExitCo
 }
 
 fn emit_discovery(output: SimilarCodeOutput, format: OutputFormat, style: JsonStyle) -> ExitCode {
-    crate::telemetry::note_result_count(output.candidates.len());
+    crate::run_facts::observe(|facts| facts.note_result_count(output.candidates.len()));
     if matches!(format, OutputFormat::Json) {
         return match serialize_similar_code_json_output(output) {
             Ok(value) => emit_json(&value, style),
@@ -705,7 +705,7 @@ fn emit_inspect(
     format: OutputFormat,
     style: JsonStyle,
 ) -> ExitCode {
-    crate::telemetry::note_result_count(1);
+    crate::run_facts::observe(|facts| facts.note_result_count(1));
     if matches!(format, OutputFormat::Json) {
         return match serialize_similar_code_inspect_json_output(output) {
             Ok(value) => emit_json(&value, style),
@@ -752,7 +752,7 @@ fn emit_review(
     format: OutputFormat,
     style: JsonStyle,
 ) -> ExitCode {
-    crate::telemetry::note_result_count(output.candidates.len());
+    crate::run_facts::observe(|facts| facts.note_result_count(output.candidates.len()));
     if matches!(format, OutputFormat::Json) {
         return match serialize_similar_code_review_json_output(output) {
             Ok(value) => emit_json(&value, style),

@@ -185,7 +185,7 @@ export const contractSurfaces = Object.freeze([
   },
   {
     id: "type-aware-protocol",
-    owner: "crates/api/type-aware-protocol.json",
+    owner: "crates/engine/type-aware-protocol.json",
     generatedPaths: ["tools/type-aware-sidecar/src/generated-protocol.mjs"],
     checkCommand: "npm run generate:contracts:check",
     docs: ["docs/type-aware-analysis.md", "docs/backwards-compatibility.md"],

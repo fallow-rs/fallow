@@ -113,7 +113,7 @@ pub(super) fn run_audit_check_and_dupes<'a>(
     }
 
     if concurrent_fallback {
-        let (check_res, dupes_res) = rayon::join(
+        let (check_res, dupes_res) = crate::run_facts::join(
             || run_audit_check(opts, type_aware, pass),
             || run_audit_dupes(opts, pass.run, pass.changed_since, pass.changed_files, None),
         );

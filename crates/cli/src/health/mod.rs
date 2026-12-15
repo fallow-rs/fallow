@@ -148,14 +148,16 @@ fn build_health_group_resolver(
 /// sinks are process-global CLI state.
 fn record_health_telemetry(report: &fallow_output::HealthReport, coverage_gaps_has_findings: bool) {
     if coverage_gaps_has_findings && report.findings.is_empty() {
-        crate::telemetry::note_findings_present(true);
+        crate::run_facts::observe(|facts| facts.note_findings_present(true));
     } else {
-        crate::telemetry::note_result_count(report.findings.len());
+        crate::run_facts::observe(|facts| facts.note_result_count(report.findings.len()));
     }
-    crate::telemetry::note_analysis_scale(
-        Some(report.summary.files_analyzed),
-        Some(report.summary.functions_analyzed),
-    );
+    crate::run_facts::observe(|facts| {
+        facts.note_analysis_scale(
+            Some(report.summary.files_analyzed),
+            Some(report.summary.functions_analyzed),
+        );
+    });
 }
 
 /// Build the engine seam callbacks: the runtime coverage sidecar adapter and
@@ -164,7 +166,9 @@ fn health_seams<'a>() -> HealthSeams<'a> {
     HealthSeams {
         runtime_coverage_analyzer: &runtime_coverage_seam,
         note_graph_structure: &|module_count, edge_count| {
-            crate::telemetry::note_graph_structure_counts(module_count, edge_count);
+            crate::run_facts::observe(|facts| {
+                facts.note_graph_structure_counts(module_count, edge_count);
+            });
         },
     }
 }

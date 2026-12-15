@@ -193,10 +193,12 @@ fn unsupported_lean_use(cli: &Cli) -> Option<&'static str> {
 
 /// Resolve commands that always use JSON, including for structured errors.
 fn resolve_command_output(cli: &Cli, selected: OutputFormat) -> OutputFormat {
+    if crate::ext_dispatch::command_name(cli.command.as_ref()) == Some("ci") {
+        return OutputFormat::Json;
+    }
     match cli.command.as_ref() {
         Some(
             Command::Schema(_)
-            | Command::Ci { .. }
             | Command::RulePack {
                 subcommand: RulePackCli::Schema,
             }
@@ -217,10 +219,12 @@ fn resolve_command_output(cli: &Cli, selected: OutputFormat) -> OutputFormat {
 /// Whether the selected command's successful payload is JSON. Human-only
 /// commands may still use `--format json` for structured errors.
 pub fn command_payload_is_json(cli: &Cli, selected: OutputFormat) -> bool {
+    if crate::ext_dispatch::command_name(cli.command.as_ref()) == Some("ci") {
+        return true;
+    }
     match cli.command.as_ref() {
         Some(
             Command::Schema(_)
-            | Command::Ci { .. }
             | Command::RulePack {
                 subcommand: RulePackCli::Schema,
             },

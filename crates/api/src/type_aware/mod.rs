@@ -6,7 +6,7 @@
 //! these responsibilities.
 
 mod client;
-mod manifest;
+use fallow_engine::type_aware_manifest as manifest;
 #[cfg(feature = "mutation")]
 mod mutant_typecheck;
 pub mod setup_store;

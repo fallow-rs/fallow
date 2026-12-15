@@ -588,7 +588,9 @@ fn handle_trace_side_effects(
 ) -> Result<(), ExitCode> {
     let trace_timings = data.trace_timings.as_ref();
     let trace_exit = data.trace_graph.as_ref().and_then(|graph| {
-        crate::telemetry::note_graph_structure(graph);
+        crate::run_facts::observe(|facts| {
+            facts.note_graph_structure_counts(graph.module_count(), graph.edge_count());
+        });
         output::handle_type_aware_trace_output(graph, opts, config, &data.trace_provenance).or_else(
             || {
                 output::handle_trace_output(
@@ -852,7 +854,7 @@ fn complete_check_execution(input: CheckCompletionInput<'_>) -> CheckResult {
     let ta = split_type_aware_outcome(type_aware, type_coupling, &config);
     // Report result volume to telemetry from the real result, independent of
     // the exit-code gate. Exact counts are bucketed before serialization.
-    crate::telemetry::note_result_count(results.total_issues());
+    crate::run_facts::observe(|facts| facts.note_result_count(results.total_issues()));
 
     CheckResult {
         package_baselines,
@@ -970,7 +972,7 @@ pub fn execute_check(opts: &CheckOptions<'_>) -> Result<CheckResult, ExitCode> {
         // populated regardless of the output view (issue #1650). A trace error
         // (exit 2) is a failed run and is left unset.
         if code == ExitCode::SUCCESS {
-            crate::telemetry::note_result_count(data.results.total_issues());
+            crate::run_facts::observe(|facts| facts.note_result_count(data.results.total_issues()));
         }
         return Err(code);
     }
