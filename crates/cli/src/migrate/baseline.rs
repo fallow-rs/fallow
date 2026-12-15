@@ -44,6 +44,7 @@ pub(super) fn convert(
     let kind = data["kind"].as_str();
     let file = if data.get("unused_files").is_some() || kind == Some("dead-code") {
         convert_dead_code(&mut data, mode)?;
+        BaselineFile::migrate_suppression_targets(&mut data);
         json!({"version":4,"dead_code":data})
     } else if matches!(kind, Some("dupes" | "duplication"))
         || data.get("clone_groups").is_some()
@@ -309,6 +310,39 @@ mod tests {
                 file["dead_code"]["unused_exports"],
                 json!(["unused-export:src/a.ts:x"])
             );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn migrate_only_the_target_of_a_suppression_key() -> Result<(), String> {
+        let old = json!({
+            "identity":"dc1", "unused_files":[], "unused_exports":[], "unused_types":[],
+            "unused_dependencies":[], "unused_dev_dependencies":[],
+            "stale_suppressions":[
+                "stale-suppression:C%3A/coverage-gaps:comment:coverage-gaps:file",
+                "missing-suppression-reason:test.ts:comment:weakened-tests:line",
+                "missing-suppression-reason:test.ts:comment:weakened-tests:line",
+                "stale-suppression:a.ts:jsdoc_tag:*:weakened-tests",
+                "stale-suppression:b.ts:comment:policy-violation%3Apack/coverage-gaps:line"
+            ]
+        });
+        let expected = json!([
+            "stale-suppression:C%3A/coverage-gaps:comment:coverage-gap:file",
+            "missing-suppression-reason:test.ts:comment:weakened-test:line",
+            "missing-suppression-reason:test.ts:comment:weakened-test:line",
+            "stale-suppression:a.ts:jsdoc_tag:*:weakened-tests",
+            "stale-suppression:b.ts:comment:policy-violation%3Apack/coverage-gaps:line"
+        ]);
+        let converted = convert(old.clone(), &fallow_config::FallowConfig::default())?;
+        for source in [
+            converted,
+            BaselineFile::migrate_keys(json!({"version":4,"dead_code":old}))?
+                .ok_or("missing migration")?,
+        ] {
+            let file: Value = serde_json::from_str(&source).map_err(|e| e.to_string())?;
+            assert_eq!(file["dead_code"]["stale_suppressions"], expected);
+            assert!(BaselineFile::migrate_keys(file)?.is_none());
         }
         Ok(())
     }

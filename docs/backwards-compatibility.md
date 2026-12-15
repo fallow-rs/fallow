@@ -810,6 +810,10 @@ The migration writes embedded counts to `fallow-regression.json`. It also
 upgrades a schema 2 file at that path. For a schema 1 file or a different
 path, save a new regression file on the original revision.
 
+In saved suppression keys, the migration changes the target `coverage-gaps`
+to `coverage-gap` and `weakened-tests` to `weakened-test`. A target contributes
+to the hash in `finding_id`. Read the new ID from a fresh report.
+
 Each JSON report has an integer `exit_code`. Dead-code and architecture
 findings use `error` and `warn` for severity. Per-file rules take precedence
 over project defaults. Health and security retain their own priority levels.

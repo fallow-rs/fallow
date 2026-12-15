@@ -1726,47 +1726,35 @@ fn baseline_keys_are_relative_to_root() {
 }
 
 #[test]
-fn stale_suppression_baseline_keys_include_missing_reason_state() {
+fn migrated_suppression_keys_keep_the_reason_state_and_still_match() {
     let root = Path::new("/project");
-    let stale = crate::results::StaleSuppression {
-        finding_id: None,
-        path: root.join("src/file.ts"),
-        line: 1,
-        col: 0,
-        origin: crate::results::SuppressionOrigin::Comment {
-            finding_kind: Some("unused-export".to_string()),
-            reason: None,
-            is_file_level: false,
-            is_range: false,
-            kind_known: true,
-        },
-        missing_reason: false,
-        next_line_kinds: Vec::new(),
-        next_line_blank: false,
-        evidence: None,
-        actions: crate::results::StaleSuppression::actions_for(false),
-        effective_severity: None,
+    let results = |target| {
+        let stale = line_free_suppression(root, 1, None, target);
+        let mut missing = stale.clone();
+        missing.missing_reason = true;
+        AnalysisResults {
+            stale_suppressions: vec![stale, missing],
+            ..Default::default()
+        }
     };
-    let missing = crate::results::StaleSuppression {
-        missing_reason: true,
-        next_line_kinds: Vec::new(),
-        next_line_blank: false,
-        actions: crate::results::StaleSuppression::actions_for(true),
-        ..stale.clone()
-    };
-    let results = AnalysisResults {
-        stale_suppressions: vec![stale, missing],
-        ..Default::default()
-    };
-    let baseline = BaselineData::from_results(&results, root);
-
-    assert_eq!(
-        baseline.stale_suppressions,
-        vec![
-            "missing-suppression-reason:src/file.ts:comment:unused-export:line",
-            "stale-suppression:src/file.ts:comment:unused-export:line",
-        ]
-    );
+    for (old, new) in [
+        ("coverage-gaps", "coverage-gap"),
+        ("weakened-tests", "weakened-test"),
+    ] {
+        let original = BaselineData::from_results(&results(old), root);
+        assert_eq!(
+            original.stale_suppressions,
+            vec![
+                format!("missing-suppression-reason:src/flags.ts:comment:{old}:line"),
+                format!("stale-suppression:src/flags.ts:comment:{old}:line"),
+            ]
+        );
+        let mut saved = serde_json::to_value(original).unwrap();
+        assert!(BaselineFile::migrate_suppression_targets(&mut saved));
+        let baseline = serde_json::from_value(saved).unwrap();
+        let filtered = filter_new_findings(results(new), &baseline, root);
+        assert!(filtered.stale_suppressions.is_empty());
+    }
 }
 
 fn runtime_finding(
@@ -1862,13 +1850,14 @@ fn line_free_suppression(
     root: &Path,
     line: u32,
     reason: Option<&str>,
+    code: &str,
 ) -> crate::results::StaleSuppression {
     crate::results::StaleSuppression {
         path: root.join("src/flags.ts"),
         line,
         col: 0,
         origin: crate::results::SuppressionOrigin::Comment {
-            finding_kind: Some("unused-export".to_owned()),
+            finding_kind: Some(code.to_owned()),
             reason: reason.map(str::to_owned),
             is_file_level: false,
             is_range: false,
@@ -1906,7 +1895,12 @@ fn line_free_results(root: &Path, shift: u32, reason: Option<&str>) -> AnalysisR
             deprecated: false,
             deprecated_reason: None,
         })],
-        stale_suppressions: vec![line_free_suppression(root, 3 + shift, reason)],
+        stale_suppressions: vec![line_free_suppression(
+            root,
+            3 + shift,
+            reason,
+            "unused-export",
+        )],
         misplaced_directives: vec![line_free_directive(root, 5 + shift)],
         ..AnalysisResults::default()
     }
