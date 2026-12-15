@@ -56,11 +56,11 @@ fn health_kinds(root: &std::path::Path) -> Vec<String> {
         flags: fallow_types::flag_set!(ComplexityFlags {
             COMPLEXITY: true,
             SCORE: true,
+            // Asked for so the fixture also carries a health-stage entry that keeps
+            // applying (no git repository at the root), which is the half of the
+            // filter that must not drop anything.
             HOTSPOTS: true,
         }),
-        // Asked for so the fixture also carries a health-stage entry that keeps
-        // applying (no git repository at the root), which is the half of the
-        // filter that must not drop anything.
         ..ComplexityOptions::default()
     })
     .expect("health runs");

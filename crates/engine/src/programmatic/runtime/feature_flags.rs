@@ -94,10 +94,7 @@ fn run_feature_flags_inner(
             in_scope: &|path| scope.contains(path, session.root()),
             whole_project: scope.is_whole_project(),
             age_mode: retirement.flag_age,
-            cache_dir: (!resolved
-                .flags
-                .contains(crate::programmatic::ProgrammaticAnalysisContextFlags::NO_CACHE))
-            .then_some(session.config().cache_dir.as_path()),
+            cache_dir: (!resolved.no_cache()).then_some(session.config().cache_dir.as_path()),
             progress: None,
             vendor_export: vendor_export.as_ref(),
             vendor_key_prefix: session.config().flags.vendor_key_prefix.as_deref(),

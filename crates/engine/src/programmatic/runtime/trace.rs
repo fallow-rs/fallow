@@ -326,10 +326,7 @@ pub fn run_trace_clone(
         resolved.ensure_not_cancelled("duplication detection")?;
         let dupes_config =
             duplication::build_dupes_config(&options.duplication, &session.config().duplicates);
-        let cache_dir = (!resolved
-            .flags
-            .contains(crate::programmatic::ProgrammaticAnalysisContextFlags::NO_CACHE))
-        .then_some(session.config().cache_dir.as_path());
+        let cache_dir = (!resolved.no_cache()).then_some(session.config().cache_dir.as_path());
         let report = session
             .find_duplicates_with_defaults(&dupes_config, cache_dir)
             .report;

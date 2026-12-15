@@ -20,7 +20,7 @@ type ProgrammaticResult<T> = Result<T, ProgrammaticError>;
 
 fallow_types::flag_set! {
     /// Flags for [`ProgrammaticAnalysisContext`].
-    pub struct ProgrammaticAnalysisContextFlags {
+    pub(crate) struct ProgrammaticAnalysisContextFlags {
         /// Permit remote configuration files.
         ALLOW_REMOTE_EXTENDS,
         /// Bypass the disk cache.
@@ -47,8 +47,8 @@ fallow_types::flag_set! {
 pub struct ProgrammaticAnalysisContext {
     pub(crate) root: PathBuf,
     pub(crate) config_path: Option<PathBuf>,
-    /// Settings for this run.
-    pub flags: ProgrammaticAnalysisContextFlags,
+    /// Cache, baseline and analysis settings from the caller.
+    pub(crate) flags: ProgrammaticAnalysisContextFlags,
     pub(crate) threads: usize,
     pub(crate) pool: rayon::ThreadPool,
     pub(crate) diff: Option<DiffIndex>,

@@ -76,10 +76,7 @@ fn a_cancelled_combined_run_fails_instead_of_reporting_empty_sections() {
     let token = Arc::new(AtomicBool::new(true));
     let error = run_combined(&CombinedOptions {
         analysis: uncached_analysis(project.path(), Some(token)),
-        flags: CombinedFlags::ALL_DOMAINS
-            .with(CombinedFlags::DEAD_CODE)
-            .with(CombinedFlags::DUPLICATION)
-            .with(CombinedFlags::HEALTH),
+        flags: CombinedFlags::ALL_DOMAINS,
         ..CombinedOptions::default()
     })
     .expect_err("a cancelled combined analysis must not return sections");

@@ -497,7 +497,6 @@ fn derive_programmatic_health_execution_options<'a>(
             .map(|baseline| baseline.path.as_path()),
         save_baseline: None,
         baseline_mode: crate::baseline::HealthBaselineMode::Identity,
-        // The programmatic API has no shallow directories option yet.
         effort: run.effort.map(crate::programmatic::target_effort_to_output),
         gates: crate::health::HealthGateOptions::default(),
         since: run.since,

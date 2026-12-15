@@ -22,7 +22,7 @@ type FileScoresAndChurn = (FileScoreResult, f64, Option<hotspots::ChurnFetchResu
 
 fallow_types::flag_set! {
     /// Flags for [`FileScoresAndChurnInput`].
-    pub struct FileScoresAndChurnInputFlags {
+    pub(crate) struct FileScoresAndChurnInputFlags {
         /// Compute scores for individual files.
         NEEDS_FILE_SCORES,
         /// Apply the CRAP score threshold.
@@ -45,8 +45,8 @@ pub struct FileScoresAndChurnInput<'a> {
     pub(crate) ws_roots: Option<&'a crate::workspace_scope::WorkspaceScope>,
     pub(crate) ignore_set: &'a globset::GlobSet,
     pub(crate) istanbul_coverage: Option<&'a scoring::IstanbulCoverage>,
-    /// Settings for this run.
-    pub flags: FileScoresAndChurnInputFlags,
+    /// File score and coverage requirements.
+    pub(crate) flags: FileScoresAndChurnInputFlags,
     pub(crate) threshold_resolver: &'a super::threshold_overrides::ThresholdOverrideResolver,
     /// Full-project graph for test reachability in production mode.
     pub(crate) test_reach: &'a SharedTestReach<'a>,

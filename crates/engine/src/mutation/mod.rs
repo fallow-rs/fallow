@@ -137,7 +137,7 @@ pub struct MutationPlanRequest {
     /// The operators to use. `None` uses the default set
     /// (`Operator::DEFAULT`).
     pub operators: Option<Vec<Operator>>,
-    /// Settings for this run.
+    /// Mutation scope and side effect policy.
     pub flags: MutationPlanRequestFlags,
     /// The maximum number of planned mutants. The mutants after this limit,
     /// in rank order, become `pending`.

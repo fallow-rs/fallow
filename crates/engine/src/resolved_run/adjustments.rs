@@ -44,7 +44,7 @@ pub struct SessionAdjustments {
     pub rules: Option<RulesConfig>,
     /// Type-aware settings for the command.
     pub type_aware: Option<TypeAwareConfig>,
-    /// Settings for this run.
+    /// Rule defaults and extra facts to collect for this session.
     pub flags: SessionAdjustmentsFlags,
     /// Detector options for a duplication request.
     pub duplicates: Option<DuplicatesConfig>,

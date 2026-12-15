@@ -382,7 +382,7 @@ impl HealthGateOptions {
 
 fallow_types::flag_set! {
     /// Flags for [`HealthSectionOptions`].
-    pub struct HealthSectionFlags {
+    pub(crate) struct HealthSectionFlags {
         /// The complexity findings section was requested.
         COMPLEXITY,
         /// The per-file score section was requested.
@@ -414,7 +414,7 @@ pub struct HealthSectionOptions {
     /// Requested output format; `Badge` implies the score section.
     pub output: fallow_types::output_format::OutputFormat,
     /// Flags for this request.
-    pub flags: HealthSectionFlags,
+    pub(crate) flags: HealthSectionFlags,
 }
 
 fallow_types::flag_set! {

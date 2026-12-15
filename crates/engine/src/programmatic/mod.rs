@@ -29,10 +29,7 @@ pub mod review_deltas;
 pub mod routing;
 pub mod runtime;
 mod runtime_json;
-pub use analysis_context::{
-    ProgrammaticAnalysisContext, ProgrammaticAnalysisContextFlags,
-    resolve_programmatic_analysis_context,
-};
+pub use analysis_context::{ProgrammaticAnalysisContext, resolve_programmatic_analysis_context};
 pub use coverage::{
     CoverageInputError, CoverageInputSource, CoverageInputs, resolve_coverage_inputs,
 };
