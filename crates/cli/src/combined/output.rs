@@ -1164,7 +1164,7 @@ fn combined_gate_outcomes(
                 .then_some(result.coverage_gaps_has_error_findings)
         }),
         parse_error: combined_parse_error_outcome(check_result, health_result),
-        fail_on_findings: flags.fail_on_findings,
+        fail_on_findings: flags.fail_on_findings || crate::exit_codes::ci_findings() == Some(true),
     })
 }
 

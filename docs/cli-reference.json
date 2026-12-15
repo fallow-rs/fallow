@@ -15283,7 +15283,7 @@
           "possible_values": [],
           "default": null,
           "env": null,
-          "help": "Path to a JSON results file produced by `--format json` (`dead-code`, `architecture`, `duplication`, `health`, `audit`, `security`, or bare combined mode)",
+          "help": "Path to a JSON results file produced by `--format json` (`dead-code`, `architecture`, `duplication`, `health`, `audit`, `security`, `fix`, or bare combined mode)",
           "long_help": null,
           "hidden": false,
           "hidden_in_short_help": false,
@@ -15291,6 +15291,36 @@
           "help_heading": null,
           "required": true,
           "conflicts_with": [],
+          "negates": null,
+          "negated_by": null
+        },
+        {
+          "id": "changed_files",
+          "long": "--changed-files",
+          "short": null,
+          "aliases": [],
+          "value_name": "PATH",
+          "value_names": [
+            "PATH"
+          ],
+          "value_optional": false,
+          "action": "set",
+          "takes_value": true,
+          "multiple": false,
+          "possible_values": [],
+          "default": null,
+          "env": null,
+          "help": "Scope the saved report to a JSON array of root-relative file paths. Use with --format json. The gates still describe the original run",
+          "long_help": null,
+          "hidden": false,
+          "hidden_in_short_help": false,
+          "global": false,
+          "help_heading": null,
+          "required": false,
+          "conflicts_with": [
+            "--mutation-report",
+            "--mutation-not-run"
+          ],
           "negates": null,
           "negated_by": null
         },

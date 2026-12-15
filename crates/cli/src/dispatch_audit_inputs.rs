@@ -42,7 +42,6 @@ pub(super) fn resolve_audit_inputs(
     dispatch: &DispatchContext<'_>,
     args: &AuditDispatchArgs,
 ) -> Result<ResolvedAuditInputs, ExitCode> {
-    let root = dispatch.root;
     let output = dispatch.output;
     let run = dispatch.resolve_run()?;
     let config = run.config();
@@ -53,6 +52,40 @@ pub(super) fn resolve_audit_inputs(
     let file_lines_check = config.health.file_lines_check_enabled();
     let production = run.production_modes();
     let analyses = audit_selection(plan, args, duplication_off_in_config);
+    let baselines = audit_baselines(dispatch, &run, plan, args, analyses)?;
+    let coverage_inputs = resolve_coverage_inputs(
+        args.coverage.as_deref(),
+        args.coverage_root.as_deref(),
+        output,
+        || Ok(config.health.clone()),
+    )?;
+
+    Ok(ResolvedAuditInputs {
+        run,
+        audit_cfg,
+        analyses,
+        cache_dir,
+        production,
+        dead_code_baseline: baselines.dead_code,
+        health_baseline: baselines.health,
+        duplication_baseline: baselines.duplication,
+        coverage: coverage_inputs.coverage,
+        coverage_root: coverage_inputs.coverage_root,
+        file_lines_check,
+    })
+}
+
+fn audit_baselines(
+    dispatch: &DispatchContext<'_>,
+    run: &ResolvedRun,
+    plan: RunPlan,
+    args: &AuditDispatchArgs,
+    analyses: audit::AuditAnalysisSelection,
+) -> Result<crate::config_baselines::BareRunBaselines, ExitCode> {
+    let root = dispatch.root;
+    let output = dispatch.output;
+    let config = run.config();
+    let ci = dispatch.ci_baselines(combined::bare_analyses(plan))?;
     // A skipped sub-analysis reads no baseline. An explicit flag for one is a
     // mistake; a configured one is dropped so the baseline gates do not see it.
     let keys = crate::config_baselines::BaselineConfigKeys {
@@ -66,7 +99,11 @@ pub(super) fn resolve_audit_inputs(
             let request = crate::config_baselines::BaselineRequest {
                 kind,
                 flag_name,
-                flag,
+                flag: flag.or(match kind {
+                    fallow_engine::baseline::BaselineKind::DeadCode => ci.dead_code.as_deref(),
+                    fallow_engine::baseline::BaselineKind::Health => ci.health.as_deref(),
+                    fallow_engine::baseline::BaselineKind::Duplication => ci.duplication.as_deref(),
+                }),
                 skip_config: false,
             };
             return crate::config_baselines::effective_baseline(
@@ -129,25 +166,10 @@ pub(super) fn resolve_audit_inputs(
             .as_deref()
             .filter(|_| !duplication_off_by_duplication_enabled),
     )?;
-    let coverage_inputs = resolve_coverage_inputs(
-        args.coverage.as_deref(),
-        args.coverage_root.as_deref(),
-        output,
-        || Ok(config.health.clone()),
-    )?;
-
-    Ok(ResolvedAuditInputs {
-        run,
-        audit_cfg,
-        analyses,
-        cache_dir,
-        production,
-        dead_code_baseline: resolved_dead_code_baseline,
-        health_baseline: resolved_health_baseline,
-        duplication_baseline: resolved_duplication_baseline,
-        coverage: coverage_inputs.coverage,
-        coverage_root: coverage_inputs.coverage_root,
-        file_lines_check,
+    Ok(crate::config_baselines::BareRunBaselines {
+        dead_code: resolved_dead_code_baseline,
+        health: resolved_health_baseline,
+        duplication: resolved_duplication_baseline,
     })
 }
 

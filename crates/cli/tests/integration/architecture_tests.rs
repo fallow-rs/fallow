@@ -131,7 +131,7 @@ fn combined_sections_match_standalone_findings_and_totals() {
         );
         assert_eq!(
             bare[section]["summary"]["total_findings"],
-            standalone["total_findings"]
+            standalone["summary"]["total_findings"]
         );
         assert_eq!(
             bare[section]["summary"]["by_rule"],

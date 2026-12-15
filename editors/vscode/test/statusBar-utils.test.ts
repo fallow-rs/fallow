@@ -272,7 +272,7 @@ describe("buildParamsFromCli", () => {
   it("propagates duplication stats from the duplication result so the tooltip matches the status bar text", () => {
     const duplication: FallowDuplicationResult = {
       clone_groups: [],
-      summary: { by_rule: { "code-duplication": 3 } },
+      summary: { by_rule: { "code-duplication": 3 }, total_findings: 3 },
       near_clone_groups: [],
       clone_families: [],
       stats: {

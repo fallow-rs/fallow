@@ -238,9 +238,13 @@ pub fn dispatch_subcommand(command: Command, dispatch: &DispatchContext<'_>) -> 
         ),
         Command::Report {
             from,
+            changed_files,
             mutation_report,
             mutation_not_run,
         } => {
+            if let Some(paths) = changed_files {
+                return cli_report::scope_saved(&from, &paths, root, output);
+            }
             let input = mutation_report
                 .as_deref()
                 .map(cli_report::MutationInput::Report)

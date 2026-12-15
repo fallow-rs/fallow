@@ -134,8 +134,7 @@ fn collect_low_signal_tests(env: &Value, out: &mut Vec<Annotation>) {
     );
 }
 
-/// The text of `TestOnlyExport::message` for a JSON finding. The jq filter
-/// `annotations-check.jq` builds the same text.
+/// The text of `TestOnlyExport::message` for a JSON finding.
 fn test_only_export_message(it: &Value) -> String {
     let importers = &it["test_importers"];
     let count = importers["files"].as_array().map_or(0, Vec::len)
@@ -152,8 +151,7 @@ fn test_only_export_message(it: &Value) -> String {
     )
 }
 
-/// The text of `NamespaceEscape::message` for a JSON finding. The jq filter
-/// `annotations-check.jq` builds the same text.
+/// The text of `NamespaceEscape::message` for a JSON finding.
 fn namespace_escape_message(it: &Value) -> String {
     let reason = it
         .get("reason")

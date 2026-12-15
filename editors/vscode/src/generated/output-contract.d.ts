@@ -24,7 +24,7 @@
 
 
 /**
- * Schemas for the JSON output of fallow commands. Object-shaped envelopes covered by the `FallowOutput` contract carry a top-level `kind` discriminator. Current kind values: `audit`, `explain`, `inspect_target`, `trace`, `trace-error`, `review-envelope`, `review-reconcile`, `coverage-setup`, `coverage-analyze`, `list-boundaries`, `list-workspaces`, `health`, `duplication`, `dead-code-grouped`, `architecture-grouped`, `impact`, `impact-cross-repo`, `security`, `security-survivors`, `security-blind-spots`, `dead-code`, `architecture`, `combined`, `feature-flags`, `audit-brief`, `decision-surface`, `review-walkthrough-guide`, `review-walkthrough-validation`, `suppression-inventory`, `doctor`, `type-aware-status`, `similar-code`, `similar-code-inspect`, `similar-code-review`, `similar-code-status`, `similar-code-cache-clear`, `mutation`, `mutation-plan`, `mutation-inspect`, `mutation-tasks`, `mutation-claims`, `mutation-laws`, `mutation-verify-tests`. Consumers should branch on `kind` instead of probing for unique field presence. `CodeClimateOutput` is a bare JSON array (per the Code Climate / GitLab Code Quality spec) and stays a sibling root branch discriminated by checking whether the document root is an array. `ErrorOutput` is the `--format json` failure document, emitted on stdout with a non-zero exit; it carries no `kind` and is discriminated by the `error: true` field. A `--lean` document is not a root branch: it validates against `LeanOutput`.
+ * Schemas for the JSON output of fallow commands. Object-shaped envelopes covered by the `FallowOutput` contract carry a top-level `kind` discriminator. Current kind values: `fix`, `audit`, `explain`, `inspect_target`, `trace`, `trace-error`, `review-envelope`, `review-reconcile`, `coverage-setup`, `coverage-analyze`, `list-boundaries`, `list-workspaces`, `health`, `duplication`, `dead-code-grouped`, `architecture-grouped`, `impact`, `impact-cross-repo`, `security`, `security-survivors`, `security-blind-spots`, `dead-code`, `architecture`, `combined`, `feature-flags`, `audit-brief`, `decision-surface`, `review-walkthrough-guide`, `review-walkthrough-validation`, `suppression-inventory`, `doctor`, `type-aware-status`, `similar-code`, `similar-code-inspect`, `similar-code-review`, `similar-code-status`, `similar-code-cache-clear`, `mutation`, `mutation-plan`, `mutation-inspect`, `mutation-tasks`, `mutation-claims`, `mutation-laws`, `mutation-verify-tests`. Consumers should branch on `kind` instead of probing for unique field presence. `CodeClimateOutput` is a bare JSON array (per the Code Climate / GitLab Code Quality spec) and stays a sibling root branch discriminated by checking whether the document root is an array. `ErrorOutput` is the `--format json` failure document, emitted on stdout with a non-zero exit; it carries no `kind` and is discriminated by the `error: true` field. A `--lean` document is not a root branch: it validates against `LeanOutput`.
  */
 export type FallowJsonOutput = (FallowOutput | CodeClimateOutput | ErrorOutput)
 /**
@@ -44,7 +44,9 @@ export type FallowJsonOutput = (FallowOutput | CodeClimateOutput | ErrorOutput)
  *   variant and wrapping the array would break the spec. The root schema
  *   carries it as a sibling `oneOf` branch alongside `FallowOutput`.
  */
-export type FallowOutput = ((AuditOutput & {
+export type FallowOutput = ((FixJsonOutput & {
+kind: "fix"
+}) | (AuditOutput & {
 kind: "audit"
 }) | (ExplainOutput & {
 kind: "explain"
@@ -131,6 +133,530 @@ kind: "mutation-laws"
 }) | (MutationVerifyTestsOutput & {
 kind: "mutation-verify-tests"
 }))
+/**
+ * A diagnostic that withholds at least one fix of the run, with the step
+ * that unblocks the fix.
+ */
+export type IncompleteAnalysisDiagnostic = ({
+/**
+ * Path to the directory or file that triggered the diagnostic.
+ */
+path: string
+/**
+ * Human-readable rendering derived from `kind` + `path`. Always ends
+ * with a next-step hint. A control character of a path or a value in it
+ * is a visible escape (see [`crate::display_text::display_text()`]), so
+ * the message stays on one line on stderr.
+ */
+message: string
+/**
+ * True when this diagnostic reports a run whose results are degraded:
+ * something the user installed, wrote, or expected did not reach the
+ * analysis. Projected from [`WorkspaceDiagnosticKind::warns_on_stderr`],
+ * which is the same classification that decides whether the CLI prints a
+ * stderr line, so a CI log built from this field and a local non-quiet run
+ * say the same thing.
+ *
+ * Omitted when false, which is what keeps every clean run byte-identical.
+ * The two unconfigured-check kinds answer false on purpose: they fire in
+ * the product's default state on every project that never opted into
+ * boundaries or rule packs, so warning on them would warn forever. So does
+ * `excluded-by-default-ignore`, which is designed behavior on generated
+ * output; the alarm for that case is `no-source-files-analyzed`.
+ *
+ * Read this instead of hardcoding a kind allowlist: a degrading kind added
+ * in a later release then reaches an unchanged consumer.
+ */
+degrades_analysis?: boolean
+/**
+ * The config change or command that lets the run analyze the path, so
+ * that the withheld fixes become available.
+ */
+action: string
+} & IncompleteAnalysisDiagnostic1)
+export type IncompleteAnalysisDiagnostic1 = ({
+kind: "undeclared-workspace"
+} | {
+kind: "malformed-package-json"
+/**
+ * `serde_json` parse error text.
+ */
+error: string
+} | {
+kind: "glob-matched-no-package-json"
+/**
+ * The glob pattern that matched the directory.
+ */
+pattern: string
+} | {
+kind: "workspace-glob-outside-root"
+/**
+ * The workspace entry, as written in the file.
+ */
+pattern: string
+} | {
+kind: "workspace-pattern-dir-missing"
+/**
+ * The workspace pattern, as written in the file.
+ */
+pattern: string
+} | {
+kind: "nested-project-root"
+} | {
+kind: "malformed-tsconfig"
+/**
+ * JSONC parse error text.
+ */
+error: string
+} | {
+kind: "tsconfig-reference-dir-missing"
+} | {
+kind: "malformed-pnpm-workspace-yaml"
+/**
+ * YAML parse error text.
+ */
+error: string
+} | {
+kind: "skipped-large-file"
+/**
+ * On-disk size of the skipped file in bytes.
+ */
+size_bytes: number
+} | {
+kind: "skipped-minified-file"
+/**
+ * On-disk size of the skipped file in bytes.
+ */
+size_bytes: number
+} | {
+kind: "skipped-source-dotdir"
+} | {
+kind: "source-read-failure"
+/**
+ * Filesystem or UTF-8 decoding error from `read_to_string`.
+ */
+error: string
+} | {
+kind: "source-parse-degraded"
+/**
+ * Number of parser diagnostics reported for the file.
+ */
+error_count: number
+/**
+ * `true` when the parser abandoned the file instead of recovering, so
+ * the extracted module is a fragment at best.
+ */
+panicked: boolean
+} | {
+kind: "source-nesting-too-deep"
+/**
+ * The bracket nesting cap of the pre-parse scan.
+ */
+limit: number
+} | {
+kind: "bun-lockb-override-resolution-skipped"
+} | {
+kind: "bun-lock-override-resolution-skipped"
+} | {
+kind: "pnpm-lock-override-resolution-skipped"
+} | {
+kind: "npm-lock-override-resolution-skipped"
+} | {
+kind: "bun-resolutions-shadowed-by-overrides"
+} | {
+kind: "pnpm-workspace-overrides-ignored"
+cause: PnpmWorkspaceOverridesIgnoredCause
+} | {
+kind: "node-modules-missing"
+} | {
+kind: "boundaries-not-configured"
+} | {
+kind: "rule-packs-not-configured"
+} | {
+kind: "client-server-leak-no-client-roots"
+} | {
+kind: "public-package-candidate"
+/**
+ * The `name` of the package manifest.
+ */
+package: string
+/**
+ * The number of findings on the exports or members that the
+ * package entry publishes. A finding counts when its rule is not
+ * `off` for its file and `ignoreFindings` does not cover it. The
+ * count is taken before a baseline.
+ */
+findings: number
+} | {
+kind: "production-excluded-file-imported"
+/**
+ * The built-in production pattern that matched, verbatim.
+ */
+pattern: string
+/**
+ * Excluded files that this pattern matched and that a production
+ * file imports. Exact.
+ */
+file_count: number
+/**
+ * The first excluded files in path order, project-root-relative
+ * with forward slashes. Capped at five entries.
+ */
+files: string[]
+} | {
+kind: "build-output-entry-unmapped"
+/**
+ * The `package.json` field that declares the entry (`main`,
+ * `module`, `source`, `browser`, `bin` or `exports`).
+ */
+field: string
+/**
+ * The entry target, as written in `package.json`.
+ */
+entry: string
+} | {
+kind: "excluded-by-default-ignore"
+/**
+ * The built-in glob that matched, verbatim (for example
+ * `** /build/**`).
+ */
+pattern: string
+/**
+ * Candidate source files this pattern excluded in this walk, across
+ * every directory it matched, not just the one `path` anchors at.
+ * Exact: the walk counts each excluded candidate once.
+ */
+file_count: number
+/**
+ * Distinct directories this pattern matched at, `path` included, and
+ * not the number of directories that held the files. A
+ * directory-shaped pattern (`** /dist/**`) matches at the directory it
+ * names, so an excluded subtree counts once however many nested
+ * directories inside it held source: a `dist/` holding files in three
+ * sub-directories reports `1`. A file-shaped pattern (`** /*.min.js`)
+ * has no directory to collapse to and counts each matched file's own
+ * parent. Exact either way, and anything above `1` says `path` names
+ * one matched location out of several.
+ */
+directory_count: number
+} | {
+kind: "no-source-files-analyzed"
+/**
+ * Candidate source files the built-in ignore patterns removed from
+ * this walk, summed across every pattern. `0` when the walk found no
+ * candidate to exclude in the first place.
+ */
+excluded_file_count: number
+} | {
+kind: "file-scores-unavailable"
+/**
+ * Scoring error text.
+ */
+error: string
+} | {
+kind: "hotspots-skipped"
+/**
+ * Which input stopped it, as a kebab-case token: `not-a-repository`,
+ * `no-commits`, `invalid-since` or `churn-file-unreadable`. The set is
+ * open.
+ *
+ * The cause decides the remedy, which is why it is on the wire: a run
+ * outside a repository is fixed by running fallow inside one, a
+ * branch without a commit by committing, a malformed `--since` by
+ * respelling the flag, and a churn file that changed under the run by
+ * rerunning it. A consumer reading only the kind would offer the first
+ * remedy for all four.
+ */
+cause: string
+} | {
+kind: "change-coupling-skipped"
+/**
+ * Kebab-case token: `shallow-clone` (the fetched history is
+ * incomplete) or `too-few-commits` (fewer analyzed commits than the
+ * minimum revisions of one file). The set is open.
+ */
+cause: string
+} | {
+kind: "shallow-clone"
+/**
+ * `true` when the run also asked for ownership attribution, which a
+ * shallow clone skews further by inflating single-author dominance.
+ */
+ownership_requested: boolean
+} | {
+kind: "unpinned-clock"
+} | {
+kind: "ownership-unavailable"
+/**
+ * Which input failed, as a kebab-case token: `invalid-bot-pattern` or
+ * `codeowners-parse-failed`. The set is open.
+ */
+cause: string
+/**
+ * Underlying error text.
+ */
+error: string
+} | {
+kind: "trend-snapshot-unreadable"
+/**
+ * Filesystem or JSON error text.
+ */
+error: string
+} | {
+kind: "trend-group-baseline-unavailable"
+/**
+ * Why the groups have no baseline, as a kebab-case token:
+ * `snapshot-has-no-groups` or `grouped-by-mismatch`. The set is open.
+ */
+cause: string
+} | {
+kind: "plugin-config-unreadable"
+/**
+ * The plugin that read the config, as it labels itself:
+ * `module-federation` for a standalone `module-federation.config.*`,
+ * or the bundler plugin (`webpack`, `rspack`, `rsbuild`, `vite`) that
+ * read the same options inline from its own config, or `playwright`.
+ */
+plugin: string
+/**
+ * The config key that was present and not fully readable (`exposes`,
+ * `remotes`, `testMatch`), or the Module Federation runtime function whose
+ * argument was not readable (`registerRemotes`, `loadRemote`, `init`,
+ * `createInstance`). The set is open.
+ */
+key: string
+/**
+ * Why it could not be read, as a kebab-case token:
+ * `not-object-literal`, `array-form`, `spread`,
+ * `unreadable-entries`, `unrecognized-call`,
+ * `import-target-unreadable`, `dynamic-argument` or
+ * `regex-not-translated`. The set is open.
+ *
+ * The reason decides the remedy, which is why it is on the wire: a
+ * value that is not an object literal is fixed by writing one, while
+ * unreadable entries are fixed by naming those entries in the config
+ * option the message points at.
+ */
+reason: string
+} | {
+kind: "plugin-effect-not-modeled"
+/**
+ * The plugin that read the config, as it labels itself (`nuxt`).
+ */
+plugin: string
+/**
+ * The config key whose effect is not modeled (`components`,
+ * `imports`), or the virtual module a file reads (`#components`,
+ * `#imports`). The set is open.
+ */
+key: string
+/**
+ * Why the effect is not modeled, as a kebab-case token:
+ * `key-effect-not-modeled` when the key's own value is the reason,
+ * `config-property-unreadable` when a top-level property of the same
+ * config file could not be read statically, so no surface in it can
+ * be classified at all. The set is open.
+ */
+reason: string
+} | {
+kind: "coverage-auto-detected"
+} | {
+kind: "flag-age-shallow-clone"
+} | {
+kind: "flag-age-unavailable"
+/**
+ * Why no history is available, as a kebab-case token:
+ * `not-a-repository` or `no-commits`. The set is open.
+ */
+cause: string
+} | {
+kind: "ignore-dependencies-glob-unmatched"
+/**
+ * The `ignoreDependencies` entry, as written in the config.
+ */
+pattern: string
+} | {
+kind: "ignore-findings-pattern-unmatched"
+/**
+ * The `ignoreFindings` entry, as written in the config.
+ */
+pattern: string
+} | {
+kind: "entry-pattern-redundant"
+/**
+ * The `entry` pattern, as written in the config.
+ */
+pattern: string
+} | {
+kind: "ignore-dependencies-entry-redundant"
+/**
+ * The `ignoreDependencies` entry, as written in the config.
+ */
+pattern: string
+} | {
+kind: "ignore-patterns-entry-redundant"
+/**
+ * The `ignorePatterns` glob, as written in the config.
+ */
+pattern: string
+} | {
+kind: "ignore-exports-file-unmatched"
+/**
+ * The `file` glob of the rule, as written in the config.
+ */
+pattern: string
+} | {
+kind: "ignore-exports-name-unmatched"
+/**
+ * The entry as one line: the export name, `in`, and the glob.
+ */
+pattern: string
+/**
+ * The `file` glob of the rule, as written in the config.
+ */
+file: string
+/**
+ * The export name, as written in the config.
+ */
+export: string
+} | {
+kind: "duplication-ignore-unmatched"
+/**
+ * The glob, as written in the config.
+ */
+pattern: string
+} | {
+kind: "health-ignore-unmatched"
+/**
+ * The glob, as written in the config.
+ */
+pattern: string
+} | {
+kind: "override-files-unmatched"
+/**
+ * The glob, as written in the config.
+ */
+pattern: string
+/**
+ * The `files` globs of the override, as written in the config.
+ */
+files: string[]
+/**
+ * The canonical names of the rules of the override that apply per
+ * file, also when the config uses an alias.
+ */
+rules: string[]
+/**
+ * Why the glob matched no file, as a kebab-case token.
+ */
+reason: string
+} | {
+kind: "circular-dependencies-allow-unmatched"
+/**
+ * The entry as one line: the files joined by `, ` in brackets.
+ */
+pattern: string
+/**
+ * The files of the entry, as written in the config.
+ */
+files: string[]
+} | {
+kind: "override-rule-ineffective"
+/**
+ * The canonical rule name, also when the config uses an alias.
+ */
+rule: string
+/**
+ * The `overrides[].files` globs, as written in the config.
+ */
+files: string[]
+/**
+ * Why the rule has no effect, as a kebab-case token.
+ */
+reason: string
+} | {
+kind: "requested-rule-off"
+/**
+ * The canonical rule name in `rules`.
+ */
+rule: string
+/**
+ * The canonical CLI selector of the request, such as `--only-rules unused-deps`.
+ * A typed API or MCP request reports the same selector.
+ */
+flag: string
+} | {
+kind: "baseline-install-state-mismatch"
+baseline_node_modules: NodeModulesState
+run_node_modules: NodeModulesState
+} | {
+kind: "inert-flag"
+/**
+ * The flag, as the user spelled it, such as `--duplication-baseline`.
+ */
+flag: string
+/**
+ * The analysis that the flag is for: `dead-code`, `duplication` or
+ * `health`.
+ */
+analysis: string
+/**
+ * Why the flag has no effect, as a kebab-case token: `off-by-config`
+ * (a config key turns the analysis off) or `not-read-by-command`.
+ * The token set is open.
+ */
+reason: string
+/**
+ * The config key that turns the analysis off, for `off-by-config`.
+ */
+key?: (string | null)
+} | {
+kind: "config-load-fell-back"
+/**
+ * The error of the discovered config.
+ */
+error: string
+} | {
+kind: "config-file-shadowed"
+/**
+ * The file name that the run loaded.
+ */
+used: string
+/**
+ * The file name that the run ignored.
+ */
+ignored: string
+} | {
+kind: "config-file-name-unrecognized"
+/**
+ * The file name that the run did not read.
+ */
+name: string
+} | {
+kind: "unknown-security-category"
+/**
+ * The category id, as written in the config.
+ */
+id: string
+} | {
+kind: "env-value-ignored"
+/**
+ * The name of the variable, such as `FALLOW_PRODUCTION`.
+ */
+name: string
+})
+/**
+ * Why the declared pnpm version ignores the `overrides` section of
+ * `pnpm-workspace.yaml`.
+ */
+export type PnpmWorkspaceOverridesIgnoredCause = ("package-json-overrides" | "pnpm-version")
+/**
+ * Whether the project had a `node_modules` directory at a point in time.
+ *
+ * A dead-code baseline records this when it is saved, so a later run in a
+ * different install state can say that its results can differ.
+ */
+export type NodeModulesState = ("present" | "missing")
 export type AuditSchemaVersion = 1
 /**
  * Fallow CLI version that produced this envelope. Renders to the JSON wire as
@@ -827,18 +1353,6 @@ kind: "env-value-ignored"
  */
 name: string
 })
-/**
- * Why the declared pnpm version ignores the `overrides` section of
- * `pnpm-workspace.yaml`.
- */
-export type PnpmWorkspaceOverridesIgnoredCause = ("package-json-overrides" | "pnpm-version")
-/**
- * Whether the project had a `node_modules` directory at a point in time.
- *
- * A dead-code baseline records this when it is saved, so a later run in a
- * different install state can say that its results can differ.
- */
-export type NodeModulesState = ("present" | "missing")
 export type CheckFinding = ({
 rule: "unused-file"
 finding_id: string
@@ -3134,6 +3648,210 @@ export type CodeClimateSeverity = ("info" | "minor" | "major" | "critical" | "bl
 export type CodeClimateOutput = CodeClimateFinding[]
 
 /**
+ * JSON root emitted by `fallow fix --format json`.
+ */
+export interface FixJsonOutput {
+/**
+ * The approval document of a JSON preview.
+ */
+plan?: (FixEditPlan | null)
+/**
+ * Result of a new analysis after writes.
+ */
+recheck?: (FixRecheck | null)
+/**
+ * True when `--dry-run` was passed and no files were modified.
+ */
+dry_run: boolean
+/**
+ * Per-fix entries, applied and skipped alike.
+ */
+fixes: unknown[]
+/**
+ * Number of entries in `fixes` whose `applied` flag is true.
+ */
+total_fixed: number
+/**
+ * User-facing skipped entries; excludes plan-level skip diagnostics,
+ * which are reported through the dedicated `skipped_*` counters.
+ */
+skipped: number
+/**
+ * Fixes skipped because file content changed since analysis.
+ */
+skipped_content_changed: number
+/**
+ * Fixes skipped because the file mixes line endings.
+ */
+skipped_mixed_line_endings: number
+/**
+ * Export removals skipped because confidence was below the threshold.
+ */
+skipped_low_confidence_exports: number
+/**
+ * Dependency removals withheld because the finding carried a
+ * reachability caveat. Counted separately from the export withholding
+ * so the two names stay honest; both are intentional and neither moves
+ * the exit code.
+ */
+skipped_low_confidence_dependencies: number
+/**
+ * Enum- and class-member removals withheld because the finding carried a
+ * reachability caveat. A third counter for the same reason the second
+ * one exists: a member is neither an export nor a dependency, and
+ * folding it into either name would make that name lie. Intentional,
+ * exit-code-neutral, and `0` on a run that read every file it found.
+ */
+skipped_low_confidence_members: number
+/**
+ * Export removals withheld because a re-export that the run keeps still
+ * names the export: the removal would leave that re-export pointing at a
+ * declaration that is no longer exported. Each withheld export is a
+ * `remove_export` entry with `skip_reason: "kept_re_export"`, so this
+ * counts exports, not files. Intentional and exit-code-neutral.
+ */
+skipped_kept_re_exports: number
+/**
+ * Export removals withheld because the same `export` keyword also
+ * exports a name that the run keeps, as in `export const { a, b } = x;`
+ * with only `b` unused: the removal of the keyword would remove the
+ * export of `a` too. Each withheld export is a `remove_export` entry
+ * with `skip_reason: "shared_declaration_in_use"`, so this counts
+ * exports, not files. Intentional and exit-code-neutral.
+ */
+skipped_shared_declarations: number
+/**
+ * Export removals withheld in production mode because a reachable test,
+ * story, fixture or other file outside the production scope imports the
+ * export: the removal would break that import. Each withheld export is a
+ * `remove_export` entry with `skip_reason: "test_importers"`, so this
+ * counts exports, not files. Intentional and exit-code-neutral.
+ */
+skipped_test_importers: number
+/**
+ * Export removals withheld because a file imports the export without a
+ * read of the binding, and the run cannot remove that import binding:
+ * the kept import would name a declaration that is no longer exported.
+ * Each withheld export is a `remove_export` entry with
+ * `skip_reason: "kept_import"`, so this counts exports, not files.
+ * Intentional and exit-code-neutral.
+ */
+skipped_kept_imports: number
+/**
+ * The diagnostics that can withhold the entries of `fixes` with
+ * `skip_reason: "low_confidence_incomplete_analysis"`: each source file
+ * or hidden folder that the run did not fully analyze, with the step
+ * that unblocks the fix. Files that the run never read come first, then
+ * parse failures, each group sorted by path. A diagnostic that degrades
+ * the analysis but can withhold no fix (for example
+ * `undeclared-workspace`) is not listed. Omitted when no fix is withheld
+ * for this reason.
+ */
+incomplete_analysis_diagnostics?: IncompleteAnalysisDiagnostic[]
+/**
+ * Output discriminator. The root envelope always has the value `fix`. An envelope nested in another envelope has no `kind`.
+ */
+kind?: "fix"
+summary: RuleSummary
+schema_version: 1
+protocol_version: 1
+type_aware: {
+enabled: boolean
+version: (string | null)
+}
+exit_code: number
+}
+/**
+ * The writes and analysis inputs of one approved preview.
+ */
+export interface FixEditPlan {
+/**
+ * Version of the approval format.
+ */
+version: number
+/**
+ * Identity of the effective analysis settings and resolver inputs.
+ */
+analysis_fingerprint: string
+/**
+ * SHA-256 of the merged config, fix policy and scope.
+ */
+policy_hash: string
+/**
+ * All finding ids in scope, including findings without an automatic fix.
+ */
+finding_ids: string[]
+/**
+ * Exact writes in path order.
+ */
+files: FixFileEdit[]
+}
+/**
+ * One target of a fix. Byte offsets include any byte order mark.
+ */
+export interface FixFileEdit {
+/**
+ * Requested path relative to the project root.
+ */
+path: string
+/**
+ * Path after symbolic link resolution.
+ */
+resolved_path: string
+/**
+ * SHA-256 of the exact input bytes or `missing` for a new file.
+ */
+content_hash: string
+/**
+ * SHA-256 of the complete result.
+ */
+result_hash: string
+/**
+ * Replacements in ascending order against the original bytes.
+ */
+edits: FixReplacement[]
+}
+/**
+ * Replace the half-open byte range from `start` to `end` with `text`.
+ */
+export interface FixReplacement {
+/**
+ * First byte to replace.
+ */
+start: number
+/**
+ * First byte after the replaced range.
+ */
+end: number
+/**
+ * Replacement text.
+ */
+text: string
+}
+/**
+ * Visibility of the original finding ids after a write.
+ */
+export interface FixRecheck {
+/**
+ * Still in the report.
+ */
+remaining: string[]
+/**
+ * Still present under the original policy, but absent from the new report.
+ */
+hidden: string[]
+/**
+ * Absent even under the original policy.
+ */
+absent: string[]
+}
+export interface RuleSummary {
+by_rule: {
+[k: string]: number
+}
+total_findings: number
+}
+/**
  * `fallow audit --format json` envelope.
  */
 export interface AuditOutput {
@@ -3317,6 +4035,7 @@ max_cyclomatic?: (number | null)
  * Clone groups touching the changed files.
  */
 duplication_clone_groups: number
+total_findings: number
 by_rule: {
 [k: string]: number
 }
@@ -3375,7 +4094,7 @@ diff_risk_introduced: number
  * The key set is open. A name that a consumer does not recognize means "some
  * gate", not an error.
  *
- * The names that this build can emit are `error-severity-findings`, `regression`, `stale-baseline`, `baseline-growth`, `duplication-threshold`, `duplication-findings`, `health-min-score`, `health-min-severity`, `health-findings`, `health-coverage-gaps`, `health-runtime-coverage`, `health-unmatched-coverage`, `security`, `security-advisory`, `audit-verdict`, `type-aware-require`, `type-aware-fallback`, `parse-error`, `mutation-min-score`, `mutation-min-coverage`, `guardrail-weakening` and `stale-threshold-override`. `GateName` describes each name and the default entries of each command.
+ * The names that this build can emit are `error-severity-findings`, `regression`, `stale-baseline`, `baseline-growth`, `duplication-threshold`, `duplication-findings`, `health-min-score`, `health-min-severity`, `health-findings`, `health-coverage-gaps`, `health-runtime-coverage`, `health-unmatched-coverage`, `security`, `security-advisory`, `audit-verdict`, `type-aware-require`, `type-aware-fallback`, `parse-error`, `empty-analysis`, `mutation-min-score`, `mutation-min-coverage`, `guardrail-weakening` and `stale-threshold-override`. `GateName` describes each name and the default entries of each command.
  */
 export interface GateOutcomes {
 [k: string]: GateOutcome
@@ -9319,11 +10038,6 @@ region?: (number | null)
  */
 effective_severity?: (EffectiveSeverity | null)
 }
-export interface RuleSummary {
-by_rule: {
-[k: string]: number
-}
-}
 /**
  * The diff-risk section of `fallow audit` JSON.
  */
@@ -9960,6 +10674,7 @@ severity_high_count: number
  * Findings with moderate severity.
  */
 severity_moderate_count: number
+total_findings: number
 by_rule: {
 [k: string]: number
 }
@@ -16189,13 +16904,6 @@ body: string
  */
 fingerprint: string
 /**
- * The fingerprint that an older Fallow release wrote into the
- * `fallow-fingerprint:v2:` marker of this comment, when it is different
- * from `fingerprint`. For one release, an existing comment whose marker
- * holds this value is the same comment. Omitted when equal.
- */
-legacy_fingerprint?: (string | null)
-/**
  * True when the body was cut to fit the provider size limit; omitted
  * when false.
  */
@@ -16214,13 +16922,6 @@ position: GitLabReviewPosition
  * Stable finding fingerprint used for comment reconciliation.
  */
 fingerprint: string
-/**
- * The fingerprint that an older Fallow release wrote into the
- * `fallow-fingerprint:v2:` marker of this comment, when it is different
- * from `fingerprint`. For one release, an existing comment whose marker
- * holds this value is the same comment. Omitted when equal.
- */
-legacy_fingerprint?: (string | null)
 /**
  * True when the body was cut to fit the provider size limit; omitted
  * when false.

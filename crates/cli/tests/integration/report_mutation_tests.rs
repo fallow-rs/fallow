@@ -549,6 +549,7 @@ fn report_renders_mutation_min_coverage_gate_in_comment_check_run_summary_and_an
 fn clean_results(path: &Path) -> Value {
     let mut results = read_json(path);
     results["summary"]["by_rule"] = json!({});
+    results["summary"]["total_findings"] = json!(0);
     let object = results.as_object_mut().expect("results object");
     object.remove("gate_outcomes");
     object.insert("total_findings".to_owned(), json!(0));

@@ -3,7 +3,7 @@ import { test } from "node:test";
 
 import { fallowFindingCounts, fallowFindingTotal, knipFindingTotal } from "./lib/report-counts.mjs";
 
-test("fallow counts come from total_findings and summary, not from root arrays", () => {
+test("Fallow reads counts from the summary", () => {
   const report = {
     total_findings: 1,
     summary: { total_findings: 1, unused_files: 1, unused_exports: 0 },
@@ -15,7 +15,7 @@ test("fallow counts come from total_findings and summary, not from root arrays",
   assert.deepEqual(fallowFindingCounts(report), { unused_files: 1 });
 });
 
-test("fallowFindingTotal falls back to the summary and else gives null", () => {
+test("fallowFindingTotal gives null without a summary count", () => {
   assert.equal(fallowFindingTotal({ unused_files: [{}] }), null);
   assert.equal(fallowFindingTotal({ summary: { total_findings: 4 } }), 4);
 });

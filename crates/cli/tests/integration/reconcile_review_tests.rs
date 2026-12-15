@@ -162,7 +162,7 @@ fn write_envelope_with_review_id(
         .map(|fingerprint| {
             serde_json::json!({
                 "fingerprint": fingerprint,
-                "body": format!("<!-- fallow-fingerprint: {fingerprint} -->{scope_marker}"),
+                "body": format!("<!-- fallow-fingerprint:v4: {fingerprint} -->{scope_marker}"),
             })
         })
         .collect::<Vec<_>>();
@@ -534,7 +534,7 @@ fn github_deletion_race_stops_before_mutation_and_reports_unapplied_fingerprint(
     let envelope = write_envelope(&[]);
     let (api_url, server) = serve(vec![
         github_comments(
-            r#"[{"id":101,"body":"finding\n<!-- fallow-fingerprint: old -->","user":{"type":"Bot","login":"github-actions[bot]"}}]"#,
+            r#"[{"id":101,"body":"finding\n<!-- fallow-fingerprint:v4: old -->","user":{"type":"Bot","login":"github-actions[bot]"}}]"#,
         ),
         github_threads_empty(),
         MockResponse {
@@ -578,7 +578,7 @@ fn github_preflight_rejects_mismatched_thread_identity() {
     let clean = write_envelope(&[]);
     let (api_url, server) = serve(vec![
         github_comments(
-            r#"[{"id":1,"body":"<!-- fallow-fingerprint: old -->","user":{"type":"Bot"}}]"#,
+            r#"[{"id":1,"body":"<!-- fallow-fingerprint:v4: old -->","user":{"type":"Bot"}}]"#,
         ),
         github_threads(
             r#"{"data":{"repository":{"pullRequest":{"reviewThreads":{"nodes":[{"id":"T1","isResolved":false,"comments":{"nodes":[{"databaseId":1}]}}],"pageInfo":{"hasNextPage":false,"endCursor":null}}}}}}"#,
@@ -610,7 +610,7 @@ fn github_mutation_failure_does_not_cancel_another_fingerprints_resolution() {
     let envelope = write_envelope(&[]);
     let (api_url, server) = serve(vec![
         github_comments(
-            r#"[{"id":1,"line":null,"body":"<!-- fallow-fingerprint: a -->","user":{"type":"Bot","login":"github-actions[bot]"}},{"id":2,"line":null,"body":"<!-- fallow-fingerprint: b -->","user":{"type":"Bot","login":"github-actions[bot]"}}]"#,
+            r#"[{"id":1,"line":null,"body":"<!-- fallow-fingerprint:v4: a -->","user":{"type":"Bot","login":"github-actions[bot]"}},{"id":2,"line":null,"body":"<!-- fallow-fingerprint:v4: b -->","user":{"type":"Bot","login":"github-actions[bot]"}}]"#,
         ),
         github_threads_empty(),
         github_comment_preflight(1),
@@ -651,7 +651,7 @@ fn github_failed_thread_resolve_skips_only_its_own_reply() {
     let envelope = write_envelope(&[]);
     let (api_url, server) = serve(vec![
         github_comments(
-            r#"[{"id":1,"line":null,"body":"<!-- fallow-fingerprint: a -->","user":{"type":"Bot","login":"github-actions[bot]"}},{"id":2,"line":null,"body":"<!-- fallow-fingerprint: b -->","user":{"type":"Bot","login":"github-actions[bot]"}}]"#,
+            r#"[{"id":1,"line":null,"body":"<!-- fallow-fingerprint:v4: a -->","user":{"type":"Bot","login":"github-actions[bot]"}},{"id":2,"line":null,"body":"<!-- fallow-fingerprint:v4: b -->","user":{"type":"Bot","login":"github-actions[bot]"}}]"#,
         ),
         github_threads(
             r#"{"data":{"repository":{"pullRequest":{"reviewThreads":{"nodes":[{"id":"T1","isResolved":false,"comments":{"nodes":[{"databaseId":1}]}},{"id":"T2","isResolved":false,"comments":{"nodes":[{"databaseId":2}]}}],"pageInfo":{"hasNextPage":false,"endCursor":null}}}}}}"#,
@@ -693,7 +693,7 @@ fn gitlab_mutation_failure_does_not_cancel_another_fingerprints_resolution() {
     let envelope = write_envelope(&[]);
     let (api_url, server) = serve(vec![
         gitlab_discussions(
-            r#"[{"id":"d1","notes":[{"body":"<!-- fallow-fingerprint: a -->","resolved":false,"author":{"bot":true,"username":"project-bot"}}]},{"id":"d2","notes":[{"body":"<!-- fallow-fingerprint: b -->","resolved":false,"author":{"bot":true,"username":"project-bot"}}]}]"#,
+            r#"[{"id":"d1","notes":[{"body":"<!-- fallow-fingerprint:v4: a -->","resolved":false,"author":{"bot":true,"username":"project-bot"}}]},{"id":"d2","notes":[{"body":"<!-- fallow-fingerprint:v4: b -->","resolved":false,"author":{"bot":true,"username":"project-bot"}}]}]"#,
         ),
         gitlab_discussion_preflight("d1"),
         gitlab_discussion_preflight("d2"),
@@ -742,7 +742,7 @@ fn github_resolution_run_posts_replies_without_creating_or_mutating_a_review() {
     let envelope = write_envelope(&[]);
     let (api_url, server) = serve(vec![
         github_comments(
-            r#"[{"id":1,"line":null,"body":"<!-- fallow-fingerprint: a -->","user":{"type":"Bot","login":"github-actions[bot]"}}]"#,
+            r#"[{"id":1,"line":null,"body":"<!-- fallow-fingerprint:v4: a -->","user":{"type":"Bot","login":"github-actions[bot]"}}]"#,
         ),
         github_threads_empty(),
         github_comment_preflight(1),
@@ -779,7 +779,7 @@ fn github_post_review_reports_unapplied_fingerprints_when_a_resolution_fails() {
     let envelope = write_envelope(&[]);
     let (api_url, server) = serve(vec![
         github_comments(
-            r#"[{"id":1,"line":null,"body":"<!-- fallow-fingerprint: a -->","user":{"type":"Bot","login":"github-actions[bot]"}}]"#,
+            r#"[{"id":1,"line":null,"body":"<!-- fallow-fingerprint:v4: a -->","user":{"type":"Bot","login":"github-actions[bot]"}}]"#,
         ),
         github_threads_empty(),
         github_comment_preflight(1),
@@ -815,7 +815,7 @@ fn github_existing_sha_marker_skips_duplicate_resolution_reply() {
     let envelope = write_envelope(&[]);
     let (api_url, server) = serve(vec![
         github_comments(
-            r#"[{"id":1,"body":"<!-- fallow-fingerprint: old -->","user":{"type":"Bot","login":"github-actions[bot]"}},{"id":9,"body":"Resolved.\n\n<!-- fallow-resolved-fingerprint: old@abcdef1 -->","user":{"type":"Bot","login":"github-actions[bot]"}}]"#,
+            r#"[{"id":1,"body":"<!-- fallow-fingerprint:v4: old -->","user":{"type":"Bot","login":"github-actions[bot]"}},{"id":9,"body":"Resolved.\n\n<!-- fallow-resolved-fingerprint: old@abcdef1 -->","user":{"type":"Bot","login":"github-actions[bot]"}}]"#,
         ),
         github_threads_empty(),
     ]);
@@ -838,10 +838,10 @@ fn github_existing_legacy_bare_marker_skips_reply_and_resolves_active_thread() {
     let envelope = write_envelope(&[]);
     let (api_url, server) = serve(vec![
         github_comments(
-            r#"[{"id":1,"body":"<!-- fallow-fingerprint: old -->","user":{"type":"Bot","login":"github-actions[bot]"}},{"id":9,"in_reply_to_id":1,"body":"<!-- fallow-resolved-fingerprint: old -->","user":{"type":"Bot","login":"github-actions[bot]"}}]"#,
+            r#"[{"id":1,"body":"<!-- fallow-fingerprint:v4: old -->","user":{"type":"Bot","login":"github-actions[bot]"}},{"id":9,"in_reply_to_id":1,"body":"<!-- fallow-resolved-fingerprint: old -->","user":{"type":"Bot","login":"github-actions[bot]"}}]"#,
         ),
         github_threads(
-            r#"{"data":{"repository":{"pullRequest":{"reviewThreads":{"nodes":[{"id":"T1","isResolved":false,"comments":{"nodes":[{"body":"<!-- fallow-fingerprint: old -->","databaseId":1}]}}],"pageInfo":{"hasNextPage":false,"endCursor":null}}}}}}"#,
+            r#"{"data":{"repository":{"pullRequest":{"reviewThreads":{"nodes":[{"id":"T1","isResolved":false,"comments":{"nodes":[{"body":"<!-- fallow-fingerprint:v4: old -->","databaseId":1}]}}],"pageInfo":{"hasNextPage":false,"endCursor":null}}}}}}"#,
         ),
         github_thread_preflight("T1", false),
         github_thread_resolution("T1"),
@@ -868,9 +868,9 @@ fn github_unattached_legacy_marker_closes_only_its_preceding_generation() {
     let (api_url, server) = serve(vec![
         github_comments(
             r#"[
-                {"id":1,"body":"<!-- fallow-fingerprint: old -->","user":{"type":"Bot"}},
+                {"id":1,"body":"<!-- fallow-fingerprint:v4: old -->","user":{"type":"Bot"}},
                 {"id":10,"body":"<!-- fallow-resolved-fingerprint: old@bbbbbbb -->","user":{"type":"Bot"}},
-                {"id":20,"body":"<!-- fallow-fingerprint: old -->","user":{"type":"Bot"}}
+                {"id":20,"body":"<!-- fallow-fingerprint:v4: old -->","user":{"type":"Bot"}}
             ]"#,
         ),
         github_threads(
@@ -913,12 +913,12 @@ fn github_unattached_legacy_marker_closes_only_its_preceding_generation() {
 fn github_resolution_lifecycle_resolves_once_across_heads_and_supports_recurrence() {
     let clean = write_envelope(&[]);
     let current = write_envelope(&["old"]);
-    let active_comments = r#"[{"id":1,"body":"<!-- fallow-fingerprint: old -->","user":{"type":"Bot","login":"github-actions[bot]"}}]"#;
-    let resolved_comments = r#"[{"id":1,"body":"<!-- fallow-fingerprint: old -->","user":{"type":"Bot","login":"github-actions[bot]"}},{"id":10,"in_reply_to_id":1,"body":"Resolved.\n<!-- fallow-resolved-fingerprint: old@bbbbbbb -->","user":{"type":"Bot","login":"github-actions[bot]"}}]"#;
+    let active_comments = r#"[{"id":1,"body":"<!-- fallow-fingerprint:v4: old -->","user":{"type":"Bot","login":"github-actions[bot]"}}]"#;
+    let resolved_comments = r#"[{"id":1,"body":"<!-- fallow-fingerprint:v4: old -->","user":{"type":"Bot","login":"github-actions[bot]"}},{"id":10,"in_reply_to_id":1,"body":"Resolved.\n<!-- fallow-resolved-fingerprint: old@bbbbbbb -->","user":{"type":"Bot","login":"github-actions[bot]"}}]"#;
     let (api_url, server) = serve(vec![
         github_comments(active_comments),
         github_threads(
-            r#"{"data":{"repository":{"pullRequest":{"reviewThreads":{"nodes":[{"id":"T1","isResolved":false,"comments":{"nodes":[{"body":"<!-- fallow-fingerprint: old -->","databaseId":1}]}}],"pageInfo":{"hasNextPage":false,"endCursor":null}}}}}}"#,
+            r#"{"data":{"repository":{"pullRequest":{"reviewThreads":{"nodes":[{"id":"T1","isResolved":false,"comments":{"nodes":[{"body":"<!-- fallow-fingerprint:v4: old -->","databaseId":1}]}}],"pageInfo":{"hasNextPage":false,"endCursor":null}}}}}}"#,
         ),
         github_comment_preflight(1),
         github_thread_preflight("T1", false),
@@ -929,25 +929,25 @@ fn github_resolution_lifecycle_resolves_once_across_heads_and_supports_recurrenc
         ),
         github_comments(resolved_comments),
         github_threads(
-            r#"{"data":{"repository":{"pullRequest":{"reviewThreads":{"nodes":[{"id":"T1","isResolved":true,"comments":{"nodes":[{"body":"<!-- fallow-fingerprint: old -->","databaseId":1}]}}],"pageInfo":{"hasNextPage":false,"endCursor":null}}}}}}"#,
+            r#"{"data":{"repository":{"pullRequest":{"reviewThreads":{"nodes":[{"id":"T1","isResolved":true,"comments":{"nodes":[{"body":"<!-- fallow-fingerprint:v4: old -->","databaseId":1}]}}],"pageInfo":{"hasNextPage":false,"endCursor":null}}}}}}"#,
         ),
         github_comments(resolved_comments),
         github_threads(
-            r#"{"data":{"repository":{"pullRequest":{"reviewThreads":{"nodes":[{"id":"T1","isResolved":true,"comments":{"nodes":[{"body":"<!-- fallow-fingerprint: old -->","databaseId":1}]}}],"pageInfo":{"hasNextPage":false,"endCursor":null}}}}}}"#,
+            r#"{"data":{"repository":{"pullRequest":{"reviewThreads":{"nodes":[{"id":"T1","isResolved":true,"comments":{"nodes":[{"body":"<!-- fallow-fingerprint:v4: old -->","databaseId":1}]}}],"pageInfo":{"hasNextPage":false,"endCursor":null}}}}}}"#,
         ),
         github_comments(resolved_comments),
         github_threads(
-            r#"{"data":{"repository":{"pullRequest":{"reviewThreads":{"nodes":[{"id":"T1","isResolved":true,"comments":{"nodes":[{"body":"<!-- fallow-fingerprint: old -->","databaseId":1}]}}],"pageInfo":{"hasNextPage":false,"endCursor":null}}}}}}"#,
+            r#"{"data":{"repository":{"pullRequest":{"reviewThreads":{"nodes":[{"id":"T1","isResolved":true,"comments":{"nodes":[{"body":"<!-- fallow-fingerprint:v4: old -->","databaseId":1}]}}],"pageInfo":{"hasNextPage":false,"endCursor":null}}}}}}"#,
         ),
         github_comments(resolved_comments),
         github_threads(
-            r#"{"data":{"repository":{"pullRequest":{"reviewThreads":{"nodes":[{"id":"T1","isResolved":true,"comments":{"nodes":[{"body":"<!-- fallow-fingerprint: old -->","databaseId":1}]}}],"pageInfo":{"hasNextPage":false,"endCursor":null}}}}}}"#,
+            r#"{"data":{"repository":{"pullRequest":{"reviewThreads":{"nodes":[{"id":"T1","isResolved":true,"comments":{"nodes":[{"body":"<!-- fallow-fingerprint:v4: old -->","databaseId":1}]}}],"pageInfo":{"hasNextPage":false,"endCursor":null}}}}}}"#,
         ),
         github_comments(
-            r#"[{"id":1,"body":"<!-- fallow-fingerprint: old -->","user":{"type":"Bot","login":"github-actions[bot]"}},{"id":10,"in_reply_to_id":1,"body":"Resolved.\n<!-- fallow-resolved-fingerprint: old@bbbbbbb -->","user":{"type":"Bot","login":"github-actions[bot]"}},{"id":20,"body":"<!-- fallow-fingerprint: old -->","user":{"type":"Bot","login":"github-actions[bot]"}}]"#,
+            r#"[{"id":1,"body":"<!-- fallow-fingerprint:v4: old -->","user":{"type":"Bot","login":"github-actions[bot]"}},{"id":10,"in_reply_to_id":1,"body":"Resolved.\n<!-- fallow-resolved-fingerprint: old@bbbbbbb -->","user":{"type":"Bot","login":"github-actions[bot]"}},{"id":20,"body":"<!-- fallow-fingerprint:v4: old -->","user":{"type":"Bot","login":"github-actions[bot]"}}]"#,
         ),
         github_threads(
-            r#"{"data":{"repository":{"pullRequest":{"reviewThreads":{"nodes":[{"id":"T1","isResolved":true,"comments":{"nodes":[{"body":"<!-- fallow-fingerprint: old -->","databaseId":1}]}},{"id":"T2","isResolved":false,"comments":{"nodes":[{"body":"<!-- fallow-fingerprint: old -->","databaseId":20}]}}],"pageInfo":{"hasNextPage":false,"endCursor":null}}}}}}"#,
+            r#"{"data":{"repository":{"pullRequest":{"reviewThreads":{"nodes":[{"id":"T1","isResolved":true,"comments":{"nodes":[{"body":"<!-- fallow-fingerprint:v4: old -->","databaseId":1}]}},{"id":"T2","isResolved":false,"comments":{"nodes":[{"body":"<!-- fallow-fingerprint:v4: old -->","databaseId":20}]}}],"pageInfo":{"hasNextPage":false,"endCursor":null}}}}}}"#,
         ),
         github_comment_preflight(20),
         github_thread_preflight("T2", false),
@@ -957,10 +957,10 @@ fn github_resolution_lifecycle_resolves_once_across_heads_and_supports_recurrenc
             r#"{"id":21,"in_reply_to_id":20,"body":"<!-- fallow-resolved-fingerprint: old@fffffff -->"}"#,
         ),
         github_comments(
-            r#"[{"id":1,"body":"<!-- fallow-fingerprint: old -->","user":{"type":"Bot","login":"github-actions[bot]"}},{"id":10,"in_reply_to_id":1,"body":"<!-- fallow-resolved-fingerprint: old@bbbbbbb -->","user":{"type":"Bot","login":"github-actions[bot]"}},{"id":20,"body":"<!-- fallow-fingerprint: old -->","user":{"type":"Bot","login":"github-actions[bot]"}},{"id":21,"in_reply_to_id":20,"body":"<!-- fallow-resolved-fingerprint: old@fffffff -->","user":{"type":"Bot","login":"github-actions[bot]"}}]"#,
+            r#"[{"id":1,"body":"<!-- fallow-fingerprint:v4: old -->","user":{"type":"Bot","login":"github-actions[bot]"}},{"id":10,"in_reply_to_id":1,"body":"<!-- fallow-resolved-fingerprint: old@bbbbbbb -->","user":{"type":"Bot","login":"github-actions[bot]"}},{"id":20,"body":"<!-- fallow-fingerprint:v4: old -->","user":{"type":"Bot","login":"github-actions[bot]"}},{"id":21,"in_reply_to_id":20,"body":"<!-- fallow-resolved-fingerprint: old@fffffff -->","user":{"type":"Bot","login":"github-actions[bot]"}}]"#,
         ),
         github_threads(
-            r#"{"data":{"repository":{"pullRequest":{"reviewThreads":{"nodes":[{"id":"T1","isResolved":true,"comments":{"nodes":[{"body":"<!-- fallow-fingerprint: old -->","databaseId":1}]}},{"id":"T2","isResolved":true,"comments":{"nodes":[{"body":"<!-- fallow-fingerprint: old -->","databaseId":20}]}}],"pageInfo":{"hasNextPage":false,"endCursor":null}}}}}}"#,
+            r#"{"data":{"repository":{"pullRequest":{"reviewThreads":{"nodes":[{"id":"T1","isResolved":true,"comments":{"nodes":[{"body":"<!-- fallow-fingerprint:v4: old -->","databaseId":1}]}},{"id":"T2","isResolved":true,"comments":{"nodes":[{"body":"<!-- fallow-fingerprint:v4: old -->","databaseId":20}]}}],"pageInfo":{"hasNextPage":false,"endCursor":null}}}}}}"#,
         ),
     ]);
     let args = ["--provider", "github", "--pr", "7", "--repo", "owner/repo"];
@@ -1006,12 +1006,12 @@ fn github_post_review_creates_new_discussion_for_reopened_resolved_lifecycle() {
             "path": "src/index.ts",
             "line": 1,
             "side": "RIGHT",
-            "body": "<!-- fallow-fingerprint: old -->"
+            "body": "<!-- fallow-fingerprint:v4: old -->"
         }]
     }));
     let (api_url, server) = serve(vec![
         github_comments(
-            r#"[{"id":1,"body":"<!-- fallow-fingerprint: old -->","user":{"type":"Bot","login":"github-actions[bot]"}},{"id":10,"in_reply_to_id":1,"body":"<!-- fallow-resolved-fingerprint: old@bbbbbbb -->","user":{"type":"Bot","login":"github-actions[bot]"}}]"#,
+            r#"[{"id":1,"body":"<!-- fallow-fingerprint:v4: old -->","user":{"type":"Bot","login":"github-actions[bot]"}},{"id":10,"in_reply_to_id":1,"body":"<!-- fallow-resolved-fingerprint: old@bbbbbbb -->","user":{"type":"Bot","login":"github-actions[bot]"}}]"#,
         ),
         github_threads(
             r#"{"data":{"repository":{"pullRequest":{"reviewThreads":{"nodes":[{"id":"T1","isResolved":false,"comments":{"nodes":[{"databaseId":1}]}}],"pageInfo":{"hasNextPage":false,"endCursor":null}}}}}}"#,
@@ -1041,7 +1041,7 @@ fn github_resolve_review_thread_graphql_errors_are_apply_failures() {
     let envelope = write_envelope(&[]);
     let (api_url, server) = serve(vec![
         github_comments(
-            r#"[{"id":1,"body":"<!-- fallow-fingerprint: old -->","user":{"type":"Bot"}}]"#,
+            r#"[{"id":1,"body":"<!-- fallow-fingerprint:v4: old -->","user":{"type":"Bot"}}]"#,
         ),
         github_threads_with_old(),
         github_comment_preflight(1),
@@ -1156,7 +1156,7 @@ fn gitlab_deletion_race_stops_before_note_or_resolve() {
     let envelope = write_envelope(&[]);
     let (api_url, server) = serve(vec![
         gitlab_discussions(
-            r#"[{"id":"d1","notes":[{"body":"<!-- fallow-fingerprint: old -->","resolved":false,"author":{"bot":true,"username":"project-bot"}}]}]"#,
+            r#"[{"id":"d1","notes":[{"body":"<!-- fallow-fingerprint:v4: old -->","resolved":false,"author":{"bot":true,"username":"project-bot"}}]}]"#,
         ),
         MockResponse {
             method: "GET",
@@ -1195,7 +1195,7 @@ fn gitlab_preflight_rejects_mismatched_discussion_identity() {
     let clean = write_envelope(&[]);
     let (api_url, server) = serve(vec![
         gitlab_discussions(
-            r#"[{"id":"d1","notes":[{"body":"<!-- fallow-fingerprint: old -->","resolved":false,"author":{"bot":true}}]}]"#,
+            r#"[{"id":"d1","notes":[{"body":"<!-- fallow-fingerprint:v4: old -->","resolved":false,"author":{"bot":true}}]}]"#,
         ),
         MockResponse {
             method: "GET",
@@ -1234,8 +1234,8 @@ fn gitlab_preflight_rejects_mismatched_discussion_identity() {
 fn gitlab_resolution_lifecycle_resolves_once_across_heads_and_supports_recurrence() {
     let clean = write_envelope(&[]);
     let current = write_envelope(&["old"]);
-    let active = r#"[{"id":"d1","notes":[{"body":"<!-- fallow-fingerprint: old -->","resolved":false,"author":{"bot":true,"username":"project-bot"}}]}]"#;
-    let resolved = r#"[{"id":"d1","notes":[{"body":"<!-- fallow-fingerprint: old -->","resolved":true,"author":{"bot":true,"username":"project-bot"}},{"body":"<!-- fallow-resolved-fingerprint: old@bbbbbbb -->","author":{"bot":true,"username":"project-bot"}}]}]"#;
+    let active = r#"[{"id":"d1","notes":[{"body":"<!-- fallow-fingerprint:v4: old -->","resolved":false,"author":{"bot":true,"username":"project-bot"}}]}]"#;
+    let resolved = r#"[{"id":"d1","notes":[{"body":"<!-- fallow-fingerprint:v4: old -->","resolved":true,"author":{"bot":true,"username":"project-bot"}},{"body":"<!-- fallow-resolved-fingerprint: old@bbbbbbb -->","author":{"bot":true,"username":"project-bot"}}]}]"#;
     let (api_url, server) = serve(vec![
         gitlab_discussions(active),
         gitlab_discussion_preflight("d1"),
@@ -1249,7 +1249,7 @@ fn gitlab_resolution_lifecycle_resolves_once_across_heads_and_supports_recurrenc
         gitlab_discussions(resolved),
         gitlab_discussions(resolved),
         gitlab_discussions(
-            r#"[{"id":"d1","notes":[{"body":"<!-- fallow-fingerprint: old -->","resolved":true,"author":{"bot":true,"username":"project-bot"}},{"body":"<!-- fallow-resolved-fingerprint: old@bbbbbbb -->","author":{"bot":true,"username":"project-bot"}}]},{"id":"d2","notes":[{"body":"<!-- fallow-fingerprint: old -->","resolved":false,"author":{"bot":true,"username":"project-bot"}}]}]"#,
+            r#"[{"id":"d1","notes":[{"body":"<!-- fallow-fingerprint:v4: old -->","resolved":true,"author":{"bot":true,"username":"project-bot"}},{"body":"<!-- fallow-resolved-fingerprint: old@bbbbbbb -->","author":{"bot":true,"username":"project-bot"}}]},{"id":"d2","notes":[{"body":"<!-- fallow-fingerprint:v4: old -->","resolved":false,"author":{"bot":true,"username":"project-bot"}}]}]"#,
         ),
         gitlab_discussion_preflight("d2"),
         gitlab_discussion_resolution("d2"),
@@ -1258,7 +1258,7 @@ fn gitlab_resolution_lifecycle_resolves_once_across_heads_and_supports_recurrenc
             r#"{"id":20,"body":"<!-- fallow-resolved-fingerprint: old@fffffff -->"}"#,
         ),
         gitlab_discussions(
-            r#"[{"id":"d1","notes":[{"body":"<!-- fallow-fingerprint: old -->","resolved":true,"author":{"bot":true,"username":"project-bot"}},{"body":"<!-- fallow-resolved-fingerprint: old@bbbbbbb -->","author":{"bot":true,"username":"project-bot"}}]},{"id":"d2","notes":[{"body":"<!-- fallow-fingerprint: old -->","resolved":true,"author":{"bot":true,"username":"project-bot"}},{"body":"<!-- fallow-resolved-fingerprint: old@fffffff -->","author":{"bot":true,"username":"project-bot"}}]}]"#,
+            r#"[{"id":"d1","notes":[{"body":"<!-- fallow-fingerprint:v4: old -->","resolved":true,"author":{"bot":true,"username":"project-bot"}},{"body":"<!-- fallow-resolved-fingerprint: old@bbbbbbb -->","author":{"bot":true,"username":"project-bot"}}]},{"id":"d2","notes":[{"body":"<!-- fallow-fingerprint:v4: old -->","resolved":true,"author":{"bot":true,"username":"project-bot"}},{"body":"<!-- fallow-resolved-fingerprint: old@fffffff -->","author":{"bot":true,"username":"project-bot"}}]}]"#,
         ),
     ]);
     let args = [
@@ -1307,7 +1307,7 @@ fn gitlab_post_review_creates_new_discussion_for_reopened_resolved_lifecycle() {
         "body": "<!-- fallow-review -->",
         "comments": [{
             "fingerprint": "old",
-            "body": "<!-- fallow-fingerprint: old -->",
+            "body": "<!-- fallow-fingerprint:v4: old -->",
             "position": {
                 "base_sha": "aaaaaaa",
                 "start_sha": "aaaaaaa",
@@ -1320,7 +1320,7 @@ fn gitlab_post_review_creates_new_discussion_for_reopened_resolved_lifecycle() {
     }));
     let (api_url, server) = serve(vec![
         gitlab_discussions(
-            r#"[{"id":"d1","notes":[{"body":"<!-- fallow-fingerprint: old -->","resolved":false,"author":{"bot":true,"username":"project-bot"}},{"body":"<!-- fallow-resolved-fingerprint: old@bbbbbbb -->","author":{"bot":true,"username":"project-bot"}}]}]"#,
+            r#"[{"id":"d1","notes":[{"body":"<!-- fallow-fingerprint:v4: old -->","resolved":false,"author":{"bot":true,"username":"project-bot"}},{"body":"<!-- fallow-resolved-fingerprint: old@bbbbbbb -->","author":{"bot":true,"username":"project-bot"}}]}]"#,
         ),
         MockResponse {
             method: "POST",
@@ -1355,7 +1355,7 @@ fn gitlab_overview_fallback_has_one_complete_lifecycle() {
         "body": "<!-- fallow-review -->",
         "comments": [{
             "fingerprint": "old",
-            "body": "<!-- fallow-fingerprint: old -->",
+            "body": "<!-- fallow-fingerprint:v4: old -->",
             "position": {
                 "new_path": "src/index.ts",
                 "new_line": 1,
@@ -1364,8 +1364,8 @@ fn gitlab_overview_fallback_has_one_complete_lifecycle() {
         }]
     }));
     let clean = write_envelope(&[]);
-    let active = r#"[{"id":"d1","resolved":false,"notes":[{"body":"Warning: **src/index.ts:1**\n\n<!-- fallow-fingerprint: old -->","resolved":false,"system":false,"author":{"id":42,"username":"project-bot"}}]}]"#;
-    let resolved = r#"[{"id":"d1","resolved":true,"notes":[{"body":"Warning: **src/index.ts:1**\n\n<!-- fallow-fingerprint: old -->","resolved":true,"system":false,"author":{"id":42,"username":"project-bot"}},{"body":"<!-- fallow-resolved-fingerprint: old@eeeeeee -->","system":false,"author":{"id":42,"username":"project-bot"}}]}]"#;
+    let active = r#"[{"id":"d1","resolved":false,"notes":[{"body":"Warning: **src/index.ts:1**\n\n<!-- fallow-fingerprint:v4: old -->","resolved":false,"system":false,"author":{"id":42,"username":"project-bot"}}]}]"#;
+    let resolved = r#"[{"id":"d1","resolved":true,"notes":[{"body":"Warning: **src/index.ts:1**\n\n<!-- fallow-fingerprint:v4: old -->","resolved":true,"system":false,"author":{"id":42,"username":"project-bot"}},{"body":"<!-- fallow-resolved-fingerprint: old@eeeeeee -->","system":false,"author":{"id":42,"username":"project-bot"}}]}]"#;
     let (api_url, server) = serve(vec![
         gitlab_discussions("[]"),
         MockResponse {
@@ -1435,7 +1435,7 @@ fn gitlab_authenticated_token_owner_controls_default_marker_ownership() {
     let current = write_envelope(&["old"]);
     let (api_url, server) = serve(vec![
         gitlab_discussions(
-            r#"[{"id":"d1","resolved":false,"notes":[{"body":"<!-- fallow-fingerprint: old -->","resolved":false,"system":false,"author":{"id":42,"username":"project-bot"}}]}]"#,
+            r#"[{"id":"d1","resolved":false,"notes":[{"body":"<!-- fallow-fingerprint:v4: old -->","resolved":false,"system":false,"author":{"id":42,"username":"project-bot"}}]}]"#,
         ),
         gitlab_current_user(),
     ]);
@@ -1464,10 +1464,10 @@ fn github_bot_login_fallback_owns_resolution_marker_without_native_bot_metadata(
     let clean = write_envelope(&[]);
     let (api_url, server) = serve(vec![
         github_comments(
-            r#"[{"id":1,"body":"<!-- fallow-fingerprint: old -->","user":{"type":"User","login":"token-user"}},{"id":2,"in_reply_to_id":1,"body":"<!-- fallow-resolved-fingerprint: old -->","user":{"type":"User","login":"token-user"}}]"#,
+            r#"[{"id":1,"body":"<!-- fallow-fingerprint:v4: old -->","user":{"type":"User","login":"token-user"}},{"id":2,"in_reply_to_id":1,"body":"<!-- fallow-resolved-fingerprint: old -->","user":{"type":"User","login":"token-user"}}]"#,
         ),
         github_threads(
-            r#"{"data":{"repository":{"pullRequest":{"reviewThreads":{"nodes":[{"id":"T1","isResolved":false,"comments":{"nodes":[{"body":"<!-- fallow-fingerprint: old -->","databaseId":1}]}}],"pageInfo":{"hasNextPage":false,"endCursor":null}}}}}}"#,
+            r#"{"data":{"repository":{"pullRequest":{"reviewThreads":{"nodes":[{"id":"T1","isResolved":false,"comments":{"nodes":[{"body":"<!-- fallow-fingerprint:v4: old -->","databaseId":1}]}}],"pageInfo":{"hasNextPage":false,"endCursor":null}}}}}}"#,
         ),
         github_thread_preflight("T1", false),
         github_thread_resolution("T1"),
@@ -1491,7 +1491,7 @@ fn gitlab_bot_login_fallback_owns_project_token_marker_without_bot_field() {
     let clean = write_envelope(&[]);
     let (api_url, server) = serve(vec![
         gitlab_discussions(
-            r#"[{"id":"d1","resolved":false,"notes":[{"body":"<!-- fallow-fingerprint: old -->","system":false,"author":{"username":"project-token-user"}},{"body":"<!-- fallow-resolved-fingerprint: old -->","system":false,"author":{"username":"project-token-user"}}]}]"#,
+            r#"[{"id":"d1","resolved":false,"notes":[{"body":"<!-- fallow-fingerprint:v4: old -->","system":false,"author":{"username":"project-token-user"}},{"body":"<!-- fallow-resolved-fingerprint: old -->","system":false,"author":{"username":"project-token-user"}}]}]"#,
         ),
         gitlab_discussion_preflight("d1"),
         gitlab_discussion_resolution("d1"),
@@ -1521,7 +1521,7 @@ fn gitlab_bot_login_fallback_owns_project_token_marker_without_bot_field() {
 fn github_owned_root_without_numeric_id_fails_provider_state_closed() {
     let current = write_envelope(&["old"]);
     let (api_url, server) = serve(vec![github_comments(
-        r#"[{"body":"<!-- fallow-fingerprint: old -->","user":{"type":"Bot"}}]"#,
+        r#"[{"body":"<!-- fallow-fingerprint:v4: old -->","user":{"type":"Bot"}}]"#,
     )]);
 
     let output = run_reconcile(
@@ -1553,7 +1553,7 @@ fn github_owned_root_without_numeric_id_fails_provider_state_closed() {
 fn gitlab_discussion_without_string_id_fails_provider_state_closed() {
     let current = write_envelope(&["old"]);
     let (api_url, server) = serve(vec![gitlab_discussions(
-        r#"[{"notes":[{"body":"<!-- fallow-fingerprint: old -->","author":{"bot":true}}]}]"#,
+        r#"[{"notes":[{"body":"<!-- fallow-fingerprint:v4: old -->","author":{"bot":true}}]}]"#,
     )]);
 
     let output = run_reconcile(
@@ -1586,7 +1586,7 @@ fn github_non_idempotent_resolution_reply_does_not_retry_ambiguous_gateway_error
     let clean = write_envelope(&[]);
     let (api_url, server) = serve(vec![
         github_comments(
-            r#"[{"id":1,"body":"<!-- fallow-fingerprint: old -->","user":{"type":"Bot"}}]"#,
+            r#"[{"id":1,"body":"<!-- fallow-fingerprint:v4: old -->","user":{"type":"Bot"}}]"#,
         ),
         github_threads(
             r#"{"data":{"repository":{"pullRequest":{"reviewThreads":{"nodes":[{"id":"T1","isResolved":true,"comments":{"nodes":[{"databaseId":1}]}}],"pageInfo":{"hasNextPage":false,"endCursor":null}}}}}}"#,
@@ -1624,7 +1624,7 @@ fn gitlab_non_idempotent_resolution_note_does_not_retry_ambiguous_gateway_error(
     let clean = write_envelope(&[]);
     let (api_url, server) = serve(vec![
         gitlab_discussions(
-            r#"[{"id":"d1","notes":[{"body":"<!-- fallow-fingerprint: old -->","resolved":true,"author":{"bot":true}}]}]"#,
+            r#"[{"id":"d1","notes":[{"body":"<!-- fallow-fingerprint:v4: old -->","resolved":true,"author":{"bot":true}}]}]"#,
         ),
         gitlab_discussion_preflight("d1"),
         MockResponse {
@@ -1665,8 +1665,8 @@ fn gitlab_non_idempotent_resolution_note_does_not_retry_ambiguous_gateway_error(
 fn github_manual_resolution_deduplicates_until_fallow_closes_the_lifecycle() {
     let current = write_envelope(&["old"]);
     let clean = write_envelope(&[]);
-    let root = r#"[{"id":1,"body":"<!-- fallow-fingerprint: old -->","user":{"type":"Bot"}}]"#;
-    let closed = r#"[{"id":1,"body":"<!-- fallow-fingerprint: old -->","user":{"type":"Bot"}},{"id":2,"in_reply_to_id":1,"body":"<!-- fallow-resolved-fingerprint: old@bbbbbbb -->","user":{"type":"Bot"}}]"#;
+    let root = r#"[{"id":1,"body":"<!-- fallow-fingerprint:v4: old -->","user":{"type":"Bot"}}]"#;
+    let closed = r#"[{"id":1,"body":"<!-- fallow-fingerprint:v4: old -->","user":{"type":"Bot"}},{"id":2,"in_reply_to_id":1,"body":"<!-- fallow-resolved-fingerprint: old@bbbbbbb -->","user":{"type":"Bot"}}]"#;
     let resolved_thread = r#"{"data":{"repository":{"pullRequest":{"reviewThreads":{"nodes":[{"id":"T1","isResolved":true,"comments":{"nodes":[{"databaseId":1}]}}],"pageInfo":{"hasNextPage":false,"endCursor":null}}}}}}"#;
     let (api_url, server) = serve(vec![
         github_comments(root),
@@ -1706,8 +1706,8 @@ fn github_manual_resolution_deduplicates_until_fallow_closes_the_lifecycle() {
 fn gitlab_manual_resolution_deduplicates_until_fallow_closes_the_lifecycle() {
     let current = write_envelope(&["old"]);
     let clean = write_envelope(&[]);
-    let root = r#"[{"id":"d1","notes":[{"body":"<!-- fallow-fingerprint: old -->","resolved":true,"author":{"bot":true}}]}]"#;
-    let closed = r#"[{"id":"d1","notes":[{"body":"<!-- fallow-fingerprint: old -->","resolved":true,"author":{"bot":true}},{"body":"<!-- fallow-resolved-fingerprint: old@bbbbbbb -->","author":{"bot":true}}]}]"#;
+    let root = r#"[{"id":"d1","notes":[{"body":"<!-- fallow-fingerprint:v4: old -->","resolved":true,"author":{"bot":true}}]}]"#;
+    let closed = r#"[{"id":"d1","notes":[{"body":"<!-- fallow-fingerprint:v4: old -->","resolved":true,"author":{"bot":true}},{"body":"<!-- fallow-resolved-fingerprint: old@bbbbbbb -->","author":{"bot":true}}]}]"#;
     let (api_url, server) = serve(vec![
         gitlab_discussions(root),
         gitlab_discussions(root),
@@ -1751,7 +1751,7 @@ fn github_resolution_counter_requires_confirmed_provider_state() {
     let clean = write_envelope(&[]);
     let (api_url, server) = serve(vec![
         github_comments(
-            r#"[{"id":1,"body":"<!-- fallow-fingerprint: old -->","user":{"type":"Bot"}}]"#,
+            r#"[{"id":1,"body":"<!-- fallow-fingerprint:v4: old -->","user":{"type":"Bot"}}]"#,
         ),
         github_threads(
             r#"{"data":{"repository":{"pullRequest":{"reviewThreads":{"nodes":[{"id":"T1","isResolved":false,"comments":{"nodes":[{"databaseId":1}]}}],"pageInfo":{"hasNextPage":false,"endCursor":null}}}}}}"#,
@@ -1780,7 +1780,7 @@ fn gitlab_resolution_counter_requires_confirmed_provider_state() {
     let clean = write_envelope(&[]);
     let (api_url, server) = serve(vec![
         gitlab_discussions(
-            r#"[{"id":"d1","notes":[{"body":"<!-- fallow-fingerprint: old -->","resolved":false,"author":{"bot":true}}]}]"#,
+            r#"[{"id":"d1","notes":[{"body":"<!-- fallow-fingerprint:v4: old -->","resolved":false,"author":{"bot":true}}]}]"#,
         ),
         gitlab_discussion_preflight("d1"),
         MockResponse {
@@ -1815,7 +1815,7 @@ fn github_resolution_reply_counter_requires_confirmed_created_reply() {
     let clean = write_envelope(&[]);
     let (api_url, server) = serve(vec![
         github_comments(
-            r#"[{"id":1,"body":"<!-- fallow-fingerprint: old -->","user":{"type":"Bot"}}]"#,
+            r#"[{"id":1,"body":"<!-- fallow-fingerprint:v4: old -->","user":{"type":"Bot"}}]"#,
         ),
         github_threads(
             r#"{"data":{"repository":{"pullRequest":{"reviewThreads":{"nodes":[{"id":"T1","isResolved":true,"comments":{"nodes":[{"databaseId":1}]}}],"pageInfo":{"hasNextPage":false,"endCursor":null}}}}}}"#,
@@ -1851,7 +1851,7 @@ fn gitlab_resolution_reply_counter_requires_confirmed_created_note() {
     let clean = write_envelope(&[]);
     let (api_url, server) = serve(vec![
         gitlab_discussions(
-            r#"[{"id":"d1","notes":[{"body":"<!-- fallow-fingerprint: old -->","resolved":true,"author":{"bot":true}}]}]"#,
+            r#"[{"id":"d1","notes":[{"body":"<!-- fallow-fingerprint:v4: old -->","resolved":true,"author":{"bot":true}}]}]"#,
         ),
         gitlab_discussion_preflight("d1"),
         MockResponse {
@@ -1906,7 +1906,7 @@ fn gitlab_post_review_follows_next_page_past_a_filtered_short_page() {
                 method: "GET",
                 path_contains: "/projects/group%2Frepo/merge_requests/7/discussions?per_page=100&page=2",
                 status: 200,
-                body: r#"[{"id":"d1","notes":[{"body":"<!-- fallow-fingerprint: same -->","resolved":false,"author":{"bot":true,"username":"project-bot"}}]}]"#,
+                body: r#"[{"id":"d1","notes":[{"body":"<!-- fallow-fingerprint:v4: same -->","resolved":false,"author":{"bot":true,"username":"project-bot"}}]}]"#,
             },
             "X-Next-Page: \r\n",
         ),
@@ -2238,10 +2238,10 @@ fn github_failed_create_still_reconciles_owned_stale_thread() {
         vec![
             github_comments(
                 r#"[
-            {"id":1,"line":1,"body":"<!-- fallow-fingerprint: stale -->\n<!-- fallow-review-id: frontend -->","user":{"type":"Bot"}},
-            {"id":2,"line":1,"body":"<!-- fallow-fingerprint: keep -->\n<!-- fallow-review-id: frontend -->","user":{"type":"Bot"}},
-            {"id":3,"line":1,"body":"<!-- fallow-fingerprint: foreign -->\n<!-- fallow-review-id: backend -->","user":{"type":"Bot"}},
-            {"id":4,"line":1,"body":"<!-- fallow-fingerprint: human -->\n<!-- fallow-review-id: frontend -->","user":{"type":"User"}}
+            {"id":1,"line":1,"body":"<!-- fallow-fingerprint:v4: stale -->\n<!-- fallow-review-id: frontend -->","user":{"type":"Bot"}},
+            {"id":2,"line":1,"body":"<!-- fallow-fingerprint:v4: keep -->\n<!-- fallow-review-id: frontend -->","user":{"type":"Bot"}},
+            {"id":3,"line":1,"body":"<!-- fallow-fingerprint:v4: foreign -->\n<!-- fallow-review-id: backend -->","user":{"type":"Bot"}},
+            {"id":4,"line":1,"body":"<!-- fallow-fingerprint:v4: human -->\n<!-- fallow-review-id: frontend -->","user":{"type":"User"}}
         ]"#,
             ),
             github_threads(
@@ -2280,8 +2280,8 @@ fn github_failed_create_still_reconciles_owned_stale_thread() {
     assert_eq!(json["threads_resolved"], 1);
     assert_eq!(json["resolution_comments_posted"], 1);
     assert_eq!(requests.len(), 7);
-    assert!(requests[2].contains("fallow-fingerprint: fresh"));
-    assert!(!requests[2].contains("fallow-fingerprint: keep"));
+    assert!(requests[2].contains("fallow-fingerprint:v4: fresh"));
+    assert!(!requests[2].contains("fallow-fingerprint:v4: keep"));
     assert!(requests[5].contains("resolveReviewThread") && requests[5].contains("T1"));
     assert!(
         !requests[5].contains("T2") && !requests[5].contains("T3") && !requests[5].contains("T4")
@@ -2299,10 +2299,10 @@ fn gitlab_failed_create_keeps_partial_posts_and_reconciles_owned_stale_thread() 
                 path_contains: "/projects/group%2Frepo/merge_requests/7/discussions",
                 status: 200,
                 body: r#"[
-            {"id":"d1","notes":[{"id":1,"body":"<!-- fallow-fingerprint: stale -->\n<!-- fallow-review-id: frontend -->","resolved":false,"author":{"bot":true}}]},
-            {"id":"d2","notes":[{"id":2,"body":"<!-- fallow-fingerprint: keep -->\n<!-- fallow-review-id: frontend -->","resolved":false,"author":{"bot":true}}]},
-            {"id":"d3","notes":[{"id":3,"body":"<!-- fallow-fingerprint: foreign -->\n<!-- fallow-review-id: backend -->","resolved":false,"author":{"bot":true}}]},
-            {"id":"d4","notes":[{"id":4,"body":"<!-- fallow-fingerprint: human -->\n<!-- fallow-review-id: frontend -->","resolved":false,"author":{"bot":false}}]}
+            {"id":"d1","notes":[{"id":1,"body":"<!-- fallow-fingerprint:v4: stale -->\n<!-- fallow-review-id: frontend -->","resolved":false,"author":{"bot":true}}]},
+            {"id":"d2","notes":[{"id":2,"body":"<!-- fallow-fingerprint:v4: keep -->\n<!-- fallow-review-id: frontend -->","resolved":false,"author":{"bot":true}}]},
+            {"id":"d3","notes":[{"id":3,"body":"<!-- fallow-fingerprint:v4: foreign -->\n<!-- fallow-review-id: backend -->","resolved":false,"author":{"bot":true}}]},
+            {"id":"d4","notes":[{"id":4,"body":"<!-- fallow-fingerprint:v4: human -->\n<!-- fallow-review-id: frontend -->","resolved":false,"author":{"bot":false}}]}
         ]"#,
             },
             MockResponse {
@@ -2345,11 +2345,11 @@ fn gitlab_failed_create_keeps_partial_posts_and_reconciles_owned_stale_thread() 
     assert_eq!(json["threads_resolved"], 1);
     assert_eq!(json["resolution_comments_posted"], 1);
     assert_eq!(requests.len(), 6);
-    assert!(requests[1].contains("fallow-fingerprint: fresh1"));
-    assert!(requests[2].contains("fallow-fingerprint: fresh2"));
+    assert!(requests[1].contains("fallow-fingerprint:v4: fresh1"));
+    assert!(requests[2].contains("fallow-fingerprint:v4: fresh2"));
     assert!(
-        !requests[1].contains("fallow-fingerprint: keep")
-            && !requests[2].contains("fallow-fingerprint: keep")
+        !requests[1].contains("fallow-fingerprint:v4: keep")
+            && !requests[2].contains("fallow-fingerprint:v4: keep")
     );
     assert!(requests[4].starts_with("PUT ") && requests[4].contains("discussions/d1 "));
     assert!(requests[5].contains("fallow-resolved-fingerprint: stale@eeeeeee"));
@@ -2362,8 +2362,8 @@ fn github_failed_create_preserves_apply_errors_and_stale_isolation() {
         vec![
             github_comments(
                 r#"[
-            {"id":1,"line":null,"body":"<!-- fallow-fingerprint: a -->","user":{"type":"Bot"}},
-            {"id":2,"line":null,"body":"<!-- fallow-fingerprint: b -->","user":{"type":"Bot"}}
+            {"id":1,"line":null,"body":"<!-- fallow-fingerprint:v4: a -->","user":{"type":"Bot"}},
+            {"id":2,"line":null,"body":"<!-- fallow-fingerprint:v4: b -->","user":{"type":"Bot"}}
         ]"#,
             ),
             github_threads(
@@ -2409,7 +2409,7 @@ fn github_failed_create_preserves_apply_errors_and_stale_isolation() {
     assert_eq!(json["failed_fingerprints"], serde_json::json!(["a"]));
     assert_eq!(json["unapplied_fingerprints"], serde_json::json!(["a"]));
     assert_eq!(requests.len(), 10);
-    assert!(requests[2].contains("fallow-fingerprint: fresh"));
+    assert!(requests[2].contains("fallow-fingerprint:v4: fresh"));
     assert!(requests[7].contains("resolveReviewThread") && requests[7].contains("T1"));
     assert!(requests[8].contains("resolveReviewThread") && requests[8].contains("T2"));
     assert!(requests[9].contains("fallow-resolved-fingerprint: b@eeeeeee"));

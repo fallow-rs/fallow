@@ -191,7 +191,6 @@ fn saved_annotation_codeclimate_findings(
                 other_locations: Vec::new(),
                 owner: None,
                 group: None,
-                legacy_fingerprint: None,
                 audit: None,
             }
         })

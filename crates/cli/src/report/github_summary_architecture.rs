@@ -4,7 +4,7 @@ use super::*;
 
 #[expect(
     clippy::too_many_lines,
-    reason = "a flat data table of 14 per-kind row templates ported 1:1 from summary-check.jq; splitting would obscure the correspondence"
+    reason = "keep the row templates in the order of the summary sections"
 )]
 pub(super) fn check_sections_architecture() -> Vec<SectionSpec> {
     vec![

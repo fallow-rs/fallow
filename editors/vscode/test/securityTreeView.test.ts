@@ -52,7 +52,7 @@ const result = (
     categories_include: null,
     categories_exclude: null,
   },
-  summary: { by_rule: {} },
+  summary: { by_rule: {}, total_findings: findings.length },
   findings: [],
   security_findings: findings.map(finding),
   unresolved_edge_files: overrides.unresolved_edge_files ?? 0,

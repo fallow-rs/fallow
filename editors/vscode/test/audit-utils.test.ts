@@ -60,6 +60,7 @@ const passAudit: AuditOutput = {
   elapsed_ms: 56,
   summary: {
     by_rule: {},
+    total_findings: 0,
     dead_code_findings: 0,
     dead_code_has_errors: false,
     complexity_findings: 0,
@@ -98,6 +99,7 @@ const failAudit: AuditOutput = {
   elapsed_ms: 94,
   summary: {
     by_rule: {},
+    total_findings: 1,
     dead_code_findings: 1,
     dead_code_has_errors: true,
     complexity_findings: 0,
@@ -126,6 +128,7 @@ const stylingHealth = (
   schema_version: 1,
   summary: {
     by_rule: { "css-selector-complexity": 1 },
+    total_findings: 1,
     files_analyzed: 1,
     functions_analyzed: 0,
     functions_above_threshold: 0,
@@ -296,6 +299,7 @@ describe("gatingCount", () => {
       ...failAudit,
       summary: {
         by_rule: {},
+        total_findings: 7,
         dead_code_findings: 4,
         dead_code_has_errors: true,
         complexity_findings: 2,
@@ -414,6 +418,7 @@ describe("buildAuditSummaryLines", () => {
       ...failAudit,
       summary: {
         by_rule: {},
+        total_findings: 3,
         dead_code_findings: 3,
         dead_code_has_errors: true,
         complexity_findings: 0,

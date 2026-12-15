@@ -151,6 +151,8 @@ pub enum GateName {
     /// The gate is never armed by default, because
     /// the parser also rejects valid syntax that is newer than the parser.
     ParseError,
+    /// A CI analysis found no source files in its input.
+    EmptyAnalysis,
     /// `fallow mutation --min-score` or `mutation.minScore`. `observed` is the
     /// score in percent, and `threshold` is the minimum. `skipped` when no
     /// mutant was counted. Absent on a recheck, because the score of a
@@ -200,7 +202,7 @@ impl GateName {
     /// the emitter rather than against a hand-kept list. A new variant belongs
     /// here as well as in [`Self::as_str`], whose match will not compile until
     /// it is named.
-    pub const ALL: [Self; 22] = [
+    pub const ALL: [Self; 23] = [
         Self::ErrorSeverityFindings,
         Self::Regression,
         Self::StaleBaseline,
@@ -219,6 +221,7 @@ impl GateName {
         Self::TypeAwareRequire,
         Self::TypeAwareFallback,
         Self::ParseError,
+        Self::EmptyAnalysis,
         Self::MutationMinScore,
         Self::MutationMinCoverage,
         Self::GuardrailWeakening,
@@ -248,6 +251,7 @@ impl GateName {
             Self::TypeAwareRequire => "type-aware-require",
             Self::TypeAwareFallback => "type-aware-fallback",
             Self::ParseError => "parse-error",
+            Self::EmptyAnalysis => "empty-analysis",
             Self::MutationMinScore => "mutation-min-score",
             Self::MutationMinCoverage => "mutation-min-coverage",
             Self::GuardrailWeakening => "guardrail-weakening",

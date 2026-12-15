@@ -34,7 +34,7 @@ impl JsonStyle {
             JsonStyle::Pretty => (true, false),
             JsonStyle::Lean(style) => (style.pretty, true),
         };
-        if crate::exit_code::comparison_failed() {
+        if crate::exit_code::comparison_failed() || crate::exit_code::ci_gates_active() {
             let model = crate::json_output::check_render_model(document)?;
             return self.serialize(&model);
         }
@@ -49,10 +49,10 @@ impl JsonStyle {
         }
         if document.get("kind").is_some()
             || document.get("schema_version").is_some()
-            || document.get("fixes").is_some()
             || document.get("error") == Some(&serde_json::Value::Bool(true))
         {
             document = crate::wire::into_report(document);
+            crate::exit_code::apply_ci_gates(&mut document);
             if crate::exit_code::comparison_failed() && document.get("error").is_none() {
                 document["exit_code"] = crate::exit_code::EXIT_INVALID_INPUT.into();
             }

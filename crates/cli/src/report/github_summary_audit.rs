@@ -15,7 +15,6 @@ fn duplication_findings(env: &Value, summary: &Value) -> String {
         )
 }
 
-/// Port of `summary-audit.jq`.
 #[must_use]
 pub(super) fn render_audit_summary(env: &Value) -> String {
     let verdict = str_or(env, "verdict", "pass");

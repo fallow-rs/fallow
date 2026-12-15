@@ -184,6 +184,7 @@ pub struct FixJsonOutput<'a> {
     /// `undeclared-workspace`) is not listed. Omitted when no fix is withheld
     /// for this reason.
     #[serde(skip_serializing_if = "<[_]>::is_empty")]
+    #[cfg_attr(feature = "schema", schemars(default))]
     pub incomplete_analysis_diagnostics: &'a [IncompleteAnalysisDiagnostic],
 }
 
@@ -247,6 +248,17 @@ pub fn build_fix_json_output(input: FixJsonOutputInput<'_>) -> FixJsonOutput<'_>
     }
 }
 
+impl FixJsonOutput<'_> {
+    /// Add the report kind to a fix preview or result.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if a fix entry cannot be converted to JSON.
+    pub fn into_envelope(self) -> Result<Value, serde_json::Error> {
+        crate::serialize_named_json_output(self, "fix")
+    }
+}
+
 /// Serialize the typed fix JSON root.
 ///
 /// # Errors
@@ -255,7 +267,7 @@ pub fn build_fix_json_output(input: FixJsonOutputInput<'_>) -> FixJsonOutput<'_>
 pub fn serialize_fix_json_output(
     input: FixJsonOutputInput<'_>,
 ) -> Result<Value, serde_json::Error> {
-    serde_json::to_value(build_fix_json_output(input))
+    build_fix_json_output(input).into_envelope()
 }
 
 #[cfg(test)]
@@ -358,6 +370,7 @@ mod tests {
         })
         .expect("fix output serializes");
 
+        assert_eq!(value["kind"], "fix");
         assert_eq!(value["dry_run"], false);
         assert_eq!(value["total_fixed"], 1);
         assert_eq!(value["skipped"], 0);

@@ -56,6 +56,16 @@ pub struct CommandEnvelope {
 /// Every analysis subcommand with its JSON kinds and surfaces.
 pub const COMMAND_ENVELOPES: &[CommandEnvelope] = &[
     CommandEnvelope {
+        command: "fix",
+        kind: "fix",
+        grouped_kind: None,
+        report_from: ReportFrom::Renders,
+        mcp_tool: None,
+        mcp_omission: Some("A fix uses a separate approval plan."),
+        verdict: false,
+        ci: CiIntegration::Routed,
+    },
+    CommandEnvelope {
         command: "dead-code",
         kind: "dead-code",
         grouped_kind: Some("dead-code-grouped"),
@@ -164,10 +174,6 @@ pub const COMMANDS_WITHOUT_ANALYSIS_ENVELOPE: &[(&str, &str)] = &[
         "per-file rule lookup before an edit; it reports rules, not findings",
     ),
     ("watch", "interactive loop that prints human output only"),
-    (
-        "fix",
-        "applies fixes; `report --from` detects its kind-less envelope by its fields",
-    ),
     (
         "list",
         "project inspection; writes `list-boundaries` or `list-workspaces`",

@@ -853,6 +853,14 @@ fn dispatch_and_finalize(
     }
 
     gates::set_report_only(cli.report_only);
+    if matches!(output, fallow_config::OutputFormat::Json)
+        && let Ok(findings) = std::env::var("FALLOW_CI_FINDINGS")
+    {
+        exit_codes::set_ci_gates(exit_codes::CiGates {
+            findings: findings != "false",
+            empty_analysis: std::env::var("FALLOW_CI_EMPTY_ANALYSIS").as_deref() == Ok("true"),
+        });
+    }
     let exit_code = match command {
         None => dispatch_bare_command(dispatch),
         Some(cmd) => dispatch_subcommand(cmd, dispatch),
@@ -860,6 +868,10 @@ fn dispatch_and_finalize(
 
     let exit_code = if requests::comparison_failed() {
         exit_codes::exit_invalid_input()
+    } else if (exit_code == ExitCode::SUCCESS || exit_code == exit_codes::exit_gate_failed())
+        && let Some(verdict) = exit_codes::ci_exit()
+    {
+        verdict
     } else {
         exit_code
     };

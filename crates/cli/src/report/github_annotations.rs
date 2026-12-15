@@ -1,13 +1,7 @@
 //! `--format github-annotations`: GitHub Actions workflow-command
 //! annotations (`::error` / `::warning` / `::notice` lines on stdout).
 //!
-//! The per-kind titles and message templates were first ported from the
-//! bundled action's jq renderers (`action/jq/annotations-{check,duplication,
-//! health}.jq`); the security emitter is net-new (the jq layer has no security
-//! annotations). This renderer is now the source of truth for fallow 3.4.2 and
-//! later. The action keeps the jq files as frozen legacy renderers for older
-//! binaries, so new finding kinds go here and not into the jq files. Messages are built with real newlines and escaped at the
-//! render boundary per the strict contract in [`super::github`].
+//! Escape messages at the render boundary as specified in [`super::github`].
 //!
 //! The renderer is value-driven: it consumes the same JSON envelope that
 //! `--format json` serializes, which is what makes `fallow report --from
@@ -46,9 +40,6 @@ pub enum EnvelopeKind {
     Audit,
     Combined,
     Security,
-    /// The `fallow fix --format json` envelope. It carries no top-level `kind`
-    /// field (see `crates/output/src/fix.rs`), so `fallow report --from`
-    /// detects it by its stable top-level keys rather than a `kind` string.
     Fix,
 }
 
@@ -258,7 +249,7 @@ impl Anchor {
         self
     }
 
-    /// Unconditional `line=` + 1-based `col=` (the common jq shape).
+    /// Include the line and a one-based column.
     fn line_col(item: &Value) -> Self {
         Self {
             line: Some(u(item, "line")),
@@ -267,7 +258,7 @@ impl Anchor {
         }
     }
 
-    /// `line=` only, no column (jq templates without `col`).
+    /// Include the line only.
     fn line_only(item: &Value) -> Self {
         Self {
             line: Some(u(item, "line")),
@@ -276,7 +267,7 @@ impl Anchor {
         }
     }
 
-    /// jq's `if .line > 0 then ",line=..,col=.." else ""` gate.
+    /// Include the line and column when the line is positive.
     fn gated_line_col(item: &Value) -> Self {
         if u(item, "line") > 0 {
             Self::line_col(item)
@@ -285,7 +276,7 @@ impl Anchor {
         }
     }
 
-    /// jq's `if .line > 0 then ",line=.." else ""` gate (dependency kinds).
+    /// Include only a positive line number for a dependency.
     fn gated_line(item: &Value) -> Self {
         let line = u(item, "line");
         Self {
@@ -1395,8 +1386,7 @@ fn collect_clone_groups(
         let instances: Vec<&Value> = arr(group, "instances").collect();
         let levels = grades.and_then(|grades| grades.get(group_index));
         for (position, instance) in instances.iter().enumerate() {
-            // jq removes every instance deep-equal to the current one, so
-            // identical duplicates drop out of their own "Also in" list.
+            // Exclude identical instances from the "Also in" list.
             let others = instances
                 .iter()
                 .filter(|other| ***other != **instance)
@@ -1737,8 +1727,7 @@ fn collect_targets(env: &Value, out: &mut Vec<Annotation>) {
         .and_then(Value::as_array)
         .map(Vec::as_slice)
         .unwrap_or_default();
-    // The jq template annotates only the top 5 targets (a content decision in
-    // `annotations-health.jq`, distinct from the removed MAX_ANNOTATIONS cap).
+    // Annotate only the first five targets.
     for target in targets.iter().take(5) {
         let factors = target
             .get("factors")
@@ -1773,9 +1762,7 @@ fn collect_targets(env: &Value, out: &mut Vec<Annotation>) {
     }
 }
 
-/// Net-new security annotations (the jq layer has no
-/// `annotations-security.jq`): every candidate renders at `::notice`, because
-/// fallow surfaces unverified candidates, not confirmed vulnerabilities.
+/// Use a notice for each unverified security candidate.
 fn collect_security(env: &Value, out: &mut Vec<Annotation>) {
     for finding in arr(env, "security_findings") {
         let kind = s(finding, "kind");

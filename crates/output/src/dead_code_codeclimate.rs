@@ -99,10 +99,6 @@ fn cc_caveat_suffix(caveats: &[ReachabilityCaveat]) -> String {
 
 /// Build one dead-code finding with its stable fingerprint.
 ///
-/// `input.fingerprint` is the legacy fingerprint: the value that Fallow gave
-/// this finding before findings had a `finding_id`. For most kinds it holds the
-/// line, so a line shift above the finding changed it.
-///
 /// When the finding has a `finding_id`, the fingerprint is the FNV-1a 64 hash
 /// of that id plus `discriminator`, as 16 lowercase hex digits. The id holds
 /// no line and no column, so a line shift keeps the fingerprint. The hash
@@ -114,7 +110,7 @@ fn cc_caveat_suffix(caveats: &[ReachabilityCaveat]) -> String {
 /// [`location_discriminators`].
 ///
 /// A finding without an id (a saved report from an older version) keeps the
-/// legacy fingerprint, so its review threads stay matched.
+/// location fingerprint.
 ///
 /// `introduced` is the audit flag of the finding. An audit sets it when it
 /// compares the run with a base snapshot. The finding then carries the
@@ -131,10 +127,7 @@ fn dead_code_finding(
         let mut parts = Vec::with_capacity(discriminator.len() + 1);
         parts.push(id);
         parts.extend_from_slice(discriminator);
-        let stable = codeclimate_fingerprint_hash(&parts);
-        if stable != cc_row.fingerprint {
-            cc_row.legacy_fingerprint = Some(std::mem::replace(&mut cc_row.fingerprint, stable));
-        }
+        cc_row.fingerprint = codeclimate_fingerprint_hash(&parts);
     }
     cc_row
 }

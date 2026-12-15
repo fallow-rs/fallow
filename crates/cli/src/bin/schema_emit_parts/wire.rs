@@ -183,6 +183,13 @@ pub fn project(defs: &mut Definitions) -> Result<(), String> {
         "RuleSummary".into(),
         json!({"type":"object","properties":{"by_rule":counts},"required":["by_rule"]}),
     );
+    for key in ["RuleSummary", "HealthSummary", "AuditSummary"] {
+        require(
+            &mut defs[key],
+            "total_findings",
+            json!({"type":"integer","minimum":0}),
+        );
+    }
     for key in ["CheckSummary", "HealthSummary", "AuditSummary"] {
         require(&mut defs[key], "by_rule", counts.clone());
     }
@@ -194,6 +201,7 @@ pub fn project(defs: &mut Definitions) -> Result<(), String> {
         "CombinedDuplicationSection",
         "DuplicationReportPayload",
         "SecurityOutput",
+        "FixJsonOutput",
     ] {
         require(&mut defs[key], "summary", reference("RuleSummary"));
         remove(&mut defs[key], "unused_load_data_keys_global_abstain");

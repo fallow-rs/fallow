@@ -224,6 +224,7 @@ fn cli_json_documents_conform_to_output_schema() {
     // Core commands (the plan's five) plus feature-flags, whose default-path
     // _meta.telemetry shape is exactly what the process boundary must emit
     // conformantly.
+    run_and_validate(&schema, root, &["fix", "--dry-run"], "fix");
     run_and_validate(&schema, root, &["dead-code"], "dead-code");
     run_and_validate(
         &schema,

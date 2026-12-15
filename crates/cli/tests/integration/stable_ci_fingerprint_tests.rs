@@ -79,10 +79,10 @@ fn review_markers(envelope: &Value) -> BTreeSet<(String, String)> {
         .map(|comment| {
             let body = comment["body"].as_str().expect("body");
             let marker = body
-                .split("<!-- fallow-fingerprint:v3: ")
+                .split("<!-- fallow-fingerprint:v4: ")
                 .nth(1)
                 .and_then(|rest| rest.split(" -->").next())
-                .unwrap_or_else(|| panic!("comment has no v3 marker: {body}"));
+                .unwrap_or_else(|| panic!("comment has no v4 marker: {body}"));
             (
                 comment["fingerprint"]
                     .as_str()
@@ -134,15 +134,6 @@ fn a_line_shift_keeps_every_review_marker() {
         "the marker holds the comment fingerprint: {markers:?}"
     );
     assert_eq!(markers, review_markers(&after));
-    let has_legacy = before["comments"]
-        .as_array()
-        .expect("comments array")
-        .iter()
-        .any(|comment| comment.get("legacy_fingerprint").is_some());
-    assert!(
-        has_legacy,
-        "a finding whose old fingerprint held the line carries it for v2 matching: {before}"
-    );
 }
 
 #[test]

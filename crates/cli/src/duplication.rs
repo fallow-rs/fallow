@@ -676,7 +676,8 @@ fn print_duplication_result_with_grouping(input: DuplicationResultGroupingInput<
             clone_groups: result.report.stats.clone_groups,
             fail_on_findings: result
                 .flags
-                .contains(DuplicationResultFlags::FAIL_ON_FINDINGS),
+                .contains(DuplicationResultFlags::FAIL_ON_FINDINGS)
+                || crate::exit_codes::ci_findings() == Some(true),
             baseline_staleness: baseline_staleness.as_ref(),
             fail_on_stale_baseline: result
                 .flags

@@ -333,14 +333,6 @@ mod stable_fingerprints {
             before.len(),
             "every finding keeps its own fingerprint"
         );
-        assert_eq!(
-            before[0].legacy_fingerprint.as_deref(),
-            Some(
-                codeclimate_fingerprint_hash(&["fallow/unused-export", "src/lib.ts", "3", "first"])
-                    .as_str()
-            ),
-            "the line-based value stays available to match older review threads"
-        );
     }
 
     fn site(root: &Path, file: &str, line: u32) -> ImportSite {
@@ -497,7 +489,7 @@ mod stable_fingerprints {
     /// A saved report from before finding ids has no ids. It keeps the old
     /// line-based fingerprint, so its threads stay matched.
     #[test]
-    fn a_finding_without_an_id_keeps_the_legacy_fingerprint() {
+    fn a_finding_without_an_id_keeps_the_location_fingerprint() {
         let root = PathBuf::from("/project");
         let mut results = AnalysisResults::default();
         results.unused_exports.push(export(&root, "first", 3));

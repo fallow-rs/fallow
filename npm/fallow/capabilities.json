@@ -4945,7 +4945,13 @@
           "name": "--from",
           "type": "string",
           "required": true,
-          "description": "Path to a JSON results file produced by `--format json` (`dead-code`, `architecture`, `duplication`, `health`, `audit`, `security`, or bare combined mode)"
+          "description": "Path to a JSON results file produced by `--format json` (`dead-code`, `architecture`, `duplication`, `health`, `audit`, `security`, `fix`, or bare combined mode)"
+        },
+        {
+          "name": "--changed-files",
+          "type": "string",
+          "required": false,
+          "description": "Scope the saved report to a JSON array of root-relative file paths. Use with --format json. The gates still describe the original run"
         },
         {
           "name": "--mutation-report",

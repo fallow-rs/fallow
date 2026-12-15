@@ -1,19 +1,6 @@
 //! `--format github-summary`: GitHub Actions job-summary markdown, written
 //! by workflows as `fallow ... --format github-summary >> "$GITHUB_STEP_SUMMARY"`.
 //!
-//! Sections, ordering, and truncation caps were first ported from the bundled
-//! action's jq renderers (`action/jq/summary-{check,duplication,health,audit,
-//! security,fix,combined}.jq`). This renderer is now the source of truth for
-//! fallow 3.4.2 and later. The action keeps the jq files as frozen legacy
-//! renderers for older binaries, so new finding kinds go here and not into the
-//! jq files (`summary-fix.jq` still serves `fix` on every version). Deviations
-//! from the jq layer: em dashes in
-//! the jq templates render as plain hyphens (repo style rule), and the
-//! combined view's duplication file links read `GH_REPO` / `GITHUB_REPOSITORY` and
-//! `PR_HEAD_SHA` / `GITHUB_SHA` (the jq layer read only the action-set
-//! `GH_REPO` / `PR_HEAD_SHA`), with the link path prefix coming from the
-//! path-rebase resolution instead of the action-set `PREFIX` env var.
-//!
 //! Like the annotations renderer, this is value-driven over the `--format
 //! json` envelope, which keeps `fallow report --from` output byte-identical
 //! to the direct format run.
@@ -171,16 +158,16 @@ pub fn render_summary(kind: EnvelopeKind, envelope: &Value, links: &LinkContext)
 }
 
 // ---------------------------------------------------------------------------
-// Shared numeric / path helpers (jq `pct`, `signed`, `rel_path`).
+// Number and path formats.
 // ---------------------------------------------------------------------------
 
-/// jq `pct`: `. * 10 | round / 10`, interpolated without a trailing `.0`.
+/// Round to one decimal place and omit a trailing `.0`.
 fn pct(value: f64) -> String {
     let rounded = (value * 10.0).round() / 10.0;
     fmt_num(&serde_json::json!(rounded))
 }
 
-/// jq `signed`: `+x` for positive, plain for negative, `0.0` for zero.
+/// Show the sign for a nonzero value. Show zero as `0.0`.
 fn signed(value: f64) -> String {
     if value > 0.0 {
         format!("+{}", pct(value))
@@ -199,7 +186,7 @@ fn f_or_zero(value: &Value, key: &str) -> f64 {
     opt_f(value, key).unwrap_or_default()
 }
 
-/// jq `rel_path` (audit/security flavor): shorten only absolute paths to
+/// For audit and security reports, shorten only absolute paths to
 /// their last three segments.
 fn rel_path_absolute_only(path: &str) -> String {
     if path.starts_with('/') {
@@ -209,8 +196,7 @@ fn rel_path_absolute_only(path: &str) -> String {
     }
 }
 
-/// jq `rel_path` (combined flavor): always shorten to the last three
-/// segments.
+/// Keep at most three path segments for a combined report.
 fn last_three_segments(path: &str) -> String {
     let segments: Vec<&str> = path.split('/').collect();
     if segments.len() > 3 {
@@ -220,7 +206,6 @@ fn last_three_segments(path: &str) -> String {
     }
 }
 
-/// jq `plural(n; word)`.
 fn plural_n(n: usize, word: &str) -> String {
     let suffix = if n == 1 { "" } else { "s" };
     format!("{n} {word}{suffix}")
@@ -230,8 +215,7 @@ fn str_or<'v>(value: &'v Value, key: &str, default: &'v str) -> &'v str {
     value.get(key).and_then(Value::as_str).unwrap_or(default)
 }
 
-/// `` `path` `` / `` `path:line` `` with the jq truthiness gate: the `:line`
-/// suffix renders whenever `line` is present and non-null (0 included).
+/// Append the line number if present, including zero.
 fn path_line(item: &Value) -> String {
     let path = rel_path_absolute_only(s(item, "path"));
     match item.get("line").filter(|line| !line.is_null()) {
@@ -545,7 +529,7 @@ fn dead_code_category_table(env: &Value) -> String {
 }
 
 // ---------------------------------------------------------------------------
-// summary-check.jq
+// Check summary
 // ---------------------------------------------------------------------------
 
 struct SectionSpec {
@@ -747,7 +731,7 @@ fn render_check_summary(env: &Value) -> String {
 }
 
 // ---------------------------------------------------------------------------
-// summary-duplication.jq
+// Duplication summary
 // ---------------------------------------------------------------------------
 
 fn duplication_family_entry(family: &Value) -> String {
@@ -948,7 +932,6 @@ fn duplication_details(env: &Value) -> String {
     }
 }
 
-/// Port of `summary-duplication.jq`.
 #[must_use]
 fn render_duplication_summary(env: &Value) -> String {
     let stats = env.get("stats").cloned().unwrap_or(Value::Null);
@@ -975,7 +958,7 @@ fn render_duplication_summary(env: &Value) -> String {
 }
 
 // ---------------------------------------------------------------------------
-// summary-health.jq
+// Health summary
 // ---------------------------------------------------------------------------
 
 fn metric_delta<'v>(score_env: &'v Value, name: &str) -> Option<&'v Value> {
@@ -986,8 +969,7 @@ fn metric_delta<'v>(score_env: &'v Value, name: &str) -> Option<&'v Value> {
         .and_then(|metrics| metrics.iter().find(|metric| s(metric, "name") == name))
 }
 
-/// The `> **Health: ...**` trend header shared by `summary-health.jq` and
-/// `summary-combined.jq`. Empty when no `health_score` block is present.
+/// The health and combined reports show a trend header if `health_score` is present.
 fn health_score_header(score_env: &Value) -> String {
     let Some(score) = score_env
         .get("health_score")
@@ -1372,7 +1354,6 @@ fn render_health_with_runtime(env: &Value, complex: usize) -> String {
     out
 }
 
-/// Port of `summary-health.jq`.
 #[must_use]
 fn render_health_summary(env: &Value) -> String {
     let complex = arr(env, "findings").count();
@@ -1393,7 +1374,7 @@ fn render_health_summary(env: &Value) -> String {
 }
 
 // ---------------------------------------------------------------------------
-// summary-audit.jq
+// Audit summary
 // ---------------------------------------------------------------------------
 
 const fn audit_verdict_label(verdict: &str) -> &'static str {
@@ -1498,7 +1479,7 @@ fn audit_row(kind: &'static str, location: String, item: String, finding: &Value
 
 type AuditRowSpec = (&'static str, &'static str, fn(&Value) -> String);
 
-/// jq order positions 2-11: exports, types, leaks, dependencies, members,
+/// Exports, types, leaks, dependencies, members,
 /// unresolved imports.
 const AUDIT_EXPORT_DEP_ROWS: &[AuditRowSpec] = &[
     ("Unused export", "unused_exports", |it| {
@@ -1551,7 +1532,7 @@ const AUDIT_EXPORT_DEP_ROWS: &[AuditRowSpec] = &[
     }),
 ];
 
-/// jq order positions 26-33: component-model kinds.
+/// Component-model kinds.
 const AUDIT_COMPONENT_ROWS: &[AuditRowSpec] = &[
     ("Unrendered component", "unrendered_components", |it| {
         format!(
@@ -1627,7 +1608,7 @@ const AUDIT_COMPONENT_ROWS: &[AuditRowSpec] = &[
     }),
 ];
 
-/// jq order positions 34-42: dependency hygiene, suppressions, catalog.
+/// Dependency hygiene, suppressions, catalog.
 const AUDIT_HYGIENE_ROWS: &[AuditRowSpec] = &[
     ("Type-only dependency", "type_only_dependencies", |it| {
         code_cell(it, "package_name")
@@ -1720,7 +1701,7 @@ fn first_import_site(it: &Value) -> String {
     )
 }
 
-/// jq order positions 16-19: boundary and policy kinds.
+/// Boundary and policy kinds.
 fn audit_rows_boundaries(dead_code: &Value, rows: &mut Vec<AuditRow>) {
     for it in arr(dead_code, "boundary_violations") {
         rows.push(audit_row(
@@ -1768,7 +1749,7 @@ fn audit_rows_boundaries(dead_code: &Value, rows: &mut Vec<AuditRow>) {
     }
 }
 
-/// Rows in `summary-audit.jq`'s `dead_code_rows` declaration order.
+/// Dead-code rows in the order of the audit summary.
 fn audit_dead_code_rows(dead_code: &Value) -> Vec<AuditRow> {
     let mut rows: Vec<AuditRow> = Vec::new();
     for it in arr(dead_code, "unused_files") {
@@ -2078,10 +2059,9 @@ fn audit_worsened_note(env: &Value, attribution: &Value) -> String {
 }
 
 // ---------------------------------------------------------------------------
-// summary-security.jq
+// Security summary
 // ---------------------------------------------------------------------------
 
-/// Port of `summary-security.jq`.
 #[must_use]
 fn render_security_summary(env: &Value) -> String {
     let findings: Vec<&Value> = arr(env, "security_findings").collect();
@@ -2153,7 +2133,7 @@ fn render_security_summary(env: &Value) -> String {
 }
 
 // ---------------------------------------------------------------------------
-// summary-fix.jq
+// Fix summary
 // ---------------------------------------------------------------------------
 
 /// The entries of one fix type that actually landed (or, in a dry run, would).
@@ -2183,7 +2163,7 @@ fn fix_detail_block(label: &str, entries: &[&Value], row: impl Fn(&Value) -> Str
 }
 
 // ---------------------------------------------------------------------------
-// summary-combined.jq
+// Combined summary
 // ---------------------------------------------------------------------------
 
 fn file_link(links: &LinkContext, path: &str, start: &str, end: &str) -> String {
@@ -2233,8 +2213,8 @@ fn severity_priority(it: &Value) -> u8 {
     }
 }
 
-/// jq `ranked_health_findings`: stable ascending sort by the priority tuple,
-/// then a full reverse (ties land in reverse input order).
+/// Sort findings by the priority tuple in ascending order,
+/// then reverse the list. This reverses the order of equal entries.
 fn ranked_health_findings(health: &Value) -> Vec<&Value> {
     let mut findings: Vec<&Value> = arr(health, "findings").collect();
     findings.sort_by_key(|it| {
@@ -2733,7 +2713,6 @@ fn combined_tips(env: &Value) -> String {
 /// The heading of the combined summary: the same title as the sticky comment.
 const COMBINED_TITLE: &str = "## Fallow combined report\n\n";
 
-/// Port of `summary-combined.jq`.
 #[must_use]
 fn render_combined_summary(env: &Value, links: &LinkContext) -> String {
     let counts = combined_counts(env);

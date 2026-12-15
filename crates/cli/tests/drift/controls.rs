@@ -21,6 +21,47 @@ use crate::{
     write_empty_dead_code_baseline,
 };
 
+// A command such as plugin-check can contain a retired command name.
+#[test]
+fn retired_commands_are_absent_from_the_cli_reference() {
+    const RETIRED_COMMANDS: &[&str] = &[
+        "check",
+        "dupes",
+        "review",
+        "setup-hooks",
+        "config-schema",
+        "plugin-schema",
+        "rule-pack-schema",
+        "trace-error",
+        "audit-cache",
+    ];
+    let output = crate::common::run_fallow_raw(&[
+        "schema",
+        "--cli-reference",
+        "--format",
+        "json",
+        "--quiet",
+    ]);
+    assert_eq!(output.code, 0, "{}", output.stderr);
+    let reference = crate::common::parse_json(&output);
+    let commands = reference["commands"].as_array().unwrap();
+    assert!(
+        commands
+            .iter()
+            .any(|command| command["name"] == "dead-code")
+    );
+    for command in commands {
+        let aliases = command["aliases"].as_array().unwrap();
+        for name in std::iter::once(&command["name"]).chain(aliases) {
+            let name = name.as_str().unwrap();
+            assert!(
+                !RETIRED_COMMANDS.contains(&name),
+                "CLI exposes the retired command {name}"
+            );
+        }
+    }
+}
+
 /// A fixed project that yields findings in every domain, so an empty key set
 /// from a broken normalizer cannot pass as agreement. The same project also
 /// proves that baselines and suppression comments remove findings: without

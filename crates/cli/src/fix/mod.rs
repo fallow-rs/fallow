@@ -375,8 +375,7 @@ fn emit_empty_fix_output(opts: &FixOptions<'_>) -> ExitCode {
             }
         }
     } else if matches!(opts.output, OutputFormat::GithubAnnotations) {
-        // The jq layer emits no annotations for `fix` (annotate.sh's `fix)`
-        // case is empty); keep the annotation stream empty.
+        // A fix plan has no annotations.
     } else if !opts.flags.contains(FixFlags::QUIET) {
         eprintln!("No findings to fix.");
     }
@@ -428,7 +427,7 @@ fn emit_fix_output(input: &FixOutputInput<'_>) -> Result<(), ExitCode> {
         });
         report.plan = input.plan;
         report.recheck = input.recheck;
-        match serde_json::to_value(report) {
+        match report.into_envelope() {
             Ok(envelope) if matches!(input.output, OutputFormat::GithubSummary) => {
                 let _ = crate::report::github_summary::print_fix_summary(&envelope);
             }
@@ -450,8 +449,7 @@ fn emit_fix_output(input: &FixOutputInput<'_>) -> Result<(), ExitCode> {
             }
         }
     } else if matches!(input.output, OutputFormat::GithubAnnotations) {
-        // The jq layer emits no annotations for `fix` (annotate.sh's `fix)`
-        // case is empty); keep the annotation stream empty.
+        // A fix plan has no annotations.
     } else {
         emit_human_summary(input);
     }
@@ -461,7 +459,7 @@ fn emit_fix_output(input: &FixOutputInput<'_>) -> Result<(), ExitCode> {
 /// Build JSON entries for files the CommitBatch decided to skip during the
 /// hash-precondition check. One entry per skipped file; the orchestrator
 /// surfaces them in the same `fixes` array used for applied fixes so
-/// downstream consumers (JSON renderer, human summary, jq scripts) see
+/// the JSON report and the human summary show
 /// the diagnostic in one stream.
 ///
 /// The per-file stderr diagnostic is gated on format, never on `--quiet`: a

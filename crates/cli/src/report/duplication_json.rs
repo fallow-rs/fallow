@@ -100,7 +100,10 @@ pub(super) fn print_duplication_json(
         telemetry_analysis_run_id: telemetry_run_id.as_deref(),
     };
 
-    if matches!(json_style, JsonStyle::Lean(_)) || crate::requests::comparison_failed() {
+    if matches!(json_style, JsonStyle::Lean(_))
+        || crate::requests::comparison_failed()
+        || crate::exit_codes::ci_gates_active()
+    {
         return match fallow_output::json_output::duplication_with_payload_render_model(
             input, payload,
         ) {

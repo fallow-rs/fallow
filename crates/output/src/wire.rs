@@ -243,6 +243,12 @@ fn project_rows(body: &mut Object, kind: &str, counts: &mut Counts) {
     body.insert("findings".into(), Value::Array(findings));
 }
 
+fn write_counts(body: &mut Object, counts: &Counts) {
+    let summary = body.entry("summary").or_insert_with(|| json!({}));
+    summary["by_rule"] = json!(counts);
+    summary["total_findings"] = json!(counts.values().sum::<usize>());
+}
+
 fn project_section(body: &mut Object, kind: &str) -> Counts {
     let mut counts = Counts::new();
     let grouped = kind.ends_with("-grouped");
@@ -268,7 +274,7 @@ fn project_section(body: &mut Object, kind: &str) -> Counts {
     {
         body.insert("baseline_staleness".into(), value);
     }
-    body.entry("summary").or_insert_with(|| json!({}))["by_rule"] = json!(counts);
+    write_counts(body, &counts);
     counts
 }
 
@@ -368,10 +374,10 @@ fn project_sections(root: &mut Object) {
             }
         }
     }
-    root.entry("summary").or_insert_with(|| json!({}))["by_rule"] = json!(totals);
+    write_counts(root, &totals);
 }
 
-fn report_exit_code(root: &Object) -> u8 {
+pub(crate) fn report_exit_code(root: &Object) -> u8 {
     let Some(gates) = root.get("gate_outcomes") else {
         return EXIT_OK;
     };
@@ -423,6 +429,8 @@ pub fn into_report(mut value: Value) -> Value {
         | "security" => {
             project_section(root, &kind);
         }
+        // Fix plans contain edits. No rule finding is part of the plan.
+        "fix" => write_counts(root, &Counts::new()),
         _ => {}
     }
     let meta = root.get("_meta");
@@ -545,10 +553,20 @@ fn restore_section(body: &mut Object, kind: &str) -> Result<Counts, String> {
         }
     }
     restore_abstention(body);
+    let total = body.get("total_findings").cloned();
     let summary = body
         .get_mut("summary")
         .and_then(Value::as_object_mut)
         .ok_or("missing summary")?;
+    if summary
+        .remove("total_findings")
+        .is_some_and(|n| n != counts.values().sum::<usize>())
+    {
+        return Err("saved summary.total_findings does not match the report".into());
+    }
+    if let Some(total) = total {
+        summary.insert("total_findings".into(), total);
+    }
     if summary.remove("by_rule") != Some(json!(counts)) {
         return Err(format!(
             "saved {kind} summary.by_rule does not match the findings"
@@ -583,6 +601,12 @@ fn restore_sections(root: &mut Object) -> Result<(), String> {
         .get_mut("summary")
         .and_then(Value::as_object_mut)
         .ok_or("missing summary")?;
+    if summary
+        .remove("total_findings")
+        .is_some_and(|n| n != totals.values().sum::<usize>())
+    {
+        return Err("saved summary.total_findings does not match the report".into());
+    }
     if summary.remove("by_rule") != Some(json!(totals)) {
         return Err("saved summary.by_rule does not match the sections".into());
     }

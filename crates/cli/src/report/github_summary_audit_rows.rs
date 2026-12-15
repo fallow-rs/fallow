@@ -2,7 +2,7 @@
 
 use super::*;
 
-/// jq order positions 12-15: unlisted dependencies, duplicate exports,
+/// Unlisted dependencies, duplicate exports,
 /// circular dependencies, re-export cycles.
 pub(super) fn audit_rows_graph(dead_code: &Value, rows: &mut Vec<AuditRow>) {
     for it in arr(dead_code, "unlisted_dependencies") {
@@ -91,7 +91,7 @@ pub(super) fn audit_rows_graph(dead_code: &Value, rows: &mut Vec<AuditRow>) {
     }
 }
 
-/// jq order positions 20-25: RSC/Next.js kinds, including unused server
+/// RSC/Next.js kinds, including unused server
 /// actions between misplaced directives and route collisions.
 pub(super) fn audit_rows_frameworks(dead_code: &Value, rows: &mut Vec<AuditRow>) {
     for it in arr(dead_code, "invalid_client_exports") {

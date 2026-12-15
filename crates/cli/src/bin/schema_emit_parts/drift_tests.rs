@@ -219,6 +219,7 @@ fn envelope_schema_versions_are_exact_and_independent() {
 
 /// Each `FallowOutput` variant and the type that it wraps.
 const REGISTERED_VARIANTS: &[(&str, &str)] = &[
+    ("Fix", "FixJsonOutput"),
     ("Audit", "AuditOutput"),
     ("Explain", "ExplainOutput"),
     ("Inspect", "InspectOutput"),
@@ -271,6 +272,7 @@ const REGISTERED_VARIANTS: &[(&str, &str)] = &[
 )]
 fn variant_count_is_locked(value: &FallowOutput<EngineCloneMetadata>) -> &'static str {
     match value {
+        FallowOutput::Fix(_) => "Fix",
         FallowOutput::Audit(_) => "Audit",
         FallowOutput::Explain(_) => "Explain",
         FallowOutput::Inspect(_) => "Inspect",

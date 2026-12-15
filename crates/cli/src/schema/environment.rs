@@ -490,7 +490,12 @@ mod tests {
     /// child process, stay out of the registry.
     #[test]
     fn environment_registry_matches_the_maintainer_list() {
-        const SET_BY_CI_SCRIPTS: &[&str] = &["FALLOW_MAX_COMMENTS"];
+        const SET_BY_CI_SCRIPTS: &[&str] = &[
+            "FALLOW_CI_FINDINGS",
+            "FALLOW_CI_BASELINE",
+            "FALLOW_CI_EMPTY_ANALYSIS",
+            "FALLOW_MAX_COMMENTS",
+        ];
         const SET_BY_THE_CLI: &[&str] = &[
             "FALLOW_TYPE_AWARE_SCOPE_ROOT",
             "FALLOW_TYPE_AWARE_BASE_SNAPSHOT",

@@ -86,7 +86,7 @@ describe("countSecurityFindings", () => {
         categories_include: null,
         categories_exclude: null,
       },
-      summary: { by_rule: {} },
+      summary: { by_rule: {}, total_findings: 2 },
       findings: [],
       security_findings: [finding({}), finding({})],
       unresolved_edge_files: 0,
