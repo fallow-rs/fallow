@@ -6,10 +6,18 @@ use super::invocations::{Command, analysis_list, rewrite_command, rule_list};
 use super::yaml_commands::{Found, command_spans};
 
 /// Add the rewrites of the project files to the plan.
-pub(super) fn add(plan: &mut Plan) -> Result<(), String> {
+pub(super) fn add(plan: &mut Plan, patterns: &[String]) -> Result<(), String> {
     let root = plan.root.clone();
     let mut targets: Vec<(std::path::PathBuf, Kind)> = Vec::new();
     targets.push((root.join("package.json"), Kind::PackageJson));
+    let mut workspaces =
+        fallow_engine::discover::discover_workspace_packages_with_patterns(&root, patterns);
+    workspaces.sort_by(|a, b| a.root.cmp(&b.root));
+    targets.extend(
+        workspaces
+            .into_iter()
+            .map(|ws| (ws.root.join("package.json"), Kind::PackageJson)),
+    );
     targets.push((root.join(".gitlab-ci.yml"), Kind::GitLab));
     if let Ok(entries) = std::fs::read_dir(root.join(".github/workflows")) {
         let mut workflows: Vec<_> = entries
@@ -24,7 +32,13 @@ pub(super) fn add(plan: &mut Plan) -> Result<(), String> {
         targets.extend(workflows.into_iter().map(|path| (path, Kind::Workflow)));
     }
     let mut changed = false;
-    for (path, kind) in targets {
+    let candidates = command_files(&root);
+    let mut pending = std::collections::VecDeque::from(targets);
+    let mut handled = rustc_hash::FxHashSet::default();
+    while let Some((path, kind)) = pending.pop_front() {
+        if !handled.insert(path.clone()) {
+            continue;
+        }
         let Ok(meta) = std::fs::symlink_metadata(&path) else {
             continue;
         };
@@ -47,7 +61,16 @@ pub(super) fn add(plan: &mut Plan) -> Result<(), String> {
         let after = match kind {
             Kind::PackageJson => package_json(&edit.before, &mut notes),
             Kind::Workflow => workflow(&edit.before, &mut notes),
-            Kind::GitLab => gitlab(&edit.before, &mut notes),
+            Kind::GitLab => {
+                let includes = super::gitlab_includes::local_files(
+                    &edit.before,
+                    &root,
+                    &candidates,
+                    &mut notes,
+                );
+                pending.extend(includes.into_iter().map(|path| (path, Kind::GitLab)));
+                gitlab(&edit.before, &mut notes)
+            }
         };
         let display = edit.path.to_string_lossy().replace('\\', "/");
         plan.notes.extend(
@@ -55,9 +78,9 @@ pub(super) fn add(plan: &mut Plan) -> Result<(), String> {
                 .into_iter()
                 .map(|(line, note)| format!("{display}:{line}: left unchanged. {note}.")),
         );
-        if matches!(kind, Kind::GitLab) {
+        if path == root.join(".gitlab-ci.yml") {
             plan.notes.push(format!(
-                "{display}: variables set in the GitLab project or group settings are not visible here. Rename FALLOW_ISSUE_TYPES, FALLOW_ONLY, FALLOW_SKIP and FALLOW_FAIL_ON_ISSUES there by hand."
+                "{display}: variables set in the GitLab project or group settings are not visible here. Use FALLOW_ONLY_RULES for FALLOW_ISSUE_TYPES, FALLOW_ONLY_ANALYSES for FALLOW_ONLY, FALLOW_SKIP_ANALYSES for FALLOW_SKIP and FALLOW_FAIL_ON_FINDINGS for FALLOW_FAIL_ON_ISSUES."
             ));
         }
         if after != edit.before {
@@ -66,9 +89,9 @@ pub(super) fn add(plan: &mut Plan) -> Result<(), String> {
             changed = true;
         }
     }
-    for (path, line) in other_files(&root) {
+    for (path, line, suggestion) in other_files(&root, candidates, &handled) {
         plan.notes.push(format!(
-            "{}:{line}: names fallow with a v3 selection flag. Rewrite it by hand.",
+            "{}:{line}: left unchanged. {suggestion}",
             path.strip_prefix(&root)
                 .unwrap_or(&path)
                 .to_string_lossy()
@@ -92,10 +115,53 @@ enum Kind {
 }
 
 /// A note on one line of a file. Line 0 means the whole file.
-type Note = (usize, String);
+pub(super) type Note = (usize, String);
 
 fn line_of(source: &str, offset: usize) -> usize {
     source[..offset].matches('\n').count() + 1
+}
+
+/// Supply the replacement even when a variable, an anchor or an indirect
+/// shell invocation prevents an automatic edit.
+fn manual_replacements(line: &str) -> String {
+    let mut hints = Vec::new();
+    for word in line.split(|c: char| !c.is_ascii_alphanumeric() && c != '-' && c != '_') {
+        let replacement = match word {
+            "--only" => "--only-analyses".to_owned(),
+            "--skip" => "--skip-analyses".to_owned(),
+            "--fail-on-issues" => "--fail-on-findings".to_owned(),
+            "issue-types" => "only-rules".to_owned(),
+            "FALLOW_ISSUE_TYPES" => "FALLOW_ONLY_RULES".to_owned(),
+            "dupes" => "duplication".to_owned(),
+            _ => {
+                let Some(flag) = word.strip_prefix("--") else {
+                    continue;
+                };
+                let Ok(list) = rule_list(Command::DeadCode, &[flag])
+                    .or_else(|_| rule_list(Command::Architecture, &[flag]))
+                else {
+                    continue;
+                };
+                format!("fallow {} --only-rules {}", list.command.name(), list.names)
+            }
+        };
+        let hint = format!("Use `{replacement}` for `{word}`.");
+        if !hints.contains(&hint) {
+            hints.push(hint);
+        }
+    }
+    hints.join(" ")
+}
+
+fn manual_note(reason: &str, command: &str) -> String {
+    let replacement = manual_replacements(command);
+    if replacement.is_empty() {
+        reason.to_owned()
+    } else {
+        format!("{reason}. {replacement}")
+            .trim_end_matches('.')
+            .to_owned()
+    }
 }
 
 fn package_json(source: &str, notes: &mut Vec<Note>) -> String {
@@ -106,12 +172,21 @@ fn package_json(source: &str, notes: &mut Vec<Note>) -> String {
         };
         let line = line_of(source, start);
         let rewrite = rewrite_command(&script);
-        notes.extend(rewrite.skipped.into_iter().map(|note| (line, note)));
+        notes.extend(
+            rewrite
+                .skipped
+                .into_iter()
+                .map(|note| (line, manual_note(&note, &script))),
+        );
         if let Some(new) = rewrite
             .text
             .and_then(|new| serde_json::to_string(&new).ok())
         {
-            out.replace_range(start..end, &new);
+            if serde_json::to_string(&script).is_ok_and(|encoded| encoded == source[start..end]) {
+                out.replace_range(start..end, &new);
+            } else {
+                notes.push((line, format!("Keep the JSON escapes and use {new}")));
+            }
         }
     }
     out
@@ -195,6 +270,7 @@ fn script_values(source: &str) -> Vec<(usize, usize)> {
 struct KeyLine<'a> {
     indent: &'a str,
     key: &'a str,
+    separator: &'a str,
     quote: &'a str,
     value: &'a str,
     rest: &'a str,
@@ -228,6 +304,7 @@ fn key_line(line: &str) -> Option<KeyLine<'_>> {
     Some(KeyLine {
         indent,
         key,
+        separator: &after_dash[colon..after_dash.len() - raw.len()],
         quote,
         value: inner,
         rest,
@@ -237,8 +314,8 @@ fn key_line(line: &str) -> Option<KeyLine<'_>> {
 fn render(line: &str, key: &KeyLine<'_>, new_key: &str, new_value: &str) -> String {
     let ending = &line[line.trim_end_matches(['\n', '\r']).len()..];
     format!(
-        "{}{new_key}: {}{new_value}{}{}{ending}",
-        key.indent, key.quote, key.quote, key.rest
+        "{}{new_key}{}{}{new_value}{}{}{ending}",
+        key.indent, key.separator, key.quote, key.quote, key.rest
     )
 }
 
@@ -254,8 +331,14 @@ fn command_lines(lines: &mut [String], keys: &[&str], notes: &mut Vec<Note>) {
     for found in command_spans(lines, keys) {
         match found {
             Found::Command { line, start, end } => {
-                let rewrite = rewrite_command(&lines[line][start..end]);
-                notes.extend(rewrite.skipped.into_iter().map(|note| (line + 1, note)));
+                let command = &lines[line][start..end];
+                let rewrite = rewrite_command(command);
+                notes.extend(
+                    rewrite
+                        .skipped
+                        .into_iter()
+                        .map(|note| (line + 1, manual_note(&note, command))),
+                );
                 if let Some(text) = rewrite.text {
                     lines[line].replace_range(start..end, &text);
                 }
@@ -274,62 +357,142 @@ fn command_lines(lines: &mut [String], keys: &[&str], notes: &mut Vec<Note>) {
     }
 }
 
-fn indent_of(line: &str) -> usize {
-    line.len() - line.trim_start().len()
+/// Lines of YAML mapping keys in one block. Parse the keys before editing
+/// the text so a script or multi-line string cannot supply an input.
+fn mapping_lines(source: &str, node: fallow_config::yaml::YamlNode<'_>) -> Vec<usize> {
+    node.as_mapping()
+        .into_iter()
+        .flat_map(|map| map.iter())
+        .filter_map(|(key, _)| key.byte_range())
+        .map(|span| line_of(source, span.start) - 1)
+        .collect()
 }
 
-/// The line ranges of the steps that use the Fallow Action.
-fn action_steps(lines: &[String]) -> Vec<std::ops::Range<usize>> {
-    let mut steps = Vec::new();
-    let mut index = 0;
-    while index < lines.len() {
-        let line = &lines[index];
-        if !line.trim_start().starts_with("- ") {
-            index += 1;
-            continue;
-        }
-        let indent = indent_of(line);
-        let mut end = index + 1;
-        while end < lines.len() {
-            let next = &lines[end];
-            let blank = next.trim().is_empty() || next.trim_start().starts_with('#');
-            if !blank && indent_of(next) <= indent {
-                break;
+fn action_inputs(source: &str, root: fallow_config::yaml::YamlNode<'_>) -> Vec<Vec<usize>> {
+    let mut groups = Vec::new();
+    for job in root
+        .get("jobs")
+        .and_then(|jobs| jobs.as_mapping())
+        .into_iter()
+        .flat_map(|jobs| jobs.values())
+    {
+        for step in job
+            .get("steps")
+            .and_then(|steps| steps.as_sequence())
+            .into_iter()
+            .flatten()
+        {
+            if step
+                .get("uses")
+                .and_then(|node| node.as_str())
+                .is_some_and(|name| name.starts_with("fallow-rs/fallow@"))
+                && let Some(inputs) = step.get("with")
+            {
+                groups.push(mapping_lines(source, inputs));
             }
-            end += 1;
         }
-        let uses_action = lines[index..end].iter().any(|line| {
-            key_line(line)
-                .is_some_and(|key| key.key == "uses" && key.value.starts_with("fallow-rs/fallow@"))
-        });
-        if uses_action {
-            steps.push(index..end);
-        }
-        index = if uses_action { end } else { index + 1 };
     }
-    steps
+    groups
+}
+
+fn gitlab_variables(source: &str, root: fallow_config::yaml::YamlNode<'_>) -> Vec<Vec<usize>> {
+    let mut groups = Vec::new();
+    let jobs = root.as_mapping().into_iter().flat_map(|map| map.values());
+    for parent in std::iter::once(root).chain(jobs) {
+        if let Some(variables) = parent.get("variables") {
+            groups.push(mapping_lines(source, variables));
+        }
+    }
+    groups
+}
+
+fn yaml_document(source: &str, notes: &mut Vec<Note>) -> Option<fallow_config::yaml::YamlDocument> {
+    match fallow_config::yaml::parse_with_locations(source) {
+        Ok(document) => Some(document),
+        Err(_) => {
+            for (index, line) in source.lines().enumerate() {
+                let replacements = manual_replacements(line);
+                if !replacements.is_empty() {
+                    notes.push((index + 1, format!("Cannot parse the YAML. {replacements}")));
+                }
+            }
+            None
+        }
+    }
+}
+
+fn conflicting_input(lines: &[String], indices: &[usize], name: &str) -> bool {
+    indices.iter().any(|&index| {
+        key_line(&lines[index]).is_some_and(|key| {
+            key.key == name
+                || matches!(
+                    (name, key.key),
+                    ("only-rules", "skip-rules") | ("FALLOW_ONLY_RULES", "FALLOW_SKIP_RULES")
+                )
+        })
+    })
 }
 
 fn workflow(source: &str, notes: &mut Vec<Note>) -> String {
+    let Some(document) = yaml_document(source, notes) else {
+        return source.to_owned();
+    };
     let mut lines: Vec<String> = source.split_inclusive('\n').map(str::to_owned).collect();
     command_lines(&mut lines, &["run"], notes);
-    for step in action_steps(&lines) {
-        rewrite_step(&mut lines, step, notes);
+    for (index, line) in lines.iter().enumerate() {
+        if line.contains("${{")
+            && line.contains(".outputs.issues")
+            && !line.trim_start().starts_with('#')
+        {
+            notes.push((
+                index + 1,
+                "Use `.outputs.findings` in the Fallow step expression".into(),
+            ));
+        }
+    }
+    for step in action_inputs(source, document.root()) {
+        rewrite_step(&mut lines, &step, notes);
     }
     lines.concat()
 }
 
 /// Rewrite the inputs of one Fallow Action step.
-fn rewrite_step(lines: &mut [String], step: std::ops::Range<usize>, notes: &mut Vec<Note>) {
+fn rewrite_step(lines: &mut [String], step: &[usize], notes: &mut Vec<Note>) {
     let command_line = step
-        .clone()
+        .iter()
+        .copied()
         .find(|index| key_line(&lines[*index]).is_some_and(|key| key.key == "command"));
     let command = command_line
         .and_then(|index| key_line(&lines[index]).and_then(|key| Command::parse(key.value)));
     let mut new_command = None;
-    for index in step {
+    for &index in step {
         let line = lines[index].clone();
         let Some(key) = key_line(&line) else { continue };
+        let new_key = match key.key {
+            "issue-types" => "only-rules",
+            "only" => "only-analyses",
+            "skip" => "skip-analyses",
+            "fail-on-issues" => "fail-on-findings",
+            "command" => "command",
+            _ => continue,
+        };
+        if key.key != new_key && conflicting_input(lines, step, new_key) {
+            notes.push((
+                index + 1,
+                format!(
+                    "Combine `{}` and the existing selection under `{new_key}`",
+                    key.key
+                ),
+            ));
+            continue;
+        }
+        if dynamic_value(key.value) {
+            notes.push((
+                index + 1,
+                format!("Check the expression in `{}` and use `{new_key}`", key.key),
+            ));
+            continue;
+        }
         let replacement = if key.key == "issue-types" {
             issue_types_input(&line, &key, command).map_err(|note| notes.push((index + 1, note)))
         } else {
@@ -352,6 +515,7 @@ fn rewrite_step(lines: &mut [String], step: std::ops::Range<usize>, notes: &mut 
 /// list.
 fn renamed_input(line: &str, key: &KeyLine<'_>) -> Option<String> {
     match key.key {
+        "command" if key.value == "dupes" => Some(render(line, key, "command", "duplication")),
         "command" if key.value == "check" => Some(render(line, key, "command", "dead-code")),
         "fail-on-issues" => Some(render(line, key, "fail-on-findings", key.value)),
         "only" => Some(render(
@@ -382,91 +546,100 @@ fn issue_types_input(
             "The issue-types input of a step without a dead-code or architecture command".into(),
         );
     };
-    let list = rule_list(command, &split_names(key.value))
-        .map_err(|reason| format!("issue-types `{}`: {reason}", key.value))?;
+    let list = rule_list(command, &split_names(key.value)).map_err(|reason| {
+        format!(
+            "Use only-rules for issue-types `{}`. Check the list because {reason}",
+            key.value
+        )
+    })?;
     let moved = (list.command != command).then_some(list.command);
     Ok(Some((render(line, key, "only-rules", &list.names), moved)))
 }
 
+fn dynamic_value(value: &str) -> bool {
+    value.contains('$') || value.starts_with(['&', '*', '|', '>', '[', '{'])
+}
+
 fn gitlab(source: &str, notes: &mut Vec<Note>) -> String {
+    let Some(document) = yaml_document(source, notes) else {
+        return source.to_owned();
+    };
     let mut lines: Vec<String> = source.split_inclusive('\n').map(str::to_owned).collect();
     command_lines(
         &mut lines,
         &["script", "before_script", "after_script"],
         notes,
     );
-    let commands: Vec<(usize, String)> = lines
-        .iter()
-        .enumerate()
-        .filter_map(|(index, line)| {
-            key_line(line)
-                .filter(|key| key.key == "FALLOW_COMMAND")
-                .map(|key| (index, key.value.to_owned()))
-        })
-        .collect();
-    for (index, slot) in lines.iter_mut().enumerate() {
-        let line = slot.clone();
-        let Some(key) = key_line(&line) else { continue };
-        let replacement = match key.key {
-            "FALLOW_COMMAND" if key.value == "check" => {
-                Some(render(&line, &key, "FALLOW_COMMAND", "dead-code"))
-            }
-            "FALLOW_FAIL_ON_ISSUES" => {
-                Some(render(&line, &key, "FALLOW_FAIL_ON_FINDINGS", key.value))
-            }
-            "FALLOW_ONLY" => Some(render(
-                &line,
-                &key,
-                "FALLOW_ONLY_ANALYSES",
-                &analysis_list(key.value),
-            )),
-            "FALLOW_SKIP" => Some(render(
-                &line,
-                &key,
-                "FALLOW_SKIP_ANALYSES",
-                &analysis_list(key.value),
-            )),
-            "FALLOW_ISSUE_TYPES" if !key.value.is_empty() => {
-                // The nearest FALLOW_COMMAND above the variable, else below.
-                let command_name = commands
-                    .iter()
-                    .rev()
-                    .find(|(at, _)| *at < index)
-                    .or_else(|| commands.iter().find(|(at, _)| *at > index))
-                    .map_or("dead-code", |(_, name)| name.as_str());
-                let command = Command::parse(command_name).unwrap_or(Command::DeadCode);
-                match rule_list(command, &split_names(key.value)) {
-                    Ok(list) if list.command == command => {
-                        Some(render(&line, &key, "FALLOW_ONLY_RULES", &list.names))
-                    }
-                    Ok(list) => {
-                        notes.push((
-                            index + 1,
-                            format!(
-                                "FALLOW_ISSUE_TYPES `{}` needs FALLOW_COMMAND: {} with FALLOW_ONLY_RULES: {}",
-                                key.value,
-                                list.command.name(),
-                                list.names
-                            ),
-                        ));
-                        None
-                    }
-                    Err(reason) => {
-                        notes.push((
-                            index + 1,
-                            format!("FALLOW_ISSUE_TYPES `{}`: {reason}", key.value),
-                        ));
-                        None
-                    }
-                }
-            }
-            _ => None,
-        };
-        if let Some(replacement) = replacement {
-            *slot = replacement;
-        }
+    for indices in gitlab_variables(source, document.root()) {
+        rewrite_variables(&mut lines, &indices, notes);
     }
     lines.concat()
+}
+
+fn rewrite_variables(lines: &mut [String], indices: &[usize], notes: &mut Vec<Note>) {
+    let command_name = indices.iter().find_map(|&at| {
+        key_line(&lines[at])
+            .filter(|key| key.key == "FALLOW_COMMAND")
+            .map(|key| key.value.to_owned())
+    });
+    for &index in indices {
+        let line = lines[index].clone();
+        let Some(key) = key_line(&line) else { continue };
+        let new_key = match key.key {
+            "FALLOW_COMMAND" => "FALLOW_COMMAND",
+            "FALLOW_ONLY" => "FALLOW_ONLY_ANALYSES",
+            "FALLOW_SKIP" => "FALLOW_SKIP_ANALYSES",
+            "FALLOW_ISSUE_TYPES" => "FALLOW_ONLY_RULES",
+            "FALLOW_FAIL_ON_ISSUES" => "FALLOW_FAIL_ON_FINDINGS",
+            _ => continue,
+        };
+        if dynamic_value(key.value)
+            || (key.key != new_key && conflicting_input(lines, indices, new_key))
+        {
+            notes.push((
+                index + 1,
+                format!("Check the value of {} and use {new_key}", key.key),
+            ));
+            continue;
+        }
+        let value = match key.key {
+            "FALLOW_COMMAND" => match key.value {
+                "dupes" => "duplication".to_owned(),
+                "check" => "dead-code".to_owned(),
+                _ => continue,
+            },
+            "FALLOW_ONLY" | "FALLOW_SKIP" => analysis_list(key.value),
+            "FALLOW_ISSUE_TYPES" => match gitlab_rules(command_name.as_deref(), key.value) {
+                Ok(names) => names,
+                Err(note) => {
+                    notes.push((index + 1, note));
+                    continue;
+                }
+            },
+            _ => key.value.to_owned(),
+        };
+        lines[index] = render(&line, &key, new_key, &value);
+    }
+}
+
+fn gitlab_rules(command_name: Option<&str>, value: &str) -> Result<String, String> {
+    let Some(command) = Command::parse(command_name.unwrap_or("dead-code")) else {
+        return Err(
+            "Check FALLOW_COMMAND before replacing FALLOW_ISSUE_TYPES with FALLOW_ONLY_RULES"
+                .into(),
+        );
+    };
+    let list = rule_list(command, &split_names(value)).map_err(|reason| {
+        format!("Change FALLOW_ISSUE_TYPES to FALLOW_ONLY_RULES. Check `{value}` because {reason}")
+    })?;
+    if command != list.command {
+        return Err(format!(
+            "FALLOW_ISSUE_TYPES `{value}` needs FALLOW_COMMAND: {} with FALLOW_ONLY_RULES: {}",
+            list.command.name(),
+            list.names
+        ));
+    }
+    Ok(list.names)
 }
 
 /// Folders that hold no hand-written command of the project.
@@ -504,31 +677,28 @@ fn command_file(path: &std::path::Path) -> bool {
 
 /// The lines of other project files that run Fallow with a v3 selection
 /// flag. The migration lists them and changes none.
-fn other_files(root: &std::path::Path) -> Vec<(std::path::PathBuf, usize)> {
-    let handled = |path: &std::path::Path| {
-        path == root.join("package.json")
-            || path == root.join(".gitlab-ci.yml")
-            || path.starts_with(root.join(".github/workflows"))
-    };
-    let mut found: Vec<(std::path::PathBuf, usize)> = command_files(root)
-        .into_iter()
-        .filter(|path| !handled(path))
-        .flat_map(|path| {
-            old_selection_lines(root, &path)
-                .into_iter()
-                .map(move |line| (path.clone(), line))
-        })
-        .collect();
+fn other_files(
+    root: &std::path::Path,
+    candidates: Vec<std::path::PathBuf>,
+    handled: &rustc_hash::FxHashSet<std::path::PathBuf>,
+) -> Vec<(std::path::PathBuf, usize, String)> {
+    let mut found = Vec::new();
+    for path in candidates {
+        if !handled.contains(&path) {
+            for (line, suggestion) in old_selection_lines(root, &path) {
+                found.push((path.clone(), line, suggestion));
+            }
+        }
+    }
     found.sort();
     found
 }
 
 /// The command files of the project, without symlinks and skipped folders.
 fn command_files(root: &std::path::Path) -> Vec<std::path::PathBuf> {
-    const MAX_DEPTH: usize = 6;
     let mut files = Vec::new();
-    let mut stack = vec![(root.to_path_buf(), 0)];
-    while let Some((dir, depth)) = stack.pop() {
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(dir) = stack.pop() {
         let Ok(entries) = std::fs::read_dir(&dir) else {
             continue;
         };
@@ -538,11 +708,11 @@ fn command_files(root: &std::path::Path) -> Vec<std::path::PathBuf> {
             };
             let path = entry.path();
             let skipped = SKIPPED_DIRS.iter().any(|skip| entry.file_name() == *skip);
-            if kind.is_dir() && depth < MAX_DEPTH && !skipped {
-                stack.push((path, depth + 1));
+            if kind.is_dir() && !skipped {
+                stack.push(path);
             } else if !kind.is_symlink()
-                && entry.metadata().is_ok_and(|meta| meta.is_file())
                 && command_file(&path)
+                && entry.metadata().is_ok_and(|meta| meta.is_file())
             {
                 files.push(path);
             }
@@ -552,7 +722,7 @@ fn command_files(root: &std::path::Path) -> Vec<std::path::PathBuf> {
 }
 
 /// The 1-based lines of a file that run Fallow with a v3 selection flag.
-fn old_selection_lines(root: &std::path::Path, path: &std::path::Path) -> Vec<usize> {
+fn old_selection_lines(root: &std::path::Path, path: &std::path::Path) -> Vec<(usize, String)> {
     const MAX_BYTES: u64 = 1024 * 1024;
     let Ok(source) = fallow_io::read_guard::read_to_string_inside(root, path, MAX_BYTES) else {
         return Vec::new();
@@ -560,11 +730,17 @@ fn old_selection_lines(root: &std::path::Path, path: &std::path::Path) -> Vec<us
     source
         .lines()
         .enumerate()
-        .filter(|(_, line)| {
+        .filter_map(|(index, line)| {
+            if !line.contains("fallow") {
+                return None;
+            }
             let rewrite = rewrite_command(line);
-            rewrite.text.is_some() || !rewrite.skipped.is_empty()
+            let suggestion = rewrite
+                .text
+                .map(|text| format!("Use `{}`.", text.trim()))
+                .or_else(|| (!rewrite.skipped.is_empty()).then(|| rewrite.skipped.join(". ")))?;
+            Some((index + 1, suggestion))
         })
-        .map(|(index, _)| index + 1)
         .collect()
 }
 
@@ -679,7 +855,14 @@ variables:
             "{\"scripts\":{\"a\":\"fallow dead-code --unused-files\"}}",
         )
         .unwrap();
-        let found = other_files(root);
-        assert_eq!(found, vec![(root.join("Makefile"), 2)]);
+        let found = other_files(root, command_files(root), &rustc_hash::FxHashSet::default());
+        assert_eq!(
+            found,
+            vec![(
+                root.join("Makefile"),
+                2,
+                "Use `fallow dead-code --only-rules unused-file`.".into()
+            )]
+        );
     }
 }

@@ -25,7 +25,7 @@ impl fmt::Display for YamlError {
 impl std::error::Error for YamlError {}
 
 /// One parsed YAML document.
-#[derive(Debug)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct YamlDocument(Value);
 
 impl YamlDocument {

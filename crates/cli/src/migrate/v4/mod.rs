@@ -1,7 +1,10 @@
 mod config;
 mod files;
+mod gitlab_includes;
 mod invocation_files;
 mod invocations;
+mod suppression_tokens;
+mod suppressions;
 mod yaml_commands;
 
 use std::path::{Path, PathBuf};
@@ -121,6 +124,8 @@ fn plan(
         .or_else(|| fallow_engine::project_config::find_config_file(&root))
     else {
         add_regressions(&mut plan, regression)?;
+        invocation_files::add(&mut plan, &[])?;
+        suppressions::add_edits(&mut plan, &FallowConfig::default())?;
         return Ok(plan);
     };
     let mut file = Edit::read(&root, &path)?;
@@ -182,7 +187,6 @@ fn plan(
         settings.duplication.ignored_clones = full;
     }
     let saved_symlinks = add_baselines(&mut plan, &settings, &mut clones)?;
-    invocation_files::add(&mut plan)?;
     // A v4 container records the symlink policy. Keep it when the config
     // leaves the policy implicit and the upgrade would pin the v3 default.
     if let Some(ignore) = saved_symlinks
@@ -198,6 +202,14 @@ fn plan(
             format,
             before.as_object().ok_or("Expected a config object")?,
             after.as_object().ok_or("Expected a config object")?,
+            &|key| match key {
+                "packages" => Some("patterns".to_owned()),
+                "deadCode" => Some("dead_code".to_owned()),
+                "dupes" | "duplicates" => Some("duplication".to_owned()),
+                _ => fallow_config::replacement_rule_code(key)
+                    .or_else(|| fallow_config::closest_known_rule_name(key))
+                    .map(str::to_owned),
+            },
         )
         .map_err(|e| e.to_string())?;
         if parse(&file.after, format)? != after {
@@ -205,6 +217,12 @@ fn plan(
         }
         plan.add(file)?;
     }
+    let patterns = settings
+        .workspaces
+        .as_ref()
+        .map_or(&[][..], |ws| ws.patterns.as_slice());
+    invocation_files::add(&mut plan, patterns)?;
+    suppressions::add_edits(&mut plan, &settings)?;
     Ok(plan)
 }
 

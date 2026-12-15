@@ -140,6 +140,7 @@ use unrendered_component::{
     LitUnrenderedInput, find_unrendered_angular_components, find_unrendered_components,
     find_unrendered_lit_elements,
 };
+pub use unused_catalog::pnpm_catalog_files;
 use unused_catalog::{
     find_empty_catalog_groups, find_unresolved_catalog_references, find_unused_catalog_entries,
     gather_pnpm_catalog_states,

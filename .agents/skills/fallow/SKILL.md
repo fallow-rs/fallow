@@ -396,6 +396,15 @@ class-member fix when every owning project is complete. Partial, unavailable,
 dynamic, decorated, overloaded, and externally uncertain cases keep the
 original finding.
 
+### Upgrade a v3 project
+
+Run `fallow migrate v4 --format json --quiet` to preview the edits. Review
+`changes` and `notes` before you add `--write`. The plan covers config keys,
+baselines, suppression comments, workspace scripts and CI files. Check each
+manual replacement at the reported path and line. For a count baseline at a
+custom path, pass `--regression-baseline ci/counts.json` to both commands.
+Keep the saved counts when you upgrade.
+
 ### Migrate from knip or jscpd
 ```bash
 fallow migrate --dry-run   # preview

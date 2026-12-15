@@ -174,6 +174,20 @@ pub fn gather_pnpm_catalog_states(
     states
 }
 
+/// The `pnpm-workspace.yaml` files whose catalogs an analysis of `config`
+/// reads: the one of the project root and the one of each independent pnpm
+/// project below it.
+pub fn pnpm_catalog_files(config: &ResolvedConfig, workspaces: &[WorkspaceInfo]) -> Vec<PathBuf> {
+    gather_pnpm_catalog_states(config, workspaces)
+        .into_iter()
+        .map(|state| config.root.join(state.source_path))
+        .filter(|path| {
+            path.file_name()
+                .is_some_and(|name| name == PNPM_WORKSPACE_FILE)
+        })
+        .collect()
+}
+
 /// Finds the independent pnpm project that contains a workspace, with one
 /// independence check per candidate directory.
 struct ProjectOwners<'a> {

@@ -4,7 +4,97 @@
 //! it maps one command line, one Action input or one GitLab variable to its
 //! new form. `invocation_files.rs` applies it to project files.
 
-use fallow_types::rules::{Selector, legacy_rule_name};
+/// A v3 rule flag (without `--`) and the v4 rule names that select the same
+/// findings. A dead-code flag of an architecture rule has `architecture` set:
+/// v4 `dead-code` takes no architecture rule.
+struct RuleFlag {
+    flag: &'static str,
+    names: &'static [&'static str],
+    architecture: bool,
+}
+
+const fn dead_code(flag: &'static str, names: &'static [&'static str]) -> RuleFlag {
+    RuleFlag {
+        flag,
+        names,
+        architecture: false,
+    }
+}
+
+const fn architecture(flag: &'static str, names: &'static [&'static str]) -> RuleFlag {
+    RuleFlag {
+        flag,
+        names,
+        architecture: true,
+    }
+}
+
+/// The boolean rule flags of `fallow dead-code`.
+const DEAD_CODE_FLAGS: &[RuleFlag] = &[
+    dead_code("unused-files", &["unused-file"]),
+    dead_code("unused-exports", &["unused-export"]),
+    dead_code("unused-deps", &["unused-deps", "misplaced-deps"]),
+    dead_code("unused-types", &["unused-type"]),
+    dead_code("private-type-leaks", &["private-type-leak"]),
+    dead_code("deprecated-exports-in-use", &["deprecated-export-in-use"]),
+    dead_code("unused-enum-members", &["unused-enum-member"]),
+    dead_code("unused-class-members", &["unused-class-member"]),
+    dead_code("unused-namespace-members", &["unused-namespace-member"]),
+    dead_code(
+        "unused-protected-class-members",
+        &["unused-protected-class-member"],
+    ),
+    dead_code("namespace-escapes", &["namespace-escape"]),
+    dead_code("test-only-exports", &["test-only-export"]),
+    dead_code("low-signal-tests", &["low-signal-test"]),
+    dead_code("unused-store-members", &["unused-store-member"]),
+    dead_code("unprovided-injects", &["unprovided-inject"]),
+    dead_code("unrendered-components", &["unrendered-component"]),
+    dead_code("unused-component-props", &["unused-component-prop"]),
+    dead_code("absent-component-props", &["absent-component-prop"]),
+    dead_code("constant-parameters", &["constant-parameter"]),
+    dead_code("unused-component-emits", &["unused-component-emit"]),
+    dead_code("unused-component-inputs", &["unused-component-input"]),
+    dead_code("unused-component-outputs", &["unused-component-output"]),
+    dead_code("unused-svelte-events", &["unused-svelte-event"]),
+    dead_code("unused-effect-layers", &["unused-effect-layer"]),
+    dead_code("unused-tagged-errors", &["unused-tagged-error"]),
+    dead_code("unproduced-catch-tags", &["unproduced-catch-tag"]),
+    dead_code("unused-server-actions", &["unused-server-action"]),
+    dead_code("unused-load-data-keys", &["unused-load-data-key"]),
+    dead_code("unresolved-imports", &["unresolved-import"]),
+    dead_code("unlisted-deps", &["unlisted-dependency"]),
+    dead_code("unlisted-binaries", &["unlisted-binary"]),
+    dead_code("duplicate-exports", &["duplicate-export"]),
+    dead_code("duplicate-export-aliases", &["duplicate-export-alias"]),
+    dead_code("stale-suppressions", &["suppressions"]),
+    dead_code("unused-catalog-entries", &["unused-catalog-entry"]),
+    dead_code("empty-catalog-groups", &["empty-catalog-group"]),
+    dead_code(
+        "unresolved-catalog-references",
+        &["unresolved-catalog-reference"],
+    ),
+    dead_code(
+        "unused-dependency-overrides",
+        &["unused-dependency-override"],
+    ),
+    dead_code(
+        "misconfigured-dependency-overrides",
+        &["misconfigured-dependency-override"],
+    ),
+    architecture("circular-deps", &["circular-dependency"]),
+    architecture("re-export-cycles", &["re-export-cycle"]),
+    architecture("package-cycles", &["package-cycle"]),
+    architecture("boundary-violations", &["boundaries"]),
+    architecture("policy-violations", &["policy-violation"]),
+];
+
+/// The boolean rule flags of `fallow architecture`.
+const ARCHITECTURE_FLAGS: &[RuleFlag] = &[
+    architecture("cycles", &["cycles"]),
+    architecture("boundaries", &["boundaries"]),
+    architecture("policy", &["policy-violation"]),
+];
 
 /// The command that a selection belongs to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -31,10 +121,10 @@ impl Command {
         }
     }
 
-    fn accepts(self, flag: &str) -> bool {
+    fn flags(self) -> &'static [RuleFlag] {
         match self {
-            Self::DeadCode => Selector::from_cli_flag(flag).is_some(),
-            Self::Architecture => matches!(flag, "--cycles" | "--boundaries" | "--policy"),
+            Self::DeadCode => DEAD_CODE_FLAGS,
+            Self::Architecture => ARCHITECTURE_FLAGS,
         }
     }
 }
@@ -55,22 +145,16 @@ pub fn rule_list(command: Command, flags: &[&str]) -> Result<RuleList, String> {
     let mut names: Vec<&str> = Vec::new();
     let mut architecture_flags = 0;
     for flag in flags {
-        let option = format!("--{flag}");
-        let Some(name) = legacy_rule_name(&option).filter(|_| command.accepts(&option)) else {
+        let Some(rule) = command.flags().iter().find(|rule| rule.flag == *flag) else {
             return Err(format!("`{flag}` is not a {} rule flag", command.name()));
         };
-        if Selector::from_cli_flag(&option)
-            .and_then(Selector::architecture_flag)
-            .is_some()
-        {
+        if rule.architecture {
             architecture_flags += 1;
         }
-        if !names.contains(&name) {
-            names.push(name);
-        }
-        // The v3 dependency flag also selects the three misplaced dependency rules.
-        if *flag == "unused-deps" && !names.contains(&"misplaced-deps") {
-            names.push("misplaced-deps");
+        for name in rule.names {
+            if !names.contains(name) {
+                names.push(name);
+            }
         }
     }
     let command = match command {
@@ -137,7 +221,8 @@ fn commands(line: &str) -> Vec<Vec<Token<'_>>> {
         if byte == b'#' && start.is_none() {
             break;
         }
-        let separator = matches!(byte, b';' | b'|' | b'&');
+        // A line break ends a command, as in a script with several lines.
+        let separator = matches!(byte, b';' | b'|' | b'&' | b'\n' | b'\r');
         if byte.is_ascii_whitespace() || separator {
             if let Some(from) = start.take() {
                 push_token(&mut out, line, from, index);
@@ -231,11 +316,11 @@ fn is_fallow(token: &str) -> bool {
 }
 
 const SUBCOMMANDS: &[&str] = &[
+    "duplication",
     "dead-code",
     "check",
     "architecture",
     "dupes",
-    "duplication",
     "health",
     "audit",
     "fix",
@@ -265,30 +350,104 @@ fn selects(tokens: &[Token<'_>]) -> bool {
     tokens
         .iter()
         .find(|token| SUBCOMMANDS.contains(&token.text))
-        .is_none_or(|token| Command::parse(token.text).is_some())
+        .is_none_or(|token| {
+            Command::parse(token.text).is_some() || ANALYSIS_COMMANDS.contains(&token.text)
+        })
+}
+
+/// Subcommands whose `--only` and `--skip` select analyses or baseline kinds.
+/// `baselines` stands for `baselines prune`, which has no `--skip`.
+const ANALYSIS_COMMANDS: &[&str] = &["audit", "config", "baselines"];
+
+/// The words before a bare `--`. The words after it are paths.
+fn options_part<'a, 'b>(tokens: &'a [Token<'b>]) -> &'a [Token<'b>] {
+    let end = tokens
+        .iter()
+        .position(|token| token.text == "--")
+        .unwrap_or(tokens.len());
+    &tokens[..end]
 }
 
 /// The changes for one Fallow invocation in `tokens` after the launcher.
 fn invocation_changes(line: &str, tokens: &[Token<'_>]) -> Result<Vec<Change>, String> {
-    let mut changes = selection_changes(line, tokens)?;
-    for token in tokens.iter().take_while(|token| token.text != "--") {
-        if token.text == "--fail-on-issues" {
-            changes.push((token.start, token.end, "--fail-on-findings".to_owned()));
-        }
-    }
+    let tokens = options_part(tokens);
+    let mut changes = renamed_names(tokens);
+    changes.extend(selection_changes(line, tokens)?);
     Ok(changes)
 }
 
-fn selection_changes(line: &str, tokens: &[Token<'_>]) -> Result<Vec<Change>, String> {
-    // A subcommand name right after `--only` or `--skip` is an analysis.
-    let subcommand = tokens.iter().enumerate().position(|(index, token)| {
-        SUBCOMMANDS.contains(&token.text)
-            && !(index > 0 && matches!(tokens[index - 1].text, "--only" | "--skip"))
+/// The renames that do not depend on the command: `--fail-on-issues`
+/// becomes `--fail-on-findings`, and the subcommand `dupes` becomes
+/// `duplication`.
+fn renamed_names(tokens: &[Token<'_>]) -> Vec<Change> {
+    let mut changes = Vec::new();
+    let subcommand = first_subcommand(tokens);
+    for (index, token) in tokens.iter().enumerate() {
+        if let Some(rest) = token.text.strip_prefix("--fail-on-issues")
+            && (rest.is_empty() || rest.starts_with('='))
+        {
+            changes.push((token.start, token.end, format!("--fail-on-findings{rest}")));
+        } else if Some(index) == subcommand && token.text == "dupes" {
+            changes.push((token.start, token.end, "duplication".to_owned()));
+        }
+    }
+    changes
+}
+
+/// The index of the subcommand. A subcommand name right after `--only` or
+/// `--skip` is an analysis.
+fn first_subcommand(tokens: &[Token<'_>]) -> Option<usize> {
+    let mut index = 0;
+    while index < tokens.len() {
+        let text = tokens[index].text;
+        if SUBCOMMANDS.contains(&text) {
+            return Some(index);
+        }
+        // The word after an option that takes a value is that value, as in
+        // `fallow --root dupes`.
+        index += if takes_value(text) { 2 } else { 1 };
+    }
+    None
+}
+
+/// Whether a global option takes its value from the next word.
+fn takes_value(word: &str) -> bool {
+    use clap::CommandFactory as _;
+    static OPTIONS: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+    if !word.starts_with('-') || word.contains('=') {
+        return false;
+    }
+    let options = OPTIONS.get_or_init(|| {
+        crate::cli_args::Cli::command()
+            .get_arguments()
+            .filter(|arg| arg.get_action().takes_values())
+            .flat_map(|arg| {
+                let long = arg.get_long().map(|long| format!("--{long}"));
+                let short = arg.get_short().map(|short| format!("-{short}"));
+                let aliases = arg
+                    .get_all_aliases()
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|alias| format!("--{alias}"));
+                long.into_iter()
+                    .chain(short)
+                    .chain(aliases)
+                    .collect::<Vec<_>>()
+            })
+            .collect()
     });
-    let Some(index) = subcommand else {
+    options.iter().any(|known| known == word)
+}
+
+/// The rule and analysis selection changes of one invocation.
+fn selection_changes(line: &str, tokens: &[Token<'_>]) -> Result<Vec<Change>, String> {
+    let Some(index) = first_subcommand(tokens) else {
         return Ok(analysis_option_changes(tokens));
     };
     let name = tokens[index];
+    if ANALYSIS_COMMANDS.contains(&name.text) {
+        return Ok(analysis_option_changes(&tokens[index + 1..]));
+    }
     let Some(command) = Command::parse(name.text) else {
         return Ok(Vec::new());
     };
@@ -301,7 +460,12 @@ fn selection_changes(line: &str, tokens: &[Token<'_>]) -> Result<Vec<Change>, St
     let flags: Vec<Token<'_>> = rest
         .iter()
         .copied()
-        .filter(|token| command.accepts(token.text))
+        .filter(|token| {
+            token
+                .text
+                .strip_prefix("--")
+                .is_some_and(|flag| command.flags().iter().any(|rule| rule.flag == flag))
+        })
         .collect();
     let mut changes = Vec::new();
     let flag_names: Vec<&str> = flags.iter().map(|token| &token.text[2..]).collect();
@@ -369,6 +533,18 @@ fn analysis_option_changes(tokens: &[Token<'_>]) -> Vec<Change> {
     changes
 }
 
+/// Whether the command starts from a variable, as in `$FALLOW dead-code`,
+/// and the words after it are v3 selection flags that the rewrite would
+/// change for `fallow`.
+fn variable_launcher_with_old_flags(line: &str, tokens: &[Token<'_>]) -> bool {
+    let Some(launcher) = tokens.iter().position(|token| token.text.starts_with('$')) else {
+        return false;
+    };
+    command_position(&tokens[..launcher])
+        && invocation_changes(line, &tokens[launcher + 1..])
+            .is_ok_and(|changes| !changes.is_empty())
+}
+
 /// Whether a package-manager call passes old Fallow flags after `--`, as in
 /// `npm run lint -- --unused-exports`.
 fn forwards_old_flags(tokens: &[Token<'_>]) -> bool {
@@ -383,7 +559,13 @@ fn forwards_old_flags(tokens: &[Token<'_>]) -> bool {
     };
     tokens[separator + 1..].iter().any(|token| {
         let flag = token.text.split('=').next().unwrap_or(token.text);
-        matches!(flag, "--only" | "--skip") || legacy_rule_name(flag).is_some()
+        matches!(flag, "--only" | "--skip")
+            || flag.strip_prefix("--").is_some_and(|name| {
+                DEAD_CODE_FLAGS
+                    .iter()
+                    .chain(ARCHITECTURE_FLAGS)
+                    .any(|rule| rule.flag == name)
+            })
     })
 }
 
@@ -401,6 +583,11 @@ pub fn rewrite_command(line: &str) -> Rewrite {
             continue;
         }
         let Some(launcher) = tokens.iter().position(|token| is_fallow(token.text)) else {
+            if variable_launcher_with_old_flags(line, &tokens) {
+                skipped.push(format!(
+                    "`{invocation}` starts the command from a variable and uses v3 selection flags. Rewrite it by hand"
+                ));
+            }
             continue;
         };
         let args = &tokens[launcher + 1..];
@@ -410,7 +597,9 @@ pub fn rewrite_command(line: &str) -> Rewrite {
             ));
             continue;
         }
-        if selects(args) && args.iter().any(|token| token.text.contains('$')) {
+        let variable = tokens.iter().any(|token| token.text.contains('$'));
+        let renames = invocation_changes(line, args).map_or(true, |found| !found.is_empty());
+        if variable && (selects(args) || renames) {
             skipped.push(format!(
                 "`{invocation}` uses a shell or workflow variable. Check its flags by hand"
             ));
@@ -443,6 +632,10 @@ pub fn rewrite_command(line: &str) -> Rewrite {
 }
 
 #[cfg(test)]
+#[path = "invocation_registry_tests.rs"]
+mod registry_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -450,29 +643,6 @@ mod tests {
         rewrite_command(line)
             .text
             .unwrap_or_else(|| line.to_owned())
-    }
-
-    #[test]
-    fn each_dead_code_flag_maps_to_the_codes_of_its_filter() {
-        use fallow_types::rules::{
-            LEGACY_SELECTORS, RuleSurface, SelectorSurface, resolve_rule_names,
-        };
-        for row in LEGACY_SELECTORS
-            .iter()
-            .filter(|row| row.surface == SelectorSurface::Registered)
-        {
-            let list = rule_list(Command::DeadCode, &[row.flag]).expect(row.flag);
-            let surface = match list.command {
-                Command::Architecture => RuleSurface::Architecture,
-                Command::DeadCode => RuleSurface::DeadCode,
-            };
-            let kept = resolve_rule_names(list.names.split(','), surface).expect(row.flag);
-            let mut expected = row.selector.rules();
-            if row.selector == Selector::UnusedDeps {
-                expected = expected.union(Selector::MisplacedDeps.rules());
-            }
-            assert_eq!(kept, expected, "{}", row.flag);
-        }
     }
 
     #[test]
@@ -537,6 +707,85 @@ mod tests {
             assert_eq!(rewrite.skipped.len(), 1, "{line}");
         }
         assert_eq!(rewrite_command("fallow health $ARGS"), Rewrite::default());
+    }
+
+    #[test]
+    fn paths_variables_and_other_analysis_commands() {
+        assert_eq!(
+            rewrite("fallow dead-code -- --unused-files"),
+            "fallow dead-code -- --unused-files"
+        );
+        assert_eq!(
+            rewrite("fallow dead-code --unused-files -- --unused-exports"),
+            "fallow dead-code --only-rules unused-file -- --unused-exports"
+        );
+        assert_eq!(
+            rewrite("npx fallow audit --only dupes,health --base main"),
+            "npx fallow audit --only-analyses duplication,health --base main"
+        );
+        assert_eq!(
+            rewrite("fallow config --resolved --skip=dupes"),
+            "fallow config --resolved --skip-analyses=duplication"
+        );
+        assert_eq!(
+            rewrite("fallow baselines prune --only dupes"),
+            "fallow baselines prune --only-analyses duplication"
+        );
+        for line in [
+            "$FALLOW dead-code --unused-files",
+            "BIN=$X fallow dead-code --unused-files",
+        ] {
+            let rewrite = rewrite_command(line);
+            assert_eq!(rewrite.text, None, "{line}");
+            assert_eq!(rewrite.skipped.len(), 1, "{line}");
+        }
+    }
+
+    #[test]
+    fn dupes_and_fail_on_issues_take_the_v4_names() {
+        assert_eq!(
+            rewrite("npx fallow dupes --mode mild"),
+            "npx fallow duplication --mode mild"
+        );
+        assert_eq!(
+            rewrite("fallow health --fail-on-issues --format json"),
+            "fallow health --fail-on-findings --format json"
+        );
+        assert_eq!(
+            rewrite("fallow --fail-on-issues --only dupes"),
+            "fallow --fail-on-findings --only-analyses duplication"
+        );
+        assert_eq!(
+            rewrite("fallow dead-code --unused-files --fail-on-issues"),
+            "fallow dead-code --only-rules unused-file --fail-on-findings"
+        );
+        assert_eq!(
+            rewrite("fallow dupes -- dupes"),
+            "fallow duplication -- dupes"
+        );
+        assert_eq!(rewrite_command("fallow --root dupes").text, None);
+        assert_eq!(
+            rewrite("fallow -r dupes dupes"),
+            "fallow -r dupes duplication"
+        );
+        assert_eq!(
+            rewrite("fallow dupes --root dupes"),
+            "fallow duplication --root dupes"
+        );
+        assert_eq!(
+            rewrite_command("fallow duplication --root dupes").text,
+            None
+        );
+        assert_eq!(
+            rewrite_command("fallow health\nother --fail-on-issues").text,
+            None
+        );
+        assert_eq!(
+            rewrite_command("fallow health --fail-on-issuesx").text,
+            None
+        );
+        let rewrite = rewrite_command("fallow dupes $ARGS");
+        assert_eq!((rewrite.text, rewrite.skipped.len()), (None, 1));
     }
 
     #[test]

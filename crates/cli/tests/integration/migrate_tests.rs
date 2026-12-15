@@ -1302,3 +1302,250 @@ fn migrate_v4_accepts_a_regression_file_with_only_entry_weights() {
     assert_eq!(after["schema_version"], 3);
     assert_eq!(after["entry_weight"]["entries"], serde_json::json!([]));
 }
+
+fn run_v4_migration(root: &std::path::Path, mode: &str) -> serde_json::Value {
+    let output = run_fallow_raw(&[
+        "migrate",
+        "v4",
+        mode,
+        "--root",
+        root.to_str().unwrap(),
+        "--format",
+        "json",
+        "--quiet",
+    ]);
+    assert_eq!(output.code, 0, "{} {}", output.stdout, output.stderr);
+    parse_json(&output)
+}
+
+#[test]
+fn migrate_v4_follows_catalog_owners_and_preserves_yaml_strings() {
+    let project = crate::common::copy_fixture("pnpm-nested-workspace-members");
+    let root = project.path();
+    let catalog = root.join("site/pnpm-workspace.yaml");
+    let example = root.join("docs/examples/pnpm-workspace.yaml");
+    fs::create_dir_all(example.parent().unwrap()).unwrap();
+    let mut before = fs::read_to_string(&catalog).unwrap().replace(
+        "  unused-in-site:",
+        "  # fallow-ignore-next-line catalog\n  unused-in-site:",
+    );
+    before.push_str("about: |\n  # fallow-ignore-next-line catalog\n");
+    let expected = before.replacen("next-line catalog", "next-line unused-catalog-entry", 1);
+    let findings = || {
+        let output = run_fallow_raw(&[
+            "dead-code",
+            "--root",
+            root.to_str().unwrap(),
+            "--no-cache",
+            "--report-only",
+            "--quiet",
+            "--format",
+            "json",
+        ]);
+        assert_eq!(output.code, 0, "{}", output.stderr);
+        parse_json(&output)["findings"].take()
+    };
+    fs::write(&catalog, &expected).unwrap();
+    let canonical = findings();
+    for path in [&catalog, &example] {
+        fs::write(path, &before).unwrap();
+    }
+    let preview = run_v4_migration(root, "--dry-run");
+    assert_eq!(fs::read_to_string(&catalog).unwrap(), before);
+    assert_eq!(preview["changes"].as_array().unwrap().len(), 1);
+    assert_eq!(preview["changes"][0]["path"], "site/pnpm-workspace.yaml");
+    let write = run_v4_migration(root, "--write");
+    assert_eq!(write["changes"], preview["changes"]);
+    assert_eq!(fs::read_to_string(example).unwrap(), before);
+    assert_eq!(fs::read_to_string(&catalog).unwrap(), expected);
+    assert_eq!(findings(), canonical);
+    assert_eq!(
+        run_v4_migration(root, "--write")["changes"],
+        serde_json::json!([])
+    );
+}
+
+#[test]
+fn migrate_v4_counts_changed_comments_and_preserves_source_bytes() {
+    let project = tempfile::tempdir().unwrap();
+    let root = project.path();
+    let source = root.join("index.ts");
+    let ignored = root.join("node_modules/example/index.ts");
+    let before = concat!(
+        "\u{feff}// fallow-ignore-file coverage-gaps, weakened-tests -- café\r\n",
+        "// fallow-ignore-next-line policy-violations:pack/id, unused-exprt\r\n",
+        "export const message = '// fallow-ignore-file coverage-gaps';\r\n"
+    );
+    fs::write(root.join("package.json"), r#"{"main":"index.ts"}"#).unwrap();
+    fs::create_dir_all(ignored.parent().unwrap()).unwrap();
+    fs::write(&source, before).unwrap();
+    fs::write(&ignored, before).unwrap();
+    let preview = run_v4_migration(root, "--dry-run");
+    assert_eq!(fs::read_to_string(&source).unwrap(), before);
+    let notes = preview["notes"].to_string();
+    assert!(notes.contains("index.ts:2: unused-exprt"), "{notes}");
+    assert!(
+        notes.contains("index.ts: 2 suppression comments"),
+        "{notes}"
+    );
+    let write = run_v4_migration(root, "--write");
+    assert_eq!(write["changes"], preview["changes"]);
+    assert_eq!(fs::read_to_string(ignored).unwrap(), before);
+    assert_eq!(
+        fs::read_to_string(source).unwrap(),
+        before
+            .replace(
+                "coverage-gaps, weakened-tests",
+                "coverage-gap, weakened-test"
+            )
+            .replace("policy-violations:pack/id", "policy-violation:pack/id")
+    );
+    assert_eq!(
+        run_v4_migration(root, "--dry-run")["changes"],
+        serde_json::json!([])
+    );
+}
+
+#[test]
+fn migrate_v4_plans_workspace_commands_and_recursive_local_includes() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let initial = [
+        (
+            "package.json",
+            r#"{"workspaces":["packages/*"],"scripts":{"lint":"pnpm exec fallow dead-code --unused-files --unused-exports"}}"#,
+        ),
+        (
+            "packages/app/package.json",
+            "{\r\n  \"name\": \"app\",\r\n  \"scripts\": { \"ci\": \"npx fallow --skip dupes,health\" }\r\n}\r\n",
+        ),
+        (
+            ".gitlab-ci.yml",
+            "include:\n  - local: '/ci/*.yml'\nvariables:\n  FALLOW_SKIP: dupes\n",
+        ),
+        (
+            "ci/job.yml",
+            "include: .gitlab-ci.yml\njob:\n  variables:\n    FALLOW_ISSUE_TYPES:    'unused-exports' # public\n  script:\n    - fallow architecture --cycles\n",
+        ),
+        (
+            ".github/workflows/check.yaml",
+            "jobs:\n  lint:\n    steps:\n      - run: |\n          fallow dead-code --unused-deps\n      - uses: fallow-rs/fallow@v3\n        with:\n          command: architecture\n          issue-types:  'cycles,policy' # limits\n",
+        ),
+        (
+            "scripts/verify.sh",
+            "#!/bin/sh\nfallow dead-code --unused-files\n",
+        ),
+        ("other/unrelated.yml", "variables:\n  FALLOW_SKIP: dupes\n"),
+    ];
+    for (name, text) in initial {
+        let path = root.join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    }
+    let preview = run_v4_migration(root, "--dry-run");
+    let notes = preview["notes"].to_string();
+    assert!(
+        notes.contains("scripts/verify.sh:2:") && notes.contains("--only-rules unused-file"),
+        "{notes}"
+    );
+    for (name, text) in initial {
+        assert_eq!(fs::read_to_string(root.join(name)).unwrap(), text);
+    }
+    let result = run_v4_migration(root, "--write");
+    assert_eq!(result["changes"], preview["changes"]);
+    assert_eq!(result["changes"].as_array().unwrap().len(), 5, "{result}");
+    for (name, text) in initial {
+        let expected = match name {
+            "package.json" => text.replace(
+                "--unused-files --unused-exports",
+                "--only-rules unused-file,unused-export",
+            ),
+            "packages/app/package.json" => {
+                text.replace("--skip dupes,health", "--skip-analyses duplication,health")
+            }
+            ".gitlab-ci.yml" => {
+                text.replace("FALLOW_SKIP: dupes", "FALLOW_SKIP_ANALYSES: duplication")
+            }
+            "ci/job.yml" => text
+                .replace(
+                    "FALLOW_ISSUE_TYPES:    'unused-exports'",
+                    "FALLOW_ONLY_RULES:    'unused-export'",
+                )
+                .replace("--cycles", "--only-rules cycles"),
+            ".github/workflows/check.yaml" => text
+                .replace("--unused-deps", "--only-rules unused-deps,misplaced-deps")
+                .replace(
+                    "issue-types:  'cycles,policy'",
+                    "only-rules:  'cycles,policy-violation'",
+                ),
+            _ => text.to_owned(),
+        };
+        assert_eq!(
+            fs::read_to_string(root.join(name)).unwrap(),
+            expected,
+            "{name}"
+        );
+    }
+    assert_eq!(
+        run_v4_migration(root, "--write")["changes"],
+        serde_json::json!([])
+    );
+}
+
+#[test]
+fn migrate_v4_lists_expressions_and_unsafe_commands_with_replacements() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let files = [
+        (
+            "package.json",
+            "{\n  \"scripts\": {\"ci\": \"fallow dead-code --unused-files $FLAGS\"}\n}\n",
+            2,
+            "--only-rules unused-file",
+        ),
+        (
+            ".github/workflows/test.yml",
+            "jobs:\n  lint:\n    steps:\n      - uses: fallow-rs/fallow@v3\n        with:\n          command: dead-code\n          issue-types: ${{ inputs.rules }}\n      - run: echo ${{ steps.lint.outputs.issues }}\n",
+            7,
+            "only-rules",
+        ),
+        (
+            ".gitlab-ci.yml",
+            "variables:\n  FALLOW_SKIP: $FALLOW_EXCLUDE\n",
+            2,
+            "FALLOW_SKIP_ANALYSES",
+        ),
+        (
+            "Makefile",
+            "lint:\n\tfallow architecture --cycles\n",
+            2,
+            "--only-rules cycles",
+        ),
+    ];
+    for (name, text, _, _) in files {
+        let path = root.join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    }
+    let report = run_v4_migration(root, "--write");
+    assert_eq!(report["changes"], serde_json::json!([]));
+    let notes = report["notes"].as_array().unwrap();
+    for (name, text, line, replacement) in files {
+        assert_eq!(fs::read_to_string(root.join(name)).unwrap(), text);
+        assert!(
+            notes
+                .iter()
+                .filter_map(serde_json::Value::as_str)
+                .any(|note| note.starts_with(&format!("{name}:{line}:"))
+                    && note.contains(replacement)),
+            "{notes:?}"
+        );
+    }
+    assert!(
+        notes
+            .iter()
+            .filter_map(serde_json::Value::as_str)
+            .any(|note| note.starts_with(".github/workflows/test.yml:8:")
+                && note.contains(".outputs.findings"))
+    );
+}

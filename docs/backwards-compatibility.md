@@ -1078,9 +1078,21 @@ Rust integrations that construct analysis options must use the
 The CLI, JSON reports, configuration files and cache payloads keep their
 separate fields.
 
-Run `fallow migrate v4` to preview changes to the config and its baseline
-files. Review the diff, then run `fallow migrate v4 --write`. To keep v3
-rule defaults, add `--preserve-v3-severities` to both commands.
+Run `fallow migrate v4` to preview the edits. Review the diff and the notes,
+then run `fallow migrate v4 --write`. To keep v3 rule defaults, add
+`--preserve-v3-severities` to both commands.
+
+The migration updates config keys, baselines, suppression comments and
+commands in workspace `package.json` scripts. It also checks GitHub workflows,
+Fallow Action inputs, `.gitlab-ci.yml` and local GitLab includes. It lists
+commands that need manual edits with the path and line. Check variables in
+the GitLab project and group settings separately.
+
+For example, the v3 command `fallow dead-code --unused-deps` becomes
+`fallow dead-code --only-rules unused-deps,misplaced-deps`. Both groups
+are needed to keep the v3 findings. A v3 boundary setting applies to
+`boundary-violation`, `boundary-coverage` and `boundary-call-violation`.
+The migration keeps explicit severities for those rules.
 
 Use `baselines.dead_code` in the config. The v4 baseline container and the
 version 3 regression file use `dead_code` and snake_case settings.
