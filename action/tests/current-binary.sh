@@ -1,0 +1,91 @@
+#!/usr/bin/env bash
+# Run from the repository root with the current build on PATH.
+set -euo pipefail
+
+# The Action can leave an empty scope in GITHUB_ENV. Each test must resolve
+# its own scope and artifact directory from its inputs.
+unset FALLOW_SCOPE_CHANGED_SINCE
+
+work=$(mktemp -d)
+export GITHUB_OUTPUT="$work/output" GITHUB_ENV="$work/env" RUNNER_TEMP="$work"
+export INPUT_ROOT=tests/fixtures/basic-project INPUT_AUTO_CHANGED_SINCE=false
+export INPUT_REPORT_ONLY=true INPUT_DRY_RUN=true
+export INPUT_ARTIFACTS_DIR=".fallow-ci-test-$$"
+trap 'rm -rf "$work" "$INPUT_ARTIFACTS_DIR"' EXIT
+
+for INPUT_COMMAND in dead-code architecture duplication health audit '' fix; do
+  export INPUT_COMMAND INPUT_CHANGED_SINCE=""
+  if [ "$INPUT_COMMAND" = audit ]; then INPUT_CHANGED_SINCE=HEAD^; fi
+  : > "$GITHUB_OUTPUT"
+  bash action/scripts/analyze.sh
+  file="$INPUT_ARTIFACTS_DIR/fallow-results.json"
+  kind=${INPUT_COMMAND:-combined}
+  jq -e --arg kind "$kind" '
+    .kind == $kind and .protocol_version == 1 and .exit_code == 0 and
+    .summary.total_findings == ([.summary.by_rule[]] | add // 0)
+  ' "$file" >/dev/null
+  grep -Fx "findings=$(jq .summary.total_findings "$file")" "$GITHUB_OUTPUT"
+  GITHUB_STEP_SUMMARY="$work/${INPUT_COMMAND:-combined}.md" FALLOW_COMMAND="$INPUT_COMMAND" \
+    FALLOW_RESULTS_FILE="$file" bash action/scripts/summary.sh
+  test -s "$work/${INPUT_COMMAND:-combined}.md"
+done
+
+INPUT_COMMAND=dead-code INPUT_ONLY_RULES=unused-export bash action/scripts/analyze.sh
+jq -e '.findings | length > 0 and all(.[]; .rule == "unused-export")' "$file" >/dev/null
+INPUT_COMMAND=dead-code INPUT_SKIP_RULES=unused-export bash action/scripts/analyze.sh
+jq -e '.findings | length > 0 and all(.[]; .rule != "unused-export")' "$file" >/dev/null
+
+printf '%s\n' '["src/orphan.ts","src/complex.ts","src/generated-extends/b.ts","src/copy1.ts"]' > "$work/files"
+for kind in dead-code architecture duplication health combined; do
+  fallow report --from "action/tests/fixtures/$kind.json" --changed-files "$work/files" \
+    --format json --quiet > "$work/scoped"
+  jq -e '._meta.scope.file_count == 4 and .summary.total_findings > 0 and
+    .summary.total_findings == ([.summary.by_rule[]] | add // 0)' "$work/scoped" >/dev/null
+  if [ "$kind" = duplication ]; then
+    jq -e --slurpfile original action/tests/fixtures/duplication.json '
+      .findings | length > 0 and all(.[]; . as $row | $original[0].findings | index($row) != null)
+    ' "$work/scoped" >/dev/null
+  fi
+  fallow report --from "$work/scoped" --format github-summary --quiet > "$work/rendered"
+  test -s "$work/rendered"
+done
+
+# A user can disable the default findings gate and require a nonempty analysis.
+mkdir "$work/empty"
+echo '{"name":"empty"}' > "$work/empty/package.json"
+status=0
+INPUT_ROOT="$work/empty" INPUT_COMMAND=duplication INPUT_REPORT_ONLY=false \
+  INPUT_FAIL_ON_FINDINGS=false INPUT_FAIL_ON_EMPTY_ANALYSIS=true \
+  bash action/scripts/analyze.sh || status=$?
+test "$status" = 1
+jq -e '.exit_code == 1 and .gate_outcomes["empty-analysis"].enforced' "$file" >/dev/null
+
+# Disabling the default findings gate must leave an explicit security gate active.
+security_root=tests/fixtures/security-dangerous-html
+INPUT_COMMAND=security INPUT_ROOT="$security_root" INPUT_REPORT_ONLY=false \
+  INPUT_FAIL_ON_FINDINGS=false INPUT_ARGS="--candidates --fail-on-findings" \
+  bash action/scripts/analyze.sh
+jq -e '.exit_code == 0 and (.gate_outcomes["security-advisory"] |
+  .status == "fail" and .enforced == false)' "$file" >/dev/null
+
+status=0
+INPUT_COMMAND=security INPUT_ROOT="$security_root" INPUT_REPORT_ONLY=false \
+  INPUT_FAIL_ON_FINDINGS=false INPUT_SECURITY_GATE=new INPUT_ARGS="--candidates --diff-stdin" \
+  bash action/scripts/analyze.sh <<'DIFF' || status=$?
+diff --git a/src/component.tsx b/src/component.tsx
+--- a/src/component.tsx
++++ b/src/component.tsx
+@@ -2,0 +3,1 @@
++  return <div dangerouslySetInnerHTML={{ __html: props.html }} />;
+DIFF
+test "$status" = 8
+jq -e '.exit_code == 8 and .gate_outcomes.security.enforced' "$file" >/dev/null
+
+# A combined run can use a container that has only a health baseline.
+cp -R tests/fixtures/complexity-project "$work/project"
+baseline="$work/project/baseline.json"
+fallow health --root "$work/project" --save-baseline "$baseline" \
+  --format json --quiet --report-only >/dev/null
+INPUT_COMMAND="" INPUT_ROOT="$work/project" INPUT_BASELINE="$baseline" \
+  bash action/scripts/analyze.sh
+jq -e '.baseline_staleness.health.matched_entries > 0' "$file" >/dev/null
