@@ -123,30 +123,53 @@ const POSIX_ONLY = {
   skip: process.platform === "win32" && "a Windows backend reads a named pipe, not stdin",
 };
 
+/**
+ * Write the child PID to stdout and block without reaping children.
+ */
+const ZOMBIE_PARENT_SCRIPT =
+  'import { writeSync } from "node:fs"; writeSync(1, `${process.argv[1]}\\n`); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 30_000);';
+
 test("a zombie process does not count as alive", POSIX_ONLY, async () => {
-  // `sleep 2` replaces the shell and never waits, so the finished `sleep 0`
-  // child stays a zombie until `sleep 2` exits.
-  const parent = spawn("sh", ["-c", "sleep 0 & echo $!; exec sleep 2"], {
-    stdio: ["ignore", "pipe", "ignore"],
-  });
+  // Keep the background child blocked on fd 3 until `exec` replaces `sh` with
+  // Node. Receiving the PID proves `sh` can no longer reap the child, so
+  // closing stdin makes the child exit directly into a zombie state.
+  const parent = spawn(
+    "sh",
+    [
+      "-c",
+      'exec 3<&0; (read _ <&3) >/dev/null 2>&1 & pid=$!; exec 3<&- 0</dev/null; exec "$1" --input-type=module -e "$2" -- "$pid"',
+      "sh",
+      process.execPath,
+      ZOMBIE_PARENT_SCRIPT,
+    ],
+    {
+      stdio: ["pipe", "pipe", "ignore"],
+    },
+  );
   try {
     let output = "";
     parent.stdout.on("data", (chunk) => (output += chunk));
     await waitFor(
       () => /^\d+\n/u.test(output),
-      2_000,
+      5_000,
       () => `no child pid: ${output}`,
     );
     const zombie = Number(output.trim());
+    parent.stdin.end();
     await waitFor(
       () => isZombie(zombie),
-      1_500,
+      5_000,
       () => `process ${zombie} did not become a zombie`,
     );
     process.kill(zombie, 0);
     assert.equal(isAlive(zombie), false);
   } finally {
+    parent.stdin.destroy();
+    parent.stdout.destroy();
     parent.kill("SIGKILL");
+    if (parent.pid !== undefined && parent.exitCode === null && parent.signalCode === null) {
+      await new Promise((resolve) => parent.once("exit", resolve));
+    }
   }
 });
 
