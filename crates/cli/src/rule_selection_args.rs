@@ -51,3 +51,27 @@ impl FromArgMatches for RuleSelectionArgs {
         Ok(())
     }
 }
+
+#[test]
+fn dead_code_selectors_match_the_host_matrix() {
+    use clap::CommandFactory;
+    use fallow_types::rules::RULES;
+    use rustc_hash::FxHashSet;
+
+    let declared: FxHashSet<_> = RULES
+        .iter()
+        .filter_map(|row| row.hosts.cli.binding())
+        .map(str::to_owned)
+        .collect();
+    let command = crate::Cli::command();
+    let mut flags: FxHashSet<_> = command
+        .find_subcommand("dead-code")
+        .unwrap()
+        .get_arguments()
+        .filter(|arg| arg.get_help_heading() == Some(HEADING))
+        .map(|arg| format!("--{}", arg.get_long().unwrap()))
+        .collect();
+    // This switch adds a second analysis. It does not filter dead code.
+    assert!(flags.remove("--include-dupes"));
+    assert_eq!(flags, declared);
+}

@@ -676,7 +676,13 @@ message = "{path} names a deleted rule list. Read fallow_types::rules::RULES or 
 [[workspace.metadata.fallow.boundaries.sources]]
 rule = "filter-flags-from-selector-table"
 paths = ["crates/cli/src"]
-deny = ['help_heading = "Issue types"']
+match = "text"
+deny = ["Issue types", "rule_selection_args::HEADING"]
+allow = [
+    { path = "crates/cli/src/rule_selection_args.rs", max = 1 },
+    { path = "crates/cli/src/cli_args_analysis.rs", max = 1 },
+    { path = "crates/cli/src/schema/cli_reference_tests.rs", max = 1 },
+]
 message = "{path} defines an issue flag outside the selector table. Add a row to SELECTORS"
 
 [[workspace.metadata.fallow.boundaries.sources]]
