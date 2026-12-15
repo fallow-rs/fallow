@@ -812,9 +812,8 @@ fn analyze_root_scripts(
     if scripts_to_analyze.is_empty() {
         return;
     }
-    let pkg_scripts = &pkg_scripts;
     let catalog =
-        scripts::ScriptCatalog::from_scripts_with_bodies(pkg_scripts, &scripts_to_analyze)
+        scripts::ScriptCatalog::from_scripts_with_bodies(&pkg_scripts, &scripts_to_analyze)
             .with_workspaces(std::sync::Arc::clone(deps.workspace_packages), "");
     let mut script_analysis = scripts::analyze_scripts_with_dependency_context(
         &scripts_to_analyze,
@@ -830,6 +829,7 @@ fn analyze_root_scripts(
         &config.root,
         &config.root,
         "",
+        deps.all_dep_set,
     ));
 
     for config_file in &script_analysis.config_files {
@@ -885,9 +885,6 @@ fn analyze_one_workspace_scripts(
     ws_pkg: &PackageJson,
     deps: &ScriptDependencyContext<'_>,
 ) -> WsScriptOut {
-    let mut used_packages = Vec::new();
-    let mut discovered_always_used: Vec<(String, String)> = Vec::new();
-    let mut entry_patterns: Vec<(plugins::PathRule, String)> = Vec::new();
     let ws_prefix = workspace_prefix(&config.root, &ws.root);
     let ws_scripts = ws_pkg.scripts.clone().unwrap_or_default();
     let mut scripts_to_analyze = if config.production {
@@ -901,13 +898,11 @@ fn analyze_one_workspace_scripts(
         config.production,
     ));
     if scripts_to_analyze.is_empty() {
-        return (
-            used_packages,
-            discovered_always_used,
-            entry_patterns,
-            plugins::AggregatedPluginResult::default(),
-        );
+        return Default::default();
     }
+    let mut used_packages = Vec::new();
+    let mut discovered_always_used: Vec<(String, String)> = Vec::new();
+    let mut entry_patterns: Vec<(plugins::PathRule, String)> = Vec::new();
     let catalog =
         scripts::ScriptCatalog::from_scripts_with_bodies(&ws_scripts, &scripts_to_analyze)
             .with_workspaces(std::sync::Arc::clone(deps.workspace_packages), &ws_prefix);
@@ -925,6 +920,7 @@ fn analyze_one_workspace_scripts(
         &ws.root,
         &config.root,
         &ws_prefix,
+        deps.all_dep_set,
     );
 
     for config_file in &ws_analysis.config_files {

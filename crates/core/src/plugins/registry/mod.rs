@@ -1152,13 +1152,15 @@ impl PluginRegistry {
     /// result, so a `test.include` in a script config adds entry patterns
     /// and does not replace the patterns of the plugin's default config.
     /// A file in the package root that a `config_patterns()` entry matches is
-    /// skipped, because the normal plugin run resolves it already.
+    /// skipped only when an enabler of that plugin is declared in the project,
+    /// because the normal plugin run resolves it already.
     pub(crate) fn resolve_script_config_files(
         &self,
         config_files: &[scripts::BinaryConfigFile],
         package_root: &Path,
         project_root: &Path,
         ws_prefix: &str,
+        declared_deps: &FxHashSet<String>,
     ) -> AggregatedPluginResult {
         let mut aggregated = AggregatedPluginResult::default();
         for config_file in config_files {
@@ -1182,12 +1184,15 @@ impl PluginRegistry {
                 .unwrap_or(&config_file.binary);
             for plugin in &self.plugins {
                 let plugin = plugin.as_ref();
-                if !plugin.script_config_binaries().contains(&binary)
-                    || (in_package_root
-                        && cached_plugin_config_matchers(plugin)
-                            .iter()
-                            .any(|m| m.is_match(rel_path.as_str())))
-                {
+                let handled_by_normal_run = in_package_root
+                    && plugin
+                        .enablers()
+                        .iter()
+                        .any(|enabler| declared_deps.contains(*enabler))
+                    && cached_plugin_config_matchers(plugin)
+                        .iter()
+                        .any(|m| m.is_match(rel_path.as_str()));
+                if !plugin.script_config_binaries().contains(&binary) || handled_by_normal_run {
                     continue;
                 }
                 if !super::config_parser::is_inside_root(&abs_path, project_root) {

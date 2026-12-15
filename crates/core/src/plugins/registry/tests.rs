@@ -2676,6 +2676,7 @@ fn script_config_files_outside_the_project_root_are_not_read() {
         &package,
         &project,
         "packages/web",
+        &FxHashSet::default(),
     );
 
     assert!(
@@ -2722,6 +2723,7 @@ fn script_config_file_symlink_outside_the_project_root_is_not_read() {
         &project,
         &project,
         "",
+        &FxHashSet::default(),
     );
 
     assert!(
