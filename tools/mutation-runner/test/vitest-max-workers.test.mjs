@@ -16,7 +16,9 @@ const DRY_RUN_LIMIT_MS = 60_000;
 const POOL_LOG_POLL_MS = 100;
 
 const readPoolIds = (logPath) =>
-  existsSync(logPath) ? [...new Set(readFileSync(logPath, "utf8").trim().split("\n"))] : [];
+  existsSync(logPath)
+    ? [...new Set(readFileSync(logPath, "utf8").trim().split("\n").filter(Boolean))]
+    : [];
 
 // A second worker can crash Vitest before the dry run returns. The poll stops
 // the wait as soon as the log shows a second pool id, so a regression fails
