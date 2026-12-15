@@ -1,3 +1,4 @@
+mod action_outputs;
 mod config;
 mod files;
 mod gitlab_includes;

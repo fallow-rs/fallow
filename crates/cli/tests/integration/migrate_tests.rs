@@ -1545,7 +1545,6 @@ fn migrate_v4_lists_expressions_and_unsafe_commands_with_replacements() {
         notes
             .iter()
             .filter_map(serde_json::Value::as_str)
-            .any(|note| note.starts_with(".github/workflows/test.yml:8:")
-                && note.contains(".outputs.findings"))
+            .all(|note| !note.starts_with(".github/workflows/test.yml:8:"))
     );
 }

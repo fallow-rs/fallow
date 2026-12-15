@@ -1084,9 +1084,11 @@ then run `fallow migrate v4 --write`. To keep v3 rule defaults, add
 
 The migration updates config keys, baselines, suppression comments and
 commands in workspace `package.json` scripts. It also checks GitHub workflows,
-Fallow Action inputs, `.gitlab-ci.yml` and local GitLab includes. It lists
-commands that need manual edits with the path and line. Check variables in
-the GitLab project and group settings separately.
+Fallow Action inputs, `.gitlab-ci.yml` and local GitLab includes. In a workflow
+expression it updates `steps.<id>.outputs.issues` to `steps.<id>.outputs.findings`
+only for a Fallow step in the same job. It lists steps pinned to a commit or
+a release before 3.59 for manual review. Check each path and line in the notes.
+Check the GitLab project and group variables separately.
 
 For example, the v3 command `fallow dead-code --unused-deps` becomes
 `fallow dead-code --only-rules unused-deps,misplaced-deps`. Both groups

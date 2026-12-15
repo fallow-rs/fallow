@@ -443,14 +443,21 @@ impl CiLines {
     }
 }
 
-fn action_inputs(source: &str, root: fallow_config::yaml::YamlNode<'_>) -> CiLines {
+fn action_inputs(
+    source: &str,
+    root: fallow_config::yaml::YamlNode<'_>,
+    shared: &FxHashSet<usize>,
+    notes: &mut Vec<Note>,
+) -> (CiLines, String) {
     let mut groups = CiLines::default();
+    let mut edits = Vec::new();
     for job in root
         .get("jobs")
         .and_then(|jobs| jobs.as_mapping())
         .into_iter()
         .flat_map(|jobs| jobs.values())
     {
+        let mut ids = Vec::new();
         for step in job
             .get("steps")
             .and_then(|steps| steps.as_sequence())
@@ -458,17 +465,43 @@ fn action_inputs(source: &str, root: fallow_config::yaml::YamlNode<'_>) -> CiLin
             .flatten()
         {
             groups.headers.extend(mapping_lines(source, step));
-            if step
-                .get("uses")
-                .and_then(|node| node.as_str())
-                .is_some_and(|name| name.starts_with("fallow-rs/fallow@"))
-                && let Some(inputs) = step.get("with")
-            {
+            let Some(uses) = step.get("uses") else {
+                continue;
+            };
+            let Some(pin) = uses
+                .as_str()
+                .and_then(|name| name.strip_prefix("fallow-rs/fallow@"))
+            else {
+                continue;
+            };
+            let line = uses
+                .byte_range()
+                .map_or(1, |span| line_of(source, span.start));
+            if shared.contains(&(line - 1)) {
+                continue;
+            }
+            if super::action_outputs::old_pin(pin) {
+                notes.push((line,format!("The Action is pinned to `{pin}`. Use `fallow-rs/fallow@v3` or version 3.59 or newer, then repeat the migration")));
+                continue;
+            }
+            if let Some(inputs) = step.get("with") {
                 groups.inputs.push(mapping_lines(source, inputs));
             }
+            if let Some(id) = step.get("id").and_then(|id| id.as_str()) {
+                ids.push(id);
+            }
+        }
+        super::action_outputs::collect(source, job, &ids, &mut edits);
+    }
+    let mut after = source.to_owned();
+    edits.sort_unstable();
+    edits.dedup();
+    for at in edits.into_iter().rev() {
+        if !shared.contains(&(line_of(source, at) - 1)) {
+            after.replace_range(at..at + "issues".len(), "findings");
         }
     }
-    groups
+    (groups, after)
 }
 
 fn gitlab_variables(source: &str, root: fallow_config::yaml::YamlNode<'_>) -> CiLines {
@@ -515,20 +548,13 @@ fn workflow(source: &str, notes: &mut Vec<Note>) -> String {
         return source.to_owned();
     };
     let mut lines: Vec<String> = source.split_inclusive('\n').map(str::to_owned).collect();
-    let mut groups = action_inputs(source, document.root());
-    groups.exclude_anchors(&anchored_lines(&lines, notes));
-    command_lines(&mut lines, &["run"], &groups.headers, notes);
-    for (index, line) in lines.iter().enumerate() {
-        if line.contains("${{")
-            && line.contains(".outputs.issues")
-            && !line.trim_start().starts_with('#')
-        {
-            notes.push((
-                index + 1,
-                "Use `.outputs.findings` in the Fallow step expression".into(),
-            ));
-        }
+    let shared = anchored_lines(&lines, notes);
+    let (mut groups, after) = action_inputs(source, document.root(), &shared, notes);
+    if after != source {
+        lines = after.split_inclusive('\n').map(str::to_owned).collect();
     }
+    groups.exclude_anchors(&shared);
+    command_lines(&mut lines, &["run"], &groups.headers, notes);
     for step in groups.inputs {
         rewrite_step(&mut lines, &step, notes);
     }
@@ -640,6 +666,19 @@ fn dynamic_value(value: &str) -> bool {
     value.contains('$') || value.starts_with(['&', '*', '|', '>', '[', '{'])
 }
 
+/// Whether the file reads the variable, as `$NAME` or `${NAME}`.
+fn referenced(source: &str, name: &str) -> bool {
+    source.contains(&format!("${{{name}}}"))
+        || source
+            .match_indices(&format!("${name}"))
+            .any(|(at, found)| {
+                !source[at + found.len()..]
+                    .chars()
+                    .next()
+                    .is_some_and(|ch| ch.is_ascii_alphanumeric() || ch == '_')
+            })
+}
+
 fn gitlab(source: &str, notes: &mut Vec<Note>) -> String {
     let Some(document) = yaml_document(source, notes) else {
         return source.to_owned();
@@ -654,12 +693,12 @@ fn gitlab(source: &str, notes: &mut Vec<Note>) -> String {
         notes,
     );
     for indices in groups.inputs {
-        rewrite_variables(&mut lines, &indices, notes);
+        rewrite_variables(source, &mut lines, &indices, notes);
     }
     lines.concat()
 }
 
-fn rewrite_variables(lines: &mut [String], indices: &[usize], notes: &mut Vec<Note>) {
+fn rewrite_variables(source: &str, lines: &mut [String], indices: &[usize], notes: &mut Vec<Note>) {
     let command_name = indices.iter().find_map(|&at| {
         key_line(&lines[at])
             .filter(|key| key.key == "FALLOW_COMMAND")
@@ -701,7 +740,17 @@ fn rewrite_variables(lines: &mut [String], indices: &[usize], notes: &mut Vec<No
             },
             _ => key.value.to_owned(),
         };
-        lines[index] = render(&line, &key, new_key, &value);
+        if referenced(source, key.key) {
+            notes.push((
+                index + 1,
+                format!(
+                    "This file reads `${}`. Update the references and use `{new_key}: {value}`",
+                    key.key
+                ),
+            ));
+        } else {
+            lines[index] = render(&line, &key, new_key, &value);
+        }
     }
 }
 
@@ -918,6 +967,82 @@ jobs:
                 "{notes:?}"
             );
         }
+    }
+
+    #[test]
+    fn pinned_steps_keep_their_inputs_and_outputs() {
+        for pin in ["v3.58.0", "0123456789abcdef"] {
+            let source = format!(
+                "jobs:\n  lint:\n    steps:\n      - uses: fallow-rs/fallow@{pin}\n        id: report\n        with:\n          command: dupes\n      - if: steps.report.outputs.issues == '1'\n        run: exit 1\n"
+            );
+            let mut notes = Vec::new();
+            assert_eq!(workflow(&source, &mut notes), source);
+            assert_eq!(notes.len(), 1);
+            assert_eq!(notes[0].0, 4);
+            assert!(notes[0].1.contains(pin));
+        }
+    }
+
+    #[test]
+    fn outputs_stay_in_their_job_and_in_expressions() {
+        let source = "\
+jobs:
+  a:
+    steps:
+      - uses: fallow-rs/fallow@v3
+        id: report
+        env:
+          command: dupes
+      - run: echo 'steps.report.outputs.issues' ${{ steps.report.outputs.issues }}
+      - run: echo ${{ contains('steps.report.outputs.issues', steps.report.outputs.issues) }}
+      - if: steps.report.outputs.issues != '0' # steps.report.outputs.issues
+        run: exit 1
+  b:
+    steps:
+      - id: report
+        run: echo 'issues=1' >> \"$GITHUB_OUTPUT\"
+      - if: steps.report.outputs.issues == '1'
+        run: echo one
+";
+        let mut notes = Vec::new();
+        let after = workflow(source, &mut notes);
+        assert!(
+            after.contains(
+                "echo 'steps.report.outputs.issues' ${{ steps.report.outputs.findings }}"
+            ),
+            "{after}"
+        );
+        assert!(
+            after.contains("- if: steps.report.outputs.findings != '0'"),
+            "{after}"
+        );
+        assert!(
+            after.contains("- if: steps.report.outputs.issues == '1'"),
+            "{after}"
+        );
+        assert!(after.contains("command: dupes"), "{after}");
+        assert!(
+            after
+                .contains("contains('steps.report.outputs.issues', steps.report.outputs.findings)"),
+            "{after}"
+        );
+        assert!(after.contains("# steps.report.outputs.issues"), "{after}");
+    }
+
+    #[test]
+    fn a_gitlab_variable_read_in_rules_stays() {
+        let source = "\
+fallow:
+  variables:
+    FALLOW_COMMAND: dupes
+  rules:
+    - if: '$FALLOW_COMMAND == \"dupes\"'
+";
+        let mut notes = Vec::new();
+        assert_eq!(gitlab(source, &mut notes), source);
+        assert_eq!(notes.len(), 1);
+        assert!(referenced("${FALLOW_ONLY}", "FALLOW_ONLY"));
+        assert!(!referenced("$FALLOW_ONLY_RULES", "FALLOW_ONLY"));
     }
 
     #[test]
