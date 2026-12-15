@@ -9392,6 +9392,7 @@
     "FALLOW_MCP_WARM_SESSION": "MCP server: set to 0, false, off, or no to disable keeping parsed modules in memory between in-process tool calls (default on).",
     "FALLOW_MCP_SKILLS": "MCP server: set to 0, false, off, or no to disable serving the fallow and fallow-setup skills through the MCP skills extension (default on). fallow agent install sets this to off when it installs the skills on disk.",
     "FALLOW_INTEGRATION_SURFACE": "Telemetry integration_surface override for non-CLI integrations: mcp, lsp, vscode, napi, or programmatic. Set automatically by fallow-mcp on spawned CLI processes.",
+    "FALLOW_MCP_OPERATION": "The MCP server sets this telemetry label to a known kind, action or view for FALLOW_MCP_TOOL.",
     "FALLOW_MCP_TOOL": "Telemetry mcp_tool label, validated against the MCP tool-name allowlist. Set automatically by fallow-mcp alongside FALLOW_INTEGRATION_SURFACE=mcp.",
     "FALLOW_LSP_REUSE_SESSION": "Language server: set to 0, false, off, or no to start a fresh project session on each analysis run (default on). By default, the server reuses a session per project root across saves and reparses only changed files.",
     "FALLOW_GATE_REPORT": "Commit gate (installed by fallow agent install): path where the commit gate writes the full JSON report when it blocks a commit or push (default .fallow/gate-report.json). Not read by the fallow binary.",
