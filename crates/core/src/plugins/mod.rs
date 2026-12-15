@@ -1961,6 +1961,7 @@ pub(crate) mod tsc_project_entries;
 mod tsd;
 mod tsdown;
 mod tsup;
+mod turbopack_alias;
 mod turborepo;
 mod typedoc;
 mod typeorm;

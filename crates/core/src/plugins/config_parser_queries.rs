@@ -85,6 +85,31 @@ impl ParsedConfigAst<'_, '_> {
         })
     }
 
+    /// The alias targets in the object at `object_path` that a plain
+    /// `key: 'target'` pair does not show: every string of an array value,
+    /// and every string or array string of a condition object value. For
+    /// `{ a: ['./x', './y'], b: { browser: './z' } }` this returns `./x`,
+    /// `./y` and `./z`.
+    pub(crate) fn object_nested_alias_targets(&self, object_path: &[&str]) -> Vec<String> {
+        self.read(|program| {
+            read_each_config(program, |obj| {
+                let Expression::ObjectExpression(aliases) =
+                    get_nested_expression(obj, object_path)?
+                else {
+                    return None;
+                };
+                let mut targets = Vec::new();
+                for prop in &aliases.properties {
+                    if let ObjectPropertyKind::ObjectProperty(prop) = prop {
+                        nested_alias_targets(&prop.value, &mut targets);
+                    }
+                }
+                (!targets.is_empty()).then_some(targets)
+            })
+        })
+        .unwrap_or_default()
+    }
+
     /// Shared helper for object-nested extraction.
     fn object_nested(
         &self,
@@ -501,6 +526,36 @@ impl ParsedConfigAst<'_, '_> {
         vite_plugin_call::extract_vite_plugin_option_deps(self, &readers, |call, active, deps| {
             read_vite_plugin_call(call, active, 0, deps);
         })
+    }
+}
+
+/// The strings of an array alias value, or of each condition of an object
+/// alias value. A plain string value gives nothing, because the pair reader
+/// already reads it.
+fn nested_alias_targets(value: &Expression<'_>, out: &mut Vec<String>) {
+    match value {
+        Expression::ArrayExpression(_) => alias_target_strings(value, out),
+        Expression::ObjectExpression(conditions) => {
+            for condition in &conditions.properties {
+                if let ObjectPropertyKind::ObjectProperty(condition) = condition {
+                    alias_target_strings(&condition.value, out);
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+/// The string of a string literal, or every string of an array literal.
+fn alias_target_strings(expr: &Expression<'_>, out: &mut Vec<String>) {
+    match expr {
+        Expression::StringLiteral(s) => out.push(s.value.text().into_owned()),
+        Expression::ArrayExpression(arr) => arr
+            .elements
+            .iter()
+            .filter_map(ArrayExpressionElement::as_expression)
+            .for_each(|element| alias_target_strings(element, out)),
+        _ => {}
     }
 }
 
