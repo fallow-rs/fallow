@@ -402,13 +402,13 @@ pub(super) fn health_options_from_params(
             OWNERSHIP: params.ownership.unwrap_or(false),
             TARGETS: params.targets.unwrap_or(false),
             CSS: params.css.unwrap_or(false),
+            // Same as `fallow health --css`: the project-wide stylesheet pass runs.
             CSS_DEEP: params.css.unwrap_or(false),
             SCORE: params.score.unwrap_or(false),
         }),
         ownership_emails: params
             .ownership_email_mode
             .map(ownership_email_mode_from_param),
-        // Same as `fallow health --css`: the project-wide stylesheet pass runs.
         effort: target_effort_from_param(params.effort.as_deref())?,
         since: non_empty_string(params.since.as_deref()),
         min_commits: params.min_commits,
