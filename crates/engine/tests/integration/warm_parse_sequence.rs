@@ -2,8 +2,8 @@
 //! `run_dead_code`, `run_dupes`, `run_health` and `run_trace_file`,
 //! then the same sequence again.
 //!
-//! The store is process-wide, so this file is its own test binary and holds
-//! one test. A store that keeps nothing counts the parse work of the path
+//! The store is process-wide. A child process keeps other engine tests out
+//! of the counts. A store that keeps nothing counts the parse work of the path
 //! without a warm store: each session parses through the persisted cache.
 //!
 //! Unix only: a warm parse needs the inode change time of each source file,
@@ -95,6 +95,24 @@ fn counts_for(limits: WarmParseLimits) -> WarmParseCounts {
 
 #[test]
 fn a_repeated_tool_sequence_parses_each_file_once_with_a_warm_store() {
+    const CHILD: &str = "FALLOW_TEST_WARM_PARSE_CHILD";
+    if std::env::var_os(CHILD).is_none() {
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .env(CHILD, "1")
+            .args([
+                "--exact",
+                "warm_parse_sequence::a_repeated_tool_sequence_parses_each_file_once_with_a_warm_store",
+            ])
+            .output()
+            .expect("run the parse sequence in isolation");
+        assert!(output.status.success(), "{output:?}");
+        assert!(
+            String::from_utf8_lossy(&output.stdout).contains("1 passed"),
+            "The child must run the parse sequence. {output:?}"
+        );
+        return;
+    }
+
     let without_reuse = counts_for(WarmParseLimits {
         max_entries: 0,
         ..WarmParseLimits::default()
