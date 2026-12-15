@@ -616,6 +616,7 @@ fn process_config_result_merges_all_fields() {
         required_dependencies: vec![],
         always_used_files: vec!["setup.ts".to_string()],
         path_aliases: vec![],
+        wildcard_aliases: vec![],
         checked_alias_prefixes: vec![],
         setup_files: vec![PathBuf::from("/project/test/setup.ts")],
         fixture_patterns: vec![],
@@ -2839,6 +2840,56 @@ fn workspace_path_aliases_are_scoped_to_their_workspace() {
             scope: "apps/alpha".to_string(),
             prefix: "$lib/".to_string(),
             replacement: "apps/alpha/src/lib".to_string(),
+        }]
+    );
+}
+
+#[test]
+fn workspace_parent_relative_aliases_resolve_and_drop_out_of_project_climbs() {
+    let mut workspace = AggregatedPluginResult::default();
+    workspace
+        .path_aliases
+        .push(("@shared".to_string(), "../../shared/shim.ts".to_string()));
+    workspace.path_aliases.push((
+        "@outside".to_string(),
+        "../../../outside/shim.ts".to_string(),
+    ));
+    workspace
+        .wildcard_aliases
+        .push(fallow_graph::resolve::WildcardAlias {
+            scope: String::new(),
+            find_prefix: "shared/".to_string(),
+            find_suffix: String::new(),
+            target_prefix: "../../shared/stubs/".to_string(),
+            target_suffix: String::new(),
+        });
+    workspace
+        .wildcard_aliases
+        .push(fallow_graph::resolve::WildcardAlias {
+            scope: String::new(),
+            find_prefix: "outside/".to_string(),
+            find_suffix: String::new(),
+            target_prefix: "../../../outside/".to_string(),
+            target_suffix: String::new(),
+        });
+    workspace.apply_workspace_prefix("apps/web");
+
+    assert_eq!(
+        workspace.scoped_path_aliases,
+        vec![fallow_graph::resolve::ScopedPathAlias {
+            scope: "apps/web".to_string(),
+            prefix: "@shared".to_string(),
+            replacement: "shared/shim.ts".to_string(),
+        }]
+    );
+    assert_eq!(
+        workspace.wildcard_aliases,
+        vec![fallow_graph::resolve::WildcardAlias {
+            scope: "apps/web".to_string(),
+            find_prefix: "shared/".to_string(),
+            find_suffix: String::new(),
+            target_prefix: "shared/stubs/".to_string(),
+            target_suffix: String::new(),
         }]
     );
 }

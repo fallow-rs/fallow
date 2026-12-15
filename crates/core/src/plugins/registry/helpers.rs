@@ -1013,6 +1013,9 @@ fn merge_plugin_result_fields(
         plugin_result.checked_alias_prefixes,
         result,
     );
+    result
+        .wildcard_aliases
+        .extend(plugin_result.wildcard_aliases);
     result.setup_files.extend(
         plugin_result
             .setup_files
