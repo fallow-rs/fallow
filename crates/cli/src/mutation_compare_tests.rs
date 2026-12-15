@@ -85,12 +85,14 @@ fn a_killed_mutant_that_survives_now_regresses_with_its_earlier_killers() {
     );
     let baseline = load(&path).unwrap();
 
-    let compare = baseline.compare(&[
-        current("a", 1, MutantStatus::Survived),
-        current("b", 2, MutantStatus::NoCoverage),
-        current("c", 3, MutantStatus::Killed),
-        current("d", 4, MutantStatus::Killed),
-    ]);
+    let compare = baseline
+        .compare(&[
+            current("a", 1, MutantStatus::Survived),
+            current("b", 2, MutantStatus::NoCoverage),
+            current("c", 3, MutantStatus::Killed),
+            current("d", 4, MutantStatus::Killed),
+        ])
+        .unwrap();
 
     assert_eq!(compare.compared, 4);
     assert_eq!(compare.regressed, 2);
@@ -114,6 +116,31 @@ fn a_killed_mutant_that_survives_now_regresses_with_its_earlier_killers() {
 }
 
 #[test]
+fn duplicate_ids_and_inconsistent_rows_are_input_errors() {
+    let row = saved("a", 1, "killed", &[]);
+    let (_dir, path) = write_report(&[row.clone(), row.clone()], Some("complete"));
+    assert_eq!(load(&path).unwrap_err().exit_code, 2);
+
+    let (_dir, path) = write_report(&[row], Some("complete"));
+    let baseline = load(&path).unwrap();
+    for (file, operator) in [
+        ("src/other.js", "x"),
+        ("src/add.js", "y"),
+        ("src/add.js", "reverted-change"),
+    ] {
+        let mut now = current("a", 1, MutantStatus::Survived);
+        now.location.file = file.to_owned();
+        now.location.operator = operator.to_owned();
+        let error = baseline.compare(&[now]).unwrap_err();
+        assert_eq!(error.exit_code, 2);
+        assert_eq!(
+            error.code.as_deref(),
+            Some("FALLOW_MUTATION_REPORT_INVALID")
+        );
+    }
+}
+
+#[test]
 fn flaky_in_either_run_is_inconclusive_and_never_a_regression() {
     let (_dir, path) = write_report(
         &[
@@ -124,10 +151,12 @@ fn flaky_in_either_run_is_inconclusive_and_never_a_regression() {
     );
     let baseline = load(&path).unwrap();
 
-    let compare = baseline.compare(&[
-        current("a", 1, MutantStatus::Survived),
-        current("b", 2, MutantStatus::Flaky),
-    ]);
+    let compare = baseline
+        .compare(&[
+            current("a", 1, MutantStatus::Survived),
+            current("b", 2, MutantStatus::Flaky),
+        ])
+        .unwrap();
 
     assert_eq!(compare.regressed, 0);
     assert_eq!(compare.inconclusive, 2);
@@ -147,7 +176,9 @@ fn an_id_in_one_run_only_is_added_or_removed() {
     );
     let baseline = load(&path).unwrap();
 
-    let compare = baseline.compare(&[current("new", 2, MutantStatus::Survived)]);
+    let compare = baseline
+        .compare(&[current("new", 2, MutantStatus::Survived)])
+        .unwrap();
 
     assert_eq!(compare.compared, 0);
     assert_eq!(
@@ -192,7 +223,8 @@ fn human_output_names_the_earlier_killing_test() {
     );
     let compare = load(&path)
         .unwrap()
-        .compare(&[current("a", 7, MutantStatus::Survived)]);
+        .compare(&[current("a", 7, MutantStatus::Survived)])
+        .unwrap();
 
     let text = render(&compare);
 
@@ -211,7 +243,8 @@ fn human_output_without_a_shared_mutant_does_not_claim_a_clean_compare() {
     );
     let compare = load(&path)
         .unwrap()
-        .compare(&[current("new", 2, MutantStatus::Killed)]);
+        .compare(&[current("new", 2, MutantStatus::Killed)])
+        .unwrap();
 
     let text = render(&compare);
 
@@ -251,7 +284,7 @@ fn a_reverted_change_mutant_is_not_compared() {
     let baseline = load(&path).unwrap();
     let mut now = current("r", 1, MutantStatus::Survived);
     now.location.operator = "reverted-change".to_owned();
-    let compare = baseline.compare(&[now]);
+    let compare = baseline.compare(&[now]).unwrap();
     assert_eq!(compare.compared, 0);
     assert_eq!(compare.regressed, 0);
     assert!(compare.mutants.is_empty(), "{:?}", compare.mutants);

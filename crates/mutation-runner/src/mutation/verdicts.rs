@@ -183,6 +183,7 @@ fn parse_verdicts(verdict_json: &[u8]) -> Result<MutationVerdictInput, Programma
     }
     let input: MutationVerdictInput = serde_json::from_slice(verdict_json)
         .map_err(|error| verdict_error(format!("invalid mutation verdict document: {error}")))?;
+    super::id_epoch::require_current(input.id_epoch, "verdict document")?;
     let mut keys = FxHashSet::default();
     for verdict in &input.verdicts {
         if verdict.review_key.trim().is_empty() {
@@ -233,6 +234,7 @@ pub fn apply_mutation_verdicts(
     report: &mut MutationReport,
     verdict_json: &[u8],
 ) -> Result<(), ProgrammaticError> {
+    super::id_epoch::require_current(Some(report.id_epoch), "mutation report")?;
     let input = parse_verdicts(verdict_json)?;
     let keys: FxHashSet<&str> = input
         .verdicts
@@ -404,6 +406,7 @@ mod tests {
             }
         }
         MutationReport {
+            id_epoch: fallow_output::MUTATION_ID_EPOCH,
             schema_version: MutationSchemaVersion::V1,
             reach_audit: None,
             version: ToolVersion("0.0.0".to_owned()),

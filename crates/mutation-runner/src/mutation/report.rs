@@ -767,6 +767,7 @@ mod tests {
 
     fn plan(mutants: Vec<PlannedMutant>, pending: usize) -> MutationPlan {
         MutationPlan {
+            id_epoch: fallow_engine::mutation::IdEpoch::CURRENT.0,
             files: vec![PlannedFile {
                 path: "src/a.ts".to_owned(),
                 source_sha256: "ab".repeat(32),
@@ -1798,6 +1799,7 @@ mod tests {
     #[test]
     fn baseline_blocked_run_allows_all_ignored_static_but_still_blocks_uncovered_mutants() {
         let make_report = |mutants: Vec<MutantResult>| MutationReport {
+            id_epoch: fallow_output::MUTATION_ID_EPOCH,
             schema_version: fallow_output::MutationSchemaVersion::V1,
             reach_audit: None,
             version: tool_version(),

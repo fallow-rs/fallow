@@ -33,7 +33,7 @@ use super::scheduler::{CachedResult, OutcomeJournal, ResultLookup, ScheduledMuta
 pub const JOURNAL_FILE: &str = "journal.jsonl";
 /// The version of the line format. A change to the header or the line shape
 /// needs a new version.
-pub const JOURNAL_FORMAT: u32 = 2;
+pub const JOURNAL_FORMAT: u32 = 3;
 /// The length of a run directory hash in a mismatch message.
 const SHOWN_HASH_LEN: usize = 12;
 /// The largest journal that `--resume` reads. A line is about 200 bytes, so
@@ -55,6 +55,8 @@ const STALE_TEMPORARY: std::time::Duration = std::time::Duration::from_hours(1);
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct JournalHeader {
     pub journal_format: u32,
+    #[serde(default = "legacy_epoch")]
+    pub id_epoch: u32,
     pub fallow_version: String,
     pub runner: String,
     /// The runtime name and version, for example `node 24.1.0`.
@@ -90,6 +92,10 @@ pub struct JournalHeader {
     pub run_id: String,
 }
 
+const fn legacy_epoch() -> u32 {
+    fallow_engine::mutation::IdEpoch::LEGACY.0
+}
+
 impl JournalHeader {
     /// The inputs that differ between this journal header and the header of
     /// the current run, with both values.
@@ -113,6 +119,11 @@ impl JournalHeader {
                 "journal format",
                 self.journal_format.to_string(),
                 current.journal_format.to_string(),
+            ),
+            (
+                "mutant ID epoch",
+                self.id_epoch.to_string(),
+                current.id_epoch.to_string(),
             ),
             (
                 "Fallow version",

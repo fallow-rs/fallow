@@ -247,6 +247,10 @@ fn a_saved_entry_is_found_under_its_key_only() {
     assert_eq!(reopened.get(TEST, &key), Some(facts()));
     assert_eq!(reopened.get(TEST, "other key"), None);
     assert_eq!(reopened.get("test/b.test.ts", &key), None);
+    crate::mutation::id_epoch::change_store_epoch(
+        &dir.path().join(".fallow/mutation").join(DRY_RUN_CACHE_FILE),
+    );
+    assert_eq!(open(dir.path(), &run).get(TEST, &key), None);
 }
 
 #[test]
@@ -418,6 +422,7 @@ fn a_store_with_or_without_an_unknown_part_loads() {
     for extra in [None, Some(("a_later_part", serde_json::json!({"x": 1})))] {
         let mut store = serde_json::json!({
             "format_version": FORMAT_VERSION,
+            "id_epoch": fallow_engine::mutation::IdEpoch::CURRENT.0,
             "generation": 1,
             "entries": { TEST: entry.clone() }
         });

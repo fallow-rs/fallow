@@ -49,6 +49,7 @@ fn incomplete_error(message: impl Into<String>) -> ProgrammaticError {
 pub fn load(path: &Path) -> Result<Baseline, ProgrammaticError> {
     let bytes = read_report_bytes(path)?;
     let report = parse_saved_report(&bytes)?;
+    fallow_api::mutation::id_epoch::require_current(report.id_epoch, "--compare report")?;
     if report.kind.as_deref() == Some("mutation-plan") {
         return Err(report_input_error(
             "the file is a mutation plan, which has no test results; pass a saved `fallow mutation --format json` report",
@@ -77,9 +78,25 @@ fn guard_complete(report: &SavedReport) -> Result<(), ProgrammaticError> {
     .with_help("compare with the report of a complete run of `fallow mutation`"))
 }
 
+/// Attach the comparison to a complete run. An incomplete run keeps
+/// its report and a separate error. An invalid join stops the command.
+pub(super) fn apply(
+    baseline: Option<&Baseline>,
+    report: &mut MutationReport,
+) -> Result<Option<ProgrammaticError>, ProgrammaticError> {
+    let Some(baseline) = baseline else {
+        return Ok(None);
+    };
+    if let Some(error) = guard_run_complete(report) {
+        return Ok(Some(error));
+    }
+    report.compare = Some(baseline.compare(&report.mutants)?);
+    Ok(None)
+}
+
 /// Refuses a run that is not complete. The report of the run is still
 /// written, so the caller can see why.
-pub fn guard_run_complete(report: &MutationReport) -> Option<ProgrammaticError> {
+fn guard_run_complete(report: &MutationReport) -> Option<ProgrammaticError> {
     (report.completion.status != MutationCompletionStatus::Complete).then(|| {
         incomplete_error(
             "this run is not complete (`completion.status` is `partial`), so the compare proves nothing",
@@ -149,27 +166,37 @@ fn killing_tests(mutant: &SavedMutant) -> Vec<String> {
 impl Baseline {
     /// The compare of `results`, the mutants of the current run, with the
     /// saved report.
-    pub fn compare(&self, results: &[MutantResult]) -> MutationCompare {
+    ///
+    /// # Errors
+    ///
+    /// Returns an input error if an ID refers to a different file or operator.
+    pub fn compare(&self, results: &[MutantResult]) -> Result<MutationCompare, ProgrammaticError> {
         // A `reverted-change` mutant reports a change of the code, not the
         // detection of a weak test, so the compare of the tests leaves it out.
         let saved: BTreeMap<&str, &SavedMutant> = self
             .mutants
             .iter()
-            .filter(|mutant| mutant.operator != fallow_output::REVERTED_CHANGE_OPERATOR)
             .map(|mutant| (mutant.mutant_id.as_str(), mutant))
             .collect();
-        let results: Vec<&MutantResult> = results
-            .iter()
-            .filter(|result| !fallow_output::is_reverted_change(result))
-            .collect();
+        let mut current = rustc_hash::FxHashSet::default();
         let mut compared = 0;
         let mut mutants = Vec::new();
-        for &result in &results {
+        for result in results {
             let location = &result.location;
             let previous = saved.get(location.mutant_id.as_str());
-            if previous.is_some() {
-                compared += 1;
+            if previous
+                .is_some_and(|row| row.file != location.file || row.operator != location.operator)
+            {
+                return Err(report_input_error(format!(
+                    "the --compare report and this run use different files or operators for mutant ID `{}`",
+                    location.mutant_id
+                )).with_context("mutation.compare"));
             }
+            if fallow_output::is_reverted_change(result) {
+                continue;
+            }
+            current.insert(location.mutant_id.as_str());
+            compared += usize::from(previous.is_some());
             let previous_status = previous.and_then(|mutant| mutant.status);
             let entry = match previous {
                 None => Some(MutationCompareChange::Added),
@@ -187,14 +214,10 @@ impl Baseline {
                 });
             }
         }
-        let current: rustc_hash::FxHashSet<&str> = results
-            .iter()
-            .map(|result| result.location.mutant_id.as_str())
-            .collect();
-        for mutant in saved
-            .values()
-            .filter(|m| !current.contains(m.mutant_id.as_str()))
-        {
+        for mutant in saved.values().filter(|m| {
+            m.operator != fallow_output::REVERTED_CHANGE_OPERATOR
+                && !current.contains(m.mutant_id.as_str())
+        }) {
             mutants.push(MutationCompareMutant {
                 mutant_id: mutant.mutant_id.clone(),
                 file: mutant.file.clone(),
@@ -218,7 +241,7 @@ impl Baseline {
                 .filter(|mutant| mutant.change == change)
                 .count()
         };
-        MutationCompare {
+        Ok(MutationCompare {
             report_sha256: self.report_sha256.clone(),
             compared,
             regressed: count(MutationCompareChange::Regressed),
@@ -226,7 +249,7 @@ impl Baseline {
             added: count(MutationCompareChange::Added),
             removed: count(MutationCompareChange::Removed),
             mutants,
-        }
+        })
     }
 }
 

@@ -12,6 +12,7 @@ pub(crate) mod companion;
 mod companion_temp;
 pub(crate) mod discovery;
 pub(crate) mod dry_run_cache;
+pub mod id_epoch;
 pub(crate) mod journal;
 pub(crate) mod kill_matrix;
 pub(crate) mod last_report;

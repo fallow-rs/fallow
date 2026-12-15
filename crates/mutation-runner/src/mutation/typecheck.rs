@@ -375,6 +375,7 @@ mod tests {
 
     fn plan_with(paths: &[&str]) -> MutationPlan {
         MutationPlan {
+            id_epoch: fallow_engine::mutation::IdEpoch::CURRENT.0,
             files: paths
                 .iter()
                 .map(|path| PlannedFile {

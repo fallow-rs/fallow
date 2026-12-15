@@ -29,6 +29,12 @@ pub struct SavedAuthored {
 }
 
 impl SavedAuthored {
+    pub fn mutant_ids(&self) -> impl Iterator<Item = &str> {
+        self.mutants
+            .iter()
+            .filter_map(|row| row.get("result")?.get("mutant_id")?.as_str())
+    }
+
     /// The entries that this build can read.
     pub fn entries(&self) -> Vec<AuthoredMutantResult> {
         self.mutants

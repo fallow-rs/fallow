@@ -485,6 +485,7 @@ pub fn plan_mutation(options: &MutationRunOptions) -> ProgrammaticResult<Mutatio
     let planned = plan_for(options, |_, _| Ok(()))?;
     let plan = &planned.plan;
     Ok(MutationPlanOutput {
+        id_epoch: plan.id_epoch,
         schema_version: MutationPlanSchemaVersion::V1,
         version: tool_version(),
         elapsed_ms: ElapsedMs(millis(started.elapsed())),
@@ -975,6 +976,7 @@ fn open_stores(
         .unwrap_or_else(|| Arc::new(ResultCache::keys_only(mutation_cache, root, name, files)));
     let header = JournalHeader {
         journal_format: JOURNAL_FORMAT,
+        id_epoch: planned.plan.id_epoch,
         fallow_version: env!("CARGO_PKG_VERSION").to_owned(),
         runner: name.to_owned(),
         runtime: runtime.to_owned(),
@@ -1465,6 +1467,7 @@ pub fn run_with_typechecker(
         after.typecheck.elapsed + after.overlay_typecheck.elapsed,
     );
     let mut report = MutationReport {
+        id_epoch: plan.id_epoch,
         schema_version: MutationSchemaVersion::V1,
         version: tool_version(),
         elapsed_ms: ElapsedMs(millis(started.elapsed())),
@@ -1694,6 +1697,7 @@ mod tests {
     fn no_cache_opens_no_result_cache() {
         let dir = tempfile::tempdir().expect("dir");
         let plan = MutationPlan {
+            id_epoch: fallow_engine::mutation::IdEpoch::CURRENT.0,
             files: Vec::new(),
             mutants: Vec::new(),
             test_files: Vec::new(),
@@ -1740,6 +1744,7 @@ mod tests {
 
     fn empty_plan() -> MutationPlan {
         MutationPlan {
+            id_epoch: fallow_engine::mutation::IdEpoch::CURRENT.0,
             files: Vec::new(),
             mutants: Vec::new(),
             test_files: Vec::new(),

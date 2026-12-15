@@ -39,6 +39,8 @@ const MAX_REPORT_BYTES: u64 = 64 * 1024 * 1024;
 )]
 pub struct SavedReport {
     #[serde(default)]
+    pub id_epoch: Option<u32>,
+    #[serde(default)]
     pub kind: Option<String>,
     pub mutants: Vec<SavedMutant>,
     #[serde(default)]
@@ -294,6 +296,7 @@ pub fn parse_saved_report(bytes: &[u8]) -> Result<SavedReport, fallow_api::Progr
             "the file is a `{kind}` document, not a mutation report or plan"
         )));
     }
+    report.validate_ids()?;
     Ok(report)
 }
 
@@ -398,7 +401,46 @@ pub fn mutated_lines(source: &str, span: (u32, u32), replacement: &str) -> (Stri
     )
 }
 
+pub fn require_unique_ids<'a>(
+    mutants: impl Iterator<Item = &'a str>,
+) -> Result<(), fallow_api::ProgrammaticError> {
+    let mut ids = rustc_hash::FxHashSet::default();
+    for id in mutants {
+        if !ids.insert(id) {
+            return Err(report_input_error(
+                "the mutation report has a duplicate mutant ID",
+            ));
+        }
+    }
+    Ok(())
+}
+
 impl SavedReport {
+    pub fn validate_ids(&self) -> Result<(), fallow_api::ProgrammaticError> {
+        let mutants = self.mutants.iter().map(|row| row.mutant_id.as_str());
+        #[cfg(feature = "mutation")]
+        let mutants = mutants.chain(
+            self.authored
+                .iter()
+                .flat_map(|section| section.mutant_ids()),
+        );
+        require_unique_ids(mutants)
+    }
+
+    #[cfg(feature = "mutation")]
+    pub fn epoch(&self) -> u32 {
+        self.id_epoch.unwrap_or(fallow_mutation::IdEpoch::LEGACY.0)
+    }
+
+    #[cfg(feature = "mutation")]
+    pub fn check_epoch(&self) -> Result<(), MutationStaleReason> {
+        if self.epoch() == fallow_mutation::IdEpoch::CURRENT.0 {
+            Ok(())
+        } else {
+            Err(MutationStaleReason::IdEpochMismatch)
+        }
+    }
+
     /// The file entry of `path`, with its digest and static test files.
     pub fn saved_file(&self, path: &str) -> Option<&SavedFile> {
         self.files.iter().find(|file| file.path == path)
@@ -568,6 +610,7 @@ pub fn inspect(
     let current = read_report_source(root, relative);
     let current_sha256 = current.as_deref().map(sha256_hex);
     let code = || {
+        report.check_epoch()?;
         mutant_code(
             current.as_deref(),
             current_sha256.as_deref(),
@@ -584,6 +627,7 @@ pub fn inspect(
     let mut killing_tests = mutant.killing_tests.clone();
     killing_tests.sort();
     Ok(MutationInspectOutput {
+        id_epoch: report.epoch(),
         schema_version: MutationInspectSchemaVersion::V1,
         version: ToolVersion(env!("CARGO_PKG_VERSION").to_owned()),
         status,
@@ -630,12 +674,14 @@ fn inspect_authored(
     let relative = report_relative_path(&entry.file)?;
     let current = read_report_source(root, relative);
     let current_sha256 = current.as_deref().map(sha256_hex);
-    let code = crate::mutation_authored_saved::authored_code(
-        current.as_deref(),
-        current_sha256.as_deref(),
-        entry,
-        document.get(&entry.id),
-    );
+    let code = report.check_epoch().and_then(|()| {
+        crate::mutation_authored_saved::authored_code(
+            current.as_deref(),
+            current_sha256.as_deref(),
+            entry,
+            document.get(&entry.id),
+        )
+    });
     let (status, stale_reason, span, code) = match code {
         Ok((span, code)) => (MutationInspectStatus::Fresh, None, Some(span), Some(code)),
         Err(reason) => (
@@ -661,6 +707,7 @@ fn inspect_authored(
     let mut covering_tests = result.covering_tests.clone();
     covering_tests.sort();
     Ok(MutationInspectOutput {
+        id_epoch: report.epoch(),
         schema_version: MutationInspectSchemaVersion::V1,
         version: ToolVersion(env!("CARGO_PKG_VERSION").to_owned()),
         status,

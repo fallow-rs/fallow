@@ -1659,6 +1659,7 @@ pub fn render_plan(plan: &MutationPlanOutput) -> String {
 
 const fn stale_text(reason: MutationStaleReason) -> &'static str {
     match reason {
+        MutationStaleReason::IdEpochMismatch => "the report uses a different mutant ID epoch",
         MutationStaleReason::FileMissing => "the file is missing",
         MutationStaleReason::NoDigest => "the report has no digest for the file",
         MutationStaleReason::SourceChanged => "the file changed after the report",

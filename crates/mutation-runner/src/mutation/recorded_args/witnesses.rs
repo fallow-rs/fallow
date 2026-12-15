@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{TIME_TO_LIVE_SECS, write_private};
 
-const WITNESS_FORMAT: u32 = 1;
+const WITNESS_FORMAT: u32 = 2;
 
 /// The result of one side of a witness replay.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -33,6 +33,7 @@ pub struct StoredWitness {
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct WitnessStore {
     format: u32,
+    id_epoch: u32,
     /// Keyed by mutant id.
     witnesses: BTreeMap<String, StoredWitness>,
 }
@@ -50,7 +51,10 @@ fn read(path: &Path) -> WitnessStore {
     std::fs::read(path)
         .ok()
         .and_then(|bytes| serde_json::from_slice::<WitnessStore>(&bytes).ok())
-        .filter(|store| store.format == WITNESS_FORMAT)
+        .filter(|store| {
+            store.format == WITNESS_FORMAT
+                && store.id_epoch == fallow_engine::mutation::IdEpoch::CURRENT.0
+        })
         .unwrap_or_default()
 }
 
@@ -72,6 +76,7 @@ pub fn store_witnesses(
     }
     let store = WitnessStore {
         format: WITNESS_FORMAT,
+        id_epoch: fallow_engine::mutation::IdEpoch::CURRENT.0,
         witnesses,
     };
     let bytes = serde_json::to_vec_pretty(&store).map_err(std::io::Error::other)?;
@@ -153,6 +158,11 @@ mod tests {
         assert!(fresh_witness(&witnesses, "m1", "abc", 100).is_some());
         assert!(fresh_witness(&witnesses, "m1", "other", 100).is_none());
         assert!(fresh_witness(&witnesses, "m1", "abc", 100 + TIME_TO_LIVE_SECS + 1).is_none());
+        let path = witness_path(dir.path());
+        let original = std::fs::read(&path).expect("read store");
+        crate::mutation::id_epoch::change_store_epoch(&path);
+        assert!(read_witnesses(dir.path()).is_empty());
+        std::fs::write(&path, original).expect("restore store");
         prune_witnesses(dir.path(), 100 + TIME_TO_LIVE_SECS + 1);
         assert!(!witness_path(dir.path()).exists());
     }
