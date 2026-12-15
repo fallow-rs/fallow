@@ -25,12 +25,7 @@ pub(super) fn try_root_relative_specifier(
 
     let relative = format!(".{specifier}");
     let source_dir = from_file.parent().unwrap_or(ctx.root);
-    let package_dir = nearest_package_dir_below_root(ctx.root, source_dir);
-    let base_dirs = [
-        Some(source_dir),
-        package_dir,
-        (source_dir != ctx.root).then_some(ctx.root),
-    ];
+    let base_dirs = root_relative_base_dirs(ctx.root, from_file, source_dir);
     if let Some(result) = base_dirs
         .iter()
         .flatten()
@@ -98,6 +93,52 @@ fn resolve_root_relative_external(
     let resolved = resolve_with_extension_policy(ctx, base_dir, relative, style_context).ok()?;
     let path = resolved.path();
     is_inside_project_root(ctx, path).then(|| ResolveResult::ExternalFile(path.to_path_buf()))
+}
+
+/// Base directories probed for a root-relative `/...` specifier.
+///
+/// HTML and MDX importers may live in a subdirectory app root without a local
+/// `package.json`, so they probe `source_dir` first, then the nearest parent
+/// package directory below `root`, then `root`.
+///
+/// JavaScript and TypeScript importers (such as `ssrLoadModule`, Vite
+/// `configFile`, and `esbuild` `entryPoints`) resolve against the working
+/// directory (the nearest package root or project root) rather than the
+/// script's own subdirectory, falling back to `source_dir` only when neither
+/// root matches.
+fn root_relative_base_dirs<'p>(
+    root: &'p Path,
+    from_file: &Path,
+    source_dir: &'p Path,
+) -> [Option<&'p Path>; 3] {
+    if is_html_or_mdx_importer(from_file) {
+        let package_dir = nearest_package_dir_below_root(root, source_dir);
+        return [
+            Some(source_dir),
+            package_dir,
+            (source_dir != root).then_some(root),
+        ];
+    }
+    let package_dir = nearest_package_dir(root, source_dir);
+    let fallback_source =
+        (source_dir != root && package_dir != Some(source_dir)).then_some(source_dir);
+    [package_dir, Some(root), fallback_source]
+}
+
+fn is_html_or_mdx_importer(from_file: &Path) -> bool {
+    from_file
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| matches!(extension, "html" | "mdx"))
+}
+
+/// Return the nearest directory at or above `source_dir` that holds a
+/// `package.json`, when that directory is below the project root.
+fn nearest_package_dir<'p>(root: &Path, source_dir: &'p Path) -> Option<&'p Path> {
+    source_dir
+        .ancestors()
+        .take_while(|dir| *dir != root && dir.starts_with(root))
+        .find(|dir| dir.join("package.json").traced_is_file())
 }
 
 /// Return the nearest directory above `source_dir` that holds a

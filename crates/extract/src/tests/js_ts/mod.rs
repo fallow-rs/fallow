@@ -10,6 +10,7 @@ mod declaration_scope;
 mod durable_object_env;
 mod dynamic_imports;
 mod env_reads;
+mod esbuild_entry_points;
 mod exports;
 mod html_tagged_template;
 mod imports;

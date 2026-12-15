@@ -106,6 +106,11 @@ pub(in crate::visitor) struct ConstSpecifierScopes {
     /// `nested_declaration_stack`.
     pub(in crate::visitor) babel_core_bindings:
         FxHashMap<String, Vec<super::ScopedApiBinding<super::BabelCoreBindingKind>>>,
+    /// Bindings of `esbuild` programmatic APIs or namespaces, stored per local
+    /// name as a stack of scoped entries aligned with
+    /// `nested_declaration_stack`.
+    pub(in crate::visitor) esbuild_bindings:
+        FxHashMap<String, Vec<super::ScopedApiBinding<super::EsbuildBindingKind>>>,
 }
 
 impl ConstSpecifierScopes {
@@ -128,6 +133,12 @@ impl ConstSpecifierScopes {
         }
         if !self.babel_core_bindings.is_empty() {
             self.babel_core_bindings.retain(|_, entries| {
+                entries.retain(|entry| entry.depth <= open_frames);
+                !entries.is_empty()
+            });
+        }
+        if !self.esbuild_bindings.is_empty() {
+            self.esbuild_bindings.retain(|_, entries| {
                 entries.retain(|entry| entry.depth <= open_frames);
                 !entries.is_empty()
             });

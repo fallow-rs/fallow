@@ -83,7 +83,10 @@ fn babel_options_object<'a, 'b>(
     }
 }
 
-fn collect_assignment_target_names<'a>(target: &'a AssignmentTarget<'a>, names: &mut Vec<&'a str>) {
+pub(super) fn collect_assignment_target_names<'a>(
+    target: &'a AssignmentTarget<'a>,
+    names: &mut Vec<&'a str>,
+) {
     match target {
         AssignmentTarget::AssignmentTargetIdentifier(ident) => {
             names.push(ident.name.as_str());
