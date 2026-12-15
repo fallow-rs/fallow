@@ -81,7 +81,10 @@ pub(super) fn load_run_baselines(
             flag,
             skip_config: !reads,
         };
-        let no_baseline = resolved.no_baseline && flag.is_none();
+        let no_baseline = resolved
+            .flags
+            .contains(crate::programmatic::ProgrammaticAnalysisContextFlags::NO_BASELINE)
+            && flag.is_none();
         effective_baseline(resolved.root(), request, no_baseline, keys)
             .map_err(|message| missing_file_error(message, kind, keys))
     };

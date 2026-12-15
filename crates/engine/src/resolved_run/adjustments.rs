@@ -7,6 +7,30 @@ use fallow_config::{
     AnalysisSnapshot, DuplicatesConfig, ResolvedConfig, RulePackDef, RulesConfig, TypeAwareConfig,
 };
 
+fallow_types::flag_set! {
+    /// Flags for [`SessionAdjustments`].
+    pub struct SessionAdjustmentsFlags {
+        /// Enable default rules for a type-aware request without issue filters.
+        APPLY_TYPE_AWARE_DEFAULTS,
+        /// Collect shared-state facts with their own cache identity.
+        SHARED_STATE,
+        /// Collect feature flag facts.
+        FEATURE_FLAGS_REQUESTED,
+        /// Collect security facts for mutation analysis.
+        SECURITY_FACTS_REQUESTED,
+        /// Collect call facts for shallow directory analysis.
+        CALL_FACTS_REQUESTED,
+        /// Include cascading findings.
+        SHOW_CASCADE,
+        /// Fail the command on a parse error.
+        FAIL_ON_PARSE_ERROR,
+        /// Suppress progress messages for an internal analysis.
+        QUIET,
+        /// Use human output for the visualization session.
+        HUMAN_OUTPUT,
+    }
+}
+
 /// A command can select detectors and facts without changing the file walk
 /// or the run settings that identify the project.
 ///
@@ -20,30 +44,14 @@ pub struct SessionAdjustments {
     pub rules: Option<RulesConfig>,
     /// Type-aware settings for the command.
     pub type_aware: Option<TypeAwareConfig>,
-    /// Enable default rules for a type-aware request without issue filters.
-    pub apply_type_aware_defaults: bool,
+    /// Settings for this run.
+    pub flags: SessionAdjustmentsFlags,
     /// Detector options for a duplication request.
     pub duplicates: Option<DuplicatesConfig>,
     /// Rule packs and their source paths for a rule pack test.
     pub rule_packs: Option<(Vec<RulePackDef>, Vec<PathBuf>)>,
     /// The side of a comparison.
     pub analysis_snapshot: Option<AnalysisSnapshot>,
-    /// Collect shared-state facts with their own cache identity.
-    pub shared_state: bool,
-    /// Collect feature flag facts.
-    pub feature_flags_requested: bool,
-    /// Collect security facts for mutation analysis.
-    pub security_facts_requested: bool,
-    /// Collect call facts for shallow directory analysis.
-    pub call_facts_requested: bool,
-    /// Include cascading findings.
-    pub show_cascade: bool,
-    /// Fail the command on a parse error.
-    pub fail_on_parse_error: bool,
-    /// Suppress progress messages for an internal analysis.
-    pub quiet: bool,
-    /// Use human output for the visualization session.
-    pub human_output: bool,
 }
 
 impl SessionAdjustments {
@@ -62,7 +70,10 @@ impl SessionAdjustments {
         }
         if let Some(section) = self.type_aware {
             config.type_aware = section;
-            if self.apply_type_aware_defaults {
+            if self
+                .flags
+                .contains(SessionAdjustmentsFlags::APPLY_TYPE_AWARE_DEFAULTS)
+            {
                 config.apply_type_aware_rule_defaults(false);
             }
         }
@@ -76,46 +87,28 @@ impl SessionAdjustments {
         if let Some(snapshot) = self.analysis_snapshot {
             config.analysis_snapshot = snapshot;
         }
-        if self.shared_state {
+        if self.flags.contains(SessionAdjustmentsFlags::SHARED_STATE) {
             config.request_shared_state();
         }
-        config.runtime = config.runtime.with_value(
-            ResolvedConfigFlags::FEATURE_FLAGS_REQUESTED,
-            config
-                .runtime
-                .contains(ResolvedConfigFlags::FEATURE_FLAGS_REQUESTED)
-                | (self.feature_flags_requested),
-        );
-        config.runtime = config.runtime.with_value(
-            ResolvedConfigFlags::SECURITY_FACTS_REQUESTED,
-            config
-                .runtime
-                .contains(ResolvedConfigFlags::SECURITY_FACTS_REQUESTED)
-                | (self.security_facts_requested),
-        );
-        config.runtime = config.runtime.with_value(
-            ResolvedConfigFlags::CALL_FACTS_REQUESTED,
-            config
-                .runtime
-                .contains(ResolvedConfigFlags::CALL_FACTS_REQUESTED)
-                | (self.call_facts_requested),
-        );
-        config.runtime = config.runtime.with_value(
-            ResolvedConfigFlags::SHOW_CASCADE,
-            config.runtime.contains(ResolvedConfigFlags::SHOW_CASCADE) | (self.show_cascade),
-        );
-        config.runtime = config.runtime.with_value(
-            ResolvedConfigFlags::FAIL_ON_PARSE_ERROR,
-            config
-                .runtime
-                .contains(ResolvedConfigFlags::FAIL_ON_PARSE_ERROR)
-                | (self.fail_on_parse_error),
-        );
-        config.runtime = config.runtime.with_value(
-            ResolvedConfigFlags::QUIET,
-            config.runtime.contains(ResolvedConfigFlags::QUIET) | (self.quiet),
-        );
-        if self.human_output {
+        config
+            .runtime
+            .insert(fallow_types::flag_set!(ResolvedConfigFlags {
+                FEATURE_FLAGS_REQUESTED: self
+                    .flags
+                    .contains(SessionAdjustmentsFlags::FEATURE_FLAGS_REQUESTED),
+                SECURITY_FACTS_REQUESTED: self
+                    .flags
+                    .contains(SessionAdjustmentsFlags::SECURITY_FACTS_REQUESTED),
+                CALL_FACTS_REQUESTED: self
+                    .flags
+                    .contains(SessionAdjustmentsFlags::CALL_FACTS_REQUESTED),
+                SHOW_CASCADE: self.flags.contains(SessionAdjustmentsFlags::SHOW_CASCADE),
+                FAIL_ON_PARSE_ERROR: self
+                    .flags
+                    .contains(SessionAdjustmentsFlags::FAIL_ON_PARSE_ERROR),
+                QUIET: self.flags.contains(SessionAdjustmentsFlags::QUIET),
+            }));
+        if self.flags.contains(SessionAdjustmentsFlags::HUMAN_OUTPUT) {
             config.output = fallow_config::OutputFormat::Human;
         }
     }

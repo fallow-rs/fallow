@@ -1,5 +1,6 @@
 //! Architecture selector composition and inventory format validation.
 use super::*;
+use fallow_engine::programmatic::ArchitectureFlags;
 
 /// Run the shared analysis with the requested architecture filters.
 pub(super) fn dispatch_architecture_command(
@@ -92,10 +93,11 @@ fn architecture_inventory_filters(
     shared_state: bool,
 ) -> IssueFilters {
     let options = fallow_engine::programmatic::ArchitectureOptions {
-        cycles,
-        boundaries,
-        policy,
-        shared_state,
+        flags: ArchitectureFlags::empty()
+            .with_value(ArchitectureFlags::CYCLES, cycles)
+            .with_value(ArchitectureFlags::BOUNDARIES, boundaries)
+            .with_value(ArchitectureFlags::POLICY, policy)
+            .with_value(ArchitectureFlags::SHARED_STATE, shared_state),
         ..Default::default()
     };
     IssueFilters {

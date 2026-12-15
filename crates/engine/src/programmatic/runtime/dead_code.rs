@@ -1,3 +1,4 @@
+use crate::resolved_run::SessionAdjustmentsFlags;
 use fallow_config::ResolvedConfigFlags;
 use std::path::Path;
 use std::time::Instant;
@@ -1215,10 +1216,17 @@ pub(super) fn load_dead_code_session(
             });
     let session = dead_code.open_session_adjusted(run::SessionAdjustments {
         rules: Some(rules),
-        shared_state: options.selection.explicit().contains(Selector::SharedState),
-        show_cascade: options.show_cascade,
+        flags: SessionAdjustmentsFlags::empty()
+            .with_value(
+                SessionAdjustmentsFlags::SHARED_STATE,
+                options.selection.explicit().contains(Selector::SharedState),
+            )
+            .with_value(SessionAdjustmentsFlags::SHOW_CASCADE, options.show_cascade)
+            .with_value(
+                SessionAdjustmentsFlags::APPLY_TYPE_AWARE_DEFAULTS,
+                !matches!(options.selection, Selection::Only(_)),
+            ),
         type_aware,
-        apply_type_aware_defaults: !matches!(options.selection, Selection::Only(_)),
         ..Default::default()
     });
     Ok(attach_cancellation(session, resolved))

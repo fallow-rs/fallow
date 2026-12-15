@@ -1,5 +1,6 @@
 //! Health result assembly helpers.
 
+use crate::health::HealthExecutionFlags;
 use std::time::Duration;
 
 use fallow_config::{PartialRulesConfig, ResolvedConfig, Severity};
@@ -163,13 +164,18 @@ pub(super) fn finalize_health_result<R>(
 }
 
 fn finalize_health_report_side_effects(input: &mut HealthReportSideEffectsInput<'_>) {
-    if input.opts.css {
-        let scan_changed_files = if input.opts.css_deep {
+    if input.opts.flags.contains(HealthExecutionFlags::CSS) {
+        let scan_changed_files = if input.opts.flags.contains(HealthExecutionFlags::CSS_DEEP) {
             None
         } else {
             input.changed_files
         };
-        let output_changed_files = input.opts.css_deep.then_some(input.changed_files).flatten();
+        let output_changed_files = input
+            .opts
+            .flags
+            .contains(HealthExecutionFlags::CSS_DEEP)
+            .then_some(input.changed_files)
+            .flatten();
         let delta_mode = input.delta_mode.take();
         let source_overrides = delta_mode.as_ref().and_then(HealthDeltaMode::base_sources);
         let computation = compute_css_analytics_report_with_delta(
@@ -201,7 +207,10 @@ fn finalize_health_report_side_effects(input: &mut HealthReportSideEffectsInput<
             modules: input.modules,
             files: input.files,
             config: input.config,
-            include_cross_file_reachability: input.opts.css_deep,
+            include_cross_file_reachability: input
+                .opts
+                .flags
+                .contains(HealthExecutionFlags::CSS_DEEP),
             dead_code_results: input.dead_code_results,
             source_overrides,
         });

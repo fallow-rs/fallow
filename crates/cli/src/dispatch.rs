@@ -1,5 +1,7 @@
 //! Subcommand dispatch for the `fallow` command line.
 /// The path in the environment variable `name`, when it is set and not empty.
+use fallow_engine::health::HealthExecutionFlags;
+use fallow_engine::health::HealthRunOptionsInputFlags;
 fn path_from_env(name: &str) -> Option<std::path::PathBuf> {
     std::env::var_os(name)
         .filter(|value| !value.is_empty())
@@ -1556,31 +1558,43 @@ fn derive_health_dispatch_run<'a>(
             thresholds: health_threshold_overrides(args),
             top: args.top,
             sort: args.sort.clone().into(),
-            complexity: args.complexity,
-            file_scores: args.file_scores,
-            coverage_gaps: args.coverage_gaps,
-            shallow_directories: args.shallow_directories,
-            hotspots: args.hotspots,
-            ownership: args.ownership,
+            flags: HealthRunOptionsInputFlags::empty()
+                .with_value(HealthRunOptionsInputFlags::COMPLEXITY, args.complexity)
+                .with_value(HealthRunOptionsInputFlags::FILE_SCORES, args.file_scores)
+                .with_value(
+                    HealthRunOptionsInputFlags::COVERAGE_GAPS,
+                    args.coverage_gaps,
+                )
+                .with_value(
+                    HealthRunOptionsInputFlags::SHALLOW_DIRECTORIES,
+                    args.shallow_directories,
+                )
+                .with_value(HealthRunOptionsInputFlags::HOTSPOTS, args.hotspots)
+                .with_value(HealthRunOptionsInputFlags::OWNERSHIP, args.ownership)
+                .with_value(HealthRunOptionsInputFlags::TARGETS, args.targets)
+                .with_value(HealthRunOptionsInputFlags::CSS, args.css)
+                .with_value(HealthRunOptionsInputFlags::SCORE, args.score)
+                .with_value(
+                    HealthRunOptionsInputFlags::SNAPSHOT_REQUESTED,
+                    args.save_snapshot.is_some(),
+                )
+                .with_value(HealthRunOptionsInputFlags::TREND, args.trend),
             ownership_emails: args.ownership_emails,
-            targets: args.targets,
-            css: args.css,
             effort: args.effort.map(EffortFilter::to_estimate),
-            score: args.score,
             gates: health_gate_options(args),
-            snapshot_requested: args.save_snapshot.is_some(),
-            trend: args.trend,
             since: args.since,
             min_commits: args.min_commits,
             coverage_inputs: health_coverage_inputs(args, coverage_inputs),
             runtime_coverage,
         },
     );
-    if args.type_coupling && !run.sections.any_section {
-        run.sections = fallow_engine::health::DerivedHealthSections {
-            any_section: true,
-            ..fallow_engine::health::DerivedHealthSections::NONE
-        };
+    if args.type_coupling
+        && !run
+            .sections
+            .contains(fallow_engine::health::DerivedHealthSections::ANY_SECTION)
+    {
+        run.sections = fallow_engine::health::DerivedHealthSections::NONE
+            .with(fallow_engine::health::DerivedHealthSections::ANY_SECTION);
     }
     run
 }
@@ -1604,7 +1618,10 @@ fn run_health_dispatch(
     let (output, quiet, fail_on_issues) =
         (dispatch.output, dispatch.quiet, dispatch.fail_on_issues);
     let mut run = resolved.run;
-    run.gates.fail_on_issues = fail_on_issues;
+    run.gates.flags = run.gates.flags.with_value(
+        fallow_engine::health::HealthGateFlags::FAIL_ON_ISSUES,
+        fail_on_issues,
+    );
     let sections = run.sections;
     let health = match crate::cli_production::required_runnable(
         resolved_run,
@@ -1620,56 +1637,105 @@ fn run_health_dispatch(
             root: dispatch.root,
             config_path: &cli.config,
             output,
-            no_cache: cli.no_cache,
+            flags: HealthExecutionFlags::empty()
+                .with_value(HealthExecutionFlags::NO_CACHE, cli.no_cache)
+                .with_value(HealthExecutionFlags::QUIET, quiet)
+                .with_value(HealthExecutionFlags::PRODUCTION, production)
+                .with_value(
+                    HealthExecutionFlags::ALLOW_REMOTE_EXTENDS,
+                    cli.allow_remote_extends,
+                )
+                .with(HealthExecutionFlags::USE_SHARED_DIFF_INDEX)
+                .with_value(
+                    HealthExecutionFlags::BASELINE_MODE_EXPLICIT,
+                    cli.baseline_mode.is_some(),
+                )
+                .with_value(
+                    HealthExecutionFlags::COMPLEXITY,
+                    sections.contains(fallow_engine::health::DerivedHealthSections::COMPLEXITY),
+                )
+                .with_value(
+                    HealthExecutionFlags::FILE_SCORES,
+                    sections.contains(fallow_engine::health::DerivedHealthSections::FILE_SCORES),
+                )
+                .with_value(
+                    HealthExecutionFlags::COVERAGE_GAPS,
+                    sections.contains(fallow_engine::health::DerivedHealthSections::COVERAGE_GAPS),
+                )
+                .with_value(
+                    HealthExecutionFlags::SHALLOW_DIRECTORIES,
+                    sections.contains(
+                        fallow_engine::health::DerivedHealthSections::SHALLOW_DIRECTORIES,
+                    ),
+                )
+                .with_value(
+                    HealthExecutionFlags::CONFIG_ACTIVATES_COVERAGE_GAPS,
+                    !sections.contains(fallow_engine::health::DerivedHealthSections::ANY_SECTION),
+                )
+                .with_value(
+                    HealthExecutionFlags::HOTSPOTS,
+                    sections.contains(fallow_engine::health::DerivedHealthSections::HOTSPOTS),
+                )
+                .with_value(HealthExecutionFlags::OWNERSHIP, run.ownership)
+                .with_value(
+                    HealthExecutionFlags::TARGETS,
+                    sections.contains(fallow_engine::health::DerivedHealthSections::TARGETS),
+                )
+                .with_value(
+                    HealthExecutionFlags::CSS,
+                    sections.contains(fallow_engine::health::DerivedHealthSections::CSS),
+                )
+                .with_value(
+                    HealthExecutionFlags::CSS_DEEP,
+                    sections.contains(fallow_engine::health::DerivedHealthSections::CSS),
+                )
+                .with_value(
+                    HealthExecutionFlags::FORCE_FULL,
+                    sections.contains(fallow_engine::health::DerivedHealthSections::FORCE_FULL),
+                )
+                .with_value(
+                    HealthExecutionFlags::SCORE_ONLY_OUTPUT,
+                    sections
+                        .contains(fallow_engine::health::DerivedHealthSections::SCORE_ONLY_OUTPUT),
+                )
+                .with(HealthExecutionFlags::ENFORCE_COVERAGE_GAP_GATE)
+                .with_value(
+                    HealthExecutionFlags::SCORE,
+                    sections.contains(fallow_engine::health::DerivedHealthSections::SCORE),
+                )
+                .with_value(HealthExecutionFlags::EXPLAIN, cli.explain)
+                .with_value(HealthExecutionFlags::SUMMARY, cli.summary)
+                .with_value(HealthExecutionFlags::TREND, args.trend)
+                .with_value(HealthExecutionFlags::PERFORMANCE, cli.performance)
+                .with_value(
+                    HealthExecutionFlags::COMPLEXITY_BREAKDOWN,
+                    args.complexity_breakdown,
+                ),
             threads: dispatch.threads,
-            quiet,
             thresholds: run.thresholds,
             top: run.top,
             sort: run.sort,
-            production,
             production_override: Some(production),
-            allow_remote_extends: cli.allow_remote_extends,
             changed_since: cli.changed_since.as_deref(),
             changed_files: None,
             diff_index: None,
-            use_shared_diff_index: true,
             workspace: cli.workspace.as_deref(),
             changed_workspaces: cli.changed_workspaces.as_deref(),
             baseline,
             save_baseline: cli.save_baseline.as_deref(),
             baseline_mode: cli.baseline_mode.unwrap_or_default().into(),
-            baseline_mode_explicit: cli.baseline_mode.is_some(),
-            complexity: sections.complexity,
-            file_scores: sections.file_scores,
-            coverage_gaps: sections.coverage_gaps,
-            shallow_directories: sections.shallow_directories,
-            config_activates_coverage_gaps: !sections.any_section,
-            hotspots: sections.hotspots,
-            ownership: run.ownership,
             ownership_emails: run.ownership_emails,
-            targets: sections.targets,
-            css: sections.css,
-            css_deep: sections.css,
-            force_full: sections.force_full,
-            score_only_output: sections.score_only_output,
-            enforce_coverage_gap_gate: true,
             effort: run.effort,
-            score: sections.score,
             gates: run.gates,
             since: run.since,
             min_commits: run.min_commits,
-            explain: cli.explain,
-            summary: cli.summary,
             save_snapshot: args
                 .save_snapshot
                 .map(|opt| PathBuf::from(opt.as_deref().unwrap_or_default())),
-            trend: args.trend,
             coverage_inputs: run.coverage_inputs,
-            performance: cli.performance,
             runtime_coverage: run.runtime_coverage,
             churn_file: args.churn_file,
             analysis_identity: fallow_types::semantic::SemanticAnalysisIdentity::default(),
-            complexity_breakdown: args.complexity_breakdown,
             group_by: cli.group_by.map(Into::into),
             group_filter: cli.group.as_deref(),
             trend_from: args.trend_from,

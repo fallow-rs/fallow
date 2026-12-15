@@ -1,4 +1,5 @@
 use crate::duplicates::EngineCloneMetadata;
+use crate::programmatic::ComplexityFlags;
 use fallow_config::{AuditGate, FallowConfig, HealthConfig};
 use fallow_types::output_format::OutputFormat;
 
@@ -25,7 +26,7 @@ fn resolved_config_with_max_crap(max_crap: f64) -> fallow_config::ResolvedConfig
 #[test]
 fn audit_complexity_only_health_does_not_retain_dead_code_artifacts() {
     let options = ComplexityOptions {
-        complexity: true,
+        flags: ComplexityFlags::COMPLEXITY,
         ..ComplexityOptions::default()
     };
     let config = resolved_config_with_max_crap(0.0);
@@ -36,7 +37,7 @@ fn audit_complexity_only_health_does_not_retain_dead_code_artifacts() {
 #[test]
 fn audit_health_artifact_reuse_tracks_config_max_crap() {
     let options = ComplexityOptions {
-        complexity: true,
+        flags: ComplexityFlags::COMPLEXITY,
         ..ComplexityOptions::default()
     };
     let config = resolved_config_with_max_crap(30.0);
@@ -49,24 +50,24 @@ fn audit_health_artifact_reuse_tracks_file_score_inputs() {
     let config = resolved_config_with_max_crap(0.0);
     for options in [
         ComplexityOptions {
-            file_scores: true,
+            flags: ComplexityFlags::FILE_SCORES,
             ..ComplexityOptions::default()
         },
         ComplexityOptions {
-            coverage_gaps: true,
+            flags: ComplexityFlags::COVERAGE_GAPS,
             ..ComplexityOptions::default()
         },
         ComplexityOptions {
-            targets: true,
+            flags: ComplexityFlags::TARGETS,
             ..ComplexityOptions::default()
         },
         ComplexityOptions {
-            score: true,
+            flags: ComplexityFlags::SCORE,
             ..ComplexityOptions::default()
         },
         ComplexityOptions {
             max_crap: Some(30.0),
-            complexity: true,
+            flags: ComplexityFlags::COMPLEXITY,
             ..ComplexityOptions::default()
         },
     ] {
@@ -96,11 +97,11 @@ fn audit_analysis_preserves_explicit_false_production_override() {
 fn audit_health_duplication_reuse_tracks_score_and_targets() {
     for options in [
         ComplexityOptions {
-            score: true,
+            flags: ComplexityFlags::SCORE,
             ..ComplexityOptions::default()
         },
         ComplexityOptions {
-            targets: true,
+            flags: ComplexityFlags::TARGETS,
             ..ComplexityOptions::default()
         },
     ] {
@@ -108,7 +109,7 @@ fn audit_health_duplication_reuse_tracks_score_and_targets() {
     }
 
     assert!(!health_may_consume_duplication_report(&ComplexityOptions {
-        complexity: true,
+        flags: ComplexityFlags::COMPLEXITY,
         ..ComplexityOptions::default()
     }));
 }

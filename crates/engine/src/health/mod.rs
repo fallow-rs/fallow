@@ -177,13 +177,17 @@ pub(crate) fn should_precompute_dead_code_analysis(
         .thresholds
         .max_crap
         .unwrap_or(config.health.max_crap);
-    options.file_scores
-        || options.coverage_gaps
-        || options.shallow_directories
-        || options.config_activates_coverage_gaps
-        || options.hotspots
-        || options.targets
-        || options.force_full
+    options.flags.contains(HealthExecutionFlags::FILE_SCORES)
+        || options.flags.contains(HealthExecutionFlags::COVERAGE_GAPS)
+        || options
+            .flags
+            .contains(HealthExecutionFlags::SHALLOW_DIRECTORIES)
+        || options
+            .flags
+            .contains(HealthExecutionFlags::CONFIG_ACTIVATES_COVERAGE_GAPS)
+        || options.flags.contains(HealthExecutionFlags::HOTSPOTS)
+        || options.flags.contains(HealthExecutionFlags::TARGETS)
+        || options.flags.contains(HealthExecutionFlags::FORCE_FULL)
         || max_crap > 0.0
         || options.runtime_coverage.is_some()
 }
@@ -323,6 +327,29 @@ pub fn validate_coverage_root_absolute(coverage_root: Option<&Path>) -> Result<(
     Ok(())
 }
 
+fallow_types::flag_set! {
+    /// Flags for [`HealthGateOptions`].
+    pub struct HealthGateFlags {
+        /// Render the score and findings but never fail CI on a health gate.
+        REPORT_ONLY,
+        /// Fail the run when a loaded `--baseline` has entries that match nothing.
+        FAIL_ON_STALE_BASELINE,
+        /// Fail the run when a source file did not parse cleanly (the
+        /// `parse-error` gate). Set from `--fail-on-parse-error`; the CLI adds the
+        /// `failOnParseError` config key before the gate is evaluated.
+        FAIL_ON_PARSE_ERROR,
+        /// Raise every `warn` complexity finding to `error`, for
+        /// `--fail-on-issues`. Dead-code `warn` findings are raised the same way,
+        /// so every finding of such a run fails it.
+        FAIL_ON_ISSUES,
+        /// Fail the run when the coverage map does not match a function whose
+        /// estimated CRAP score reaches the threshold, or when no map is loaded.
+        /// The CLI sets it from `--fail-on-unmatched-coverage` or
+        /// `health.failOnUnmatchedCoverage`.
+        FAIL_ON_UNMATCHED_COVERAGE,
+    }
+}
+
 /// Command-neutral health exit gate options.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct HealthGateOptions {
@@ -330,27 +357,12 @@ pub struct HealthGateOptions {
     pub min_score: Option<f64>,
     /// Fail the run when any finding at or above this severity exists.
     pub min_severity: Option<FindingSeverity>,
-    /// Render the score and findings but never fail CI on a health gate.
-    pub report_only: bool,
-    /// Fail the run when a loaded `--baseline` has entries that match nothing.
-    pub fail_on_stale_baseline: bool,
-    /// Fail the run when a source file did not parse cleanly (the
-    /// `parse-error` gate). Set from `--fail-on-parse-error`; the CLI adds the
-    /// `failOnParseError` config key before the gate is evaluated.
-    pub fail_on_parse_error: bool,
+    /// Flags for this request.
+    pub flags: HealthGateFlags,
     /// The `stale-threshold-override` gate. `None` leaves the choice to the
     /// `health.failOnStaleThresholdOverride` config key; the CLI resolves the
     /// key into this field before the gate is evaluated.
     pub stale_threshold_override: Option<fallow_config::FailOnStaleThresholdOverride>,
-    /// Raise every `warn` complexity finding to `error`, for
-    /// `--fail-on-issues`. Dead-code `warn` findings are raised the same way,
-    /// so every finding of such a run fails it.
-    pub fail_on_issues: bool,
-    /// Fail the run when the coverage map does not match a function whose
-    /// estimated CRAP score reaches the threshold, or when no map is loaded.
-    /// The CLI sets it from `--fail-on-unmatched-coverage` or
-    /// `health.failOnUnmatchedCoverage`.
-    pub fail_on_unmatched_coverage: bool,
 }
 
 impl HealthGateOptions {
@@ -368,80 +380,105 @@ impl HealthGateOptions {
     }
 }
 
+fallow_types::flag_set! {
+    /// Flags for [`HealthSectionOptions`].
+    pub struct HealthSectionFlags {
+        /// The complexity findings section was requested.
+        COMPLEXITY,
+        /// The per-file score section was requested.
+        FILE_SCORES,
+        /// The coverage-gap section was requested.
+        COVERAGE_GAPS,
+        /// The churn hotspot section was requested.
+        HOTSPOTS,
+        /// Report shallow directories.
+        SHALLOW_DIRECTORIES,
+        /// The refactoring targets section was requested.
+        TARGETS,
+        /// CSS / styling health was requested.
+        CSS,
+        /// The overall health score was requested.
+        SCORE,
+        /// A score gate is active; implies the score section.
+        SCORE_GATE,
+        /// A snapshot write was requested; forces full hidden inputs.
+        SNAPSHOT_REQUESTED,
+        /// Trend output was requested; implies score and hotspot inputs.
+        TREND,
+    }
+}
+
 /// Input for deriving effective health sections from command-neutral flags.
 #[derive(Debug, Clone)]
 pub struct HealthSectionOptions {
     /// Requested output format; `Badge` implies the score section.
     pub output: fallow_types::output_format::OutputFormat,
-    /// The complexity findings section was requested.
-    pub complexity: bool,
-    /// The per-file score section was requested.
-    pub file_scores: bool,
-    /// The coverage-gap section was requested.
-    pub coverage_gaps: bool,
-    /// The churn hotspot section was requested.
-    pub hotspots: bool,
-    /// Report shallow directories.
-    pub shallow_directories: bool,
-    /// The refactoring targets section was requested.
-    pub targets: bool,
-    /// CSS / styling health was requested.
-    pub css: bool,
-    /// The overall health score was requested.
-    pub score: bool,
-    /// A score gate is active; implies the score section.
-    pub score_gate: bool,
-    /// A snapshot write was requested; forces full hidden inputs.
-    pub snapshot_requested: bool,
-    /// Trend output was requested; implies score and hotspot inputs.
-    pub trend: bool,
+    /// Flags for this request.
+    pub flags: HealthSectionFlags,
 }
 
-/// Derived section selection for health runs.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct DerivedHealthSections {
-    /// True when at least one section was explicitly requested; a request with
-    /// no explicit sections defaults to the full section set.
-    pub any_section: bool,
-    /// Render the complexity findings section.
-    pub complexity: bool,
-    /// Render the per-file health scores section.
-    pub file_scores: bool,
-    /// Render the static coverage gaps section.
-    pub coverage_gaps: bool,
-    /// Render the shallow directories section.
-    pub shallow_directories: bool,
-    /// Render the churn-based hotspots section.
-    pub hotspots: bool,
-    /// Render the refactoring targets section.
-    pub targets: bool,
-    /// Render the CSS / styling analytics section.
-    pub css: bool,
-    /// Compute and render the overall health score.
-    pub score: bool,
-    /// Analyze the full project even when only a subset of sections was
-    /// requested, because scores and snapshots need complete data.
-    pub force_full: bool,
-    /// True when the score is the only requested surface, so output can skip
-    /// section rendering entirely.
-    pub score_only_output: bool,
+fallow_types::flag_set! {
+    /// Derived section selection for health runs.
+    pub struct DerivedHealthSections {
+        /// True when at least one section was explicitly requested; a request with
+        /// no explicit sections defaults to the full section set.
+        ANY_SECTION,
+        /// Render the complexity findings section.
+        COMPLEXITY,
+        /// Render the per-file health scores section.
+        FILE_SCORES,
+        /// Render the static coverage gaps section.
+        COVERAGE_GAPS,
+        /// Render the shallow directories section.
+        SHALLOW_DIRECTORIES,
+        /// Render the churn-based hotspots section.
+        HOTSPOTS,
+        /// Render the refactoring targets section.
+        TARGETS,
+        /// Render the CSS / styling analytics section.
+        CSS,
+        /// Compute and render the overall health score.
+        SCORE,
+        /// Analyze the full project even when only a subset of sections was
+        /// requested, because scores and snapshots need complete data.
+        FORCE_FULL,
+        /// True when the score is the only requested surface, so output can skip
+        /// section rendering entirely.
+        SCORE_ONLY_OUTPUT,
+    }
 }
 
 impl DerivedHealthSections {
     /// No section, no score and no full run.
-    pub const NONE: Self = Self {
-        any_section: false,
-        complexity: false,
-        file_scores: false,
-        coverage_gaps: false,
-        shallow_directories: false,
-        hotspots: false,
-        targets: false,
-        css: false,
-        score: false,
-        force_full: false,
-        score_only_output: false,
-    };
+    pub const NONE: Self = DerivedHealthSections::empty();
+}
+
+fallow_types::flag_set! {
+    /// Flags for [`HealthRunOptionsInput`].
+    pub struct HealthRunOptionsInputFlags {
+        /// Explicit request for the complexity findings section.
+        COMPLEXITY,
+        /// Explicit request for the per-file health scores section.
+        FILE_SCORES,
+        /// Explicit request for the static coverage gaps section.
+        COVERAGE_GAPS,
+        /// Explicit request for the shallow directories section.
+        SHALLOW_DIRECTORIES,
+        /// Explicit request for the churn-based hotspots section.
+        HOTSPOTS,
+        /// Attribute hotspots to owners (implies the hotspots section data).
+        OWNERSHIP,
+        /// Explicit request for the refactoring targets section.
+        TARGETS,
+        /// Explicit request for the CSS / styling analytics section.
+        CSS,
+        /// Explicit request for the overall health score.
+        SCORE,
+        /// True when the run should persist a health snapshot (forces a full run).
+        SNAPSHOT_REQUESTED,
+        /// Explicit request for the score trend section (implies score).
+        TREND,
+    }
 }
 
 /// Command-neutral inputs used to normalize a health run before it reaches a
@@ -456,34 +493,14 @@ pub struct HealthRunOptionsInput<'a> {
     pub top: Option<usize>,
     /// Sort criteria for complexity findings.
     pub sort: HealthSort,
-    /// Explicit request for the complexity findings section.
-    pub complexity: bool,
-    /// Explicit request for the per-file health scores section.
-    pub file_scores: bool,
-    /// Explicit request for the static coverage gaps section.
-    pub coverage_gaps: bool,
-    /// Explicit request for the shallow directories section.
-    pub shallow_directories: bool,
-    /// Explicit request for the churn-based hotspots section.
-    pub hotspots: bool,
-    /// Attribute hotspots to owners (implies the hotspots section data).
-    pub ownership: bool,
+    /// Flags for this request.
+    pub flags: HealthRunOptionsInputFlags,
     /// How owner identities are rendered (names or emails).
     pub ownership_emails: Option<EmailMode>,
-    /// Explicit request for the refactoring targets section.
-    pub targets: bool,
-    /// Explicit request for the CSS / styling analytics section.
-    pub css: bool,
     /// Effort estimation mode; requesting it also enables the targets section.
     pub effort: Option<EffortEstimate>,
-    /// Explicit request for the overall health score.
-    pub score: bool,
     /// Exit gate thresholds; a score gate implies the score section.
     pub gates: HealthGateOptions,
-    /// True when the run should persist a health snapshot (forces a full run).
-    pub snapshot_requested: bool,
-    /// Explicit request for the score trend section (implies score).
-    pub trend: bool,
     /// Churn lookback window for hotspots (`90d`, `6m`, `1y`, or an ISO date).
     pub since: Option<&'a str>,
     /// Minimum commit count for a file to qualify as churn evidence.
@@ -523,6 +540,70 @@ pub struct HealthRunOptions<'a> {
     pub runtime_coverage: Option<RuntimeCoverageOptions>,
 }
 
+fallow_types::flag_set! {
+    /// Flags for [`HealthExecutionOptions`].
+    pub struct HealthExecutionFlags {
+        /// Bypass the parse cache for this run.
+        NO_CACHE,
+        /// Suppress progress notes on stderr.
+        QUIET,
+        /// Include per-decision-point complexity contributions in typed findings.
+        ///
+        /// This changes the produced health result shape, so it belongs to the
+        /// runner input contract rather than CLI rendering options.
+        COMPLEXITY_BREAKDOWN,
+        /// Raw production-only request flag; folded into `production_override`
+        /// when the tri-state override is unset.
+        PRODUCTION,
+        /// Permit `extends` config inheritance from remote URLs.
+        ALLOW_REMOTE_EXTENDS,
+        /// True when `diff_index` came from the process-shared diff source rather
+        /// than a health-specific one.
+        USE_SHARED_DIFF_INDEX,
+        /// Whether the caller selected identity matching explicitly.
+        BASELINE_MODE_EXPLICIT,
+        /// Render the complexity findings section.
+        COMPLEXITY,
+        /// Render the per-file health scores section.
+        FILE_SCORES,
+        /// Render the static coverage gaps section.
+        COVERAGE_GAPS,
+        /// Let config-enabled coverage settings activate the coverage gaps
+        /// section even when it was not requested on this run.
+        CONFIG_ACTIVATES_COVERAGE_GAPS,
+        /// Render the shallow directories section.
+        SHALLOW_DIRECTORIES,
+        /// Render the churn-based hotspots section.
+        HOTSPOTS,
+        /// Attribute hotspots to owners.
+        OWNERSHIP,
+        /// Render the refactoring targets section.
+        TARGETS,
+        /// Render the CSS / styling analytics section.
+        CSS,
+        /// Scan all stylesheets for the CSS section instead of only changed files.
+        CSS_DEEP,
+        /// Analyze the full project even when only a subset of sections was
+        /// requested, because scores and snapshots need complete data.
+        FORCE_FULL,
+        /// True when the score is the only requested surface, so output can skip
+        /// section rendering entirely.
+        SCORE_ONLY_OUTPUT,
+        /// Fail the run on coverage gaps instead of reporting them advisorily.
+        ENFORCE_COVERAGE_GAP_GATE,
+        /// Compute and render the overall health score.
+        SCORE,
+        /// Include score-derivation explanations in the rendered output.
+        EXPLAIN,
+        /// Render the condensed summary view instead of full sections.
+        SUMMARY,
+        /// Render the score trend against previously saved snapshots.
+        TREND,
+        /// Print per-phase timing diagnostics.
+        PERFORMANCE,
+    }
+}
+
 /// Command-neutral inputs needed to execute a health analysis.
 ///
 /// These fields are shared runner inputs rather than rendering concerns.
@@ -534,31 +615,19 @@ pub struct HealthExecutionOptions<'a> {
     pub config_path: &'a Option<PathBuf>,
     /// Output format of the run; badge output implies the score section.
     pub output: OutputFormat,
-    /// Bypass the parse cache for this run.
-    pub no_cache: bool,
+    /// Flags for this request.
+    pub flags: HealthExecutionFlags,
     /// Worker thread count for parsing and analysis.
     pub threads: usize,
-    /// Suppress progress notes on stderr.
-    pub quiet: bool,
-    /// Include per-decision-point complexity contributions in typed findings.
-    ///
-    /// This changes the produced health result shape, so it belongs to the
-    /// runner input contract rather than CLI rendering options.
-    pub complexity_breakdown: bool,
     /// Complexity threshold overrides on top of the resolved config.
     pub thresholds: HealthThresholdOverrides,
     /// Cap on rendered findings per section.
     pub top: Option<usize>,
     /// Sort criteria for complexity findings.
     pub sort: HealthSort,
-    /// Raw production-only request flag; folded into `production_override`
-    /// when the tri-state override is unset.
-    pub production: bool,
     /// Tri-state production override: `Some` forces production-only analysis
     /// on or off regardless of config, `None` defers to the config value.
     pub production_override: Option<bool>,
-    /// Permit `extends` config inheritance from remote URLs.
-    pub allow_remote_extends: bool,
     /// Git ref limiting findings to files changed since it.
     pub changed_since: Option<&'a str>,
     /// Explicit changed-file scope supplied by callers such as `audit`.
@@ -568,9 +637,6 @@ pub struct HealthExecutionOptions<'a> {
     pub changed_files: Option<&'a FxHashSet<PathBuf>>,
     /// Pre-built diff index scoping findings to changed lines.
     pub diff_index: Option<&'a DiffIndex>,
-    /// True when `diff_index` came from the process-shared diff source rather
-    /// than a health-specific one.
-    pub use_shared_diff_index: bool,
     /// Workspace member paths limiting the analysis scope.
     pub workspace: Option<&'a [String]>,
     /// Git ref selecting only workspaces with changes since it.
@@ -586,61 +652,20 @@ pub struct HealthExecutionOptions<'a> {
     pub save_baseline: Option<&'a Path>,
     /// Match health findings by function identity.
     pub baseline_mode: crate::baseline::HealthBaselineMode,
-    /// Whether the caller selected identity matching explicitly.
-    pub baseline_mode_explicit: bool,
-    /// Render the complexity findings section.
-    pub complexity: bool,
-    /// Render the per-file health scores section.
-    pub file_scores: bool,
-    /// Render the static coverage gaps section.
-    pub coverage_gaps: bool,
-    /// Let config-enabled coverage settings activate the coverage gaps
-    /// section even when it was not requested on this run.
-    pub config_activates_coverage_gaps: bool,
-    /// Render the shallow directories section.
-    pub shallow_directories: bool,
-    /// Render the churn-based hotspots section.
-    pub hotspots: bool,
-    /// Attribute hotspots to owners.
-    pub ownership: bool,
     /// How owner identities are rendered (names or emails).
     pub ownership_emails: Option<EmailMode>,
-    /// Render the refactoring targets section.
-    pub targets: bool,
-    /// Render the CSS / styling analytics section.
-    pub css: bool,
-    /// Scan all stylesheets for the CSS section instead of only changed files.
-    pub css_deep: bool,
-    /// Analyze the full project even when only a subset of sections was
-    /// requested, because scores and snapshots need complete data.
-    pub force_full: bool,
-    /// True when the score is the only requested surface, so output can skip
-    /// section rendering entirely.
-    pub score_only_output: bool,
-    /// Fail the run on coverage gaps instead of reporting them advisorily.
-    pub enforce_coverage_gap_gate: bool,
     /// Effort estimation mode for refactoring targets.
     pub effort: Option<EffortEstimate>,
-    /// Compute and render the overall health score.
-    pub score: bool,
     /// Exit gate thresholds.
     pub gates: HealthGateOptions,
     /// Churn lookback window for hotspots (`90d`, `6m`, `1y`, or an ISO date).
     pub since: Option<&'a str>,
     /// Minimum commit count for a file to qualify as churn evidence.
     pub min_commits: Option<u32>,
-    /// Include score-derivation explanations in the rendered output.
-    pub explain: bool,
-    /// Render the condensed summary view instead of full sections.
-    pub summary: bool,
     /// Path to persist a health snapshot for later trend comparison.
     pub save_snapshot: Option<PathBuf>,
-    /// Render the score trend against previously saved snapshots.
-    pub trend: bool,
     /// Istanbul coverage inputs for CRAP scoring.
     pub coverage_inputs: HealthCoverageInputs<'a>,
-    /// Print per-phase timing diagnostics.
-    pub performance: bool,
     /// Runtime coverage sidecar options, when runtime analysis was requested.
     pub runtime_coverage: Option<RuntimeCoverageOptions>,
     /// Pre-recorded churn data file replacing live `git log` analysis.
@@ -660,70 +685,100 @@ pub struct HealthExecutionOptions<'a> {
 /// Derive effective health section flags for CLI and embedders.
 #[must_use]
 pub fn derive_health_sections(options: &HealthSectionOptions) -> DerivedHealthSections {
-    let score = options.score
-        || options.score_gate
-        || options.trend
+    let score = options.flags.contains(HealthSectionFlags::SCORE)
+        || options.flags.contains(HealthSectionFlags::SCORE_GATE)
+        || options.flags.contains(HealthSectionFlags::TREND)
         || matches!(options.output, OutputFormat::Badge);
     let any_section = score || requests_a_section(options);
-    let effective_score = if any_section { score } else { true } || options.snapshot_requested;
-    let force_full = options.snapshot_requested || effective_score;
+    let effective_score = if any_section { score } else { true }
+        || options
+            .flags
+            .contains(HealthSectionFlags::SNAPSHOT_REQUESTED);
+    let force_full = options
+        .flags
+        .contains(HealthSectionFlags::SNAPSHOT_REQUESTED)
+        || effective_score;
 
-    DerivedHealthSections {
-        any_section,
-        complexity: if any_section {
-            options.complexity
+    fallow_types::flag_set!(DerivedHealthSections {
+        ANY_SECTION: any_section,
+        COMPLEXITY: if any_section {
+            options.flags.contains(HealthSectionFlags::COMPLEXITY)
         } else {
             true
         },
-        file_scores: if any_section {
-            options.file_scores
+        FILE_SCORES: if any_section {
+            options.flags.contains(HealthSectionFlags::FILE_SCORES)
         } else {
             true
         } || force_full,
-        coverage_gaps: if any_section {
-            options.coverage_gaps
+        COVERAGE_GAPS: if any_section {
+            options.flags.contains(HealthSectionFlags::COVERAGE_GAPS)
         } else {
             false
         },
-        shallow_directories: options.shallow_directories,
-        hotspots: if any_section { options.hotspots } else { true }
-            || options.snapshot_requested
-            || options.trend,
-        targets: if any_section { options.targets } else { true },
-        css: options.css,
-        score: effective_score,
-        force_full,
-        score_only_output: is_health_score_only_output(options, score),
-    }
+        SHALLOW_DIRECTORIES: options
+            .flags
+            .contains(HealthSectionFlags::SHALLOW_DIRECTORIES),
+        HOTSPOTS: if any_section {
+            options.flags.contains(HealthSectionFlags::HOTSPOTS)
+        } else {
+            true
+        } || options
+            .flags
+            .contains(HealthSectionFlags::SNAPSHOT_REQUESTED)
+            || options.flags.contains(HealthSectionFlags::TREND),
+        TARGETS: if any_section {
+            options.flags.contains(HealthSectionFlags::TARGETS)
+        } else {
+            true
+        },
+        CSS: options.flags.contains(HealthSectionFlags::CSS),
+        SCORE: effective_score,
+        FORCE_FULL: force_full,
+        SCORE_ONLY_OUTPUT: is_health_score_only_output(options, score),
+    })
 }
 
 /// Whether the request selects a section other than the score.
 fn requests_a_section(options: &HealthSectionOptions) -> bool {
-    options.complexity
-        || options.file_scores
-        || options.coverage_gaps
-        || options.shallow_directories
-        || options.hotspots
-        || options.targets
+    options.flags.contains(HealthSectionFlags::COMPLEXITY)
+        || options.flags.contains(HealthSectionFlags::FILE_SCORES)
+        || options.flags.contains(HealthSectionFlags::COVERAGE_GAPS)
+        || options
+            .flags
+            .contains(HealthSectionFlags::SHALLOW_DIRECTORIES)
+        || options.flags.contains(HealthSectionFlags::HOTSPOTS)
+        || options.flags.contains(HealthSectionFlags::TARGETS)
 }
 
 /// Normalize health run inputs into the engine-owned run contract.
 #[must_use]
 pub fn derive_health_run_options(input: HealthRunOptionsInput<'_>) -> HealthRunOptions<'_> {
-    let targets = input.targets || input.effort.is_some();
+    let targets =
+        input.flags.contains(HealthRunOptionsInputFlags::TARGETS) || input.effort.is_some();
     let sections = derive_health_sections(&HealthSectionOptions {
         output: input.output,
-        complexity: input.complexity,
-        file_scores: input.file_scores,
-        coverage_gaps: input.coverage_gaps,
-        shallow_directories: input.shallow_directories,
-        hotspots: input.hotspots,
-        targets,
-        css: input.css,
-        score: input.score,
-        score_gate: input.gates.min_score.is_some(),
-        snapshot_requested: input.snapshot_requested,
-        trend: input.trend,
+        flags: fallow_types::flag_set!(HealthSectionFlags {
+            COMPLEXITY: input.flags.contains(HealthRunOptionsInputFlags::COMPLEXITY),
+            FILE_SCORES: input
+                .flags
+                .contains(HealthRunOptionsInputFlags::FILE_SCORES),
+            COVERAGE_GAPS: input
+                .flags
+                .contains(HealthRunOptionsInputFlags::COVERAGE_GAPS),
+            SHALLOW_DIRECTORIES: input
+                .flags
+                .contains(HealthRunOptionsInputFlags::SHALLOW_DIRECTORIES),
+            HOTSPOTS: input.flags.contains(HealthRunOptionsInputFlags::HOTSPOTS),
+            TARGETS: targets,
+            CSS: input.flags.contains(HealthRunOptionsInputFlags::CSS),
+            SCORE: input.flags.contains(HealthRunOptionsInputFlags::SCORE),
+            SCORE_GATE: input.gates.min_score.is_some(),
+            SNAPSHOT_REQUESTED: input
+                .flags
+                .contains(HealthRunOptionsInputFlags::SNAPSHOT_REQUESTED),
+            TREND: input.flags.contains(HealthRunOptionsInputFlags::TREND),
+        }),
     });
 
     HealthRunOptions {
@@ -731,7 +786,8 @@ pub fn derive_health_run_options(input: HealthRunOptionsInput<'_>) -> HealthRunO
         top: input.top,
         sort: input.sort,
         sections,
-        ownership: input.ownership && sections.hotspots,
+        ownership: input.flags.contains(HealthRunOptionsInputFlags::OWNERSHIP)
+            && sections.contains(DerivedHealthSections::HOTSPOTS),
         ownership_emails: input.ownership_emails,
         effort: input.effort,
         gates: input.gates,
@@ -744,13 +800,15 @@ pub fn derive_health_run_options(input: HealthRunOptionsInput<'_>) -> HealthRunO
 
 fn is_health_score_only_output(options: &HealthSectionOptions, score: bool) -> bool {
     score
-        && !options.complexity
-        && !options.file_scores
-        && !options.coverage_gaps
-        && !options.shallow_directories
-        && !options.hotspots
-        && !options.targets
-        && !options.trend
+        && !options.flags.contains(HealthSectionFlags::COMPLEXITY)
+        && !options.flags.contains(HealthSectionFlags::FILE_SCORES)
+        && !options.flags.contains(HealthSectionFlags::COVERAGE_GAPS)
+        && !options
+            .flags
+            .contains(HealthSectionFlags::SHALLOW_DIRECTORIES)
+        && !options.flags.contains(HealthSectionFlags::HOTSPOTS)
+        && !options.flags.contains(HealthSectionFlags::TARGETS)
+        && !options.flags.contains(HealthSectionFlags::TREND)
 }
 
 /// Command-neutral runtime coverage input for health analysis.
@@ -795,20 +853,10 @@ mod tests {
             thresholds: HealthThresholdOverrides::default(),
             top: None,
             sort: HealthSort::Cyclomatic,
-            complexity: false,
-            file_scores: false,
-            coverage_gaps: false,
-            shallow_directories: false,
-            hotspots: false,
-            ownership: false,
+            flags: HealthRunOptionsInputFlags::empty(),
             ownership_emails: None,
-            targets: false,
-            css: false,
             effort: None,
-            score: false,
             gates: HealthGateOptions::default(),
-            snapshot_requested: false,
-            trend: false,
             since: None,
             min_commits: None,
             coverage_inputs: HealthCoverageInputs::default(),
@@ -820,11 +868,11 @@ mod tests {
     fn health_run_options_default_sections_match_health_defaults() {
         let run = derive_health_run_options(health_run_input());
 
-        assert!(run.sections.complexity);
-        assert!(run.sections.file_scores);
-        assert!(run.sections.hotspots);
-        assert!(run.sections.targets);
-        assert!(run.sections.score);
+        assert!(run.sections.contains(DerivedHealthSections::COMPLEXITY));
+        assert!(run.sections.contains(DerivedHealthSections::FILE_SCORES));
+        assert!(run.sections.contains(DerivedHealthSections::HOTSPOTS));
+        assert!(run.sections.contains(DerivedHealthSections::TARGETS));
+        assert!(run.sections.contains(DerivedHealthSections::SCORE));
         assert!(!run.ownership);
     }
 
@@ -835,7 +883,7 @@ mod tests {
 
         let run = derive_health_run_options(input);
 
-        assert!(run.sections.targets);
+        assert!(run.sections.contains(DerivedHealthSections::TARGETS));
         assert_eq!(run.effort, Some(EffortEstimate::Low));
     }
 
@@ -853,52 +901,33 @@ mod tests {
                 root,
                 config_path: &self.config_path,
                 output: OutputFormat::Human,
-                no_cache: true,
+                flags: fallow_types::flag_set!(HealthExecutionFlags {
+                    NO_CACHE: true,
+                    QUIET: true,
+                    COMPLEXITY: true,
+                    ENFORCE_COVERAGE_GAP_GATE: true,
+                }),
                 threads: 1,
-                quiet: true,
-                complexity_breakdown: false,
                 thresholds: HealthThresholdOverrides::default(),
                 top: None,
                 sort: HealthSort::Cyclomatic,
-                production: false,
                 production_override: None,
-                allow_remote_extends: false,
                 changed_since: None,
                 changed_files: None,
                 diff_index: None,
-                use_shared_diff_index: false,
                 workspace: None,
                 changed_workspaces: None,
                 scope: None,
                 baseline: None,
                 save_baseline: None,
                 baseline_mode: crate::baseline::HealthBaselineMode::Identity,
-                baseline_mode_explicit: false,
-                complexity: true,
-                file_scores: false,
-                coverage_gaps: false,
-                shallow_directories: false,
-                config_activates_coverage_gaps: false,
-                hotspots: false,
-                ownership: false,
                 ownership_emails: None,
-                targets: false,
-                css: false,
-                css_deep: false,
-                force_full: false,
-                score_only_output: false,
-                enforce_coverage_gap_gate: true,
                 effort: None,
-                score: false,
                 gates: HealthGateOptions::default(),
                 since: None,
                 min_commits: None,
-                explain: false,
-                summary: false,
                 save_snapshot: None,
-                trend: false,
                 coverage_inputs: HealthCoverageInputs::default(),
-                performance: false,
                 runtime_coverage: None,
                 churn_file: None,
                 analysis_identity: fallow_types::semantic::SemanticAnalysisIdentity::default(),
@@ -975,7 +1004,7 @@ mod tests {
         let fixture = HealthExecutionOptionsFixture::new();
         let mut options = fixture.options(project.path());
         options.thresholds.max_crap = Some(0.0);
-        options.targets = true;
+        options.flags = options.flags.with(HealthExecutionFlags::TARGETS);
         let config = crate::project_config::default_project_config(project.path()).config;
 
         assert!(should_precompute_dead_code_analysis(&options, &config));
@@ -984,21 +1013,21 @@ mod tests {
     #[test]
     fn health_run_options_ownership_requires_hotspots() {
         let mut input = health_run_input();
-        input.complexity = true;
-        input.ownership = true;
+        input.flags = input.flags.with(HealthRunOptionsInputFlags::COMPLEXITY);
+        input.flags = input.flags.with(HealthRunOptionsInputFlags::OWNERSHIP);
 
         let run = derive_health_run_options(input);
 
-        assert!(!run.sections.hotspots);
+        assert!(!run.sections.contains(DerivedHealthSections::HOTSPOTS));
         assert!(!run.ownership);
 
         let mut input = health_run_input();
-        input.ownership = true;
-        input.hotspots = true;
+        input.flags = input.flags.with(HealthRunOptionsInputFlags::OWNERSHIP);
+        input.flags = input.flags.with(HealthRunOptionsInputFlags::HOTSPOTS);
 
         let run = derive_health_run_options(input);
 
-        assert!(run.sections.hotspots);
+        assert!(run.sections.contains(DerivedHealthSections::HOTSPOTS));
         assert!(run.ownership);
     }
 
@@ -1009,7 +1038,7 @@ mod tests {
 
         let run = derive_health_run_options(input);
 
-        assert!(run.sections.score);
+        assert!(run.sections.contains(DerivedHealthSections::SCORE));
         assert_eq!(run.gates.min_score, Some(90.0));
     }
 
@@ -1059,9 +1088,13 @@ mod tests {
 
         let fixture = HealthExecutionOptionsFixture::new();
         let mut options = fixture.options(&canonical_root);
-        options.coverage_gaps = false;
-        options.config_activates_coverage_gaps = false;
-        options.enforce_coverage_gap_gate = false;
+        options.flags = options.flags.without(HealthExecutionFlags::COVERAGE_GAPS);
+        options.flags = options
+            .flags
+            .without(HealthExecutionFlags::CONFIG_ACTIVATES_COVERAGE_GAPS);
+        options.flags = options
+            .flags
+            .without(HealthExecutionFlags::ENFORCE_COVERAGE_GAP_GATE);
         options.thresholds.max_crap = Some(100.0);
 
         let result = run_ungrouped_health_with_session(

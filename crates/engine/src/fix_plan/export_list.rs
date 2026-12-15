@@ -269,8 +269,9 @@ fn parse_statement_at(lines: &[&str], start: usize) -> Option<ParsedStatement> {
         let mut context_end = last;
         let text = loop {
             let text = lines[start..=context_end].join("\n");
-            let open_end = parse_list(&text, indent)
-                .is_some_and(|list| !list.closed && is_trivia_only(&text[list.end..]));
+            let open_end = parse_list(&text, indent).is_some_and(|list| {
+                !list.flags.contains(ParsedListFlags::CLOSED) && is_trivia_only(&text[list.end..])
+            });
             if !open_end || context_end + 1 >= lines.len() {
                 break text;
             }
@@ -306,7 +307,7 @@ fn rewrite_parsed(parsed: &ParsedStatement, names: &[&str]) -> Option<ListRewrit
         if !removed.contains(&spec.name) {
             removed.push(spec.name.clone());
         }
-        if !parsed.list.has_source {
+        if !parsed.list.flags.contains(ParsedListFlags::HAS_SOURCE) {
             removed_locals.push(spec.local.clone());
         }
     }
@@ -327,7 +328,7 @@ fn rewrite_parsed(parsed: &ParsedStatement, names: &[&str]) -> Option<ListRewrit
             removed_locals,
             rewrite,
             module_load: load.and_then(|_| parsed.list.source_name.clone()),
-            has_attributes: parsed.list.has_attributes,
+            has_attributes: parsed.list.flags.contains(ParsedListFlags::HAS_ATTRIBUTES),
             without_module_load: trivia_after.then_some(ListRewrite::DeleteStatement),
         });
     }
@@ -341,7 +342,7 @@ fn rewrite_parsed(parsed: &ParsedStatement, names: &[&str]) -> Option<ListRewrit
     }
     new_text.push_str(&text[cursor..]);
     let kept_lines: Vec<String> = new_text.split('\n').map(str::to_owned).collect();
-    let loses_runtime_load = !parsed.list.type_only
+    let loses_runtime_load = !parsed.list.flags.contains(ParsedListFlags::TYPE_ONLY)
         && specifiers.iter().any(|spec| !spec.type_only)
         && specifiers
             .iter()
@@ -358,7 +359,7 @@ fn rewrite_parsed(parsed: &ParsedStatement, names: &[&str]) -> Option<ListRewrit
             removed_locals,
             rewrite: ListRewrite::Replace(with_import),
             module_load: parsed.list.source_name.clone(),
-            has_attributes: parsed.list.has_attributes,
+            has_attributes: parsed.list.flags.contains(ParsedListFlags::HAS_ATTRIBUTES),
             without_module_load: Some(ListRewrite::Replace(kept_lines)),
         });
     }
@@ -367,7 +368,7 @@ fn rewrite_parsed(parsed: &ParsedStatement, names: &[&str]) -> Option<ListRewrit
         removed_locals,
         rewrite: ListRewrite::Replace(kept_lines),
         module_load: None,
-        has_attributes: parsed.list.has_attributes,
+        has_attributes: parsed.list.flags.contains(ParsedListFlags::HAS_ATTRIBUTES),
         without_module_load: None,
     })
 }
@@ -379,15 +380,21 @@ fn rewrite_parsed(parsed: &ParsedStatement, names: &[&str]) -> Option<ListRewrit
 fn module_load(parsed: &ParsedStatement) -> Option<String> {
     let list = &parsed.list;
     let (start, end) = list.source?;
-    if list.type_only || list.specifiers.iter().all(|spec| spec.type_only) {
+    if list.flags.contains(ParsedListFlags::TYPE_ONLY)
+        || list.specifiers.iter().all(|spec| spec.type_only)
+    {
         return None;
     }
     let text = parsed.text.as_str();
     let indent = &text[..indent_len(text)];
-    let semicolon = if list.closed { ";" } else { "" };
+    let semicolon = if list.flags.contains(ParsedListFlags::CLOSED) {
+        ";"
+    } else {
+        ""
+    };
     let rest = &text[list.end..];
     let code_follows = !is_trivia_only(rest);
-    (!rest.contains('\n') && (list.closed || !code_follows))
+    (!rest.contains('\n') && (list.flags.contains(ParsedListFlags::CLOSED) || !code_follows))
         .then(|| format!("{indent}import {}{semicolon}{rest}", &text[start..end]))
 }
 
@@ -553,21 +560,28 @@ struct Specifier {
     type_only: bool,
 }
 
+fallow_types::flag_set! {
+    /// Flags for [`ParsedList`].
+    struct ParsedListFlags {
+        /// True when the statement ends with `;`, so no later text can still
+        /// belong to it. Without `;`, a `from` or `with` clause on a later line
+        /// is still part of the statement.
+        CLOSED,
+        /// True when the statement has a `from` clause.
+        HAS_SOURCE,
+        /// True for `export type { ... }`, which loads no module.
+        TYPE_ONLY,
+        /// True when the statement has `with { ... }` or `assert { ... }`
+        /// import attributes.
+        HAS_ATTRIBUTES,
+    }
+}
+
 struct ParsedList {
     specifiers: Vec<Specifier>,
     /// Byte offset just past the statement (after `;` when present).
     end: usize,
-    /// True when the statement ends with `;`, so no later text can still
-    /// belong to it. Without `;`, a `from` or `with` clause on a later line
-    /// is still part of the statement.
-    closed: bool,
-    /// True when the statement has a `from` clause.
-    has_source: bool,
-    /// True for `export type { ... }`, which loads no module.
-    type_only: bool,
-    /// True when the statement has `with { ... }` or `assert { ... }`
-    /// import attributes.
-    has_attributes: bool,
+    flags: ParsedListFlags,
     /// Byte range of the module specifier and its import attributes, such
     /// as `'./data.json' with { type: 'json' }`.
     source: Option<(usize, usize)>,
@@ -635,10 +649,12 @@ fn parse_list(text: &str, start: usize) -> Option<ParsedList> {
     Some(ParsedList {
         specifiers,
         end: c.pos,
-        closed,
-        has_source,
-        type_only,
-        has_attributes,
+        flags: fallow_types::flag_set!(ParsedListFlags {
+            CLOSED: closed,
+            HAS_SOURCE: has_source,
+            TYPE_ONLY: type_only,
+            HAS_ATTRIBUTES: has_attributes,
+        }),
         source,
         source_name,
     })

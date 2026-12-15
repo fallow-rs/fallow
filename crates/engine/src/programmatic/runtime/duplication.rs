@@ -224,7 +224,10 @@ pub(super) fn run_duplication_with_session(
     let global_files = changed_files.or(resolved_changed_files.as_ref());
     let change_scope =
         resolved.change_scope(global_files, session.config(), session.workspaces())?;
-    let cache_dir = (!resolved.no_cache).then_some(session.config().cache_dir.as_path());
+    let cache_dir = (!resolved
+        .flags
+        .contains(crate::programmatic::ProgrammaticAnalysisContextFlags::NO_CACHE))
+    .then_some(session.config().cache_dir.as_path());
     if global_files.is_some() {
         resolved
             .measure_changed_since_scope(session.files().iter().map(|file| file.path.as_path()));
@@ -401,13 +404,7 @@ fn apply_run_dupes_baseline(
         &content,
         session.root(),
         scope_reasons,
-        &crate::baseline::BaselineSettings::dupes(
-            config,
-            session
-                .config()
-                .runtime
-                .contains(fallow_config::ResolvedConfigFlags::PRODUCTION),
-        ),
+        &crate::baseline::BaselineSettings::dupes(config, session.config().production()),
     )
     .map_err(|position| {
         fallow_output::ProgrammaticError::new(

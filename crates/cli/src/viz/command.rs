@@ -1,6 +1,7 @@
 //! Analyze the project once and write the rendered document through the CLI guard.
 
 use fallow_config::ResolvedConfigFlags;
+use fallow_engine::health::HealthExecutionFlags;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Instant;
@@ -312,59 +313,49 @@ fn viz_health_options<'a>(
         root: opts.root,
         config_path: opts.config_path,
         output: OutputFormat::Human,
-        no_cache: opts.no_cache,
+        flags: HealthExecutionFlags::empty()
+            .with_value(HealthExecutionFlags::NO_CACHE, opts.no_cache)
+            .with(HealthExecutionFlags::QUIET)
+            .with_value(HealthExecutionFlags::PRODUCTION, production)
+            .with_value(
+                HealthExecutionFlags::ALLOW_REMOTE_EXTENDS,
+                opts.allow_remote_extends,
+            )
+            .with(HealthExecutionFlags::COMPLEXITY)
+            .with(HealthExecutionFlags::FILE_SCORES)
+            .with(HealthExecutionFlags::COVERAGE_GAPS)
+            .with(HealthExecutionFlags::CSS)
+            .with(HealthExecutionFlags::FORCE_FULL)
+            .with(HealthExecutionFlags::SCORE)
+            .with(HealthExecutionFlags::PERFORMANCE),
         threads: opts.threads,
-        quiet: true,
-        complexity_breakdown: false,
         thresholds: HealthThresholdOverrides::default(),
         top: None,
         sort: HealthSort::Severity,
-        production,
         production_override: None,
-        allow_remote_extends: opts.allow_remote_extends,
         changed_since: None,
         changed_files: None,
         diff_index: None,
-        use_shared_diff_index: false,
         workspace: None,
         changed_workspaces: None,
         baseline: None,
         save_baseline: None,
         baseline_mode: HealthBaselineMode::default(),
-        baseline_mode_explicit: false,
-        complexity: true,
-        file_scores: true,
-        coverage_gaps: true,
-        shallow_directories: false,
-        config_activates_coverage_gaps: false,
         // Churn and ownership require a full git-history walk. Keep Viz on the
         // retained single-session artifacts and report those capabilities as
         // unavailable unless a future Viz input supplies them explicitly.
-        hotspots: false,
-        ownership: false,
         ownership_emails: None,
-        targets: false,
-        css: true,
-        css_deep: false,
-        force_full: true,
-        score_only_output: false,
-        enforce_coverage_gap_gate: false,
         effort: None,
-        score: true,
         gates: HealthGateOptions::default(),
         since: None,
         min_commits: None,
-        explain: false,
-        summary: false,
         save_snapshot: None,
-        trend: false,
         coverage_inputs: HealthCoverageInputs {
             coverage,
             coverage_root,
             coverage_relocated: false,
             crap_coverage: None,
         },
-        performance: true,
         runtime_coverage: None,
         churn_file: None,
         analysis_identity: SemanticAnalysisIdentity::default(),

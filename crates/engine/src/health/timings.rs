@@ -27,7 +27,10 @@ pub(super) fn build_health_timings(
     start: &Instant,
     input: &HealthTimingInput,
 ) -> Option<HealthTimings> {
-    if !opts.performance {
+    if !opts
+        .flags
+        .contains(crate::health::HealthExecutionFlags::PERFORMANCE)
+    {
         return None;
     }
 

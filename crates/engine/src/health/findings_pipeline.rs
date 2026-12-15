@@ -1,6 +1,7 @@
 //! Health findings pipeline assembly.
 
-use fallow_config::ResolvedConfigFlags;
+use crate::health::HealthExecutionFlags;
+use crate::health::HealthGateFlags;
 use std::time::Instant;
 
 use fallow_config::{ResolvedConfig, Severity};
@@ -129,11 +130,7 @@ pub(super) fn prepare_health_findings(
     let mut threshold_overrides = threshold_state_tracker.into_rows();
     // Production mode drops test, story and dev files before analysis, so an
     // entry for such a file reads `no_match` on a project where it is in use.
-    threshold_overrides.judged = whole_project
-        && !input
-            .config
-            .runtime
-            .contains(ResolvedConfigFlags::PRODUCTION);
+    threshold_overrides.judged = whole_project && !input.config.production();
 
     Ok(HealthFindingsData {
         findings: collected.findings,
@@ -186,7 +183,12 @@ fn unmatched_crap_collector(input: HealthFindingsInput<'_>) -> UnmatchedCrapColl
         .crap_coverage
         .unwrap_or(input.config.health.crap_coverage)
         == fallow_config::CrapCoverage::Measured;
-    let report = measured_only || input.opts.gates.fail_on_unmatched_coverage;
+    let report = measured_only
+        || input
+            .opts
+            .gates
+            .flags
+            .contains(HealthGateFlags::FAIL_ON_UNMATCHED_COVERAGE);
     UnmatchedCrapCollector {
         measured_only,
         functions: report.then(Vec::new),
@@ -208,7 +210,10 @@ fn collect_health_findings(
         ws_roots: input.ws_roots,
         threshold_resolver,
         threshold_state_tracker,
-        complexity_breakdown: input.opts.complexity_breakdown,
+        complexity_breakdown: input
+            .opts
+            .flags
+            .contains(HealthExecutionFlags::COMPLEXITY_BREAKDOWN),
     };
     let (mut findings, files_analyzed, total_functions) =
         collect_findings_with_resolver(&mut collect_input);
@@ -269,7 +274,9 @@ fn apply_optional_crap_findings(
             ws_roots: ctx.ws_roots,
             per_function_crap: &score_out.per_function_crap,
             template_inherit_provenance: &score_out.template_inherit_provenance,
-            complexity_breakdown: opts.complexity_breakdown,
+            complexity_breakdown: opts
+                .flags
+                .contains(HealthExecutionFlags::COMPLEXITY_BREAKDOWN),
             threshold_resolver: ctx.threshold_resolver,
             threshold_state_tracker: ctx.threshold_state_tracker,
             unmatched,
@@ -431,13 +438,7 @@ fn baseline_scope_reasons(input: &HealthFindingsInput<'_>) -> fallow_output::Bas
         .insert_if(input.diff_index.is_some(), ScopeReason::Diff)
         .insert_if(input.changed_files.is_some(), ScopeReason::ChangedFiles)
         .insert_if(input.ws_roots.is_some(), ScopeReason::Workspace)
-        .insert_if(
-            input
-                .config
-                .runtime
-                .contains(ResolvedConfigFlags::PRODUCTION),
-            ScopeReason::Production,
-        )
+        .insert_if(input.config.production(), ScopeReason::Production)
 }
 
 struct HealthFindingFinalizeResult {
@@ -468,7 +469,11 @@ fn finalize_health_findings(
     annotate_outstanding_dimensions(threshold_state_tracker, findings);
     // The rules drop the findings whose kinds are all `off` before the counts,
     // the baseline and `--top`.
-    apply_complexity_rules(findings, config, opts.gates.fail_on_issues);
+    apply_complexity_rules(
+        findings,
+        config,
+        opts.gates.flags.contains(HealthGateFlags::FAIL_ON_ISSUES),
+    );
     if let Some(diff_index) = diff_index {
         filter_complexity_findings_by_diff(findings, diff_index, &config.root);
     }
@@ -557,7 +562,7 @@ fn baseline_settings(
     crate::baseline::BaselineSettings::health(
         &health,
         opts.thresholds,
-        config.runtime.contains(ResolvedConfigFlags::PRODUCTION),
+        config.production(),
         &opts.analysis_identity,
     )
 }
@@ -573,7 +578,7 @@ fn apply_health_baseline_and_top(
             load_path,
             findings,
             &config.root,
-            opts.quiet,
+            opts.flags.contains(HealthExecutionFlags::QUIET),
             &baseline_settings(opts, config),
             scope_reasons,
         )?;
@@ -604,7 +609,7 @@ pub(super) fn save_health_baseline_if_requested(
             targets,
             config_root: &config.root,
             cache_dir: &config.cache_dir,
-            quiet: opts.quiet,
+            quiet: opts.flags.contains(HealthExecutionFlags::QUIET),
             settings: baseline_settings(opts, config),
         })?;
     }

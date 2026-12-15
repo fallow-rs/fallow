@@ -1,3 +1,4 @@
+use fallow_engine::programmatic::ArchitectureFlags;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
@@ -118,7 +119,11 @@ pub(super) fn architecture_options_from_params(
         .filter(|value| filled(Some(value)))
         .map(str::to_string);
     ArchitectureOptions {
-        shared_state: false,
+        flags: fallow_types::flag_set!(ArchitectureFlags {
+            CYCLES: params.cycles == Some(true),
+            BOUNDARIES: params.boundaries == Some(true),
+            POLICY: params.policy == Some(true),
+        }),
         analysis: AnalysisOptions {
             changed_since,
             workspace: workspace_patterns_from_param(params.workspace.as_deref()),
@@ -134,14 +139,12 @@ pub(super) fn architecture_options_from_params(
             .filter(|path| !path.is_empty())
             .map(PathBuf::from)
             .collect(),
-        cycles: params.cycles == Some(true),
-        boundaries: params.boundaries == Some(true),
-        policy: params.policy == Some(true),
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use fallow_engine::programmatic::ArchitectureFlags;
     use rmcp::model::ContentBlock;
 
     use super::*;
@@ -271,7 +274,11 @@ mod tests {
             None,
             EnvSnapshot::capture(),
         );
-        assert!(options.boundaries && !options.cycles && !options.policy);
+        assert!(
+            options.flags.contains(ArchitectureFlags::BOUNDARIES)
+                && !options.flags.contains(ArchitectureFlags::CYCLES)
+                && !options.flags.contains(ArchitectureFlags::POLICY)
+        );
         assert!(options.analysis.explain);
     }
 

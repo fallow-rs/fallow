@@ -1,4 +1,5 @@
 use fallow_engine::programmatic::{DeadCodeRetention, SessionDeadCode, run_dead_code};
+use fallow_engine::resolved_run::SessionAdjustmentsFlags;
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, ExitCode};
 use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
@@ -374,7 +375,8 @@ fn collect_semantic_evidence(
     let session =
         dead_code.open_session_adjusted(fallow_engine::resolved_run::SessionAdjustments {
             type_aware: Some(values.into_section(&config.type_aware)),
-            apply_type_aware_defaults: true,
+            flags: SessionAdjustmentsFlags::empty()
+                .with(SessionAdjustmentsFlags::APPLY_TYPE_AWARE_DEFAULTS),
             ..Default::default()
         });
     let config = session.config();

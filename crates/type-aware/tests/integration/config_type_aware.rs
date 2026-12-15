@@ -11,6 +11,8 @@
     reason = "tests use expect to keep fixture setup concise"
 )]
 
+use fallow_engine::programmatic::CombinedFlags;
+use fallow_engine::programmatic::ComplexityFlags;
 use std::path::{Path, PathBuf};
 
 use fallow_engine::programmatic::run::TYPE_AWARE_CONFIG_UNSUPPORTED;
@@ -125,8 +127,9 @@ fn combined_refuses_when_dead_code_or_health_runs() {
     let combined = |dead_code: bool, health: bool| {
         run_combined(&CombinedOptions {
             analysis: analysis(&root),
-            dead_code,
-            health,
+            flags: CombinedFlags::ALL_DOMAINS
+                .with_value(CombinedFlags::DEAD_CODE, dead_code)
+                .with_value(CombinedFlags::HEALTH, health),
             ..CombinedOptions::default()
         })
         .map(drop)
@@ -162,7 +165,7 @@ fn health_with_a_section_ignores_the_config_key() {
     let root = project(dir.path(), r#"{"typeAware":{"enabled":true}}"#);
     run_health(&ComplexityOptions {
         analysis: analysis(&root),
-        complexity: true,
+        flags: ComplexityFlags::COMPLEXITY,
         ..ComplexityOptions::default()
     })
     .expect("a health section runs without type coupling");
@@ -403,8 +406,9 @@ fn type_aware_refusal_comes_before_a_config_validation_error() {
     for (dead_code, health) in [(true, true), (false, true), (true, false)] {
         let combined = run_combined(&CombinedOptions {
             analysis: analysis(&root),
-            dead_code,
-            health,
+            flags: CombinedFlags::ALL_DOMAINS
+                .with_value(CombinedFlags::DEAD_CODE, dead_code)
+                .with_value(CombinedFlags::HEALTH, health),
             ..CombinedOptions::default()
         });
         assert_refused(combined.map(drop), "typeAware.enabled");

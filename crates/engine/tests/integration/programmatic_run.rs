@@ -6,6 +6,8 @@
     reason = "tests use expect to keep fixture setup concise"
 )]
 
+use fallow_engine::programmatic::CombinedFlags;
+use fallow_engine::programmatic::ComplexityFlags;
 use std::path::{Path, PathBuf};
 
 use fallow_engine::programmatic::AnalysisOptions;
@@ -78,7 +80,7 @@ fn programmatic_call_loads_the_config_once() {
     run_combined(&CombinedOptions {
         analysis: analysis(&root),
         health_options: ComplexityOptions {
-            complexity: true,
+            flags: ComplexityFlags::COMPLEXITY,
             ..ComplexityOptions::default()
         },
         ..CombinedOptions::default()
@@ -97,7 +99,7 @@ fn a_health_call_loads_the_config_once() {
         let before = config_loads(&root);
         run_health(&ComplexityOptions {
             analysis: analysis(&root),
-            complexity,
+            flags: ComplexityFlags::empty().with_value(ComplexityFlags::COMPLEXITY, complexity),
             ..ComplexityOptions::default()
         })
         .expect("health runs");
@@ -111,7 +113,7 @@ fn a_combined_call_lists_each_skipped_analysis_with_its_reason() {
     let root = project(dir.path(), r#"{"duplicates": {"enabled": false}}"#);
     let output = run_combined(&CombinedOptions {
         analysis: analysis(&root),
-        health: false,
+        flags: CombinedFlags::ALL_DOMAINS.without(CombinedFlags::HEALTH),
         ..CombinedOptions::default()
     })
     .expect("combined runs");

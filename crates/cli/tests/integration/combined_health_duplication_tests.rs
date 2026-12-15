@@ -7,6 +7,7 @@
 //! The bare `fallow` command and `fallow_engine::programmatic::run_combined` compute health
 //! from the same duplication data. Health must be identical on both paths.
 
+use fallow_engine::programmatic::ComplexityFlags;
 use std::fmt::Write as _;
 use std::fs;
 use std::path::Path;
@@ -97,11 +98,13 @@ fn combined_health(root: &Path, score: bool) -> serde_json::Value {
                 ..fallow_engine::programmatic::AnalysisOptions::default()
             },
             health_options: fallow_engine::programmatic::ComplexityOptions {
-                complexity: true,
-                file_scores: true,
-                hotspots: true,
-                targets: true,
-                score,
+                flags: fallow_types::flag_set!(ComplexityFlags {
+                    COMPLEXITY: true,
+                    FILE_SCORES: true,
+                    HOTSPOTS: true,
+                    TARGETS: true,
+                    SCORE: score,
+                }),
                 ..fallow_engine::programmatic::ComplexityOptions::default()
             },
             ..fallow_engine::programmatic::CombinedOptions::default()

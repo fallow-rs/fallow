@@ -1,4 +1,5 @@
 //! Configuration for dead-code and architecture requests.
+use fallow_engine::resolved_run::SessionAdjustmentsFlags;
 use std::path::{Path, PathBuf};
 
 use fallow_engine::resolved_run::{ResolvedRun, SessionAdjustments, TypeAwareSettings};
@@ -36,11 +37,21 @@ pub(super) fn prepare_check_config(
     Ok(SessionAdjustments {
         rules: Some(rules),
         type_aware: Some(values.into_section(&config.type_aware)),
-        apply_type_aware_defaults: !request.issue_filters_active,
-        shared_state: opts.filters.selected.contains(Selector::SharedState),
+        flags: SessionAdjustmentsFlags::empty()
+            .with_value(
+                SessionAdjustmentsFlags::APPLY_TYPE_AWARE_DEFAULTS,
+                !request.issue_filters_active,
+            )
+            .with_value(
+                SessionAdjustmentsFlags::SHARED_STATE,
+                opts.filters.selected.contains(Selector::SharedState),
+            )
+            .with_value(SessionAdjustmentsFlags::SHOW_CASCADE, opts.show_cascade)
+            .with_value(
+                SessionAdjustmentsFlags::FAIL_ON_PARSE_ERROR,
+                opts.fail_on_parse_error,
+            ),
         analysis_snapshot: Some(opts.analysis_snapshot),
-        show_cascade: opts.show_cascade,
-        fail_on_parse_error: opts.fail_on_parse_error,
         ..Default::default()
     })
 }

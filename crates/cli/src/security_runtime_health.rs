@@ -4,6 +4,7 @@
 //! dead-code analysis of the security run, and returns the runtime coverage
 //! report that ranks the security candidates.
 
+use fallow_engine::health::HealthExecutionFlags;
 use std::path::Path;
 use std::process::ExitCode;
 
@@ -74,54 +75,41 @@ fn security_runtime_health_options<'a>(
         root: opts.root,
         config_path: opts.run.config_file().value(),
         output: opts.output,
-        no_cache: opts.no_cache,
+        flags: HealthExecutionFlags::empty()
+            .with_value(HealthExecutionFlags::NO_CACHE, opts.no_cache)
+            .with_value(HealthExecutionFlags::QUIET, opts.quiet)
+            .with_value(HealthExecutionFlags::PRODUCTION, production)
+            .with_value(
+                HealthExecutionFlags::ALLOW_REMOTE_EXTENDS,
+                opts.allow_remote_extends,
+            )
+            .with_value(
+                HealthExecutionFlags::USE_SHARED_DIFF_INDEX,
+                opts.use_shared_diff_index,
+            ),
         threads: opts.threads,
-        quiet: opts.quiet,
         thresholds: fallow_engine::health::HealthThresholdOverrides::default(),
         top: None,
         sort: fallow_engine::health::HealthSort::Cyclomatic,
-        production,
         production_override: Some(production),
-        allow_remote_extends: opts.allow_remote_extends,
         changed_since: opts.changed_since,
         changed_files: None,
         diff_index: None,
-        use_shared_diff_index: opts.use_shared_diff_index,
         workspace: opts.workspace,
         changed_workspaces: opts.changed_workspaces,
         baseline: None,
         save_baseline: None,
         baseline_mode: fallow_engine::baseline::HealthBaselineMode::default(),
-        baseline_mode_explicit: false,
-        complexity: false,
-        file_scores: false,
-        coverage_gaps: false,
-        shallow_directories: false,
-        config_activates_coverage_gaps: false,
-        hotspots: false,
-        ownership: false,
         ownership_emails: None,
-        targets: false,
-        css: false,
-        css_deep: false,
-        force_full: false,
-        score_only_output: false,
-        enforce_coverage_gap_gate: false,
         effort: None,
-        score: false,
         gates: fallow_engine::health::HealthGateOptions::default(),
         since: None,
         min_commits: None,
-        explain: false,
-        summary: false,
         save_snapshot: None,
-        trend: false,
         coverage_inputs: fallow_engine::health::HealthCoverageInputs::default(),
-        performance: false,
         runtime_coverage: Some(runtime_coverage),
         churn_file: None,
         analysis_identity: fallow_types::semantic::SemanticAnalysisIdentity::default(),
-        complexity_breakdown: false,
         group_by: None,
         group_filter: None,
         trend_from: None,

@@ -5,6 +5,7 @@
 //! has a positive control, because a build without the note reports no entry
 //! on every input.
 
+use fallow_engine::programmatic::ArchitectureFlags;
 use std::path::Path;
 
 use serde_json::{Value, json};
@@ -730,7 +731,8 @@ fn the_cli_and_the_typed_route_report_the_same_entries() {
                             root: Some(root.to_path_buf()),
                             ..fallow_engine::programmatic::AnalysisOptions::default()
                         },
-                        cycles,
+                        flags: ArchitectureFlags::empty()
+                            .with_value(ArchitectureFlags::CYCLES, cycles),
                         ..fallow_engine::programmatic::ArchitectureOptions::default()
                     },
                 )

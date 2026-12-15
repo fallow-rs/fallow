@@ -6,6 +6,8 @@
 
 use crate::mutation::report::CompletionFactsFlags;
 use crate::mutation::scheduler::ScheduleConfigFlags;
+use fallow_engine::mutation::MutationPlanRequestFlags;
+use fallow_engine::resolved_run::SessionAdjustmentsFlags;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -277,7 +279,7 @@ fn load_session(
     Ok(
         dead_code.open_session_adjusted(crate::run::SessionAdjustments {
             // The plan excludes mutants in top-level side-effect sinks.
-            security_facts_requested: true,
+            flags: SessionAdjustmentsFlags::SECURITY_FACTS_REQUESTED,
             rules,
             ..Default::default()
         }),
@@ -397,19 +399,20 @@ pub(super) fn plan_with_wraps(
     let mut request = MutationPlanRequest {
         scope,
         operators,
-        allow_side_effects: options.allow_side_effects,
+        flags: fallow_types::flag_set!(MutationPlanRequestFlags {
+            ALLOW_SIDE_EFFECTS: options.allow_side_effects,
+            FUNCTION_SCOPE: options.function_scope || mutation_config.function_scope == Some(true),
+            RECORD_EXPORTS: variant == PlanVariant::Record,
+            OBSERVE: variant == PlanVariant::Observe,
+            PROBES: variant == PlanVariant::Run
+                && super::mutation_reach::enabled(options, configured)
+                && !super::mutation_reach::yields_to_test_run(options, &cache_dir, resolved.root(),),
+        }),
         max_mutants: options.max_mutants,
         mutants_per_line,
-        function_scope: options.function_scope || mutation_config.function_scope == Some(true),
-        skip_component_files: false,
         mutant_ids: (!options.mutant_ids.is_empty())
             .then(|| options.mutant_ids.iter().cloned().collect()),
-        record_exports: variant == PlanVariant::Record,
-        observe: variant == PlanVariant::Observe,
         dry_run_scope: options.dry_run_scope,
-        probes: variant == PlanVariant::Run
-            && super::mutation_reach::enabled(options, configured)
-            && !super::mutation_reach::yields_to_test_run(options, &cache_dir, resolved.root()),
         base_sources: Arc::new(BTreeMap::new()),
         authored: crate::mutation::authored::requests(&options.authored),
         runner_config: runner_config(options, &session, resolved.root(), Runner::Vitest)
@@ -433,7 +436,7 @@ pub(super) fn plan_with_wraps(
                 selected = Some(runner);
                 let context = (&session, (&resolved, cache_dir.as_path()));
                 let (probes, key) = super::mutation_reach::plan_probes(
-                    request.probes,
+                    request.flags.contains(MutationPlanRequestFlags::PROBES),
                     options,
                     runner,
                     context,
@@ -1207,11 +1210,12 @@ fn execute(
     let config = ScheduleConfig {
         init,
         runner: range.clone(),
-        flags: ScheduleConfigFlags::empty()
-            .with_value(ScheduleConfigFlags::KILL_MATRIX, options.kill_matrix)
-            .with_value(ScheduleConfigFlags::TARGET_FULL, options.kill_matrix_full)
-            .with_value(ScheduleConfigFlags::REPEAT_DRY_RUN, options.repeat_dry_run)
-            .with_value(ScheduleConfigFlags::IGNORE_STATIC, planned.ignore_static),
+        flags: fallow_types::flag_set!(ScheduleConfigFlags {
+            KILL_MATRIX: options.kill_matrix,
+            TARGET_FULL: options.kill_matrix_full,
+            REPEAT_DRY_RUN: options.repeat_dry_run,
+            IGNORE_STATIC: planned.ignore_static,
+        }),
         targets: options.kill_matrix_targets.clone(),
         concurrency: options
             .concurrency
@@ -1454,27 +1458,13 @@ pub fn run_with_typechecker(
         plan,
         results: &results,
         baseline_failures: &baseline,
-        flags: CompletionFactsFlags::empty()
-            .with_value(
-                CompletionFactsFlags::WORKTREE_CHANGED,
-                !changed_paths.is_empty(),
-            )
-            .with_value(
-                CompletionFactsFlags::WORKTREE_UNCHECKED,
-                check_error.is_some(),
-            )
-            .with_value(
-                CompletionFactsFlags::UNRETRIED,
-                outcome.is_some_and(|outcome| has_unretried(plan, outcome)),
-            )
-            .with_value(
-                CompletionFactsFlags::INTERRUPTED,
-                outcome.is_some_and(|outcome| outcome.interrupted),
-            )
-            .with_value(
-                CompletionFactsFlags::TYPECHECK_FAILED,
-                after.typecheck.issue.is_some(),
-            ),
+        flags: fallow_types::flag_set!(CompletionFactsFlags {
+            WORKTREE_CHANGED: !changed_paths.is_empty(),
+            WORKTREE_UNCHECKED: check_error.is_some(),
+            UNRETRIED: outcome.is_some_and(|outcome| has_unretried(plan, outcome)),
+            INTERRUPTED: outcome.is_some_and(|outcome| outcome.interrupted),
+            TYPECHECK_FAILED: after.typecheck.issue.is_some(),
+        }),
         unloaded_paths: outcome.map_or(&[], |outcome| outcome.unloaded_paths.as_slice()),
         undiscovered_test_files: outcome
             .map_or(&[], |outcome| outcome.undiscovered_test_files.as_slice()),

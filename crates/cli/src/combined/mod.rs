@@ -1,3 +1,4 @@
+use fallow_engine::health::HealthGateFlags;
 use fallow_engine::programmatic::{CheckDupesSchedule, CombinedPlan};
 use std::process::ExitCode;
 use std::time::Instant;
@@ -552,11 +553,12 @@ fn run_combined_health(
     {
         health_opts.analysis_identity = identity;
     }
-    let shared = if combined_plan(opts).share_health {
-        check_result.as_mut().and_then(|r| r.shared_parse.take())
-    } else {
-        None
-    };
+    let shared =
+        if combined_plan(opts).contains(fallow_engine::programmatic::CombinedPlan::SHARE_HEALTH) {
+            check_result.as_mut().and_then(|r| r.shared_parse.take())
+        } else {
+            None
+        };
     let mut result = if let Some(shared_data) = shared {
         let pre_computed_duplication = dupes_result
             .as_mut()
@@ -701,67 +703,86 @@ fn build_health_opts<'a>(opts: &'a CombinedOptions<'a>) -> HealthOptions<'a> {
         root: opts.root,
         config_path: opts.config_path,
         output: opts.output,
-        no_cache: opts.no_cache,
+        flags: fallow_engine::health::HealthExecutionFlags::empty()
+            .with_value(
+                fallow_engine::health::HealthExecutionFlags::NO_CACHE,
+                opts.no_cache,
+            )
+            .with_value(
+                fallow_engine::health::HealthExecutionFlags::QUIET,
+                opts.quiet,
+            )
+            .with_value(
+                fallow_engine::health::HealthExecutionFlags::PRODUCTION,
+                production_modes(opts).for_analysis(ProductionAnalysis::Health),
+            )
+            .with_value(
+                fallow_engine::health::HealthExecutionFlags::ALLOW_REMOTE_EXTENDS,
+                opts.allow_remote_extends,
+            )
+            .with(fallow_engine::health::HealthExecutionFlags::USE_SHARED_DIFF_INDEX)
+            .with_value(
+                fallow_engine::health::HealthExecutionFlags::BASELINE_MODE_EXPLICIT,
+                opts.health_baseline_mode_explicit,
+            )
+            .with(fallow_engine::health::HealthExecutionFlags::COMPLEXITY)
+            .with(fallow_engine::health::HealthExecutionFlags::FILE_SCORES)
+            .with(fallow_engine::health::HealthExecutionFlags::CONFIG_ACTIVATES_COVERAGE_GAPS)
+            .with(fallow_engine::health::HealthExecutionFlags::HOTSPOTS)
+            .with(fallow_engine::health::HealthExecutionFlags::TARGETS)
+            .with(fallow_engine::health::HealthExecutionFlags::ENFORCE_COVERAGE_GAP_GATE)
+            .with_value(
+                fallow_engine::health::HealthExecutionFlags::EXPLAIN,
+                opts.explain,
+            )
+            .with_value(
+                fallow_engine::health::HealthExecutionFlags::SUMMARY,
+                opts.summary,
+            )
+            .with_value(
+                fallow_engine::health::HealthExecutionFlags::PERFORMANCE,
+                opts.performance,
+            ),
         threads: opts.threads,
-        quiet: opts.quiet,
         thresholds: fallow_engine::health::HealthThresholdOverrides::default(),
         top: None,
         sort: fallow_engine::health::HealthSort::Cyclomatic,
-        production: production_modes(opts).for_analysis(ProductionAnalysis::Health),
         production_override: opts.production_health,
-        allow_remote_extends: opts.allow_remote_extends,
         changed_since: opts.changed_since,
         changed_files: None,
         diff_index: None,
-        use_shared_diff_index: true,
         workspace: opts.workspace,
         changed_workspaces: opts.changed_workspaces,
         baseline: opts.health_baseline,
         save_baseline: None,
         baseline_mode: opts.health_baseline_mode,
-        baseline_mode_explicit: opts.health_baseline_mode_explicit,
-        complexity: true,
-        file_scores: true,
-        coverage_gaps: false,
-        shallow_directories: false,
         // Bare `fallow` includes health, so an enabled `coverage-gaps` rule
         // reports and gates here exactly as it does on `fallow health`.
-        config_activates_coverage_gaps: true,
-        hotspots: true,
-        ownership: false,
         ownership_emails: None,
-        targets: true,
-        css: false,
-        css_deep: false,
-        force_full: false,
-        score_only_output: false,
-        enforce_coverage_gap_gate: true,
         effort: None,
-        score: false,
         // The flag reaches the health config here; the combined run applies
         // the parse-error gate itself, so the health print never does.
         gates: fallow_engine::health::HealthGateOptions {
-            fail_on_parse_error: opts.fail_on_parse_error,
-            fail_on_issues: opts.fail_on_issues,
+            flags: HealthGateFlags::empty()
+                .with_value(
+                    HealthGateFlags::FAIL_ON_PARSE_ERROR,
+                    opts.fail_on_parse_error,
+                )
+                .with_value(HealthGateFlags::FAIL_ON_ISSUES, opts.fail_on_issues),
             ..fallow_engine::health::HealthGateOptions::default()
         },
         since: None,
         min_commits: None,
-        explain: opts.explain,
-        summary: opts.summary,
         save_snapshot: None,
-        trend: false,
         coverage_inputs: fallow_engine::health::HealthCoverageInputs {
             coverage: opts.coverage,
             coverage_root: opts.coverage_root,
             coverage_relocated: false,
             crap_coverage: None,
         },
-        performance: opts.performance,
         runtime_coverage: None,
         churn_file: None,
         analysis_identity: fallow_types::semantic::SemanticAnalysisIdentity::default(),
-        complexity_breakdown: false,
         group_by: opts.group_by.map(Into::into),
         group_filter: None,
         trend_from: None,

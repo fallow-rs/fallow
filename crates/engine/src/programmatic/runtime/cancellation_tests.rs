@@ -1,5 +1,6 @@
 //! Cooperative cancellation of the programmatic analysis path.
 
+use crate::programmatic::CombinedFlags;
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -75,9 +76,10 @@ fn a_cancelled_combined_run_fails_instead_of_reporting_empty_sections() {
     let token = Arc::new(AtomicBool::new(true));
     let error = run_combined(&CombinedOptions {
         analysis: uncached_analysis(project.path(), Some(token)),
-        dead_code: true,
-        duplication: true,
-        health: true,
+        flags: CombinedFlags::ALL_DOMAINS
+            .with(CombinedFlags::DEAD_CODE)
+            .with(CombinedFlags::DUPLICATION)
+            .with(CombinedFlags::HEALTH),
         ..CombinedOptions::default()
     })
     .expect_err("a cancelled combined analysis must not return sections");

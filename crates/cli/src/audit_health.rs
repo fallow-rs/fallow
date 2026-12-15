@@ -1,5 +1,7 @@
 //! The health pass of each audit side.
 
+use fallow_engine::health::HealthExecutionFlags;
+use fallow_engine::health::HealthGateFlags;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -79,8 +81,15 @@ pub(super) fn run_audit_health_with_delta(
         runtime_coverage,
         coverage_relocated,
     );
-    health_opts.production = *runnable.production().value();
-    health_opts.production_override = Some(health_opts.production);
+    health_opts.flags = health_opts.flags.with_value(
+        fallow_engine::health::HealthExecutionFlags::PRODUCTION,
+        *runnable.production().value(),
+    );
+    health_opts.production_override = Some(
+        health_opts
+            .flags
+            .contains(fallow_engine::health::HealthExecutionFlags::PRODUCTION),
+    );
     let health_run = if let Some(shared) = shared_parse {
         crate::health::execute_health_with_shared_parse_and_delta_in(
             &health_opts,
@@ -123,9 +132,20 @@ fn build_audit_health_options<'a>(
         root: opts.root,
         config_path: opts.config_path,
         output: opts.output,
-        no_cache: opts.no_cache,
+        flags: HealthExecutionFlags::empty()
+            .with_value(HealthExecutionFlags::NO_CACHE, opts.no_cache)
+            .with_value(HealthExecutionFlags::QUIET, opts.quiet)
+            .with_value(
+                HealthExecutionFlags::ALLOW_REMOTE_EXTENDS,
+                opts.allow_remote_extends,
+            )
+            .with(HealthExecutionFlags::USE_SHARED_DIFF_INDEX)
+            .with(HealthExecutionFlags::COMPLEXITY)
+            .with_value(HealthExecutionFlags::CSS, opts.css)
+            .with_value(HealthExecutionFlags::CSS_DEEP, opts.css_deep)
+            .with_value(HealthExecutionFlags::EXPLAIN, opts.explain)
+            .with_value(HealthExecutionFlags::PERFORMANCE, opts.performance),
         threads: opts.threads,
-        quiet: opts.quiet,
         thresholds: fallow_engine::health::HealthThresholdOverrides {
             max_cyclomatic: None,
             max_cognitive: None,
@@ -134,50 +154,32 @@ fn build_audit_health_options<'a>(
         },
         top: None,
         sort: fallow_engine::health::HealthSort::Cyclomatic,
-        production: false,
         production_override: None,
-        allow_remote_extends: opts.allow_remote_extends,
         changed_since,
         changed_files,
         diff_index: None,
-        use_shared_diff_index: true,
         workspace: opts.workspace,
         changed_workspaces: opts.changed_workspaces,
         baseline: opts.health_baseline,
         save_baseline: None,
         baseline_mode: opts.health_baseline_mode,
-        baseline_mode_explicit: false,
-        complexity: true,
-        file_scores: false,
-        coverage_gaps: false,
-        shallow_directories: false,
-        config_activates_coverage_gaps: false,
-        hotspots: false,
-        ownership: false,
         ownership_emails: None,
-        targets: false,
         // Styling analytics are in `fallow audit` next to dead code and complexity.
         // They read the changed files only, need the styling dependencies, and
         // never change the verdict.
-        css: opts.css,
-        css_deep: opts.css_deep,
-        force_full: false,
-        score_only_output: false,
-        enforce_coverage_gap_gate: false,
         effort: None,
-        score: false,
         // The flag reaches the health config here; the audit applies the
         // parse-error gate itself, so the health print never does.
         gates: fallow_engine::health::HealthGateOptions {
-            fail_on_parse_error: opts.fail_on_parse_error,
+            flags: HealthGateFlags::empty().with_value(
+                HealthGateFlags::FAIL_ON_PARSE_ERROR,
+                opts.fail_on_parse_error,
+            ),
             ..fallow_engine::health::HealthGateOptions::default()
         },
         since: None,
         min_commits: None,
-        explain: opts.explain,
-        summary: false,
         save_snapshot: None,
-        trend: false,
         coverage_inputs: fallow_engine::health::HealthCoverageInputs {
             coverage: opts.coverage,
             coverage_root: opts.coverage_root,
@@ -187,11 +189,9 @@ fn build_audit_health_options<'a>(
             // head findings as introduced.
             crap_coverage: Some(fallow_config::CrapCoverage::Estimate),
         },
-        performance: opts.performance,
         runtime_coverage,
         churn_file: None,
         analysis_identity: fallow_types::semantic::SemanticAnalysisIdentity::default(),
-        complexity_breakdown: false,
         group_by: opts.group_by.map(Into::into),
         group_filter: None,
         trend_from: None,

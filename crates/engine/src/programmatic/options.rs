@@ -1,4 +1,5 @@
 use super::{HealthSectionOptions, derive_health_sections};
+use crate::health::HealthSectionFlags;
 use std::path::{Path, PathBuf};
 
 use crate::programmatic::AnalysisOptions;
@@ -49,6 +50,21 @@ pub struct DeadCodeOptions {
     pub finding_ids: Vec<String>,
 }
 
+fallow_types::flag_set! {
+    /// Flags for [`ArchitectureOptions`].
+    pub struct ArchitectureFlags {
+        /// Include the optional advisory shared-state inventory.
+        SHARED_STATE,
+        /// Import cycles: circular dependencies, re-export cycles and workspace
+        /// package cycles.
+        CYCLES,
+        /// Boundary violations, boundary coverage and forbidden calls.
+        BOUNDARIES,
+        /// Rule-pack policy violations.
+        POLICY,
+    }
+}
+
 /// Options for the analysis of `fallow architecture`: import cycles, boundary
 /// violations and rule-pack policy violations.
 ///
@@ -56,33 +72,32 @@ pub struct DeadCodeOptions {
 /// kind, as `--cycles`, `--boundaries` and `--policy` do on the CLI.
 #[derive(Debug, Clone, Default)]
 pub struct ArchitectureOptions {
-    /// Include the optional advisory shared-state inventory.
-    pub shared_state: bool,
+    /// Flags for this request.
+    pub flags: ArchitectureFlags,
     /// Shared analysis options.
     pub analysis: AnalysisOptions,
     /// Restrict findings to these files when non-empty.
     pub files: Vec<PathBuf>,
-    /// Import cycles: circular dependencies, re-export cycles and workspace
-    /// package cycles.
-    pub cycles: bool,
-    /// Boundary violations, boundary coverage and forbidden calls.
-    pub boundaries: bool,
-    /// Rule-pack policy violations.
-    pub policy: bool,
 }
 
 impl ArchitectureOptions {
     /// The dead-code issue-type filters that the selectors stand for.
     #[must_use]
     pub fn dead_code_filters(&self) -> SelectorSet {
-        let all = !(self.cycles || self.boundaries || self.policy || self.shared_state);
+        let all = !(self.flags.contains(ArchitectureFlags::CYCLES)
+            || self.flags.contains(ArchitectureFlags::BOUNDARIES)
+            || self.flags.contains(ArchitectureFlags::POLICY)
+            || self.flags.contains(ArchitectureFlags::SHARED_STATE));
         let mut selected = SelectorSet::empty();
-        selected.insert_if(Selector::SharedState, self.shared_state);
+        selected.insert_if(
+            Selector::SharedState,
+            self.flags.contains(ArchitectureFlags::SHARED_STATE),
+        );
         for &selector in Selector::ALL {
             let enabled = match selector.architecture_flag() {
-                Some("--cycles") => self.cycles,
-                Some("--boundaries") => self.boundaries,
-                Some("--policy") => self.policy,
+                Some("--cycles") => self.flags.contains(ArchitectureFlags::CYCLES),
+                Some("--boundaries") => self.flags.contains(ArchitectureFlags::BOUNDARIES),
+                Some("--policy") => self.flags.contains(ArchitectureFlags::POLICY),
                 _ => continue,
             };
             selected.insert_if(selector, enabled || all);
@@ -94,9 +109,9 @@ impl ArchitectureOptions {
     /// selector asks for no specific check, so the list is empty.
     pub(crate) fn requested_flags(&self) -> Vec<&'static str> {
         crate::requested_rule_off::architecture_requested_flags(
-            self.cycles,
-            self.boundaries,
-            self.policy,
+            self.flags.contains(ArchitectureFlags::CYCLES),
+            self.flags.contains(ArchitectureFlags::BOUNDARIES),
+            self.flags.contains(ArchitectureFlags::POLICY),
         )
     }
 
@@ -176,6 +191,22 @@ pub struct AuditOptions {
     pub min_invocations_hot: u64,
 }
 
+fallow_types::flag_set! {
+    /// Flags for [`CombinedOptions`].
+    pub struct CombinedFlags {
+        /// Run the dead-code domain.
+        DEAD_CODE,
+        /// Run the duplication domain.
+        DUPLICATION,
+        /// Run the health domain.
+        HEALTH,
+        /// Also report unused exports declared in entry-point files.
+        INCLUDE_ENTRY_EXPORTS,
+        /// Keep the export and member findings of unused files (`--show-cascade`).
+        SHOW_CASCADE,
+    }
+}
+
 /// Options for bare combined analysis through the programmatic API.
 #[derive(Debug, Clone)]
 pub struct CombinedOptions {
@@ -190,20 +221,17 @@ pub struct CombinedOptions {
     /// Production override of the duplication domain, as
     /// `production_dead_code`.
     pub production_dupes: Option<bool>,
-    /// Run the dead-code domain.
-    pub dead_code: bool,
-    /// Run the duplication domain.
-    pub duplication: bool,
-    /// Run the health domain.
-    pub health: bool,
-    /// Also report unused exports declared in entry-point files.
-    pub include_entry_exports: bool,
-    /// Keep the export and member findings of unused files (`--show-cascade`).
-    pub show_cascade: bool,
+    /// Flags for this request.
+    pub flags: CombinedFlags,
     /// Options for the duplication domain.
     pub duplication_options: DuplicationOptions,
     /// Options for the health domain.
     pub health_options: ComplexityOptions,
+}
+
+impl CombinedFlags {
+    /// Run all three analysis domains with the default report settings.
+    pub const ALL_DOMAINS: Self = Self::DEAD_CODE.with(Self::DUPLICATION).with(Self::HEALTH);
 }
 
 impl Default for CombinedOptions {
@@ -213,11 +241,7 @@ impl Default for CombinedOptions {
             production_dead_code: None,
             production_health: None,
             production_dupes: None,
-            dead_code: true,
-            duplication: true,
-            health: true,
-            include_entry_exports: false,
-            show_cascade: false,
+            flags: CombinedFlags::ALL_DOMAINS,
             duplication_options: DuplicationOptions::default(),
             health_options: ComplexityOptions::default(),
         }
@@ -458,6 +482,42 @@ pub enum TargetEffort {
     High,
 }
 
+fallow_types::flag_set! {
+    /// Flags for [`ComplexityOptions`].
+    pub struct ComplexityFlags {
+        /// Include the per-metric complexity breakdown with each finding.
+        COMPLEXITY_BREAKDOWN,
+        /// Request the complexity findings section.
+        COMPLEXITY,
+        /// Request the per-file score section.
+        FILE_SCORES,
+        /// Request the coverage-gap section.
+        COVERAGE_GAPS,
+        /// Let an enabled `coverage-gaps` rule of the config report coverage
+        /// gaps, also when the options request other sections. Without a
+        /// requested section the rule always does so. The combined run sets it,
+        /// as bare `fallow` does.
+        CONFIG_ACTIVATES_COVERAGE_GAPS,
+        /// Request the churn hotspot section.
+        HOTSPOTS,
+        /// Include ownership data with hotspots; implies the hotspot section.
+        OWNERSHIP,
+        /// Request the refactoring targets section.
+        TARGETS,
+        /// Include CSS / styling health.
+        CSS,
+        /// Enable deep cross-file CSS analysis.
+        CSS_DEEP,
+        /// Request the overall health score.
+        SCORE,
+        /// The coverage map was recorded against a different checkout of this
+        /// project, so function line numbers may have drifted arbitrarily.
+        /// Set internally by the audit base-worktree pass; leave `false` for
+        /// same-checkout coverage.
+        COVERAGE_RELOCATED,
+    }
+}
+
 /// Options for complexity / health analysis.
 #[derive(Debug, Clone, Default)]
 pub struct ComplexityOptions {
@@ -476,36 +536,13 @@ pub struct ComplexityOptions {
     pub top: Option<usize>,
     /// Sort order for complexity findings.
     pub sort: ComplexitySort,
-    /// Include the per-metric complexity breakdown with each finding.
-    pub complexity_breakdown: bool,
-    /// Request the complexity findings section.
-    pub complexity: bool,
-    /// Request the per-file score section.
-    pub file_scores: bool,
-    /// Request the coverage-gap section.
-    pub coverage_gaps: bool,
-    /// Let an enabled `coverage-gaps` rule of the config report coverage
-    /// gaps, also when the options request other sections. Without a
-    /// requested section the rule always does so. The combined run sets it,
-    /// as bare `fallow` does.
-    pub config_activates_coverage_gaps: bool,
-    /// Request the churn hotspot section.
-    pub hotspots: bool,
-    /// Include ownership data with hotspots; implies the hotspot section.
-    pub ownership: bool,
+    /// Flags for this request.
+    pub flags: ComplexityFlags,
     /// Email privacy mode for ownership output; implies ownership when set.
     pub ownership_emails: Option<OwnershipEmailMode>,
-    /// Request the refactoring targets section.
-    pub targets: bool,
-    /// Include CSS / styling health.
-    pub css: bool,
-    /// Enable deep cross-file CSS analysis.
-    pub css_deep: bool,
     /// Filter refactoring targets by estimated effort; implies the targets
     /// section when set.
     pub effort: Option<TargetEffort>,
-    /// Request the overall health score.
-    pub score: bool,
     /// Git time window (for example `30d`) for churn-based sections.
     pub since: Option<String>,
     /// Minimum commit count for a file to count as a hotspot.
@@ -514,11 +551,6 @@ pub struct ComplexityOptions {
     pub coverage: Option<PathBuf>,
     /// Absolute path prefix the coverage report recorded its files under.
     pub coverage_root: Option<PathBuf>,
-    /// The coverage map was recorded against a different checkout of this
-    /// project, so function line numbers may have drifted arbitrarily.
-    /// Set internally by the audit base-worktree pass; leave `false` for
-    /// same-checkout coverage.
-    pub coverage_relocated: bool,
 }
 
 /// Health threshold overrides accepted by the programmatic API.
@@ -546,50 +578,52 @@ pub struct ComplexityCoverageInputs<'a> {
     pub coverage_relocated: bool,
 }
 
-/// Input for deriving effective programmatic complexity sections.
-#[derive(Debug, Clone)]
-pub struct ComplexitySectionOptions {
-    /// The complexity findings section was requested.
-    pub complexity: bool,
-    /// The per-file score section was requested.
-    pub file_scores: bool,
-    /// The coverage-gap section was requested.
-    pub coverage_gaps: bool,
-    /// The churn hotspot section was requested.
-    pub hotspots: bool,
-    /// Ownership data was requested; implies the hotspot section.
-    pub ownership: bool,
-    /// The refactoring targets section was requested.
-    pub targets: bool,
-    /// CSS / styling health was requested.
-    pub css: bool,
-    /// The overall health score was requested.
-    pub score: bool,
+fallow_types::flag_set! {
+    /// Input for deriving effective programmatic complexity sections.
+    pub struct ComplexitySectionOptions {
+        /// The complexity findings section was requested.
+        COMPLEXITY,
+        /// The per-file score section was requested.
+        FILE_SCORES,
+        /// The coverage-gap section was requested.
+        COVERAGE_GAPS,
+        /// The churn hotspot section was requested.
+        HOTSPOTS,
+        /// Ownership data was requested; implies the hotspot section.
+        OWNERSHIP,
+        /// The refactoring targets section was requested.
+        TARGETS,
+        /// CSS / styling health was requested.
+        CSS,
+        /// The overall health score was requested.
+        SCORE,
+    }
 }
 
-/// Derived section selection for programmatic health / complexity runs.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct DerivedComplexityOptions {
-    /// At least one section was explicitly requested.
-    pub any_section: bool,
-    /// Emit the complexity findings section.
-    pub complexity: bool,
-    /// Compute the per-file score section.
-    pub file_scores: bool,
-    /// Emit the coverage-gap section.
-    pub coverage_gaps: bool,
-    /// Compute the churn hotspot section.
-    pub hotspots: bool,
-    /// Include ownership data with hotspots.
-    pub ownership: bool,
-    /// Emit the refactoring targets section.
-    pub targets: bool,
-    /// Compute full inputs even for sections that are not emitted.
-    pub force_full: bool,
-    /// Only the score should be printed.
-    pub score_only_output: bool,
-    /// Compute the overall health score.
-    pub score: bool,
+fallow_types::flag_set! {
+    /// Derived section selection for programmatic health / complexity runs.
+    pub struct DerivedComplexityOptions {
+        /// At least one section was explicitly requested.
+        ANY_SECTION,
+        /// Emit the complexity findings section.
+        COMPLEXITY,
+        /// Compute the per-file score section.
+        FILE_SCORES,
+        /// Emit the coverage-gap section.
+        COVERAGE_GAPS,
+        /// Compute the churn hotspot section.
+        HOTSPOTS,
+        /// Include ownership data with hotspots.
+        OWNERSHIP,
+        /// Emit the refactoring targets section.
+        TARGETS,
+        /// Compute full inputs even for sections that are not emitted.
+        FORCE_FULL,
+        /// Only the score should be printed.
+        SCORE_ONLY_OUTPUT,
+        /// Compute the overall health score.
+        SCORE,
+    }
 }
 
 /// Normalized programmatic complexity / health inputs owned by `fallow-engine`.
@@ -638,34 +672,35 @@ pub fn configure_global_analysis_pool(threads: usize) -> bool {
 /// Derive effective programmatic health / complexity section flags.
 #[must_use]
 pub fn derive_complexity_sections(options: &ComplexitySectionOptions) -> DerivedComplexityOptions {
-    let requested_hotspots = options.hotspots || options.ownership;
+    let requested_hotspots = options.contains(ComplexitySectionOptions::HOTSPOTS)
+        || options.contains(ComplexitySectionOptions::OWNERSHIP);
     let sections = derive_health_sections(&HealthSectionOptions {
-        shallow_directories: false,
+        flags: fallow_types::flag_set!(HealthSectionFlags {
+            COMPLEXITY: options.contains(ComplexitySectionOptions::COMPLEXITY),
+            FILE_SCORES: options.contains(ComplexitySectionOptions::FILE_SCORES),
+            COVERAGE_GAPS: options.contains(ComplexitySectionOptions::COVERAGE_GAPS),
+            HOTSPOTS: requested_hotspots,
+            TARGETS: options.contains(ComplexitySectionOptions::TARGETS),
+            CSS: options.contains(ComplexitySectionOptions::CSS),
+            SCORE: options.contains(ComplexitySectionOptions::SCORE),
+        }),
         output: fallow_types::output_format::OutputFormat::Human,
-        complexity: options.complexity,
-        file_scores: options.file_scores,
-        coverage_gaps: options.coverage_gaps,
-        hotspots: requested_hotspots,
-        targets: options.targets,
-        css: options.css,
-        score: options.score,
-        score_gate: false,
-        snapshot_requested: false,
-        trend: false,
     });
 
-    DerivedComplexityOptions {
-        any_section: sections.any_section,
-        complexity: sections.complexity,
-        file_scores: sections.file_scores,
-        coverage_gaps: sections.coverage_gaps,
-        hotspots: sections.hotspots,
-        ownership: options.ownership && sections.hotspots,
-        targets: sections.targets,
-        force_full: sections.force_full,
-        score_only_output: sections.score_only_output,
-        score: sections.score,
-    }
+    fallow_types::flag_set!(DerivedComplexityOptions {
+        ANY_SECTION: sections.contains(crate::health::DerivedHealthSections::ANY_SECTION),
+        COMPLEXITY: sections.contains(crate::health::DerivedHealthSections::COMPLEXITY),
+        FILE_SCORES: sections.contains(crate::health::DerivedHealthSections::FILE_SCORES),
+        COVERAGE_GAPS: sections.contains(crate::health::DerivedHealthSections::COVERAGE_GAPS),
+        HOTSPOTS: sections.contains(crate::health::DerivedHealthSections::HOTSPOTS),
+        OWNERSHIP: options.contains(ComplexitySectionOptions::OWNERSHIP)
+            && sections.contains(crate::health::DerivedHealthSections::HOTSPOTS),
+        TARGETS: sections.contains(crate::health::DerivedHealthSections::TARGETS),
+        FORCE_FULL: sections.contains(crate::health::DerivedHealthSections::FORCE_FULL),
+        SCORE_ONLY_OUTPUT: sections
+            .contains(crate::health::DerivedHealthSections::SCORE_ONLY_OUTPUT),
+        SCORE: sections.contains(crate::health::DerivedHealthSections::SCORE),
+    })
 }
 
 /// Derive effective programmatic health / complexity section flags.
@@ -686,18 +721,20 @@ pub fn derive_complexity_run_options(options: &ComplexityOptions) -> ComplexityR
         },
         top: options.top,
         sort: options.sort,
-        complexity_breakdown: options.complexity_breakdown,
+        complexity_breakdown: options
+            .flags
+            .contains(ComplexityFlags::COMPLEXITY_BREAKDOWN),
         sections: derive_complexity_options(options),
         ownership_emails: options.ownership_emails,
         effort: options.effort,
-        css: options.css,
-        css_deep: options.css_deep,
+        css: options.flags.contains(ComplexityFlags::CSS),
+        css_deep: options.flags.contains(ComplexityFlags::CSS_DEEP),
         since: options.since.as_deref(),
         min_commits: options.min_commits,
         coverage_inputs: ComplexityCoverageInputs {
             coverage: options.coverage.as_deref(),
             coverage_root: options.coverage_root.as_deref(),
-            coverage_relocated: options.coverage_relocated,
+            coverage_relocated: options.flags.contains(ComplexityFlags::COVERAGE_RELOCATED),
         },
     }
 }
@@ -751,18 +788,20 @@ pub fn validate_complexity_options(options: &ComplexityOptions) -> Result<(), Pr
 }
 
 fn complexity_section_options(options: &ComplexityOptions) -> ComplexitySectionOptions {
-    let ownership = options.ownership || options.ownership_emails.is_some();
-    let requested_targets = options.targets || options.effort.is_some();
-    ComplexitySectionOptions {
-        complexity: options.complexity,
-        file_scores: options.file_scores,
-        coverage_gaps: options.coverage_gaps,
-        hotspots: options.hotspots,
-        ownership,
-        targets: requested_targets,
-        css: options.css,
-        score: options.score,
-    }
+    let ownership =
+        options.flags.contains(ComplexityFlags::OWNERSHIP) || options.ownership_emails.is_some();
+    let requested_targets =
+        options.flags.contains(ComplexityFlags::TARGETS) || options.effort.is_some();
+    fallow_types::flag_set!(ComplexitySectionOptions {
+        COMPLEXITY: options.flags.contains(ComplexityFlags::COMPLEXITY),
+        FILE_SCORES: options.flags.contains(ComplexityFlags::FILE_SCORES),
+        COVERAGE_GAPS: options.flags.contains(ComplexityFlags::COVERAGE_GAPS),
+        HOTSPOTS: options.flags.contains(ComplexityFlags::HOTSPOTS),
+        OWNERSHIP: ownership,
+        TARGETS: requested_targets,
+        CSS: options.flags.contains(ComplexityFlags::CSS),
+        SCORE: options.flags.contains(ComplexityFlags::SCORE),
+    })
 }
 
 pub(super) const fn thresholds_to_engine(
@@ -816,51 +855,52 @@ pub(super) const fn target_effort_to_output(effort: TargetEffort) -> EffortEstim
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::health::HealthSectionFlags;
 
     #[test]
     fn default_complexity_options_match_programmatic_health_defaults() {
         let derived = derive_complexity_options(&ComplexityOptions::default());
 
-        assert!(!derived.any_section);
-        assert!(derived.complexity);
-        assert!(derived.file_scores);
-        assert!(!derived.coverage_gaps);
-        assert!(derived.hotspots);
-        assert!(!derived.ownership);
-        assert!(derived.targets);
-        assert!(derived.force_full);
-        assert!(!derived.score_only_output);
-        assert!(derived.score);
+        assert!(!derived.contains(DerivedComplexityOptions::ANY_SECTION));
+        assert!(derived.contains(DerivedComplexityOptions::COMPLEXITY));
+        assert!(derived.contains(DerivedComplexityOptions::FILE_SCORES));
+        assert!(!derived.contains(DerivedComplexityOptions::COVERAGE_GAPS));
+        assert!(derived.contains(DerivedComplexityOptions::HOTSPOTS));
+        assert!(!derived.contains(DerivedComplexityOptions::OWNERSHIP));
+        assert!(derived.contains(DerivedComplexityOptions::TARGETS));
+        assert!(derived.contains(DerivedComplexityOptions::FORCE_FULL));
+        assert!(!derived.contains(DerivedComplexityOptions::SCORE_ONLY_OUTPUT));
+        assert!(derived.contains(DerivedComplexityOptions::SCORE));
     }
 
     #[test]
     fn score_only_complexity_options_request_score_only_output() {
         let derived = derive_complexity_options(&ComplexityOptions {
-            score: true,
+            flags: ComplexityFlags::SCORE,
             ..ComplexityOptions::default()
         });
 
-        assert!(derived.any_section);
-        assert!(!derived.complexity);
-        assert!(derived.file_scores);
-        assert!(!derived.hotspots);
-        assert!(!derived.targets);
-        assert!(derived.force_full);
-        assert!(derived.score_only_output);
-        assert!(derived.score);
+        assert!(derived.contains(DerivedComplexityOptions::ANY_SECTION));
+        assert!(!derived.contains(DerivedComplexityOptions::COMPLEXITY));
+        assert!(derived.contains(DerivedComplexityOptions::FILE_SCORES));
+        assert!(!derived.contains(DerivedComplexityOptions::HOTSPOTS));
+        assert!(!derived.contains(DerivedComplexityOptions::TARGETS));
+        assert!(derived.contains(DerivedComplexityOptions::FORCE_FULL));
+        assert!(derived.contains(DerivedComplexityOptions::SCORE_ONLY_OUTPUT));
+        assert!(derived.contains(DerivedComplexityOptions::SCORE));
     }
 
     #[test]
     fn ownership_implies_hotspots_when_requested() {
         let derived = derive_complexity_options(&ComplexityOptions {
-            ownership: true,
+            flags: ComplexityFlags::OWNERSHIP,
             ..ComplexityOptions::default()
         });
 
-        assert!(derived.any_section);
-        assert!(derived.hotspots);
-        assert!(derived.ownership);
-        assert!(!derived.targets);
+        assert!(derived.contains(DerivedComplexityOptions::ANY_SECTION));
+        assert!(derived.contains(DerivedComplexityOptions::HOTSPOTS));
+        assert!(derived.contains(DerivedComplexityOptions::OWNERSHIP));
+        assert!(!derived.contains(DerivedComplexityOptions::TARGETS));
     }
 
     #[test]
@@ -871,7 +911,7 @@ mod tests {
             max_crap: Some(18.5),
             top: Some(7),
             sort: ComplexitySort::Severity,
-            complexity_breakdown: true,
+            flags: ComplexityFlags::COMPLEXITY_BREAKDOWN,
             ownership_emails: Some(OwnershipEmailMode::Hash),
             effort: Some(TargetEffort::High),
             coverage: Some(PathBuf::from("coverage/coverage-final.json")),
@@ -889,9 +929,9 @@ mod tests {
         assert_eq!(run.top, Some(7));
         assert!(matches!(run.sort, ComplexitySort::Severity));
         assert!(run.complexity_breakdown);
-        assert!(run.sections.hotspots);
-        assert!(run.sections.ownership);
-        assert!(run.sections.targets);
+        assert!(run.sections.contains(DerivedComplexityOptions::HOTSPOTS));
+        assert!(run.sections.contains(DerivedComplexityOptions::OWNERSHIP));
+        assert!(run.sections.contains(DerivedComplexityOptions::TARGETS));
         assert!(matches!(
             run.ownership_emails,
             Some(OwnershipEmailMode::Hash)
@@ -992,80 +1032,50 @@ mod tests {
     #[test]
     fn default_health_sections_match_full_health_output() {
         let derived = derive_health_sections(&HealthSectionOptions {
-            shallow_directories: false,
+            flags: HealthSectionFlags::empty(),
             output: fallow_types::output_format::OutputFormat::Human,
-            complexity: false,
-            file_scores: false,
-            coverage_gaps: false,
-            hotspots: false,
-            targets: false,
-            css: false,
-            score: false,
-            score_gate: false,
-            snapshot_requested: false,
-            trend: false,
         });
 
-        assert!(!derived.any_section);
-        assert!(derived.complexity);
-        assert!(derived.file_scores);
-        assert!(!derived.coverage_gaps);
-        assert!(derived.hotspots);
-        assert!(derived.targets);
-        assert!(derived.score);
-        assert!(derived.force_full);
-        assert!(!derived.score_only_output);
+        assert!(!derived.contains(crate::health::DerivedHealthSections::ANY_SECTION));
+        assert!(derived.contains(crate::health::DerivedHealthSections::COMPLEXITY));
+        assert!(derived.contains(crate::health::DerivedHealthSections::FILE_SCORES));
+        assert!(!derived.contains(crate::health::DerivedHealthSections::COVERAGE_GAPS));
+        assert!(derived.contains(crate::health::DerivedHealthSections::HOTSPOTS));
+        assert!(derived.contains(crate::health::DerivedHealthSections::TARGETS));
+        assert!(derived.contains(crate::health::DerivedHealthSections::SCORE));
+        assert!(derived.contains(crate::health::DerivedHealthSections::FORCE_FULL));
+        assert!(!derived.contains(crate::health::DerivedHealthSections::SCORE_ONLY_OUTPUT));
     }
 
     #[test]
     fn health_score_gate_requests_score_only_output() {
         let derived = derive_health_sections(&HealthSectionOptions {
-            shallow_directories: false,
+            flags: HealthSectionFlags::SCORE_GATE,
             output: fallow_types::output_format::OutputFormat::Human,
-            complexity: false,
-            file_scores: false,
-            coverage_gaps: false,
-            hotspots: false,
-            targets: false,
-            css: false,
-            score: false,
-            score_gate: true,
-            snapshot_requested: false,
-            trend: false,
         });
 
-        assert!(derived.any_section);
-        assert!(!derived.complexity);
-        assert!(derived.file_scores);
-        assert!(!derived.hotspots);
-        assert!(!derived.targets);
-        assert!(derived.score);
-        assert!(derived.force_full);
-        assert!(derived.score_only_output);
+        assert!(derived.contains(crate::health::DerivedHealthSections::ANY_SECTION));
+        assert!(!derived.contains(crate::health::DerivedHealthSections::COMPLEXITY));
+        assert!(derived.contains(crate::health::DerivedHealthSections::FILE_SCORES));
+        assert!(!derived.contains(crate::health::DerivedHealthSections::HOTSPOTS));
+        assert!(!derived.contains(crate::health::DerivedHealthSections::TARGETS));
+        assert!(derived.contains(crate::health::DerivedHealthSections::SCORE));
+        assert!(derived.contains(crate::health::DerivedHealthSections::FORCE_FULL));
+        assert!(derived.contains(crate::health::DerivedHealthSections::SCORE_ONLY_OUTPUT));
     }
 
     #[test]
     fn health_snapshot_keeps_full_hidden_inputs_without_section_request() {
         let derived = derive_health_sections(&HealthSectionOptions {
-            shallow_directories: false,
+            flags: HealthSectionFlags::CSS.with(HealthSectionFlags::SNAPSHOT_REQUESTED),
             output: fallow_types::output_format::OutputFormat::Human,
-            complexity: false,
-            file_scores: false,
-            coverage_gaps: false,
-            hotspots: false,
-            targets: false,
-            css: true,
-            score: false,
-            score_gate: false,
-            snapshot_requested: true,
-            trend: false,
         });
 
-        assert!(!derived.any_section);
-        assert!(derived.css);
-        assert!(derived.file_scores);
-        assert!(derived.hotspots);
-        assert!(derived.score);
-        assert!(derived.force_full);
+        assert!(!derived.contains(crate::health::DerivedHealthSections::ANY_SECTION));
+        assert!(derived.contains(crate::health::DerivedHealthSections::CSS));
+        assert!(derived.contains(crate::health::DerivedHealthSections::FILE_SCORES));
+        assert!(derived.contains(crate::health::DerivedHealthSections::HOTSPOTS));
+        assert!(derived.contains(crate::health::DerivedHealthSections::SCORE));
+        assert!(derived.contains(crate::health::DerivedHealthSections::FORCE_FULL));
     }
 }

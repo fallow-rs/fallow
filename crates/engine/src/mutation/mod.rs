@@ -99,6 +99,36 @@ pub enum MutationScope {
     Paths(Vec<PathBuf>),
 }
 
+fallow_types::flag_set! {
+    /// Flags for [`MutationPlanRequest`].
+    pub struct MutationPlanRequestFlags {
+        /// Keep the mutants in functions that call a file system, child process,
+        /// network or database sink. The default prunes them, because a mutant
+        /// can turn a guarded side effect into an unguarded one.
+        ALLOW_SIDE_EFFECTS,
+        /// Widen each changed line of [`MutationScope::ChangedSinceBase`] to the
+        /// whole innermost function that holds it, so that a change to a
+        /// parameter or a signature selects the mutants of the function. The
+        /// other scopes ignore it.
+        FUNCTION_SCOPE,
+        /// Leave each Vue, Svelte and Astro component file out of the plan,
+        /// with the skip reason [`SkipReason::RunnerCannotLoad`]. Set it when
+        /// the test runner has no loader for a component file.
+        SKIP_COMPONENT_FILES,
+        /// Wrap each exported function that holds a planned mutant, so that a
+        /// recording dry run can record its arguments.
+        RECORD_EXPORTS,
+        /// Give each pure expression site an observer that compares the value
+        /// of the original code with the value of each mutant of the site. Only
+        /// the survivor cause pass loads a plan with observers.
+        OBSERVE,
+        /// Add entry probes to the instrumented files and give a probed copy of
+        /// each other script file that a test file reaches (see
+        /// [`MutationPlan::probes`]).
+        PROBES,
+    }
+}
+
 /// What to plan.
 #[derive(Debug, Clone)]
 pub struct MutationPlanRequest {
@@ -107,10 +137,8 @@ pub struct MutationPlanRequest {
     /// The operators to use. `None` uses the default set
     /// (`Operator::DEFAULT`).
     pub operators: Option<Vec<Operator>>,
-    /// Keep the mutants in functions that call a file system, child process,
-    /// network or database sink. The default prunes them, because a mutant
-    /// can turn a guarded side effect into an unguarded one.
-    pub allow_side_effects: bool,
+    /// Settings for this run.
+    pub flags: MutationPlanRequestFlags,
     /// The maximum number of planned mutants. The mutants after this limit,
     /// in rank order, become `pending`.
     pub max_mutants: Option<usize>,
@@ -118,32 +146,12 @@ pub struct MutationPlanRequest {
     /// keeps the most productive mutants of the line and marks the others
     /// [`MutantDisposition::SampledOut`]. `None` keeps each mutant.
     pub mutants_per_line: Option<usize>,
-    /// Widen each changed line of [`MutationScope::ChangedSinceBase`] to the
-    /// whole innermost function that holds it, so that a change to a
-    /// parameter or a signature selects the mutants of the function. The
-    /// other scopes ignore it.
-    pub function_scope: bool,
-    /// Leave each Vue, Svelte and Astro component file out of the plan,
-    /// with the skip reason [`SkipReason::RunnerCannotLoad`]. Set it when
-    /// the test runner has no loader for a component file.
-    pub skip_component_files: bool,
     /// Run only the mutants with these ids. Each other mutant is pruned with
     /// [`PruneReason::NotSelected`]. It stays in the plan, because the
     /// instrumented file still holds its switch. `None` selects each mutant.
     pub mutant_ids: Option<BTreeSet<String>>,
-    /// Wrap each exported function that holds a planned mutant, so that a
-    /// recording dry run can record its arguments.
-    pub record_exports: bool,
-    /// Give each pure expression site an observer that compares the value
-    /// of the original code with the value of each mutant of the site. Only
-    /// the survivor cause pass loads a plan with observers.
-    pub observe: bool,
     /// Keep switches for mutants with no static test path in a reach audit.
     pub dry_run_scope: crate::programmatic::mutation::DryRunScope,
-    /// Add entry probes to the instrumented files and give a probed copy of
-    /// each other script file that a test file reaches (see
-    /// [`MutationPlan::probes`]).
-    pub probes: bool,
     /// The text at the base ref of each changed source file, by
     /// root-relative path. With [`Operator::RevertedChange`], each changed
     /// function of these files gets a mutant that replaces its body with the
@@ -168,16 +176,11 @@ impl MutationPlanRequest {
         Self {
             scope,
             operators: None,
-            allow_side_effects: false,
+            flags: MutationPlanRequestFlags::empty(),
             max_mutants: None,
             mutants_per_line: None,
-            function_scope: false,
-            skip_component_files: false,
             mutant_ids: None,
-            record_exports: false,
-            observe: false,
             dry_run_scope: crate::programmatic::mutation::DryRunScope::StaticReach,
-            probes: false,
             base_sources: std::sync::Arc::new(BTreeMap::new()),
             authored: Vec::new(),
             runner_config: None,
@@ -693,7 +696,7 @@ pub fn plan_mutations_for_session(
 pub struct PlanChoice {
     /// Remove the component files from the plan. When the first plan has a
     /// component mutant, the plan is built again from the same analysis with
-    /// [`MutationPlanRequest::skip_component_files`] set.
+    /// [`MutationPlanRequestFlags::SKIP_COMPONENT_FILES`] set.
     pub skip_component_files: bool,
     /// Keep the probes that the request asked for. False gives the plan of
     /// a request without probes.
@@ -756,12 +759,22 @@ pub fn plan_mutations_for_session_with(
         .mutants
         .iter()
         .any(|mutant| is_component_file(&mutant.file));
-    if request.skip_component_files || !has_component || !choice.skip_component_files {
+    if request
+        .flags
+        .contains(MutationPlanRequestFlags::SKIP_COMPONENT_FILES)
+        || !has_component
+        || !choice.skip_component_files
+    {
         return Ok(staged.finish(inputs.root, choice.probes));
     }
     let request = MutationPlanRequest {
-        skip_component_files: true,
-        probes: request.probes && choice.probes,
+        flags: request
+            .flags
+            .with(MutationPlanRequestFlags::SKIP_COMPONENT_FILES)
+            .with_value(
+                MutationPlanRequestFlags::PROBES,
+                request.flags.contains(MutationPlanRequestFlags::PROBES) && choice.probes,
+            ),
         ..request.clone()
     };
     plan_mutations(&inputs, &request)

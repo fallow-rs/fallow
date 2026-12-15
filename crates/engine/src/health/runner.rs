@@ -200,7 +200,10 @@ pub fn run_ungrouped_health_with_session_artifacts(
         parts.workspace_diagnostics
     };
 
-    let styling_artifacts = options.css.then(|| session.styling_analysis_artifacts());
+    let styling_artifacts = options
+        .flags
+        .contains(crate::health::HealthExecutionFlags::CSS)
+        .then(|| session.styling_analysis_artifacts());
     let changed_files_analyzed = changed_files_analyzed(changed_files.as_ref(), &parts.files);
     run_ungrouped_health_from_parts(
         HealthRunPartsInput {

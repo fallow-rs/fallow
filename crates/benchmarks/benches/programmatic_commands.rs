@@ -8,6 +8,7 @@
     reason = "the external Criterion macro owns the benchmark lifecycle"
 )]
 
+use fallow_engine::programmatic::ComplexityFlags;
 use std::fmt::Write as _;
 use std::fs;
 use std::path::Path;
@@ -552,10 +553,12 @@ fn create_warm_complexity_health_project() -> CommandInput {
     let input = create_health_project();
     let options = ComplexityOptions {
         analysis: analysis_options(&input.root, false),
-        complexity: true,
-        file_scores: true,
-        hotspots: true,
-        targets: true,
+        flags: fallow_types::flag_set!(ComplexityFlags {
+            COMPLEXITY: true,
+            FILE_SCORES: true,
+            HOTSPOTS: true,
+            TARGETS: true,
+        }),
         ..ComplexityOptions::default()
     };
     let _ = run_health_with_runner(&options, &EngineHealthRunner)
@@ -779,9 +782,11 @@ fn run_programmatic_combined(input: &CommandInput) {
     };
     let health = ComplexityOptions {
         analysis: analysis_options(&input.root, true),
-        complexity: true,
-        file_scores: true,
-        score: true,
+        flags: fallow_types::flag_set!(ComplexityFlags {
+            COMPLEXITY: true,
+            FILE_SCORES: true,
+            SCORE: true,
+        }),
         ..ComplexityOptions::default()
     };
 
@@ -978,10 +983,12 @@ fn health_complex_service_scoring(c: &mut Criterion) {
             |input| {
                 let options = ComplexityOptions {
                     analysis: analysis_options(&input.root, true),
-                    complexity: true,
-                    file_scores: true,
-                    hotspots: true,
-                    targets: true,
+                    flags: fallow_types::flag_set!(ComplexityFlags {
+                        COMPLEXITY: true,
+                        FILE_SCORES: true,
+                        HOTSPOTS: true,
+                        TARGETS: true,
+                    }),
                     ..ComplexityOptions::default()
                 };
                 run_health_with_runner(&options, &EngineHealthRunner)
@@ -998,10 +1005,12 @@ fn health_complex_service_warm_complexity_hit(c: &mut Criterion) {
             |input| {
                 let options = ComplexityOptions {
                     analysis: analysis_options(&input.root, false),
-                    complexity: true,
-                    file_scores: true,
-                    hotspots: true,
-                    targets: true,
+                    flags: fallow_types::flag_set!(ComplexityFlags {
+                        COMPLEXITY: true,
+                        FILE_SCORES: true,
+                        HOTSPOTS: true,
+                        TARGETS: true,
+                    }),
                     ..ComplexityOptions::default()
                 };
                 run_health_with_runner(&options, &EngineHealthRunner)
@@ -1018,8 +1027,7 @@ fn health_css_tailwind_design_system(c: &mut Criterion) {
             |input| {
                 let options = ComplexityOptions {
                     analysis: analysis_options(&input.root, true),
-                    css: true,
-                    score: true,
+                    flags: ComplexityFlags::CSS.with(ComplexityFlags::SCORE),
                     ..ComplexityOptions::default()
                 };
                 run_health_with_runner(&options, &EngineHealthRunner)

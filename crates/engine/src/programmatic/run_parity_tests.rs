@@ -28,6 +28,10 @@ struct ApiInput {
 /// change a decision, and the fields of the combined and audit entries.
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "The protocol defines separate fields for these values"
+)]
 struct ApiOptions {
     #[serde(default)]
     production: bool,

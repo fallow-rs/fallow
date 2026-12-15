@@ -1442,13 +1442,12 @@ pub(super) fn compute_css_analytics_report_with_delta(
     let published = std::cell::OnceCell::new();
     let scan_css_in_js_sources = modules_use_css_in_js(modules);
 
-    let mut prepared_delta = delta::prepare_css_delta(
-        delta_mode,
+    let scope = delta::DeltaScope::for_scan(
+        ctx,
         scan_css_in_js_sources,
-        css_in_js_definers.is_none(),
-        ctx.changed_files.is_none() && ctx.ws_roots.is_none(),
-        css_deep,
+        css_deep || css_in_js_definers.is_some(),
     );
+    let mut prepared_delta = delta::prepare_css_delta(delta_mode, scope);
     let (walk, walked_class_inventory, replay_pass2) = delta::prepare_css_walk_for_delta(
         files,
         ctx,

@@ -3,6 +3,7 @@
     reason = "human stderr notes (no-git, bot patterns, CODEOWNERS) preserved verbatim from the CLI health path"
 )]
 
+use crate::health::HealthExecutionFlags;
 use fallow_output::{ClockProvenance, ClockSource, FileHealthScore, HotspotEntry, HotspotSummary};
 
 use super::HealthOptions;
@@ -193,7 +194,7 @@ pub(super) fn fetch_churn_data(
     }
 
     if !crate::churn::is_git_repo(opts.root) {
-        if !opts.quiet {
+        if !opts.flags.contains(HealthExecutionFlags::QUIET) {
             eprintln!("note: hotspot analysis skipped: no git repository found at project root");
         }
         // Outside the quiet guard: the note is for a human, the diagnostic is
@@ -230,9 +231,12 @@ pub(super) fn fetch_churn_data(
     };
 
     let t = std::time::Instant::now();
-    let Some((churn_result, cache_hit)) =
-        crate::churn::analyze_churn_cached(opts.root, &since, cache_dir, opts.no_cache)
-    else {
+    let Some((churn_result, cache_hit)) = crate::churn::analyze_churn_cached(
+        opts.root,
+        &since,
+        cache_dir,
+        opts.flags.contains(HealthExecutionFlags::NO_CACHE),
+    ) else {
         record_unborn_head(opts);
         return None;
     };
@@ -257,7 +261,7 @@ fn record_unborn_head(opts: &HealthOptions<'_>) {
     if !matches!(crate::repo_refs::head_sha(opts.root), Ok(None)) {
         return;
     }
-    if !opts.quiet {
+    if !opts.flags.contains(HealthExecutionFlags::QUIET) {
         eprintln!("note: hotspot analysis skipped: the current branch has no commits yet");
     }
     super::diagnostics::record_health_diagnostic(
@@ -478,7 +482,7 @@ fn warn_unpinned_clock(opts: &HealthOptions<'_>, clock: crate::clock::AnalysisCl
     if clock.is_reproducible() {
         return;
     }
-    if !opts.quiet {
+    if !opts.flags.contains(HealthExecutionFlags::QUIET) {
         eprintln!(
             "Warning: no commit timestamp available, so churn recency and \
              ownership staleness were measured against the wall clock and will \
@@ -497,12 +501,12 @@ fn warn_shallow_clone(opts: &HealthOptions<'_>, shallow_clone: bool) {
     if !shallow_clone {
         return;
     }
-    if !opts.quiet {
+    if !opts.flags.contains(HealthExecutionFlags::QUIET) {
         eprintln!(
             "Warning: shallow clone detected. Hotspot analysis may be incomplete. \
              Use `git fetch --unshallow` for full history."
         );
-        if opts.ownership {
+        if opts.flags.contains(HealthExecutionFlags::OWNERSHIP) {
             eprintln!(
                 "Warning: shallow clones inflate single-author dominance, so \
                  ownership signals will be skewed."
@@ -513,7 +517,7 @@ fn warn_shallow_clone(opts: &HealthOptions<'_>, shallow_clone: bool) {
         opts.root,
         None,
         fallow_types::workspace::WorkspaceDiagnosticKind::ShallowClone {
-            ownership_requested: opts.ownership,
+            ownership_requested: opts.flags.contains(HealthExecutionFlags::OWNERSHIP),
         },
     );
 }
@@ -523,22 +527,24 @@ fn load_ownership_bot_globs(
     opts: &HealthOptions<'_>,
     ownership_cfg: &fallow_config::OwnershipConfig,
 ) -> Option<globset::GlobSet> {
-    opts.ownership.then(|| {
-        compile_bot_globs(&ownership_cfg.bot_patterns).unwrap_or_else(|e| {
-            if !opts.quiet {
-                eprintln!("Warning: invalid bot pattern in health.ownership.botPatterns: {e}");
-            }
-            super::diagnostics::record_health_diagnostic(
-                opts.root,
-                None,
-                fallow_types::workspace::WorkspaceDiagnosticKind::OwnershipUnavailable {
-                    cause: "invalid-bot-pattern".to_owned(),
-                    error: e.to_string(),
-                },
-            );
-            globset::GlobSet::empty()
+    opts.flags
+        .contains(HealthExecutionFlags::OWNERSHIP)
+        .then(|| {
+            compile_bot_globs(&ownership_cfg.bot_patterns).unwrap_or_else(|e| {
+                if !opts.flags.contains(HealthExecutionFlags::QUIET) {
+                    eprintln!("Warning: invalid bot pattern in health.ownership.botPatterns: {e}");
+                }
+                super::diagnostics::record_health_diagnostic(
+                    opts.root,
+                    None,
+                    fallow_types::workspace::WorkspaceDiagnosticKind::OwnershipUnavailable {
+                        cause: "invalid-bot-pattern".to_owned(),
+                        error: e.to_string(),
+                    },
+                );
+                globset::GlobSet::empty()
+            })
         })
-    })
 }
 
 /// Load CODEOWNERS for ownership analysis, warning on a real parse error only.
@@ -550,7 +556,8 @@ fn load_ownership_codeowners(
     root: &std::path::Path,
     configured: Option<&str>,
 ) -> Option<crate::codeowners::CodeOwners> {
-    opts.ownership
+    opts.flags
+        .contains(HealthExecutionFlags::OWNERSHIP)
         .then(
             || match crate::codeowners::CodeOwners::load(root, configured) {
                 Ok(co) => Some(co),
@@ -559,7 +566,7 @@ fn load_ownership_codeowners(
                     // owners, so it is not a degraded input and gets neither the
                     // note nor the diagnostic.
                     if !e.contains("no CODEOWNERS file found") {
-                        if !opts.quiet {
+                        if !opts.flags.contains(HealthExecutionFlags::QUIET) {
                             eprintln!("Warning: failed to parse CODEOWNERS: {e}");
                         }
                         super::diagnostics::record_health_diagnostic(

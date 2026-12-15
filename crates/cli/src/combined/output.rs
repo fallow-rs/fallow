@@ -1,6 +1,7 @@
 use crate::exit_codes::INVALID_INPUT;
 use crate::report::sink::outln;
 use fallow_engine::duplicates::EngineCloneMetadata;
+use fallow_engine::health::HealthGateFlags;
 use std::io::IsTerminal;
 use std::path::Path;
 use std::process::ExitCode;
@@ -518,8 +519,12 @@ fn print_health_section(
             quiet: opts.quiet,
             explain: opts.explain,
             gates: fallow_engine::health::HealthGateOptions {
-                report_only: crate::gates::report_only(),
-                fail_on_stale_baseline: opts.fail_on_stale_baseline,
+                flags: HealthGateFlags::empty()
+                    .with_value(HealthGateFlags::REPORT_ONLY, crate::gates::report_only())
+                    .with_value(
+                        HealthGateFlags::FAIL_ON_STALE_BASELINE,
+                        opts.fail_on_stale_baseline,
+                    ),
                 // The analysis already promoted `warn` findings, so the print
                 // has no use for the flag.
                 ..fallow_engine::health::HealthGateOptions::default()

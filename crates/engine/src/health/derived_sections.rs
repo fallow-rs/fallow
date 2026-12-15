@@ -1,3 +1,4 @@
+use crate::health::HealthExecutionFlags;
 use std::time::Instant;
 
 use fallow_config::ResolvedConfig;
@@ -161,7 +162,9 @@ fn report_change_coupling(
     opts: &HealthExecutionOptions<'_>,
     outcome: ChangeCouplingOutcome,
 ) -> Option<fallow_output::ChangeCouplingReport> {
-    if !opts.hotspots || opts.score_only_output {
+    if !opts.flags.contains(HealthExecutionFlags::HOTSPOTS)
+        || opts.flags.contains(HealthExecutionFlags::SCORE_ONLY_OUTPUT)
+    {
         return None;
     }
     let mut report = outcome.report;
@@ -250,8 +253,10 @@ fn prepare_health_section_targets(
         )
     };
     let (targets, target_thresholds, targets_ms) = filtered(input.hotspots, opts.top);
-    let group_targets = (opts.group_by.is_some() && opts.top.is_some() && opts.targets)
-        .then(|| filtered(group_hotspots.unwrap_or(input.hotspots), None).0);
+    let group_targets = (opts.group_by.is_some()
+        && opts.top.is_some()
+        && opts.flags.contains(HealthExecutionFlags::TARGETS))
+    .then(|| filtered(group_hotspots.unwrap_or(input.hotspots), None).0);
     (targets, group_targets, target_thresholds, targets_ms)
 }
 
@@ -401,7 +406,10 @@ fn compute_health_duplication_report(
     // duplication analysis does not change this, so the score of a project
     // does not depend on the analyses that one run selects.
     let measures_duplication = input.config.duplicates.runs_by_default();
-    let dupes_report = if measures_duplication && (input.opts.score || input.opts.targets) {
+    let dupes_report = if measures_duplication
+        && (input.opts.flags.contains(HealthExecutionFlags::SCORE)
+            || input.opts.flags.contains(HealthExecutionFlags::TARGETS))
+    {
         // A report over every file is the exact result: it covers the same
         // files with the same config as the detection below. A report over
         // more files than the health scope cannot be cut down to the scope,
@@ -414,7 +422,8 @@ fn compute_health_duplication_report(
             return (Some(report), t.elapsed().as_secs_f64() * 1000.0);
         }
         let scoped_files = filter_files_to_paths(input.files, input.candidate_paths);
-        let cache_dir = (!input.opts.no_cache).then_some(input.config.cache_dir.as_path());
+        let cache_dir = (!input.opts.flags.contains(HealthExecutionFlags::NO_CACHE))
+            .then_some(input.config.cache_dir.as_path());
         Some(
             crate::duplicates::find_duplicates_with_defaults(
                 &input.config.root,
@@ -438,7 +447,7 @@ fn compute_targets(
     Vec<RefactoringTarget>,
     Option<fallow_output::TargetThresholds>,
 ) {
-    if !input.opts.targets {
+    if !input.opts.flags.contains(HealthExecutionFlags::TARGETS) {
         return (Vec::new(), None);
     }
     let Some(output) = input.score_output else {

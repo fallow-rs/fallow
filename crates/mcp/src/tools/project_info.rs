@@ -1,3 +1,4 @@
+use fallow_engine::programmatic::ProjectInfoFlags;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
@@ -100,10 +101,12 @@ pub(super) fn project_info_options_from_params(
             cancellation,
         )
         .analysis,
-        entry_points: params.entry_points == Some(true),
-        files: params.files == Some(true),
-        plugins: params.plugins == Some(true),
-        boundaries: params.boundaries == Some(true),
+        flags: fallow_types::flag_set!(ProjectInfoFlags {
+            ENTRY_POINTS: params.entry_points == Some(true),
+            FILES: params.files == Some(true),
+            PLUGINS: params.plugins == Some(true),
+            BOUNDARIES: params.boundaries == Some(true),
+        }),
     }
 }
 
