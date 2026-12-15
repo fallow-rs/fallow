@@ -32,10 +32,10 @@ In Rust, replace `filters` with `selection`. Use `Selection::Default`,
 ## Coverage extension
 
 The default CLI runs coverage in process. A minimal CLI looks for a signed
-`fallow-coverage` beside the host. Build the peer with
-`cargo build -p fallow-coverage-runner --features commands` to include
-interactive coverage and license commands. A provider-only build needs no
-analysis backend. Both builds accept `--wire`.
+`fallow-coverage` beside the host. The default extension build includes
+interactive coverage and license commands. Use
+`cargo build -p fallow-coverage-runner --no-default-features` to build only
+the Wire provider without the analysis backend. Both builds accept `--wire`.
 
 Health, audit and security send a scoped function inventory on
 `runtime-coverage/1`. File inspection uses `cloud-inspect/1`. Each Wire v1

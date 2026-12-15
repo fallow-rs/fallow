@@ -126,7 +126,7 @@ pub fn main_from_args(args: Vec<OsString>, mut host: HostContext) -> ExitCode {
 #[cfg(not(any(feature = "commands", test)))]
 pub fn main_from_args(_: Vec<OsString>, host: HostContext) -> ExitCode {
     fallow_output::host::error_emit::emit_input_error(
-        "Install fallow-coverage with --features commands to use interactive commands.",
+        "For interactive commands, run `cargo install fallow-coverage-runner --features commands`.",
         host.output,
     )
 }

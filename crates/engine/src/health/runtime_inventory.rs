@@ -84,13 +84,12 @@ fn request_with_signals(
     })
 }
 
-/// Build the per-module `RuntimeStaticFile` list and the ambiguous-line location map.
+/// Build the static function inventory for each eligible module.
 fn build_static_files(
     input: &RuntimeInventoryInput<'_>,
     static_signals: &StaticSignalIndex,
 ) -> Vec<RuntimeStaticFile> {
     let mut files = Vec::new();
-    let mut locations = FxHashMap::default();
     let callers = coverage_callers::CallerIndex::new(input, |module, path, relative| {
         module_is_eligible(input, module, path, relative)
     });
@@ -118,19 +117,12 @@ fn build_static_files(
             // sample and only depresses the reported match rate.
             .filter(|function| !fallow_types::extract::is_synthetic_module_unit(&function.name))
             .map(|function| {
-                mark_ambiguous_function_line(
-                    &mut locations,
-                    path,
-                    function.identity_name(),
-                    function.line,
-                );
                 build_static_function(&BuildStaticFunctionInput {
                     function,
                     path,
                     canonical_path: canonical_path.as_deref(),
                     static_signals,
                     istanbul_coverage: input.istanbul_coverage,
-
                     caller_count: callers.caller_count(module.file_id, function),
                     owner_count,
                 })
@@ -198,29 +190,6 @@ fn build_static_function(input: &BuildStaticFunctionInput<'_>) -> RuntimeStaticF
         caller_count: input.caller_count,
         owner_count: input.owner_count,
         source_hash: input.function.source_hash.clone(),
-    }
-}
-
-type FunctionLocations = FxHashMap<(String, String), Option<u32>>;
-fn mark_ambiguous_function_line(
-    locations: &mut FunctionLocations,
-    path: &Path,
-    function_name: &str,
-    line: u32,
-) {
-    let key = (
-        path.to_string_lossy().into_owned(),
-        function_name.to_owned(),
-    );
-    match locations.entry(key) {
-        std::collections::hash_map::Entry::Occupied(mut entry) => {
-            if entry.get().is_some_and(|existing| existing != line) {
-                entry.insert(None);
-            }
-        }
-        std::collections::hash_map::Entry::Vacant(entry) => {
-            entry.insert(Some(line));
-        }
     }
 }
 

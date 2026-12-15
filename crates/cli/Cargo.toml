@@ -47,7 +47,7 @@ schema-emit = [
 ]
 
 [dependencies]
-fallow-coverage-runner = { workspace = true, optional = true, features = ["commands"] }
+fallow-coverage-runner = { workspace = true, optional = true }
 fallow-connect = { workspace = true, optional = true }
 fallow-api = { workspace = true, default-features = false }
 fallow-engine = { workspace = true, default-features = false, features = ["analysis"] }

@@ -359,6 +359,9 @@ fn coverage_exchange<T: serde::de::DeserializeOwned>(
                     "FALLOW_COV_BIN",
                     "FALLOW_COV_BINARY_PATH",
                     "FALLOW_LICENSE_PATH",
+                    "FALLOW_CA_BUNDLE",
+                    "SSL_CERT_FILE",
+                    "SSL_CERT_DIR",
                 ])
                 .map_err(failure)?,
             max_stream_bytes: wire::MAX_STREAM_BYTES,
@@ -368,10 +371,32 @@ fn coverage_exchange<T: serde::de::DeserializeOwned>(
     serde_json::from_slice(&bytes).map_err(failure)
 }
 
+const NETWORK_AND_TERMINAL_ENV: &[&str] = &[
+    "NO_PROXY",
+    "HTTP_PROXY",
+    "HTTPS_PROXY",
+    "ALL_PROXY",
+    "no_proxy",
+    "http_proxy",
+    "https_proxy",
+    "all_proxy",
+    "SSL_CERT_FILE",
+    "SSL_CERT_DIR",
+    "FALLOW_CA_BUNDLE",
+    "FALLOW_API_RETRIES",
+    "FALLOW_API_RETRY_DELAY",
+    "TERM",
+    "NO_COLOR",
+    "CLICOLOR",
+    "CLICOLOR_FORCE",
+];
+
 fn coverage_environment(capability: Option<&str>) -> ExtensionEnv {
-    use fallow_output::runtime_coverage_wire::{
-        CLOUD_INSPECT_CAPABILITY, RUNTIME_COVERAGE_CAPABILITY,
-    };
+    ExtensionEnv::from_host(&coverage_environment_names(capability), &[])
+}
+
+fn coverage_environment_names(capability: Option<&str>) -> Vec<&'static str> {
+    use fallow_output::runtime_coverage_wire::CLOUD_INSPECT_CAPABILITY;
     let mut names = vec![
         "HOME",
         "USERPROFILE",
@@ -397,7 +422,8 @@ fn coverage_environment(capability: Option<&str>) -> ExtensionEnv {
             "FALLOW_LICENSE_SKEW_TOLERANCE_SECONDS",
         ]);
     }
-    if capability != Some(RUNTIME_COVERAGE_CAPABILITY) {
+    if matches!(capability, None | Some(CLOUD_INSPECT_CAPABILITY)) {
+        names.extend_from_slice(NETWORK_AND_TERMINAL_ENV);
         names.extend([
             "FALLOW_API_KEY",
             "FALLOW_API_URL",
@@ -419,7 +445,7 @@ fn coverage_environment(capability: Option<&str>) -> ExtensionEnv {
             "COMMIT_SHA",
         ]);
     }
-    ExtensionEnv::from_host(&names, &[])
+    names
 }
 
 fn missing_network(output: OutputFormat) -> ExitCode {
@@ -464,56 +490,41 @@ pub fn unknown(name: &str) -> clap::Error {
 fn connect_environment() -> ExtensionEnv {
     // Includes platform directories, the proxy and terminal settings of the
     // HTTP and clap clients, and the provider credentials used by Connect.
-    ExtensionEnv::from_host(
-        &[
-            "HOME",
-            "USERPROFILE",
-            "APPDATA",
-            "LOCALAPPDATA",
-            "XDG_CONFIG_HOME",
-            "XDG_DATA_HOME",
-            "PATH",
-            // Winsock and child processes need the Windows system environment.
-            #[cfg(windows)]
-            "SYSTEMROOT",
-            #[cfg(windows)]
-            "WINDIR",
-            #[cfg(windows)]
-            "PATHEXT",
-            #[cfg(windows)]
-            "COMSPEC",
-            "TMPDIR",
-            "TEMP",
-            "TMP",
-            "CI",
-            "DO_NOT_TRACK",
-            "DBUS_SESSION_BUS_ADDRESS",
-            "HOSTNAME",
-            "COMPUTERNAME",
-            "VERCEL",
-            "VERCEL_DEPLOYMENT_ID",
-            "VSCODE_PID",
-            "TERM_PROGRAM",
-            "GH_TOKEN",
-            "GH_REPO",
-            "PR_HEAD_SHA",
-            "NO_PROXY",
-            "HTTP_PROXY",
-            "HTTPS_PROXY",
-            "ALL_PROXY",
-            "no_proxy",
-            "http_proxy",
-            "https_proxy",
-            "all_proxy",
-            "SSL_CERT_FILE",
-            "SSL_CERT_DIR",
-            "TERM",
-            "NO_COLOR",
-            "CLICOLOR",
-            "CLICOLOR_FORCE",
-        ],
-        &["FALLOW_", "GITHUB_", "GITLAB_", "CI_", "RUNNER_"],
-    )
+    let mut names = vec![
+        "HOME",
+        "USERPROFILE",
+        "APPDATA",
+        "LOCALAPPDATA",
+        "XDG_CONFIG_HOME",
+        "XDG_DATA_HOME",
+        "PATH",
+        // Winsock and child processes need the Windows system environment.
+        #[cfg(windows)]
+        "SYSTEMROOT",
+        #[cfg(windows)]
+        "WINDIR",
+        #[cfg(windows)]
+        "PATHEXT",
+        #[cfg(windows)]
+        "COMSPEC",
+        "TMPDIR",
+        "TEMP",
+        "TMP",
+        "CI",
+        "DO_NOT_TRACK",
+        "DBUS_SESSION_BUS_ADDRESS",
+        "HOSTNAME",
+        "COMPUTERNAME",
+        "VERCEL",
+        "VERCEL_DEPLOYMENT_ID",
+        "VSCODE_PID",
+        "TERM_PROGRAM",
+        "GH_TOKEN",
+        "GH_REPO",
+        "PR_HEAD_SHA",
+    ];
+    names.extend_from_slice(NETWORK_AND_TERMINAL_ENV);
+    ExtensionEnv::from_host(&names, &["FALLOW_", "GITHUB_", "GITLAB_", "CI_", "RUNNER_"])
 }
 
 pub fn run(name: &str, args: Vec<OsString>, host: &HostContext) -> ExitCode {
@@ -661,6 +672,11 @@ pub fn provider_exchange(
                 .ok_or_else(|| stream::invalid("Coverage request cancelled"))
         })();
         let exit = client.cancel();
+        if let Ok(exit) = &exit
+            && !exit.stderr_tail.is_empty()
+        {
+            eprint!("{}", String::from_utf8_lossy(&exit.stderr_tail));
+        }
         let response = result.map_err(|err| {
             if err.kind() == std::io::ErrorKind::TimedOut {
                 failure("Coverage extension exceeded the 30-minute receive timeout")
@@ -671,9 +687,6 @@ pub fn provider_exchange(
         let exit = exit.map_err(failure)?;
         if exit.forced || !exit.status.success() {
             return Err(failure("Coverage extension did not exit cleanly"));
-        }
-        if !exit.stderr_tail.is_empty() {
-            eprint!("{}", String::from_utf8_lossy(&exit.stderr_tail));
         }
         return Ok(response);
     }
@@ -733,6 +746,23 @@ mod tests {
 
     use fallow_process::extension::ExtensionManifest;
     use std::fs;
+
+    #[test]
+    fn coverage_forwards_network_settings_only_to_cloud_and_interactive_commands() {
+        let runtime = coverage_environment_names(Some(wire::RUNTIME_COVERAGE_CAPABILITY));
+        let cloud = coverage_environment_names(Some(wire::CLOUD_INSPECT_CAPABILITY));
+        let interactive = coverage_environment_names(None);
+        for name in NETWORK_AND_TERMINAL_ENV
+            .iter()
+            .chain(&["FALLOW_API_KEY", "FALLOW_API_URL"])
+        {
+            assert!(!runtime.contains(name), "{name}");
+            assert!(cloud.contains(name), "{name}");
+            assert!(interactive.contains(name), "{name}");
+        }
+        assert!(!cloud.contains(&"FALLOW_LICENSE"));
+        assert!(runtime.contains(&"FALLOW_LICENSE"));
+    }
 
     #[cfg(unix)]
     #[test]

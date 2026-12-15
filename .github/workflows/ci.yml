@@ -245,10 +245,6 @@ jobs:
               - 'crates/cli/src/base_worktree_lock.rs'
               - 'crates/cli/src/ci_template.rs'
               - 'crates/coverage-runner/**'
-              - 'crates/coverage-runner/src/coverage/mod_tests.rs'
-              - 'crates/coverage-runner/src/coverage/upload_source_maps.rs'
-              - 'crates/coverage-runner/src/health/coverage.rs'
-              - 'crates/coverage-runner/src/health/coverage_sidecar.rs'
               - 'crates/output/src/host/sink.rs'
               - 'crates/cli/src/ext_dispatch.rs'
               - 'crates/cli/src/report/mutation_evidence.rs'
@@ -690,6 +686,7 @@ jobs:
           CARGO_BUILD_JOBS: 8
         run: |
           cargo check -p fallow-cli --no-default-features
+          cargo check -p fallow-coverage-runner --no-default-features --bin fallow-coverage
           cargo test -p fallow-cli --no-default-features --lib --test integration optional_commands_explain_how_to_rebuild_before_any_io
 
       - name: Run runtime-coverage integration tests (feature-gated stub sidecar)

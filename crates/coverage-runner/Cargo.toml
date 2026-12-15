@@ -34,6 +34,7 @@ path = "tests/audit_brief_runtime_focus_tests.rs"
 required-features = ["test-sidecar-key"]
 
 [features]
+default = ["commands"]
 # The interactive commands open analysis sessions. The Wire peer receives
 # its inventory from the host and needs no analysis backend.
 commands = ["fallow-engine/analysis", "fallow-engine/remote-extends"]

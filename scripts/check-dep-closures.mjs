@@ -21,7 +21,7 @@ const defaultRules = {
   "fallow-core": ["indicatif", "ureq", "rustls", "schemars"],
   "fallow-engine": ["colored", ...schema],
   "fallow-output": ["schemars", "ureq", "rustls"],
-  "fallow-coverage-runner": ["fallow-cli", "fallow-api", "fallow-core", "fallow-lsp", "fallow-mcp"],
+  "fallow-coverage-runner": ["fallow-cli", "fallow-api", "fallow-lsp", "fallow-mcp"],
   "fallow-connect": ["fallow-cli", "fallow-api", "fallow-core", "fallow-lsp", "fallow-mcp"],
   "fallow-api": schema,
   "fallow-cli": schema,
@@ -42,6 +42,7 @@ const directRules = {
 };
 
 const minimalRules = {
+  "fallow-coverage-runner": ["fallow-cli", "fallow-api", "fallow-core", "fallow-lsp", "fallow-mcp"],
   "fallow-api": ["ureq", "rustls", "ring", "ml-dsa", "fallow-connect", "fallow-coverage-runner"],
   "fallow-engine": ["ureq", "rustls", "colored", ...schema],
   "fallow-cli": [
