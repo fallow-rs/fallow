@@ -156,8 +156,9 @@ mod tests {
         ));
         assert!(!plugin.is_enabled_with_deps(&["varlockish".to_string()], tmp.path()));
 
-        std::fs::write(tmp.path().join(".env.schema"), "APP_ENV=dev\n").expect("schema");
-        assert!(plugin.is_enabled_with_deps(&[], tmp.path()));
+        let schema_dir = tempfile::tempdir().expect("schema dir");
+        std::fs::write(schema_dir.path().join(".env.schema"), "APP_ENV=dev\n").expect("schema");
+        assert!(plugin.is_enabled_with_deps(&[], schema_dir.path()));
     }
 
     #[test]
