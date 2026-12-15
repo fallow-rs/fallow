@@ -4,11 +4,11 @@ use std::process::ExitCode;
 
 use fallow_config::{OutputFormat, ResolvedConfig};
 use fallow_engine::module_graph::RetainedModuleGraph;
+use fallow_output::SymbolReport;
 use fallow_types::discover::DiscoveredFile;
 use rustc_hash::FxHashSet;
 
 use super::TraceOptions;
-use crate::exit_codes::exit_gate_failed;
 use crate::{error::emit_input_error, report};
 
 /// What the plugin run knows beyond the graph, which a file or dependency trace
@@ -70,6 +70,8 @@ pub(super) fn handle_type_aware_trace_output(
     if !config.type_aware.enabled {
         return None;
     }
+    let print =
+        |report: SymbolReport<'_>| report::print_symbol_report(report, config, explain, json_style);
     let projects = config
         .type_aware
         .projects
@@ -107,16 +109,13 @@ pub(super) fn handle_type_aware_trace_output(
                         trace.file_reachable,
                         &mut semantic,
                     );
-                    let exit =
-                        semantic_completeness_exit(config.type_aware.require, semantic.status);
                     trace.semantic = Some(semantic);
                     fallow_engine::trace::credit_semantic_export_use(
                         graph,
                         &config.root,
                         &mut trace,
                     );
-                    report::print_semantic_export_trace(&trace, config.output, explain, json_style);
-                    return Some(exit);
+                    return Some(print(SymbolReport::Export(&trace)));
                 }
                 Err(error) => {
                     return Some(emit_input_error(
@@ -148,16 +147,8 @@ pub(super) fn handle_type_aware_trace_output(
                         trace.owner_file_reachable,
                         &mut semantic,
                     );
-                    let exit =
-                        semantic_completeness_exit(config.type_aware.require, semantic.status);
                     trace.semantic = Some(semantic);
-                    report::print_semantic_class_member_trace(
-                        &trace,
-                        config.output,
-                        explain,
-                        json_style,
-                    );
-                    return Some(exit);
+                    return Some(print(SymbolReport::Member(&trace)));
                 }
                 Err(error) => {
                     return Some(emit_input_error(
@@ -211,29 +202,11 @@ pub(super) fn handle_type_aware_trace_output(
         ));
     };
     match fallow_type_aware::run_type_aware_symbol_impact(&config.root, &projects, symbol) {
-        Ok(impact) => {
-            let exit = semantic_completeness_exit(config.type_aware.require, impact.status);
-            report::print_symbol_impact(&impact, config.output, explain, json_style);
-            Some(exit)
-        }
+        Ok(impact) => Some(print(SymbolReport::Impact(&impact))),
         Err(error) => Some(emit_input_error(
             &format!("Type-aware symbol impact failed: {error}"),
             config.output,
         )),
-    }
-}
-
-fn semantic_completeness_exit(
-    require: fallow_config::TypeAwareRequire,
-    status: fallow_types::semantic::SemanticCompleteness,
-) -> ExitCode {
-    if !crate::gates::report_only()
-        && require == fallow_config::TypeAwareRequire::Complete
-        && status != fallow_types::semantic::SemanticCompleteness::Complete
-    {
-        exit_gate_failed()
-    } else {
-        ExitCode::SUCCESS
     }
 }
 

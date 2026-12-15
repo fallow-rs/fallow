@@ -26140,6 +26140,9 @@
           "const": "impact",
           "description": "Output discriminator. The root envelope always has the value `impact`. An envelope nested in another envelope has no `kind`."
         },
+        "gate_outcomes": {
+          "$ref": "#/definitions/GateOutcomes"
+        },
         "schema_version": {
           "type": "integer",
           "const": 1
@@ -26770,6 +26773,9 @@
           "const": "trace",
           "description": "Output discriminator. The root envelope always has the value `trace`. An envelope nested in another envelope has no `kind`."
         },
+        "gate_outcomes": {
+          "$ref": "#/definitions/GateOutcomes"
+        },
         "schema_version": {
           "type": "integer",
           "const": 1
@@ -26963,6 +26969,9 @@
           "type": "string",
           "const": "trace",
           "description": "Output discriminator. The root envelope always has the value `trace`. An envelope nested in another envelope has no `kind`."
+        },
+        "gate_outcomes": {
+          "$ref": "#/definitions/GateOutcomes"
         },
         "schema_version": {
           "type": "integer",

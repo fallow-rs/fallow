@@ -163,7 +163,7 @@ fn check_output_meta(
     Some(meta)
 }
 
-use fallow_output::{add_type_aware_explanations, attach_semantic_explain_meta};
+use fallow_output::add_type_aware_explanations;
 
 #[cfg(test)]
 fn api_check_json_document(
@@ -527,69 +527,6 @@ pub(super) fn print_trace_json<T: serde::Serialize>(
         Ok(json) => outln!("{json}"),
         Err(e) => {
             eprintln!("Error: failed to serialize trace output: {e}");
-            #[expect(
-                clippy::exit,
-                reason = "fatal serialization error requires immediate exit"
-            )]
-            std::process::exit(i32::from(fallow_output::exit_code::EXIT_INVALID_INPUT));
-        }
-    }
-}
-
-pub(super) fn print_semantic_trace_json<T: serde::Serialize>(
-    value: &T,
-    explain: bool,
-    json_style: crate::json_style::JsonStyle,
-) {
-    let mut value = match fallow_output::serialize_trace_json_output(
-        value,
-        crate::output_runtime::telemetry_analysis_run_id().as_deref(),
-    ) {
-        Ok(value) => value,
-        Err(e) => {
-            eprintln!("Error: failed to build semantic trace output: {e}");
-            #[expect(
-                clippy::exit,
-                reason = "fatal serialization error requires immediate exit"
-            )]
-            std::process::exit(i32::from(fallow_output::exit_code::EXIT_INVALID_INPUT));
-        }
-    };
-    attach_semantic_explain_meta(&mut value, explain);
-    match json_style.serialize(&value) {
-        Ok(json) => outln!("{json}"),
-        Err(e) => {
-            eprintln!("Error: failed to serialize semantic trace output: {e}");
-            #[expect(
-                clippy::exit,
-                reason = "fatal serialization error requires immediate exit"
-            )]
-            std::process::exit(i32::from(fallow_output::exit_code::EXIT_INVALID_INPUT));
-        }
-    }
-}
-
-pub(super) fn print_semantic_impact_json<T: serde::Serialize>(
-    value: &T,
-    explain: bool,
-    json_style: crate::json_style::JsonStyle,
-) {
-    let mut value = match fallow_output::serialize_named_json_output(value, "impact") {
-        Ok(value) => value,
-        Err(e) => {
-            eprintln!("Error: failed to build impact output: {e}");
-            #[expect(
-                clippy::exit,
-                reason = "fatal serialization error requires immediate exit"
-            )]
-            std::process::exit(i32::from(fallow_output::exit_code::EXIT_INVALID_INPUT));
-        }
-    };
-    attach_semantic_explain_meta(&mut value, explain);
-    match json_style.serialize(&value) {
-        Ok(json) => outln!("{json}"),
-        Err(e) => {
-            eprintln!("Error: failed to serialize impact output: {e}");
             #[expect(
                 clippy::exit,
                 reason = "fatal serialization error requires immediate exit"
@@ -1571,7 +1508,7 @@ mod tests {
             }
         });
 
-        attach_semantic_explain_meta(&mut output, true);
+        fallow_output::attach_semantic_explain_meta(&mut output, true);
 
         assert_eq!(output["_meta"]["telemetry"]["analysis_run_id"], "run-1");
         let semantic_definition = output["_meta"]["field_definitions"]["semantic"]

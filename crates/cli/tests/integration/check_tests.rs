@@ -687,24 +687,19 @@ fn required_type_aware_review_fails_closed_when_companion_is_missing() {
 fn type_aware_class_method_impact_uses_exact_owner_identity() {
     let root = fixture_path("type-aware-class-method-impact");
     let root_arg = root.to_string_lossy();
-    let output = run_fallow_raw_with_type_aware_sidecar(&[
+    let json = run_type_aware_json(
         "dead-code",
-        "--root",
-        &root_arg,
-        "--type-aware",
-        "--symbol-impact",
-        "src/repository.ts:UserRepository.save",
-        "--format",
-        "json",
-        "--quiet",
-    ]);
-
-    assert_eq!(
-        output.code, 0,
-        "stdout: {}\nstderr: {}",
-        output.stdout, output.stderr
+        &root,
+        &[
+            "--symbol-impact",
+            "src/repository.ts:UserRepository.save",
+            "--type-aware-require=complete",
+        ],
+        "exact method impact",
     );
-    let json = parse_json(&output);
+    assert_eq!(json["type_aware"]["enabled"], true);
+    let gate = &json["gate_outcomes"]["type-aware-require"];
+    assert_eq!(gate["status"], "pass");
     assert_eq!(json["target"]["owner"], serde_json::json!("UserRepository"));
     assert_eq!(json["target"]["local_name"], serde_json::json!("save"));
     let direct_consumers = json["direct_consumers"]
@@ -2425,21 +2420,15 @@ fn type_aware_trace_proves_typeof_read_through_type_only_import() {
     write_probe_tsconfig(root);
     let root_arg = root.to_string_lossy();
 
-    let output = run_fallow_raw_with_type_aware_sidecar(&[
+    let trace = run_type_aware_json(
         "dead-code",
-        "--root",
-        &root_arg,
-        "--trace",
-        "src/impl.ts:helper",
-        "--type-aware",
-        "--format",
-        "json",
-        "--quiet",
-        "--no-cache",
-    ]);
-
-    let trace = parse_json(&output);
-    assert_eq!(trace["namespace"], "type", "stderr: {}", output.stderr);
+        root,
+        &["--trace", "src/impl.ts:helper"],
+        "type-only import trace",
+    );
+    assert_eq!(trace["type_aware"]["enabled"], true);
+    assert!(trace.get("gate_outcomes").is_none());
+    assert_eq!(trace["namespace"], "type");
     assert_eq!(trace["is_used"], true);
     assert_eq!(trace["direct_references"][0]["from_file"], "src/index.ts");
     assert_eq!(
@@ -2502,28 +2491,39 @@ fn filtered_type_aware_dead_code_keeps_unreachable_only_export_evidence() {
 #[test]
 fn type_aware_trace_does_not_credit_an_unreachable_consumer() {
     let root = fixture_path("issue-2390-trace-consistency");
-    let output = run_fallow_raw_with_type_aware_sidecar(&[
-        "dead-code",
-        "--root",
-        &root.to_string_lossy(),
-        "--trace",
-        "src/lonely.ts:helper",
-        "--type-aware",
-        "--type-aware-require=complete",
-        "--format=json",
-        "--quiet",
-        "--no-cache",
-    ]);
-
-    assert_eq!(output.code, 1, "stderr: {}", output.stderr);
-    let trace = parse_json(&output);
-    assert_eq!(trace["is_used"], false);
-    assert_eq!(
-        trace["semantic"]["assertion"],
-        "references-only-in-unreachable-files"
-    );
-    assert_eq!(trace["semantic"]["status"], "partial");
-    assert_eq!(trace["semantic"]["references"][0]["path"], "src/orphan.ts");
+    let root = root.to_string_lossy();
+    for (enforced, code) in [(true, 1), (false, 0)] {
+        let mut args = vec![
+            "dead-code",
+            "--root",
+            &root,
+            "--trace",
+            "src/lonely.ts:helper",
+            "--type-aware",
+            "--type-aware-require=complete",
+            "--format=json",
+            "--quiet",
+            "--no-cache",
+        ];
+        if !enforced {
+            args.push("--report-only");
+        }
+        let output = run_fallow_raw_with_type_aware_sidecar(&args);
+        assert_eq!(output.code, code, "stderr: {}", output.stderr);
+        let trace = parse_json(&output);
+        assert_eq!(trace["exit_code"], code);
+        assert_eq!(trace["type_aware"]["enabled"], true);
+        let gate = &trace["gate_outcomes"]["type-aware-require"];
+        assert_eq!(gate["status"], "fail");
+        assert_eq!(gate["enforced"], enforced);
+        assert_eq!(trace["is_used"], false);
+        assert_eq!(
+            trace["semantic"]["assertion"],
+            "references-only-in-unreachable-files"
+        );
+        assert_eq!(trace["semantic"]["status"], "partial");
+        assert_eq!(trace["semantic"]["references"][0]["path"], "src/orphan.ts");
+    }
 }
 
 /// Kinds only a combined run can carry, because the standalone `dead-code`
