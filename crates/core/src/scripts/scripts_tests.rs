@@ -2206,6 +2206,7 @@ fn script_binaries_keep_a_script_named_x() {
 fn node_modules_bin_path_credits_the_package_of_the_binary() {
     let mut bin_map = FxHashMap::default();
     bin_map.insert("kysely-codegen".to_string(), "kysely-codegen".to_string());
+    bin_map.insert("protoc-gen-ts_proto".to_string(), "ts-proto".to_string());
     for script in [
         "./node_modules/.bin/kysely-codegen --out-file x.ts",
         "node_modules/.bin/kysely-codegen",
@@ -2224,6 +2225,163 @@ fn node_modules_bin_path_credits_the_package_of_the_binary() {
             result.used_packages
         );
     }
+
+    for script in [
+        "protoc --plugin=./node_modules/.bin/protoc-gen-ts_proto --ts_proto_out=./e2e/ ./a.proto",
+        "protoc --plugin=node_modules/.bin/protoc-gen-ts_proto ./a.proto",
+        "protoc --plugin=../node_modules/.bin/protoc-gen-ts_proto ./a.proto",
+        "protoc --plugin=../../node_modules/.bin/protoc-gen-ts_proto ./a.proto",
+        "protoc --plugin=protoc-gen-ts_proto=./node_modules/.bin/protoc-gen-ts_proto ./a.proto",
+        "protoc --plugin ./node_modules/.bin/protoc-gen-ts_proto ./a.proto",
+        r#"protoc --plugin="./node_modules/.bin/protoc-gen-ts_proto" ./a.proto"#,
+        "protoc --plugin='./node_modules/.bin/protoc-gen-ts_proto' ./a.proto",
+        r#"protoc "--plugin=./node_modules/.bin/protoc-gen-ts_proto" ./a.proto"#,
+        r#"protoc --plugin "./node_modules/.bin/protoc-gen-ts_proto" ./a.proto"#,
+        r"protoc --plugin=.\node_modules\.bin\protoc-gen-ts_proto.cmd ./a.proto",
+        r"protoc --plugin=.\node_modules/.bin/protoc-gen-ts_proto.cmd ./a.proto",
+        r"protoc --plugin=..\node_modules\.bin\protoc-gen-ts_proto.exe ./a.proto",
+        r#"protoc --plugin=".\node_modules\.bin\protoc-gen-ts_proto.cmd" ./a.proto"#,
+        r"protoc --plugin=protoc-gen-ts_proto=.\node_modules\.bin\protoc-gen-ts_proto.cmd ./a.proto",
+        r".\node_modules\.bin\protoc-gen-ts_proto.cmd --help",
+        r"node_modules\.bin\protoc-gen-ts_proto --help",
+        "node ./scripts/gen.mjs --plugin=./node_modules/.bin/protoc-gen-ts_proto",
+        "node ./scripts/gen.mjs ./node_modules/.bin/protoc-gen-ts_proto",
+        "cross-env NODE_ENV=test protoc --plugin=./node_modules/.bin/protoc-gen-ts_proto",
+        "cross-env PLUGIN=./node_modules/.bin/protoc-gen-ts_proto protoc",
+        "env PLUGIN=./node_modules/.bin/protoc-gen-ts_proto protoc",
+        "PLUGIN=./node_modules/.bin/protoc-gen-ts_proto protoc",
+        r#"concurrently "protoc --plugin=./node_modules/.bin/protoc-gen-ts_proto""#,
+        "sh -c './node_modules/.bin/protoc-gen-ts_proto --help'",
+        r#"sh -c "protoc --plugin=./node_modules/.bin/protoc-gen-ts_proto ./a.proto""#,
+        r#"sh -c "protoc --plugin=$(pwd)/node_modules/.bin/protoc-gen-ts_proto ./a.proto""#,
+        "bash -o pipefail -ec 'protoc --plugin=../node_modules/.bin/protoc-gen-ts_proto ./a.proto'",
+        "xargs ./node_modules/.bin/protoc-gen-ts_proto",
+        "protoc --plugin=$(npm bin)/protoc-gen-ts_proto ./a.proto",
+        "protoc --plugin=$PWD/node_modules/.bin/protoc-gen-ts_proto ./a.proto",
+        "protoc --plugin=$(pwd)/node_modules/.bin/protoc-gen-ts_proto ./a.proto",
+        r#"protoc --plugin="$(git rev-parse --show-toplevel)/node_modules/.bin/protoc-gen-ts_proto" ./a.proto"#,
+        "bun ./node_modules/.bin/protoc-gen-ts_proto",
+        "A=1 PLUGIN=./node_modules/.bin/protoc-gen-ts_proto",
+        "npm run gen -- --plugin=./node_modules/.bin/protoc-gen-ts_proto",
+    ] {
+        let result = analyze_command(script, Path::new("/nonexistent"), &bin_map);
+        assert!(
+            result.used_packages.contains("ts-proto"),
+            "{script}: {:?}",
+            result.used_packages
+        );
+    }
+
+    // Unicode binary names stay supported through bin_map.
+    bin_map.insert("ツール".to_string(), "my-cli".to_string());
+    let unicode = analyze_command(
+        "protoc --plugin=./node_modules/.bin/ツール ./a.proto",
+        Path::new("/nonexistent"),
+        &bin_map,
+    );
+    assert!(
+        unicode.used_packages.contains("my-cli"),
+        "unicode bin name should resolve: {:?}",
+        unicode.used_packages
+    );
+
+    // Escaped quotes inside a concurrently inline command stay intact alongside a Windows bin path.
+    let quoted_inline = analyze_command(
+        r#"concurrently "node \"./my script.js\" --config \"./my config.json\" --plugin=.\node_modules\.bin\protoc-gen-ts_proto.cmd""#,
+        Path::new("/nonexistent"),
+        &bin_map,
+    );
+    assert!(quoted_inline.used_packages.contains("ts-proto"));
+    assert_eq!(quoted_inline.entry_files, vec!["./my script.js"]);
+    assert_eq!(quoted_inline.config_files, vec!["./my config.json"]);
+
+    assert_eq!(
+        script_binaries("protoc --plugin=./node_modules/.bin/protoc-gen-ts_proto ./a.proto"),
+        vec!["protoc"],
+        "a node_modules/.bin argument must not be emitted as an invoked command binary"
+    );
+    assert!(
+        parse_script("npm run gen -- --plugin=./node_modules/.bin/protoc-gen-ts_proto").is_empty(),
+        "extra bin paths from non-command segments must not emit empty-binary ScriptCommands"
+    );
+
+    for script in [
+        "protoc --plugin=other_node_modules/.bin/protoc-gen-ts_proto",
+        "protoc --plugin=./node_modules/.bin/",
+        "protoc --plugin=./node_modules/.bin/protoc-gen-ts_proto/extra",
+        "protoc --plugin=./node_modules/.bin/$TOOL",
+        "protoc --plugin=./node_modules/.bin/*",
+        r#"echo "check ./node_modules/.bin/protoc-gen-ts_proto""#,
+        r#"echo "example --plugin=./node_modules/.bin/protoc-gen-ts_proto""#,
+        r#"echo $(pwd) "check ./node_modules/.bin/protoc-gen-ts_proto""#,
+        r#"sh -c 'echo "look at ./node_modules/.bin/protoc-gen-ts_proto"'"#,
+        "curl https://example.org/node_modules/.bin/protoc-gen-ts_proto",
+        "echo ok # ./node_modules/.bin/protoc-gen-ts_proto",
+        r#"echo "bad --plugin=./node_modules/.bin/protoc-gen-ts_proto"#,
+        "protoc --plugin=./node_modules/ts-proto/protoc-gen-ts_proto",
+    ] {
+        let result = analyze_command(script, Path::new("/nonexistent"), &bin_map);
+        assert!(
+            !result.used_packages.contains("ts-proto"),
+            "must not over-match `{script}`: {:?}",
+            result.used_packages
+        );
+    }
+}
+
+#[cfg(unix)]
+#[cfg_attr(miri, ignore)]
+#[test]
+fn node_modules_bin_path_rebases_through_execution_directory() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let root_bin = dir.path().join("node_modules/.bin");
+    let app_bin = dir.path().join("packages/app/node_modules/.bin");
+    std::fs::create_dir_all(&root_bin).expect("root bin dir");
+    std::fs::create_dir_all(&app_bin).expect("app bin dir");
+    std::os::unix::fs::symlink("../root-gen/cli.js", root_bin.join("gen")).expect("root link");
+    std::os::unix::fs::symlink("../app-gen/cli.js", app_bin.join("gen")).expect("app link");
+
+    for script in [
+        "pnpm -C packages/app exec node ./node_modules/.bin/gen",
+        "pnpm -C packages/app exec protoc --plugin=./node_modules/.bin/gen ./a.proto",
+        r#"pnpm -C packages/app exec concurrently "protoc --plugin=./node_modules/.bin/gen ./a.proto""#,
+    ] {
+        let result = analyze_command(script, dir.path(), &FxHashMap::default());
+        assert!(
+            result.used_packages.contains("app-gen"),
+            "{script}: {:?}",
+            result.used_packages
+        );
+        assert!(
+            !result.used_packages.contains("root-gen"),
+            "{script} must not credit root-gen: {:?}",
+            result.used_packages
+        );
+    }
+
+    // Forwarded argument to a package script in packages/app must resolve in packages/app, not root.
+    let scripts = HashMap::from([(
+        "root-gen".to_string(),
+        "npm --prefix packages/app run gen -- --plugin=./node_modules/.bin/gen".to_string(),
+    )]);
+    let result = analyze_scripts_with_dependency_context(
+        &scripts,
+        dir.path(),
+        &FxHashMap::default(),
+        &package_set(&["root-gen", "app-gen"]),
+        &ScriptCatalog::from_scripts(&scripts),
+        IgnoredCommandEntries::NONE,
+    );
+    assert!(
+        result.used_packages.contains("app-gen"),
+        "forwarded arg in packages/app should credit app-gen: {:?}",
+        result.used_packages
+    );
+    assert!(
+        !result.used_packages.contains("root-gen"),
+        "forwarded arg in packages/app must not credit root-gen: {:?}",
+        result.used_packages
+    );
 }
 
 #[cfg(unix)]
@@ -2236,16 +2394,20 @@ fn node_modules_bin_path_follows_the_link_relative_to_the_given_path() {
     std::fs::create_dir_all(&bin_dir).expect("bin dir");
     std::os::unix::fs::symlink("../@scope/gen/cli.js", bin_dir.join("gen")).expect("bin link");
 
-    let result = analyze_command(
+    for script in [
         "../../node_modules/.bin/gen",
-        &workspace,
-        &FxHashMap::default(),
-    );
-    assert!(
-        result.used_packages.contains("@scope/gen"),
-        "{:?}",
-        result.used_packages
-    );
+        "protoc --plugin=../../node_modules/.bin/gen ./a.proto",
+        "protoc --plugin ../../node_modules/.bin/gen ./a.proto",
+        "protoc --plugin=gen=../../node_modules/.bin/gen ./a.proto",
+        r"protoc --plugin=..\..\node_modules\.bin\gen.cmd ./a.proto",
+    ] {
+        let result = analyze_command(script, &workspace, &FxHashMap::default());
+        assert!(
+            result.used_packages.contains("@scope/gen"),
+            "{script}: {:?}",
+            result.used_packages
+        );
+    }
 }
 
 #[test]
