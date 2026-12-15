@@ -683,14 +683,21 @@ fn attach_direct_export_references(
         if !should_attach {
             continue;
         }
-        let super::EffectiveExportResolution::Unique(binding) =
+        let resolution = if sym.is_augmentation {
+            effective_exports.resolve_declared_type(target_module.file_id, imported_name)
+        } else {
             effective_exports.resolve(target_module.file_id, imported_name, namespace)
-        else {
+        };
+        let super::EffectiveExportResolution::Unique(binding) = resolution else {
             continue;
         };
         let indices: &[usize] =
             if binding.origin_file() != target_module.file_id || binding.origin_slot().is_none() {
                 matching_exports
+            } else if sym.is_augmentation {
+                // The augmentation merges into the type declarations only, not
+                // into a value of the same name in their declaration group.
+                &type_exports
             } else if namespace == ExportNamespace::Type
                 && !effective_exports
                     .declaration_group_slots(binding)

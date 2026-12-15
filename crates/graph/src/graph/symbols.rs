@@ -125,7 +125,8 @@ pub(super) struct EdgeBinding {
 const _: () = assert!(std::mem::size_of::<EdgeBinding>() <= 20);
 
 // The low byte holds the name kind, three Boolean flags and the binding use.
-// The upper bits hold the load kind. Postcard needs one byte for common static imports.
+// The second byte holds the load kind, and bit 16 marks a module augmentation.
+// Postcard needs one byte for common static imports.
 const NAME_MASK: u32 = 3;
 const NAMED: u32 = 0;
 const DEFAULT: u32 = 1;
@@ -136,6 +137,7 @@ const TYPE_STAR: u32 = 1 << 3;
 const REQUIRE: u32 = 1 << 4;
 const USE_SHIFT: u32 = 5;
 const LOAD_SHIFT: u32 = 8;
+const AUGMENTATION: u32 = 1 << 16;
 
 const USES: [BindingUse; 5] = [
     BindingUse::Value,
@@ -188,6 +190,9 @@ impl EdgeBinding {
         if symbol.mechanism == ModuleLoadMechanism::CommonJsRequire {
             flags |= REQUIRE;
         }
+        if symbol.is_augmentation {
+            flags |= AUGMENTATION;
+        }
         Self {
             imported,
             local,
@@ -202,7 +207,7 @@ impl EdgeBinding {
     }
 
     const fn load_index(self) -> usize {
-        (self.flags >> LOAD_SHIFT) as usize
+        ((self.flags >> LOAD_SHIFT) & 0xff) as usize
     }
 
     pub(super) fn is_valid(self, arena: &SymbolArena) -> bool {
@@ -211,6 +216,7 @@ impl EdgeBinding {
             && (self.is_named() || self.imported == SymId(0))
             && self.use_index() < USES.len()
             && self.load_index() < LOADS.len()
+            && self.flags & !(0xffff | AUGMENTATION) == 0
             && self.span_start <= self.span_end
     }
 
@@ -255,6 +261,7 @@ impl EdgeBinding {
             import_span: Span::new(self.span_start, self.span_end),
             is_type_only: self.is_type_only(),
             is_type_only_star: self.flags & TYPE_STAR != 0,
+            is_augmentation: self.flags & AUGMENTATION != 0,
             mechanism: self.mechanism(),
             binding_use: USES[self.use_index()],
             load_kind: self.load_kind(),
@@ -280,6 +287,7 @@ mod tests {
                     import_span: Span::new(1, 21),
                     is_type_only: true,
                     is_type_only_star: true,
+                    is_augmentation: false,
                     mechanism: ModuleLoadMechanism::CommonJsRequire,
                     binding_use,
                     load_kind,

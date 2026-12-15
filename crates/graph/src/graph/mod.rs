@@ -334,6 +334,11 @@ pub struct ImportedSymbolRef<'a> {
     /// Whether the ambient star this symbol stands for is spelled
     /// `export type *` (issue #2375), which forwards type meanings only.
     pub(crate) is_type_only_star: bool,
+    /// Whether this symbol stands for a name that a module augmentation
+    /// (`declare module './x' { interface A {} }`) declares. Such a name
+    /// credits only an export that the declaration can merge into
+    /// (issue #6547).
+    is_augmentation: bool,
     /// Runtime module mechanism that created this symbol edge.
     mechanism: ModuleLoadMechanism,
     /// How the importer uses the local binding. TypeScript keeps an import

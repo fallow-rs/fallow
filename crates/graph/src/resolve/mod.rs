@@ -918,6 +918,14 @@ fn resolved_module_without_export_hints(input: ResolvedModuleBuildInput<'_>) -> 
 
 /// Resolve the specifier of each module augmentation that the proof facts of
 /// `module` record, with the resolver that resolves its imports.
+///
+/// Each augmentation gives one type-only named import for each name that its
+/// body declares, with the qualified name (`Plugins.Options`) for a
+/// namespace member. TypeScript merges such a declaration into the export or
+/// namespace member of the same name in the augmented module, so the
+/// augmentation uses it (issue #6547). The span of each import starts at the
+/// `declare module` keyword, so a finding on the import points at the
+/// augmentation.
 fn resolve_augmentations(
     ctx: &ResolveContext<'_>,
     file_path: &Path,
@@ -926,32 +934,41 @@ fn resolve_augmentations(
     let Some(facts) = module.proof_facts.as_deref() else {
         return Vec::new();
     };
-    facts
-        .type_sites
-        .iter()
-        .filter(|site| site.form == fallow_types::extract::ProofTypeForm::ModuleAugmentation)
-        .filter_map(|site| match &site.target {
-            fallow_types::extract::ProofTypeTarget::Augmentation { specifier, .. } => {
-                Some(specifier)
-            }
-            fallow_types::extract::ProofTypeTarget::Name { .. }
-            | fallow_types::extract::ProofTypeTarget::Import { .. } => None,
-        })
-        .map(|specifier| types::ResolvedImport {
-            target: specifier::resolve_import_specifier(ctx, file_path, specifier, false),
-            info: fallow_types::extract::ImportInfo {
-                source: specifier.to_string(),
-                imported_name: fallow_types::extract::ImportedName::SideEffect,
-                local_name: String::new(),
-                is_type_only: true,
-                is_type_only_star: false,
-                from_style: false,
-                span: oxc_span::Span::default(),
-                source_span: oxc_span::Span::default(),
-                statement_span: oxc_span::Span::default(),
-            },
-        })
-        .collect()
+    let mut resolved = Vec::new();
+    for site in &facts.type_sites {
+        if site.form != fallow_types::extract::ProofTypeForm::ModuleAugmentation {
+            continue;
+        }
+        let fallow_types::extract::ProofTypeTarget::Augmentation {
+            specifier,
+            declared,
+        } = &site.target
+        else {
+            continue;
+        };
+        let target = specifier::resolve_import_specifier(ctx, file_path, specifier, false);
+        let mut names: Vec<&str> = declared.iter().map(|name| &**name).collect();
+        names.sort_unstable();
+        names.dedup();
+        let span = oxc_span::Span::new(site.span_start, site.span_start + 1);
+        for name in names {
+            resolved.push(types::ResolvedImport {
+                target: target.clone(),
+                info: fallow_types::extract::ImportInfo {
+                    source: specifier.to_string(),
+                    imported_name: fallow_types::extract::ImportedName::Named(name.to_string()),
+                    local_name: String::new(),
+                    is_type_only: true,
+                    is_type_only_star: false,
+                    from_style: false,
+                    span,
+                    source_span: span,
+                    statement_span: span,
+                },
+            });
+        }
+    }
+    resolved
 }
 
 fn is_auto_import_builtin(name: &str) -> bool {

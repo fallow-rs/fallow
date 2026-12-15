@@ -159,7 +159,16 @@ error by suppressing a downstream detector.
   resolves through the import that the extractor records for it, with one
   index of the imports of each module. The resolve stage resolves each augmentation specifier with the
   import resolver (`ResolvedModule::resolved_augmentations`), so a
-  tsconfig path alias works. These targets are not graph edges. A module
+  tsconfig path alias works. The resolve stage gives one type-only named
+  import for each name that the augmentation declares, with a qualified
+  name such as `Plugins.Options` for a namespace member. When the target is
+  a project file, the graph adds a type-only edge for each top-level name.
+  The edge credits only a type-space declaration (an interface, a type
+  alias or a type-only namespace), never a value of the same name. The
+  member pass credits each qualified name as a namespace member use. Cycle
+  detection skips the edge. An npm package target gets no edge: extraction
+  credits the package. A class that an augmentation merges into gets no
+  credit. A module
   augmentation forges a proof only when it declares a name that the named
   module exports as a proof type, or a member of one. For a package, the
   name must be a listed proof type of the package or a name that an
