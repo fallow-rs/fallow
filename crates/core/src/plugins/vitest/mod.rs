@@ -7,7 +7,7 @@
 use std::path::{Component, Path, PathBuf};
 
 use fallow_config::{JsxImportSourceRule, PackageJson};
-use oxc_ast::ast::{Expression, ObjectExpression, ObjectPropertyKind};
+use oxc_ast::ast::{Expression, ObjectExpression, ObjectPropertyKind, Program};
 
 use super::config_parser;
 use super::test_alias;
@@ -495,7 +495,7 @@ fn add_inline_project_includes(
                     .and_then(config_parser::object_expression)
                     .is_some()
             });
-        let scopes = collect_project_scopes(config, config_path, project_root, jsx).0;
+        let scopes = collect_project_scopes(program, config, config_path, project_root, jsx).0;
         Some((scopes, ProjectScope::read(config).root, all_inline))
     }) else {
         return false;
@@ -1100,8 +1100,9 @@ fn project_base(
 /// that the project merges instead. A string entry names a project config
 /// file, which the plugin reads on its own. An extended file outside
 /// `project_root` is not read, so the project keeps only its own values.
-fn collect_project_scopes(
-    root: &ObjectExpression<'_>,
+fn collect_project_scopes<'a>(
+    program: &'a Program<'a>,
+    root: &'a ObjectExpression<'a>,
     config_path: &Path,
     project_root: &Path,
     jsx: JsxContext,
@@ -1115,14 +1116,34 @@ fn collect_project_scopes(
     };
     let mut scopes = Vec::new();
     let mut extended_files = Vec::new();
-    for project in projects
+    for element in projects
         .elements
         .iter()
         .filter_map(|element| element.as_expression())
-        .filter_map(config_parser::object_expression)
     {
-        let own = ProjectScope::read(project);
-        let scope = match project_base(project, config_path, jsx) {
+        let Some((objects, merged)) = project_objects(program, element) else {
+            continue;
+        };
+        let own = objects
+            .iter()
+            .map(|object| ProjectScope::read(object))
+            .reduce(|base, next| next.over(&base))
+            .map(|own| ProjectScope {
+                complete: own.complete && !merged,
+                ..own
+            });
+        let Some(own) = own else {
+            continue;
+        };
+        let extends_from = objects
+            .iter()
+            .rev()
+            .find(|object| config_parser::property_expr(object, "extends").is_some())
+            .or_else(|| objects.last());
+        let Some(extends_from) = extends_from else {
+            continue;
+        };
+        let scope = match project_base(extends_from, config_path, jsx) {
             ProjectBase::DeclaringConfig => own.over(&root_scope),
             ProjectBase::None => own,
             ProjectBase::File(path) if !config_parser::is_inside_root(&path, project_root) => {
@@ -1145,6 +1166,23 @@ fn collect_project_scopes(
         scopes.push(scope);
     }
     (scopes, extended_files)
+}
+
+/// The config objects of one `test.projects` element, and whether they come
+/// from a `mergeConfig(...)` call. A merged project can name an imported or
+/// computed base that the plugin cannot read, so its scope is never complete.
+fn project_objects<'a>(
+    program: &'a Program<'a>,
+    element: &'a Expression<'a>,
+) -> Option<(Vec<&'a ObjectExpression<'a>>, bool)> {
+    if let Some(object) = config_parser::object_expression(element) {
+        return Some((vec![object], false));
+    }
+    let Expression::CallExpression(call) = element.without_parentheses() else {
+        return None;
+    };
+    let objects = config_parser::merge_call_objects(program, call);
+    (!objects.is_empty()).then_some((objects, true))
 }
 
 /// Read the scope of the config file that an inline project extends. A Vite
@@ -1175,7 +1213,7 @@ fn add_vitest_jsx_import_sources(
     };
     let Some((scopes, extended_files)) = ast.read(|program| {
         config_parser::find_config_object(program)
-            .map(|config| collect_project_scopes(config, config_path, project_root, jsx))
+            .map(|config| collect_project_scopes(program, config, config_path, project_root, jsx))
     }) else {
         return;
     };
@@ -1387,10 +1425,18 @@ fn vitest_extglob(pattern: &str) -> String {
 }
 
 /// Resolve an inline project's Vitest root (`test.root`, else `root`) against
-/// the declaring config's Vitest root.
-fn inline_project_root(project: &ObjectExpression<'_>, vitest_root: &Path) -> PathBuf {
-    config_parser::object_nested_string(project, &["test", "root"])
-        .or_else(|| config_parser::object_nested_string(project, &["root"]))
+/// the declaring config's Vitest root. A project from `mergeConfig(...)` has
+/// one object for each argument. The last object that sets the key wins, as
+/// in Vite `mergeConfig`.
+fn inline_project_root(project: &[&ObjectExpression<'_>], vitest_root: &Path) -> PathBuf {
+    let read = |path: &[&str]| {
+        project
+            .iter()
+            .rev()
+            .find_map(|object| config_parser::object_nested_string(object, path))
+    };
+    read(&["test", "root"])
+        .or_else(|| read(&["root"]))
         .map_or_else(
             || vitest_root.to_path_buf(),
             |dir| lexical_join(vitest_root, &dir),
@@ -1415,9 +1461,12 @@ fn extract_root_and_project_entries(
     if ast.source.contains("projects") {
         ast.visit_config_array_objects(&["test", "projects"], |project, program| {
             let project_root = inline_project_root(project, vitest_root);
-            for f in config_parser::object_nested_string_or_array(project, &["test", key], program)
-            {
-                entries.push(lexical_join(&project_root, &f));
+            for object in project {
+                for f in
+                    config_parser::object_nested_string_or_array(object, &["test", key], program)
+                {
+                    entries.push(lexical_join(&project_root, &f));
+                }
             }
         });
     }
@@ -1527,7 +1576,9 @@ pub fn extract_vitest_env_files(source: &str, config_path: &Path, run_dir: &Path
         if ast.source.contains("projects") {
             ast.visit_config_array_objects(&["test", "projects"], |project, _| {
                 let project_root = inline_project_root(project, &dirs.root);
-                collect_object_env_files(project, &project_root, run_dir, &mut files);
+                for object in project {
+                    collect_object_env_files(object, &project_root, run_dir, &mut files);
+                }
             });
         }
         files

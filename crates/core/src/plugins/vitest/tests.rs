@@ -2247,3 +2247,85 @@ export default defineConfig({
     assert!(matches("src/a.ci.ts"), "{:?}", entry_globs(&result));
     assert!(matches("src/a.e2e.ts"), "{:?}", entry_globs(&result));
 }
+
+#[test]
+fn merged_inline_project_credits_its_setup_files() {
+    let result = resolve_at(
+        "/project/vitest.config.ts",
+        r"import { defineConfig, defineProject, mergeConfig } from 'vitest/config';
+        import shared from './vitest.shared';
+        export default defineConfig({
+          test: {
+            projects: [
+              mergeConfig(shared, defineProject({
+                test: { name: 'unit', globalSetup: ['./global-setup.ts'], setupFiles: ['./setup.ts'] },
+              })),
+              mergeConfig(shared, { test: { name: 'e2e', setupFiles: './e2e-setup.ts' } }),
+            ],
+          },
+        });",
+    );
+    for file in [
+        "/project/global-setup.ts",
+        "/project/setup.ts",
+        "/project/e2e-setup.ts",
+    ] {
+        assert!(
+            result.setup_files.contains(&PathBuf::from(file)),
+            "{file} must be a setup file: {:?}",
+            result.setup_files
+        );
+    }
+}
+
+#[test]
+fn merged_inline_project_resolves_setup_files_against_the_shared_root() {
+    let result = resolve_at(
+        "/project/vitest.config.ts",
+        r"import { defineConfig, defineProject, mergeConfig } from 'vitest/config';
+        const shared = defineProject({ test: { root: './packages/app' } });
+        export default defineConfig({
+          test: {
+            projects: [
+              mergeConfig(shared, defineProject({ test: { setupFiles: ['./setup.ts'] } })),
+            ],
+          },
+        });",
+    );
+    assert!(
+        result
+            .setup_files
+            .contains(&PathBuf::from("/project/packages/app/setup.ts")),
+        "{:?}",
+        result.setup_files
+    );
+}
+
+#[test]
+fn merged_inline_project_registers_its_include_and_keeps_the_defaults() {
+    let result = resolve_at(
+        "/project/vitest.config.ts",
+        r"import { defineConfig, defineProject, mergeConfig } from 'vitest/config';
+        import shared from './vitest.shared';
+        export default defineConfig({
+          test: {
+            projects: [
+              mergeConfig(shared, defineProject({ test: { include: ['checks/**/*.check.ts'] } })),
+            ],
+          },
+        });",
+    );
+    let patterns: Vec<String> = result
+        .entry_patterns
+        .iter()
+        .map(|rule| rule.pattern.clone())
+        .collect();
+    assert!(
+        patterns.iter().any(|p| p == "checks/**/*.check.ts"),
+        "{patterns:?}"
+    );
+    assert!(
+        !result.replace_entry_patterns,
+        "an imported base can add includes, so the defaults stay"
+    );
+}
