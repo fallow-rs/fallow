@@ -1,3 +1,4 @@
+mod babel_core_calls;
 mod bin_path_references;
 mod callee_uses;
 mod cjs;

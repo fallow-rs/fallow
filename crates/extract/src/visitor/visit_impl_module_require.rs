@@ -212,6 +212,29 @@ impl ModuleInfoExtractor {
         }
     }
 
+    /// Whether `callee` is a real module `require` function at the current
+    /// scope: a proven `createRequire` binding/call of this file, or an
+    /// unshadowed `require` identifier.
+    pub(in crate::visitor) fn is_unshadowed_module_require_callee(
+        &self,
+        callee: &Expression<'_>,
+    ) -> bool {
+        if self.is_this_file_require(callee) {
+            return true;
+        }
+        if !matches!(
+            callee.get_inner_expression(),
+            Expression::Identifier(ident) if ident.name == REQUIRE
+        ) {
+            return false;
+        }
+        let local_non_ambient =
+            self.local_declaration_names.contains(REQUIRE) && !self.opaque_loads.ambient_require;
+        !self.nested_scope_shadows(REQUIRE)
+            && !self.is_catch_param_name(REQUIRE)
+            && !local_non_ambient
+    }
+
     fn is_require_load_callee(&self, callee: &Expression<'_>) -> bool {
         matches!(callee, Expression::Identifier(ident) if ident.name == REQUIRE)
             || self.is_this_file_require(callee)
