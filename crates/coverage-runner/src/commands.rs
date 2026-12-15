@@ -57,9 +57,7 @@ impl CoverageCommand {
                         EXPLAIN: host.explain,
                         ALLOW_REMOTE_EXTENDS: host.allow_remote_extends,
                     }),
-
                     threads: host.threads,
-
                     run_inputs: inputs,
                 },
             ),
@@ -182,7 +180,6 @@ fn map_coverage_analyze(args: &crate::cli_args::AnalyzeArgs) -> coverage::Covera
         coverage_period: *coverage_period,
         environment: environment.clone(),
         commit_sha: commit_sha.clone(),
-
         min_invocations_hot: *min_invocations_hot,
         min_observation_volume: *min_observation_volume,
         low_traffic_threshold: *low_traffic_threshold,

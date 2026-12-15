@@ -18,7 +18,7 @@ fallow_types::flag_set! {
 #[derive(Clone, Default)]
 pub struct AnalyzeArgs {
     pub runtime_coverage: Option<PathBuf>,
-    pub flags: AnalyzeArgsFlags,
+    pub(crate) flags: AnalyzeArgsFlags,
     pub api_key: Option<String>,
     pub api_endpoint: Option<String>,
     pub repo: Option<String>,
@@ -26,7 +26,6 @@ pub struct AnalyzeArgs {
     pub coverage_period: u16,
     pub environment: Option<String>,
     pub commit_sha: Option<String>,
-
     pub min_invocations_hot: u64,
     pub min_observation_volume: Option<u32>,
     pub low_traffic_threshold: Option<f64>,

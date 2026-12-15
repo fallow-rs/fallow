@@ -124,7 +124,7 @@ pub struct UploadInventoryArgs {
     pub git_sha: Option<String>,
     /// Bind this upload to a Vercel deployment, verified by the cloud.
     pub vercel_deployment_id: Option<String>,
-    pub flags: UploadInventoryArgsFlags,
+    pub(crate) flags: UploadInventoryArgsFlags,
     /// Glob patterns that limit the upload to matching files. Empty means every
     /// file. Applied after the configured fallow ignore rules.
     pub include_paths: Vec<String>,

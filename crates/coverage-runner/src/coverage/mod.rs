@@ -94,7 +94,7 @@ pub enum CoverageSubcommand {
 
 fallow_types::flag_set! {
     /// Flags for [`RunContext`].
-    pub struct RunContextFlags {
+    pub(crate) struct RunContextFlags {
         QUIET,
         NO_CACHE,
         EXPLAIN,
@@ -108,7 +108,7 @@ pub struct RunContext<'a> {
     pub config_path: &'a Option<PathBuf>,
     pub output: OutputFormat,
     pub json_style: crate::json_style::JsonStyle,
-    pub flags: RunContextFlags,
+    pub(crate) flags: RunContextFlags,
 
     pub threads: usize,
 
