@@ -48,7 +48,7 @@ pub use store::{GRAPH_CACHE_FILE, GraphCacheStore};
 /// Never reuse a version number that a published build wrote, even from a
 /// development commit. Git history and the CHANGELOG record the reason for
 /// each bump.
-pub const GRAPH_CACHE_VERSION: u32 = 160;
+pub const GRAPH_CACHE_VERSION: u32 = 161;
 
 /// Cached form of a resolved target.
 ///
@@ -85,6 +85,8 @@ pub enum CachedResolveResult {
     NpmPackage(String),
     /// Bare specifier referenced through CommonJS `require()`.
     CommonJsNpmPackage(String),
+    /// Bare specifier referenced only at build time.
+    BuildTimeNpmPackage(String),
     /// Could not resolve.
     Unresolvable(String),
 }
@@ -123,6 +125,9 @@ impl CachedResolveResult {
             ResolveResult::CommonJsNpmPackage(package_name) => {
                 Self::CommonJsNpmPackage(package_name.clone())
             }
+            ResolveResult::BuildTimeNpmPackage(package_name) => {
+                Self::BuildTimeNpmPackage(package_name.clone())
+            }
             ResolveResult::Unresolvable(specifier) => Self::Unresolvable(specifier.clone()),
         })
     }
@@ -157,6 +162,9 @@ impl CachedResolveResult {
             Self::NpmPackage(package_name) => ResolveResult::NpmPackage(package_name),
             Self::CommonJsNpmPackage(package_name) => {
                 ResolveResult::CommonJsNpmPackage(package_name)
+            }
+            Self::BuildTimeNpmPackage(package_name) => {
+                ResolveResult::BuildTimeNpmPackage(package_name)
             }
             Self::Unresolvable(specifier) => ResolveResult::Unresolvable(specifier),
         })

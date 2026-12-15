@@ -231,6 +231,11 @@ fn collect_import_edge_with_kind<'a>(
     pending: &mut Vec<(FileId, ImportedSymbolRef<'a>)>,
     acc: &mut EdgeAccumulator<'_>,
 ) {
+    let load_kind = if import.target.is_build_time_package() {
+        ImportLoadKind::BuildTime
+    } else {
+        load_kind
+    };
     let loader = LoaderEdge::new(
         acc.loader_request(&import.info.source, &import.target)
             .as_ref(),

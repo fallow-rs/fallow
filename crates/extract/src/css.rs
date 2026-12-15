@@ -25,6 +25,7 @@ use crate::css_mask::{
 use crate::css_module_classes::lightningcss_class_set;
 use crate::{ExportInfo, ExportName, ImportInfo, ImportedName, ModuleInfo, VisibilityTag};
 use fallow_types::discover::FileId;
+use fallow_types::extract::{ImportLoadKind, ImportLoadKindOverrideFact, SemanticFact};
 
 /// Regex to extract CSS @import sources.
 /// Matches: @import "path"; @import 'path'; @import url("path"); @import url('path'); @import url(path);
@@ -1048,13 +1049,26 @@ fn css_class_export(class_name: String, class_match: regex::Match<'_>) -> Export
     }
 }
 
-/// Build the import edges for a CSS/SCSS source: every `@import`/`@use`/etc.
-/// directive plus a synthetic `tailwindcss` side-effect import when `@apply` or
-/// `@tailwind` is present.
-fn build_css_imports(stripped: &str, is_scss: bool) -> Vec<ImportInfo> {
+/// Build the import edges and load-kind overrides for a CSS/SCSS source: every
+/// `@import`/`@use`/`@forward`/`@plugin` directive plus a synthetic
+/// `tailwindcss` side-effect import when `@apply` or `@tailwind` is present.
+///
+/// Each `@plugin` directive runs at build time inside the CSS compiler, so it
+/// records an [`ImportLoadKind::BuildTime`] override keyed by its specifier
+/// span start.
+fn build_css_imports(stripped: &str, is_scss: bool) -> (Vec<ImportInfo>, Vec<SemanticFact>) {
     let mut imports = Vec::new();
+    let mut semantic_facts = Vec::new();
 
     for css_source in import_sources_from_masked(stripped, is_scss) {
+        if css_source.is_plugin {
+            semantic_facts.push(SemanticFact::ImportLoadKindOverride(
+                ImportLoadKindOverrideFact {
+                    span_start: css_source.span.start,
+                    kind: ImportLoadKind::BuildTime,
+                },
+            ));
+        }
         imports.push(ImportInfo {
             source: css_source.normalized,
             imported_name: if css_source.is_plugin {
@@ -1086,7 +1100,7 @@ fn build_css_imports(stripped: &str, is_scss: bool) -> Vec<ImportInfo> {
         });
     }
 
-    imports
+    (imports, semantic_facts)
 }
 
 /// Parse a CSS, SCSS, Sass or Less file: the `@import`, `@use`, `@forward`,
@@ -1105,7 +1119,7 @@ pub(crate) fn parse_css_to_module(
         .is_some_and(|ext| matches!(ext, "scss" | "sass" | "less"));
 
     let stripped = crate::css_mask::mask_sass_shorthand(mask_css_comments(source, is_scss), path);
-    let mut imports = build_css_imports(&stripped, is_scss);
+    let (mut imports, semantic_facts) = build_css_imports(&stripped, is_scss);
     let exports = if is_css_module_file(path) {
         crate::css_composes::push_composes_from_imports(&stripped, &mut imports);
         css_module_exports(source, &stripped, is_scss)
@@ -1123,6 +1137,9 @@ pub(crate) fn parse_css_to_module(
             imports,
             exports,
         });
+    if !semantic_facts.is_empty() {
+        info.semantic_facts = semantic_facts.into();
+    }
     info.update_package_facts(|facts| {
         facts.package_path_references =
             crate::css_url::package_url_references(&stripped).into_boxed_slice();
