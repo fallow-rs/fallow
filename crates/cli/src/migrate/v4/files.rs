@@ -68,7 +68,9 @@ impl Plan {
     pub(super) fn new(root: &Path) -> Self {
         Self {
             root: root.into(),
-            notes: vec!["Use v4 to read the upgraded files.".into()],
+            notes: vec![
+                "fallow 3.59 and later read the upgraded files. Earlier versions do not.".into(),
+            ],
             edits: Vec::new(),
         }
     }
