@@ -68,7 +68,10 @@ fn production_reason(production: bool) -> Vec<String> {
 /// name. Empty for a file that is not a JSON object.
 #[must_use]
 pub fn saved_finding_categories(json: &str) -> Vec<String> {
-    let Ok(value) = serde_json::from_str::<serde_json::Value>(json) else {
+    // Only a dead-code file has finding categories. A version 4 file keeps
+    // them in its `dead_code` section.
+    let json = super::v4_read::v3_view(json, super::BaselineKind::DeadCode);
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(&json) else {
         return Vec::new();
     };
     BaselineData::FINDING_FIELDS
@@ -89,7 +92,9 @@ pub fn saved_finding_categories(json: &str) -> Vec<String> {
 /// file that is not JSON.
 #[must_use]
 pub fn saved_scope_reasons(json: &str) -> Vec<String> {
-    serde_json::from_str::<serde_json::Value>(json)
+    // A version 4 file records the mode in the settings of its section.
+    let json = super::v4_read::v3_view_of_any(json);
+    serde_json::from_str::<serde_json::Value>(&json)
         .ok()
         .and_then(|value| {
             value.get("scope_reasons")?.as_array().map(|reasons| {
@@ -162,5 +167,30 @@ pub fn compare_with_saved_baseline(
         reasons,
         saved_mode,
         uncovered_categories,
+    }
+}
+
+#[cfg(test)]
+mod v4_file_tests {
+    use super::*;
+
+    /// A version 4 file keeps the dead-code categories and the mode in its
+    /// `dead_code` section. A narrowed run must see them, or it judges the
+    /// file as stale.
+    #[test]
+    fn a_version_4_file_gives_its_categories_and_mode() {
+        let file = r#"{"version":4,"dead_code":{
+            "settings":{"mode":"dead-code","production":true,"type_aware":false,
+                "thresholds":{"include_entry_exports":false}},
+            "unused_exports":["src/a.ts:a"],"unused_files":[]}}"#;
+        assert_eq!(saved_finding_categories(file), ["unused_exports"]);
+        assert_eq!(saved_scope_reasons(file), ["production"]);
+        let comparison = compare_with_saved_baseline(
+            file,
+            BaselineScopeReasons::empty().with(ScopeReason::IssueTypeFilter),
+            |category| category == "unused_files",
+        );
+        assert_eq!(comparison.uncovered_categories, ["unused_exports"]);
+        assert!(comparison.reasons.contains(ScopeReason::IssueTypeFilter));
     }
 }

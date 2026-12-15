@@ -111,6 +111,34 @@ pub fn is_container(content: &str) -> bool {
         })
 }
 
+/// The v3 view of a version 4 file, for the analysis of its first section.
+/// A reader that does not know the analysis of the file, such as the scope
+/// readers that `baselines prune` shares, uses it. Other input stays as it is.
+#[must_use]
+pub fn v3_view_of_any(content: &str) -> Cow<'_, str> {
+    if !is_container(content) {
+        return Cow::Borrowed(content);
+    }
+    let Ok(Value::Object(root)) = serde_json::from_str::<Value>(content) else {
+        return Cow::Borrowed(content);
+    };
+    let kind = [
+        BaselineKind::DeadCode,
+        BaselineKind::Health,
+        BaselineKind::Dupes,
+    ]
+    .into_iter()
+    .find(|kind| {
+        section_names(*kind)
+            .iter()
+            .any(|name| root.contains_key(*name))
+    });
+    match kind {
+        Some(kind) => Cow::Owned(v3_view(content, kind).into_owned()),
+        None => Cow::Borrowed(content),
+    }
+}
+
 /// The analysis of another section in a version 4 file, which a save of
 /// `saving` in the v3 format would remove.
 #[must_use]
