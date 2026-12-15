@@ -37,7 +37,6 @@ fn apply_ci_policy(mut gates: GateOutcomes) -> GateOutcomes {
             GateName::HealthFindings,
             GateName::DuplicationFindings,
             GateName::AuditVerdict,
-            GateName::SecurityAdvisory,
         ] {
             if let Some(mut outcome) = gates.get(&name).cloned() {
                 outcome.enforced = false;
