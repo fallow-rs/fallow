@@ -339,7 +339,7 @@ pub struct PackageJson {
     /// for unused/unlisted-dependency accounting.
     #[serde(default)]
     pub dependencies: Option<StdHashMap<String, String>>,
-    /// The `devDependencies` map, checked by `unused-dev-dependencies` and
+    /// The `devDependencies` map, checked by `unused-dev-dependency` and
     /// `dev-dependency-in-production`.
     #[serde(default, rename = "devDependencies")]
     pub dev_dependencies: Option<StdHashMap<String, String>>,
@@ -351,7 +351,7 @@ pub struct PackageJson {
     #[serde(default, rename = "peerDependenciesMeta")]
     pub peer_dependencies_meta: Option<StdHashMap<String, PeerDependencyMeta>>,
     /// The `optionalDependencies` map, checked by
-    /// `unused-optional-dependencies`.
+    /// `unused-optional-dependency`.
     #[serde(default, rename = "optionalDependencies")]
     pub optional_dependencies: Option<StdHashMap<String, String>>,
     /// The `scripts` map, scanned so packages invoked from scripts count as

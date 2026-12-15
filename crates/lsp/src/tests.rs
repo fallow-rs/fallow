@@ -973,7 +973,7 @@ fn parse_initialization_options_reads_full_payload() {
     let opts = json!({
         "configPath": "config/fallow.json",
         "rules": {
-            "unused-exports": false
+            "unused-export": false
         },
         "mutedCategories": ["code-duplication", "unused-file"],
         "changedSince": "origin/main",
@@ -1004,7 +1004,7 @@ fn parse_initialization_options_reads_full_payload() {
         parsed
             .rules
             .as_ref()
-            .and_then(|rules| rules.get("unused-exports")),
+            .and_then(|rules| rules.get("unused-export")),
         Some(&false)
     );
     assert_eq!(
@@ -1079,8 +1079,8 @@ fn parse_initialization_options_is_permissive_for_missing_or_malformed_payload()
 fn disabled_diagnostic_codes_union_rules_and_exact_muted_categories() {
     let options = LspInitializationOptions {
         rules: Some(std::collections::BTreeMap::from([
-            ("unused-exports".to_string(), false),
-            ("unused-files".to_string(), true),
+            ("unused-export".to_string(), false),
+            ("unused-file".to_string(), true),
         ])),
         muted_categories: Some(vec![
             "code-duplication".to_string(),
@@ -1435,7 +1435,7 @@ fn an_ineffective_override_rule_is_a_diagnostic_on_the_written_key() {
     assert!(
         diagnostic
             .message
-            .starts_with("overrides.rules.dev-dependencies-in-production has no effect"),
+            .starts_with("overrides.rules.dev-dependency-in-production has no effect"),
         "{}",
         diagnostic.message
     );
@@ -3570,8 +3570,8 @@ async fn initialization_mutes_the_same_diagnostics_for_push_and_pull() {
             "capabilities": {},
             "initializationOptions": {
                 "rules": {
-                    "unused-exports": false,
-                    "unused-files": true
+                    "unused-export": false,
+                    "unused-file": true
                 },
                 "mutedCategories": [
                     "code-duplication",
@@ -4040,7 +4040,7 @@ async fn initialize_applies_health_options_to_server_state() {
     }
 }
 
-/// Write a project whose `.fallowrc.json` turns `unused-exports` and
+/// Write a project whose `.fallowrc.json` turns `unused-export` and
 /// `private-type-leaks` off for `src/ui/**` while both rules stay on
 /// everywhere else. Both leaf modules are reachable from the entry point, so
 /// each one carries an unused export plus a private type leak before rule
@@ -4056,11 +4056,11 @@ fn write_override_rules_project(root: &Path) {
     std::fs::write(
         root.join(".fallowrc.json"),
         r#"{
-  "rules": { "unused-exports": "warn", "private-type-leaks": "warn" },
+  "rules": { "unused-export": "warn", "private-type-leak": "warn" },
   "overrides": [
     {
       "files": ["src/ui/**"],
-      "rules": { "unused-exports": "off", "private-type-leaks": "off" }
+      "rules": { "unused-export": "off", "private-type-leak": "off" }
     }
   ]
 }"#,
@@ -4203,7 +4203,7 @@ async fn config_change_through_watched_files_republishes_diagnostics() {
     let source = root.join("src/ui/kit.ts");
     std::fs::write(&source, "export const uiDead = 1;\n").expect("write source");
     let config = root.join(".fallowrc.json");
-    std::fs::write(&config, r#"{"rules":{"unused-exports":"warn"}}"#).expect("write config");
+    std::fs::write(&config, r#"{"rules":{"unused-export":"warn"}}"#).expect("write config");
 
     let source_uri = Uri::from_file_path(&source).expect("source file URI");
     let config_uri = Uri::from_file_path(&config).expect("config file URI");
@@ -4290,7 +4290,7 @@ async fn config_change_through_watched_files_republishes_diagnostics() {
 
     std::fs::write(
         &config,
-        r#"{"rules":{"unused-exports":"warn"},"overrides":[{"files":["src/ui/**"],"rules":{"unused-exports":"off"}}]}"#,
+        r#"{"rules":{"unused-export":"warn"},"overrides":[{"files":["src/ui/**"],"rules":{"unused-export":"off"}}]}"#,
     )
     .expect("rewrite config");
     backend
@@ -5150,10 +5150,10 @@ async fn an_edit_to_an_extended_config_loads_the_project_session_again() {
         r#"{"extends":"./base.json"}"#,
     )
     .expect("write the config");
-    std::fs::write(&base, r#"{"rules":{"unused-exports":"warn"}}"#).expect("write the base");
+    std::fs::write(&base, r#"{"rules":{"unused-export":"warn"}}"#).expect("write the base");
     server.save(&source).await;
 
-    std::fs::write(&base, r#"{"rules":{"unused-exports":"off"}}"#).expect("edit the base");
+    std::fs::write(&base, r#"{"rules":{"unused-export":"off"}}"#).expect("edit the base");
     let after_base = server.save(&base).await;
     let after_source = server.save(&source).await;
 
@@ -5173,11 +5173,11 @@ async fn an_edit_to_the_config_path_file_loads_the_project_session_again() {
     let source = server.source.clone();
     let custom = server.root.join("cfg/custom.json");
     std::fs::create_dir_all(custom.parent().expect("config dir")).expect("create config dir");
-    std::fs::write(&custom, r#"{"rules":{"unused-exports":"warn"}}"#).expect("write the config");
+    std::fs::write(&custom, r#"{"rules":{"unused-export":"warn"}}"#).expect("write the config");
     server.backend().run_options.write().await.config_path = Some(path_text(&custom));
     server.save(&source).await;
 
-    std::fs::write(&custom, r#"{"rules":{"unused-exports":"off"}}"#).expect("edit the config");
+    std::fs::write(&custom, r#"{"rules":{"unused-export":"off"}}"#).expect("edit the config");
     let after_config = server.save(&source).await;
 
     assert_eq!(
@@ -5722,7 +5722,7 @@ fn absent_component_prop_editor_analysis_severity_and_live_suppression() {
     assert!(analyze().0.absent_component_props.is_empty());
     std::fs::write(
         root.join(".fallowrc.json"),
-        r#"{"entry":["App.tsx"],"rules":{"absent-component-props":"error"}}"#,
+        r#"{"entry":["App.tsx"],"rules":{"absent-component-prop":"error"}}"#,
     )
     .expect("config");
     let (results, duplication) = analyze();
@@ -5853,7 +5853,7 @@ fn absent_prop_framework_code_comments_roundtrip_through_shared_analysis() {
         .expect("package");
         std::fs::write(
             root.join(".fallowrc.json"),
-            json!({"entry":[entry],"rules":{"absent-component-props":"warn"}}).to_string(),
+            json!({"entry":[entry],"rules":{"absent-component-prop":"warn"}}).to_string(),
         )
         .expect("config");
         std::fs::write(root.join(&entry), caller).expect("caller");
@@ -5940,7 +5940,7 @@ async fn absent_prop_actions_require_the_saved_analysed_document_version() {
     .expect("package");
     std::fs::write(
         root.join(".fallowrc.json"),
-        r#"{"entry":["App.tsx"],"rules":{"absent-component-props":"warn"}}"#,
+        r#"{"entry":["App.tsx"],"rules":{"absent-component-prop":"warn"}}"#,
     )
     .expect("config");
     std::fs::write(

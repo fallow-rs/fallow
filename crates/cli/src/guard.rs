@@ -131,8 +131,10 @@ fn emit_human_file(file: &GuardFileReport) {
     }
 
     outln!(
-        "  severities: boundary-violation={}  policy-violation={}",
+        "  severities: boundary-violation={}  boundary-coverage={}  boundary-call-violation={}  policy-violation={}",
         file.severities.boundary_violation,
+        file.severities.boundary_coverage,
+        file.severities.boundary_call_violation,
         file.severities.policy_violation
     );
 }

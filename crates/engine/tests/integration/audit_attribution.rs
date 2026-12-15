@@ -318,14 +318,14 @@ fn dependency_override_repository(base: &str, manifest: &str) -> tempfile::TempD
         &format!(
             r#"{{
   "rules": {{
-    "unused-dependency-overrides": "{base}",
-    "misconfigured-dependency-overrides": "{base}"
+    "unused-dependency-override": "{base}",
+    "misconfigured-dependency-override": "{base}"
   }},
   "overrides": [{{
     "files": ["package.json"],
     "rules": {{
-      "unused-dependency-overrides": "{manifest}",
-      "misconfigured-dependency-overrides": "{manifest}"
+      "unused-dependency-override": "{manifest}",
+      "misconfigured-dependency-override": "{manifest}"
     }}
   }}]
 }}

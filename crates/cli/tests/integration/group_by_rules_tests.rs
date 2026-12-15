@@ -237,7 +237,7 @@ fn grouped_header_names_the_health_signals_of_a_group() {
     let path = dir.path().join("fallow.json");
     std::fs::write(
         &path,
-        r#"{"rules":{"duplicate-prop-shape":"warn","unused-dependencies":"off"}}"#,
+        r#"{"rules":{"duplicate-prop-shape":"warn","unused-dependency":"off"}}"#,
     )
     .expect("write config");
     let config = path.to_str().expect("utf-8 config path");

@@ -28,7 +28,7 @@ const LIB_TEST_FIXED: &str =
     "import { onlyTestedA } from './lib.js';\n\nconsole.log(onlyTestedA);\n";
 const REMOVED_ENTRY: &str = "onlyTestedB";
 /// Findings stay at warn, so the exit code reports the stale-baseline gate only.
-const RULES: &str = r#""rules":{"unused-files":"warn","unused-exports":"warn"}"#;
+const RULES: &str = r#""rules":{"unused-file":"warn","unused-export":"warn"}"#;
 
 fn write(root: &Path, path: &str, content: &str) {
     let path = root.join(path);

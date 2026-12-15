@@ -136,7 +136,7 @@ pub enum WorkspaceDiagnosticKind {
     ///
     /// A repository that clones other repositories into the workspace in CI
     /// declares such patterns. The packages there can consume catalog
-    /// entries, so the run does not report `unused-catalog-entries` while a
+    /// entries, so the run does not report `unused-catalog-entry` while a
     /// pattern of this kind exists. For a `packages` entry of the
     /// `pnpm-workspace.yaml` of a nested pnpm project, the pattern is
     /// relative to that file, and the run does not report the unused entries
@@ -283,7 +283,7 @@ pub enum WorkspaceDiagnosticKind {
     /// `package-lock.json`, or `npm-shrinkwrap.json`. A `yarn.lock` is never
     /// consulted (yarn ignores `overrides`), so it does not prevent the skip
     /// either. The manifest declares overrides, so the
-    /// `unused-dependency-overrides` check would otherwise have run; without
+    /// `unused-dependency-override` check would otherwise have run; without
     /// resolution ground truth it would flag every transitive-only pin, so no
     /// unused-override findings are reported at all (issue #2358). Surfaced
     /// by the override analysis, not workspace discovery, but shares this
@@ -811,7 +811,7 @@ pub enum WorkspaceDiagnosticKind {
     /// (issue #4623): no cycle has exactly these files in this order, from
     /// any start file. The usual cause is a cycle that the code no longer
     /// has, or a path that is not relative to the project root. Not for a
-    /// `--production` run, nor a run with the `circular-dependencies` rule
+    /// `--production` run, nor a run with the `circular-dependency` rule
     /// off. `path` is the root. Not degraded.
     CircularDependenciesAllowUnmatched {
         /// The entry as one line: the files joined by `, ` in brackets.
@@ -1338,25 +1338,25 @@ fn render_message(root: &Path, path: &Path, kind: &WorkspaceDiagnosticKind) -> S
             "Skipped dependency-override resolution for '{display}': bun's legacy binary bun.lockb \
              sits next to it, fallow cannot read the binary format, and no parseable text lockfile \
              (bun.lock, pnpm-lock.yaml, package-lock.json, or npm-shrinkwrap.json) was found to \
-             use instead, so unused-dependency-overrides findings are not reported. Run bun install \
+             use instead, so unused-dependency-override findings are not reported. Run bun install \
              --save-text-lockfile (bun 1.2 or newer) to write a text bun.lock, or delete the stale \
              bun.lockb if this repository no longer uses bun."
         ),
         WorkspaceDiagnosticKind::BunLockOverrideResolutionSkipped => format!(
             "Skipped dependency-override resolution because '{display}' could not be parsed and \
-             no readable pnpm or npm lockfile was available, so unused-dependency-overrides \
+             no readable pnpm or npm lockfile was available, so unused-dependency-override \
              findings are not reported. Run bun install to regenerate the text lockfile, then \
              rerun fallow."
         ),
         WorkspaceDiagnosticKind::PnpmLockOverrideResolutionSkipped => format!(
             "Skipped dependency-override resolution because '{display}' could not be parsed and \
-             no other parseable lockfile was available, so unused-dependency-overrides findings \
+             no other parseable lockfile was available, so unused-dependency-override findings \
              are not reported. Resolve any merge-conflict markers in the lockfile, or run pnpm \
              install to regenerate it, then rerun fallow."
         ),
         WorkspaceDiagnosticKind::NpmLockOverrideResolutionSkipped => format!(
             "Skipped dependency-override resolution because '{display}' could not be parsed and \
-             no other parseable lockfile was available, so unused-dependency-overrides findings \
+             no other parseable lockfile was available, so unused-dependency-override findings \
              are not reported. Resolve any merge-conflict markers in the lockfile, or run npm \
              install to regenerate it, then rerun fallow."
         ),

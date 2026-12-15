@@ -1053,14 +1053,20 @@ fn validate_rule_names(
         }
         _ => path,
     };
-    let hint = finding.suggestion.map_or_else(
-        || {
-            ". Correct or remove the rule. If the rule needs a newer version of fallow, \
+    let hint = if let Some(codes) = super::rules::group_rule_codes(&finding.key) {
+        format!(". Set these rules separately: '{}'.", codes.join("', '"))
+    } else if let Some(code) = super::rules::replacement_rule_code(&finding.key) {
+        format!(". Use '{code}'.")
+    } else {
+        finding.suggestion.map_or_else(
+            || {
+                ". Correct or remove the rule. If the rule needs a newer version of fallow, \
              set minimumVersion and upgrade fallow."
-                .to_owned()
-        },
-        |name| format!(" (did you mean '{name}'?)"),
-    );
+                    .to_owned()
+            },
+            |name| format!(" (did you mean '{name}'?)"),
+        )
+    };
     Err(miette::miette!(
         "unknown rule '{}' in {} of {}{hint}",
         finding.key.escape_debug(),
@@ -1422,9 +1428,7 @@ impl FallowConfig {
         let private_type_leaks_configured = merged
             .get("rules")
             .and_then(serde_json::Value::as_object)
-            .is_some_and(|rules| {
-                rules.contains_key("private-type-leaks") || rules.contains_key("private-type-leak")
-            });
+            .is_some_and(|rules| rules.contains_key("private-type-leak"));
         let mut config: Self = serde_json::from_value(merged).map_err(|e| {
             if super::outside_root::has_outside(local_values) {
                 return super::outside_root::merged_error(path, local_values);

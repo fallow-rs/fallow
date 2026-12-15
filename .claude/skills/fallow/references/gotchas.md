@@ -168,10 +168,10 @@ Error-severity findings can trigger exit code 1. Default severity varies by rule
 // Warn on unused exports and types; other rules keep their defaults
 {
   "rules": {
-    "unused-files": "error",
-    "unused-dependencies": "error",
-    "unused-exports": "warn",
-    "unused-types": "warn"
+    "unused-file": "error",
+    "unused-dependency": "error",
+    "unused-export": "warn",
+    "unused-type": "warn"
   }
 }
 ```
@@ -187,7 +187,7 @@ Bare `fallow` enforces the same gates in every output format. For a job that onl
 The `--fail-on-findings` flag promotes all `warn`-severity rules to `error` for that run. This means exit code 1 for ANY reported finding.
 
 ```bash
-# With rules: { "unused-exports": "warn" }
+# With rules: { "unused-export": "warn" }
 
 # This exits 0 even with warn-level findings
 fallow dead-code --format json --quiet
@@ -396,7 +396,7 @@ The `keepExportTags` config key selects the tags that keep an export. The defaul
 
 ## `@expected-unused` JSDoc Tag for Intentional Dead Code
 
-Exports annotated with `/** @expected-unused */` are treated as intentionally unused. They are excluded from unused export detection AND tracked for staleness. If the export later becomes used (imported by another module), fallow reports the `@expected-unused` tag as stale via the `stale-suppressions` rule.
+Exports annotated with `/** @expected-unused */` are treated as intentionally unused. They are excluded from unused export detection AND tracked for staleness. If the export later becomes used (imported by another module), fallow reports the `@expected-unused` tag as stale via the `stale-suppression` rule.
 
 ```typescript
 // NOT flagged as unused: @expected-unused annotation
@@ -407,7 +407,7 @@ export const deprecatedHelper = () => {};
 // fallow reports the @expected-unused tag as stale
 ```
 
-Use `@expected-unused` instead of `// fallow-ignore-next-line` when you want fallow to notify you if the export becomes referenced again. The `stale-suppressions` rule (default: `warn`) controls severity.
+Use `@expected-unused` instead of `// fallow-ignore-next-line` when you want fallow to notify you if the export becomes referenced again. The `stale-suppression` rule (default: `warn`) controls severity.
 
 Only `/** */` JSDoc block comments are recognized. The tag works on all export types.
 
@@ -423,12 +423,12 @@ Fallow detects `// fallow-ignore` comments and `@expected-unused` JSDoc tags tha
 export const helper = () => {};  // imported in app.ts
 ```
 
-Use `--only-rules stale-suppression` to filter for only stale suppression findings. The `stale-suppressions` rule defaults to `warn`. Set to `error` in CI to enforce suppression hygiene:
+Use `--only-rules stale-suppression` to filter for only stale suppression findings. The `stale-suppression` rule defaults to `warn`. Set to `error` in CI to enforce suppression hygiene:
 
 ```jsonc
 {
   "rules": {
-    "stale-suppressions": "error"
+    "stale-suppression": "error"
   }
 }
 ```
@@ -615,7 +615,7 @@ fallow dead-code --format json --quiet --production
 # fallow-ignore-next-line type-only-dependency
 ```
 
-The `type-only-dependencies` rule defaults to `warn`. Suppress with `"type-only-dependencies": "off"` in your rules config if you intentionally keep type-only packages in production dependencies.
+The `type-only-dependency` rule defaults to `warn`. Suppress with `"type-only-dependency": "off"` in your rules config if you intentionally keep type-only packages in production dependencies.
 
 ---
 
@@ -641,7 +641,7 @@ fallow dead-code --format json --quiet
 # fallow-ignore-next-line test-only-dependency
 ```
 
-The `test-only-dependencies` rule defaults to `warn`. Suppress with `"test-only-dependencies": "off"` in your rules config if you intentionally keep test-only packages in production dependencies.
+The `test-only-dependency` rule defaults to `warn`. Suppress with `"test-only-dependency": "off"` in your rules config if you intentionally keep test-only packages in production dependencies.
 
 ---
 

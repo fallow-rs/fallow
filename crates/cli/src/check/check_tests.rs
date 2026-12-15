@@ -202,7 +202,7 @@ fn load_and_resolve_config_file(json: &str) -> ResolvedConfig {
 #[test]
 fn loaded_explicit_private_type_leaks_off_survives_resolve_and_type_aware_default() {
     let mut config = load_and_resolve_config_file(
-        r#"{"typeAware": {"enabled": true}, "rules": {"private-type-leaks": "off"}}"#,
+        r#"{"typeAware": {"enabled": true}, "rules": {"private-type-leak": "off"}}"#,
     );
     assert!(config.type_aware.enabled);
     assert!(config.rules.private_type_leaks_configured);

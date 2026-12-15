@@ -242,7 +242,7 @@ fn a_rule_set_to_off_is_not_conclusive() {
     let helper = id_of(&full, "unused_exports", "export_name", "helper");
     std::fs::write(
         dir.path().join(".fallowrc.json"),
-        r#"{ "rules": { "unused-exports": "off" } }"#,
+        r#"{ "rules": { "unused-export": "off" } }"#,
     )
     .expect("write config");
 

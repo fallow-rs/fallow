@@ -450,7 +450,7 @@ fn type_aware_leaks_follow_the_package_scope() {
         ),
         (
             ".fallowrc.json",
-            r#"{"publicPackages":["a"],"rules":{"private-type-leaks":"warn"},"workspaces":{"changedSince":{"packages/a":"HEAD"}}}"#,
+            r#"{"publicPackages":["a"],"rules":{"private-type-leak":"warn"},"workspaces":{"changedSince":{"packages/a":"HEAD"}}}"#,
         ),
         (
             "packages/a/package.json",
@@ -490,13 +490,13 @@ fn type_aware_leaks_follow_the_package_scope() {
     let control = {
         fs::write(
             root.join(".fallowrc.json"),
-            r#"{"publicPackages":["a"],"rules":{"private-type-leaks":"warn"}}"#,
+            r#"{"publicPackages":["a"],"rules":{"private-type-leak":"warn"}}"#,
         )
         .expect("config without map");
         let json = run(&[]);
         fs::write(
             root.join(".fallowrc.json"),
-            r#"{"publicPackages":["a"],"rules":{"private-type-leaks":"warn"},"workspaces":{"changedSince":{"packages/a":"HEAD"}}}"#,
+            r#"{"publicPackages":["a"],"rules":{"private-type-leak":"warn"},"workspaces":{"changedSince":{"packages/a":"HEAD"}}}"#,
         )
         .expect("restore package map");
         json

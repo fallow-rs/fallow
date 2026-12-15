@@ -436,7 +436,7 @@ impl<'a> SuppressionContext<'a> {
     /// Remove each stale finding that a `stale-suppression` comment in its
     /// file hides, and mark that comment as used (issue #5580).
     ///
-    /// A missing-reason finding stays: the `require-suppression-reason` rule
+    /// A missing-reason finding stays: the `missing-suppression-reason` rule
     /// reports it, and its fix is a reason, not a comment.
     pub(crate) fn hide_stale_findings(
         &self,

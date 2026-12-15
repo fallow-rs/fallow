@@ -1044,7 +1044,7 @@ fn private_type_leak_project(config: Option<&str>) -> Project {
     })
 }
 
-/// A type-aware run turns the opt-in `private-type-leaks` rule on unless the
+/// A type-aware run turns the opt-in `private-type-leak` rule on unless the
 /// config sets it. A surface that skips the default reports no leaks, and the
 /// VS Code status bar then counts fewer findings than the sidebar (#5321).
 /// The harness has no type-aware companion; both surfaces keep the
@@ -1054,7 +1054,7 @@ fn private_type_leak_project(config: Option<&str>) -> Project {
 fn i15_control_type_aware_private_type_leaks_agree() {
     let config_on = r#"{ "typeAware": { "enabled": true } }"#;
     let explicit_off =
-        r#"{ "typeAware": { "enabled": true }, "rules": { "private-type-leaks": "off" } }"#;
+        r#"{ "typeAware": { "enabled": true }, "rules": { "private-type-leak": "off" } }"#;
     struct LeakCase {
         context: &'static str,
         config: Option<&'static str>,

@@ -197,7 +197,7 @@ fn doctor_relative_config_joins_root() {
     let sub = dir.path().join("sub");
     std::fs::create_dir_all(&sub).unwrap();
     std::fs::write(sub.join("package.json"), "{}").unwrap();
-    std::fs::write(sub.join("x.json"), r#"{"rules":{"unused-files":"off"}}"#).unwrap();
+    std::fs::write(sub.join("x.json"), r#"{"rules":{"unused-file":"off"}}"#).unwrap();
     let mut cmd = Command::new(fallow_bin());
     scrub_analysis_env(&mut cmd);
     let output = cmd

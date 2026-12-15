@@ -734,12 +734,12 @@ mod tests {
         let entry = |rule: &str, flag: &str| serde_json::json!({ "kind": "requested-rule-off", "rule": rule, "flag": flag });
         let entries = serde_json::json!([
             { "kind": "boundaries-not-configured" },
-            entry("unused-dependencies", "--unused-deps"),
-            entry("unused-dev-dependencies", "--unused-deps"),
+            entry("unused-dependency", "--unused-deps"),
+            entry("unused-dev-dependency", "--unused-deps"),
         ]);
         let expected = vec![
             "Requested checks did not run because their rules are off in config: \
-             unused-dependencies (--unused-deps), unused-dev-dependencies (--unused-deps). A \
+             unused-dependency (--unused-deps), unused-dev-dependency (--unused-deps). A \
              zero count for these rules measures nothing."
                 .to_owned(),
         ];

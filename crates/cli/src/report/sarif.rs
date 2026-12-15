@@ -1186,7 +1186,7 @@ mod tests {
         let root = tempfile::tempdir().expect("tempdir");
         std::fs::write(
             root.path().join(".fallowrc.json"),
-            r#"{"rules":{"unused-files":"warn"}}"#,
+            r#"{"rules":{"unused-file":"warn"}}"#,
         )
         .expect("write config");
         let mut results = AnalysisResults::default();
@@ -1238,11 +1238,11 @@ mod tests {
         let root = tempfile::tempdir().expect("root");
         std::fs::write(
             root.path().join(".fallowrc.json"),
-            r#"{"rules":{"unused-files":"warn"}}"#,
+            r#"{"rules":{"unused-file":"warn"}}"#,
         )
         .expect("write discovered config");
         let explicit = root.path().join("ci.json");
-        std::fs::write(&explicit, r#"{"rules":{"unused-files":"error"}}"#)
+        std::fs::write(&explicit, r#"{"rules":{"unused-file":"error"}}"#)
             .expect("write explicit config");
         let envelope = serde_json::json!({
             "kind": "dead-code",

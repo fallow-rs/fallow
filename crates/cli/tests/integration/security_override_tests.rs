@@ -326,8 +326,8 @@ fn security_dead_code_note_follows_unused_files_and_exports_overrides() {
     write_dead_code_project(
         dir.path(),
         r#"[
-            { "files": ["scripts/**"], "rules": { "unused-files": "off" } },
-            { "files": ["src/lib.js"], "rules": { "unused-exports": "off" } }
+            { "files": ["scripts/**"], "rules": { "unused-file": "off" } },
+            { "files": ["src/lib.js"], "rules": { "unused-export": "off" } }
         ]"#,
     );
     assert_eq!(

@@ -52,7 +52,7 @@ fn production_setting_turns_unused_dev_dependencies_off() {
     );
     assert!(
         unused_dev_dependencies(root, Some(true)).is_empty(),
-        "production mode turns unused-dev-dependencies off"
+        "production mode turns unused-dev-dependency off"
     );
 }
 

@@ -597,8 +597,8 @@ mod tests {
     #[test]
     fn override_rules_get_one_note_per_entry_after_the_other_notes() {
         let notes = stderr_notes(&[
-            override_entry("duplicate-exports", &["src/**", "lib/**"], "project-level"),
-            override_entry("unused-files", &["gen/**"], "base-rule-off"),
+            override_entry("duplicate-export", &["src/**", "lib/**"], "project-level"),
+            override_entry("unused-file", &["gen/**"], "base-rule-off"),
             glob("@typo/*"),
         ]);
         assert_eq!(
@@ -607,10 +607,10 @@ mod tests {
                 "Note: ignoreDependencies glob matched no declared dependency this run: @typo/* \
                  (globs match package names such as @scope/*; check for typos)."
                     .to_owned(),
-                "Note: override rule had no effect: duplicate-exports for [src/**, lib/**] \
+                "Note: override rule had no effect: duplicate-export for [src/**, lib/**] \
                  (project-level rule; add the file and export names to ignoreExports)."
                     .to_owned(),
-                "Note: override rule had no effect: unused-files for [gen/**] (the top-level \
+                "Note: override rule had no effect: unused-file for [gen/**] (the top-level \
                  rule is off, so the detector does not run; set the top-level rule on, then use \
                  an override to set off for the other files)."
                     .to_owned(),
@@ -644,7 +644,7 @@ mod tests {
 
     #[test]
     fn envelope_diagnostics_read_override_rules() {
-        let entry = override_entry("duplicate-exports", &["src/**"], "project-level");
+        let entry = override_entry("duplicate-export", &["src/**"], "project-level");
         let entries = serde_json::to_value([&entry, &entry]).expect("serialize diagnostics");
         let envelope = serde_json::json!({ "workspace_diagnostics": entries });
         let read = envelope_diagnostics(&envelope);
@@ -663,14 +663,14 @@ mod tests {
     #[test]
     fn requested_rules_get_one_note_per_entry_after_the_other_notes() {
         let notes = stderr_notes(&[
-            requested("unused-dependencies", "--unused-deps"),
-            override_entry("unused-files", &["gen/**"], "base-rule-off"),
+            requested("unused-dependency", "--unused-deps"),
+            override_entry("unused-file", &["gen/**"], "base-rule-off"),
         ]);
         assert_eq!(notes.len(), 2, "{notes:?}");
         assert!(notes[0].starts_with("Note: override rule"), "{notes:?}");
         assert_eq!(
             notes[1],
-            "Note: unused-dependencies is off in config, so --unused-deps did not check it. Set \
+            "Note: unused-dependency is off in config, so --unused-deps did not check it. Set \
              the rule to \"error\" or \"warn\" to run this check."
         );
     }
@@ -678,14 +678,14 @@ mod tests {
     #[test]
     fn markdown_lists_requested_rules_after_the_redundant_entries() {
         let mut diagnostics = redundant_entries();
-        diagnostics.push(requested("unused-dependencies", "--unused-deps"));
+        diagnostics.push(requested("unused-dependency", "--unused-deps"));
         let section = markdown_section(&diagnostics).expect("two sections");
         let redundant = section
             .find("## Redundant config entries")
             .expect("redundant section");
         let wanted = section
             .find(
-                "## Requested checks that did not run\n\n- `unused-dependencies` is off in \
+                "## Requested checks that did not run\n\n- `unused-dependency` is off in \
                  config, so `--unused-deps` did not check it.\n\nSet each rule to \"error\" or \
                  \"warn\" to run the check.",
             )
@@ -795,7 +795,7 @@ mod tests {
 
     #[test]
     fn envelope_diagnostics_read_every_envelope_shape_once() {
-        let requested_entry = requested("unused-dependencies", "--unused-deps");
+        let requested_entry = requested("unused-dependency", "--unused-deps");
         let saved = serde_json::json!({
             "workspace_diagnostics": [serde_json::to_value(&requested_entry).expect("entry")]
         });

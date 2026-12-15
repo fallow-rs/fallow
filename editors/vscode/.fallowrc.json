@@ -32,7 +32,7 @@
     }
   ],
   "rules": {
-    "unlisted-dependencies": "warn",
-    "unresolved-imports": "warn"
+    "unlisted-dependency": "warn",
+    "unresolved-import": "warn"
   }
 }

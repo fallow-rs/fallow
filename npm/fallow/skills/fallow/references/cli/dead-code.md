@@ -87,7 +87,7 @@ Use `--only-rules unused-deps,misplaced-deps` for the v3 selection. With `--only
 
 `--only-rules deprecated-export-in-use` selects deprecated exports that still have consumers. The rule defaults to `warn`. Each finding has the exact `consumer_count` and a sample of up to 10 consumers. `fallow dead-code --trace FILE:EXPORT` lists all of them.
 
-Unused class members default to `warn`. If `--type-aware` confirms that a member has no static references and reachability evidence is complete, the default for that member is `error`. Set `unused-class-members` in [`rules`](configuration.md) to choose a fixed severity.
+Unused class members default to `warn`. If `--type-aware` confirms that a member has no static references and reachability evidence is complete, the default for that member is `error`. Set `unused-class-member` in [`rules`](configuration.md) to choose a fixed severity.
 
 Each `--only-rules low-signal-test` finding has the `test_id` of its test in the format of `fallow mutation` (`<file>::<suite> > <test>`, with ` (n)` for a repeated name), and `test_id_exact`. Use the ID as a `--kill-matrix-for` target. When `test_id_exact` is `false`, the ID is the source text of a formatted title (an `.each` placeholder or a template literal), or the finding covers more than one test (a `.each` test or a test in a `.each` suite), or a test in a loop, a branch or a helper can move the ` (n)` number: match it by hand. Both fields are absent when a title is not a literal. A `duplicate-table-case` finding also has `table_row`, the 1-based row that repeats an earlier row. With more than one Vitest project, add the `<project>::` prefix that mutation uses.
 

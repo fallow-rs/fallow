@@ -42,7 +42,7 @@ fn single_star_stays_within_one_segment_in_config_path_globs() {
             r#"{
                 "ignorePatterns": ["gen/*.ts"],
                 "ignoreFindings": ["legacy/*.ts"],
-                "overrides": [{ "files": ["old/*.ts"], "rules": { "unused-files": "off" } }],
+                "overrides": [{ "files": ["old/*.ts"], "rules": { "unused-file": "off" } }],
                 "ignoreExports": [{ "file": "api/*.ts", "exports": ["*"] }],
                 "ignoreCatalogReferences": [{ "package": "react", "consumer": "apps/*/package.json" }],
                 "boundaries": {

@@ -124,9 +124,9 @@ mod tests {
                 line: 3,
             }));
         [
-            ("unused-dependency-overrides", unused),
-            ("misconfigured-dependency-overrides", misconfigured),
-            ("empty-catalog-groups", empty_group),
+            ("unused-dependency-override", unused),
+            ("misconfigured-dependency-override", misconfigured),
+            ("empty-catalog-group", empty_group),
         ]
     }
 

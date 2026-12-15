@@ -92,9 +92,9 @@ pub const TASTE_CHOICES: &[TasteChoice] = &[
         first_run: true,
         framework_gated: false,
         config_paths: &[
-            "rules.unused-dev-dependencies",
-            "rules.unused-optional-dependencies",
-            "rules.stale-suppressions",
+            "rules.unused-dev-dependency",
+            "rules.unused-optional-dependency",
+            "rules.stale-suppression",
         ],
         default_summary: "These rules default to warn. Unused files, exports, types and dependencies, \
                           unlisted dependencies and circular dependencies default to error.",
@@ -121,7 +121,7 @@ pub const TASTE_CHOICES: &[TasteChoice] = &[
         tier: Tier::Taste,
         first_run: true,
         framework_gated: false,
-        config_paths: &["rules.private-type-leaks"],
+        config_paths: &["rules.private-type-leak"],
         default_summary: "Off by default: it is a lower-confidence API-hygiene check, so \
                           fallow does not enable it unless you opt in.",
         options: &[
@@ -133,7 +133,7 @@ pub const TASTE_CHOICES: &[TasteChoice] = &[
             },
             TasteOption {
                 label: "Enable (warn)",
-                effect: "Set rules.private-type-leaks to warn.",
+                effect: "Set rules.private-type-leak to warn.",
                 tradeoff: "Catches public signatures that reference private types; can be \
                            noisy on libraries with intentional internal-type re-use.",
             },

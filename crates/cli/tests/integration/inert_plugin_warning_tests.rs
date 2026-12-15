@@ -21,8 +21,8 @@ const WARNING: &str = "plugin 'tools': no detection or enablers declared, so the
 const REASON: &str = "no detection or enablers declared, so the plugin can never activate";
 
 const NO_PLUGIN: &str =
-    r#"{"entry":["src/index.js"],"rules":{"dev-dependencies-in-production":"error"}}"#;
-const INERT: &str = r#"{"entry":["src/index.js"],"rules":{"dev-dependencies-in-production":"error"},
+    r#"{"entry":["src/index.js"],"rules":{"dev-dependency-in-production":"error"}}"#;
+const INERT: &str = r#"{"entry":["src/index.js"],"rules":{"dev-dependency-in-production":"error"},
     "framework":[{"name":"tools","entryPoints":["tools/**/*.js"]}]}"#;
 const EMPTY_ENABLERS: &str = r#"{"entry":["src/index.js"],"framework":[
     {"name":"tools","enablers":[],"entryPoints":["tools/**/*.js"]}]}"#;
@@ -32,11 +32,11 @@ const UNMET_DETECTION: &str = r#"{"entry":["src/index.js"],"framework":[
     {"name":"tools","detection":{"type":"dependency","package":"not-installed"},
      "entryPoints":["tools/**/*.js"]}]}"#;
 const SUPPORT_ENTRY: &str = r#"{"entry":["src/index.js"],
-    "rules":{"dev-dependencies-in-production":"error"},
+    "rules":{"dev-dependency-in-production":"error"},
     "framework":[{"name":"tools","detection":{"type":"fileExists","pattern":"tools/**/*.js"},
      "entryPoints":["tools/**/*.js"],"entryPointRole":"support"}]}"#;
 const SUPPORT_ENTRY_AND_ENTRY_GLOB: &str = r#"{"entry":["src/index.js","tools/*.js"],
-    "rules":{"dev-dependencies-in-production":"error"},
+    "rules":{"dev-dependency-in-production":"error"},
     "framework":[{"name":"tools","detection":{"type":"fileExists","pattern":"tools/**/*.js"},
      "entryPoints":["tools/**/*.js"],"entryPointRole":"support"}]}"#;
 

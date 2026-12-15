@@ -201,13 +201,13 @@ fn new_only_keeps_old_unused_code_out_when_the_change_turns_a_rule_on() {
     write(
         root,
         ".fallowrc.json",
-        r#"{"rules":{"unused-exports":"off"}}"#,
+        r#"{"rules":{"unused-export":"off"}}"#,
     );
     commit(root);
     write(
         root,
         ".fallowrc.json",
-        r#"{"rules":{"unused-exports":"error"}}"#,
+        r#"{"rules":{"unused-export":"error"}}"#,
     );
 
     let output = audit(root, AuditGate::NewOnly);

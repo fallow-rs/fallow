@@ -126,7 +126,7 @@ describe("rule settings", () => {
     scopedConfigured = {};
   });
 
-  it("normalizes legacy rule aliases to registry config keys", () => {
+  it("ignores retired names and applies exact rule codes", () => {
     configured = {
       rules: {
         "re-export-cycles": false,
@@ -137,23 +137,23 @@ describe("rule settings", () => {
 
     const rules = getRules();
 
-    expect(rules["re-export-cycle"]).toBe(false);
-    expect(rules["unused-load-data-keys"]).toBe(false);
-    expect(rules["unused-store-members"]).toBe(false);
+    expect(rules["re-export-cycle"]).toBe(true);
+    expect(rules["unused-load-data-key"]).toBe(false);
+    expect(rules["unused-store-member"]).toBe(false);
   });
 
   it("keeps registry defaults for unconfigured rules", () => {
     configured = {
       rules: {
-        "unused-exports": false,
+        "unused-export": false,
       },
     };
 
     const rules = getRules();
 
-    expect(rules["unused-exports"]).toBe(false);
-    expect(rules["unused-files"]).toBe(true);
-    expect(rules["empty-catalog-groups"]).toBe(true);
+    expect(rules["unused-export"]).toBe(false);
+    expect(rules["unused-file"]).toBe(true);
+    expect(rules["empty-catalog-group"]).toBe(true);
   });
 });
 

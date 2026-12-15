@@ -299,7 +299,7 @@ fn require_suppression_reason_names_the_range_marker() {
     .unwrap();
     std::fs::write(
         dir.path().join(".fallowrc.json"),
-        r#"{"rules":{"require-suppression-reason":"error"}}"#,
+        r#"{"rules":{"missing-suppression-reason":"error"}}"#,
     )
     .unwrap();
     std::fs::write(

@@ -633,7 +633,7 @@ pub struct DuplicationReport {
     pub range_marker_problems: Vec<RangeMarkerFinding>,
     /// `code-duplication` suppression markers that hide no clone. Clone
     /// detection fills this list. The command removes it when the
-    /// `stale-suppressions` rule is `off`.
+    /// `stale-suppression` rule is `off`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub stale_suppressions: Vec<crate::results::StaleSuppression>,
     /// Aggregate statistics.

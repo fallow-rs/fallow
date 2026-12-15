@@ -520,8 +520,8 @@ fn push_boundary_coverage_violation_diagnostics(
             range,
             severity: Some(DiagnosticSeverity::WARNING),
             source: Some("fallow".to_string()),
-            code: Some(NumberOrString::String("boundary-violation".to_string())),
-            code_description: doc_link_for_code("boundary-violation"),
+            code: Some(NumberOrString::String("boundary-coverage".to_string())),
+            code_description: doc_link_for_code("boundary-coverage"),
             message: "Boundary coverage: file does not match any configured zone".to_string(),
             related_information: None,
             data: finding_data(v.finding_id.as_deref()),
@@ -546,8 +546,10 @@ fn push_boundary_call_violation_diagnostics(
             range,
             severity: Some(DiagnosticSeverity::WARNING),
             source: Some("fallow".to_string()),
-            code: Some(NumberOrString::String("boundary-violation".to_string())),
-            code_description: doc_link_for_code("boundary-violation"),
+            code: Some(NumberOrString::String(
+                "boundary-call-violation".to_string(),
+            )),
+            code_description: doc_link_for_code("boundary-call-violation"),
             message: format!(
                 "Boundary call: `{}` matches forbidden pattern `{}` in zone '{}'",
                 v.violation.callee, v.violation.pattern, v.violation.zone
@@ -1331,7 +1333,9 @@ mod tests {
         assert_eq!(d.severity, Some(DiagnosticSeverity::WARNING));
         assert_eq!(
             d.code,
-            Some(NumberOrString::String("boundary-violation".to_string()))
+            Some(NumberOrString::String(
+                "boundary-call-violation".to_string()
+            ))
         );
         assert!(d.message.contains("Boundary call"));
         assert!(d.message.contains("execSync"));

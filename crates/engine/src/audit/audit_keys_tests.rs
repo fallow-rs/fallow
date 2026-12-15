@@ -1575,10 +1575,10 @@ fn retain_introduced_dead_code_filters_graph_findings() {
 fn audit_ledger_routes_override_severity_and_persists_introduced_flags() {
     let root = root();
     let config: FallowConfig = serde_json::from_value(json!({
-        "rules": { "unused-exports": "warn" },
+        "rules": { "unused-export": "warn" },
         "overrides": [{
             "files": ["src/generated/**"],
-            "rules": { "unused-exports": "error" }
+            "rules": { "unused-export": "error" }
         }]
     }))
     .expect("config");
@@ -1618,10 +1618,10 @@ fn audit_ledger_routes_override_severity_and_persists_introduced_flags() {
 fn audit_ledger_counts_visible_introduced_findings_like_the_verdict() {
     let root = root();
     let config: FallowConfig = serde_json::from_value(json!({
-        "rules": { "unused-exports": "warn" },
+        "rules": { "unused-export": "warn" },
         "overrides": [{
             "files": ["src/off/**"],
-            "rules": { "unused-exports": "off" }
+            "rules": { "unused-export": "off" }
         }]
     }))
     .expect("config");
@@ -1671,7 +1671,7 @@ fn audit_ledger_retains_only_introduced_dead_code() {
 fn audit_ledger_demotes_semantic_only_introductions_but_keeps_syntactic_new_findings() {
     let root = root();
     let config: FallowConfig = serde_json::from_value(json!({
-        "rules": { "unused-exports": "error" }
+        "rules": { "unused-export": "error" }
     }))
     .expect("config");
     let config = config.resolve(root.clone(), OutputFormat::Json, 1, false, true, None);
@@ -1721,7 +1721,7 @@ fn audit_ledger_demotes_semantic_only_introductions_but_keeps_syntactic_new_find
 fn audit_ledger_counts_each_occurrence_of_a_repeated_key() {
     let root = root();
     let config: FallowConfig = serde_json::from_value(json!({
-        "rules": { "unused-exports": "error" }
+        "rules": { "unused-export": "error" }
     }))
     .expect("config");
     let config = config.resolve(root.clone(), OutputFormat::Json, 1, false, true, None);
@@ -2268,7 +2268,7 @@ fn unlisted_dependency_keys_ignore_the_import_sites() {
 fn a_second_occurrence_of_an_inherited_key_is_introduced() {
     let root = root();
     let config: FallowConfig = serde_json::from_value(json!({
-        "rules": { "stale-suppressions": "error" }
+        "rules": { "stale-suppression": "error" }
     }))
     .expect("config");
     let config = config.resolve(root.clone(), OutputFormat::Json, 1, false, true, None);
@@ -2418,7 +2418,7 @@ fn counted_warnings_skip_advisory_component_health_warnings() {
         ..Default::default()
     };
     let config: FallowConfig = serde_json::from_value(
-        json!({"rules": {"prop-drilling": "warn", "unused-exports": "warn"}}),
+        json!({"rules": {"prop-drilling": "warn", "unused-export": "warn"}}),
     )
     .expect("warn rules");
     let config = config.resolve(root.clone(), OutputFormat::Json, 1, false, true, None);

@@ -169,7 +169,13 @@ macro_rules! project_level {
         /// The rule fields of this list, for the test that compares it with
         /// the `override-rule-ineffective` table of `fallow-config`.
         #[cfg(test)]
-        const PROJECT_LEVEL_RULE_FIELDS: &[&str] = &[$(stringify!($rule)),+];
+        fn project_level_codes() -> Vec<String> {
+            let rules = fallow_config::PartialRulesConfig {
+                $($rule: Some(Severity::Warn),)+
+                ..Default::default()
+            };
+            serde_json::to_value(rules).unwrap().as_object().unwrap().keys().cloned().collect()
+        }
     };
 }
 
@@ -210,8 +216,8 @@ file_scoped! {
     RouteCollisionFinding => collision.path, route_collision;
     DynamicSegmentNameConflictFinding => conflict.path, dynamic_segment_name_conflict;
     BoundaryViolationFinding => violation.from_path, boundary_violation;
-    BoundaryCoverageViolationFinding => violation.path, boundary_violation;
-    BoundaryCallViolationFinding => violation.path, boundary_violation;
+    BoundaryCoverageViolationFinding => violation.path, boundary_coverage;
+    BoundaryCallViolationFinding => violation.path, boundary_call_violation;
     UnresolvedCatalogReferenceFinding => reference.path, unresolved_catalog_references;
     EmptyCatalogGroupFinding => group.path, empty_catalog_groups;
     UnusedDependencyOverrideFinding => entry.path, unused_dependency_overrides;
@@ -911,6 +917,8 @@ pub fn promote_warns_to_errors(rules: &mut RulesConfig) {
         &mut rules.circular_dependencies,
         &mut rules.re_export_cycle,
         &mut rules.package_cycle,
+        &mut rules.boundary_coverage,
+        &mut rules.boundary_call_violation,
         &mut rules.boundary_violation,
         &mut rules.coverage_gaps,
         &mut rules.stale_suppressions,
@@ -969,19 +977,19 @@ mod tests {
         config(
             r#"{
                 "rules": {
-                    "unused-exports": "error",
-                    "circular-dependencies": "error",
-                    "unused-dependencies": "error",
-                    "stale-suppressions": "warn",
-                    "require-suppression-reason": "error"
+                    "unused-export": "error",
+                    "circular-dependency": "error",
+                    "unused-dependency": "error",
+                    "stale-suppression": "warn",
+                    "missing-suppression-reason": "error"
                 },
                 "overrides": [{
                     "files": ["src/legacy/**", "package.json"],
                     "rules": {
-                        "unused-exports": "warn",
-                        "circular-dependencies": "warn",
-                        "unused-dependencies": "warn",
-                        "require-suppression-reason": "warn"
+                        "unused-export": "warn",
+                        "circular-dependency": "warn",
+                        "unused-dependency": "warn",
+                        "missing-suppression-reason": "warn"
                     }
                 }]
             }"#,
@@ -1078,10 +1086,7 @@ mod tests {
         let parse = |key: &str| -> fallow_config::PartialRulesConfig {
             serde_json::from_value(json!({ key: "off" })).expect("rule key")
         };
-        let mut from_findings: Vec<String> = PROJECT_LEVEL_RULE_FIELDS
-            .iter()
-            .map(|field| field.replace('_', "-"))
-            .collect();
+        let mut from_findings = project_level_codes();
         for rule in &from_findings {
             assert_eq!(
                 fallow_config::project_level_override_rules(&parse(rule)),
@@ -1139,10 +1144,10 @@ mod tests {
     fn a_dependency_override_follows_the_override_for_its_file() {
         let config = config(
             r#"{
-                "rules": { "misconfigured-dependency-overrides": "error" },
+                "rules": { "misconfigured-dependency-override": "error" },
                 "overrides": [{
                     "files": ["pnpm-workspace.yaml"],
-                    "rules": { "misconfigured-dependency-overrides": "warn" }
+                    "rules": { "misconfigured-dependency-override": "warn" }
                 }]
             }"#,
         );
@@ -1228,10 +1233,10 @@ mod tests {
     fn a_cycle_whose_files_all_resolve_to_off_gets_no_severity() {
         let config = config(
             r#"{
-                "rules": { "circular-dependencies": "error" },
+                "rules": { "circular-dependency": "error" },
                 "overrides": [{
                     "files": ["src/legacy/**"],
-                    "rules": { "circular-dependencies": "off" }
+                    "rules": { "circular-dependency": "off" }
                 }]
             }"#,
         );
@@ -1259,15 +1264,15 @@ mod tests {
     #[test]
     fn the_collection_check_agrees_with_the_per_finding_check_without_overrides() {
         let configs = [
-            r#"{ "rules": { "unused-exports": "error", "circular-dependencies": "warn",
-                 "unused-dependencies": "off", "stale-suppressions": "warn",
-                 "require-suppression-reason": "warn" } }"#,
-            r#"{ "rules": { "unused-exports": "warn", "circular-dependencies": "error",
-                 "unused-dependencies": "error", "stale-suppressions": "warn",
-                 "require-suppression-reason": "error" } }"#,
-            r#"{ "rules": { "unused-exports": "off", "circular-dependencies": "off",
-                 "unused-dependencies": "warn", "stale-suppressions": "error",
-                 "require-suppression-reason": "off" } }"#,
+            r#"{ "rules": { "unused-export": "error", "circular-dependency": "warn",
+                 "unused-dependency": "off", "stale-suppression": "warn",
+                 "missing-suppression-reason": "warn" } }"#,
+            r#"{ "rules": { "unused-export": "warn", "circular-dependency": "error",
+                 "unused-dependency": "error", "stale-suppression": "warn",
+                 "missing-suppression-reason": "error" } }"#,
+            r#"{ "rules": { "unused-export": "off", "circular-dependency": "off",
+                 "unused-dependency": "warn", "stale-suppression": "error",
+                 "missing-suppression-reason": "off" } }"#,
         ];
         let mut results = AnalysisResults::default();
         results.unused_exports.push(export("src/app.ts"));

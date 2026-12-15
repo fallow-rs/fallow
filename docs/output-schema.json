@@ -2744,7 +2744,7 @@
           "items": {
             "$ref": "#/definitions/StaleSuppression"
           },
-          "description": "`code-duplication` suppression markers that hide no clone. Clone\ndetection fills this list. The command removes it when the\n`stale-suppressions` rule is `off`."
+          "description": "`code-duplication` suppression markers that hide no clone. Clone\ndetection fills this list. The command removes it when the\n`stale-suppression` rule is `off`."
         },
         "stats": {
           "description": "Aggregate statistics.",
@@ -5666,7 +5666,7 @@
         },
         "missing_reason": {
           "type": "boolean",
-          "description": "True when `rules.require-suppression-reason` reported a suppression\ncomment or tag that has no reason."
+          "description": "True when `rules.missing-suppression-reason` reported a suppression\ncomment or tag that has no reason."
         },
         "next_line_kinds": {
           "type": "array",
@@ -13476,7 +13476,7 @@
             "kind",
             "pattern"
           ],
-          "description": "A positive workspace pattern names a directory that does not exist.\nThe check reads the literal part of the pattern before the first\nsegment with a glob character (`vite` for `vite/packages/*`). A pattern\nwithout a literal part (`**/pkg`) never gets this diagnostic, and a\nliteral directory that exists but holds no package does not get it\neither. `path` is the file that declares the pattern, or the project\nroot for an entry of the fallow config `workspaces.patterns`.\n\nA repository that clones other repositories into the workspace in CI\ndeclares such patterns. The packages there can consume catalog\nentries, so the run does not report `unused-catalog-entries` while a\npattern of this kind exists. For a `packages` entry of the\n`pnpm-workspace.yaml` of a nested pnpm project, the pattern is\nrelative to that file, and the run does not report the unused entries\nof that catalog only."
+          "description": "A positive workspace pattern names a directory that does not exist.\nThe check reads the literal part of the pattern before the first\nsegment with a glob character (`vite` for `vite/packages/*`). A pattern\nwithout a literal part (`**/pkg`) never gets this diagnostic, and a\nliteral directory that exists but holds no package does not get it\neither. `path` is the file that declares the pattern, or the project\nroot for an entry of the fallow config `workspaces.patterns`.\n\nA repository that clones other repositories into the workspace in CI\ndeclares such patterns. The packages there can consume catalog\nentries, so the run does not report `unused-catalog-entry` while a\npattern of this kind exists. For a `packages` entry of the\n`pnpm-workspace.yaml` of a nested pnpm project, the pattern is\nrelative to that file, and the run does not report the unused entries\nof that catalog only."
         },
         {
           "type": "object",
@@ -13659,7 +13659,7 @@
           "required": [
             "kind"
           ],
-          "description": "Dependency-override resolution was skipped because bun's legacy binary\n`bun.lockb` sits next to this `package.json`, fallow cannot read the\nbinary format, and no parseable text lockfile was found to use\ninstead: no `bun.lock` that parses, and no readable `pnpm-lock.yaml`,\n`package-lock.json`, or `npm-shrinkwrap.json`. A `yarn.lock` is never\nconsulted (yarn ignores `overrides`), so it does not prevent the skip\neither. The manifest declares overrides, so the\n`unused-dependency-overrides` check would otherwise have run; without\nresolution ground truth it would flag every transitive-only pin, so no\nunused-override findings are reported at all (issue #2358). Surfaced\nby the override analysis, not workspace discovery, but shares this\nchannel so the skip is visible in `workspace_diagnostics[]` JSON and\nas a stderr warning."
+          "description": "Dependency-override resolution was skipped because bun's legacy binary\n`bun.lockb` sits next to this `package.json`, fallow cannot read the\nbinary format, and no parseable text lockfile was found to use\ninstead: no `bun.lock` that parses, and no readable `pnpm-lock.yaml`,\n`package-lock.json`, or `npm-shrinkwrap.json`. A `yarn.lock` is never\nconsulted (yarn ignores `overrides`), so it does not prevent the skip\neither. The manifest declares overrides, so the\n`unused-dependency-override` check would otherwise have run; without\nresolution ground truth it would flag every transitive-only pin, so no\nunused-override findings are reported at all (issue #2358). Surfaced\nby the override analysis, not workspace discovery, but shares this\nchannel so the skip is visible in `workspace_diagnostics[]` JSON and\nas a stderr warning."
         },
         {
           "type": "object",
@@ -14385,7 +14385,7 @@
             "pattern",
             "files"
           ],
-          "description": "A `circularDependencies.allow` entry matched no cycle of the run\n(issue #4623): no cycle has exactly these files in this order, from\nany start file. The usual cause is a cycle that the code no longer\nhas, or a path that is not relative to the project root. Not for a\n`--production` run, nor a run with the `circular-dependencies` rule\noff. `path` is the root. Not degraded."
+          "description": "A `circularDependencies.allow` entry matched no cycle of the run\n(issue #4623): no cycle has exactly these files in this order, from\nany start file. The usual cause is a cycle that the code no longer\nhas, or a path that is not relative to the project root. Not for a\n`--production` run, nor a run with the `circular-dependency` rule\noff. `path` is the root. Not degraded."
         },
         {
           "type": "object",
@@ -31133,7 +31133,7 @@
         {
           "type": "string",
           "const": "health-coverage-gaps",
-          "description": "The coverage-gap gate, configured through `rules.coverage-gaps`."
+          "description": "The coverage-gaps gate, configured through `rules.coverage-gaps`."
         },
         {
           "type": "string",
@@ -49617,7 +49617,7 @@
         },
         "missing_reason": {
           "type": "boolean",
-          "description": "True when `rules.require-suppression-reason` reported a suppression\ncomment or tag that has no reason."
+          "description": "True when `rules.missing-suppression-reason` reported a suppression\ncomment or tag that has no reason."
         },
         "next_line_kinds": {
           "type": "array",

@@ -446,7 +446,7 @@ fn stored_codeclimate_preserves_native_unused_file_contract() {
     let root = tempfile::tempdir().expect("tempdir");
     std::fs::write(
         root.path().join(".fallowrc.json"),
-        r#"{"rules":{"unused-files":"warn"}}"#,
+        r#"{"rules":{"unused-file":"warn"}}"#,
     )
     .expect("write config");
     let mut results = AnalysisResults::default();

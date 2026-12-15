@@ -3087,7 +3087,7 @@ fn audit_base_snapshot_cache_key_includes_extended_config() {
     .expect("config should be written");
     fs::write(
         root.join("base.json"),
-        r#"{"rules":{"unused-exports":"off"}}"#,
+        r#"{"rules":{"unused-export":"off"}}"#,
     )
     .expect("base config should be written");
 
@@ -3133,7 +3133,7 @@ fn audit_base_snapshot_cache_key_includes_extended_config() {
     let first = config_file_fingerprint(&opts).expect("fingerprint should be computed");
     fs::write(
         root.join("base.json"),
-        r#"{"rules":{"unused-exports":"error"}}"#,
+        r#"{"rules":{"unused-export":"error"}}"#,
     )
     .expect("base config should be updated");
     let second = config_file_fingerprint(&opts).expect("fingerprint should be recomputed");
@@ -4080,7 +4080,7 @@ fn audit_base_uses_new_explicit_config_without_hard_failure() {
     );
 
     let explicit_config = root.join(".fallowrc.json");
-    fs::write(&explicit_config, r#"{"rules":{"unused-files":"error"}}"#)
+    fs::write(&explicit_config, r#"{"rules":{"unused-file":"error"}}"#)
         .expect("new config should be written");
     fs::write(root.join("src/index.ts"), "export const used = 2;\n")
         .expect("index should be modified");
@@ -4147,7 +4147,7 @@ fn audit_base_current_config_attribution_survives_cache_hit() {
         .expect("package.json should be written");
     fs::write(
         root.join(".fallowrc.json"),
-        r#"{"rules":{"unused-dependencies":"off"}}"#,
+        r#"{"rules":{"unused-dependency":"off"}}"#,
     )
     .expect("base config should be written");
     fs::write(root.join("src/index.ts"), "export const used = 1;\n")
@@ -4162,7 +4162,7 @@ fn audit_base_current_config_attribution_survives_cache_hit() {
 
     fs::write(
         root.join(".fallowrc.json"),
-        r#"{"rules":{"unused-dependencies":"error"}}"#,
+        r#"{"rules":{"unused-dependency":"error"}}"#,
     )
     .expect("current config should be written");
     fs::write(

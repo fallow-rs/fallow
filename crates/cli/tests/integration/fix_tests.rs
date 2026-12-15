@@ -1549,7 +1549,7 @@ fn fix_skips_an_export_whose_override_turns_the_rule_off() {
     let root = dir.path();
     write_rule_off_project(
         root,
-        r#"{"overrides":[{"files":["src/jobs/**"],"rules":{"unused-exports":"off"}}]}"#,
+        r#"{"overrides":[{"files":["src/jobs/**"],"rules":{"unused-export":"off"}}]}"#,
     );
 
     let report = run_fallow_in_root("dead-code", root, &["--format", "json", "--quiet"]);
@@ -1576,7 +1576,7 @@ fn fix_keeps_an_export_whose_override_sets_the_rule_to_warn() {
     let root = dir.path();
     write_rule_off_project(
         root,
-        r#"{"overrides":[{"files":["src/jobs/**"],"rules":{"unused-exports":"warn"}}]}"#,
+        r#"{"overrides":[{"files":["src/jobs/**"],"rules":{"unused-export":"warn"}}]}"#,
     );
 
     assert_eq!(planned_export_removals(root), ["cleanupJob", "deadUtil"]);

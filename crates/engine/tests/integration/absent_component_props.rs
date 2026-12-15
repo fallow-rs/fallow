@@ -93,13 +93,13 @@ fn explicit_selection_enables_candidates_with_root_relative_manual_evidence() {
 
 #[test]
 fn selection_respects_error_and_declaration_override() {
-    let dir = project(r#"{"rules":{"absent-component-props":"error"}}"#);
+    let dir = project(r#"{"rules":{"absent-component-prop":"error"}}"#);
     let report = run(&options(dir.path(), true), None);
     assert_eq!(candidates(&report)[0]["severity"], "error");
     write(
         dir.path(),
         ".fallowrc.json",
-        r#"{"rules":{"absent-component-props":"error"},"overrides":[{"files":["src/Cards.tsx"],"rules":{"absent-component-props":"off"}}]}"#,
+        r#"{"rules":{"absent-component-prop":"error"},"overrides":[{"files":["src/Cards.tsx"],"rules":{"absent-component-prop":"off"}}]}"#,
     );
     assert!(candidates(&run(&options(dir.path(), true), None)).is_empty());
 }
@@ -217,7 +217,7 @@ fn markdown_candidate_preserves_backticks_in_paths_and_punctuation_in_identity()
 #[test]
 fn path_override_can_enable_default_off_candidates_without_filter() {
     let dir = project(
-        r#"{"overrides":[{"files":["src/Cards.tsx"],"rules":{"absent-component-props":"warn"}}]}"#,
+        r#"{"overrides":[{"files":["src/Cards.tsx"],"rules":{"absent-component-prop":"warn"}}]}"#,
     );
     let report = run(&options(dir.path(), false), None);
     assert_eq!(
@@ -301,7 +301,7 @@ fn ignore_findings_owns_declaration_and_preserves_caller_context() {
 #[test]
 fn audit_distinguishes_same_file_components_and_ignores_caller_default_line_changes() {
     use crate::common::{commit, git};
-    let dir = project(r#"{"rules":{"absent-component-props":"warn"}}"#);
+    let dir = project(r#"{"rules":{"absent-component-prop":"warn"}}"#);
     let root = dir.path();
     git(root, &["init", "-q", "-b", "main"]);
     write(

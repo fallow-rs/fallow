@@ -2372,7 +2372,7 @@ markers: `CodeDuplication` is in `NON_CORE_KINDS`.
   marker that is not proven yet. A large corpus copies only the files that
   share a shingle with those files. A corpus without a marker pays nothing.
 - A file too small to hold a clone gives its markers as stale without a pass.
-- The session writes the severity of the `stale-suppressions` rule onto each
+- The session writes the severity of the `stale-suppression` rule onto each
   entry, and removes the list when the rule is `off`. When the rule is `off`
   and no override applies, `with_stale_marker_check` sets
   `DuplicationConfig::check_stale_markers` to `false`, and the detector skips

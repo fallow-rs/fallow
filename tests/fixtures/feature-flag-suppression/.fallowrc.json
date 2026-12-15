@@ -1,5 +1,5 @@
 {
   "rules": {
-    "feature-flags": "error"
+    "feature-flag": "error"
   }
 }

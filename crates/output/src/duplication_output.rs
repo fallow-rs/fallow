@@ -523,7 +523,7 @@ pub struct DuplicationReportPayload<M: CloneMetadata> {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub range_marker_problems: Vec<RangeMarkerFinding>,
     /// `code-duplication` suppression markers that hide no clone. Absent
-    /// when the `stale-suppressions` rule is `off`.
+    /// when the `stale-suppression` rule is `off`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub stale_suppressions: Vec<fallow_types::results::StaleSuppression>,
     /// Aggregate duplication statistics.

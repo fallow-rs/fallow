@@ -31,9 +31,9 @@ pub(super) fn dead_code_rule_severity(rules: &RulesConfig, finding_code: &str) -
         "circular-dependency" => rules.circular_dependencies,
         "re-export-cycle" => rules.re_export_cycle,
         "package-cycle" => rules.package_cycle,
-        "boundary-violation" | "boundary-coverage" | "boundary-call-violation" => {
-            rules.boundary_violation
-        }
+        "boundary-violation" => rules.boundary_violation,
+        "boundary-coverage" => rules.boundary_coverage,
+        "boundary-call-violation" => rules.boundary_call_violation,
         "policy-violation" => rules.policy_violation,
         "invalid-client-export" => rules.invalid_client_export,
         "mixed-client-server-barrel" => rules.mixed_client_server_barrel,

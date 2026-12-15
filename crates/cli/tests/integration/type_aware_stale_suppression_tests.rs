@@ -25,7 +25,7 @@ fn write_repro_project(root: &Path) {
         ),
         (
             ".fallowrc.json",
-            r#"{"entry":["src/entry.ts","src/tool.ts"],"typeAware":{"enabled":true},"rules":{"stale-suppressions":"error","unused-class-members":"error"}}"#,
+            r#"{"entry":["src/entry.ts","src/tool.ts"],"typeAware":{"enabled":true},"rules":{"stale-suppression":"error","unused-class-member":"error"}}"#,
         ),
         (
             "src/box.ts",
@@ -262,7 +262,7 @@ fn file_level_suppression_stays_active_when_sibling_member_is_test_only() {
     write_repro_project(root);
     std::fs::write(
         root.join(".fallowrc.json"),
-        r#"{"entry":["src/entry.ts","src/tool.ts","src/box.test.ts"],"typeAware":{"enabled":true},"rules":{"stale-suppressions":"error","unused-class-members":"error"}}"#,
+        r#"{"entry":["src/entry.ts","src/tool.ts","src/box.test.ts"],"typeAware":{"enabled":true},"rules":{"stale-suppression":"error","unused-class-member":"error"}}"#,
     )
     .expect("write config");
     std::fs::write(

@@ -949,7 +949,7 @@ mod tests {
         std::fs::write(project.path().join("src/b.ts"), "import './a';\n").expect("write b");
         std::fs::write(
             project.path().join(".fallowrc.json"),
-            r#"{"rules":{"unused-dependencies":"off","circular-dependencies":"off",
+            r#"{"rules":{"unused-dependency":"off","circular-dependency":"off",
                 "boundary-violation":"off"}}"#,
         )
         .expect("write config");
@@ -968,7 +968,7 @@ mod tests {
                     only_rules: Some(vec!["unused-deps".to_string()]),
                     ..AnalyzeParams::default()
                 },
-                "unused-dependencies",
+                "unused-dependency",
                 "--only-rules unused-deps",
             ),
             (
@@ -976,7 +976,7 @@ mod tests {
                     only_rules: Some(vec!["circular-deps".to_string()]),
                     ..AnalyzeParams::default()
                 },
-                "circular-dependencies",
+                "circular-dependency",
                 "--only-rules circular-dependency",
             ),
             (

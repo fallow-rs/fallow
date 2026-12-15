@@ -102,7 +102,7 @@ fn configured_error_candidates_gate_cli_and_remain_manual_in_fix_dry_run() {
     let dir = copy_fixture("absent-component-prop");
     std::fs::write(
         dir.path().join(".fallowrc.json"),
-        r#"{"rules":{"absent-component-props":"error"}}"#,
+        r#"{"rules":{"absent-component-prop":"error"}}"#,
     )
     .unwrap();
     let output = run_fallow_in_root(

@@ -95,7 +95,7 @@
       "default": []
     },
     "ignoreBinaries": {
-      "description": "Binary names or globs excluded from `unlisted-binaries` findings (default: `[]`). Use this for binaries provided by the operating system, CI image, or tools outside `node_modules` (for example, `[\"gnome-extensions\", \"tailscale\"]`).\n\nEntries without glob characters match exact binary names; entries with `*`, `?`, `[`, or `{` match as globs, so `xcrun*` matches every binary starting with `xcrun`. Fallow already skips shell builtins and common OS tools such as `git`, `ssh-keygen`, `curl`, and `ffmpeg`.",
+      "description": "Binary names or globs excluded from `unlisted-binary` findings (default: `[]`). Use this for binaries provided by the operating system, CI image, or tools outside `node_modules` (for example, `[\"gnome-extensions\", \"tailscale\"]`).\n\nEntries without glob characters match exact binary names; entries with `*`, `?`, `[`, or `{` match as globs, so `xcrun*` matches every binary starting with `xcrun`. Fallow already skips shell builtins and common OS tools such as `git`, `ssh-keygen`, `curl`, and `ffmpeg`.",
       "type": "array",
       "items": {
         "type": "string"
@@ -119,7 +119,7 @@
       "default": []
     },
     "ignoreExports": {
-      "description": "Per-file rules that exempt named exports from `unused-exports` and `duplicate-exports` findings for files matching a glob.\n\nEach entry has the form `{ file: <glob>, exports: [<name>, ...] }`, where `exports: [\"*\"]` exempts every export in matching files. Designed for component-library barrel files (such as shadcn, Radix, or bits-ui `index.ts`) that intentionally re-export the same short names across many files. `fallow fix` can add entries for duplicate exports. A single `*` matches within one path segment; use `**` to match across directories. An invalid `file` glob fails config load.",
+      "description": "Per-file rules that exempt named exports from `unused-export` and `duplicate-export` findings for files matching a glob.\n\nEach entry has the form `{ file: <glob>, exports: [<name>, ...] }`, where `exports: [\"*\"]` exempts every export in matching files. Designed for component-library barrel files (such as shadcn, Radix, or bits-ui `index.ts`) that intentionally re-export the same short names across many files. `fallow fix` can add entries for duplicate exports. A single `*` matches within one path segment; use `**` to match across directories. An invalid `file` glob fails config load.",
       "type": "array",
       "items": {
         "$ref": "#/$defs/IgnoreExportRule"
@@ -143,12 +143,12 @@
       "default": []
     },
     "ignoreExportsUsedInFile": {
-      "description": "Ignore exports used in their declaring file. The default is `false`. Set `true` for all export rules or choose individual rules and kinds. Export specifiers such as `export { foo }` and `export default foo` do not count as uses.\n\nWith `test-only-exports` enabled, `{ \"testOnlyExports\": true }` allows a locally used helper that tests import while `unused-exports` still reports a locally used helper that no other file imports. Set `type` or `interface` to ignore locally used types.",
+      "description": "Ignore exports used in their declaring file. The default is `false`. Set `true` for all export rules or choose individual rules and kinds. Export specifiers such as `export { foo }` and `export default foo` do not count as uses.\n\nWith `test-only-export` enabled, `{ \"testOnlyExports\": true }` allows a locally used helper that tests import while `unused-export` still reports a locally used helper that no other file imports. Set `type` or `interface` to ignore locally used types.",
       "$ref": "#/$defs/IgnoreExportsUsedInFileConfig",
       "default": false
     },
     "keepExportTags": {
-      "description": "JSDoc visibility tags that exempt an export from `unused-exports`: `public` (also `@api public`), `internal`, `alpha`, and `beta`, with or without a leading `@`.\n\nAll four tags are enabled by default, so tagged exports are not reported as unused and count as public API for re-exports that forward them. Tags omitted from this list are checked like untagged exports: set `[\"public\"]` if `@internal`, `@alpha`, and `@beta` mark internal code (such as `/** @internal Exported for tests. */`), or `[]` to check `@public` exports too. `@expected-unused` is always active and cannot be configured.",
+      "description": "JSDoc visibility tags that exempt an export from `unused-export`: `public` (also `@api public`), `internal`, `alpha`, and `beta`, with or without a leading `@`.\n\nAll four tags are enabled by default, so tagged exports are not reported as unused and count as public API for re-exports that forward them. Tags omitted from this list are checked like untagged exports: set `[\"public\"]` if `@internal`, `@alpha`, and `@beta` mark internal code (such as `/** @internal Exported for tests. */`), or `[]` to check `@public` exports too. `@expected-unused` is always active and cannot be configured.",
       "$ref": "#/$defs/KeepExportTags",
       "default": [
         "public",
@@ -253,39 +253,39 @@
       "$ref": "#/$defs/TypeAwareConfig"
     },
     "rules": {
-      "description": "Per-rule severity settings keyed by kebab-case rule: `error` reports findings and fails CI (exit code 1), `warn` reports without failing, and `off` disables detection and reporting (for example, `{ \"unused-files\": \"error\", \"unused-exports\": \"warn\", \"private-type-leaks\": \"off\" }`).\n\nMost rules default to `warn`. The rule descriptions give the defaults. Use singular rule IDs such as `unused-file`. Plural keys such as `unused-files` remain valid aliases.",
+      "description": "Use the report code for each severity setting: `error` reports findings and fails CI (exit code 1), `warn` reports without failing, and `off` disables detection and reporting (for example, `{ \"unused-file\": \"error\", \"unused-export\": \"warn\", \"private-type-leak\": \"off\" }`).\n\nMost rules default to `warn`. The rule descriptions give the defaults. Use only report codes such as `unused-file`. Set each member of a selection group separately.",
       "$ref": "#/$defs/RulesConfig",
       "default": {
-        "unused-files": "error",
-        "unused-exports": "error",
-        "unused-types": "error",
-        "private-type-leaks": "off",
-        "deprecated-exports-in-use": "warn",
-        "unused-dependencies": "error",
-        "unused-dev-dependencies": "warn",
-        "unused-optional-dependencies": "warn",
-        "unused-enum-members": "warn",
-        "unused-class-members": "warn",
-        "unused-namespace-members": "warn",
-        "unused-protected-class-members": "off",
-        "namespace-escapes": "off",
-        "test-only-exports": "off",
-        "low-signal-tests": "off",
-        "unused-store-members": "warn",
-        "unprovided-injects": "warn",
-        "unrendered-components": "warn",
-        "unused-component-props": "warn",
-        "absent-component-props": "off",
-        "constant-parameters": "off",
-        "unused-component-emits": "warn",
-        "unused-component-inputs": "warn",
-        "unused-component-outputs": "warn",
-        "unused-svelte-events": "warn",
-        "unused-effect-layers": "warn",
-        "unused-tagged-errors": "warn",
-        "unproduced-catch-tags": "warn",
-        "unused-server-actions": "warn",
-        "unused-load-data-keys": "warn",
+        "unused-file": "error",
+        "unused-export": "error",
+        "unused-type": "error",
+        "private-type-leak": "off",
+        "deprecated-export-in-use": "warn",
+        "unused-dependency": "error",
+        "unused-dev-dependency": "warn",
+        "unused-optional-dependency": "warn",
+        "unused-enum-member": "warn",
+        "unused-class-member": "warn",
+        "unused-namespace-member": "warn",
+        "unused-protected-class-member": "off",
+        "namespace-escape": "off",
+        "test-only-export": "off",
+        "low-signal-test": "off",
+        "unused-store-member": "warn",
+        "unprovided-inject": "warn",
+        "unrendered-component": "warn",
+        "unused-component-prop": "warn",
+        "absent-component-prop": "off",
+        "constant-parameter": "off",
+        "unused-component-emit": "warn",
+        "unused-component-input": "warn",
+        "unused-component-output": "warn",
+        "unused-svelte-event": "warn",
+        "unused-effect-layer": "warn",
+        "unused-tagged-error": "warn",
+        "unproduced-catch-tag": "warn",
+        "unused-server-action": "warn",
+        "unused-load-data-key": "warn",
         "prop-drilling": "off",
         "thin-wrapper": "off",
         "duplicate-prop-shape": "off",
@@ -298,27 +298,29 @@
         "complexity-cognitive": "warn",
         "complexity-crap": "warn",
         "complexity-file-lines": "warn",
-        "unresolved-imports": "warn",
-        "unlisted-dependencies": "error",
-        "unlisted-binaries": "warn",
-        "duplicate-exports": "warn",
-        "duplicate-export-aliases": "warn",
-        "type-only-dependencies": "warn",
-        "test-only-dependencies": "warn",
-        "dev-dependencies-in-production": "warn",
-        "circular-dependencies": "error",
+        "unresolved-import": "warn",
+        "unlisted-dependency": "error",
+        "unlisted-binary": "warn",
+        "duplicate-export": "warn",
+        "duplicate-export-alias": "warn",
+        "type-only-dependency": "warn",
+        "test-only-dependency": "warn",
+        "dev-dependency-in-production": "warn",
+        "circular-dependency": "error",
         "re-export-cycle": "warn",
         "package-cycle": "warn",
         "boundary-violation": "warn",
+        "boundary-coverage": "warn",
+        "boundary-call-violation": "warn",
         "coverage-gaps": "off",
-        "feature-flags": "off",
-        "stale-suppressions": "warn",
-        "require-suppression-reason": "off",
-        "unused-catalog-entries": "warn",
-        "empty-catalog-groups": "warn",
-        "unresolved-catalog-references": "warn",
-        "unused-dependency-overrides": "warn",
-        "misconfigured-dependency-overrides": "warn",
+        "feature-flag": "off",
+        "stale-suppression": "warn",
+        "missing-suppression-reason": "off",
+        "unused-catalog-entry": "warn",
+        "empty-catalog-group": "warn",
+        "unresolved-catalog-reference": "warn",
+        "unused-dependency-override": "warn",
+        "misconfigured-dependency-override": "warn",
         "security-client-server-leak": "off",
         "security-sink": "off",
         "policy-violation": "warn",
@@ -336,23 +338,23 @@
       }
     },
     "unusedComponentProps": {
-      "description": "Options for the `unused-component-props` rule.\n\nSets `ignorePattern`, a regex matched against each declared prop's local destructured binding name (falling back to the public prop name if unaliased) to exempt intentionally unused props such as `{ \"ignorePattern\": \"^_\" }` for `_stage`. Matching is unanchored (substring, like JavaScript `RegExp.test`), so anchor with `^`. Invalid regexes fail config load. Applies to Vue, Svelte, Astro, React, and Preact props.",
+      "description": "Options for the `unused-component-prop` rule.\n\nSets `ignorePattern`, a regex matched against each declared prop's local destructured binding name (falling back to the public prop name if unaliased) to exempt intentionally unused props such as `{ \"ignorePattern\": \"^_\" }` for `_stage`. Matching is unanchored (substring, like JavaScript `RegExp.test`), so anchor with `^`. Invalid regexes fail config load. Applies to Vue, Svelte, Astro, React, and Preact props.",
       "$ref": "#/$defs/UnusedComponentPropsConfig"
     },
     "circularDependencies": {
-      "description": "Options for the `circular-dependencies` rule: `ignoreLazyImports` and `allow` (accepted cycles).\n\nSet `{ \"ignoreLazyImports\": true }` to skip import edges that load on demand or on another thread during cycle detection: `import()` inside a function, template `import()`, lazy `import.meta.glob`, worker URLs, and webpack worker loader requests like `worker-loader!./work.js`. Top-level `await import()`, `require()`, eager `import.meta.glob`, and edges that also have a static import remain in the cycle graph. Defaults to `false`.",
+      "description": "Options for the `circular-dependency` rule: `ignoreLazyImports` and `allow` (accepted cycles).\n\nSet `{ \"ignoreLazyImports\": true }` to skip import edges that load on demand or on another thread during cycle detection: `import()` inside a function, template `import()`, lazy `import.meta.glob`, worker URLs, and webpack worker loader requests like `worker-loader!./work.js`. Top-level `await import()`, `require()`, eager `import.meta.glob`, and edges that also have a static import remain in the cycle graph. Defaults to `false`.",
       "$ref": "#/$defs/CircularDependenciesConfig"
     },
     "effect": {
-      "description": "Options for projects that use the Effect library, containing `schemaExportsAsTypes` (default: `false`).\n\nSet `{ \"schemaExportsAsTypes\": true }` to report unused exported Effect schemas under `unused-types` instead of `unused-exports`, so `\"unused-types\": \"off\"` hides them. Recognized schemas include classes extending `Schema` class factories (`Schema.Class`, `Schema.TaggedClass`, `Schema.TaggedError`, and the other `Schema` factories), `const` schemas (`Schema.Struct({...})`, `Schema.String.pipe(Schema.brand(\"Id\"))`), re-exports of schemas from other modules, and in modules that import Effect, chains on imported schemas (`Imported.pipe(Schema.brand(\"Id\"))`, `Imported.annotations({...})`) and aliases (`export const Copy = Imported`).\n\nAlso recognized: calls to local or imported functions whose every `return` produces a schema (`export const User = makeUser()`), conditional expressions where both branches are schemas (`flag ? Schema.String : Schema.Number`), namespace-import members (`Imported.makeUser()`), calls to functions that return a schema argument (`identity(Schema.String)`), members of local `const` object or array literals (`schemas[0]`, `factories.make()`) and destructured exports of them, and calls to lowercase `Schema` members whose declared return type in Effect 3 or Effect 4 is a schema (`Schema.optional(...)`). Decoders, encoders, guards, and annotation IDs (such as `Schema.BrandSchemaId`) do not count. `Schema` must come from `effect`, `effect/Schema`, or `@effect/schema`.",
+      "description": "Options for projects that use the Effect library, containing `schemaExportsAsTypes` (default: `false`).\n\nSet `{ \"schemaExportsAsTypes\": true }` to report unused exported Effect schemas under `unused-type` instead of `unused-export`, so `\"unused-type\": \"off\"` hides them. Recognized schemas include classes extending `Schema` class factories (`Schema.Class`, `Schema.TaggedClass`, `Schema.TaggedError`, and the other `Schema` factories), `const` schemas (`Schema.Struct({...})`, `Schema.String.pipe(Schema.brand(\"Id\"))`), re-exports of schemas from other modules, and in modules that import Effect, chains on imported schemas (`Imported.pipe(Schema.brand(\"Id\"))`, `Imported.annotations({...})`) and aliases (`export const Copy = Imported`).\n\nAlso recognized: calls to local or imported functions whose every `return` produces a schema (`export const User = makeUser()`), conditional expressions where both branches are schemas (`flag ? Schema.String : Schema.Number`), namespace-import members (`Imported.makeUser()`), calls to functions that return a schema argument (`identity(Schema.String)`), members of local `const` object or array literals (`schemas[0]`, `factories.make()`) and destructured exports of them, and calls to lowercase `Schema` members whose declared return type in Effect 3 or Effect 4 is a schema (`Schema.optional(...)`). Decoders, encoders, guards, and annotation IDs (such as `Schema.BrandSchemaId`) do not count. `Schema` must come from `effect`, `effect/Schema`, or `@effect/schema`.",
       "$ref": "#/$defs/EffectConfig"
     },
     "testOnlyExports": {
-      "description": "Set `includeTypes` to `true` to check type-only exports alongside values.\nEnable the rule with `rules.test-only-exports` or `--only-rules test-only-export`.",
+      "description": "Set `includeTypes` to `true` to check type-only exports alongside values.\nEnable the rule with `rules.test-only-export` or `--only-rules test-only-export`.",
       "$ref": "#/$defs/TestOnlyExportsConfig"
     },
     "lowSignalTests": {
-      "description": "Options for the `low-signal-tests` rule: `categories` (subset of `smoke`, `mock-call-mirror`, `real-timer-wait`, `wall-clock-perf`, `duplicate-table-case`) and `keep` (root-relative globs whose static-import-reachable test files produce no findings).",
+      "description": "Options for the `low-signal-test` rule: `categories` (subset of `smoke`, `mock-call-mirror`, `real-timer-wait`, `wall-clock-perf`, `duplicate-table-case`) and `keep` (root-relative globs whose static-import-reachable test files produce no findings).",
       "$ref": "#/$defs/LowSignalTestsConfig"
     },
     "boundaries": {
@@ -364,7 +366,7 @@
       }
     },
     "flags": {
-      "description": "Feature-flag detection settings. Feature-flag findings are reported only when the `feature-flags` rule is enabled (default: `off`).\n\nSupports `sdkPatterns` (custom call signatures `{ function, nameArg, provider? }` with zero-based `nameArg`, default `0`, merged with built-ins for LaunchDarkly, Statsig, Unleash, GrowthBook, Split, PostHog, Vercel Flags, ConfigCat, Flagsmith, Optimizely, and Eppo), `envPrefixes` (environment variable prefixes for `process.env.*` and `import.meta.env.*`, merged with built-ins), `configObjectHeuristics` (default `false`; if `true`, reports property accesses on objects whose name contains `feature`, `flag`, or `toggle` as low-confidence flags, with a higher false-positive rate), and `vendorKeyPrefix` (prefix stripped from `--flag-state` vendor keys).",
+      "description": "Feature-flag detection settings. Feature-flag findings are reported only when the `feature-flag` rule is enabled (default: `off`).\n\nSupports `sdkPatterns` (custom call signatures `{ function, nameArg, provider? }` with zero-based `nameArg`, default `0`, merged with built-ins for LaunchDarkly, Statsig, Unleash, GrowthBook, Split, PostHog, Vercel Flags, ConfigCat, Flagsmith, Optimizely, and Eppo), `envPrefixes` (environment variable prefixes for `process.env.*` and `import.meta.env.*`, merged with built-ins), `configObjectHeuristics` (default `false`; if `true`, reports property accesses on objects whose name contains `feature`, `flag`, or `toggle` as low-confidence flags, with a higher false-positive rate), and `vendorKeyPrefix` (prefix stripped from `--flag-state` vendor keys).",
       "$ref": "#/$defs/FlagsConfig",
       "default": {
         "configObjectHeuristics": false
@@ -403,7 +405,7 @@
       "default": {}
     },
     "production": {
-      "description": "Enable production mode, which excludes test, spec, story, and dev files from discovery and sets `unused-dev-dependencies` and `unused-optional-dependencies` to `off`.\n\nAccepts a boolean (`false` by default) applied to all analyses, or a per-analysis object `{ deadCode?, health?, duplication?, ignore? }`. Each analysis flag (boolean, default `false`) scopes production mode to its standalone command (`fallow dead-code`, `fallow health`, `fallow duplication`) and its pass in bare `fallow` and `fallow audit`. `ignore` adds extra globs excluded only in production mode.\n\nPrecedence from highest to lowest: CLI flags (`--production`, `--no-production`, `--production-dead-code`, `--production-health`, `--production-duplication`), per-analysis `FALLOW_PRODUCTION_*` env vars, `FALLOW_PRODUCTION`, and this config value.",
+      "description": "Enable production mode, which excludes test, spec, story, and dev files from discovery and sets `unused-dev-dependency` and `unused-optional-dependency` to `off`.\n\nAccepts a boolean (`false` by default) applied to all analyses, or a per-analysis object `{ deadCode?, health?, duplication?, ignore? }`. Each analysis flag (boolean, default `false`) scopes production mode to its standalone command (`fallow dead-code`, `fallow health`, `fallow duplication`) and its pass in bare `fallow` and `fallow audit`. `ignore` adds extra globs excluded only in production mode.\n\nPrecedence from highest to lowest: CLI flags (`--production`, `--no-production`, `--production-dead-code`, `--production-health`, `--production-duplication`), per-analysis `FALLOW_PRODUCTION_*` env vars, `FALLOW_PRODUCTION`, and this config value.",
       "$ref": "#/$defs/ProductionConfig",
       "default": false
     },
@@ -444,7 +446,7 @@
       "default": []
     },
     "overrides": {
-      "description": "Ordered list of per-file rule severity overrides layered on top of top-level `rules`. Each entry specifies `files` (glob patterns) and `rules` (partial map of rules to `error`, `warn`, or `off`). Entries apply in order, and later entries win if multiple entries match the same file. A single `*` matches within one path segment; use `**` to match across directories.\n\nFor most rules, an override cannot enable a detector that is `off` at the top level; turn the rule on in `rules` and use an override to set `off` for excluded paths. Project-level rules ignore per-file overrides: `unused-dependencies`, `unused-dev-dependencies`, `unused-optional-dependencies`, `unlisted-dependencies`, `unlisted-binaries`, `type-only-dependencies`, `test-only-dependencies`, `dev-dependencies-in-production`, `duplicate-exports`, `re-export-cycle`, and `unused-catalog-entries`. Setting any of those in an override emits an `override-rule-ineffective` diagnostic naming the right setting to use.",
+      "description": "Ordered list of per-file rule severity overrides layered on top of top-level `rules`. Each entry specifies `files` (glob patterns) and `rules` (partial map of rules to `error`, `warn`, or `off`). Entries apply in order, and later entries win if multiple entries match the same file. A single `*` matches within one path segment; use `**` to match across directories.\n\nFor most rules, an override cannot enable a detector that is `off` at the top level; turn the rule on in `rules` and use an override to set `off` for excluded paths. Project-level rules ignore per-file overrides: `unused-dependency`, `unused-dev-dependency`, `unused-optional-dependency`, `unlisted-dependency`, `unlisted-binary`, `type-only-dependency`, `test-only-dependency`, `dev-dependency-in-production`, `duplicate-export`, `re-export-cycle`, and `unused-catalog-entry`. Setting any of those in an override emits an `override-rule-ineffective` diagnostic naming the right setting to use.",
       "type": "array",
       "items": {
         "$ref": "#/$defs/ConfigOverride"
@@ -480,12 +482,12 @@
       "default": false
     },
     "includeEntryExports": {
-      "description": "Check exports of all entry-point files for `unused-exports` (default: `false`; CLI equivalent: `--include-entry-exports`).\n\nWhen `false`, fallow treats all exports of an entry-point file as used unless a plugin `usedExports` rule matches that file (in which case unlisted exports, such as a misspelled `meatdata` instead of `metadata` in a framework route, are reported). When `true`, package entries and other unmatched entry-point files are checked too, while names listed in plugin `usedExports` stay credited.\n\nSymbols re-exported from an entry point via `export *` also require an importer; fallow reports unused ones at their declaration, and an `ignoreExports` rule on the entry-point file covers them. Enabling this also runs unused enum-member, class-member, and namespace-member checks on exports declared in entry-point files, plus unused enum-member checks on enums re-exported by public package entries.",
+      "description": "Check exports of all entry-point files for `unused-export` (default: `false`; CLI equivalent: `--include-entry-exports`).\n\nWhen `false`, fallow treats all exports of an entry-point file as used unless a plugin `usedExports` rule matches that file (in which case unlisted exports, such as a misspelled `meatdata` instead of `metadata` in a framework route, are reported). When `true`, package entries and other unmatched entry-point files are checked too, while names listed in plugin `usedExports` stay credited.\n\nSymbols re-exported from an entry point via `export *` also require an importer; fallow reports unused ones at their declaration, and an `ignoreExports` rule on the entry-point file covers them. Enabling this also runs unused enum-member, class-member, and namespace-member checks on exports declared in entry-point files, plus unused enum-member checks on enums re-exported by public package entries.",
       "type": "boolean",
       "default": false
     },
     "showCascade": {
-      "description": "Keep `unused-exports`, `unused-types`, `unused-class-members`, `unused-enum-members`, and `namespace-escapes` findings on files that are already reported as unused files (default: `false`; CLI equivalent: `--show-cascade`). When `false`, fallow hides these cascading findings and reports their count in `cascade_hidden`, because deleting the unused file removes them.",
+      "description": "Keep `unused-export`, `unused-type`, `unused-class-member`, `unused-enum-member`, and `namespace-escape` findings on files that are already reported as unused files (default: `false`; CLI equivalent: `--show-cascade`). When `false`, fallow hides these cascading findings and reports their count in `cascade_hidden`, because deleting the unused file removes them.",
       "type": "boolean",
       "default": false
     },
@@ -907,7 +909,7 @@
       "type": "object",
       "properties": {
         "ignoreDependencies": {
-          "description": "Package names or globs ignored by `unused-dependencies` and\n`unlisted-dependencies` in the matched workspaces, in addition to the\nglobal `ignoreDependencies`. Uses the same syntax as the global\n`ignoreDependencies`.\n\nAn unused dependency is matched against the workspace of its\n`package.json`; an unlisted dependency is matched against the deepest\nworkspace containing the importing file.",
+          "description": "Package names or globs ignored by `unused-dependency` and\n`unlisted-dependency` in the matched workspaces, in addition to the\nglobal `ignoreDependencies`. Uses the same syntax as the global\n`ignoreDependencies`.\n\nAn unused dependency is matched against the workspace of its\n`package.json`; an unlisted dependency is matched against the deepest\nworkspace containing the importing file.",
           "type": "array",
           "items": {
             "type": "string"
@@ -1019,12 +1021,12 @@
       "type": "object",
       "properties": {
         "unusedExports": {
-          "description": "Ignore locally used value exports for `unused-exports`. This leaves `test-only-exports` and `unused-types` unchanged.",
+          "description": "Ignore locally used value exports for `unused-export`. This leaves `test-only-export` and `unused-type` unchanged.",
           "type": "boolean",
           "default": false
         },
         "testOnlyExports": {
-          "description": "Ignore locally used exports for `test-only-exports`. If omitted, only the `type` and `interface` settings apply to this rule. Set `rules.test-only-exports` to `warn` or `error` to enable the rule.",
+          "description": "Ignore locally used exports for `test-only-export`. If omitted, only the `type` and `interface` settings apply to this rule. Set `rules.test-only-export` to `warn` or `error` to enable the rule.",
           "type": [
             "boolean",
             "null"
@@ -2097,155 +2099,155 @@
       ]
     },
     "RulesConfig": {
-      "description": "Per-rule severity settings.\n\nSets whether each rule fails the run (`error`), reports a warning\n(`warn`), or is disabled (`off`). Most rules default to `warn`.\n\nRule keys use kebab-case in config files (for example, `\"unused-files\": \"error\"`).",
+      "description": "Per-rule severity settings.\n\nSets whether each rule fails the run (`error`), reports a warning\n(`warn`), or is disabled (`off`). Most rules default to `warn`.\n\nRule keys use kebab-case in config files (for example, `\"unused-file\": \"error\"`).",
       "type": "object",
       "properties": {
-        "unused-files": {
+        "unused-file": {
           "description": "Files not reachable from any entry point. Defaults to `error`.",
           "$ref": "#/$defs/Severity",
           "default": "error"
         },
-        "unused-exports": {
+        "unused-export": {
           "description": "Exports in reachable files that no other reachable file imports.\nDefaults to `error`.",
           "$ref": "#/$defs/Severity",
           "default": "error"
         },
-        "unused-types": {
+        "unused-type": {
           "description": "Exported types that no other module uses. Defaults to `error`.",
           "$ref": "#/$defs/Severity",
           "default": "error"
         },
-        "private-type-leaks": {
+        "private-type-leak": {
           "description": "Exported signatures that reference a non-exported type from the same\nfile. Opt-in; defaults to `off`.",
           "$ref": "#/$defs/Severity",
           "default": "off"
         },
-        "deprecated-exports-in-use": {
+        "deprecated-export-in-use": {
           "description": "Exports marked `@deprecated` that still have at least one reachable\nreference. Defaults to `warn`.\n\nPer-file overrides match the file that declares the export, not the\nfile that imports it.",
           "$ref": "#/$defs/Severity",
           "default": "warn"
         },
-        "unused-dependencies": {
+        "unused-dependency": {
           "description": "Packages listed in `dependencies` that no file imports or uses.\nDefaults to `error`.",
           "$ref": "#/$defs/Severity",
           "default": "error"
         },
-        "unused-dev-dependencies": {
+        "unused-dev-dependency": {
           "description": "Packages listed in `devDependencies` that no file or script uses.\nDefaults to `warn`; disabled in production mode.",
           "$ref": "#/$defs/Severity",
           "default": "warn"
         },
-        "unused-optional-dependencies": {
+        "unused-optional-dependency": {
           "description": "Packages listed in `optionalDependencies` that no file uses. Defaults\nto `warn`; disabled in production mode.",
           "$ref": "#/$defs/Severity",
           "default": "warn"
         },
-        "unused-enum-members": {
+        "unused-enum-member": {
           "description": "Enum members never read anywhere in the project. Defaults to `warn`.",
           "$ref": "#/$defs/Severity",
           "default": "warn"
         },
-        "unused-class-members": {
+        "unused-class-member": {
           "description": "Class members never used anywhere in the project. Configure\n`usedClassMembers` or decorators to exempt framework-invoked members.\nDefaults to `warn`. With complete type-aware evidence of no static\nreferences and no reachability gaps, the default is `error`.",
           "$ref": "#/$defs/Severity",
           "default": "warn"
         },
-        "unused-namespace-members": {
+        "unused-namespace-member": {
           "description": "Exported members of an exported TypeScript namespace that no code\nreads.\n\nDefaults to `warn` because namespaces often contain generated code.\nFindings at `warn` do not change the CLI exit code unless\n`--fail-on-findings` is set; the GitHub Action's dead-code count gate\ncounts them unless `fail-on-findings` is `false`.",
           "$ref": "#/$defs/Severity",
           "default": "warn"
         },
-        "unused-protected-class-members": {
+        "unused-protected-class-member": {
           "description": "`protected` class members that neither the declaring class nor any\nsubclass accesses through `this` or `super`. Classes in a package's\npublic API are skipped because external callers can subclass them.\n\nOpt-in; defaults to `off`. Known limitations: bracket access with a\nstring key (`this[\"member\"]()`) is not recognized as a use, and\nconstructor parameter properties (`constructor(protected readonly x: X)`)\nare not checked.",
           "$ref": "#/$defs/Severity",
           "default": "off"
         },
-        "namespace-escapes": {
+        "namespace-escape": {
           "description": "Namespace imports (`import * as ns`) used as whole values (for example\nin a cast, call argument, spread, computed property access, or\nre-export), which marks every export of the target module as used.\n\nReported on the namespace import statement. Opt-in; defaults to `off`.",
           "$ref": "#/$defs/Severity",
           "default": "off"
         },
-        "test-only-exports": {
+        "test-only-export": {
           "description": "Exports used only by test-side files (tests, stories, fixtures,\nbenchmarks, test helpers, and files matched by `production.ignore`).\n\nReported only in default-scope runs. Opt-in; defaults to `off`.",
           "$ref": "#/$defs/Severity",
           "default": "off"
         },
-        "low-signal-tests": {
+        "low-signal-test": {
           "description": "Tests with weak or noisy verification signal: smoke tests, mock-call\nmirrors, real timer waits, wall-clock performance assertions, and\nduplicate `.each` table rows. Opt-in; defaults to `off`.",
           "$ref": "#/$defs/Severity",
           "default": "off"
         },
-        "unused-store-members": {
+        "unused-store-member": {
           "description": "Pinia store members (`state`, `getters`, `actions`, or setup-store\nreturn keys) declared but never accessed anywhere in the project.\n\nDefaults to `warn` because store plugins, `$onAction`, and dynamic\ndispatch can access members without direct references. Findings at\n`warn` do not change the CLI exit code unless `--fail-on-findings` is\nset; the GitHub Action's dead-code count gate counts them unless\n`fail-on-findings` is `false`. Set to `error` to enforce in CI.",
           "$ref": "#/$defs/Severity",
           "default": "warn"
         },
-        "unprovided-injects": {
+        "unprovided-inject": {
           "description": "Vue `inject(KEY)` or Svelte `getContext(KEY)` calls whose key has no\nmatching `provide` or `setContext` call anywhere in the project.\n\nDefaults to `warn` because plugins or app-level setup can provide keys\noutside component trees. Findings at `warn` do not change the CLI exit\ncode unless `--fail-on-findings` is set; the GitHub Action's dead-code\ncount gate counts them unless `fail-on-findings` is `false`.",
           "$ref": "#/$defs/Severity",
           "default": "warn"
         },
-        "unrendered-components": {
+        "unrendered-component": {
           "description": "Reachable Vue, Svelte, or Astro single-file components, Angular\ncomponents, or Lit elements that are never rendered anywhere in the\nproject.\n\nDefaults to `warn` because components can be rendered dynamically (for\nexample via `<component :is>`). Findings at `warn` do not change the\nCLI exit code unless `--fail-on-findings` is set; the GitHub Action's\ndead-code count gate counts them unless `fail-on-findings` is `false`.",
           "$ref": "#/$defs/Severity",
           "default": "warn"
         },
-        "unused-component-props": {
+        "unused-component-prop": {
           "description": "Props declared in Vue `<script setup>` (`defineProps`), Svelte 5\n(`$props()`), or React components that are never referenced inside the\ncomponent.\n\nDefaults to `warn` because unused props may belong to a stable public\ncomponent API. Findings at `warn` do not change the CLI exit code\nunless `--fail-on-findings` is set; the GitHub Action's dead-code count\ngate counts them unless `fail-on-findings` is `false`.",
           "$ref": "#/$defs/Severity",
           "default": "warn"
         },
-        "absent-component-props": {
+        "absent-component-prop": {
           "description": "Optional component props that are read inside the component but never\npassed by any inspected caller. Requires manual review. Opt-in;\ndefaults to `off`.",
           "$ref": "#/$defs/Severity",
           "default": "off"
         },
-        "constant-parameters": {
+        "constant-parameter": {
           "description": "Function parameters (and keys of destructured options parameters) that\nevery visible call site passes the same way. Requires manual review.\n\nOpt-in; defaults to `off`. When set to `warn`, findings do not change\nthe CLI exit code unless `--fail-on-findings` is set, and the GitHub\nAction's dead-code count gate counts them unless `fail-on-findings` is\n`false`.",
           "$ref": "#/$defs/Severity",
           "default": "off"
         },
-        "unused-component-emits": {
+        "unused-component-emit": {
           "description": "Events declared with `defineEmits` in Vue `<script setup>` that are\nnever emitted inside the component (no matching `emit('<name>')` call).\n\nDefaults to `warn` because an event may be part of a stable public\ncomponent API. Findings at `warn` do not change the CLI exit code\nunless `--fail-on-findings` is set; the GitHub Action's dead-code count\ngate counts them unless `fail-on-findings` is `false`.",
           "$ref": "#/$defs/Severity",
           "default": "warn"
         },
-        "unused-component-inputs": {
+        "unused-component-input": {
           "description": "Angular `@Input()`, signal `input()`, or `model()` declarations never\nread in the component's template or class body.\n\nDefaults to `warn` because an input may be part of a stable public\ncomponent API. Findings at `warn` do not change the CLI exit code\nunless `--fail-on-findings` is set; the GitHub Action's dead-code count\ngate counts them unless `fail-on-findings` is `false`.",
           "$ref": "#/$defs/Severity",
           "default": "warn"
         },
-        "unused-component-outputs": {
+        "unused-component-output": {
           "description": "Angular `@Output()` or signal `output()` declarations never emitted\ninside the component (no `this.<output>.emit(...)` call).\n\nDefaults to `warn` because an output may be part of a stable public\ncomponent API. Findings at `warn` do not change the CLI exit code\nunless `--fail-on-findings` is set; the GitHub Action's dead-code count\ngate counts them unless `fail-on-findings` is `false`.",
           "$ref": "#/$defs/Severity",
           "default": "warn"
         },
-        "unused-svelte-events": {
+        "unused-svelte-event": {
           "description": "Custom Svelte events dispatched via `createEventDispatcher()` that have\nno listener anywhere in the project.\n\nDefaults to `warn` because a dispatched event may be part of a public\ncomponent API or awaited by an external listener. Findings at `warn` do\nnot change the CLI exit code unless `--fail-on-findings` is set; the\nGitHub Action's dead-code count gate counts them unless `fail-on-findings`\nis `false`.",
           "$ref": "#/$defs/Severity",
           "default": "warn"
         },
-        "unused-effect-layers": {
+        "unused-effect-layer": {
           "description": "Effect layers composed only into other unused layers. Active only when\nthe project depends on `effect`.\n\nDefaults to `warn` because external code may still compose the layer.",
           "$ref": "#/$defs/Severity",
           "default": "warn"
         },
-        "unused-tagged-errors": {
+        "unused-tagged-error": {
           "description": "Effect tagged error classes referenced only in type positions or\n`catchTag` handlers, never constructed. Active only when the project\ndepends on `effect`.\n\nDefaults to `warn` because external callers may still construct the\nerror.",
           "$ref": "#/$defs/Severity",
           "default": "warn"
         },
-        "unproduced-catch-tags": {
-          "description": "`catchTag` handlers for a project error tag that no code produces, when\nnot already reported as `unused-tagged-errors`. Active only when the\nproject depends on `effect`. Defaults to `warn`.",
+        "unproduced-catch-tag": {
+          "description": "`catchTag` handlers for a project error tag that no code produces, when\nnot already reported as `unused-tagged-error`. Active only when the\nproject depends on `effect`. Defaults to `warn`.",
           "$ref": "#/$defs/Severity",
           "default": "warn"
         },
-        "unused-server-actions": {
+        "unused-server-action": {
           "description": "Next.js Server Actions (exports of `\"use server\"` files) that are never\nimported, called, or bound via `action={fn}` or `<form action={fn}>`.\nReplaces `unused-export` for `\"use server\"` files.\n\nDefaults to `warn` because dynamic action dispatch can hide callers.\nFindings at `warn` do not change the CLI exit code unless\n`--fail-on-findings` is set; the GitHub Action's dead-code count gate\ncounts them unless `fail-on-findings` is `false`.",
           "$ref": "#/$defs/Severity",
           "default": "warn"
         },
-        "unused-load-data-keys": {
+        "unused-load-data-key": {
           "description": "Keys returned by SvelteKit `+page.{ts,server.ts,js,server.js}` `load()`\nfunctions or React Router and Remix `loader`/`clientLoader` functions\nthat are never read from `+page.svelte` (`data.<key>`), shared Svelte\ncomponents (`page.data.<key>` or `$page.data.<key>`), or the route\ncomponent (`useLoaderData()`). Files that pass the whole `data` object\nare skipped.\n\nDefaults to `warn` because a `load()` fetch can have side effects that\nrequire manual review before removal. Findings at `warn` do not change\nthe CLI exit code unless `--fail-on-findings` is set; the GitHub Action's\ndead-code count gate counts them unless `fail-on-findings` is `false`.",
           "$ref": "#/$defs/Severity",
           "default": "warn"
@@ -2310,47 +2312,47 @@
           "$ref": "#/$defs/Severity",
           "default": "warn"
         },
-        "unresolved-imports": {
+        "unresolved-import": {
           "description": "Import specifiers that do not resolve to any file or package. Defaults\nto `warn`.",
           "$ref": "#/$defs/Severity",
           "default": "warn"
         },
-        "unlisted-dependencies": {
+        "unlisted-dependency": {
           "description": "Imported packages not declared in any relevant `package.json`. Defaults\nto `error`.",
           "$ref": "#/$defs/Severity",
           "default": "error"
         },
-        "unlisted-binaries": {
+        "unlisted-binary": {
           "description": "Binaries invoked by `package.json` scripts or child-process calls that\nno installed or declared package provides. Shell builtins and common OS\ntools are skipped automatically; use `ignoreBinaries` to exclude more.\nDefaults to `warn`.",
           "$ref": "#/$defs/Severity",
           "default": "warn"
         },
-        "duplicate-exports": {
+        "duplicate-export": {
           "description": "Identical export names defined across multiple modules. Use\n`ignoreExports` to exclude intentional barrel file re-exports. Defaults\nto `warn`.",
           "$ref": "#/$defs/Severity",
           "default": "warn"
         },
-        "duplicate-export-aliases": {
+        "duplicate-export-alias": {
           "description": "A single module exporting the same binding under two or more names (for\nexample `export const a = 1; export default a;`). Defaults to `warn`.",
           "$ref": "#/$defs/Severity",
           "default": "warn"
         },
-        "type-only-dependencies": {
+        "type-only-dependency": {
           "description": "Packages in `dependencies` that are imported only via type-only imports\nand can move to `devDependencies`. Defaults to `warn`.",
           "$ref": "#/$defs/Severity",
           "default": "warn"
         },
-        "test-only-dependencies": {
+        "test-only-dependency": {
           "description": "Packages in `dependencies` that are imported only by test files.\nDefaults to `warn`.",
           "$ref": "#/$defs/Severity",
           "default": "warn"
         },
-        "dev-dependencies-in-production": {
+        "dev-dependency-in-production": {
           "description": "Packages in `devDependencies` imported by production code, which would\nbe missing in a production-only install and fail at runtime. Defaults\nto `warn`.",
           "$ref": "#/$defs/Severity",
           "default": "warn"
         },
-        "circular-dependencies": {
+        "circular-dependency": {
           "description": "Circular import chains between modules. Defaults to `error`.",
           "$ref": "#/$defs/Severity",
           "default": "error"
@@ -2370,47 +2372,57 @@
           "$ref": "#/$defs/Severity",
           "default": "warn"
         },
+        "boundary-coverage": {
+          "description": "Files outside all configured zones. Defaults to `warn`.",
+          "$ref": "#/$defs/Severity",
+          "default": "warn"
+        },
+        "boundary-call-violation": {
+          "description": "Calls that a zone forbids. Defaults to `warn`.",
+          "$ref": "#/$defs/Severity",
+          "default": "warn"
+        },
         "coverage-gaps": {
           "description": "Runtime files or exports not imported (directly or transitively) by any\ntest file. Opt-in; defaults to `off`.",
           "$ref": "#/$defs/Severity",
           "default": "off"
         },
-        "feature-flags": {
+        "feature-flag": {
           "description": "Feature-flag patterns detected in source files (configured under\n`flags`). Opt-in; defaults to `off`.",
           "$ref": "#/$defs/Severity",
           "default": "off"
         },
-        "stale-suppressions": {
+        "stale-suppression": {
           "description": "`fallow-ignore` comments or `@expected-unused` tags that do not match\nany finding. Defaults to `warn`.",
           "$ref": "#/$defs/Severity",
           "default": "warn"
         },
-        "require-suppression-reason": {
+        "missing-suppression-reason": {
           "description": "Require every `fallow-ignore-*` comment and `@expected-unused` tag to\ninclude a `-- <reason>` explanation. Opt-in; defaults to `off`.",
           "$ref": "#/$defs/Severity",
           "default": "off"
         },
-        "unused-catalog-entries": {
+        "unused-catalog-entry": {
           "description": "Entries in a `pnpm-workspace.yaml` or Bun root `package.json` catalog\nnot referenced by any workspace package. Defaults to `warn`.",
           "$ref": "#/$defs/Severity",
           "default": "warn"
         },
-        "empty-catalog-groups": {
+        "empty-catalog-group": {
           "description": "Named pnpm or Bun catalog groups that declare no entries. Defaults to\n`warn`.",
           "$ref": "#/$defs/Severity",
           "default": "warn"
         },
-        "unresolved-catalog-references": {
+        "unresolved-catalog-reference": {
           "description": "Workspace `package.json` `catalog:` or `catalog:<name>` references that\npoint to a catalog where the package is not declared.\n\nDefaults to `warn`. Can be suppressed only via\n`ignoreCatalogReferences`.",
           "$ref": "#/$defs/Severity",
           "default": "warn"
         },
-        "unused-dependency-overrides": {
+        "unused-dependency-override": {
           "description": "pnpm, npm, or Bun dependency overrides whose target package is neither\ndeclared in any workspace `package.json` nor resolved in the active\nlockfile. Defaults to `warn`.",
           "$ref": "#/$defs/Severity",
           "default": "warn"
         },
-        "misconfigured-dependency-overrides": {
+        "misconfigured-dependency-override": {
           "description": "pnpm, npm, or Bun dependency overrides (or Bun `resolutions` entries)\nwhose key or value fails to parse under that package manager's syntax.\nDefaults to `warn`.",
           "$ref": "#/$defs/Severity",
           "default": "warn"
@@ -2484,204 +2496,6 @@
           "description": "Clone groups attributed to the change by `fallow audit`.\n\n`error` fails the audit verdict, `warn` produces a `warn` verdict, and\n`off` excludes clone groups from the verdict. Under `--gate all`, every\nclone group in the changed files uses this rule. Per-file overrides\nresolve per instance file, and the highest severity applies. Applies to\n`fallow audit` only. Defaults to `warn`.",
           "$ref": "#/$defs/Severity",
           "default": "warn"
-        },
-        "thin-wrappers": {
-          "$ref": "#/$defs/Severity"
-        },
-        "duplicate-prop-shapes": {
-          "$ref": "#/$defs/Severity"
-        },
-        "suppression-reason": {
-          "$ref": "#/$defs/Severity"
-        },
-        "policy-violations": {
-          "$ref": "#/$defs/Severity"
-        },
-        "unused-file": {
-          "$ref": "#/$defs/Severity"
-        },
-        "unused-export": {
-          "$ref": "#/$defs/Severity"
-        },
-        "unused-type": {
-          "$ref": "#/$defs/Severity"
-        },
-        "private-type-leak": {
-          "$ref": "#/$defs/Severity"
-        },
-        "deprecated-export-in-use": {
-          "$ref": "#/$defs/Severity"
-        },
-        "unused-dependency": {
-          "$ref": "#/$defs/Severity"
-        },
-        "unused-dev-dependency": {
-          "$ref": "#/$defs/Severity"
-        },
-        "unused-optional-dependency": {
-          "$ref": "#/$defs/Severity"
-        },
-        "unused-enum-member": {
-          "$ref": "#/$defs/Severity"
-        },
-        "unused-class-member": {
-          "$ref": "#/$defs/Severity"
-        },
-        "unused-namespace-member": {
-          "$ref": "#/$defs/Severity"
-        },
-        "unused-protected-class-member": {
-          "$ref": "#/$defs/Severity"
-        },
-        "namespace-escape": {
-          "$ref": "#/$defs/Severity"
-        },
-        "test-only-export": {
-          "$ref": "#/$defs/Severity"
-        },
-        "low-signal-test": {
-          "$ref": "#/$defs/Severity"
-        },
-        "unused-store-member": {
-          "$ref": "#/$defs/Severity"
-        },
-        "unprovided-inject": {
-          "$ref": "#/$defs/Severity"
-        },
-        "unrendered-component": {
-          "$ref": "#/$defs/Severity"
-        },
-        "unused-component-prop": {
-          "$ref": "#/$defs/Severity"
-        },
-        "absent-component-prop": {
-          "$ref": "#/$defs/Severity"
-        },
-        "constant-parameter": {
-          "$ref": "#/$defs/Severity"
-        },
-        "unused-component-emit": {
-          "$ref": "#/$defs/Severity"
-        },
-        "unused-component-input": {
-          "$ref": "#/$defs/Severity"
-        },
-        "unused-component-output": {
-          "$ref": "#/$defs/Severity"
-        },
-        "unused-svelte-event": {
-          "$ref": "#/$defs/Severity"
-        },
-        "unused-effect-layer": {
-          "$ref": "#/$defs/Severity"
-        },
-        "unused-tagged-error": {
-          "$ref": "#/$defs/Severity"
-        },
-        "unproduced-catch-tag": {
-          "$ref": "#/$defs/Severity"
-        },
-        "unused-server-action": {
-          "$ref": "#/$defs/Severity"
-        },
-        "unused-load-data-key": {
-          "$ref": "#/$defs/Severity"
-        },
-        "unresolved-import": {
-          "$ref": "#/$defs/Severity"
-        },
-        "unlisted-dependency": {
-          "$ref": "#/$defs/Severity"
-        },
-        "unlisted-binary": {
-          "$ref": "#/$defs/Severity"
-        },
-        "duplicate-export": {
-          "$ref": "#/$defs/Severity"
-        },
-        "duplicate-export-alias": {
-          "$ref": "#/$defs/Severity"
-        },
-        "type-only-dependency": {
-          "$ref": "#/$defs/Severity"
-        },
-        "test-only-dependency": {
-          "$ref": "#/$defs/Severity"
-        },
-        "dev-dependency-in-production": {
-          "$ref": "#/$defs/Severity"
-        },
-        "circular-dependency": {
-          "$ref": "#/$defs/Severity"
-        },
-        "re-export-cycles": {
-          "$ref": "#/$defs/Severity"
-        },
-        "reexport-cycle": {
-          "$ref": "#/$defs/Severity"
-        },
-        "reexport-cycles": {
-          "$ref": "#/$defs/Severity"
-        },
-        "package-cycles": {
-          "$ref": "#/$defs/Severity"
-        },
-        "boundary-violations": {
-          "$ref": "#/$defs/Severity"
-        },
-        "coverage-gap": {
-          "$ref": "#/$defs/Severity"
-        },
-        "feature-flag": {
-          "$ref": "#/$defs/Severity"
-        },
-        "stale-suppression": {
-          "$ref": "#/$defs/Severity"
-        },
-        "unused-catalog-entry": {
-          "$ref": "#/$defs/Severity"
-        },
-        "empty-catalog-group": {
-          "$ref": "#/$defs/Severity"
-        },
-        "unresolved-catalog-reference": {
-          "$ref": "#/$defs/Severity"
-        },
-        "unused-dependency-override": {
-          "$ref": "#/$defs/Severity"
-        },
-        "misconfigured-dependency-override": {
-          "$ref": "#/$defs/Severity"
-        },
-        "invalid-client-exports": {
-          "$ref": "#/$defs/Severity"
-        },
-        "mixed-client-server-barrels": {
-          "$ref": "#/$defs/Severity"
-        },
-        "misplaced-directives": {
-          "$ref": "#/$defs/Severity"
-        },
-        "route-collisions": {
-          "$ref": "#/$defs/Severity"
-        },
-        "dynamic-segment-name-conflicts": {
-          "$ref": "#/$defs/Severity"
-        },
-        "added-suppressions": {
-          "$ref": "#/$defs/Severity"
-        },
-        "test-only-branches": {
-          "$ref": "#/$defs/Severity"
-        },
-        "diverged-clone-siblings": {
-          "$ref": "#/$defs/Severity"
-        },
-        "added-dependencies": {
-          "$ref": "#/$defs/Severity"
-        },
-        "introduced-clone-groups": {
-          "$ref": "#/$defs/Severity"
         }
       },
       "additionalProperties": false
@@ -2707,11 +2521,11 @@
       ]
     },
     "UnusedComponentPropsConfig": {
-      "description": "Options for the `unused-component-props` rule.\n\nExempts component props whose local destructured binding name matches a regex, following the leading-underscore convention for intentionally unused props (for example in Svelte 5 `$props()` or React destructuring, matching TypeScript `noUnusedParameters` and ESLint `varsIgnorePattern` or `argsIgnorePattern`). Leave `ignorePattern` unset to keep default behavior.",
+      "description": "Options for the `unused-component-prop` rule.\n\nExempts component props whose local destructured binding name matches a regex, following the leading-underscore convention for intentionally unused props (for example in Svelte 5 `$props()` or React destructuring, matching TypeScript `noUnusedParameters` and ESLint `varsIgnorePattern` or `argsIgnorePattern`). Leave `ignorePattern` unset to keep default behavior.",
       "type": "object",
       "properties": {
         "ignorePattern": {
-          "description": "Regex matched against each declared prop's local destructured binding name (such as `_stage` in `let { stage: _stage } = $props()`), falling back to the public prop name if there is no alias. Matching props are treated as intentionally unused and are not reported by `unused-component-props`.\n\nMatching is unanchored (substring, like JavaScript `RegExp.test`), so anchor with `^_` to match a leading underscore. Invalid regexes fail config load. Applies to Vue, Svelte, Astro, React, and Preact props.",
+          "description": "Regex matched against each declared prop's local destructured binding name (such as `_stage` in `let { stage: _stage } = $props()`), falling back to the public prop name if there is no alias. Matching props are treated as intentionally unused and are not reported by `unused-component-prop`.\n\nMatching is unanchored (substring, like JavaScript `RegExp.test`), so anchor with `^_` to match a leading underscore. Invalid regexes fail config load. Applies to Vue, Svelte, Astro, React, and Preact props.",
           "type": [
             "string",
             "null"
@@ -2721,7 +2535,7 @@
       "additionalProperties": false
     },
     "CircularDependenciesConfig": {
-      "description": "Options for the `circular-dependencies` rule.\n\nBy default, every runtime import edge participates in cycle detection and only type-only edges are skipped.",
+      "description": "Options for the `circular-dependency` rule.\n\nBy default, every runtime import edge participates in cycle detection and only type-only edges are skipped.",
       "type": "object",
       "properties": {
         "ignoreLazyImports": {
@@ -2747,7 +2561,7 @@
       "type": "object",
       "properties": {
         "schemaExportsAsTypes": {
-          "description": "Report unused exported Effect schemas under `unused-types` instead of `unused-exports` (default: `false`). Because an Effect schema defines both a runtime value and a type (`typeof User.Type`), teams that keep exported types as contracts can hide unused schemas with `\"unused-types\": \"off\"`.\n\nRecognized schemas include classes extending a `Schema` class factory (`Schema.Class`, `Schema.TaggedClass`, `Schema.TaggedError`, `Schema.TaggedRequest`, `Schema.Error`, `Schema.Opaque`) and `const` bindings built from `Schema` constructors, members, or `pipe` chains (`Schema.Struct({...})`, `Schema.String.pipe(Schema.brand(\"Id\"))`). Each `pipe` argument must be a `Schema` transform or an `HttpApiSchema` transform call such as `HttpApiSchema.status(201)`.\n\nFallow also recognizes `const` calls to local or imported functions whose every `return` statement produces a schema (`const makeUser = () => Schema.Struct({...}); export const User = makeUser()`, while the exported function itself remains an unused export), conditional expressions where both branches are schemas, namespace-import members, calls to functions that return a schema argument, members of local `const` object or array literals and destructured exports of them, and calls to lowercase `Schema` members whose declared return type in Effect 3 or Effect 4 is a schema (`Schema.optional(...)`, `Schema.mutable(...)`). Decoders, encoders, guards, filters, and annotation IDs do not count. `Schema` must be imported from `effect`, `effect/Schema`, or `@effect/schema`.",
+          "description": "Report unused exported Effect schemas under `unused-type` instead of `unused-export` (default: `false`). Because an Effect schema defines both a runtime value and a type (`typeof User.Type`), teams that keep exported types as contracts can hide unused schemas with `\"unused-type\": \"off\"`.\n\nRecognized schemas include classes extending a `Schema` class factory (`Schema.Class`, `Schema.TaggedClass`, `Schema.TaggedError`, `Schema.TaggedRequest`, `Schema.Error`, `Schema.Opaque`) and `const` bindings built from `Schema` constructors, members, or `pipe` chains (`Schema.Struct({...})`, `Schema.String.pipe(Schema.brand(\"Id\"))`). Each `pipe` argument must be a `Schema` transform or an `HttpApiSchema` transform call such as `HttpApiSchema.status(201)`.\n\nFallow also recognizes `const` calls to local or imported functions whose every `return` statement produces a schema (`const makeUser = () => Schema.Struct({...}); export const User = makeUser()`, while the exported function itself remains an unused export), conditional expressions where both branches are schemas, namespace-import members, calls to functions that return a schema argument, members of local `const` object or array literals and destructured exports of them, and calls to lowercase `Schema` members whose declared return type in Effect 3 or Effect 4 is a schema (`Schema.optional(...)`, `Schema.mutable(...)`). Decoders, encoders, guards, filters, and annotation IDs do not count. `Schema` must be imported from `effect`, `effect/Schema`, or `@effect/schema`.",
           "type": "boolean",
           "default": false
         }
@@ -2755,7 +2569,7 @@
       "additionalProperties": false
     },
     "TestOnlyExportsConfig": {
-      "description": "Options for the `test-only-exports` rule.",
+      "description": "Options for the `test-only-export` rule.",
       "type": "object",
       "properties": {
         "includeTypes": {
@@ -2767,7 +2581,7 @@
       "additionalProperties": false
     },
     "LowSignalTestsConfig": {
-      "description": "Options for the `low-signal-tests` rule.",
+      "description": "Options for the `low-signal-test` rule.",
       "type": "object",
       "properties": {
         "categories": {
@@ -3225,7 +3039,7 @@
       "type": "object",
       "properties": {
         "deadCode": {
-          "description": "Enable production mode for dead-code analysis only (default: `false`). Excludes test, spec, story, and dev files and sets `unused-dev-dependencies` and `unused-optional-dependencies` to `off`, while health and duplication still analyze the full project.",
+          "description": "Enable production mode for dead-code analysis only (default: `false`). Excludes test, spec, story, and dev files and sets `unused-dev-dependency` and `unused-optional-dependency` to `off`, while health and duplication still analyze the full project.",
           "type": "boolean",
           "default": false
         },
@@ -3388,14 +3202,14 @@
       "type": "object",
       "properties": {
         "files": {
-          "description": "File globs selecting which source files this override applies to (for\nexample `[\"src/generated/**\", \"**/*.test.ts\"]`).\n\nIf multiple overrides match the same file, they apply in list order and\nlater entries take precedence on conflict. A single `*` matches within\none path segment; use `**` to match across directories.\n\nGlobs must match the file where the finding is reported (for\n`unresolved-imports`, the importing file, not the import target).\nPackage and binary names are not file globs; use `ignoreDependencies`\nand `ignoreBinaries` instead. Fallow reports any glob that matches no\nproject file as an `override-files-unmatched` diagnostic.",
+          "description": "File globs selecting which source files this override applies to (for\nexample `[\"src/generated/**\", \"**/*.test.ts\"]`).\n\nIf multiple overrides match the same file, they apply in list order and\nlater entries take precedence on conflict. A single `*` matches within\none path segment; use `**` to match across directories.\n\nGlobs must match the file where the finding is reported (for\n`unresolved-import`, the importing file, not the import target).\nPackage and binary names are not file globs; use `ignoreDependencies`\nand `ignoreBinaries` instead. Fallow reports any glob that matches no\nproject file as an `override-files-unmatched` diagnostic.",
           "type": "array",
           "items": {
             "type": "string"
           }
         },
         "rules": {
-          "description": "Rule severities (`error`, `warn`, or `off`) applied to files matching\n`files`. Any omitted rule keeps its top-level severity.\n\nProject-level rules ignore per-file overrides: `unused-dependencies`,\n`unused-dev-dependencies`, `unused-optional-dependencies`,\n`unlisted-dependencies`, `unlisted-binaries`, `type-only-dependencies`,\n`test-only-dependencies`, `dev-dependencies-in-production`,\n`duplicate-exports`, `re-export-cycle`, and `unused-catalog-entries`.\nSetting one here triggers an `override-rule-ineffective` diagnostic\npointing to the supported option.\n\nFor most other rules, an override cannot turn on detection if the rule\nis `off` at the top level.",
+          "description": "Rule severities (`error`, `warn`, or `off`) applied to files matching\n`files`. Any omitted rule keeps its top-level severity.\n\nProject-level rules ignore per-file overrides: `unused-dependency`,\n`unused-dev-dependency`, `unused-optional-dependency`,\n`unlisted-dependency`, `unlisted-binary`, `type-only-dependency`,\n`test-only-dependency`, `dev-dependency-in-production`,\n`duplicate-export`, `re-export-cycle`, and `unused-catalog-entry`.\nSetting one here triggers an `override-rule-ineffective` diagnostic\npointing to the supported option.\n\nFor most other rules, an override cannot turn on detection if the rule\nis `off` at the top level.",
           "$ref": "#/$defs/PartialRulesConfig",
           "default": {}
         }
@@ -3409,8 +3223,8 @@
       "description": "Partial per-rule severity overrides. All fields are optional; omitted\nrules inherit their top-level severity from `rules`.",
       "type": "object",
       "properties": {
-        "unused-files": {
-          "description": "Override severity for `unused-files` on matching files. Omit to inherit from top-level `rules`.",
+        "unused-file": {
+          "description": "Override severity for `unused-file` on matching files. Omit to inherit from top-level `rules`.",
           "anyOf": [
             {
               "$ref": "#/$defs/Severity"
@@ -3420,8 +3234,8 @@
             }
           ]
         },
-        "unused-exports": {
-          "description": "Override severity for `unused-exports` on matching files. Omit to inherit from top-level `rules`.",
+        "unused-export": {
+          "description": "Override severity for `unused-export` on matching files. Omit to inherit from top-level `rules`.",
           "anyOf": [
             {
               "$ref": "#/$defs/Severity"
@@ -3431,8 +3245,8 @@
             }
           ]
         },
-        "unused-types": {
-          "description": "Override severity for `unused-types` on matching files. Omit to inherit from top-level `rules`.",
+        "unused-type": {
+          "description": "Override severity for `unused-type` on matching files. Omit to inherit from top-level `rules`.",
           "anyOf": [
             {
               "$ref": "#/$defs/Severity"
@@ -3442,8 +3256,8 @@
             }
           ]
         },
-        "private-type-leaks": {
-          "description": "Override severity for `private-type-leaks` on matching files. Omit to inherit from top-level `rules`.",
+        "private-type-leak": {
+          "description": "Override severity for `private-type-leak` on matching files. Omit to inherit from top-level `rules`.",
           "anyOf": [
             {
               "$ref": "#/$defs/Severity"
@@ -3453,8 +3267,8 @@
             }
           ]
         },
-        "deprecated-exports-in-use": {
-          "description": "Override severity for `deprecated-exports-in-use` on matching files. Omit to inherit from top-level `rules`.",
+        "deprecated-export-in-use": {
+          "description": "Override severity for `deprecated-export-in-use` on matching files. Omit to inherit from top-level `rules`.",
           "anyOf": [
             {
               "$ref": "#/$defs/Severity"
@@ -3464,8 +3278,8 @@
             }
           ]
         },
-        "unused-dependencies": {
-          "description": "Override severity for `unused-dependencies` on matching files. Omit to inherit from top-level `rules`.",
+        "unused-dependency": {
+          "description": "Override severity for `unused-dependency` on matching files. Omit to inherit from top-level `rules`.",
           "anyOf": [
             {
               "$ref": "#/$defs/Severity"
@@ -3475,8 +3289,8 @@
             }
           ]
         },
-        "unused-dev-dependencies": {
-          "description": "Override severity for `unused-dev-dependencies` on matching files. Omit to inherit from top-level `rules`.",
+        "unused-dev-dependency": {
+          "description": "Override severity for `unused-dev-dependency` on matching files. Omit to inherit from top-level `rules`.",
           "anyOf": [
             {
               "$ref": "#/$defs/Severity"
@@ -3486,8 +3300,8 @@
             }
           ]
         },
-        "unused-optional-dependencies": {
-          "description": "Override severity for `unused-optional-dependencies` on matching files. Omit to inherit from top-level `rules`.",
+        "unused-optional-dependency": {
+          "description": "Override severity for `unused-optional-dependency` on matching files. Omit to inherit from top-level `rules`.",
           "anyOf": [
             {
               "$ref": "#/$defs/Severity"
@@ -3497,8 +3311,8 @@
             }
           ]
         },
-        "unused-enum-members": {
-          "description": "Override severity for `unused-enum-members` on matching files. Omit to inherit from top-level `rules`.",
+        "unused-enum-member": {
+          "description": "Override severity for `unused-enum-member` on matching files. Omit to inherit from top-level `rules`.",
           "anyOf": [
             {
               "$ref": "#/$defs/Severity"
@@ -3508,8 +3322,8 @@
             }
           ]
         },
-        "unused-class-members": {
-          "description": "Override severity for `unused-class-members` on matching files. Omit to inherit from top-level `rules`.",
+        "unused-class-member": {
+          "description": "Override severity for `unused-class-member` on matching files. Omit to inherit from top-level `rules`.",
           "anyOf": [
             {
               "$ref": "#/$defs/Severity"
@@ -3519,8 +3333,8 @@
             }
           ]
         },
-        "unused-namespace-members": {
-          "description": "Override severity for `unused-namespace-members` on matching files. Omit to inherit from top-level `rules`.",
+        "unused-namespace-member": {
+          "description": "Override severity for `unused-namespace-member` on matching files. Omit to inherit from top-level `rules`.",
           "anyOf": [
             {
               "$ref": "#/$defs/Severity"
@@ -3530,8 +3344,8 @@
             }
           ]
         },
-        "unused-protected-class-members": {
-          "description": "Override severity for `unused-protected-class-members` on matching files. Omit to inherit from top-level `rules`.",
+        "unused-protected-class-member": {
+          "description": "Override severity for `unused-protected-class-member` on matching files. Omit to inherit from top-level `rules`.",
           "anyOf": [
             {
               "$ref": "#/$defs/Severity"
@@ -3541,8 +3355,8 @@
             }
           ]
         },
-        "namespace-escapes": {
-          "description": "Override severity for `namespace-escapes` on matching files. Omit to inherit from top-level `rules`.",
+        "namespace-escape": {
+          "description": "Override severity for `namespace-escape` on matching files. Omit to inherit from top-level `rules`.",
           "anyOf": [
             {
               "$ref": "#/$defs/Severity"
@@ -3552,8 +3366,8 @@
             }
           ]
         },
-        "test-only-exports": {
-          "description": "Override severity for `test-only-exports` on matching files. Omit to inherit from top-level `rules`.",
+        "test-only-export": {
+          "description": "Override severity for `test-only-export` on matching files. Omit to inherit from top-level `rules`.",
           "anyOf": [
             {
               "$ref": "#/$defs/Severity"
@@ -3563,8 +3377,8 @@
             }
           ]
         },
-        "low-signal-tests": {
-          "description": "Override severity for `low-signal-tests` on matching files. Omit to inherit from top-level `rules`.",
+        "low-signal-test": {
+          "description": "Override severity for `low-signal-test` on matching files. Omit to inherit from top-level `rules`.",
           "anyOf": [
             {
               "$ref": "#/$defs/Severity"
@@ -3574,8 +3388,8 @@
             }
           ]
         },
-        "unused-store-members": {
-          "description": "Override severity for `unused-store-members` on matching files. Omit to inherit from top-level `rules`.",
+        "unused-store-member": {
+          "description": "Override severity for `unused-store-member` on matching files. Omit to inherit from top-level `rules`.",
           "anyOf": [
             {
               "$ref": "#/$defs/Severity"
@@ -3585,8 +3399,8 @@
             }
           ]
         },
-        "unprovided-injects": {
-          "description": "Override severity for `unprovided-injects` on matching files. Omit to inherit from top-level `rules`.",
+        "unprovided-inject": {
+          "description": "Override severity for `unprovided-inject` on matching files. Omit to inherit from top-level `rules`.",
           "anyOf": [
             {
               "$ref": "#/$defs/Severity"
@@ -3596,8 +3410,8 @@
             }
           ]
         },
-        "unrendered-components": {
-          "description": "Override severity for `unrendered-components` on matching files. Omit to inherit from top-level `rules`.",
+        "unrendered-component": {
+          "description": "Override severity for `unrendered-component` on matching files. Omit to inherit from top-level `rules`.",
           "anyOf": [
             {
               "$ref": "#/$defs/Severity"
@@ -3607,8 +3421,8 @@
             }
           ]
         },
-        "unused-component-props": {
-          "description": "Override severity for `unused-component-props` on matching files. Omit to inherit from top-level `rules`.",
+        "unused-component-prop": {
+          "description": "Override severity for `unused-component-prop` on matching files. Omit to inherit from top-level `rules`.",
           "anyOf": [
             {
               "$ref": "#/$defs/Severity"
@@ -3618,8 +3432,8 @@
             }
           ]
         },
-        "absent-component-props": {
-          "description": "Override severity for `absent-component-props` on matching files. Omit to inherit from top-level `rules`.",
+        "absent-component-prop": {
+          "description": "Override severity for `absent-component-prop` on matching files. Omit to inherit from top-level `rules`.",
           "anyOf": [
             {
               "$ref": "#/$defs/Severity"
@@ -3629,8 +3443,8 @@
             }
           ]
         },
-        "constant-parameters": {
-          "description": "Override severity for `constant-parameters` on matching files. Omit to inherit from top-level `rules`.",
+        "constant-parameter": {
+          "description": "Override severity for `constant-parameter` on matching files. Omit to inherit from top-level `rules`.",
           "anyOf": [
             {
               "$ref": "#/$defs/Severity"
@@ -3640,8 +3454,8 @@
             }
           ]
         },
-        "unused-component-emits": {
-          "description": "Override severity for `unused-component-emits` on matching files. Omit to inherit from top-level `rules`.",
+        "unused-component-emit": {
+          "description": "Override severity for `unused-component-emit` on matching files. Omit to inherit from top-level `rules`.",
           "anyOf": [
             {
               "$ref": "#/$defs/Severity"
@@ -3651,8 +3465,8 @@
             }
           ]
         },
-        "unused-component-inputs": {
-          "description": "Override severity for `unused-component-inputs` on matching files. Omit to inherit from top-level `rules`.",
+        "unused-component-input": {
+          "description": "Override severity for `unused-component-input` on matching files. Omit to inherit from top-level `rules`.",
           "anyOf": [
             {
               "$ref": "#/$defs/Severity"
@@ -3662,8 +3476,8 @@
             }
           ]
         },
-        "unused-component-outputs": {
-          "description": "Override severity for `unused-component-outputs` on matching files. Omit to inherit from top-level `rules`.",
+        "unused-component-output": {
+          "description": "Override severity for `unused-component-output` on matching files. Omit to inherit from top-level `rules`.",
           "anyOf": [
             {
               "$ref": "#/$defs/Severity"
@@ -3673,8 +3487,8 @@
             }
           ]
         },
-        "unused-svelte-events": {
-          "description": "Override severity for `unused-svelte-events` on matching files. Omit to inherit from top-level `rules`.",
+        "unused-svelte-event": {
+          "description": "Override severity for `unused-svelte-event` on matching files. Omit to inherit from top-level `rules`.",
           "anyOf": [
             {
               "$ref": "#/$defs/Severity"
@@ -3684,8 +3498,8 @@
             }
           ]
         },
-        "unused-effect-layers": {
-          "description": "Override severity for `unused-effect-layers` on matching files. Omit to inherit from top-level `rules`.",
+        "unused-effect-layer": {
+          "description": "Override severity for `unused-effect-layer` on matching files. Omit to inherit from top-level `rules`.",
           "anyOf": [
             {
               "$ref": "#/$defs/Severity"
@@ -3695,8 +3509,8 @@
             }
           ]
         },
-        "unused-tagged-errors": {
-          "description": "Override severity for `unused-tagged-errors` on matching files. Omit to inherit from top-level `rules`.",
+        "unused-tagged-error": {
+          "description": "Override severity for `unused-tagged-error` on matching files. Omit to inherit from top-level `rules`.",
           "anyOf": [
             {
               "$ref": "#/$defs/Severity"
@@ -3706,8 +3520,8 @@
             }
           ]
         },
-        "unproduced-catch-tags": {
-          "description": "Override severity for `unproduced-catch-tags` on matching files. Omit to inherit from top-level `rules`.",
+        "unproduced-catch-tag": {
+          "description": "Override severity for `unproduced-catch-tag` on matching files. Omit to inherit from top-level `rules`.",
           "anyOf": [
             {
               "$ref": "#/$defs/Severity"
@@ -3717,8 +3531,8 @@
             }
           ]
         },
-        "unused-server-actions": {
-          "description": "Override severity for `unused-server-actions` on matching files. Omit to inherit from top-level `rules`.",
+        "unused-server-action": {
+          "description": "Override severity for `unused-server-action` on matching files. Omit to inherit from top-level `rules`.",
           "anyOf": [
             {
               "$ref": "#/$defs/Severity"
@@ -3728,8 +3542,8 @@
             }
           ]
         },
-        "unused-load-data-keys": {
-          "description": "Override severity for `unused-load-data-keys` on matching files. Omit to inherit from top-level `rules`.",
+        "unused-load-data-key": {
+          "description": "Override severity for `unused-load-data-key` on matching files. Omit to inherit from top-level `rules`.",
           "anyOf": [
             {
               "$ref": "#/$defs/Severity"
@@ -3871,8 +3685,8 @@
             }
           ]
         },
-        "unresolved-imports": {
-          "description": "Override severity for `unresolved-imports` on matching files. Omit to inherit from top-level `rules`.",
+        "unresolved-import": {
+          "description": "Override severity for `unresolved-import` on matching files. Omit to inherit from top-level `rules`.",
           "anyOf": [
             {
               "$ref": "#/$defs/Severity"
@@ -3882,8 +3696,8 @@
             }
           ]
         },
-        "unlisted-dependencies": {
-          "description": "Override severity for `unlisted-dependencies` on matching files. Omit to inherit from top-level `rules`.",
+        "unlisted-dependency": {
+          "description": "Override severity for `unlisted-dependency` on matching files. Omit to inherit from top-level `rules`.",
           "anyOf": [
             {
               "$ref": "#/$defs/Severity"
@@ -3893,8 +3707,8 @@
             }
           ]
         },
-        "unlisted-binaries": {
-          "description": "Override severity for `unlisted-binaries` on matching files. Omit to inherit from top-level `rules`.",
+        "unlisted-binary": {
+          "description": "Override severity for `unlisted-binary` on matching files. Omit to inherit from top-level `rules`.",
           "anyOf": [
             {
               "$ref": "#/$defs/Severity"
@@ -3904,8 +3718,8 @@
             }
           ]
         },
-        "duplicate-exports": {
-          "description": "Override severity for `duplicate-exports` on matching files. Omit to inherit from top-level `rules`.",
+        "duplicate-export": {
+          "description": "Override severity for `duplicate-export` on matching files. Omit to inherit from top-level `rules`.",
           "anyOf": [
             {
               "$ref": "#/$defs/Severity"
@@ -3915,8 +3729,8 @@
             }
           ]
         },
-        "duplicate-export-aliases": {
-          "description": "Override severity for `duplicate-export-aliases` on matching files. Omit to inherit from top-level `rules`.",
+        "duplicate-export-alias": {
+          "description": "Override severity for `duplicate-export-alias` on matching files. Omit to inherit from top-level `rules`.",
           "anyOf": [
             {
               "$ref": "#/$defs/Severity"
@@ -3926,8 +3740,8 @@
             }
           ]
         },
-        "type-only-dependencies": {
-          "description": "Override severity for `type-only-dependencies` on matching files. Omit to inherit from top-level `rules`.",
+        "type-only-dependency": {
+          "description": "Override severity for `type-only-dependency` on matching files. Omit to inherit from top-level `rules`.",
           "anyOf": [
             {
               "$ref": "#/$defs/Severity"
@@ -3937,8 +3751,8 @@
             }
           ]
         },
-        "test-only-dependencies": {
-          "description": "Override severity for `test-only-dependencies` on matching files. Omit to inherit from top-level `rules`.",
+        "test-only-dependency": {
+          "description": "Override severity for `test-only-dependency` on matching files. Omit to inherit from top-level `rules`.",
           "anyOf": [
             {
               "$ref": "#/$defs/Severity"
@@ -3948,8 +3762,8 @@
             }
           ]
         },
-        "dev-dependencies-in-production": {
-          "description": "Override severity for `dev-dependencies-in-production` on matching files. Omit to inherit from top-level `rules`.",
+        "dev-dependency-in-production": {
+          "description": "Override severity for `dev-dependency-in-production` on matching files. Omit to inherit from top-level `rules`.",
           "anyOf": [
             {
               "$ref": "#/$defs/Severity"
@@ -3959,8 +3773,8 @@
             }
           ]
         },
-        "circular-dependencies": {
-          "description": "Override severity for `circular-dependencies` on matching files. Omit to inherit from top-level `rules`.",
+        "circular-dependency": {
+          "description": "Override severity for `circular-dependency` on matching files. Omit to inherit from top-level `rules`.",
           "anyOf": [
             {
               "$ref": "#/$defs/Severity"
@@ -4003,6 +3817,28 @@
             }
           ]
         },
+        "boundary-coverage": {
+          "description": "Override `boundary-coverage` for matching files.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "boundary-call-violation": {
+          "description": "Override `boundary-call-violation` for matching files.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "coverage-gaps": {
           "description": "Override severity for `coverage-gaps` on matching files. Omit to inherit from top-level `rules`.",
           "anyOf": [
@@ -4014,8 +3850,8 @@
             }
           ]
         },
-        "feature-flags": {
-          "description": "Override severity for `feature-flags` on matching files. Omit to inherit from top-level `rules`.",
+        "feature-flag": {
+          "description": "Override severity for `feature-flag` on matching files. Omit to inherit from top-level `rules`.",
           "anyOf": [
             {
               "$ref": "#/$defs/Severity"
@@ -4025,8 +3861,8 @@
             }
           ]
         },
-        "stale-suppressions": {
-          "description": "Override severity for `stale-suppressions` on matching files. Omit to inherit from top-level `rules`.",
+        "stale-suppression": {
+          "description": "Override severity for `stale-suppression` on matching files. Omit to inherit from top-level `rules`.",
           "anyOf": [
             {
               "$ref": "#/$defs/Severity"
@@ -4036,8 +3872,8 @@
             }
           ]
         },
-        "require-suppression-reason": {
-          "description": "Override severity for `require-suppression-reason` on matching files. Omit to inherit from top-level `rules`.",
+        "missing-suppression-reason": {
+          "description": "Override severity for `missing-suppression-reason` on matching files. Omit to inherit from top-level `rules`.",
           "anyOf": [
             {
               "$ref": "#/$defs/Severity"
@@ -4047,8 +3883,8 @@
             }
           ]
         },
-        "unused-catalog-entries": {
-          "description": "Override severity for `unused-catalog-entries` on matching files. Omit to inherit from top-level `rules`.",
+        "unused-catalog-entry": {
+          "description": "Override severity for `unused-catalog-entry` on matching files. Omit to inherit from top-level `rules`.",
           "anyOf": [
             {
               "$ref": "#/$defs/Severity"
@@ -4058,8 +3894,8 @@
             }
           ]
         },
-        "empty-catalog-groups": {
-          "description": "Override severity for `empty-catalog-groups` on matching files. Omit to inherit from top-level `rules`.",
+        "empty-catalog-group": {
+          "description": "Override severity for `empty-catalog-group` on matching files. Omit to inherit from top-level `rules`.",
           "anyOf": [
             {
               "$ref": "#/$defs/Severity"
@@ -4069,8 +3905,8 @@
             }
           ]
         },
-        "unresolved-catalog-references": {
-          "description": "Override severity for `unresolved-catalog-references` on matching files. Omit to inherit from top-level `rules`.",
+        "unresolved-catalog-reference": {
+          "description": "Override severity for `unresolved-catalog-reference` on matching files. Omit to inherit from top-level `rules`.",
           "anyOf": [
             {
               "$ref": "#/$defs/Severity"
@@ -4080,8 +3916,8 @@
             }
           ]
         },
-        "unused-dependency-overrides": {
-          "description": "Override severity for `unused-dependency-overrides` on matching files. Omit to inherit from top-level `rules`.",
+        "unused-dependency-override": {
+          "description": "Override severity for `unused-dependency-override` on matching files. Omit to inherit from top-level `rules`.",
           "anyOf": [
             {
               "$ref": "#/$defs/Severity"
@@ -4091,8 +3927,8 @@
             }
           ]
         },
-        "misconfigured-dependency-overrides": {
-          "description": "Override severity for `misconfigured-dependency-overrides` on matching files. Omit to inherit from top-level `rules`.",
+        "misconfigured-dependency-override": {
+          "description": "Override severity for `misconfigured-dependency-override` on matching files. Omit to inherit from top-level `rules`.",
           "anyOf": [
             {
               "$ref": "#/$defs/Severity"
@@ -4247,666 +4083,6 @@
         },
         "introduced-clone-group": {
           "description": "Override severity for `introduced-clone-group` on matching files. Omit to inherit from top-level `rules`.",
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Severity"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "thin-wrappers": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Severity"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "duplicate-prop-shapes": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Severity"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "suppression-reason": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Severity"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "policy-violations": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Severity"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "unused-file": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Severity"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "unused-export": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Severity"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "unused-type": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Severity"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "private-type-leak": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Severity"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "deprecated-export-in-use": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Severity"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "unused-dependency": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Severity"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "unused-dev-dependency": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Severity"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "unused-optional-dependency": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Severity"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "unused-enum-member": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Severity"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "unused-class-member": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Severity"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "unused-namespace-member": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Severity"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "unused-protected-class-member": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Severity"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "namespace-escape": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Severity"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "test-only-export": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Severity"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "low-signal-test": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Severity"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "unused-store-member": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Severity"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "unprovided-inject": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Severity"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "unrendered-component": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Severity"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "unused-component-prop": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Severity"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "absent-component-prop": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Severity"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "constant-parameter": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Severity"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "unused-component-emit": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Severity"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "unused-component-input": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Severity"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "unused-component-output": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Severity"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "unused-svelte-event": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Severity"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "unused-effect-layer": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Severity"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "unused-tagged-error": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Severity"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "unproduced-catch-tag": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Severity"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "unused-server-action": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Severity"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "unused-load-data-key": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Severity"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "unresolved-import": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Severity"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "unlisted-dependency": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Severity"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "unlisted-binary": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Severity"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "duplicate-export": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Severity"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "duplicate-export-alias": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Severity"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "type-only-dependency": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Severity"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "test-only-dependency": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Severity"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "dev-dependency-in-production": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Severity"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "circular-dependency": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Severity"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "re-export-cycles": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Severity"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "reexport-cycle": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Severity"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "reexport-cycles": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Severity"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "package-cycles": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Severity"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "boundary-violations": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Severity"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "coverage-gap": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Severity"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "feature-flag": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Severity"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "stale-suppression": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Severity"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "unused-catalog-entry": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Severity"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "empty-catalog-group": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Severity"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "unresolved-catalog-reference": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Severity"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "unused-dependency-override": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Severity"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "misconfigured-dependency-override": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Severity"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "invalid-client-exports": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Severity"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "mixed-client-server-barrels": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Severity"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "misplaced-directives": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Severity"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "route-collisions": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Severity"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "dynamic-segment-name-conflicts": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Severity"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "added-suppressions": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Severity"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "test-only-branches": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Severity"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "diverged-clone-siblings": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Severity"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "added-dependencies": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Severity"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "introduced-clone-groups": {
           "anyOf": [
             {
               "$ref": "#/$defs/Severity"

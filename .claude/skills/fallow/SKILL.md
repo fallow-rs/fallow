@@ -433,8 +433,8 @@ Fallow reads config from project root: `.fallowrc.json` > `.fallowrc.jsonc` > `f
   "ignoreExportsUsedInFile": true,
   "dynamicallyLoaded": ["plugins/**/*.ts"],
   "rules": {
-    "unused-files": "error",
-    "unused-exports": "warn"
+    "unused-file": "error",
+    "unused-export": "warn"
   }
 }
 ```

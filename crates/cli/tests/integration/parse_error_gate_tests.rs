@@ -60,8 +60,8 @@ fn broken_project(config: &str) -> TempDir {
     dir
 }
 
-const WARN_UNUSED_FILES: &str = r#"{"rules":{"unused-files":"warn"}}"#;
-const ARMED_BY_CONFIG: &str = r#"{"rules":{"unused-files":"warn"},"failOnParseError":true}"#;
+const WARN_UNUSED_FILES: &str = r#"{"rules":{"unused-file":"warn"}}"#;
+const ARMED_BY_CONFIG: &str = r#"{"rules":{"unused-file":"warn"},"failOnParseError":true}"#;
 
 fn root_arg(dir: &TempDir) -> &str {
     dir.path().to_str().expect("temp path is UTF-8")
@@ -168,7 +168,7 @@ fn an_armed_gate_passes_when_every_file_parses() {
 }
 
 const IGNORED_BY_FINDINGS: &str =
-    r#"{"rules":{"unused-files":"warn"},"ignoreFindings":["src/Broken*"]}"#;
+    r#"{"rules":{"unused-file":"warn"},"ignoreFindings":["src/Broken*"]}"#;
 
 /// A file that `ignoreFindings` covers is broken on purpose, for example a
 /// syntax-error test fixture. The armed gate does not count it, the envelope
@@ -414,7 +414,7 @@ fn commands_without_the_gate_reject_the_flag() {
 /// not claim a clean run.
 #[test]
 fn a_failed_gate_replaces_the_clean_status_line() {
-    let project = broken_project(r#"{"rules":{"unused-files":"off"}}"#);
+    let project = broken_project(r#"{"rules":{"unused-file":"off"}}"#);
     for command in ["dead-code", ""] {
         let mut args: Vec<&str> = Vec::new();
         if !command.is_empty() {
@@ -445,7 +445,7 @@ fn a_failed_gate_replaces_the_clean_status_line() {
 
 #[test]
 fn a_failed_gate_replaces_the_clean_audit_status_line() {
-    let project = broken_project(r#"{"rules":{"unused-files":"off"}}"#);
+    let project = broken_project(r#"{"rules":{"unused-file":"off"}}"#);
     let root = project.path();
     git(root, &["init", "-q", "-b", "main"]);
     commit_all(root, "base");
@@ -478,7 +478,7 @@ fn a_failed_gate_replaces_the_clean_audit_status_line() {
 
 #[test]
 fn a_failed_gate_replaces_the_clean_grouped_status_line() {
-    let project = broken_project(r#"{"rules":{"unused-files":"off"}}"#);
+    let project = broken_project(r#"{"rules":{"unused-file":"off"}}"#);
     let output = run_fallow_raw(&[
         "dead-code",
         "--root",

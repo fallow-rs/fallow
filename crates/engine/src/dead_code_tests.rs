@@ -155,7 +155,7 @@ fn finding_id_rule_is_off_reads_rules_and_overrides() {
     ));
 
     let with_override = serde_json::from_str::<fallow_config::FallowConfig>(
-        r#"{"overrides":[{"files":["src/a.ts"],"rules":{"unused-exports":"off"}}]}"#,
+        r#"{"overrides":[{"files":["src/a.ts"],"rules":{"unused-export":"off"}}]}"#,
     )
     .expect("config parses")
     .resolve(

@@ -351,11 +351,11 @@ fn editor_session_applies_per_path_rule_overrides() {
     std::fs::write(
         root.join(".fallowrc.json"),
         r#"{
-  "rules": { "unused-exports": "warn", "private-type-leaks": "warn" },
+  "rules": { "unused-export": "warn", "private-type-leak": "warn" },
   "overrides": [
     {
       "files": ["src/ui/**"],
-      "rules": { "unused-exports": "off", "private-type-leaks": "off" }
+      "rules": { "unused-export": "off", "private-type-leak": "off" }
     }
   ]
 }"#,
@@ -406,12 +406,12 @@ fn editor_session_applies_per_path_rule_overrides() {
         !unused_export_paths()
             .iter()
             .any(|path| path.ends_with("kit.ts")),
-        "the override turns unused-exports off for src/ui/**: {:?}",
+        "the override turns unused-export off for src/ui/**: {:?}",
         unused_export_paths()
     );
     assert!(
         !leak_paths().iter().any(|path| path.ends_with("kit.ts")),
-        "the override turns private-type-leaks off for src/ui/**: {:?}",
+        "the override turns private-type-leak off for src/ui/**: {:?}",
         leak_paths()
     );
     assert!(

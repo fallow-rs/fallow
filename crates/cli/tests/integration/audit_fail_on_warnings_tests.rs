@@ -7,7 +7,7 @@ use std::path::Path;
 use crate::common::{commit_all, git, parse_analysis, run_fallow_raw};
 use tempfile::TempDir;
 
-const WARN_RULES: &str = r#"{"rules": {"unused-exports": "warn"}}"#;
+const WARN_RULES: &str = r#"{"rules": {"unused-export": "warn"}}"#;
 
 /// A project whose base commit has no finding. `config` is the
 /// `.fallowrc.json` of the base commit.
@@ -86,8 +86,7 @@ fn flag_fails_an_introduced_warn_finding() {
 
 #[test]
 fn config_key_fails_and_no_flag_overrides_it() {
-    let tmp =
-        fixture(r#"{"rules": {"unused-exports": "warn"}, "audit": {"failOnWarnings": true}}"#);
+    let tmp = fixture(r#"{"rules": {"unused-export": "warn"}, "audit": {"failOnWarnings": true}}"#);
     introduce_unused_export(tmp.path());
 
     let (code, json) = audit_json(tmp.path(), &[]);

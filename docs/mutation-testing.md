@@ -998,7 +998,7 @@ from project code, so keep the report local when the inputs are private.
   `duplicate-test-ids` names the IDs, and the human output shows it as a
   warning. The run does not stop, and the verdicts of the other tests stay
   valid. Give each test a unique title to remove the warning.
-- The `low-signal-tests` rule gives each finding the test ID of this rule,
+- The `low-signal-test` rule gives each finding the test ID of this rule,
   from the source (`crates/core/src/analyze/low_signal_test_ids.rs`). The
   fixture `tools/mutation-runner/test/fixtures/vitest-basic/names/low-signal-ids.json`
   holds the IDs of a real Vitest run. The runner tests and the fallow-core

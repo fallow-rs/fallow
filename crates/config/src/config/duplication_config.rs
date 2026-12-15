@@ -262,7 +262,7 @@ pub struct DuplicationConfig {
 
     /// Whether clone detection checks the `code-duplication` suppression
     /// markers for stale ones. Not a config key: a run sets it to `false`
-    /// when the `stale-suppressions` rule is `off`, so the run skips the
+    /// when the `stale-suppression` rule is `off`, so the run skips the
     /// check pass.
     #[serde(skip, default = "default_true")]
     #[cfg_attr(feature = "schema", schemars(skip))]

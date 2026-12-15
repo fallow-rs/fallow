@@ -20,7 +20,7 @@ use fallow_output::WeakenedTestsKind;
 /// source can set it.
 #[must_use]
 pub(crate) fn weakened_tests_severity(chain: &ConfigChain) -> Option<Severity> {
-    match rule_lookup(chain, "weakened-tests", &key_names("weakened-tests")) {
+    match rule_lookup(chain, "weakened-tests") {
         Resolved::Known(severity, _) => Some(severity),
         Resolved::Unknown => None,
     }
@@ -42,10 +42,10 @@ enum Resolved {
     Unknown,
 }
 
-fn rule_lookup(chain: &ConfigChain, key: &str, names: &[&str]) -> Resolved {
+fn rule_lookup(chain: &ConfigChain, key: &str) -> Resolved {
     let lookup = chain.lookup(|map| {
         let rules = map.get("rules")?.as_object()?;
-        names.iter().find_map(|name| rules.get(*name))
+        rules.get(key)
     });
     match lookup {
         Lookup::Unknown => Resolved::Unknown,
@@ -63,21 +63,6 @@ fn rule_lookup(chain: &ConfigChain, key: &str, names: &[&str]) -> Resolved {
 static DEFAULT_SEVERITIES: LazyLock<FxHashMap<String, Severity>> =
     LazyLock::new(|| severities(&RulesConfig::default()));
 
-/// The alias names of each rule, by canonical name.
-static ALIASES: LazyLock<FxHashMap<String, Vec<&'static str>>> = LazyLock::new(|| {
-    let mut aliases: FxHashMap<String, Vec<&'static str>> = FxHashMap::default();
-    for name in fallow_config::KNOWN_RULE_NAMES {
-        let mut probe = Map::new();
-        probe.insert((*name).to_owned(), Value::String("warn".to_owned()));
-        for (canonical, _) in partial_severities(Value::Object(probe)).unwrap_or_default() {
-            if canonical != *name {
-                aliases.entry(canonical).or_default().push(name);
-            }
-        }
-    }
-    aliases
-});
-
 fn default_severity(key: &str) -> Option<Severity> {
     DEFAULT_SEVERITIES.get(key).copied()
 }
@@ -87,11 +72,9 @@ fn top_level_changes(base: &ConfigChain, head: &ConfigChain) -> Vec<Weakening> {
     keys.sort();
     let mut changes = Vec::new();
     for key in keys {
-        let names = key_names(key);
-        let (Resolved::Known(base_severity, base_file), Resolved::Known(head_severity, head_file)) = (
-            rule_lookup(base, key, &names),
-            rule_lookup(head, key, &names),
-        ) else {
+        let (Resolved::Known(base_severity, base_file), Resolved::Known(head_severity, head_file)) =
+            (rule_lookup(base, key), rule_lookup(head, key))
+        else {
             continue;
         };
         if strictness(head_severity) < strictness(base_severity) {
@@ -144,7 +127,7 @@ fn override_changes(base: &ConfigChain, head: &ConfigChain) -> Vec<Weakening> {
                 .find_map(|base_entry| base_entry.severity(key));
             let (base_severity, from) = match base_entry {
                 Some(severity) => (severity, base_file.clone()),
-                None => match rule_lookup(base, key, &key_names(key)) {
+                None => match rule_lookup(base, key) {
                     Resolved::Known(severity, file) => (severity, file),
                     Resolved::Unknown => continue,
                 },
@@ -243,15 +226,6 @@ pub(super) const fn strictness(severity: Severity) -> u8 {
     }
 }
 
-/// The canonical name `key` and every alias that reads as it.
-pub(super) fn key_names(key: &str) -> Vec<&str> {
-    let mut names = vec![key];
-    if let Some(aliases) = ALIASES.get(key) {
-        names.extend(aliases.iter().copied());
-    }
-    names
-}
-
 /// Whether a config line holds the rule `key` as a JSON key or a TOML key.
 pub(super) fn names_key(line: &str, key: &str) -> bool {
     let trimmed = line.trim_start();
@@ -282,7 +256,7 @@ mod tests {
 
     #[test]
     fn a_removed_rule_reports_when_its_default_is_weaker() {
-        let base = r#"{"rules": {"weakened-tests": "error", "unused-files": "error"}}"#;
+        let base = r#"{"rules": {"weakened-tests": "error", "unused-file": "error"}}"#;
         let head = r#"{"rules": {}}"#;
         assert_eq!(
             evidence(base, head),
@@ -292,18 +266,18 @@ mod tests {
 
     #[test]
     fn a_stricter_or_equal_severity_does_not_report() {
-        let base = r#"{"rules": {"unused-exports": "warn"}}"#;
-        let head = r#"{"rules": {"unused-exports": "error", "weakened-tests": "warn"}}"#;
+        let base = r#"{"rules": {"unused-export": "warn"}}"#;
+        let head = r#"{"rules": {"unused-export": "error", "weakened-tests": "warn"}}"#;
         assert!(evidence(base, head).is_empty());
     }
 
     #[test]
-    fn an_alias_key_reads_as_its_rule() {
-        let base = r#"{"rules": {"unused-exports": "error"}}"#;
+    fn a_rule_can_be_disabled() {
+        let base = r#"{"rules": {"unused-export": "error"}}"#;
         let head = r#"{"rules": {"unused-export": "off"}}"#;
         assert_eq!(
             evidence(base, head),
-            vec![(1, "unused-exports: error -> off".to_owned())]
+            vec![(1, "unused-export: error -> off".to_owned())]
         );
     }
 
@@ -320,29 +294,29 @@ mod tests {
     #[test]
     fn an_unchanged_override_entry_does_not_report() {
         let config =
-            r#"{"overrides": [{"files": ["b/**", "a/**"], "rules": {"unused-files": "off"}}]}"#;
+            r#"{"overrides": [{"files": ["b/**", "a/**"], "rules": {"unused-file": "off"}}]}"#;
         let reordered =
-            r#"{"overrides": [{"files": ["a/**", "b/**"], "rules": {"unused-files": "off"}}]}"#;
+            r#"{"overrides": [{"files": ["a/**", "b/**"], "rules": {"unused-file": "off"}}]}"#;
         assert!(evidence(config, reordered).is_empty());
     }
 
     #[test]
     fn toml_configs_compare_too() {
-        let base = "[rules]\nunused-exports = \"error\"\n";
-        let head = "[rules]\nunused-exports = \"warn\"\n";
+        let base = "[rules]\nunused-export = \"error\"\n";
+        let head = "[rules]\nunused-export = \"warn\"\n";
         assert_eq!(
             evidence(base, head),
-            vec![(2, "unused-exports: error -> warn".to_owned())]
+            vec![(2, "unused-export: error -> warn".to_owned())]
         );
     }
 
     #[test]
     fn with_extends_only_rules_that_both_sides_set_compare() {
-        let base = r#"{"extends": "./base.json", "rules": {"unused-exports": "error", "unused-files": "error"}}"#;
-        let head = r#"{"extends": "./base.json", "rules": {"unused-exports": "off"}}"#;
+        let base = r#"{"extends": "./base.json", "rules": {"unused-export": "error", "unused-file": "error"}}"#;
+        let head = r#"{"extends": "./base.json", "rules": {"unused-export": "off"}}"#;
         assert_eq!(
             evidence(base, head),
-            vec![(1, "unused-exports: error -> off".to_owned())]
+            vec![(1, "unused-export: error -> off".to_owned())]
         );
     }
 
@@ -354,7 +328,7 @@ mod tests {
         );
         assert_eq!(
             evidence(
-                r#"{"rules": {"unused-files": "error", "weakened-tests": "error"}}"#,
+                r#"{"rules": {"unused-file": "error", "weakened-tests": "error"}}"#,
                 "// no rules\n"
             ),
             vec![(0, "weakened-tests: error -> warn".to_owned())]
@@ -369,18 +343,18 @@ mod tests {
 
     #[test]
     fn a_renamed_config_parses_each_side_by_its_text() {
-        let base = r#"{"rules": {"unused-exports": "error"}}"#;
-        let head = "[rules]\nunused-exports = \"off\"\n";
+        let base = r#"{"rules": {"unused-export": "error"}}"#;
+        let head = "[rules]\nunused-export = \"off\"\n";
         assert_eq!(
             evidence(base, head),
-            vec![(2, "unused-exports: error -> off".to_owned())]
+            vec![(2, "unused-export: error -> off".to_owned())]
         );
     }
 
     #[test]
     fn with_extends_an_override_compares_only_with_a_rule_the_base_sets() {
         let base = r#"{"extends": "./base.json"}"#;
-        let head = r#"{"extends": "./base.json", "overrides": [{"files": ["src/**"], "rules": {"unused-files": "warn"}}]}"#;
+        let head = r#"{"extends": "./base.json", "overrides": [{"files": ["src/**"], "rules": {"unused-file": "warn"}}]}"#;
         assert!(evidence(base, head).is_empty());
     }
 

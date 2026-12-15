@@ -261,7 +261,7 @@ mod tests {
         assert_eq!(
             session.config().rules.unused_dev_dependencies,
             fallow_config::Severity::Off,
-            "production mode turns unused-dev-dependencies off, as `--production` does"
+            "production mode turns unused-dev-dependency off, as `--production` does"
         );
     }
 }

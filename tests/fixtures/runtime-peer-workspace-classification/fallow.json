@@ -1,1 +1,1 @@
-{"rules": {"test-only-dependencies": "warn", "type-only-dependencies": "warn"}}
+{"rules": {"test-only-dependency": "warn", "type-only-dependency": "warn"}}

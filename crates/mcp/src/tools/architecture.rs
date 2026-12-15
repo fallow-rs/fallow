@@ -164,7 +164,7 @@ mod tests {
         std::fs::write(project.path().join("src/b.ts"), "import './a';\n").expect("write b");
         std::fs::write(
             project.path().join(".fallowrc.json"),
-            r#"{"rules":{"circular-dependencies":"off"}}"#,
+            r#"{"rules":{"circular-dependency":"off"}}"#,
         )
         .expect("write config");
         let envelope = |result: CallToolResult| -> serde_json::Value {
@@ -197,7 +197,7 @@ mod tests {
             selected["warnings"],
             serde_json::json!([
                 "Requested checks did not run because their rules are off in config: \
-                 circular-dependencies (--only-rules cycles). A zero count for these rules measures nothing."
+                 circular-dependency (--only-rules cycles). A zero count for these rules measures nothing."
             ])
         );
         assert!(
@@ -206,7 +206,7 @@ mod tests {
                 .expect("diagnostics")
                 .iter()
                 .any(|entry| entry["kind"] == "requested-rule-off"
-                    && entry["rule"] == "circular-dependencies"
+                    && entry["rule"] == "circular-dependency"
                     && entry["flag"] == "--only-rules cycles"),
             "{selected}"
         );

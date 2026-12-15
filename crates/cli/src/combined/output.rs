@@ -1122,7 +1122,7 @@ fn combined_identity_incomplete(
 ///
 /// Combined mode accepts none of the health gate flags (`--min-score`,
 /// `--min-severity`, `--threshold`), so the health sub-analysis arms only its
-/// default rule and, when the `coverage-gaps` rule is `error`, the coverage-gap
+/// default rule and, when the `coverage-gaps` rule is `error`, the coverage-gaps
 /// gate.
 fn combined_gate_outcomes(
     check_result: Option<&CheckResult>,

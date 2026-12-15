@@ -65,7 +65,7 @@ mod tests {
     #[test]
     fn default_severities_are_keyed_by_config_key() {
         let defaults = default_rule_severities();
-        assert_eq!(defaults["unused-exports"], "error");
+        assert_eq!(defaults["unused-export"], "error");
         assert_eq!(defaults["security-sink"], "off");
         assert!(
             defaults.get("unused_exports").is_none(),

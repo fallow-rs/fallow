@@ -15,7 +15,7 @@ fn rule_applies(rule: Rule, production: bool) -> bool {
     }
 }
 
-/// Report each explicit request that config disabled once per config key.
+/// Report each explicit request that config disabled once per rule.
 /// Exclusions and default runs have no explicit requests.
 #[must_use]
 pub fn requested_rule_off_diagnostics(
@@ -23,11 +23,9 @@ pub fn requested_rule_off_diagnostics(
     requested: RuleSet,
     reports_dependencies: bool,
 ) -> Vec<WorkspaceDiagnostic> {
-    let mut seen = Vec::new();
     let mut diagnostics = Vec::new();
     for rule in requested.iter() {
         let row = rule.descriptor();
-        let Some(key) = row.config_key else { continue };
         if config.rules.severity_for_kind(rule) != Severity::Off
             || !rule_applies(rule, config.production())
             || (!reports_dependencies
@@ -35,18 +33,16 @@ pub fn requested_rule_off_diagnostics(
                     row.selector,
                     Some(Selector::UnusedDeps | Selector::MisplacedDeps)
                 ))
-            || seen.contains(&key)
         {
             continue;
         }
-        seen.push(key);
         let (name, _) = requested.selection_for(rule);
         diagnostics.push(
             WorkspaceDiagnostic::new(
                 &config.root,
                 config.root.clone(),
                 WorkspaceDiagnosticKind::RequestedRuleOff {
-                    rule: key.to_owned(),
+                    rule: row.code.to_owned(),
                     flag: format!("--only-rules {name}"),
                 },
             )
@@ -76,7 +72,8 @@ mod tests {
         let off = serde_json::Map::from_iter(
             RULES
                 .iter()
-                .filter_map(|row| row.config_key)
+                .filter(|row| row.surface().is_some())
+                .map(|row| row.code)
                 .map(|key| (key.to_owned(), serde_json::json!("off"))),
         );
         config.rules =
@@ -98,7 +95,7 @@ mod tests {
         assert_eq!(
             rules_of(&requested_rule_off_diagnostics(&config, dev, true)),
             [(
-                "unused-dev-dependencies",
+                "unused-dev-dependency",
                 "--only-rules unused-dev-dependency"
             )]
         );
@@ -109,7 +106,7 @@ mod tests {
                 Selector::UnusedDeps.rules(),
                 true
             )),
-            [("unused-dependencies", "--only-rules unused-deps")]
+            [("unused-dependency", "--only-rules unused-deps")]
         );
         assert_eq!(
             rules_of(&requested_rule_off_diagnostics(
@@ -118,10 +115,12 @@ mod tests {
                 true
             )),
             [
-                ("circular-dependencies", "--only-rules cycles"),
+                ("circular-dependency", "--only-rules cycles"),
                 ("re-export-cycle", "--only-rules cycles"),
                 ("package-cycle", "--only-rules cycles"),
                 ("boundary-violation", "--only-rules boundaries"),
+                ("boundary-coverage", "--only-rules boundaries"),
+                ("boundary-call-violation", "--only-rules boundaries"),
                 ("policy-violation", "--only-rules policy-violation")
             ]
         );
@@ -142,8 +141,8 @@ mod tests {
                 true
             )),
             [
-                ("stale-suppressions", "--only-rules suppressions"),
-                ("require-suppression-reason", "--only-rules suppressions")
+                ("stale-suppression", "--only-rules suppressions"),
+                ("missing-suppression-reason", "--only-rules suppressions")
             ]
         );
     }

@@ -11,15 +11,15 @@ pub const OVERRIDE_REASON_PROJECT_LEVEL: &str = "project-level";
 pub const OVERRIDE_REASON_BASE_RULE_OFF: &str = "base-rule-off";
 
 /// The project-level rules for which a run confirms that `ignoreDependencies`
-/// clears the finding. It does not clear `type-only-dependencies` in a normal
-/// run, nor `unused-catalog-entries` in any run.
+/// clears the finding. It does not clear `type-only-dependency` in a normal
+/// run, nor `unused-catalog-entry` in any run.
 const IGNORE_DEPENDENCIES_RULES: [&str; 6] = [
-    "unused-dependencies",
-    "unused-dev-dependencies",
-    "unused-optional-dependencies",
-    "unlisted-dependencies",
-    "test-only-dependencies",
-    "dev-dependencies-in-production",
+    "unused-dependency",
+    "unused-dev-dependency",
+    "unused-optional-dependency",
+    "unlisted-dependency",
+    "test-only-dependency",
+    "dev-dependency-in-production",
 ];
 
 impl WorkspaceDiagnosticKind {
@@ -91,18 +91,18 @@ impl WorkspaceDiagnosticKind {
             );
         }
         Some(match rule {
-            "type-only-dependencies" => {
+            "type-only-dependency" => {
                 "project-level rule; move the package to devDependencies, or set the top-level \
                  rule"
             }
-            "unused-catalog-entries" => {
+            "unused-catalog-entry" => {
                 "project-level rule; add `# fallow-ignore-next-line unused-catalog-entry` in \
                  pnpm-workspace.yaml, or set the top-level rule"
             }
-            "duplicate-exports" => {
+            "duplicate-export" => {
                 "project-level rule; add the file and export names to ignoreExports"
             }
-            "unlisted-binaries" => {
+            "unlisted-binary" => {
                 "project-level rule; add the binary to ignoreBinaries, or set the top-level rule"
             }
             "re-export-cycle" => {
@@ -234,14 +234,14 @@ fn ineffective_override_message(rule: &str, files: &[String], reason: &str) -> S
         );
     }
     let remedy = match rule {
-        "type-only-dependencies" => {
+        "type-only-dependency" => {
             format!("Move the package to `devDependencies`, or set `rules.{rule}`.")
         }
-        "unused-catalog-entries" => format!(
+        "unused-catalog-entry" => format!(
             "In `pnpm-workspace.yaml`, add `# fallow-ignore-next-line unused-catalog-entry` \
              above the entry, or set `rules.{rule}`."
         ),
-        "duplicate-exports" => "Add the file and export names to top-level `ignoreExports`. That \
+        "duplicate-export" => "Add the file and export names to top-level `ignoreExports`. That \
              entry also exempts these exports from unused-export."
             .to_owned(),
         "re-export-cycle" => format!(

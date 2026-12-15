@@ -19,19 +19,19 @@ interface ExtensionApi {
 }
 
 const defaultRules = {
-  "unused-files": true,
-  "unused-exports": true,
-  "unused-types": true,
-  "unused-dependencies": true,
-  "unused-dev-dependencies": true,
-  "unused-optional-dependencies": true,
-  "unused-enum-members": true,
-  "unused-class-members": true,
-  "unresolved-imports": true,
-  "unlisted-dependencies": true,
-  "duplicate-exports": true,
-  "type-only-dependencies": true,
-  "circular-dependencies": true,
+  "unused-file": true,
+  "unused-export": true,
+  "unused-type": true,
+  "unused-dependency": true,
+  "unused-dev-dependency": true,
+  "unused-optional-dependency": true,
+  "unused-enum-member": true,
+  "unused-class-member": true,
+  "unresolved-import": true,
+  "unlisted-dependency": true,
+  "duplicate-export": true,
+  "type-only-dependency": true,
+  "circular-dependency": true,
 };
 
 const workspaceFolder = (): vscode.WorkspaceFolder => {
@@ -288,7 +288,7 @@ describe("Fallow VS Code extension", () => {
       "rules",
       {
         ...defaultRules,
-        "unused-exports": false,
+        "unused-export": false,
       },
       vscode.ConfigurationTarget.Workspace,
     );

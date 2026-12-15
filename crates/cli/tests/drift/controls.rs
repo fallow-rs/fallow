@@ -1169,8 +1169,8 @@ fn config_controls_see_overrides_and_ignored_duplicates() {
 fn config_control_files(base: &str, manifest: &str) -> Materialized {
     let config = format!(
         r#"{{
-  "rules": {{ "unused-dependency-overrides": "{base}", "duplicate-exports": "warn" }},
-  "overrides": [{{ "files": ["package.json"], "rules": {{ "unused-dependency-overrides": "{manifest}" }} }}],
+  "rules": {{ "unused-dependency-override": "{base}", "duplicate-export": "warn" }},
+  "overrides": [{{ "files": ["package.json"], "rules": {{ "unused-dependency-override": "{manifest}" }} }}],
   "ignoreFindings": ["src/x.ts", "src/y.ts"]
 }}
 "#

@@ -156,7 +156,7 @@ fn no_entry_is_unmatched_when_the_rule_is_off_or_the_run_is_production() {
 
     std::fs::write(
         dir.path().join(".fallowrc.json"),
-        r#"{"rules": {"circular-dependencies": "off"},
+        r#"{"rules": {"circular-dependency": "off"},
             "circularDependencies": {"allow": [["src/a.mjs", "src/gone.mjs"]]}}"#,
     )
     .expect("write config");

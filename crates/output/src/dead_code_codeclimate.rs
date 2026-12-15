@@ -1793,13 +1793,13 @@ impl CodeClimateBuilder<'_> {
             &mut self.cc_rows,
             &self.results.boundary_coverage_violations,
             self.root,
-            self.rules.boundary_violation,
+            self.rules.boundary_coverage,
         );
         push_boundary_call_findings(
             &mut self.cc_rows,
             &self.results.boundary_call_violations,
             self.root,
-            self.rules.boundary_violation,
+            self.rules.boundary_call_violation,
         );
         push_policy_findings(
             &mut self.cc_rows,

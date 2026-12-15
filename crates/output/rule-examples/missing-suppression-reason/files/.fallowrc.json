@@ -1,5 +1,5 @@
 {
   "rules": {
-    "require-suppression-reason": "warn"
+    "missing-suppression-reason": "warn"
   }
 }

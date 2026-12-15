@@ -93,7 +93,7 @@ fn rule_off_in_config_removes_findings() {
     }
     std::fs::write(
         dir.path().join(".fallowrc.json"),
-        r#"{ "rules": { "duplicate-export-aliases": "off" } }"#,
+        r#"{ "rules": { "duplicate-export-alias": "off" } }"#,
     )
     .unwrap();
     let output = crate::common::run_fallow_in_root(

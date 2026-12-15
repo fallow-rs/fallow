@@ -54,7 +54,7 @@ fn entry(rule: &str, flag: &str) -> (String, String) {
     (rule.to_owned(), flag.to_owned())
 }
 
-const NOTE: &str = "Note: unused-dependencies is off in config, so --only-rules unused-deps did not check \
+const NOTE: &str = "Note: unused-dependency is off in config, so --only-rules unused-deps did not check \
                     it. Set the rule to \"error\" or \"warn\" to run this check.";
 
 /// The project of the finding: `left-pad` is declared and nothing imports it.
@@ -73,7 +73,7 @@ fn issue_project() -> tempfile::TempDir {
         "node_modules/left-pad/package.json",
         r#"{"name":"left-pad","version":"1.3.0"}"#,
     );
-    set_config(root, &json!({ "rules": { "unused-dependencies": "off" } }));
+    set_config(root, &json!({ "rules": { "unused-dependency": "off" } }));
     dir
 }
 
@@ -129,12 +129,12 @@ fn finding_repro_reaches_the_json_envelope() {
         .iter()
         .find(|diagnostic| diagnostic["kind"] == "requested-rule-off")
         .expect("one requested-rule-off entry");
-    assert_eq!(diagnostic["rule"], "unused-dependencies");
+    assert_eq!(diagnostic["rule"], "unused-dependency");
     assert_eq!(diagnostic["flag"], "--only-rules unused-deps");
     assert_eq!(diagnostic["path"], ".");
     assert_eq!(
         diagnostic["message"],
-        "unused-dependencies is off in config, so --only-rules unused-deps did not check it. Set the rule \
+        "unused-dependency is off in config, so --only-rules unused-deps did not check it. Set the rule \
          to \"error\" or \"warn\" to run this check."
     );
     assert!(
@@ -167,7 +167,7 @@ fn a_run_without_a_flag_reports_no_entry() {
             root,
             &["dead-code", "--only-rules", "unused-deps"]
         )),
-        vec![entry("unused-dependencies", "--only-rules unused-deps")],
+        vec![entry("unused-dependency", "--only-rules unused-deps")],
         "positive control"
     );
 }
@@ -179,12 +179,12 @@ fn only_the_unused_rules_fire_for_unused_deps() {
     set_config(
         root,
         &json!({ "rules": {
-            "unused-dependencies": "off",
-            "unused-dev-dependencies": "off",
-            "unused-optional-dependencies": "off",
-            "type-only-dependencies": "off",
-            "test-only-dependencies": "off",
-            "dev-dependencies-in-production": "off",
+            "unused-dependency": "off",
+            "unused-dev-dependency": "off",
+            "unused-optional-dependency": "off",
+            "type-only-dependency": "off",
+            "test-only-dependency": "off",
+            "dev-dependency-in-production": "off",
         }}),
     );
     assert_eq!(
@@ -193,9 +193,9 @@ fn only_the_unused_rules_fire_for_unused_deps() {
             &["dead-code", "--only-rules", "unused-deps"]
         )),
         vec![
-            entry("unused-dependencies", "--only-rules unused-deps"),
-            entry("unused-dev-dependencies", "--only-rules unused-deps"),
-            entry("unused-optional-dependencies", "--only-rules unused-deps"),
+            entry("unused-dependency", "--only-rules unused-deps"),
+            entry("unused-dev-dependency", "--only-rules unused-deps"),
+            entry("unused-optional-dependency", "--only-rules unused-deps"),
         ]
     );
 }
@@ -207,9 +207,9 @@ fn placement_diagnostics_follow_the_selector_and_production_mode() {
     set_config(
         root,
         &json!({ "rules": {
-            "type-only-dependencies": "off",
-            "test-only-dependencies": "off",
-            "dev-dependencies-in-production": "off",
+            "type-only-dependency": "off",
+            "test-only-dependency": "off",
+            "dev-dependency-in-production": "off",
         }}),
     );
     let output = run(root, &["dead-code", "--only-rules", "unused-deps"]);
@@ -228,8 +228,8 @@ fn placement_diagnostics_follow_the_selector_and_production_mode() {
     );
 
     for (mode, key) in [
-        ("--production", "type-only-dependencies"),
-        ("--no-production", "test-only-dependencies"),
+        ("--production", "type-only-dependency"),
+        ("--no-production", "test-only-dependency"),
     ] {
         assert_eq!(
             entries(&json_run(
@@ -239,7 +239,7 @@ fn placement_diagnostics_follow_the_selector_and_production_mode() {
             vec![
                 entry(key, "--only-rules misplaced-deps"),
                 entry(
-                    "dev-dependencies-in-production",
+                    "dev-dependency-in-production",
                     "--only-rules misplaced-deps"
                 )
             ]
@@ -269,14 +269,14 @@ fn production_mode_stays_silent_about_the_rules_it_forces_off() {
     set_config(
         root,
         &json!({ "rules": {
-            "unused-dependencies": "off",
-            "unused-dev-dependencies": "off",
-            "unused-optional-dependencies": "off",
+            "unused-dependency": "off",
+            "unused-dev-dependency": "off",
+            "unused-optional-dependency": "off",
         }}),
     );
     assert_eq!(
         entries(&json_run(root, &flag)),
-        vec![entry("unused-dependencies", "--only-rules unused-deps")],
+        vec![entry("unused-dependency", "--only-rules unused-deps")],
         "a rule that the user set off still fires"
     );
 
@@ -284,7 +284,7 @@ fn production_mode_stays_silent_about_the_rules_it_forces_off() {
         root,
         &json!({
             "production": { "deadCode": true },
-            "rules": { "unused-dependencies": "off", "unused-dev-dependencies": "off" },
+            "rules": { "unused-dependency": "off", "unused-dev-dependency": "off" },
         }),
     );
     assert_eq!(
@@ -292,7 +292,7 @@ fn production_mode_stays_silent_about_the_rules_it_forces_off() {
             root,
             &["dead-code", "--only-rules", "unused-deps"]
         )),
-        vec![entry("unused-dependencies", "--only-rules unused-deps")],
+        vec![entry("unused-dependency", "--only-rules unused-deps")],
     );
 }
 
@@ -304,7 +304,7 @@ fn a_file_run_skips_the_dependency_note_only() {
     let root = dir.path();
     set_config(
         root,
-        &json!({ "rules": { "unused-dependencies": "off", "unused-exports": "off" } }),
+        &json!({ "rules": { "unused-dependency": "off", "unused-export": "off" } }),
     );
     let file = ["--file", "src/index.js"];
     let mut args = vec![
@@ -317,14 +317,14 @@ fn a_file_run_skips_the_dependency_note_only() {
     assert_eq!(
         entries(&json_run(root, &args)),
         vec![
-            entry("unused-exports", "--only-rules unused-export"),
-            entry("unused-dependencies", "--only-rules unused-deps"),
+            entry("unused-export", "--only-rules unused-export"),
+            entry("unused-dependency", "--only-rules unused-deps"),
         ],
     );
     args.extend_from_slice(&file);
     assert_eq!(
         entries(&json_run(root, &args)),
-        vec![entry("unused-exports", "--only-rules unused-export")],
+        vec![entry("unused-export", "--only-rules unused-export")],
     );
 }
 
@@ -387,21 +387,21 @@ fn stale_suppressions_fires_only_for_its_own_rule() {
     set_config(
         root,
         &json!({ "rules": {
-            "stale-suppressions": "off",
-            "require-suppression-reason": "error",
+            "stale-suppression": "off",
+            "missing-suppression-reason": "error",
         }}),
     );
     assert_eq!(
         entries(&json_run(root, &flag)),
-        vec![entry("stale-suppressions", "--only-rules suppressions")],
+        vec![entry("stale-suppression", "--only-rules suppressions")],
     );
 
-    set_config(root, &json!({ "rules": { "stale-suppressions": "off" } }));
+    set_config(root, &json!({ "rules": { "stale-suppression": "off" } }));
     let human = run(root, &flag);
     assert_eq!(human.code, 0, "{}", human.stderr);
     assert!(
         human.stderr.contains(
-            "Note: stale-suppressions is off in config, so --only-rules suppressions did not check it."
+            "Note: stale-suppression is off in config, so --only-rules suppressions did not check it."
         ),
         "{}",
         human.stderr
@@ -415,10 +415,10 @@ fn a_flag_that_activates_its_rule_reports_no_entry() {
     set_config(
         root,
         &json!({ "rules": {
-            "private-type-leaks": "off",
-            "absent-component-props": "off",
-            "deprecated-exports-in-use": "off",
-            "unused-exports": "off",
+            "private-type-leak": "off",
+            "absent-component-prop": "off",
+            "deprecated-export-in-use": "off",
+            "unused-export": "off",
         }}),
     );
     for flag in [
@@ -436,7 +436,7 @@ fn a_flag_that_activates_its_rule_reports_no_entry() {
             root,
             &["dead-code", "--only-rules", "unused-export"]
         )),
-        vec![entry("unused-exports", "--only-rules unused-export")],
+        vec![entry("unused-export", "--only-rules unused-export")],
         "positive control"
     );
 }
@@ -451,15 +451,15 @@ fn a_raised_override_of_a_top_level_off_rule_keeps_the_note() {
     set_config(
         root,
         &json!({
-            "rules": { "unused-files": "off" },
-            "overrides": [{ "files": ["src/**"], "rules": { "unused-files": "error" } }],
+            "rules": { "unused-file": "off" },
+            "overrides": [{ "files": ["src/**"], "rules": { "unused-file": "error" } }],
         }),
     );
     let envelope = json_run(root, &["dead-code", "--only-rules", "unused-file"]);
     assert_eq!(envelope["unused_files"].as_array().map(Vec::len), Some(0));
     assert_eq!(
         entries(&envelope),
-        vec![entry("unused-files", "--only-rules unused-file")]
+        vec![entry("unused-file", "--only-rules unused-file")]
     );
 }
 
@@ -491,7 +491,7 @@ fn architecture_fires_only_for_an_explicit_selector() {
     set_config(
         root,
         &json!({ "rules": {
-            "circular-dependencies": "off",
+            "circular-dependency": "off",
             "boundary-violation": "off",
             "policy-violation": "off",
         }}),
@@ -502,7 +502,7 @@ fn architecture_fires_only_for_an_explicit_selector() {
     );
     assert_eq!(
         entries(&json_run(root, &["architecture", "--only-rules", "cycles"])),
-        vec![entry("circular-dependencies", "--only-rules cycles")],
+        vec![entry("circular-dependency", "--only-rules cycles")],
     );
     assert_eq!(
         entries(&json_run(
@@ -522,7 +522,7 @@ fn architecture_fires_only_for_an_explicit_selector() {
     assert_eq!(human.code, 0, "{}", human.stderr);
     assert!(
         human.stderr.contains(
-            "Note: circular-dependencies is off in config, so --only-rules cycles did not check it."
+            "Note: circular-dependency is off in config, so --only-rules cycles did not check it."
         ),
         "{}",
         human.stderr
@@ -540,7 +540,7 @@ fn cycles_reports_each_rule_that_is_off() {
     set_config(
         root,
         &json!({ "rules": {
-            "circular-dependencies": "off",
+            "circular-dependency": "off",
             "re-export-cycle": "off",
             "package-cycle": "off",
         }}),
@@ -548,7 +548,7 @@ fn cycles_reports_each_rule_that_is_off() {
     assert_eq!(
         entries(&json_run(root, &["architecture", "--only-rules", "cycles"])),
         vec![
-            entry("circular-dependencies", "--only-rules cycles"),
+            entry("circular-dependency", "--only-rules cycles"),
             entry("re-export-cycle", "--only-rules cycles"),
             entry("package-cycle", "--only-rules cycles"),
         ]
@@ -561,7 +561,7 @@ fn grouped_envelopes_keep_the_entry() {
     let root = dir.path();
     set_config(
         root,
-        &json!({ "rules": { "circular-dependencies": "off", "unused-exports": "off" } }),
+        &json!({ "rules": { "circular-dependency": "off", "unused-export": "off" } }),
     );
     for (args, expected) in [
         (
@@ -572,7 +572,7 @@ fn grouped_envelopes_keep_the_entry() {
                 "--group-by",
                 "directory",
             ],
-            entry("unused-exports", "--only-rules unused-export"),
+            entry("unused-export", "--only-rules unused-export"),
         ),
         (
             vec![
@@ -582,7 +582,7 @@ fn grouped_envelopes_keep_the_entry() {
                 "--group-by",
                 "directory",
             ],
-            entry("circular-dependencies", "--only-rules cycles"),
+            entry("circular-dependency", "--only-rules cycles"),
         ),
     ] {
         assert_eq!(entries(&json_run(root, &args)), vec![expected], "{args:?}");
@@ -597,8 +597,8 @@ fn a_lean_run_keeps_the_first_entry_and_the_count() {
     set_config(
         root,
         &json!({ "rules": {
-            "unused-dependencies": "off",
-            "unused-dev-dependencies": "off",
+            "unused-dependency": "off",
+            "unused-dev-dependency": "off",
         }}),
     );
     let envelope = json_run(
@@ -613,7 +613,7 @@ fn a_lean_run_keeps_the_first_entry_and_the_count() {
         .filter(|diagnostic| diagnostic["kind"] == "requested-rule-off")
         .collect();
     assert_eq!(grouped.len(), 1, "{diagnostics:?}");
-    assert_eq!(grouped[0]["rule"], "unused-dependencies");
+    assert_eq!(grouped[0]["rule"], "unused-dependency");
     assert_eq!(grouped[0]["count"], 2);
 }
 
@@ -621,7 +621,7 @@ fn formats_project() -> tempfile::TempDir {
     let dir = issue_project();
     set_config(
         dir.path(),
-        &json!({ "rules": { "unused-dependencies": "off", "unused-dev-dependencies": "off" } }),
+        &json!({ "rules": { "unused-dependency": "off", "unused-dev-dependency": "off" } }),
     );
     dir
 }
@@ -653,7 +653,7 @@ fn sarif_has_a_notification_and_no_result() {
         .collect();
     assert_eq!(found.len(), 2, "{notifications:?}");
     assert_eq!(found[0]["level"], "note");
-    assert_eq!(found[0]["properties"]["rule"], "unused-dependencies");
+    assert_eq!(found[0]["properties"]["rule"], "unused-dependency");
     assert_eq!(found[0]["properties"]["flag"], "--only-rules unused-deps");
     assert!(
         found[0]["message"]["text"]
@@ -665,7 +665,7 @@ fn sarif_has_a_notification_and_no_result() {
 
 const SECTION: &str = "## Requested checks that did not run";
 const SECTION_LINE: &str =
-    "- `unused-dependencies` is off in config, so `--only-rules unused-deps` did not check it.";
+    "- `unused-dependency` is off in config, so `--only-rules unused-deps` did not check it.";
 const SECTION_END: &str = "Set each rule to \"error\" or \"warn\" to run the check.";
 
 fn assert_section(text: &str, label: &str) {
@@ -673,7 +673,7 @@ fn assert_section(text: &str, label: &str) {
     assert!(text.contains(SECTION_LINE), "{label}: {text}");
     assert!(text.contains(SECTION_END), "{label}: {text}");
     assert!(
-        !text.contains("Note: unused-dependencies"),
+        !text.contains("Note: unused-dependency"),
         "{label}: one place per format: {text}"
     );
 }
@@ -806,10 +806,10 @@ fn the_cli_and_the_typed_route_report_the_same_entries() {
     set_config(
         root,
         &json!({ "rules": {
-            "unused-dependencies": "off",
-            "unused-dev-dependencies": "off",
-            "stale-suppressions": "off",
-            "circular-dependencies": "off",
+            "unused-dependency": "off",
+            "unused-dev-dependency": "off",
+            "stale-suppression": "off",
+            "circular-dependency": "off",
         }}),
     );
     let typed =

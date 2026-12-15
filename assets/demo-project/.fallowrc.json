@@ -1,5 +1,5 @@
 {
   "rules": {
-    "unused-dev-dependencies": "warn"
+    "unused-dev-dependency": "warn"
   }
 }

@@ -22,10 +22,10 @@ use crate::common::{commit_all, git, run_fallow_raw};
 
 const CONFIG: &str = r#"{
   "rules": {
-    "unused-catalog-entries": "error",
-    "unused-dependencies": "off",
-    "unresolved-imports": "off",
-    "unlisted-dependencies": "off"
+    "unused-catalog-entry": "error",
+    "unused-dependency": "off",
+    "unresolved-import": "off",
+    "unlisted-dependency": "off"
   }
 }"#;
 

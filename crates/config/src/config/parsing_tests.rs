@@ -226,7 +226,7 @@ fn load_json_config_file() {
     let config_path = dir.path().join(".fallowrc.json");
     std::fs::write(
         &config_path,
-        r#"{"entry": ["src/index.ts"], "rules": {"unused-exports": "warn"}}"#,
+        r#"{"entry": ["src/index.ts"], "rules": {"unused-export": "warn"}}"#,
     )
     .unwrap();
 
@@ -237,7 +237,7 @@ fn load_json_config_file() {
 
 #[test]
 fn explicit_class_member_warning_survives_project_deserialization() {
-    for name in ["unused-class-member", "unused-class-members"] {
+    for name in ["unused-class-member", "unused-class-member"] {
         let config: FallowConfig =
             serde_json::from_value(serde_json::json!({"rules": {name: "warn"}})).unwrap();
         assert!(config.rules.unused_class_members_configured);
@@ -250,7 +250,7 @@ fn explicit_class_member_warning_survives_project_deserialization() {
 fn load_records_explicit_private_type_leaks_setting() {
     let dir = test_dir("explicit-private-type-leaks");
     let config_path = dir.path().join(".fallowrc.json");
-    std::fs::write(&config_path, r#"{"rules": {"private-type-leaks": "off"}}"#).unwrap();
+    std::fs::write(&config_path, r#"{"rules": {"private-type-leak": "off"}}"#).unwrap();
 
     let config = FallowConfig::load(&config_path).unwrap();
     assert_eq!(config.rules.private_type_leaks, Severity::Off);
@@ -258,20 +258,10 @@ fn load_records_explicit_private_type_leaks_setting() {
 }
 
 #[test]
-fn load_records_explicit_private_type_leaks_singular_alias() {
-    let dir = test_dir("explicit-private-type-leak-alias");
-    let config_path = dir.path().join(".fallowrc.json");
-    std::fs::write(&config_path, r#"{"rules": {"private-type-leak": "off"}}"#).unwrap();
-
-    let config = FallowConfig::load(&config_path).unwrap();
-    assert!(config.rules.private_type_leaks_configured);
-}
-
-#[test]
 fn load_leaves_defaulted_private_type_leaks_unmarked() {
     let dir = test_dir("defaulted-private-type-leaks");
     let config_path = dir.path().join(".fallowrc.json");
-    std::fs::write(&config_path, r#"{"rules": {"unused-exports": "warn"}}"#).unwrap();
+    std::fs::write(&config_path, r#"{"rules": {"unused-export": "warn"}}"#).unwrap();
 
     let config = FallowConfig::load(&config_path).unwrap();
     assert_eq!(config.rules.private_type_leaks, Severity::Off);
@@ -333,7 +323,7 @@ fn load_jsonc_config_file() {
                 "entry": ["src/index.ts"],
                 /* Block comment */
                 "rules": {
-                    "unused-exports": "warn"
+                    "unused-export": "warn"
                 }
             }"#,
     )
@@ -350,12 +340,12 @@ fn extends_overlay_overrides_base() {
 
     std::fs::write(
             dir.path().join("base.json"),
-            r#"{"ignoreFindings": ["generated/**"], "rules": {"unused-files": "warn", "unused-exports": "off"}}"#,
+            r#"{"ignoreFindings": ["generated/**"], "rules": {"unused-file": "warn", "unused-export": "off"}}"#,
         )
         .unwrap();
     std::fs::write(
             dir.path().join(".fallowrc.json"),
-            r#"{"extends": ["base.json"], "ignoreFindings": ["**/*.test.ts"], "rules": {"unused-files": "error"}}"#,
+            r#"{"extends": ["base.json"], "ignoreFindings": ["**/*.test.ts"], "rules": {"unused-file": "error"}}"#,
         )
         .unwrap();
 
@@ -371,12 +361,12 @@ fn extends_chained() {
 
     std::fs::write(
         dir.path().join("grandparent.json"),
-        r#"{"rules": {"unused-files": "off", "unused-exports": "warn"}}"#,
+        r#"{"rules": {"unused-file": "off", "unused-export": "warn"}}"#,
     )
     .unwrap();
     std::fs::write(
         dir.path().join("parent.json"),
-        r#"{"extends": ["grandparent.json"], "rules": {"unused-files": "warn"}}"#,
+        r#"{"extends": ["grandparent.json"], "rules": {"unused-file": "warn"}}"#,
     )
     .unwrap();
     std::fs::write(
@@ -400,12 +390,12 @@ fn extends_local_diamond_reuses_resolved_base() {
     .unwrap();
     std::fs::write(
         dir.path().join("left.json"),
-        r#"{"extends": ["base.json"], "rules": {"unused-files": "warn"}}"#,
+        r#"{"extends": ["base.json"], "rules": {"unused-file": "warn"}}"#,
     )
     .unwrap();
     std::fs::write(
         dir.path().join("right.json"),
-        r#"{"extends": ["base.json"], "rules": {"unused-exports": "off"}}"#,
+        r#"{"extends": ["base.json"], "rules": {"unused-export": "off"}}"#,
     )
     .unwrap();
     std::fs::write(
@@ -558,7 +548,7 @@ fn remote_extends_dispatch_when_explicitly_allowed() {
     .unwrap();
     let fetcher = Arc::new(
         MockRemoteFetcher::default()
-            .with_response(url, serde_json::json!({"rules": {"unused-files": "warn"}})),
+            .with_response(url, serde_json::json!({"rules": {"unused-file": "warn"}})),
     );
 
     let config = FallowConfig::load_with_options(
@@ -588,14 +578,14 @@ fn remote_extends_diamond_reuses_mocked_base() {
                 left,
                 serde_json::json!({
                     "extends": base,
-                    "rules": {"unused-files": "warn"}
+                    "rules": {"unused-file": "warn"}
                 }),
             )
             .with_response(
                 right,
                 serde_json::json!({
                     "extends": base,
-                    "rules": {"unused-exports": "off"}
+                    "rules": {"unused-export": "off"}
                 }),
             )
             .with_response(
@@ -667,13 +657,10 @@ fn query_distinct_remote_extends_remain_distinct() {
     .unwrap();
     let fetcher = Arc::new(
         MockRemoteFetcher::default()
-            .with_response(
-                first,
-                serde_json::json!({"rules": {"unused-files": "warn"}}),
-            )
+            .with_response(first, serde_json::json!({"rules": {"unused-file": "warn"}}))
             .with_response(
                 second,
-                serde_json::json!({"rules": {"unused-exports": "off"}}),
+                serde_json::json!({"rules": {"unused-export": "off"}}),
             ),
     );
 
@@ -885,7 +872,7 @@ fn extends_npm_scoped_package() {
     create_npm_package(
         dir.path(),
         "@company/fallow-config",
-        r#"{"rules": {"unused-exports": "off"}, "ignorePatterns": ["generated/**"]}"#,
+        r#"{"rules": {"unused-export": "off"}, "ignorePatterns": ["generated/**"]}"#,
     );
     std::fs::write(
         dir.path().join(".fallowrc.json"),
@@ -905,7 +892,7 @@ fn extends_npm_with_subpath() {
     std::fs::create_dir_all(&pkg_dir).unwrap();
     std::fs::write(
         pkg_dir.join("strict.json"),
-        r#"{"rules": {"unused-files": "error", "unused-exports": "error"}}"#,
+        r#"{"rules": {"unused-file": "error", "unused-export": "error"}}"#,
     )
     .unwrap();
 
@@ -927,7 +914,7 @@ fn extends_npm_package_json_main() {
         dir.path(),
         "fallow-config-acme",
         "config.json",
-        r#"{"rules": {"unused-types": "off"}}"#,
+        r#"{"rules": {"unused-type": "off"}}"#,
     );
     std::fs::write(
         dir.path().join(".fallowrc.json"),
@@ -973,12 +960,12 @@ fn extends_npm_exports_takes_priority_over_main() {
     .unwrap();
     std::fs::write(
         pkg_dir.join("old.json"),
-        r#"{"rules": {"unused-files": "off"}}"#,
+        r#"{"rules": {"unused-file": "off"}}"#,
     )
     .unwrap();
     std::fs::write(
         pkg_dir.join("new.json"),
-        r#"{"rules": {"unused-files": "warn"}}"#,
+        r#"{"rules": {"unused-file": "warn"}}"#,
     )
     .unwrap();
 
@@ -998,7 +985,7 @@ fn extends_npm_walk_up_directories() {
     create_npm_package(
         dir.path(),
         "shared-config",
-        r#"{"rules": {"unused-files": "warn"}}"#,
+        r#"{"rules": {"unused-file": "warn"}}"#,
     );
     let sub = dir.path().join("packages/app");
     std::fs::create_dir_all(&sub).unwrap();
@@ -1019,12 +1006,12 @@ fn extends_npm_chained_with_relative() {
     std::fs::create_dir_all(&pkg_dir).unwrap();
     std::fs::write(
         pkg_dir.join("base.json"),
-        r#"{"rules": {"unused-files": "warn"}}"#,
+        r#"{"rules": {"unused-file": "warn"}}"#,
     )
     .unwrap();
     std::fs::write(
         pkg_dir.join(".fallowrc.json"),
-        r#"{"extends": ["base.json"], "rules": {"unused-exports": "off"}}"#,
+        r#"{"extends": ["base.json"], "rules": {"unused-export": "off"}}"#,
     )
     .unwrap();
 
@@ -1045,11 +1032,11 @@ fn extends_npm_mixed_with_relative_paths() {
     create_npm_package(
         dir.path(),
         "shared-base",
-        r#"{"rules": {"unused-files": "off"}}"#,
+        r#"{"rules": {"unused-file": "off"}}"#,
     );
     std::fs::write(
         dir.path().join("local-overrides.json"),
-        r#"{"rules": {"unused-files": "warn"}}"#,
+        r#"{"rules": {"unused-file": "warn"}}"#,
     )
     .unwrap();
     std::fs::write(
@@ -1534,7 +1521,7 @@ entry = ["src/index.ts"]
 ignorePatterns = ["dist/**"]
 
 [rules]
-unused-files = "warn"
+unused-file = "warn"
 
 [duplication]
 minTokens = 100
@@ -1686,12 +1673,12 @@ fn extends_multiple_bases_later_wins() {
 
     std::fs::write(
         dir.path().join("base-a.json"),
-        r#"{"rules": {"unused-files": "warn"}}"#,
+        r#"{"rules": {"unused-file": "warn"}}"#,
     )
     .unwrap();
     std::fs::write(
         dir.path().join("base-b.json"),
-        r#"{"rules": {"unused-files": "off"}}"#,
+        r#"{"rules": {"unused-file": "off"}}"#,
     )
     .unwrap();
     std::fs::write(
@@ -1794,7 +1781,7 @@ fn extends_toml_base() {
 
     std::fs::write(
         dir.path().join("base.json"),
-        r#"{"rules": {"unused-files": "warn"}}"#,
+        r#"{"rules": {"unused-file": "warn"}}"#,
     )
     .unwrap();
     std::fs::write(
@@ -1945,15 +1932,15 @@ fn extract_extends_array() {
 fn collect_unknown_rule_keys_flags_top_level_typo() {
     let merged = serde_json::json!({
         "rules": {
-            "unsued-files": "warn",
-            "unused-exports": "off"
+            "unsued-file": "warn",
+            "unused-export": "off"
         }
     });
     let findings = collect_unknown_rule_keys(&merged);
     assert_eq!(findings.len(), 1);
     assert_eq!(findings[0].context, "rules");
-    assert_eq!(findings[0].key, "unsued-files");
-    assert_eq!(findings[0].suggestion, Some("unused-files"));
+    assert_eq!(findings[0].key, "unsued-file");
+    assert_eq!(findings[0].suggestion, Some("unused-file"));
 }
 
 #[test]
@@ -1963,7 +1950,7 @@ fn collect_unknown_rule_keys_flags_overrides_typo() {
             {
                 "files": ["src/**/*.ts"],
                 "rules": {
-                    "unsued-files": "warn"
+                    "unsued-file": "warn"
                 }
             },
             {
@@ -1985,16 +1972,16 @@ fn collect_unknown_rule_keys_flags_overrides_typo() {
 fn collect_unknown_rule_keys_empty_for_valid_config() {
     let merged = serde_json::json!({
         "rules": {
-            "unused-files": "warn",
-            "unused-file": "off",
+            "unused-file": "warn",
+            "unused-type": "off",
             "circular-dependency": "off",
-            "boundary-violations": "warn"
+            "boundary-violation": "warn"
         },
         "overrides": [
             {
                 "files": ["src/**"],
                 "rules": {
-                    "unused-exports": "warn"
+                    "unused-export": "warn"
                 }
             }
         ]
@@ -2002,7 +1989,7 @@ fn collect_unknown_rule_keys_empty_for_valid_config() {
     let findings = collect_unknown_rule_keys(&merged);
     assert!(
         findings.is_empty(),
-        "valid rule names and aliases must not be flagged: {findings:?}"
+        "valid rule codes must not be flagged: {findings:?}"
     );
 }
 
@@ -2013,9 +2000,9 @@ fn load_names_the_file_that_supplies_the_effective_override() {
     std::fs::write(&path, r#"{"extends":["./base.json","./project.json"]}"#).unwrap();
     for (name, glob) in [("base.json", "src/**"), ("project.json", "test/**")] {
         let config = serde_json::json!({
-            "rules": {"unused-export": "off", "package-cycles": "warn"},
+            "rules": {"unused-export": "off", "package-cycle": "warn"},
             "overrides": [
-                {"files": ["src/**"], "rules": {"unused-exports": "warn"}},
+                {"files": ["src/**"], "rules": {"unused-export": "warn"}},
                 {"files": [glob], "rules": {"new-check": "off"}}
             ]
         });
@@ -2263,7 +2250,7 @@ fn extends_npm_main_points_to_nonexistent_falls_through_to_config_name() {
     // But a recognized config name is present for the fallback scan
     std::fs::write(
         pkg_dir.join(".fallowrc.json"),
-        r#"{"rules": {"unused-files": "warn"}}"#,
+        r#"{"rules": {"unused-file": "warn"}}"#,
     )
     .unwrap();
 
@@ -2296,7 +2283,7 @@ fn extends_npm_exports_nonexistent_falls_through_to_main() {
     .unwrap();
     std::fs::write(
         pkg_dir.join("real.json"),
-        r#"{"rules": {"unused-types": "off"}}"#,
+        r#"{"rules": {"unused-type": "off"}}"#,
     )
     .unwrap();
 
@@ -3010,7 +2997,7 @@ fn extends_npm_exports_require_condition() {
     .unwrap();
     std::fs::write(
         pkg_dir.join("cjs.json"),
-        r#"{"rules": {"unused-class-members": "warn"}}"#,
+        r#"{"rules": {"unused-class-member": "warn"}}"#,
     )
     .unwrap();
 

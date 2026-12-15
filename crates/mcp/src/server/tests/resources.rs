@@ -210,7 +210,7 @@ fn rules_resource_carries_severity_fixable_and_explain_uri() {
         .find(|r| r["id"] == "unused-export")
         .expect("unused-export row");
     assert_eq!(unused_export["command"], "dead-code");
-    assert_eq!(unused_export["config_key"], "unused-exports");
+    assert_eq!(unused_export["config_key"], "unused-export");
     assert_eq!(unused_export["default_severity"], "error");
     assert_eq!(unused_export["opt_in"], false);
     assert_eq!(unused_export["fixable"], true);

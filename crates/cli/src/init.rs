@@ -279,7 +279,7 @@ fn insert_json_header_comment(output: &mut String) {
 fn add_json_rules_config(config: &mut serde_json::Value, info: &ProjectInfo) {
     let mut rules = serde_json::Map::new();
     if info.test_framework.is_some() {
-        rules.insert("unused-dependencies".to_string(), serde_json::json!("warn"));
+        rules.insert("unused-dependency".to_string(), serde_json::json!("warn"));
     }
     config["rules"] = serde_json::Value::Object(rules);
 }
@@ -544,7 +544,7 @@ fn build_toml_config(info: &ProjectInfo) -> String {
     );
     lines.push("[rules]".to_string());
     if info.test_framework.is_some() {
-        lines.push("unused-dependencies = \"warn\"".to_string());
+        lines.push("unused-dependency = \"warn\"".to_string());
     }
 
     lines.push(String::new());
@@ -1986,7 +1986,7 @@ mod tests {
         };
         let json = build_json_config(&info);
         let parsed = parse_jsonc_config(&json);
-        assert_eq!(parsed["rules"]["unused-dependencies"], "warn");
+        assert_eq!(parsed["rules"]["unused-dependency"], "warn");
     }
 
     #[test]

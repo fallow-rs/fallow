@@ -183,7 +183,7 @@ fn run_audit_warn_only_dead_code_matches_cli_verdict_semantics() {
     let project = audit_fixture();
     std::fs::write(
         project.path().join(".fallowrc.json"),
-        r#"{"rules":{"unused-files":"warn"}}"#,
+        r#"{"rules":{"unused-file":"warn"}}"#,
     )
     .expect("write config");
 

@@ -104,7 +104,7 @@ fn removed_config_values_report_the_replacement() {
             r#"{"audit":{"healthBaseline":"health.json"}}"#,
             "baselines.health",
         ),
-        (r#"{"rules":{"unused-files":"warning"}}"#, "'warn'"),
+        (r#"{"rules":{"unused-file":"warning"}}"#, "'warn'"),
         (r#"{"rules":{"unused-file":"none"}}"#, "'off'"),
         (
             r#"{"duplication":{"ignoredClones":["dup:0123456789abcdef-1:2"]}}"#,

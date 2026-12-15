@@ -1,6 +1,6 @@
 {
   "publicPackages": ["@p/pub"],
-  "rules": { "unused-namespace-members": "error" },
+  "rules": { "unused-namespace-member": "error" },
   "workspaces": {
     "settings": {
       "packages/*": { "includeEntryExports": true }

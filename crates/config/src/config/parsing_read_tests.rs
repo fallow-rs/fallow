@@ -517,3 +517,24 @@ fn outside_values_are_kept_for_the_reads_after_the_load() {
     FallowConfig::default().record_outside_values(&project);
     assert!(crate::outside_value_files(&project, "cache.dir", &cache).is_none());
 }
+
+#[test]
+fn rule_key_errors_name_every_replacement_in_the_override() {
+    for name in [
+        "unused-deps",
+        "misplaced-deps",
+        "cycles",
+        "boundaries",
+        "suppressions",
+        "boundary-violations",
+    ] {
+        let merged = serde_json::json!({"overrides":[{"rules":{name:"warn"}}]});
+        let message = validate_rule_names(Path::new("config.json"), &merged, &[])
+            .unwrap_err()
+            .to_string();
+        assert!(message.contains("overrides[0].rules"), "{message}");
+        for code in super::super::rules::group_rule_codes(name).unwrap() {
+            assert!(message.contains(code), "{message}");
+        }
+    }
+}

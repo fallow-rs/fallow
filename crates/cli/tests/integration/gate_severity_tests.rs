@@ -23,11 +23,11 @@ const ORPHAN: &str = "src/orphan.ts";
 const LEGACY_OLD: &str = "src/legacy/old.ts";
 
 const CONFIG: &str = r#"{
-  "rules": { "unused-files": "error", "unused-exports": "error" },
+  "rules": { "unused-file": "error", "unused-export": "error" },
   "overrides": [
     {
       "files": ["src/legacy/**"],
-      "rules": { "unused-files": "warn", "unused-exports": "warn" }
+      "rules": { "unused-file": "warn", "unused-export": "warn" }
     }
   ]
 }
@@ -984,10 +984,7 @@ fn a_severity_change_keeps_baseline_keys_and_fingerprints() {
     write(
         root,
         ".fallowrc.json",
-        &CONFIG.replace(
-            r#""unused-exports": "warn""#,
-            r#""unused-exports": "error""#,
-        ),
+        &CONFIG.replace(r#""unused-export": "warn""#, r#""unused-export": "error""#),
     );
     let envelope = parse_analysis(&dead_code(root, "json", &[]));
     assert_eq!(
@@ -1039,11 +1036,11 @@ fn catalog_project(base: &str, overridden: &str) -> tempfile::TempDir {
         ".fallowrc.json",
         &format!(
             r#"{{
-  "rules": {{ "empty-catalog-groups": "{base}", "unused-dependency-overrides": "{base}" }},
+  "rules": {{ "empty-catalog-group": "{base}", "unused-dependency-override": "{base}" }},
   "overrides": [
     {{
       "files": ["pnpm-workspace.yaml"],
-      "rules": {{ "empty-catalog-groups": "{overridden}", "unused-dependency-overrides": "{overridden}" }}
+      "rules": {{ "empty-catalog-group": "{overridden}", "unused-dependency-override": "{overridden}" }}
     }}
   ]
 }}

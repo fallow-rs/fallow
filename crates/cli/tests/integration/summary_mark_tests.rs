@@ -37,7 +37,7 @@ const INDEX: &str = "import { branchy } from './lib';\nbranchy(1);\n";
 const WARN_RULES: &str = r#"{
   "entry": ["src/index.ts"],
   "rules": {
-    "unused-exports": "warn",
+    "unused-export": "warn",
     "complexity-cyclomatic": "warn",
     "complexity-cognitive": "warn",
     "complexity-crap": "warn"
@@ -49,7 +49,7 @@ const WARN_RULES: &str = r#"{
 const ERROR_RULES: &str = r#"{
   "entry": ["src/index.ts"],
   "rules": {
-    "unused-exports": "error",
+    "unused-export": "error",
     "complexity-cyclomatic": "error",
     "complexity-cognitive": "warn",
     "complexity-crap": "warn"
@@ -209,7 +209,7 @@ const CLONE: &str = "export function copyA(items: number[]): number {
 const CLONE_CONFIG: &str = r#"{
   "entry": ["src/index.ts"],
   "duplication": { "minTokens": 10, "minLines": 2 },
-  "rules": { "unused-exports": "warn" }
+  "rules": { "unused-export": "warn" }
 }
 "#;
 
@@ -384,7 +384,7 @@ fn failing_and_clean_dead_code_runs_have_no_warning_hint() {
     assert_eq!(hint_count(&output), 0, "stderr:\n{}", output.stderr);
 
     let dir =
-        project(&WARN_RULES.replace(r#""unused-exports": "warn""#, r#""unused-exports": "off""#));
+        project(&WARN_RULES.replace(r#""unused-export": "warn""#, r#""unused-export": "off""#));
     let output = run_human(Some("dead-code"), dir.path(), &[]);
     assert_exit(&output, 0);
     assert_eq!(hint_count(&output), 0, "stderr:\n{}", output.stderr);
@@ -421,10 +421,7 @@ fn machine_formats_and_quiet_runs_have_no_warning_hint() {
 /// run fails on health, so no line may say that the run does not fail.
 #[test]
 fn combined_run_that_fails_on_health_does_not_say_that_the_run_passes() {
-    let config = ERROR_RULES.replace(
-        r#""unused-exports": "error""#,
-        r#""unused-exports": "warn""#,
-    );
+    let config = ERROR_RULES.replace(r#""unused-export": "error""#, r#""unused-export": "warn""#);
     let dir = project(&config);
     let output = run_human(None, dir.path(), &[]);
     assert_exit(&output, 1);

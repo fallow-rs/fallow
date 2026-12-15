@@ -1,5 +1,5 @@
 {
   "rules": {
-    "private-type-leaks": "warn"
+    "private-type-leak": "warn"
   }
 }

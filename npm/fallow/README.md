@@ -120,9 +120,9 @@ To create a config manually, use a file like this in your project root:
   "entry": ["src/workers/*.ts", "scripts/*.ts"],
   "ignorePatterns": ["**/*.generated.ts"],
   "rules": {
-    "unused-files": "error",
-    "unused-exports": "warn",
-    "unused-types": "off"
+    "unused-file": "error",
+    "unused-export": "warn",
+    "unused-type": "off"
   }
 }
 ```

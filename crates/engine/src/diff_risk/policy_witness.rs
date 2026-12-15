@@ -49,7 +49,12 @@ const SEVERITY_KEYS: [&str; 2] = ["rules", "overrides"];
 
 /// The rules of the policy findings. Each alias that the loader accepts for
 /// them counts too.
-const POLICY_RULES: [&str; 2] = ["boundary-violation", "policy-violation"];
+const POLICY_RULES: [&str; 4] = [
+    "boundary-violation",
+    "boundary-coverage",
+    "boundary-call-violation",
+    "policy-violation",
+];
 
 /// The file extensions of a rule pack.
 const PACK_EXTENSIONS: [&str; 2] = ["json", "jsonc"];
@@ -126,9 +131,9 @@ pub enum SiteFamily {
 impl SiteFamily {
     const fn rule(self) -> &'static str {
         match self {
-            Self::BoundaryImport | Self::BoundaryCall | Self::BoundaryCoverage => {
-                "boundary-violation"
-            }
+            Self::BoundaryImport => "boundary-violation",
+            Self::BoundaryCall => "boundary-call-violation",
+            Self::BoundaryCoverage => "boundary-coverage",
             Self::BannedDependency | Self::RulePack => "policy-violation",
         }
     }
@@ -182,8 +187,6 @@ impl PolicySite {
 #[must_use]
 fn policy_sites(results: &AnalysisResults, config: &ResolvedConfig) -> Vec<PolicySite> {
     let root = config.root.as_path();
-    let boundary_error =
-        |file: &Path| config.resolve_rules_for_path(file).boundary_violation == Severity::Error;
     let mut sites = Vec::new();
     for finding in &results.boundary_violations {
         let violation = &finding.violation;
@@ -197,7 +200,10 @@ fn policy_sites(results: &AnalysisResults, config: &ResolvedConfig) -> Vec<Polic
                 "import of `{}` ({} -> {})",
                 violation.import_specifier, violation.from_zone, violation.to_zone
             ),
-            error: boundary_error(&violation.from_path),
+            error: config
+                .resolve_rules_for_path(&violation.from_path)
+                .boundary_violation
+                == Severity::Error,
         });
     }
     for finding in &results.boundary_call_violations {
@@ -209,7 +215,10 @@ fn policy_sites(results: &AnalysisResults, config: &ResolvedConfig) -> Vec<Polic
             col: violation.col,
             target: violation.callee.clone(),
             detail: format!("call of `{}` in zone {}", violation.callee, violation.zone),
-            error: boundary_error(&violation.path),
+            error: config
+                .resolve_rules_for_path(&violation.path)
+                .boundary_call_violation
+                == Severity::Error,
         });
     }
     for finding in &results.boundary_coverage_violations {
@@ -221,7 +230,10 @@ fn policy_sites(results: &AnalysisResults, config: &ResolvedConfig) -> Vec<Polic
             col: violation.col,
             target: String::new(),
             detail: "file outside every zone".to_owned(),
-            error: boundary_error(&violation.path),
+            error: config
+                .resolve_rules_for_path(&violation.path)
+                .boundary_coverage
+                == Severity::Error,
         });
     }
     for finding in &results.policy_violations {
@@ -335,9 +347,7 @@ fn merge(earlier: Value, later: &Value) -> Value {
 }
 
 fn is_policy_rule(name: &str) -> bool {
-    POLICY_RULES
-        .iter()
-        .any(|rule| super::rule_severity::key_names(rule).contains(&name))
+    POLICY_RULES.contains(&name)
 }
 
 /// The text of a head file inside `root`. A file outside `root`, also
