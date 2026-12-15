@@ -77,15 +77,19 @@ fn a_lifted_file_is_not_reported_as_excluded_by_a_default_ignore() {
     let config =
         create_config_with_ignore_patterns(root.to_path_buf(), &["!src/policy/coverage/**"]);
     let reported: Vec<serde_json::Value> =
-        fallow_core::discover::discover_files_config_candidates_and_diagnostics(&config, &[])
-            .diagnostics
-            .into_iter()
-            .filter(|diagnostic| diagnostic.kind.id() == "excluded-by-default-ignore")
-            .map(|diagnostic| {
-                serde_json::to_value(diagnostic.into_root_relative(&config.root))
-                    .expect("diagnostic serializes")
-            })
-            .collect();
+        fallow_core::discover::discover_files_config_candidates_and_diagnostics(
+            &config,
+            &[],
+            &fallow_core::discover::BinScripts::default(),
+        )
+        .diagnostics
+        .into_iter()
+        .filter(|diagnostic| diagnostic.kind.id() == "excluded-by-default-ignore")
+        .map(|diagnostic| {
+            serde_json::to_value(diagnostic.into_root_relative(&config.root))
+                .expect("diagnostic serializes")
+        })
+        .collect();
 
     assert_eq!(reported.len(), 1, "{reported:?}");
     assert_eq!(

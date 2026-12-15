@@ -1,7 +1,9 @@
+mod bin_scripts;
 mod default_index;
 mod dotdir_scan;
 mod entry_points;
 mod entry_report;
+mod hidden_dir_scope;
 mod infrastructure;
 mod legacy_glob;
 mod orphan_declarations;
@@ -21,6 +23,7 @@ use std::path::{Component, Path, PathBuf};
 use fallow_config::{PackageJson, ResolvedConfig};
 use rustc_hash::FxHashSet;
 
+pub use bin_scripts::BinScripts;
 pub(crate) use default_index::PackageFiles;
 pub(crate) use entry_points::entry_output_dir::is_source_index_fallback;
 pub use entry_points::{
@@ -34,6 +37,7 @@ pub(crate) use entry_points::{
 };
 pub(crate) use entry_report::{record_entry_pattern_effect, summarize_entry_points};
 pub use fallow_types::discover::{DiscoveredFile, EntryPoint, EntryPointSource, FileId};
+pub use hidden_dir_scope::{HiddenDirMatch, HiddenDirScope};
 pub(crate) use infrastructure::discover_infrastructure_entry_points;
 pub(crate) use orphan_declarations::find_orphan_module_declaration_files;
 pub(crate) use output_entry_source::{
@@ -46,9 +50,8 @@ pub use production_excludes::{PRODUCTION_EXCLUDE_PATTERNS, test_file_patterns};
 pub(crate) use source_probe::{probe_directory_index, probe_runnable_file};
 pub(crate) use walk::discover_files_with_additional_hidden_dirs;
 pub use walk::{
-    DiscoveredSources, HiddenDirMatch, HiddenDirScope, SOURCE_EXTENSIONS, discover_files,
-    discover_files_and_config_candidates, discover_files_config_candidates_and_diagnostics,
-    is_allowed_hidden_dir,
+    DiscoveredSources, SOURCE_EXTENSIONS, discover_files, discover_files_and_config_candidates,
+    discover_files_config_candidates_and_diagnostics, is_allowed_hidden_dir,
 };
 pub(crate) use web_server_apps::move_web_server_app_entries;
 

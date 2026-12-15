@@ -144,6 +144,7 @@ mod entry_point_field_tests;
 mod entry_point_script_tests;
 mod exit_code_tests;
 mod export_assignment_forward_tests;
+mod extensionless_bin_tests;
 #[cfg(feature = "network")]
 mod feedback_tests;
 mod file_lines_tests;

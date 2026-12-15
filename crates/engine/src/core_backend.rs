@@ -217,8 +217,11 @@ pub fn discover_files_and_config_candidates(
     config: &ResolvedConfig,
     additional_hidden_dir_scopes: &[HiddenDirScope],
 ) -> (Vec<DiscoveredFile>, Vec<PathBuf>) {
-    let discovered =
-        discover_files_config_candidates_and_diagnostics(config, additional_hidden_dir_scopes);
+    let discovered = discover_files_config_candidates_and_diagnostics(
+        config,
+        additional_hidden_dir_scopes,
+        &BinScripts::default(),
+    );
     (discovered.files, discovered.config_candidates)
 }
 
@@ -226,12 +229,16 @@ pub fn discover_files_and_config_candidates(
 /// one walk, re-exported so engine modules never name the core type directly.
 pub use fallow_core::discover::DiscoveredSources;
 
+/// Extensionless package `bin` scripts that source discovery admits.
+pub use fallow_core::discover::BinScripts;
+
 /// The same walk, keeping the source-discovery diagnostics it produced so a
 /// session can carry its own snapshot instead of reading the process registry
 /// a concurrent walk may already have replaced (issue #2366).
 pub fn discover_files_config_candidates_and_diagnostics(
     config: &ResolvedConfig,
     additional_hidden_dir_scopes: &[HiddenDirScope],
+    bin_scripts: &BinScripts,
 ) -> DiscoveredSources {
     let scopes = additional_hidden_dir_scopes
         .iter()
@@ -250,7 +257,11 @@ pub fn discover_files_config_candidates_and_diagnostics(
             )
         })
         .collect::<Vec<_>>();
-    fallow_core::discover::discover_files_config_candidates_and_diagnostics(config, &scopes)
+    fallow_core::discover::discover_files_config_candidates_and_diagnostics(
+        config,
+        &scopes,
+        bin_scripts,
+    )
 }
 
 /// Whether a package name is a platform built-in (Node.js, Bun, Deno and
