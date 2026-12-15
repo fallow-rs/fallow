@@ -15,6 +15,9 @@ readme = "../../README.md"
 [lib]
 doctest = false
 
+[features]
+release-signatures = ["fallow-engine/release-signatures"]
+
 [dependencies]
 fallow-config = { workspace = true }
 fallow-engine = { workspace = true, default-features = false, features = ["analysis"] }

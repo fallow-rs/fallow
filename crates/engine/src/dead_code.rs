@@ -112,7 +112,7 @@ impl FindingIdFilter {
 
     /// The requested ids that a finding in `results` carries. Reads only.
     #[must_use]
-    pub fn present(&self, results: &mut AnalysisResults) -> FxHashSet<String> {
+    pub(crate) fn present(&self, results: &mut AnalysisResults) -> FxHashSet<String> {
         fallow_types::identity::present_dead_code_finding_ids(results, &self.set)
     }
 
@@ -122,7 +122,7 @@ impl FindingIdFilter {
     /// of this run removed. `run_reasons` are the options of this run that
     /// can hide a finding without a fix. `rule-off` is added when the rule of
     /// a missing id is `off` in `config`.
-    pub fn apply(
+    pub(crate) fn apply(
         &self,
         results: &mut AnalysisResults,
         config: &ResolvedConfig,
@@ -185,7 +185,7 @@ impl FindingIdTrace {
             .extend(self.before_stage.drain().filter(|id| !after.contains(id)));
     }
 
-    /// Apply the filter and build the answer. See [`FindingIdFilter::apply`].
+    /// Apply the filter and report which requested IDs survived each stage.
     pub fn finish(
         self,
         results: &mut AnalysisResults,
@@ -707,11 +707,10 @@ fn clear_dependency_findings(results: &mut AnalysisResults) {
 }
 
 /// Scope dead-code results to findings affected by changed files.
-#[expect(
-    clippy::implicit_hasher,
-    reason = "fallow standardizes on FxHashSet across the workspace"
-)]
-pub fn filter_by_changed_files(results: &mut AnalysisResults, changed_files: &FxHashSet<PathBuf>) {
+pub(crate) fn filter_by_changed_files(
+    results: &mut AnalysisResults,
+    changed_files: &FxHashSet<PathBuf>,
+) {
     crate::changed_files::filter_results_by_changed_files(results, changed_files);
 }
 

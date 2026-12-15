@@ -287,7 +287,7 @@ impl<GroupResolver> HealthAnalysisResult<GroupResolver> {
     /// Drop presentation-only grouping resolver state while preserving the
     /// command-neutral health analysis payload.
     #[must_use]
-    pub fn without_group_resolver(self) -> HealthAnalysisResult<()> {
+    pub(crate) fn without_group_resolver(self) -> HealthAnalysisResult<()> {
         HealthAnalysisResult {
             report: self.report,
             type_aware_meta: self.type_aware_meta,

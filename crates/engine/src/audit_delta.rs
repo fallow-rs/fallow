@@ -621,7 +621,7 @@ impl AnalysisSession {
     /// # Errors
     ///
     /// Returns an error if parsing or analysis fails.
-    pub fn analyze_dead_code_sharing_parse_capturing_delta(
+    pub(crate) fn analyze_dead_code_sharing_parse_capturing_delta(
         &self,
         need_complexity: bool,
         retain_graph: bool,
@@ -661,7 +661,7 @@ impl AnalysisSession {
     /// # Errors
     ///
     /// Returns an error if parsing or analysis fails.
-    pub fn analyze_dead_code_with_shared_artifacts_capturing_delta(
+    pub(crate) fn analyze_dead_code_with_shared_artifacts_capturing_delta(
         &self,
         need_complexity: bool,
         retain_graph: bool,

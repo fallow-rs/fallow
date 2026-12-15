@@ -63,7 +63,7 @@ impl GivenSettings {
     }
 
     /// Write the given settings on a config that the steps resolved.
-    pub fn apply(&self, config: &mut ResolvedConfig) {
+    pub(crate) fn apply(&self, config: &mut ResolvedConfig) {
         if let Some(mb) = self.max_file_size_mb {
             config.max_file_size_bytes = fallow_config::resolve_max_file_size_bytes(Some(mb));
         }

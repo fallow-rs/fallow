@@ -42,7 +42,7 @@ pub fn styling_keys(report: &fallow_output::HealthReport, root: &Path) -> FxHash
 /// metric apart from a removed rule. The key holds a hash, not the selector,
 /// because a selector can contain the `:` and `|` key separators. Use
 /// [`styling_ledger_keys`] to tell repeated findings apart.
-pub fn styling_finding_key(finding: &fallow_output::StylingFinding, root: &Path) -> String {
+fn styling_finding_key(finding: &fallow_output::StylingFinding, root: &Path) -> String {
     let path = if finding.internal.group_paths.is_empty() {
         relative_key_path(Path::new(&finding.path), root)
     } else {

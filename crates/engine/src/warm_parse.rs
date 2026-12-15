@@ -145,7 +145,7 @@ impl WarmParseKey<'_> {
 /// struct for each file. [`WarmParseLimits::max_retained_bytes`] applies to
 /// this estimate.
 #[must_use]
-pub fn estimated_retained_bytes(fingerprints: &[SourceFingerprint]) -> u64 {
+pub(crate) fn estimated_retained_bytes(fingerprints: &[SourceFingerprint]) -> u64 {
     let source_bytes: u64 = fingerprints
         .iter()
         .map(|fingerprint| fingerprint.file_size)

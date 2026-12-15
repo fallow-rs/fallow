@@ -118,7 +118,7 @@ impl CloneRegion {
     /// Whether the region is `inherited-edited` and follows an accepted base
     /// clone.
     #[must_use]
-    pub fn follows_edited_accept(&self) -> bool {
+    pub(crate) fn follows_edited_accept(&self) -> bool {
         !self.edited_accepted.is_empty()
     }
 }
@@ -132,13 +132,13 @@ impl CloneRegions {
 
     /// Number of regions that fail the gate.
     #[must_use]
-    pub fn introduced_count(&self) -> usize {
+    pub(crate) fn introduced_count(&self) -> usize {
         self.regions.iter().filter(|region| region.gates).count()
     }
 
     /// Number of regions that do not fail the gate.
     #[must_use]
-    pub fn inherited_count(&self) -> usize {
+    pub(crate) fn inherited_count(&self) -> usize {
         self.regions.len() - self.introduced_count()
     }
 
@@ -153,7 +153,8 @@ impl CloneRegions {
 
     /// Region index of each head group, in output order.
     #[must_use]
-    pub fn group_regions(&self) -> &[usize] {
+    #[cfg(test)]
+    fn group_regions(&self) -> &[usize] {
         &self.group_region
     }
 
@@ -161,14 +162,14 @@ impl CloneRegions {
     /// `ignoredClones` entry accepts. Its region then fails the gate. An old
     /// group that overlaps a new group stays not introduced.
     #[must_use]
-    pub fn group_introduced(&self, index: usize) -> bool {
+    pub(crate) fn group_introduced(&self, index: usize) -> bool {
         self.group_introduced.get(index).copied().unwrap_or(false)
     }
 
     /// Whether the change wrote no line of the head group at `index`,
     /// although its key is new (issue #2164).
     #[must_use]
-    pub fn group_demoted(&self, index: usize) -> bool {
+    pub(crate) fn group_demoted(&self, index: usize) -> bool {
         self.group_demoted.get(index).copied().unwrap_or(false)
     }
 
@@ -176,14 +177,14 @@ impl CloneRegions {
     /// group at `index`, in instance order. Empty when the grade did not
     /// compare the group with the diff.
     #[must_use]
-    pub fn group_added(&self, index: usize) -> &[Option<bool>] {
+    fn group_added(&self, index: usize) -> &[Option<bool>] {
         self.group_added.get(index).map_or(&[], Vec::as_slice)
     }
 
     /// Set the `region` index and the instance `added` marks of each clone
     /// group and the `clone_regions` list of a typed duplication payload
     /// whose groups are the graded head groups, in the same order.
-    pub fn annotate_payload(&self, payload: &mut DupesReportPayload<EngineCloneMetadata>) {
+    pub(crate) fn annotate_payload(&self, payload: &mut DupesReportPayload<EngineCloneMetadata>) {
         if self.regions.is_empty() {
             return;
         }

@@ -55,7 +55,7 @@ impl<'a> ContributorId<'a> {
     /// True when both values name one person: the same address, or the
     /// same handle. ASCII case is ignored.
     #[must_use]
-    pub fn same_person(self, other: ContributorId<'_>) -> bool {
+    pub(crate) fn same_person(self, other: ContributorId<'_>) -> bool {
         self.raw.eq_ignore_ascii_case(other.raw)
             || self.handle().eq_ignore_ascii_case(other.handle())
     }

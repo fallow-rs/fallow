@@ -737,7 +737,7 @@ test("FALLOW_FORMAT docs include every GitHub-native format", () => {
 
 test("the analysis clock env var is documented where users look for it", () => {
   const clock = readFileSync("crates/engine/src/clock.rs", "utf8");
-  const name = clock.match(/pub const CLOCK_EPOCH_ENV: &str = "([^"]+)";/u);
+  const name = clock.match(/pub\(crate\) const CLOCK_EPOCH_ENV: &str = "([^"]+)";/u);
   assert.ok(name, "clock.rs must declare the reference-epoch environment variable");
 
   const docs = readFileSync("docs/environment-variables.md", "utf8");
@@ -770,17 +770,25 @@ test("the API facade boundary also covers scripts, manifests and documentation",
   assert.ok(rule, "missing no-api-facade rule");
   const paths = JSON.parse(rule.match(/^paths = (.+)$/mu)[1]);
   const deny = JSON.parse(rule.match(/^deny = (.+)$/mu)[1]);
-  const patterns = deny.flatMap((name) => ["-e", name]);
-  const matches = spawnSync("git", ["grep", "-I", "-F", "-o", ...patterns, "--", ...paths], {
+  // Match bare names as well as imports and paths. A longer identifier is a different name.
+  const names = deny.map((name) => name.replace(/(?:::|\/)$/u, ""));
+  const patterns = names.flatMap((name) => ["-e", name]);
+  const matches = spawnSync("git", ["grep", "-I", "-F", "-w", "-o", ...patterns, "--", ...paths], {
     encoding: "utf8",
   });
   assert.equal(matches.status, 0, matches.stderr);
-  // Four dated entries record the Rust imports that shipped in those releases.
-  const oldImport = deny.find((name) => name.endsWith("::"));
-  assert.deepEqual(
-    matches.stdout.trim().split(/\r?\n/u),
-    Array(4).fill(`docs/backwards-compatibility.md:${oldImport}`),
-  );
+  const [moduleName, packageName, sourceRoot] = names;
+  const allowed = [
+    // Four dated entries record the Rust imports that shipped in those releases.
+    ...Array(4).fill(`docs/backwards-compatibility.md:${moduleName}`),
+    // The oracles need all three names to run tests in historical checkouts.
+    ...[moduleName, packageName, sourceRoot].map(
+      (name) => `scripts/oracle-proof/legacy-api.mjs:${name}`,
+    ),
+    // Hash method 2 includes the original source root in the protocol pin.
+    `scripts/type-aware-protocol-contract.mjs:${sourceRoot}`,
+  ];
+  assert.deepEqual(matches.stdout.trim().split(/\r?\n/u).toSorted(), allowed.toSorted());
 });
 
 test("Miri cfg guard runs for commits and on every pull request", () => {

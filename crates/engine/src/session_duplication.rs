@@ -172,7 +172,7 @@ impl AnalysisSession {
 
     /// Run focused duplication detection for a changed-file set.
     #[must_use]
-    pub fn find_duplicates_touching_files_with_defaults(
+    pub(crate) fn find_duplicates_touching_files_with_defaults(
         &self,
         config: &DuplicatesConfig,
         changed_files: &[PathBuf],

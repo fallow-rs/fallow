@@ -81,9 +81,10 @@ For type-aware dead-code analysis, set `AnalysisOptions::semantic_refinement`
 to `Some(fallow_type_aware::refine_programmatic_dead_code)` and select type-aware
 analysis in the request. Use `fallow-type-aware` for the TypeScript client and
 `fallow-similar` for the similar-code client. Enable the `release-signatures`
-feature of `fallow-engine` to verify the provider that the npm launcher
-specifies in `FALLOW_SIMILAR_CODE_PROVIDER`. Without this feature, the
-client rejects that provider.
+feature of `fallow-similar` to verify the provider that the npm launcher
+specifies in `FALLOW_SIMILAR_CODE_PROVIDER`. This feature enables
+`fallow-engine/release-signatures`. The client rejects that provider if
+the engine has no signature verifier.
 
 ## Minimal example
 

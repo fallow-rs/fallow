@@ -599,7 +599,7 @@ pub fn try_get_renamed_files(
 /// # Errors
 ///
 /// Returns an error when git cannot resolve the ref or repository state.
-pub fn try_get_renamed_files_from_commit(
+pub(crate) fn try_get_renamed_files_from_commit(
     root: &Path,
     git_ref: &str,
 ) -> Result<Vec<RenamedFile>, ChangedFilesError> {

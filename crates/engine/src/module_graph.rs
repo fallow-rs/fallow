@@ -686,7 +686,7 @@ pub struct ExportSearchGapPaths {
 /// The names of the exports that `source` declares, parsed as the file at
 /// `path`. The names use the format of [`ChangedExport::export_name`].
 #[must_use]
-pub fn export_names_in_source(path: &Path, source: &str) -> FxHashSet<String> {
+pub(crate) fn export_names_in_source(path: &Path, source: &str) -> FxHashSet<String> {
     let module = fallow_extract::parse_source_to_module(FileId(0), path, source, 0, false);
     module
         .exports

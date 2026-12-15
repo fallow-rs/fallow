@@ -21,7 +21,7 @@ pub fn duplicates_ignore_diagnostics(
 /// One `health-ignore-unmatched` entry per `health.ignore` glob that matches
 /// none of `files` and no other project file, in config order.
 #[must_use]
-pub fn health_ignore_diagnostics(
+pub(crate) fn health_ignore_diagnostics(
     config: &ResolvedConfig,
     files: &[DiscoveredFile],
 ) -> Vec<WorkspaceDiagnostic> {

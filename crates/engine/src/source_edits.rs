@@ -158,7 +158,7 @@ pub struct MemberSpan {
 
 /// One enum declaration with the spans of its members.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct EnumSpans {
+pub(crate) struct EnumSpans {
     /// The name of the enum.
     pub name: String,
     /// The byte offset after the `{` of the body.
@@ -640,7 +640,7 @@ impl SourceEditIndex {
 
     /// Each export statement of the file, in source order.
     #[must_use]
-    pub fn statements(&self) -> &[ExportStatement] {
+    pub(crate) fn statements(&self) -> &[ExportStatement] {
         &self.statements
     }
 

@@ -374,7 +374,7 @@ allow = [
 
 [[workspace.metadata.fallow.boundaries.sources]]
 rule = "no-api-facade"
-paths = ["crates", "scripts", ".github", "docs", "npm", "editors"]
+paths = ["crates", "scripts", ".github", "docs", "npm", "editors", "tools", ".agents"]
 match = "text"
 deny = ["fallow_api::", "fallow-api", "crates/api/"]
 message = "{path} names the deleted fallow-api crate. Use fallow_engine::programmatic"
@@ -782,12 +782,12 @@ production = [
     "fallow-multicall:fallow-multicall",
 ]
 uniform-fields = true
-# Only these libraries are a Rust API for other repositories. cargo-fallow
-# reads fallow-report-protocol, and the coverage sidecar reads fallow-license
-# and fallow-v8-coverage. The other published crates exist because a published
-# crate depends on them, so each rule applies to them.
+# fallow-engine replaces fallow-api as the published Rust API for external
+# callers through fallow_engine::programmatic. Keep the engine in the visibility
+# check so that its internal helpers do not get a crate-wide exemption.
+# cargo-fallow reads fallow-report-protocol. The coverage sidecar reads
+# fallow-license and fallow-v8-coverage.
 public-crates = [
-    "fallow-engine",
     "fallow-types",
     "fallow-output",
     "fallow-config",

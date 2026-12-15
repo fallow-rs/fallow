@@ -13,7 +13,7 @@ use ml_dsa::{EncodedSignature, EncodedVerifyingKey, MlDsa65};
 /// Ed25519 public key of the release signatures. It must equal
 /// `EMBEDDED_PUBLIC_KEY` in `npm/fallow/scripts/verify-binary.js`;
 /// `scripts/signing-key-parity.mjs` checks this.
-pub const RELEASE_BINARY_SIGNING_KEY: [u8; 32] = [
+const RELEASE_BINARY_SIGNING_KEY: [u8; 32] = [
     131, 78, 111, 215, 115, 51, 230, 238, 223, 119, 147, 71, 199, 16, 172, 180, 3, 210, 216, 35,
     77, 85, 159, 94, 215, 200, 126, 85, 42, 222, 11, 209,
 ];
@@ -28,7 +28,7 @@ pub const SIGNATURE_BYTES: usize = 64;
 /// Returns a message when the key is invalid, the signature has the wrong
 /// length, or the signature does not match `data`.
 #[cfg(any(feature = "release-signatures", test))]
-pub fn verify_detached(data: &[u8], signature: &[u8], key: &[u8; 32]) -> Result<(), String> {
+fn verify_detached(data: &[u8], signature: &[u8], key: &[u8; 32]) -> Result<(), String> {
     let signature: [u8; SIGNATURE_BYTES] = signature.try_into().map_err(|_| {
         format!(
             "the signature has {} bytes, expected {SIGNATURE_BYTES}",
@@ -118,7 +118,7 @@ const MLDSA65_PUBLIC_KEY_HEX: &str = concat!(
 );
 
 /// ML-DSA-65 public key of the release signatures.
-pub const RELEASE_MLDSA65_SIGNING_KEY: [u8; MLDSA65_PUBLIC_KEY_BYTES] =
+const RELEASE_MLDSA65_SIGNING_KEY: [u8; MLDSA65_PUBLIC_KEY_BYTES] =
     decode_hex(MLDSA65_PUBLIC_KEY_HEX);
 
 /// The two public keys that check a release artifact.
@@ -177,7 +177,7 @@ const fn decode_hex<const N: usize>(hex: &str) -> [u8; N] {
 /// Returns a message when the signature has the wrong length, is not a valid
 /// encoding, or does not match `data`.
 #[cfg(any(feature = "release-signatures", test))]
-pub fn verify_mldsa65_detached(
+fn verify_mldsa65_detached(
     data: &[u8],
     signature: &[u8],
     key: &[u8; MLDSA65_PUBLIC_KEY_BYTES],
@@ -203,13 +203,13 @@ const NO_VERIFIER: &str = "This build cannot verify release signatures. Rebuild 
 
 /// Reject every artifact when the build has no Ed25519 verifier.
 #[cfg(not(any(feature = "release-signatures", test)))]
-pub fn verify_detached(_: &[u8], _: &[u8], _: &[u8; 32]) -> Result<(), String> {
+fn verify_detached(_: &[u8], _: &[u8], _: &[u8; 32]) -> Result<(), String> {
     Err(NO_VERIFIER.to_owned())
 }
 
 /// Reject every artifact when the build has no ML-DSA verifier.
 #[cfg(not(any(feature = "release-signatures", test)))]
-pub fn verify_mldsa65_detached(
+fn verify_mldsa65_detached(
     _: &[u8],
     _: &[u8],
     _: &[u8; MLDSA65_PUBLIC_KEY_BYTES],

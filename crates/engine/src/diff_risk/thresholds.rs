@@ -24,7 +24,8 @@ fn record(values: &mut Thresholds, scope: &[Scope], key: &str, value: f64, offse
 
 /// Thresholds in a coverage or quality config that the change made less strict.
 #[must_use]
-pub fn weakened_threshold_hits(base: &str, head: &str) -> Vec<LineHit> {
+#[cfg(test)]
+pub(super) fn weakened_threshold_hits(base: &str, head: &str) -> Vec<LineHit> {
     hits_for_config("", base, head)
 }
 

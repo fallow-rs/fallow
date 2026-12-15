@@ -30,7 +30,7 @@ const SCAN_CACHE_DIR: &str = "test-side-scan";
 
 /// One test-side file that references an export.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TestSideImporter {
+pub(crate) struct TestSideImporter {
     /// Absolute path of the referencing file.
     pub path: PathBuf,
     /// True when the file uses the export as a value, false for a type-only
@@ -49,7 +49,7 @@ impl TestSideImports {
     /// test-side file references the export, or when the scan was not asked
     /// about it.
     #[must_use]
-    pub fn importers(&self, path: &Path, export_name: &str) -> &[TestSideImporter] {
+    pub(crate) fn importers(&self, path: &Path, export_name: &str) -> &[TestSideImporter] {
         self.importers
             .get(&(path.to_path_buf(), export_name.to_string()))
             .map_or(&[], Vec::as_slice)

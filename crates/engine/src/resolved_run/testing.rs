@@ -117,7 +117,8 @@ impl ResolvedRunBuilder {
 
     /// The thread count of the run.
     #[must_use]
-    pub const fn threads(mut self, threads: usize) -> Self {
+    #[cfg(test)]
+    const fn threads(mut self, threads: usize) -> Self {
         self.threads = threads;
         self
     }

@@ -41,7 +41,7 @@ const methodOf = (pin) => pin.hash_method ?? 1;
 
 // Hash method 2 includes the original source paths. Keep them stable when
 // the client moves so the wire version changes only with the protocol.
-const originalRoot = posix.join("crates", "api");
+const originalRoot = "crates/api";
 const originalPath = (path) => path.replace("crates/type-aware", originalRoot);
 
 /**

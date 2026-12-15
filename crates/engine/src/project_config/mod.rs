@@ -85,7 +85,7 @@ impl ProductionModes {
     /// Whether duplication can reuse the dead-code files: both run in the same
     /// mode.
     #[must_use]
-    pub const fn dead_code_matches_dupes(self) -> bool {
+    pub(crate) const fn dead_code_matches_dupes(self) -> bool {
         self.dead_code == self.dupes
     }
 

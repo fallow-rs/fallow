@@ -22,9 +22,10 @@ mod view;
 
 pub use adjustments::SessionAdjustments;
 pub use audit_base::{AuditBaseDecision, decide_audit_base};
+pub(crate) use resolve::resolve_policy_run;
 pub use resolve::{
     BaseConfig, BaseSide, EmptyCause, InputField, InputProblem, PolicySource, ResolveError,
-    resolve_base_run, resolve_base_run_with_head_decisions, resolve_policy_run, resolve_run,
+    resolve_base_run, resolve_base_run_with_head_decisions, resolve_run,
 };
 pub use type_aware::{TypeAwareConfigInput, TypeAwareSettings, decide_type_aware};
 
@@ -169,7 +170,8 @@ fn skip_key(selection: AnalysisSelection) -> Option<ConfigKey> {
 
 impl ResolvedRun {
     /// The surface that started the run.
-    pub const fn surface(&self) -> Surface {
+    #[cfg(test)]
+    pub(crate) const fn surface(&self) -> Surface {
         self.surface
     }
 
@@ -272,7 +274,8 @@ impl ResolvedRun {
     }
 
     /// The set variables that the run ignores on its surface and command.
-    pub fn env_ignored(&self) -> &[EnvVar] {
+    #[cfg(test)]
+    pub(crate) fn env_ignored(&self) -> &[EnvVar] {
         &self.env_ignored
     }
 

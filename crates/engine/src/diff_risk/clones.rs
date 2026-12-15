@@ -56,7 +56,7 @@ pub struct DivergedClone {
 }
 
 /// Text access for the detector. `base` takes a base path, `head` a head path.
-pub struct CloneTexts<'a> {
+pub(crate) struct CloneTexts<'a> {
     /// Base text of a file, `None` when it cannot be read.
     pub base: &'a mut dyn FnMut(&str) -> Option<String>,
     /// Head text of a file, `None` when the file is gone or unreadable.
@@ -70,11 +70,7 @@ pub struct CloneTexts<'a> {
 /// path to its head path. `head_groups` holds the instances of every head
 /// clone group, at head paths.
 #[must_use]
-#[expect(
-    clippy::implicit_hasher,
-    reason = "fallow standardizes on FxHashSet across the workspace"
-)]
-pub fn diverged_clone_siblings(
+pub(crate) fn diverged_clone_siblings(
     base_groups: &[BaseCloneGroup],
     head_groups: &[Vec<CloneSpan>],
     changed: &FxHashSet<String>,

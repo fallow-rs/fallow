@@ -180,7 +180,7 @@ impl PolicySite {
 
 /// The policy sites of the dead-code results of a pass with `config`.
 #[must_use]
-pub fn policy_sites(results: &AnalysisResults, config: &ResolvedConfig) -> Vec<PolicySite> {
+fn policy_sites(results: &AnalysisResults, config: &ResolvedConfig) -> Vec<PolicySite> {
     let root = config.root.as_path();
     let boundary_error =
         |file: &Path| config.resolve_rules_for_path(file).boundary_violation == Severity::Error;
@@ -656,7 +656,10 @@ fn normalize(path: &Path) -> PathBuf {
 
 /// The records of a plan: each changed key evaluated with `evaluator`.
 /// Without an evaluator, each record is `unknown`.
-pub fn evaluate(plan: &PolicyPlan, evaluator: Option<&dyn PolicyEvaluator>) -> Vec<PolicyChange> {
+pub(crate) fn evaluate(
+    plan: &PolicyPlan,
+    evaluator: Option<&dyn PolicyEvaluator>,
+) -> Vec<PolicyChange> {
     let needs_evaluation = plan.changes.iter().any(|change| !change.added);
     let outcome = if !needs_evaluation {
         Ok((Vec::new(), Vec::new()))

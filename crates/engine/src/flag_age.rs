@@ -54,7 +54,7 @@ pub struct PickaxeProgress {
 
 /// Inputs of one flag-age measurement.
 #[derive(Clone, Copy)]
-pub struct FlagAgeRequest<'a> {
+pub(crate) struct FlagAgeRequest<'a> {
     /// Project root. Git runs here, and site paths are relative to it.
     pub root: &'a Path,
     /// How to measure the age.

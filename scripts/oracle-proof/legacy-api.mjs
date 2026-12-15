@@ -1,11 +1,6 @@
-// These oracles run against historical checkouts. Derive their Cargo and
-// Rust names from the directory in those revisions.
-import { join } from "node:path";
-
-const directory = "api";
-const packageName = `fallow-${directory}`;
+// The oracles use the paths and names from the revisions they test.
 export const legacyApi = {
-  src: join("crates", directory, "src"),
-  package: packageName,
-  module: packageName.replaceAll("-", "_"),
+  src: "crates/api/src",
+  package: "fallow-api",
+  module: "fallow_api",
 };
