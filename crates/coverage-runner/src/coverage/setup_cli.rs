@@ -6,6 +6,10 @@ use crate::coverage::{CloudSetupArgs, CoverageSubcommand, SetupArgs};
 
 /// Flags of `fallow coverage setup`.
 #[derive(Args, Debug, Clone, Default)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "clap needs one field per command line flag"
+)]
 pub struct CoverageSetupCli {
     /// Accept all prompts automatically.
     #[arg(short = 'y', long, help_heading = "Run")]
@@ -78,12 +82,12 @@ impl CoverageSetupCli {
     /// The local setup flow, or the Fallow Cloud plan with `--cloud`.
     pub fn to_subcommand(&self, explain: bool) -> CoverageSubcommand {
         if !self.cloud {
-            return CoverageSubcommand::Setup(SetupArgs {
-                yes: self.yes,
-                non_interactive: self.non_interactive || self.json,
-                json: self.json,
-                explain,
-            });
+            return CoverageSubcommand::Setup(fallow_types::flag_set!(SetupArgs {
+                YES: self.yes,
+                NON_INTERACTIVE: self.non_interactive || self.json,
+                JSON: self.json,
+                EXPLAIN: explain,
+            }));
         }
         CoverageSubcommand::SetupCloud(CloudSetupArgs {
             json: self.json,

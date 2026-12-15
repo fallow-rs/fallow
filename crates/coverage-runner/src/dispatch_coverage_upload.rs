@@ -1,4 +1,5 @@
 use crate::cli_args::CoverageCli;
+use crate::coverage::UploadInventoryArgsFlags;
 
 use crate::coverage;
 
@@ -25,13 +26,15 @@ pub fn map_coverage_upload_inventory(
         project_id: project_id.clone(),
         git_sha: git_sha.clone(),
         vercel_deployment_id: vercel_deployment_id.clone(),
-        allow_dirty: *allow_dirty,
+        flags: fallow_types::flag_set!(UploadInventoryArgsFlags {
+            ALLOW_DIRTY: *allow_dirty,
+            DRY_RUN: *dry_run,
+            WITH_CALLERS: *with_callers,
+            IGNORE_UPLOAD_ERRORS: *ignore_upload_errors,
+        }),
         include_paths: include_paths.clone(),
         exclude_paths: exclude_paths.clone(),
         path_prefix: path_prefix.clone(),
-        dry_run: *dry_run,
-        with_callers: *with_callers,
-        ignore_upload_errors: *ignore_upload_errors,
     })
 }
 

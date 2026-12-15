@@ -1,5 +1,7 @@
 //! The resolved runs of `fallow coverage analyze`.
 
+use crate::coverage::RunContextFlags;
+use crate::coverage::analyze::AnalyzeArgsFlags;
 use fallow_engine::health::HealthExecutionFlags;
 use fallow_engine::programmatic::{SessionDeadCode, run_dead_code};
 use std::process::ExitCode;
@@ -39,7 +41,12 @@ pub(super) fn static_run(
 /// The run of the command line, with the side effects of the config load.
 pub(super) fn command_run(ctx: &RunContext<'_>, production: bool) -> Result<ResolvedRun, ExitCode> {
     let run = static_run(ctx, production.then_some(true))?;
-    crate::callbacks::resolved(&run, ctx.config_path.as_deref(), ctx.output, ctx.quiet);
+    crate::callbacks::resolved(
+        &run,
+        ctx.config_path.as_deref(),
+        ctx.output,
+        ctx.flags.contains(RunContextFlags::QUIET),
+    );
     Ok(run)
 }
 
@@ -62,7 +69,7 @@ pub(super) fn local_health(
     ctx: &RunContext<'_>,
     runtime_coverage: fallow_engine::health::RuntimeCoverageOptions,
 ) -> Result<crate::health::HealthResult, ExitCode> {
-    let run = command_run(ctx, args.production)?;
+    let run = command_run(ctx, args.flags.contains(AnalyzeArgsFlags::PRODUCTION))?;
     let (options, dead_code) = local_health_inputs(args, ctx, runtime_coverage, &run)?;
     crate::health::execute_health_in(&options, dead_code)
 }
@@ -95,21 +102,19 @@ fn local_health_options<'a>(
         root: ctx.root,
         config_path: ctx.config_path,
         output: ctx.output,
-        flags: HealthExecutionFlags::empty()
-            .with_value(HealthExecutionFlags::NO_CACHE, ctx.no_cache)
-            .with_value(HealthExecutionFlags::QUIET, ctx.quiet)
-            .with_value(HealthExecutionFlags::PRODUCTION, args.production)
-            .with_value(
-                HealthExecutionFlags::ALLOW_REMOTE_EXTENDS,
-                ctx.allow_remote_extends,
-            )
-            .with(HealthExecutionFlags::USE_SHARED_DIFF_INDEX)
-            .with_value(HealthExecutionFlags::EXPLAIN, ctx.explain),
+        flags: fallow_types::flag_set!(HealthExecutionFlags {
+            NO_CACHE: ctx.flags.contains(RunContextFlags::NO_CACHE),
+            QUIET: ctx.flags.contains(RunContextFlags::QUIET),
+            PRODUCTION: args.flags.contains(AnalyzeArgsFlags::PRODUCTION),
+            ALLOW_REMOTE_EXTENDS: ctx.flags.contains(RunContextFlags::ALLOW_REMOTE_EXTENDS),
+            USE_SHARED_DIFF_INDEX: true,
+            EXPLAIN: ctx.flags.contains(RunContextFlags::EXPLAIN),
+        }),
         threads: ctx.threads,
         thresholds: fallow_engine::health::HealthThresholdOverrides::default(),
         top: args.top,
         sort: fallow_engine::health::HealthSort::Cyclomatic,
-        production_override: Some(args.production),
+        production_override: Some(args.flags.contains(AnalyzeArgsFlags::PRODUCTION)),
         changed_since: None,
         changed_files: None,
         diff_index: None,

@@ -32,10 +32,7 @@ use tempfile::tempdir;
 #[test]
 fn setup_continues_without_license_for_single_local_capture() {
     let dir = tempdir().expect("tempdir should be created");
-    let args = SetupArgs {
-        non_interactive: true,
-        ..SetupArgs::default()
-    };
+    let args = SetupArgs::NON_INTERACTIVE;
     let status = Ok(LicenseStatus::Missing);
 
     assert!(
@@ -577,10 +574,7 @@ fn run_setup_json_does_not_write_state_lock_or_recipe() {
     let dir = tempdir().expect("tempdir should be created");
 
     let exit = run_setup(
-        SetupArgs {
-            json: true,
-            ..SetupArgs::default()
-        },
+        SetupArgs::JSON,
         dir.path(),
         crate::json_style::JsonStyle::Compact,
         &isolated_sidecar_search(dir.path()),
@@ -762,10 +756,7 @@ fn run_setup_resumes_valid_recipe_state_without_rewriting() {
     std::fs::set_permissions(&docs_dir, readonly).expect("docs should become read-only");
 
     let exit = run_setup(
-        SetupArgs {
-            non_interactive: true,
-            ..SetupArgs::default()
-        },
+        SetupArgs::NON_INTERACTIVE,
         root,
         crate::json_style::JsonStyle::Compact,
         &isolated_sidecar_search(root),

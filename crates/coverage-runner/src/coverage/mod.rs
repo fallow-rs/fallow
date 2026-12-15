@@ -35,11 +35,11 @@ use crate::health::coverage as runtime_coverage;
 use crate::license;
 use setup_recipe::{RecipeOutcome, final_recipe_line, run_setup_recipe_step};
 
-pub use analyze::AnalyzeArgs;
 pub use analyze::benchmark_local_json;
+pub use analyze::{AnalyzeArgs, AnalyzeArgsFlags};
 pub use cloud_reads::{DeploymentChangesArgs, ReviewPacketArgs};
 pub use setup_cloud::CloudSetupArgs;
-pub use upload_inventory::UploadInventoryArgs;
+pub use upload_inventory::{UploadInventoryArgs, UploadInventoryArgsFlags};
 pub use upload_source_maps::UploadSourceMapsArgs;
 pub use upload_static_findings::UploadStaticFindingsArgs;
 
@@ -92,17 +92,26 @@ pub enum CoverageSubcommand {
     DeploymentChanges(DeploymentChangesArgs),
 }
 
+fallow_types::flag_set! {
+    /// Flags for [`RunContext`].
+    pub struct RunContextFlags {
+        QUIET,
+        NO_CACHE,
+        EXPLAIN,
+        ALLOW_REMOTE_EXTENDS,
+    }
+}
+
 /// Context shared by `fallow coverage` subcommands.
 pub struct RunContext<'a> {
     pub root: &'a Path,
     pub config_path: &'a Option<PathBuf>,
     pub output: OutputFormat,
     pub json_style: crate::json_style::JsonStyle,
-    pub quiet: bool,
-    pub no_cache: bool,
+    pub flags: RunContextFlags,
+
     pub threads: usize,
-    pub explain: bool,
-    pub allow_remote_extends: bool,
+
     /// The run inputs of the command line. `None` in a benchmark hook and a
     /// unit test, which resolve the inputs of
     /// [`crate::cli_production::benchmark_inputs`].
@@ -112,17 +121,18 @@ pub struct RunContext<'a> {
 #[path = "run_context.rs"]
 mod run_context;
 
-/// Arguments for `fallow coverage setup`.
-#[derive(Debug, Clone, Copy, Default)]
-pub struct SetupArgs {
-    /// Accept all prompts automatically.
-    pub yes: bool,
-    /// Print instructions instead of prompting.
-    pub non_interactive: bool,
-    /// Emit deterministic JSON instructions without prompts, writes, installs, or network calls.
-    pub json: bool,
-    /// Include field definitions and warning semantics in JSON output.
-    pub explain: bool,
+fallow_types::flag_set! {
+    /// Arguments for `fallow coverage setup`.
+    pub struct SetupArgs {
+        /// Accept all prompts automatically.
+        YES,
+        /// Print instructions instead of prompting.
+        NON_INTERACTIVE,
+        /// Emit deterministic JSON instructions without prompts, writes, installs, or network calls.
+        JSON,
+        /// Include field definitions and warning semantics in JSON output.
+        EXPLAIN,
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -611,8 +621,8 @@ fn run_setup(
     json_style: crate::json_style::JsonStyle,
     search: &runtime_coverage::SidecarSearch,
 ) -> ExitCode {
-    if args.json {
-        return run_setup_json(root, args.explain, json_style);
+    if args.contains(SetupArgs::JSON) {
+        return run_setup_json(root, args.contains(SetupArgs::EXPLAIN), json_style);
     }
 
     let _lock = match CoverageSetupLock::try_acquire(root) {
@@ -1351,11 +1361,11 @@ fn confirm_with_default(
     default: bool,
 ) -> Result<bool, String> {
     let prompt = prompt.as_ref();
-    if args.non_interactive {
+    if args.contains(SetupArgs::NON_INTERACTIVE) {
         println!("{prompt}skipped (--non-interactive)");
         return Ok(false);
     }
-    if args.yes {
+    if args.contains(SetupArgs::YES) {
         println!("{prompt}Y");
         return Ok(true);
     }
@@ -1392,11 +1402,11 @@ fn read_confirmation(input: &mut impl io::BufRead, default: bool) -> Result<bool
 }
 
 fn prompt_email(args: SetupArgs) -> Result<Option<String>, String> {
-    if args.non_interactive {
+    if args.contains(SetupArgs::NON_INTERACTIVE) {
         println!("  -> Run: fallow license activate --trial --email you@company.com");
         return Ok(None);
     }
-    if args.yes {
+    if args.contains(SetupArgs::YES) {
         let Some(email) = default_trial_email() else {
             println!(
                 "  -> Unable to infer an email address for --yes. Run: fallow license activate --trial --email <addr>"
