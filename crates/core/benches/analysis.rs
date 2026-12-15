@@ -1556,13 +1556,11 @@ fn cache_round_trip(c: &mut Criterion) {
                 let cached = module_to_cached(
                     module,
                     SourceFingerprint::new(0, 0),
-                    fallow_core::extract::ParseNeeds {
-                        complexity: false,
-                        call_facts: false,
-                        flags: true,
-                        component_contracts: true,
-                        security: true,
-                    },
+                    fallow_types::flag_set!(fallow_extract::ParseNeeds {
+                        FLAGS: true,
+                        COMPONENT_CONTRACTS: true,
+                        SECURITY: true,
+                    }),
                 );
                 std::hint::black_box(cached_to_module(&cached, FileId(0)))
             },

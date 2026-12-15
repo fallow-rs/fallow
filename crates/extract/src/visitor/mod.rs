@@ -234,6 +234,17 @@ struct LoopUpdateObservations {
     exhausted: bool,
 }
 
+fallow_types::flag_set! {
+    /// Flags for [`DirectBindingValue`].
+    struct DirectBindingValueFlags {
+        FACTORY_CONSTRUCTED,
+        ITERATION_IS_MAP,
+        NUMERIC_CONTRACT,
+        PROJECTION_CONTRACT,
+        UNKNOWN_PROPERTIES,
+    }
+}
+
 #[derive(Debug, Clone, Default)]
 struct DirectBindingValue {
     constructor_owner: Option<Span>,
@@ -242,19 +253,15 @@ struct DirectBindingValue {
     factory_property: Option<FactoryPropertyProof>,
     factory_callee: Option<(String, Span)>,
     callback_result: Option<CallbackResultProof>,
-    factory_constructed: bool,
+    flags: DirectBindingValueFlags,
     producer: Option<BindingProducer>,
     pending: Option<PendingBindingValue>,
     initial_projections: FxHashMap<String, usize>,
     requirements: BindingRequirements,
     iteration_proof: Option<BindingClassProof>,
-    iteration_is_map: bool,
     array_element: Option<usize>,
-    numeric_contract: bool,
-    projection_contract: bool,
     projection_path: String,
     properties: FxHashMap<String, usize>,
-    unknown_properties: bool,
 }
 
 impl DirectBindingValue {
@@ -267,7 +274,7 @@ impl DirectBindingValue {
 
     fn unknown() -> Self {
         Self {
-            unknown_properties: true,
+            flags: DirectBindingValueFlags::UNKNOWN_PROPERTIES,
             ..Self::default()
         }
     }
@@ -654,6 +661,81 @@ pub(crate) struct InlineTemplateFinding {
     pub(crate) decorator_start: u32,
 }
 
+fallow_types::flag_set! {
+    /// Flags for [`ModuleInfoExtractor`].
+    pub(crate) struct VisitorFlags {
+        HAS_CJS_EXPORTS,
+        CJS_SINGLE_STATIC_OBJECT_MAP,
+        HAS_CJS_ES_MODULE_MARKER,
+        HAS_ANGULAR_COMPONENT_TEMPLATE_URL,
+        /// Whether the walked program has top-level import or export syntax.
+        /// TypeScript reads `declare module 'pkg'` as an augmentation only in a
+        /// module file. Transient visitor state; never persisted.
+        IS_MODULE_FILE,
+        CAPTURE_SUBCLASS_PROVENANCE,
+        CAPTURE_FACTORY_PROPERTIES,
+        /// Whether the walk is in a `static` class method, where `this` is the
+        /// class constructor and not an instance.
+        IN_STATIC_METHOD,
+        /// True when the program top level is a component body, not module level.
+        /// A framework compiles a Vue `<script setup>` block, a Svelte instance
+        /// script and an Astro frontmatter into a setup or render function, so a
+        /// top-level `await import()` there runs per instance, on demand.
+        TOP_LEVEL_IS_COMPONENT_BODY,
+        /// True for a Vue or Svelte script block. An SFC script is never Angular, so
+        /// a `@Component` decorator there (Vue class components) is not analyzed.
+        SFC_SCRIPT,
+        /// True for a script block of a component file with more than one
+        /// script block.
+        SFC_SHARES_IMPORTS,
+        /// True while walking the immediate quasi of a tagged template. Tagged
+        /// templates receive raw values, so interpolation should not credit
+        /// `toString` coercion for the quasi itself.
+        IN_TAGGED_TEMPLATE_QUASI,
+        /// The module binds `html` to its own value, so `` html`...` `` is plain
+        /// text and not page markup.
+        HTML_TAG_IS_PROJECT_VALUE,
+        /// `true` when a `provide`/`setContext` keyed by an unknowable key (a
+        /// non-identifier, a spread, or a transient nested-scope local) was seen.
+        /// Forces the `unprovided-inject` detector to abstain project-wide.
+        HAS_DYNAMIC_PROVIDE,
+        /// Global-scope declaration flag, set in `visit_program`.
+        HAS_GLOBAL_DECLARATIONS,
+        /// Whether the program has a JSX element or fragment. The automatic JSX
+        /// runtime adds its import only to such a file.
+        HAS_JSX,
+        /// Whether a bundler or test config may select the JSX runtime for this
+        /// file: it has JSX and no pragma that selects the runtime or its source.
+        JSX_RUNTIME_FROM_CONFIG,
+        /// `true` when a `load` export was seen whose body could not be harvested
+        /// safely (spread/non-literal/multi-return/computed-key/wrapped). Forces the
+        /// `unused-load-data-key` detector to abstain on the whole file.
+        HAS_UNHARVESTABLE_LOAD,
+        /// `true` when this file passes the whole `data` binding opaquely
+        /// (`const X = data`, `fn(data)` / `fn(...data)`). Name-gated on `data`.
+        /// Consumed only by the `unused-load-data-key` detector (FP-1).
+        HAS_LOAD_DATA_WHOLE_USE,
+        /// `true` when the parse is JSX-capable (`.jsx`/`.tsx`, or a `.js`/`.ts`
+        /// file re-parsed through the JSX retry). Gates the React/JSX structural
+        /// walk so it is a no-op on non-JSX files (perf: `audit` hot path on
+        /// non-React repos must not regress). Set by `parse.rs` after construction.
+        JSX_CAPABLE,
+        /// `true` when the run reads no security facts. The walk then captures
+        /// no sink sites, taint bindings, sanitizer arguments or control sites.
+        /// Set by `parse.rs` after construction.
+        SKIP_SECURITY,
+        /// `true` when a dynamic component render was seen
+        /// (`*.createComponent(<ident>)`). Copied onto
+        /// `ModuleInfo.has_dynamic_component_render` (the Angular
+        /// `unrendered-component` project-wide abstain).
+        HAS_DYNAMIC_COMPONENT_RENDER,
+        /// `true` when a `dispatch(<nonLiteral>)` call was seen, or a `dispatch`
+        /// binding was used as a whole value (passed / returned). Forces the
+        /// `unused-svelte-event` detector to abstain on the whole component.
+        HAS_DYNAMIC_DISPATCH,
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct ModuleInfoExtractor {
     pub(crate) exports: Vec<ExportInfo>,
@@ -683,14 +765,11 @@ pub(crate) struct ModuleInfoExtractor {
     pending_computed_enum_key_uses: Vec<PendingComputedEnumKeyUse>,
     pending_vitest_mock_operations: Vec<PendingVitestMockOperation>,
     pub(crate) whole_object_uses: Vec<String>,
-    has_cjs_exports: bool,
+    pub(crate) flags: VisitorFlags,
     cjs_assignment_count: u32,
-    cjs_single_static_object_map: bool,
-    has_cjs_es_module_marker: bool,
     /// The spans of `exports` and `module` references that resolve to a
     /// local binding, not to the CommonJS objects.
     pub(crate) cjs_shadowed_root_spans: FxHashSet<Span>,
-    has_angular_component_template_url: bool,
     handled_require_spans: FxHashSet<Span>,
     handled_import_spans: FxHashSet<Span>,
     /// `import()` spans whose value an expression statement discards.
@@ -876,10 +955,6 @@ pub(crate) struct ModuleInfoExtractor {
     /// file-level export recording is suppressed while non-zero (issue #2349).
     /// Transient visitor state; never persisted.
     ambient_module_depth: u32,
-    /// Whether the walked program has top-level import or export syntax.
-    /// TypeScript reads `declare module 'pkg'` as an augmentation only in a
-    /// module file. Transient visitor state; never persisted.
-    is_module_file: bool,
     /// Depth of namespace bodies declared without the `export` keyword
     /// (`namespace Foo {}`, `declare namespace Foo {}`, legacy `module Foo {}`,
     /// dotted `namespace A.B.C {}`, and namespaces nested in those or in
@@ -924,8 +999,6 @@ pub(crate) struct ModuleInfoExtractor {
     local_class_exports: FxHashMap<String, LocalClassExportInfo>,
     subclass_declarations: FxHashMap<String, SubclassDeclaration>,
     direct_binding_values: Vec<DirectBindingValue>,
-    capture_subclass_provenance: bool,
-    capture_factory_properties: bool,
     factory_property_observations: FxHashMap<Span, (Span, String, Option<FactoryPropertyProof>)>,
     factory_property_result_observations: FxHashMap<Span, (String, Span)>,
     factory_completed_value_results: FxHashSet<Span>,
@@ -936,9 +1009,6 @@ pub(crate) struct ModuleInfoExtractor {
         FxHashMap<Span, FxHashMap<String, fallow_types::extract::FactoryPropertySource>>,
     factory_property_classes: FxHashMap<Span, FxHashMap<String, BindingClassProof>>,
     independent_this_depth: usize,
-    /// Whether the walk is in a `static` class method, where `this` is the
-    /// class constructor and not an instance.
-    in_static_method: bool,
     class_method_function_span: Option<Span>,
     independent_this: independent_this::IndependentThisState,
     this_result_locals: FxHashMap<String, Vec<visit_impl::visit_signature::ThisResultLocal>>,
@@ -961,24 +1031,6 @@ pub(crate) struct ModuleInfoExtractor {
     playwright_fixture_types: FxHashMap<String, Vec<(String, String)>>,
     block_depth: u32,
     function_depth: u32,
-    /// True when the program top level is a component body, not module level.
-    /// A framework compiles a Vue `<script setup>` block, a Svelte instance
-    /// script and an Astro frontmatter into a setup or render function, so a
-    /// top-level `await import()` there runs per instance, on demand.
-    top_level_is_component_body: bool,
-    /// True for a Vue or Svelte script block. An SFC script is never Angular, so
-    /// a `@Component` decorator there (Vue class components) is not analyzed.
-    pub(crate) sfc_script: bool,
-    /// True for a script block of a component file with more than one
-    /// script block.
-    pub(crate) sfc_shares_imports: bool,
-    /// True while walking the immediate quasi of a tagged template. Tagged
-    /// templates receive raw values, so interpolation should not credit
-    /// `toString` coercion for the quasi itself.
-    in_tagged_template_quasi: bool,
-    /// The module binds `html` to its own value, so `` html`...` `` is plain
-    /// text and not page markup.
-    html_tag_is_project_value: bool,
     /// The normalized URL and the tag kind of each asset reference in the
     /// `` html`...` `` templates of the module.
     html_template_assets: Vec<(String, crate::html::AssetRefKind)>,
@@ -1222,20 +1274,8 @@ pub(crate) struct ModuleInfoExtractor {
     /// Vue `provide`/`inject` and Svelte `setContext`/`getContext` call sites
     /// keyed by a stable identifier symbol. Consumed by the `unprovided-inject` detector.
     di_key_sites: Vec<DiKeySite>,
-    /// `true` when a `provide`/`setContext` keyed by an unknowable key (a
-    /// non-identifier, a spread, or a transient nested-scope local) was seen.
-    /// Forces the `unprovided-inject` detector to abstain project-wide.
-    has_dynamic_provide: bool,
-    /// Global-scope declaration flag, set in `visit_program`.
-    has_global_declarations: bool,
     /// `/// <reference path>` values, set in `visit_program`.
     triple_slash_reference_paths: Vec<String>,
-    /// Whether the program has a JSX element or fragment. The automatic JSX
-    /// runtime adds its import only to such a file.
-    has_jsx: bool,
-    /// Whether a bundler or test config may select the JSX runtime for this
-    /// file: it has JSX and no pragma that selects the runtime or its source.
-    jsx_runtime_from_config: bool,
     /// Module-scope `const NAME = "literal"` names: a DI key bound to a string
     /// literal has STRING identity (a provider supplying the literal, often
     /// inside a package, matches it), so its `di_key_sites` are dropped at
@@ -1315,27 +1355,10 @@ pub(crate) struct ModuleInfoExtractor {
     /// `parse.rs` before the AST walk because SvelteKit and conventional route
     /// modules use different export names but share the same cached field.
     route_load_harvest_mode: RouteLoadHarvestMode,
-    /// `true` when a `load` export was seen whose body could not be harvested
-    /// safely (spread/non-literal/multi-return/computed-key/wrapped). Forces the
-    /// `unused-load-data-key` detector to abstain on the whole file.
-    has_unharvestable_load: bool,
-    /// `true` when this file passes the whole `data` binding opaquely
-    /// (`const X = data`, `fn(data)` / `fn(...data)`). Name-gated on `data`.
-    /// Consumed only by the `unused-load-data-key` detector (FP-1).
-    has_load_data_whole_use: bool,
     /// Locals bound to `useLoaderData()`. Reads on these locals are mirrored to
     /// the reserved route-data marker for React Router and Remix route modules.
     /// Working state only, not persisted.
     route_loader_data_bindings: FxHashSet<String>,
-    /// `true` when the parse is JSX-capable (`.jsx`/`.tsx`, or a `.js`/`.ts`
-    /// file re-parsed through the JSX retry). Gates the React/JSX structural
-    /// walk so it is a no-op on non-JSX files (perf: `audit` hot path on
-    /// non-React repos must not regress). Set by `parse.rs` after construction.
-    pub(crate) jsx_capable: bool,
-    /// `true` when the run reads no security facts. The walk then captures
-    /// no sink sites, taint bindings, sanitizer arguments or control sites.
-    /// Set by `parse.rs` after construction.
-    pub(crate) skip_security: bool,
     /// React component definitions captured during the JSX walk. Empty unless
     /// `jsx_capable`.
     component_functions: Vec<ComponentFunction>,
@@ -1409,11 +1432,6 @@ pub(crate) struct ModuleInfoExtractor {
     /// `bootstrap: [...]`). Copied onto `ModuleInfo.angular_entry_component_refs`
     /// (the Angular `unrendered-component` entry-point abstain).
     angular_entry_component_refs: Vec<String>,
-    /// `true` when a dynamic component render was seen
-    /// (`*.createComponent(<ident>)`). Copied onto
-    /// `ModuleInfo.has_dynamic_component_render` (the Angular
-    /// `unrendered-component` project-wide abstain).
-    has_dynamic_component_render: bool,
     /// Local binding names bound from `const dispatch = createEventDispatcher()`
     /// (where `createEventDispatcher` is imported from `svelte`). A
     /// `dispatch('<name>')` call through one of these bindings records a
@@ -1424,10 +1442,6 @@ pub(crate) struct ModuleInfoExtractor {
     /// Copied onto `ModuleInfo.svelte_dispatched_events`. Consumed by the
     /// `unused-svelte-event` detector.
     svelte_dispatched_events: Vec<DispatchedEvent>,
-    /// `true` when a `dispatch(<nonLiteral>)` call was seen, or a `dispatch`
-    /// binding was used as a whole value (passed / returned). Forces the
-    /// `unused-svelte-event` detector to abstain on the whole component.
-    has_dynamic_dispatch: bool,
     /// The script binding context and the emit calls of a markup snippet.
     markup: visit_impl::MarkupContext,
 }
@@ -1484,3 +1498,14 @@ pub(crate) struct SecurityPathSinkBinding {
 
 #[cfg(all(test, not(miri)))]
 mod tests;
+
+impl ModuleInfoExtractor {
+    const fn capture_subclass_provenance(&self) -> bool {
+        self.flags
+            .contains(VisitorFlags::CAPTURE_SUBCLASS_PROVENANCE)
+    }
+    const fn capture_factory_properties(&self) -> bool {
+        self.flags
+            .contains(VisitorFlags::CAPTURE_FACTORY_PROPERTIES)
+    }
+}

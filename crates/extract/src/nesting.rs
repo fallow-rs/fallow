@@ -368,7 +368,7 @@ fn scan_nesting(source: &str, dialect: Dialect) -> Nesting {
 
 fn scan_view(source: &str, dialect: Dialect, jsx: bool) -> Nesting {
     let mut scanner = Scanner::new(source, MAX_NESTING_DEPTH, dialect);
-    scanner.jsx = jsx;
+    scanner.flags = scanner.flags.with_value(ScannerFlags::JSX, jsx);
     scanner.skip_hashbang();
     scanner.scan();
     scanner.nesting()
@@ -388,6 +388,22 @@ fn scan_depth(source: &str, limit: u32, dialect: Dialect) -> Scanner<'_> {
     scanner
 }
 
+fallow_types::flag_set! {
+    /// Flags for [`Scanner`].
+    struct ScannerFlags {
+        /// Whether a `/` at this point starts a regex literal instead of a
+        /// division, judged from the previous significant byte.
+        REGEX_ALLOWED,
+        /// Whether this scanner reads the body of a guessed regex as code, see
+        /// [`Scanner::count_regex_type_arguments`].
+        REGEX_BODY,
+        /// Whether this scan reads JSX elements, see [`Scanner::scan_jsx`].
+        JSX,
+        /// Whether the scan saw a `<` where a JSX element can start.
+        JSX_TAG,
+    }
+}
+
 #[derive(Clone)]
 struct Scanner<'a> {
     bytes: &'a [u8],
@@ -399,9 +415,7 @@ struct Scanner<'a> {
     /// Depth of each open `${` substitution, innermost last. The `}` that
     /// brings the depth back to this value resumes the template text.
     templates: Vec<u32>,
-    /// Whether a `/` at this point starts a regex literal instead of a
-    /// division, judged from the previous significant byte.
-    regex_allowed: bool,
+    flags: ScannerFlags,
     /// Each open `<` that can start a type-argument list, outermost first.
     /// No entry is deeper than the one after it.
     type_arguments: Vec<TypeArguments>,
@@ -415,13 +429,6 @@ struct Scanner<'a> {
     /// Depth of each open `(` of an `if`, `while`, `for` or `with` header,
     /// innermost last. A `/` after its `)` starts a regex.
     control_headers: Vec<u32>,
-    /// Whether this scanner reads the body of a guessed regex as code, see
-    /// [`Scanner::count_regex_type_arguments`].
-    regex_body: bool,
-    /// Whether this scan reads JSX elements, see [`Scanner::scan_jsx`].
-    jsx: bool,
-    /// Whether the scan saw a `<` where a JSX element can start.
-    jsx_tag: bool,
     /// The elements of the innermost JSX expression that are open.
     jsx_elements: u32,
     /// Each open `{` container of a JSX element, innermost last. The `}` that
@@ -518,15 +525,12 @@ impl<'a> Scanner<'a> {
             limit,
             dialect,
             templates: Vec::new(),
-            regex_allowed: true,
+            flags: ScannerFlags::REGEX_ALLOWED,
             type_arguments: Vec::new(),
             max_type_arguments: 0,
             expression_brackets: Vec::new(),
             parameter_lists: Vec::new(),
             control_headers: Vec::new(),
-            regex_body: false,
-            jsx: false,
-            jsx_tag: false,
             jsx_elements: 0,
             jsx_containers: Vec::new(),
             rereads: 0,
@@ -590,7 +594,7 @@ impl Scanner<'_> {
             brackets: self.max_depth,
             type_arguments: self.max_type_arguments,
             rereads_exceeded: self.rereads > self.reread_budget,
-            jsx_tag: self.jsx_tag,
+            jsx_tag: self.flags.contains(ScannerFlags::JSX_TAG),
         }
     }
 
@@ -615,7 +619,7 @@ impl Scanner<'_> {
             };
             let run_start = self.pos;
             let mut pos = run_start;
-            let mut regex_allowed = self.regex_allowed;
+            let mut regex_allowed = self.flags.contains(ScannerFlags::REGEX_ALLOWED);
             for &byte in &bytes[pos..] {
                 let class = SCRIPT_BYTE_CLASS[byte as usize];
                 if class >= stop_class {
@@ -627,7 +631,9 @@ impl Scanner<'_> {
                 pos += 1;
             }
             self.pos = pos;
-            self.regex_allowed = regex_allowed;
+            self.flags = self
+                .flags
+                .with_value(ScannerFlags::REGEX_ALLOWED, regex_allowed);
             if pos > run_start && !self.type_arguments.is_empty() {
                 self.count_rereads(run_start);
             }
@@ -654,16 +660,16 @@ impl Scanner<'_> {
             b'<' => self.scan_script_less_than(start),
             b'\'' | b'"' => {
                 self.skip_string(byte);
-                self.regex_allowed = false;
+                self.flags = self.flags.without(ScannerFlags::REGEX_ALLOWED);
             }
             b'/' => self.skip_slash(),
             b's' => {
-                self.regex_allowed = false;
+                self.flags = self.flags.without(ScannerFlags::REGEX_ALLOWED);
                 self.note_extends();
             }
             b'>' | b';' | b'=' | b'&' | b'|' | b'?' | b':' => {
                 self.end_type_arguments(byte);
-                self.regex_allowed = true;
+                self.flags = self.flags.with(ScannerFlags::REGEX_ALLOWED);
             }
             _ => {}
         }
@@ -713,7 +719,9 @@ impl Scanner<'_> {
         let header = byte == b')' && self.control_headers.last() == Some(&self.depth);
         self.depth = self.depth.saturating_sub(1);
         self.close_type_arguments_above_depth();
-        self.regex_allowed = byte == b'}' || header;
+        self.flags = self
+            .flags
+            .with_value(ScannerFlags::REGEX_ALLOWED, byte == b'}' || header);
         self.close_color_functions();
     }
 
@@ -767,7 +775,7 @@ impl Scanner<'_> {
                 _ => b'}',
             });
         }
-        self.regex_allowed = true;
+        self.flags = self.flags.with(ScannerFlags::REGEX_ALLOWED);
     }
 
     /// Ends the innermost stylesheet block when `closer` matches it. Returns
@@ -789,7 +797,9 @@ impl Scanner<'_> {
     /// comment before such a pattern, so it counts too. A call such as
     /// `f({` holds no parameters.
     fn opens_parameter_list(&self) -> bool {
-        if self.dialect != Dialect::Script || !(self.regex_allowed || self.after_keyword()) {
+        if self.dialect != Dialect::Script
+            || !(self.flags.contains(ScannerFlags::REGEX_ALLOWED) || self.after_keyword())
+        {
             return false;
         }
         let rest = self.bytes[self.pos..].trim_ascii_start();
@@ -810,21 +820,26 @@ impl Scanner<'_> {
     /// Handles a `<` at `start` (`pos - 1`) in script mode, capturing a JSX
     /// resume snapshot on the first top-level JSX-capable `<` in the code view.
     fn scan_script_less_than(&mut self, start: usize) {
-        if (self.jsx || !self.jsx_tag) && self.at_jsx_tag() {
-            if !self.jsx && !self.regex_body && !self.jsx_tag {
+        if (self.flags.contains(ScannerFlags::JSX) || !self.flags.contains(ScannerFlags::JSX_TAG))
+            && self.at_jsx_tag()
+        {
+            if !self.flags.contains(ScannerFlags::JSX)
+                && !self.flags.contains(ScannerFlags::REGEX_BODY)
+                && !self.flags.contains(ScannerFlags::JSX_TAG)
+            {
                 let mut snapshot = self.clone();
-                snapshot.jsx = true;
-                snapshot.jsx_tag = true;
+                snapshot.flags = snapshot.flags.with(ScannerFlags::JSX);
+                snapshot.flags = snapshot.flags.with(ScannerFlags::JSX_TAG);
                 self.jsx_resume = Some(Box::new((start, snapshot)));
             }
-            self.jsx_tag = true;
-            if self.jsx {
+            self.flags = self.flags.with(ScannerFlags::JSX_TAG);
+            if self.flags.contains(ScannerFlags::JSX) {
                 self.open_jsx_element();
                 return;
             }
         }
         self.open_type_arguments();
-        self.regex_allowed = true;
+        self.flags = self.flags.with(ScannerFlags::REGEX_ALLOWED);
     }
 
     /// Records the `<` at `pos - 1` as a possible type-argument list. A `<`
@@ -1129,9 +1144,9 @@ impl Scanner<'_> {
             Some(b'/') => self.skip_line_comment(),
             Some(b'*') => self.skip_block_comment(),
             _ if self.may_start_regex() && self.skip_regex() => {
-                self.regex_allowed = false;
+                self.flags = self.flags.without(ScannerFlags::REGEX_ALLOWED);
             }
-            _ => self.regex_allowed = true,
+            _ => self.flags = self.flags.with(ScannerFlags::REGEX_ALLOWED),
         }
     }
 
@@ -1433,7 +1448,7 @@ impl Scanner<'_> {
             return;
         }
         let open = self.type_arguments.last().map_or(0, |outer| outer.level);
-        if self.regex_body {
+        if self.flags.contains(ScannerFlags::REGEX_BODY) {
             let count = body.iter().fold(0_u32, |count, &byte| {
                 count.saturating_add(u32::from(byte == b'<'))
             });
@@ -1445,12 +1460,16 @@ impl Scanner<'_> {
             return;
         };
         let mut scanner = Scanner::new(text, u32::MAX, Dialect::Script);
-        scanner.regex_body = true;
-        scanner.jsx = self.jsx;
+        scanner.flags = scanner.flags.with(ScannerFlags::REGEX_BODY);
+        scanner.flags = scanner
+            .flags
+            .with_value(ScannerFlags::JSX, self.flags.contains(ScannerFlags::JSX));
         scanner.reread_budget = u64::MAX;
         scanner.scan();
         self.rereads = self.rereads.saturating_add(scanner.rereads);
-        self.jsx_tag |= scanner.jsx_tag;
+        if scanner.flags.contains(ScannerFlags::JSX_TAG) {
+            self.flags.insert(ScannerFlags::JSX_TAG);
+        }
         for list in &scanner.type_arguments {
             self.carry_type_arguments(base + list.depth, open.saturating_add(list.level));
         }
@@ -1501,14 +1520,14 @@ impl Scanner<'_> {
             match byte {
                 b'\\' => self.skip_escape(),
                 b'`' => {
-                    self.regex_allowed = false;
+                    self.flags = self.flags.without(ScannerFlags::REGEX_ALLOWED);
                     return;
                 }
                 b'$' if self.bytes.get(self.pos) == Some(&b'{') => {
                     self.pos += 1;
                     self.open();
                     self.templates.push(self.depth);
-                    self.regex_allowed = true;
+                    self.flags = self.flags.with(ScannerFlags::REGEX_ALLOWED);
                     return;
                 }
                 _ => {}
@@ -1565,7 +1584,7 @@ impl Scanner<'_> {
     fn may_start_regex(&self) -> bool {
         let jsx_tag = self.pos >= 2 && self.bytes[self.pos - 2] == b'<'
             || self.bytes.get(self.pos) == Some(&b'>');
-        !jsx_tag && (self.regex_allowed || self.after_keyword())
+        !jsx_tag && (self.flags.contains(ScannerFlags::REGEX_ALLOWED) || self.after_keyword())
     }
 
     /// Whether an ECMAScript line terminator starts at `pos`: LF, CR, U+2028

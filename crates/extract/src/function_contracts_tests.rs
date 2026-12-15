@@ -1846,10 +1846,12 @@ fn call_facts_follow_the_extraction_option() {
                 &crate::module_parse::ExtractionOptions {
                     flag_patterns: &fallow_types::extract::FlagPatterns::default(),
                     mode: fallow_types::shared_state::ExtractionMode::Standard,
-                    call_facts,
-                    flags: true,
-                    component_contracts: true,
-                    security: true,
+                    needs: fallow_types::flag_set!(crate::ParseNeeds {
+                        CALL_FACTS: call_facts,
+                        FLAGS: true,
+                        COMPONENT_CONTRACTS: true,
+                        SECURITY: true,
+                    }),
                     observer: None,
                 },
             );

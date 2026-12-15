@@ -242,7 +242,10 @@ impl ModuleInfoExtractor {
     /// Mark the program top level as a component body. A top-level
     /// `await import()` then keeps its dynamic load kind.
     pub(crate) fn set_top_level_is_component_body(&mut self, value: bool) {
-        self.top_level_is_component_body = value;
+        self.flags = self.flags.with_value(
+            crate::visitor::VisitorFlags::TOP_LEVEL_IS_COMPONENT_BODY,
+            value,
+        );
     }
 
     pub(crate) fn set_route_load_harvest_mode(&mut self, mode: RouteLoadHarvestMode) {

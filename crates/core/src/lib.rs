@@ -3200,10 +3200,8 @@ mod tests {
                 modules: &first.modules,
                 files: &discovered,
                 metadata_hits: &first.metadata_hits,
-                needs: super::extract::ParseNeeds {
-                    complexity: false,
-                    ..super::extract::ParseNeeds::ALL
-                },
+                needs: super::extract::ParseNeeds::ALL
+                    .without(fallow_extract::ParseNeeds::COMPLEXITY),
                 read_started_ns,
             },
         );

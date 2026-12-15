@@ -119,7 +119,9 @@ impl ModuleInfoExtractor {
                     let Some(import) = self.forwardable_import(&local_name) else {
                         continue;
                     };
-                    self.has_cjs_exports = true;
+                    self.flags = self
+                        .flags
+                        .with(crate::visitor::VisitorFlags::HAS_CJS_EXPORTS);
                     self.push_import_forward(import, "default".to_string(), false, span);
                 }
             }

@@ -23,13 +23,13 @@ pub fn parse_needs(
     config: &fallow_config::ResolvedConfig,
     need_complexity: bool,
 ) -> extract::ParseNeeds {
-    extract::ParseNeeds {
-        complexity: need_complexity,
-        call_facts: config.reads_call_facts(),
-        flags: config.reads_feature_flags(),
-        component_contracts: config.reads_component_contracts(),
-        security: config.reads_security_facts(),
-    }
+    fallow_types::flag_set!(fallow_extract::ParseNeeds {
+        COMPLEXITY: need_complexity,
+        CALL_FACTS: config.reads_call_facts(),
+        FLAGS: config.reads_feature_flags(),
+        COMPONENT_CONTRACTS: config.reads_component_contracts(),
+        SECURITY: config.reads_security_facts(),
+    })
 }
 
 /// Update cache: write freshly parsed modules, refresh stale metadata entries,

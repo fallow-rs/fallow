@@ -1,6 +1,7 @@
 //! The primary walk of a parsed program and its semantic pass.
 
 use super::*;
+use crate::visitor::VisitorFlags;
 
 /// Build the primary extractor: run the AST walk (JSX-gated), fold in Glimmer
 /// template usage, and compute import-binding semantic usage.
@@ -18,8 +19,12 @@ pub(super) fn build_primary_extractor(
         // Gate the React/JSX structural walk on a JSX-capable parse so it is a
         // no-op on non-JSX files (perf: the `audit` hot path on non-React repos
         // must not regress).
-        extractor.jsx_capable = source_type.is_jsx();
-        extractor.skip_security = !gates.security;
+        extractor.flags = extractor
+            .flags
+            .with_value(VisitorFlags::JSX_CAPABLE, source_type.is_jsx());
+        extractor.flags = extractor
+            .flags
+            .with_value(VisitorFlags::SKIP_SECURITY, !gates.security);
         extractor.cjs_shadowed_root_spans = std::mem::take(&mut cjs_shadowed_root_spans);
         extractor.visit_program(program);
         extractor.resolve_pending_local_export_specifiers();

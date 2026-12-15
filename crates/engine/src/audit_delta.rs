@@ -8,7 +8,6 @@
 //! parsing.
 
 use fallow_config::ResolvedConfigFlags;
-use fallow_types::extract::ModuleFlags;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -87,11 +86,7 @@ impl AuditDeadCodeDeltaState {
         need_complexity: bool,
         head_results: Option<&AnalysisResults>,
     ) -> Option<BaseDeadCodeDeltaOutput> {
-        if self
-            .config
-            .runtime
-            .contains(ResolvedConfigFlags::PRODUCTION)
-        {
+        if self.config.production() {
             return None;
         }
         let modified_paths: Vec<&Path> = base_sources.keys().map(PathBuf::as_path).collect();
@@ -124,10 +119,8 @@ impl AuditDeadCodeDeltaState {
         if changed_indices.iter().any(|&idx| {
             let module = &base_modules[idx];
             module.parse_error_count > 0
-                || module.module_flags.contains(ModuleFlags::PARSE_PANICKED)
-                || module
-                    .module_flags
-                    .contains(ModuleFlags::PARSE_NESTING_TOO_DEEP)
+                || module.parse_panicked()
+                || module.parse_nesting_too_deep()
         }) {
             return None;
         }
@@ -588,13 +581,13 @@ fn parse_modified_base_modules(
 ) -> (Arc<[ModuleInfo]>, Vec<usize>) {
     let flag_patterns = config.flags.patterns();
     let parse_request = fallow_extract::ParseRequest {
-        needs: fallow_extract::ParseNeeds {
-            complexity: need_complexity,
-            call_facts: config.reads_call_facts(),
-            flags: config.reads_feature_flags(),
-            component_contracts: config.reads_component_contracts(),
-            security: config.reads_security_facts(),
-        },
+        needs: fallow_types::flag_set!(fallow_extract::ParseNeeds {
+            COMPLEXITY: need_complexity,
+            CALL_FACTS: config.reads_call_facts(),
+            FLAGS: config.reads_feature_flags(),
+            COMPONENT_CONTRACTS: config.reads_component_contracts(),
+            SECURITY: config.reads_security_facts(),
+        }),
         cancellation: None,
         flag_patterns: &flag_patterns,
         mode: config.extraction_mode,
@@ -764,7 +757,7 @@ fn run_dead_code_pipeline_capturing_delta(
         &graph.graph,
         &mut detector.results,
     );
-    if config.runtime.contains(ResolvedConfigFlags::PRODUCTION) {
+    if config.production() {
         stopped("the test-side import scan")?;
         crate::test_side_imports::attach_test_importers(&mut detector.results, config)?;
     }

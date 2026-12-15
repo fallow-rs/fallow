@@ -1,6 +1,7 @@
 //! The JSX view of the nesting scan, see the module docs of `nesting.rs`.
 
 use super::{JsxContainer, JsxPart, Scanner, is_identifier_byte, is_identifier_start};
+use crate::nesting::ScannerFlags;
 
 /// The JSX view of the scan.
 impl Scanner<'_> {
@@ -9,7 +10,7 @@ impl Scanner<'_> {
     /// In a TSX file, `<T,>` and `<T extends U>` open the type parameters of
     /// an arrow function instead.
     pub(super) fn at_jsx_tag(&self) -> bool {
-        if !(self.regex_allowed || self.after_keyword()) {
+        if !(self.flags.contains(ScannerFlags::REGEX_ALLOWED) || self.after_keyword()) {
             return false;
         }
         match self.bytes.get(self.pos) {
@@ -117,7 +118,7 @@ impl Scanner<'_> {
         if self.jsx_elements > 0 {
             return false;
         }
-        self.regex_allowed = false;
+        self.flags = self.flags.without(ScannerFlags::REGEX_ALLOWED);
         true
     }
 

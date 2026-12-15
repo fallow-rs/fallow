@@ -65,13 +65,12 @@ fn warm_metadata_cache_reports_source_that_becomes_unreadable() {
         module_to_cached(
             cold.modules.first().expect("cold parse produces module"),
             SourceFingerprint::from_metadata(&metadata),
-            fallow_core::extract::ParseNeeds {
-                complexity: false,
-                call_facts: true,
-                flags: true,
-                component_contracts: true,
-                security: true,
-            },
+            fallow_types::flag_set!(fallow_extract::ParseNeeds {
+                CALL_FACTS: true,
+                FLAGS: true,
+                COMPONENT_CONTRACTS: true,
+                SECURITY: true,
+            }),
         ),
     );
 
@@ -163,13 +162,12 @@ fn warm_metadata_cache_misses_an_equal_length_rewrite_with_a_restored_mtime() {
         module_to_cached(
             cold.modules.first().expect("cold parse produces module"),
             SourceFingerprint::from_metadata(&metadata),
-            fallow_core::extract::ParseNeeds {
-                complexity: false,
-                call_facts: true,
-                flags: true,
-                component_contracts: true,
-                security: true,
-            },
+            fallow_types::flag_set!(fallow_extract::ParseNeeds {
+                CALL_FACTS: true,
+                FLAGS: true,
+                COMPONENT_CONTRACTS: true,
+                SECURITY: true,
+            }),
         ),
     );
 
@@ -321,13 +319,12 @@ fn incremental_with_cache_all_hits() {
                 fallow_core::cache::module_to_cached(
                     module,
                     fallow_types::source_fingerprint::SourceFingerprint::new(0, 0),
-                    fallow_core::extract::ParseNeeds {
-                        complexity: false,
-                        call_facts: true,
-                        flags: true,
-                        component_contracts: true,
-                        security: true,
-                    },
+                    fallow_types::flag_set!(fallow_extract::ParseNeeds {
+                        CALL_FACTS: true,
+                        FLAGS: true,
+                        COMPONENT_CONTRACTS: true,
+                        SECURITY: true,
+                    }),
                 ),
             );
         }
@@ -440,13 +437,12 @@ fn retain_paths_keeps_entries_for_files_that_still_exist() {
             fallow_core::cache::module_to_cached(
                 &module,
                 fallow_types::source_fingerprint::SourceFingerprint::new(0, 0),
-                fallow_core::extract::ParseNeeds {
-                    complexity: false,
-                    call_facts: true,
-                    flags: true,
-                    component_contracts: true,
-                    security: true,
-                },
+                fallow_types::flag_set!(fallow_extract::ParseNeeds {
+                    CALL_FACTS: true,
+                    FLAGS: true,
+                    COMPONENT_CONTRACTS: true,
+                    SECURITY: true,
+                }),
             ),
         );
     }

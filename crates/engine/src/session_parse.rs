@@ -1,6 +1,5 @@
 //! Parse dispatch using immutable session configuration and cache identity.
 use super::*;
-use fallow_config::ResolvedConfigFlags;
 use fallow_types::discover::FileId;
 
 /// The optional facts that a parse of `config` must give. A fact without a
@@ -9,13 +8,13 @@ pub(super) fn parse_needs(
     config: &ResolvedConfig,
     need_complexity: bool,
 ) -> fallow_extract::ParseNeeds {
-    fallow_extract::ParseNeeds {
-        complexity: need_complexity,
-        call_facts: config.reads_call_facts(),
-        flags: config.reads_feature_flags(),
-        component_contracts: config.reads_component_contracts(),
-        security: config.reads_security_facts(),
-    }
+    fallow_types::flag_set!(fallow_extract::ParseNeeds {
+        COMPLEXITY: need_complexity,
+        CALL_FACTS: config.reads_call_facts(),
+        FLAGS: config.reads_feature_flags(),
+        COMPONENT_CONTRACTS: config.reads_component_contracts(),
+        SECURITY: config.reads_security_facts(),
+    })
 }
 
 pub(super) fn parse_files_with_config(
@@ -136,7 +135,7 @@ fn parse_files_observed(
     let mut cache_rejection = None;
     let mut parse_cache_bytes_read = 0;
     let mut parse_cache_load_ms = 0.0;
-    let mut cache = if config.runtime.contains(ResolvedConfigFlags::NO_CACHE) {
+    let mut cache = if config.no_cache() {
         None
     } else {
         let load_start = Instant::now();
@@ -245,7 +244,7 @@ pub(super) fn write_parse_cache(
     cache: &mut Option<fallow_extract::cache::CacheStore>,
     write: &ParseCacheWrite<'_>,
 ) {
-    if config.runtime.contains(ResolvedConfigFlags::NO_CACHE) {
+    if config.no_cache() {
         return;
     }
 

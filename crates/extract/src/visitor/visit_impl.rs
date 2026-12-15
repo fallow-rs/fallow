@@ -1,5 +1,6 @@
 //! `Visit` trait implementation for `ModuleInfoExtractor`.
 
+use crate::visitor::VisitorFlags;
 use oxc_ast::ast::*;
 use oxc_ast_visit::Visit;
 use oxc_ast_visit::walk;
@@ -224,18 +225,28 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
         self.record_top_level_runtime_statement(program);
         self.record_program_directives(program);
         self.record_html_tag_provenance(program);
-        self.is_module_file = program_has_module_syntax(program);
-        self.has_global_declarations =
-            program_has_global_declarations(program, self.is_module_file);
+        self.flags = self.flags.with_value(
+            VisitorFlags::IS_MODULE_FILE,
+            program_has_module_syntax(program),
+        );
+        self.flags = self.flags.with_value(
+            VisitorFlags::HAS_GLOBAL_DECLARATIONS,
+            program_has_global_declarations(
+                program,
+                self.flags.contains(VisitorFlags::IS_MODULE_FILE),
+            ),
+        );
         self.record_triple_slash_references(program);
-        self.capture_subclass_provenance = program.body.iter().any(|statement| match statement {
+        self.flags = self.flags.with_value(VisitorFlags::CAPTURE_SUBCLASS_PROVENANCE, program.body.iter().any(|statement| match statement {
             Statement::ClassDeclaration(class) => class.heritage.is_some(),
             Statement::ExportDeclaration(export) => matches!(&export.declaration, Declaration::ClassDeclaration(class) if class.heritage.is_some()),
             _ => false,
-        });
-        self.capture_factory_properties =
+        }));
+        self.flags = self.flags.with_value(
+            VisitorFlags::CAPTURE_FACTORY_PROPERTIES,
             visit_factory_properties::program_has_object_factory(program)
-                || visit_factory_properties::program_has_captured_callback(program);
+                || visit_factory_properties::program_has_captured_callback(program),
+        );
         self.prepare_factory_property_imports(program);
         self.record_program_namespace_import_locals(program);
         self.record_program_module_require_names(program);
@@ -1047,7 +1058,9 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
         // of a component body (Vue `<script setup>`, Svelte instance script,
         // Astro frontmatter) is a function after compilation, so it is lazy.
         if self.function_depth == 0
-            && !self.top_level_is_component_body
+            && !self
+                .flags
+                .contains(VisitorFlags::TOP_LEVEL_IS_COMPONENT_BODY)
             && let Expression::ImportExpression(import_expr) = expr.argument.without_parentheses()
         {
             self.mark_import_load_kind(import_expr.span, ImportLoadKind::Static);
@@ -1267,8 +1280,8 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
         for quasi in &tpl.quasis {
             self.record_bin_path_references(quasi.value.raw.as_str());
         }
-        let suppress = self.in_tagged_template_quasi;
-        self.in_tagged_template_quasi = false;
+        let suppress = self.flags.contains(VisitorFlags::IN_TAGGED_TEMPLATE_QUASI);
+        self.flags = self.flags.without(VisitorFlags::IN_TAGGED_TEMPLATE_QUASI);
         if !suppress {
             for interpolation in &tpl.expressions {
                 self.record_string_coercion_to_string(interpolation);
@@ -1724,7 +1737,9 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
         self.record_worker_env_bodies(class);
         self.record_decorator_metadata(class);
 
-        if let Some(meta) = extract_angular_component_metadata(class).filter(|_| !self.sfc_script) {
+        if let Some(meta) = extract_angular_component_metadata(class)
+            .filter(|_| !self.flags.contains(VisitorFlags::SFC_SCRIPT))
+        {
             self.record_angular_selector(class, &meta);
             self.record_angular_component_field_array_types(class);
             self.record_angular_template_assets(&meta);
@@ -1844,10 +1859,12 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
             }
         }
         self.capture_tagged_template_sink(expr);
-        let prev_tagged = self.in_tagged_template_quasi;
-        self.in_tagged_template_quasi = true;
+        let prev_tagged = self.flags.contains(VisitorFlags::IN_TAGGED_TEMPLATE_QUASI);
+        self.flags = self.flags.with(VisitorFlags::IN_TAGGED_TEMPLATE_QUASI);
         walk::walk_tagged_template_expression(self, expr);
-        self.in_tagged_template_quasi = prev_tagged;
+        self.flags = self
+            .flags
+            .with_value(VisitorFlags::IN_TAGGED_TEMPLATE_QUASI, prev_tagged);
     }
 
     fn visit_jsx_attribute(&mut self, attr: &oxc_ast::ast::JSXAttribute<'a>) {
@@ -1861,12 +1878,12 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
     }
 
     fn visit_jsx_fragment(&mut self, fragment: &oxc_ast::ast::JSXFragment<'a>) {
-        self.has_jsx = true;
+        self.flags = self.flags.with(VisitorFlags::HAS_JSX);
         walk::walk_jsx_fragment(self, fragment);
     }
 
     fn visit_jsx_element(&mut self, element: &oxc_ast::ast::JSXElement<'a>) {
-        self.has_jsx = true;
+        self.flags = self.flags.with(VisitorFlags::HAS_JSX);
         // Record a render edge for a component tag (capitalized or
         // member-expression) plus the passed attribute names + spread presence.
         // Lowercase host elements are skipped for render purposes. No-op on

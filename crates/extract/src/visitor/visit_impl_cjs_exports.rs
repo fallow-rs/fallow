@@ -2,22 +2,26 @@
 //! the binding state that an assignment target invalidates.
 
 use super::*;
+use crate::visitor::VisitorFlags;
 
 impl<'a> ModuleInfoExtractor {
     /// Record a CommonJS named export (`module.exports.X = ...` /
     /// `exports.X = ...` / a `module.exports = {...}` key) and flag the module
     /// as carrying CJS exports.
     fn push_cjs_named_export(&mut self, name: String, span: Span) {
-        self.has_cjs_exports = true;
+        self.flags = self.flags.with(VisitorFlags::HAS_CJS_EXPORTS);
         self.exports
             .push(ExportInfo::new(ExportName::Named(name), false, span));
     }
 
     pub(super) fn record_cjs_assignment(&mut self, is_single_static_object_map_candidate: bool) {
         self.cjs_assignment_count = self.cjs_assignment_count.saturating_add(1);
-        self.cjs_single_static_object_map = self.cjs_assignment_count == 1
-            && is_single_static_object_map_candidate
-            && !self.has_cjs_es_module_marker;
+        self.flags = self.flags.with_value(
+            VisitorFlags::CJS_SINGLE_STATIC_OBJECT_MAP,
+            self.cjs_assignment_count == 1
+                && is_single_static_object_map_candidate
+                && !self.flags.contains(VisitorFlags::HAS_CJS_ES_MODULE_MARKER),
+        );
     }
 
     /// Whether `identifier` names the CommonJS `root` (`exports` or
@@ -29,7 +33,9 @@ impl<'a> ModuleInfoExtractor {
 
     /// Whether the walk recorded a CommonJS export, assignment or marker.
     pub(crate) fn has_cjs_facts(&self) -> bool {
-        self.has_cjs_exports || self.cjs_assignment_count > 0 || self.has_cjs_es_module_marker
+        self.flags.contains(VisitorFlags::HAS_CJS_EXPORTS)
+            || self.cjs_assignment_count > 0
+            || self.flags.contains(VisitorFlags::HAS_CJS_ES_MODULE_MARKER)
     }
 
     fn is_cjs_exports_expression(&self, expression: &Expression<'_>) -> bool {
@@ -227,7 +233,7 @@ impl<'a> ModuleInfoExtractor {
     ) {
         if let Expression::Identifier(obj) = &member.object {
             if self.is_cjs_root(obj, "module") && member.property.name == "exports" {
-                self.has_cjs_exports = true;
+                self.flags = self.flags.with(VisitorFlags::HAS_CJS_EXPORTS);
                 let object_map = if let Expression::ObjectExpression(obj_expr) = &expr.right {
                     Some(obj_expr)
                 } else {
@@ -331,7 +337,7 @@ impl<'a> ModuleInfoExtractor {
     /// Record sanitizer / allowlist / regex / path bindings cleared by an
     /// assignment to an identifier or member-object target.
     pub(super) fn record_assignment_target_bindings(&mut self, left: &AssignmentTarget<'a>) {
-        if self.skip_security {
+        if self.flags.contains(VisitorFlags::SKIP_SECURITY) {
             return;
         }
         if let Some(name) = assignment_target_identifier_name(left) {

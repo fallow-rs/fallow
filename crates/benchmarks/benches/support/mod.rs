@@ -205,13 +205,10 @@ pub fn create_warm_hash_workspace_project() -> ExtractCacheInput {
         let cached = module_to_cached(
             &module,
             fallow_types::source_fingerprint::SourceFingerprint::new(1, 1),
-            fallow_extract::ParseNeeds {
-                complexity: false,
-                call_facts: false,
-                flags: true,
-                component_contracts: true,
-                security: true,
-            },
+            fallow_extract::ParseNeeds::empty()
+                .with(fallow_extract::ParseNeeds::FLAGS)
+                .with(fallow_extract::ParseNeeds::COMPONENT_CONTRACTS)
+                .with(fallow_extract::ParseNeeds::SECURITY),
         );
         cache.insert(&file.path, cached);
     }

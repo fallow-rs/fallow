@@ -1,5 +1,6 @@
 //! Scope-owned homogeneous array contracts and their member projections.
 
+use crate::visitor::DirectBindingValueFlags;
 use oxc_ast::ast::{
     Argument, ArrowFunctionBody, AssignmentTarget, BindingPattern, CallExpression,
     ComputedMemberExpression, Expression, ObjectPropertyKind, ReturnStatement, Statement,
@@ -100,7 +101,7 @@ impl ModuleInfoExtractor {
         }
         let value = if matches!(ty, TSType::TSNumberKeyword(_)) {
             DirectBindingValue {
-                numeric_contract: true,
+                flags: DirectBindingValueFlags::NUMERIC_CONTRACT,
                 ..DirectBindingValue::default()
             }
         } else if let Some((element, builtin_container)) = homogeneous_element(ty) {
@@ -177,7 +178,7 @@ impl ModuleInfoExtractor {
                         .resolve_class_type_param_origin(&name, Some(origin))?,
                     requirements: super::super::BindingRequirements::Empty,
                 }),
-                projection_contract: true,
+                flags: DirectBindingValueFlags::PROJECTION_CONTRACT,
                 ..DirectBindingValue::default()
             });
         }
@@ -190,7 +191,7 @@ impl ModuleInfoExtractor {
             return None;
         }
         let root = self.allocate_projection_value(DirectBindingValue {
-            projection_contract: true,
+            flags: DirectBindingValueFlags::PROJECTION_CONTRACT,
             ..DirectBindingValue::default()
         })?;
         for (path, name, origin) in properties {
@@ -203,7 +204,7 @@ impl ModuleInfoExtractor {
                     *child
                 } else {
                     let child = self.allocate_projection_value(DirectBindingValue {
-                        projection_contract: true,
+                        flags: DirectBindingValueFlags::PROJECTION_CONTRACT,
                         ..DirectBindingValue::default()
                     })?;
                     self.direct_binding_values[parent]
@@ -222,7 +223,9 @@ impl ModuleInfoExtractor {
                         target_reference_span: origin,
                         requirements: super::super::BindingRequirements::Empty,
                     });
-                    value.projection_contract = true;
+                    value.flags = value
+                        .flags
+                        .with(DirectBindingValueFlags::PROJECTION_CONTRACT);
                 }
                 parent = child;
             }
@@ -269,10 +272,12 @@ impl ModuleInfoExtractor {
             if self.is_projection_barrier(id) {
                 return false;
             }
-            self.direct_binding_values[id].projection_contract = true;
+            self.direct_binding_values[id].flags = self.direct_binding_values[id]
+                .flags
+                .with(DirectBindingValueFlags::PROJECTION_CONTRACT);
         } else {
             let Some(id) = self.allocate_projection_value(DirectBindingValue {
-                projection_contract: true,
+                flags: DirectBindingValueFlags::PROJECTION_CONTRACT,
                 ..DirectBindingValue::default()
             }) else {
                 return false;
@@ -372,14 +377,17 @@ impl ModuleInfoExtractor {
         };
         let Some(element) = self.allocate_projection_value(DirectBindingValue {
             proof: Some(proof.clone()),
-            projection_contract: true,
+            flags: DirectBindingValueFlags::PROJECTION_CONTRACT,
             ..DirectBindingValue::default()
         }) else {
             return;
         };
         let Some(value) = self.allocate_projection_value(DirectBindingValue {
             array_element: Some(element),
-            iteration_proof: self.capture_subclass_provenance.then_some(proof),
+            iteration_proof: self
+                .flags
+                .contains(crate::visitor::VisitorFlags::CAPTURE_SUBCLASS_PROVENANCE)
+                .then_some(proof),
             ..DirectBindingValue::default()
         }) else {
             return;
@@ -649,10 +657,14 @@ impl ModuleInfoExtractor {
             Expression::Identifier(identifier) => {
                 let (value, entry) = self.direct_binding_value(identifier.name.as_str())?;
                 let state = self.projection_value_view(value);
-                if !state.projection_contract
+                if !state
+                    .flags
+                    .contains(DirectBindingValueFlags::PROJECTION_CONTRACT)
                     && state.array_element.is_none()
                     && state.callback_result.is_none()
-                    && !state.numeric_contract
+                    && !state
+                        .flags
+                        .contains(DirectBindingValueFlags::NUMERIC_CONTRACT)
                 {
                     return None;
                 }
@@ -689,7 +701,11 @@ impl ModuleInfoExtractor {
                     Expression::Identifier(_) => {
                         let (index, index_requirements) =
                             self.resolve_projected_value(&member.expression, track)?;
-                        if !self.projection_value_view(index).numeric_contract {
+                        if !self
+                            .projection_value_view(index)
+                            .flags
+                            .contains(DirectBindingValueFlags::NUMERIC_CONTRACT)
+                        {
                             return None;
                         }
                         if track {
@@ -711,7 +727,13 @@ impl ModuleInfoExtractor {
         if let Some(child) = value.properties.get(property) {
             return Some(*child);
         }
-        if !value.projection_contract || value.unknown_properties {
+        if !value
+            .flags
+            .contains(DirectBindingValueFlags::PROJECTION_CONTRACT)
+            || value
+                .flags
+                .contains(DirectBindingValueFlags::UNKNOWN_PROPERTIES)
+        {
             return None;
         }
         let proof = value.proof.clone()?;
@@ -723,7 +745,7 @@ impl ModuleInfoExtractor {
         };
         let child = self.allocate_projection_value(DirectBindingValue {
             proof: Some(proof),
-            projection_contract: true,
+            flags: DirectBindingValueFlags::PROJECTION_CONTRACT,
             projection_path: path,
             ..DirectBindingValue::default()
         })?;
@@ -749,14 +771,21 @@ impl ModuleInfoExtractor {
             return;
         };
         let target = self.projection_value_view(target);
-        if !target.projection_contract || target.proof.is_none() {
+        if !target
+            .flags
+            .contains(DirectBindingValueFlags::PROJECTION_CONTRACT)
+            || target.proof.is_none()
+        {
             return;
         }
         let Some((id, requirements)) = self.projected_value(receiver) else {
             return;
         };
         let value = self.projection_value_view(id);
-        if !value.projection_contract {
+        if !value
+            .flags
+            .contains(DirectBindingValueFlags::PROJECTION_CONTRACT)
+        {
             return;
         }
         let Some(mut proof) = value.proof.clone() else {
@@ -869,8 +898,12 @@ impl ModuleInfoExtractor {
             value.array_element = None;
             value.iteration_proof = None;
             value.properties.clear();
-            value.unknown_properties = true;
-            value.projection_contract = false;
+            value.flags = value
+                .flags
+                .with(DirectBindingValueFlags::UNKNOWN_PROPERTIES);
+            value.flags = value
+                .flags
+                .without(DirectBindingValueFlags::PROJECTION_CONTRACT);
         }
     }
 
@@ -893,8 +926,12 @@ impl ModuleInfoExtractor {
             value.array_element = None;
             value.iteration_proof = None;
             value.properties.clear();
-            value.unknown_properties = true;
-            value.projection_contract = false;
+            value.flags = value
+                .flags
+                .with(DirectBindingValueFlags::UNKNOWN_PROPERTIES);
+            value.flags = value
+                .flags
+                .without(DirectBindingValueFlags::PROJECTION_CONTRACT);
             return;
         }
         // Refusal must survive the join without changing the alternate's input.
@@ -963,9 +1000,13 @@ impl ModuleInfoExtractor {
                 && value.projection_path.is_empty()
                 && !value.properties.get(property).is_some_and(|child| {
                     let child = self.projection_value_view(*child);
-                    child.projection_contract
+                    child
+                        .flags
+                        .contains(DirectBindingValueFlags::PROJECTION_CONTRACT)
                         || child.array_element.is_some()
-                        || child.numeric_contract
+                        || child
+                            .flags
+                            .contains(DirectBindingValueFlags::NUMERIC_CONTRACT)
                 })
             {
                 // Ordinary siblings keep their possible-target assignment bookkeeping.

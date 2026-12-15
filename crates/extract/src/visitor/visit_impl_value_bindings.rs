@@ -3,6 +3,7 @@
 //! records during the walk.
 
 use super::*;
+use crate::visitor::VisitorFlags;
 use fallow_types::extract::SanitizerScope;
 
 impl ModuleInfoExtractor {
@@ -114,7 +115,12 @@ impl ModuleInfoExtractor {
         // is checked unconditionally. Strict (cross-module) eligibility additionally
         // requires a terminal body, so `const ui = createUi()` cannot bind a value
         // the factory only returns on some paths. See issue #1858.
-        if self.capture_factory_properties && strict_eligible && function_body_is_terminal(body) {
+        if self
+            .flags
+            .contains(VisitorFlags::CAPTURE_FACTORY_PROPERTIES)
+            && strict_eligible
+            && function_body_is_terminal(body)
+        {
             self.prepare_factory_property_observations(input.binding_span, input.params, body);
             self.prepare_factory_result_observation(name, input.binding_span, body);
         }
@@ -157,7 +163,13 @@ impl ModuleInfoExtractor {
         properties: Option<Vec<(String, crate::visitor::ObjectPropValueRef)>>,
         returns_promise: bool,
     ) {
-        if self.capture_subclass_provenance || self.capture_factory_properties {
+        if self
+            .flags
+            .contains(VisitorFlags::CAPTURE_SUBCLASS_PROVENANCE)
+            || self
+                .flags
+                .contains(VisitorFlags::CAPTURE_FACTORY_PROPERTIES)
+        {
             self.record_binding_declaration(name, input.binding_span);
             let result = visit_factory_returns::function_body_returns_new_class_target(body)
                 .map(
@@ -258,7 +270,10 @@ impl ModuleInfoExtractor {
             BindingPattern::BindingIdentifier(id)
                 if self.factory_return_candidates.len() < MAX_FACTORY_RETURN_CANDIDATES =>
             {
-                if self.capture_subclass_provenance {
+                if self
+                    .flags
+                    .contains(VisitorFlags::CAPTURE_SUBCLASS_PROVENANCE)
+                {
                     let call = match unwrap_static_expr(init) {
                         Expression::AwaitExpression(expression) => {
                             unwrap_static_expr(&expression.argument)
@@ -445,7 +460,7 @@ impl ModuleInfoExtractor {
         &mut self,
         call: &CallExpression<'_>,
     ) {
-        if self.skip_security {
+        if self.flags.contains(VisitorFlags::SKIP_SECURITY) {
             return;
         }
         if let Expression::StaticMemberExpression(member) = &call.callee
@@ -723,7 +738,10 @@ impl ModuleInfoExtractor {
             None => init.and_then(map_value_type_from_new),
         };
         if let Some(value) = value.and_then(|value| self.resolve_class_type_param(&value)) {
-            if self.capture_subclass_provenance {
+            if self
+                .flags
+                .contains(VisitorFlags::CAPTURE_SUBCLASS_PROVENANCE)
+            {
                 let origin = type_annotation
                     .and_then(|annotation| Self::map_type_origin(&annotation.type_annotation))
                     .or_else(|| match init.map(unwrap_static_expr) {
@@ -836,7 +854,7 @@ impl ModuleInfoExtractor {
         declarator: &VariableDeclarator<'_>,
         init: &Expression<'_>,
     ) {
-        if self.skip_security || !self.is_module_scope() {
+        if self.flags.contains(VisitorFlags::SKIP_SECURITY) || !self.is_module_scope() {
             return;
         }
         let BindingPattern::BindingIdentifier(id) = &declarator.id else {
@@ -885,7 +903,7 @@ impl ModuleInfoExtractor {
             self.record_di_string_key_const(id.name.as_str(), decl, init);
             self.record_event_dispatch_binding(id.name.as_str(), init);
             self.record_child_process_fork_target_binding(id.name.as_str(), init);
-            if !self.skip_security {
+            if !self.flags.contains(VisitorFlags::SKIP_SECURITY) {
                 self.record_sink_alias_bindings(id.name.as_str(), init);
                 self.record_tainted_source_binding(id.name.as_str(), init);
                 self.record_tainted_helper_call_binding(id.name.as_str(), init);
@@ -913,7 +931,7 @@ impl ModuleInfoExtractor {
                     self.path_relative_target_for_expr(init),
                 );
             }
-        } else if !self.skip_security {
+        } else if !self.flags.contains(VisitorFlags::SKIP_SECURITY) {
             for id in declarator.id.get_binding_identifiers() {
                 self.record_sanitizer_binding(id.name.as_str(), None);
                 self.record_literal_allowlist_binding(id.name.as_str(), false);

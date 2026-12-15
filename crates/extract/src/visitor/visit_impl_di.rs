@@ -1,5 +1,6 @@
 //! Framework DI and Angular render-entry capture.
 
+use crate::visitor::VisitorFlags;
 use oxc_ast::ast::*;
 
 use crate::js_text::JsText;
@@ -88,7 +89,7 @@ impl ModuleInfoExtractor {
             Argument::TemplateLiteral(t) if t.expressions.is_empty() => {}
             _ => {
                 if role == DiRole::Provide {
-                    self.has_dynamic_provide = true;
+                    self.flags = self.flags.with(VisitorFlags::HAS_DYNAMIC_PROVIDE);
                 }
             }
         }
@@ -137,7 +138,7 @@ impl ModuleInfoExtractor {
                     .iter()
                     .any(|elem| matches!(elem, ArrayExpressionElement::SpreadElement(_)))
             {
-                self.has_dynamic_provide = true;
+                self.flags = self.flags.with(VisitorFlags::HAS_DYNAMIC_PROVIDE);
             }
         }
 
@@ -163,7 +164,7 @@ impl ModuleInfoExtractor {
                     });
                 }
                 _ => {
-                    self.has_dynamic_provide = true;
+                    self.flags = self.flags.with(VisitorFlags::HAS_DYNAMIC_PROVIDE);
                 }
             }
         }
@@ -182,7 +183,7 @@ impl ModuleInfoExtractor {
             || (name == "makeEnvironmentProviders"
                 && self.is_named_import_from(name, "@angular/core", "makeEnvironmentProviders"))
         {
-            self.has_dynamic_provide = true;
+            self.flags = self.flags.with(VisitorFlags::HAS_DYNAMIC_PROVIDE);
         }
     }
 
@@ -245,7 +246,7 @@ impl ModuleInfoExtractor {
             _ => false,
         };
         if is_create_component {
-            self.has_dynamic_component_render = true;
+            self.flags = self.flags.with(VisitorFlags::HAS_DYNAMIC_COMPONENT_RENDER);
         }
     }
 

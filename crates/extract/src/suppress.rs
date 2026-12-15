@@ -49,24 +49,32 @@ pub struct LineMarkerAt {
 /// The only issue kind that a range marker supports.
 const RANGE_KIND: Rule = Rule::CodeDuplication;
 
+fallow_types::flag_set! {
+    /// Flags for [`RangeMarker`].
+    pub struct RangeMarkerFlags {
+        /// `true` for `fallow-ignore-start`, `false` for `fallow-ignore-end`.
+        IS_START,
+        /// Whether the marker comment is the only content of its lines. A
+        /// marker that shares its line with code has no effect.
+        OWN_LINE,
+        /// Whether the marker names `code-duplication`.
+        HAS_RANGE_KIND,
+        /// Whether the marker names no kind at all.
+        IS_BLANKET,
+    }
+}
+
 /// A `fallow-ignore-start` or `fallow-ignore-end` marker before pairing.
 #[derive(Debug, Clone)]
 pub struct RangeMarker {
-    /// `true` for `fallow-ignore-start`, `false` for `fallow-ignore-end`.
-    is_start: bool,
+    /// Settings for this run.
+    pub flags: RangeMarkerFlags,
     /// 1-based line of the marker comment.
     pub comment_line: u32,
     /// 1-based line after the end of the marker comment.
     next_line: u32,
     /// Byte offset of the marker text in the source.
     pub offset: u32,
-    /// Whether the marker comment is the only content of its lines. A
-    /// marker that shares its line with code has no effect.
-    own_line: bool,
-    /// Whether the marker names `code-duplication`.
-    has_range_kind: bool,
-    /// Whether the marker names no kind at all.
-    is_blanket: bool,
     /// Kind tokens other than `code-duplication`, verbatim.
     unsupported: Vec<String>,
     /// Human-authored reason after `--`, when present.
@@ -102,15 +110,15 @@ impl ParsedSuppressions {
         markers.sort_by_key(|marker| marker.comment_line);
         let mut open: Option<RangeMarker> = None;
         for marker in markers {
-            if !marker.own_line {
+            if !marker.flags.contains(RangeMarkerFlags::OWN_LINE) {
                 self.push_range_problem(marker.comment_line, RangeMarkerProblemKind::NotOwnLine);
                 continue;
             }
             self.push_kind_problems(&marker);
-            if !marker.has_range_kind {
+            if !marker.flags.contains(RangeMarkerFlags::HAS_RANGE_KIND) {
                 continue;
             }
-            if marker.is_start {
+            if marker.flags.contains(RangeMarkerFlags::IS_START) {
                 if open.is_some() {
                     self.push_range_problem(
                         marker.comment_line,
@@ -195,7 +203,7 @@ impl ParsedSuppressions {
     }
 
     fn push_kind_problems(&mut self, marker: &RangeMarker) {
-        if marker.is_blanket {
+        if marker.flags.contains(RangeMarkerFlags::IS_BLANKET) {
             self.push_range_problem(marker.comment_line, RangeMarkerProblemKind::MissingKind);
         }
         for token in &marker.unsupported {
@@ -334,13 +342,15 @@ fn push_range_marker(parsed: &mut ParsedSuppressions, marker: RangeMarkerAt<'_>)
         }
     }
     parsed.range_markers.push(RangeMarker {
-        is_start: marker.is_start,
+        flags: fallow_types::flag_set!(RangeMarkerFlags {
+            IS_START: marker.is_start,
+            OWN_LINE: marker.own_line,
+            HAS_RANGE_KIND: has_range_kind,
+            IS_BLANKET: rest.is_empty(),
+        }),
         comment_line: marker.comment_line,
         next_line: marker.next_line,
         offset: marker.offset,
-        own_line: marker.own_line,
-        has_range_kind,
-        is_blanket: rest.is_empty(),
         unsupported,
         reason,
     });

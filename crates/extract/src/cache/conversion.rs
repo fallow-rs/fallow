@@ -162,11 +162,9 @@ pub fn cached_to_module_opts(
     need_complexity: bool,
     need_call_facts: bool,
 ) -> crate::ModuleInfo {
-    let needs = crate::ParseNeeds {
-        complexity: need_complexity,
-        call_facts: false,
-        ..crate::ParseNeeds::ALL
-    };
+    let needs = crate::ParseNeeds::ALL
+        .with_value(crate::ParseNeeds::COMPLEXITY, need_complexity)
+        .without(crate::ParseNeeds::CALL_FACTS);
     let mut module =
         restore(cached, file_id, needs).unwrap_or_else(|_| crate::ModuleInfo::empty(file_id));
     if need_call_facts {
@@ -234,18 +232,30 @@ fn restore(
     file_id: fallow_types::discover::FileId,
     needs: crate::ParseNeeds,
 ) -> Result<crate::ModuleInfo, &'static str> {
-    let flags: Option<FlagPayload> = decode_scan(cached.flags.as_deref(), needs.flags)?;
+    let flags: Option<FlagPayload> = decode_scan(
+        cached.flags.as_deref(),
+        needs.contains(crate::ParseNeeds::FLAGS),
+    )?;
     let (flag_uses, flag_registry_facts) = flags
         .map(|flags| (flags.uses, flags.registry))
         .unwrap_or_default();
     let component_contracts = decode_scan(
         cached.component_contracts.as_deref(),
-        needs.component_contracts,
+        needs.contains(crate::ParseNeeds::COMPONENT_CONTRACTS),
     )?;
-    let complexity =
-        decode_optional(cached.complexity.as_deref(), needs.complexity)?.unwrap_or_default();
-    let security_facts = decode_optional(cached.security.as_deref(), needs.security)?;
-    let function_contracts = decode_optional(cached.call_facts.as_deref(), needs.call_facts)?;
+    let complexity = decode_optional(
+        cached.complexity.as_deref(),
+        needs.contains(crate::ParseNeeds::COMPLEXITY),
+    )?
+    .unwrap_or_default();
+    let security_facts = decode_optional(
+        cached.security.as_deref(),
+        needs.contains(crate::ParseNeeds::SECURITY),
+    )?;
+    let function_contracts = decode_optional(
+        cached.call_facts.as_deref(),
+        needs.contains(crate::ParseNeeds::CALL_FACTS),
+    )?;
 
     // Each reader owns its mutable lists and sparse groups. The store
     // retains the originals for other readers and the next save.
@@ -343,22 +353,22 @@ pub fn module_to_cached(
         rejected: std::sync::OnceLock::new(),
         payload: Arc::new(Payload::from(module)),
         complexity: extracted
-            .complexity
+            .contains(crate::ParseNeeds::COMPLEXITY)
             .then(|| encode_block((!module.complexity.is_empty()).then_some(&module.complexity))),
-        flags: extracted.flags.then(|| {
+        flags: extracted.contains(crate::ParseNeeds::FLAGS).then(|| {
             encode_scan(
                 (!module.flag_uses.is_empty() || module.flag_registry_facts.is_some())
                     .then_some(&flags),
             )
         }),
         call_facts: extracted
-            .call_facts
+            .contains(crate::ParseNeeds::CALL_FACTS)
             .then(|| encode_block(module.function_contracts.as_deref())),
         security: extracted
-            .security
+            .contains(crate::ParseNeeds::SECURITY)
             .then(|| encode_block(module.security_facts.as_deref())),
         component_contracts: extracted
-            .component_contracts
+            .contains(crate::ParseNeeds::COMPONENT_CONTRACTS)
             .then(|| encode_scan(module.component_contracts.as_deref())),
         line_offsets: Arc::clone(&module.line_offsets),
         member_accesses: Arc::clone(&module.member_accesses),
@@ -385,9 +395,7 @@ pub fn module_to_cached_from_parts(
     module_to_cached(
         module,
         fallow_types::source_fingerprint::SourceFingerprint::new(mtime_ns, file_size),
-        crate::ParseNeeds {
-            complexity: !module.complexity.is_empty(),
-            ..crate::ParseNeeds::ALL
-        },
+        crate::ParseNeeds::ALL
+            .with_value(crate::ParseNeeds::COMPLEXITY, !module.complexity.is_empty()),
     )
 }

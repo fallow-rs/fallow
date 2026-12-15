@@ -10,6 +10,7 @@
 //! reachable from the component, preventing false `unused-files` reports on
 //! co-located styles.
 
+use crate::sfc_props::PropFlags;
 use std::path::Path;
 use std::sync::LazyLock;
 
@@ -150,24 +151,32 @@ fn collect_template_asset_refs(source: &str) -> Vec<(String, Span)> {
     refs
 }
 
+fallow_types::flag_set! {
+    /// Flags for [`SfcScript`].
+    pub struct SfcScriptFlags {
+        /// Whether the script uses TypeScript (`lang="ts"` or `lang="tsx"`).
+        IS_TYPESCRIPT,
+        /// Whether the script uses JSX syntax (`lang="tsx"` or `lang="jsx"`).
+        IS_JSX,
+        /// Whether this script is a Vue `<script setup>` block.
+        IS_SETUP,
+        /// Whether this script is a Svelte module-context block.
+        IS_CONTEXT_MODULE,
+    }
+}
+
 /// An extracted `<script>` block from a Vue or Svelte SFC.
 pub struct SfcScript {
     /// The script body text.
     pub body: String,
-    /// Whether the script uses TypeScript (`lang="ts"` or `lang="tsx"`).
-    pub is_typescript: bool,
-    /// Whether the script uses JSX syntax (`lang="tsx"` or `lang="jsx"`).
-    pub is_jsx: bool,
+    /// Settings for this run.
+    pub flags: SfcScriptFlags,
     /// Byte offset of the script body within the full SFC source.
     pub byte_offset: usize,
     /// External script source path from `src` attribute.
     pub src: Option<String>,
     /// Span of the `src` attribute value in the full SFC source.
     pub src_span: Option<Span>,
-    /// Whether this script is a Vue `<script setup>` block.
-    pub is_setup: bool,
-    /// Whether this script is a Svelte module-context block.
-    pub is_context_module: bool,
     /// Type-parameter list from a `generic="..."` (Vue) or `generics="..."`
     /// (Svelte) attribute on the script tag. Holds the bare constraint, no
     /// surrounding angle brackets, e.g. `T extends Test<boolean>`.
@@ -220,13 +229,15 @@ pub fn extract_sfc_scripts(source: &str) -> Vec<SfcScript> {
                 .filter(|value| !value.trim().is_empty());
             SfcScript {
                 body,
-                is_typescript,
-                is_jsx,
+                flags: fallow_types::flag_set!(SfcScriptFlags {
+                    IS_TYPESCRIPT: is_typescript,
+                    IS_JSX: is_jsx,
+                    IS_SETUP: is_setup,
+                    IS_CONTEXT_MODULE: is_context_module,
+                }),
                 byte_offset,
                 src,
                 src_span,
-                is_setup,
-                is_context_module,
                 generic_attr,
             }
         })
@@ -419,7 +430,9 @@ pub(crate) fn parse_sfc_to_module_with_mode(
     let mut emit_return_binding: Option<String> = None;
     let mut shared_scope_references = SharedScopeReferences::for_blocks(scripts.len());
     let mut script_binding_context = crate::template_usage::ScriptBindingContext::default();
-    let has_setup_script = scripts.iter().any(|script| script.is_setup);
+    let has_setup_script = scripts
+        .iter()
+        .any(|script| script.flags.contains(SfcScriptFlags::IS_SETUP));
     let mut html_template_assets = Vec::new();
 
     for script in &scripts {
@@ -714,8 +727,10 @@ fn merge_svelte_props_into(
 ) {
     let harvest = crate::sfc_props::harvest_svelte_props(program);
     combined.update_sfc_facts(|facts| {
-        facts.has_unharvestable_props |= harvest.has_unharvestable_props;
-        facts.has_props_attrs_fallthrough |= harvest.has_props_attrs_fallthrough;
+        facts.has_unharvestable_props |= harvest.flags.contains(PropFlags::HAS_UNHARVESTABLE_PROPS);
+        facts.has_props_attrs_fallthrough |= harvest
+            .flags
+            .contains(PropFlags::HAS_PROPS_ATTRS_FALLTHROUGH);
         for mut prop in harvest.props {
             prop.span_start += byte_offset as u32;
             facts.component_props.push(prop);
@@ -735,7 +750,7 @@ fn merge_vue_props_emits_into(
     extractor: &mut ModuleInfoExtractor,
 ) {
     let byte_offset = input.script.byte_offset as u32;
-    if input.script.is_setup {
+    if input.script.flags.contains(SfcScriptFlags::IS_SETUP) {
         apply_props_harvest(
             input,
             crate::sfc_props::harvest_define_props(program),
@@ -774,10 +789,12 @@ fn apply_props_harvest(
     extractor: &mut ModuleInfoExtractor,
 ) {
     input.combined.update_sfc_facts(|facts| {
-        facts.has_unharvestable_props |= harvest.has_unharvestable_props;
-        facts.has_props_attrs_fallthrough |= harvest.has_props_attrs_fallthrough;
-        facts.has_define_expose |= harvest.has_define_expose;
-        facts.has_define_model |= harvest.has_define_model;
+        facts.has_unharvestable_props |= harvest.flags.contains(PropFlags::HAS_UNHARVESTABLE_PROPS);
+        facts.has_props_attrs_fallthrough |= harvest
+            .flags
+            .contains(PropFlags::HAS_PROPS_ATTRS_FALLTHROUGH);
+        facts.has_define_expose |= harvest.flags.contains(PropFlags::HAS_DEFINE_EXPOSE);
+        facts.has_define_model |= harvest.flags.contains(PropFlags::HAS_DEFINE_MODEL);
         for mut prop in harvest.props {
             prop.span_start += byte_offset;
             facts.component_props.push(prop);
@@ -896,7 +913,10 @@ fn merge_style_into_module(style: &SfcStyle, combined: &mut ModuleInfo) {
 }
 
 pub(crate) fn source_type_for_script(script: &SfcScript) -> SourceType {
-    source_type_for(script.is_typescript, script.is_jsx)
+    source_type_for(
+        script.flags.contains(SfcScriptFlags::IS_TYPESCRIPT),
+        script.flags.contains(SfcScriptFlags::IS_JSX),
+    )
 }
 
 fn source_type_for(is_typescript: bool, is_jsx: bool) -> SourceType {
@@ -926,8 +946,12 @@ pub fn sfc_merged_script_source(source: &str) -> Option<(String, SourceType)> {
     if scripts.is_empty() {
         return None;
     }
-    let is_typescript = scripts.iter().any(|script| script.is_typescript);
-    let is_jsx = scripts.iter().any(|script| script.is_jsx);
+    let is_typescript = scripts
+        .iter()
+        .any(|script| script.flags.contains(SfcScriptFlags::IS_TYPESCRIPT));
+    let is_jsx = scripts
+        .iter()
+        .any(|script| script.flags.contains(SfcScriptFlags::IS_JSX));
     let mut merged = String::new();
     for script in &scripts {
         let body = build_generic_attr_probe_source(script);
@@ -1100,8 +1124,8 @@ fn merge_template_usage_into_combined(
 
 fn is_template_visible_script(kind: SfcKind, script: &SfcScript) -> bool {
     match kind {
-        SfcKind::Vue => script.is_setup,
-        SfcKind::Svelte => !script.is_context_module,
+        SfcKind::Vue => script.flags.contains(SfcScriptFlags::IS_SETUP),
+        SfcKind::Svelte => !script.flags.contains(SfcScriptFlags::IS_CONTEXT_MODULE),
     }
 }
 
@@ -1152,8 +1176,8 @@ mod tests {
         let scripts = extract_sfc_scripts("<script>const x = 1;</script>");
         assert_eq!(scripts.len(), 1);
         assert_eq!(scripts[0].body, "const x = 1;");
-        assert!(!scripts[0].is_typescript);
-        assert!(!scripts[0].is_jsx);
+        assert!(!scripts[0].flags.contains(SfcScriptFlags::IS_TYPESCRIPT));
+        assert!(!scripts[0].flags.contains(SfcScriptFlags::IS_JSX));
         assert!(scripts[0].src.is_none());
     }
 
@@ -1161,24 +1185,24 @@ mod tests {
     fn single_ts_script() {
         let scripts = extract_sfc_scripts(r#"<script lang="ts">const x: number = 1;</script>"#);
         assert_eq!(scripts.len(), 1);
-        assert!(scripts[0].is_typescript);
-        assert!(!scripts[0].is_jsx);
+        assert!(scripts[0].flags.contains(SfcScriptFlags::IS_TYPESCRIPT));
+        assert!(!scripts[0].flags.contains(SfcScriptFlags::IS_JSX));
     }
 
     #[test]
     fn single_tsx_script() {
         let scripts = extract_sfc_scripts(r#"<script lang="tsx">const el = <div />;</script>"#);
         assert_eq!(scripts.len(), 1);
-        assert!(scripts[0].is_typescript);
-        assert!(scripts[0].is_jsx);
+        assert!(scripts[0].flags.contains(SfcScriptFlags::IS_TYPESCRIPT));
+        assert!(scripts[0].flags.contains(SfcScriptFlags::IS_JSX));
     }
 
     #[test]
     fn single_jsx_script() {
         let scripts = extract_sfc_scripts(r#"<script lang="jsx">const el = <div />;</script>"#);
         assert_eq!(scripts.len(), 1);
-        assert!(!scripts[0].is_typescript);
-        assert!(scripts[0].is_jsx);
+        assert!(!scripts[0].flags.contains(SfcScriptFlags::IS_TYPESCRIPT));
+        assert!(scripts[0].flags.contains(SfcScriptFlags::IS_JSX));
     }
 
     // -- Svelte module-context recognition (W1.1 piece 1) ----------------------
@@ -1188,14 +1212,14 @@ mod tests {
         let scripts =
             extract_sfc_scripts(r#"<script context="module">export const x = 1;</script>"#);
         assert_eq!(scripts.len(), 1);
-        assert!(scripts[0].is_context_module);
+        assert!(scripts[0].flags.contains(SfcScriptFlags::IS_CONTEXT_MODULE));
     }
 
     #[test]
     fn svelte5_bare_module_attr_is_module_context() {
         let scripts = extract_sfc_scripts(r"<script module>export const x = 1;</script>");
         assert_eq!(scripts.len(), 1);
-        assert!(scripts[0].is_context_module);
+        assert!(scripts[0].flags.contains(SfcScriptFlags::IS_CONTEXT_MODULE));
     }
 
     #[test]
@@ -1203,15 +1227,15 @@ mod tests {
         let scripts =
             extract_sfc_scripts(r#"<script module lang="ts">export const x = 1;</script>"#);
         assert_eq!(scripts.len(), 1);
-        assert!(scripts[0].is_context_module);
-        assert!(scripts[0].is_typescript);
+        assert!(scripts[0].flags.contains(SfcScriptFlags::IS_CONTEXT_MODULE));
+        assert!(scripts[0].flags.contains(SfcScriptFlags::IS_TYPESCRIPT));
     }
 
     #[test]
     fn plain_script_is_not_module_context() {
         let scripts = extract_sfc_scripts(r"<script>const x = 1;</script>");
         assert_eq!(scripts.len(), 1);
-        assert!(!scripts[0].is_context_module);
+        assert!(!scripts[0].flags.contains(SfcScriptFlags::IS_CONTEXT_MODULE));
     }
 
     #[test]
@@ -1220,7 +1244,7 @@ mod tests {
         let scripts =
             extract_sfc_scripts(r#"<script data-module="x" lang="ts">const x = 1;</script>"#);
         assert_eq!(scripts.len(), 1);
-        assert!(!scripts[0].is_context_module);
+        assert!(!scripts[0].flags.contains(SfcScriptFlags::IS_CONTEXT_MODULE));
     }
 
     #[test]
@@ -1229,18 +1253,17 @@ mod tests {
         // imports are NOT credited as template-visible (matching `context="module"`).
         let module_script = SfcScript {
             body: String::new(),
-            is_typescript: false,
-            is_jsx: false,
+            flags: SfcScriptFlags::IS_CONTEXT_MODULE,
             byte_offset: 0,
             src: None,
             src_span: None,
-            is_setup: false,
-            is_context_module: true,
             generic_attr: None,
         };
         assert!(!is_template_visible_script(SfcKind::Svelte, &module_script));
         let instance_script = SfcScript {
-            is_context_module: false,
+            flags: module_script
+                .flags
+                .without(SfcScriptFlags::IS_CONTEXT_MODULE),
             ..module_script
         };
         assert!(is_template_visible_script(
@@ -1295,14 +1318,14 @@ import { ref } from 'vue';
     fn lang_single_quoted() {
         let scripts = extract_sfc_scripts("<script lang='ts'>const x = 1;</script>");
         assert_eq!(scripts.len(), 1);
-        assert!(scripts[0].is_typescript);
+        assert!(scripts[0].flags.contains(SfcScriptFlags::IS_TYPESCRIPT));
     }
 
     #[test]
     fn uppercase_script_tag() {
         let scripts = extract_sfc_scripts(r#"<SCRIPT lang="ts">const x = 1;</SCRIPT>"#);
         assert_eq!(scripts.len(), 1);
-        assert!(scripts[0].is_typescript);
+        assert!(scripts[0].flags.contains(SfcScriptFlags::IS_TYPESCRIPT));
     }
 
     #[test]
@@ -1333,7 +1356,7 @@ import { ref } from 'vue';
             r#"<script lang="ts" id="app" type="module" data-custom="val">const x = 1;</script>"#,
         );
         assert_eq!(scripts.len(), 1);
-        assert!(scripts[0].is_typescript);
+        assert!(scripts[0].flags.contains(SfcScriptFlags::IS_TYPESCRIPT));
         assert!(scripts[0].src.is_none());
     }
 
@@ -1496,8 +1519,8 @@ export const foo = 1;
         let scripts = extract_sfc_scripts(r#"<script src="./logic.ts" lang="tsx"></script>"#);
         assert_eq!(scripts.len(), 1);
         assert_eq!(scripts[0].src.as_deref(), Some("./logic.ts"));
-        assert!(scripts[0].is_typescript);
-        assert!(scripts[0].is_jsx);
+        assert!(scripts[0].flags.contains(SfcScriptFlags::IS_TYPESCRIPT));
+        assert!(scripts[0].flags.contains(SfcScriptFlags::IS_JSX));
     }
 
     #[test]

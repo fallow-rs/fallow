@@ -1,3 +1,4 @@
+use crate::visitor::VisitorFlags;
 use oxc_ast::ast::*;
 use oxc_span::GetSpan;
 
@@ -86,7 +87,8 @@ impl ModuleInfoExtractor {
     /// entry points and the per-ident chain scan short-circuit instead of doing
     /// bounded-but-wasted O(n) work per subsequent declarator (issue #1843).
     fn tainted_bindings_closed(&self) -> bool {
-        self.skip_security || self.tainted_bindings.len() >= MAX_TAINTED_BINDINGS_PER_MODULE
+        self.flags.contains(VisitorFlags::SKIP_SECURITY)
+            || self.tainted_bindings.len() >= MAX_TAINTED_BINDINGS_PER_MODULE
     }
 
     /// Record tainted-source bindings for `const <name> = <object>.<prop>` and
@@ -585,7 +587,7 @@ impl ModuleInfoExtractor {
         obj_pat: &ObjectPattern<'_>,
         expr: &Expression<'_>,
     ) {
-        if self.skip_security {
+        if self.flags.contains(VisitorFlags::SKIP_SECURITY) {
             return;
         }
         if self.tainted_bindings_closed() {

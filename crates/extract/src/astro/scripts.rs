@@ -6,6 +6,7 @@
 //! Svelte `<script>` block. A block that loads an external file (`src`) or that
 //! holds data instead of code (`type="application/ld+json"`) has no score.
 
+use crate::sfc::SfcScriptFlags;
 use std::sync::LazyLock;
 
 use oxc_span::SourceType;
@@ -54,13 +55,10 @@ impl ScriptComplexity<'_> {
     pub fn score(&mut self, program: &oxc_ast::ast::Program<'_>, offset: usize) {
         let script = SfcScript {
             body: program.source_text.to_owned(),
-            is_typescript: true,
-            is_jsx: false,
+            flags: SfcScriptFlags::IS_TYPESCRIPT,
             byte_offset: offset,
             src: None,
             src_span: None,
-            is_setup: false,
-            is_context_module: false,
             generic_attr: None,
         };
         self.functions
