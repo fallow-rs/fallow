@@ -1,0 +1,566 @@
+//! Apply the invocation rewrite to the project files that run Fallow:
+//! `package.json` scripts, GitHub workflows and `.gitlab-ci.yml`.
+
+use super::files::{Edit, Plan};
+use super::invocations::{Command, analysis_list, rewrite_command, rule_list};
+
+/// Add the rewrites of the project files to the plan.
+pub(super) fn add(plan: &mut Plan) -> Result<(), String> {
+    let root = plan.root.clone();
+    let mut targets: Vec<(std::path::PathBuf, Kind)> = Vec::new();
+    targets.push((root.join("package.json"), Kind::PackageJson));
+    targets.push((root.join(".gitlab-ci.yml"), Kind::GitLab));
+    if let Ok(entries) = std::fs::read_dir(root.join(".github/workflows")) {
+        let mut workflows: Vec<_> = entries
+            .filter_map(Result::ok)
+            .map(|entry| entry.path())
+            .filter(|path| {
+                path.extension()
+                    .is_some_and(|ext| ext == "yml" || ext == "yaml")
+            })
+            .collect();
+        workflows.sort();
+        targets.extend(workflows.into_iter().map(|path| (path, Kind::Workflow)));
+    }
+    let mut changed = false;
+    for (path, kind) in targets {
+        if !path.is_file() {
+            continue;
+        }
+        let mut edit = Edit::read(&root, &path)?;
+        let mut notes = Vec::new();
+        let after = match kind {
+            Kind::PackageJson => package_json(&edit.before, &mut notes),
+            Kind::Workflow => workflow(&edit.before, &mut notes),
+            Kind::GitLab => gitlab(&edit.before, &mut notes),
+        };
+        let display = edit.path.to_string_lossy().replace('\\', "/");
+        plan.notes.extend(
+            notes
+                .into_iter()
+                .map(|(line, note)| format!("{display}:{line}: left unchanged. {note}.")),
+        );
+        if matches!(kind, Kind::GitLab) {
+            plan.notes.push(format!(
+                "{display}: variables set in the GitLab project or group settings are not visible here. Rename FALLOW_ISSUE_TYPES, FALLOW_ONLY, FALLOW_SKIP and FALLOW_FAIL_ON_ISSUES there by hand."
+            ));
+        }
+        if after != edit.before {
+            edit.after = after;
+            plan.add(edit)?;
+            changed = true;
+        }
+    }
+    for (path, line) in other_files(&root) {
+        plan.notes.push(format!(
+            "{}:{line}: names fallow with a v3 selection flag. Rewrite it by hand.",
+            path.strip_prefix(&root)
+                .unwrap_or(&path)
+                .to_string_lossy()
+                .replace('\\', "/")
+        ));
+    }
+    if changed {
+        plan.notes.push(
+            "The rewritten scripts, workflows and CI variables need fallow 3.59 or newer, and work on v4."
+                .into(),
+        );
+    }
+    Ok(())
+}
+
+#[derive(Clone, Copy)]
+enum Kind {
+    PackageJson,
+    Workflow,
+    GitLab,
+}
+
+/// A note on one line of a file. Line 0 means the whole file.
+type Note = (usize, String);
+
+fn line_of(source: &str, offset: usize) -> usize {
+    source[..offset].matches('\n').count() + 1
+}
+
+fn package_json(source: &str, notes: &mut Vec<Note>) -> String {
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(source) else {
+        return source.to_owned();
+    };
+    let Some(scripts) = value.get("scripts").and_then(serde_json::Value::as_object) else {
+        return source.to_owned();
+    };
+    let mut out = source.to_owned();
+    for script in scripts.values().filter_map(serde_json::Value::as_str) {
+        let Ok(old) = serde_json::to_string(script) else {
+            continue;
+        };
+        let line = source
+            .find(&old)
+            .map_or(0, |offset| line_of(source, offset));
+        let rewrite = rewrite_command(script);
+        notes.extend(rewrite.skipped.into_iter().map(|note| (line, note)));
+        let Some(new) = rewrite.text else { continue };
+        let Ok(new) = serde_json::to_string(&new) else {
+            continue;
+        };
+        if out.contains(&old) {
+            out = out.replace(&old, &new);
+        } else {
+            notes.push((0, format!("Cannot find the script `{script}` as written")));
+        }
+    }
+    out
+}
+
+/// A `key: value  # comment` line of YAML.
+struct KeyLine<'a> {
+    indent: &'a str,
+    key: &'a str,
+    quote: &'a str,
+    value: &'a str,
+    rest: &'a str,
+}
+
+fn key_line(line: &str) -> Option<KeyLine<'_>> {
+    let body = line.trim_end_matches(['\n', '\r']);
+    let after_indent = body.trim_start();
+    let after_dash = after_indent.strip_prefix("- ").unwrap_or(after_indent);
+    let indent = &body[..body.len() - after_dash.len()];
+    let colon = after_dash.find(':')?;
+    let key = &after_dash[..colon];
+    if key.is_empty() || key.contains(char::is_whitespace) {
+        return None;
+    }
+    let raw = after_dash[colon + 1..].trim_start();
+    let (quote, inner, rest) = match raw.chars().next() {
+        Some(q @ ('"' | '\'')) => {
+            let close = raw[1..].find(q)? + 1;
+            (&raw[..1], &raw[1..close], &raw[close + 1..])
+        }
+        _ => {
+            let end = raw.find(" #").unwrap_or(raw.len());
+            (
+                &raw[..0],
+                raw[..end].trim_end(),
+                &raw[raw[..end].trim_end().len()..],
+            )
+        }
+    };
+    Some(KeyLine {
+        indent,
+        key,
+        quote,
+        value: inner,
+        rest,
+    })
+}
+
+fn render(line: &str, key: &KeyLine<'_>, new_key: &str, new_value: &str) -> String {
+    let ending = &line[line.trim_end_matches(['\n', '\r']).len()..];
+    format!(
+        "{}{new_key}: {}{new_value}{}{}{ending}",
+        key.indent, key.quote, key.quote, key.rest
+    )
+}
+
+fn split_names(list: &str) -> Vec<&str> {
+    list.split(',')
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .collect()
+}
+
+/// Rewrite the command lines of a file, line by line.
+fn command_lines(lines: &mut [String], notes: &mut Vec<Note>) {
+    for (index, line) in lines.iter_mut().enumerate() {
+        let rewrite = rewrite_command(line);
+        notes.extend(rewrite.skipped.into_iter().map(|note| (index + 1, note)));
+        if let Some(text) = rewrite.text {
+            *line = text;
+        }
+    }
+}
+
+fn indent_of(line: &str) -> usize {
+    line.len() - line.trim_start().len()
+}
+
+/// The line ranges of the steps that use the Fallow Action.
+fn action_steps(lines: &[String]) -> Vec<std::ops::Range<usize>> {
+    let mut steps = Vec::new();
+    let mut index = 0;
+    while index < lines.len() {
+        let line = &lines[index];
+        if !line.trim_start().starts_with("- ") {
+            index += 1;
+            continue;
+        }
+        let indent = indent_of(line);
+        let mut end = index + 1;
+        while end < lines.len() {
+            let next = &lines[end];
+            let blank = next.trim().is_empty() || next.trim_start().starts_with('#');
+            if !blank && indent_of(next) <= indent {
+                break;
+            }
+            end += 1;
+        }
+        let uses_action = lines[index..end].iter().any(|line| {
+            key_line(line)
+                .is_some_and(|key| key.key == "uses" && key.value.starts_with("fallow-rs/fallow@"))
+        });
+        if uses_action {
+            steps.push(index..end);
+        }
+        index = if uses_action { end } else { index + 1 };
+    }
+    steps
+}
+
+fn workflow(source: &str, notes: &mut Vec<Note>) -> String {
+    let mut lines: Vec<String> = source.split_inclusive('\n').map(str::to_owned).collect();
+    command_lines(&mut lines, notes);
+    for step in action_steps(&lines) {
+        let command_line = step
+            .clone()
+            .find(|index| key_line(&lines[*index]).is_some_and(|key| key.key == "command"));
+        let command_name =
+            command_line.and_then(|index| key_line(&lines[index]).map(|key| key.value.to_owned()));
+        let mut new_command = None;
+        for index in step {
+            let line = lines[index].clone();
+            let Some(key) = key_line(&line) else { continue };
+            let replacement = match key.key {
+                "command" if key.value == "check" => {
+                    Some(render(&line, &key, "command", "dead-code"))
+                }
+                "fail-on-issues" => Some(render(&line, &key, "fail-on-findings", key.value)),
+                "only" => Some(render(
+                    &line,
+                    &key,
+                    "only-analyses",
+                    &analysis_list(key.value),
+                )),
+                "skip" => Some(render(
+                    &line,
+                    &key,
+                    "skip-analyses",
+                    &analysis_list(key.value),
+                )),
+                "issue-types" => {
+                    let Some(command) = command_name.as_deref().and_then(Command::parse) else {
+                        notes.push((index + 1, "The issue-types input of a step without a dead-code or architecture command".into()));
+                        continue;
+                    };
+                    match rule_list(command, &split_names(key.value)) {
+                        Ok(list) => {
+                            if list.command != command {
+                                new_command = Some(list.command);
+                            }
+                            Some(render(&line, &key, "only-rules", &list.names))
+                        }
+                        Err(reason) => {
+                            notes.push((
+                                index + 1,
+                                format!("issue-types `{}`: {reason}", key.value),
+                            ));
+                            None
+                        }
+                    }
+                }
+                _ => None,
+            };
+            if let Some(replacement) = replacement {
+                lines[index] = replacement;
+            }
+        }
+        if let (Some(command), Some(index)) = (new_command, command_line) {
+            let line = lines[index].clone();
+            if let Some(key) = key_line(&line) {
+                lines[index] = render(&line, &key, "command", command.name());
+            }
+        }
+    }
+    lines.concat()
+}
+
+fn gitlab(source: &str, notes: &mut Vec<Note>) -> String {
+    let mut lines: Vec<String> = source.split_inclusive('\n').map(str::to_owned).collect();
+    command_lines(&mut lines, notes);
+    let commands: Vec<(usize, String)> = lines
+        .iter()
+        .enumerate()
+        .filter_map(|(index, line)| {
+            key_line(line)
+                .filter(|key| key.key == "FALLOW_COMMAND")
+                .map(|key| (index, key.value.to_owned()))
+        })
+        .collect();
+    for (index, slot) in lines.iter_mut().enumerate() {
+        let line = slot.clone();
+        let Some(key) = key_line(&line) else { continue };
+        let replacement = match key.key {
+            "FALLOW_COMMAND" if key.value == "check" => {
+                Some(render(&line, &key, "FALLOW_COMMAND", "dead-code"))
+            }
+            "FALLOW_FAIL_ON_ISSUES" => {
+                Some(render(&line, &key, "FALLOW_FAIL_ON_FINDINGS", key.value))
+            }
+            "FALLOW_ONLY" => Some(render(
+                &line,
+                &key,
+                "FALLOW_ONLY_ANALYSES",
+                &analysis_list(key.value),
+            )),
+            "FALLOW_SKIP" => Some(render(
+                &line,
+                &key,
+                "FALLOW_SKIP_ANALYSES",
+                &analysis_list(key.value),
+            )),
+            "FALLOW_ISSUE_TYPES" if !key.value.is_empty() => {
+                // The nearest FALLOW_COMMAND above the variable, else below.
+                let command_name = commands
+                    .iter()
+                    .rev()
+                    .find(|(at, _)| *at < index)
+                    .or_else(|| commands.iter().find(|(at, _)| *at > index))
+                    .map_or("dead-code", |(_, name)| name.as_str());
+                let command = Command::parse(command_name).unwrap_or(Command::DeadCode);
+                match rule_list(command, &split_names(key.value)) {
+                    Ok(list) if list.command == command => {
+                        Some(render(&line, &key, "FALLOW_ONLY_RULES", &list.names))
+                    }
+                    Ok(list) => {
+                        notes.push((
+                            index + 1,
+                            format!(
+                                "FALLOW_ISSUE_TYPES `{}` needs FALLOW_COMMAND: {} with FALLOW_ONLY_RULES: {}",
+                                key.value,
+                                list.command.name(),
+                                list.names
+                            ),
+                        ));
+                        None
+                    }
+                    Err(reason) => {
+                        notes.push((
+                            index + 1,
+                            format!("FALLOW_ISSUE_TYPES `{}`: {reason}", key.value),
+                        ));
+                        None
+                    }
+                }
+            }
+            _ => None,
+        };
+        if let Some(replacement) = replacement {
+            *slot = replacement;
+        }
+    }
+    lines.concat()
+}
+
+/// Folders that hold no hand-written command of the project.
+const SKIPPED_DIRS: &[&str] = &[
+    "node_modules",
+    ".git",
+    "target",
+    "dist",
+    "build",
+    "coverage",
+    "vendor",
+    ".fallow",
+    ".next",
+    ".turbo",
+];
+
+/// Whether a file can hold a shell command: a script, a Makefile, a CI file
+/// or a Git hook.
+fn command_file(path: &std::path::Path) -> bool {
+    let name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("");
+    let ext = path.extension().and_then(|ext| ext.to_str()).unwrap_or("");
+    matches!(ext, "sh" | "bash" | "zsh" | "mk" | "yml" | "yaml")
+        || matches!(
+            name,
+            "Makefile" | "makefile" | "GNUmakefile" | "justfile" | "Justfile" | "Jenkinsfile"
+        )
+        || path
+            .parent()
+            .and_then(|parent| parent.file_name())
+            .is_some_and(|dir| dir == ".husky")
+}
+
+/// The lines of other project files that run Fallow with a v3 selection
+/// flag. The migration lists them and changes none.
+fn other_files(root: &std::path::Path) -> Vec<(std::path::PathBuf, usize)> {
+    const MAX_DEPTH: usize = 6;
+    const MAX_BYTES: u64 = 1024 * 1024;
+    let handled = |path: &std::path::Path| {
+        path == root.join("package.json")
+            || path == root.join(".gitlab-ci.yml")
+            || path.starts_with(root.join(".github/workflows"))
+    };
+    let mut found = Vec::new();
+    let mut stack = vec![(root.to_path_buf(), 0)];
+    while let Some((dir, depth)) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        let mut paths: Vec<_> = entries.filter_map(Result::ok).collect();
+        paths.sort_by_key(std::fs::DirEntry::path);
+        for entry in paths {
+            let path = entry.path();
+            let Ok(kind) = entry.file_type() else {
+                continue;
+            };
+            if kind.is_symlink() {
+                continue;
+            }
+            if kind.is_dir() {
+                let name = entry.file_name();
+                if depth < MAX_DEPTH && !SKIPPED_DIRS.iter().any(|skip| name == *skip) {
+                    stack.push((path, depth + 1));
+                }
+                continue;
+            }
+            if handled(&path)
+                || !command_file(&path)
+                || entry.metadata().map_or(true, |meta| meta.len() > MAX_BYTES)
+            {
+                continue;
+            }
+            let Ok(source) = std::fs::read_to_string(&path) else {
+                continue;
+            };
+            for (index, line) in source.lines().enumerate() {
+                let rewrite = rewrite_command(line);
+                if rewrite.text.is_some() || !rewrite.skipped.is_empty() {
+                    found.push((path.clone(), index + 1));
+                }
+            }
+        }
+    }
+    found.sort();
+    found
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn package_json_scripts_keep_their_formatting() {
+        let source = "{\n  \"scripts\": {\n    \"lint\": \"eslint .\",\n    \"dead\": \"fallow dead-code --unused-exports\"\n  }\n}\n";
+        let mut notes = Vec::new();
+        assert_eq!(
+            package_json(source, &mut notes),
+            "{\n  \"scripts\": {\n    \"lint\": \"eslint .\",\n    \"dead\": \"fallow dead-code --only-rules unused-export\"\n  }\n}\n"
+        );
+        assert!(notes.is_empty());
+    }
+
+    #[test]
+    fn workflow_inputs_and_run_lines_take_the_v4_names() {
+        let source = "\
+jobs:
+  fallow:
+    steps:
+      - uses: actions/checkout@v4
+      - run: npx fallow dead-code --unused-files
+      - uses: fallow-rs/fallow@v3
+        with:
+          command: dead-code
+          issue-types: 'circular-deps, package-cycles'  # cycles only
+          fail-on-issues: false
+      - uses: fallow-rs/fallow@v3
+        with:
+          only: dupes,health
+      - uses: other/action@v1
+        with:
+          only: dupes
+";
+        let mut notes = Vec::new();
+        let after = workflow(source, &mut notes);
+        assert_eq!(
+            after,
+            "\
+jobs:
+  fallow:
+    steps:
+      - uses: actions/checkout@v4
+      - run: npx fallow dead-code --only-rules unused-file
+      - uses: fallow-rs/fallow@v3
+        with:
+          command: architecture
+          only-rules: 'circular-dependency,package-cycle'  # cycles only
+          fail-on-findings: false
+      - uses: fallow-rs/fallow@v3
+        with:
+          only-analyses: duplication,health
+      - uses: other/action@v1
+        with:
+          only: dupes
+"
+        );
+        assert!(notes.is_empty(), "{notes:?}");
+    }
+
+    #[test]
+    fn gitlab_variables_take_the_v4_names() {
+        let source = "\
+variables:
+  FALLOW_COMMAND: \"check\"
+  FALLOW_ISSUE_TYPES: \"unused-files,unused-deps\"
+  FALLOW_FAIL_ON_ISSUES: \"false\"
+  FALLOW_SKIP_LOCAL: \"true\"
+  FALLOW_SKIP: dupes
+";
+        let mut notes = Vec::new();
+        assert_eq!(
+            gitlab(source, &mut notes),
+            "\
+variables:
+  FALLOW_COMMAND: \"dead-code\"
+  FALLOW_ONLY_RULES: \"unused-file,unused-deps,misplaced-deps\"
+  FALLOW_FAIL_ON_FINDINGS: \"false\"
+  FALLOW_SKIP_LOCAL: \"true\"
+  FALLOW_SKIP_ANALYSES: duplication
+"
+        );
+        let source = "variables:\n  FALLOW_ISSUE_TYPES: circular-deps\n";
+        assert_eq!(gitlab(source, &mut notes), source);
+        assert_eq!(notes.len(), 1);
+        assert_eq!(notes[0].0, 2);
+    }
+
+    #[test]
+    fn other_command_files_are_listed_with_their_line() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::create_dir_all(root.join(".husky")).unwrap();
+        std::fs::create_dir_all(root.join("node_modules/x")).unwrap();
+        std::fs::write(
+            root.join("Makefile"),
+            "lint:\n\tfallow dead-code --unused-files\n",
+        )
+        .unwrap();
+        std::fs::write(root.join(".husky/pre-commit"), "npx fallow dead-code\n").unwrap();
+        std::fs::write(
+            root.join("node_modules/x/run.sh"),
+            "fallow dead-code --unused-files\n",
+        )
+        .unwrap();
+        std::fs::write(
+            root.join("package.json"),
+            "{\"scripts\":{\"a\":\"fallow dead-code --unused-files\"}}",
+        )
+        .unwrap();
+        let found = other_files(root);
+        assert_eq!(found, vec![(root.join("Makefile"), 2)]);
+    }
+}
