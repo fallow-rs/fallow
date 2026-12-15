@@ -740,7 +740,10 @@ fn run_read_case(
         cmd.env(name, value);
     }
     cmd.current_dir(project).args(args);
-    if with_option || case.extra_in_base {
+    // Migration reads the counts directly and has no regression gate.
+    let migrating_counts = case.option == "--regression-baseline"
+        && matches!(args, [command, version, ..] if command == "migrate" && version == "v4");
+    if (with_option || case.extra_in_base) && !migrating_counts {
         cmd.args(case.extra);
     }
     if with_option {

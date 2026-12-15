@@ -24,6 +24,43 @@ pub(crate) fn suppressions_from_text(
     fallow_extract::parse_suppressions_for_file(path, source).suppressions
 }
 
+pub use fallow_extract::SuppressionMarker;
+
+/// The `fallow-ignore-next-line` and `fallow-ignore-file` markers of the raw
+/// source text of the file at `path`, with the byte range of the targets
+/// that the analysis reads. A marker inside a string or other text that only
+/// looks like a comment has no confirmed range.
+#[must_use]
+pub fn suppression_markers(path: &std::path::Path, source: &str) -> Vec<SuppressionMarker> {
+    fallow_extract::suppression_markers_for_file(path, source)
+}
+
+/// The files that an analysis of `config` reads suppression comments from.
+#[cfg(feature = "analysis")]
+pub struct SuppressionFiles {
+    /// The analyzed source files.
+    pub sources: Vec<std::path::PathBuf>,
+    /// The `pnpm-workspace.yaml` files whose catalogs the analysis reads.
+    pub pnpm_workspaces: Vec<std::path::PathBuf>,
+}
+
+/// The files that an analysis of `config` reads suppression comments from.
+#[must_use]
+#[cfg(feature = "analysis")]
+pub fn suppression_files(config: &fallow_config::ResolvedConfig) -> SuppressionFiles {
+    let discovery = crate::discover::prepare_analysis_discovery(config);
+    let pnpm_workspaces = crate::core_backend::pnpm_catalog_files(config, discovery.workspaces());
+    let sources = discovery
+        .into_files()
+        .into_iter()
+        .map(|file| file.path)
+        .collect();
+    SuppressionFiles {
+        sources,
+        pnpm_workspaces,
+    }
+}
+
 /// On-demand, transient function extraction for local similar-code inference.
 pub mod similar_code {
     use std::path::Path;

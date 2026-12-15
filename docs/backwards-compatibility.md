@@ -1078,15 +1078,35 @@ Rust integrations that construct analysis options must use the
 The CLI, JSON reports, configuration files and cache payloads keep their
 separate fields.
 
-Run `fallow migrate v4` to preview changes to the config and its baseline
-files. Review the diff, then run `fallow migrate v4 --write`. To keep v3
-rule defaults, add `--preserve-v3-severities` to both commands.
+Run `fallow migrate v4` to preview the edits. Review the diff and the notes,
+then run `fallow migrate v4 --write`. To keep v3 rule defaults, add
+`--preserve-v3-severities` to both commands.
+
+The migration updates config keys, baselines, suppression comments and
+commands in workspace `package.json` scripts. It also checks GitHub workflows,
+Fallow Action inputs, `.gitlab-ci.yml` and local GitLab includes. In a workflow
+expression it updates `steps.<id>.outputs.issues` to `steps.<id>.outputs.findings`
+only for a Fallow step in the same job. It lists steps pinned to a commit or
+a release before 3.59 for manual review. Check each path and line in the notes.
+Check the GitLab project and group variables separately.
+
+For example, the v3 command `fallow dead-code --unused-deps` becomes
+`fallow dead-code --only-rules unused-deps,misplaced-deps`. Both groups
+are needed to keep the v3 findings. A v3 boundary setting applies to
+`boundary-violation`, `boundary-coverage` and `boundary-call-violation`.
+The migration keeps explicit severities for those rules.
 
 Use `baselines.dead_code` in the config. The v4 baseline container and the
 version 3 regression file use `dead_code` and snake_case settings.
-The migration writes embedded counts to `fallow-regression.json`. It also
-upgrades a schema 2 file at that path. For a schema 1 file or a different
-path, save a new regression file on the original revision.
+The migration writes embedded counts to `fallow-regression.json`. It upgrades
+schema 1 and 2 files at that path. To include a second file, use its path
+relative to the project root. The migration keeps the saved counts, timestamp
+and Git revision. Saving a new baseline would accept the current counts.
+
+```sh
+fallow migrate v4 --regression-baseline ci/counts.json
+fallow migrate v4 --regression-baseline ci/counts.json --write
+```
 
 In saved suppression keys, the migration changes the target `coverage-gaps`
 to `coverage-gap` and `weakened-tests` to `weakened-test`. A target contributes

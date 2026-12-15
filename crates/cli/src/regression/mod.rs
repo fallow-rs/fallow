@@ -43,42 +43,41 @@ pub fn external_baseline(
         .map_err(|e| e.to_string())
 }
 
-/// Upgrade the schema 2 file from the v3 migrator. Preserve its timestamp,
-/// analysis identity and any counts that this build does not use.
+/// Upgrade count keys in place. Keep the saved identity, metadata and unknown fields.
 pub fn upgrade_external_baseline(source: &str) -> Result<Option<String>, String> {
-    let mut file: serde_json::Value = serde_json::from_str(source).map_err(|e| e.to_string())?;
-    if file["schema_version"] != 2 {
-        return Ok(None);
-    }
+    use serde_json::Value;
+
+    let mut file: Value = serde_json::from_str(source).map_err(|e| e.to_string())?;
     let fields = file.as_object_mut().ok_or("Expected a regression object")?;
-    if !fields.contains_key("check")
-        && !fields.contains_key("dupes")
-        && fields
-            .get("dead_code")
-            .is_none_or(|section| section.get("total_issues").is_none())
-    {
-        return Ok(None);
-    }
+    let mut changed = match fields.get("schema_version").and_then(Value::as_u64) {
+        Some(1 | 2) => true,
+        Some(3) if !fields.contains_key("check") => false,
+        _ => return Err("Expected a regression baseline with schema_version 1, 2 or 3.".into()),
+    };
     for (old, new) in [("check", "dead_code"), ("dupes", "duplication")] {
-        if let Some(section) = fields.remove(old) {
-            if !section.is_object() || fields.contains_key(new) {
-                return Err(format!(
-                    "Invalid or conflicting {old} and {new} regression sections"
-                ));
+        if let Some(counts) = fields.remove(old) {
+            changed = true;
+            if counts.is_null() {
+                continue;
             }
-            fields.insert(new.into(), section);
+            if !counts.is_object() || fields.insert(new.into(), counts).is_some() {
+                return Err(format!("Invalid or conflicting {new} counts."));
+            }
         }
     }
-    if let Some(counts) = fields
-        .get_mut("dead_code")
-        .and_then(serde_json::Value::as_object_mut)
+    if let Some(counts) = fields.get_mut("dead_code").and_then(Value::as_object_mut)
         && let Some(total) = counts.remove("total_issues")
-        && counts.insert("total_findings".into(), total).is_some()
     {
-        return Err("Conflicting total_issues and total_findings regression counts".into());
+        if counts.insert("total_findings".into(), total).is_some() {
+            return Err("Conflicting total_findings counts.".into());
+        }
+        changed = true;
     }
-    file["schema_version"] = counts::REGRESSION_SCHEMA_VERSION.into();
+    fields.insert(
+        "schema_version".into(),
+        counts::REGRESSION_SCHEMA_VERSION.into(),
+    );
     let text = serde_json::to_string_pretty(&file).map_err(|e| e.to_string())?;
     serde_json::from_str::<counts::RegressionBaseline>(&text).map_err(|e| e.to_string())?;
-    Ok(Some(format!("{text}\n")))
+    Ok(changed.then(|| format!("{text}\n")))
 }

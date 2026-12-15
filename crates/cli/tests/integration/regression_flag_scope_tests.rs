@@ -566,3 +566,79 @@ fn unused_deps_rejects_regression_counts_that_include_misplaced_packages() {
     assert_eq!(narrow.code, 2, "{}", narrow.stdout);
     assert!(error_message(&narrow).contains("--only-rules unused-deps,misplaced-deps"));
 }
+
+#[test]
+fn legacy_regression_recovery_upgrades_the_saved_counts_at_their_original_path() {
+    let (_dir, root) = write_project();
+    for version in [1, 2] {
+        let source = serde_json::json!({
+            "schema_version":version,
+            "timestamp":"2025-01-01T00:00:00Z",
+            "fallow_version":"3.58.0",
+            "check":{"unused_exports":27},
+            "git_sha":"abc123"
+        })
+        .to_string();
+        for file in ["fallow-regression.json", "saved counts.json"] {
+            let path = root.join(file);
+            std::fs::write(&path, &source).unwrap();
+            for command in [
+                &["dead-code"][..],
+                &["architecture"][..],
+                &["flags", "--retirement"][..],
+                &["list", "--entry-weight"][..],
+            ] {
+                let output = run(
+                    &root,
+                    command,
+                    &["--fail-on-regression", "--regression-baseline", file],
+                );
+                assert_eq!(output.code, 2, "{command:?}: {}", output.stdout);
+                let message = error_message(&output);
+                let quoted = fallow_engine::shell_quote::shell_quote(file);
+                assert!(
+                    message.contains("fallow migrate v4")
+                        && message.contains(&format!("--regression-baseline {quoted}"))
+                        && message.contains("--write"),
+                    "{message}"
+                );
+                assert!(!message.contains("--save-regression-baseline"), "{message}");
+                assert_eq!(std::fs::read_to_string(&path).unwrap(), source);
+            }
+        }
+    }
+}
+
+#[test]
+fn schema_two_recovery_from_another_directory_targets_the_file_that_was_read() {
+    let (parent, root) = write_project();
+    let path = root.join("counts.json");
+    std::fs::write(
+        &path,
+        r#"{"schema_version":2,"timestamp":"t","fallow_version":"3","check":{}}"#,
+    )
+    .unwrap();
+    let output = run_fallow_raw_in_dir(
+        parent.path(),
+        &[
+            "dead-code",
+            "--root",
+            "project",
+            "--fail-on-regression",
+            "--regression-baseline",
+            "project/counts.json",
+            "--format",
+            "json",
+            "--quiet",
+        ],
+    );
+    assert_eq!(output.code, 2, "{}", output.stdout);
+    let message = error_message(&output);
+    let quoted = fallow_engine::shell_quote::shell_quote(&path.to_string_lossy());
+    assert!(
+        message.contains(&format!(
+            "fallow migrate v4 --regression-baseline {quoted} --root project"
+        )),
+        "{message}"
+    );
+}

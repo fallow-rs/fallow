@@ -83,6 +83,10 @@ impl Plan {
         self.add(edit)
     }
 
+    pub(super) fn has(&self, path: &Path) -> bool {
+        self.edits.iter().any(|e| e.path == path)
+    }
+
     pub(super) fn add(&mut self, edit: Edit) -> Result<(), String> {
         if let Some(existing) = self.edits.iter().find(|e| e.path == edit.path) {
             // Several analyses can refer to one baseline container.

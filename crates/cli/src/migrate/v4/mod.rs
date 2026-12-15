@@ -1,7 +1,11 @@
+mod action_outputs;
 mod config;
 mod files;
+mod gitlab_includes;
 mod invocation_files;
 mod invocations;
+mod suppression_tokens;
+mod suppressions;
 mod yaml_commands;
 
 use std::path::{Path, PathBuf};
@@ -18,12 +22,13 @@ use files::{Edit, Plan};
 
 #[derive(Clone, Copy, clap::Subcommand)]
 pub enum Upgrade {
-    /// Preview the v4 upgrade of the config, baselines, scripts and CI files.
+    /// Preview the v4 upgrade of project files and baselines.
     ///
-    /// Check the diff before you use --write. The new files require v4.
+    /// Check the diff before you use --write. Use --regression-baseline
+    /// to select a count baseline outside the default location.
     /// Use --config to select a config in the project.
     V4 {
-        /// Apply the changes to the config, baselines, scripts and CI files.
+        /// Apply the changes in the preview.
         #[arg(long, conflicts_with = "dry_run")]
         write: bool,
 
@@ -46,6 +51,7 @@ pub fn run(dispatch: &DispatchContext<'_>, command: Upgrade) -> ExitCode {
     let result = plan(
         dispatch.root,
         dispatch.cli.config.as_deref(),
+        dispatch.cli.regression_baseline.as_deref(),
         preserve_v3_severities,
     )
     .and_then(|plan| {
@@ -106,13 +112,23 @@ fn parse(source: &str, format: ConfigFormat) -> Result<Value, String> {
     }
 }
 
-fn plan(root: &Path, explicit: Option<&Path>, preserve: bool) -> Result<Plan, String> {
+fn plan(
+    root: &Path,
+    explicit: Option<&Path>,
+    regression: Option<&Path>,
+    preserve: bool,
+) -> Result<Plan, String> {
     let root = dunce::canonicalize(root).map_err(|e| e.to_string())?;
-    let path = explicit
+    let mut plan = Plan::new(&root);
+    let Some(path) = explicit
         .map(|path| root.join(path))
         .or_else(|| fallow_engine::project_config::find_config_file(&root))
-        .ok_or("No Fallow config found. Use --config to select a project config.")?;
-    let mut plan = Plan::new(&root);
+    else {
+        add_regressions(&mut plan, regression)?;
+        invocation_files::add(&mut plan, &[])?;
+        suppressions::add_edits(&mut plan, &FallowConfig::default())?;
+        return Ok(plan);
+    };
     let mut file = Edit::read(&root, &path)?;
     let format = if path.extension().is_some_and(|ext| ext == "toml") {
         ConfigFormat::Toml
@@ -142,17 +158,9 @@ fn plan(root: &Path, explicit: Option<&Path>, preserve: bool) -> Result<Plan, St
             .and_then(|m| m.modified())
             .map_err(|e| e.to_string())?;
         let content = crate::regression::external_baseline(&baseline, modified)?;
-        plan.create(PathBuf::from("fallow-regression.json"), content)?;
-    } else {
-        let path = root.join("fallow-regression.json");
-        if path.try_exists().map_err(|e| e.to_string())? {
-            let mut edit = Edit::read(&root, &path)?;
-            if let Some(content) = crate::regression::upgrade_external_baseline(&edit.before)? {
-                edit.after = content;
-                plan.add(edit)?;
-            }
-        }
+        plan.create(PathBuf::from(REGRESSION_FILE), content)?;
     }
+    add_regressions(&mut plan, regression)?;
     let mut merged = effective;
     if merged == before {
         merged = after.clone();
@@ -180,7 +188,6 @@ fn plan(root: &Path, explicit: Option<&Path>, preserve: bool) -> Result<Plan, St
         settings.duplication.ignored_clones = full;
     }
     let saved_symlinks = add_baselines(&mut plan, &settings, &mut clones)?;
-    invocation_files::add(&mut plan)?;
     // A v4 container records the symlink policy. Keep it when the config
     // leaves the policy implicit and the upgrade would pin the v3 default.
     if let Some(ignore) = saved_symlinks
@@ -196,6 +203,14 @@ fn plan(root: &Path, explicit: Option<&Path>, preserve: bool) -> Result<Plan, St
             format,
             before.as_object().ok_or("Expected a config object")?,
             after.as_object().ok_or("Expected a config object")?,
+            &|key| match key {
+                "packages" => Some("patterns".to_owned()),
+                "deadCode" => Some("dead_code".to_owned()),
+                "dupes" | "duplicates" => Some("duplication".to_owned()),
+                _ => fallow_config::replacement_rule_code(key)
+                    .or_else(|| fallow_config::closest_known_rule_name(key))
+                    .map(str::to_owned),
+            },
         )
         .map_err(|e| e.to_string())?;
         if parse(&file.after, format)? != after {
@@ -203,7 +218,50 @@ fn plan(root: &Path, explicit: Option<&Path>, preserve: bool) -> Result<Plan, St
         }
         plan.add(file)?;
     }
+    let patterns = settings
+        .workspaces
+        .as_ref()
+        .map_or(&[][..], |ws| ws.patterns.as_slice());
+    invocation_files::add(&mut plan, patterns)?;
+    suppressions::add_edits(&mut plan, &settings)?;
     Ok(plan)
+}
+
+fn add_regressions(plan: &mut Plan, named: Option<&Path>) -> Result<(), String> {
+    let default = plan.root.join(REGRESSION_FILE);
+    if default.try_exists().map_err(|e| e.to_string())? {
+        add_regression(plan, &default)?;
+    }
+    if let Some(path) = named {
+        let path = plan.root.join(path);
+        add_regression(plan, &path)?;
+    }
+    Ok(())
+}
+
+/// The regression file that the migration writes for embedded counts.
+const REGRESSION_FILE: &str = "fallow-regression.json";
+
+/// Upgrade a regression file of schema 1 or 2 to the schema that v4 reads.
+fn add_regression(plan: &mut Plan, path: &Path) -> Result<(), String> {
+    // The file of embedded counts is new, so a read would fail.
+    if path
+        .strip_prefix(&plan.root)
+        .is_ok_and(|relative| plan.has(relative))
+    {
+        return Ok(());
+    }
+    let mut edit = Edit::read(&plan.root, path)?;
+    if plan.has(&edit.path) {
+        return Ok(());
+    }
+    if let Some(content) = crate::regression::upgrade_external_baseline(&edit.before)
+        .map_err(|error| format!("{}: {error}", edit.path.display()))?
+    {
+        edit.after = content;
+        plan.add(edit)?;
+    }
+    Ok(())
 }
 
 fn take_ignored_clones(value: &mut Value) -> Result<Option<Vec<String>>, String> {

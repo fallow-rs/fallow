@@ -44,6 +44,9 @@ pub struct LineMarkerAt {
     pub comment_line: u32,
     /// Byte offset of the marker targets in the source.
     pub offset: u32,
+    /// Byte length of the target text that the parser read: the targets and
+    /// an optional `-- reason`, without the comment delimiters.
+    pub len: u32,
 }
 
 /// The only rule that a range marker supports.
@@ -581,9 +584,14 @@ fn push_marker(
     suppressed_line: u32,
 ) {
     if let Marker::File(rest) | Marker::NextLine(rest) | Marker::ThresholdNextLine(rest) = marker {
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "source length is bounded by file size"
+        )]
         parsed.line_markers.push(LineMarkerAt {
             comment_line,
             offset: site.offset_of(rest),
+            len: rest.len() as u32,
         });
     }
     match marker {
