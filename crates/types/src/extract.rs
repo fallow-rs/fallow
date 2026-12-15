@@ -77,7 +77,6 @@ pub struct ModuleInfo {
     pub semantic_facts: Arc<[SemanticFact]>,
     /// Identifiers used in whole-object access patterns.
     pub whole_object_uses: Arc<[String]>,
-
     /// xxh3 hash of the file content for incremental caching.
     pub content_hash: u64,
     /// Number of parser diagnostics the parse of this file produced. Non-zero
@@ -250,7 +249,6 @@ impl ModuleInfo {
             member_accesses: Arc::default(),
             semantic_facts: Arc::default(),
             whole_object_uses: Arc::default(),
-
             content_hash: 0,
             parse_error_count: 0,
             suppressions: Vec::new(),

@@ -7,6 +7,11 @@
 #[macro_export]
 macro_rules! flag_set {
     ($(#[$meta:meta])* $vis:vis struct $name:ident { $($(#[$fmeta:meta])* $flag:ident,)* }) => {
+        const _: () = {
+            let names: &[&str] = &[$(stringify!($flag)),*];
+            assert!(names.len() <= 32, "flag_set! supports at most 32 flags");
+        };
+
         $(#[$meta])*
         #[derive(Clone, Copy, Default, PartialEq, Eq, Hash)]
         $vis struct $name(u32);
