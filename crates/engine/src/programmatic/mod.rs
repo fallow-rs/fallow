@@ -110,6 +110,7 @@ pub use crate::session::{AnalysisSession, SessionParseCounts};
 pub mod audit_base;
 pub mod context;
 pub mod mutation;
+pub mod mutation_report;
 pub mod run;
 pub mod similar_code;
 

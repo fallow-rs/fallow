@@ -21,7 +21,8 @@ use fallow_mutation_runner::mutation::{
     MAX_VERDICT_INPUT_BYTES, Operator, baseline_blocked_run_error,
 };
 use fallow_mutation_runner::{
-    MutationRunOptions, MutationRunScope, apply_mutation_verdicts, plan_mutation,
+    MutationReportOptions, MutationRunOptions, MutationRunScope, WitnessValues,
+    apply_mutation_verdicts, inspect_mutation, list_mutation_tasks, plan_mutation,
     validate_mutation_verdicts,
 };
 use fallow_output::ProgrammaticError;
@@ -445,7 +446,7 @@ fn recheck_selection(
             "mutation.recheck",
         ));
     }
-    let (path, root) = inspect_report_path(input, input.args.report.as_deref())?;
+    let (path, root) = report_options(input, input.args.report.as_deref(), None).resolve()?;
     let document = input
         .args
         .authored_mutants
@@ -620,68 +621,22 @@ fn emit_plan(plan: MutationPlanOutput, input: &MutationCliInput<'_>) -> ExitCode
     ExitCode::SUCCESS
 }
 
-/// The saved report that `inspect` reads and the project root of its paths.
-///
-/// With `--report`, the root is the given root. Without it, inspect reads the
-/// report that the last run saved in the Fallow cache. When neither
-/// `--root` nor `--config` is set, the search walks up from the working
-/// directory to the git worktree root, so an inspect from a subdirectory
-/// finds the report of a run at the project root.
-fn inspect_report_path(
+fn report_options(
     input: &MutationCliInput<'_>,
     report: Option<&Path>,
-) -> Result<(PathBuf, PathBuf), ProgrammaticError> {
-    if let Some(report) = report {
-        return Ok((report.to_path_buf(), input.root.to_path_buf()));
-    }
-    let saved_report = |root: &Path| {
-        fallow_mutation_runner::mutation::last_mutation_report_path(&AnalysisOptions {
-            root: Some(root.to_path_buf()),
+    authored_mutants: Option<&Path>,
+) -> MutationReportOptions {
+    MutationReportOptions {
+        analysis: AnalysisOptions {
+            root: Some(input.root.to_path_buf()),
             config_path: input.config_path.map(Path::to_path_buf),
             allow_remote_extends: input.allow_remote_extends,
             ..AnalysisOptions::default()
-        })
-    };
-    let path = saved_report(input.root)?;
-    if path.is_file() {
-        return Ok((path, input.root.to_path_buf()));
+        },
+        report: report.map(Path::to_path_buf),
+        authored_mutants: authored_mutants.map(Path::to_path_buf),
+        search_ancestors: input.root_flag.is_none(),
     }
-    if input.root_flag.is_none() && input.config_path.is_none() {
-        for ancestor in project_ancestors(input.root) {
-            if let Ok(path) = saved_report(&ancestor)
-                && path.is_file()
-            {
-                return Ok((path, ancestor));
-            }
-        }
-    }
-    Err(ProgrammaticError::new(
-        "no saved mutation report: no run of `fallow mutation` saved one for this project",
-        INPUT_EXIT_CODE,
-    )
-    .with_code("FALLOW_MUTATION_NO_REPORT")
-    .with_context("mutation.report")
-    .with_help(
-        "pass the --root and --config of the run, or pass --report <file> with a saved mutation report or `--plan --format json` document",
-    ))
-}
-
-/// The parent directories of `root`, nearest first, up to and including the
-/// first one with a `.git` entry. A `root` outside a git worktree has none,
-/// so the search never leaves the project.
-fn project_ancestors(root: &Path) -> Vec<PathBuf> {
-    let root = dunce::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
-    if root.join(".git").exists() {
-        return Vec::new();
-    }
-    let mut ancestors = Vec::new();
-    for ancestor in root.ancestors().skip(1) {
-        ancestors.push(ancestor.to_path_buf());
-        if ancestor.join(".git").exists() {
-            return ancestors;
-        }
-    }
-    Vec::new()
 }
 
 /// The replay flags of `fallow mutation inspect`.
@@ -775,21 +730,21 @@ fn run_inspect(
     replay: Option<ReplayFlags<'_>>,
 ) -> ExitCode {
     let (output, style) = (input.output, input.json_style);
-    let packet = inspect_report_path(input, report).and_then(|(path, root)| {
-        let saved = crate::mutation_inspect::read_saved_report(&root, &path)?;
-        if replay.is_some() {
+    let options = report_options(input, report, authored_mutants);
+    let packet = if let Some(flags) = replay {
+        options.load().and_then(|(saved, root)| {
             fallow_mutation_runner::mutation::id_epoch::require_current(
                 saved.id_epoch,
                 "replay report",
             )?;
-        }
-        let document = crate::mutation_authored_saved::authored_document(authored_mutants)?;
-        let mut packet = crate::mutation_inspect::inspect(&saved, mutant_id, &root, &document)?;
-        if let Some(flags) = replay {
+            let document = crate::mutation_authored_saved::authored_document(authored_mutants)?;
+            let mut packet = crate::mutation_inspect::inspect(&saved, mutant_id, &root, &document)?;
             add_replay(input, &mut packet, &root, flags)?;
-        }
-        Ok(packet)
-    });
+            Ok(packet)
+        })
+    } else {
+        inspect_mutation(&options, mutant_id)
+    };
     let packet = match packet {
         Ok(packet) => packet,
         Err(error) => return crate::error::emit_programmatic_error(&error, output, style),
@@ -844,27 +799,13 @@ fn run_tasks(
             style,
         );
     }
-    let batch = inspect_report_path(input, report).and_then(|(path, root)| {
-        let saved = crate::mutation_inspect::read_saved_report(&root, &path)?;
-        let document = crate::mutation_authored_saved::authored_document(authored_mutants)?;
-        let analysis = AnalysisOptions {
-            root: Some(root.clone()),
-            config_path: input.config_path.map(Path::to_path_buf),
-            allow_remote_extends: input.allow_remote_extends,
-            ..AnalysisOptions::default()
-        };
-        // Markdown can go into a PR comment, so it never holds a value.
-        let markdown = matches!(input.output, OutputFormat::Markdown);
-        let store = (!markdown)
-            .then(|| fallow_mutation_runner::mutation::mutation_witness_store(&analysis))
-            .flatten();
-        let values = |mutant_id: &str, input_id: &str| {
-            store
-                .as_ref()
-                .and_then(|store| store.values(mutant_id, input_id))
-        };
-        tasks::tasks(&saved, &root, &document, &values)
-    });
+    // Markdown can go into a PR comment, so it never holds a value.
+    let values = if matches!(output, OutputFormat::Markdown) {
+        WitnessValues::Omit
+    } else {
+        WitnessValues::Include
+    };
+    let batch = list_mutation_tasks(&report_options(input, report, authored_mutants), values);
     let batch = match batch {
         Ok(batch) => batch,
         Err(error) => return crate::error::emit_programmatic_error(&error, output, style),
@@ -927,10 +868,9 @@ fn run_export(input: &MutationCliInput<'_>, report: Option<&Path>) -> ExitCode {
             style,
         );
     }
-    let document = inspect_report_path(input, report).and_then(|(path, root)| {
-        let saved = crate::mutation_inspect::read_saved_report(&root, &path)?;
-        export::export(&saved, &root)
-    });
+    let document = report_options(input, report, None)
+        .load()
+        .and_then(|(saved, root)| export::export(&saved, &root));
     let document = match document {
         Ok(document) => document,
         Err(error) => return crate::error::emit_programmatic_error(&error, output, style),

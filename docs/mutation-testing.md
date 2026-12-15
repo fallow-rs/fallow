@@ -4375,7 +4375,7 @@ A verdict document replaces an inline suppression comment:
 
 The report holds no text of an authored edit. The readers take the authored
 mutants document of the run with `--mutants <file>`
-(`crates/cli/src/mutation_authored_saved.rs`):
+(`crates/mutation-runner/src/mutation_authored_saved.rs`).
 
 - A document entry is the patch of the report only when its
   `patch_sha256` is the digest of the report entry. The code needs the
@@ -6205,7 +6205,9 @@ Fallow 3.55.0 on 2026-12-09. Each rate has a Wilson 95% interval.
 | Type check in the companion | `tools/type-aware-sidecar/src/mutant-typecheck.mjs` |
 | Envelopes | `crates/output/src/mutation.rs` |
 | Config section | `crates/config/src/config/mutation.rs` |
-| CLI adapter, human output, inspect | `crates/cli/src/mutation_cli.rs`, `mutation_human.rs`, `mutation_inspect.rs` |
+| Saved report reader | `crates/engine/src/programmatic/mutation_report.rs` |
+| Inspect and tasks | `crates/mutation-runner/src/runtime/mutation_report.rs`, `crates/mutation-runner/src/mutation_inspect.rs`, `crates/mutation-runner/src/mutation_tasks.rs` |
+| CLI adapter and human output | `crates/cli/src/mutation_cli.rs`, `mutation_human.rs`, `mutation_tasks.rs` |
 | Health join | `crates/cli/src/health/mutation_report.rs`, `crates/output/src/health_mutation.rs` |
 | MCP plan and inspect tools | `crates/mcp/src/tools/mutation.rs` |
 | Node companion and runner adapters | `tools/mutation-runner` |

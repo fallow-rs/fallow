@@ -9,6 +9,7 @@ mod mutation_observe;
 mod mutation_reach;
 mod mutation_record;
 mod mutation_replay;
+mod mutation_report;
 mod mutation_runner_options;
 mod mutation_scope;
 mod mutation_test_run;
@@ -25,6 +26,9 @@ pub use mutation::{plan_mutation, run_mutation, run_mutation_with_progress};
 pub use mutation_claims::validate_mutation_claims;
 pub use mutation_laws::validate_mutation_laws;
 pub use mutation_replay::replay_mutation;
+pub use mutation_report::{
+    MutationReportOptions, WitnessValues, inspect_mutation, list_mutation_tasks,
+};
 pub use mutation_test_run::{
     MutationTestRunPreparation, TEST_RUN_PLAN_ENV, prepare_mutation_test_run,
 };

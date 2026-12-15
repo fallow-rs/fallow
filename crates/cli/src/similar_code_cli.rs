@@ -8,8 +8,7 @@ use std::process::ExitCode;
 use clap::Subcommand;
 use fallow_config::OutputFormat;
 use fallow_engine::programmatic::AnalysisOptions;
-use fallow_engine::programmatic::{SimilarCodeInspectOptions, SimilarCodeOptions};
-use fallow_output::output_contracts::SimilarCodeCandidateSnapshot;
+use fallow_engine::programmatic::SimilarCodeOptions;
 use fallow_output::{
     SimilarCodeCacheClearOutput, SimilarCodeCacheClearSchemaVersion, SimilarCodeCompletionStatus,
     SimilarCodeDiagnosticDomain, SimilarCodeDomainOutcome, SimilarCodeInspectOutput,
@@ -21,16 +20,14 @@ use fallow_output::{
     serialize_similar_code_status_json_output,
 };
 use fallow_similar::{
-    inspect_similar_code, parse_similar_code_candidate_snapshot, review_similar_code,
-    run_similar_code, select_similar_code_candidate_snapshot,
+    MAX_CANDIDATE_INPUT_BYTES, SimilarCodeInspectInput, inspect_similar_code_input,
+    read_bounded_candidate_file, review_similar_code, run_similar_code,
 };
 use fallow_types::envelope::ToolVersion;
 
 use crate::error::emit_error_with_style;
 use crate::exit_codes::{ErrorExitCode, INVALID_INPUT, RESOURCE_UNAVAILABLE};
 use crate::json_style::JsonStyle;
-
-const MAX_CANDIDATE_INPUT_BYTES: u64 = 16 * 1024 * 1024;
 
 #[derive(Subcommand)]
 pub enum SimilarCodeSubcommand {
@@ -148,21 +145,12 @@ pub fn run(input: SimilarCodeCliInput<'_>) -> ExitCode {
             candidates,
             candidate_snapshot_stdin,
         }) => {
-            let snapshot = match load_inspect_snapshot(
+            match inspect_candidate(
+                similar_code_options.analysis,
                 &candidate_id,
                 candidates.as_deref(),
                 candidate_snapshot_stdin,
             ) {
-                Ok(snapshot) => snapshot,
-                Err(error) => {
-                    return programmatic_failure(&error, input.output, input.json_style);
-                }
-            };
-            let options = SimilarCodeInspectOptions {
-                analysis: similar_code_options.analysis,
-                snapshot,
-            };
-            match inspect_similar_code(&options) {
                 Ok(output) => emit_inspect(output, input.output, input.json_style),
                 Err(error) => programmatic_failure(&error, input.output, input.json_style),
             }
@@ -216,14 +204,18 @@ pub fn run(input: SimilarCodeCliInput<'_>) -> ExitCode {
     }
 }
 
-fn load_inspect_snapshot(
+fn inspect_candidate(
+    analysis: AnalysisOptions,
     candidate_id: &str,
     candidates: Option<&Path>,
     candidate_snapshot_stdin: bool,
-) -> Result<SimilarCodeCandidateSnapshot, fallow_output::ProgrammaticError> {
+) -> Result<SimilarCodeInspectOutput, fallow_output::ProgrammaticError> {
     if let Some(path) = candidates {
-        let bytes = read_bounded_candidate_file(path)?;
-        return select_similar_code_candidate_snapshot(&bytes, candidate_id);
+        return inspect_similar_code_input(
+            analysis,
+            candidate_id,
+            SimilarCodeInspectInput::Candidates(path),
+        );
     }
     if !candidate_snapshot_stdin {
         return Err(
@@ -244,40 +236,11 @@ fn load_inspect_snapshot(
             .with_code("FALLOW_SIMILAR_CODE_CANDIDATE_INPUT_INVALID")
             .with_context("similarCode.candidates")
         })?;
-    parse_similar_code_candidate_snapshot(&snapshot_json, candidate_id)
-}
-
-fn read_bounded_candidate_file(path: &Path) -> Result<Vec<u8>, fallow_output::ProgrammaticError> {
-    let file = std::fs::File::open(path).map_err(|error| {
-        candidate_file_error(format!("failed to read {}: {error}", path.display()))
-    })?;
-    let metadata = file.metadata().map_err(|error| {
-        candidate_file_error(format!("failed to inspect {}: {error}", path.display()))
-    })?;
-    if metadata.len() > MAX_CANDIDATE_INPUT_BYTES {
-        return Err(candidate_file_error(
-            "similar-code candidate input exceeded the 16 MiB limit",
-        ));
-    }
-
-    let mut bytes = Vec::new();
-    file.take(MAX_CANDIDATE_INPUT_BYTES + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|error| {
-            candidate_file_error(format!("failed to read {}: {error}", path.display()))
-        })?;
-    if bytes.len() as u64 > MAX_CANDIDATE_INPUT_BYTES {
-        return Err(candidate_file_error(
-            "similar-code candidate input exceeded the 16 MiB limit",
-        ));
-    }
-    Ok(bytes)
-}
-
-fn candidate_file_error(message: impl Into<String>) -> fallow_output::ProgrammaticError {
-    fallow_output::ProgrammaticError::new(message, 2)
-        .with_code("FALLOW_SIMILAR_CODE_CANDIDATE_INPUT_INVALID")
-        .with_context("similarCode.candidates")
+    inspect_similar_code_input(
+        analysis,
+        candidate_id,
+        SimilarCodeInspectInput::Snapshot(&snapshot_json),
+    )
 }
 
 fn read_bounded_verdict_file(path: &Path) -> Result<Vec<u8>, fallow_output::ProgrammaticError> {

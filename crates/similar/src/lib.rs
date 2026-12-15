@@ -14,6 +14,7 @@ type ProgrammaticResult<T> = Result<T, fallow_output::ProgrammaticError>;
 pub mod similar_code;
 
 pub use similar_code::runtime::{
-    inspect_similar_code, parse_similar_code_candidate_snapshot, review_similar_code,
-    run_similar_code, select_similar_code_candidate_snapshot,
+    MAX_CANDIDATE_INPUT_BYTES, SimilarCodeInspectInput, inspect_similar_code,
+    inspect_similar_code_input, parse_similar_code_candidate_snapshot, read_bounded_candidate_file,
+    review_similar_code, run_similar_code, select_similar_code_candidate_snapshot,
 };
