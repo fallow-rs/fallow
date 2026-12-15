@@ -1,5 +1,5 @@
 //! The parse work of the typed tool sequence that the MCP server runs:
-//! `run_dead_code`, `run_duplication`, `run_health` and `run_trace_file`,
+//! `run_dead_code`, `run_dupes`, `run_health` and `run_trace_file`,
 //! then the same sequence again.
 //!
 //! The store is process-wide, so this file is its own test binary and holds
@@ -20,11 +20,11 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use fallow_api::{
-    ComplexityOptions, DeadCodeOptions, DuplicationOptions, TraceFileOptions, run_dead_code,
-    run_duplication, run_health, run_trace_file,
-};
 use fallow_engine::programmatic::AnalysisOptions;
+use fallow_engine::programmatic::{
+    ComplexityOptions, DeadCodeOptions, DuplicationOptions, TraceFileOptions, run_dead_code,
+    run_dupes, run_health, run_trace_file,
+};
 use fallow_engine::warm_parse::{self, WarmParseCounts, WarmParseLimits, WarmParseStore};
 
 const SOURCE_FILES: usize = 4;
@@ -66,7 +66,7 @@ fn run_sequence(root: &Path) {
         ..DeadCodeOptions::default()
     })
     .expect("dead code");
-    run_duplication(&DuplicationOptions {
+    run_dupes(&DuplicationOptions {
         analysis: analysis(root),
         ..DuplicationOptions::default()
     })

@@ -74,7 +74,8 @@ impl ArchitectureSelection {
         match self {
             Self::All => {}
             Self::Only => {
-                let selected = fallow_api::ArchitectureOptions::default().dead_code_filters();
+                let selected =
+                    fallow_engine::programmatic::ArchitectureOptions::default().dead_code_filters();
                 fallow_types::issue_filter_set::Selection::Only(selected).apply(results);
             }
             Self::Exclude => results.exclude_architecture(),
@@ -151,15 +152,7 @@ pub struct RunHandover<'a> {
     pub delta_base: Option<&'a fallow_engine::audit_delta::AuditDeadCodeDeltaSlot>,
 }
 
-/// A duplication pass that uses the parse of the dead-code pass.
-pub trait DupesOnSharedParse: Sync {
-    /// The store that the parse gives the duplication tokens to.
-    fn tokens(&self) -> &fallow_engine::duplicates::SharedParseTokens;
-    /// Run the duplication pass. The dead-code pass calls this at most once,
-    /// after its parse, on a helper thread beside its module graph and its
-    /// detectors.
-    fn run(&self);
-}
+pub use fallow_engine::programmatic::DupesOnSharedParse;
 
 pub struct CheckOptions<'a> {
     pub root: &'a std::path::Path,
@@ -302,7 +295,7 @@ pub struct CheckResult {
     pub syntactic_dead_code_keys: Option<rustc_hash::FxHashSet<String>>,
     /// Boundary-edge and cycle keys captured before an audit base pass scopes
     /// `results` to the focus set.
-    pub unscoped_base_keys: Option<fallow_api::audit_run::UnscopedKeys>,
+    pub unscoped_base_keys: Option<fallow_engine::audit::audit_run::UnscopedKeys>,
     /// The match and eager closure of each `--critical-entry` selector of an
     /// audit on the brief path. `None` elsewhere.
     pub critical_entries: Option<fallow_engine::critical_entries::CriticalEntrySide>,
@@ -412,38 +405,9 @@ struct CheckAnalysisData {
     trace_provenance: fallow_engine::trace::TraceProvenance,
 }
 
-fn check_data_from_artifacts(
-    output: fallow_engine::dead_code::DeadCodeAnalysisArtifacts,
-    session: &fallow_engine::session::AnalysisSession,
-) -> CheckAnalysisData {
-    let fallow_engine::dead_code::DeadCodeAnalysisArtifacts {
-        results,
-        timings,
-        graph,
-        modules,
-        files,
-        script_used_packages,
-        trace_provenance,
-        file_hashes,
-    } = output;
-    check_data_from_shared_artifacts(
-        fallow_engine::dead_code::SharedDeadCodeAnalysisArtifacts {
-            results,
-            timings,
-            graph,
-            modules: modules.map(Arc::from),
-            files,
-            script_used_packages,
-            trace_provenance,
-            file_hashes,
-        },
-        session,
-    )
-}
-
 fn check_data_from_shared_artifacts(
     output: fallow_engine::dead_code::SharedDeadCodeAnalysisArtifacts,
-    session: &fallow_engine::session::AnalysisSession,
+    session: &fallow_engine::programmatic::AnalysisSession,
 ) -> CheckAnalysisData {
     crate::requests::measure_changed_since_scope(session.files());
     CheckAnalysisData {
@@ -452,25 +416,6 @@ fn check_data_from_shared_artifacts(
         trace_timings: output.timings,
         retained_modules: output.modules,
         retained_files: output.files,
-        workspaces: session.workspaces().to_vec(),
-        workspace_diagnostics: session.current_workspace_diagnostics(),
-        discovered_file_count: session.files().len(),
-        script_used_packages: output.script_used_packages,
-        trace_provenance: output.trace_provenance,
-    }
-}
-
-fn check_data_from_plain_artifacts(
-    output: fallow_engine::dead_code::DeadCodeAnalysisArtifacts,
-    session: &fallow_engine::session::AnalysisSession,
-) -> CheckAnalysisData {
-    crate::requests::measure_changed_since_scope(session.files());
-    CheckAnalysisData {
-        results: output.results,
-        trace_graph: None,
-        trace_timings: None,
-        retained_modules: None,
-        retained_files: None,
         workspaces: session.workspaces().to_vec(),
         workspace_diagnostics: session.current_workspace_diagnostics(),
         discovered_file_count: session.files().len(),
@@ -509,58 +454,25 @@ fn run_check_analysis(
     )
     .map_err(|err| emit_input_error(&format!("Workspace baseline error: {err}"), opts.output))?;
 
-    let result = if opts.retain_modules_for_health {
-        // Health reads the modules only, so it shares the parsed modules of
-        // the session. An owned copy holds every module twice until the
-        // session drops.
-        match (opts.handover.dupes_on_parse, opts.handover.delta_base) {
-            (Some(dupes), Some(delta_slot)) => session
-                .analyze_dead_code_sharing_parse_capturing_delta(
-                    true,
-                    true,
-                    dupes.tokens(),
-                    delta_slot,
-                    &|| {
-                        dupes.run();
-                    },
-                ),
-            (Some(dupes), None) => {
-                session.analyze_dead_code_sharing_parse(true, true, dupes.tokens(), &|| {
-                    dupes.run();
-                })
-            }
-            (None, Some(delta_slot)) => session
-                .analyze_dead_code_with_shared_artifacts_capturing_delta(true, true, delta_slot),
-            (None, None) => session.analyze_dead_code_with_shared_artifacts(true, true),
+    use fallow_engine::programmatic::{DeadCodeRetention, SessionDeadCode};
+    let retention = if opts.retain_modules_for_health {
+        DeadCodeRetention::Health {
+            dupes: opts.handover.dupes_on_parse,
+            delta: opts.handover.delta_base,
         }
-        .map(|output| check_data_from_shared_artifacts(output, &session))
-        .map_err(|e| emit_input_error(&format!("Analysis error: {e}"), opts.output))
     } else if opts.include_dupes {
-        session
-            .analyze_dead_code_retaining_files(false, opts.trace_opts.any_active())
-            .map(|mut output| {
-                output.modules = None;
-                check_data_from_artifacts(output, &session)
-            })
-            .map_err(|e| emit_input_error(&format!("Analysis error: {e}"), opts.output))
-    } else if opts.trace_opts.any_active() || config.type_aware.enabled {
-        session
-            .analyze_dead_code_with_artifacts(false, true)
-            .map(|mut output| {
-                output.modules = None;
-                output.files = None;
-                check_data_from_artifacts(output, &session)
-            })
-            .map_err(|e| emit_input_error(&format!("Analysis error: {e}"), opts.output))
+        DeadCodeRetention::Files {
+            trace: opts.trace_opts.any_active(),
+        }
     } else {
-        session
-            .analyze_dead_code_with_artifacts(false, false)
-            .map(|output| check_data_from_plain_artifacts(output, &session))
-            .map_err(|e| emit_input_error(&format!("Analysis error: {e}"), opts.output))
+        DeadCodeRetention::findings(opts.trace_opts.any_active() || config.type_aware.enabled)
     };
-    if opts.handover.delta_base.is_some() {
-        session.clear_parsed_cache();
-    }
+    let result = fallow_engine::programmatic::run_dead_code(SessionDeadCode {
+        session: &session,
+        retention,
+    })
+    .map(|output| check_data_from_shared_artifacts(output, &session))
+    .map_err(|e| emit_input_error(&format!("Analysis error: {e}"), opts.output));
     let parts = session.into_parts();
     drop_in_background((parts.files, parts.workspaces, parts.workspace_diagnostics));
     result.map(|data| (parts.config, data))
@@ -1011,7 +923,7 @@ pub fn execute_check(opts: &CheckOptions<'_>) -> Result<CheckResult, ExitCode> {
     let syntactic_dead_code_keys = config
         .type_aware
         .enabled
-        .then(|| fallow_api::audit_keys::dead_code_keys(&data.results, &config.root));
+        .then(|| fallow_engine::audit::audit_keys::dead_code_keys(&data.results, &config.root));
     let (type_aware, type_coupling, public_api_signatures) = if config.type_aware.enabled {
         let include_symbol_use = if opts.filters.any_active() {
             opts.filters.selected.contains(Selector::UnusedExports)
@@ -1032,7 +944,7 @@ pub fn execute_check(opts: &CheckOptions<'_>) -> Result<CheckResult, ExitCode> {
             .trace_graph
             .as_ref()
             .map_or_else(Default::default, |graph| {
-                fallow_engine::project_analysis::public_api_entry_points_for_graph(
+                fallow_engine::programmatic::public_api_entry_points_for_graph(
                     graph,
                     &config,
                     &data.workspaces,

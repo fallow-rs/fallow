@@ -4,7 +4,7 @@
 
 use std::collections::BTreeMap;
 
-use fallow_api::diff_risk::clones::{BaseCloneGroup, CloneSpan};
+use fallow_engine::diff_risk::clones::{BaseCloneGroup, CloneSpan};
 
 use crate::keys::{self, FindingKey};
 

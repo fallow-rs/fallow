@@ -1,4 +1,4 @@
-//! `fallow_api::run_audit` reads the `audit` config section as `fallow audit`
+//! `fallow_engine::programmatic::run_audit` reads the `audit` config section as `fallow audit`
 //! does: `audit.gate`, `audit.css` and `audit.cssDeep` apply when the option is
 //! unset, and an explicit option wins. The baselines section applies to the head pass.
 
@@ -11,9 +11,11 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use fallow_api::{AuditOptions, CONFIG_BASELINE_MISSING, serialize_audit_programmatic_json};
 use fallow_config::AuditGate;
 use fallow_engine::programmatic::AnalysisOptions;
+use fallow_engine::programmatic::{
+    AuditOptions, CONFIG_BASELINE_MISSING, serialize_audit_programmatic_json,
+};
 use serde_json::Value;
 
 use crate::common::{commit, git, run_audit, write};

@@ -10,11 +10,11 @@
 use std::fs;
 use std::path::Path;
 
-use fallow_api::{
+use fallow_engine::programmatic::AnalysisOptions;
+use fallow_engine::programmatic::{
     DeadCodeOptions, run_circular_dependencies, run_dead_code, run_dead_code_with_baseline,
     serialize_dead_code_programmatic_json,
 };
-use fallow_engine::programmatic::AnalysisOptions;
 use serde_json::Value;
 
 const UNKNOWN_ID: &str = "dc1:unused-export:0000000000000000";

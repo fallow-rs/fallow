@@ -1,4 +1,4 @@
-//! `fallow_api::run_audit` skips a domain when `audit.deadCode`,
+//! `fallow_engine::programmatic::run_audit` skips a domain when `audit.deadCode`,
 //! `audit.health` or `audit.dupes` is false, or when the matching
 //! `AuditOptions` field is `Some(false)`, the same as `fallow audit --skip`
 //! (#3381). The option wins over the config.
@@ -13,8 +13,8 @@ use std::fmt::Write as _;
 use std::fs;
 use std::path::Path;
 
-use fallow_api::{AuditOptions, serialize_audit_programmatic_json};
 use fallow_engine::programmatic::AnalysisOptions;
+use fallow_engine::programmatic::{AuditOptions, serialize_audit_programmatic_json};
 use serde_json::Value;
 
 use crate::common::{commit, git, run_audit, write};

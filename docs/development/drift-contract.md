@@ -14,8 +14,8 @@ to the harness, as the test that failed before the fix.
   - the CLI binary with `--format json`. I7 also reads the exit code of the
     human format,
   - the `fallow-mcp` server over stdio JSON-RPC, on the typed path (in-process
-    `fallow_api`) and on the CLI-fallback path (a `fallow` subprocess),
-  - `fallow_api` in-process. It stands in for the Node bindings, which call
+    `fallow_engine::programmatic`) and on the CLI-fallback path (a `fallow` subprocess),
+  - `fallow_engine::programmatic` in-process. It stands in for the Node bindings, which call
     the same functions. The Node test `crates/napi/test.mjs` checks the
     marshaling of the Node bindings: it compares the finding keys of
     `detectDeadCode`, `detectDuplication` and `computeHealth` with the CLI
@@ -92,12 +92,12 @@ tests are in `crates/engine/src/changed_files.rs`,
 
 - **Statement**: for the same project and flags, the dead-code, dupes and
   health finding sets are equal on the CLI, on MCP (typed path and
-  CLI-fallback path) and on `fallow_api` in-process.
+  CLI-fallback path) and on `fallow_engine::programmatic` in-process.
 - **Surfaces**: CLI `dead-code`, `dupes` and `health`; MCP `analyze`,
-  `find_dupes` and `check_health`; `fallow_api::run_dead_code`,
-  `run_duplication` and `run_health`. A separate case compares CLI
+  `find_dupes` and `check_health`; `fallow_engine::programmatic::run_dead_code`,
+  `run_dupes` and `run_health`. A separate case compares CLI
   `architecture`, MCP `check_architecture` (typed path, and the CLI path
-  through a `baseline` with no entries) and `fallow_api::run_architecture`,
+  through a `baseline` with no entries) and `fallow_engine::programmatic::run_architecture`,
   and also compares their finding ids. Fixed controls also compare `flags`,
   `suppressions`, `decision-surface` and `fix --dry-run` across their
   available surfaces.
@@ -111,7 +111,7 @@ tests are in `crates/engine/src/changed_files.rs`,
 - **Statement**: each section of bare `fallow` equals the standalone command
   with the same flags and baselines.
 - **Surfaces**: CLI bare `fallow` against `dead-code`, `dupes`, `health` and
-  `fallow_api::run_combined`.
+  `fallow_engine::programmatic::run_combined`.
   Bare `fallow` loads the baselines with `--baseline`, `--dupes-baseline` and
   `--health-baseline`, the names `audit` uses.
 - **Comparison**: finding keys for each section. The harness compares each
@@ -158,7 +158,7 @@ tests are in `crates/engine/src/changed_files.rs`,
     than the `duplicates.minLines` of the case config. The base group may
     have more copies. This is the `inherited-edited` grade of a clone region
     (#4968), and the harness calls the same check as the audit
-    (`fallow_api::audit_run::edits_base_clone`). The audit grades clone
+    (`fallow_engine::audit::audit_run::edits_base_clone`). The audit grades clone
     regions, but it sets the `introduced` flag of each clone group from the
     group alone, so the harness compares each group.
 - **Positive control**: on a fixed project whose head commit renames a file
@@ -175,9 +175,9 @@ tests are in `crates/engine/src/changed_files.rs`,
 
 ### I5: audit surfaces
 
-- **Statement**: CLI `audit`, MCP `audit` and `fallow_api::run_audit` give the
+- **Statement**: CLI `audit`, MCP `audit` and `fallow_engine::programmatic::run_audit` give the
   same introduced set, the same inherited set and the same verdict.
-- **Surfaces**: CLI, MCP (typed path), `fallow_api` in-process. The MCP
+- **Surfaces**: CLI, MCP (typed path), `fallow_engine::programmatic` in-process. The MCP
   server of this check has `FALLOW_BIN` set to a file that does not exist, so
   a CLI fallback cannot answer the call.
 - **Comparison**: finding keys, split by attribution, and the verdict.
@@ -185,7 +185,7 @@ tests are in `crates/engine/src/changed_files.rs`,
   surfaces, with and without the manifest change. Without the manifest
   change, no surface reports a dependency finding.
 - **Designed exceptions**: none. All three surfaces run one implementation,
-  `fallow_api::audit_run`. Each surface only supplies the runners of the three
+  `fallow_engine::audit::audit_run`. Each surface only supplies the runners of the three
   analyses and the base checkout.
 - **Status**: checked by the harness.
 
@@ -195,7 +195,7 @@ tests are in `crates/engine/src/changed_files.rs`,
   finding, on any command.
 - **Surfaces**: CLI `dead-code`, `dupes`, `health` and bare `fallow` for
   suppression comments; CLI `dead-code`, `dupes` and `health` for baselines.
-  For a dead-code baseline, `fallow_api::run_dead_code_with_baseline` must
+  For a dead-code baseline, `fallow_engine::programmatic::run_dead_code_with_baseline` must
   also give the same keys as the CLI with the partial baseline. Both read the
   file with `fallow_engine::baseline::apply_dead_code_baseline`.
 - **Comparison**: finding keys. The harness renders each project twice. One
@@ -215,7 +215,7 @@ tests are in `crates/engine/src/changed_files.rs`,
   - with the partial baseline and without a baseline,
   - with the full baseline and with the partial baseline.
 
-  The CLI and `fallow_api` with the partial baseline give the same findings
+  The CLI and `fallow_engine::programmatic` with the partial baseline give the same findings
   with the same ids.
 - **Designed exceptions**: `stale_suppressions` findings. They report the
   suppression comment itself when it matches nothing.
@@ -261,7 +261,7 @@ tests are in `crates/engine/src/changed_files.rs`,
   - `dupes` has no default exit rule. Its envelope carries `gate_outcomes`
     only when a gate armed, and an absent object means that the run passed.
     `--fail-on-issues` and `--ci` arm `duplication-findings`.
-  - `fallow_api` and the MCP typed path run no CLI gate and publish no
+  - `fallow_engine::programmatic` and the MCP typed path run no CLI gate and publish no
     `gate_outcomes`, so the harness compares verdicts only across the CLI and
     the MCP tools that return the CLI envelope.
   - A stale-baseline verdict that `--fail-on-stale-baseline` did not arm has
@@ -281,7 +281,7 @@ tests are in `crates/engine/src/changed_files.rs`,
   surface.
 - **Surfaces**: the surfaces of I2. MCP `check_changed` takes the place of
   `analyze` when the run has `--changed-since`. `--diff-file` and
-  `--changed-workspaces` compare the CLI and `fallow_api`.
+  `--changed-workspaces` compare the CLI and `fallow_engine::programmatic`.
 - **Comparison**: for each scope flag and each analysis:
   - the finding keys are equal on every surface,
   - the scoped run holds no key that the run without the flag lacks
@@ -311,7 +311,7 @@ tests are in `crates/engine/src/changed_files.rs`,
 - **Status**: checked by the harness. The scope filters have one
   implementation each in `fallow-engine`: `dead_code::apply_scope`,
   `duplicates::apply_scope` and the diff filters in `diff_scope`. The CLI and
-  `fallow_api` call them. The three dead-code scope filters share one
+  `fallow_engine::programmatic` call them. The three dead-code scope filters share one
   visitor, `retain_in_scope` in `crates/engine/src/result_scope.rs`, and each
   scope is a `ResultScope` type.
 
@@ -333,17 +333,17 @@ tests are in `crates/engine/src/changed_files.rs`,
 
 - Every dead-code or architecture finding carries a `finding_id` that starts
   with `dc1:`. No two findings in one run share an id. For the same project
-  and flags, the CLI, both MCP paths and `fallow_api` must agree on each id.
+  and flags, the CLI, both MCP paths and `fallow_engine::programmatic` must agree on each id.
 - The harness compares `dead-code` with MCP `analyze` and
-  `fallow_api::run_dead_code`. It compares `architecture` with MCP
-  `check_architecture` and `fallow_api::run_architecture`.
+  `fallow_engine::programmatic::run_dead_code`. It compares `architecture` with MCP
+  `check_architecture` and `fallow_engine::programmatic::run_architecture`.
   The Node test `crates/napi/test.mjs` compares the ids of `detectDeadCode`
   with the CLI on its parity fixture.
 - **Comparison**: the list of (finding key, `finding_id`) pairs of each
   surface, with exact equality. A list and not a set, so a duplicate id stays
   visible.
 - **Positive control**: the fixed project of I6 has more than one dead-code
-  finding, and the CLI and `fallow_api` give each one an id. Without this
+  finding, and the CLI and `fallow_engine::programmatic` give each one an id. Without this
   control, a generator that makes no dead-code finding passes I10 without a
   real check.
   The generator imports only inside one package, so it never makes a
@@ -368,7 +368,7 @@ tests are in `crates/engine/src/changed_files.rs`,
   same `finding_id_query` object.
 - **Surfaces**: CLI `dead-code --finding-id`, MCP `analyze` with
   `finding_ids` (typed path and CLI-fallback path), and
-  `fallow_api::run_dead_code` with `DeadCodeOptions::finding_ids`.
+  `fallow_engine::programmatic::run_dead_code` with `DeadCodeOptions::finding_ids`.
 - **Comparison**: the query asks for every other id of the full CLI run plus
   one well-formed id that no project reports. The sorted ids in each envelope
   must equal the requested ids that the full run reports. The
@@ -381,9 +381,9 @@ tests are in `crates/engine/src/changed_files.rs`,
 - **Statement**: every security finding carries a `finding_id` of 16
   lowercase hex digits. No two findings of one run share an id. For the same
   project and config, each security finding has the same id on the CLI, on MCP
-  and on `fallow_api` in-process.
+  and on `fallow_engine::programmatic` in-process.
 - **Surfaces**: CLI `security`, MCP `security_candidates` (this tool always
-  runs the CLI, so it has no typed path), and `fallow_api::run_dead_code`
+  runs the CLI, so it has no typed path), and `fallow_engine::programmatic::run_dead_code`
   with a config that turns the security rules on. The programmatic envelope
   does not serialize security findings, so the harness reads the typed
   results and makes the paths root-relative.
@@ -411,7 +411,7 @@ tests are in `crates/engine/src/changed_files.rs`,
   `severity_critical_count` and `hotspot_count` on the CLI and on MCP.
 - **Surfaces**: CLI `health`, and MCP `check_health` with `group_by`, `group`
   and `trend_from`. Both parameters force the CLI path, so MCP has no typed
-  path here. `fallow_api` has no group selector.
+  path here. `fallow_engine::programmatic` has no group selector.
 - **Comparison**: the projected group fields of each envelope, with exact
   equality. The selected group must have `trend_status: compared`.
 - **Designed exceptions**: a generated project without any group skips the
@@ -456,10 +456,10 @@ in the issue registry. It runs both commands with flat JSON and with
 - **Statement**: on edit-only diffs of JS/TS source files, CLI `audit`
   (which replays modified base files in memory without checking out a git
   worktree) reports the same introduced findings, inherited findings and
-  verdict as `fallow_api::run_audit` and MCP `audit` (which check out the
+  verdict as `fallow_engine::programmatic::run_audit` and MCP `audit` (which check out the
   base commit in a worktree).
 - **Surfaces**: CLI `audit`, MCP `audit` (typed path) and
-  `fallow_api::run_audit`.
+  `fallow_engine::programmatic::run_audit`.
 - **Comparison**: finding keys, split by attribution, and the verdict
   (`crates/cli/tests/drift/in_memory_audit.rs`). The harness isolates the
   CLI temporary directory for each case and verifies that CLI `audit` creates

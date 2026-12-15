@@ -7,7 +7,7 @@
 
 use super::queries::MAX_REQUESTED_ENTRY_POINTS;
 use super::*;
-use crate::public_signature_coverage::{EntryPointSignatures, SignatureGap};
+use fallow_engine::programmatic::public_signature_coverage::{EntryPointSignatures, SignatureGap};
 use rustc_hash::FxHashSet;
 
 /// The most items of each API-surface collection that the signature query
@@ -186,7 +186,7 @@ fn row_gap(
         });
     }
     (returned < row.entry_count).then(|| SignatureGap {
-        reason: crate::public_signature_coverage::EVIDENCE_LIMIT.to_string(),
+        reason: fallow_engine::programmatic::public_signature_coverage::EVIDENCE_LIMIT.to_string(),
         project: None,
     })
 }

@@ -6,7 +6,7 @@
 //! reviewer, and the brief always exits 0. The opt-in guardrail-weakening
 //! gate of `fallow audit` reads the same signals.
 //!
-//! The diff-risk rules of `fallow audit` (`fallow_api::diff_risk`) own the
+//! The diff-risk rules of `fallow audit` (`fallow_engine::diff_risk`) own the
 //! test, threshold and suppression facts. This module projects those findings
 //! onto the brief signals, so the brief and the `diff_risk` section agree.
 //! The removed-security-step scan of CI files and the sink substitution

@@ -11,11 +11,11 @@
 use std::fs;
 use std::path::Path;
 
-use fallow_api::{
+use fallow_engine::programmatic::AnalysisOptions;
+use fallow_engine::programmatic::{
     DuplicationOptions, TraceCloneOptions, TraceCloneTarget, TraceExportOptions, TraceFileOptions,
     run_trace_clone, run_trace_export, run_trace_file, serialize_trace_export_programmatic_json,
 };
-use fallow_engine::programmatic::AnalysisOptions;
 
 fn write_fixture() -> tempfile::TempDir {
     let dir = tempfile::tempdir().expect("tempdir");

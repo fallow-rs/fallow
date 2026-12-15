@@ -1,6 +1,6 @@
 //! Picks the baseline files of a CLI command and records where each path
 //! came from. The precedence rules live in `fallow_engine::baseline`, which
-//! the typed runners of `fallow_api` share.
+//! the typed runners of `fallow_engine::programmatic` share.
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;

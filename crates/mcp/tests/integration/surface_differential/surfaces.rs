@@ -433,10 +433,10 @@ pub fn lsp(root: &Path, opened: &str, cwd: &Path, env: Env<'_>) -> BTreeSet<Diag
 pub mod api {
     use std::path::Path;
 
-    use fallow_api::{
+    use fallow_engine::programmatic::AnalysisOptions;
+    use fallow_engine::programmatic::{
         DeadCodeOptions, DuplicationOptions, TraceDependencyOptions, TraceExportOptions,
     };
-    use fallow_engine::programmatic::AnalysisOptions;
     use serde_json::Value;
 
     fn analysis(root: &Path, changed_since: Option<&str>) -> AnalysisOptions {
@@ -459,8 +459,8 @@ pub mod api {
             ..DeadCodeOptions::default()
         };
         ok(
-            fallow_api::run_dead_code(&options)
-                .and_then(fallow_api::serialize_dead_code_programmatic_json),
+            fallow_engine::programmatic::run_dead_code(&options)
+                .and_then(fallow_engine::programmatic::serialize_dead_code_programmatic_json),
             "run_dead_code",
         )
     }
@@ -471,9 +471,9 @@ pub mod api {
             ..DuplicationOptions::default()
         };
         ok(
-            fallow_api::run_duplication(&options)
-                .and_then(fallow_api::serialize_duplication_programmatic_json),
-            "run_duplication",
+            fallow_engine::programmatic::run_dupes(&options)
+                .and_then(fallow_engine::programmatic::serialize_duplication_programmatic_json),
+            "run_dupes",
         )
     }
 
@@ -484,8 +484,8 @@ pub mod api {
             export_name: export_name.to_owned(),
         };
         ok(
-            fallow_api::run_trace_export(&options)
-                .and_then(fallow_api::serialize_trace_export_programmatic_json),
+            fallow_engine::programmatic::run_trace_export(&options)
+                .and_then(fallow_engine::programmatic::serialize_trace_export_programmatic_json),
             "run_trace_export",
         )
     }
@@ -497,8 +497,9 @@ pub mod api {
             ..TraceDependencyOptions::default()
         };
         ok(
-            fallow_api::run_trace_dependency(&options)
-                .and_then(fallow_api::serialize_trace_dependency_programmatic_json),
+            fallow_engine::programmatic::run_trace_dependency(&options).and_then(
+                fallow_engine::programmatic::serialize_trace_dependency_programmatic_json,
+            ),
             "run_trace_dependency",
         )
     }

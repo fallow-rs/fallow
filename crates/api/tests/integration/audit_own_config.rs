@@ -1,4 +1,4 @@
-//! The base pass of `fallow_api::run_audit` under the config of the base
+//! The base pass of `fallow_engine::programmatic::run_audit` under the config of the base
 //! commit. With an explicit `config_path`, the config of the base commit is
 //! the base version of that file, as in `fallow audit --config`, and not a
 //! config file that discovery finds in the base checkout.
@@ -8,9 +8,9 @@
     reason = "tests use expect to keep fixture setup concise"
 )]
 
-use fallow_api::{AuditOptions, serialize_audit_programmatic_json};
 use fallow_config::AuditGate;
 use fallow_engine::programmatic::AnalysisOptions;
+use fallow_engine::programmatic::{AuditOptions, serialize_audit_programmatic_json};
 use serde_json::Value;
 
 use crate::common::{commit, git, run_audit, write};

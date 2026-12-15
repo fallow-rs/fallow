@@ -7,8 +7,8 @@
     )
 )]
 
-use fallow_api as api;
 use fallow_engine::duplicates::EngineCloneMetadata;
+use fallow_engine::programmatic as api;
 use fallow_engine::programmatic::run::{EnvSnapshot, HostInputs, Surface};
 use napi::bindgen_prelude::{AsyncTask, JsObjectValue, ToNapiValue, Unknown};
 use napi::{Env, ScopedTask, Status};
@@ -244,6 +244,7 @@ fn map_common_options(
 
     let type_aware = map_type_aware_options(input.type_aware)?;
     Ok(fallow_engine::programmatic::AnalysisOptions {
+        semantic_refinement: Some(fallow_api::refine_programmatic_dead_code),
         root: input.root.map(std::path::PathBuf::from),
         config_path: input.config_path.map(std::path::PathBuf::from),
         allow_remote_extends: input.allow_remote_extends.unwrap_or(false),
@@ -951,7 +952,7 @@ pub fn detect_duplication(
 ) -> napi::Result<AsyncTask<ProgrammaticTask>> {
     let options = options.unwrap_or_default().to_api(EnvSnapshot::capture())?;
     Ok(AsyncTask::new(ProgrammaticTask::new(move || {
-        api::run_duplication(&options)
+        api::run_dupes(&options)
             .map(Box::new)
             .map(ProgrammaticOutput::Duplication)
     })))
@@ -963,7 +964,7 @@ pub fn detect_similar_code(
 ) -> napi::Result<AsyncTask<ProgrammaticTask>> {
     let options = options.unwrap_or_default().to_api(EnvSnapshot::capture())?;
     Ok(AsyncTask::new(ProgrammaticTask::new(move || {
-        api::run_similar_code(&options)
+        fallow_api::run_similar_code(&options)
             .map(Box::new)
             .map(ProgrammaticOutput::SimilarCode)
     })))
@@ -1480,7 +1481,7 @@ mod tests {
             })
             .expect("options should map");
             let mut task = ProgrammaticTask::new(move || {
-                api::run_duplication(&options)
+                api::run_dupes(&options)
                     .map(Box::new)
                     .map(ProgrammaticOutput::Duplication)
             });

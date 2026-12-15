@@ -7,12 +7,12 @@ use std::process::ExitCode;
 
 use clap::Subcommand;
 use fallow_api::{
-    SimilarCodeInspectOptions, SimilarCodeOptions, inspect_similar_code,
-    parse_similar_code_candidate_snapshot, review_similar_code, run_similar_code,
-    select_similar_code_candidate_snapshot,
+    inspect_similar_code, parse_similar_code_candidate_snapshot, review_similar_code,
+    run_similar_code, select_similar_code_candidate_snapshot,
 };
 use fallow_config::OutputFormat;
 use fallow_engine::programmatic::AnalysisOptions;
+use fallow_engine::programmatic::{SimilarCodeInspectOptions, SimilarCodeOptions};
 use fallow_output::output_contracts::SimilarCodeCandidateSnapshot;
 use fallow_output::{
     SimilarCodeCacheClearOutput, SimilarCodeCacheClearSchemaVersion, SimilarCodeCompletionStatus,

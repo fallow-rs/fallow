@@ -27,11 +27,13 @@ The core crates are:
 | `fallow-core` | Internal detector backend used by `fallow-engine` for private detector phases. |
 | `fallow-engine` | Session, discovery, parsing, graph construction, and typed analysis orchestration. |
 | `fallow-output` | Shared output contracts, action builders, summaries, SARIF builders, and reusable formatter pieces. |
-| `fallow-api` | Programmatic runs and the TypeScript semantic client. |
+| `fallow-api` | TypeScript and similar-code companion clients. |
 
 The protocol adapters are `fallow-cli`, `fallow-lsp`, `fallow-mcp`, and
-`fallow-node`. They should translate options, call `fallow-api` or
-`fallow-engine`, and serialize at their own boundary.
+`fallow-node`. They translate options, call `fallow_engine::programmatic`,
+and serialize the result. The engine selects the passes and decides which
+passes can share a file walk, parse, or report. Hosts supply companion
+callbacks when a request needs semantic data.
 
 ## Dependency Rules
 
@@ -92,7 +94,7 @@ protocol and package parity.
   cache ownership belong in session/runtime setup, not output formatting.
 - The engine function `fallow_engine::project_config::load_config_file` is
   the one loader of the config file. The project config entry points of the
-  engine, the config reads of `fallow-api` and each config read of the CLI
+  engine, the programmatic runners and each config read of the CLI
   call it, so each surface gets the same trust policy for remote `extends`
   and the same error detail. The
   source rule `config-load-through-engine-loader` in the root `Cargo.toml`
@@ -223,8 +225,8 @@ as user-visible behavior.
 These are final ownership rules:
 
 - `fallow-core` can contain private detector mechanics and compatibility
-  shims, but product Rust adapters should use `fallow-api` or typed
-  `fallow-engine` contracts. Workspace crate APIs are not semver-stable
+  shims, but product Rust adapters should use typed
+  `fallow_engine::programmatic` contracts. Workspace crate APIs are not semver-stable
   external consumer surfaces.
 - Protocol-specific prose can remain local when it is intentionally
   audience-specific. Factual inventories must come from manifests, schemas, or

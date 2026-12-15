@@ -1444,11 +1444,11 @@ struct HealthDispatchArgs<'a> {
     scope: Option<std::path::PathBuf>,
 }
 
-pub type ResolvedHealthCoverageInputs = fallow_api::CoverageInputs;
+pub type ResolvedHealthCoverageInputs = fallow_engine::programmatic::CoverageInputs;
 
 /// Resolve Istanbul coverage inputs for `health`, bare combined mode, and
 /// `audit` (#2359) with the precedence owned by
-/// [`fallow_api::resolve_coverage_inputs`]: the CLI flag, then
+/// [`fallow_engine::programmatic::resolve_coverage_inputs`]: the CLI flag, then
 /// `FALLOW_COVERAGE` / `FALLOW_COVERAGE_ROOT` (read here, at the CLI
 /// boundary), then `health.coverage` / `health.coverageRoot`. Auto-detection
 /// of `coverage/coverage-final.json` stays in the engine and only applies when
@@ -1462,21 +1462,22 @@ pub fn resolve_coverage_inputs(
     output: fallow_config::OutputFormat,
     config_health: impl FnOnce() -> Result<fallow_config::HealthConfig, ExitCode>,
 ) -> Result<ResolvedHealthCoverageInputs, ExitCode> {
-    let explicit = fallow_api::CoverageInputs {
+    let explicit = fallow_engine::programmatic::CoverageInputs {
         coverage: cli_coverage.map(std::path::Path::to_path_buf),
         coverage_root: cli_coverage_root.map(std::path::Path::to_path_buf),
     };
-    let env = fallow_api::CoverageInputs {
+    let env = fallow_engine::programmatic::CoverageInputs {
         coverage: path_from_env("FALLOW_COVERAGE"),
         coverage_root: path_from_env("FALLOW_COVERAGE_ROOT"),
     };
-    let config_health = if fallow_api::CoverageInputs::needs_config_layer(&explicit, &env) {
-        Some(config_health()?)
-    } else {
-        None
-    };
+    let config_health =
+        if fallow_engine::programmatic::CoverageInputs::needs_config_layer(&explicit, &env) {
+            Some(config_health()?)
+        } else {
+            None
+        };
 
-    fallow_api::resolve_coverage_inputs(explicit, env, config_health.as_ref())
+    fallow_engine::programmatic::resolve_coverage_inputs(explicit, env, config_health.as_ref())
         .map_err(|err| emit_input_error(&err.to_string(), output))
 }
 

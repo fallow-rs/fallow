@@ -324,7 +324,7 @@ Ownership is split as follows:
   admission, comparison, stable identities, and ranking.
 - `crates/api/src/similar_code/` owns trusted companion discovery, protocol,
   vector persistence, and local transport.
-- `crates/api/src/runtime/similar_code.rs` owns orchestration, scope, inspect
+- `crates/api/src/similar_code/runtime.rs` owns orchestration, scope, inspect
   enrichment, and verdict joining.
 - `crates/mutation-runner/src/runtime/similar_code_runtime.rs` owns the runtime check of
   equivalence claims.

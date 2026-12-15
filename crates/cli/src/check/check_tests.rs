@@ -650,8 +650,12 @@ fn type_aware_summary_names_the_constant_parameter_evidence() {
 #[test]
 fn check_shares_parsed_modules_with_health() {
     let check = include_str!("mod.rs");
+    let runner = include_str!("../../../engine/src/programmatic/runtime/dead_code.rs");
     assert!(
-        check.contains(".analyze_dead_code_with_shared_artifacts(true, true)")
+        check.contains("DeadCodeRetention::Health")
+            && check.contains("programmatic::run_dead_code(SessionDeadCode")
+            && runner.contains(".analyze_dead_code_with_shared_artifacts(true, true)")
+            && !runner.contains(".analyze_dead_code_with_artifacts(true, true)")
             && !check.contains(".analyze_dead_code_with_artifacts(true, true)"),
         "check must hand the parsed modules of the session to health without a copy: an owned \
          copy holds every module twice and raises the peak memory of a combined run"

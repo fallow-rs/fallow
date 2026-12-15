@@ -17,7 +17,7 @@ pub(super) fn scope_benchmark_dependency_findings(
         return;
     };
     if let Some(results) = analyses.dead_code_results_mut() {
-        fallow_api::audit_run::scope_dependency_findings(results, &root, files);
+        fallow_engine::audit::audit_run::scope_dependency_findings(results, &root, files);
     }
 }
 
@@ -29,16 +29,16 @@ pub(super) fn attribute_preloaded_run(
     base_snapshot: AuditKeySnapshot,
     changed_files: FxHashSet<PathBuf>,
 ) -> AuditRun<HeadAnalyses> {
-    let outcome = fallow_api::audit_run::attribute(
+    let outcome = fallow_engine::audit::audit_run::attribute(
         &mut head,
-        fallow_api::audit_run::AuditAttributionInput {
+        fallow_engine::audit::audit_run::AuditAttributionInput {
             root: opts.root,
             gate: opts.gate,
             worsened: opts.worsened,
             fail_on_warnings: opts.fail_on_warnings.is_on(),
             gate_test_files: opts.gate_test_files,
             base_ref: "benchmark-base",
-            base: fallow_api::audit_run::AuditBase {
+            base: fallow_engine::audit::audit_run::AuditBase {
                 snapshot: Some(base_snapshot),
                 skipped: false,
                 inherited: Vec::new(),

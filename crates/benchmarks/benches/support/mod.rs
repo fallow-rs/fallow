@@ -5,9 +5,11 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use fallow_api::{CombinedOptions, ComplexityOptions, DuplicationOptions, run_combined};
 use fallow_config::DetectionMode as DuplicationMode;
 use fallow_engine::programmatic::AnalysisOptions;
+use fallow_engine::programmatic::{
+    CombinedOptions, ComplexityOptions, DuplicationOptions, run_combined,
+};
 use fallow_extract::{
     cache::{CacheStore, module_to_cached},
     parse_single_file,

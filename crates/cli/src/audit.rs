@@ -18,7 +18,9 @@ use crate::error::emit_input_error;
 use crate::exit_codes::exit_invalid_input;
 use crate::health::HealthResult;
 
-pub use fallow_api::audit_run::{AuditKeySnapshot, DupeDemotionDiffSource, branching_keys};
+pub use fallow_engine::audit::audit_run::{
+    AuditKeySnapshot, DupeDemotionDiffSource, branching_keys,
+};
 
 /// Full audit result containing verdict, summary, and sub-results.
 pub struct AuditResult {
@@ -311,7 +313,7 @@ use crate::base_worktree::{
     reusable_worktree_sha_path, sweep_orphan_audit_worktrees_in,
 };
 
-pub use fallow_api::audit_keys as keys;
+pub use fallow_engine::audit::audit_keys as keys;
 
 #[path = "audit_backend.rs"]
 mod backend;
@@ -351,7 +353,7 @@ pub mod manifest_deltas;
 pub mod routing;
 
 use crate::report::ci::diff_filter::shared_diff;
-use fallow_api::audit_run::{
+use fallow_engine::audit::audit_run::{
     AuditAnalyses, AuditAnalysesView, AuditBackend, AuditManifestDeltas, AuditRun, AuditRunInput,
     BaseCheckout, DeadCodeView, SharedDiff,
 };
@@ -509,7 +511,7 @@ fn run_audit_base_analyses(
         handover: crate::check::RunHandover::default(),
         delta_dupes: None,
     };
-    let (mut check, dupes) = run_audit_check_and_dupes(&base_opts, type_aware, pass, true)?;
+    let (mut check, dupes) = run_audit_check_and_dupes(&base_opts, type_aware, pass)?;
     // The public-export set of the base graph is brief-only. The pass keeps
     // the graph for it, as the base options turn the brief off.
     if opts.brief
@@ -885,7 +887,7 @@ fn compute_brief_test_reach_base_exports(
             .map_or_else(|| export.file.clone(), std::borrow::Cow::into_owned);
         files.push((export.file.clone(), base));
     }
-    Some(fallow_api::audit_run::export_names_at_base(
+    Some(fallow_engine::audit::audit_run::export_names_at_base(
         root, base_ref, &files,
     ))
 }
@@ -983,13 +985,11 @@ fn execute_audit_for_host(
         workspace_patterns: OnceLock::new(),
         base_run: OnceLock::new(),
     };
-    let (run, (base_sha, head_sha)) = std::thread::scope(|scope| {
-        let base_sha_handle =
-            scope.spawn(|| crate::base_worktree::git_short_merge_base(opts.root, &base_ref));
-        let head_sha_handle = scope.spawn(|| short_head_sha(opts.root));
-        let run = fallow_api::audit_run::run(
-            &backend,
-            AuditRunInput {
+    let audit =
+        fallow_engine::programmatic::run_audit(fallow_engine::programmatic::PreparedAudit {
+            backend: &backend,
+            include_base_sha: true,
+            input: AuditRunInput {
                 root: opts.root,
                 gate: opts.gate,
                 worsened: opts.worsened,
@@ -1001,12 +1001,8 @@ fn execute_audit_for_host(
                 inherited_base_refs: &inherited_refs,
                 compare_line_counts: opts.file_lines_check,
             },
-        );
-        let base_sha = base_sha_handle.join().unwrap_or(None);
-        let head_sha = head_sha_handle.join().unwrap_or(None);
-        (run, (base_sha, head_sha))
-    });
-    let Some(run) = run? else {
+        })?;
+    let Some(run) = audit.comparison else {
         return Ok(empty_audit_result(
             base_ref,
             base_description,
@@ -1021,7 +1017,10 @@ fn execute_audit_for_host(
             changed_files_count,
             base_ref,
             base_description,
-            shas: AuditShas { base_sha, head_sha },
+            shas: AuditShas {
+                base_sha: audit.base_sha,
+                head_sha: audit.head_sha,
+            },
             start,
         },
         run,
@@ -1171,7 +1170,7 @@ struct AuditBriefExternalData {
     security_step_signals: Vec<weakening::WeakeningSignal>,
     routing: Option<fallow_output::RoutingFacts>,
     diff_evidence: BriefDiffEvidence,
-    dependency_anchors: Vec<fallow_api::decision_surface::DependencyAnchor>,
+    dependency_anchors: Vec<fallow_engine::programmatic::decision_surface::DependencyAnchor>,
     workspace_packages_added: Vec<String>,
 }
 
@@ -1322,13 +1321,14 @@ pub fn benchmark_audit_analyses(
     let mut opts = audit_review_benchmark_options(head_root, &config_path, &cache_dir, threads);
     // The review brief has its own benchmark and reads git history.
     opts.brief = false;
-    let focus = fallow_api::audit_run::base_focus_files(&changed_files, &[]);
+    let focus = fallow_engine::audit::audit_run::base_focus_files(&changed_files, &[]);
     // Production canonicalizes the base root, because a session
     // canonicalizes its root and a focus set under a symbolic link would
     // match no finding.
     let base_root = dunce::canonicalize(base_root).unwrap_or_else(|_| base_root.to_path_buf());
     let base_root = base_root.as_path();
-    let base_focus = fallow_api::audit_run::remap_focus_files(&focus, head_root, base_root);
+    let base_focus =
+        fallow_engine::audit::audit_run::remap_focus_files(&focus, head_root, base_root);
     let run = runs::options_run(&opts)?;
     let base_run = BaseRunInputs::resolve(&opts);
     let (head, base) = crate::run_facts::join(
@@ -1607,7 +1607,7 @@ fn compute_audit_brief_data_with_lookups(
 /// head sources for suppression checks, the rename map for review memory, and
 /// the dependency candidates read from the changed manifests.
 struct DecisionSurfaceLookups<'a> {
-    dependency_anchors: &'a [fallow_api::decision_surface::DependencyAnchor],
+    dependency_anchors: &'a [fallow_engine::programmatic::decision_surface::DependencyAnchor],
     head_source: &'a dyn Fn(&str) -> Option<String>,
     rename_old_path: &'a dyn Fn(&str) -> Option<String>,
     in_diff: &'a dyn Fn(&str) -> bool,
@@ -1620,7 +1620,7 @@ fn compute_decision_surface_with_lookups(
     routing: Option<&fallow_output::RoutingFacts>,
     lookups: &DecisionSurfaceLookups<'_>,
 ) -> fallow_output::DecisionSurface {
-    use fallow_api::decision_surface::{
+    use fallow_engine::programmatic::decision_surface::{
         CoordinationAnchor, DecisionInputs, extract_decision_surface,
     };
 
@@ -1693,8 +1693,8 @@ fn decision_boundary_anchors(
     check: &CheckResult,
     deltas: &crate::audit_brief::ReviewDeltas,
     root: &std::path::Path,
-) -> Vec<fallow_api::decision_surface::BoundaryAnchor> {
-    use fallow_api::decision_surface::BoundaryAnchor;
+) -> Vec<fallow_engine::programmatic::decision_surface::BoundaryAnchor> {
+    use fallow_engine::programmatic::decision_surface::BoundaryAnchor;
 
     let mut boundary_anchors: Vec<BoundaryAnchor> = Vec::new();
     let mut seen_pairs: FxHashSet<String> = FxHashSet::default();

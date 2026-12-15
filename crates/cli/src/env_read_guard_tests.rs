@@ -65,7 +65,7 @@ const NAME_OWNERS: &[NameOwner] = &[
         why: "the error of an invalid type-aware variable names it",
     },
     NameOwner {
-        path: "crates/api/src/runtime/type_aware_config.rs",
+        path: "crates/engine/src/programmatic/runtime/type_aware_config.rs",
         names: 1,
         why: "the error of a type-aware layer that the caller did not request names the variable",
     },
@@ -115,12 +115,12 @@ const NAME_OWNERS: &[NameOwner] = &[
         why: "the audit base of the callers without a resolved run",
     },
     NameOwner {
-        path: "crates/api/src/runtime/audit_base_ref.rs",
+        path: "crates/engine/src/programmatic/runtime/audit_base_ref.rs",
         names: 2,
         why: "the error context names the origin of the audit base",
     },
     NameOwner {
-        path: "crates/api/src/coverage.rs",
+        path: "crates/engine/src/programmatic/coverage.rs",
         names: 1,
         why: "the error context names the origin of the coverage root",
     },

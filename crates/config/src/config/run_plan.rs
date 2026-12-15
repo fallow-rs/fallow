@@ -36,7 +36,7 @@ impl PlannedAnalysis {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AnalysisRequest {
     /// The run names the analysis: `--only dupes`, an option of
-    /// `fallow_api::run_audit` that is set to `true` (see
+    /// `fallow_engine::programmatic::run_audit` that is set to `true` (see
     /// [`RunRequest::from_options`]), or the only `true` boolean of
     /// [`RunRequest::from_booleans`]. The analysis runs, whatever the config
     /// says.
@@ -73,7 +73,7 @@ impl AnalysisRequest {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RunCommand {
     /// No command key applies: the bare `fallow` run,
-    /// `fallow_api::run_combined`, the health score and the editor.
+    /// `fallow_engine::programmatic::run_combined`, the health score and the editor.
     Combined,
     /// `fallow audit`. The `audit.deadCode`, `audit.health` and `audit.dupes`
     /// keys apply.
@@ -136,7 +136,7 @@ impl RunRequest {
     }
 
     /// A request from one boolean for each analysis, as in the options of
-    /// `fallow_api::run_combined`. `false` excludes the analysis. `true`
+    /// `fallow_engine::programmatic::run_combined`. `false` excludes the analysis. `true`
     /// names the analysis when it is the only one that is `true`. Otherwise
     /// the config decides.
     #[must_use]
@@ -164,7 +164,7 @@ impl RunRequest {
     }
 
     /// A request from one optional boolean for each analysis, as in the
-    /// options of `fallow_api::run_audit`. See
+    /// options of `fallow_engine::programmatic::run_audit`. See
     /// [`AnalysisRequest::from_option`].
     #[must_use]
     pub const fn from_options(

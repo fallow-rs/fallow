@@ -1,4 +1,4 @@
-//! `fallow_api::run_combined` gives each section the production mode of its
+//! `fallow_engine::programmatic::run_combined` gives each section the production mode of its
 //! `CombinedOptions::production_*` override. The overrides win over the
 //! config and over `analysis.production_override`, also when a section
 //! shares the dead-code session.
@@ -8,10 +8,10 @@
     reason = "tests use expect to keep fixture setup concise"
 )]
 
-use fallow_api::{
+use fallow_engine::programmatic::AnalysisOptions;
+use fallow_engine::programmatic::{
     CombinedOptions, ComplexityOptions, run_combined, serialize_combined_programmatic_json,
 };
-use fallow_engine::programmatic::AnalysisOptions;
 
 use crate::common::write;
 

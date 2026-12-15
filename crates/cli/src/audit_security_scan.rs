@@ -5,7 +5,7 @@
 
 use std::path::{Path, PathBuf};
 
-use fallow_api::audit_run::{BaseFileReader, BaseRead};
+use fallow_engine::audit::audit_run::{BaseFileReader, BaseRead};
 use fallow_io::read_guard;
 use rustc_hash::FxHashSet;
 
@@ -84,8 +84,8 @@ pub(super) fn compute_security_step_signals(
         };
     }
     files.sort();
-    let renames = fallow_api::audit_run::renamed_files(root, base_ref);
-    let base_rev = crate::base_worktree::git_short_merge_base(root, base_ref)
+    let renames = fallow_engine::audit::audit_run::renamed_files(root, base_ref);
+    let base_rev = fallow_engine::repo_refs::short_merge_base(root, base_ref)
         .unwrap_or_else(|| base_ref.to_owned());
     let Some(mut reader) = BaseFileReader::spawn(root) else {
         return incomplete;

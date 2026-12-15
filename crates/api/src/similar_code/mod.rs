@@ -11,6 +11,7 @@ use rustc_hash::FxHashMap;
 mod cache;
 mod launcher_provider;
 mod protocol;
+pub(crate) mod runtime;
 mod transport;
 
 pub use protocol::SimilarCodeProviderStatus;

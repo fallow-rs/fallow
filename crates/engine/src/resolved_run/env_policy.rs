@@ -97,7 +97,7 @@ const PRODUCTION_ROWS: [ProductionRow; 9] = [
     // `crates/coverage-runner/src/coverage/upload_common.rs:362`,
     // `crates/cli/src/guard.rs:28`, `crates/cli/src/rule_pack/list.rs:11`,
     // `load_session` in `crates/mutation-runner/src/runtime/mutation.rs`,
-    // `crates/api/src/runtime/similar_code.rs:1562`,
+    // `crates/api/src/similar_code/runtime.rs:1562`,
     // `crates/cli/src/plugin_check.rs:74`,
     // `crates/mcp/src/tools/decision_surface.rs:36`. The editor uses the
     // `fallow.production` setting.
@@ -150,7 +150,7 @@ pub fn applies(var: EnvVar, surface: Surface, command: CommandKind) -> bool {
         EnvVar::Coverage | EnvVar::CoverageRoot => coverage_applies(surface, command),
         // Only the audit base resolver in `programmatic::audit_base` reads it.
         EnvVar::AuditBase => command == CommandKind::Audit,
-        // `crates/api/src/runtime/type_aware_config.rs:24`: every surface
+        // `crates/engine/src/programmatic/runtime/type_aware_config.rs:24`: every surface
         // except the language server.
         EnvVar::TypeAware => surface != Surface::Lsp,
         // `crates/cli/src/check/mod.rs:906`, `crates/cli/src/health/mod.rs:541`.

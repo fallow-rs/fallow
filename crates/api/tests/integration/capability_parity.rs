@@ -1,14 +1,14 @@
 //! api-side drift guard for the cross-surface capability parity table
 //! (`fallow_types::mcp_manifest::CAPABILITY_PARITY`).
 //!
-//! Source-scans this crate's public `run_*` re-exports and asserts they match
+//! Scan engine and companion `run_*` exports and check that they match
 //! the table's `api_runner` column in both directions: every runner named in
 //! the table exists, and every public runner appears in the table. A new
 //! `run_*` entry point that is not recorded in the parity table fails here.
 
 use std::collections::BTreeSet;
 
-/// Extract the public `run_*` identifiers re-exported from `lib.rs`.
+/// Extract the public `run_*` identifiers in a module.
 ///
 /// Scans the non-`#[cfg(test)]` portion, skipping comment lines, for tokens
 /// that begin with `run_` at an identifier boundary. This mirrors the
@@ -43,7 +43,10 @@ fn public_run_fns(source: &str) -> BTreeSet<String> {
 
 #[test]
 fn api_run_fns_match_capability_parity_table() {
-    let scanned = public_run_fns(include_str!("../../src/lib.rs"));
+    let mut scanned = public_run_fns(include_str!("../../src/lib.rs"));
+    scanned.extend(public_run_fns(include_str!(
+        "../../../engine/src/programmatic/mod.rs"
+    )));
     assert!(
         scanned.len() >= 7,
         "source scan found too few run_* re-exports ({}); the scan pattern likely broke",
@@ -59,7 +62,7 @@ fn api_run_fns_match_capability_parity_table() {
     for runner in &table {
         assert!(
             scanned.contains(runner),
-            "capability-parity api_runner {runner:?} is not a public run_* re-export of fallow-api"
+            "capability-parity api_runner {runner:?} has no public run_* export in the engine or companion API"
         );
     }
     for runner in &scanned {

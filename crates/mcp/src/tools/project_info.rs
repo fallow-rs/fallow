@@ -3,11 +3,11 @@ use std::sync::atomic::AtomicBool;
 
 use crate::params::ProjectInfoParams;
 
-use fallow_api::{
+use fallow_engine::programmatic::run::EnvSnapshot;
+use fallow_engine::programmatic::{
     ProjectInfoOptions, run_project_info as run_api_project_info,
     serialize_project_info_programmatic_json,
 };
-use fallow_engine::programmatic::run::EnvSnapshot;
 use rmcp::ErrorData as McpError;
 use rmcp::model::{CallToolResult, ContentBlock};
 

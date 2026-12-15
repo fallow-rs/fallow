@@ -11,8 +11,10 @@
 use std::fs;
 use std::path::Path;
 
-use fallow_api::{TraceExportOptions, TraceFileOptions, run_trace_export, run_trace_file};
 use fallow_engine::programmatic::AnalysisOptions;
+use fallow_engine::programmatic::{
+    TraceExportOptions, TraceFileOptions, run_trace_export, run_trace_file,
+};
 
 fn next_project() -> tempfile::TempDir {
     let dir = tempfile::tempdir().expect("tempdir");

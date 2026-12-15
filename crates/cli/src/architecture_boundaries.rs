@@ -128,7 +128,7 @@ fn lsp_editor_contracts_do_not_route_type_contracts_through_engine_facade() {
 
 #[test]
 fn api_programmatic_health_runner_does_not_expose_engine_results() {
-    let source_path = "crates/api/src/runtime/mod.rs";
+    let source_path = "crates/engine/src/programmatic/runtime/mod.rs";
     let source = std::fs::read_to_string(workspace_root().join(source_path)).expect("read source");
     for forbidden in [
         "pub analysis: fallow_engine::results::HealthAnalysisResult",
@@ -193,7 +193,13 @@ fn api_and_cli_use_duplicate_output_contracts_from_types() {
         "RefactoringKind",
         "RefactoringSuggestion",
     ];
-    for source_path in rust_sources_under(["crates/api/src", "crates/cli/src"]) {
+    for source_path in rust_sources_under([
+        "crates/api/src",
+        "crates/engine/src/programmatic",
+        "crates/engine/src/audit",
+        "crates/engine/src/diff_risk",
+        "crates/cli/src",
+    ]) {
         if source_path == "crates/cli/src/architecture_boundaries.rs" {
             continue;
         }
@@ -245,7 +251,13 @@ fn api_and_cli_use_trace_output_contracts_from_types() {
         "TracedExport",
         "TracedReExport",
     ];
-    for source_path in rust_sources_under(["crates/api/src", "crates/cli/src"]) {
+    for source_path in rust_sources_under([
+        "crates/api/src",
+        "crates/engine/src/programmatic",
+        "crates/engine/src/audit",
+        "crates/engine/src/diff_risk",
+        "crates/cli/src",
+    ]) {
         if source_path == "crates/cli/src/architecture_boundaries.rs" {
             continue;
         }
@@ -322,7 +334,13 @@ fn core_does_not_publish_engine_owned_copy_modules() {
 
 #[test]
 fn api_and_cli_do_not_use_removed_engine_root_adapter_exports() {
-    for source_path in rust_sources_under(["crates/api/src", "crates/cli/src"]) {
+    for source_path in rust_sources_under([
+        "crates/api/src",
+        "crates/engine/src/programmatic",
+        "crates/engine/src/audit",
+        "crates/engine/src/diff_risk",
+        "crates/cli/src",
+    ]) {
         if source_path == "crates/cli/src/architecture_boundaries.rs" {
             continue;
         }
@@ -407,7 +425,13 @@ fn include_dupes_reuses_dead_code_discovery_artifacts() {
     assert!(
         check.contains("opts.include_dupes")
             && check.contains("cli_production::open_session(opts.run")
-            && check.contains(".analyze_dead_code_retaining_files"),
+            && check.contains("DeadCodeRetention::Files")
+            && check.contains("programmatic::run_dead_code(")
+            && read_source_without_line_comments(
+                "crates/engine/src/programmatic/runtime/dead_code.rs"
+            )
+            .is_ok_and(|source| source
+                .contains("analyze_dead_code_with_reuse_artifacts(false, trace, true)")),
         "check --include-dupes must retain discovered files from the shared AnalysisSession dead-code run"
     );
     assert!(
@@ -533,212 +557,8 @@ fn feature_flags_reuse_session_parse_and_discovery() {
     }
 }
 
-#[test]
-fn list_surfaces_reuse_session_discovery() {
-    for source_path in ["crates/cli/src/list.rs", "crates/api/src/list_runtime.rs"] {
-        let source = read_source_without_line_comments(source_path).expect("read source");
-        assert!(
-            source.contains("AnalysisSession::from_") || source.contains("open_session("),
-            "{source_path} must open an AnalysisSession before collecting discovered files"
-        );
-        assert!(
-            !source.contains("discover_files_with_plugin_scopes"),
-            "{source_path} must reuse AnalysisSession discovery instead of direct discovery"
-        );
-        if source_path == "crates/cli/src/list.rs" {
-            assert!(
-                source.contains("session.workspaces()")
-                    && source.contains("session.workspace_diagnostics()"),
-                "{source_path} must reuse AnalysisSession workspace metadata when a session already exists"
-            );
-        }
-    }
-}
-
-#[test]
-fn list_surfaces_delegate_inventory_composition_to_engine() {
-    for source_path in ["crates/cli/src/list.rs", "crates/api/src/list_runtime.rs"] {
-        let source = read_source_without_line_comments(source_path).expect("read source");
-        assert!(
-            source.contains("fallow_engine::list_inventory"),
-            "{source_path} must use engine-owned list inventory helpers"
-        );
-        for forbidden in [
-            "discover_entry_points(",
-            "discover_workspace_entry_points(",
-            "discover_plugin_entry_points(",
-            "PluginRegistry::new",
-            "PackageJson::load",
-            "merge_active_plugins_from",
-        ] {
-            assert!(
-                !source.contains(forbidden),
-                "{source_path} must not own list inventory composition helper `{forbidden}`"
-            );
-        }
-    }
-}
-
-#[test]
-fn coverage_inventory_reuses_session_discovery() {
-    let source = read_source_without_line_comments(
-        "crates/coverage-runner/src/coverage/upload_inventory/mod.rs",
-    )
-    .expect("read coverage upload inventory");
-    assert!(
-        source.contains(".open_session()"),
-        "coverage upload-inventory must open one AnalysisSession for inventory discovery"
-    );
-    // Whitespace-collapsed so the assertion pins the parameter, not the line
-    // wrapping rustfmt happens to choose for the signature.
-    let collapsed = source.split_whitespace().collect::<Vec<_>>().join(" ");
-    assert!(
-        collapsed.contains("fn collect_inventory( session: &AnalysisSession"),
-        "coverage inventory collection must receive the shared AnalysisSession"
-    );
-    assert!(
-        collapsed.contains("fn collect_graph_context( session: &AnalysisSession"),
-        "caller-edge and route collection must reuse the inventory AnalysisSession"
-    );
-    assert!(
-        !source.contains("discover_files_with_plugin_scopes"),
-        "coverage upload-inventory must reuse AnalysisSession discovery instead of direct discovery"
-    );
-}
-
-#[test]
-fn decision_surface_reuses_session_workspace_metadata() {
-    let source = read_source_without_line_comments("crates/api/src/runtime/decision_surface.rs")
-        .expect("read decision surface runtime");
-    assert!(
-        source.contains("session.workspaces()"),
-        "decision surface must reuse workspace metadata captured by AnalysisSession"
-    );
-    assert!(
-        !source.contains("discover_workspaces("),
-        "decision surface must not rediscover workspaces after building an AnalysisSession"
-    );
-    assert!(
-        !source.contains("PackageJson::load"),
-        "decision surface must not own root package metadata reads after building an AnalysisSession"
-    );
-
-    let review_deltas =
-        read_source_without_line_comments("crates/api/src/review_deltas.rs").expect("read deltas");
-    assert!(
-        review_deltas.contains("fallow_engine::project_analysis::public_export_keys_for_graph"),
-        "review deltas must use engine-owned public API graph policy"
-    );
-    assert!(
-        !review_deltas.contains("fallow_config::PackageJson"),
-        "review deltas must not own package metadata policy"
-    );
-
-    let audit = read_source_without_line_comments("crates/cli/src/audit.rs").expect("read audit");
-    let deltas = read_source_without_line_comments("crates/cli/src/audit_review_deltas.rs");
-    assert!(
-        deltas.is_ok_and(|s| s.contains("keys_for(graph, &check.config, &check.workspaces, root)")),
-        "audit brief must route public API key selection through review deltas"
-    );
-    assert!(
-        !audit.contains("PackageJson::load"),
-        "audit brief must not own public API package metadata reads"
-    );
-}
-
-#[test]
-fn project_info_reuses_session_workspace_metadata() {
-    let source = read_source_without_line_comments("crates/api/src/list_runtime.rs")
-        .expect("read list runtime");
-    assert!(
-        source.contains("let workspaces = session.workspaces();"),
-        "project info must read workspace metadata from the shared AnalysisSession"
-    );
-    assert!(
-        !source.contains("discover_workspaces(")
-            && !source.contains("discover_workspaces_with_diagnostics("),
-        "project info must not rediscover workspaces after building an AnalysisSession"
-    );
-}
-
-#[test]
-fn session_backed_api_runtimes_defer_workspace_scope_to_session() {
-    for source_path in [
-        "crates/api/src/runtime/combined.rs",
-        "crates/api/src/runtime/dead_code.rs",
-        "crates/api/src/runtime/duplication.rs",
-        "crates/api/src/runtime/feature_flags.rs",
-        "crates/api/src/runtime/decision_surface.rs",
-    ] {
-        let source = read_source_without_line_comments(source_path).expect("read runtime source");
-        assert!(
-            source.contains("resolve_programmatic_analysis_context"),
-            "{source_path} must defer workspace scope until an AnalysisSession has workspace metadata"
-        );
-    }
-
-    for source_path in [
-        "crates/api/src/runtime/dead_code.rs",
-        "crates/api/src/runtime/duplication.rs",
-        "crates/api/src/runtime/feature_flags.rs",
-        "crates/api/src/runtime/decision_surface.rs",
-        "crates/api/src/runtime/mod.rs",
-    ] {
-        let source = read_source_without_line_comments(source_path).expect("read runtime source");
-        assert!(
-            source.contains("workspace_roots_for_session("),
-            "{source_path} must resolve workspace filters from session.workspaces()"
-        );
-        assert!(
-            !source.contains("resolved.workspace_roots.as_ref()"),
-            "{source_path} must not apply eager workspace roots in session-backed analysis"
-        );
-    }
-}
-
-#[test]
-fn session_backed_api_next_steps_reuse_session_workspaces() {
-    let dead_code = read_source_without_line_comments("crates/api/src/runtime/dead_code.rs")
-        .expect("read dead-code runtime source");
-    assert!(
-        dead_code.contains("default_workspace_ref_for_workspaces(root, session.workspaces())"),
-        "dead-code next steps must reuse AnalysisSession workspace metadata"
-    );
-    assert!(
-        !dead_code.contains("default_workspace_ref(root)"),
-        "dead-code next steps must not rediscover workspaces after building an AnalysisSession"
-    );
-
-    let combined = read_source_without_line_comments("crates/api/src/runtime/combined.rs")
-        .expect("read combined runtime source");
-    assert!(
-        combined.contains("workspaces: Some(session.workspaces().to_vec())")
-            && combined.contains("default_workspace_ref_for_workspaces(root, workspaces)"),
-        "combined next steps must carry session workspace metadata into shared-session output"
-    );
-}
-
-#[test]
-fn routing_self_identity_probe_routes_through_engine() {
-    let source_path = "crates/api/src/routing.rs";
-    let source = read_source_without_line_comments(source_path).expect("read routing source");
-    assert!(
-        source.contains("fallow_engine::repo_refs::current_user_identities"),
-        "routing must use engine-owned git identity probing"
-    );
-    for forbidden in [
-        "Command::new(\"git\")",
-        "std::process::Command::new(\"git\")",
-        "fn current_user_identities",
-        "user.email",
-        "user.name",
-    ] {
-        assert!(
-            !source.contains(forbidden),
-            "{source_path} must not own git identity probing helper `{forbidden}`"
-        );
-    }
-}
+#[path = "architecture_boundaries_sessions.rs"]
+mod sessions;
 
 /// Each CLI file that spawns git, and the git fact it owns. The engine owns ref
 /// and root detection, so a CLI spawn is for work `repo_refs` does not model.
@@ -842,8 +662,8 @@ fn is_cli_test_source(source_path: &str) -> bool {
 #[test]
 fn combined_and_audit_share_project_analysis_artifacts() {
     for source_path in [
-        "crates/api/src/runtime/combined.rs",
-        "crates/api/src/runtime/audit.rs",
+        "crates/engine/src/programmatic/runtime/combined.rs",
+        "crates/engine/src/programmatic/runtime/audit.rs",
     ] {
         let source = read_source_without_line_comments(source_path).expect("read runtime source");
         assert!(
@@ -890,15 +710,22 @@ fn grouped_health_reuses_project_duplication_artifacts() {
 
 #[test]
 fn standalone_health_parse_precompute_does_not_fill_session_cache() {
-    for source_path in [
-        "crates/cli/src/health/mod.rs",
-        "crates/engine/src/health/runner.rs",
-    ] {
-        let source = read_source_without_line_comments(source_path).expect("read health source");
-        assert!(
-            source.contains("parsed_parts_uncached(true)"),
-            "{source_path} must avoid retaining an extra full module vector for one-shot health precompute"
-        );
+    let cli =
+        read_source_without_line_comments("crates/cli/src/health/mod.rs").expect("read CLI health");
+    let pipeline =
+        read_source_without_line_comments("crates/engine/src/programmatic/health_pipeline.rs")
+            .expect("read health pipeline");
+    let runner = read_source_without_line_comments("crates/engine/src/health/runner.rs")
+        .expect("read health runner");
+    assert!(cli.contains("programmatic::prepare_health_pipeline("));
+    assert!(pipeline.contains("prepare_uncached_health(opts, &session)"));
+    assert!(runner.contains("prepare_uncached_health(options, session)"));
+    assert!(
+        runner.contains("session.parsed_parts_uncached(true)"),
+        "standalone health must avoid retaining an extra full module vector"
+    );
+    for source in [cli, pipeline, runner] {
+        assert!(!source.contains("session.parsed_parts(true)"));
     }
 }
 
@@ -1557,7 +1384,13 @@ fn public_core_migration_messages_stay_self_contained() {
 
 #[test]
 fn api_and_cli_workspace_discovery_routes_through_engine() {
-    for source_path in rust_sources_under(["crates/api/src", "crates/cli/src"]) {
+    for source_path in rust_sources_under([
+        "crates/api/src",
+        "crates/engine/src/programmatic",
+        "crates/engine/src/audit",
+        "crates/engine/src/diff_risk",
+        "crates/cli/src",
+    ]) {
         if source_path == "crates/cli/src/architecture_boundaries.rs" {
             continue;
         }
@@ -1671,16 +1504,20 @@ fn cli_audit_uses_engine_graph_fact_helpers() {
 #[test]
 fn api_and_cli_workspace_scope_resolution_routes_through_engine() {
     for source_path in [
-        "crates/api/src/analysis_context.rs",
+        "crates/engine/src/programmatic/analysis_context.rs",
         "crates/cli/src/check/filtering.rs",
     ] {
         let source = read_source_without_line_comments(source_path)
             .unwrap_or_else(|error| panic!("read {source_path}: {error}"));
         assert!(
-            source.contains("fallow_engine::workspace_scope"),
+            source.contains(if source_path.starts_with("crates/engine/") {
+                "crate::workspace_scope"
+            } else {
+                "fallow_engine::workspace_scope"
+            }),
             "{source_path} must route workspace-scope resolution through fallow-engine"
         );
-        if source_path == "crates/api/src/analysis_context.rs" {
+        if source_path == "crates/engine/src/programmatic/analysis_context.rs" {
             assert!(
                 source.contains("fn workspace_roots_for_session("),
                 "{source_path} must resolve workspace scope from the session workspaces"
@@ -1926,7 +1763,7 @@ fn diagnostics_outputs_use_stage_owned_lists_after_the_session_fold() {
             "result.workspace_diagnostics.clone()",
         ),
         (
-            "crates/api/src/runtime_json.rs",
+            "crates/engine/src/programmatic/runtime_json.rs",
             "the programmatic combined root fold",
             "dead_code.output.workspace_diagnostics.clone()",
         ),

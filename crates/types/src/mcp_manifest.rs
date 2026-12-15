@@ -914,7 +914,7 @@ pub const MCP_RESOURCES: &[McpResourceInfo] = &[
 /// surfaces.
 ///
 /// The three surfaces:
-/// - `api_runner`: the `fallow_api::run_*` entry point.
+/// - `api_runner`: the `fallow_engine::programmatic::run_*` entry point.
 /// - `napi_export`: the `#[napi(js_name = ...)]` function in `crates/napi` (the
 ///   `@fallow/node` addon surface).
 /// - `mcp_tool`: a tool `name` in [`MCP_TOOLS`] (the MCP server surface).
@@ -934,7 +934,7 @@ pub const MCP_RESOURCES: &[McpResourceInfo] = &[
 pub struct CapabilityParityRow {
     /// Human-readable capability name. Table key for readers; not a wire value.
     pub capability: &'static str,
-    /// `fallow_api::run_*` entry point, when the capability is programmatically
+    /// `fallow_engine::programmatic::run_*` entry point, when the capability is programmatically
     /// available.
     pub api_runner: Option<&'static str>,
     /// `#[napi(js_name = ...)]` export, when the addon exposes the capability.
@@ -968,7 +968,7 @@ pub const CAPABILITY_PARITY: &[CapabilityParityRow] = &[
     },
     CapabilityParityRow {
         capability: "code duplication",
-        api_runner: Some("run_duplication"),
+        api_runner: Some("run_dupes"),
         napi_export: Some("detectDuplication"),
         mcp_tool: Some("find_dupes"),
         omission_note: None,

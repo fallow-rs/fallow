@@ -14,11 +14,11 @@ use std::path::Path;
 use std::process::Command;
 
 use criterion::{BatchSize, Criterion, criterion_group, criterion_main};
-use fallow_api::{
-    AuditOptions, ComplexityOptions, DeadCodeOptions, DuplicationOptions, EngineHealthRunner,
-    run_audit, run_dead_code, run_duplication, run_health_with_runner,
-};
 use fallow_config::DetectionMode as DuplicationMode;
+use fallow_engine::programmatic::{
+    AuditOptions, ComplexityOptions, DeadCodeOptions, DuplicationOptions, EngineHealthRunner,
+    run_audit, run_dead_code, run_dupes, run_health_with_runner,
+};
 use fallow_extract::parse_all_files;
 use tempfile::TempDir;
 
@@ -786,7 +786,7 @@ fn run_programmatic_combined(input: &CommandInput) {
     };
 
     let _ = run_dead_code(&dead_code).expect("combined dead-code succeeds");
-    let _ = run_duplication(&duplication).expect("combined duplication succeeds");
+    let _ = run_dupes(&duplication).expect("combined duplication succeeds");
     let _ = run_health_with_runner(&health, &EngineHealthRunner).expect("combined health succeeds");
 }
 
@@ -963,7 +963,7 @@ fn duplication_next_route_callbacks_repeated_auth(c: &mut Criterion) {
                         min_occurrences: Some(2),
                         ..DuplicationOptions::default()
                     };
-                    run_duplication(&options)
+                    run_dupes(&options)
                 },
                 BatchSize::LargeInput,
             );

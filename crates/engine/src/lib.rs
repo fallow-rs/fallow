@@ -41,6 +41,8 @@ use std::path::Path;
 pub mod affected_tests;
 #[cfg(feature = "analysis")]
 mod api_entry_points;
+#[cfg(feature = "analysis")]
+pub mod audit;
 /// In-memory delta base snapshot helpers for `fallow audit`.
 #[cfg(feature = "analysis")]
 pub mod audit_delta;
@@ -76,6 +78,8 @@ pub mod code_routes;
 pub mod codeowners;
 #[cfg(feature = "analysis")]
 mod core_backend;
+#[cfg(feature = "analysis")]
+pub mod diff_risk;
 #[doc(hidden)]
 #[cfg(feature = "analysis")]
 pub use core_backend::{ProgressReporter, set_progress_factory};

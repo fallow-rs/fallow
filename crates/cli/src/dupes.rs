@@ -391,13 +391,12 @@ fn execute_dupes_inner(
             let change_scope =
                 resolve_change_scope_for_pre_discovered_files(opts, &config, change_scope_request)?;
             crate::requests::measure_changed_since_scope(&pre.files);
-            let analysis = run_duplication_analysis(
-                opts,
-                &config,
-                &pre,
-                &dupes_config,
-                effective_changed_files,
-            );
+            let analysis = fallow_engine::programmatic::run_dupes(PreparedDupes {
+                source: pre.source(&config),
+                config: &dupes_config,
+                changed_files: effective_changed_files,
+                cache_dir: (!opts.no_cache).then_some(config.cache_dir.as_path()),
+            });
             (analysis, change_scope)
         }
         None => {
@@ -407,12 +406,12 @@ fn execute_dupes_inner(
             crate::requests::measure_changed_since_scope(session.files());
             let change_scope =
                 resolve_change_scope(opts, &config, change_scope_request, session.workspaces())?;
-            let analysis = run_duplication_analysis_with_session(
-                opts,
-                &session,
-                &dupes_config,
-                effective_changed_files,
-            );
+            let analysis = fallow_engine::programmatic::run_dupes(PreparedDupes {
+                source: DupesSource::Session(&session),
+                config: &dupes_config,
+                changed_files: effective_changed_files,
+                cache_dir: (!opts.no_cache).then_some(session.config().cache_dir.as_path()),
+            });
             workspace_diagnostics = analysis::session_workspace_diagnostics(&session);
             (analysis, change_scope)
         }
@@ -538,10 +537,8 @@ fn save_duplication_baseline(
 pub mod analysis;
 #[path = "dupes_baseline_file.rs"]
 mod baseline_file;
-use analysis::{
-    resolve_change_scope_for_pre_discovered_files, run_duplication_analysis,
-    run_duplication_analysis_with_session,
-};
+use analysis::resolve_change_scope_for_pre_discovered_files;
+use fallow_engine::programmatic::{DupesSource, PreparedDupes};
 
 /// The presentation choices a mode hands the duplication renderer.
 ///

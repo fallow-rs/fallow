@@ -4,10 +4,10 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use fallow_api::{CoverageInputs, load_health_config, resolve_coverage_inputs};
 use fallow_engine::programmatic::AnalysisOptions;
 use fallow_engine::programmatic::run::TYPE_AWARE_CONFIG_UNSUPPORTED;
 use fallow_engine::programmatic::run::{EnvSnapshot, EnvVar};
+use fallow_engine::programmatic::{CoverageInputs, load_health_config, resolve_coverage_inputs};
 use fallow_output::ProgrammaticError;
 use rmcp::ErrorData as McpError;
 use rmcp::model::{CallToolResult, ContentBlock};
@@ -22,7 +22,7 @@ use super::cancellation::{
 ///
 /// `cancellation` must be the token in the call's `AnalysisOptions`. When the
 /// deadline passes or the client cancels the request, this sets the token, so
-/// the analysis stops at its next `fallow-api` stage boundary, and returns a
+/// the analysis stops at its next `fallow-engine` stage boundary, and returns a
 /// structured error at once. That stop is cooperative: the call is counted in
 /// [`ABANDONED_API_CALLS`] until the worker ends, the same total Code Mode
 /// reads before it starts in-process work.
@@ -247,6 +247,7 @@ pub(super) fn shared_analysis_options(
         EnvScope::Own => (None, None, None),
     };
     AnalysisOptions {
+        semantic_refinement: Some(fallow_api::refine_programmatic_dead_code),
         root: non_empty_path(shared.root),
         config_path: non_empty_path(shared.config),
         allow_remote_extends: shared.allow_remote_extends == Some(true),

@@ -20,7 +20,7 @@ const MAX_BRIEF_FUNCTIONS: usize = 2;
 /// without a base snapshot, or when the change cleared no complexity finding.
 pub fn report(result: &AuditResult) -> Option<ClearedComplexityReport> {
     let health = result.health.as_ref()?;
-    fallow_api::audit_run::cleared_complexity(
+    fallow_engine::audit::audit_run::cleared_complexity(
         result.base_snapshot.as_ref(),
         &health.split_facts_by_file,
         &health.config.root,

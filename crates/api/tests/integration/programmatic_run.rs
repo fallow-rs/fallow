@@ -8,11 +8,11 @@
 
 use std::path::{Path, PathBuf};
 
-use fallow_api::{
+use fallow_engine::programmatic::AnalysisOptions;
+use fallow_engine::programmatic::{
     CombinedOptions, ComplexityOptions, FeatureFlagsOptions, run_combined, run_feature_flags,
     run_health, serialize_combined_programmatic_json,
 };
-use fallow_engine::programmatic::AnalysisOptions;
 use fallow_engine::project_config::load_count::config_loads;
 
 use crate::common::write;

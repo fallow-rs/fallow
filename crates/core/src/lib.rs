@@ -1,7 +1,7 @@
 //! fallow-core is the internal implementation crate behind the `fallow`
 //! analyzer. External embedders should consume the curated programmatic
-//! surface at `fallow_api` (e.g. `run_dead_code`,
-//! `run_boundary_violations`, `run_duplication`, `run_health`). The typed
+//! surface at `fallow_engine::programmatic` (e.g. `run_dead_code`,
+//! `run_boundary_violations`, `run_dupes`, `run_health`). The typed
 //! `run_*` functions are the primary embedder contract; serialize typed output
 //! with the matching `serialize_*_programmatic_json` helper only at a protocol
 //! boundary. See `docs/fallow-core-migration.md`
@@ -244,7 +244,7 @@ fn warn_undeclared_workspaces(
 #[doc(hidden)]
 #[deprecated(
     since = "2.76.0",
-    note = "fallow_core is internal; use fallow_api::run_dead_code for typed output; serialize with fallow_api::serialize_dead_code_programmatic_json for JSON output. See docs/fallow-core-migration.md."
+    note = "fallow_core is internal; use fallow_engine::programmatic::run_dead_code for typed output; serialize with fallow_engine::programmatic::serialize_dead_code_programmatic_json for JSON output. See docs/fallow-core-migration.md."
 )]
 pub fn analyze(config: &ResolvedConfig) -> Result<AnalysisResults, FallowError> {
     let output = analyze_full(config, false, false, false, false)?;
@@ -259,7 +259,7 @@ pub fn analyze(config: &ResolvedConfig) -> Result<AnalysisResults, FallowError> 
 #[doc(hidden)]
 #[deprecated(
     since = "2.76.0",
-    note = "fallow_core is internal; use fallow_api::run_dead_code for public typed output. NOTE: export-usage collection is not exposed in the programmatic surface today. See docs/fallow-core-migration.md."
+    note = "fallow_core is internal; use fallow_engine::programmatic::run_dead_code for public typed output. NOTE: export-usage collection is not exposed in the programmatic surface today. See docs/fallow-core-migration.md."
 )]
 pub fn analyze_with_usages(config: &ResolvedConfig) -> Result<AnalysisResults, FallowError> {
     let output = analyze_full(config, false, true, false, false)?;
@@ -274,7 +274,7 @@ pub fn analyze_with_usages(config: &ResolvedConfig) -> Result<AnalysisResults, F
 #[doc(hidden)]
 #[deprecated(
     since = "2.76.0",
-    note = "fallow_core is internal; use fallow_api::run_dead_code for public typed output. NOTE: trace timings are not exposed in the programmatic surface today; use `fallow dead-code --performance` for CLI-side timings. See docs/fallow-core-migration.md."
+    note = "fallow_core is internal; use fallow_engine::programmatic::run_dead_code for public typed output. NOTE: trace timings are not exposed in the programmatic surface today; use `fallow dead-code --performance` for CLI-side timings. See docs/fallow-core-migration.md."
 )]
 pub fn analyze_with_trace(config: &ResolvedConfig) -> Result<AnalysisOutput, FallowError> {
     analyze_full(config, true, false, false, false)
@@ -292,7 +292,7 @@ pub fn analyze_with_trace(config: &ResolvedConfig) -> Result<AnalysisOutput, Fal
 #[doc(hidden)]
 #[deprecated(
     since = "2.76.0",
-    note = "fallow_core is internal; use fallow_api::run_dead_code for public typed output. NOTE: combined-mode module retention is not exposed in the programmatic surface today. See docs/fallow-core-migration.md."
+    note = "fallow_core is internal; use fallow_engine::programmatic::run_dead_code for public typed output. NOTE: combined-mode module retention is not exposed in the programmatic surface today. See docs/fallow-core-migration.md."
 )]
 pub fn analyze_retaining_modules(
     config: &ResolvedConfig,

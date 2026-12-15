@@ -16,6 +16,7 @@ mod scope_files;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
+use fallow_engine::programmatic::public_signature_coverage::EntryPointSignatures;
 use fallow_types::envelope::{
     TypeAwareAbstentionCounts, TypeAwareBlockingDiagnostic, TypeAwareInvalidationKind,
     TypeAwareMeta, TypeAwarePhaseTimings, TypeAwareProjectMeta, TypeAwareProjectSource,
@@ -493,9 +494,8 @@ pub struct SemanticDeadCodeOutcome {
     pub type_aware: TypeAwareOutcome,
     /// Advisory coupling result when the caller requested the combined batch.
     pub type_coupling: Option<TypeCouplingReport>,
-    /// Signature evidence of each requested entry point, in request order,
-    /// when the caller requested it and the result decoded.
-    pub public_signatures: Option<Vec<crate::public_signature_coverage::EntryPointSignatures>>,
+    /// Signature evidence in entry point order when the query succeeds.
+    pub public_signatures: Option<Vec<EntryPointSignatures>>,
     /// Whether the companion failed the batch with the signature query, so
     /// the run has no signature set for a reason that a later run can lack.
     pub public_signatures_fell_back: bool,

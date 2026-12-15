@@ -2,7 +2,7 @@
 /// A project with few files parses on the main thread, and a bounded parse on
 /// a thread with an unknown stack runs on a new thread each time.
 pub fn configure_global_pool(threads: usize) {
-    let _ = fallow_api::configure_global_analysis_pool(threads);
+    let _ = fallow_engine::programmatic::configure_global_analysis_pool(threads);
     // The size is the stack of the process main thread. Another thread that
     // calls this, for example a test thread, keeps an unknown stack.
     if std::thread::current().name() == Some("main")

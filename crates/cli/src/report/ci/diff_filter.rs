@@ -249,8 +249,8 @@ static SHARED_DIFF: OnceLock<Option<LoadedDiff>> = OnceLock::new();
 
 /// The opt-in shared diff (`--diff-file`, `--diff-stdin`, `$FALLOW_DIFF_FILE`)
 /// of this run, when one is active.
-pub(crate) fn shared_diff() -> Option<fallow_api::audit_run::SharedDiff<'static>> {
-    shared_diff_index().map(|index| fallow_api::audit_run::SharedDiff {
+pub(crate) fn shared_diff() -> Option<fallow_engine::audit::audit_run::SharedDiff<'static>> {
+    shared_diff_index().map(|index| fallow_engine::audit::audit_run::SharedDiff {
         index,
         label: shared_diff_source_label().unwrap_or("shared diff"),
     })

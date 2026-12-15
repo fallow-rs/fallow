@@ -254,8 +254,8 @@ incomparable scopes. A valid empty diff passes.
 
 - `crates/cli/src/audit.rs`: the CLI runners and the review brief of the
   changed-code audit. The audit itself (base snapshot, rename remap,
-  attribution, dependency scope, verdict) is `crates/api/src/audit_run/`,
-  which `fallow audit`, the MCP `audit` tool and `fallow_api::run_audit`
+  attribution, dependency scope, verdict) is `crates/engine/src/audit/audit_run/`,
+  which `fallow audit`, the MCP `audit` tool and `fallow_engine::programmatic::run_audit`
   share.
 - `crates/cli/src/base_worktree.rs`: temporary base snapshots and cleanup.
 - `crates/cli/src/check/`: dead-code filters, severities, workspaces, and
@@ -304,7 +304,7 @@ incomparable scopes. A valid empty diff passes.
   in `fallow_types::identity`) is the readable input of its `finding_id`:
   `<rule>:<path>:<name>...`, never a line or a suppression reason. The
   dead-code baseline (`crates/engine/src/baseline/mod.rs`) and the audit new-only
-  keys (`crates/api/src/audit_keys.rs`) use only this key, so the id, the
+  keys (`crates/engine/src/audit/audit_keys.rs`) use only this key, so the id, the
   baseline and the audit cannot drift. Do not build a dead-code key by hand.
   - A saved baseline carries `"identity": "dc1"`, stores the key once for
     each occurrence, and matches by count. A baseline without `identity` is a
@@ -375,7 +375,7 @@ incomparable scopes. A valid empty diff passes.
 - `dead-code --finding-id <id>` (repeatable or comma-separated) reports only
   the requested findings. `fallow_engine::dead_code::FindingIdFilter` owns the
   syntax check and the filter; `FindingIdTrace` owns the evidence. The CLI
-  (`execute_check`) and `fallow_api::run_dead_code_with_baseline` use the same
+  (`execute_check`) and `fallow_engine::programmatic::run_dead_code_with_baseline` use the same
   two types, so the answer is equal on every surface (drift invariant I11).
   The order is fixed:
   1. The trace records the requested ids on the full result set, before the
@@ -463,7 +463,7 @@ incomparable scopes. A valid empty diff passes.
   `rules.coverage-gaps` and health trends. The auto-detected map's content
   participates in the base-snapshot cache key exactly like `--coverage`.
 - New-only estimated CRAP: under `--gate new-only`, `audit_run::attribute`
-  calls `demote_estimated_crap_gates` (`crates/api/src/audit_complexity.rs`)
+  calls `demote_estimated_crap_gates` (`crates/engine/src/audit/audit_complexity.rs`)
   before the comparison. A complexity finding that exceeds only CRAP, with
   `coverage_source` `estimated` or `estimated_component_inherited`, gets
   `effective_severity: warn`. The finding stays in the report, and SARIF,
@@ -493,7 +493,7 @@ incomparable scopes. A valid empty diff passes.
   holds the path, and git reports a rename only for a whole file. A refactor
   that splits a file gives each moved function a new key.
   `classify_complexity_attribution_with_moves`
-  (`crates/api/src/audit_complexity.rs`) then gives a head finding without a
+  (`crates/engine/src/audit/audit_complexity.rs`) then gives a head finding without a
   base finding the base finding of the same function name from another
   changed or deleted file. The base health pass covers the whole project and
   the head pass covers the changed files, so `audit_run::compare` passes the
@@ -507,7 +507,7 @@ incomparable scopes. A valid empty diff passes.
   introduced. A placeholder name (`<arrow>`, `<anonymous>`)
   needs equal cyclomatic and cognitive values and an equal line count.
 - Moved unused code and moved clone groups under new-only:
-  `crates/api/src/audit_moved.rs` finds the base key that a moved finding
+  `crates/engine/src/audit/audit_moved.rs` finds the base key that a moved finding
   left behind, and `audit_run::compare` then makes the head finding
   inherited. A base key is a candidate when no head finding has it and its
   path is a changed or deleted file. Each base key covers one head finding,
@@ -532,14 +532,14 @@ incomparable scopes. A valid empty diff passes.
   then calls `filter_results_by_changed_files_keeping_unused_code` in
   `crates/engine/src/changed_files.rs`.
   `audit_run::attribute` calls `scope_unchanged_unused_code`
-  (`crates/api/src/audit_run/scope.rs`): such a finding outside the changed
+  (`crates/engine/src/audit/audit_run/scope.rs`): such a finding outside the changed
   files stays only when the base snapshot does not report its key. The base
   pass uses the head config, so a removed entry point is not visible there.
   When the change touches the config file of the head run,
   `base_own_config_unused_code` (`crates/cli/src/audit_dead_code.rs`) runs
   one more syntactic dead-code pass with the config of the base commit and
   stores its unused-code keys in `AuditKeySnapshot::own_config_unused_code`.
-  `own_config_unused_code_keys` (`crates/api/src/audit_run/own_config.rs`)
+  `own_config_unused_code_keys` (`crates/engine/src/audit/audit_run/own_config.rs`)
   also adds each unused file or unused export of the base pass with the head
   config that the base config ignores (`ignorePatterns`, `ignoreFindings`,
   `ignoreExports`, or an override that turns the rule off), and each unused
@@ -553,10 +553,10 @@ incomparable scopes. A valid empty diff passes.
   that the change turns on does not gate old findings. The programmatic
   backend gives the same verdict: its audit sections use the same change
   scope owner, and its base pass runs the same second pass with the base
-  config (`crates/api/src/runtime/audit_own_config.rs`).
+  config (`crates/engine/src/programmatic/runtime/audit_own_config.rs`).
 - Audit test-file complexity: under every gate, unless the test-file gate is
   on, `audit_run::attribute` calls
-  `exempt_test_file_gates` (`crates/api/src/audit_complexity.rs`) before the
+  `exempt_test_file_gates` (`crates/engine/src/audit/audit_complexity.rs`) before the
   comparison. It reuses `fallow_engine::test_paths::is_test_path` on the path
   below the project root, so specs, test directories, end-to-end suites, mocks
   and fixtures match. Each such finding gets `effective_severity: warn` and
@@ -571,7 +571,7 @@ incomparable scopes. A valid empty diff passes.
   `audit.gateTestFiles` is `true` and `--no-gate-test-files` is not set
   (`audit_gate_test_files` in `crates/cli/src/dispatch_audit_inputs.rs`).
 - New-only growth of an exceeded metric: `ComplexityClass::of_match`
-  (`crates/api/src/audit_complexity.rs`) makes a matched finding introduced
+  (`crates/engine/src/audit/audit_complexity.rs`) makes a matched finding introduced
   only in two cases. In the first case, the head finding exceeds a metric that
   the base finding did not exceed, and that metric grew. In the second case,
   a metric that the head finding exceeds grew, and the severity tier
@@ -592,7 +592,7 @@ incomparable scopes. A valid empty diff passes.
   `fallow health` and bare `fallow`: `--coverage` / `--coverage-root`, then
   `FALLOW_COVERAGE` / `FALLOW_COVERAGE_ROOT`, then `health.coverage` /
   `health.coverageRoot`, then auto-detection.
-  `fallow_api::coverage::resolve_coverage_inputs` is the single, pure owner of
+  `fallow_engine::programmatic::coverage::resolve_coverage_inputs` is the single, pure owner of
   that order (#2368); `resolve_coverage_inputs` in `crates/cli/src/dispatch.rs`
   reads the env vars at the CLI boundary, loads config lazily, and delegates,
   and the MCP `audit` / `check_health` typed route delegates the same way. The
@@ -608,7 +608,7 @@ incomparable scopes. A valid empty diff passes.
   `fallow_engine::repo_refs::auto_detect_audit_base_ref` is the single owner of
   the upstream / remote-default / local-branch order, and both
   `crates/cli/src/audit_base_ref.rs` and the typed `audit` and
-  `decision_surface` routes in `crates/api/src/runtime/` delegate to it. The
+  `decision_surface` routes in `crates/engine/src/programmatic/runtime/` delegate to it. The
   CLI previously kept a second copy with its own git probe, which is how the
   two routes drifted into disagreeing about the same repository (#2699). Do not
   reintroduce base-ref detection, or a git probe serving it, outside
@@ -757,7 +757,7 @@ incomparable scopes. A valid empty diff passes.
   a clone group with a new key, none of whose instances overlap an added
   line, is demoted to inherited. Without an opt-in shared diff, the
   merge-base worktree diff decides (`attribute_clone_regions` in
-  `crates/api/src/audit_run/outcome.rs`). The CLI and the programmatic
+  `crates/engine/src/audit/audit_run/outcome.rs`). The CLI and the programmatic
   runtime run the same function.
   When an opt-in shared diff (`--diff-file`, `--diff-stdin`, or
   `$FALLOW_DIFF_FILE`) is active, it has already filtered the head duplication
@@ -774,9 +774,9 @@ incomparable scopes. A valid empty diff passes.
   tab that git writes after a path with a space. `DiffIndex::from_unified_diff`
   and the change anchors of the walkthrough consume its events. One audit run
   reads its merge-base worktree diff at most one time (`RunChange::diff_index`
-  in `crates/api/src/audit_run/outcome.rs`).
+  in `crates/engine/src/audit/audit_run/outcome.rs`).
 - Clone regions (issues #4967, #4968): the audit grades clone regions, not
-  clone groups (`crates/api/src/audit_run/clone_regions.rs`). The detector
+  clone groups (`crates/engine/src/audit/audit_run/clone_regions.rs`). The detector
   keeps each maximal repeat, so one paste can give a long group with fewer
   copies and a short group with more copies. The groups whose instances
   overlap in a file are one region. Each member group gets one state:
@@ -817,7 +817,7 @@ incomparable scopes. A valid empty diff passes.
   gate.
 - Audit clone-group gate: the `introduced-clone-group` rule decides how a
   clone group takes part in the verdict (`duplication_verdict_flags` in
-  `crates/api/src/audit_run/outcome.rs`). Under `new-only`, only an
+  `crates/engine/src/audit/audit_run/outcome.rs`). Under `new-only`, only an
   introduced group counts, and the attribution counts each region one time; under `all`, every group in the changed files
   counts. `error` fails the verdict, `warn` (the default) gives `warn`, and
   `off` removes the group from the verdict but keeps it in the report. With
@@ -828,7 +828,7 @@ incomparable scopes. A valid empty diff passes.
   reads the same counted groups and also fails a run where the rule is
   `off`. The rule adds no suppression token; `code-duplication` suppresses a
   clone instance before attribution.
-- Audit diff-risk rules: `crates/api/src/diff_risk/` computes `weakened-tests`,
+- Audit diff-risk rules: `crates/engine/src/diff_risk/` computes `weakened-tests`,
   `added-suppression`, `test-only-branch`, `diverged-clone-sibling` and
   `added-dependency` inside `audit_run::run`, so the CLI, the MCP `audit` tool
   and `run_audit` share one result. The pass reads base text at the merge
@@ -856,7 +856,7 @@ incomparable scopes. A valid empty diff passes.
   Fallow config file gives the signal when the head config has a proof rule,
   or when its merge-base version loads a pack whose base text names one. A config change that switches `policy-violation` off gives a
   `threshold-lowered` signal. The same pass compares the gate settings and
-  seals of the config chain (`crates/api/src/diff_risk/policy_change.rs`):
+  seals of the config chain (`crates/engine/src/diff_risk/policy_change.rs`):
   `audit.failOnWeakening` as a set of armed kinds, `audit.gate`,
   `audit.failOnWarnings`, and the `sealed` flag of each source. The loader
   reads `sealed` per source and does not merge it, so the detector pairs
@@ -871,14 +871,14 @@ incomparable scopes. A valid empty diff passes.
   and the readable values are the same on both sides, the base value is the
   default, or the head value is the most strict value. An `npm:` source
   counts as changed when a changed install file can give it other content
-  (`crates/api/src/diff_risk/npm_source.rs`): a `package.json` or lockfile
+  (`crates/engine/src/diff_risk/npm_source.rs`): a `package.json` or lockfile
   entry of the package, or any change of a file that changes every install,
   such as `.npmrc`, `pnpm-workspace.yaml` or a patch. The detector reads a
   `--config` path without following a symlink at that path. An opaque base source that leaves the chain or changes gives an
   `unknown` seal record, because it can hold a seal. An armed
   `policy-relaxed` gate fails on an `unknown` record. The keys
   `boundaries`, `bannedDependencies` and `rulePacks` get no static
-  comparison (`crates/api/src/diff_risk/policy_witness.rs`). The detector
+  comparison (`crates/engine/src/diff_risk/policy_witness.rs`). The detector
   merges each key over the readable sources as the loader does, with each
   `bannedDependencies` list turned into an object first. It compares the
   parsed JSON of each changed rule pack file. A listed pack that is a
@@ -939,7 +939,7 @@ incomparable scopes. A valid empty diff passes.
   initializer. The coverage-gap note of an untested export uses the same
   mocked-only check. The `change` label of a row compares the export name
   with the export names of the file at the merge base of the diff
-  (`export_names_at_base` in `crates/api/src/audit_run/base_files.rs`, one
+  (`export_names_at_base` in `crates/engine/src/audit/audit_run/base_files.rs`, one
   `git cat-file --batch` reader). A renamed file is read at its old path.
   When git cannot read the base file, the label falls back to the diff
   lines, and that fallback labels a one-line edit `new`. `e2e_runner` in the
@@ -949,7 +949,7 @@ incomparable scopes. A valid empty diff passes.
   test-only or misplaced dependency, unused catalog entry) is in audit scope
   only when the changeset touches the manifest or catalog file that declares
   it. The rule applies to the head run and to the base snapshot
-  (`scope_dependency_findings` in `crates/api/src/audit_run/scope.rs`).
+  (`scope_dependency_findings` in `crates/engine/src/audit/audit_run/scope.rs`).
   `--changed-since` on the other commands keeps every dependency finding.
 - Audit unprovable classes: a run does not report a dead-code class that it
   cannot prove. Today this is `unused_catalog_entries` while a workspace
@@ -1374,7 +1374,7 @@ A `RunRequest` holds a `RunCommand` and one `AnalysisRequest` for each
 analysis:
 
 - `RunCommand::Combined`: no command key applies. The bare `fallow` run,
-  `fallow_api::run_combined`, the health score and the editor use it.
+  `fallow_engine::programmatic::run_combined`, the health score and the editor use it.
 - `RunCommand::Audit`: the `audit.deadCode`, `audit.health` and `audit.dupes`
   keys apply.
 - `Named`: the run names the analysis. The analysis runs.
@@ -1386,10 +1386,10 @@ The constructors map each surface to a request:
 - `RunRequest::from_lists`: the `--only` and `--skip` lists of the bare run and
   of `fallow audit`. A non-empty `only` names each listed analysis and
   excludes the others. Otherwise `skip` excludes each listed analysis.
-- `RunRequest::from_booleans`: the options of `fallow_api::run_combined`.
+- `RunRequest::from_booleans`: the options of `fallow_engine::programmatic::run_combined`.
   `false` excludes the analysis. `true` names the analysis only when it is the
   one option that is `true`. Otherwise the config decides.
-- `RunRequest::from_options`: the options of `fallow_api::run_audit`.
+- `RunRequest::from_options`: the options of `fallow_engine::programmatic::run_audit`.
   `Some(true)` names, `Some(false)` excludes and `None` gives `Default`.
 - `RunRequest::all_named`: the review brief, which runs every analysis.
 

@@ -4,7 +4,7 @@
     reason = "tests use unwrap and expect to keep fixture setup concise"
 )]
 
-//! The bare `fallow` command and `fallow_api::run_combined` compute health
+//! The bare `fallow` command and `fallow_engine::programmatic::run_combined` compute health
 //! from the same duplication data. Health must be identical on both paths.
 
 use std::fmt::Write as _;
@@ -89,24 +89,27 @@ fn health_section(mut envelope: serde_json::Value) -> serde_json::Value {
 }
 
 fn combined_health(root: &Path, score: bool) -> serde_json::Value {
-    let api = fallow_api::run_combined(&fallow_api::CombinedOptions {
-        analysis: fallow_engine::programmatic::AnalysisOptions {
-            root: Some(root.to_path_buf()),
-            no_cache: true,
-            ..fallow_engine::programmatic::AnalysisOptions::default()
-        },
-        health_options: fallow_api::ComplexityOptions {
-            complexity: true,
-            file_scores: true,
-            hotspots: true,
-            targets: true,
-            score,
-            ..fallow_api::ComplexityOptions::default()
-        },
-        ..fallow_api::CombinedOptions::default()
-    })
-    .expect("api combined run");
-    health_section(fallow_api::serialize_combined_programmatic_json(api).expect("serialize"))
+    let api =
+        fallow_engine::programmatic::run_combined(&fallow_engine::programmatic::CombinedOptions {
+            analysis: fallow_engine::programmatic::AnalysisOptions {
+                root: Some(root.to_path_buf()),
+                no_cache: true,
+                ..fallow_engine::programmatic::AnalysisOptions::default()
+            },
+            health_options: fallow_engine::programmatic::ComplexityOptions {
+                complexity: true,
+                file_scores: true,
+                hotspots: true,
+                targets: true,
+                score,
+                ..fallow_engine::programmatic::ComplexityOptions::default()
+            },
+            ..fallow_engine::programmatic::CombinedOptions::default()
+        })
+        .expect("api combined run");
+    health_section(
+        fallow_engine::programmatic::serialize_combined_programmatic_json(api).expect("serialize"),
+    )
 }
 
 #[test]

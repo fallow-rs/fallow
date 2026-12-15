@@ -1135,14 +1135,12 @@ dependencies = [
  "globset",
  "jsonschema",
  "ml-dsa",
- "rayon",
  "rustc-hash",
  "schemars",
  "serde",
  "serde_json",
  "sha2",
  "tempfile",
- "xxhash-rust",
 ]
 
 [[package]]
@@ -1150,7 +1148,6 @@ name = "fallow-benchmarks"
 version = "3.58.0"
 dependencies = [
  "codspeed-criterion-compat",
- "fallow-api",
  "fallow-cli",
  "fallow-config",
  "fallow-coverage-runner",

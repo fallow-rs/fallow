@@ -1,4 +1,4 @@
-//! `fallow_api::run_dead_code_with_baseline` reads a dead-code baseline with
+//! `fallow_engine::programmatic::run_dead_code_with_baseline` reads a dead-code baseline with
 //! the engine function behind `fallow dead-code --baseline`.
 
 #![expect(
@@ -9,10 +9,10 @@
 
 use std::path::Path;
 
-use fallow_api::{
+use fallow_engine::programmatic::AnalysisOptions;
+use fallow_engine::programmatic::{
     DeadCodeOptions, run_dead_code_with_baseline, serialize_dead_code_programmatic_json,
 };
-use fallow_engine::programmatic::AnalysisOptions;
 use serde_json::Value;
 
 use crate::common::write;

@@ -4,7 +4,7 @@ use super::*;
 
 #[test]
 fn audit_repo_ref_orchestration_routes_through_engine() {
-    let source_path = "crates/api/src/runtime/audit.rs";
+    let source_path = "crates/engine/src/programmatic/runtime/audit.rs";
     let source = read_source_without_line_comments(source_path).expect("read audit source");
     let production_source = source
         .split("\n#[cfg(test)]")
@@ -38,7 +38,7 @@ fn audit_repo_ref_orchestration_routes_through_engine() {
     let resolver_path = "crates/engine/src/programmatic/audit_base.rs";
     let resolver = read_source_without_line_comments(resolver_path).expect("read base resolver");
     assert!(
-        read_source_without_line_comments("crates/api/src/audit_run/mod.rs")
+        read_source_without_line_comments("crates/engine/src/audit/audit_run/mod.rs")
             .is_ok_and(|api| !api.contains("pub use fallow_engine::programmatic::audit_base::")),
         "the API must not re-export the shared audit resolver"
     );
@@ -48,9 +48,12 @@ fn audit_repo_ref_orchestration_routes_through_engine() {
         "{resolver_path} must resolve the auto-detected base through the engine"
     );
     assert!(
-        read_source_without_line_comments("crates/api/src/runtime/audit_base_ref.rs")
-            .is_ok_and(|typed| typed
-                .contains("fallow_engine::programmatic::audit_base::resolve_audit_base_decided")),
+        read_source_without_line_comments(
+            "crates/engine/src/programmatic/runtime/audit_base_ref.rs"
+        )
+        .is_ok_and(
+            |typed| typed.contains("crate::programmatic::audit_base::resolve_audit_base_decided")
+        ),
         "the typed audit must resolve the base through the shared audit resolver"
     );
     let cli_path = "crates/cli/src/audit_base_ref.rs";
@@ -74,11 +77,11 @@ fn audit_repo_ref_orchestration_routes_through_engine() {
         );
     }
 
-    let decision_surface_path = "crates/api/src/runtime/decision_surface.rs";
+    let decision_surface_path = "crates/engine/src/programmatic/runtime/decision_surface.rs";
     let decision_surface =
         read_source_without_line_comments(decision_surface_path).expect("read decision surface");
     assert!(
-        decision_surface.contains("fallow_engine::repo_refs::{self, TemporaryBaseWorktree}"),
+        decision_surface.contains("crate::repo_refs::{self, TemporaryBaseWorktree}"),
         "decision surface must use engine-owned base-worktree helpers"
     );
     assert!(

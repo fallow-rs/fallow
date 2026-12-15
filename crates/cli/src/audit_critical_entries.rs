@@ -58,7 +58,7 @@ pub(super) fn base_selectors(
         return Vec::new();
     }
     let renames = base_ref
-        .map(|base_ref| fallow_api::audit_run::renamed_files(head_root, base_ref))
+        .map(|base_ref| fallow_engine::audit::audit_run::renamed_files(head_root, base_ref))
         .unwrap_or_default();
     // Git names the renamed files under its canonical top-level directory.
     let root = dunce::canonicalize(head_root).unwrap_or_else(|_| head_root.to_path_buf());
@@ -108,7 +108,7 @@ pub struct CompareInput<'a> {
 pub(super) fn report(
     opts: &super::AuditOptions<'_>,
     check: Option<&CheckResult>,
-    base: Option<&fallow_api::audit_run::AuditKeySnapshot>,
+    base: Option<&fallow_engine::audit::audit_run::AuditKeySnapshot>,
     changed_files: &FxHashSet<PathBuf>,
 ) -> Option<CriticalEntriesReport> {
     let selectors = opts.critical_entries;

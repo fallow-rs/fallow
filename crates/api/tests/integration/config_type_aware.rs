@@ -13,13 +13,13 @@
 
 use std::path::{Path, PathBuf};
 
-use fallow_api::{
+use fallow_engine::programmatic::run::TYPE_AWARE_CONFIG_UNSUPPORTED;
+use fallow_engine::programmatic::{AnalysisOptions, TypeAwareOptions};
+use fallow_engine::programmatic::{
     AuditOptions, CombinedOptions, ComplexityOptions, DeadCodeOptions, TraceExportOptions,
     run_boundary_violations, run_circular_dependencies, run_combined, run_dead_code, run_health,
     run_trace_export,
 };
-use fallow_engine::programmatic::run::TYPE_AWARE_CONFIG_UNSUPPORTED;
-use fallow_engine::programmatic::{AnalysisOptions, TypeAwareOptions};
 use fallow_output::ProgrammaticError;
 
 use crate::common::{commit, git, rerun_with_type_aware_sidecar, run_audit, write};
@@ -179,6 +179,7 @@ fn explicit_off_runs_every_runner_syntactic() {
         r#"{"typeAware":{"enabled":true},"audit":{"typeAware":true}}"#,
     );
     let off = AnalysisOptions {
+        semantic_refinement: Some(fallow_api::refine_programmatic_dead_code),
         type_aware: TypeAwareOptions {
             enabled: Some(false),
             ..TypeAwareOptions::default()
@@ -247,6 +248,7 @@ fn sampler_members(config: &str, enabled: Option<bool>) -> Vec<String> {
     );
     let report = run_dead_code(&DeadCodeOptions {
         analysis: AnalysisOptions {
+            semantic_refinement: Some(fallow_api::refine_programmatic_dead_code),
             type_aware: TypeAwareOptions {
                 enabled,
                 ..TypeAwareOptions::default()
@@ -298,6 +300,7 @@ fn explicit_on_turns_on_private_type_leaks_as_the_cli_does() {
         let root = project(dir.path(), config);
         run_dead_code(&DeadCodeOptions {
             analysis: AnalysisOptions {
+                semantic_refinement: Some(fallow_api::refine_programmatic_dead_code),
                 type_aware: TypeAwareOptions {
                     enabled,
                     ..TypeAwareOptions::default()
@@ -329,6 +332,7 @@ fn trace_export_refuses_every_type_aware_request() {
     let trace = |root: &Path, enabled: Option<bool>| {
         run_trace_export(&TraceExportOptions {
             analysis: AnalysisOptions {
+                semantic_refinement: Some(fallow_api::refine_programmatic_dead_code),
                 type_aware: TypeAwareOptions {
                     enabled,
                     ..TypeAwareOptions::default()
@@ -363,6 +367,7 @@ fn trace_refuses_a_type_aware_request_before_the_config_loads() {
     let broken = project(dir.path(), r#"{ "rules": "#);
     let trace = run_trace_export(&TraceExportOptions {
         analysis: AnalysisOptions {
+            semantic_refinement: Some(fallow_api::refine_programmatic_dead_code),
             type_aware: TypeAwareOptions {
                 enabled: Some(true),
                 ..TypeAwareOptions::default()
@@ -418,7 +423,7 @@ fn type_aware_refusal_comes_before_a_config_validation_error() {
 /// refuses the call and falls back to the type-aware CLI.
 #[test]
 fn layers_turn_on_type_aware_predicts_the_refusal_of_every_dead_code_family() {
-    use fallow_api::layers_turn_on_type_aware;
+    use fallow_engine::programmatic::layers_turn_on_type_aware;
     use fallow_engine::programmatic::run::{EnvSnapshot, HostInputs, Surface};
 
     let dir = tempfile::tempdir().expect("temp dir");
@@ -436,6 +441,7 @@ fn layers_turn_on_type_aware_predicts_the_refusal_of_every_dead_code_family() {
                     .collect();
                 let options = DeadCodeOptions {
                     analysis: AnalysisOptions {
+                        semantic_refinement: Some(fallow_api::refine_programmatic_dead_code),
                         type_aware: TypeAwareOptions {
                             enabled,
                             ..TypeAwareOptions::default()

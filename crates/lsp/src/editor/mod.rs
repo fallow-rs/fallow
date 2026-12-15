@@ -294,13 +294,13 @@ pub(crate) fn filter_inline_complexity_by_change_scope(
 }
 
 /// The parse work of an editor session. See
-/// [`fallow_engine::session::SessionParseCounts`].
-pub type EditorSessionParseCounts = fallow_engine::session::SessionParseCounts;
+/// [`fallow_engine::programmatic::SessionParseCounts`].
+pub type EditorSessionParseCounts = fallow_engine::programmatic::SessionParseCounts;
 
 /// An analysis session that the language server can reuse.
 #[derive(Debug)]
 pub struct EditorAnalysisSession {
-    inner: fallow_engine::session::AnalysisSession,
+    inner: fallow_engine::programmatic::AnalysisSession,
     /// Whether a project analysis of the session runs duplication.
     runs_duplication: bool,
 }
@@ -381,7 +381,7 @@ impl EditorAnalysisSession {
     /// Returns an engine error when project config loading fails.
     #[cfg(any(test, feature = "testing"))]
     pub fn load(root: &Path, config_path: Option<&Path>) -> fallow_engine::EngineResult<Self> {
-        fallow_engine::session::AnalysisSession::load(root, config_path).map(Self::from_engine)
+        fallow_engine::programmatic::AnalysisSession::load(root, config_path).map(Self::from_engine)
     }
 
     /// Load config with an explicit inheritance trust policy and the editor
@@ -412,7 +412,7 @@ impl EditorAnalysisSession {
         )?;
         configure(&mut project.config);
         Ok(Self::from_engine(
-            fallow_engine::session::AnalysisSession::from_config(
+            fallow_engine::programmatic::AnalysisSession::from_config(
                 project.without_workspace_metadata(),
             ),
         ))
@@ -422,7 +422,9 @@ impl EditorAnalysisSession {
     #[cfg(test)]
     #[must_use]
     pub(crate) fn load_default(root: &Path) -> Self {
-        Self::from_engine(fallow_engine::session::AnalysisSession::load_default(root))
+        Self::from_engine(fallow_engine::programmatic::AnalysisSession::load_default(
+            root,
+        ))
     }
 
     /// Replace the cancellation token of a session that serves several runs.
@@ -436,7 +438,7 @@ impl EditorAnalysisSession {
     /// Walk the project again before a run of a long-lived session. The
     /// parsed modules stay when the file set did not change. Returns whether
     /// the file set changed. See
-    /// [`fallow_engine::session::AnalysisSession::refresh_discovery`].
+    /// [`fallow_engine::programmatic::AnalysisSession::refresh_discovery`].
     pub(crate) fn refresh_discovery(&mut self) -> bool {
         self.inner.refresh_discovery()
     }
@@ -464,8 +466,7 @@ impl EditorAnalysisSession {
         &self,
         retain_complexity_artifacts: bool,
     ) -> fallow_engine::EngineResult<()> {
-        self.inner
-            .prewarm_parsed_modules(retain_complexity_artifacts)
+        fallow_engine::programmatic::prewarm_session(&self.inner, retain_complexity_artifacts)
     }
 
     /// The parse work of this session since it was created.
@@ -541,10 +542,7 @@ impl EditorAnalysisSession {
         duplicates_config: &fallow_config::DuplicatesConfig,
         retain_complexity_artifacts: bool,
     ) -> fallow_engine::EngineResult<EditorProjectAnalysisOutput> {
-        self.inner
-            .analyze_project_with(duplicates_config, retain_complexity_artifacts)
-            .map(EditorProjectAnalysisOutput::from_engine)
-            .map(|output| self.with_resolved_rule_severities(output))
+        self.run_project(Some(duplicates_config), retain_complexity_artifacts, None)
     }
 
     /// Run dead-code and duplication analysis, optionally focusing duplication
@@ -563,26 +561,30 @@ impl EditorAnalysisSession {
         retain_complexity_artifacts: bool,
         changed_files: Option<&FxHashSet<PathBuf>>,
     ) -> fallow_engine::EngineResult<EditorProjectAnalysisOutput> {
-        let artifacts = if self.runs_duplication {
-            self.inner.analyze_project_with_artifacts(
-                duplicates_config,
-                fallow_engine::project_analysis::ProjectAnalysisArtifactOptions {
+        self.run_project(
+            self.runs_duplication.then_some(duplicates_config),
+            retain_complexity_artifacts,
+            changed_files,
+        )
+    }
+
+    fn run_project(
+        &self,
+        duplication: Option<&fallow_config::DuplicatesConfig>,
+        retain_complexity_artifacts: bool,
+        changed_files: Option<&FxHashSet<PathBuf>>,
+    ) -> fallow_engine::EngineResult<EditorProjectAnalysisOutput> {
+        let artifacts = fallow_engine::programmatic::run_combined(
+            fallow_engine::programmatic::SessionProject {
+                session: &self.inner,
+                duplication,
+                artifacts: fallow_engine::programmatic::ProjectAnalysisArtifactOptions {
                     retain_complexity_artifacts,
                     changed_files: changed_files.cloned(),
-                    ..fallow_engine::project_analysis::ProjectAnalysisArtifactOptions::default()
+                    ..Default::default()
                 },
-            )?
-        } else {
-            fallow_engine::project_analysis::ProjectAnalysisArtifacts {
-                dead_code: self
-                    .inner
-                    .analyze_dead_code_with_artifacts(retain_complexity_artifacts, false)?,
-                duplication: fallow_types::duplicates::DuplicationReport::default(),
-                ignored_clone_groups: Vec::new(),
-                changed_files: changed_files.cloned(),
-                source_fingerprints: None,
-            }
-        };
+            },
+        )?;
         Ok(
             self.with_resolved_rule_severities(EditorProjectAnalysisOutput::from_engine(
                 artifacts.into_output(),
@@ -644,7 +646,7 @@ impl EditorAnalysisSession {
     /// names the duplication analysis, so `duplicates.enabled: false` leaves
     /// the editor without clone groups, as it leaves the bare `fallow` run.
     #[cfg(any(test, feature = "testing"))]
-    fn from_engine(inner: fallow_engine::session::AnalysisSession) -> Self {
+    fn from_engine(inner: fallow_engine::programmatic::AnalysisSession) -> Self {
         Self {
             runs_duplication: inner.config().duplicates.runs_by_default(),
             inner,
@@ -662,7 +664,7 @@ pub struct EditorProjectAnalysisOutput {
 }
 
 impl EditorProjectAnalysisOutput {
-    fn from_engine(output: fallow_engine::project_analysis::ProjectAnalysisOutput) -> Self {
+    fn from_engine(output: fallow_engine::programmatic::ProjectAnalysisOutput) -> Self {
         Self {
             dead_code: EditorDeadCodeAnalysisOutput::from_engine(output.dead_code),
             duplication: output.duplication,

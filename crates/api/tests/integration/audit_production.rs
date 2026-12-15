@@ -1,4 +1,4 @@
-//! `fallow_api::run_audit` takes its production mode from
+//! `fallow_engine::programmatic::run_audit` takes its production mode from
 //! `AuditOptions::production` and `AnalysisOptions::production_override`.
 //! It does not read the legacy `AnalysisOptions::production` bool.
 
@@ -9,8 +9,8 @@
 
 use std::path::{Path, PathBuf};
 
-use fallow_api::{AuditOptions, serialize_audit_programmatic_json};
 use fallow_engine::programmatic::AnalysisOptions;
+use fallow_engine::programmatic::{AuditOptions, serialize_audit_programmatic_json};
 
 use crate::common::{commit, git, run_audit, write};
 

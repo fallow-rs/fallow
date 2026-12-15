@@ -4,7 +4,7 @@ use fallow_config::OutputFormat;
 
 use crate::exit_codes::{exit_gate_failed, exit_invalid_input};
 use crate::report::format_display_path;
-use fallow_api::BoundaryData;
+use fallow_engine::programmatic::BoundaryData;
 use fallow_output::host::format_entry_weight_bytes as format_bytes;
 use fallow_output::{ListJsonEnvelope, ListJsonOutputInput};
 use fallow_output::{WorkspaceInfo, display_text};
@@ -313,7 +313,7 @@ fn collect_list_data(
     };
 
     let boundary_data = if opts.boundaries {
-        Some(fallow_api::compute_boundary_data(
+        Some(fallow_engine::programmatic::compute_boundary_data(
             config,
             session.as_ref().map(|session| session.files()),
         ))
@@ -350,7 +350,7 @@ fn collect_entry_weight(
     opts: &ListOptions<'_>,
     config: &fallow_config::ResolvedConfig,
     run: fallow_engine::resolved_run::Runnable<'_>,
-    session: &fallow_engine::session::AnalysisSession,
+    session: &fallow_engine::programmatic::AnalysisSession,
     entry_points: &[fallow_engine::discover::EntryPoint],
 ) -> Result<fallow_output::EntryWeightListing, ExitCode> {
     let (mut listing, graph) =
@@ -488,7 +488,7 @@ const fn needs_file_discovery(
 fn collect_inventory(
     opts: &ListOptions<'_>,
     show_all: bool,
-    session: Option<&fallow_engine::session::AnalysisSession>,
+    session: Option<&fallow_engine::programmatic::AnalysisSession>,
 ) -> Result<Option<fallow_engine::list_inventory::ListingInventory>, ExitCode> {
     if !(opts.plugins || opts.entry_points || opts.entry_weight || show_all) {
         return Ok(None);
@@ -683,7 +683,9 @@ fn build_list_json_output_input(
         plugins,
         files,
         entry_points,
-        boundaries: input.boundary_data.map(fallow_api::boundary_data_to_output),
+        boundaries: input
+            .boundary_data
+            .map(fallow_engine::programmatic::boundary_data_to_output),
         entry_weight: input.entry_weight.cloned(),
         affected_tests: input
             .affected_tests
@@ -1002,7 +1004,7 @@ struct WorkspaceData {
 
 #[cfg(test)]
 fn boundary_data_to_json(bd: &BoundaryData) -> serde_json::Value {
-    match serde_json::to_value(fallow_api::boundary_data_to_output(bd)) {
+    match serde_json::to_value(fallow_engine::programmatic::boundary_data_to_output(bd)) {
         Ok(value) => value,
         Err(error) => panic!("boundary list output should serialize: {error}"),
     }
@@ -1037,7 +1039,7 @@ fn print_boundary_header(bd: &BoundaryData) {
 }
 
 /// Print the per-zone name / file-count / patterns section.
-fn print_boundary_zones(zones: &[fallow_api::ZoneInfo]) {
+fn print_boundary_zones(zones: &[fallow_engine::programmatic::ZoneInfo]) {
     if zones.is_empty() {
         return;
     }
@@ -1065,7 +1067,7 @@ fn print_boundary_zones(zones: &[fallow_api::ZoneInfo]) {
 }
 
 /// Print the per-rule from-zone / allowed-zones section.
-fn print_boundary_rules(rules: &[fallow_api::RuleInfo]) {
+fn print_boundary_rules(rules: &[fallow_engine::programmatic::RuleInfo]) {
     if rules.is_empty() {
         return;
     }
@@ -1080,12 +1082,13 @@ fn print_boundary_rules(rules: &[fallow_api::RuleInfo]) {
 }
 
 /// Print the status-ordered logical-groups section.
-fn print_boundary_logical_groups(logical_groups: &[fallow_api::LogicalGroupInfo]) {
+fn print_boundary_logical_groups(logical_groups: &[fallow_engine::programmatic::LogicalGroupInfo]) {
     if logical_groups.is_empty() {
         return;
     }
     eprintln!("\nLogical groups:");
-    let mut ordered: Vec<&fallow_api::LogicalGroupInfo> = logical_groups.iter().collect();
+    let mut ordered: Vec<&fallow_engine::programmatic::LogicalGroupInfo> =
+        logical_groups.iter().collect();
     ordered.sort_by_key(|g| match g.status {
         fallow_config::LogicalGroupStatus::InvalidPath => 0,
         fallow_config::LogicalGroupStatus::Empty => 1,
@@ -1097,7 +1100,7 @@ fn print_boundary_logical_groups(logical_groups: &[fallow_api::LogicalGroupInfo]
 }
 
 /// Print one logical-group row plus its optional children line.
-fn print_logical_group_row(g: &fallow_api::LogicalGroupInfo) {
+fn print_logical_group_row(g: &fallow_engine::programmatic::LogicalGroupInfo) {
     let status_suffix = match g.status {
         fallow_config::LogicalGroupStatus::Ok => String::new(),
         fallow_config::LogicalGroupStatus::Empty => " (empty)".to_owned(),
@@ -1139,7 +1142,7 @@ fn pluralize(noun: &str, count: usize) -> String {
 
 #[cfg(test)]
 mod tests {
-    use fallow_api::{LogicalGroupInfo, ZoneInfo};
+    use fallow_engine::programmatic::{LogicalGroupInfo, ZoneInfo};
 
     use super::*;
 

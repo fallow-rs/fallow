@@ -3,12 +3,12 @@ use std::sync::atomic::AtomicBool;
 
 use crate::params::DecisionSurfaceParams;
 
-use fallow_api::{
+use fallow_engine::programmatic::AnalysisOptions;
+use fallow_engine::programmatic::run::EnvSnapshot;
+use fallow_engine::programmatic::{
     DecisionSurfaceOptions, run_decision_surface as run_decision_surface_api,
     serialize_decision_surface_programmatic_json,
 };
-use fallow_engine::programmatic::AnalysisOptions;
-use fallow_engine::programmatic::run::EnvSnapshot;
 use rmcp::ErrorData as McpError;
 use rmcp::model::{CallToolResult, ContentBlock};
 

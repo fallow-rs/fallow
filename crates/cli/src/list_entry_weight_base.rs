@@ -7,6 +7,7 @@
 //! the review brief (`audit_critical_entries.rs`). Each runtime entry of
 //! either revision is one row.
 
+use fallow_engine::programmatic::{DeadCodeRetention, SessionDeadCode, run_dead_code};
 use std::path::Path;
 
 use fallow_config::PlannedAnalysis;
@@ -47,7 +48,7 @@ pub fn compare_with_base(
     // The base revision is the merge base of the ref and HEAD, as in `fallow
     // audit`. The rename and changed-file diffs start from the same commit,
     // so a commit on the base branch after the fork is not part of the change.
-    let base_commit = crate::base_worktree::git_short_merge_base(root, input.base_ref)
+    let base_commit = fallow_engine::repo_refs::short_merge_base(root, input.base_ref)
         .unwrap_or_else(|| input.base_ref.to_string());
     let renames = rename_map(root, &base_commit);
     let worktree =
@@ -164,11 +165,13 @@ fn base_side(
         quiet: true,
         ..Default::default()
     });
-    let graph = session
-        .analyze_dead_code_with_shared_artifacts(false, true)
-        .map_err(analysis_error)?
-        .graph
-        .ok_or_else(|| "--base: the base analysis kept no module graph".to_string())?;
+    let graph = run_dead_code(SessionDeadCode {
+        session: &session,
+        retention: DeadCodeRetention::Trace,
+    })
+    .map_err(analysis_error)?
+    .graph
+    .ok_or_else(|| "--base: the base analysis kept no module graph".to_string())?;
     let entries = runtime_entry_paths(&graph, base_root);
     // A base entry is named by its head path, so a renamed entry is one row.
     let mut head_named: Vec<String> = entries
@@ -192,7 +195,7 @@ fn base_side(
 fn rename_map(root: &Path, base_ref: &str) -> FxHashMap<String, String> {
     // Git names the renamed files under its canonical top-level directory.
     let canonical = dunce::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
-    fallow_api::audit_run::renamed_files(root, base_ref)
+    fallow_engine::audit::audit_run::renamed_files(root, base_ref)
         .iter()
         .filter_map(|rename| {
             let from = relative_key_path(&rename.from, &canonical);

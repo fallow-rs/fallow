@@ -10,11 +10,11 @@
 
 use std::path::{Path, PathBuf};
 
-use fallow_api::{
-    CombinedOptions, DeadCodeOptions, load_health_config, run_combined, run_dead_code,
-};
 use fallow_config::FallowConfig;
 use fallow_engine::programmatic::{AnalysisOptions, TypeAwareOptions};
+use fallow_engine::programmatic::{
+    CombinedOptions, DeadCodeOptions, load_health_config, run_combined, run_dead_code,
+};
 use fallow_output::ProgrammaticError;
 
 use crate::common::{rerun_without_env, write};
@@ -174,6 +174,7 @@ fn dead_code_reports_the_loader_text_when_the_analysis_loads_first() {
         let expected = format!("failed to load config: {}", detail(&root, explicit));
         let err = run_dead_code(&DeadCodeOptions {
             analysis: AnalysisOptions {
+                semantic_refinement: Some(fallow_api::refine_programmatic_dead_code),
                 type_aware: TypeAwareOptions {
                     enabled: Some(false),
                     ..TypeAwareOptions::default()

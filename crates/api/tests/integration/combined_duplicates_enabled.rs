@@ -1,4 +1,4 @@
-//! `fallow_api::run_combined` reads `duplicates.enabled` as the bare `fallow`
+//! `fallow_engine::programmatic::run_combined` reads `duplicates.enabled` as the bare `fallow`
 //! command does. With the key off, the duplication domain does not run and
 //! the health score has no duplication measure. A run that selects only the
 //! duplication domain names it, so it still runs.
@@ -12,10 +12,10 @@
 use std::fmt::Write as _;
 use std::path::Path;
 
-use fallow_api::{
+use fallow_engine::programmatic::AnalysisOptions;
+use fallow_engine::programmatic::{
     CombinedOptions, ComplexityOptions, run_combined, serialize_combined_programmatic_json,
 };
-use fallow_engine::programmatic::AnalysisOptions;
 use serde_json::Value;
 
 use crate::common::write;

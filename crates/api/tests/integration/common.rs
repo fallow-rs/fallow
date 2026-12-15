@@ -15,12 +15,12 @@ pub use fallow_engine::git_fixture::fixture_git as git;
 
 /// Run nested head and base joins on this fixture's own analysis workers.
 pub fn run_audit(
-    options: &fallow_api::AuditOptions,
+    options: &fallow_engine::programmatic::AuditOptions,
 ) -> Result<
     fallow_output::runtime_output::AuditProgrammaticOutput<EngineCloneMetadata>,
     fallow_output::ProgrammaticError,
 > {
-    fallow_engine::thread_pool::in_audit_pool(|| fallow_api::run_audit(options))
+    fallow_engine::thread_pool::in_audit_pool(|| fallow_engine::programmatic::run_audit(options))
 }
 
 /// Write `content` to `path` below `root`, and create the parent directories.
