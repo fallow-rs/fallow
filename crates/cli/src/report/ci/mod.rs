@@ -32,25 +32,7 @@ pub(crate) fn saved_type_aware_metadata(
     Ok(metadata)
 }
 
-#[must_use]
-pub(crate) fn required_type_aware_incomplete(
-    meta: Option<&fallow_types::envelope::TypeAwareMeta>,
-) -> bool {
-    let Some(meta) = meta else {
-        return false;
-    };
-    if meta.required_completeness
-        != Some(fallow_types::semantic::SemanticCompletenessRequirement::Complete)
-    {
-        return false;
-    }
-    meta.identity.as_ref().is_none_or(|identity| {
-        identity.completeness != fallow_types::semantic::SemanticCompleteness::Complete
-    }) || meta
-        .queries
-        .iter()
-        .any(|query| query.status != fallow_types::semantic::SemanticCompleteness::Complete)
-}
+pub(crate) use fallow_engine::programmatic::gates::required_type_aware_incomplete;
 
 #[cfg(test)]
 mod tests {

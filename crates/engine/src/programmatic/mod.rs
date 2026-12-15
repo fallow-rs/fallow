@@ -41,6 +41,11 @@ pub use list_runtime::{
     boundary_data_to_output, compute_boundary_data, run_list_boundaries, run_project_info,
     serialize_list_boundaries_programmatic_json, serialize_project_info_programmatic_json,
 };
+pub use runtime::gates::{
+    self, AnalysisKind, AnalysisSelection, ArchitectureSelection, BaselinePaths, GateOptions,
+    RegressionOptions, SkippedFiles,
+    health::{HealthReportOptions, HealthRequest},
+};
 pub use runtime::{AuditComparisonRun, AuditRequest, PreparedAudit};
 pub use runtime::{CONFIG_BASELINE_MISSING, layers_turn_on_type_aware};
 pub use runtime::{
@@ -115,6 +120,9 @@ pub fn prewarm_session(
     reason = "The protocol defines separate fields for these values"
 )]
 pub struct AnalysisOptions {
+    /// Per-call gate settings for report generation.
+    #[serde(skip_serializing_if = "gates::GateOptions::is_empty")]
+    pub gates: gates::GateOptions,
     /// Project root to analyze. `None` resolves to the current working
     /// directory.
     pub root: Option<PathBuf>,
@@ -232,9 +240,8 @@ pub struct TypeAwareOptions {
     /// `Some(true)` turns on TypeScript semantic refinement for this call, as
     /// `--type-aware` does. `Some(false)` keeps the call syntactic, as
     /// `--no-type-aware` does, also when `FALLOW_TYPE_AWARE` or the config
-    /// turns it on. `None` follows `FALLOW_TYPE_AWARE` and the config. The
-    /// typed runners cannot run type-aware analysis from those layers, so they
-    /// return `TYPE_AWARE_CONFIG_UNSUPPORTED` when a layer turns it on.
+    /// turns it on. `None` follows `FALLOW_TYPE_AWARE` and the config. Hosts must
+    /// supply a semantic companion when one of those layers turns it on.
     pub enabled: Option<bool>,
     /// Explicit TypeScript project paths handed to the semantic sidecar.
     /// Empty defers to project discovery.

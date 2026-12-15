@@ -1,0 +1,112 @@
+//! Per-call gate settings. The defaults leave all optional gates off.
+use super::Tolerance;
+
+/// Which dead-code findings a bare `fallow` run reports.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ArchitectureSelection {
+    /// Every dead-code finding (the default).
+    #[default]
+    All,
+    /// Only the architecture findings (`--only-analyses architecture`).
+    Only,
+    /// Every finding except the architecture findings (`--skip-analyses architecture`).
+    Exclude,
+}
+
+impl ArchitectureSelection {
+    /// Remove the findings the selection leaves out of the report.
+    pub fn apply(self, results: &mut fallow_types::results::AnalysisResults) {
+        match self {
+            Self::All => {}
+            Self::Only => {
+                let selected =
+                    crate::programmatic::ArchitectureOptions::default().dead_code_filters();
+                fallow_types::finding_filter_set::Selection::Only(selected).apply(results);
+            }
+            Self::Exclude => results.exclude_architecture(),
+        }
+    }
+}
+
+/// Explicit files take precedence over the matching configuration entries.
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct BaselinePaths {
+    /// Baseline for dead code and architecture.
+    pub dead_code: Option<std::path::PathBuf>,
+    /// Baseline for duplicate code.
+    pub duplication: Option<std::path::PathBuf>,
+    /// Baseline for complexity findings.
+    pub health: Option<std::path::PathBuf>,
+}
+
+/// A requested comparison against a saved dead-code count.
+#[derive(Clone, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct RegressionOptions {
+    /// File with saved finding counts.
+    pub regression_baseline: std::path::PathBuf,
+    /// Allowed increase in the finding count.
+    pub tolerance: Tolerance,
+}
+
+/// How much detail the caller needs about default ignores.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SkippedFiles {
+    /// Omit the breakdown.
+    #[default]
+    Omit,
+    /// Retain the counts for each pattern.
+    Explain,
+}
+
+/// Inputs shared by standalone reports and the sections of a combined run.
+#[derive(Clone, Debug, Default, PartialEq, serde::Deserialize, serde::Serialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct GateOptions {
+    /// Run only the named analyses. The list takes precedence over section defaults.
+    pub only_analyses: Vec<super::AnalysisKind>,
+    /// Skip the named analyses and keep the config defaults for the rest.
+    pub skip_analyses: Vec<super::AnalysisKind>,
+    /// Select the architecture findings of a combined run or audit.
+    pub architecture: ArchitectureSelection,
+    /// Explicit files for each analysis.
+    pub baselines: BaselinePaths,
+    /// Compare against these saved counts when present.
+    pub fail_on_regression: Option<RegressionOptions>,
+    /// Enforce the stale baseline verdict.
+    pub fail_on_stale_baseline: bool,
+    /// Treat warnings and clone groups as blocking findings.
+    pub fail_on_findings: bool,
+    /// Keep the verdicts and disable gate enforcement.
+    pub report_only: bool,
+    /// Group findings by this ownership dimension.
+    #[serde(deserialize_with = "deserialize_group_by")]
+    pub group_by: Option<fallow_output::GroupByMode>,
+    /// Retain default ignore counts before report filters run.
+    pub explain_skipped: SkippedFiles,
+}
+
+impl GateOptions {
+    pub(crate) fn is_empty(&self) -> bool {
+        self == &Self::default()
+    }
+}
+
+fn deserialize_group_by<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<fallow_output::GroupByMode>, D::Error> {
+    use serde::Deserialize;
+    Option::<String>::deserialize(deserializer)?
+        .map(|value| {
+            crate::programmatic::runtime_json::group_by_mode_from_label(&value).ok_or_else(|| {
+                serde::de::Error::unknown_variant(
+                    &value,
+                    &["owner", "directory", "package", "section"],
+                )
+            })
+        })
+        .transpose()
+}

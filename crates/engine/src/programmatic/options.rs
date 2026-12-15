@@ -548,6 +548,16 @@ pub struct ComplexityCoverageInputs<'a> {
 fallow_types::flag_set! {
     /// Input for deriving effective programmatic complexity sections.
     pub struct ComplexitySectionOptions {
+        /// Select the semantic coupling section.
+        TYPE_COUPLING,
+        /// Include shallow directories.
+        SHALLOW_DIRECTORIES,
+        /// Compute the score for a minimum score gate.
+        SCORE_GATE,
+        /// Collect the inputs for a health snapshot.
+        SNAPSHOT_REQUESTED,
+        /// Compute the trend against a snapshot.
+        TREND,
         /// The complexity findings section was requested.
         COMPLEXITY,
         /// The per-file score section was requested.
@@ -570,6 +580,8 @@ fallow_types::flag_set! {
 fallow_types::flag_set! {
     /// Derived section selection for programmatic health / complexity runs.
     pub struct DerivedComplexityOptions {
+        /// Include shallow directories.
+        SHALLOW_DIRECTORIES,
         /// At least one section was explicitly requested.
         ANY_SECTION,
         /// Emit the complexity findings section.
@@ -643,6 +655,10 @@ pub fn derive_complexity_sections(options: &ComplexitySectionOptions) -> Derived
         || options.contains(ComplexitySectionOptions::OWNERSHIP);
     let sections = derive_health_sections(&HealthSectionOptions {
         flags: fallow_types::flag_set!(HealthSectionFlags {
+            SHALLOW_DIRECTORIES: options.contains(ComplexitySectionOptions::SHALLOW_DIRECTORIES),
+            SCORE_GATE: options.contains(ComplexitySectionOptions::SCORE_GATE),
+            SNAPSHOT_REQUESTED: options.contains(ComplexitySectionOptions::SNAPSHOT_REQUESTED),
+            TREND: options.contains(ComplexitySectionOptions::TREND),
             COMPLEXITY: options.contains(ComplexitySectionOptions::COMPLEXITY),
             FILE_SCORES: options.contains(ComplexitySectionOptions::FILE_SCORES),
             COVERAGE_GAPS: options.contains(ComplexitySectionOptions::COVERAGE_GAPS),
@@ -654,7 +670,13 @@ pub fn derive_complexity_sections(options: &ComplexitySectionOptions) -> Derived
         output: fallow_types::output_format::OutputFormat::Human,
     });
 
+    let sections = super::gates::health::with_type_coupling(
+        sections,
+        options.contains(ComplexitySectionOptions::TYPE_COUPLING),
+    );
     fallow_types::flag_set!(DerivedComplexityOptions {
+        SHALLOW_DIRECTORIES: sections
+            .contains(crate::health::DerivedHealthSections::SHALLOW_DIRECTORIES),
         ANY_SECTION: sections.contains(crate::health::DerivedHealthSections::ANY_SECTION),
         COMPLEXITY: sections.contains(crate::health::DerivedHealthSections::COMPLEXITY),
         FILE_SCORES: sections.contains(crate::health::DerivedHealthSections::FILE_SCORES),
@@ -754,7 +776,7 @@ pub fn validate_complexity_options(options: &ComplexityOptions) -> Result<(), Pr
     Ok(())
 }
 
-fn complexity_section_options(options: &ComplexityOptions) -> ComplexitySectionOptions {
+pub(super) fn complexity_section_options(options: &ComplexityOptions) -> ComplexitySectionOptions {
     let ownership =
         options.flags.contains(ComplexityFlags::OWNERSHIP) || options.ownership_emails.is_some();
     let requested_targets =

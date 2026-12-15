@@ -160,6 +160,12 @@ impl DuplicationRequest for CrossReferenceDuplication<'_> {
 fn run_typed_duplication(
     options: &DuplicationOptions,
 ) -> ProgrammaticResult<DuplicationProgrammaticOutput<EngineCloneMetadata>> {
+    if options.top.is_some() && options.analysis.gates.group_by.is_some() {
+        return Err(fallow_output::ProgrammaticError::new(
+            "--top and --group-by cannot be combined on duplication",
+            2,
+        ));
+    }
     let resolved = resolve_programmatic_analysis_context(&options.analysis)?;
     resolved.install(|| {
         resolved.ensure_not_cancelled("config load and file discovery")?;
@@ -253,6 +259,7 @@ pub(super) fn run_duplication_with_session(
         DuplicationRunReport {
             report: analysis.report,
             ignored_clone_groups: analysis.ignored_clone_groups,
+            default_ignore_skips: analysis.default_ignore_skips,
             focused_on_changed_files: global_files.is_some(),
         },
         &change_scope,
@@ -266,6 +273,8 @@ pub(super) struct DuplicationRunReport {
     pub report: crate::duplication::DuplicationReport,
     /// The clone groups that `duplication.ignoredClones` hid.
     pub ignored_clone_groups: Vec<crate::duplication::IgnoredCloneGroup>,
+    /// Files that matched each default ignore pattern.
+    pub default_ignore_skips: crate::duplication::DefaultIgnoreSkips,
     /// True when a changed-file set selected the focused detection.
     pub focused_on_changed_files: bool,
 }
@@ -278,11 +287,7 @@ pub(super) fn run_duplication_report_with_session(
     change_scope: &ChangeScope,
     start: Instant,
 ) -> ProgrammaticResult<DuplicationProgrammaticOutput<EngineCloneMetadata>> {
-    let DuplicationRunReport {
-        mut report,
-        ignored_clone_groups,
-        focused_on_changed_files,
-    } = run_report;
+    let mut report = run_report.report;
     // The baseline compares with the whole detector result, before the scope
     // and `top` narrow the report, as in `fallow duplication`.
     let duplication_config = build_duplication_config(options, &session.config().duplication);
@@ -290,7 +295,7 @@ pub(super) fn run_duplication_report_with_session(
         &mut report,
         resolved,
         session,
-        focused_on_changed_files,
+        run_report.focused_on_changed_files,
         &duplication_config,
     )?;
     let workspace_roots = workspace_roots_for_session(resolved, session.workspaces())?;
@@ -307,7 +312,14 @@ pub(super) fn run_duplication_report_with_session(
         crate::duplication::apply_top(&mut report, top, session.root());
     }
 
+    let settings = &options.analysis.gates;
+    crate::duplication::apply_duplication_stale_severities(
+        &mut report.stale_suppressions,
+        session.config(),
+        settings.fail_on_findings,
+    );
     let root = session.root();
+    let groups = duplication_groups(options, session, &report)?;
     let payload = DuplicationReportPayload::<EngineCloneMetadata>::from_report_with_fragments(
         &report,
         options.include_fragments.unwrap_or(true),
@@ -325,27 +337,24 @@ pub(super) fn run_duplication_report_with_session(
         audit_changed: audit_changed_applicable(root),
         baseline_recheck: None,
     });
-    let mut gates = fallow_output::GateOutcomes::new();
-    gates.insert_if(
-        fallow_output::GateName::DuplicationThreshold,
-        fallow_output::duplication_threshold_outcome(
-            duplication_config.threshold,
-            report.stats.duplication_percentage,
-            true,
-        ),
+    let gates = super::gates::duplication_gate_outcomes(
+        &super::gates::DuplicationGateInputs {
+            threshold: duplication_config.threshold,
+            duplication_percentage: report.stats.duplication_percentage,
+            clone_groups: report.stats.clone_groups,
+            fail_on_findings: settings.fail_on_findings,
+            baseline_staleness: baseline_staleness.as_ref(),
+            fail_on_stale_baseline: settings.fail_on_stale_baseline,
+            stale_markers: &report.stale_suppressions,
+        },
+        None,
+        settings.report_only,
     );
-    let stale = fallow_output::error_severity_count(&report.stale_suppressions);
-    if stale > 0 {
-        gates.insert(
-            fallow_output::GateName::ErrorSeverityFindings,
-            fallow_output::error_severity_outcome(stale, true),
-        );
-    }
     let mut output: DuplicationOutput<
         DuplicationReportPayload<EngineCloneMetadata>,
         DuplicationGroup<EngineCloneMetadata>,
     > = build_duplication_output(DuplicationOutputInput {
-        gate_outcomes: gates.into_option(),
+        gate_outcomes: gates,
         request_outcomes: resolved.request_outcomes(),
         schema_version: DUPLICATION_SCHEMA_VERSION,
         version: env!("CARGO_PKG_VERSION").to_string(),
@@ -355,9 +364,9 @@ pub(super) fn run_duplication_report_with_session(
         clone_groups_omitted: report.clone_groups_omitted(),
         clone_families_shown: report.clone_families_shown(),
         clone_families_omitted: report.clone_families_omitted(),
-        grouped_by: None,
-        total_findings: None,
-        groups: None,
+        grouped_by: settings.group_by,
+        total_findings: groups.as_ref().map(|_| report.clone_groups.len()),
+        groups,
         baseline_staleness,
         meta: resolved.explain_enabled().then(duplication_meta),
         workspace_diagnostics: session.workspace_diagnostics().to_vec(),
@@ -365,10 +374,17 @@ pub(super) fn run_duplication_report_with_session(
     });
     output.package_baselines = change_scope.package_baselines();
     Ok(DuplicationProgrammaticOutput {
+        exit_code: super::gates::status_with_baseline(
+            output.gate_outcomes.as_ref(),
+            baseline_staleness.as_ref(),
+            settings.fail_on_stale_baseline,
+        ),
+        default_ignore_skips: (settings.explain_skipped == super::gates::SkippedFiles::Explain)
+            .then_some(run_report.default_ignore_skips),
         output,
         root: session.root().to_path_buf(),
         threshold: duplication_config.threshold,
-        ignored_clone_groups,
+        ignored_clone_groups: run_report.ignored_clone_groups,
         telemetry_analysis_run_id: None,
     })
 }
@@ -471,9 +487,89 @@ pub(super) fn build_duplication_config(
     })
 }
 
+fn duplication_groups(
+    options: &DuplicationOptions,
+    session: &AnalysisSession,
+    report: &crate::duplication::DuplicationReport,
+) -> ProgrammaticResult<Option<Vec<DuplicationGroup<EngineCloneMetadata>>>> {
+    let root = session.root();
+    options
+        .analysis
+        .gates
+        .group_by
+        .map(|mode| {
+            let resolver = super::gates::grouping::for_config(mode, session.config())?;
+            let mut grouping =
+                super::gates::grouping::build_duplication_grouping(report, root, &resolver);
+            if options.include_fragments == Some(false) {
+                for group in &mut grouping.groups {
+                    group.strip_fragments();
+                }
+            }
+            Ok::<_, fallow_output::ProgrammaticError>(grouping.groups)
+        })
+        .transpose()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn typed_threshold_enforces_the_measured_percentage() {
+        let project = tempfile::tempdir().expect("project");
+        for name in ["a.ts", "b.ts"] {
+            std::fs::write(
+                project.path().join(name),
+                "export function repeated() {\n  return ['a', 'b', 'c'].join(',');\n}\n",
+            )
+            .expect("clone");
+        }
+        let settings = crate::baseline::BaselineSettings::duplication(
+            &DuplicationConfig {
+                min_tokens: 1,
+                min_lines: 1,
+                threshold: Some(1.0),
+                ..Default::default()
+            },
+            false,
+        );
+        let baseline = serde_json::json!({"version":4,"duplication":{"settings":settings,"normalized_clone_fingerprints":[]}});
+        std::fs::write(
+            project.path().join("duplication.json"),
+            baseline.to_string(),
+        )
+        .expect("baseline");
+        std::fs::write(
+            project.path().join(".fallowrc.json"),
+            r#"{"baselines":{"duplication":"duplication.json"}}"#,
+        )
+        .expect("config");
+        let options = DuplicationOptions {
+            analysis: crate::programmatic::AnalysisOptions {
+                root: Some(project.path().to_owned()),
+                ..Default::default()
+            },
+            min_tokens: Some(1),
+            min_lines: Some(1),
+            threshold: Some(1.0),
+            ..Default::default()
+        };
+        let report = crate::programmatic::serialize_duplication_programmatic_json(
+            run_duplication(&options).expect("analysis"),
+        )
+        .expect("report");
+        let gate = &report["gate_outcomes"]["duplication-threshold"];
+        assert_eq!(gate["status"], "fail", "{report}");
+        assert_eq!(gate["threshold"], 1.0);
+        assert_eq!(gate["enforced"], true);
+        assert_eq!(report["exit_code"], 1);
+        assert!(report["baseline_staleness"].is_object());
+        assert_eq!(
+            report["gate_outcomes"]["stale-baseline"]["status"], "pass",
+            "{report}"
+        );
+    }
 
     #[test]
     fn duplication_options_override_near_and_preserve_reviewed_clones() {

@@ -303,7 +303,11 @@ pub fn configured_type_coupling(
 
 fn programmatic_semantic_error(error: &TypeAwareError) -> ProgrammaticError {
     ProgrammaticError::new(error.to_string(), 2)
-        .with_code("FALLOW_TYPE_AWARE_FAILED")
+        .with_code(if error.is_sidecar_not_found() {
+            fallow_engine::programmatic::gates::semantic::SIDECAR_NOT_FOUND
+        } else {
+            "FALLOW_TYPE_AWARE_FAILED"
+        })
         .with_context("analysis.typeAware")
 }
 

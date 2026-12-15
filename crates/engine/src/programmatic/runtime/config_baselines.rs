@@ -75,6 +75,15 @@ pub(super) fn load_run_baselines(
         baselines: &config.baselines,
     };
     let pick = |kind: BaselineKind, reads: bool, flag: Option<&Path>| {
+        let explicit = match kind {
+            BaselineKind::DeadCode => resolved.baseline_paths.dead_code.as_deref(),
+            BaselineKind::Duplication => resolved.baseline_paths.duplication.as_deref(),
+            BaselineKind::Health => resolved.baseline_paths.health.as_deref(),
+        };
+        let path = explicit
+            .filter(|_| reads)
+            .map(|path| resolved.root().join(path));
+        let flag = flag.or(path.as_deref());
         let request = BaselineRequest {
             kind,
             flag_name: "baseline",

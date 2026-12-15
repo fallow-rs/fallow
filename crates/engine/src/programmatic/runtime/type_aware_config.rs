@@ -1,12 +1,4 @@
-//! Refusal of config-sourced type-aware analysis on the typed routes.
-//!
-//! The CLI turns type-aware analysis on from `FALLOW_TYPE_AWARE`,
-//! `audit.typeAware` (audit only) and `typeAware.enabled`. The typed routes
-//! read only [`crate::programmatic::TypeAwareOptions::enabled`], and they cannot reproduce
-//! the CLI result for these layers: the CLI degrades a failed companion run to
-//! a warning, and health adds type coupling. A typed run that ignored the
-//! layers would report syntactic results where `fallow` reports type-aware
-//! ones, so the typed route fails with a stable code instead.
+//! Resolve type-aware requests and reject unsupported host configurations.
 
 use std::borrow::Cow;
 use std::path::Path;
@@ -32,6 +24,28 @@ pub(super) enum TypeAwareCommand {
     /// `audit`: `FALLOW_TYPE_AWARE`, then `audit.typeAware`, then
     /// `typeAware.enabled`.
     Audit,
+}
+
+/// Use the same environment, command and project precedence as the CLI.
+pub(super) fn resolved_options(run: &ResolvedRun) -> ProgrammaticResult<TypeAwareOptions> {
+    let values = run
+        .type_aware()
+        .map_err(|error| ProgrammaticError::new(error.message(), 2))?;
+    Ok(TypeAwareOptions {
+        enabled: Some(*values.enabled.value()),
+        projects: values.projects.value().clone(),
+        require: *values.require.value(),
+    })
+}
+
+pub(super) fn resolve_for_host(
+    analysis: &mut AnalysisOptions,
+    run: &ResolvedRun,
+) -> ProgrammaticResult<()> {
+    if analysis.semantic_refinement.is_some() {
+        analysis.type_aware = resolved_options(run)?;
+    }
+    Ok(())
 }
 
 /// Fail with [`TYPE_AWARE_CONFIG_UNSUPPORTED`] when the environment or the
@@ -145,20 +159,11 @@ impl<'a> ConfigLocation<'a> {
     }
 }
 
-/// Whether `FALLOW_TYPE_AWARE` or the project config turns on type-aware
-/// analysis for a `dead-code` run with `analysis`, while its `type_aware`
-/// option leaves the choice open.
-///
-/// The typed runners refuse such a run with [`TYPE_AWARE_CONFIG_UNSUPPORTED`],
-/// so a caller can route the call to the `fallow` CLI before it starts. The
-/// precedence is that of the runners: an explicit option decides first and
-/// gives `false`, then the variable, then `typeAware.enabled`. The config file
-/// is read only when the variable leaves the choice open. A root, config path
-/// or config file that does not load gives `false`, so the runner reports
-/// that error itself.
+/// Return true when a config or environment request would need a companion
+/// that the caller did not supply. An explicit choice takes precedence.
 #[must_use]
 pub fn layers_turn_on_type_aware(analysis: &AnalysisOptions) -> bool {
-    if analysis.type_aware.enabled.is_some() {
+    if analysis.type_aware.enabled.is_some() || analysis.semantic_refinement.is_some() {
         return false;
     }
     let Ok(root) = crate::programmatic::context::resolve_analysis_root(analysis.root.as_deref())

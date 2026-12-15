@@ -126,17 +126,17 @@ fn run_typed_audit(
     validate_audit_api_options(options)?;
     let start = Instant::now();
     let resolved_base = resolve_audit_base_ref(options)?;
-    let analysis = analysis_options_for_audit(options, &resolved_base.git_ref);
+    let mut analysis = analysis_options_for_audit(options, &resolved_base.git_ref);
     let resolved = audit_section_context(&analysis)?;
     // A global worker can start another audit while it waits for a join.
     // Two nested head passes and a base pass exhausted 1 MiB in a debug
     // build (#6519). Keep all joins on this call's 16 MiB workers.
-    resolved.install(|| audit_in_context(options, &analysis, &resolved, resolved_base, start))
+    resolved.install(|| audit_in_context(options, &mut analysis, &resolved, resolved_base, start))
 }
 
 fn audit_in_context(
     options: &AuditOptions,
-    analysis: &AnalysisOptions,
+    analysis: &mut AnalysisOptions,
     resolved: &ProgrammaticAnalysisContext,
     resolved_base: ResolvedAuditBase,
     start: Instant,
@@ -144,6 +144,7 @@ fn audit_in_context(
     let run = resolve_audit_run(options, analysis)?;
     let options =
         &options_with_audit_config(options, &run.config().audit, &run.config().duplication);
+    analysis.gates.architecture = options.analysis.gates.architecture;
     let changed_files = changed_files_for_run(resolved)?.unwrap_or_default();
     let changed_files_count = changed_files.len();
 
@@ -164,11 +165,13 @@ fn audit_in_context(
         ));
     }
 
-    type_aware_config::reject_config_type_aware(
-        &options.analysis.type_aware,
-        &run,
-        type_aware_config::TypeAwareCommand::Audit,
-    )?;
+    if analysis.semantic_refinement.is_none() {
+        type_aware_config::reject_config_type_aware(
+            &options.analysis.type_aware,
+            &run,
+            type_aware_config::TypeAwareCommand::Audit,
+        )?;
+    }
     let backend = ProgrammaticAuditBackend {
         options,
         analysis,
@@ -218,7 +221,9 @@ fn audit_in_context(
         crate::audit::audit_run::cleared_complexity(base, &health.split_facts, &health.root)
     });
 
-    Ok(AuditProgrammaticOutput {
+    let output = AuditProgrammaticOutput {
+        gate_outcomes: None,
+        exit_code: 0,
         verdict: outcome.verdict,
         summary: outcome.summary,
         attribution: outcome.attribution,
@@ -237,7 +242,17 @@ fn audit_in_context(
         workspace_changes: outcome.manifests.workspace_changes(),
         next_steps,
         telemetry_analysis_run_id: None,
-    })
+    };
+    Ok(finish_audit(options, output))
+}
+
+fn finish_audit(
+    options: &AuditOptions,
+    mut output: AuditProgrammaticOutput<EngineCloneMetadata>,
+) -> AuditProgrammaticOutput<EngineCloneMetadata> {
+    output.gate_outcomes = super::gates::aggregate::audit_gates(&options.analysis.gates, &output);
+    output.exit_code = super::gates::exit_code(output.gate_outcomes.as_ref());
+    output
 }
 
 /// The typed runners of the programmatic audit.
@@ -567,6 +582,7 @@ fn load_audit_baselines(
 }
 
 fn validate_audit_api_options(options: &AuditOptions) -> ProgrammaticResult<()> {
+    options.analysis.gates.validate_selection()?;
     if let Err(err) =
         crate::health::validate_coverage_root_absolute(options.coverage_root.as_deref())
     {
@@ -652,7 +668,9 @@ fn empty_audit_output(
     changed_files_count: usize,
     elapsed: std::time::Duration,
 ) -> AuditProgrammaticOutput<EngineCloneMetadata> {
-    AuditProgrammaticOutput {
+    let output = AuditProgrammaticOutput {
+        gate_outcomes: None,
+        exit_code: 0,
         verdict: AuditVerdict::Pass,
         summary: AuditSummary {
             dead_code_findings: 0,
@@ -684,7 +702,8 @@ fn empty_audit_output(
         workspace_changes: fallow_output::WorkspaceChangesReport::default(),
         next_steps: Vec::new(),
         telemetry_analysis_run_id: None,
-    }
+    };
+    finish_audit(options, output)
 }
 
 struct AuditSubanalyses {
@@ -803,7 +822,8 @@ fn run_audit_subanalyses_in_context(
     side: AuditSide<'_>,
     changed_files: Option<&FxHashSet<PathBuf>>,
 ) -> ProgrammaticResult<AuditSubanalyses> {
-    let subanalysis_options = audit_subanalysis_options(options, analysis, side.is_base());
+    let mut subanalysis_options = audit_subanalysis_options(options, analysis, side.is_base());
+    type_aware_config::resolve_for_host(&mut subanalysis_options.dead_code.analysis, side.run)?;
     let production_modes = side.run.production_modes();
 
     // A partial selection runs each chosen domain on its own; the shared
@@ -1013,6 +1033,7 @@ fn run_dead_code_and_duplication_with_project_artifacts(
         super::duplication::DuplicationRunReport {
             report: project.duplication,
             ignored_clone_groups: project.ignored_clone_groups,
+            default_ignore_skips: project.default_ignore_skips,
             focused_on_changed_files: input.changed_files.is_some(),
         },
         // Audit attributes clone groups against its own changed files.

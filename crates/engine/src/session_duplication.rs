@@ -143,6 +143,7 @@ impl AnalysisSession {
             )?,
             duplication: duplication.report,
             ignored_clone_groups: duplication.ignored_clone_groups,
+            default_ignore_skips: duplication.default_ignore_skips,
             changed_files: options.changed_files,
             source_fingerprints,
         })

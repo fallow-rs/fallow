@@ -45,6 +45,7 @@ fallow_types::flag_set! {
 /// `workspaces.patterns` of the loaded config, so the context does not resolve
 /// the selection before the config loads.
 pub struct ProgrammaticAnalysisContext {
+    pub(crate) baseline_paths: super::gates::BaselinePaths,
     pub(crate) root: PathBuf,
     pub(crate) config_path: Option<PathBuf>,
     /// Cache, baseline and analysis settings from the caller.
@@ -103,6 +104,7 @@ pub fn resolve_programmatic_analysis_context(
     let changed_since =
         resolve_changed_since(options, &root, &changed_since_request, &changed_since_files);
     Ok(ProgrammaticAnalysisContext {
+        baseline_paths: options.gates.baselines.clone(),
         root,
         config_path: options.config_path.clone(),
         flags: fallow_types::flag_set!(ProgrammaticAnalysisContextFlags {

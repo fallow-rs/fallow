@@ -231,9 +231,16 @@ pub fn run_dead_code_with_baseline(
     let resolved = resolve_programmatic_analysis_context(&options.analysis)?;
     resolved.install(|| {
         resolved.ensure_not_cancelled("config load and file discovery")?;
-        let run = resolve_dead_code_run_refusing_type_aware(options, &resolved)?;
+        let (run, effective) = resolve_check(options, &resolved)?;
+        let options = effective.as_ref();
         load_dead_code_baseline(&resolved, &run, baseline)?;
-        run_dead_code_in_context(options, &resolved, &run)
+        let mut output = run_dead_code_in_context(options, &resolved, &run)?;
+        super::gates::grouping::group_check(
+            &mut output,
+            options.analysis.gates.group_by,
+            run::runnable(&run, PlannedAnalysis::DeadCode)?.config(),
+        )?;
+        Ok(output)
     })
 }
 
@@ -275,19 +282,23 @@ pub(super) fn resolve_dead_code_run(
     )
 }
 
-/// The run of a dead-code route. `fallow dead-code` turns type-aware analysis
-/// on from the environment and `typeAware.enabled`. The typed route runs it
-/// only on request, see [`crate::programmatic::run::TYPE_AWARE_CONFIG_UNSUPPORTED`].
-fn resolve_dead_code_run_refusing_type_aware(
-    options: &DeadCodeOptions,
+fn resolve_check<'a>(
+    options: &'a DeadCodeOptions,
     resolved: &ProgrammaticAnalysisContext,
-) -> ProgrammaticResult<ResolvedRun> {
-    super::type_aware_config::resolve_run_refusing_type_aware(
+) -> ProgrammaticResult<(ResolvedRun, std::borrow::Cow<'a, DeadCodeOptions>)> {
+    if options.analysis.semantic_refinement.is_some() {
+        let run = resolve_dead_code_run(options, &ProgrammaticEntry::DeadCode)?;
+        let mut effective = options.clone();
+        super::type_aware_config::resolve_for_host(&mut effective.analysis, &run)?;
+        return Ok((run, std::borrow::Cow::Owned(effective)));
+    }
+    let run = super::type_aware_config::resolve_run_refusing_type_aware(
         &options.analysis,
         super::type_aware_config::TypeAwareCommand::Analysis,
         super::type_aware_config::ConfigLocation::of(resolved),
         || resolve_dead_code_run(options, &ProgrammaticEntry::DeadCode),
-    )
+    )?;
+    Ok((run, std::borrow::Cow::Borrowed(options)))
 }
 
 /// Run dead-code analysis for an audit side in a context and run that the
@@ -336,6 +347,7 @@ pub(super) fn run_dead_code_in_context(
             analyze_dead_code_results(options, resolved, &session, finding_ids)?;
         let FinishedDeadCode {
             type_aware_meta,
+            sidecar_missing,
             finding_id_trace,
             change_reason,
             package_baselines,
@@ -372,6 +384,7 @@ pub(super) fn run_dead_code_in_context(
             DeadCodeReport {
                 results,
                 type_aware_meta,
+                sidecar_missing,
                 package_baselines,
                 baseline,
             },
@@ -379,6 +392,18 @@ pub(super) fn run_dead_code_in_context(
             CheckEnvelope::DeadCode,
         );
         output.output.finding_id_query = finding_id_query;
+        if run.command() == fallow_config::CommandKind::DeadCode
+            && let Some(request) = &options.analysis.gates.fail_on_regression
+        {
+            super::gates::apply_regression(
+                &mut output,
+                request,
+                resolved,
+                super::gates::ArchitectureSelection::Exclude,
+                &options.files,
+                options.analysis.gates.report_only,
+            )?;
+        }
         Ok(output)
     })
 }
@@ -569,6 +594,11 @@ pub fn run_architecture(
                 true,
             ),
         );
+        super::gates::grouping::group_check(
+            &mut output,
+            options.analysis.gates.group_by,
+            session.config(),
+        )?;
         Ok(output.into())
     })
 }
@@ -595,7 +625,8 @@ fn run_dead_code_inner(
 ) -> ProgrammaticResult<DeadCodeProgrammaticOutput> {
     let start = Instant::now();
     resolved.ensure_not_cancelled("config load and file discovery")?;
-    let run = resolve_dead_code_run_refusing_type_aware(options, resolved)?;
+    let (run, effective) = resolve_check(options, resolved)?;
+    let options = effective.as_ref();
     load_dead_code_baseline(resolved, &run, None)?;
     let session = load_dead_code_session(options, resolved, &run)?;
     resolve_package_map_before_analysis(resolved, &session)?;
@@ -835,6 +866,7 @@ struct DeadCodeReportInputs<'a> {
 /// What the reporting tail learned about one run.
 struct FinishedDeadCode {
     type_aware_meta: Option<fallow_types::envelope::TypeAwareMeta>,
+    sidecar_missing: bool,
     finding_id_trace: Option<crate::dead_code::FindingIdTrace>,
     /// The change channel that narrowed the run.
     change_reason: Option<fallow_output::ScopeReason>,
@@ -851,6 +883,7 @@ impl FinishedDeadCode {
         DeadCodeReport {
             results,
             type_aware_meta: self.type_aware_meta,
+            sidecar_missing: self.sidecar_missing,
             package_baselines: self.package_baselines,
             baseline: self.baseline,
         }
@@ -861,6 +894,7 @@ impl FinishedDeadCode {
 struct DeadCodeReport {
     results: AnalysisResults,
     type_aware_meta: Option<fallow_types::envelope::TypeAwareMeta>,
+    sidecar_missing: bool,
     package_baselines: Vec<fallow_output::PackageBaselineStatus>,
     baseline: Option<LoadedDeadCodeBaseline>,
 }
@@ -918,7 +952,7 @@ fn finish_dead_code_results(
         options.selection.apply(results);
         crate::dead_code::apply_rule_severities(results, session.config());
         family.keep(results);
-        let keys = crate::audit::audit_run::UnscopedKeys::from_results(results, session.root());
+        let keys = unscoped_keys(options.analysis.gates.architecture, results, session.root());
         let files = file_scope(options, session.root());
         crate::dead_code::apply_scope(
             results,
@@ -941,7 +975,7 @@ fn finish_dead_code_results(
     if let Some(trace) = finding_id_trace.as_mut() {
         trace.end_stage(results);
     }
-    let type_aware_meta = refine_with_unfiltered_unused_files(
+    let (type_aware_meta, sidecar_missing) = refine_with_unfiltered_unused_files(
         &options.analysis,
         &options.selection,
         session,
@@ -973,6 +1007,7 @@ fn finish_dead_code_results(
     )?;
     Ok(FinishedDeadCode {
         type_aware_meta,
+        sidecar_missing,
         finding_id_trace,
         change_reason,
         package_baselines: change_scope.package_baselines(),
@@ -981,16 +1016,28 @@ fn finish_dead_code_results(
     })
 }
 
+fn unscoped_keys(
+    selection: super::gates::ArchitectureSelection,
+    results: &AnalysisResults,
+    root: &Path,
+) -> crate::audit::audit_run::UnscopedKeys {
+    let mut selected = std::borrow::Cow::Borrowed(results);
+    if selection != super::gates::ArchitectureSelection::All {
+        selection.apply(selected.to_mut());
+    }
+    crate::audit::audit_run::UnscopedKeys::from_results(&selected, root)
+}
+
 fn refine_with_unfiltered_unused_files(
     analysis: &AnalysisOptions,
     filters: &Selection<RuleSet>,
     session: &AnalysisSession,
     results: &mut AnalysisResults,
     unfiltered_unused_files: Vec<fallow_types::output_dead_code::UnusedFileFinding>,
-) -> ProgrammaticResult<Option<fallow_types::envelope::TypeAwareMeta>> {
+) -> ProgrammaticResult<(Option<fallow_types::envelope::TypeAwareMeta>, bool)> {
     let options = &analysis.type_aware;
     if !options.requested() {
-        return Ok(None);
+        return Ok((None, false));
     }
     let refine = analysis.semantic_refinement.ok_or_else(|| {
         ProgrammaticError::new("Type-aware analysis requires a semantic companion", 2)
@@ -999,11 +1046,29 @@ fn refine_with_unfiltered_unused_files(
     })?;
     let reported_unused_files =
         std::mem::replace(&mut results.unused_files, unfiltered_unused_files);
-    let outcome = refine(options, filters, session, results);
+    // Evaluate completeness on the retained report so callers get the findings and the verdict.
+    let mut request = options.clone();
+    request.require = fallow_config::TypeAwareRequire::BestEffort;
+    let outcome = refine(&request, filters, session, results);
     results.unused_files = reported_unused_files;
+    let (meta, missing) = match outcome {
+        Ok(meta) => (
+            meta.map(|mut meta| {
+                meta.required_completeness = Some(options.require.into());
+                meta
+            }),
+            false,
+        ),
+        Err(error) => {
+            let missing = error.code.as_deref() == Some(super::gates::semantic::SIDECAR_NOT_FOUND);
+            let meta =
+                super::gates::semantic::degrade(error, session.root(), options.require, missing)?;
+            (Some(meta), missing)
+        }
+    };
     // Reconciliation can add findings that need rule severities.
     crate::dead_code::apply_rule_severities(results, session.config());
-    outcome
+    Ok((meta, missing))
 }
 
 fn build_dead_code_run_with_artifacts(
@@ -1039,11 +1104,18 @@ fn build_dead_code_programmatic_output(
     envelope: CheckEnvelope,
 ) -> DeadCodeProgrammaticOutput {
     let DeadCodeReport {
-        results,
+        mut results,
         type_aware_meta,
+        sidecar_missing,
         package_baselines,
         baseline,
     } = report;
+    options.analysis.gates.architecture.apply(&mut results);
+    let mut config = std::borrow::Cow::Borrowed(session.config());
+    if sidecar_missing {
+        config.to_mut().cap_semantic_refinable_rules();
+        crate::dead_code::apply_rule_severities(&mut results, &config);
+    }
     let root = session.root();
     let next_steps = build_dead_code_next_steps(DeadCodeNextStepsInput {
         flags: fallow_types::flag_set!(DeadCodeNextStepsInputFlags {
@@ -1080,6 +1152,7 @@ fn build_dead_code_programmatic_output(
         CheckEnvelope::DeadCode => options.selection.explicit(),
         CheckEnvelope::Architecture => RuleSet::empty(),
     };
+    let less_complete = baseline.as_ref().is_some_and(|loaded| loaded.less_complete);
     let (baseline_staleness, install_state) = baseline.map_or((None, None), |baseline| {
         (Some(baseline.staleness), baseline.install_state)
     });
@@ -1105,18 +1178,7 @@ fn build_dead_code_programmatic_output(
         workspace_diagnostics,
         next_steps,
     });
-    let errors = crate::error_severity::count_error_severity_findings(
-        &output.results,
-        &session.config().rules,
-        Some(session.config()),
-        false,
-    );
-    let mut gates = fallow_output::GateOutcomes::new();
-    gates.insert(
-        fallow_output::GateName::ErrorSeverityFindings,
-        fallow_output::error_severity_outcome(errors, true),
-    );
-    output.gate_outcomes = gates.into_option();
+    output.gate_outcomes = check_gates(options, &config, &output, baseline_staleness.as_ref());
     output.request_outcomes = resolved.request_outcomes();
     output.package_baselines = package_baselines;
     output.baseline = baseline_staleness.map(|staleness| fallow_types::envelope::BaselineMatch {
@@ -1124,7 +1186,19 @@ fn build_dead_code_programmatic_output(
         matched: staleness.matched_entries,
     });
     output.baseline_staleness = baseline_staleness;
+    let enforce = options.analysis.gates.fail_on_stale_baseline;
+    let exit_code = if enforce && less_complete {
+        2
+    } else {
+        super::gates::status_with_baseline(
+            output.gate_outcomes.as_ref(),
+            baseline_staleness.as_ref(),
+            enforce,
+        )
+    };
     DeadCodeProgrammaticOutput {
+        grouping: None,
+        exit_code,
         output,
         root: session.root().to_path_buf(),
         config_fixable,
@@ -1306,5 +1380,49 @@ fn file_scope(options: &DeadCodeOptions, root: &Path) -> Option<FxHashSet<std::p
                 }
             })
             .collect(),
+    )
+}
+
+fn check_gates(
+    options: &DeadCodeOptions,
+    config: &fallow_config::ResolvedConfig,
+    output: &fallow_output::CheckOutput,
+    baseline_staleness: Option<&fallow_output::BaselineStaleness>,
+) -> Option<fallow_output::GateOutcomes> {
+    let root = &config.root;
+    let errors = crate::error_severity::count_error_severity_findings(
+        &output.results,
+        &config.rules,
+        Some(config),
+        options.analysis.gates.fail_on_findings,
+    );
+    let settings = &options.analysis.gates;
+    let meta = output
+        .meta
+        .as_ref()
+        .and_then(|meta| meta.type_aware.as_ref());
+    let parse_error = config.fail_on_parse_error().then(|| {
+        let files = super::gates::parse_degraded_files(root, &output.workspace_diagnostics);
+        fallow_output::GateOutcome::with_files(
+            fallow_output::exit_code::status_of(!files.is_empty()),
+            true,
+            files,
+        )
+    });
+    super::gates::check_gate_outcomes(
+        &super::gates::CheckGateInputs {
+            error_findings: errors,
+            regression: None,
+            baseline_staleness,
+            fail_on_stale_baseline: settings.fail_on_stale_baseline,
+            type_aware_require: options.analysis.type_aware.require,
+            type_aware_meta: meta,
+            type_aware_sidecar_missing: config
+                .runtime
+                .contains(fallow_config::ResolvedConfigFlags::SEMANTIC_REFINABLE_CAPPED),
+            parse_error,
+        },
+        None,
+        settings.report_only,
     )
 }

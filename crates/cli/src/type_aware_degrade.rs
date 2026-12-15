@@ -21,30 +21,7 @@ use std::process::ExitCode;
 use fallow_config::{OutputFormat, ResolvedConfig, TypeAwareRequire};
 use fallow_types::envelope::TypeAwareMeta;
 
-/// Warning text for a run that fell back to syntactic findings.
-pub fn degraded_message(root: &Path, error: &str, refinable_lowered: bool) -> String {
-    let lowered = if refinable_lowered {
-        "; unused exports, types, class members and private type leaks are reported as warn"
-    } else {
-        ""
-    };
-    format!(
-        "type-aware refinement unavailable for {}: {error}; showing conservative syntactic findings{lowered}",
-        root.display()
-    )
-}
-
-/// Metadata for a degraded pass, so `_meta.type_aware.warnings` and
-/// `warning_count` carry the reason for machine consumers.
-pub fn degraded_meta(message: String, require: TypeAwareRequire) -> TypeAwareMeta {
-    TypeAwareMeta {
-        required_completeness: Some(require.into()),
-        executed: false,
-        warning_count: 1,
-        warnings: vec![message],
-        ..TypeAwareMeta::default()
-    }
-}
+pub use fallow_engine::programmatic::gates::semantic::{degraded_message, degraded_meta};
 
 /// Inputs for [`degrade_or_fail`].
 pub struct DegradeContext<'a> {

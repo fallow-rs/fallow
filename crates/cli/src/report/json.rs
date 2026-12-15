@@ -14,10 +14,7 @@ use fallow_types::results::AnalysisResults;
 
 #[cfg(test)]
 use fallow_output::strip_root_prefix;
-use fallow_types::envelope::{
-    BaselineCategoryDelta, BaselineDeltas, BaselineMatch, RegressionResult, RegressionStatus,
-    RegressionToleranceKind,
-};
+use fallow_types::envelope::{BaselineCategoryDelta, BaselineDeltas, BaselineMatch};
 
 use super::emit_report_json;
 use crate::report::grouping::{OwnershipResolver, ResultGroup};
@@ -302,65 +299,7 @@ pub fn check_json_extras_with_verdicts(
     }
 }
 
-#[must_use]
-pub fn regression_output(outcome: &crate::regression::RegressionOutcome) -> RegressionResult {
-    match outcome {
-        crate::regression::RegressionOutcome::Pass {
-            baseline_total,
-            current_total,
-        } => {
-            let baseline_total = crate::count_delta::count_to_i64(*baseline_total);
-            let current_total = crate::count_delta::count_to_i64(*current_total);
-            RegressionResult {
-                status: RegressionStatus::Pass,
-                baseline_total: Some(baseline_total),
-                current_total: Some(current_total),
-                delta: Some(current_total - baseline_total),
-                tolerance: None,
-                tolerance_kind: None,
-                exceeded: false,
-                reason: None,
-            }
-        }
-        crate::regression::RegressionOutcome::Exceeded {
-            baseline_total,
-            current_total,
-            tolerance,
-            ..
-        } => {
-            let baseline_total = crate::count_delta::count_to_i64(*baseline_total);
-            let current_total = crate::count_delta::count_to_i64(*current_total);
-            let (tolerance, tolerance_kind) = match tolerance {
-                crate::regression::Tolerance::Percentage(percent) => {
-                    (*percent, RegressionToleranceKind::Percentage)
-                }
-                crate::regression::Tolerance::Absolute(count) => {
-                    (*count as f64, RegressionToleranceKind::Absolute)
-                }
-            };
-            RegressionResult {
-                status: RegressionStatus::Exceeded,
-                baseline_total: Some(baseline_total),
-                current_total: Some(current_total),
-                delta: Some(current_total - baseline_total),
-                tolerance: Some(tolerance),
-                tolerance_kind: Some(tolerance_kind),
-                exceeded: true,
-                reason: None,
-            }
-        }
-        crate::regression::RegressionOutcome::Skipped { reason } => RegressionResult {
-            status: RegressionStatus::Skipped,
-            baseline_total: None,
-            current_total: None,
-            delta: None,
-            tolerance: None,
-            tolerance_kind: None,
-            exceeded: false,
-            reason: Some((*reason).to_string()),
-        },
-    }
-}
+pub use fallow_engine::programmatic::gates::regression_output;
 
 pub fn build_baseline_deltas_output<'a>(
     total_delta: i64,

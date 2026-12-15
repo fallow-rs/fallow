@@ -11,11 +11,11 @@
 //! introduce, since `DuplicationReport::sort()` already orders instances
 //! deterministically by file path then line.
 
-use fallow_engine::duplication::EngineCloneMetadata;
 use std::path::Path;
 
-use fallow_output::duplication_output::DuplicationGrouping;
-use fallow_types::duplication::{CloneGroup, DuplicationReport};
+use fallow_types::duplication::CloneGroup;
+#[cfg(test)]
+use fallow_types::duplication::DuplicationReport;
 
 use super::grouping::OwnershipResolver;
 use super::relative_path;
@@ -36,22 +36,7 @@ pub(crate) fn largest_owner(
     })
 }
 
-/// Build the grouped duplication payload from a project-level report.
-///
-/// Aggregation is performed BEFORE any `--top` truncation so per-group stats
-/// reflect the full group, not just the rendered top-N.
-pub fn build_duplication_grouping(
-    report: &DuplicationReport,
-    root: &Path,
-    resolver: &OwnershipResolver,
-) -> DuplicationGrouping<EngineCloneMetadata> {
-    fallow_output::grouped_output::build_duplication_grouping_with::<EngineCloneMetadata, _>(
-        report,
-        resolver.mode_label(),
-        |path| resolver.resolve(relative_path(path, root)),
-        &fallow_engine::duplication::CloneFingerprintSet::from_groups(&report.clone_groups),
-    )
-}
+pub use fallow_engine::programmatic::gates::grouping::build_duplication_grouping;
 
 #[cfg(test)]
 mod tests {

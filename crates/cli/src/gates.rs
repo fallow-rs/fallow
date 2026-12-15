@@ -1,15 +1,4 @@
-//! Builders for the envelope's `gate_outcomes`, one per command.
-//!
-//! Every `GateOutcome` of a CLI envelope is built in this module. A command
-//! passes the values its exit path already computed, and the rule that a
-//! standalone command and the combined run share (for example
-//! `error-severity-findings` or `health-findings`) has one builder here.
-//!
-//! Each builder projects the rules the command's exit path already applies, so
-//! the published verdict and the process status cannot disagree. Nothing here
-//! evaluates a condition of its own: every outcome reads the same value the
-//! gate reads, which is why the identity tests in `crates/cli/tests` can assert
-//! `gate_outcomes[g].status` against the feature-local field beside it.
+//! CLI inputs for the shared gate builders.
 //!
 //! # When an entry appears
 //!
@@ -26,8 +15,7 @@
 //!
 //! `--report-only` keeps each verdict and disables enforcement for all formats.
 
-use std::path::Path;
-
+#[cfg(test)]
 use fallow_config::{WorkspaceDiagnostic, WorkspaceDiagnosticKind};
 use fallow_output::{GateFile, GateFileReason, GateName, GateOutcome, GateOutcomes, GateStatus};
 
@@ -40,202 +28,10 @@ fn finish(mut gates: GateOutcomes) -> Option<GateOutcomes> {
     gates.into_option()
 }
 
-/// The regression gate's outcome, `None` when no regression comparison ran.
-///
-/// `Skipped` maps to [`GateStatus::Skipped`] rather than to `pass`: the
-/// comparison stood down (a change-scoped run, typically), and reporting that
-/// as a pass would assert a judgement nothing made.
-pub fn regression_outcome(
-    outcome: Option<&crate::regression::RegressionOutcome>,
-    enforced: bool,
-) -> Option<GateOutcome> {
-    #[expect(
-        clippy::cast_precision_loss,
-        reason = "finding counts never approach the f64 integer limit"
-    )]
-    fn delta(baseline: usize, current: usize) -> f64 {
-        current as f64 - baseline as f64
-    }
-
-    let outcome = outcome?;
-    Some(match outcome {
-        crate::regression::RegressionOutcome::Pass {
-            baseline_total,
-            current_total,
-        } => GateOutcome {
-            status: GateStatus::Pass,
-            enforced,
-            observed: Some(delta(*baseline_total, *current_total)),
-            // A pass records no tolerance, matching `regression.tolerance`,
-            // which is null on the same outcome.
-            threshold: None,
-            threshold_label: None,
-            files: Vec::new(),
-        },
-        crate::regression::RegressionOutcome::Exceeded {
-            baseline_total,
-            current_total,
-            tolerance,
-            ..
-        } => GateOutcome {
-            status: GateStatus::Fail,
-            enforced,
-            observed: Some(delta(*baseline_total, *current_total)),
-            // The allowance rather than the tolerance's own number: a
-            // percentage tolerance beside an absolute delta renders "12 against
-            // 50" for a 50% allowance on a baseline of 3, which is a comparison
-            // the reader cannot make. `allowed_delta` mirrors the gate's own
-            // rule, so the two numbers are the ones the gate compared.
-            threshold: Some(tolerance.allowed_delta(*baseline_total)),
-            // The spelling the user passed, so the unit survives onto the
-            // grouped envelope, which carries no `regression` object to read
-            // `tolerance_kind` from.
-            threshold_label: Some(tolerance.label()),
-            files: Vec::new(),
-        },
-        crate::regression::RegressionOutcome::Skipped { .. } => {
-            GateOutcome::new(GateStatus::Skipped, enforced)
-        }
-    })
-}
-
-/// The stale-baseline gate's outcome, `None` when no baseline was loaded.
-///
-/// Reads `gate_trips` off the envelope object the run already publishes, so the
-/// two can never drift. `enforced` is the opt-in flag: the verdict is published
-/// either way, and only the flag decides whether it fails the run.
-///
-/// A run whose scope differs from the file cannot judge it and stands down, with
-/// one exception: telling a file this command never wrote from one of its own needs
-/// no whole-project run, so an unrecognised baseline is judged at any scope. That
-/// keeps this status equal to `gate_trips`, which is the identity the object
-/// exists for.
-pub const fn stale_baseline_outcome(
-    staleness: Option<&fallow_output::BaselineStaleness>,
-    fail_on_stale_baseline: bool,
-) -> Option<GateOutcome> {
-    let Some(staleness) = staleness else {
-        return None;
-    };
-    if staleness.change_scoped && !staleness.unrecognised_format {
-        return Some(GateOutcome::new(GateStatus::Skipped, false));
-    }
-    Some(GateOutcome::new(
-        status_of(staleness.gate_trips),
-        fail_on_stale_baseline,
-    ))
-}
-
-/// The `type-aware-fallback` entry: present when the type-aware pass was
-/// requested and no sidecar was found. The run then reports the findings that
-/// the pass can disprove at `warn`, so they stand down from the findings gate.
-#[must_use]
-pub fn type_aware_fallback_outcome(sidecar_missing: bool) -> Option<GateOutcome> {
-    sidecar_missing.then(|| GateOutcome::new(GateStatus::Skipped, false))
-}
-
-/// The type-aware completeness gate's outcome, `None` unless the `complete`
-/// policy was requested.
-pub fn type_aware_outcome(
-    require: fallow_config::TypeAwareRequire,
-    meta: Option<&fallow_types::envelope::TypeAwareMeta>,
-) -> Option<GateOutcome> {
-    if require != fallow_config::TypeAwareRequire::Complete {
-        return None;
-    }
-    let incomplete = crate::report::ci::required_type_aware_incomplete(meta);
-    Some(GateOutcome::new(status_of(incomplete), true))
-}
-
-/// The type-aware completeness gate's outcome, read from the metadata of the
-/// type-aware pass. `None` unless the metadata records the `complete` policy.
-///
-/// `health` and `audit` record the policy they resolved in
-/// `required_completeness`, and their exit path reads the same predicate,
-/// [`crate::report::ci::required_type_aware_incomplete`], so the entry and the
-/// exit code cannot disagree.
-pub fn type_aware_meta_outcome(
-    meta: Option<&fallow_types::envelope::TypeAwareMeta>,
-) -> Option<GateOutcome> {
-    let required = meta?.required_completeness
-        == Some(fallow_types::semantic::SemanticCompletenessRequirement::Complete);
-    required.then(|| {
-        GateOutcome::new(
-            status_of(crate::report::ci::required_type_aware_incomplete(meta)),
-            true,
-        )
-    })
-}
-
-/// The files of a run that did not parse cleanly, sorted by path, for the
-/// `parse-error` gate.
-///
-/// Reads the `source-parse-degraded` and `source-nesting-too-deep` entries of
-/// the run's workspace diagnostics, so the gate and `workspace_diagnostics[]` name the same files.
-/// Other kinds that set `degrades_analysis` do not count: several of them fire
-/// on clean projects.
-pub fn parse_degraded_files(root: &Path, diagnostics: &[WorkspaceDiagnostic]) -> Vec<GateFile> {
-    let mut files: Vec<GateFile> = diagnostics
-        .iter()
-        .filter_map(|diagnostic| match diagnostic.kind {
-            WorkspaceDiagnosticKind::SourceParseDegraded {
-                error_count,
-                panicked,
-            } => Some(GateFile {
-                path: fallow_types::path_util::display_relative(root, &diagnostic.path),
-                error_count,
-                panicked,
-                reason: None,
-            }),
-            // The values match what the too-deep module records, so the
-            // existing fields keep their meaning for an older consumer.
-            WorkspaceDiagnosticKind::SourceNestingTooDeep { .. } => Some(GateFile {
-                path: fallow_types::path_util::display_relative(root, &diagnostic.path),
-                error_count: 1,
-                panicked: true,
-                reason: Some(GateFileReason::NestingTooDeep),
-            }),
-            _ => None,
-        })
-        .collect();
-    files.sort_by(|a, b| a.path.cmp(&b.path));
-    files.dedup_by(|a, b| a.path == b.path);
-    files
-}
-
-/// The `parse-error` gate's outcome, `None` unless `--fail-on-parse-error` or
-/// the `failOnParseError` config key armed it.
-///
-/// The exit path reads [`GateOutcome::fails_run`] on this same value, so the
-/// entry and the exit code cannot disagree.
-pub fn parse_error_outcome(armed: bool, enforced: bool, files: &[GateFile]) -> Option<GateOutcome> {
-    armed.then(|| GateOutcome::with_files(status_of(!files.is_empty()), enforced, files.to_vec()))
-}
-
-/// The `parse-error` gate of a run with several sections (the bare run and
-/// `audit`), `None` unless a section's config arms it.
-///
-/// Each section is its resolved config and its workspace diagnostics. The flag
-/// reaches the config of each section, so the gate is armed when any section
-/// holds it, and the files are the union of the sections' degraded files. The
-/// entry keeps `enforced: true`, because both callers apply the gate in every
-/// output format.
-pub fn sections_parse_error_outcome(
-    sections: &[(&fallow_config::ResolvedConfig, &[WorkspaceDiagnostic])],
-) -> Option<GateOutcome> {
-    if !sections
-        .iter()
-        .any(|(config, _)| config.fail_on_parse_error())
-    {
-        return None;
-    }
-    let (first, _) = sections.first()?;
-    let diagnostics: Vec<WorkspaceDiagnostic> = sections
-        .iter()
-        .flat_map(|(_, diagnostics)| diagnostics.iter().cloned())
-        .collect();
-    parse_error_outcome(true, true, &parse_degraded_files(&first.root, &diagnostics))
-}
+pub use fallow_engine::programmatic::gates::{
+    CheckGateInputs, DuplicationGateInputs, HealthGateInputs, parse_degraded_files,
+    parse_error_outcome, sections_parse_error_outcome,
+};
 
 /// The one-line reason of a degraded file, for human text: the number of
 /// parser errors and whether the parser stopped.
@@ -286,7 +82,9 @@ pub fn print_parse_error_gate_failure(files: &[GateFile]) {
     }
 }
 
-pub use fallow_output::{error_severity_count, error_severity_outcome, health_findings_outcome};
+pub use fallow_output::error_severity_count;
+#[cfg(test)]
+pub use fallow_output::{error_severity_outcome, health_findings_outcome};
 /// What [`print_exit_reason`] needs to state why a run exits non-zero.
 pub struct ExitReason<'a> {
     /// The gates the run evaluated.
@@ -333,262 +131,32 @@ pub fn print_exit_reason(reason: &ExitReason<'_>) {
     }
 }
 
-pub use fallow_output::duplication_threshold_outcome;
+#[cfg(test)]
+use fallow_engine::programmatic::gates::{
+    duplication_threshold_outcome, regression_outcome, stale_baseline_outcome,
+    type_aware_meta_outcome,
+};
 
-/// The clone-group gate, `None` unless `--fail-on-findings` (or `--ci`) armed it.
-///
-/// `clone_groups` is the count after the baseline and suppression filters,
-/// which is the count the report shows. Any clone group fails the gate.
-/// Always enforced when armed: `duplication` and every format of the bare run exit
-/// on it.
-pub fn duplication_findings_outcome(
-    clone_groups: usize,
-    fail_on_findings: bool,
-) -> Option<GateOutcome> {
-    #[expect(
-        clippy::cast_precision_loss,
-        reason = "clone group counts never approach the f64 integer limit"
-    )]
-    let observed = clone_groups as f64;
-    fail_on_findings
-        .then(|| GateOutcome::measured(status_of(clone_groups > 0), true, observed, 0.0))
-}
-
-/// Collect the gates a dead-code or check run evaluated.
-pub struct CheckGateInputs<'a> {
-    /// The number of findings at `error` severity.
-    pub error_findings: usize,
-    pub regression: Option<&'a crate::regression::RegressionOutcome>,
-    pub baseline_staleness: Option<&'a fallow_output::BaselineStaleness>,
-    pub fail_on_stale_baseline: bool,
-    pub type_aware_require: fallow_config::TypeAwareRequire,
-    pub type_aware_meta: Option<&'a fallow_types::envelope::TypeAwareMeta>,
-    /// No type-aware sidecar was found. See [`type_aware_fallback_outcome`].
-    pub type_aware_sidecar_missing: bool,
-    /// The `parse-error` gate, when it is armed. See [`parse_error_outcome`].
-    pub parse_error: Option<GateOutcome>,
-}
-
-/// Build the dead-code envelope's `gate_outcomes`. Always present, because the
-/// severity rule always decides the exit code.
 pub fn check_gate_outcomes(input: &CheckGateInputs<'_>) -> Option<GateOutcomes> {
-    let mut gates = GateOutcomes::new();
-    gates.insert_if(
-        GateName::Regression,
-        regression_outcome(input.regression, true),
-    );
-    gates.insert_if(
-        GateName::StaleBaseline,
-        stale_baseline_outcome(input.baseline_staleness, input.fail_on_stale_baseline),
-    );
-    gates.insert_if(
-        GateName::BaselineGrowth,
+    fallow_engine::programmatic::gates::check_gate_outcomes(
+        input,
         crate::baseline_growth::recorded_outcome(crate::baseline_growth::GrowthOwner::DeadCode),
-    );
-    gates.insert_if(
-        GateName::TypeAwareRequire,
-        type_aware_outcome(input.type_aware_require, input.type_aware_meta),
-    );
-    gates.insert_if(
-        GateName::TypeAwareFallback,
-        type_aware_fallback_outcome(input.type_aware_sidecar_missing),
-    );
-    gates.insert_if(GateName::ParseError, input.parse_error.clone());
-    gates.insert(
-        GateName::ErrorSeverityFindings,
-        error_severity_outcome(input.error_findings, true),
-    );
-    finish(gates)
+        report_only(),
+    )
 }
-
-/// The inputs of [`duplication_gate_outcomes`].
-#[derive(Clone, Copy)]
-pub struct DuplicationGateInputs<'a> {
-    pub threshold: Option<f64>,
-    pub duplication_percentage: f64,
-    pub clone_groups: usize,
-    pub fail_on_findings: bool,
-    pub baseline_staleness: Option<&'a fallow_output::BaselineStaleness>,
-    pub fail_on_stale_baseline: bool,
-    /// The stale `code-duplication` markers, with their gate severity.
-    pub stale_markers: &'a [fallow_types::results::StaleSuppression],
-}
-
-/// The gates a duplication run evaluated.
-///
-/// The threshold verdict is the same [`crate::duplication::exceeds_threshold`] call
-/// that the exit path makes, so the published status and the process status
-/// cannot disagree. `duplication` has no default rule: a run that arms no gate
-/// publishes no object.
 pub fn duplication_gate_outcomes(input: &DuplicationGateInputs<'_>) -> Option<GateOutcomes> {
-    let DuplicationGateInputs {
-        threshold,
-        duplication_percentage,
-        clone_groups,
-        fail_on_findings,
-        baseline_staleness,
-        fail_on_stale_baseline,
-        stale_markers,
-    } = *input;
-    let mut gates = GateOutcomes::new();
-    // Armed only by a stale marker at `error`: a run with `warn` markers arms
-    // no gate.
-    let stale_errors = error_severity_count(stale_markers);
-    gates.insert_if(
-        GateName::ErrorSeverityFindings,
-        (stale_errors > 0).then(|| error_severity_outcome(stale_errors, true)),
-    );
-    gates.insert_if(
-        GateName::DuplicationThreshold,
-        // Armed, not the verdict: the standalone command exits on this gate,
-        // so a passing threshold still reports `enforced: true`.
-        duplication_threshold_outcome(threshold, duplication_percentage, true),
-    );
-    gates.insert_if(
-        GateName::DuplicationFindings,
-        duplication_findings_outcome(clone_groups, fail_on_findings),
-    );
-    gates.insert_if(
-        GateName::StaleBaseline,
-        stale_baseline_outcome(baseline_staleness, fail_on_stale_baseline),
-    );
-    gates.insert_if(
-        GateName::BaselineGrowth,
+    fallow_engine::programmatic::gates::duplication_gate_outcomes(
+        input,
         crate::baseline_growth::recorded_outcome(crate::baseline_growth::GrowthOwner::Duplication),
-    );
-    finish(gates)
+        report_only(),
+    )
 }
-
-/// What a health run armed, for [`health_gate_outcomes`].
-pub struct HealthGateInputs<'a> {
-    /// `--report-only`: every entry keeps its verdict with `enforced: false`.
-    pub report_only: bool,
-    /// `--min-score` with the computed score, when the gate is armed. A
-    /// missing score means that the caller asked for the gate without the
-    /// score it compares.
-    pub min_score: Option<(f64, Option<f64>)>,
-    /// `--min-severity` with the number of blocking findings at or above the
-    /// floor.
-    pub min_severity: Option<(fallow_output::FindingSeverity, usize)>,
-    /// The coverage-gap gate when it is armed: whether the run has gaps.
-    pub coverage_gaps: Option<bool>,
-    /// The runtime-coverage gate when a report is present: whether a finding
-    /// fails it.
-    pub runtime_coverage: Option<bool>,
-    /// The loaded baseline, when one was loaded.
-    pub baseline_staleness: Option<&'a fallow_output::BaselineStaleness>,
-    /// `--fail-on-stale-baseline`.
-    pub fail_on_stale_baseline: bool,
-    /// The number of complexity findings whose `complexity-*` rule is
-    /// `error`.
-    pub blocking_findings: usize,
-    /// The metadata of the type-aware coupling pass, when it ran.
-    pub type_aware_meta: Option<&'a fallow_types::envelope::TypeAwareMeta>,
-    /// The `parse-error` gate, when it is armed, built with `enforced: true`.
-    /// `--report-only` clamps it like every health gate.
-    pub parse_error: Option<GateOutcome>,
-    /// The `stale-threshold-override` gate, when it is armed, built with
-    /// `enforced: true`. `--report-only` clamps it like every health gate.
-    pub stale_threshold_override: Option<GateOutcome>,
-    /// The unmatched-coverage gate, when it is armed, built with
-    /// `enforced: true`. `--report-only` clamps it like every health gate.
-    pub unmatched_coverage: Option<GateOutcome>,
-}
-
-/// The gates a health run armed.
-///
-/// The default findings gate gives way to the severity gate when the
-/// command sets `--min-severity`.
 pub fn health_gate_outcomes(input: &HealthGateInputs<'_>) -> Option<GateOutcomes> {
-    let mut gates = GateOutcomes::new();
-    gates.insert_if(
-        GateName::TypeAwareRequire,
-        type_aware_meta_outcome(input.type_aware_meta),
-    );
-
-    if let Some((threshold, score)) = input.min_score {
-        gates.insert(
-            GateName::HealthMinScore,
-            score.map_or_else(
-                || GateOutcome::new(GateStatus::Skipped, false),
-                |score| GateOutcome::measured(status_of(score < threshold), true, score, threshold),
-            ),
-        );
-    }
-
-    if let Some((floor, reached)) = input.min_severity {
-        gates.insert(
-            GateName::HealthMinSeverity,
-            GateOutcome::counted(
-                status_of(reached > 0),
-                true,
-                #[expect(
-                    clippy::cast_precision_loss,
-                    reason = "a finding count never approaches the f64 integer limit"
-                )]
-                {
-                    reached as f64
-                },
-                severity_floor_label(floor),
-            ),
-        );
-    }
-
-    if let Some(has_gaps) = input.coverage_gaps {
-        gates.insert(
-            GateName::HealthCoverageGaps,
-            GateOutcome::new(status_of(has_gaps), true),
-        );
-    }
-
-    // Armed by `--runtime-coverage`, so it sits with the flag-armed gates:
-    // without it, a run whose only gate is runtime coverage exits 1 and
-    // publishes nothing.
-    if let Some(failing) = input.runtime_coverage {
-        gates.insert(
-            GateName::HealthRuntimeCoverage,
-            GateOutcome::new(status_of(failing), true),
-        );
-    }
-
-    gates.insert_if(
-        GateName::StaleBaseline,
-        stale_baseline_outcome(input.baseline_staleness, input.fail_on_stale_baseline),
-    );
-    gates.insert_if(
-        GateName::BaselineGrowth,
+    fallow_engine::programmatic::gates::health_gate_outcomes(
+        input,
         crate::baseline_growth::recorded_outcome(crate::baseline_growth::GrowthOwner::Health),
-    );
-
-    gates.insert_if(GateName::ParseError, input.parse_error.clone());
-    gates.insert_if(
-        GateName::StaleThresholdOverride,
-        input.stale_threshold_override.clone(),
-    );
-    gates.insert_if(
-        GateName::HealthUnmatchedCoverage,
-        input.unmatched_coverage.clone(),
-    );
-
-    // With `--min-severity` the findings gate IS the severity gate, recorded
-    // above under its own name.
-    if input.min_severity.is_none() {
-        gates.insert(
-            GateName::HealthFindings,
-            if input.min_score.is_some() {
-                // `--min-score` alone turns the findings branch off: complexity
-                // findings become informational.
-                GateOutcome::new(GateStatus::Skipped, false)
-            } else {
-                health_findings_outcome(input.blocking_findings, true)
-            },
-        );
-    }
-
-    if input.report_only {
-        gates.make_advisory();
-    }
-    gates.into_option()
+        report_only(),
+    )
 }
 
 /// Apply the CLI enforcement policy before the runner saves the report.
@@ -606,15 +174,6 @@ pub fn mutation_gate_outcomes(
         min_coverage,
     )
     .and_then(finish)
-}
-
-/// The wire spelling of a severity floor, for `threshold_label`.
-const fn severity_floor_label(severity: fallow_output::FindingSeverity) -> &'static str {
-    match severity {
-        fallow_output::FindingSeverity::Moderate => "moderate",
-        fallow_output::FindingSeverity::High => "high",
-        fallow_output::FindingSeverity::Critical => "critical",
-    }
 }
 
 /// The gates a security run evaluated.
@@ -667,146 +226,30 @@ pub fn audit_gate_outcomes(
     parse_error: Option<GateOutcome>,
     guardrail_weakening: Option<GateOutcome>,
 ) -> Option<GateOutcomes> {
-    let mut gates = GateOutcomes::new();
-    gates.insert(GateName::AuditVerdict, GateOutcome::new(verdict, true));
-    gates.insert_if(GateName::GuardrailWeakening, guardrail_weakening);
-    gates.insert_if(
-        GateName::TypeAwareRequire,
-        type_aware_meta_outcome(type_aware_meta),
-    );
-    gates.insert_if(
-        GateName::TypeAwareFallback,
-        type_aware_fallback_outcome(type_aware_sidecar_missing),
-    );
-    gates.insert_if(GateName::ParseError, parse_error);
-    gates.insert_if(
-        GateName::BaselineGrowth,
-        crate::baseline_growth::recorded_outcome(crate::baseline_growth::GrowthOwner::Audit),
-    );
-    if loaded_any_baseline {
-        gates.insert(
-            GateName::StaleBaseline,
-            GateOutcome::new(GateStatus::Skipped, false),
-        );
-    }
-    finish(gates)
+    fallow_engine::programmatic::gates::audit_gate_outcomes(
+        fallow_engine::programmatic::gates::AuditGateInputs {
+            verdict,
+            loaded_any_baseline,
+            type_aware_meta,
+            type_aware_sidecar_missing,
+            parse_error,
+            guardrail_weakening,
+            growth: crate::baseline_growth::recorded_outcome(
+                crate::baseline_growth::GrowthOwner::Audit,
+            ),
+        },
+        report_only(),
+    )
 }
 
-/// What the sections of a bare `fallow` run concluded, for
-/// [`combined_gate_outcomes`].
-pub struct CombinedGateInputs<'a> {
-    /// The regression outcome of the dead-code section.
-    pub regression: Option<&'a crate::regression::RegressionOutcome>,
-    /// The baselines each section loaded: dead code, duplication, health.
-    pub baselines: [Option<fallow_output::BaselineStaleness>; 3],
-    /// `--fail-on-stale-baseline`.
-    pub fail_on_stale_baseline: bool,
-    /// The type-aware completeness gate when the run requested it: whether
-    /// it failed.
-    pub type_aware_failed: Option<bool>,
-    /// No type-aware sidecar was found for the dead-code section. See
-    /// [`type_aware_fallback_outcome`].
-    pub type_aware_sidecar_missing: bool,
-    /// The duplication threshold and the measured percentage, when the duplication
-    /// section ran.
-    pub duplication: Option<(f64, f64)>,
-    /// The number of clone groups the duplication section reports, when it ran.
-    pub clone_groups: Option<usize>,
-    /// The number of findings at `error` severity in the dead-code section,
-    /// when it ran.
-    pub error_findings: Option<usize>,
-    /// The number of findings in the health section whose `complexity-*`
-    /// rule is `error`, when it ran.
-    pub health_blocking_findings: Option<usize>,
-    /// The coverage-gap gate of the health section when the `coverage-gaps`
-    /// rule is `error`: whether the run has gaps.
-    pub health_coverage_gaps: Option<bool>,
-    /// The `parse-error` gate, when it is armed. The combined run applies it
-    /// in every output format, so it keeps `enforced: true`.
-    pub parse_error: Option<GateOutcome>,
-    /// Arm the clone count gate with `--fail-on-findings` or `--ci`.
-    pub fail_on_findings: bool,
-}
+pub use fallow_engine::programmatic::gates::CombinedGateInputs;
 
-/// All formats use the same section gates. Only the clone count gate
-/// requires `--fail-on-findings` or `--ci`.
 pub fn combined_gate_outcomes(input: &CombinedGateInputs<'_>) -> Option<GateOutcomes> {
-    let mut gates = GateOutcomes::new();
-    gates.insert_if(
-        GateName::Regression,
-        regression_outcome(input.regression, true),
-    );
-    gates.insert_if(
-        GateName::StaleBaseline,
-        merged_stale_baseline_outcome(&input.baselines, input.fail_on_stale_baseline),
-    );
-    gates.insert_if(
-        GateName::BaselineGrowth,
+    fallow_engine::programmatic::gates::combined_gate_outcomes(
+        input,
         crate::baseline_growth::recorded_outcome(crate::baseline_growth::GrowthOwner::Combined),
-    );
-    if let Some(failed) = input.type_aware_failed {
-        gates.insert(
-            GateName::TypeAwareRequire,
-            GateOutcome::new(status_of(failed), true),
-        );
-    }
-    gates.insert_if(
-        GateName::TypeAwareFallback,
-        type_aware_fallback_outcome(input.type_aware_sidecar_missing),
-    );
-    gates.insert_if(GateName::ParseError, input.parse_error.clone());
-    if let Some((threshold, percentage)) = input.duplication {
-        gates.insert_if(
-            GateName::DuplicationThreshold,
-            duplication_threshold_outcome(Some(threshold), percentage, true),
-        );
-    }
-    if let Some(clone_groups) = input.clone_groups {
-        gates.insert_if(
-            GateName::DuplicationFindings,
-            duplication_findings_outcome(clone_groups, input.fail_on_findings),
-        );
-    }
-    if let Some(error_findings) = input.error_findings {
-        gates.insert(
-            GateName::ErrorSeverityFindings,
-            error_severity_outcome(error_findings, true),
-        );
-    }
-    if let Some(blocking) = input.health_blocking_findings {
-        gates.insert(
-            GateName::HealthFindings,
-            health_findings_outcome(blocking, true),
-        );
-    }
-    if let Some(has_gaps) = input.health_coverage_gaps {
-        gates.insert(
-            GateName::HealthCoverageGaps,
-            GateOutcome::new(status_of(has_gaps), true),
-        );
-    }
-    finish(gates)
-}
-
-/// One stale-baseline verdict for several loaded baselines: `fail` when any
-/// baseline trips, else `pass` when any was judged, else the first stand-down.
-fn merged_stale_baseline_outcome(
-    baselines: &[Option<fallow_output::BaselineStaleness>],
-    fail_on_stale_baseline: bool,
-) -> Option<GateOutcome> {
-    let outcomes: Vec<GateOutcome> = baselines
-        .iter()
-        .filter_map(|staleness| stale_baseline_outcome(staleness.as_ref(), fail_on_stale_baseline))
-        .collect();
-    let judged = |status: GateStatus| {
-        outcomes
-            .iter()
-            .find(|outcome| outcome.status == status)
-            .cloned()
-    };
-    judged(GateStatus::Fail)
-        .or_else(|| judged(GateStatus::Pass))
-        .or_else(|| outcomes.first().cloned())
+        report_only(),
+    )
 }
 
 #[cfg(test)]

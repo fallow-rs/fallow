@@ -157,14 +157,11 @@ fn audit_selection(
     args: &AuditDispatchArgs,
     duplication_off_in_config: bool,
 ) -> audit::AuditAnalysisSelection {
-    // Audit includes architecture in its dead-code gate.
-    let architecture = if audit_renders_brief(args)
-        || args.only.contains(&crate::AnalysisKind::DeadCode)
-        || args.skip.contains(&crate::AnalysisKind::DeadCode)
-    {
+    let architecture = if audit_renders_brief(args) {
         crate::check::ArchitectureSelection::All
     } else {
-        combined::resolve_architecture_selection(&args.only, &args.skip)
+        combined::analysis_selection(fallow_config::CommandKind::Audit, &args.only, &args.skip)
+            .architecture
     };
     audit::AuditAnalysisSelection {
         flags: fallow_types::flag_set!(Selection {

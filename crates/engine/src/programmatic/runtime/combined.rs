@@ -110,6 +110,7 @@ impl CombinedRequest for SessionProject<'_> {
             )?,
             duplication: crate::duplication::DuplicationReport::default(),
             ignored_clone_groups: Vec::new(),
+            default_ignore_skips: crate::duplication::DefaultIgnoreSkips::default(),
             changed_files: self.artifacts.changed_files,
             source_fingerprints: self
                 .artifacts
@@ -269,18 +270,54 @@ impl<C: Send, D: Send, H, E: Send> CombinedRequest for CombinedPasses<'_, C, D, 
     }
 }
 
-fn run_typed_combined(
+fn combined_verdict(
     options: &CombinedOptions,
-) -> ProgrammaticResult<CombinedProgrammaticOutput<EngineCloneMetadata>> {
-    if !(options.flags.contains(CombinedFlags::DEAD_CODE)
-        || options.flags.contains(CombinedFlags::DUPLICATION)
-        || options.flags.contains(CombinedFlags::HEALTH))
+    sections: &CombinedSectionRun,
+) -> (Option<fallow_output::GateOutcomes>, u8) {
+    let gate_outcomes = super::gates::aggregate::combined_gates(
+        &options.analysis.gates,
+        sections.dead_code.as_ref(),
+        sections.duplication.as_ref(),
+        sections.health.as_ref(),
+    );
+    let incomplete = sections
+        .dead_code
+        .as_ref()
+        .is_some_and(|s| s.exit_code == 2)
+        || sections
+            .duplication
+            .as_ref()
+            .is_some_and(|s| s.exit_code == 2)
+        || sections.health.as_ref().is_some_and(|s| s.exit_code == 2);
+
+    let code = if incomplete {
+        2
+    } else {
+        super::gates::exit_code(gate_outcomes.as_ref())
+    };
+    (gate_outcomes, code)
+}
+
+fn validate_combined_selection(options: &CombinedOptions) -> ProgrammaticResult<()> {
+    options.analysis.gates.validate_selection()?;
+    if options.analysis.gates.only_analyses.is_empty()
+        && options.analysis.gates.skip_analyses.is_empty()
+        && !(options.flags.contains(CombinedFlags::DEAD_CODE)
+            || options.flags.contains(CombinedFlags::DUPLICATION)
+            || options.flags.contains(CombinedFlags::HEALTH))
     {
         return Err(ProgrammaticError::new(run::COMBINED_EMPTY_MESSAGE, 2)
             .with_code("FALLOW_COMBINED_EMPTY")
             .with_context("combined"));
     }
 
+    Ok(())
+}
+
+fn run_typed_combined(
+    options: &CombinedOptions,
+) -> ProgrammaticResult<CombinedProgrammaticOutput<EngineCloneMetadata>> {
+    validate_combined_selection(options)?;
     let start = Instant::now();
     let resolved = resolve_programmatic_analysis_context(&options.analysis)?;
     resolved.install(|| {
@@ -290,8 +327,9 @@ fn run_typed_combined(
         // health from config. The shared-session paths below do not pass
         // through the checks of `run_dead_code` and `run_health`, so the
         // check runs here.
-        let run = if options.flags.contains(CombinedFlags::DEAD_CODE)
-            || options.flags.contains(CombinedFlags::HEALTH)
+        let run = if options.analysis.semantic_refinement.is_none()
+            && (options.flags.contains(CombinedFlags::DEAD_CODE)
+                || options.flags.contains(CombinedFlags::HEALTH))
         {
             super::type_aware_config::resolve_run_refusing_type_aware(
                 &options.analysis,
@@ -302,7 +340,9 @@ fn run_typed_combined(
         } else {
             resolve()?
         };
-        let options = &options_with_run_plan(options, &run);
+        let mut effective = options_with_run_plan(options, &run);
+        super::type_aware_config::resolve_for_host(&mut effective.analysis, &run)?;
+        let options = &effective;
         super::config_baselines::load_run_baselines(
             &resolved,
             run.config(),
@@ -318,7 +358,7 @@ fn run_typed_combined(
         let production_modes = run.production_modes();
         let prepared = prepare_combined_options(options, production_modes);
         let changed_files = changed_files_for_run(&resolved)?;
-        let sections = run_combined_sections(
+        let mut sections = run_combined_sections(
             &CombinedRun {
                 options,
                 resolved: &resolved,
@@ -329,6 +369,19 @@ fn run_typed_combined(
             production_modes,
         )?;
 
+        if let (Some(request), Some(output)) = (
+            &options.analysis.gates.fail_on_regression,
+            &mut sections.dead_code,
+        ) {
+            super::gates::apply_regression(
+                output,
+                request,
+                &resolved,
+                options.analysis.gates.architecture,
+                &[],
+                options.analysis.gates.report_only,
+            )?;
+        }
         let next_steps = combined_next_steps(
             sections.dead_code.as_ref(),
             sections.duplication.as_ref(),
@@ -337,7 +390,10 @@ fn run_typed_combined(
             sections.workspaces.as_deref(),
         );
 
+        let (gate_outcomes, exit_code) = combined_verdict(options, &sections);
         Ok(CombinedProgrammaticOutput {
+            gate_outcomes,
+            exit_code,
             dead_code: sections.dead_code,
             duplication: sections.duplication,
             health: sections.health,
@@ -423,7 +479,15 @@ fn health_runs_alone(
 /// it off.
 fn options_with_run_plan(options: &CombinedOptions, run: &ResolvedRun) -> CombinedOptions {
     let runs = |analysis| matches!(run.analysis(analysis), AnalysisSlot::Runs(_));
+    let mut analysis = options.analysis.clone();
+    if let Some(lists) = analysis
+        .gates
+        .selection(fallow_config::CommandKind::Combined)
+    {
+        analysis.gates.architecture = lists.architecture;
+    }
     CombinedOptions {
+        analysis,
         flags: options
             .flags
             .with_value(CombinedFlags::DEAD_CODE, runs(PlannedAnalysis::DeadCode))
@@ -650,6 +714,7 @@ fn run_combined_with_project_artifacts(
         super::duplication::DuplicationRunReport {
             report: project.duplication,
             ignored_clone_groups: project.ignored_clone_groups,
+            default_ignore_skips: project.default_ignore_skips,
             focused_on_changed_files: changed_files.is_some(),
         },
         start,

@@ -348,7 +348,19 @@ pub fn run_inputs(
         origin: origin(name),
     };
     let when_true = |value: bool, name| value.then(|| given(true, name));
-    let mut inputs = RunInputs::new(surface, env, entry.command(), entry.selection());
+    let selection = options.gates.selection(entry.command()).map_or_else(
+        || entry.selection(),
+        |lists| SelectionInput::Lists {
+            only: lists.only,
+            skip: lists.skip,
+            origin: origin(OptionName {
+                api: "analysis.gates",
+                node: "analyses",
+                mcp: "analyses",
+            }),
+        },
+    );
+    let mut inputs = RunInputs::new(surface, env, entry.command(), selection);
     inputs.root = options.root.clone().map(|root| Given {
         value: root,
         origin: origin(ROOT),
@@ -381,6 +393,26 @@ pub fn run_inputs(
         .type_aware
         .enabled
         .map(|enabled| given(enabled, TYPE_AWARE));
+    if !options.type_aware.projects.is_empty() {
+        inputs.type_aware.projects = Some(Given {
+            value: options.type_aware.projects.clone(),
+            origin: origin(OptionName {
+                api: "analysis.type_aware.projects",
+                node: "typeAware.projects",
+                mcp: "type_aware_project",
+            }),
+        });
+    }
+    if options.type_aware.require != fallow_config::TypeAwareRequire::default() {
+        inputs.type_aware.require = Some(Given {
+            value: options.type_aware.require,
+            origin: origin(OptionName {
+                api: "analysis.type_aware.require",
+                node: "typeAware.require",
+                mcp: "type_aware_require",
+            }),
+        });
+    }
     inputs.output = OutputFormat::Json;
     inputs.quiet = true;
     if entry.reads_production() {

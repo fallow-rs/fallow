@@ -39,6 +39,8 @@ impl ProgrammaticHealthRunner for FakeHealthRunner {
     ) -> Result<ProgrammaticHealthRun, ProgrammaticError> {
         Ok(ProgrammaticHealthRun {
             analysis: ProgrammaticHealthAnalysis {
+                gate_outcomes: None,
+                type_aware: None,
                 report: HealthReport::default(),
                 grouping: None,
                 root: self.root.clone(),

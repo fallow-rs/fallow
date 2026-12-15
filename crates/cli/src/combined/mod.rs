@@ -125,25 +125,27 @@ pub fn planned_lists(
     only: &[AnalysisKind],
     skip: &[AnalysisKind],
 ) -> (Vec<PlannedAnalysis>, Vec<PlannedAnalysis>) {
-    let planned = |kind: &AnalysisKind, architecture: Option<PlannedAnalysis>| match kind {
-        AnalysisKind::DeadCode => Some(PlannedAnalysis::DeadCode),
-        AnalysisKind::Duplication => Some(PlannedAnalysis::Duplication),
-        AnalysisKind::Health => Some(PlannedAnalysis::Health),
-        AnalysisKind::Architecture => architecture,
-    };
-    (
-        only.iter()
-            .filter_map(|kind| planned(kind, Some(PlannedAnalysis::DeadCode)))
-            .collect(),
-        skip.iter()
-            .filter(|kind| {
-                command == fallow_config::CommandKind::Audit
-                    || **kind != AnalysisKind::DeadCode
-                    || skip.contains(&AnalysisKind::Architecture)
+    let selection = analysis_selection(command, only, skip);
+    (selection.only, selection.skip)
+}
+
+pub fn analysis_selection(
+    command: fallow_config::CommandKind,
+    only: &[AnalysisKind],
+    skip: &[AnalysisKind],
+) -> fallow_engine::programmatic::AnalysisSelection {
+    use fallow_engine::programmatic::{AnalysisKind as Kind, AnalysisSelection};
+    let names = |list: &[AnalysisKind]| {
+        list.iter()
+            .map(|kind| match kind {
+                AnalysisKind::DeadCode => Kind::DeadCode,
+                AnalysisKind::Duplication => Kind::Duplication,
+                AnalysisKind::Health => Kind::Health,
+                AnalysisKind::Architecture => Kind::Architecture,
             })
-            .filter_map(|kind| planned(kind, None))
-            .collect(),
-    )
+            .collect::<Vec<_>>()
+    };
+    AnalysisSelection::from_lists(command, &names(only), &names(skip))
 }
 
 /// Which analyses the bare `fallow` run executes.
@@ -184,21 +186,7 @@ pub fn resolve_architecture_selection(
     only: &[AnalysisKind],
     skip: &[AnalysisKind],
 ) -> ArchitectureSelection {
-    let selected = |kind| {
-        if only.is_empty() {
-            !skip.contains(&kind)
-        } else {
-            only.contains(&kind)
-        }
-    };
-    match (
-        selected(AnalysisKind::DeadCode),
-        selected(AnalysisKind::Architecture),
-    ) {
-        (true, false) => ArchitectureSelection::Exclude,
-        (false, true) => ArchitectureSelection::Only,
-        _ => ArchitectureSelection::All,
-    }
+    analysis_selection(fallow_config::CommandKind::Combined, only, skip).architecture
 }
 
 pub fn run_combined(opts: &CombinedOptions<'_>) -> ExitCode {
