@@ -647,6 +647,17 @@ pub struct StylingFinding {
     pub internal: StylingFindingInternal,
 }
 
+impl StylingFinding {
+    /// Whether this styling finding fails a gate.
+    ///
+    /// Only an explicit `error` rule (top-level or via `overrides[].rules`)
+    /// sets `Error`. `Warn` findings remain advisory.
+    #[must_use]
+    pub const fn blocks(&self) -> bool {
+        matches!(self.effective_severity, StylingFindingSeverity::Error)
+    }
+}
+
 /// In-process data of a styling finding that the serialized finding does not
 /// carry.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

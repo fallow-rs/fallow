@@ -318,19 +318,19 @@ pub fn unenforced_gates_line(
     ))
 }
 
-/// The hint for a findings gate under `--fail-on-issues` or `--ci`. A rule
-/// set to `warn` does not help there, because the flag promotes it to `error`.
-const FAIL_ON_ISSUES_HINT: &str = "Under --fail-on-issues (also set by --ci), a rule set to \
-     \"warn\" also fails the run. To report findings without a failure, remove the flag and set \
-     the rules to \"warn\".";
+/// The hint for a findings gate under `--fail-on-issues` or `--ci`. Standard
+/// `warn` rules are promoted to `error`, while advisory `css-*` and component
+/// health rules stay `warn`.
+const FAIL_ON_ISSUES_HINT: &str = "Under --fail-on-issues (also set by --ci), warn rules fail \
+     the run except advisory css-* and component health rules. To report findings without a \
+     failure, remove the flag and set the rules to \"warn\".";
 
 /// How to keep the findings of a default exit rule without a failed run.
 fn exit_hint(name: &str) -> Option<&'static str> {
     match name {
         "health-findings" => Some(
-            "To report complexity findings without a failure, set the rules \
-             complexity-cyclomatic, complexity-cognitive, complexity-crap and \
-             complexity-file-lines to \"warn\", or run `fallow health --report-only`.",
+            "To report health findings without a failure, set the complexity-* or css-* rules \
+             to \"warn\", or run `fallow health --report-only`.",
         ),
         "error-severity-findings" => {
             Some("To report a finding type without a failure, set its rule to \"warn\".")

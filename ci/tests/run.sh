@@ -3548,6 +3548,46 @@ ARGV=$(cat "$FALLOW_TEST_LOG")
 assert_contains "$ARGV" "--min-score 90" "gitlab gate: min-score reaches the CLI"
 assert_contains "$ARGV" "--complexity" "gitlab gate: min-score adds --complexity"
 
+# Error-level styling findings count toward health issues and fail
+# FALLOW_FAIL_ON_ISSUES, while warn-level styling findings stay advisory (#6606).
+ENVELOPE=$(gitlab_gate_envelope '{"health-findings":{"status":"fail","enforced":true,"observed":1.0,"threshold_label":"error"}}' '"summary":{"functions_above_threshold":0},"styling_findings":[{"code":"css-broken-reference","sub_kind":"undefined-keyframes","path":"app.css","line":1,"value":"missing","effective_severity":"error"},{"code":"css-token-drift","sub_kind":"tailwind-arbitrary-value","path":"app.css","line":2,"value":"w-[13px]","effective_severity":"warn"}]')
+OUT=$(run_generated_gitlab_fixture "$GATE_WORK" \
+  MOCK_GATE_ENVELOPE="$ENVELOPE" \
+  FALLOW_COMMAND=health \
+  FALLOW_FAIL_ON_ISSUES=true)
+GATE_STATUS=$?
+assert_contains "$OUT" "Found 1 issues" "gitlab health: counts error-level styling findings only"
+if [ "$GATE_STATUS" = "1" ]; then
+  pass "gitlab health: error-level styling finding fails FALLOW_FAIL_ON_ISSUES"
+else
+  fail "gitlab health: error-level styling finding fails FALLOW_FAIL_ON_ISSUES" "got $GATE_STATUS: $OUT"
+fi
+
+ENVELOPE=$(gitlab_gate_envelope '{"health-findings":{"status":"pass","enforced":true,"observed":0.0,"threshold_label":"error"}}' '"summary":{"functions_above_threshold":0},"styling_findings":[{"code":"css-broken-reference","sub_kind":"undefined-keyframes","path":"app.css","line":1,"value":"missing","effective_severity":"warn"}]')
+OUT=$(run_generated_gitlab_fixture "$GATE_WORK" \
+  MOCK_GATE_ENVELOPE="$ENVELOPE" \
+  FALLOW_COMMAND=health \
+  FALLOW_FAIL_ON_ISSUES=true)
+GATE_STATUS=$?
+assert_contains "$OUT" "Found 0 issues" "gitlab health: warn-level styling finding counts as zero"
+if [ "$GATE_STATUS" = "0" ]; then
+  pass "gitlab health: warn-level styling finding leaves pipeline green"
+else
+  fail "gitlab health: warn-level styling finding leaves pipeline green" "got $GATE_STATUS: $OUT"
+fi
+
+ENVELOPE=$(gitlab_gate_envelope '{"health-findings":{"status":"fail","enforced":false,"observed":1.0,"threshold_label":"error"}}' '"summary":{"functions_above_threshold":0},"styling_findings":[{"code":"css-broken-reference","sub_kind":"undefined-keyframes","path":"app.css","line":1,"value":"missing","effective_severity":"error"}]')
+OUT=$(run_generated_gitlab_fixture "$GATE_WORK" \
+  MOCK_GATE_ENVELOPE="$ENVELOPE" \
+  FALLOW_COMMAND=health \
+  FALLOW_FAIL_ON_ISSUES=true)
+GATE_STATUS=$?
+if [ "$GATE_STATUS" = "0" ]; then
+  pass "gitlab health: standalone health with unenforced health-findings leaves pipeline green"
+else
+  fail "gitlab health: standalone health with unenforced health-findings leaves pipeline green" "got $GATE_STATUS: $OUT"
+fi
+
 rm -rf "$GATE_WORK"
 
 # --- Architecture command (issue #3271) ---

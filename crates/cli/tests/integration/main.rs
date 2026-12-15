@@ -179,6 +179,7 @@ mod health_coverage_gaps_override_tests;
 mod health_crap_coverage_tests;
 mod health_css_bound_class_tests;
 mod health_css_finding_line_tests;
+mod health_css_gate_tests;
 mod health_css_rule_override_tests;
 mod health_css_runtime_class_tests;
 mod health_css_template_markup_tests;

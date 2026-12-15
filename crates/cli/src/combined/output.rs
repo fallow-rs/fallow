@@ -879,7 +879,7 @@ fn failure_summary_parts(
         && let Some(r) = health_result
     {
         // The findings after the baseline, the same count the gate reads.
-        let blocking = r.report.findings.iter().filter(|f| f.blocks()).count();
+        let blocking = crate::health::blocking_findings_count(r);
         parts.push(health_failure_label(blocking));
     }
     parts
@@ -1332,8 +1332,7 @@ fn combined_gate_outcomes(
             .map(|result| (result.threshold, result.report.stats.duplication_percentage)),
         clone_groups: dupes_result.map(|result| result.report.stats.clone_groups),
         error_findings: combined_error_findings(check_result, dupes_result),
-        health_blocking_findings: health_result
-            .map(|result| result.report.findings.iter().filter(|f| f.blocks()).count()),
+        health_blocking_findings: health_result.map(crate::health::blocking_findings_count),
         health_coverage_gaps: health_result.and_then(|result| {
             result
                 .should_fail_on_coverage_gaps
