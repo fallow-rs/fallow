@@ -5,7 +5,7 @@
 //! reason only through the request's [`CancellationToken`]; it keeps polling
 //! the handler future. [`with_request_cancellation`] makes that token visible
 //! to the work of the call, so the subprocess route can kill its process tree
-//! and the typed route can set the `fallow-api` cancellation flag.
+//! and the typed route can set the `fallow-engine` cancellation flag.
 //!
 //! The token travels as a task-local value instead of a parameter of every
 //! tool function. Each direct tool runs inline in the `call_tool` future, so

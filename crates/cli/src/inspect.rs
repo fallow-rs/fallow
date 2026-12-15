@@ -418,17 +418,20 @@ fn collect_semantic_evidence(
         .iter()
         .map(PathBuf::from)
         .collect::<Vec<_>>();
-    let outcome =
-        match fallow_api::inspect_type_aware_symbol(&config.root, &projects, symbol, &entry_points)
-        {
-            Ok(outcome) => outcome,
-            Err(error) => {
-                return semantic_error_sections(
-                    &error.to_string(),
-                    Some(config.type_aware.require.into()),
-                );
-            }
-        };
+    let outcome = match fallow_type_aware::inspect_type_aware_symbol(
+        &config.root,
+        &projects,
+        symbol,
+        &entry_points,
+    ) {
+        Ok(outcome) => outcome,
+        Err(error) => {
+            return semantic_error_sections(
+                &error.to_string(),
+                Some(config.type_aware.require.into()),
+            );
+        }
+    };
     let trace = InspectEvidenceSection::semantic(
         InspectEvidenceScope::Symbol,
         outcome.trace.status,

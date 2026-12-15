@@ -1156,7 +1156,7 @@ fn timed_dispatch(
 /// prevent, and the deadline can ask them to stop but not force them to.
 /// Subprocess-backed calls are both the expensive ones and the only ones a
 /// deadline can actually kill, so they are what the workers overlap. Every
-/// worker reaches `fallow-api`'s decline path immediately, so no worker ever
+/// worker reaches `fallow-engine`'s decline path immediately, so no worker ever
 /// starts in-process work.
 fn run_batch_dispatches(
     binary: &str,
@@ -1282,7 +1282,7 @@ fn run_api_tool_with_deadline(
 ///
 /// The deadline and a client cancel of `request` set the call's cancellation
 /// token, so the abandoned analysis
-/// stops at its next `fallow-api` stage boundary rather than always running to
+/// stops at its next `fallow-engine` stage boundary rather than always running to
 /// completion. That stop is cooperative and has no upper bound: a token set
 /// inside a long stage is not seen until the stage ends, and one route
 /// (`explain`) does not read it at all. `abandoned` is therefore still what

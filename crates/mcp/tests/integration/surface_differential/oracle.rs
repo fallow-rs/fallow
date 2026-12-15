@@ -88,7 +88,7 @@ impl Run {
     }
 }
 
-/// The CLI, MCP, `fallow_api`, the LSP and the Node bindings report the same
+/// The CLI, MCP, `fallow_engine`, the LSP and the Node bindings report the same
 /// dead-code findings, with the same paths, positions and ids.
 fn dead_code_agrees(seed: u64) {
     let mut run = Run::new(seed);
@@ -114,7 +114,7 @@ fn dead_code_agrees(seed: u64) {
         &mcp_cli_route,
     );
     failures.same(
-        "fallow_api dead-code findings (the Node binding path)",
+        "fallow_engine dead-code findings (the Node binding path)",
         &reference,
         &facts::dead_code(&api::dead_code(&root)),
     );
@@ -224,11 +224,11 @@ fn duplication_agrees(seed: u64) {
                 .clone(),
         ),
         (
-            "fallow_api duplication (the Node binding path)",
+            "fallow_engine duplication (the Node binding path)",
             api::duplication(&root, None),
         ),
         (
-            "fallow_api duplication with `changed_since`",
+            "fallow_engine duplication with `changed_since`",
             api::duplication(&root, Some(&base)),
         ),
     ];
@@ -265,7 +265,7 @@ fn duplication_agrees(seed: u64) {
 }
 
 /// `trace` agrees with the report, and the trace answers agree on the CLI,
-/// MCP and `fallow_api`.
+/// MCP and `fallow_engine`.
 fn traces_agree(seed: u64) {
     let mut run = Run::new(seed);
     let root = run.root().to_path_buf();
@@ -302,7 +302,7 @@ fn traces_agree(seed: u64) {
             &facts::trace(&mcp),
         );
         failures.same(
-            &format!("{what} on fallow_api"),
+            &format!("{what} on fallow_engine"),
             &facts::trace(&cli),
             &facts::trace(&api),
         );
@@ -369,7 +369,7 @@ fn trace_export_everywhere(
         &facts::trace(&from_mcp),
     );
     failures.same(
-        &format!("`{target}` trace on fallow_api"),
+        &format!("`{target}` trace on fallow_engine"),
         &facts::trace(&cli),
         &facts::trace(&api::trace_export(root, file, name)),
     );

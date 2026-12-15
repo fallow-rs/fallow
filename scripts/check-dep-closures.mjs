@@ -3,6 +3,18 @@ import { pathToFileURL } from "node:url";
 
 const workspaceCrates = "fallow-*";
 const schema = ["schemars", "schemars_derive"];
+const companionRules = [
+  "fallow-cli",
+  "fallow-lsp",
+  "fallow-mcp",
+  "fallow-connect",
+  "fallow-coverage-runner",
+  "ureq",
+  "rustls",
+  "ring",
+  "ml-dsa",
+  ...schema,
+];
 const defaultRules = {
   "fallow-types": ["tempfile", "rustix", "windows-sys"],
   "fallow-io": [workspaceCrates],
@@ -21,9 +33,23 @@ const defaultRules = {
   "fallow-core": ["indicatif", "ureq", "rustls", "schemars"],
   "fallow-engine": ["colored", ...schema],
   "fallow-output": ["schemars", "ureq", "rustls"],
-  "fallow-coverage-runner": ["fallow-cli", "fallow-api", "fallow-lsp", "fallow-mcp"],
-  "fallow-connect": ["fallow-cli", "fallow-api", "fallow-core", "fallow-lsp", "fallow-mcp"],
-  "fallow-api": schema,
+  "fallow-coverage-runner": [
+    "fallow-cli",
+    "fallow-type-aware",
+    "fallow-similar",
+    "fallow-lsp",
+    "fallow-mcp",
+  ],
+  "fallow-connect": [
+    "fallow-cli",
+    "fallow-type-aware",
+    "fallow-similar",
+    "fallow-core",
+    "fallow-lsp",
+    "fallow-mcp",
+  ],
+  "fallow-type-aware": companionRules,
+  "fallow-similar": companionRules,
   "fallow-cli": schema,
   "fallow-lsp": schema,
   "fallow-node": schema,
@@ -42,8 +68,16 @@ const directRules = {
 };
 
 const minimalRules = {
-  "fallow-coverage-runner": ["fallow-cli", "fallow-api", "fallow-core", "fallow-lsp", "fallow-mcp"],
-  "fallow-api": ["ureq", "rustls", "ring", "ml-dsa", "fallow-connect", "fallow-coverage-runner"],
+  "fallow-coverage-runner": [
+    "fallow-cli",
+    "fallow-type-aware",
+    "fallow-similar",
+    "fallow-core",
+    "fallow-lsp",
+    "fallow-mcp",
+  ],
+  "fallow-type-aware": companionRules,
+  "fallow-similar": companionRules,
   "fallow-engine": ["ureq", "rustls", "colored", ...schema],
   "fallow-cli": [
     "fallow-connect",

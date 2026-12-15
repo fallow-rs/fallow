@@ -29,7 +29,7 @@ pub(super) struct DoctorOptions<'a> {
 /// network access, or third-party execution.
 #[must_use]
 pub(super) fn run_doctor(options: &DoctorOptions<'_>) -> DoctorOutput {
-    run_doctor_with_discovery(options, &fallow_api::discover_companion)
+    run_doctor_with_discovery(options, &fallow_type_aware::discover_companion)
 }
 
 fn run_doctor_with_discovery<F>(options: &DoctorOptions<'_>, discover_companion: &F) -> DoctorOutput

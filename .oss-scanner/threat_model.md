@@ -51,7 +51,7 @@ Most important:
 
 Less important, but in scope:
 
-- `crates/napi`, `crates/api`: library bindings with the same analysis.
+- `crates/napi`, `crates/engine`: library bindings with the same analysis.
 - `tools/type-aware-sidecar`: an optional Node.js companion program.
 - `tools/similar-code-sidecar`: an optional Rust companion program in its own
   Cargo workspace. This image does not build it.

@@ -15,7 +15,7 @@ inventory.
 - `crates/cli/src/report/` owns terminal rendering and CLI format dispatch.
 - `crates/cli/src/fix/` owns fix previews, approvals, and verified file writes.
   Edit planning lives in `crates/engine/src/fix_plan/`.
-- `crates/api/` runs typed analyses. `crates/output/` builds the reports.
+- `fallow_engine::programmatic` runs typed analyses. `crates/output/` builds the reports.
 - `crates/engine/` owns analysis, duplication, health, discovery, and
   command-neutral project state.
 - `crates/output/` owns serialized report types and stable envelopes.
@@ -203,7 +203,7 @@ run:
    `coverage analyze` reads the production mode from the config.
    `coverage upload-inventory` and `coverage upload-static-findings` read the
    global `--production` and `--no-production` flags. `mutation`
-   and `similar-code` run through `fallow-api` with the host of
+   and `similar-code` use the companion clients with the host from
    `run_inputs::cli_host`, so their runs resolve as `Surface::Cli`.
 7. The base side of `fallow security --gate newly-reachable` resolves with
    `fallow_engine::resolved_run::resolve_base_run` and `BaseConfig::BaseCopy`,

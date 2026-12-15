@@ -3,7 +3,7 @@
 // Fallow accepts a companion of another release when it speaks the same
 // `wire_protocol_version`. That is safe only when every change of the wire
 // format raises the version. This script hashes the sources that define the
-// format and compares the hash with `crates/api/type-aware-protocol-contract.json`.
+// format and compares the hash with `crates/type-aware/type-aware-protocol-contract.json`.
 //
 // Usage:
 //   node scripts/type-aware-protocol-contract.mjs           check the pin
@@ -24,12 +24,12 @@
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, posix, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 export const MANIFEST_PATH = "crates/engine/type-aware-protocol.json";
-export const PIN_PATH = "crates/api/type-aware-protocol-contract.json";
+export const PIN_PATH = "crates/type-aware/type-aware-protocol-contract.json";
 /**
  * Version of the hash computation. Raise it when this script changes what the
  * hash covers or how it normalizes text. A pin of another method is not
@@ -38,6 +38,11 @@ export const PIN_PATH = "crates/api/type-aware-protocol-contract.json";
  */
 export const HASH_METHOD = 2;
 const methodOf = (pin) => pin.hash_method ?? 1;
+
+// Hash method 2 includes the original source paths. Keep them stable when
+// the client moves so the wire version changes only with the protocol.
+const originalRoot = "crates/api";
+const originalPath = (path) => path.replace("crates/type-aware", originalRoot);
 
 /**
  * The sources that define the wire format.
@@ -50,21 +55,24 @@ const methodOf = (pin) => pin.hash_method ?? 1;
  *   this module's contract, in wire order before the request itself.
  */
 const CONTRACT_SOURCES = [
-  // The protocol pin includes this stable source name even when its crate changes.
-  { path: MANIFEST_PATH, hashPath: "crates/api/type-aware-protocol.json", kind: "json" },
+  {
+    path: MANIFEST_PATH,
+    hashPath: posix.join(originalRoot, posix.basename(MANIFEST_PATH)),
+    kind: "json",
+  },
   { path: "tools/type-aware-sidecar/src/protocol.mjs", kind: "module" },
   { path: "tools/type-aware-sidecar/src/cli.mjs", kind: "module" },
   { path: "tools/type-aware-sidecar/src/response-normalization.mjs", kind: "module" },
   {
-    path: "crates/api/src/type_aware/transport/mod.rs",
+    path: "crates/type-aware/src/type_aware/transport/mod.rs",
     kind: "serde",
     exclude: ["TypeAwareStatus"],
   },
-  { path: "crates/api/src/type_aware/transport/session.rs", kind: "serde" },
-  { path: "crates/api/src/type_aware/client/mod.rs", kind: "serde" },
-  { path: "crates/api/src/type_aware/client/call_evidence.rs", kind: "serde" },
+  { path: "crates/type-aware/src/type_aware/transport/session.rs", kind: "serde" },
+  { path: "crates/type-aware/src/type_aware/client/mod.rs", kind: "serde" },
+  { path: "crates/type-aware/src/type_aware/client/call_evidence.rs", kind: "serde" },
   {
-    path: "crates/api/src/type_aware/mutant_typecheck.rs",
+    path: "crates/type-aware/src/type_aware/mutant_typecheck.rs",
     kind: "serde",
     typeSources: ["crates/mutation-runner/src/type_aware.rs"],
   },
@@ -278,7 +286,7 @@ export const contractHash = (
   for (const source of sources) {
     const { text, items } = sourceText(root, source);
     contractItems.push(...items);
-    hash.update(`${source.hashPath ?? source.path}\n${text}\n\0\n`);
+    hash.update(`${source.hashPath ?? originalPath(source.path)}\n${text}\n\0\n`);
   }
   for (const item of sharedItems(root, contractItems, sharedSources)) {
     hash.update(`${item.path}:${item.name}\n${item.text}\n\0\n`);
@@ -388,8 +396,11 @@ export const basePinProblems = (pin, base) => {
 
 /** The pin of `ref`, or `undefined` when git or the ref has none. */
 export const readBasePin = (ref = "origin/main", root = ROOT) => {
-  const result = spawnSync("git", ["show", `${ref}:${PIN_PATH}`], { cwd: root, encoding: "utf8" });
-  return result.status === 0 ? JSON.parse(result.stdout) : undefined;
+  for (const path of [PIN_PATH, originalPath(PIN_PATH)]) {
+    const result = spawnSync("git", ["show", `${ref}:${path}`], { cwd: root, encoding: "utf8" });
+    if (result.status === 0) return JSON.parse(result.stdout);
+  }
+  return undefined;
 };
 
 const isDirectInvocation =

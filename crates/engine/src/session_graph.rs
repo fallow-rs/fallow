@@ -7,6 +7,7 @@ use fallow_types::extract::ModuleInfo;
 use crate::EngineResult;
 use crate::core_backend;
 use crate::module_graph::RetainedModuleGraph;
+#[cfg(test)]
 use crate::results::{DeadCodeAnalysisArtifacts, SharedDeadCodeAnalysisArtifacts};
 use crate::run_beside::run_beside;
 use crate::session::{AnalysisSession, SharedParsedModules};
@@ -85,7 +86,10 @@ impl AnalysisSession {
     /// # Errors
     ///
     /// Returns an error if parsing or analysis fails.
-    pub fn analyze_dead_code_keeping_graph(&self) -> EngineResult<DeadCodeAnalysisArtifacts> {
+    #[cfg(test)]
+    pub(crate) fn analyze_dead_code_keeping_graph(
+        &self,
+    ) -> EngineResult<DeadCodeAnalysisArtifacts> {
         self.analyze_dead_code_with_reuse_artifacts(false, GraphChoice::GraphOnly, false)
             .map(SharedDeadCodeAnalysisArtifacts::into_owned)
     }

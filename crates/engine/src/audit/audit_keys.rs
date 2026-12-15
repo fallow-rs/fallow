@@ -10,9 +10,7 @@ mod ledger_collections;
 #[path = "audit_keys_styling.rs"]
 mod styling;
 
-pub use styling::{
-    styling_finding_key, styling_keys, styling_ledger_keys, styling_ledger_keys_with_diff,
-};
+pub(crate) use styling::{styling_keys, styling_ledger_keys, styling_ledger_keys_with_diff};
 
 use collection::AuditCollection;
 
@@ -25,14 +23,15 @@ pub use crate::audit::audit_complexity::{
     ChangedPaths, ComplexityBaseline, ComplexityClass, ComplexityMetrics,
     classify_complexity_attribution, classify_complexity_attribution_against_all,
     classify_complexity_attribution_against_all_with_moves,
-    classify_complexity_attribution_with_moves, classify_complexity_findings,
-    classify_complexity_findings_against_all, complexity_baseline, complexity_baseline_keys,
-    complexity_ledger_keys, remap_complexity_baseline_for_renames,
+    classify_complexity_attribution_with_moves, complexity_baseline_keys,
+};
+pub(crate) use crate::audit::audit_complexity::{
+    complexity_baseline, complexity_ledger_keys, remap_complexity_baseline_for_renames,
 };
 
 /// One dead-code finding classified for audit comparison.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AuditFindingRecord {
+pub(crate) struct AuditFindingRecord {
     /// JSON collection containing the finding.
     pub collection: &'static str,
     /// Stable position inside the collection for typed annotation routing.
@@ -65,7 +64,7 @@ pub struct DeadCodeAuditLedger {
 impl DeadCodeAuditLedger {
     /// Classified findings in deterministic output order.
     #[must_use]
-    pub fn records(&self) -> &[AuditFindingRecord] {
+    pub(crate) fn records(&self) -> &[AuditFindingRecord] {
         &self.records
     }
 
@@ -82,14 +81,14 @@ impl DeadCodeAuditLedger {
 
     /// Number of visible findings introduced since the base snapshot.
     #[must_use]
-    pub fn introduced_count(&self) -> usize {
+    pub(crate) fn introduced_count(&self) -> usize {
         self.introduced_keys.len()
     }
 
     /// Number of counted findings whose effective severity is not off.
     /// Advisory component findings remain available in the records.
     #[must_use]
-    pub fn visible_count(&self) -> usize {
+    pub(crate) fn visible_count(&self) -> usize {
         self.records
             .iter()
             .filter(|record| {
@@ -98,9 +97,8 @@ impl DeadCodeAuditLedger {
             .count()
     }
 
-    /// Number of counted findings that are introduced, with the filter of
-    /// [`Self::visible_count`]. This is the dead-code count of a report that
-    /// keeps only introduced findings.
+    /// Number of dead-code findings in a report that keeps only introduced
+    /// findings. This count excludes advisory component findings.
     #[must_use]
     pub fn visible_introduced_count(&self) -> usize {
         self.records
@@ -114,20 +112,20 @@ impl DeadCodeAuditLedger {
 
     /// Number of visible findings inherited from the base snapshot.
     #[must_use]
-    pub fn inherited_count(&self) -> usize {
+    pub(crate) fn inherited_count(&self) -> usize {
         self.inherited_keys.len()
     }
 
     /// Whether an introduced finding has effective error severity.
     #[must_use]
-    pub fn has_introduced_errors(&self) -> bool {
+    pub(crate) fn has_introduced_errors(&self) -> bool {
         self.records
             .iter()
             .any(|record| record.introduced && record.effective_severity == Severity::Error)
     }
     /// Whether an introduced finding has effective warning severity.
     #[must_use]
-    pub fn has_introduced_warnings(&self) -> bool {
+    pub(crate) fn has_introduced_warnings(&self) -> bool {
         self.records
             .iter()
             .any(|record| record.introduced && record.effective_severity == Severity::Warn)
@@ -136,7 +134,7 @@ impl DeadCodeAuditLedger {
     /// that the CLI counts as an issue, not an advisory component-health
     /// warning. With `introduced_only`, only an introduced finding counts.
     #[must_use]
-    pub fn has_counted_warnings(&self, introduced_only: bool) -> bool {
+    pub(crate) fn has_counted_warnings(&self, introduced_only: bool) -> bool {
         self.records.iter().any(|record| {
             (record.introduced || !introduced_only)
                 && record.effective_severity == Severity::Warn
@@ -153,7 +151,10 @@ impl DeadCodeAuditLedger {
     /// attributed against a syntactic base, so it must not fail the new-only
     /// gate. Findings present syntactically keep their classification, so a
     /// genuinely new syntactic finding still gates.
-    pub fn demote_unattributable_introductions(&mut self, head_syntactic: &FxHashSet<String>) {
+    pub(crate) fn demote_unattributable_introductions(
+        &mut self,
+        head_syntactic: &FxHashSet<String>,
+    ) {
         for record in &mut self.records {
             if record.introduced && !head_syntactic.contains(&record.stable_key) {
                 record.introduced = false;
@@ -166,7 +167,7 @@ impl DeadCodeAuditLedger {
     }
     /// Mark the introduced findings whose keys are in `inherit` as inherited:
     /// each one matches a base finding under another key.
-    pub fn inherit_introductions(&mut self, inherit: &FxHashSet<String>) {
+    pub(crate) fn inherit_introductions(&mut self, inherit: &FxHashSet<String>) {
         for record in &mut self.records {
             if record.introduced && inherit.contains(&record.stable_key) {
                 record.introduced = false;
@@ -181,7 +182,7 @@ impl DeadCodeAuditLedger {
     ///
     /// `StaleSuppression` is the sole legacy finding without a typed
     /// `introduced` slot. Its serializer keeps a narrow stable-key fallback.
-    pub fn annotate_results(&self, results: &mut fallow_types::results::AnalysisResults) {
+    pub(crate) fn annotate_results(&self, results: &mut fallow_types::results::AnalysisResults) {
         macro_rules! annotate {
             (@no_slot $field:ident, $collection:literal) => {
                 let _ = $field;
@@ -230,7 +231,7 @@ pub struct AuditDomainLedger {
 impl AuditDomainLedger {
     /// Compare ordered stable keys against an optional base snapshot.
     #[must_use]
-    pub fn compare(
+    pub(crate) fn compare(
         keys: impl IntoIterator<Item = String>,
         base: Option<&FxHashSet<String>>,
     ) -> Self {
@@ -263,7 +264,7 @@ impl AuditDomainLedger {
     /// typed output order. `has_base` is false when the run has no base
     /// snapshot, so no finding counts as introduced or inherited.
     #[must_use]
-    pub fn from_classified(
+    pub(crate) fn from_classified(
         records: impl IntoIterator<Item = (String, bool)>,
         has_base: bool,
     ) -> Self {
@@ -291,7 +292,7 @@ impl AuditDomainLedger {
 
     /// Number of introduced findings.
     #[must_use]
-    pub fn introduced_count(&self) -> usize {
+    pub(crate) fn introduced_count(&self) -> usize {
         self.introduced_keys.len()
     }
 
@@ -317,7 +318,8 @@ impl AuditDomainLedger {
     /// Keys demoted from introduced to inherited by
     /// [`Self::demote_introductions`].
     #[must_use]
-    pub const fn demoted_keys(&self) -> &FxHashSet<String> {
+    #[cfg(test)]
+    const fn demoted_keys(&self) -> &FxHashSet<String> {
         &self.demoted_keys
     }
 
@@ -333,32 +335,13 @@ impl AuditDomainLedger {
     /// (advisory) status so they no longer fail the new-only gate. Each key
     /// actually flipped is recorded so output surfaces can report the
     /// demotion (issue #2220).
-    pub fn demote_introductions(&mut self, demote: &FxHashSet<String>) {
+    pub(crate) fn demote_introductions(&mut self, demote: &FxHashSet<String>) {
         for (key, introduced) in &mut self.records {
             if *introduced && demote.contains(key) {
                 *introduced = false;
                 self.introduced_keys.remove(key);
                 self.inherited_keys.insert(key.clone());
                 self.demoted_keys.insert(key.clone());
-            }
-        }
-    }
-
-    /// Whether the finding with `key` is introduced.
-    #[must_use]
-    pub fn is_introduced(&self, key: &str) -> bool {
-        self.introduced_keys.contains(key)
-    }
-
-    /// Mark introduced findings whose keys are in `inherit` as inherited.
-    /// Unlike [`Self::demote_introductions`], this records no demotion: the
-    /// finding matches a base finding, only its key changed.
-    pub fn inherit_introductions(&mut self, inherit: &FxHashSet<String>) {
-        for (key, introduced) in &mut self.records {
-            if *introduced && inherit.contains(key) {
-                *introduced = false;
-                self.introduced_keys.remove(key);
-                self.inherited_keys.insert(key.clone());
             }
         }
     }
@@ -388,7 +371,7 @@ impl AuditComparison {
     /// Number of clone regions that fail the gate. Without graded regions,
     /// the number of introduced clone groups.
     #[must_use]
-    pub fn duplication_introduced_count(&self) -> usize {
+    pub(crate) fn duplication_introduced_count(&self) -> usize {
         if self.dupe_regions.regions().is_empty() {
             self.dupes.introduced_count()
         } else {
@@ -399,7 +382,7 @@ impl AuditComparison {
     /// Number of clone regions that do not fail the gate. Without graded
     /// regions, the number of inherited clone groups.
     #[must_use]
-    pub fn duplication_inherited_count(&self) -> usize {
+    pub(crate) fn duplication_inherited_count(&self) -> usize {
         if self.dupe_regions.regions().is_empty() {
             self.dupes.inherited_count()
         } else {
@@ -409,7 +392,7 @@ impl AuditComparison {
 
     /// Number of complexity findings whose attribution is `worsened`.
     #[must_use]
-    pub fn complexity_worsened_count(&self) -> usize {
+    pub(crate) fn complexity_worsened_count(&self) -> usize {
         self.health_classes
             .iter()
             .filter(|class| class.is_worsened())
@@ -419,7 +402,7 @@ impl AuditComparison {
     /// Reclassify worsened complexity findings as inherited when `worsened`
     /// is `audit.worsened: off`. Growth of an exceeded metric stays worsened,
     /// see [`ComplexityClass::clear_worsened_for_off`].
-    pub fn clear_worsened_when_off(&mut self, worsened: fallow_config::AuditWorsened) {
+    pub(crate) fn clear_worsened_when_off(&mut self, worsened: fallow_config::AuditWorsened) {
         if worsened != fallow_config::AuditWorsened::Off {
             return;
         }
@@ -441,11 +424,7 @@ impl AuditComparison {
 /// canonical. Non-path segments (names, lines, hashes) never collide with a
 /// relative path and pass through unchanged.
 #[must_use]
-#[expect(
-    clippy::implicit_hasher,
-    reason = "fallow standardizes on FxHashMap/FxHashSet across audit attribution keys"
-)]
-pub fn remap_keys_for_renames(
+pub(crate) fn remap_keys_for_renames(
     keys: &FxHashSet<String>,
     renames: &FxHashMap<String, String>,
 ) -> FxHashSet<String> {
@@ -578,7 +557,7 @@ fn escape_key_part(path: &str) -> String {
 /// [`fallow_types::identity`]), so a line shift does not change it. A repeated
 /// key gets an occurrence suffix, so the base and the head compare by count:
 /// a new second finding with an inherited key is introduced.
-pub fn collection_keys<T: IdentifiedFinding>(items: &[T], root: &Path) -> Vec<String> {
+pub(crate) fn collection_keys<T: IdentifiedFinding>(items: &[T], root: &Path) -> Vec<String> {
     dead_code_occurrence_keys(items, &IdentityPaths::new(root))
 }
 
@@ -658,11 +637,7 @@ pub fn dead_code_keys(
 
 /// Build the exhaustive dead-code comparison ledger once for an audit run.
 #[must_use]
-#[expect(
-    clippy::implicit_hasher,
-    reason = "fallow standardizes on FxHashSet across audit attribution keys"
-)]
-pub fn dead_code_audit_ledger(
+pub(crate) fn dead_code_audit_ledger(
     results: &fallow_types::results::AnalysisResults,
     root: &Path,
     config: &ResolvedConfig,
@@ -1859,7 +1834,8 @@ pub fn annotate_domain_demotions_json(
 }
 
 /// Attribution key set for every complexity finding in a health report.
-pub fn health_keys(report: &fallow_output::HealthReport, root: &Path) -> FxHashSet<String> {
+#[cfg(test)]
+fn health_keys(report: &fallow_output::HealthReport, root: &Path) -> FxHashSet<String> {
     report
         .findings
         .iter()
@@ -1872,8 +1848,11 @@ pub fn health_keys(report: &fallow_output::HealthReport, root: &Path) -> FxHashS
 /// Line numbers are excluded, so a finding survives unrelated edits above it.
 /// The exceeded category is excluded, so a category change keeps the match.
 /// The new-only gate compares the metric values of matched findings, see
-/// [`classify_complexity_findings`].
-pub fn health_finding_key(finding: &fallow_output::ComplexityViolation, root: &Path) -> String {
+/// [`classify_complexity_attribution`].
+pub(crate) fn health_finding_key(
+    finding: &fallow_output::ComplexityViolation,
+    root: &Path,
+) -> String {
     format!(
         "complexity:{}:{}",
         relative_key_path(Path::new(&finding.path), root),
@@ -1882,7 +1861,8 @@ pub fn health_finding_key(finding: &fallow_output::ComplexityViolation, root: &P
 }
 
 /// Attribution key set for every clone group in a duplication report.
-pub fn dupes_keys(
+#[cfg(test)]
+fn dupes_keys(
     report: &fallow_types::duplicates::DuplicationReport,
     root: &Path,
 ) -> FxHashSet<String> {
@@ -1895,7 +1875,7 @@ pub fn dupes_keys(
 
 /// Prefix the normalized duplication key with the file set for rename and move attribution.
 /// The instance count distinguishes a new copy within the same file.
-pub fn dupe_group_key(group: &fallow_types::duplicates::CloneGroup, root: &Path) -> String {
+pub(crate) fn dupe_group_key(group: &fallow_types::duplicates::CloneGroup, root: &Path) -> String {
     let mut files: Vec<String> = group
         .instances
         .iter()

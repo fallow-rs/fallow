@@ -751,7 +751,7 @@ These are explicitly **not** covered by the stability guarantee:
 - **Performance characteristics**: timing, memory usage, parallelism
 - **SARIF output details**: beyond what the SARIF spec requires
 - **LSP protocol details**: diagnostics, code actions, Code Lens behavior
-- **Rust crate APIs**: all workspace crates, including `fallow-api`, are
+- **Rust crate APIs**: all workspace crates, including `fallow-engine`, are
   integration surfaces for Fallow's own CLI, MCP, NAPI, and editor adapters,
   not supported external semver APIs. Their Rust types and functions may change
   in a minor release. Stable consumers should use the versioned JSON, CLI,

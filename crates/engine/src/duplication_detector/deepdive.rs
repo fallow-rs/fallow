@@ -99,7 +99,7 @@ impl CloneFingerprintSet {
     /// Assign collision-free fingerprints for borrowed clone groups, with the
     /// same result as [`Self::from_groups`] for the same groups.
     #[must_use]
-    pub fn from_group_refs(groups: &[&CloneGroup]) -> Self {
+    pub(crate) fn from_group_refs(groups: &[&CloneGroup]) -> Self {
         let entries: Vec<_> = groups
             .par_iter()
             .map(|group| {

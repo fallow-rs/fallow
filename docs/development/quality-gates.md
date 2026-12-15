@@ -681,9 +681,9 @@ Each gate fails the run:
 - `boundaries`: the rules in `[workspace.metadata.fallow.boundaries]`.
   - The crate rules keep the dependency direction of
     [Architecture invariants](../architecture-invariants.md).
-  - The source rules keep the semantic client in `fallow-api` and the
-    process-tree code in `fallow-process`. A source rule matches tokens, so a
-    pattern in a comment or a string does not match.
+  - The source rules keep the semantic client in `fallow-type-aware` and the
+    process-tree code in `fallow-process`. By default, a source rule matches tokens.
+    Set `match = "text"` to check comments and strings too.
   - `parse-through-parse-bounded` lists each file with production parser
     calls and the count. A new call needs `parse_bounded` and a higher `max`.
     An entry with fewer calls than `max` fails, so the list stays exact. An
@@ -691,14 +691,13 @@ Each gate fails the run:
   - cargo-fallow counts the uses in the `fuzz/` workspace, so an item that a
     fuzz target calls keeps its `pub`.
   - `hosts-use-engine` rejects dependencies on the CLI and core from LSP,
-    MCP and Node. `no-facade-reexports` checks all of `crates/api/src/` for
-    public imports from upstream crates, including absolute and grouped
-    imports. `no-facade-type-aliases` rejects public type aliases there.
+    MCP and Node. `no-api-facade` rejects references to the retired API
+    crate in Rust files. Use `fallow_engine::programmatic` for typed runs.
   - `analysis-runs-through-programmatic` checks production code in the CLI,
     LSP, MCP and Node. Call the run functions in `fallow_engine::programmatic`
     to start analysis and to select the artifacts that a host needs.
   - `explicit-type-reexports` rejects a glob re-export of the internal type
-    modules from `fallow-engine` and `fallow-api`.
+    modules from `fallow-engine`, `fallow-type-aware` and `fallow-similar`.
   - `miri-build-compiles` finds a path from `cfg(test)` code to an item that
     the Miri build does not compile, for example a `not(miri)` test module.
 - `complexity`: a function over the cognitive limit of 25 or the cyclomatic

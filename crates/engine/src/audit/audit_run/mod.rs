@@ -46,20 +46,22 @@ pub use base_files::{
 };
 pub use clone_regions::{CloneChange, CloneRegion, CloneRegions, edits_base_clone};
 pub use manifests::{AuditManifestDeltas, ManifestReadInput};
+use outcome::realign_styling_introductions;
 pub use outcome::{
     ComparisonOutcome, DupeBase, DupeDemotionDiffSource, RunChange, SharedDiff, VerdictPolicy,
     attribute_clone_regions, clone_group_effective_severity, compare, outcome,
-    realign_styling_introductions, styling_finding_gates,
+    styling_finding_gates,
 };
 pub use own_config::{config_path_under_root, own_config_unused_code_keys};
 use scope::inherited_renamed_files;
+use scope::scope_unchanged_unused_code;
 pub use scope::{
     BaseCoverageInputs, base_coverage_inputs, base_focus_files, remap_focus_files, renamed_files,
-    scope_dependency_findings, scope_unchanged_unused_code,
+    scope_dependency_findings,
 };
-pub use snapshot::{
-    AuditKeySnapshot, branching_keys, split_facts_keys, type_aware_attribution_degrade_reason,
-    type_aware_degrade_warning, type_aware_gap_signature,
+pub use snapshot::{AuditKeySnapshot, branching_keys};
+use snapshot::{
+    split_facts_keys, type_aware_attribution_degrade_reason, type_aware_degrade_warning,
 };
 
 use crate::audit::audit_keys::AuditComparison;
@@ -519,7 +521,7 @@ impl AuditOutcome {
     /// an `error` finding fails the audit, a `warn` finding turns a pass into
     /// a warn. A diff-risk `error` fails the audit also without
     /// `--fail-on-warnings`, so that flag is then not the reason of the fail.
-    pub fn apply_diff_risk(&mut self, report: fallow_output::DiffRiskReport) {
+    fn apply_diff_risk(&mut self, report: fallow_output::DiffRiskReport) {
         if report.has_errors() {
             self.verdict = AuditVerdict::Fail;
             self.failed_on_warnings = false;

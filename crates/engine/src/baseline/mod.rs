@@ -128,9 +128,9 @@ mod stale_advice;
 mod staleness;
 pub use staleness::{BaselineStaleness, LoadedBaselineFacts};
 
+pub(crate) use config_keys::configured_baseline_key;
 pub use config_keys::{
-    BaselineConfigKeys, BaselineRequest, EffectiveBaseline, configured_baseline,
-    configured_baseline_key, effective_baseline,
+    BaselineConfigKeys, BaselineRequest, EffectiveBaseline, configured_baseline, effective_baseline,
 };
 pub use dupes_load::{
     AppliedDuplicationBaseline, apply_duplication_baseline, duplication_comparison_scope_reasons,
@@ -410,7 +410,9 @@ impl BaselineData {
 
     /// The analysis identity this baseline was captured under.
     #[must_use]
-    pub const fn analysis_identity(&self) -> &fallow_types::semantic::SemanticAnalysisIdentity {
+    pub(crate) const fn analysis_identity(
+        &self,
+    ) -> &fallow_types::semantic::SemanticAnalysisIdentity {
         &self.analysis_identity.semantic
     }
 

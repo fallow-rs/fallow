@@ -7,9 +7,14 @@ use std::path::Path;
 use fallow_config::{EnvSnapshot, FallowConfig, ProductionAnalysis, ResolvedConfig};
 use fallow_types::sourced::{Given, Origin};
 
-use super::{ConfigFile, ProductionModes, ResolveOptions, resolve_with_env_from};
+#[cfg(test)]
+use super::ProductionModes;
+use super::{ConfigFile, ResolveOptions, resolve_with_env_from};
+#[cfg(test)]
 use crate::EngineResult;
-use crate::resolved_run::steps::{flatten_production, validate_config};
+use crate::resolved_run::steps::flatten_production;
+#[cfg(test)]
+use crate::resolved_run::steps::validate_config;
 use crate::resolved_run::{PerAnalysis, ProductionInputs, decide_production};
 
 /// The production flags of a config load without a resolved run: the global
@@ -38,7 +43,8 @@ impl ProductionFlags {
     /// The flags of a CLI run, where `--production` can only switch the mode
     /// on.
     #[must_use]
-    pub const fn from_cli(
+    #[cfg(test)]
+    pub(crate) const fn from_cli(
         production: bool,
         dead_code: Option<bool>,
         health: Option<bool>,
@@ -65,7 +71,7 @@ impl ProductionFlags {
     /// The production override of one analysis: its own flag, else the global
     /// override. `None` means that the config decides.
     #[must_use]
-    pub const fn override_for(self, analysis: ProductionAnalysis) -> Option<bool> {
+    pub(crate) const fn override_for(self, analysis: ProductionAnalysis) -> Option<bool> {
         match self.own(analysis) {
             Some(value) => Some(value),
             None => self.global,
@@ -84,7 +90,8 @@ impl ProductionFlags {
 
     /// The production mode of each analysis as far as the flags decide.
     #[must_use]
-    pub const fn modes(self) -> ProductionModes {
+    #[cfg(test)]
+    pub(crate) const fn modes(self) -> ProductionModes {
         ProductionModes {
             dead_code: self.mode(ProductionAnalysis::DeadCode),
             health: self.mode(ProductionAnalysis::Health),
@@ -95,7 +102,7 @@ impl ProductionFlags {
     /// The effective production mode of one analysis: the flags first, then
     /// the `production` setting of the config.
     #[must_use]
-    pub fn effective(
+    pub(crate) fn effective(
         self,
         analysis: ProductionAnalysis,
         config: &fallow_config::ProductionConfig,
@@ -196,7 +203,8 @@ impl ConfigFile {
     ///
     /// Returns an error that names the first invalid part and lists each of
     /// its problems.
-    pub fn validate(&self, root: &Path) -> EngineResult<()> {
+    #[cfg(test)]
+    pub(crate) fn validate(&self, root: &Path) -> EngineResult<()> {
         validate_config(root, &self.config)
     }
 

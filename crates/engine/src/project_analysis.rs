@@ -5,9 +5,10 @@ use std::path::PathBuf;
 use rustc_hash::FxHashSet;
 
 pub use crate::api_entry_points::configured_api_entry_paths;
+pub(crate) use crate::public_api::public_export_consumers_for_graph;
 pub use crate::public_api::{
     PublicApiEntryPoints, public_api_entry_paths_for_graph, public_api_entry_points_for_graph,
-    public_export_consumers_for_graph, public_export_keys_for_graph,
+    public_export_keys_for_graph,
 };
 pub use crate::results::{ProjectAnalysisArtifacts, ProjectAnalysisOutput};
 

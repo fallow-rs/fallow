@@ -37,7 +37,7 @@ fn harness_sees_findings_in_every_domain() {
         let api = api_keys(analysis, &project.root, &Scope::default());
         assert_eq!(
             keys, api,
-            "{analysis:?} CLI and fallow_api differ on the fixed project"
+            "{analysis:?} CLI and fallow_engine differ on the fixed project"
         );
     }
     for args in [
@@ -382,7 +382,7 @@ fn collect_three_surface_envelopes(
             cli_analysis_envelope(analysis, &project.root, scope, None),
         ),
         (
-            "fallow_api".to_string(),
+            "fallow_engine".to_string(),
             api_envelope(analysis, &project.root, scope),
         ),
         (
@@ -402,7 +402,7 @@ fn collect_three_surface_envelopes(
 }
 
 /// Positive control of I2, I6 and I10 for the `baselines` config section and
-/// `--no-baseline` across CLI, `fallow_api` and MCP Typed.
+/// `--no-baseline` across CLI, `fallow_engine` and MCP Typed.
 #[test]
 #[ignore = "needs the fallow-mcp binary; run with: cargo build -p fallow-mcp && cargo test -p fallow-cli --test drift -- --include-ignored"]
 fn i6_control_config_baselines_and_no_baseline_agree_across_surfaces() {
@@ -447,7 +447,7 @@ fn i6_control_config_baselines_and_no_baseline_agree_across_surfaces() {
     for analysis in Analysis::ALL {
         let unbaselined_keys = cli_keys(analysis, &source.root, &default_scope, None);
 
-        // With `baselines.*` active: CLI, `fallow_api` and MCP Typed all hide
+        // With `baselines.*` active: CLI, `fallow_engine` and MCP Typed all hide
         // the exact same findings without falling back to the CLI.
         let active_envelopes = collect_three_surface_envelopes(analysis, &project, &default_scope);
         let active_keys: Vec<(String, KeySet)> = active_envelopes
@@ -670,7 +670,7 @@ fn assert_audit_surfaces_agree(
             })),
         ),
         (
-            "fallow_api".to_string(),
+            "fallow_engine".to_string(),
             audit_keys(&api_audit_with_options(api_opts)),
         ),
     ];
@@ -924,7 +924,7 @@ fn check_flags_parity(root: &std::path::Path, root_str: &str) {
     assert_eq!(
         flag_keys(&api_flags),
         expected,
-        "fallow_api feature_flags differs"
+        "fallow_engine feature_flags differs"
     );
 }
 
@@ -998,7 +998,7 @@ fn check_decision_surface_parity(root: &std::path::Path, root_str: &str) {
     assert_eq!(
         ds_keys(&api_ds),
         expected,
-        "fallow_api decision_surface differs"
+        "fallow_engine decision_surface differs"
     );
 }
 
@@ -1124,7 +1124,7 @@ fn config_controls_see_overrides_and_ignored_duplicates() {
                     })),
                 ),
                 (
-                    "fallow_api".to_string(),
+                    "fallow_engine".to_string(),
                     audit_keys(&crate::surfaces::api_audit(&project.root)),
                 ),
             ]))

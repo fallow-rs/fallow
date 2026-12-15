@@ -116,7 +116,7 @@ struct FileScoreOutputParts<'a> {
 ///
 /// All paths are absolute (matching `AnalysisResults` and `FileHealthScore`).
 #[derive(Clone, Default)]
-pub struct AnalysisCountsSnapshot {
+pub(crate) struct AnalysisCountsSnapshot {
     /// One entry per unused file.
     unused_file_paths: Vec<std::path::PathBuf>,
     /// One entry per unused value or type export, keyed by the file containing
@@ -1069,7 +1069,7 @@ impl IstanbulFileCoverage {
     /// The entry point callers outside this module get, because the
     /// private-member rule has to hold for every consumer: gating it at one
     /// call site leaves the next one free to reintroduce the bug.
-    pub fn lookup_function(
+    pub(crate) fn lookup_function(
         &self,
         function: &fallow_types::extract::FunctionComplexity,
     ) -> Option<f64> {
@@ -1520,12 +1520,12 @@ impl IstanbulCoverage {
     }
 
     /// How many files the coverage map describes, joined or not.
-    pub fn file_count(&self) -> usize {
+    pub(crate) fn file_count(&self) -> usize {
         self.files.len()
     }
 
     /// The input format the coverage was read from.
-    pub const fn format(&self) -> fallow_output::CoverageInputFormat {
+    pub(crate) const fn format(&self) -> fallow_output::CoverageInputFormat {
         self.format
     }
 }
@@ -1566,7 +1566,7 @@ fn resolve_crap_coverage<'a>(
 /// project root. Returns the first regular file that resolves inside the root. The audit
 /// base-worktree pass uses the same detection against the head project root, so
 /// auto-detected coverage scores both attribution sides (#2347).
-pub fn auto_detect_coverage(root: &std::path::Path) -> Option<std::path::PathBuf> {
+pub(crate) fn auto_detect_coverage(root: &std::path::Path) -> Option<std::path::PathBuf> {
     let candidates = [
         root.join("coverage/coverage-final.json"),
         root.join(".nyc_output/coverage-final.json"),

@@ -27,7 +27,8 @@ The core crates are:
 | `fallow-core` | Internal detector backend used by `fallow-engine` for private detector phases. |
 | `fallow-engine` | Session, discovery, parsing, graph construction, and typed analysis orchestration. |
 | `fallow-output` | Shared output contracts, action builders, summaries, SARIF builders, and reusable formatter pieces. |
-| `fallow-api` | TypeScript and similar-code companion clients. |
+| `fallow-type-aware` | TypeScript companion client and optional mutation test integration. |
+| `fallow-similar` | Similar-code companion client and protocol. |
 
 The protocol adapters are `fallow-cli`, `fallow-lsp`, `fallow-mcp`, and
 `fallow-node`. They translate options, call `fallow_engine::programmatic`,
@@ -48,18 +49,18 @@ callbacks when a request needs semantic data.
   crate that may depend on it directly.
 - LSP, MCP and Node may call `fallow-engine` and `fallow-output` directly.
   They must not depend on `fallow-cli` or `fallow-core`.
-- Import shared types from the crate that defines them. The root of
-  `fallow-api` must not re-export upstream crates.
+- Import shared types from the crate that defines them. Use
+  `fallow_engine::programmatic` for typed analysis.
 - `fallow-output` must not start analysis by depending on `fallow-core`,
-  `fallow-engine`, or `fallow-api`.
+  `fallow-engine`, `fallow-type-aware` or `fallow-similar`.
 - Analyzer logic belongs in the lowest crate that already owns the required
   facts. Do not put detector behavior in CLI, LSP, MCP, NAPI, or VS Code code.
-- `fallow-api` is the sole Rust owner of the optional TypeScript semantic
+- `fallow-type-aware` is the sole Rust owner of the optional TypeScript semantic
   protocol, including request and response types, validation, conservative
   reconciliation, binary discovery, and subprocess invocation.
 - Protocol adapters must not define semantic wire types, validate semantic
   responses, reconcile semantic findings, or manage the semantic child
-  process. They may select options, call `fallow-api`, render the typed result,
+  process. They may select options, call `fallow-type-aware`, render the typed result,
   and apply their surface-specific exit policy.
 - Shared child-process lifecycle behavior belongs in `fallow-process`; adapters
   must not fork their own timeout, process-tree setup, termination, or cleanup
@@ -115,7 +116,7 @@ protocol and package parity.
   (`AnalysisSession::load*`, `AnalysisSession::from_config`, the
   `EditorAnalysisSession::load*` constructors, the `config_for_project*`
   loads, `ProjectConfig`) exist only under `cfg(test)` and the `testing`
-  feature of `fallow-config`, `fallow-engine` and `fallow-api`. Only a
+  feature of `fallow-config` and `fallow-engine`. Only a
   `[dev-dependencies]` entry may turn that feature on; the test
   `crates/cli/src/testing_feature_tests.rs` reads each manifest and fails on
   another entry.

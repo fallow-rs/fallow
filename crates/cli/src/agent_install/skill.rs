@@ -32,7 +32,7 @@ pub struct ReleasedSkill {
     task_map: bool,
 }
 
-/// Every released skill, in install order. The build script of `fallow-api`
+/// Every released skill, in install order. The build script of `fallow-output`
 /// embeds the same set.
 pub const RELEASED_SKILLS: &[ReleasedSkill] = &[
     ReleasedSkill {

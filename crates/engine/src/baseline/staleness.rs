@@ -130,8 +130,8 @@ impl BaselineStaleness {
     /// Unlike the count rule it is not suppressed by `change_scoped`, because
     /// telling a foreign file from this command's own needs no project-wide run.
     #[must_use]
-    pub fn to_envelope(
-        &self,
+    pub(crate) fn to_envelope(
+        self,
         moved_entries: usize,
         scope_reasons: fallow_output::BaselineScopeReasons,
         unrecognised_format: bool,

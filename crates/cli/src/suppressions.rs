@@ -202,7 +202,7 @@ fn refine_suppressed_staleness(
         .iter()
         .map(PathBuf::from)
         .collect();
-    if let Err(error) = fallow_api::refine_type_aware_results_with_config(
+    if let Err(error) = fallow_type_aware::refine_type_aware_results_with_config(
         config,
         results,
         &type_aware_projects,

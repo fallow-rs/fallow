@@ -23,7 +23,7 @@ import { parseArgs as parseModelArgs } from "./semantic-clone-model-evidence.mjs
 
 const REPO_ROOT = resolve(import.meta.dirname, "..");
 const MANIFEST = resolve(REPO_ROOT, "tests/semantic-clone-corpus/manifest.json");
-const PROTOCOL_MANIFEST = resolve(REPO_ROOT, "crates/api/similar-code-protocol.json");
+const PROTOCOL_MANIFEST = resolve(REPO_ROOT, "crates/similar/similar-code-protocol.json");
 const CANDLE_BASELINE = resolve(
   REPO_ROOT,
   "tests/semantic-clone-corpus/evidence/jina-v2-code-f32-candle.json",

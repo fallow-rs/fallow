@@ -19,7 +19,7 @@
 //!
 //! The Node bindings run only when `FALLOW_SURFACE_NODE_ADDON` names the
 //! `crates/napi` directory of a build. Without it, the oracle calls the
-//! `fallow_api` runners and serializers that the bindings call.
+//! `fallow_engine` runners and serializers that the bindings call.
 //!
 //! Pull request CI runs three fixed project seeds. The daily `Oracle Seeds`
 //! workflow runs `seed_sweep_agrees_on_every_surface` over

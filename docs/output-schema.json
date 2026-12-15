@@ -40852,7 +40852,7 @@
         {
           "type": "string",
           "const": "api",
-          "description": "The Rust API of `fallow-api`."
+          "description": "The Rust API of `fallow-engine`."
         },
         {
           "type": "string",

@@ -9,7 +9,7 @@
 //! that runs under the same variable. The CLI route of an MCP tool runs that
 //! command as a child process, which inherits the environment of the server.
 //!
-//! Each `fallow-api` runner names its own programmatic entry, and the
+//! Each `fallow-engine` runner names its own programmatic entry, and the
 //! resolver reads the variables from the environment policy row of the
 //! command of that entry. These tests run the real runner of each tool, so a
 //! runner with the entry of another command fails them.

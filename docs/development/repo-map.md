@@ -21,7 +21,8 @@ Use this file for a fast architectural map before editing or reviewing.
   helpers.
 - `crates/report-protocol/`: language-neutral report contract (error document,
   gate outcomes, exit codes). It depends on no workspace crate.
-- `crates/api/`: TypeScript and similar-code companion clients.
+- `crates/type-aware/` owns the TypeScript companion client.
+- `crates/similar/` owns the similar-code companion client.
 - `crates/connect/`: HTTP clients, cloud authentication, CI posting, telemetry, feedback, and type-aware setup.
 - `crates/cli/`: CLI commands, fixes, terminal output, and format dispatch.
 - `crates/lsp/`: diagnostics, code actions, code lens, and hover.
@@ -107,7 +108,7 @@ Find the first incorrect stage before editing:
   orchestration and detection.
 - `crates/engine/src/similar_code.rs`: provider-neutral semantic candidate
   admission, vector validation, comparison, ranking, and stable identities.
-- `crates/api/src/similar_code/` and its `runtime.rs`: verified local
+- `crates/similar/src/similar_code/` and its `runtime.rs`: verified local
   provider transport, vector cache, orchestration, inspect evidence, and verdict
   joining.
 - `crates/engine/src/health/`: scoring, hotspots, targets, and coverage gaps.

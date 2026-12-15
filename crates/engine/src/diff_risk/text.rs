@@ -6,7 +6,8 @@
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
-pub use super::thresholds::weakened_threshold_hits;
+#[cfg(test)]
+use super::thresholds::weakened_threshold_hits;
 
 /// One detector hit on a head line.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -92,7 +93,7 @@ const MAX_THRESHOLD_KEYS: &[&str] = &[
 /// Lines compare by trimmed text as a multiset. When head has more copies of
 /// a line than base, the last copies count as added. Blank lines never count.
 #[must_use]
-pub fn added_lines<'a>(base: &str, head: &'a str) -> Vec<(u32, &'a str)> {
+pub(crate) fn added_lines<'a>(base: &str, head: &'a str) -> Vec<(u32, &'a str)> {
     let mut remaining: FxHashMap<&str, usize> = FxHashMap::default();
     for line in base.lines() {
         *remaining.entry(line.trim()).or_default() += 1;
@@ -129,7 +130,7 @@ pub fn added_lines<'a>(base: &str, head: &'a str) -> Vec<(u32, &'a str)> {
 /// string literals do not count, so a word in a test title or a comment is
 /// not an identifier. A token that starts with a digit is a number.
 #[must_use]
-pub fn code_identifiers(src: &str) -> FxHashSet<String> {
+pub(crate) fn code_identifiers(src: &str) -> FxHashSet<String> {
     let mut found = FxHashSet::default();
     for line in src.lines() {
         let code = blank_string_literals(code_part(line));
@@ -159,7 +160,7 @@ pub fn code_identifiers(src: &str) -> FxHashSet<String> {
 /// title is a plain test or suite call in the head: that skip moved to
 /// another test, so the added marker skips a test that ran before.
 #[must_use]
-pub fn skip_only_hits(base: &str, head: &str) -> Vec<LineHit> {
+pub(crate) fn skip_only_hits(base: &str, head: &str) -> Vec<LineHit> {
     let mut pool: FxHashMap<SkipMarker<'_>, usize> = FxHashMap::default();
     for marker in base.lines().filter_map(skip_marker) {
         *pool.entry(marker).or_default() += 1;
@@ -269,7 +270,7 @@ fn first_string_literal(code: &str) -> Option<&str> {
 
 /// The number of test-case calls in a test file, comments excluded.
 #[must_use]
-pub fn test_case_count(src: &str) -> usize {
+pub(crate) fn test_case_count(src: &str) -> usize {
     src.lines()
         .flat_map(|line| call_chains(code_part(line)))
         .filter(|chain| is_test_case(chain))
@@ -279,7 +280,7 @@ pub fn test_case_count(src: &str) -> usize {
 /// The number of assertion calls (`expect(`, `assert`, `should`) in a test
 /// file, comments excluded.
 #[must_use]
-pub fn assertion_count(src: &str) -> usize {
+pub(crate) fn assertion_count(src: &str) -> usize {
     let codes: Vec<&str> = src.lines().map(code_part).collect();
     codes
         .iter()
@@ -320,7 +321,7 @@ fn is_split_expect_member(code: &str, next: &str) -> bool {
 /// The code lines that the change removed from a file, as `(assertion lines,
 /// code lines)`. Comment and blank lines do not count.
 #[must_use]
-pub fn removed_assertion_lines(base: &str, head: &str) -> (usize, usize) {
+pub(crate) fn removed_assertion_lines(base: &str, head: &str) -> (usize, usize) {
     added_lines(head, base)
         .into_iter()
         .filter(|(_, line)| !code_part(line).trim().is_empty())
@@ -331,7 +332,7 @@ pub fn removed_assertion_lines(base: &str, head: &str) -> (usize, usize) {
 
 /// Added comment lines that add a suppression.
 #[must_use]
-pub fn added_suppression_hits(base: &str, head: &str) -> Vec<LineHit> {
+pub(crate) fn added_suppression_hits(base: &str, head: &str) -> Vec<LineHit> {
     added_lines(base, head)
         .into_iter()
         .filter_map(|(line, text)| {
@@ -347,7 +348,7 @@ pub fn added_suppression_hits(base: &str, head: &str) -> Vec<LineHit> {
 /// Added lines of a non-test source file that branch on the test
 /// environment.
 #[must_use]
-pub fn test_only_branch_hits(base: &str, head: &str) -> Vec<LineHit> {
+pub(crate) fn test_only_branch_hits(base: &str, head: &str) -> Vec<LineHit> {
     let head_lines: Vec<&str> = head.lines().collect();
     added_lines(base, head)
         .into_iter()
@@ -450,7 +451,7 @@ pub(super) fn quality_threshold_hits(base: &str, head: &str) -> Vec<LineHit> {
 
 /// Whether `rel_path` names a test-runner, coverage or Fallow config file.
 #[must_use]
-pub fn is_coverage_config_path(rel_path: &str) -> bool {
+pub(crate) fn is_coverage_config_path(rel_path: &str) -> bool {
     let name = rel_path.rsplit('/').next().unwrap_or(rel_path);
     if rel_path.contains("node_modules/") {
         return false;

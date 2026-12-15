@@ -3,9 +3,10 @@
 
 import { cpSync, existsSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { legacyApi } from "./legacy-api.mjs";
 
-const TESTS = "crates/api/src/mutation/cache_model";
-const MUTATION_MOD = "crates/api/src/mutation/mod.rs";
+const TESTS = join(legacyApi.src, "mutation", "cache_model");
+const MUTATION_MOD = join(legacyApi.src, "mutation", "mod.rs");
 const RUNNER_MODULES = "tools/mutation-runner/node_modules";
 const E2E_ANCHOR = "mod e2e_tests;\n";
 const MODULE_LINE = "#[cfg(all(test, unix))]\nmod cache_model;\n";
@@ -39,7 +40,7 @@ const port = (tree, source) => {
   return notes;
 };
 
-const CARGO_TEST = ["test", "-p", "fallow-api", "--lib", "mutation::cache_model"];
+const CARGO_TEST = ["test", "-p", legacyApi.package, "--lib", "mutation::cache_model"];
 const REGRESSION_TEST = [
   ...CARGO_TEST.slice(0, -1),
   "mutation::cache_model::sequences::regression_sequences_match_cache_free_runs",

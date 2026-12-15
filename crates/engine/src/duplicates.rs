@@ -17,7 +17,7 @@ mod detector;
 pub(crate) use detector::token_types;
 pub(crate) use detector::types;
 
-pub use detector::DUPES_DEFAULT_IGNORES;
+pub(crate) use detector::DUPES_DEFAULT_IGNORES;
 
 /// Detector internals re-exported for the engine's own benches and
 /// integration tests; not part of the supported engine API surface.
@@ -38,9 +38,6 @@ pub type DuplicationReport = fallow_types::duplicates::DuplicationReport;
 pub type DuplicationStats = fallow_types::duplicates::DuplicationStats;
 
 pub use fallow_output::{CarriedCounters, CloneCoverage, CorpusTotals, IgnoredCloneGroup};
-
-/// Engine alias for [`fallow_types::duplicates::RefactoringSuggestion`].
-pub type RefactoringSuggestion = fallow_types::duplicates::RefactoringSuggestion;
 
 pub use detector::{
     CloneFingerprintKey, CloneFingerprintSet, FINGERPRINT_PREFIX, clone_fingerprint,
@@ -194,7 +191,7 @@ pub(crate) fn recompute_stats(report: &DuplicationReport) -> DuplicationStats {
 /// Whole-template comparison conservatively rejects formatting changes inside
 /// interpolation expressions. The boolean is forwarded as tokenizer `skip_imports`.
 #[must_use]
-pub fn source_token_kinds_equivalent(
+pub(crate) fn source_token_kinds_equivalent(
     path: &Path,
     current: &str,
     base: &str,
@@ -269,7 +266,7 @@ pub fn find_duplicates_with_defaults(
 
 /// Run focused duplication detection and include metadata about built-in ignored files.
 #[must_use]
-pub fn find_duplicates_touching_files_with_defaults(
+pub(crate) fn find_duplicates_touching_files_with_defaults(
     root: &Path,
     files: &[DiscoveredFile],
     config: &DuplicatesConfig,
@@ -287,7 +284,8 @@ pub use detector::{AuditDupeDeltaSlot, AuditDupeDeltaState, SharedParseTokens};
 /// of each file from `shared_parse` when the token cache has no entry for
 /// it. The report is the same as the report of a run without the store.
 #[must_use]
-pub fn find_duplicates_sharing_parse(
+#[cfg(test)]
+pub(crate) fn find_duplicates_sharing_parse(
     root: &Path,
     files: &[DiscoveredFile],
     config: &DuplicatesConfig,
@@ -306,8 +304,8 @@ pub fn find_duplicates_sharing_parse(
     })
 }
 
-/// Inputs for [`find_duplicates_sharing_parse_with_delta`].
-pub struct SharedParseDuplicationRequest<'a> {
+/// Inputs for duplication analysis with a shared parse and a delta.
+pub(crate) struct SharedParseDuplicationRequest<'a> {
     /// Project root directory.
     pub root: &'a Path,
     /// Discovered files to analyze.
@@ -325,10 +323,10 @@ pub struct SharedParseDuplicationRequest<'a> {
     pub delta_slot: Option<&'a AuditDupeDeltaSlot>,
 }
 
-/// Like [`find_duplicates_sharing_parse`], also capturing HEAD's pre-detection
-/// tokenized corpus into `delta_slot` for an in-memory base delta pass.
+/// Use the shared parse. Save the tokens from HEAD in `delta_slot` before
+/// detection so the base analysis can reuse them.
 #[must_use]
-pub fn find_duplicates_sharing_parse_with_delta(
+pub(crate) fn find_duplicates_sharing_parse_with_delta(
     request: &SharedParseDuplicationRequest<'_>,
 ) -> DuplicationAnalysis {
     let changed_files = request

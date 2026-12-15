@@ -142,7 +142,7 @@ fn api_programmatic_health_runner_does_not_expose_engine_results() {
         );
     }
 
-    let lib_path = "crates/api/src/lib.rs";
+    let lib_path = "crates/engine/src/programmatic/mod.rs";
     let lib = std::fs::read_to_string(workspace_root().join(lib_path)).expect("read source");
     for forbidden in [
         "pub use fallow_engine::{",
@@ -194,7 +194,8 @@ fn api_and_cli_use_duplicate_output_contracts_from_types() {
         "RefactoringSuggestion",
     ];
     for source_path in rust_sources_under([
-        "crates/api/src",
+        "crates/similar/src",
+        "crates/type-aware/src",
         "crates/engine/src/programmatic",
         "crates/engine/src/audit",
         "crates/engine/src/diff_risk",
@@ -252,7 +253,8 @@ fn api_and_cli_use_trace_output_contracts_from_types() {
         "TracedReExport",
     ];
     for source_path in rust_sources_under([
-        "crates/api/src",
+        "crates/similar/src",
+        "crates/type-aware/src",
         "crates/engine/src/programmatic",
         "crates/engine/src/audit",
         "crates/engine/src/diff_risk",
@@ -335,7 +337,8 @@ fn core_does_not_publish_engine_owned_copy_modules() {
 #[test]
 fn api_and_cli_do_not_use_removed_engine_root_adapter_exports() {
     for source_path in rust_sources_under([
-        "crates/api/src",
+        "crates/similar/src",
+        "crates/type-aware/src",
         "crates/engine/src/programmatic",
         "crates/engine/src/audit",
         "crates/engine/src/diff_risk",
@@ -1208,7 +1211,7 @@ fn core_legacy_orchestration_is_hidden_from_public_docs() {
     );
     assert!(
         !source.contains("pub fn analyze_project("),
-        "fallow-core analyze_project must stay crate-private now that fallow-api owns the public project analysis surface"
+        "fallow-core analyze_project must stay crate-private now that fallow-engine owns the public project analysis surface"
     );
     assert!(
         !source.contains("pub fn analyze_with_usages_and_complexity("),
@@ -1235,7 +1238,8 @@ fn core_legacy_orchestration_is_hidden_from_public_docs() {
 #[test]
 fn core_legacy_orchestration_wrappers_stay_out_of_production_call_paths() {
     for source_path in rust_sources_under([
-        "crates/api/src",
+        "crates/similar/src",
+        "crates/type-aware/src",
         "crates/cli/src",
         "crates/engine/src",
         "crates/lsp/src",
@@ -1385,7 +1389,8 @@ fn public_core_migration_messages_stay_self_contained() {
 #[test]
 fn api_and_cli_workspace_discovery_routes_through_engine() {
     for source_path in rust_sources_under([
-        "crates/api/src",
+        "crates/similar/src",
+        "crates/type-aware/src",
         "crates/engine/src/programmatic",
         "crates/engine/src/audit",
         "crates/engine/src/diff_risk",
@@ -1890,7 +1895,7 @@ fn assert_doc_hidden_before(source: &str, item: &str) {
         .map_or(prefix, |(_, recent)| recent);
     assert!(
         recent_attributes.contains("#[doc(hidden)]"),
-        "{item} must stay hidden from fallow-core rustdoc; expose engine/api wrappers instead"
+        "{item} must stay hidden from fallow-core rustdoc; expose engine functions instead"
     );
 }
 

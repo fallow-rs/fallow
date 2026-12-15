@@ -914,7 +914,7 @@ pub const MCP_RESOURCES: &[McpResourceInfo] = &[
 /// surfaces.
 ///
 /// The three surfaces:
-/// - `api_runner`: the `fallow_engine::programmatic::run_*` entry point.
+/// - `api_runner`: the engine or companion `run_*` entry point.
 /// - `napi_export`: the `#[napi(js_name = ...)]` function in `crates/napi` (the
 ///   `@fallow/node` addon surface).
 /// - `mcp_tool`: a tool `name` in [`MCP_TOOLS`] (the MCP server surface).
@@ -927,15 +927,14 @@ pub const MCP_RESOURCES: &[McpResourceInfo] = &[
 ///
 /// This table is drift-tested from all three sides: [`MCP_TOOLS`] here (every
 /// tool appears in exactly one row), the `#[napi]` exports in `crates/napi`,
-/// and the public `run_*` entry points in `crates/api`. It is a hand-authored
-/// statement of product intent, not a generated artifact: each note is a claim
-/// the maintainer endorses.
+/// and the public `run_*` functions in `fallow_engine::programmatic`,
+/// `fallow_type_aware` and `fallow_similar`. Each note explains why a
+/// capability is available on some surfaces only.
 #[derive(Debug, Clone, Copy)]
 pub struct CapabilityParityRow {
     /// Human-readable capability name. Table key for readers; not a wire value.
     pub capability: &'static str,
-    /// `fallow_engine::programmatic::run_*` entry point, when the capability is programmatically
-    /// available.
+    /// The public Rust runner for this capability, if available.
     pub api_runner: Option<&'static str>,
     /// `#[napi(js_name = ...)]` export, when the addon exposes the capability.
     pub napi_export: Option<&'static str>,
@@ -1240,7 +1239,7 @@ pub const CAPABILITY_PARITY: &[CapabilityParityRow] = &[
         napi_export: None,
         mcp_tool: Some("security_candidates"),
         omission_note: Some(
-            "Security candidate surfacing. MCP shells out to `fallow security`; no fallow_api run_* runner and no napi export.",
+            "MCP runs `fallow security` as a child process. The engine and the Node addon have no security candidate runner.",
         ),
     },
     CapabilityParityRow {

@@ -19,7 +19,7 @@ use fallow_output::WeakenedTestsKind;
 /// The `weakened-tests` severity of the base chain, or `None` when an opaque
 /// source can set it.
 #[must_use]
-pub fn weakened_tests_severity(chain: &ConfigChain) -> Option<Severity> {
+pub(crate) fn weakened_tests_severity(chain: &ConfigChain) -> Option<Severity> {
     match rule_lookup(chain, "weakened-tests", &key_names("weakened-tests")) {
         Resolved::Known(severity, _) => Some(severity),
         Resolved::Unknown => None,
@@ -29,7 +29,7 @@ pub fn weakened_tests_severity(chain: &ConfigChain) -> Option<Severity> {
 /// Rule severities of the head chain that are less strict than in the base
 /// chain.
 #[must_use]
-pub fn rule_weakenings(base: &ConfigChain, head: &ConfigChain) -> Vec<Weakening> {
+pub(crate) fn rule_weakenings(base: &ConfigChain, head: &ConfigChain) -> Vec<Weakening> {
     let mut changes = top_level_changes(base, head);
     changes.extend(override_changes(base, head));
     changes

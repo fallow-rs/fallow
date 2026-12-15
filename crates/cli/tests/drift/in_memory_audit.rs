@@ -494,7 +494,7 @@ fn i16_in_memory_audit_base_matches_worktree_audit() {
                 })),
             ),
             (
-                "fallow_api (worktree)".to_string(),
+                "fallow_engine (worktree)".to_string(),
                 audit_keys(&api_audit(&project.root)),
             ),
         ];
@@ -606,7 +606,7 @@ fn i16_control_edit_only_audit_covers_all_three_domains() {
             })),
         ),
         (
-            "fallow_api (worktree)".to_string(),
+            "fallow_engine (worktree)".to_string(),
             audit_keys(&api_audit(&project.root)),
         ),
     ];

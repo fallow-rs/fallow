@@ -870,7 +870,7 @@ pub fn remap_cache_dir_for_base_worktree(
 /// The result also names the commits of the remote default branch that the
 /// change merged after the base, see [`merged_default_branch_refs`].
 #[must_use]
-pub fn auto_detect_audit_base_ref(root: &Path) -> Option<ResolvedAuditBase> {
+pub(crate) fn auto_detect_audit_base_ref(root: &Path) -> Option<ResolvedAuditBase> {
     let mut base = detect_audit_base_ref(root)?;
     base.inherited_refs = merged_default_branch_refs(root, &base.git_ref);
     Some(base)
@@ -986,7 +986,7 @@ pub fn default_workspace_ref(root: &Path, workspace_patterns: &[String]) -> Opti
 
 /// Resolve a concrete `--changed-workspaces` ref using existing workspace data.
 #[must_use]
-pub fn default_workspace_ref_for_workspaces(
+pub(crate) fn default_workspace_ref_for_workspaces(
     root: &Path,
     workspaces: &[WorkspaceInfo],
 ) -> Option<String> {
@@ -995,7 +995,7 @@ pub fn default_workspace_ref_for_workspaces(
     }
     detect_remote_default_ref(root)
 }
-pub use crate::git_identity::{current_user_email, current_user_identities};
+pub(crate) use crate::git_identity::{current_user_email, current_user_identities};
 pub use crate::repo_refs_fast::default_workspace_ref_with_common_dir;
 
 fn git_ref_exists(root: &Path, reference: &str) -> bool {

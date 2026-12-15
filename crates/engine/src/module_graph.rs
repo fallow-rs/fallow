@@ -686,7 +686,7 @@ pub struct ExportSearchGapPaths {
 /// The names of the exports that `source` declares, parsed as the file at
 /// `path`. The names use the format of [`ChangedExport::export_name`].
 #[must_use]
-pub fn export_names_in_source(path: &Path, source: &str) -> FxHashSet<String> {
+pub(crate) fn export_names_in_source(path: &Path, source: &str) -> FxHashSet<String> {
     let module = fallow_extract::parse_source_to_module(FileId(0), path, source, 0, false);
     module
         .exports
@@ -1281,9 +1281,7 @@ fn normalize_path(path: &Path) -> String {
 /// forward slashes on every platform. Paths outside `root` keep their
 /// simplified absolute form so keys stay unique.
 ///
-/// The engine keys its per-module maps with this function, and
-/// `fallow-api` builds its lookup keys with the same function, so both sides
-/// of the join always agree.
+/// Use this function for both map entries and lookups so the keys match.
 pub fn relative_key_path(path: &Path, root: &Path) -> String {
     let simple_path = dunce::simplified(path);
     let simple_root = dunce::simplified(root);

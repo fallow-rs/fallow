@@ -70,14 +70,14 @@ fn type_aware_source_file(path: &Path) -> bool {
     )
 }
 
-fn invalidate_type_aware_changes(changes: &mut fallow_api::TypeAwareFileChanges) {
+fn invalidate_type_aware_changes(changes: &mut fallow_type_aware::TypeAwareFileChanges) {
     changes.invalidate_all = true;
     changes.changed.clear();
     changes.created.clear();
     changes.deleted.clear();
 }
 
-fn type_aware_changes_pending(changes: &fallow_api::TypeAwareFileChanges) -> bool {
+fn type_aware_changes_pending(changes: &fallow_type_aware::TypeAwareFileChanges) -> bool {
     changes.invalidate_all
         || !changes.changed.is_empty()
         || !changes.created.is_empty()
@@ -85,8 +85,8 @@ fn type_aware_changes_pending(changes: &fallow_api::TypeAwareFileChanges) -> boo
 }
 
 fn restore_failed_type_aware_changes(
-    pending: &StdMutex<fallow_api::TypeAwareFileChanges>,
-    attempted: &fallow_api::TypeAwareFileChanges,
+    pending: &StdMutex<fallow_type_aware::TypeAwareFileChanges>,
+    attempted: &fallow_type_aware::TypeAwareFileChanges,
 ) {
     if !type_aware_changes_pending(attempted) {
         return;
@@ -99,8 +99,8 @@ fn restore_failed_type_aware_changes(
 /// pass back into the pending set. The sidecar never saw them, so they stay
 /// incremental, unless the merged set exceeds the queue capacity.
 fn requeue_unused_type_aware_changes(
-    pending: &StdMutex<fallow_api::TypeAwareFileChanges>,
-    attempted: &fallow_api::TypeAwareFileChanges,
+    pending: &StdMutex<fallow_type_aware::TypeAwareFileChanges>,
+    attempted: &fallow_type_aware::TypeAwareFileChanges,
 ) {
     if !type_aware_changes_pending(attempted) {
         return;
@@ -112,8 +112,8 @@ fn requeue_unused_type_aware_changes(
 }
 
 fn merge_type_aware_changes(
-    pending: &mut fallow_api::TypeAwareFileChanges,
-    attempted: &fallow_api::TypeAwareFileChanges,
+    pending: &mut fallow_type_aware::TypeAwareFileChanges,
+    attempted: &fallow_type_aware::TypeAwareFileChanges,
 ) {
     if attempted.invalidate_all {
         invalidate_type_aware_changes(pending);
@@ -140,7 +140,7 @@ fn merge_type_aware_changes(
 }
 
 fn record_type_aware_file_change(
-    changes: &mut fallow_api::TypeAwareFileChanges,
+    changes: &mut fallow_type_aware::TypeAwareFileChanges,
     path: PathBuf,
     change_type: FileChangeType,
 ) {
@@ -299,7 +299,7 @@ struct CompletedRun<'a> {
     root: &'a Path,
     version_snapshot: &'a VersionSnapshot,
     analysis_epoch: u64,
-    attempted_type_aware_changes: &'a fallow_api::TypeAwareFileChanges,
+    attempted_type_aware_changes: &'a fallow_type_aware::TypeAwareFileChanges,
 }
 
 /// Why an analysis skips the workspace root.
@@ -370,12 +370,12 @@ struct FallowLspServer {
     duplication_options: Arc<RwLock<Option<LspDuplicationOptions>>>,
     /// Whether the client opted in to heuristic complexity code lenses.
     inline_complexity_enabled: Arc<RwLock<bool>>,
-    type_aware_sessions: Arc<StdMutex<FxHashMap<PathBuf, fallow_api::TypeAwareSession>>>,
+    type_aware_sessions: Arc<StdMutex<FxHashMap<PathBuf, fallow_type_aware::TypeAwareSession>>>,
     /// Project sessions kept between runs. See `session_store.rs`.
     editor_sessions: SharedSessionStore,
     /// `initializationOptions.prewarm`: parse the project at `initialized`.
     prewarm: Arc<AtomicBool>,
-    pending_type_aware_changes: Arc<StdMutex<fallow_api::TypeAwareFileChanges>>,
+    pending_type_aware_changes: Arc<StdMutex<fallow_type_aware::TypeAwareFileChanges>>,
     /// The last known content of saved and watched files. See
     /// `disk_fingerprints.rs`.
     disk_fingerprints: Arc<StdMutex<disk_fingerprints::DiskFingerprints>>,
@@ -565,9 +565,9 @@ impl LanguageServer for FallowLspServer {
     async fn shutdown(&self) -> Result<()> {
         self.cancellation.store(true, Ordering::SeqCst);
         self.lock_scheduler().cancel_running();
-        fallow_api::terminate_active_type_aware_sidecars();
+        fallow_type_aware::terminate_active_type_aware_sidecars();
         let _ = tokio::time::timeout(Duration::from_millis(250), self.analysis_guard.lock()).await;
-        fallow_api::terminate_active_type_aware_sidecars();
+        fallow_type_aware::terminate_active_type_aware_sidecars();
         if let Ok(mut sessions) = self.type_aware_sessions.try_lock() {
             sessions.clear();
         }
@@ -849,7 +849,7 @@ impl FallowLspServer {
             editor_sessions: Arc::default(),
             prewarm: Arc::new(AtomicBool::new(false)),
             pending_type_aware_changes: Arc::new(StdMutex::new(
-                fallow_api::TypeAwareFileChanges::default(),
+                fallow_type_aware::TypeAwareFileChanges::default(),
             )),
             disk_fingerprints: Arc::default(),
             skipped_event_log: Arc::default(),

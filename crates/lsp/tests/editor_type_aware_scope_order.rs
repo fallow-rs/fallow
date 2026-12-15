@@ -12,11 +12,11 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use fallow_api::TypeAwareSession;
 use fallow_config::{DuplicatesConfig, TypeAwareRequire};
 use fallow_engine::programmatic::TypeAwareOptions;
 use fallow_engine::programmatic::run::{CommandKind, EnvSnapshot, SelectionInput, Surface};
 use fallow_lsp::editor::EditorAnalysisSession;
+use fallow_type_aware::TypeAwareSession;
 use fallow_types::issue_filter_set::Selection;
 use fallow_types::semantic::SemanticCandidateDecisionKind;
 use fallow_types::sourced::{Given, Origin};

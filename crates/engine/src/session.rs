@@ -357,7 +357,7 @@ impl AnalysisSession {
     ///
     /// Returns [`crate::EngineError::cancelled`] when the token of the session
     /// is set.
-    pub fn prewarm_parsed_modules(&self, need_complexity: bool) -> EngineResult<()> {
+    pub(crate) fn prewarm_parsed_modules(&self, need_complexity: bool) -> EngineResult<()> {
         self.shared_parsed_modules_cancellable(need_complexity, "prewarm")
             .map(drop)
     }
@@ -425,9 +425,7 @@ impl AnalysisSession {
     }
 
     /// The estimated heap memory of the parsed modules that the session
-    /// keeps between calls, with the estimate of
-    /// [`crate::warm_parse::estimated_retained_bytes`]. Zero before the first
-    /// parse.
+    /// keeps between calls. The estimate is zero before the first parse.
     #[must_use]
     pub fn retained_bytes_estimate(&self) -> u64 {
         self.parsed_cache
@@ -601,10 +599,12 @@ impl AnalysisSession {
         Ok(modules)
     }
 
-    /// Parse discovered files without consuming the session or retaining parser
-    /// output in the session cache.
+    /// Parse the files without consuming the session or caching the results.
     #[must_use]
-    pub fn parsed_parts_uncached(&self, need_complexity: bool) -> ParsedAnalysisSessionParts {
+    pub(crate) fn parsed_parts_uncached(
+        &self,
+        need_complexity: bool,
+    ) -> ParsedAnalysisSessionParts {
         let read_started_ns = now_ns();
         let fingerprints = self
             .warm_parse
@@ -708,7 +708,7 @@ impl AnalysisSession {
     /// # Errors
     ///
     /// Returns an error if parsing or analysis fails.
-    pub fn analyze_dead_code_retaining_files(
+    pub(crate) fn analyze_dead_code_retaining_files(
         &self,
         need_complexity: bool,
         retain_graph: bool,

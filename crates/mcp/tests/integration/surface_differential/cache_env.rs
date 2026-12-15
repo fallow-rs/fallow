@@ -119,15 +119,15 @@ fn analyze(surface: Surface, root: &Path, cwd: &Path, env: Env<'_>) {
                 ])
                 .current_dir(cwd)
                 .output()
-                .expect("run the fallow_api child");
+                .expect("run the fallow_engine child");
             assert!(
                 output.status.success(),
-                "the fallow_api child failed: {}",
+                "the fallow_engine child failed: {}",
                 String::from_utf8_lossy(&output.stdout)
             );
             assert!(
                 String::from_utf8_lossy(&output.stdout).contains("1 passed"),
-                "the fallow_api child ran no test"
+                "the fallow_engine child ran no test"
             );
         }
         Surface::Node => {
@@ -137,7 +137,7 @@ fn analyze(surface: Surface, root: &Path, cwd: &Path, env: Env<'_>) {
     }
 }
 
-/// The child process of the `fallow_api` surface: one dead-code run with the
+/// The child process of the `fallow_engine` surface: one dead-code run with the
 /// cache on, as the Node bindings run it, in a process with the environment
 /// of the parent.
 #[test]

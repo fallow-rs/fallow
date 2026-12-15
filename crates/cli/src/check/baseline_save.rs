@@ -77,7 +77,7 @@ pub(super) fn save_baseline_file(
 /// syntactic findings. A degraded pass has no analysis identity.
 pub(super) fn refuse_degraded_baseline_saves(
     opts: &CheckOptions<'_>,
-    type_aware: Option<&fallow_api::TypeAwareOutcome>,
+    type_aware: Option<&fallow_type_aware::TypeAwareOutcome>,
 ) -> Result<(), ExitCode> {
     let Some(outcome) = type_aware.filter(|outcome| outcome.meta.identity.is_none()) else {
         return Ok(());

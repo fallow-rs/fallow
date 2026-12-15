@@ -17,7 +17,7 @@ type CacheStore = fallow_extract::cache::CacheStore;
 /// marker inside a string or template literal of the file's scripts has no
 /// effect.
 #[must_use]
-pub fn suppressions_from_text(
+pub(crate) fn suppressions_from_text(
     path: &std::path::Path,
     source: &str,
 ) -> Vec<fallow_types::suppress::Suppression> {

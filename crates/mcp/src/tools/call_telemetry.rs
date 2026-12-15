@@ -2,7 +2,7 @@
 //!
 //! A tool call that runs the fallow CLI gets its events from those CLI runs,
 //! tagged with the `mcp` surface and the tool name. Most analysis tools run in
-//! this process through `fallow-api` instead, so no CLI event exists for them.
+//! this process through `fallow-engine` instead, so no CLI event exists for them.
 //! For such a call, the server runs `fallow telemetry record` after the
 //! answer. The CLI owns the consent rules, the event schema and the spool, so
 //! this module decides only whether a call needs that command.

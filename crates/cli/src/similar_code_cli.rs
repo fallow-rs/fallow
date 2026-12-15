@@ -6,10 +6,6 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::Subcommand;
-use fallow_api::{
-    inspect_similar_code, parse_similar_code_candidate_snapshot, review_similar_code,
-    run_similar_code, select_similar_code_candidate_snapshot,
-};
 use fallow_config::OutputFormat;
 use fallow_engine::programmatic::AnalysisOptions;
 use fallow_engine::programmatic::{SimilarCodeInspectOptions, SimilarCodeOptions};
@@ -23,6 +19,10 @@ use fallow_output::{
     serialize_similar_code_cache_clear_json_output, serialize_similar_code_inspect_json_output,
     serialize_similar_code_json_output, serialize_similar_code_review_json_output,
     serialize_similar_code_status_json_output,
+};
+use fallow_similar::{
+    inspect_similar_code, parse_similar_code_candidate_snapshot, review_similar_code,
+    run_similar_code, select_similar_code_candidate_snapshot,
 };
 use fallow_types::envelope::ToolVersion;
 
@@ -374,7 +374,7 @@ fn candidate_touches_scope(
 }
 
 fn run_status(output: OutputFormat, json_style: JsonStyle) -> ExitCode {
-    match fallow_api::similar_code::status() {
+    match fallow_similar::similar_code::status() {
         Ok(status) => {
             if matches!(output, OutputFormat::Json) {
                 return emit_status_json(status_output(status), json_style);
@@ -398,8 +398,8 @@ fn run_status(output: OutputFormat, json_style: JsonStyle) -> ExitCode {
 }
 
 fn run_setup(yes: bool, output: OutputFormat, json_style: JsonStyle) -> ExitCode {
-    let download_bytes = fallow_api::similar_code::model_download_bytes();
-    let (model, revision, dimensions, license) = fallow_api::similar_code::provider_identity();
+    let download_bytes = fallow_similar::similar_code::model_download_bytes();
+    let (model, revision, dimensions, license) = fallow_similar::similar_code::provider_identity();
     if !yes {
         if !std::io::stdin().is_terminal() {
             return failure(
@@ -432,7 +432,7 @@ fn run_setup(yes: bool, output: OutputFormat, json_style: JsonStyle) -> ExitCode
             "Downloading and verifying pinned model artifacts. This may take several minutes."
         );
     }
-    match fallow_api::similar_code::setup_local() {
+    match fallow_similar::similar_code::setup_local() {
         Ok(status) => {
             if matches!(output, OutputFormat::Json) {
                 return emit_status_json(status_output(status), json_style);
@@ -520,7 +520,8 @@ fn run_cache_clear(
             json_style,
         );
     }
-    match fallow_api::similar_code::clear_project_cache(root, config_path, allow_remote_extends) {
+    match fallow_similar::similar_code::clear_project_cache(root, config_path, allow_remote_extends)
+    {
         Ok(removed) => {
             if matches!(output, OutputFormat::Json) {
                 let result = SimilarCodeCacheClearOutput {
@@ -555,7 +556,7 @@ fn run_cache_clear(
 }
 
 fn status_output(
-    status: fallow_api::similar_code::SimilarCodeProviderStatus,
+    status: fallow_similar::similar_code::SimilarCodeProviderStatus,
 ) -> SimilarCodeStatusOutput {
     SimilarCodeStatusOutput {
         schema_version: SimilarCodeStatusSchemaVersion::V1,

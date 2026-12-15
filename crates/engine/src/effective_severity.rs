@@ -74,7 +74,7 @@ pub struct SeveritySource<'a> {
 impl<'a> SeveritySource<'a> {
     /// The rules of `config`, with its `overrides` for file-scoped findings.
     #[must_use]
-    pub fn from_config(config: &'a ResolvedConfig) -> Self {
+    pub(crate) fn from_config(config: &'a ResolvedConfig) -> Self {
         Self::new(&config.rules, Some(config), false)
     }
 

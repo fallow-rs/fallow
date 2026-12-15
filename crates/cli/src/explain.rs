@@ -1,6 +1,6 @@
 //! CLI rendering for explainable rule output.
 //!
-//! The rule registry and JSON contract live in `fallow-api` so embedders and
+//! The rule registry and JSON contract live in `fallow-output` so embedders and
 //! MCP do not depend on the CLI crate. This module keeps terminal rendering and
 //! compatibility re-exports for existing CLI call sites.
 

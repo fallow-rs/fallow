@@ -9,7 +9,7 @@ homepage.workspace = true
 documentation = "https://fallow.tools/docs/analysis/"
 keywords.workspace = true
 categories.workspace = true
-description = "Internal detector backend for fallow-engine and fallow-api"
+description = "Internal detector backend for fallow-engine"
 readme = "../../README.md"
 
 [lib]

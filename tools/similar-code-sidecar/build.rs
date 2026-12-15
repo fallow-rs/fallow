@@ -10,7 +10,7 @@ use std::path::PathBuf;
 
 fn main() {
     let manifest_dir = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").expect("manifest dir"));
-    let protocol_path = manifest_dir.join("../../crates/api/similar-code-protocol.json");
+    let protocol_path = manifest_dir.join("../../crates/similar/similar-code-protocol.json");
     println!("cargo:rerun-if-changed={}", protocol_path.display());
 
     let raw = fs::read_to_string(&protocol_path).expect("read similar-code protocol manifest");

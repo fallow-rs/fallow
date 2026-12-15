@@ -382,7 +382,7 @@ test("NAPI similar-code declarations and compile fixture stay precise", () => {
 });
 
 test("similar-code sidecar docs follow the canonical protocol versions", () => {
-  const manifest = readJson("crates/api/similar-code-protocol.json");
+  const manifest = readJson("crates/similar/similar-code-protocol.json");
   const readme = readFileSync("tools/similar-code-sidecar/README.md", "utf8");
 
   assert.match(readme, new RegExp(`Wire protocol v${manifest.wire_protocol_version}\\b`, "u"));
@@ -537,7 +537,7 @@ test("type-aware manifest keeps every runtime and package surface in parity", ()
     Number.isInteger(manifest.wire_protocol_version) && manifest.wire_protocol_version >= 8,
   );
   assert.equal(
-    JSON.parse(readFileSync("crates/api/type-aware-protocol-contract.json", "utf8"))
+    JSON.parse(readFileSync("crates/type-aware/type-aware-protocol-contract.json", "utf8"))
       .wire_protocol_version,
     manifest.wire_protocol_version,
   );
@@ -737,7 +737,7 @@ test("FALLOW_FORMAT docs include every GitHub-native format", () => {
 
 test("the analysis clock env var is documented where users look for it", () => {
   const clock = readFileSync("crates/engine/src/clock.rs", "utf8");
-  const name = clock.match(/pub const CLOCK_EPOCH_ENV: &str = "([^"]+)";/u);
+  const name = clock.match(/pub\(crate\) const CLOCK_EPOCH_ENV: &str = "([^"]+)";/u);
   assert.ok(name, "clock.rs must declare the reference-epoch environment variable");
 
   const docs = readFileSync("docs/environment-variables.md", "utf8");
@@ -760,6 +760,35 @@ test("comment quality guard runs for commits, Claude edits, and CI", () => {
   assert.match(claudeSettings, /"matcher": "Edit\|Write\|MultiEdit"/u);
   assert.match(claudeSettings, /check-comment-quality\.mjs\\" --claude-pre-tool/u);
   assert.match(ci, /node scripts\/check-comment-quality\.mjs --all/u);
+});
+
+test("the API facade boundary also covers scripts, manifests and documentation", () => {
+  // cargo-fallow checks Rust sources. Apply the same rule to all tracked text.
+  const rule = readFileSync("Cargo.toml", "utf8")
+    .split("[[workspace.metadata.fallow.boundaries.sources]]")
+    .find((section) => section.trimStart().startsWith('rule = "no-api-facade"'));
+  assert.ok(rule, "missing no-api-facade rule");
+  const paths = JSON.parse(rule.match(/^paths = (.+)$/mu)[1]);
+  const deny = JSON.parse(rule.match(/^deny = (.+)$/mu)[1]);
+  // Match bare names as well as imports and paths. A longer identifier is a different name.
+  const names = deny.map((name) => name.replace(/(?:::|\/)$/u, ""));
+  const patterns = names.flatMap((name) => ["-e", name]);
+  const matches = spawnSync("git", ["grep", "-I", "-F", "-w", "-o", ...patterns, "--", ...paths], {
+    encoding: "utf8",
+  });
+  assert.equal(matches.status, 0, matches.stderr);
+  const [moduleName, packageName, sourceRoot] = names;
+  const allowed = [
+    // Four dated entries record the Rust imports that shipped in those releases.
+    ...Array(4).fill(`docs/backwards-compatibility.md:${moduleName}`),
+    // The oracles need all three names to run tests in historical checkouts.
+    ...[moduleName, packageName, sourceRoot].map(
+      (name) => `scripts/oracle-proof/legacy-api.mjs:${name}`,
+    ),
+    // Hash method 2 includes the original source root in the protocol pin.
+    `scripts/type-aware-protocol-contract.mjs:${sourceRoot}`,
+  ];
+  assert.deepEqual(matches.stdout.trim().split(/\r?\n/u).toSorted(), allowed.toSorted());
 });
 
 test("Miri cfg guard runs for commits and on every pull request", () => {
@@ -1195,10 +1224,10 @@ test("fallow skill includes pre-edit graph orientation and anti-split-gaming rul
   }
 });
 
-const INTEGRATION_HUB_CRATES = ["cli", "api", "mcp", "engine", "multicall"];
+const INTEGRATION_HUB_CRATES = ["cli", "type-aware", "mcp", "engine", "multicall"];
 const STANDALONE_INTEGRATION_ALLOWLIST = new Set([
-  "crates/api/tests/finding_id_filter.rs",
-  "crates/api/tests/mutation_corpus.rs",
+  "crates/engine/tests/finding_id_filter.rs",
+  "crates/type-aware/tests/mutation_corpus.rs",
   "crates/cli/tests/drift/main.rs",
 ]);
 

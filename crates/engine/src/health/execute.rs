@@ -30,50 +30,12 @@ pub type HealthOptions<'a> = HealthExecutionOptions<'a>;
 /// Typed health analysis result generic over the CLI-owned grouping resolver.
 pub type HealthResultGeneric<R> = super::HealthAnalysisResult<R>;
 
-/// Run the command-neutral health analysis pipeline.
-///
-/// Config loading, discovery, and parsing are the CLI's responsibility (they
-/// touch the parser cache and config telemetry); the caller passes the resolved
-/// [`HealthPipelineInputs`] plus the pre-resolved [`HealthScopeInputs`] and the
-/// [`HealthSeams`] callbacks. The returned result carries the typed health
-/// report plus the caller's grouping resolver for downstream rendering.
-///
-/// # Errors
-///
-/// Returns a typed [`HealthError`] for a failing analysis or invalid input. The
-/// CLI boundary renders `HealthError::Message` and honors the exit code of an
-/// already-printed `HealthError::Printed`.
-pub fn execute_health_inner<'a, R: super::HealthGroupResolver>(
-    opts: &HealthOptions<'a>,
-    input: HealthPipelineInputs,
-    scope_inputs: HealthScopeInputs<'a, R>,
-    seams: &HealthSeams<'_>,
-) -> Result<HealthResultGeneric<R>, HealthError> {
-    execute_health_inner_with_baseline(opts, input, scope_inputs, seams)
-        .map(|(analysis, _)| analysis)
-}
-
-/// Run health analysis and return the mode read from the loaded baseline.
-/// The mode is empty when the run had no baseline.
-///
-/// # Errors
-///
-/// Returns the same analysis errors as [`execute_health_inner`].
-pub fn execute_health_inner_with_baseline<'a, R: super::HealthGroupResolver>(
-    opts: &HealthOptions<'a>,
-    input: HealthPipelineInputs,
-    scope_inputs: HealthScopeInputs<'a, R>,
-    seams: &HealthSeams<'_>,
-) -> Result<(HealthResultGeneric<R>, fallow_output::BaselineMode), HealthError> {
-    execute_health_inner_impl(opts, input.into(), scope_inputs, seams, None)
-}
-
 /// Run the command-neutral health pipeline with an optional in-memory delta
 /// capture or replay mode for `fallow audit`.
 ///
 /// # Errors
 ///
-/// Returns the same analysis errors as [`execute_health_inner`].
+/// Returns a [`HealthError`] if the input is invalid or analysis fails.
 pub fn execute_health_inner_with_delta<'a, R: super::HealthGroupResolver>(
     opts: &HealthOptions<'a>,
     input: HealthPipelineInputs,

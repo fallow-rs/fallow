@@ -15,13 +15,14 @@ Use this file when editing `crates/cli/**`.
 - `health/`, `dupes.rs`, `ext_dispatch.rs`: CLI adapters for engine runs and extensions.
 - `crates/coverage-runner/`: coverage commands and the runtime coverage provider.
 - `crates/engine/`: typed options and analysis runs in `programmatic`.
-- `crates/api/`: TypeScript and similar-code companion clients.
+- `crates/type-aware/` owns the TypeScript companion client.
+- `crates/similar/` owns the similar-code companion client.
 - `crates/output/`: shared report and serialization contracts.
 
 ## Rules
 
 - Keep analysis logic out of the CLI when it belongs in `crates/engine`,
-  `crates/api`, `crates/core`, `crates/graph`, or `crates/extract`.
+  `crates/type-aware`, `crates/similar`, `crates/core`, `crates/graph`, or `crates/extract`.
 - JSON output is an integration contract. Preserve existing fields unless the schema version and downstream consumers move together.
 - Every issue emitted to users should keep a useful `actions` array where that issue family supports actions.
 - Error output must stay structured when `--format json` is active.

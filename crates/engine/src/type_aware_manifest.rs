@@ -73,7 +73,7 @@ pub fn supports_guarded_fix(family: &str, version: &str) -> bool {
 
 /// Parse the three numeric components before any prerelease or build tag.
 #[must_use]
-pub fn version_core(version: &str) -> Option<(u64, u64, u64)> {
+pub(crate) fn version_core(version: &str) -> Option<(u64, u64, u64)> {
     let end = version.find(['-', '+']).unwrap_or(version.len());
     let mut parts = version[..end].split('.').map(str::parse::<u64>);
     let core = (

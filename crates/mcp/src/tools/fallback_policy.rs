@@ -89,7 +89,7 @@ mod tests {
             "dupes.rs",
             "health.rs",
         ];
-        // The typed route runs first and falls back only when `fallow_api`
+        // The typed route runs first and falls back only when `fallow_engine`
         // refuses with a code that `api_runtime::typed_error_needs_cli` names.
         let refusal_cli_backed = ["trace.rs"];
         // Run `fallow telemetry` commands after a call, never the analysis

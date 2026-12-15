@@ -19,8 +19,8 @@ config -> discovery -> extraction -> resolution -> graph -> detection -> output
 - `crates/core/src/analyze/` detects dead-code and structural issue families.
 - `crates/engine/` combines discovery, graph, core analysis, duplication,
   health, security, and cross-reference results.
-- `crates/output/` and `crates/api/` turn typed results into public contracts.
-- `crates/api/src/type_aware/` owns semantic requests, reconciliation,
+- `crates/output/` converts typed results to public reports.
+- `crates/type-aware/src/type_aware/` owns semantic requests, reconciliation,
   provenance, and sidecar transport.
 
 Fix the earliest incorrect stage. Do not compensate for an extraction or graph

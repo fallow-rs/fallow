@@ -24,6 +24,7 @@
 )]
 
 pub mod ci_env;
+pub mod companion_install;
 pub mod release_signature;
 pub mod saved_file;
 pub mod type_aware_setup;

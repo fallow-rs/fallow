@@ -8,9 +8,9 @@ read-only next steps. It never writes a test and never proposes a code change.
 
 ## Runner and extension
 
-The default `mutation` feature of `fallow-cli`, `fallow-api` and `fallow-engine`
-runs mutation tests in process. The engine selects and instruments the source.
-The API exports the runner and supplies its TypeScript companion for
+The default CLI build enables the `mutation` feature of `fallow-type-aware`
+and `fallow-engine`. The engine selects and instruments the source.
+The TypeScript client calls the runner and supplies the companion for
 `--typecheck`. The `fallow-mutation` library is the independent AST mutator.
 
 Build the standalone executable with
@@ -5382,7 +5382,7 @@ reads files only. It runs no test.
   interval is 5 seconds on a terminal and 15 seconds in captured output.
 - `--format json` and `--quiet` print no progress lines. Stdout never gets
   a progress line.
-- `fallow_api::run_mutation_with_progress` sends the same phases as
+- `fallow_type_aware::run_mutation_with_progress` sends the same phases as
   `fallow_mutation_runner::MutationProgress` events to a caller of the programmatic
   API.
 
@@ -6201,7 +6201,7 @@ Fallow 3.55.0 on 2026-12-09. Each rate has a Wilson 95% interval.
 | Component script blocks | `crates/mutation/src/blocks.rs`, `crates/engine/src/mutation/layout.rs` |
 | Selection, test map, prune and rank | `crates/engine/src/mutation` |
 | Runner protocol, companion, scheduler, report, verdict join, survivor type check, outcome journal | `crates/mutation-runner/src/mutation` |
-| Type check request and response | `crates/api/src/type_aware/mutant_typecheck.rs` |
+| Type check request and response | `crates/type-aware/src/type_aware/mutant_typecheck.rs` |
 | Type check in the companion | `tools/type-aware-sidecar/src/mutant-typecheck.mjs` |
 | Envelopes | `crates/output/src/mutation.rs` |
 | Config section | `crates/config/src/config/mutation.rs` |

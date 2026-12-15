@@ -81,7 +81,7 @@ impl<'a> DiffRiskRules<'a> {
 }
 
 /// Inputs of one diff-risk pass.
-pub struct DiffRiskInput<'a> {
+pub(crate) struct DiffRiskInput<'a> {
     /// Head analysis root. Finding paths are relative to it.
     pub root: &'a Path,
     /// Resolved base ref of the audit.
@@ -104,7 +104,7 @@ pub struct DiffRiskInput<'a> {
 
 /// The instance locations of a clone group, relative to `root`.
 #[must_use]
-pub fn clone_spans(group: &CloneGroup, root: &Path) -> Vec<CloneSpan> {
+pub(crate) fn clone_spans(group: &CloneGroup, root: &Path) -> Vec<CloneSpan> {
     group
         .instances
         .iter()
@@ -147,15 +147,11 @@ struct RawFinding {
 /// Best-effort: a file that cannot be read is skipped, and a base-reader
 /// error stops the scan of the remaining files, so a broken pipe never reads
 /// as an empty base file.
-#[must_use]
-pub fn detect(input: &DiffRiskInput<'_>) -> DiffRiskReport {
-    detect_with_policy(input).0
-}
-
-/// [`detect`], with the plan of the policy evaluation when the change edits
+///
+/// The second result is the plan for policy evaluation when a change edits
 /// `boundaries`, `bannedDependencies` or `rulePacks` (see [`policy_witness`]).
 #[must_use]
-pub fn detect_with_policy(
+pub(crate) fn detect_with_policy(
     input: &DiffRiskInput<'_>,
 ) -> (DiffRiskReport, Option<policy_witness::PolicyPlan>) {
     let (git_root, commit, reader) = std::thread::scope(|scope| {

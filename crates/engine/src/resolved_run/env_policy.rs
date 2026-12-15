@@ -97,7 +97,7 @@ const PRODUCTION_ROWS: [ProductionRow; 9] = [
     // `crates/coverage-runner/src/coverage/upload_common.rs:362`,
     // `crates/cli/src/guard.rs:28`, `crates/cli/src/rule_pack/list.rs:11`,
     // `load_session` in `crates/mutation-runner/src/runtime/mutation.rs`,
-    // `crates/api/src/similar_code/runtime.rs:1562`,
+    // `crates/similar/src/similar_code/runtime.rs:1562`,
     // `crates/cli/src/plugin_check.rs:74`,
     // `crates/mcp/src/tools/decision_surface.rs:36`. The editor uses the
     // `fallow.production` setting.

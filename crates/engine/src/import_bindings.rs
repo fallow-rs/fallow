@@ -40,7 +40,7 @@ pub struct ImportBinding {
 
 /// One top-level import declaration with at least one binding.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ImportDeclarationBindings {
+pub(crate) struct ImportDeclarationBindings {
     /// The byte offset of the `import` keyword.
     pub start: u32,
     /// The byte offset after the end of the declaration.
@@ -100,7 +100,7 @@ pub(crate) fn import_bindings(path: &Path, source: &str) -> Option<FileImportBin
 /// One top-level static module request of a file: an `import` or an
 /// `export ... from` statement that is not `import type` or `export type`.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ModuleRequest {
+pub(crate) struct ModuleRequest {
     /// The 0-based line of the start of the statement.
     pub line: usize,
     /// The module specifier, such as `./setup`.

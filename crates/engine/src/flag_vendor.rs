@@ -272,7 +272,7 @@ fn date_epoch(text: &str) -> Option<u64> {
 pub(crate) type SiteLocation = (String, u32, u32);
 
 /// Inputs to match an export with the rows of the report.
-pub struct VendorMatch<'a> {
+pub(crate) struct VendorMatch<'a> {
     /// The export.
     pub export: &'a VendorExport,
     /// `flags.vendorKeyPrefix`: removed from each vendor key before the

@@ -212,7 +212,7 @@ impl AuditKeySnapshot {
     /// Whether this side reports the dead-code finding with `key`, in the
     /// refined or in the syntactic key set.
     #[must_use]
-    pub fn reports_dead_code(&self, key: &str) -> bool {
+    pub(crate) fn reports_dead_code(&self, key: &str) -> bool {
         self.dead_code.contains(key)
             || self
                 .syntactic_dead_code
@@ -225,7 +225,7 @@ impl AuditKeySnapshot {
     ///
     /// The change touched the config, and the old config used that code (for
     /// example as an entry point), so the head finding is introduced.
-    pub fn forget_unused_code_used_under_own_config(&mut self, head: &DeadCodeView<'_>) {
+    pub(crate) fn forget_unused_code_used_under_own_config(&mut self, head: &DeadCodeView<'_>) {
         let Some(own) = self.own_config_unused_code.as_ref() else {
             return;
         };
@@ -320,7 +320,7 @@ impl AuditKeySnapshot {
     /// head findings join the dead-code key sets, so every surface that
     /// compares keys (verdict, attribution counts, `introduced` flags) reads
     /// them as inherited.
-    pub fn inherit_unprovable_dead_code(&mut self, head: &DeadCodeView<'_>) {
+    pub(crate) fn inherit_unprovable_dead_code(&mut self, head: &DeadCodeView<'_>) {
         if self.unprovable_dead_code.is_empty() {
             return;
         }
@@ -343,7 +343,7 @@ impl AuditKeySnapshot {
     /// complexity, styling, duplication, cycles, public API, branching, split
     /// facts). Boundary-edge keys are zone-pair keys without a path, and the
     /// type-aware identity has no path, so they stay as they are.
-    pub fn remap_for_renames(&mut self, renames: &[RenamedFile], root: &Path) {
+    pub(crate) fn remap_for_renames(&mut self, renames: &[RenamedFile], root: &Path) {
         let rename_map: FxHashMap<String, String> = renames
             .iter()
             .filter_map(|rename| {
@@ -410,7 +410,7 @@ impl AuditKeySnapshot {
     /// The public key snapshot of the programmatic audit output. Its health
     /// set also holds the styling keys.
     #[must_use]
-    pub fn to_programmatic(&self) -> AuditProgrammaticKeySnapshot {
+    pub(crate) fn to_programmatic(&self) -> AuditProgrammaticKeySnapshot {
         let mut health = complexity_baseline_keys(&self.health);
         health.extend(self.styling.iter().cloned());
         AuditProgrammaticKeySnapshot {
@@ -493,7 +493,7 @@ audit.typeAware: false or pass --no-type-aware to keep the gate syntactic"
 
 /// Sorted reasons and omissions of the semantic queries that did not complete.
 #[must_use]
-pub fn type_aware_gap_signature(meta: &fallow_types::envelope::TypeAwareMeta) -> Vec<String> {
+fn type_aware_gap_signature(meta: &fallow_types::envelope::TypeAwareMeta) -> Vec<String> {
     let mut signature = meta
         .queries
         .iter()

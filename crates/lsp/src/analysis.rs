@@ -187,8 +187,9 @@ pub struct ProjectRootAnalysisInput<'a> {
     pub run_options: &'a LspInitializationOptions,
     pub duplication_options: Option<&'a LspDuplicationOptions>,
     pub inline_complexity_enabled: bool,
-    pub type_aware_sessions: &'a Arc<Mutex<FxHashMap<PathBuf, fallow_api::TypeAwareSession>>>,
-    pub type_aware_changes: &'a fallow_api::TypeAwareFileChanges,
+    pub type_aware_sessions:
+        &'a Arc<Mutex<FxHashMap<PathBuf, fallow_type_aware::TypeAwareSession>>>,
+    pub type_aware_changes: &'a fallow_type_aware::TypeAwareFileChanges,
     pub cancellation: &'a Arc<AtomicBool>,
     /// Set when a newer workspace event supersedes this run.
     pub run_cancellation: &'a Arc<AtomicBool>,
@@ -210,8 +211,8 @@ pub struct BlockingAnalysisInput {
     pub run_options: LspInitializationOptions,
     pub duplication_options: Option<LspDuplicationOptions>,
     pub inline_complexity_enabled: bool,
-    pub type_aware_sessions: Arc<Mutex<FxHashMap<PathBuf, fallow_api::TypeAwareSession>>>,
-    pub type_aware_changes: fallow_api::TypeAwareFileChanges,
+    pub type_aware_sessions: Arc<Mutex<FxHashMap<PathBuf, fallow_type_aware::TypeAwareSession>>>,
+    pub type_aware_changes: fallow_type_aware::TypeAwareFileChanges,
     pub root: PathBuf,
     pub toplevel: Option<PathBuf>,
     pub changed_since: Option<String>,
@@ -526,13 +527,13 @@ struct TypeAwareProjectRefinement<'a> {
     canonical_root: &'a Path,
     cancellation: &'a Arc<AtomicBool>,
     session: &'a AnalysisSession,
-    changes: Option<&'a fallow_api::TypeAwareFileChanges>,
+    changes: Option<&'a fallow_type_aware::TypeAwareFileChanges>,
     options: &'a fallow_engine::programmatic::TypeAwareOptions,
     output: &'a mut crate::editor::EditorDeadCodeAnalysisOutput,
 }
 
 fn refine_type_aware_project(
-    sessions: &Arc<Mutex<FxHashMap<PathBuf, fallow_api::TypeAwareSession>>>,
+    sessions: &Arc<Mutex<FxHashMap<PathBuf, fallow_type_aware::TypeAwareSession>>>,
     refinement: TypeAwareProjectRefinement<'_>,
 ) -> Result<(), String> {
     let TypeAwareProjectRefinement {
@@ -548,13 +549,13 @@ fn refine_type_aware_project(
     }
     let mut sessions = sessions.lock().unwrap_or_else(|error| error.into_inner());
     if !sessions.contains_key(canonical_root) {
-        let semantic_session = match fallow_api::TypeAwareSession::new_cancellable(
+        let semantic_session = match fallow_type_aware::TypeAwareSession::new_cancellable(
             canonical_root,
             Arc::clone(cancellation),
         ) {
             Ok(session) => session,
             Err(error) => {
-                fallow_api::discard_unverified_semantic_candidates(&mut output.results);
+                fallow_type_aware::discard_unverified_semantic_candidates(&mut output.results);
                 return Err(error.to_string());
             }
         };
@@ -579,13 +580,13 @@ fn refine_type_aware_project(
 }
 
 fn changes_for_project(
-    changes: &fallow_api::TypeAwareFileChanges,
+    changes: &fallow_type_aware::TypeAwareFileChanges,
     root: &Path,
-) -> Option<fallow_api::TypeAwareFileChanges> {
+) -> Option<fallow_type_aware::TypeAwareFileChanges> {
     if changes.invalidate_all {
-        return Some(fallow_api::TypeAwareFileChanges {
+        return Some(fallow_type_aware::TypeAwareFileChanges {
             invalidate_all: true,
-            ..fallow_api::TypeAwareFileChanges::default()
+            ..fallow_type_aware::TypeAwareFileChanges::default()
         });
     }
     let relative = |paths: &[PathBuf]| {
@@ -594,7 +595,7 @@ fn changes_for_project(
             .filter_map(|path| path.strip_prefix(root).ok().map(Path::to_path_buf))
             .collect::<Vec<_>>()
     };
-    let project_changes = fallow_api::TypeAwareFileChanges {
+    let project_changes = fallow_type_aware::TypeAwareFileChanges {
         changed: relative(&changes.changed),
         created: relative(&changes.created),
         deleted: relative(&changes.deleted),

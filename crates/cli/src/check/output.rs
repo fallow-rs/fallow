@@ -94,7 +94,7 @@ pub(super) fn handle_type_aware_trace_output(
                     config.output,
                 ));
             };
-            match fallow_api::trace_type_aware_symbol(&config.root, &projects, symbol) {
+            match fallow_type_aware::run_type_aware_symbol_trace(&config.root, &projects, symbol) {
                 Ok(mut semantic) => {
                     fallow_engine::trace::reconcile_semantic_trace_reachability(
                         graph,
@@ -135,7 +135,7 @@ pub(super) fn handle_type_aware_trace_output(
                     config.output,
                 ));
             };
-            match fallow_api::trace_type_aware_symbol(&config.root, &projects, symbol) {
+            match fallow_type_aware::run_type_aware_symbol_trace(&config.root, &projects, symbol) {
                 Ok(mut semantic) => {
                     fallow_engine::trace::reconcile_semantic_trace_reachability(
                         graph,
@@ -205,7 +205,7 @@ pub(super) fn handle_type_aware_trace_output(
             config.output,
         ));
     };
-    match fallow_api::type_aware_symbol_impact(&config.root, &projects, symbol) {
+    match fallow_type_aware::run_type_aware_symbol_impact(&config.root, &projects, symbol) {
         Ok(impact) => {
             let exit = semantic_completeness_exit(config.type_aware.require, impact.status);
             report::print_symbol_impact(&impact, config.output, explain, json_style);

@@ -89,10 +89,6 @@ impl ChangedPaths {
 /// base also reports did not come from the change, so it leaves the report.
 /// Without a base (`--gate all`), every such finding leaves the report.
 /// `base` must already use head paths.
-#[expect(
-    clippy::implicit_hasher,
-    reason = "fallow standardizes on FxHashSet across the workspace"
-)]
 pub fn scope_unchanged_unused_code(
     results: &mut AnalysisResults,
     root: &Path,

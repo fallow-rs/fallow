@@ -480,7 +480,7 @@ fn analyze_and_report(watch: &WatchConfig, opts: &WatchOptions<'_>) -> ExitCode 
                 session.workspaces(),
             )
         });
-        match fallow_api::refine_type_aware_results_with_config(
+        match fallow_type_aware::refine_type_aware_results_with_config(
             config,
             &mut analysis.results,
             &projects,

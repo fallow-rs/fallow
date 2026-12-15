@@ -411,7 +411,7 @@ pub fn run_health(
         }
         let projects = resolved_type_aware.projects;
         let require = resolved_type_aware.require;
-        match fallow_api::analyze_type_coupling(opts.root, &config, &projects) {
+        match fallow_type_aware::analyze_type_coupling(opts.root, &config, &projects) {
             Ok(outcome) => Some(outcome),
             Err(error) => {
                 match crate::type_aware_degrade::degrade_or_fail(

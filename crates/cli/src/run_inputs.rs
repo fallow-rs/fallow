@@ -386,7 +386,7 @@ fn type_aware_inputs(cli: &Cli) -> TypeAwareInputs {
     }
 }
 
-/// The host of a command that runs through `fallow-api` (`mutation` and
+/// The host of a companion command (`mutation` and
 /// `similar-code`), so that its run resolves as [`Surface::Cli`] with the
 /// environment snapshot of `inputs`. `None` captures the environment.
 pub fn cli_host(inputs: Option<&RunInputs>) -> HostInputs {

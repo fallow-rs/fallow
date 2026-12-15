@@ -67,7 +67,7 @@ const SUGGESTED_REVIEWER_MAX_STALE_DAYS: u64 = 90;
 
 /// Inputs needed to compute ownership for one file. Built once per analysis
 /// run and reused for every hotspot.
-pub struct OwnershipContext<'a> {
+pub(crate) struct OwnershipContext<'a> {
     /// Author email pool from [`crate::churn::ChurnResult::author_pool`].
     pub author_pool: &'a [String],
     /// Compiled bot-author globs from the ownership config's `bot_patterns`.
@@ -87,7 +87,7 @@ pub struct OwnershipContext<'a> {
 ///
 /// # Errors
 /// Returns the first invalid glob pattern encountered.
-pub fn compile_bot_globs(patterns: &[String]) -> Result<GlobSet, globset::Error> {
+pub(crate) fn compile_bot_globs(patterns: &[String]) -> Result<GlobSet, globset::Error> {
     let mut builder = GlobSetBuilder::new();
     for p in patterns {
         let mut glob = GlobBuilder::new(p);
@@ -116,7 +116,7 @@ pub struct OwnershipWithIdentities<'a> {
     clippy::cast_possible_truncation,
     reason = "contributor counts and bus factor are bounded by author pool size"
 )]
-pub fn compute_ownership_with_identities<'a>(
+pub(crate) fn compute_ownership_with_identities<'a>(
     churn: &'a FileChurn,
     relative_path: &Path,
     ctx: &OwnershipContext<'a>,

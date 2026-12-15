@@ -5,7 +5,7 @@ capability. It uses Candle's native Rust JinaBERT implementation and does not
 embed a JavaScript model runtime.
 
 The protocol and model provenance come from
-`crates/api/similar-code-protocol.json`. Wire protocol v2 and embedding
+`crates/similar/similar-code-protocol.json`. Wire protocol v2 and embedding
 semantics v2 pin
 `jinaai/jina-embeddings-v2-base-code` revision
 `516f4baf13dec4ddddda8631e019b5737c8bc250`, 768 dimensions, mean pooling,

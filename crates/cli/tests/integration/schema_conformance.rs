@@ -2,7 +2,7 @@
 //! documents validated against the published `docs/output-schema.json`
 //! (draft-07).
 //!
-//! The api-crate sibling (`crates/api/tests/schema_conformance.rs`) validates
+//! The engine test (`crates/engine/tests/integration/schema_conformance.rs`) validates
 //! the serializers in-process. This test drives the actual binary, so it also
 //! covers the process-boundary work the api layer never sees: root-envelope
 //! injection, telemetry `_meta`, `next_steps`, and post-pass path stripping. It

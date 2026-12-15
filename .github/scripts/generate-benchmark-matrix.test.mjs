@@ -161,10 +161,21 @@ test("local runtime coverage analysis changes select the stable programmatic sha
   }
 });
 
-test("trace API and benchmark changes select the stable programmatic shard", () => {
+test("trace API, companion and benchmark changes select the stable programmatic shard", () => {
   for (const file of [
-    "crates/api/src/runtime/trace.rs",
-    "crates/api/src/runtime_json.rs",
+    "crates/engine/src/programmatic/runtime/trace.rs",
+    "crates/engine/src/programmatic/runtime_json.rs",
+  ]) {
+    assert.deepEqual(names(selectFastTargets([file])), [
+      "component_engine",
+      "dupes_detect",
+      "lsp_save_publish",
+      "programmatic_stable",
+    ]);
+  }
+  for (const file of [
+    "crates/type-aware/src/lib.rs",
+    "crates/similar/src/lib.rs",
     "crates/benchmarks/benches/programmatic_stable.rs",
   ]) {
     assert.deepEqual(names(selectFastTargets([file])), ["programmatic_stable"]);

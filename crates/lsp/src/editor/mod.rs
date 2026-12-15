@@ -513,14 +513,14 @@ impl EditorAnalysisSession {
     /// Refine editor findings through a root-bound persistent semantic session.
     pub fn refine_type_aware_dead_code_in_session(
         &self,
-        semantic_session: &mut fallow_api::TypeAwareSession,
-        changes: Option<&fallow_api::TypeAwareFileChanges>,
+        semantic_session: &mut fallow_type_aware::TypeAwareSession,
+        changes: Option<&fallow_type_aware::TypeAwareFileChanges>,
         options: &fallow_engine::programmatic::TypeAwareOptions,
         filters: &fallow_types::issue_filter_set::Selection<fallow_types::rules::SelectorSet>,
         output: &mut EditorDeadCodeAnalysisOutput,
     ) -> Result<Option<fallow_types::envelope::TypeAwareMeta>, fallow_output::ProgrammaticError>
     {
-        let meta = fallow_api::refine_programmatic_dead_code_in_session(
+        let meta = fallow_type_aware::refine_programmatic_dead_code_in_session(
             semantic_session,
             changes,
             options,

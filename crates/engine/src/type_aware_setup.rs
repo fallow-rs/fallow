@@ -64,7 +64,7 @@ impl BundlePlatform {
 /// Node platforms that the release job builds a bundle for. The TypeScript
 /// platform package follows Node, not Fallow: an x64 Node on an arm64 Mac
 /// needs the x64 bundle.
-pub const BUNDLE_PLATFORMS: &[BundlePlatform] = &[
+const BUNDLE_PLATFORMS: &[BundlePlatform] = &[
     BundlePlatform {
         platform: "darwin",
         arch: "arm64",
@@ -158,7 +158,7 @@ pub struct InstalledBundle {
     clippy::filetype_is_file,
     reason = "the manifest must be a regular file; links and special files are rejected"
 )]
-pub fn read_manifest(path: &Path) -> Result<BundleManifest, String> {
+fn read_manifest(path: &Path) -> Result<BundleManifest, String> {
     const MAX_MANIFEST_BYTES: u64 = 64 * 1024;
     let metadata = path
         .symlink_metadata()

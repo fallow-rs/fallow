@@ -1,7 +1,7 @@
 use std::path::Path;
 use std::process::ExitCode;
 
-use fallow_api::{DEFAULT_TYPE_AWARE_BACKEND_FAMILY, TypeAwareStatus};
+use fallow_type_aware::{DEFAULT_TYPE_AWARE_BACKEND_FAMILY, TypeAwareStatus};
 
 use super::DispatchContext;
 use crate::error::emit_input_error;
@@ -27,7 +27,7 @@ fn available_message(status: &TypeAwareStatus) -> String {
 }
 
 pub(super) fn dispatch_status(dispatch: &DispatchContext<'_>) -> ExitCode {
-    let status = fallow_api::type_aware_status(dispatch.root);
+    let status = fallow_type_aware::type_aware_status(dispatch.root);
     match dispatch.output {
         fallow_config::OutputFormat::Json => {
             emit_type_aware_status_json(dispatch.root, status, dispatch.output, dispatch.json_style)
@@ -71,7 +71,7 @@ pub(super) fn dispatch_status(dispatch: &DispatchContext<'_>) -> ExitCode {
 /// Print the `type-aware-status` JSON envelope.
 pub fn emit_type_aware_status_json(
     root: &Path,
-    status: fallow_api::TypeAwareStatus,
+    status: fallow_type_aware::TypeAwareStatus,
     output: fallow_config::OutputFormat,
     json_style: crate::json_style::JsonStyle,
 ) -> ExitCode {

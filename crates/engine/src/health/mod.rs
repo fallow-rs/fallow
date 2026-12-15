@@ -95,9 +95,7 @@ use derived_sections::{
     HealthDerivedSectionInput, HealthDerivedSections, prepare_health_derived_sections,
 };
 use execute::HealthOptions;
-pub use execute::{
-    execute_health_inner, execute_health_inner_with_baseline, execute_health_inner_with_delta,
-};
+pub(crate) use execute::execute_health_inner_with_delta;
 use file_scores::{
     FileScoresAndChurnInput, compute_file_scores_and_churn, health_file_scores_slice,
     print_slow_churn_note,
@@ -171,7 +169,7 @@ pub fn shared_parse_data_from_artifacts(
 /// artifacts once, then pass them into [`HealthPipelineInputs`] to avoid a
 /// second graph and dead-code analysis inside the health pipeline.
 #[must_use]
-pub fn should_precompute_dead_code_analysis(
+pub(crate) fn should_precompute_dead_code_analysis(
     options: &HealthExecutionOptions<'_>,
     config: &fallow_config::ResolvedConfig,
 ) -> bool {

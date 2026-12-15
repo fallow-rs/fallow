@@ -74,7 +74,7 @@ pub struct ComplexityMetrics {
 impl ComplexityMetrics {
     /// The metric values of one finding.
     #[must_use]
-    pub const fn of(finding: &fallow_output::ComplexityViolation) -> Self {
+    pub(crate) const fn of(finding: &fallow_output::ComplexityViolation) -> Self {
         Self {
             line: finding.line,
             cyclomatic: finding.cyclomatic,
@@ -148,13 +148,13 @@ impl ComplexityClass {
     /// `true` when a base finding matches, the finding is not introduced, and
     /// a measured metric grew.
     #[must_use]
-    pub fn is_worsened(&self) -> bool {
+    pub(crate) fn is_worsened(&self) -> bool {
         !self.introduced && !self.worsened_metrics.is_empty()
     }
 
     /// The audit-mode class of the finding.
     #[must_use]
-    pub fn attribution(&self) -> AuditFindingAttribution {
+    pub(crate) fn attribution(&self) -> AuditFindingAttribution {
         if self.introduced {
             AuditFindingAttribution::Introduced
         } else if self.worsened_metrics.is_empty() {
@@ -284,10 +284,6 @@ pub fn complexity_baseline_keys(baseline: &ComplexityBaseline) -> FxHashSet<Stri
 /// [`crate::audit::audit_keys::remap_keys_for_renames`]. When two keys merge, their findings join
 /// one list, sorted by line.
 #[must_use]
-#[expect(
-    clippy::implicit_hasher,
-    reason = "fallow standardizes on FxHashMap across audit attribution keys"
-)]
 pub fn remap_complexity_baseline_for_renames(
     baseline: ComplexityBaseline,
     renames: &FxHashMap<String, String>,
@@ -422,7 +418,8 @@ pub fn exempt_test_file_gates(findings: &mut [fallow_output::HealthFinding], roo
 /// Classify each head complexity finding as introduced (`true`) or inherited
 /// (`false`), in report order. See [`classify_complexity_attribution`].
 #[must_use]
-pub fn classify_complexity_findings(
+#[cfg(test)]
+fn classify_complexity_findings(
     findings: &[fallow_output::HealthFinding],
     root: &Path,
     base: &ComplexityBaseline,
@@ -711,7 +708,8 @@ fn changed_path_and_name<'a>(
 /// order. A finding is introduced only when it is introduced against every
 /// base, so a finding that one base already has is inherited.
 #[must_use]
-pub fn classify_complexity_findings_against_all<'a>(
+#[cfg(test)]
+fn classify_complexity_findings_against_all<'a>(
     findings: &[fallow_output::HealthFinding],
     root: &Path,
     bases: impl IntoIterator<Item = &'a ComplexityBaseline>,
