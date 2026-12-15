@@ -10,7 +10,6 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use rquickjs::prelude::{Func, MutFn};
 use rquickjs::{Context, Ctx, Error as JsError, Exception, FromJs, Object, Runtime, Value};
 use rustc_hash::{FxHashMap, FxHashSet};
 use serde_json::json;
@@ -74,6 +73,8 @@ fn is_cancelled(request: Option<&CancellationToken>) -> bool {
     request.is_some_and(CancellationToken::is_cancelled)
 }
 
+#[path = "code_mode_api.rs"]
+mod code_mode_api;
 #[path = "code_mode_envelope.rs"]
 mod code_mode_envelope;
 #[path = "code_mode_rust.rs"]
@@ -269,11 +270,7 @@ fn install_globals(ctx: &Ctx<'_>, state: &Rc<RefCell<CodeModeState>>) -> rquickj
     harden_globals(&globals)?;
     ctx.eval::<(), _>(HARDEN_INTRINSICS)?;
 
-    let fallow = Object::new(ctx.clone())?;
-    install_host_api(ctx, &fallow, state)?;
-    globals.set("fallow", fallow)?;
-    ctx.eval::<(), _>("Object.freeze(globalThis.fallow);")?;
-    Ok(())
+    globals.set("fallow", code_mode_api::host_api(ctx, state)?)
 }
 
 fn harden_globals(globals: &Object<'_>) -> rquickjs::Result<()> {
@@ -323,49 +320,6 @@ const HARDEN_INTRINSICS: &str = r#"
         seal(async function* () {});
     })();
 "#;
-
-fn install_host_api<'js>(
-    ctx: &Ctx<'js>,
-    fallow: &Object<'js>,
-    state: &Rc<RefCell<CodeModeState>>,
-) -> rquickjs::Result<()> {
-    let run_state = Rc::clone(state);
-    fallow.set(
-        "run",
-        Func::from(MutFn::from(
-            move |ctx: Ctx<'js>, tool: String, params: Value<'js>| {
-                run_host_call(&ctx, &run_state, &tool, params)
-            },
-        )),
-    )?;
-
-    let batch_state = Rc::clone(state);
-    fallow.set(
-        "all",
-        Func::from(MutFn::from(move |ctx: Ctx<'js>, requests: Value<'js>| {
-            run_host_batch(&ctx, &batch_state, requests)
-        })),
-    )?;
-
-    for &(alias, tool) in CODE_MODE_ALIASES.as_slice() {
-        let alias_state = Rc::clone(state);
-        fallow.set(
-            alias,
-            Func::from(MutFn::from(move |ctx: Ctx<'js>, params: Value<'js>| {
-                run_host_call(&ctx, &alias_state, tool, params)
-            })),
-        )?;
-    }
-
-    let root = state.borrow().default_root.clone();
-    if let Some(root) = root {
-        ctx.globals().set("root", root)?;
-    } else {
-        ctx.globals()
-            .set("root", Value::new_undefined(ctx.clone()))?;
-    }
-    Ok(())
-}
 
 fn run_host_call<'js>(
     ctx: &Ctx<'js>,
@@ -1407,6 +1361,7 @@ fn rejected_before_dispatch(error_kind: &str) -> bool {
 fn classify_host_error(message: &str) -> &'static str {
     if message.contains("does not expose fix tools")
         || message.contains("unsupported code mode fallow tool")
+        || message.contains("was removed in v4.")
         || message.contains("standalone MCP similar_code")
         || message.contains("mutation testing is not exposed through Code Mode")
         || message.contains("Code Mode has no Rust route")
@@ -1438,6 +1393,36 @@ fn classify_host_error(message: &str) -> &'static str {
 mod tests {
     use super::code_mode_rust::execute_code_mode_off_rust;
     use super::*;
+
+    #[test]
+    fn retired_duplication_calls_name_the_replacement_without_exposing_a_tool() {
+        for code in [
+            "return fallow.findDupes({});",
+            "return fallow.run('find_dupes', {});",
+            "return fallow.run('findDupes', {});",
+        ] {
+            let (ok, result, _) = run_snippet(code, 10_000);
+            assert!(!ok);
+            assert!(
+                result["error"]
+                    .as_str()
+                    .unwrap()
+                    .contains("analyze with kind = duplication"),
+                "{result}"
+            );
+            for call in result["calls"].as_array().unwrap() {
+                assert_eq!(call["error_kind"], "unsupported_tool");
+            }
+        }
+        let (_, result, _) = run_snippet("return Object.getOwnPropertyNames(fallow);", 10_000);
+        assert!(
+            result["result"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|key| key != "findDupes")
+        );
+    }
 
     #[test]
     fn similar_code_routes_to_standalone_mcp_tools() {

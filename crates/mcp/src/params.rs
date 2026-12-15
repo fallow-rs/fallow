@@ -1174,8 +1174,8 @@ pub struct TraceCloneParams {
     #[serde(default)]
     pub line: Option<usize>,
 
-    /// Stable clone-group identity (`dup:<id>`) from a `find_duplication`
-    /// `clone_groups[].fingerprint`. Alternative to addressing by `file` plus `line`.
+    /// Use `clone_groups[].fingerprint` from `analyze` with `kind = duplication`
+    /// to identify a clone group without a file and line.
     #[serde(default)]
     pub fingerprint: Option<String>,
 

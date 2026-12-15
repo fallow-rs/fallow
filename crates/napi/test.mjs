@@ -554,10 +554,7 @@ for (const kind of [
     kind === "audit"
       ? await audit({ root: fixture, base: "HEAD" })
       : await analyze({ kind, root: fixture });
-  assert.equal(
-    report.kind,
-    kind === "flags" ? "feature-flags" : kind,
-  );
+  assert.equal(report.kind, kind === "flags" ? "feature-flags" : kind);
   assert.ok(validator(report), JSON.stringify(validator.errors));
 }
 assert.equal((await analyze({ root })).kind, "combined");

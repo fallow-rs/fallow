@@ -251,7 +251,7 @@ fn push_regression(
     push_str_flag(args, "--regression-baseline", baseline);
 }
 
-/// Valid detection modes for the `find_duplication` tool.
+/// Detection modes for `analyze` with `kind = duplication`.
 pub const VALID_DUPLICATION_MODES: &[&str] = &[
     "exact",
     "structural",

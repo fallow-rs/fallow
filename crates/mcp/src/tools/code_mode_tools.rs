@@ -167,8 +167,9 @@ impl CodeModeTool {
             .iter()
             .find(|(alias, wire)| name == *wire || name == *alias)
         else {
-            return Err(crate::nearest::removed_tool(name)
-                .unwrap_or_else(|| Self::unknown_code_mode_tool_message(name)));
+            return Err(
+                retired_call(name).unwrap_or_else(|| Self::unknown_code_mode_tool_message(name))
+            );
         };
         let group = crate::routes::group(wire).ok_or("Unknown tool")?;
         let args = params.as_object().ok_or("Expected an object.")?;
@@ -446,6 +447,18 @@ fn api_route(tool: CodeModeTool) -> Option<ApiRoute> {
 /// its next stage boundary and return a `FALLOW_CANCELLED` error.
 type ApiRoute =
     fn(serde_json::Value, Option<Arc<AtomicBool>>) -> Result<Option<serde_json::Value>, String>;
+
+/// A script can use a wire name or its camelCase alias.
+pub(super) fn retired_call(name: &str) -> Option<String> {
+    let mut wire = String::with_capacity(name.len());
+    for ch in name.chars() {
+        if ch.is_ascii_uppercase() {
+            wire.push('_');
+        }
+        wire.push(ch.to_ascii_lowercase());
+    }
+    crate::nearest::removed_tool(&wire)
+}
 
 /// The sandbox host API, as `(camelCase alias, wire tool name)` pairs,
 /// projected from `fallow_types::mcp_manifest` so the allowlist has exactly

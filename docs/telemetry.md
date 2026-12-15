@@ -141,10 +141,13 @@ Field purposes:
 
 ## Integration surfaces
 
-The MCP server runs most analysis tools in its own process through `fallow-engine`, and runs the CLI for the other tools. The events of a tool call have `integration_surface: mcp` and the tool name in `mcp_tool`:
+MCP events use `integration_surface: mcp`. The `mcp_tool` field names the tool.
+The `mcp_operation` field gives the registered kind, action or view, if present.
 
-- A call that runs the CLI gets one event from each CLI run. Most of these calls run the CLI once. `fix_apply` runs it for the preview and for the apply, so it gives more than one event. The server tags each CLI process with the `FALLOW_INTEGRATION_SURFACE`, `FALLOW_MCP_TOOL` and `FALLOW_MCP_OPERATION` environment variables.
-- A call that runs only in the server process gets one event from the hidden `fallow telemetry record` command. The server runs that command after it answers the call, with the same tags. A call that runs as an MCP task gets its event when the task settles. The command applies the same consent rules as every other run and builds the event in the CLI. The event has the workflow of the tool, the duration bucket, and the outcome `success` or `failed`. For `analyze`, `check_changed`, `check_architecture`, `find_duplication`, `check_health` and `audit`, it also has `findings_present` and `result_count_bucket`. The server reads one count from the result, the same count that the matching CLI command notes, and passes only that number to the command. When the server knows that telemetry is off, it does not read the result. A `check_health` result whose only findings are coverage gaps has no count, because the CLI does not know that count either. The `audit` tool has no brief option, so its event has `audit_mode: gate`. The `decision_surface` tool event has `audit_mode: decision_surface`. In-process events have no scale fields.
+- For each CLI run, the server sets `FALLOW_INTEGRATION_SURFACE`, `FALLOW_MCP_TOOL` and `FALLOW_MCP_OPERATION`. Each run can produce one event.
+- For an in-process call, the server runs `fallow telemetry record` after the response. A task gets its event when it ends. The command applies the same consent rules as other CLI runs.
+- The event gives the workflow, duration bucket and outcome. For dead code, architecture, duplication, health and audit reports, the server reads a count from the report. The CLI converts the count to `findings_present` and `result_count_bucket`. A health report with only coverage gaps has no count.
+- For `audit`, the views `report`, `brief` and `decision-surface` set `audit_mode` to `gate`, `brief` and `decision_surface`, respectively. In-process events have no scale fields.
 
 All this work happens after the answer, so telemetry never delays a tool call. The server runs `fallow telemetry record` only while `fallow telemetry status` reports `on` or `inspect`. It reads that state at most once every ten minutes. When `DO_NOT_TRACK` or `FALLOW_TELEMETRY_DISABLED` holds an opt-out value, it reads nothing and runs nothing. With telemetry off, the server starts no `record` process.
 

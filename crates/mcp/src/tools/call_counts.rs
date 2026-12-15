@@ -21,15 +21,13 @@ struct DeadCode {
     total_findings: usize,
 }
 
-/// `find_duplication`: the CLI notes the clone groups after `top`, which the JSON
-/// names `clone_groups_shown`.
+/// The duplication count includes the clone groups that remain after `top`.
 #[derive(Deserialize)]
 struct Duplication {
     clone_groups_shown: usize,
 }
 
-/// `check_health`: the CLI notes the findings, but a run whose only
-/// findings are coverage gaps counts as "found, count unknown".
+/// A health report with only coverage gaps has no finding count.
 #[derive(Deserialize)]
 struct Health {
     findings: Vec<IgnoredAny>,
