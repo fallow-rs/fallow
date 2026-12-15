@@ -30,8 +30,13 @@ for INPUT_COMMAND in dead-code architecture duplication health audit '' fix; do
   test -s "$work/${INPUT_COMMAND:-combined}.md"
 done
 
-INPUT_COMMAND=dead-code INPUT_ONLY_RULES=unused-export bash action/scripts/analyze.sh
-jq -e '.findings | length > 0 and all(.[]; .rule == "unused-export")' "$file" >/dev/null
+# The default gate counts warnings in the report without failing the job.
+echo '{"rules":{"unused-export":"warn"}}' > "$work/rules.json"
+INPUT_COMMAND=dead-code INPUT_ONLY_RULES=unused-export INPUT_CONFIG="$work/rules.json" \
+  INPUT_REPORT_ONLY=false INPUT_FAIL_ON_FINDINGS=true bash action/scripts/analyze.sh
+jq -e '.exit_code == 0 and .summary.total_findings > 0 and
+  .summary.total_findings == (.findings | length) and
+  all(.findings[]; .rule == "unused-export" and .severity == "warn")' "$file" >/dev/null
 INPUT_COMMAND=dead-code INPUT_SKIP_RULES=unused-export bash action/scripts/analyze.sh
 jq -e '.findings | length > 0 and all(.[]; .rule != "unused-export")' "$file" >/dev/null
 
