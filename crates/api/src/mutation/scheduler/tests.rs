@@ -1153,6 +1153,7 @@ fn a_kill_names_the_failure_kind_of_its_killing_test_or_an_error() {
         loop_budget_ms: None,
         bail: true,
         worker_mode: None,
+        confirm_reused_kills: false,
         isolate_passing_batches: false,
     };
     let Response::Run(mut result) = run_result(&request, RunStatus::Killed, Some(&tid("t1")))

@@ -12,8 +12,8 @@
 //! not start yet can save more than the check costs. A check costs about two
 //! runs of the tests of the set, and a run in a shared or reused worker saves
 //! at most the setup time of its files, so a set with slow tests and a fast
-//! setup gets no check. A job that a split makes into parts runs under the
-//! sets of its parts, so it no longer counts for the set of the whole job.
+//! setup gets no check. A part of a split job uses the mode of the set of its
+//! whole job, and the parts of one job count as one job for that set.
 //!
 //! The scheduler keeps each result for all phases and all companions of the
 //! run. The retry phase checks a set again when the retry of a survivor adds
@@ -49,11 +49,9 @@ const SETUP_MARGIN: u64 = 2;
 /// The jobs of one set of test files.
 #[derive(Debug, Default)]
 struct FileSet {
-    /// The jobs of all phases that run whole. The parts of a split job have
-    /// their own sets.
+    /// The whole jobs of all phases, including jobs that split into parts.
     jobs: usize,
-    /// The jobs of the current phase that run whole and did not yet ask for
-    /// their mode.
+    /// The whole jobs of the current phase that did not yet ask for their mode.
     waiting: usize,
     /// The tests of the jobs of the set.
     tests: BTreeSet<String>,
@@ -142,19 +140,26 @@ pub(super) struct CheckWindow {
     pub(super) setup_ms: Option<f64>,
 }
 
+/// The result of a completed worker check. `tests` are the tests that ran in
+/// the check, and `candidates` are the tests of the set when the check
+/// started. A companion leaves out a test that it cannot run, so `tests` can
+/// be fewer. `exact_set` is true when this set was checked on its own rather
+/// than as part of a multi-set batch check.
+#[derive(Debug, PartialEq, Eq)]
+struct DecidedCheck {
+    mode: RunWorkerMode,
+    exact_set: bool,
+    tests: BTreeSet<String>,
+    candidates: BTreeSet<String>,
+}
+
 #[derive(Debug, PartialEq, Eq)]
 enum CheckState {
-    /// A worker runs the check now.
-    Running,
-    /// The mode that the check gave. `tests` are the tests that ran in the
-    /// check, `candidates` the tests of the set when the check started. A
-    /// companion leaves out a test that it cannot run, so `tests` can be
-    /// fewer.
-    Decided {
-        mode: RunWorkerMode,
-        tests: BTreeSet<String>,
-        candidates: BTreeSet<String>,
-    },
+    /// A worker runs the check now. Holds any prior decision so a release or
+    /// reopen restores it.
+    Running(Option<DecidedCheck>),
+    /// The mode that the check gave.
+    Decided(DecidedCheck),
 }
 
 /// One set of test files in a check, with the tests that the check runs
@@ -164,8 +169,12 @@ pub(super) type CheckedSet = (Vec<String>, Vec<String>);
 /// What a worker does before a mutant run.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Claim {
-    /// Send this mode with the run.
-    Decided(RunWorkerMode),
+    /// Send this mode with the run. `exact_set` is true when the check proved
+    /// this file set on its own.
+    Decided {
+        mode: RunWorkerMode,
+        exact_set: bool,
+    },
     /// Check the tests of these sets together first. This worker owns the
     /// check.
     Check(Vec<CheckedSet>),
@@ -197,13 +206,15 @@ impl FileSet {
     fn needs_check(&self, runs: usize) -> bool {
         match &self.state {
             Some(
-                CheckState::Running
-                | CheckState::Decided {
+                CheckState::Running(_)
+                | CheckState::Decided(DecidedCheck {
                     mode: RunWorkerMode::Isolated,
                     ..
-                },
+                }),
             ) => false,
-            Some(CheckState::Decided { candidates, .. }) => !self.tests.is_subset(candidates),
+            Some(CheckState::Decided(DecidedCheck { candidates, .. })) => {
+                !self.tests.is_subset(candidates)
+            }
             None => {
                 self.jobs >= MIN_JOBS_FOR_CHECK && self.cost.is_none_or(|cost| cost.pays_back(runs))
             }
@@ -211,8 +222,19 @@ impl FileSet {
     }
 
     fn claim_check(&mut self, files: &[String]) -> CheckedSet {
-        self.state = Some(CheckState::Running);
+        let previous = match self.state.take() {
+            Some(CheckState::Decided(decided)) => Some(decided),
+            Some(CheckState::Running(previous)) => previous,
+            None => None,
+        };
+        self.state = Some(CheckState::Running(previous));
         (files.to_vec(), self.tests.iter().cloned().collect())
+    }
+
+    fn restore(&mut self) {
+        if let Some(CheckState::Running(previous)) = self.state.take() {
+            self.state = previous.map(CheckState::Decided);
+        }
     }
 }
 
@@ -237,38 +259,42 @@ impl WorkerChecks {
         }
     }
 
-    /// Notes that a job of `files` runs as parts, so it no longer uses the
-    /// mode of `files`.
-    pub(super) fn split(&self, files: &[String]) {
-        if let Ok(mut sets) = self.sets.lock()
-            && let Some(set) = sets.get_mut(files)
-        {
-            set.jobs = set.jobs.saturating_sub(1);
-            set.waiting = set.waiting.saturating_sub(1);
-        }
-    }
-
     /// The step before a mutant run of `tests` of `files`. Without
     /// `may_check`, for example after the time budget, no check starts.
-    pub(super) fn claim(&self, files: &[String], tests: &[String], may_check: bool) -> Claim {
+    /// `count_as_job` is false for later parts of a split job whose first
+    /// part already decremented `waiting`.
+    pub(super) fn claim(
+        &self,
+        files: &[String],
+        tests: &[String],
+        may_check: bool,
+        count_as_job: bool,
+    ) -> Claim {
         let Ok(mut sets) = self.sets.lock() else {
             return Claim::Isolated;
         };
         let Some(set) = sets.get_mut(files) else {
             return Claim::Isolated;
         };
-        set.waiting = set.waiting.saturating_sub(1);
-        if let Some(CheckState::Decided {
+        if count_as_job {
+            set.waiting = set.waiting.saturating_sub(1);
+        }
+        if let Some(CheckState::Decided(DecidedCheck {
             mode,
+            exact_set,
             tests: checked,
             ..
-        }) = &set.state
+        })) = &set.state
             && tests.iter().all(|test| checked.contains(test))
         {
-            return Claim::Decided(*mode);
+            return Claim::Decided {
+                mode: *mode,
+                exact_set: *exact_set,
+            };
         }
         // The job of this run can use the result too.
-        if !may_check || !set.needs_check(set.waiting + 1) {
+        let own = usize::from(count_as_job);
+        if !may_check || !set.needs_check(set.waiting + own) {
             return Claim::Isolated;
         }
         if self.batch_failed.load(Ordering::Relaxed) {
@@ -277,7 +303,7 @@ impl WorkerChecks {
         let mut batch: Vec<CheckedSet> = sets
             .iter_mut()
             .filter(|(key, each)| {
-                let own = usize::from(key.as_slice() == files);
+                let own = usize::from(count_as_job && key.as_slice() == files);
                 each.needs_check(each.waiting + own)
             })
             .map(|(key, each)| each.claim_check(key))
@@ -323,28 +349,31 @@ impl WorkerChecks {
         let Ok(mut sets) = self.sets.lock() else {
             return;
         };
+        let exact_set = batch.len() == 1;
         for (files, candidates) in batch {
-            sets.entry(files.clone()).or_default().state = Some(CheckState::Decided {
-                mode,
-                tests: candidates
-                    .iter()
-                    .filter(|test| runnable(test))
-                    .cloned()
-                    .collect(),
-                candidates: candidates.iter().cloned().collect(),
-            });
+            sets.entry(files.clone()).or_default().state =
+                Some(CheckState::Decided(DecidedCheck {
+                    mode,
+                    exact_set,
+                    tests: candidates
+                        .iter()
+                        .filter(|test| runnable(test))
+                        .cloned()
+                        .collect(),
+                    candidates: candidates.iter().cloned().collect(),
+                }));
         }
     }
 
-    /// Opens sets of a claimed check again, with no check, so that a
-    /// companion that can run their tests checks them later.
+    /// Opens sets of a claimed check again, restoring any prior decision so
+    /// that a companion that can run their tests checks them later.
     pub(super) fn release(&self, batch: &[CheckedSet]) {
         let Ok(mut sets) = self.sets.lock() else {
             return;
         };
         for (files, _) in batch {
             if let Some(set) = sets.get_mut(files) {
-                set.state = None;
+                set.restore();
             }
         }
     }
@@ -358,7 +387,7 @@ impl WorkerChecks {
         };
         for (files, _) in batch {
             if let Some(set) = sets.get_mut(files) {
-                set.state = None;
+                set.restore();
             }
         }
     }
@@ -377,33 +406,95 @@ pub(super) fn split_batch(
         .partition(|(_, candidates)| candidates.iter().all(&runnable))
 }
 
+/// The worker mode and confirmation flag for a mutant run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct RunMode {
+    pub(super) mode: Option<RunWorkerMode>,
+    pub(super) confirm_reused_kills: bool,
+}
+
+impl RunMode {
+    const ISOLATED: Self = Self {
+        mode: None,
+        confirm_reused_kills: false,
+    };
+
+    const fn decided(mode: RunWorkerMode, exact_match: bool) -> Self {
+        match mode {
+            RunWorkerMode::Isolated => Self::ISOLATED,
+            RunWorkerMode::Shared => Self {
+                mode: Some(RunWorkerMode::Shared),
+                confirm_reused_kills: false,
+            },
+            RunWorkerMode::Reused => Self {
+                mode: Some(RunWorkerMode::Reused),
+                confirm_reused_kills: !exact_match,
+            },
+        }
+    }
+}
+
 /// The mode for a mutant run, or a fault of the check that ended the
 /// companion.
 pub(super) enum ModeStep {
-    Mode(Option<RunWorkerMode>),
+    Mode(RunMode),
     Restart,
+    /// Restart the companion and skip starting another worker check on the
+    /// next iteration of this attempt.
+    RestartWithoutCheck,
 }
 
 impl Worker<'_> {
     /// The worker mode to send with the next mutant run of `tests` of `job`.
-    /// `None` sends no mode: a new worker for each test file.
+    /// `None` sends no mode: a new worker for each test file. `exact_files` is
+    /// true when `tests` cover the full whole-job file set with no dropped
+    /// tests.
     pub(super) fn worker_mode_for(
         &mut self,
         job: &Job,
         tests: &[String],
         caps: Capabilities,
+        allow_check: bool,
+        exact_files: bool,
     ) -> ModeStep {
         if !caps.worker_check {
-            return ModeStep::Mode(None);
+            return ModeStep::Mode(RunMode::ISOLATED);
         }
-        let may_check = !reserve::expired(self.config);
-        let batch = match self.memo.checks.claim(&job.test_files, tests, may_check) {
-            Claim::Decided(RunWorkerMode::Isolated) | Claim::Isolated => {
-                return ModeStep::Mode(None);
+        let (files, count_as_job) = match &job.part {
+            Some(part) => (part.whole_files(), part.claim_once()),
+            None => (job.test_files.as_slice(), true),
+        };
+        let may_check = allow_check && !reserve::expired(self.config);
+        let batch = match self
+            .memo
+            .checks
+            .claim(files, tests, may_check, count_as_job)
+        {
+            Claim::Decided {
+                mode: RunWorkerMode::Isolated,
+                ..
             }
-            Claim::Decided(mode) => return ModeStep::Mode(Some(mode)),
+            | Claim::Isolated => {
+                return ModeStep::Mode(RunMode::ISOLATED);
+            }
+            Claim::Decided { mode, exact_set } => {
+                return ModeStep::Mode(RunMode::decided(mode, exact_set && exact_files));
+            }
             Claim::Check(batch) => batch,
         };
+        let own_wait = CheckWait::of(
+            job,
+            self.memo.checks.window(&[(files.to_vec(), Vec::new())]),
+        );
+        if !self.fits_before_deadline(own_wait) {
+            self.memo.checks.release(&batch);
+            return ModeStep::Mode(RunMode::ISOLATED);
+        }
+        if !self.adopt_for_check(job, files) {
+            self.memo.checks.release(&batch);
+            self.reset();
+            return ModeStep::RestartWithoutCheck;
+        }
         // A test that failed in a control run leaves each mutant run, so it
         // needs no check.
         let (batch, foreign) = split_batch(batch, |test| {
@@ -411,7 +502,7 @@ impl Worker<'_> {
         });
         self.memo.checks.release(&foreign);
         if batch.is_empty() {
-            return ModeStep::Mode(None);
+            return ModeStep::Mode(RunMode::ISOLATED);
         }
         let checked: Vec<String> = batch
             .iter()
@@ -427,7 +518,7 @@ impl Worker<'_> {
             let wait = CheckWait::of(job, self.memo.checks.window(&batch));
             if !self.fits_before_deadline(wait) {
                 self.memo.checks.release(&batch);
-                return ModeStep::Mode(None);
+                return ModeStep::Mode(RunMode::ISOLATED);
             }
             self.check_workers(&checked, wait)
         };
@@ -446,11 +537,20 @@ impl Worker<'_> {
             Some(mode @ (RunWorkerMode::Shared | RunWorkerMode::Reused))
                 if tests.iter().all(|test| checked.contains(test)) =>
             {
-                ModeStep::Mode(Some(mode))
+                ModeStep::Mode(RunMode::decided(mode, batch.len() == 1 && exact_files))
             }
-            Some(_) => ModeStep::Mode(None),
+            Some(_) => ModeStep::Mode(RunMode::ISOLATED),
             None => ModeStep::Restart,
         }
+    }
+
+    /// Adopts the remaining files of a split job before running a worker check
+    /// for its whole set, because `ensure_for` only adopted the part's files.
+    fn adopt_for_check(&mut self, job: &Job, files: &[String]) -> bool {
+        if job.part.is_none() || self.index.is_none() || self.holds(files) {
+            return true;
+        }
+        self.adopt(files).is_ok()
     }
 
     /// True when one round of a check ends before the time budget. A check
@@ -545,7 +645,7 @@ mod tests {
             (&["c"], set_of(MIN_JOBS_FOR_CHECK, &["c::1"])),
             (&["d"], set_of(MIN_JOBS_FOR_CHECK - 1, &["d::1"])),
         ]);
-        let Claim::Check(batch) = checks.claim(&ids(&["c"]), &ids(&["c::1"]), true) else {
+        let Claim::Check(batch) = checks.claim(&ids(&["c"]), &ids(&["c::1"]), true, true) else {
             panic!("the first claim starts a check");
         };
         assert_eq!(
@@ -557,17 +657,20 @@ mod tests {
             "a rare set is not in the check"
         );
         assert_eq!(
-            checks.claim(&ids(&["a", "b"]), &ids(&["a::2"]), true),
+            checks.claim(&ids(&["a", "b"]), &ids(&["a::2"]), true, true),
             Claim::Isolated,
             "a set in a running check runs isolated"
         );
         checks.decide(&batch, ALL, RunWorkerMode::Reused);
         assert_eq!(
-            checks.claim(&ids(&["a", "b"]), &ids(&["a::2", "b::1"]), true),
-            Claim::Decided(RunWorkerMode::Reused)
+            checks.claim(&ids(&["a", "b"]), &ids(&["a::2", "b::1"]), true, true),
+            Claim::Decided {
+                mode: RunWorkerMode::Reused,
+                exact_set: false,
+            }
         );
         assert_eq!(
-            checks.claim(&ids(&["d"]), &ids(&["d::1"]), true),
+            checks.claim(&ids(&["d"]), &ids(&["d::1"]), true, true),
             Claim::Isolated
         );
     }
@@ -578,17 +681,17 @@ mod tests {
             (&["a"], set_of(MIN_JOBS_FOR_CHECK, &["a::1"])),
             (&["c"], set_of(MIN_JOBS_FOR_CHECK, &["c::1"])),
         ]);
-        let Claim::Check(batch) = checks.claim(&ids(&["a"]), &ids(&["a::1"]), true) else {
+        let Claim::Check(batch) = checks.claim(&ids(&["a"]), &ids(&["a::1"]), true, true) else {
             panic!("the first claim starts a check");
         };
         assert_eq!(batch.len(), 2);
         checks.reopen(&batch);
         assert_eq!(
-            checks.claim(&ids(&["c"]), &ids(&["c::1"]), true),
+            checks.claim(&ids(&["c"]), &ids(&["c::1"]), true, true),
             Claim::Check(vec![(ids(&["c"]), ids(&["c::1"]))])
         );
         assert_eq!(
-            checks.claim(&ids(&["a"]), &ids(&["a::1"]), true),
+            checks.claim(&ids(&["a"]), &ids(&["a::1"]), true, true),
             Claim::Check(vec![(ids(&["a"]), ids(&["a::1"]))])
         );
     }
@@ -597,12 +700,12 @@ mod tests {
     fn tests_that_a_later_phase_adds_get_a_new_check() {
         let checks = checks_with(&[(&["a"], set_of(MIN_JOBS_FOR_CHECK, &["a::1"]))]);
         let files = ids(&["a"]);
-        let Claim::Check(batch) = checks.claim(&files, &ids(&["a::1"]), true) else {
+        let Claim::Check(batch) = checks.claim(&files, &ids(&["a::1"]), true, true) else {
             panic!("the first claim starts a check");
         };
         checks.decide(&batch, ALL, RunWorkerMode::Shared);
         assert_eq!(
-            checks.claim(&files, &ids(&["a::2"]), true),
+            checks.claim(&files, &ids(&["a::2"]), true, true),
             Claim::Isolated,
             "a test that no phase registered gets no check"
         );
@@ -610,7 +713,7 @@ mod tests {
         let retry: VecDeque<Job> = [retry_job("m9", &files, &["a::1", "a::2"])].into();
         checks.count_jobs(&retry, &no_facts());
         assert_eq!(
-            checks.claim(&files, &ids(&["a::1", "a::2"]), true),
+            checks.claim(&files, &ids(&["a::1", "a::2"]), true, true),
             Claim::Check(vec![(files.clone(), ids(&["a::1", "a::2"]))])
         );
     }
@@ -644,7 +747,7 @@ mod tests {
     fn a_set_whose_check_failed_gets_no_check_for_new_tests() {
         let checks = checks_with(&[(&["a"], set_of(MIN_JOBS_FOR_CHECK, &["a::1"]))]);
         let files = ids(&["a"]);
-        let Claim::Check(batch) = checks.claim(&files, &ids(&["a::1"]), true) else {
+        let Claim::Check(batch) = checks.claim(&files, &ids(&["a::1"]), true, true) else {
             panic!("the first claim starts a check");
         };
         checks.decide(&batch, ALL, RunWorkerMode::Isolated);
@@ -654,20 +757,76 @@ mod tests {
             .collect();
         checks.count_jobs(&retry, &no_facts());
         assert_eq!(
-            checks.claim(&files, &ids(&["a::1", "a::2"]), true),
+            checks.claim(&files, &ids(&["a::1", "a::2"]), true, true),
             Claim::Isolated
         );
     }
 
     #[test]
-    fn a_job_that_runs_as_parts_does_not_count_for_its_set() {
+    fn extra_parts_of_a_split_job_do_not_double_decrement_waiting() {
         let files = ids(&["a", "b"]);
-        let checks = checks_with(&[(&["a", "b"], set_of(MIN_JOBS_FOR_CHECK, &["a::1"]))]);
-        checks.split(&files);
+        let mut set = set_of(4, &["a::1", "b::1"]);
+        set.cost = Some(CheckCost {
+            tests_ms: 10.0,
+            setup_ms: 100.0,
+        });
+        let checks = checks_with(&[(&["a", "b"], set)]);
+        // First part of job 1 claims and is released (for example, deadline or foreign companion).
+        let Claim::Check(batch) = checks.claim(&files, &ids(&["a::1"]), true, true) else {
+            panic!("first part starts check");
+        };
+        checks.release(&batch);
+        // Second part of job 1 does not decrement `waiting`, so 3 jobs still wait and pay back.
+        let Claim::Check(batch) = checks.claim(&files, &ids(&["b::1"]), true, false) else {
+            panic!("remaining whole jobs still pay back a check");
+        };
+        checks.decide(&batch, ALL, RunWorkerMode::Reused);
         assert_eq!(
-            checks.claim(&files, &ids(&["a::1"]), true),
-            Claim::Isolated,
-            "two whole jobs are too few"
+            checks.claim(&files, &ids(&["a::1"]), true, false),
+            Claim::Decided {
+                mode: RunWorkerMode::Reused,
+                exact_set: true,
+            }
+        );
+    }
+
+    #[test]
+    fn release_restores_a_prior_passed_decision_for_retry_recheck() {
+        let files = ids(&["a"]);
+        let mut set = set_of(MIN_JOBS_FOR_CHECK, &["a::1"]);
+        set.cost = Some(CheckCost {
+            tests_ms: 0.0,
+            setup_ms: 1.0,
+        });
+        let checks = checks_with(&[(&["a"], set)]);
+        let Claim::Check(batch) = checks.claim(&files, &ids(&["a::1"]), true, true) else {
+            panic!("initial check");
+        };
+        checks.decide(&batch, ALL, RunWorkerMode::Reused);
+
+        let slow_facts = DryRunFacts {
+            passing: BTreeMap::from([("a::2".to_owned(), ("a".to_owned(), 60_000.0))]),
+            file_setup: BTreeMap::from([("a".to_owned(), 1.0)]),
+            ..no_facts()
+        };
+        let retry: VecDeque<Job> = [retry_job("m9", &files, &["a::1", "a::2"])].into();
+        checks.count_jobs(&retry, &slow_facts);
+        let Claim::Check(batch) = checks.claim(&files, &ids(&["a::1", "a::2"]), true, true) else {
+            panic!("retry re-check");
+        };
+        checks.release(&batch);
+        assert_eq!(
+            checks.claim(&files, &ids(&["a::1"]), true, false),
+            Claim::Decided {
+                mode: RunWorkerMode::Reused,
+                exact_set: true,
+            },
+            "already-checked subset still reuses the prior mode"
+        );
+        assert_eq!(
+            checks.claim(&files, &ids(&["a::1", "a::2"]), true, false),
+            Claim::Check(vec![(files.clone(), ids(&["a::1", "a::2"]))]),
+            "another companion can still run the retry re-check without payback estimate"
         );
     }
 
@@ -694,7 +853,7 @@ mod tests {
         let checks = checks_with(&[(&["a"], slow)]);
         let files = ids(&["a"]);
         assert_eq!(
-            checks.claim(&files, &ids(&["a::1"]), true),
+            checks.claim(&files, &ids(&["a::1"]), true, true),
             Claim::Isolated,
             "5 runs save at most 100 ms"
         );
@@ -705,7 +864,7 @@ mod tests {
         });
         let checks = checks_with(&[(&["a"], fast)]);
         assert!(matches!(
-            checks.claim(&files, &ids(&["a::1"]), true),
+            checks.claim(&files, &ids(&["a::1"]), true, true),
             Claim::Check(_)
         ));
     }
@@ -719,7 +878,7 @@ mod tests {
         });
         let checks = checks_with(&[(&["a"], set)]);
         let files = ids(&["a"]);
-        let Claim::Check(batch) = checks.claim(&files, &ids(&["a::1"]), true) else {
+        let Claim::Check(batch) = checks.claim(&files, &ids(&["a::1"]), true, true) else {
             panic!("the first claim starts a check");
         };
         checks.decide(&batch, ALL, RunWorkerMode::Reused);
@@ -731,7 +890,7 @@ mod tests {
         let retry: VecDeque<Job> = [retry_job("m9", &files, &["a::1", "a::2"])].into();
         checks.count_jobs(&retry, &slow_facts);
         assert_eq!(
-            checks.claim(&files, &ids(&["a::1", "a::2"]), true),
+            checks.claim(&files, &ids(&["a::1", "a::2"]), true, true),
             Claim::Check(vec![(files.clone(), ids(&["a::1", "a::2"]))]),
             "one wide retry gets the check"
         );
@@ -742,14 +901,17 @@ mod tests {
         let checks = checks_with(&[(&["a"], set_of(MIN_JOBS_FOR_CHECK, &["a::1", "a::2"]))]);
         let files = ids(&["a"]);
         let all = ids(&["a::1", "a::2"]);
-        let Claim::Check(batch) = checks.claim(&files, &all, true) else {
+        let Claim::Check(batch) = checks.claim(&files, &all, true, true) else {
             panic!("the first claim starts a check");
         };
         checks.decide(&batch, |test| test == "a::1", RunWorkerMode::Reused);
-        assert_eq!(checks.claim(&files, &all, true), Claim::Isolated);
+        assert_eq!(checks.claim(&files, &all, true, true), Claim::Isolated);
         assert_eq!(
-            checks.claim(&files, &ids(&["a::1"]), true),
-            Claim::Decided(RunWorkerMode::Reused)
+            checks.claim(&files, &ids(&["a::1"]), true, true),
+            Claim::Decided {
+                mode: RunWorkerMode::Reused,
+                exact_set: true,
+            }
         );
     }
 
@@ -759,7 +921,7 @@ mod tests {
             (&["a"], set_of(MIN_JOBS_FOR_CHECK, &["a::1"])),
             (&["c"], set_of(MIN_JOBS_FOR_CHECK, &["c::1"])),
         ]);
-        let Claim::Check(batch) = checks.claim(&ids(&["a"]), &ids(&["a::1"]), true) else {
+        let Claim::Check(batch) = checks.claim(&ids(&["a"]), &ids(&["a::1"]), true, true) else {
             panic!("the first claim starts a check");
         };
         let (covered, foreign) = split_batch(batch, |test| test == "a::1");
@@ -768,11 +930,14 @@ mod tests {
         checks.decide(&covered, ALL, RunWorkerMode::Reused);
 
         assert_eq!(
-            checks.claim(&ids(&["a"]), &ids(&["a::1"]), true),
-            Claim::Decided(RunWorkerMode::Reused)
+            checks.claim(&ids(&["a"]), &ids(&["a::1"]), true, true),
+            Claim::Decided {
+                mode: RunWorkerMode::Reused,
+                exact_set: true,
+            }
         );
         assert_eq!(
-            checks.claim(&ids(&["c"]), &ids(&["c::1"]), true),
+            checks.claim(&ids(&["c"]), &ids(&["c::1"]), true, true),
             Claim::Check(vec![(ids(&["c"]), ids(&["c::1"]))]),
             "the companion that knows the tests of c checks them"
         );
@@ -783,9 +948,9 @@ mod tests {
         let checks = checks_with(&[(&["a"], set_of(MIN_JOBS_FOR_CHECK, &["a::1"]))]);
         let files = ids(&["a"]);
         let one = ids(&["a::1"]);
-        assert_eq!(checks.claim(&files, &one, false), Claim::Isolated);
+        assert_eq!(checks.claim(&files, &one, false, true), Claim::Isolated);
         assert_eq!(
-            checks.claim(&files, &one, true),
+            checks.claim(&files, &one, true, true),
             Claim::Check(vec![(files.clone(), one.clone())]),
             "a refused claim leaves the set open"
         );

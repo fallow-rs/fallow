@@ -501,3 +501,258 @@ fn no_check_starts_when_one_round_cannot_end_before_the_time_budget() {
         "no companion restarts for a check"
     );
 }
+
+const WIDE_FILES: [&str; 4] = [
+    "test/a.test.ts",
+    "test/b.test.ts",
+    "test/c.test.ts",
+    "test/d.test.ts",
+];
+const WIDE_MUTANTS: [&str; 4] = ["m0", "m1", "m2", "m3"];
+
+fn wide_dry_run(files: &[String], known: &mut FxHashSet<String>) -> DryRunResult {
+    let mut dry = DryRunResult {
+        tests: Vec::new(),
+        hits: BTreeMap::new(),
+        static_hits: Vec::new(),
+        file_hits: None,
+        unhandled_errors: Vec::new(),
+        unloaded_paths: Vec::new(),
+        file_setup_ms: BTreeMap::new(),
+        duplicate_test_ids: Vec::new(),
+        incomplete_files: Vec::new(),
+    };
+    for file in files {
+        let test_id = format!("{file}::t1");
+        dry.hits
+            .insert(test_id.clone(), WIDE_MUTANTS.map(str::to_owned).to_vec());
+        dry.file_setup_ms.insert(file.clone(), 1000.0);
+        for id in [test_id, format!("{file}::t2")] {
+            known.insert(id.clone());
+            dry.tests.push(DryTest {
+                index: Some(serde_json::json!({ "task": id })),
+                test_id: id,
+                file: file.clone(),
+                duration_ms: Some(5.0),
+                status: TestStatus::Pass,
+                failure_kind: None,
+                message: None,
+            });
+        }
+    }
+    dry
+}
+
+fn wide_checking_spawner() -> FakeSpawner {
+    use super::super::super::protocol::Adopted;
+
+    let caps = Capabilities {
+        adopt: true,
+        worker_check: true,
+        ..VITEST_CAPS
+    };
+    let known: Arc<Mutex<FxHashMap<usize, FxHashSet<String>>>> = Arc::default();
+    FakeSpawner::new(move |companion, request| match request {
+        Request::Init(_) => {
+            let Response::Ready(mut ready) = ready(caps, "5.0.4") else {
+                unreachable!("ready gives a ready response");
+            };
+            ready.test_files = WIDE_FILES.map(str::to_owned).to_vec();
+            Ok(Response::Ready(ready))
+        }
+        Request::DryRun { test_files } => {
+            let dry = {
+                let mut map = known.lock().expect("known");
+                wide_dry_run(test_files, map.entry(companion).or_default())
+            };
+            Ok(Response::DryRun(dry))
+        }
+        Request::Adopt(body) => {
+            known
+                .lock()
+                .expect("known")
+                .entry(companion)
+                .or_default()
+                .extend(body.tests.iter().map(|test| test.test_id.clone()));
+            Ok(Response::Adopted(Adopted {
+                tests: body.tests.len(),
+            }))
+        }
+        Request::CheckWorkers(body) => {
+            let missing: Vec<&str> = body
+                .test_ids
+                .iter()
+                .filter(|test_id| {
+                    !known
+                        .lock()
+                        .expect("known")
+                        .get(&companion)
+                        .expect("companion ran dry_run or adopt")
+                        .contains(*test_id)
+                })
+                .map(String::as_str)
+                .collect();
+            assert!(
+                missing.is_empty(),
+                "companion {companion} checked unknown tests: {missing:?}"
+            );
+            Ok(checked(RunWorkerMode::Reused))
+        }
+        Request::Run(run) => Ok(run_result(run, RunStatus::Survived, None)),
+        Request::Reload => Ok(Response::Reloaded(Reloaded {
+            method: ReloadMethod::Noop,
+        })),
+        Request::Shutdown
+        | Request::Replay(_)
+        | Request::Record { .. }
+        | Request::ListUnselected { .. } => Err(LinkFault::Protocol("no response".to_owned())),
+    })
+}
+
+#[test]
+fn split_parts_of_wide_jobs_check_and_reuse_the_whole_job_set() {
+    let spawner = wide_checking_spawner();
+    let plan = SchedulePlan {
+        limit_exempt: FxHashSet::default(),
+        test_files: WIDE_FILES.map(str::to_owned).to_vec(),
+        file_test_files: BTreeMap::from([(
+            "src/a.ts".to_owned(),
+            WIDE_FILES.map(str::to_owned).to_vec(),
+        )]),
+        ..plan(&WIDE_MUTANTS)
+    };
+    let outcome = run_schedule(&spawner, &plan, &config(5)).expect("run");
+
+    for mutant in WIDE_MUTANTS {
+        assert_eq!(status(&outcome, mutant), MutantStatus::Survived);
+        assert!(outcome.results[mutant].retried);
+    }
+    let first_pass_checked: Vec<String> = WIDE_FILES
+        .iter()
+        .map(|file| format!("{file}::t1"))
+        .collect();
+    let mut retry_checked: Vec<String> = WIDE_FILES
+        .iter()
+        .flat_map(|file| [format!("{file}::t1"), format!("{file}::t2")])
+        .collect();
+    retry_checked.sort();
+    assert_eq!(
+        checks(&spawner),
+        vec![first_pass_checked, retry_checked],
+        "split wide jobs check their whole file set once in the first pass and once when retries add tests"
+    );
+    let (retry_splits, first_splits): (Vec<_>, Vec<_>) = spawner
+        .runs()
+        .into_iter()
+        .filter(|(_, run)| run.mutant_id.is_some())
+        .filter(|(_, run)| {
+            let files: FxHashSet<&str> = run
+                .test_ids
+                .iter()
+                .filter_map(|id| id.split("::").next())
+                .collect();
+            files.len() < WIDE_FILES.len()
+        })
+        .partition(|(_, run)| run.test_ids.iter().any(|id| id.ends_with("::t2")));
+    assert!(
+        !first_splits.is_empty() && !retry_splits.is_empty(),
+        "concurrency > 1 splits wide jobs in both passes: first={}, retry={}",
+        first_splits.len(),
+        retry_splits.len()
+    );
+    let first_reused: Vec<_> = first_splits
+        .iter()
+        .filter(|(_, run)| run.worker_mode == Some(RunWorkerMode::Reused))
+        .collect();
+    let retry_reused: Vec<_> = retry_splits
+        .iter()
+        .filter(|(_, run)| run.worker_mode == Some(RunWorkerMode::Reused))
+        .collect();
+    assert!(
+        !first_reused.is_empty(),
+        "first-pass split parts reuse the checked mode"
+    );
+    assert!(
+        !retry_reused.is_empty(),
+        "retry-phase split parts reuse the checked mode"
+    );
+    assert!(
+        first_reused
+            .iter()
+            .chain(&retry_reused)
+            .all(|(_, run)| run.confirm_reused_kills),
+        "reused split parts always request isolated confirmation of kills"
+    );
+}
+
+#[test]
+fn adopt_failure_during_split_retry_recheck_falls_back_to_isolated_without_looping() {
+    use super::super::super::protocol::Adopted;
+
+    let caps = Capabilities {
+        adopt: true,
+        worker_check: true,
+        ..VITEST_CAPS
+    };
+    let adopt_count: Arc<Mutex<FxHashMap<usize, usize>>> = Arc::default();
+    let spawner = FakeSpawner::new(move |companion, request| match request {
+        Request::Init(_) => {
+            let Response::Ready(mut ready) = ready(caps, "5.0.4") else {
+                unreachable!("ready gives a ready response");
+            };
+            ready.test_files = WIDE_FILES.map(str::to_owned).to_vec();
+            Ok(Response::Ready(ready))
+        }
+        Request::DryRun { test_files } => {
+            let mut dummy = FxHashSet::default();
+            Ok(Response::DryRun(wide_dry_run(test_files, &mut dummy)))
+        }
+        Request::Adopt(body) => {
+            let nth = {
+                let mut counts = adopt_count.lock().expect("counts");
+                let count = counts.entry(companion).or_insert(0);
+                *count += 1;
+                let value = *count;
+                drop(counts);
+                value
+            };
+            // Reject the second Adopt on a companion (the extra whole-job
+            // adopt inside `adopt_for_check`), while allowing the first Adopt
+            // from `ensure_for` to succeed.
+            if nth >= 2 {
+                return Err(LinkFault::Protocol("adopt failed".to_owned()));
+            }
+            Ok(Response::Adopted(Adopted {
+                tests: body.tests.len(),
+            }))
+        }
+        Request::CheckWorkers(_) => Ok(checked(RunWorkerMode::Reused)),
+        Request::Run(run) => Ok(run_result(run, RunStatus::Survived, None)),
+        Request::Reload => Ok(Response::Reloaded(Reloaded {
+            method: ReloadMethod::Noop,
+        })),
+        Request::Shutdown
+        | Request::Replay(_)
+        | Request::Record { .. }
+        | Request::ListUnselected { .. } => Err(LinkFault::Protocol("no response".to_owned())),
+    });
+    let plan = SchedulePlan {
+        limit_exempt: FxHashSet::default(),
+        test_files: WIDE_FILES.map(str::to_owned).to_vec(),
+        file_test_files: BTreeMap::from([(
+            "src/a.ts".to_owned(),
+            WIDE_FILES.map(str::to_owned).to_vec(),
+        )]),
+        ..plan(&WIDE_MUTANTS)
+    };
+    let outcome = run_schedule(&spawner, &plan, &config(5)).expect("run");
+
+    for mutant in WIDE_MUTANTS {
+        assert_eq!(status(&outcome, mutant), MutantStatus::Survived);
+        assert!(outcome.results[mutant].retried);
+    }
+    assert!(
+        spawner.spawns.load(Ordering::SeqCst) < 32,
+        "companion restarts stay bounded when adopt_for_check fails"
+    );
+}
