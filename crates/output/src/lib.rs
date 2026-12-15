@@ -636,3 +636,6 @@ pub use walkthrough_render::{
 
 /// Shared-state inventory rendering and saved contract validation.
 pub mod shared_state;
+
+/// Wire contracts for the runtime coverage extension.
+pub mod runtime_coverage_wire;

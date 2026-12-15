@@ -8,50 +8,13 @@
 //! grouping-resolver construction, the runtime coverage sidecar seam,
 //! telemetry recording, exit-code gating, and human / machine rendering.
 
-#[cfg(feature = "coverage")]
-pub mod coverage;
-#[cfg(feature = "coverage")]
-mod coverage_callers;
-#[cfg(feature = "coverage")]
-mod coverage_inputs;
-#[cfg(feature = "coverage")]
-mod coverage_license;
-#[cfg(feature = "coverage")]
-mod coverage_rows;
-#[cfg(feature = "coverage")]
-mod coverage_sidecar;
 pub mod mutation_report;
-#[cfg(feature = "coverage")]
-pub mod optimization_target;
-#[cfg(feature = "coverage")]
-mod runtime_static_signals;
 mod stale_threshold_override;
 
 /// Lowest per-call cost on the cognitive basis. A function with cognitive
 /// complexity 0 still does work on each call, as a straight-line function
 /// gives `inner_iterations_per_call` 1.0 on the measured basis.
 pub const MIN_COGNITIVE_COST: u16 = 1;
-
-#[cfg(not(feature = "coverage"))]
-pub mod coverage {
-    pub fn prepare_options(
-        _: &std::path::Path,
-        _: u64,
-        _: Option<u32>,
-        _: Option<f64>,
-        output: fallow_config::OutputFormat,
-    ) -> Result<fallow_engine::health::RuntimeCoverageOptions, std::process::ExitCode> {
-        Err(crate::ext_dispatch::missing_coverage(output))
-    }
-}
-
-#[cfg(not(feature = "coverage"))]
-fn runtime_coverage_seam(
-    _: &fallow_engine::health::RuntimeCoverageOptions,
-    _: RuntimeCoverageSeamInput<'_>,
-) -> Result<fallow_output::RuntimeCoverageReport, u8> {
-    Err(crate::exit_codes::INVALID_INPUT.get())
-}
 
 /// Health scoring helpers, re-exported from the engine for CLI consumers that
 /// still address them through `crate::health::scoring`.
@@ -65,8 +28,8 @@ use fallow_config::OutputFormat;
 use fallow_engine::health::{
     HealthDeltaMode, HealthError, HealthExecutionOptions, HealthGateOptions, HealthGroupResolver,
     HealthPipelineInputs, HealthScopeInputs, HealthSeams, HealthSharedParseData, HealthSort,
-    PathGroup, RuntimeCoverageSeamInput, execute_health_inner_with_baseline,
-    execute_health_inner_with_delta, validate_health_churn_file,
+    PathGroup, execute_health_inner_with_baseline, execute_health_inner_with_delta,
+    validate_health_churn_file,
 };
 use fallow_engine::resolved_run::Runnable;
 
@@ -164,45 +127,13 @@ fn record_health_telemetry(report: &fallow_output::HealthReport, coverage_gaps_h
 /// the graph-structure telemetry hook.
 fn health_seams<'a>() -> HealthSeams<'a> {
     HealthSeams {
-        runtime_coverage_analyzer: &runtime_coverage_seam,
+        runtime_coverage_provider: Some(&crate::ext_dispatch::ExtensionCoverageProvider),
         note_graph_structure: &|module_count, edge_count| {
             crate::run_facts::observe(|facts| {
                 facts.note_graph_structure_counts(module_count, edge_count);
             });
         },
     }
-}
-
-#[cfg(feature = "coverage")]
-/// Adapt the engine's runtime coverage seam input to the CLI coverage module,
-/// which owns the closed-source sidecar (license verification, subprocess
-/// spawning, signal handling).
-#[expect(
-    clippy::needless_pass_by_value,
-    reason = "by-value input matches the engine RuntimeCoverageAnalyzer seam signature"
-)]
-fn runtime_coverage_seam(
-    options: &fallow_engine::health::RuntimeCoverageOptions,
-    input: RuntimeCoverageSeamInput<'_>,
-) -> Result<fallow_output::RuntimeCoverageReport, u8> {
-    coverage::analyze(
-        options,
-        &coverage::RuntimeCoverageAnalysisInput {
-            root: input.root,
-            modules: input.modules,
-            analysis_output: input.analysis_output,
-            istanbul_coverage: input.istanbul_coverage,
-            file_paths: input.file_paths,
-            ignore_set: input.ignore_set,
-            changed_files: input.changed_files,
-            ws_roots: input.ws_roots,
-            top: input.top,
-            codeowners_path: input.codeowners_path,
-            quiet: input.quiet,
-            output: input.output,
-            test_reach: input.test_reach,
-        },
-    )
 }
 
 /// Resolve the command-neutral scope inputs the engine needs: changed files,
@@ -490,49 +421,6 @@ fn execute_health_with_config_and_seams(
         saved_baseline_mode,
     })
     .map_err(|e| health_err_to_exit(e, opts.output))
-}
-
-#[cfg(feature = "coverage")]
-pub fn benchmark_execute_health_with_response(
-    opts: &HealthOptions<'_>,
-    run: Runnable<'_>,
-    response_bytes: &[u8],
-    request_len: &std::cell::Cell<usize>,
-) -> Result<fallow_engine::health::HealthAnalysisResult<OwnershipResolver>, ExitCode> {
-    let analyzer = |options: &fallow_engine::health::RuntimeCoverageOptions,
-                    input: RuntimeCoverageSeamInput<'_>| {
-        coverage::analyze_with_transport(
-            options,
-            &coverage::RuntimeCoverageAnalysisInput {
-                root: input.root,
-                modules: input.modules,
-                analysis_output: input.analysis_output,
-                istanbul_coverage: input.istanbul_coverage,
-                file_paths: input.file_paths,
-                ignore_set: input.ignore_set,
-                changed_files: input.changed_files,
-                ws_roots: input.ws_roots,
-                top: input.top,
-                codeowners_path: input.codeowners_path,
-                quiet: input.quiet,
-                output: input.output,
-                test_reach: input.test_reach,
-            },
-            |request, _quiet, output| {
-                let (response, len) =
-                    coverage::in_process_response_transport(request, response_bytes, output)?;
-                request_len.set(len);
-                Ok(response)
-            },
-        )
-    };
-    let seams = HealthSeams {
-        runtime_coverage_analyzer: &analyzer,
-        note_graph_structure: &|_module_count, _edge_count| {},
-    };
-    let (config, config_ms) = load_health_config_in(opts, run)?;
-    execute_health_with_config_and_seams(opts, config, run, config_ms, &seams)
-        .map(|result| result.analysis)
 }
 
 /// Run `fallow health` and print the report. `run` is the health analysis

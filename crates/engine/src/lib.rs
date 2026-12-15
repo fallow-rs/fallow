@@ -135,9 +135,9 @@ mod base_worktree_links;
 mod base_worktree_orphans;
 #[cfg(feature = "analysis")]
 mod base_worktree_registration;
-#[path = "git_env.rs"]
-#[cfg(feature = "analysis")]
 mod git_env;
+mod git_snapshot;
+pub use git_env::git_command as git_command_in;
 /// Git commands for the test fixtures of this crate and of the crates that
 /// use it.
 #[cfg(any(test, feature = "testing"))]
@@ -204,10 +204,12 @@ pub mod shell_quote;
 pub mod similar_code;
 #[cfg(feature = "analysis")]
 pub mod sink_substitution;
-#[cfg(feature = "analysis")]
 pub mod source;
 #[cfg(feature = "analysis")]
 pub mod source_edits;
+#[cfg(feature = "coverage")]
+#[path = "health/coverage_v8/source_map_cache.rs"]
+pub mod source_map_cache;
 /// Stub executables for the tests of this crate and of the crates that use
 /// it.
 #[cfg(all(unix, any(test, feature = "testing")))]
@@ -229,7 +231,7 @@ pub mod trace_chain;
 pub mod trace_error;
 #[cfg(feature = "analysis")]
 pub mod unprovable;
-#[cfg(feature = "analysis")]
+#[cfg(any(feature = "analysis", feature = "coverage"))]
 mod url_path;
 /// Input validation shared by CLI-facing entry points: git refs, root paths,
 /// and control-character rejection.

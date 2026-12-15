@@ -14,7 +14,7 @@ use crate::{
 use super::pipeline::HealthPipelineRunInputs;
 use super::{
     HealthAnalysisResult, HealthError, HealthExecutionOptions, HealthScopeInputs, HealthSeams,
-    NoGroupResolver, RuntimeCoverageOptions, RuntimeCoverageSeamInput, validate_health_churn_file,
+    NoGroupResolver, validate_health_churn_file,
 };
 
 /// A loaded project session for a health run without a presentation grouping
@@ -68,7 +68,22 @@ impl UngroupedHealthSession {
         ws_roots: Option<crate::workspace_scope::WorkspaceScope>,
     ) -> Result<HealthAnalysisResult<NoGroupResolver>, HealthError> {
         let Self { session, config_ms } = self;
-        run_ungrouped_health_on_session(options, ws_roots, &session, config_ms)
+        run_ungrouped_health_on_session(options, ws_roots, &session, config_ms, None)
+    }
+
+    /// Run health with the provider selected by the command host.
+    pub fn run_with_provider(
+        self,
+        options: &HealthExecutionOptions<'_>,
+        provider: &dyn super::RuntimeCoverageProvider,
+    ) -> Result<HealthAnalysisResult<NoGroupResolver>, HealthError> {
+        run_ungrouped_health_on_session(
+            options,
+            None,
+            &self.session,
+            self.config_ms,
+            Some(provider),
+        )
     }
 }
 
@@ -77,6 +92,7 @@ fn run_ungrouped_health_on_session(
     ws_roots: Option<crate::workspace_scope::WorkspaceScope>,
     session: &AnalysisSession,
     config_ms: f64,
+    provider: Option<&dyn super::RuntimeCoverageProvider>,
 ) -> Result<HealthAnalysisResult<NoGroupResolver>, HealthError> {
     let changed_files = options
         .changed_since
@@ -94,23 +110,26 @@ fn run_ungrouped_health_on_session(
     };
 
     let changed_files_analyzed = changed_files_analyzed(changed_files.as_ref(), &parts.files);
-    run_ungrouped_health_from_parts(HealthRunPartsInput {
-        options,
-        ws_roots,
-        config: parts.config,
-        files: parts.files,
-        modules: parts.modules,
-        workspaces: parts.workspaces,
-        workspace_diagnostics,
-        parse_ms: parts.parse_ms,
-        parse_cpu_ms: parts.parse_cpu_ms,
-        changed_files,
-        config_ms,
-        shared_parse: false,
-        pre_computed_analysis,
-        pre_computed_duplication: None,
-        styling_artifacts: None,
-    })
+    run_ungrouped_health_from_parts(
+        HealthRunPartsInput {
+            options,
+            ws_roots,
+            config: parts.config,
+            files: parts.files,
+            modules: parts.modules,
+            workspaces: parts.workspaces,
+            workspace_diagnostics,
+            parse_ms: parts.parse_ms,
+            parse_cpu_ms: parts.parse_cpu_ms,
+            changed_files,
+            config_ms,
+            shared_parse: false,
+            pre_computed_analysis,
+            pre_computed_duplication: None,
+            styling_artifacts: None,
+        },
+        provider,
+    )
     .map(|result| HealthAnalysisResult {
         changed_files_analyzed,
         ..result
@@ -172,23 +191,26 @@ pub fn run_ungrouped_health_with_session_artifacts(
 
     let styling_artifacts = options.css.then(|| session.styling_analysis_artifacts());
     let changed_files_analyzed = changed_files_analyzed(changed_files.as_ref(), &parts.files);
-    run_ungrouped_health_from_parts(HealthRunPartsInput {
-        options,
-        ws_roots,
-        config: parts.config,
-        files: parts.files,
-        modules: parts.modules,
-        workspaces: parts.workspaces,
-        workspace_diagnostics,
-        parse_ms: parts.parse_ms,
-        parse_cpu_ms: parts.parse_cpu_ms,
-        changed_files,
-        config_ms: 0.0,
-        shared_parse,
-        pre_computed_analysis,
-        pre_computed_duplication,
-        styling_artifacts,
-    })
+    run_ungrouped_health_from_parts(
+        HealthRunPartsInput {
+            options,
+            ws_roots,
+            config: parts.config,
+            files: parts.files,
+            modules: parts.modules,
+            workspaces: parts.workspaces,
+            workspace_diagnostics,
+            parse_ms: parts.parse_ms,
+            parse_cpu_ms: parts.parse_cpu_ms,
+            changed_files,
+            config_ms: 0.0,
+            shared_parse,
+            pre_computed_analysis,
+            pre_computed_duplication,
+            styling_artifacts,
+        },
+        None,
+    )
     .map(|result| HealthAnalysisResult {
         changed_files_analyzed,
         ..result
@@ -231,6 +253,7 @@ struct HealthRunPartsInput<'a, M> {
 
 fn run_ungrouped_health_from_parts<M: AsRef<[fallow_types::extract::ModuleInfo]>>(
     input: HealthRunPartsInput<'_, M>,
+    provider: Option<&dyn super::RuntimeCoverageProvider>,
 ) -> Result<HealthAnalysisResult<NoGroupResolver>, HealthError> {
     let HealthRunPartsInput {
         options,
@@ -256,7 +279,7 @@ fn run_ungrouped_health_from_parts<M: AsRef<[fallow_types::extract::ModuleInfo]>
         group_resolver: None,
     };
     let seams = HealthSeams {
-        runtime_coverage_analyzer: &programmatic_runtime_coverage_seam,
+        runtime_coverage_provider: provider,
         note_graph_structure: &|_module_count, _edge_count| {},
     };
 
@@ -281,11 +304,4 @@ fn run_ungrouped_health_from_parts<M: AsRef<[fallow_types::extract::ModuleInfo]>
         scope_inputs,
         &seams,
     )
-}
-
-fn programmatic_runtime_coverage_seam(
-    _options: &RuntimeCoverageOptions,
-    _input: RuntimeCoverageSeamInput<'_>,
-) -> Result<fallow_output::RuntimeCoverageReport, u8> {
-    Err(2)
 }

@@ -280,13 +280,13 @@ jobs:
               fi
               printf '%s\n' "$out"
               # Already on the registry (idempotent re-run) -> not an error.
-              if printf '%s' "$out" | grep -qiE 'already (been )?uploaded|already exists'; then
+              if grep -qiE 'already (been )?uploaded|already exists' <<< "$out"; then
                 echo "::notice::${crate}: already published, skipping"
                 return 0
               fi
               # crates.io index lag for a just-published dependency, or a clear
               # network-transient error -> wait and retry.
-              if [ "$attempt" -lt "$max_attempts" ] && printf '%s' "$out" | grep -qiE 'failed to select a version for the requirement|candidate versions found which did|429 Too Many Requests|50[234] |Service Unavailable|Gateway Time-?out|timed out|error sending request'; then
+              if [ "$attempt" -lt "$max_attempts" ] && grep -qiE 'failed to select a version for the requirement|candidate versions found which did|429 Too Many Requests|50[234] |Service Unavailable|Gateway Time-?out|timed out|error sending request' <<< "$out"; then
                 echo "::warning::${crate}: transient publish error (attempt ${attempt}/${max_attempts}); retrying in 30s"
                 sleep 30
                 attempt=$((attempt + 1))
@@ -298,7 +298,7 @@ jobs:
             done
           }
           first=1
-          for crate in fallow-report-protocol fallow-types fallow-io fallow-process fallow-config fallow-output fallow-extract fallow-graph fallow-security fallow-mutation fallow-core fallow-engine fallow-mutation-runner fallow-api fallow-license fallow-v8-coverage fallow-viz fallow-connect fallow-cli fallow-mcp; do
+          for crate in fallow-report-protocol fallow-types fallow-io fallow-process fallow-config fallow-output fallow-extract fallow-graph fallow-security fallow-mutation fallow-core fallow-engine fallow-mutation-runner fallow-api fallow-license fallow-v8-coverage fallow-viz fallow-connect fallow-coverage-runner fallow-cli fallow-mcp; do
             # Settle delay between crates so a dependent crate usually finds its
             # dependency already indexed; the retry loop is the real guarantee.
             if [ "$first" = 0 ]; then sleep 30; fi

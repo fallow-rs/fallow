@@ -12,7 +12,7 @@ use fallow_config::{
 };
 use fallow_types::sourced::{Given, Origin};
 
-use crate::cli_args::{BaselinesCli, Cli, Command, CoverageCli, RulePackCli};
+use crate::cli_args::{BaselinesCli, Cli, Command, RulePackCli};
 
 /// The production inputs that a command reads.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -183,11 +183,6 @@ fn analysis_route(command: &Command) -> Option<CommandRoute> {
             };
             CommandRoute::single(kind, DeadCode, production)
         }
-        // These uploads send files or findings of the dead-code production
-        // scope, so `--production` and `--no-production` apply.
-        Command::Coverage {
-            subcommand: CoverageCli::UploadInventory(_) | CoverageCli::UploadStaticFindings { .. },
-        } => CommandRoute::single(Kind::CoverageUpload, DeadCode, Full),
         Command::Config(args) if args.resolved => config_view_route(args),
         _ => return None,
     };
@@ -221,6 +216,7 @@ fn config_view_route(args: &crate::cli_args::ConfigArgs) -> CommandRoute {
 /// reads that mode from the flags, the variables and the config.
 const fn dead_code_kind(command: &Command) -> Option<CommandKind> {
     let kind = match command {
+        Command::Runtime(cmd) if cmd.inventory_upload() => CommandKind::CoverageUpload,
         Command::List(_) | Command::Workspaces => CommandKind::List,
         Command::Fix(_) => CommandKind::Fix,
         Command::Watch { .. } => CommandKind::Watch,
@@ -236,12 +232,7 @@ const fn dead_code_kind(command: &Command) -> Option<CommandKind> {
 const fn config_only_kind(command: &Command) -> Option<CommandKind> {
     let kind = match command {
         Command::Security(_) => CommandKind::Security,
-        Command::Coverage {
-            subcommand: CoverageCli::Analyze(_),
-        } => CommandKind::CoverageAnalyze,
-        Command::Coverage {
-            subcommand: CoverageCli::UploadSourceMaps(_),
-        } => CommandKind::CoverageUpload,
+        Command::Runtime(cmd) => return cmd.kind(),
         Command::Guard { .. } => CommandKind::Guard,
         Command::RulePack {
             subcommand: RulePackCli::List | RulePackCli::Test { .. },
@@ -257,12 +248,7 @@ const fn config_only_kind(command: &Command) -> Option<CommandKind> {
 
 /// The production flag of `coverage analyze`, which the subcommand owns.
 const fn coverage_analyze_production(command: Option<&Command>) -> bool {
-    matches!(
-        command,
-        Some(Command::Coverage {
-            subcommand: CoverageCli::Analyze(args),
-        }) if args.production
-    )
+    matches!(command, Some(Command::Runtime(cmd)) if cmd.production())
 }
 
 /// The per-analysis production flags of the bare run or of `audit`.

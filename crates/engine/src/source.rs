@@ -1,12 +1,15 @@
 //! Source parsing contracts owned by the engine boundary.
 
+#[cfg(feature = "analysis")]
 use std::sync::atomic::AtomicBool;
 
+#[cfg(feature = "analysis")]
 use fallow_types::discover::DiscoveredFile;
 #[cfg(test)]
 pub use fallow_types::extract::{ExportName, MemberKind, VisibilityTag};
 pub use fallow_types::extract::{ModuleInfo, ParseResult, SourceReadFailure};
 
+#[cfg(feature = "analysis")]
 type CacheStore = fallow_extract::cache::CacheStore;
 
 /// Parse the `fallow-ignore-next-line` and `fallow-ignore-file` comments of
@@ -46,6 +49,7 @@ pub mod similar_code {
 /// Whether the file at `path` with the text `source` is generated code: a
 /// generator writes it again on its next run, so an edit of it does not last.
 #[must_use]
+#[cfg(feature = "analysis")]
 pub(crate) fn is_generated_file(path: &std::path::Path, source: &str) -> bool {
     fallow_extract::is_generated_file(path, source)
 }
@@ -156,6 +160,7 @@ pub mod inventory {
 /// [`fallow_extract::parse_all_files_cancellable`]. `flag_patterns` are the
 /// user flag patterns of the config the cache is keyed on.
 #[must_use]
+#[cfg(feature = "analysis")]
 pub(crate) fn parse_all_files(
     files: &[DiscoveredFile],
     cache: Option<&CacheStore>,

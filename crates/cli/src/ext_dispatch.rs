@@ -3,23 +3,29 @@
 use std::ffi::OsString;
 use std::path::Path;
 use std::process::ExitCode;
-#[cfg(any(not(feature = "mutation"), test))]
+#[cfg(any(not(feature = "mutation"), not(feature = "coverage"), test))]
 use std::time::Duration;
 
 use clap::CommandFactory;
 use fallow_output::OutputFormat;
 use fallow_output::ProgrammaticError;
 use fallow_output::host::HostContext;
-#[cfg(any(not(feature = "mutation"), test))]
+#[cfg(any(not(feature = "mutation"), not(feature = "coverage"), test))]
 use fallow_process::extension::wire::{ControlFrame, Frame};
 use fallow_process::extension::{
     self, Ed25519Verifier, ExtensionEnv, PROTOCOL_VERSION, VerifiedExtension,
 };
 
-#[cfg(any(not(feature = "mutation"), test))]
+#[cfg(any(not(feature = "mutation"), not(feature = "coverage"), test))]
 use fallow_process::extension::{ClientOptions, ExtensionClient};
 
 use crate::{Cli, error, exit_codes};
+use fallow_engine::health::RuntimeCoverageProvider;
+#[cfg(any(not(feature = "mutation"), not(feature = "coverage"), test))]
+use fallow_output::runtime_coverage_wire as wire;
+use fallow_output::runtime_coverage_wire::{
+    CloudInspectRequest, RuntimeCoverageFailure, RuntimeCoverageRequest,
+};
 
 pub struct ExtensionCommand {
     pub name: &'static str,
@@ -30,6 +36,8 @@ pub struct ExtensionCommand {
 
 /// Interactive commands only. Mutation and viz have typed arguments and use Wire v1.
 pub const EXTENSION_COMMANDS: &[ExtensionCommand] = &[
+    coverage("coverage", "Set up or analyze runtime coverage"),
+    coverage("license", "Manage a runtime coverage license"),
     connect(
         "ci",
         "Post and reconcile PR or MR comments, reviews, and check runs",
@@ -51,8 +59,69 @@ const fn connect(name: &'static str, about: &'static str) -> ExtensionCommand {
     }
 }
 
+const COVERAGE_HINT: &str = "Install a signed fallow-coverage beside fallow, or rebuild fallow-cli with --features coverage.";
+const fn coverage(name: &'static str, about: &'static str) -> ExtensionCommand {
+    ExtensionCommand {
+        name,
+        about,
+        extension: "fallow-coverage",
+        install_hint: COVERAGE_HINT,
+    }
+}
+
 #[cfg(feature = "coverage")]
-pub use fallow_connect::{cloud, http, license};
+pub use fallow_coverage_runner::CoverageCommand;
+
+#[cfg(not(feature = "coverage"))]
+#[derive(Clone, Copy, clap::Subcommand)]
+#[expect(
+    clippy::empty_enums,
+    reason = "Clap requires an enum for a flattened command"
+)]
+pub enum CoverageCommand {}
+
+#[cfg(feature = "coverage")]
+pub fn dispatch_coverage(
+    command: CoverageCommand,
+    dispatch: &crate::DispatchContext<'_>,
+) -> ExitCode {
+    command.run(
+        &dispatch.run.host,
+        dispatch.run_inputs,
+        fallow_coverage_runner::HostCallbacks {
+            resolved: Some(crate::runtime_support::on_run_resolved),
+            failure: Some(|reason| {
+                crate::run_facts::observe(|facts| facts.note_failure_reason(reason));
+            }),
+        },
+    )
+}
+#[cfg(not(feature = "coverage"))]
+pub fn dispatch_coverage(command: CoverageCommand, _: &crate::DispatchContext<'_>) -> ExitCode {
+    match command {}
+}
+
+#[cfg(not(feature = "coverage"))]
+impl CoverageCommand {
+    pub const fn force_json(self) -> bool {
+        match self {}
+    }
+    pub const fn payload_json(self) -> Option<bool> {
+        match self {}
+    }
+    pub const fn kind(self) -> Option<fallow_config::CommandKind> {
+        match self {}
+    }
+    pub const fn inventory_upload(self) -> bool {
+        match self {}
+    }
+    pub const fn production(self) -> bool {
+        match self {}
+    }
+    pub const fn capture_path(self) -> Option<&'static Path> {
+        match self {}
+    }
+}
 
 #[cfg(feature = "connect")]
 pub use fallow_connect::{
@@ -104,6 +173,8 @@ pub const LINKED: bool = cfg!(feature = "connect");
 
 pub fn command_name(command: Option<&crate::Command>) -> Option<&str> {
     match command {
+        #[cfg(feature = "coverage")]
+        Some(crate::Command::Runtime(command)) => Some(command.name()),
         Some(crate::Command::Extension(args)) => args.first()?.to_str(),
         #[cfg(feature = "connect")]
         Some(crate::Command::Connect(command)) => Some(match command {
@@ -165,6 +236,10 @@ pub fn long_help() -> String {
     if !EXTENSION_COMMANDS.is_empty() {
         help.push_str("\n\nExtensions:");
         for row in EXTENSION_COMMANDS {
+            // Coverage and license already have a group in the main help.
+            if row.extension == "fallow-coverage" {
+                continue;
+            }
             let _ = write!(help, "\n  {:16}  {}", row.name, row.about);
         }
     }
@@ -207,14 +282,144 @@ fn reserves(extension: &VerifiedExtension, command: &str) -> bool {
         .any(|name| name == command)
 }
 
+pub fn validate_coverage(output: OutputFormat) -> Result<(), ExitCode> {
+    if !cfg!(feature = "coverage")
+        && let Err(err) = find("fallow-coverage", "coverage")
+    {
+        return Err(error::emit_error_with_hint(
+            &err.message,
+            COVERAGE_HINT,
+            exit_codes::INVALID_INPUT,
+            output,
+        ));
+    }
+    Ok(())
+}
+
+pub struct ExtensionCoverageProvider;
+impl RuntimeCoverageProvider for ExtensionCoverageProvider {
+    fn analyze(
+        &self,
+        request: &RuntimeCoverageRequest,
+    ) -> Result<fallow_output::RuntimeCoverageReport, RuntimeCoverageFailure> {
+        #[cfg(feature = "coverage")]
+        let reply = fallow_coverage_runner::analyze_runtime(request);
+        #[cfg(not(feature = "coverage"))]
+        let reply: wire::RuntimeCoverageReply =
+            coverage_exchange(wire::RUNTIME_COVERAGE_CAPABILITY, request).map_err(|err| {
+                RuntimeCoverageFailure {
+                    message: err.message,
+                    exit_code: err.exit_code,
+                }
+            })?;
+        reply.result
+    }
+}
+
+pub fn collect_cloud_section(
+    root: &Path,
+    file: &str,
+    repo: Option<&str>,
+) -> fallow_output::InspectCloudEvidence {
+    let request = CloudInspectRequest {
+        root: root.into(),
+        file: file.into(),
+        repo: repo.map(str::to_owned),
+    };
+    #[cfg(feature = "coverage")]
+    let reply = fallow_coverage_runner::inspect_cloud(&request);
+    #[cfg(not(feature = "coverage"))]
+    let reply: wire::CloudInspectReply =
+        match coverage_exchange(wire::CLOUD_INSPECT_CAPABILITY, &request) {
+            Ok(reply) => reply,
+            Err(err) => {
+                return fallow_output::InspectCloudEvidence::status_only(
+                    fallow_output::InspectCloudStatus::Unavailable,
+                    err.message,
+                    None,
+                );
+            }
+        };
+    reply.evidence
+}
+
 #[cfg(not(feature = "coverage"))]
-pub fn missing_coverage(output: OutputFormat) -> ExitCode {
-    error::emit_error_with_hint(
-        "This build does not support runtime coverage, licenses or Fallow Cloud.",
-        "Rebuild `fallow-cli` with `--features coverage`.",
-        exit_codes::INVALID_INPUT,
-        output,
-    )
+fn coverage_exchange<T: serde::de::DeserializeOwned>(
+    capability: &str,
+    request: &impl serde::Serialize,
+) -> Result<T, ExtensionError> {
+    let extension = find("fallow-coverage", "coverage")?;
+    let bytes = provider_exchange(
+        &extension,
+        capability,
+        &serde_json::to_vec(request).map_err(failure)?,
+        ClientOptions {
+            env: coverage_environment(Some(capability))
+                .absolute_paths(&[
+                    "FALLOW_COV_BIN",
+                    "FALLOW_COV_BINARY_PATH",
+                    "FALLOW_LICENSE_PATH",
+                ])
+                .map_err(failure)?,
+            max_stream_bytes: wire::MAX_STREAM_BYTES,
+            ..ClientOptions::default()
+        },
+    )?;
+    serde_json::from_slice(&bytes).map_err(failure)
+}
+
+fn coverage_environment(capability: Option<&str>) -> ExtensionEnv {
+    use fallow_output::runtime_coverage_wire::{
+        CLOUD_INSPECT_CAPABILITY, RUNTIME_COVERAGE_CAPABILITY,
+    };
+    let mut names = vec![
+        "HOME",
+        "USERPROFILE",
+        "PATH",
+        "TMPDIR",
+        "TEMP",
+        "TMP",
+        #[cfg(windows)]
+        "SYSTEMROOT",
+        #[cfg(windows)]
+        "WINDIR",
+        #[cfg(windows)]
+        "PATHEXT",
+        #[cfg(windows)]
+        "COMSPEC",
+    ];
+    if capability != Some(CLOUD_INSPECT_CAPABILITY) {
+        names.extend([
+            "FALLOW_COV_BIN",
+            "FALLOW_COV_BINARY_PATH",
+            "FALLOW_LICENSE",
+            "FALLOW_LICENSE_PATH",
+            "FALLOW_LICENSE_SKEW_TOLERANCE_SECONDS",
+        ]);
+    }
+    if capability != Some(RUNTIME_COVERAGE_CAPABILITY) {
+        names.extend([
+            "FALLOW_API_KEY",
+            "FALLOW_API_URL",
+            "FALLOW_REPO",
+            "FALLOW_CREDENTIAL_STORE",
+            "XDG_CONFIG_HOME",
+            #[cfg(target_os = "linux")]
+            "DBUS_SESSION_BUS_ADDRESS",
+        ]);
+    }
+    if capability.is_none() {
+        names.extend([
+            "FALLOW_RUNTIME_COVERAGE_SOURCE",
+            "EMAIL",
+            "GITHUB_REPOSITORY",
+            "GITHUB_SHA",
+            "CI_PROJECT_PATH",
+            "CI_COMMIT_SHA",
+            "COMMIT_SHA",
+        ]);
+    }
+    ExtensionEnv::from_host(&names, &[])
 }
 
 fn missing_network(output: OutputFormat) -> ExitCode {
@@ -326,8 +531,13 @@ pub fn run(name: &str, args: Vec<OsString>, host: &HostContext) -> ExitCode {
     let result = find(row.extension, name)
         .map_err(|err| err.with_help(row.install_hint))
         .and_then(|extension| {
+            let environment = if row.extension == "fallow-coverage" {
+                coverage_environment(None)
+            } else {
+                connect_environment()
+            };
             let mut command = extension
-                .interactive_command_with_env(&argv, &connect_environment())
+                .interactive_command_with_env(&argv, &environment)
                 .map_err(failure)?;
             command.env(
                 "FALLOW_HOST_CONTEXT",
@@ -358,6 +568,14 @@ fn exit_status(
 }
 
 pub fn dispatch(argv: Vec<OsString>, dispatch: &crate::DispatchContext<'_>) -> ExitCode {
+    let mut argv = argv;
+    if argv.first().is_some_and(|arg| arg == "coverage") {
+        if dispatch.cli.production {
+            argv.insert(1, "--production".into());
+        } else if dispatch.cli.no_production {
+            argv.insert(1, "--no-production".into());
+        }
+    }
     dispatch_raw(argv, &dispatch.run.host)
 }
 
@@ -390,18 +608,76 @@ pub fn host_context(cli: &Cli, fmt: &crate::FormatConfig) -> HostContext {
 
 /// Send one JSON request to a signed provider for its reserved capability.
 /// Wire validates lengths, sequence numbers and digests before delivering frames.
-#[cfg(any(not(feature = "mutation"), test))]
+#[cfg(any(not(feature = "mutation"), not(feature = "coverage"), test))]
 pub fn provider_exchange(
     extension: &VerifiedExtension,
     capability: &str,
     request: &[u8],
     options: ClientOptions,
 ) -> Result<Vec<u8>, ExtensionError> {
-    if !reserves(extension, capability) {
+    let streamed = matches!(
+        capability,
+        wire::RUNTIME_COVERAGE_CAPABILITY | wire::CLOUD_INSPECT_CAPABILITY
+    );
+    let args = if streamed {
+        if extension.manifest().extension_name != "fallow-coverage"
+            || !reserves(extension, "coverage")
+        {
+            return Err(failure("Expected a signed coverage provider"));
+        }
+        vec![OsString::from("--wire")]
+    } else if reserves(extension, capability) {
+        Vec::new()
+    } else {
         return Err(failure(format!("Extension does not provide {capability}")));
+    };
+    let mut client = ExtensionClient::spawn(extension, &args, options).map_err(failure)?;
+    if streamed {
+        use fallow_process::extension::stream;
+        let result = (|| -> std::io::Result<Vec<u8>> {
+            let deadline = std::time::Instant::now() + Duration::from_mins(30);
+            let remaining = || deadline.saturating_duration_since(std::time::Instant::now());
+            client.send(
+                Frame::Control(ControlFrame::Request {
+                    protocol_version: PROTOCOL_VERSION,
+                    request_id: 1,
+                    payload: serde_json::json!({"capability":capability}),
+                }),
+                remaining(),
+            )?;
+            stream::send(request, |frame| client.send(frame, remaining()))?;
+            match client.receive(remaining())? {
+                Frame::Control(ControlFrame::Response {
+                    request_id: 1,
+                    payload,
+                    ..
+                }) if payload.is_null() => {}
+                Frame::Control(ControlFrame::Error { message, .. }) => {
+                    return Err(std::io::Error::other(message));
+                }
+                _ => return Err(stream::invalid("Expected coverage response")),
+            }
+            stream::receive(|| client.receive(remaining()))?
+                .ok_or_else(|| stream::invalid("Coverage request cancelled"))
+        })();
+        let exit = client.cancel();
+        let response = result.map_err(|err| {
+            if err.kind() == std::io::ErrorKind::TimedOut {
+                failure("Coverage extension exceeded the 30-minute receive timeout")
+            } else {
+                failure(err)
+            }
+        })?;
+        let exit = exit.map_err(failure)?;
+        if exit.forced || !exit.status.success() {
+            return Err(failure("Coverage extension did not exit cleanly"));
+        }
+        if !exit.stderr_tail.is_empty() {
+            eprint!("{}", String::from_utf8_lossy(&exit.stderr_tail));
+        }
+        return Ok(response);
     }
     let payload = serde_json::from_slice(request).map_err(failure)?;
-    let mut client = ExtensionClient::spawn(extension, &[], options).map_err(failure)?;
     let sent = client.send(
         Frame::Control(ControlFrame::Request {
             protocol_version: PROTOCOL_VERSION,
@@ -415,7 +691,7 @@ pub fn provider_exchange(
     response
 }
 
-#[cfg(any(not(feature = "mutation"), test))]
+#[cfg(any(not(feature = "mutation"), not(feature = "coverage"), test))]
 fn receive(client: &mut ExtensionClient) -> Result<Vec<u8>, ExtensionError> {
     let mut stream = None;
     loop {
@@ -454,7 +730,7 @@ fn receive(client: &mut ExtensionClient) -> Result<Vec<u8>, ExtensionError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ed25519_dalek::{Signer as _, SigningKey};
+
     use fallow_process::extension::ExtensionManifest;
     use std::fs;
 
@@ -479,8 +755,11 @@ mod tests {
         let binary = dir.path().join("fallow-mutation.exe");
         let host = dir.path().join("fallow.exe");
         let path = dir.path().join("mutation.fallow-extension.json");
-        let key = SigningKey::from_bytes(&[7; 32]);
-        let verifier = Ed25519Verifier::new(key.verifying_key().to_bytes());
+        // Fixed signature for the canonical manifest of the abc fixture.
+        let verifier = Ed25519Verifier::new([
+            234, 74, 108, 99, 226, 156, 82, 10, 190, 245, 80, 123, 19, 46, 197, 249, 149, 71, 118,
+            174, 190, 190, 123, 146, 66, 30, 234, 105, 20, 70, 210, 44,
+        ]);
         for file in [&host, &binary] {
             fs::write(file, b"abc")?;
             #[cfg(unix)]
@@ -502,7 +781,7 @@ mod tests {
             protocol_version: PROTOCOL_VERSION,
             signature: String::new(),
         };
-        manifest.signature = format!("{:x}", key.sign(&manifest.canonical_payload()?));
+        manifest.signature = "d41bac5aef0ab1904b6850d6c27df9962560b8df6162ac2e46a8c2f30c68df89378056cf03ad0c7c1733c181d6e711ac6893bb12ca40cbc65dcab73f1bffa204".to_owned();
         fs::write(&path, serde_json::to_vec(&manifest)?)?;
         #[cfg(unix)]
         {

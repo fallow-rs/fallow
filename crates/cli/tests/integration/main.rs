@@ -2,9 +2,7 @@
 //!
 //! A separate test binary per file links the whole CLI once per file. One
 //! binary links it once.
-//! Three targets stay separate. `runtime_coverage_tests` and
-//! `audit_brief_runtime_focus_tests` need the `test-sidecar-key` feature, and
-//! the `drift` harness has its own ignored cases. CI runs each one by name.
+//! The drift harness runs separately. The signed sidecar suites live in fallow-coverage-runner.
 
 #![allow(
     clippy::unwrap_used,
@@ -19,8 +17,6 @@ mod common;
 mod http_stub;
 #[cfg(unix)]
 mod linked_cwd_root_tests;
-#[path = "../common/sign.rs"]
-mod sign;
 
 mod absent_component_prop_tests;
 mod advisory_component_gate_tests;

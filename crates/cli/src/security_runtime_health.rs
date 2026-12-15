@@ -23,13 +23,12 @@ pub(super) fn analyze_security_runtime(
     files: Vec<DiscoveredFile>,
     analysis_output: fallow_engine::dead_code::DeadCodeAnalysisArtifacts,
 ) -> Result<Option<RuntimeCoverageReport>, ExitCode> {
-    let runtime_coverage = crate::health::coverage::prepare_options(
-        path,
-        opts.min_invocations_hot,
-        None,
-        None,
-        opts.output,
-    )?;
+    let runtime_coverage = fallow_engine::health::RuntimeCoverageOptions {
+        path: path.to_owned(),
+        min_invocations_hot: opts.min_invocations_hot,
+        min_observation_volume: None,
+        low_traffic_threshold: None,
+    };
     let health_opts = security_runtime_health_options(opts, runtime_coverage);
     let (config, config_ms) = security_runtime_health_config(opts, &health_opts)?;
     let result = crate::health::execute_health_with_shared_parse_and_config(
@@ -164,8 +163,6 @@ mod tests {
             min_invocations_hot: opts.min_invocations_hot,
             min_observation_volume: None,
             low_traffic_threshold: None,
-            license_jwt: String::new(),
-            watermark: None,
         };
         let health_opts = security_runtime_health_options(&opts, runtime_coverage);
 

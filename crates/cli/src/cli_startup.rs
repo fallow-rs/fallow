@@ -103,6 +103,17 @@ pub fn validate_inputs(
     output: fallow_config::OutputFormat,
     json_style: crate::json_style::JsonStyle,
 ) -> Result<(PathBuf, usize), ExitCode> {
+    let needs_coverage = match &cli.command {
+        Some(Command::Health(args)) => args.runtime_coverage.is_some(),
+        Some(Command::Audit(args)) => args.runtime_coverage.is_some(),
+        Some(Command::Security(args)) => {
+            args.subcommand.is_none() && args.runtime_coverage.is_some()
+        }
+        _ => false,
+    };
+    if needs_coverage {
+        crate::ext_dispatch::validate_coverage(output)?;
+    }
     validate_input_flags(cli, output, json_style)?;
     let root = resolve_validated_root(cli, output, json_style)?;
     validate_input_git_refs(cli, output, json_style)?;
@@ -660,7 +671,15 @@ pub fn parse_cli_args() -> Result<(Cli, FormatConfig, Option<String>), ExitCode>
         &root,
         &matches,
         fmt.output,
-        crate::ext_dispatch::command_name(cli.command.as_ref()),
+        match cli.command.as_ref() {
+            Some(Command::Extension(args))
+                if args.first().is_some_and(|arg| arg == "coverage")
+                    && args.get(1).is_some_and(|arg| arg == "analyze") =>
+            {
+                Some("coverage analyze")
+            }
+            other => crate::ext_dispatch::command_name(other),
+        },
     );
     Ok((cli, fmt, rejected_option))
 }

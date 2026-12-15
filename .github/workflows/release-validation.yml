@@ -70,7 +70,7 @@ jobs:
         run: cargo test --workspace --no-fail-fast --lib --bins --tests --examples
 
       - name: Run runtime-coverage integration tests
-        run: cargo test -p fallow-cli --no-fail-fast --features test-sidecar-key --test runtime_coverage_tests --test audit_brief_runtime_focus_tests
+        run: cargo test -p fallow-coverage-runner --no-fail-fast --features test-sidecar-key --test runtime_coverage_tests --test audit_brief_runtime_focus_tests --test wire
 
       - name: Run schema drift gate
         run: cargo test -p fallow-cli --features schema-emit --bin fallow-schema-emit
@@ -218,7 +218,7 @@ jobs:
         run: cargo test --workspace --no-fail-fast --lib --bins --tests --examples
 
       - name: Run runtime-coverage integration tests
-        run: cargo test -p fallow-cli --no-fail-fast --features test-sidecar-key --test runtime_coverage_tests --test audit_brief_runtime_focus_tests
+        run: cargo test -p fallow-coverage-runner --no-fail-fast --features test-sidecar-key --test runtime_coverage_tests --test audit_brief_runtime_focus_tests --test wire
 
       - name: Install NAPI package dependencies
         run: cd crates/napi && npm ci --omit=optional --ignore-scripts

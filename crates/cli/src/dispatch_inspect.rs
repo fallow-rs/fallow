@@ -51,9 +51,10 @@ fn dispatch_inspect_command(
         cloud,
         repo,
     } = flags;
-    #[cfg(not(feature = "coverage"))]
-    if cloud || repo.is_some() {
-        return crate::ext_dispatch::missing_coverage(dispatch.output);
+    if (cloud || repo.is_some())
+        && let Err(code) = crate::ext_dispatch::validate_coverage(dispatch.output)
+    {
+        return code;
     }
     let target = match (file, symbol) {
         (Some(file), None) => inspect::InspectTarget::File { file },
@@ -105,7 +106,7 @@ fn dispatch_inspect_command(
             .as_ref()
             .map(|run| run.settings().cache_dir.value().as_path()),
         symbol_chain,
-        #[cfg(feature = "coverage")]
+
         cloud: cloud.then_some(inspect::InspectCloudOptions { repo }),
         type_aware: dispatch.cli.type_aware_override(),
         type_aware_projects: &dispatch.cli.type_aware_project,

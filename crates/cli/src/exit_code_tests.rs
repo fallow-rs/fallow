@@ -11,10 +11,12 @@ fn cli_reads_contract_exit_codes_from_the_shared_constants() {
     ];
     // The stub copies the exit codes of the external sidecar, not the
     // report contract.
-    let stub_sidecar = "crates/cli/src/bin/stub_sidecar.rs";
+    let stub_sidecar = "crates/coverage-runner/src/bin/stub_sidecar.rs";
     let offenders: Vec<String> = rust_sources_under([
         "crates/cli/src",
         "crates/cli/tests",
+        "crates/coverage-runner/src",
+        "crates/coverage-runner/tests",
         "crates/output/src/host",
     ])
     .into_iter()

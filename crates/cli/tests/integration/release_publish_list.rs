@@ -114,6 +114,10 @@ fn release_publish_list_matches_publishable_workspace_crates() {
     let listed = release_publish_list(&root);
     let publishable = publishable_crates(&root);
     assert!(
+        listed.contains("fallow-coverage-runner"),
+        "publish the coverage extension"
+    );
+    assert!(
         listed.contains("fallow-connect"),
         "publish the interactive Connect extension"
     );

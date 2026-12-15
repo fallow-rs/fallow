@@ -12,18 +12,7 @@ use std::path::{Path, PathBuf};
 
 use super::{Mode, Plan, Report, SetupHooksOptions, display_rel};
 
-/// The shared middle of every refusal message, after the link path.
-pub const OUTSIDE_LINK: &str = "is a symlink that dangles or resolves outside the project root or into a .git or node_modules directory, and fallow does not write, back up or delete through it";
-
-/// The shared remedy of every refusal message.
-pub const OUTSIDE_LINK_REMEDY: &str = "replace it with a regular file or a link inside the project";
-
-/// The error text for a command that refuses to change `path` because of
-/// `link`. Both are display paths.
-pub fn refusal_message(path: &str, link: &str) -> String {
-    format!("Refusing to change {path}: {link} {OUTSIDE_LINK}; {OUTSIDE_LINK_REMEDY}.")
-}
-
+pub use fallow_output::host::{OUTSIDE_LINK, OUTSIDE_LINK_REMEDY, refusal_message};
 /// The error text for a command that refuses to check `path`, a path that
 /// it reads or tests but does not write, because of `link`. Both are
 /// display paths.

@@ -33,6 +33,23 @@ impl ExtensionEnv {
         Self(crate::host_paths::extension_env(exact, prefixes))
     }
 
+    /// Resolve file overrides before the peer changes its working directory.
+    pub fn absolute_paths(mut self, names: &[&str]) -> std::io::Result<Self> {
+        for (key, value) in &mut self.0 {
+            if names
+                .iter()
+                .any(|name| key.eq_ignore_ascii_case(std::ffi::OsStr::new(name)))
+                && let Some(path) = value
+                    .to_str()
+                    .map(str::trim)
+                    .filter(|path| !path.is_empty())
+            {
+                *value = std::path::absolute(path)?.into_os_string();
+            }
+        }
+        Ok(self)
+    }
+
     pub(super) fn into_vars(self) -> Vec<(OsString, OsString)> {
         self.0
     }

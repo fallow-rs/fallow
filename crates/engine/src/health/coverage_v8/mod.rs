@@ -28,7 +28,7 @@
 //! the source map that Node records in the dump; see the `mapped` module.
 
 mod mapped;
-pub mod source_map_cache;
+pub use crate::source_map_cache;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};

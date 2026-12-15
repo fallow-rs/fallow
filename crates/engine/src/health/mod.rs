@@ -6,7 +6,6 @@ use std::sync::Arc;
 use fallow_config::{EmailMode, WorkspaceInfo};
 use fallow_output::{
     DiffIndex, EffortEstimate, FindingSeverity, GroupByMode, RuntimeCoverageReport,
-    RuntimeCoverageWatermark,
 };
 use fallow_types::output_format::OutputFormat;
 use fallow_types::path_util::is_absolute_path_any_platform;
@@ -234,50 +233,16 @@ impl HealthGroupResolver for NoGroupResolver {
     }
 }
 
-/// Runtime coverage analysis seam.
-///
-/// Runtime coverage execution drives the closed-source `fallow-cov` sidecar
-/// (license verification, subprocess spawning), which stays in the CLI. The
-/// engine calls this callback only when [`HealthExecutionOptions::runtime_coverage`]
-/// is set, so the default and programmatic paths never touch it.
-///
-/// The seam prints its own errors (license / sidecar diagnostics), so it returns
-/// the already-printed exit code as a bare `u8`. The engine wraps that code in
-/// [`HealthError::Printed`] so the CLI boundary honors the code without emitting
-/// a second error document.
-pub type RuntimeCoverageAnalyzer<'a> = dyn Fn(&RuntimeCoverageOptions, RuntimeCoverageSeamInput<'_>) -> Result<RuntimeCoverageReport, u8>
-    + 'a;
+pub mod runtime_inventory;
+pub use fallow_output::runtime_coverage_wire::RuntimeCoverageFailure;
 
-/// Inputs the runtime coverage seam needs from the analysis core.
-pub struct RuntimeCoverageSeamInput<'a> {
-    /// Project root the analysis ran against.
-    pub root: &'a Path,
-    /// Parsed modules from the extract phase, for correlating trace symbols.
-    pub modules: &'a [fallow_types::extract::ModuleInfo],
-    /// Retained dead-code artifacts (graph plus results) the sidecar joins
-    /// runtime traces against.
-    pub analysis_output: &'a DeadCodeAnalysisArtifacts,
-    /// Parsed Istanbul test coverage when the run also supplied it.
-    pub istanbul_coverage: Option<&'a scoring::IstanbulCoverage>,
-    /// `FileId` to absolute-path lookup for resolving finding locations.
-    pub file_paths: &'a rustc_hash::FxHashMap<fallow_types::discover::FileId, &'a PathBuf>,
-    /// Compiled ignore globs; matching files are excluded from verdicts.
-    pub ignore_set: &'a globset::GlobSet,
-    /// Diff scope when the run is limited to changed files.
-    pub changed_files: Option<&'a rustc_hash::FxHashSet<PathBuf>>,
-    /// Workspace roots when the run is workspace-scoped.
-    pub ws_roots: Option<&'a crate::workspace_scope::WorkspaceScope>,
-    /// Cap on rendered findings, forwarded from `--top`.
-    pub top: Option<usize>,
-    /// CODEOWNERS override path for ownership attribution on findings.
-    pub codeowners_path: Option<&'a str>,
-    /// Suppress progress notes on stderr.
-    pub quiet: bool,
-    /// Output format the seam should render its own diagnostics in.
-    pub output: OutputFormat,
-    /// Full-project graph for test reachability in production mode. `None`
-    /// outside production mode: then `analysis_output` holds the test files.
-    pub test_reach: Option<&'a TestReachGraph>,
+/// Joins an owned static inventory to a runtime capture.
+pub trait RuntimeCoverageProvider: Sync {
+    /// Return the report or a diagnostic for the host to render once.
+    fn analyze(
+        &self,
+        request: &fallow_output::runtime_coverage_wire::RuntimeCoverageRequest,
+    ) -> Result<RuntimeCoverageReport, RuntimeCoverageFailure>;
 }
 
 /// CLI-supplied callbacks the command-neutral health pipeline needs.
@@ -285,7 +250,7 @@ pub struct RuntimeCoverageSeamInput<'a> {
 /// The pipeline itself stays cli-free; these are the seams the CLI threads in.
 pub struct HealthSeams<'a> {
     /// Runs the runtime coverage sidecar (only when runtime coverage is set).
-    pub runtime_coverage_analyzer: &'a RuntimeCoverageAnalyzer<'a>,
+    pub runtime_coverage_provider: Option<&'a dyn RuntimeCoverageProvider>,
     /// Records module-graph structure facts (graph node count, edge count) into
     /// the CLI's process-global telemetry sinks. Best-effort; the engine never
     /// owns telemetry state.
@@ -793,10 +758,6 @@ pub struct RuntimeCoverageOptions {
     /// classified as `low_traffic` rather than `active`. `None` lets the
     /// sidecar use its spec-default (0.001 = 0.1%).
     pub low_traffic_threshold: Option<f64>,
-    /// Verified license JWT forwarded to the closed-source sidecar.
-    pub license_jwt: String,
-    /// License or trial watermark to stamp on the runtime coverage output.
-    pub watermark: Option<RuntimeCoverageWatermark>,
 }
 
 /// Pre-parsed health input reused from another analysis in the same process.

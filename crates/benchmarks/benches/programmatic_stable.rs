@@ -24,13 +24,13 @@ use fallow_cli::{
     benchmark_audit_review_brief_many_changed_files_json, benchmark_dead_code_json,
     benchmark_fix_dry_run, benchmark_inspect_file_evidence_bundle_json,
     benchmark_list_boundaries_json, benchmark_list_json, benchmark_recommend_json,
-    benchmark_rule_pack_test_json, benchmark_runtime_coverage_analyze_json,
-    benchmark_security_blind_spots_json, benchmark_security_json,
+    benchmark_rule_pack_test_json, benchmark_security_blind_spots_json, benchmark_security_json,
     benchmark_security_survivors_json, benchmark_viz_html, benchmark_watch_filter_initialization,
     create_audit_review_benchmark_corpus, create_inspect_benchmark_corpus,
     create_security_survivors_benchmark_corpus, create_watch_filter_benchmark_global_gitignore,
 };
 use fallow_config::{FallowConfig, OutputFormat};
+use fallow_coverage_runner::benchmark_runtime_coverage_analyze_json;
 use fallow_engine::{
     dead_code::DeadCodeAnalysisArtifacts,
     duplicates::{CloneFingerprintSet, DuplicationReport},

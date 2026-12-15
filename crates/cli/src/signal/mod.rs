@@ -34,8 +34,6 @@ pub use fallow_process::ScopedChild;
 /// implementation is owned by the lower `fallow-process` crate.
 pub mod scoped_child {
     pub use fallow_process::output;
-    #[cfg(feature = "coverage")]
-    pub use fallow_process::status;
 }
 
 /// True once a termination signal has been observed.

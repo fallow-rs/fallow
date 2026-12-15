@@ -21,6 +21,7 @@ const defaultRules = {
   "fallow-core": ["indicatif", "ureq", "rustls", "schemars"],
   "fallow-engine": ["colored", ...schema],
   "fallow-output": ["schemars", "ureq", "rustls"],
+  "fallow-coverage-runner": ["fallow-cli", "fallow-api", "fallow-core", "fallow-lsp", "fallow-mcp"],
   "fallow-connect": ["fallow-cli", "fallow-api", "fallow-core", "fallow-lsp", "fallow-mcp"],
   "fallow-api": schema,
   "fallow-cli": schema,
@@ -28,11 +29,24 @@ const defaultRules = {
   "fallow-node": schema,
 };
 
+const directRules = {
+  "fallow-cli": [
+    "fallow-license",
+    "fallow-v8-coverage",
+    "fallow-cov-protocol",
+    "oxc_coverage_instrument",
+    "srcmap-sourcemap",
+    "ureq",
+    "rustls",
+  ],
+};
+
 const minimalRules = {
-  "fallow-api": ["ureq", "rustls", "ring", "ml-dsa", "fallow-connect"],
+  "fallow-api": ["ureq", "rustls", "ring", "ml-dsa", "fallow-connect", "fallow-coverage-runner"],
   "fallow-engine": ["ureq", "rustls", "colored", ...schema],
   "fallow-cli": [
     "fallow-connect",
+    "fallow-coverage-runner",
     "semver",
     "webpki-roots",
     "rustls-webpki",
@@ -99,6 +113,7 @@ function normalTree(crate, flags) {
 export function checkClosures(tree = normalTree) {
   return [
     ...checkRules(tree, defaultRules, []),
+    ...checkRules(tree, directRules, ["--depth", "1"]),
     ...checkRules(tree, minimalRules, ["--no-default-features"]),
   ];
 }

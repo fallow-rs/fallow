@@ -268,7 +268,7 @@ incomparable scopes. A valid empty diff passes.
   skill for installs without `node_modules/fallow`.
 - `crates/cli/src/doctor/mod.rs`: human and JSON rendering plus exit semantics for
   the read-only readiness report assembled by `crates/cli/src/doctor/checks.rs`.
-- `crates/cli/src/coverage/` and `license/`: runtime coverage and license
+- `crates/coverage-runner/src/coverage/` and `crates/connect/src/license/`: runtime coverage and license
   command orchestration.
 - `crates/cli/src/viz/command.rs` sends the graph to `crates/viz/` for HTML,
   DOT or Mermaid rendering and writes the result.
