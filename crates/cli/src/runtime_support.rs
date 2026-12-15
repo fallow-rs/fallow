@@ -101,6 +101,7 @@ pub fn warn_unknown_security_categories(security: &fallow_config::SecurityConfig
 pub enum AnalysisKind {
     #[value(alias = "check")]
     DeadCode,
+    #[value(alias = "duplication")]
     Dupes,
     Health,
     /// The architecture findings of the dead-code analysis: import cycles,

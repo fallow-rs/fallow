@@ -640,6 +640,7 @@ const HELP_HEADINGS: &[&str] = &[
     "Scope",
     "Detection",
     "Issue types",
+    "Rule selection",
     "Sections",
     "Tracing",
     "Coverage",

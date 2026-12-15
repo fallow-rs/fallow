@@ -339,7 +339,11 @@ pub fn type_aware_status_output(
 
 /// Destructure the `Command::Check` arm and forward to `dispatch_check`.
 fn dispatch_check_command(command: Command, dispatch: &DispatchContext<'_>) -> ExitCode {
-    let filters = check_issue_filters(&command);
+    let filters = match crate::rule_selection::check_filters(&command, check_issue_filters) {
+        Ok(Some(filters)) => filters,
+        Ok(None) => check_issue_filters(&command),
+        Err(message) => return emit_input_error(&message, dispatch.output),
+    };
     let Command::Check {
         include_dupes,
         trace,

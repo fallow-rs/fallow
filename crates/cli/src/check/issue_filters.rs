@@ -19,6 +19,7 @@ macro_rules! define_issue_filters {
             $(pub $field: bool,)*
             $(pub $local_field: bool,)*
             pub architecture_selection: ArchitectureSelection,
+            pub rule_selection: crate::rule_selection::RuleSelection,
         }
 
         impl IssueFilters {
@@ -46,6 +47,10 @@ fallow_types::dead_code_filter_fields!(define_issue_filters);
 impl IssueFilters {
     pub const fn any_active(&self) -> bool {
         !self.to_filter_set().is_empty()
+            || !matches!(
+                self.rule_selection,
+                crate::rule_selection::RuleSelection::Flags
+            )
     }
 
     /// Whether the report keeps dependency findings: no filter is active, or
@@ -61,6 +66,12 @@ impl IssueFilters {
 
     /// Enable off-by-default issue types when explicitly requested as filters.
     pub fn activate_explicit_opt_ins(&self, rules: &mut RulesConfig) {
+        if matches!(
+            self.rule_selection,
+            crate::rule_selection::RuleSelection::Skip(_)
+        ) {
+            return;
+        }
         if self.absent_component_props && rules.absent_component_props == Severity::Off {
             rules.absent_component_props = Severity::Warn;
         }
@@ -101,6 +112,11 @@ impl IssueFilters {
         self.apply_catalog_filters(results);
         if !self.constant_parameters {
             results.constant_parameters.clear();
+        }
+        if let crate::rule_selection::RuleSelection::Only(list)
+        | crate::rule_selection::RuleSelection::Skip(list) = &self.rule_selection
+        {
+            crate::rule_selection::clear_codes_not_kept(&list.kept, results);
         }
     }
 

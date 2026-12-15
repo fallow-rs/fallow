@@ -1854,7 +1854,7 @@ struct BaselineIo<'a> {
     /// The issue-type filters of this run, to compare with a loaded file.
     filters: &'a IssueFilters,
     /// The selector flags of this run, for the regenerate hint.
-    selectors: &'a [&'static str],
+    selectors: &'a [String],
     /// The production mode of this run and its input, for the regenerate
     /// hint.
     production: &'a fallow_types::sourced::Sourced<bool>,

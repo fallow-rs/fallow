@@ -13,12 +13,30 @@ pub(super) fn dispatch_architecture_command(
         cycles,
         boundaries,
         policy,
+        rules,
         file,
         finding_id,
         path,
     } = command
     else {
         unreachable!("architecture dispatcher only handles architecture commands");
+    };
+    let passed_flags: Vec<&str> = [
+        ("--cycles", cycles),
+        ("--boundaries", boundaries),
+        ("--policy", policy),
+    ]
+    .into_iter()
+    .filter_map(|(flag, passed)| passed.then_some(flag))
+    .collect();
+    let rule_filters = match crate::rule_selection::rule_filters(
+        crate::rule_selection::RuleCommand::Architecture,
+        rules.only_rules.as_deref(),
+        rules.skip_rules.as_deref(),
+        &passed_flags,
+    ) {
+        Ok(filters) => filters,
+        Err(message) => return emit_input_error(&message, dispatch.output),
     };
 
     if shared_state && (!finding_id.is_empty() || dispatch.cli.group_by.is_some()) {
@@ -62,7 +80,13 @@ pub(super) fn dispatch_architecture_command(
     dispatch_check(
         dispatch,
         &CheckDispatchArgs {
-            filters: architecture_inventory_filters(cycles, boundaries, policy, shared_state),
+            filters: match rule_filters {
+                Some(filters) => IssueFilters {
+                    shared_state,
+                    ..filters
+                },
+                None => architecture_inventory_filters(cycles, boundaries, policy, shared_state),
+            },
             trace_opts: TraceOptions {
                 trace_export: None,
                 trace_file: None,
