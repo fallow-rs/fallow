@@ -518,6 +518,23 @@ paths = ["crates/cli/src", "crates/coverage-runner/src", "crates/lsp/src", "crat
 deny = [
     "fallow_engine::session::", "fallow_engine::dead_code::analyze", "fallow_engine::project_analysis::",
     "fallow_api::runtime", "execute_health_inner",
+    # cargo-fallow matches complete identifiers. List each session method.
+    ".analyze_dead_code",
+    ".analyze_dead_code_keeping_graph",
+    ".analyze_dead_code_retaining_files",
+    ".analyze_dead_code_sharing_parse",
+    ".analyze_dead_code_sharing_parse_capturing_delta",
+    ".analyze_dead_code_with_artifacts",
+    ".analyze_dead_code_with_complexity",
+    ".analyze_dead_code_with_parsed_modules",
+    ".analyze_dead_code_with_session_artifacts",
+    ".analyze_dead_code_with_shared_artifacts",
+    ".analyze_dead_code_with_shared_artifacts_capturing_delta",
+    ".find_duplicates",
+    ".find_duplicates_touching_files_with_defaults",
+    ".find_duplicates_with_defaults",
+    ".analyze_project_with", ".analyze_project_with_artifacts",
+    ".parsed_parts(", ".parsed_parts_uncached(", ".prewarm_parsed_modules(",
 ]
 scope = "production"
 message = "{path} runs an analysis stage directly. Call a run function of fallow_engine::programmatic"

@@ -466,8 +466,7 @@ impl EditorAnalysisSession {
         &self,
         retain_complexity_artifacts: bool,
     ) -> fallow_engine::EngineResult<()> {
-        self.inner
-            .prewarm_parsed_modules(retain_complexity_artifacts)
+        fallow_engine::programmatic::prewarm_session(&self.inner, retain_complexity_artifacts)
     }
 
     /// The parse work of this session since it was created.

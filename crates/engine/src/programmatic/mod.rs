@@ -84,6 +84,18 @@ pub mod similar_code;
 
 pub use fallow_output::ProgrammaticError;
 
+/// Parse the project into the session cache before the first analysis.
+///
+/// # Errors
+///
+/// Returns a cancellation error if the session stops during the parse.
+pub fn prewarm_session(
+    session: &AnalysisSession,
+    need_complexity: bool,
+) -> crate::EngineResult<()> {
+    session.prewarm_parsed_modules(need_complexity)
+}
+
 /// Shared options for all one-shot analyses.
 #[derive(Debug, Clone, Default, Serialize, serde::Deserialize)]
 #[serde(default, deny_unknown_fields)]
