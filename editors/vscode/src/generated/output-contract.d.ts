@@ -15552,6 +15552,7 @@ semantic?: (SemanticSymbolTracePayload | null)
  * Output discriminator. The root envelope always has the value `trace`. An envelope nested in another envelope has no `kind`.
  */
 kind?: "trace"
+gate_outcomes?: GateOutcomes
 schema_version: 1
 protocol_version: 1
 type_aware: {
@@ -15729,6 +15730,7 @@ semantic?: (SemanticSymbolTracePayload | null)
  * Output discriminator. The root envelope always has the value `trace`. An envelope nested in another envelope has no `kind`.
  */
 kind?: "trace"
+gate_outcomes?: GateOutcomes
 schema_version: 1
 protocol_version: 1
 type_aware: {
@@ -18708,6 +18710,7 @@ actions?: string[]
  * Output discriminator. The root envelope always has the value `impact`. An envelope nested in another envelope has no `kind`.
  */
 kind?: "impact"
+gate_outcomes?: GateOutcomes
 schema_version: 1
 protocol_version: 1
 type_aware: {

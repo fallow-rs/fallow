@@ -32,12 +32,12 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use fallow_config::{OutputFormat, RulesConfig, Severity};
+use fallow_output::SymbolReport;
 use fallow_output::duplication_output::DuplicationGrouping;
 #[cfg(test)]
 use fallow_output::normalize_uri;
 use fallow_types::duplication::DuplicationReport;
 use fallow_types::results::AnalysisResults;
-use fallow_types::semantic::SemanticSymbolImpact;
 use fallow_types::trace::{
     CloneTrace, DependencyTrace, ExportTrace, FileTrace, ImpactClosureTrace, PipelineTimings,
 };
@@ -1365,18 +1365,39 @@ pub(crate) fn print_export_trace(
     }
 }
 
-/// Print a syntactic export trace with its authoritative checker-backed
-/// semantic section and optional field definitions.
-pub(crate) fn print_semantic_export_trace(
-    trace: &ExportTrace,
-    format: OutputFormat,
+/// Use the same completeness verdict for the process and the JSON report.
+pub(crate) fn print_symbol_report(
+    report: SymbolReport<'_>,
+    config: &fallow_config::ResolvedConfig,
     explain: bool,
     json_style: crate::json_style::JsonStyle,
-) {
-    match format {
-        OutputFormat::Json => json::print_semantic_trace_json(trace, explain, json_style),
-        _ => human::print_export_trace_human(trace),
+) -> ExitCode {
+    let gates = report.gate_outcomes(config.type_aware.require, crate::gates::report_only());
+    if matches!(config.output, OutputFormat::Json) {
+        let run_id = crate::output_runtime::telemetry_analysis_run_id();
+        let value = match report.to_json(gates.as_ref(), explain, run_id.as_deref()) {
+            Ok(value) => value,
+            Err(error) => {
+                return crate::error::emit_input_error(
+                    &format!("failed to build symbol report: {error}"),
+                    config.output,
+                );
+            }
+        };
+        let exit = emit_report_json(&value, "symbol", json_style);
+        if exit != ExitCode::SUCCESS {
+            return exit;
+        }
+    } else {
+        match report {
+            SymbolReport::Export(trace) => human::print_export_trace_human(trace),
+            SymbolReport::Member(trace) => human::print_class_member_trace_human(trace),
+            SymbolReport::Impact(impact) => human::print_symbol_impact_human(impact),
+        }
     }
+    ExitCode::from(fallow_engine::programmatic::gates::exit_code(
+        gates.as_ref(),
+    ))
 }
 
 /// Print class-member trace results (the `--trace FILE:MEMBER` fallback).
@@ -1387,20 +1408,6 @@ pub(crate) fn print_class_member_trace(
 ) {
     match format {
         OutputFormat::Json => json::print_trace_json(trace, json_style),
-        _ => human::print_class_member_trace_human(trace),
-    }
-}
-
-/// Print a class-member trace with authoritative checker-backed evidence and
-/// optional field definitions.
-pub(crate) fn print_semantic_class_member_trace(
-    trace: &fallow_engine::trace::ClassMemberTrace,
-    format: OutputFormat,
-    explain: bool,
-    json_style: crate::json_style::JsonStyle,
-) {
-    match format {
-        OutputFormat::Json => json::print_semantic_trace_json(trace, explain, json_style),
         _ => human::print_class_member_trace_human(trace),
     }
 }
@@ -1473,19 +1480,6 @@ pub(crate) fn print_impact_closure_trace(
                 );
             }
         }
-    }
-}
-
-/// Print exact-symbol impact and targeted-test recommendations.
-pub(crate) fn print_symbol_impact(
-    impact: &SemanticSymbolImpact,
-    format: OutputFormat,
-    explain: bool,
-    json_style: crate::json_style::JsonStyle,
-) {
-    match format {
-        OutputFormat::Json => json::print_semantic_impact_json(impact, explain, json_style),
-        _ => human::print_symbol_impact_human(impact),
     }
 }
 

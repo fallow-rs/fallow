@@ -13,6 +13,7 @@ use crate::programmatic::{
     DuplicationOptions, SessionDeadCode, resolve_programmatic_analysis_context,
     run::{self, ProgrammaticEntry, ResolvedRun},
 };
+use fallow_output::{SymbolReport, runtime_output::TraceExportTargetOutput};
 use fallow_types::sourced::{Given, Origin};
 use fallow_types::trace_chain::{DEFAULT_TRACE_DEPTH, SymbolChainQuery, TraceDirections};
 
@@ -86,7 +87,24 @@ pub fn run_focused_trace(
         let graph = artifacts.graph.as_ref().ok_or_else(|| missing_file(file))?;
         let config = session.config();
         let root = session.root();
-        let mut value = match query {
+        // The session config carries the project default. The run also knows
+        // about an explicit completeness requirement from the caller.
+        let require = match query {
+            FocusedTrace::Closure => fallow_config::TypeAwareRequire::BestEffort,
+            FocusedTrace::Export(_) if !config.type_aware.enabled => {
+                fallow_config::TypeAwareRequire::BestEffort
+            }
+            _ => *run
+                .type_aware()
+                .map_err(|error| run::programmatic_error(&error))?
+                .require
+                .value(),
+        };
+        let render = |report: SymbolReport<'_>| {
+            let gates = report.gate_outcomes(require, analysis.gates.report_only);
+            report.to_json(gates.as_ref(), analysis.explain, None)
+        };
+        match query {
             FocusedTrace::Closure => fallow_output::serialize_trace_json_output(
                 crate::trace::trace_impact_closure(graph, root, file)
                     .ok_or_else(|| missing_file(file))?,
@@ -101,7 +119,10 @@ pub fn run_focused_trace(
                     host,
                 }
                 .collect(&artifacts.trace_provenance)?;
-                fallow_output::serialize_trace_json_output(output, None)
+                render(match &output {
+                    TraceExportTargetOutput::Export(trace) => SymbolReport::Export(trace),
+                    TraceExportTargetOutput::Member(trace) => SymbolReport::Member(trace),
+                })
             }
             FocusedTrace::SymbolImpact(name) => {
                 let symbol = if let Some(symbol) =
@@ -119,22 +140,10 @@ pub fn run_focused_trace(
                         2,
                     ));
                 };
-                fallow_output::serialize_named_json_output(&host.impact(config, symbol)?, "impact")
+                render(SymbolReport::Impact(&host.impact(config, symbol)?))
             }
         }
-        .map_err(|error| ProgrammaticError::new(error.to_string(), 2))?;
-        if value.get("semantic").is_some() || matches!(query, FocusedTrace::SymbolImpact(_)) {
-            fallow_output::attach_semantic_explain_meta(&mut value, analysis.explain);
-            if config.type_aware.require == fallow_config::TypeAwareRequire::Complete
-                && value
-                    .pointer("/semantic/status")
-                    .or_else(|| value.get("status"))
-                    .is_some_and(|s| s != "complete")
-            {
-                value["exit_code"] = 1.into();
-            }
-        }
-        Ok(value)
+        .map_err(|error| ProgrammaticError::new(error.to_string(), 2))
     })
 }
 
@@ -223,8 +232,7 @@ impl ExportTrace<'_> {
     fn collect(
         &self,
         provenance: &crate::trace::TraceProvenance,
-    ) -> ProgrammaticResult<fallow_output::runtime_output::TraceExportTargetOutput> {
-        use fallow_output::runtime_output::TraceExportTargetOutput;
+    ) -> ProgrammaticResult<TraceExportTargetOutput> {
         let root = &self.config.root;
         if let Some(mut trace) = crate::trace::trace_export(self.graph, root, self.file, self.name)
         {

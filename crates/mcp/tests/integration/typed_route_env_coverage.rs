@@ -309,6 +309,11 @@ fn trace_symbol_typed_route_does_not_credit_an_unreachable_consumer() {
     let mut server = McpServer::start_type_aware();
     let trace = server.trace_symbol(project.path(), "src/lonely.ts", "helper");
 
+    assert_eq!(trace["exit_code"], 1);
+    assert_eq!(trace["type_aware"]["enabled"], true);
+    let gate = &trace["gate_outcomes"]["type-aware-require"];
+    assert_eq!(gate["status"], "fail");
+    assert_eq!(gate["enforced"], true);
     assert_eq!(trace["is_used"], false);
     assert_eq!(
         trace["semantic"]["assertion"],
@@ -647,6 +652,7 @@ impl McpServer {
                            "root": root.display().to_string(),
                            "file": file,
                            "export_name": export_name,
+                           "type_aware_require": "complete",
                            "no_cache": true
                        }
                    }

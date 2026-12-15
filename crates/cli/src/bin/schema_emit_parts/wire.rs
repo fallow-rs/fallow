@@ -256,6 +256,9 @@ pub fn project(defs: &mut Definitions) -> Result<(), String> {
         reference("SemanticSymbolTracePayload");
     defs["TypeAwareMeta"]["properties"]["symbol_impacts"]["items"] =
         reference("SemanticSymbolImpactPayload");
+    for name in ["ExportTrace", "ClassMemberTrace", "SemanticSymbolImpact"] {
+        defs[name]["properties"]["gate_outcomes"] = reference("GateOutcomes");
+    }
     headers(defs);
     Ok(())
 }

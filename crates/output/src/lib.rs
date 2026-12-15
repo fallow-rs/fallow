@@ -625,7 +625,9 @@ pub use suppressions::{
 pub use threshold_override_output::{
     push_inline_threshold_compact, write_threshold_override_markdown,
 };
-pub use trace_envelopes::{serialize_trace_error_json_output, serialize_trace_json_output};
+pub use trace_envelopes::{
+    SymbolReport, serialize_trace_error_json_output, serialize_trace_json_output,
+};
 pub use type_aware_envelopes::{
     TYPE_AWARE_STATUS_SCHEMA_VERSION, TypeAwareStatusOutput,
     serialize_type_aware_status_json_output,
