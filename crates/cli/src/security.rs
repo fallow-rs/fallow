@@ -875,6 +875,7 @@ fn build_security_command_output(opts: &SecurityOptions<'_>) -> Result<SecurityR
             changed_workspaces: opts.changed_workspaces.map(str::to_owned),
             ..AnalysisOptions::default()
         },
+        max_file_size_mb: None,
         flags: {
             use engine::SecurityFlags as Flags;
             fallow_types::flag_set!(Flags {

@@ -108,6 +108,8 @@ pub struct SecurityRuntime<'a> {
 pub struct SecurityOptions<'a> {
     /// Project, configuration and change scope.
     pub analysis: AnalysisOptions,
+    /// Optional file size limit in MB when resolving a new run.
+    pub max_file_size_mb: Option<u32>,
     /// Selection and enforcement policy.
     pub flags: SecurityFlags,
     /// Include findings with an anchor or trace hop in these files.
@@ -305,6 +307,12 @@ impl SecurityRequest for &SecurityOptions<'_> {
                 run::RouteSettings::default(),
             );
             inputs.command = fallow_config::CommandKind::Security;
+            inputs.max_file_size_mb =
+                self.max_file_size_mb
+                    .map(|value| fallow_types::sourced::Given {
+                        value,
+                        origin: fallow_types::sourced::Origin::ApiOption("max_file_size"),
+                    });
             let resolved = crate::resolved_run::resolve_run(&inputs)
                 .map_err(|error| run::programmatic_error(&error))?;
             PreparedSecurity {
