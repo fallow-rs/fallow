@@ -25,9 +25,9 @@ use commit::{commit_fix_plan, strip_target_sidechannel};
 
 /// How the host authorizes the run.
 pub enum FixMode<'a> {
-    /// Return proposed edits without writing.
+    /// Return proposed edits without building an approval document.
     Preview,
-    /// Return a bound plan with the host's preview messages for confirmation.
+    /// Bind the edits for a saved preview or interactive confirmation.
     PreviewForApproval,
     /// Compare a saved approval with the current plan before writing.
     Apply(&'a FixApproval),
@@ -233,7 +233,6 @@ pub fn run(opts: &FixRequest<'_>) -> Result<FixOutput, ProgrammaticError> {
     let mut project = run_analyze(opts, run, config, config.quiet())?;
     approval::narrow_to_report(opts, config, &project.workspaces, &mut project.results)?;
     let has_findings = project.results.total_findings() != 0;
-    let bound = !matches!(opts.mode, FixMode::Preview) || matches!(opts.output, OutputFormat::Json);
     let (reader, mut edits) = plan_edits(opts, &project)?;
     let mut failed = edits.had_error;
     let catalog = std::mem::take(&mut edits.catalog);
@@ -252,7 +251,9 @@ pub fn run(opts: &FixRequest<'_>) -> Result<FixOutput, ProgrammaticError> {
     let blocking = blocking_diagnostics(config, &project.diagnostics, &fixes);
     name_blocking_diagnostics_in_help(&mut fixes, &blocking);
 
-    let preview = if bound {
+    let preview = if matches!(opts.mode, FixMode::Preview) {
+        None
+    } else {
         let current =
             approval::build(opts, run, config, ids.clone(), &plan).map_err(approval::error)?;
         if let FixMode::Apply(approved) = opts.mode {
@@ -269,8 +270,6 @@ pub fn run(opts: &FixRequest<'_>) -> Result<FixOutput, ProgrammaticError> {
         } else {
             Some(current)
         }
-    } else {
-        None
     };
 
     let outcome = commit_fix_plan(opts, plan, &mut fixes);

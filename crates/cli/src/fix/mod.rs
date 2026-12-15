@@ -131,11 +131,18 @@ fn execute(opts: &FixOptions<'_>, fix_count: &mut usize) -> Result<ExitCode, Exi
         .map_err(|_| ProgrammaticError::new("Cannot resolve the edited config.", 2))?;
         Ok((refreshed, config))
     };
+    let mode = match (approved.as_ref(), opts.output) {
+        (Some(approval), _) => FixMode::Apply(approval),
+        (None, OutputFormat::Json) if opts.flags.contains(FixFlags::EMIT_OUTPUT) => {
+            FixMode::PreviewForApproval
+        }
+        (None, _) => FixMode::Preview,
+    };
     let request = FixRequest {
         run,
         config: &config,
         config_path: opts.config_path.as_ref(),
-        mode: approved.as_ref().map_or(FixMode::Preview, FixMode::Apply),
+        mode,
         output: opts.output,
         scope: &opts.scope,
         workspace,
