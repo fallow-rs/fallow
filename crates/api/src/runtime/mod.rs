@@ -63,8 +63,10 @@ use crate::analysis_context::{
     ProgrammaticAnalysisContext, resolve_programmatic_analysis_context, workspace_roots_for_session,
 };
 use crate::next_steps::{audit_changed_applicable, setup_pointer_applicable, suggestions_enabled};
-use crate::run::{ProgrammaticEntry, ResolvedRun, resolve_programmatic_run};
 use crate::{ComplexityOptions, derive_complexity_options};
+use fallow_engine::programmatic::run::{
+    self, ProgrammaticEntry, ResolvedRun, resolve_programmatic_run,
+};
 use fallow_output::ProgrammaticError;
 
 type ProgrammaticResult<T> = Result<T, ProgrammaticError>;
@@ -83,8 +85,11 @@ type ProgrammaticResult<T> = Result<T, ProgrammaticError>;
 pub fn load_health_config(
     options: &fallow_engine::programmatic::AnalysisOptions,
 ) -> ProgrammaticResult<Option<HealthConfig>> {
-    let root = crate::analysis_context::resolve_analysis_root(options.root.as_deref())?;
-    crate::analysis_context::validate_analysis_config_path(options.config_path.as_deref())?;
+    let root =
+        fallow_engine::programmatic::context::resolve_analysis_root(options.root.as_deref())?;
+    fallow_engine::programmatic::context::validate_analysis_config_path(
+        options.config_path.as_deref(),
+    )?;
     let loaded = load_config_file(
         &root,
         options.config_path.as_deref(),
@@ -299,7 +304,7 @@ fn run_programmatic_health_on_engine(
     standalone: bool,
 ) -> ProgrammaticResult<ProgrammaticHealthRun> {
     let health_options = derive_programmatic_health_execution_options(resolved, options);
-    let health = crate::run::runnable(run, PlannedAnalysis::Health)?;
+    let health = run::runnable(run, PlannedAnalysis::Health)?;
     let loaded = fallow_engine::health::UngroupedHealthSession::load(&health_options, &health)
         .map_err(|error| programmatic_health_error("health", error))?;
     let workspace_roots = workspace_roots_for_session(resolved, loaded.workspaces())?;
@@ -549,8 +554,10 @@ fn reject_health_config_type_aware(options: &ComplexityOptions) -> ProgrammaticR
     if !health_reads_config_type_aware(options) {
         return Ok(());
     }
-    let root = crate::analysis_context::resolve_analysis_root(options.analysis.root.as_deref())?;
-    crate::analysis_context::validate_analysis_config_path(
+    let root = fallow_engine::programmatic::context::resolve_analysis_root(
+        options.analysis.root.as_deref(),
+    )?;
+    fallow_engine::programmatic::context::validate_analysis_config_path(
         options.analysis.config_path.as_deref(),
     )?;
     type_aware_config::reject_config_type_aware_at(

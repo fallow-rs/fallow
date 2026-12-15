@@ -1,7 +1,9 @@
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use fallow_api::audit_run::{AuditBaseError, AuditBaseOrigin, audit_base_override};
+use fallow_engine::programmatic::audit_base::{
+    AuditBaseError, AuditBaseOrigin, audit_base_override,
+};
 
 use rustc_hash::FxHashSet;
 
@@ -11,14 +13,15 @@ use crate::error::emit_input_error;
 use super::AuditOptions;
 
 /// Resolve the base ref and an optional human-readable provenance for the scope
-/// line through `fallow_api::audit_run::resolve_audit_base`, the one resolver
+/// line through `fallow_engine::programmatic::audit_base::resolve_audit_base`, the one resolver
 /// that the typed audit also uses. Precedence: explicit `--changed-since` /
 /// `--base` flag, then the `FALLOW_AUDIT_BASE` env override, then
 /// auto-detection.
 pub fn resolve_base_ref(
     opts: &AuditOptions<'_>,
 ) -> Result<fallow_engine::repo_refs::ResolvedAuditBase, ExitCode> {
-    match fallow_api::audit_run::resolve_audit_base(opts.root, opts.changed_since) {
+    match fallow_engine::programmatic::audit_base::resolve_audit_base(opts.root, opts.changed_since)
+    {
         Ok(resolved) => Ok(resolved),
         Err(error) => Err(emit_input_error(
             &base_ref_error_message(&error),
@@ -127,8 +130,11 @@ mod tests {
         let sha1_null = "0".repeat(40);
         let sha256_null = "0".repeat(64);
         for null_oid in [&sha1_null, &sha256_null] {
-            let err = fallow_api::audit_run::resolve_audit_base(Path::new("."), Some(null_oid))
-                .expect_err("explicit null OID must fail before git diff");
+            let err = fallow_engine::programmatic::audit_base::resolve_audit_base(
+                Path::new("."),
+                Some(null_oid),
+            )
+            .expect_err("explicit null OID must fail before git diff");
             let message = base_ref_error_message(&err);
             assert!(message.contains("--base"), "{message}");
             assert!(message.contains(null_oid), "{message}");

@@ -413,7 +413,7 @@ fn normalize_files(raw: &[String]) -> Vec<String> {
 /// `FALLOW_AUDIT_BASE`, then the merge-base with the upstream or the remote
 /// default branch.
 fn changed_source_files(root: &Path, base: Option<&str>) -> Result<Vec<String>, CloudError> {
-    let resolved = fallow_api::audit_run::resolve_audit_base(root, base).map_err(|_| {
+    let resolved = fallow_engine::programmatic::audit_base::resolve_audit_base(root, base).map_err(|_| {
         CloudError::Validation(
             "could not find a base ref for the changed files. Pass --base <ref>, --file or --function."
                 .to_owned(),

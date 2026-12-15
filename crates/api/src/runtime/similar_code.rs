@@ -16,10 +16,11 @@ use fallow_engine::source::similar_code::{
 use fallow_engine::test_paths::is_test_code_path_str;
 use fallow_engine::{
     codeowners::CodeOwners,
+    programmatic::{AnalysisOptions, run},
     project_analysis::ProjectAnalysisArtifactOptions,
+    session::AnalysisSession,
     trace::{trace_file, trace_impact_closure_without_search},
 };
-use fallow_engine::{programmatic::AnalysisOptions, session::AnalysisSession};
 use fallow_output::{
     ProgrammaticError, SimilarCodeAction, SimilarCodeActionType, SimilarCodeCacheStatus,
     SimilarCodeCacheSummary, SimilarCodeCandidate, SimilarCodeCandidateSnapshot,
@@ -1483,9 +1484,8 @@ fn finite_f64_to_u64(value: f64) -> u64 {
 }
 
 fn load_session(analysis: &AnalysisOptions) -> ProgrammaticResult<AnalysisSession> {
-    let entry = crate::run::ProgrammaticEntry::SimilarCode;
-    let run = crate::run::resolve_programmatic_run(analysis, &entry)?;
-    Ok(crate::run::runnable(&run, fallow_config::PlannedAnalysis::DeadCode)?.open_session())
+    let run = run::resolve_programmatic_run(analysis, &run::ProgrammaticEntry::SimilarCode)?;
+    Ok(run::runnable(&run, fallow_config::PlannedAnalysis::DeadCode)?.open_session())
 }
 
 fn build_ignore_set(patterns: &[String]) -> ProgrammaticResult<GlobSet> {

@@ -13,7 +13,7 @@
 //!
 //! 1. **Anti-hallucination** (anchoring): every agent judgment MUST cite a
 //!    `signal_id` fallow emitted.
-//!    [`DecisionSurface::accept_signal_id`](crate::audit_decision_surface::DecisionSurface::accept_signal_id)
+//!    [`DecisionSurface::accept_signal_id`](fallow_output::DecisionSurface::accept_signal_id)
 //!    is the allowlist; a judgment whose id was never emitted is REJECTED. The
 //!    agent proposes; the graph disposes.
 //! 2. **Staleness refusal** (snapshot pin): the digest (the `WalkthroughGuide`)
@@ -41,7 +41,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use xxhash_rust::xxh3::xxh3_64;
 
 use crate::audit_brief::{ReviewBriefOutput, ReviewBriefSchemaVersion, build_brief_output};
-use crate::audit_decision_surface::DecisionSurface;
+use fallow_output::DecisionSurface;
 
 /// The standing reason a judgment is rejected for citing a `signal_id` fallow
 /// never emitted (the anti-hallucination gate).
@@ -74,7 +74,7 @@ fn normalize_added_text(lines: &[String]) -> String {
 /// path + the normalized added text + an occurrence ordinal (to disambiguate
 /// byte-identical hunks in one file). Line numbers are deliberately excluded so
 /// the id survives edits above the hunk and whitespace-only changes. Mirrors
-/// [`crate::audit_decision_surface::derive_signal_id`] with a `chg:` namespace.
+/// [`fallow_api::decision_surface::derive_signal_id`] with a `chg:` namespace.
 #[must_use]
 pub fn derive_change_anchor_id(path: &str, normalized_added_text: &str, ordinal: u32) -> String {
     let mut bytes =
@@ -532,12 +532,11 @@ pub fn build_guide_from_result(result: &crate::audit::AuditResult) -> Walkthroug
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::audit::routing::RoutingUnit;
     use crate::audit_brief::ReviewDeltas;
-    use crate::audit_decision_surface::{
-        BoundaryAnchor, DecisionCategory, DecisionInputs, derive_signal_id,
-        extract_decision_surface,
+    use fallow_api::decision_surface::{
+        BoundaryAnchor, DecisionInputs, derive_signal_id, extract_decision_surface,
     };
+    use fallow_output::{DecisionCategory, RoutingUnit};
 
     fn no_source(_: &str) -> Option<String> {
         None

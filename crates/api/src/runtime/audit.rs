@@ -21,9 +21,11 @@ use crate::audit_run::{
     AuditAnalyses, AuditAnalysesView, AuditBackend, AuditRun, AuditRunInput, DeadCodeView,
     DuplicationView, HealthView,
 };
-use crate::run::{AnalysisSlot, ProgrammaticEntry, ResolvedRun, RouteSettings, resolve_route_run};
 use crate::{AuditOptions, ComplexityOptions, DeadCodeOptions, DuplicationOptions};
 use fallow_engine::programmatic::AnalysisOptions;
+use fallow_engine::programmatic::run::{
+    self, AnalysisSlot, ProgrammaticEntry, ResolvedRun, RouteSettings, resolve_route_run,
+};
 use fallow_output::ProgrammaticError;
 use fallow_output::audit_output::{AuditAttribution, AuditSummary, AuditVerdict};
 use fallow_output::runtime_output::AuditProgrammaticOutput;
@@ -285,7 +287,7 @@ impl<'a> AuditBackend for ProgrammaticAuditBackend<'a> {
                 None,
             ),
         )
-        .map_err(|err| crate::run::programmatic_error(&err))?;
+        .map_err(|err| run::programmatic_error(&err))?;
         let subanalyses = run_audit_subanalyses_in_context(
             &base_options,
             &base_analysis,
@@ -423,11 +425,9 @@ fn reject_empty_selection(options: &AuditOptions) -> ProgrammaticResult<()> {
         && options.health == Some(false)
         && options.duplication == Some(false)
     {
-        return Err(
-            ProgrammaticError::new(crate::run::AUDIT_NO_ANALYSIS_MESSAGE, 2)
-                .with_code("FALLOW_AUDIT_NO_ANALYSIS")
-                .with_context("audit"),
-        );
+        return Err(ProgrammaticError::new(run::AUDIT_NO_ANALYSIS_MESSAGE, 2)
+            .with_code("FALLOW_AUDIT_NO_ANALYSIS")
+            .with_context("audit"));
     }
     Ok(())
 }
@@ -559,7 +559,7 @@ fn head_config(run: &ResolvedRun) -> ProgrammaticResult<&ResolvedConfig> {
         AnalysisSlot::Skipped { .. } => None,
     })
     .ok_or_else(|| {
-        ProgrammaticError::new(crate::run::AUDIT_NO_ANALYSIS_MESSAGE, 2)
+        ProgrammaticError::new(run::AUDIT_NO_ANALYSIS_MESSAGE, 2)
             .with_code("FALLOW_AUDIT_NO_ANALYSIS")
             .with_context("audit")
     })

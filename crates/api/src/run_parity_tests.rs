@@ -8,7 +8,10 @@ use std::path::Path;
 use fallow_engine::resolved_run::parity::{Case, RowFailure, RowResult, assert_rows, load_cases};
 use serde::Deserialize;
 
-use super::*;
+use fallow_config::{EnvSnapshot, HostInputs, Surface};
+use fallow_engine::programmatic::AnalysisOptions;
+use fallow_engine::programmatic::run::{ProgrammaticEntry, resolve_programmatic_run};
+use fallow_engine::resolved_run::ResolvedRun;
 
 const ROW: &str = "api";
 

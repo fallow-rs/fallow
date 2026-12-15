@@ -15,7 +15,9 @@ use crate::analysis_context::{
     workspace_roots_for_session,
 };
 use crate::next_steps::{audit_changed_applicable, setup_pointer_applicable, suggestions_enabled};
-use crate::run::{ProgrammaticEntry, ResolvedRun, resolve_programmatic_run};
+use fallow_engine::programmatic::run::{
+    self, ProgrammaticEntry, ResolvedRun, resolve_programmatic_run,
+};
 use fallow_output::dupes_output::{DupesReportPayload, DuplicationGroup};
 use fallow_output::runtime_output::DuplicationProgrammaticOutput;
 
@@ -313,8 +315,8 @@ pub(super) fn load_duplication_session(
     resolved: &ProgrammaticAnalysisContext,
     run: &ResolvedRun,
 ) -> ProgrammaticResult<AnalysisSession> {
-    let duplication = crate::run::runnable(run, PlannedAnalysis::Duplication)?;
-    let session = duplication.open_session_adjusted(crate::run::SessionAdjustments {
+    let duplication = run::runnable(run, PlannedAnalysis::Duplication)?;
+    let session = duplication.open_session_adjusted(run::SessionAdjustments {
         duplicates: Some(build_dupes_config(
             options,
             &duplication.config().duplicates,

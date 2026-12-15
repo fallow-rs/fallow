@@ -3,7 +3,9 @@ use std::path::{Path, PathBuf};
 use ed25519_dalek::{Signer, SigningKey};
 use ml_dsa::{KeyExport as _, Keypair as _, MlDsa65};
 
-use super::*;
+use super::discovery::find_setup_companion;
+use fallow_engine::type_aware_manifest::{SIDECAR_PACKAGE, WIRE_PROTOCOL_VERSION};
+use fallow_engine::type_aware_setup::*;
 
 const CURRENT: &str = env!("CARGO_PKG_VERSION");
 

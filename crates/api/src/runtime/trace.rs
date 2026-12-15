@@ -16,7 +16,7 @@ use fallow_types::trace_usage::DependencyUsageQuery;
 
 use super::{ProgrammaticResult, duplication, resolve_programmatic_analysis_context};
 use crate::analysis_context::validate_workspace_selection;
-use crate::run::{ProgrammaticEntry, ResolvedRun, resolve_programmatic_run};
+use fallow_engine::programmatic::run::{ProgrammaticEntry, ResolvedRun, resolve_programmatic_run};
 
 struct TraceArtifacts {
     graph: fallow_engine::module_graph::RetainedModuleGraph,

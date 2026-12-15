@@ -18,12 +18,12 @@ use crate::next_steps::{
     audit_changed_applicable, default_workspace_ref, default_workspace_ref_for_workspaces,
     setup_pointer_applicable, suggestions_enabled,
 };
-use crate::run::{
-    AnalysisSlot, ProgrammaticEntry, ResolveError, ResolvedRun, RouteSettings,
-    resolve_route_run_raw,
-};
 use crate::{CombinedOptions, ComplexityOptions, DeadCodeOptions, DuplicationOptions};
 use fallow_engine::programmatic::AnalysisOptions;
+use fallow_engine::programmatic::run::{
+    self, AnalysisSlot, ProgrammaticEntry, ResolveError, ResolvedRun, RouteSettings,
+    resolve_route_run_raw,
+};
 use fallow_output::ProgrammaticError;
 use fallow_output::runtime_output::CombinedProgrammaticOutput;
 use fallow_types::issue_filter_set::Selection;
@@ -71,11 +71,9 @@ pub fn run_combined(
     options: &CombinedOptions,
 ) -> ProgrammaticResult<CombinedProgrammaticOutput<EngineCloneMetadata>> {
     if !(options.dead_code || options.duplication || options.health) {
-        return Err(
-            ProgrammaticError::new(crate::run::COMBINED_EMPTY_MESSAGE, 2)
-                .with_code("FALLOW_COMBINED_EMPTY")
-                .with_context("combined"),
-        );
+        return Err(ProgrammaticError::new(run::COMBINED_EMPTY_MESSAGE, 2)
+            .with_code("FALLOW_COMBINED_EMPTY")
+            .with_context("combined"));
     }
 
     let start = Instant::now();
@@ -175,7 +173,7 @@ fn resolve_combined_run(
         {
             super::health_config_load_error()
         }
-        _ => crate::run::programmatic_error(&err),
+        _ => run::programmatic_error(&err),
     })
 }
 

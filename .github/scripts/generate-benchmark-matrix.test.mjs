@@ -124,7 +124,7 @@ test("stable CLI production changes select the stable programmatic shard", () =>
   for (const file of [
     "crates/cli/src/audit.rs",
     "crates/cli/src/audit_brief.rs",
-    "crates/cli/src/audit_decision_surface.rs",
+    "crates/cli/src/audit_decision_surface_run.rs",
     "crates/cli/src/audit_focus.rs",
     "crates/cli/src/audit_output.rs",
     "crates/cli/src/audit_review_deltas.rs",

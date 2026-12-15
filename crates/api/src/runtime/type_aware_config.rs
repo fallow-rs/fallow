@@ -16,8 +16,8 @@ use fallow_types::sourced::Source;
 
 use super::{ProgrammaticResult, load_config_file};
 use crate::analysis_context::ProgrammaticAnalysisContext;
-use crate::run::ResolvedRun;
-use fallow_engine::programmatic::{AnalysisOptions, TypeAwareOptions};
+use fallow_engine::programmatic::{AnalysisOptions, TypeAwareOptions, run};
+use fallow_engine::resolved_run::ResolvedRun;
 use fallow_output::ProgrammaticError;
 
 use fallow_engine::programmatic::run::TYPE_AWARE_CONFIG_UNSUPPORTED;
@@ -161,7 +161,9 @@ pub fn layers_turn_on_type_aware(analysis: &AnalysisOptions) -> bool {
     if analysis.type_aware.enabled.is_some() {
         return false;
     }
-    let Ok(root) = crate::analysis_context::resolve_analysis_root(analysis.root.as_deref()) else {
+    let Ok(root) =
+        fallow_engine::programmatic::context::resolve_analysis_root(analysis.root.as_deref())
+    else {
         return false;
     };
     let location = ConfigLocation {
@@ -211,7 +213,7 @@ fn config_layer_decides(analysis: &AnalysisOptions) -> ProgrammaticResult<bool> 
     if analysis.type_aware.enabled.is_some() {
         return Ok(false);
     }
-    match env_layer(&crate::run::host_env(analysis)) {
+    match env_layer(&run::host_env(analysis)) {
         EnvLayer::Off => Ok(false),
         EnvLayer::On => Err(layer_refusal(TYPE_AWARE_ENV)),
         EnvLayer::Unset => Ok(true),

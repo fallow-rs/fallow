@@ -33,7 +33,7 @@ use std::path::Path;
 use fallow_types::output_dead_code::{BoundaryViolationFinding, CircularDependencyFinding};
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use crate::audit_keys::relative_key_path;
+use fallow_engine::module_graph::relative_key_path;
 
 /// The cross-zone edge key for R2 first-edge-only framing: one key per distinct
 /// `(from_zone, to_zone)` pair, NOT per import statement. A second import across

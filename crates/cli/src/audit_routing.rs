@@ -1,4 +1,5 @@
-pub use fallow_api::routing::*;
+use fallow_api::routing::{compute_routing, compute_routing_from_churn};
+use fallow_output::RoutingFacts;
 
 /// Reviewer routing for the brief. Reuses the churn pass that the co-change
 /// gaps read, and reads the history only when no such pass is on `check`.

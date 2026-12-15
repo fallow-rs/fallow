@@ -1,10 +1,16 @@
 use std::path::{Path, PathBuf};
 
-use fallow_config::{CommandKind, EnvSnapshot, PlannedAnalysis, SelectionInput, Surface};
-use fallow_engine::resolved_run::{EmptyCause, InputField, InputProblem, ResolveError};
+use fallow_config::{
+    CommandKind, EnvSnapshot, HostInputs, PlannedAnalysis, SelectionInput, Surface,
+};
+use fallow_engine::programmatic::AnalysisOptions;
+use fallow_engine::programmatic::run::{
+    ProgrammaticEntry, programmatic_error, resolve_programmatic_run,
+};
+use fallow_engine::resolved_run::{
+    AnalysisSlot, EmptyCause, InputField, InputProblem, ResolveError, ResolvedRun,
+};
 use fallow_types::sourced::{Origin, Source};
-
-use super::*;
 
 fn project(config: Option<&str>) -> (tempfile::TempDir, PathBuf) {
     let dir = tempfile::tempdir().expect("temp dir");

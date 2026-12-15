@@ -15,7 +15,7 @@ pub(super) fn report(result: &AuditResult) -> Option<fallow_output::BranchingRep
     let accounting: rustc_hash::FxHashSet<String> = result
         .changed_files
         .iter()
-        .map(|path| crate::audit::keys::relative_key_path(path, root))
+        .map(|path| fallow_engine::module_graph::relative_key_path(path, root))
         .collect();
     let restrict = |source: &fallow_output::BranchingSnapshot| -> fallow_output::BranchingSnapshot {
         source

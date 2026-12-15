@@ -373,9 +373,28 @@ allow = [
 
 [[workspace.metadata.fallow.boundaries.sources]]
 rule = "no-facade-reexports"
-paths = ["crates/api/src/lib.rs"]
-deny = ["pub use fallow_engine", "pub use fallow_output", "pub use fallow_config", "pub use fallow_types", "pub use fallow_mutation_runner"]
+paths = ["crates/api/src"]
+deny = [
+    "pub use fallow_engine", "pub use ::fallow_engine",
+    "pub use fallow_output", "pub use ::fallow_output",
+    "pub use fallow_config", "pub use ::fallow_config",
+    "pub use fallow_types", "pub use ::fallow_types",
+    "pub use fallow_mutation_runner", "pub use ::fallow_mutation_runner",
+    "pub use {", "pub use ::{",
+]
 message = "fallow-api must not re-export upstream crates. Import directly from the owning crate."
+
+# Keep the two local result aliases separate from the import rule. The
+# allowances apply only to type declarations, never to public imports.
+[[workspace.metadata.fallow.boundaries.sources]]
+rule = "no-facade-type-aliases"
+paths = ["crates/api/src"]
+deny = ["pub type"]
+allow = [
+    { path = "crates/api/src/audit_complexity.rs", max = 1 },
+    { path = "crates/api/src/audit_run/mod.rs", max = 1 },
+]
+message = "Import the type from its owner. Keep public aliases out of fallow-api."
 
 [[workspace.metadata.fallow.boundaries.reexports]]
 rule = "explicit-type-reexports"

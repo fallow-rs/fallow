@@ -17,6 +17,7 @@ pub use styling::{
 use collection::AuditCollection;
 
 use fallow_config::{ResolvedConfig, Severity};
+use fallow_engine::module_graph::relative_key_path;
 use fallow_types::envelope::AuditIntroduced;
 use fallow_types::identity::{IdentifiedFinding, IdentityPaths, dead_code_occurrence_keys};
 
@@ -570,10 +571,6 @@ pub(crate) fn unescape_key_part(part: &str) -> String {
 fn escape_key_part(path: &str) -> String {
     path.replace('%', "%25").replace(':', "%3A")
 }
-
-/// Canonical path form used inside attribution keys. The engine owns the one
-/// implementation, because its module-graph maps use the same keys.
-pub use fallow_engine::module_graph::relative_key_path;
 
 /// The audit keys of one finding collection, in collection order.
 ///

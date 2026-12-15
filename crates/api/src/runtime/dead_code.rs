@@ -21,9 +21,11 @@ use crate::next_steps::{
     audit_changed_applicable, default_workspace_ref_for_workspaces, setup_pointer_applicable,
     suggestions_enabled,
 };
-use crate::run::{ProgrammaticEntry, ResolvedRun, RouteSettings, resolve_route_run};
 use crate::{ArchitectureOptions, DeadCodeOptions};
 use fallow_engine::programmatic::AnalysisOptions;
+use fallow_engine::programmatic::run::{
+    self, ProgrammaticEntry, ResolvedRun, RouteSettings, resolve_route_run,
+};
 use fallow_output::ProgrammaticError;
 use fallow_output::runtime_output::{
     ArchitectureProgrammaticOutput, BoundaryViolationsProgrammaticOutput,
@@ -1049,7 +1051,7 @@ pub(super) fn load_dead_code_session(
     resolved: &ProgrammaticAnalysisContext,
     run: &ResolvedRun,
 ) -> ProgrammaticResult<AnalysisSession> {
-    let dead_code = crate::run::runnable(run, PlannedAnalysis::DeadCode)?;
+    let dead_code = run::runnable(run, PlannedAnalysis::DeadCode)?;
     let config = dead_code.config();
     let mut rules = config.rules.clone();
     rules.activate_explicit_opt_ins(options.selection.explicit());
@@ -1063,7 +1065,7 @@ pub(super) fn load_dead_code_session(
                 enabled,
                 ..config.type_aware.clone()
             });
-    let session = dead_code.open_session_adjusted(crate::run::SessionAdjustments {
+    let session = dead_code.open_session_adjusted(run::SessionAdjustments {
         rules: Some(rules),
         shared_state: options.selection.explicit().contains(Selector::SharedState),
         show_cascade: options.show_cascade,

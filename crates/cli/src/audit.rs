@@ -76,14 +76,14 @@ pub struct AuditResult {
     /// New workspace packages and new internal workspace dependencies of the
     /// change. Advisory, computed on every audit from the changed manifests.
     pub workspace_changes: fallow_output::WorkspaceChangesReport,
-    pub routing: Option<routing::RoutingFacts>,
+    pub routing: Option<fallow_output::RoutingFacts>,
     /// Owner-group reach of the change, computed from the CODEOWNERS file.
     /// Populated only on the brief path when a CODEOWNERS file exists.
     pub ownership: Option<fallow_output::OwnershipFacts>,
     /// Decision surface (the apex): the ranked, capped, signal_id-anchored set
     /// of consequential structural decisions, each framed as a judgment question.
     /// Populated only on the brief path; `None` otherwise.
-    pub decision_surface: Option<crate::audit_decision_surface::DecisionSurface>,
+    pub decision_surface: Option<fallow_output::DecisionSurface>,
     /// Deterministic graph-snapshot hash: a stable hash of the relevant HEAD
     /// graph + diff state (the six key sets plus the resolved base ref + head
     /// sha). Pinned into the walkthrough guide digest so a stale agent JSON
@@ -581,9 +581,9 @@ struct AuditResultParts {
     weakening_signals: Vec<weakening::WeakeningSignal>,
     diff_risk: fallow_output::DiffRiskReport,
     workspace_changes: fallow_output::WorkspaceChangesReport,
-    routing: Option<routing::RoutingFacts>,
+    routing: Option<fallow_output::RoutingFacts>,
     ownership: Option<fallow_output::OwnershipFacts>,
-    decision_surface: Option<crate::audit_decision_surface::DecisionSurface>,
+    decision_surface: Option<fallow_output::DecisionSurface>,
     graph_snapshot_hash: Option<String>,
     change_anchors: Vec<crate::audit_walkthrough::ChangeAnchor>,
     diff_index: Option<fallow_output::DiffIndex>,
@@ -594,9 +594,9 @@ struct AuditResultParts {
 struct AuditBriefData {
     review_deltas: Option<crate::audit_brief::ReviewDeltas>,
     weakening_signals: Vec<weakening::WeakeningSignal>,
-    routing: Option<routing::RoutingFacts>,
+    routing: Option<fallow_output::RoutingFacts>,
     ownership: Option<fallow_output::OwnershipFacts>,
-    decision_surface: Option<crate::audit_decision_surface::DecisionSurface>,
+    decision_surface: Option<fallow_output::DecisionSurface>,
     graph_snapshot_hash: Option<String>,
     change_anchors: Vec<crate::audit_walkthrough::ChangeAnchor>,
     diff_index: Option<fallow_output::DiffIndex>,
@@ -1169,9 +1169,9 @@ fn compute_audit_brief_data(input: AuditBriefDataInput<'_>) -> AuditBriefData {
 
 struct AuditBriefExternalData {
     security_step_signals: Vec<weakening::WeakeningSignal>,
-    routing: Option<routing::RoutingFacts>,
+    routing: Option<fallow_output::RoutingFacts>,
     diff_evidence: BriefDiffEvidence,
-    dependency_anchors: Vec<crate::audit_decision_surface::DependencyAnchor>,
+    dependency_anchors: Vec<fallow_api::decision_surface::DependencyAnchor>,
     workspace_packages_added: Vec<String>,
 }
 
@@ -1607,7 +1607,7 @@ fn compute_audit_brief_data_with_lookups(
 /// head sources for suppression checks, the rename map for review memory, and
 /// the dependency candidates read from the changed manifests.
 struct DecisionSurfaceLookups<'a> {
-    dependency_anchors: &'a [crate::audit_decision_surface::DependencyAnchor],
+    dependency_anchors: &'a [fallow_api::decision_surface::DependencyAnchor],
     head_source: &'a dyn Fn(&str) -> Option<String>,
     rename_old_path: &'a dyn Fn(&str) -> Option<String>,
     in_diff: &'a dyn Fn(&str) -> bool,
@@ -1617,15 +1617,15 @@ fn compute_decision_surface_with_lookups(
     opts: &AuditOptions<'_>,
     check: Option<&CheckResult>,
     review_deltas: Option<&crate::audit_brief::ReviewDeltas>,
-    routing: Option<&routing::RoutingFacts>,
+    routing: Option<&fallow_output::RoutingFacts>,
     lookups: &DecisionSurfaceLookups<'_>,
-) -> crate::audit_decision_surface::DecisionSurface {
-    use crate::audit_decision_surface::{
+) -> fallow_output::DecisionSurface {
+    use fallow_api::decision_surface::{
         CoordinationAnchor, DecisionInputs, extract_decision_surface,
     };
 
     let (Some(check), Some(deltas)) = (check, review_deltas) else {
-        return crate::audit_decision_surface::DecisionSurface::default();
+        return fallow_output::DecisionSurface::default();
     };
     let root = &check.config.root;
 
@@ -1640,7 +1640,7 @@ fn compute_decision_surface_with_lookups(
         .unwrap_or_default();
     let affected_not_shown = closure.map_or(0, |c| c.affected_not_shown.len() as u64);
 
-    let empty_routing = routing::RoutingFacts::default();
+    let empty_routing = fallow_output::RoutingFacts::default();
     let routing = routing.unwrap_or(&empty_routing);
 
     // Resolve a contract symbol's 1-based declaration line from the per-file
@@ -1693,8 +1693,8 @@ fn decision_boundary_anchors(
     check: &CheckResult,
     deltas: &crate::audit_brief::ReviewDeltas,
     root: &std::path::Path,
-) -> Vec<crate::audit_decision_surface::BoundaryAnchor> {
-    use crate::audit_decision_surface::BoundaryAnchor;
+) -> Vec<fallow_api::decision_surface::BoundaryAnchor> {
+    use fallow_api::decision_surface::BoundaryAnchor;
 
     let mut boundary_anchors: Vec<BoundaryAnchor> = Vec::new();
     let mut seen_pairs: FxHashSet<String> = FxHashSet::default();
@@ -1705,7 +1705,10 @@ fn decision_boundary_anchors(
         }
         boundary_anchors.push(BoundaryAnchor {
             zone_pair_key: key,
-            from_file: keys::relative_key_path(&finding.violation.from_path, root),
+            from_file: fallow_engine::module_graph::relative_key_path(
+                &finding.violation.from_path,
+                root,
+            ),
             from_zone: finding.violation.from_zone.clone(),
             to_zone: finding.violation.to_zone.clone(),
             line: finding.violation.line,

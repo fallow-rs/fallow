@@ -9,9 +9,6 @@ use fallow_engine::change_scope::{
     ChangeScope, ChangeScopeOwner, ChangeScopeRequest, PackageBaselineCache,
 };
 use fallow_engine::programmatic::context::{AnalysisContext, resolve_context};
-pub use fallow_engine::programmatic::context::{
-    resolve_analysis_root, validate_analysis_config_path,
-};
 use fallow_engine::workspace_scope::{WorkspaceScope, WorkspaceScopeError, WorkspaceScopeMode};
 use fallow_output::{DiffIndex, RequestName, RequestOutcome, RequestOutcomes};
 use rustc_hash::FxHashSet;

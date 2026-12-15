@@ -1,18 +1,8 @@
 //! Resolution of programmatic analysis requests.
 
-#[cfg(test)]
-use fallow_engine::programmatic::AnalysisOptions;
-pub(crate) use fallow_engine::programmatic::run::{
-    AUDIT_NO_ANALYSIS_MESSAGE, COMBINED_EMPTY_MESSAGE, NamedAuditBase, RouteSettings, host_env,
-    programmatic_error, resolve_route_run, resolve_route_run_raw, run_inputs, runnable,
-};
-pub use fallow_engine::programmatic::run::{
-    AnalysisSlot, CommandKind, EnvSnapshot, EnvVar, HostInputs, ProgrammaticEntry, ResolveError,
-    ResolvedRun, Runnable, SelectionInput, SessionAdjustments, Surface, resolve_programmatic_run,
-    resolve_run,
-};
+use fallow_engine::programmatic::run::NamedAuditBase;
 #[cfg(feature = "testing")]
-pub use fallow_engine::programmatic::run::{parity, testing};
+use fallow_engine::resolved_run::ResolvedRun;
 
 /// The head run of an audit with `options`, resolved through the steps of
 /// the audit runner. The base ref is `HEAD`, because the run does not depend

@@ -7,7 +7,7 @@
 //! checkout. This module owns the rest:
 //!
 //! - the base ref: explicit, then `FALLOW_AUDIT_BASE`, then auto-detection
-//!   ([`resolve_audit_base`]),
+//!   ([`fallow_engine::programmatic::audit_base::resolve_audit_base`]),
 //! - the check that lets the head run stand in for the base
 //!   ([`can_reuse_current_as_base`]),
 //! - rename detection, and the base focus set of changed files plus pre-rename
@@ -45,10 +45,6 @@ pub use base_files::{
     inspect_base_files_for_in_memory, is_git_ancestor, is_in_memory_base_path_candidate,
 };
 pub use clone_regions::{CloneChange, CloneRegion, CloneRegions, edits_base_clone};
-pub use fallow_engine::programmatic::audit_base::{
-    AuditBaseError, AuditBaseOrigin, audit_base_override, parse_audit_base_override,
-    resolve_audit_base, resolve_audit_base_decided,
-};
 pub use manifests::{AuditManifestDeltas, ManifestReadInput};
 pub use outcome::{
     ComparisonOutcome, DupeBase, DupeDemotionDiffSource, RunChange, SharedDiff, VerdictPolicy,
