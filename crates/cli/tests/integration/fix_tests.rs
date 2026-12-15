@@ -502,7 +502,7 @@ fn fix_without_yes_in_non_tty_exits_2() {
     assert_eq!(error["code"], "FALLOW_FIX_CONFIRMATION_REQUIRED");
     assert_eq!(
         error["help"],
-        "Save `fallow fix --dry-run --format json`, review the preview, then run `fallow fix --plan <FILE>` with the same options."
+        "Save `fallow fix --dry-run --format json > plan.json`, review the edits, then run `fallow fix --plan plan.json` with the same options."
     );
     assert_eq!(std::fs::read(&source).unwrap(), before);
 

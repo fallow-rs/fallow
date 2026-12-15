@@ -3555,13 +3555,13 @@
           "name": "--plan",
           "type": "string",
           "required": false,
-          "description": "Apply an approved JSON preview from --dry-run --format json. Repeat the scope and policy flags. A change to the plan stops all writes"
+          "description": "Apply an approved JSON preview from --dry-run --format json. Use --plan - to read it from standard input. Repeat the scope and policy flags. A change to the plan stops all writes"
         },
         {
           "name": "--yes",
           "type": "bool",
           "required": false,
-          "description": "Skip the interactive prompt. Unattended use requires --plan",
+          "description": "Require an approved --plan, even at a terminal. The same rule applies to --force",
           "possible_values": [
             "true",
             "false"

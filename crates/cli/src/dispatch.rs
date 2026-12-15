@@ -752,7 +752,7 @@ fn dispatch_fix_command(
     let crate::cli_args::FixArgs {
         plan,
         dry_run,
-        yes,
+        yes: _,
         no_create_config,
         path,
     } = args;
@@ -771,7 +771,6 @@ fn dispatch_fix_command(
         &FixDispatchArgs {
             plan: plan.as_deref(),
             dry_run: *dry_run,
-            yes: *yes,
             no_create_config: *no_create_config,
             scope,
         },
@@ -1008,7 +1007,6 @@ fn dispatch_watch(dispatch: &DispatchContext<'_>, no_clear: bool) -> ExitCode {
 struct FixDispatchArgs<'a> {
     plan: Option<&'a std::path::Path>,
     dry_run: bool,
-    yes: bool,
     no_create_config: bool,
     scope: Option<std::path::PathBuf>,
 }
@@ -1029,7 +1027,6 @@ fn dispatch_fix(dispatch: &DispatchContext<'_>, args: &FixDispatchArgs<'_>) -> E
             QUIET: dispatch.quiet,
             EMIT_OUTPUT: true,
             DRY_RUN: args.dry_run,
-            YES: args.yes,
             NO_CREATE_CONFIG: args.no_create_config,
             SHOW_CASCADE: cli.show_cascade,
         }),

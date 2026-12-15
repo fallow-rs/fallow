@@ -8,8 +8,8 @@ Auto-removes unused exports, dependencies, enum members, and pnpm catalog entrie
 | Flag | Type | Default | Description |
 |---|---|---|---|
 | `--dry-run` | `bool` | `false` | Preview planned edits without modifying files. For a fix that adds a config rule, the preview shows a unified diff of the config file. In JSON output, the fix entry holds this diff in `proposed_diff`. |
-| `--plan` | `string` | - | Apply an approved JSON preview from --dry-run --format json. Repeat the scope and policy flags. A change to the plan stops all writes |
-| `--yes` | `bool` | `false` | Skip the interactive prompt. Unattended use requires --plan |
+| `--plan` | `string` | - | Apply an approved JSON preview from --dry-run --format json. Use --plan - to read it from standard input. Repeat the scope and policy flags. A change to the plan stops all writes |
+| `--yes` | `bool` | `false` | Require an approved --plan, even at a terminal. The same rule applies to --force |
 | `--no-create-config` | `bool` | `false` | Do not create a new config file if none exists. Recommended for pre-commit hooks, CI bots, and `fallow watch`. Source-file edits still apply. When no config file exists, fallow skips the duplicate-export config rules and gives a `skip_reason`. An existing config file still gets the rules. |
 
 Common global flags for this command: [`--format`](global-flags.md), [`--quiet`](global-flags.md).
@@ -31,7 +31,9 @@ Common global flags for this command: [`--format`](global-flags.md), [`--quiet`]
 
 Save the complete JSON preview in a trusted file. It can contain source text. Review the `fixes` and the byte replacements in `plan.files`. The offsets refer to the original bytes. A new file has `content_hash: "missing"`. Existing files have SHA-256 hashes.
 
-After approval, repeat the scope and policy flags with `--plan <FILE>`. Fallow computes the edits again. If the finding ids, policy, file contents, targets or edits differ, Fallow exits with code 2 before it writes any fix. Get approval for a new preview. Unattended `--yes` without a plan warns and applies the current edits.
+After approval, repeat the scope and policy flags with `--plan <FILE>`. Fallow computes the edits again. If the finding ids, policy, file contents, targets or edits differ, Fallow exits with code 2 before it writes any fix. Get approval for a new preview. Both `--yes` and `--force` require a plan in every terminal. Without a plan they exit with code 2. A person at a terminal can omit both flags and confirm at the prompt.
+
+To read an approved preview from standard input, run `fallow fix --plan - < plan.json`. The same 64 MiB limit applies to a file and to standard input. Use `--diff-file <FILE>` if a diff also scopes the edits.
 
 After writes, `recheck.remaining` lists the original ids still in the report. An id in `recheck.hidden` still occurs under the original policy but the new report excludes it. An id in `recheck.absent` no longer occurs under the original policy.
 

@@ -27,6 +27,7 @@ mod dead_code_baseline;
 mod decision_surface;
 mod duplication;
 mod feature_flags;
+pub mod fix;
 pub mod gates;
 pub mod guard;
 pub mod inspect;

@@ -41,6 +41,7 @@ pub use list_runtime::{
     boundary_data_to_output, compute_boundary_data, run_list_boundaries, run_project_info,
     serialize_list_boundaries_programmatic_json, serialize_project_info_programmatic_json,
 };
+pub use runtime::fix::{self, FixApproval, FixMode, FixOutput, FixRequest};
 pub use runtime::gates::{
     self, AnalysisKind, AnalysisSelection, ArchitectureSelection, BaselinePaths, GateOptions,
     RegressionOptions, SkippedFiles, TypeAwarePolicy,

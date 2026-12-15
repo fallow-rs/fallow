@@ -755,6 +755,13 @@ pub fn run_pre_dispatch_checks(
         )
     };
 
+    if let Some(Command::Fix(args)) = &cli.command
+        && let Err(error) = crate::fix::validate_inputs(cli, args)
+    {
+        let code = crate::error::emit_programmatic_error(&error, output, json_style);
+        return Err(fail(code, telemetry::FailureReason::Validation));
+    }
+
     if let Err(code) = init_cli_diff_filter(cli, root, output, quiet) {
         return Err(fail(code, telemetry::FailureReason::Diff));
     }

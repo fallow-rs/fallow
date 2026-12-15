@@ -1,5 +1,5 @@
 //! Resolve targets when reading the source and verify them before each write.
-use fallow_engine::fix_plan::{EditPlan, SkippedFile, SourceReader};
+use crate::fix_plan::{EditPlan, SkippedFile, SourceReader};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -406,34 +406,23 @@ fn ensure_within_root(canonical_root: &Path, target: &Path) -> std::io::Result<(
 }
 
 impl CommitOutcome {
-    /// Sentinel used by the orchestrator on the dry-run path to avoid
-    /// touching disk while still satisfying the post-commit code shape.
-    fn empty_for_dry_run() -> Self {
-        Self {
-            written: rustc_hash::FxHashSet::default(),
-            failed: Vec::new(),
-        }
-    }
-
     pub(super) fn had_failures(&self) -> bool {
         !self.failed.is_empty()
     }
 }
 
 pub(super) fn commit_fix_plan(
-    opts: &FixOptions<'_>,
+    opts: &FixRequest<'_>,
     plan: CommitBatch,
     fixes: &mut [serde_json::Value],
 ) -> CommitOutcome {
-    if opts.flags.contains(crate::fix::FixFlags::DRY_RUN) {
-        return CommitOutcome::empty_for_dry_run();
+    if opts.mode.is_preview() {
+        return CommitOutcome::empty();
     }
     let outcome = plan.commit();
-    if opts.plan.is_some() {
-        approval::record_writes(opts.root, fixes, &outcome);
-    }
+    approval::record_writes(opts.root(), fixes, &outcome);
     let batch_aborted = outcome.written.is_empty() && !outcome.failed.is_empty();
-    patch_applied_field_on_failure(fixes, opts.root, &outcome.failed, batch_aborted);
+    patch_applied_field_on_failure(fixes, &outcome.failed, batch_aborted);
     outcome
 }
 
@@ -443,7 +432,6 @@ pub(super) fn commit_fix_plan(
 /// `applied: true`; this is the post-commit correction.
 fn patch_applied_field_on_failure(
     fixes: &mut [serde_json::Value],
-    root: &Path,
     failed: &[(PathBuf, std::io::Error)],
     batch_aborted: bool,
 ) {
@@ -452,13 +440,6 @@ fn patch_applied_field_on_failure(
     }
     let failed_paths: rustc_hash::FxHashSet<PathBuf> =
         failed.iter().map(|(p, _)| p.clone()).collect();
-    for (path, err) in failed {
-        let relative = path.strip_prefix(root).unwrap_or(path);
-        eprintln!(
-            "Error: failed to write {}: {err}",
-            relative.to_string_lossy().replace('\\', "/")
-        );
-    }
     for entry in fixes.iter_mut() {
         let target = entry.get("__target").and_then(|v| v.as_str());
         let Some(target_str) = target else { continue };
@@ -479,7 +460,7 @@ pub(super) fn strip_target_sidechannel(fixes: &mut [serde_json::Value]) {
     }
 }
 
-use super::{FixOptions, approval};
+use super::{FixRequest, approval};
 
 #[cfg(test)]
 mod tests {
@@ -840,7 +821,7 @@ mod tests {
             std::io::Error::new(std::io::ErrorKind::InvalidInput, "target changed"),
         )];
 
-        patch_applied_field_on_failure(&mut fixes, root, &failed, true);
+        patch_applied_field_on_failure(&mut fixes, &failed, true);
 
         assert_eq!(fixes[0]["applied"], false);
         assert_eq!(fixes[1]["applied"], false);
@@ -890,8 +871,8 @@ mod tests {
         }
     }
 
+    use crate::fix_plan::{EncodingError, EncodingMetadata, classify_source};
     use fallow_config::atomic_write;
-    use fallow_engine::fix_plan::{EncodingError, EncodingMetadata, classify_source};
     fn read_source(
         root: &Path,
         path: &Path,

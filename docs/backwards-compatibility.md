@@ -1116,10 +1116,19 @@ Each JSON report has an integer `exit_code`. Dead-code and architecture
 findings use `error` and `warn` for severity. Per-file rules take precedence
 over project defaults. Health and security retain their own priority levels.
 
-Unattended fixes require an approved plan. Save the output of
-`fallow fix --dry-run --format json`, review the edits, then run
-`fallow fix --plan <file>` with the same scope and policy options.
-An unattended `--yes` or `--force` without a plan exits 2.
+Replace `fallow fix --yes` in scripts. Both `--yes` and its alias `--force`
+require `--plan`, even when a tool supplies a pseudo-terminal. Without a
+plan they exit with code 2. At a terminal, run `fallow fix` without either
+flag to confirm the proposed changes at the prompt. A negative answer or
+end of input cancels the command with exit code 2. If the preview fails,
+for example because a file has mixed line endings, Fallow shows the cause
+and writes no files. Correct the problem or narrow the scope and try again.
+
+Save the preview with `fallow fix --dry-run --format json > plan.json`.
+Review the edits. After approval, run `fallow fix --plan plan.json` with
+the same scope and policy options. To read the approved preview from
+standard input, use `fallow fix --plan - < plan.json`. If a diff also
+scopes the fixes, pass it in a separate file with `--diff-file`.
 
 A bare run now exits 1 on an enforced failure in every format. For a job
 that only publishes a report, use `fallow --format json --report-only` or

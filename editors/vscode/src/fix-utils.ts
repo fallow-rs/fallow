@@ -1,6 +1,11 @@
 import * as path from "node:path";
 import type { FallowFixResult, FixAction } from "./types.js";
-import { appendAllowRemoteExtends, type BuiltCliArgs } from "./cli-args-utils.js";
+import { appendProductionArgs } from "./analysis-utils.js";
+import {
+  appendAllowRemoteExtends,
+  type BuiltCliArgs,
+  type SkippedCliCapability,
+} from "./cli-args-utils.js";
 
 interface FixPreviewNavigateItem {
   readonly action: "navigate";
@@ -30,20 +35,21 @@ export const buildFixArgs = (
 ): BuiltCliArgs => {
   const args = dryRun
     ? ["fix", "--dry-run", "--format", "json", "--quiet"]
-    : ["fix", "--yes", "--format", "json", "--quiet"];
+    : ["fix", "--plan", "-", "--format", "json", "--quiet"];
 
-  if (production) {
-    args.push("--production");
-  }
-
-  const skipped = appendAllowRemoteExtends(args, allowRemoteExtends, cliVersion);
-  return { args, skipped: skipped ? [skipped] : [] };
+  const skipped: SkippedCliCapability[] = [];
+  appendProductionArgs(args, skipped, production, cliVersion);
+  const remote = appendAllowRemoteExtends(args, allowRemoteExtends, cliVersion);
+  if (remote) skipped.push(remote);
+  return { args, skipped };
 };
 
 const getFixLabel = (fix: FixAction): string => fix.name ?? fix.package ?? fix.file ?? "unknown";
 
 const getFixDetail = (fix: FixAction): string =>
-  fix.path ? `${fix.path}${fix.line ? `:${fix.line}` : ""}` : (fix.location ?? "");
+  fix.path
+    ? `${fix.path}${fix.line ? `:${fix.line}` : ""}`
+    : [fix.file, fix.location].filter(Boolean).join(" ");
 
 export const createFixPreviewItems = (fixes: ReadonlyArray<FixAction>): FixPreviewItem[] => [
   ...fixes.map((fix) => ({
@@ -54,7 +60,7 @@ export const createFixPreviewItems = (fixes: ReadonlyArray<FixAction>): FixPrevi
     fix,
   })),
   {
-    label: "Apply all fixes",
+    label: "Review JSON before applying",
     description: `${fixes.length} fix${fixes.length === 1 ? "" : "es"}`,
     action: "apply-all" as const,
   },

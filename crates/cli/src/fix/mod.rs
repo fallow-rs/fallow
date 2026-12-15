@@ -1,22 +1,16 @@
-use fallow_engine::programmatic::{DeadCodeRetention, SessionDeadCode, run_dead_code};
-use rustc_hash::FxHashSet;
 use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use fallow_config::OutputFormat;
 pub use fallow_engine::fix_plan::confidence::FixScope;
-use fallow_engine::fix_plan::{
-    self, ConfigHost, FixSelection, PlanRequest, SkipReason, SkippedFile,
-    catalog::CatalogFixSummary, confidence::*,
+use fallow_engine::fix_plan::{SkipReason, confidence::is_incomplete_analysis_skip};
+use fallow_engine::programmatic::{
+    self, FixApproval, FixMode, FixOutput, FixRequest, ProgrammaticError,
 };
-use fallow_output::IncompleteAnalysisDiagnostic;
-use fallow_types::output_dead_code::ReachabilityCaveat;
+use fallow_output::{FixJsonOutput, IncompleteAnalysisDiagnostic};
 mod approval;
-mod commit;
 use crate::exit_codes::exit_invalid_input;
-use approval::{AnalyzedProject, configured_run};
-use commit::{CommitBatch, commit_fix_plan, strip_target_sidechannel};
 pub use fallow_config::is_config_fixable;
 
 fallow_types::flag_set! {
@@ -25,7 +19,6 @@ fallow_types::flag_set! {
         QUIET,
         EMIT_OUTPUT,
         DRY_RUN,
-        YES,
         /// Refuse to create a new fallow config file when none exists. The
         /// duplicate-export config-add path is skipped with an explanatory
         /// entry; source-file fixes proceed normally. Honored by
@@ -64,65 +57,45 @@ pub fn run_fix(opts: &FixOptions<'_>) -> ExitCode {
 
 pub fn run_fix_with_count(opts: &FixOptions<'_>) -> (ExitCode, usize) {
     let mut fix_count = 0;
-    let exit_code = run_fix_impl(opts, &mut fix_count);
+    let exit_code = match execute(opts, &mut fix_count) {
+        Ok(code) | Err(code) => code,
+    };
     (exit_code, fix_count)
 }
 
-fn run_fix_impl(opts: &FixOptions<'_>, fix_count: &mut usize) -> ExitCode {
-    let unattended = !opts.flags.contains(FixFlags::DRY_RUN)
-        && opts.plan.is_none()
-        && !std::io::stdin().is_terminal();
-    if unattended {
-        let msg = if opts.flags.contains(FixFlags::YES) {
-            "Unattended fixes require --plan <FILE>. The --yes and --force flags cannot approve edits."
+/// Check approval before a diff can consume stdin or a report can truncate a target.
+pub fn validate_inputs(
+    cli: &crate::Cli,
+    args: &crate::cli_args::FixArgs,
+) -> Result<(), ProgrammaticError> {
+    let stdin_diff = cli.diff_stdin || cli.diff_file.as_deref() == Some(Path::new("-"));
+    if args.plan.is_none()
+        && (args.yes || (!args.dry_run && (stdin_diff || !std::io::stdin().is_terminal())))
+    {
+        let message = if args.dry_run {
+            "Remove --yes or --force from the dry run. These flags require an approved plan."
+        } else if args.yes {
+            "The --yes and --force flags require --plan <FILE> or --plan -."
         } else {
             "Unattended fixes require --plan <FILE>."
         };
-        return crate::error::emit_programmatic_error(
-            &fallow_output::ProgrammaticError::new(msg, 2)
-                .with_code("FALLOW_FIX_CONFIRMATION_REQUIRED")
-                .with_help(
-                    "Save `fallow fix --dry-run --format json`, review the preview, then run `fallow fix --plan <FILE>` with the same options.",
-                ),
-            opts.output,
-            crate::error::requested_json_style(),
-        );
+        return Err(ProgrammaticError::new(message, 2)
+            .with_code("FALLOW_FIX_CONFIRMATION_REQUIRED")
+            .with_help("Save `fallow fix --dry-run --format json > plan.json`, review the edits, then run `fallow fix --plan plan.json` with the same options."));
     }
-
-    match execute(opts, fix_count) {
-        Ok(code) | Err(code) => code,
+    if stdin_diff && args.plan.as_deref() == Some(Path::new("-")) {
+        return Err(ProgrammaticError::new(
+            "Cannot use --plan - and a diff from standard input together. Use --diff-file <FILE> or --plan <FILE>.",
+            2,
+        ));
     }
-}
-
-fn run_analyze(
-    run: fallow_engine::resolved_run::Runnable<'_>,
-    config: &fallow_config::ResolvedConfig,
-    output: OutputFormat,
-    quiet: bool,
-) -> Result<AnalyzedProject, ExitCode> {
-    let session = crate::cli_production::open_session(run, config)
-        .map_err(|e| crate::error::emit_input_error(&format!("Analysis error: {e}"), output))?;
-    let output_struct = run_dead_code(SessionDeadCode {
-        session: &session,
-        retention: DeadCodeRetention::Graph,
-    })
-    .map_err(|e| crate::error::emit_input_error(&format!("Analysis error: {e}"), output))?;
-    let diagnostics = session.current_workspace_diagnostics();
-    let file_hashes = output_struct.file_hashes;
-    let (results, graph_facts) = approval::checked_results(
-        output_struct.results,
-        output_struct.graph.as_ref(),
-        config,
-        output,
-        quiet,
-    )?;
-    Ok(AnalyzedProject {
-        results,
-        file_hashes,
-        graph_facts,
-        diagnostics,
-        workspaces: session.workspaces().to_vec(),
-    })
+    if !args.dry_run && cli.output_file.is_some() {
+        return Err(ProgrammaticError::new(
+            "Cannot use --output-file when applying fixes. Read the report from stdout so the output file cannot overwrite an input before approval.",
+            2,
+        ));
+    }
+    Ok(())
 }
 
 fn execute(opts: &FixOptions<'_>, fix_count: &mut usize) -> Result<ExitCode, ExitCode> {
@@ -131,311 +104,146 @@ fn execute(opts: &FixOptions<'_>, fix_count: &mut usize) -> Result<ExitCode, Exi
         .map(approval::read)
         .transpose()
         .map_err(|error| approval::error(opts, &error))?;
-    let (run, config) = configured_run(opts, opts.run)?;
-    let AnalyzedProject {
-        mut results,
-        file_hashes,
-        graph_facts,
-        diagnostics,
-        workspaces,
-    } = run_analyze(
-        run,
-        &config,
+    let (run, config) = approval::configured_run(opts, opts.run)?;
+
+    let workspace = crate::check::filtering::resolve_workspace_scope(
+        opts.root,
+        opts.scope.workspace,
+        opts.scope.changed_workspaces,
+        &config.workspace_patterns,
         opts.output,
-        opts.flags.contains(FixFlags::QUIET),
     )?;
-    approval::narrow_to_report(opts, &config, &workspaces, &mut results)?;
-    let bound = opts.plan.is_some()
-        || (opts.flags.contains(FixFlags::EMIT_OUTPUT)
-            && opts.flags.contains(FixFlags::DRY_RUN)
-            && matches!(opts.output, OutputFormat::Json));
-    if results.total_findings() == 0 && !bound {
-        return Ok(if opts.flags.contains(FixFlags::EMIT_OUTPUT) {
-            emit_empty_fix_output(opts)
-        } else {
-            ExitCode::SUCCESS
-        });
+    if crate::requests::comparison_failed() {
+        return Err(crate::error::emit_input_error(
+            "Cannot limit fixes to the requested files. Fetch the base ref or correct the workspace baselines.",
+            opts.output,
+        ));
     }
-
-    let config_target = (!results.duplicate_exports.is_empty()).then(|| {
-        fallow_config::classify_config_fix_plan(
-            opts.root,
-            opts.config_path.as_ref(),
-            opts.flags.contains(FixFlags::NO_CREATE_CONFIG),
+    let reload = || {
+        let refreshed = opts
+            .run
+            .reload()
+            .map_err(|_| ProgrammaticError::new("Cannot reload the edited config.", 2))?;
+        let (_, config) = approval::configured_run(
+            opts,
+            crate::cli_production::DeadCodeRun::resolved(&refreshed),
         )
-    });
-    let config_file = match &config_target {
-        Some(fallow_config::ConfigFixPlan::Edit { config_path }) => Some(config_path.clone()),
-        _ => None,
+        .map_err(|_| ProgrammaticError::new("Cannot resolve the edited config.", 2))?;
+        Ok((refreshed, config))
     };
-    let reader = commit::DiskReader::new(opts.root, config_file).map_err(|error| {
-        crate::error::emit_input_error(&format!("Failed to resolve fix root: {error}"), opts.output)
-    })?;
-    let mut edits = fix_plan::plan(&PlanRequest {
-        root: opts.root,
-        results: &results,
-        config: Some(&config),
-        scope: None,
-        captured_hashes: &file_hashes,
-        reader: &reader,
-        graph: &graph_facts,
-        selection: FixSelection::Project(ConfigHost {
-            seed: approval::config_seed,
-            diff: approval::render_unified_diff,
-        }),
-        config_target: config_target.as_ref(),
-        dry_run: opts.flags.contains(FixFlags::DRY_RUN) || opts.plan.is_some(),
-        output: if opts.plan.is_some() {
-            OutputFormat::Json
-        } else {
-            opts.output
-        },
-    });
-    let had_write_error = edits.had_error;
-    let catalog_totals = std::mem::take(&mut edits.catalog);
-    let mut fixes = std::mem::take(&mut edits.records);
-    for line in edits.previews.drain(..) {
-        eprintln!("{line}");
-    }
-    let plan = reader.bind(edits);
-    let ids = fallow_types::identity::dead_code_finding_ids(&mut results);
-    let preview = if bound {
-        Some(
-            approval::build(opts, run, &config, ids.clone(), &plan)
-                .map_err(|error| approval::error(opts, &error))?,
-        )
+    let mode = match (approved.as_ref(), opts.output) {
+        (Some(approval), _) => FixMode::Apply(approval),
+        (None, OutputFormat::Json) if opts.flags.contains(FixFlags::EMIT_OUTPUT) => {
+            FixMode::PreviewForApproval
+        }
+        (None, _) => FixMode::Preview,
+    };
+    let request = FixRequest {
+        run,
+        config: &config,
+        config_path: opts.config_path.as_ref(),
+        mode,
+        output: opts.output,
+        scope: &opts.scope,
+        workspace,
+        diff: crate::report::ci::diff_filter::shared_diff_index()
+            .zip(crate::report::ci::diff_filter::shared_diff_raw()),
+        changed_since: crate::requests::resolve_changed_since,
+        report_baselines: crate::requests::warn_if_package_baselines_stood_down,
+        baselines: crate::requests::package_baseline_cache(),
+        no_create_config: opts.flags.contains(FixFlags::NO_CREATE_CONFIG),
+        seed: approval::config_seed,
+        refine: approval::refine,
+        reload: &reload,
+    };
+    let result = if approved.is_none() && !opts.flags.contains(FixFlags::DRY_RUN) {
+        confirm_and_apply(request)
     } else {
-        None
-    };
-
-    let exit_code = finalize_fix_run(
-        opts,
-        plan,
-        &mut fixes,
-        had_write_error,
-        &FinalizeContext {
-            run,
-            approved,
-            ids: &ids,
-            preview,
-            catalog_totals: &catalog_totals,
-            config: &config,
-            diagnostics: &diagnostics,
-        },
-    );
-    *fix_count = fixes.len();
-    Ok(exit_code)
-}
-
-/// The run facts that [`finalize_fix_run`] reads besides the plan.
-struct FinalizeContext<'a> {
-    run: fallow_engine::resolved_run::Runnable<'a>,
-    approved: Option<approval::Approval>,
-    ids: &'a [String],
-    preview: Option<fallow_output::FixEditPlan>,
-    catalog_totals: &'a CatalogFixSummary,
-    config: &'a fallow_config::ResolvedConfig,
-    diagnostics: &'a [fallow_config::WorkspaceDiagnostic],
-}
-
-/// Commit the plan, emit output, and compute the exit code after every fixer ran.
-fn finalize_fix_run(
-    opts: &FixOptions<'_>,
-    plan: CommitBatch,
-    fixes: &mut Vec<serde_json::Value>,
-    mut had_write_error: bool,
-    context: &FinalizeContext<'_>,
-) -> ExitCode {
-    let catalog_totals = context.catalog_totals;
-    let plan_skip_records = build_skipped_records(opts.root, &plan.skipped, opts.output);
-    fixes.extend(plan_skip_records.iter().cloned());
-
-    let has_recoverable_skip = plan
-        .skipped
-        .iter()
-        .any(|skip| !skip.reason.is_intentional());
-
-    let blocking = blocking_diagnostics(context.config, context.diagnostics, fixes);
-    name_blocking_diagnostics_in_help(fixes, &blocking);
-
-    if let (Some(approved), Some(current)) = (&context.approved, &context.preview) {
-        if had_write_error || has_recoverable_skip || context.run.run().sources_changed() {
-            return approval::error(opts, &"The analysis inputs changed or planning failed");
-        }
-        if let Err(error) = approval::validate(approved, current, fixes) {
-            return approval::error(opts, &error);
-        }
-        // Planning collects config diagnostics in the JSON preview.
-        if matches!(opts.output, OutputFormat::Human) {
-            for fix in fixes
-                .iter()
-                .filter(|fix| fix["type"] == "add_ignore_exports" && fix["skipped"] == true)
-            {
-                if let Some(message) = fix["description"].as_str() {
-                    eprintln!("{message}");
-                }
-            }
-        }
+        programmatic::fix::run(&request)
     }
-    let commit_outcome = commit_fix_plan(opts, plan, fixes);
-    strip_target_sidechannel(fixes);
-    let recheck = if commit_outcome.written.is_empty() {
-        None
-    } else {
-        match approval::recheck(opts, context, fixes) {
-            Ok(report) => Some(report),
-            Err(code) => {
-                eprintln!("Fixes were written, but the finding recheck failed.");
-                return code;
-            }
-        }
-    };
-    let skip_counts = count_fix_skips(&plan_skip_records);
-    if commit_outcome.had_failures() {
-        had_write_error = true;
+    .map_err(|error| crate::error::emit_programmatic_error(&error, opts.output, opts.json_style))?;
+    *fix_count = result.fixes.len();
+    for message in &result.messages {
+        eprintln!("{message}");
     }
-    if has_recoverable_skip {
-        had_write_error = true;
-    }
-
-    if opts.flags.contains(FixFlags::EMIT_OUTPUT)
-        && let Err(code) = emit_fix_output(&FixOutputInput {
-            had_write_error,
-            output: opts.output,
-            json_style: opts.json_style,
-            quiet: opts.flags.contains(FixFlags::QUIET),
-            dry_run: opts.flags.contains(FixFlags::DRY_RUN),
-            fixes,
-            plan: context
-                .preview
-                .as_ref()
-                .filter(|_| opts.flags.contains(FixFlags::DRY_RUN)),
-            recheck: recheck.as_ref(),
-            catalog_applied: catalog_totals.applied,
-            catalog_skipped: catalog_totals.skipped,
-            catalog_comment_lines_removed: catalog_totals.comment_lines_removed,
-            content_changed_count: skip_counts.content_changed,
-            mixed_line_endings_count: skip_counts.mixed_line_endings,
-            low_confidence_count: skip_counts.low_confidence,
-            low_confidence_dependency_count: count_withheld_dependency_fixes(fixes),
-            low_confidence_member_count: count_withheld_member_fixes(fixes),
-            kept_re_export_count: count_withheld_export_fixes(fixes, SkipReason::KeptReExport),
-            shared_declaration_count: count_withheld_export_fixes(
-                fixes,
-                SkipReason::SharedDeclarationInUse,
-            ),
-            test_importer_count: count_withheld_export_fixes(fixes, SkipReason::TestImporters),
-            kept_import_count: count_withheld_export_fixes(fixes, SkipReason::KeptImport),
-            incomplete_analysis_diagnostics: &blocking,
-        })
+    if !opts.flags.contains(FixFlags::QUIET)
+        && !matches!(opts.output, OutputFormat::Json)
+        && let Some(recheck) = &result.recheck
     {
-        return code;
+        eprintln!(
+            "Recheck: {} absent, {} hidden, {} still reported.",
+            recheck.absent.len(),
+            recheck.hidden.len(),
+            recheck.remaining.len()
+        );
     }
-
-    if had_write_error {
-        exit_invalid_input()
-    } else {
-        ExitCode::SUCCESS
+    if opts.flags.contains(FixFlags::EMIT_OUTPUT) {
+        emit_fix_output(opts, &result)?;
     }
+    Ok(ExitCode::from(result.exit_code))
 }
 
-fn emit_empty_fix_output(opts: &FixOptions<'_>) -> ExitCode {
+/// A terminal approves the same bound edits as a saved JSON preview. A change
+/// during the prompt invalidates the plan before the first write.
+fn confirm_and_apply(mut request: FixRequest<'_>) -> Result<FixOutput, ProgrammaticError> {
+    let output = request.output;
+    request.output = OutputFormat::Human;
+    request.mode = FixMode::PreviewForApproval;
+    let preview = programmatic::fix::run(&request)?;
+    for message in &preview.messages {
+        eprintln!("{message}");
+    }
+    let Some(plan) = preview.plan else {
+        return Err(ProgrammaticError::new(
+            "Cannot confirm fixes without a preview.",
+            2,
+        ));
+    };
+    if preview.exit_code != 0 {
+        return Err(ProgrammaticError::new(
+            "Cannot apply an incomplete preview. Resolve the skipped edits or narrow the scope and try again.",
+            2,
+        ));
+    }
+    if !plan.files.is_empty() {
+        eprint!("Apply the proposed fixes? [y/N] ");
+        let mut answer = String::new();
+        if std::io::stdin().read_line(&mut answer).is_err()
+            || !matches!(answer.trim().to_ascii_lowercase().as_str(), "y" | "yes")
+        {
+            return Err(ProgrammaticError::new(
+                "Fixes cancelled. No files were modified.",
+                2,
+            ));
+        }
+    }
+    let approved = FixApproval::Preview {
+        dry_run: true,
+        fixes: preview.fixes,
+        plan,
+    };
+    programmatic::fix::run(&FixRequest {
+        mode: FixMode::Apply(&approved),
+        output,
+        ..request
+    })
+}
+
+fn emit_fix_output(opts: &FixOptions<'_>, result: &FixOutput) -> Result<(), ExitCode> {
+    let report = result.report();
     if matches!(
         opts.output,
         OutputFormat::Json | OutputFormat::GithubSummary
     ) {
-        let fixes = [];
-        match fallow_output::serialize_fix_json_output(fallow_output::FixJsonOutputInput {
-            dry_run: opts.flags.contains(FixFlags::DRY_RUN),
-            fixes: &fixes,
-            skipped_content_changed: 0,
-            skipped_mixed_line_endings: 0,
-            skipped_low_confidence_exports: 0,
-            skipped_low_confidence_dependencies: 0,
-            skipped_low_confidence_members: 0,
-            skipped_kept_re_exports: 0,
-            skipped_shared_declarations: 0,
-            skipped_test_importers: 0,
-            skipped_kept_imports: 0,
-            incomplete_analysis_diagnostics: &[],
-        }) {
-            Ok(envelope) if matches!(opts.output, OutputFormat::GithubSummary) => {
-                return crate::report::github_summary::print_fix_summary(&envelope);
-            }
-            Ok(envelope) => match opts.json_style.serialize(&envelope) {
-                Ok(json) => crate::report::sink::stdoutln!("{json}"),
-                Err(e) => {
-                    eprintln!("Error: failed to serialize fix output: {e}");
-                    return exit_invalid_input();
-                }
-            },
-            Err(e) => {
-                eprintln!("Error: failed to serialize fix output: {e}");
-                return exit_invalid_input();
-            }
-        }
-    } else if matches!(opts.output, OutputFormat::GithubAnnotations) {
-        // A fix plan has no annotations.
-    } else if !opts.flags.contains(FixFlags::QUIET) {
-        eprintln!("No findings to fix.");
-    }
-    ExitCode::SUCCESS
-}
-
-struct FixOutputInput<'a> {
-    had_write_error: bool,
-    plan: Option<&'a fallow_output::FixEditPlan>,
-    recheck: Option<&'a fallow_output::FixRecheck>,
-    output: OutputFormat,
-    json_style: crate::json_style::JsonStyle,
-    quiet: bool,
-    dry_run: bool,
-    fixes: &'a [serde_json::Value],
-    catalog_applied: usize,
-    catalog_skipped: usize,
-    catalog_comment_lines_removed: usize,
-    content_changed_count: usize,
-    mixed_line_endings_count: usize,
-    low_confidence_count: usize,
-    low_confidence_dependency_count: usize,
-    low_confidence_member_count: usize,
-    kept_re_export_count: usize,
-    shared_declaration_count: usize,
-    test_importer_count: usize,
-    kept_import_count: usize,
-    incomplete_analysis_diagnostics: &'a [fallow_output::IncompleteAnalysisDiagnostic],
-}
-
-fn emit_fix_output(input: &FixOutputInput<'_>) -> Result<(), ExitCode> {
-    if matches!(
-        input.output,
-        OutputFormat::Json | OutputFormat::GithubSummary
-    ) {
-        let mut report = fallow_output::build_fix_json_output(fallow_output::FixJsonOutputInput {
-            dry_run: input.dry_run,
-            fixes: input.fixes,
-            skipped_content_changed: input.content_changed_count,
-            skipped_mixed_line_endings: input.mixed_line_endings_count,
-            skipped_low_confidence_exports: input.low_confidence_count,
-            skipped_low_confidence_dependencies: input.low_confidence_dependency_count,
-            skipped_low_confidence_members: input.low_confidence_member_count,
-            skipped_kept_re_exports: input.kept_re_export_count,
-            skipped_shared_declarations: input.shared_declaration_count,
-            skipped_test_importers: input.test_importer_count,
-            skipped_kept_imports: input.kept_import_count,
-            incomplete_analysis_diagnostics: input.incomplete_analysis_diagnostics,
-        });
-        report.plan = input.plan;
-        report.recheck = input.recheck;
         match report.into_envelope() {
-            Ok(envelope) if matches!(input.output, OutputFormat::GithubSummary) => {
+            Ok(envelope) if matches!(opts.output, OutputFormat::GithubSummary) => {
                 let _ = crate::report::github_summary::print_fix_summary(&envelope);
             }
             Ok(mut envelope) => {
-                if input.had_write_error {
+                if result.exit_code != 0 {
                     envelope["exit_code"] = fallow_output::exit_code::EXIT_INVALID_INPUT.into();
                 }
-                match input.json_style.serialize(&envelope) {
+                match opts.json_style.serialize(&envelope) {
                     Ok(json) => crate::report::sink::stdoutln!("{json}"),
                     Err(e) => {
                         eprintln!("Error: failed to serialize fix output: {e}");
@@ -448,54 +256,17 @@ fn emit_fix_output(input: &FixOutputInput<'_>) -> Result<(), ExitCode> {
                 return Err(exit_invalid_input());
             }
         }
-    } else if matches!(input.output, OutputFormat::GithubAnnotations) {
+    } else if matches!(opts.output, OutputFormat::GithubAnnotations) {
         // A fix plan has no annotations.
     } else {
-        emit_human_summary(input);
+        let quiet = opts.flags.contains(FixFlags::QUIET);
+        if result.has_findings || result.plan.is_some() || opts.plan.is_some() {
+            emit_human_summary(&report, &result.catalog, quiet);
+        } else if !quiet {
+            eprintln!("No findings to fix.");
+        }
     }
     Ok(())
-}
-
-/// Build JSON entries for files the CommitBatch decided to skip during the
-/// hash-precondition check. One entry per skipped file; the orchestrator
-/// surfaces them in the same `fixes` array used for applied fixes so
-/// the JSON report and the human summary show
-/// the diagnostic in one stream.
-///
-/// The per-file stderr diagnostic is gated on format, never on `--quiet`: a
-/// JSON consumer reads the same records off the returned vec, and a human
-/// caller must see every mutation fallow refused even when it asked for quiet
-/// output. The `Would remove` lines it sits beside are gated the same way.
-fn build_skipped_records(
-    root: &Path,
-    skipped: &[SkippedFile],
-    output: OutputFormat,
-) -> Vec<serde_json::Value> {
-    skipped
-        .iter()
-        .map(|skip| {
-            let relative = skip.path.strip_prefix(root).unwrap_or(&skip.path);
-            if !matches!(output, OutputFormat::Json) {
-                eprintln!("{}", skip.reason.human_message(relative));
-            }
-            let mut record = serde_json::json!({
-                "type": "skipped",
-                "path": relative.to_string_lossy().replace('\\', "/"),
-                "skipped": true,
-                "skip_reason": skip.reason.as_wire_str(),
-                "help": skip.reason.help(),
-            });
-            if !skip.caveats.is_empty() {
-                let tokens: Vec<&str> = skip
-                    .caveats
-                    .iter()
-                    .map(|caveat| ReachabilityCaveat::token(*caveat))
-                    .collect();
-                record["reachability_caveats"] = serde_json::json!(tokens);
-            }
-            record
-        })
-        .collect()
 }
 
 /// Emit the human fix summary, split by what `--quiet` may drop.
@@ -505,21 +276,21 @@ fn build_skipped_records(
 /// NOT drop what fallow refused to change. `Would remove` lines are gated on
 /// format alone, so suppressing only the withheld half turned a quiet plan that
 /// is partial into one that reads as complete.
-fn emit_human_summary(input: &FixOutputInput<'_>) {
-    if !input.quiet {
+fn emit_human_summary(
+    input: &FixJsonOutput<'_>,
+    catalog: &fallow_engine::fix_plan::catalog::CatalogFixSummary,
+    quiet: bool,
+) {
+    if !quiet {
         emit_created_config_messages(input.fixes);
-        emit_fix_count_line(
-            input.dry_run,
-            input.fixes,
-            input.catalog_comment_lines_removed,
-        );
-        if !input.dry_run && input.catalog_applied > 0 {
+        emit_fix_count_line(input.dry_run, input.fixes, catalog.comment_lines_removed);
+        if !input.dry_run && catalog.applied > 0 {
             eprintln!(
                 "Catalog entries were removed from pnpm-workspace.yaml. Run `pnpm install` to refresh pnpm-lock.yaml.",
             );
         }
     }
-    emit_residual_skip_warnings(input);
+    emit_residual_skip_warnings(input, catalog.skipped);
     print_blocking_diagnostics(input.fixes, input.incomplete_analysis_diagnostics);
 }
 
@@ -578,8 +349,8 @@ fn emit_fix_count_line(
 ///
 /// Every line here names a mutation fallow declined to make, so none of them
 /// honour `--quiet`. See [`emit_human_summary`].
-fn emit_residual_skip_warnings(input: &FixOutputInput<'_>) {
-    for warning in residual_skip_warnings(input) {
+fn emit_residual_skip_warnings(input: &FixJsonOutput<'_>, catalog_skipped: usize) {
+    for warning in residual_skip_warnings(input, catalog_skipped) {
         if let Some(line) = warning.render() {
             eprintln!("{line}");
         }
@@ -613,73 +384,73 @@ impl SkipWarning {
     }
 }
 
-fn residual_skip_warnings(input: &FixOutputInput<'_>) -> [SkipWarning; 10] {
+fn residual_skip_warnings(input: &FixJsonOutput<'_>, catalog_skipped: usize) -> [SkipWarning; 10] {
     [
         SkipWarning {
-            count: input.catalog_skipped,
+            count: catalog_skipped,
             prefix: "Skipped ",
             singular: "catalog entry",
             plural: "catalog entries",
             suffix: " with hardcoded consumers or other guards (run with --format json for details).",
         },
         SkipWarning {
-            count: input.content_changed_count,
+            count: input.skipped_content_changed,
             prefix: "Skipped ",
             singular: "file",
             plural: "files",
             suffix: " that changed since `fallow dead-code` ran. Re-run `fallow fix` to refresh the analysis.",
         },
         SkipWarning {
-            count: input.mixed_line_endings_count,
+            count: input.skipped_mixed_line_endings,
             prefix: "Skipped ",
             singular: "file",
             plural: "files",
             suffix: " with mixed CRLF/LF line endings or a bare CR line ending. Normalize each file (`dos2unix <path>` or `git config core.autocrlf input` + re-checkout) before re-running.",
         },
         SkipWarning {
-            count: input.low_confidence_count,
+            count: input.skipped_low_confidence_exports,
             prefix: "Kept unused exports in ",
             singular: "file",
             plural: "files",
             suffix: " where consumers may be invisible to fallow (test, mock, and fixture directories, files with unresolved imports, or files whose verdict rests on a source the run did not fully analyze). Still listed by `fallow dead-code`; remove by hand if you have confirmed they are unused.",
         },
         SkipWarning {
-            count: input.low_confidence_dependency_count,
+            count: input.skipped_low_confidence_dependencies,
             prefix: "Kept ",
             singular: "declared package",
             plural: "declared packages",
             suffix: " whose only import may sit in a file this run did not fully read. Resolve the paths listed below, then re-run `fallow fix`.",
         },
         SkipWarning {
-            count: input.low_confidence_member_count,
+            count: input.skipped_low_confidence_members,
             prefix: "Kept ",
             singular: "unused enum member",
             plural: "unused enum members",
             suffix: " whose only reference may sit in a file this run did not fully analyze. Resolve the paths listed below, then re-run `fallow fix`.",
         },
         SkipWarning {
-            count: input.kept_re_export_count,
+            count: input.skipped_kept_re_exports,
             prefix: "Kept ",
             singular: "unused export",
             plural: "unused exports",
             suffix: " that a kept re-export still names. Removing them would break that re-export. Remove the re-export first (run with --format json for each entry), then re-run `fallow fix`.",
         },
         SkipWarning {
-            count: input.shared_declaration_count,
+            count: input.skipped_shared_declarations,
             prefix: "Kept ",
             singular: "unused export",
             plural: "unused exports",
             suffix: " whose `export` keyword also exports a name that is in use, as in `export const { a, b } = x;`. Move each unused name to a declaration without `export` by hand (run with --format json for each entry).",
         },
         SkipWarning {
-            count: input.test_importer_count,
+            count: input.skipped_test_importers,
             prefix: "Kept ",
             singular: "unused export",
             plural: "unused exports",
             suffix: " that a test, story, fixture or other file outside the production scope imports. Removing them would break that import. Change or remove the import first (run with --format json for each entry), then re-run `fallow fix --production`.",
         },
         SkipWarning {
-            count: input.kept_import_count,
+            count: input.skipped_kept_imports,
             prefix: "Kept ",
             singular: "unused export",
             plural: "unused exports",

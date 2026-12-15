@@ -1,5 +1,6 @@
 import { parseReport, visibleRuleCounts } from "./report.js";
 import * as child_process from "node:child_process";
+import { randomUUID } from "node:crypto";
 import * as path from "node:path";
 // VS Code injects this module into the extension host at runtime.
 // fallow-ignore-next-line unlisted-dependency
@@ -58,7 +59,7 @@ import {
   getExtensionVersion,
   getInstalledCliPath,
 } from "./download.js";
-import { buildWorkspacesArgs, compareVersions } from "./cli-args-utils.js";
+import { appendCommonScopeArgs, buildWorkspacesArgs, compareVersions } from "./cli-args-utils.js";
 import {
   buildFixArgs,
   createFixPreviewItems,
@@ -165,6 +166,8 @@ export class FallowExecError extends Error {
 }
 
 interface ExecFallowOptions {
+  readonly stdin?: string;
+  readonly environment?: NodeJS.ProcessEnv;
   readonly env?: ChildEnvOverrides;
 }
 
@@ -196,10 +199,21 @@ export const execFallow = (
 
     const child = child_process.spawn(binary, [...args], {
       cwd,
-      env: { ...fallowChildEnvironment(binary, getWorkspaceRoot()), ...options.env },
-      stdio: ["ignore", "pipe", "pipe"],
+      env: options.environment ?? {
+        ...fallowChildEnvironment(binary, getWorkspaceRoot()),
+        ...options.env,
+      },
+      stdio: [options.stdin === undefined ? "ignore" : "pipe", "pipe", "pipe"],
     });
     registerChild(child);
+    let inputError: Error | undefined;
+    if (options.stdin !== undefined && child.stdin) {
+      // A rejected plan can close stdin early. Prefer the CLI diagnostic on exit.
+      child.stdin.on("error", (error) => {
+        inputError = error;
+      });
+      child.stdin.end(options.stdin);
+    }
 
     let stdout = "";
     let stderr = "";
@@ -279,6 +293,10 @@ export const execFallow = (
         return;
       }
 
+      if (inputError) {
+        reject(inputError);
+        return;
+      }
       resolve(stdout);
     });
   });
@@ -576,21 +594,43 @@ const confirmApplyFixes = async (): Promise<boolean> => {
   return confirm === "Yes";
 };
 
-/**
- * Ask for confirmation, then save all editors. The fix reads the files on
- * disk, so it must not run over unsaved edits.
- */
-const confirmAndSaveForFix = async (): Promise<boolean> => {
-  if (!(await confirmApplyFixes())) {
+/** Each read-only editor belongs to one preview, including concurrent reviews. */
+const reviewFixJson = async (raw: string): Promise<boolean> => {
+  const scheme = `fallow-fix-${randomUUID()}`;
+  const uri = vscode.Uri.parse(`${scheme}:/fix-preview.json`);
+  const provider = vscode.workspace.registerTextDocumentContentProvider(scheme, {
+    provideTextDocumentContent: () => raw,
+  });
+  const listener = vscode.workspace.onDidCloseTextDocument((document) => {
+    if (document.uri.scheme === scheme) {
+      listener.dispose();
+      provider.dispose();
+    }
+  });
+  try {
+    const editor = await vscode.window.showTextDocument(uri);
+    return (await confirmApplyFixes()) && !editor.document.isClosed;
+  } catch (error) {
+    listener.dispose();
+    provider.dispose();
+    throw error;
+  }
+};
+
+const hasUnsavedFiles = (root: string): boolean => {
+  const dirty = vscode.workspace.textDocuments.some(
+    (doc) =>
+      doc.isDirty &&
+      doc.uri.scheme === "file" &&
+      vscode.workspace.getWorkspaceFolder(doc.uri)?.uri.fsPath === root,
+  );
+  if (!dirty) {
     return false;
   }
-  if (await vscode.workspace.saveAll(false)) {
-    return true;
-  }
   void vscode.window.showWarningMessage(
-    "Fallow: not all files could be saved. No fixes were applied.",
+    "Fallow: save your changes and preview the fixes again. No fixes were applied.",
   );
-  return false;
+  return true;
 };
 
 const openFixLocation = async (root: string, fix: FixAction | undefined): Promise<void> => {
@@ -671,29 +711,42 @@ const partialFixSummary = (error: unknown): string => {
 const showDryRunPreview = async (
   root: string,
   result: FallowFixResult,
+  raw: string | null,
   warningNote?: string,
-): Promise<void> => {
+): Promise<boolean> => {
   const available = result.fixes.filter((fix) => !fix.skipped);
   const skipped = skippedFixLabel(result.fixes.length - available.length);
   if (available.length === 0) {
     void vscode.window.showInformationMessage(`Fallow: no fixes available${skipped}.`);
-    return;
+    return false;
   }
 
   if (warningNote) {
     void vscode.window.showWarningMessage(`Fallow: the fix run skipped some files. ${warningNote}`);
   }
 
+  const canApply =
+    raw !== null &&
+    result.dry_run === true &&
+    result.plan?.version === 1 &&
+    Array.isArray(result.plan.files) &&
+    result.plan.files.length > 0;
+  if (!canApply && !warningNote) {
+    void vscode.window.showWarningMessage(
+      "Fallow: no bound plan in this preview. Update the CLI and preview the fixes again.",
+    );
+  }
   const quickPickItems: FixQuickPickItem[] = [];
   for (const item of createFixPreviewItems(available)) {
     if (item.action === "apply-all") {
+      if (!canApply) continue;
       quickPickItems.push({
         label: "",
         kind: vscode.QuickPickItemKind.Separator,
         action: "navigate",
       });
       quickPickItems.push({
-        label: "$(play) Apply all fixes",
+        label: `$(json) ${item.label}`,
         description: item.description,
         action: item.action,
       });
@@ -711,19 +764,21 @@ const showDryRunPreview = async (
 
   const picked = await vscode.window.showQuickPick(quickPickItems, {
     title: `Fallow: ${fixCountLabel(available.length)} available${skipped}`,
-    placeHolder: "Review fixes. Select 'Apply all fixes' to apply, or click a fix to navigate",
+    placeHolder: canApply
+      ? "Select a fix to navigate, or review the JSON plan before confirming"
+      : "Select a fix to navigate. This preview cannot be applied.",
   });
 
   if (!picked) {
-    return;
+    return false;
   }
 
   if (picked.action === "apply-all") {
-    void vscode.commands.executeCommand("fallow.fix");
-    return;
+    return canApply && (await reviewFixJson(raw));
   }
 
   await openFixLocation(root, picked.fix);
+  return false;
 };
 
 export const runAnalysis = async (
@@ -1140,7 +1195,7 @@ const showPartialDryRunPreview = async (
     return null;
   }
   const note = formatRecoverableSkipAdvice(partial) || message;
-  await showDryRunPreview(root, partial, note);
+  await showDryRunPreview(root, partial, null, note);
   return partial;
 };
 
@@ -1157,38 +1212,40 @@ const showApplySummary = (result: FallowFixResult): void => {
   void vscode.window.showInformationMessage(`Fallow: ${fixSummary(result)}.`);
 };
 
-/** Build the arguments of a `fallow fix` run, run the CLI and parse its report. */
-const execFixCli = async (
-  context: vscode.ExtensionContext,
-  root: string,
-  dryRun: boolean,
-): Promise<FallowFixResult> => {
-  const { binary, version: cliVersion } = await resolveCliForRun(context);
-  const { args: fixArgs, skipped: skippedRemote } = buildFixArgs(
-    dryRun,
-    getProductionOverride(),
-    getAllowRemoteExtends(),
-    cliVersion,
-  );
-  const configPath = getResolvedConfigPath();
-  if (configPath) {
-    fixArgs.push("--config", configPath);
+/** Capture the scope and policy once. Neither invocation may retry with fewer flags. */
+const prepareFix = async (context: vscode.ExtensionContext, root: string) => {
+  const { binary, version } = await resolveCliForRun(context);
+  const production = getProductionOverride();
+  const allowRemote = getAllowRemoteExtends();
+  const preview = buildFixArgs(true, production, allowRemote, version);
+  const apply = buildFixArgs(false, production, allowRemote, version);
+  const scope: string[] = [];
+  appendCommonScopeArgs(scope, {
+    changedSince: getChangedSince(),
+    workspace: resolveActiveWorkspaceScope(context),
+    configPath: getResolvedConfigPath(root),
+  });
+  const skipped = appendTypeAwareArgs(scope, getTypeAwareSettings(), version);
+  if (preview.skipped.length || skipped) {
+    noteSkippedCapabilities(skipped ? [...preview.skipped, skipped] : preview.skipped, binary);
   }
-
-  const skippedTypeAware = appendTypeAwareArgs(fixArgs, getTypeAwareSettings(), cliVersion);
-  const skipped = skippedTypeAware ? [...skippedRemote, skippedTypeAware] : skippedRemote;
-  if (skipped.length > 0) {
-    noteSkippedCapabilities(skipped, binary);
-  }
-  const output = await execFallowTolerant(fixArgs, root, binary);
-  return JSON.parse(output) as FallowFixResult;
+  const environment = binary ? fallowChildEnvironment(binary, root) : undefined;
+  return (stdin?: string) =>
+    vscode.window.withProgress(
+      {
+        location: vscode.ProgressLocation.Notification,
+        title: stdin === undefined ? "Fallow: Previewing fixes..." : "Fallow: Applying fixes...",
+        cancellable: false,
+      },
+      () =>
+        execFallow(binary, [...(stdin === undefined ? preview : apply).args, ...scope], root, {
+          environment,
+          stdin,
+        }),
+    );
 };
 
-/**
- * Run `fallow fix`. An apply run asks for confirmation and saves all editors
- * first. `afterRun` runs once the CLI was started, also when it failed, since
- * a failed apply run can have changed files before it stopped.
- */
+/** Both commands review one preview. Only an apply attempt needs a refresh. */
 export const runFix = async (
   context: vscode.ExtensionContext,
   dryRun: boolean,
@@ -1200,46 +1257,42 @@ export const runFix = async (
     return null;
   }
 
-  if (!dryRun && !(await confirmAndSaveForFix())) {
-    return null;
-  }
-
+  let applying = false;
   try {
-    // A fix run can take as long as an analysis. Without the notification,
-    // the user sees nothing between the confirmation and the summary.
-    const result = await vscode.window.withProgress(
-      {
-        location: vscode.ProgressLocation.Notification,
-        title: dryRun ? "Fallow: Previewing fixes..." : "Fallow: Applying fixes...",
-        cancellable: false,
-      },
-      () => execFixCli(context, root, dryRun),
-    );
-
-    if (dryRun) {
-      await showDryRunPreview(root, result);
-    } else {
-      showApplySummary(result);
+    const execute = await prepareFix(context, root);
+    const raw = await execute();
+    const preview = JSON.parse(raw) as FallowFixResult;
+    if (!(await showDryRunPreview(root, preview, raw))) {
+      return dryRun ? preview : null;
     }
-
+    if (hasUnsavedFiles(root)) {
+      return null;
+    }
+    applying = true;
+    const result = JSON.parse(await execute(raw)) as FallowFixResult;
+    showApplySummary(result);
     return result;
   } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
-    const partial = dryRun ? await showPartialDryRunPreview(root, err, message) : null;
+    const message =
+      err instanceof FallowExecError
+        ? describeAnalysisFailure(err.stdout, err.message)
+        : err instanceof Error
+          ? err.message
+          : String(err);
+    const partial = applying ? null : await showPartialDryRunPreview(root, err, message);
     if (partial) {
-      return partial;
+      return dryRun ? partial : null;
     }
-    void vscode.window.showErrorMessage(`Fallow fix failed: ${message}${partialFixSummary(err)}`);
+    const next = applying ? " Run Preview Fixes again before retrying." : "";
+    void vscode.window.showErrorMessage(
+      `Fallow fix failed: ${message}${partialFixSummary(err)}${next}`,
+    );
     return null;
   } finally {
-    await afterRun?.();
+    if (applying) await afterRun?.();
   }
 };
 
-/**
- * Apply fixes, then call `refresh` when the CLI ran. A declined confirmation
- * or a failed save changes no file on disk, so it skips the refresh.
- */
 export const applyFixes = async (
   context: vscode.ExtensionContext,
   refresh: () => Promise<void>,

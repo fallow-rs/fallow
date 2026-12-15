@@ -100,6 +100,9 @@ libc = { workspace = true }
 rustix = { workspace = true }
 signal-hook = { workspace = true }
 
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+rustix = { workspace = true, features = ["pty"] }
+
 [target.'cfg(windows)'.dependencies]
 windows-sys = { workspace = true }
 

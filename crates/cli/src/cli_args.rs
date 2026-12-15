@@ -438,11 +438,12 @@ pub struct FixArgs {
     pub dry_run: bool,
 
     /// Apply an approved JSON preview from --dry-run --format json.
-    /// Repeat the scope and policy flags. A change to the plan stops all writes.
+    /// Use --plan - to read it from standard input. Repeat the scope and
+    /// policy flags. A change to the plan stops all writes.
     #[arg(long, value_name = "FILE", conflicts_with = "dry_run")]
     pub plan: Option<PathBuf>,
 
-    /// Skip the interactive prompt. Unattended use requires --plan.
+    /// Require an approved --plan, even at a terminal. The same rule applies to --force.
     #[arg(long, alias = "force")]
     pub yes: bool,
 

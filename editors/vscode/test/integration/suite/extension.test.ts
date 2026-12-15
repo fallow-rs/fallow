@@ -118,6 +118,7 @@ describe("Fallow VS Code extension", () => {
   const windowApi = vscode.window as any;
   const originalShowQuickPick = vscode.window.showQuickPick;
   const originalShowTextDocument = vscode.window.showTextDocument;
+  const originalShowErrorMessage = vscode.window.showErrorMessage;
   const originalShowWarningMessage = vscode.window.showWarningMessage;
   const originalShowInformationMessage = vscode.window.showInformationMessage;
 
@@ -161,6 +162,7 @@ describe("Fallow VS Code extension", () => {
 
     windowApi.showQuickPick = originalShowQuickPick;
     windowApi.showTextDocument = originalShowTextDocument;
+    windowApi.showErrorMessage = originalShowErrorMessage;
     windowApi.showWarningMessage = originalShowWarningMessage;
     windowApi.showInformationMessage = originalShowInformationMessage;
   });
@@ -420,34 +422,77 @@ describe("Fallow VS Code extension", () => {
     ]);
   });
 
-  it("cancels apply mode before invoking the CLI", async () => {
-    windowApi.showWarningMessage = async () => "No";
+  const selectApply = (items: readonly { action: string }[]) =>
+    items.find((item) => item.action === "apply-all");
 
-    const result = await api.runFix(testContext(), false);
-
-    assert.equal(result, null);
-    assert.deepEqual(readFixCommands(), []);
+  it("cancels a preview without running apply", async () => {
+    windowApi.showQuickPick = async () => undefined;
+    windowApi.showWarningMessage = async () => "Yes";
+    assert.equal(await api.runFix(testContext(), false), null);
+    assert.deepEqual(readFixCommands().map(({ args }) => args), [
+      ["fix", "--dry-run", "--format", "json", "--quiet"],
+    ]);
   });
 
-  it("applies fixes after confirmation and reports the result", async () => {
-    let infoMessage = "";
+  it("opens the original JSON for review and cancels without writing", async () => {
+    windowApi.showQuickPick = async (items: { action: string }[]) => selectApply(items);
+    windowApi.showWarningMessage = async () => "No";
+    assert.equal(await api.runFix(testContext(), false), null);
+    const document = vscode.window.activeTextEditor?.document;
+    assert.ok(document && document.uri.scheme.startsWith("fallow-fix-"));
+    const preview = fs.readFileSync(path.join(workspaceFolder().uri.fsPath, ".preview.json"), "utf8");
+    assert.equal(document.getText(), preview);
+    assert.equal(readFixCommands().length, 1);
+    await vscode.commands.executeCommand("workbench.action.closeActiveEditor");
+  });
 
+  it("reports a stale file without replacing the approved preview", async () => {
+    const file = path.join(workspaceFolder().uri.fsPath, "src/first.ts");
+    const original = fs.readFileSync(file, "utf8");
+    let error = "";
+    windowApi.showQuickPick = async (items: { action: string }[]) => {
+      fs.appendFileSync(file, "// user edit");
+      return selectApply(items);
+    };
     windowApi.showWarningMessage = async () => "Yes";
+    windowApi.showErrorMessage = async (message: string) => {
+      error = message;
+    };
+    try {
+      assert.equal(await api.runFix(testContext(), true), null);
+      assert.match(error, /src\/first.ts changed. Preview again/);
+      assert.equal(fs.readFileSync(file, "utf8"), original + "// user edit");
+      assert.deepEqual(readFixCommands().map(({ args }) => args[1]), ["--dry-run", "--plan"]);
+    } finally {
+      fs.writeFileSync(file, original);
+    }
+  });
+
+  it("pipes the exact preview to apply with the reviewed scope", async () => {
+    const context = testContext();
+    await context.workspaceState.update("fallow.workspaceScope", "pkg-a");
+    windowApi.showQuickPick = async (items: { action: string }[]) => {
+      await context.workspaceState.update("fallow.workspaceScope", "pkg-b");
+      return selectApply(items);
+    };
+    let reviewed = "";
+    windowApi.showWarningMessage = async () => {
+      reviewed = vscode.window.activeTextEditor?.document.getText() ?? "";
+      return "Yes";
+    };
+    let infoMessage = "";
     windowApi.showInformationMessage = async (message: string) => {
       infoMessage = message;
-      return undefined;
     };
-
-    const result = await api.runFix(testContext(), false);
-
-    assert.ok(result, "apply result should be returned");
-    assert.equal(result.fixes.length, 1);
-    assert.equal(infoMessage, "Fallow: applied 1 fix.");
+    const result = await api.runFix(context, false);
+    assert.equal(result?.total_fixed, 2);
+    assert.equal(infoMessage, "Fallow: applied 2 fixes.");
+    const policy = ["--format", "json", "--quiet", "--workspace", "pkg-a"];
+    const preview = fs.readFileSync(path.join(workspaceFolder().uri.fsPath, ".preview.json"), "utf8");
+    assert.equal(reviewed, preview);
     assert.deepEqual(readFixCommands(), [
-      {
-        command: "fix",
-        args: ["fix", "--yes", "--format", "json", "--quiet"],
-      },
+      { command: "fix", args: ["fix", "--dry-run", ...policy] },
+      { command: "fix", args: ["fix", "--plan", "-", ...policy], stdin: preview },
     ]);
   });
 });

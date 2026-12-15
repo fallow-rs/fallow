@@ -825,14 +825,6 @@ fn dispatch_and_finalize(
     let output = dispatch.output;
     let quiet = dispatch.quiet;
 
-    if cli.output_file.is_some()
-        && matches!(&command, Some(Command::Fix(args)) if args.plan.is_some())
-    {
-        return Err(emit_input_error(
-            "Cannot use --output-file with fix --plan. Read the report from stdout so the output file cannot overwrite an input before approval.",
-            output,
-        ));
-    }
     // Set up the report-file sink before dispatch so rendering lands in the file;
     // progress and the confirmation stay on stderr. `fallow mutation` opens the
     // file itself after the run, so the file never makes the worktree dirty.
