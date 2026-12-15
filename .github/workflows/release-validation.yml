@@ -94,10 +94,15 @@ jobs:
         run: |
           df -h .
           free -h
+          # Keep the Actions runner outside the compiler memory limit.
+          group=/sys/fs/cgroup/fallow-ledger
+          sudo mkdir "$group"
+          echo 14G | sudo tee "$group/memory.max"
           sample() {
             df -B1 --output=used,avail . | tail -1 >> "$RUNNER_TEMP/usage"
             tail -1 "$RUNNER_TEMP/usage"
             free -m
+            grep . "$group"/memory.{current,peak,swap.current,events}
           }
           finish() {
             kill "$monitor"
@@ -109,7 +114,11 @@ jobs:
           while sleep 30; do sample; done &
           monitor=$!
           trap finish EXIT
-          /usr/bin/time -v nice -n 10 node scripts/binary-size-ledger.mjs --measure "$BUILD"
+          (
+            pid=$BASHPID
+            echo "$pid" | sudo tee "$group/cgroup.procs"
+            exec /usr/bin/time -v node scripts/binary-size-ledger.mjs --measure "$BUILD"
+          )
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
