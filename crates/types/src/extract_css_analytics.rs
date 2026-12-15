@@ -74,6 +74,29 @@ pub struct CssCustomPropertyDefinition {
     pub line: u32,
 }
 
+/// Cascade-layer modifier on a top-level CSS `@import` rule. Internal staging
+/// consumed in-process by the health layer to propagate layer context across
+/// local stylesheet imports.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CssImportLayer {
+    /// `@import "..."` with no `layer` clause.
+    Unlayered,
+    /// `@import "..." layer;` targeting an anonymous cascade layer.
+    Anonymous,
+    /// `@import "..." layer(name);` with a CSS-serialized cascade layer path.
+    Named(String),
+}
+
+/// Top-level CSS `@import` target specifier and cascade-layer assignment.
+/// Internal staging only, never serialized.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CssLayerImport {
+    /// Raw URL or string specifier from the `@import` rule.
+    pub url: String,
+    /// Cascade-layer modifier on the `@import` rule.
+    pub layer: CssImportLayer,
+}
+
 /// Stylesheet-level structural CSS analytics, computed from the parsed CSS
 /// syntax tree. Feeds `fallow health` penalty weights and located findings,
 /// never a standalone CSS score.
@@ -140,13 +163,19 @@ pub struct CssAnalytics {
     pub keyframe_reference_lines: Vec<(String, u32)>,
     /// Distinct custom properties registered via an `@property` rule, sorted.
     pub registered_custom_properties: Vec<String>,
-    /// Distinct cascade layers declared (via `@layer a, b;` statements or named
-    /// `@layer a { }` blocks), sorted.
+    /// Distinct cascade layers declared (via `@layer a, b;` statements, named
+    /// `@layer a { }` blocks, or `@import ... layer(a)` rules), sorted.
     pub declared_layers: Vec<String>,
-    /// Distinct cascade layers populated by a named `@layer a { }` block, sorted.
-    /// A layer declared but never populated (and not imported into) is a
-    /// cleanup candidate.
+    /// Distinct cascade layers directly populated by a named `@layer a { }`
+    /// block or `@import ... layer(a)` rule, sorted. A declared layer is
+    /// considered used when it or any descendant sublayer is populated.
     pub populated_layers: Vec<String>,
+    /// Top-level `@import` rules with their cascade-layer modifiers for
+    /// cross-file layer context propagation. Internal staging only, never
+    /// serialized.
+    #[serde(skip)]
+    #[cfg_attr(feature = "schema", schemars(skip))]
+    pub layer_imports: Vec<CssLayerImport>,
     /// Distinct font families declared by an `@font-face` rule in the stylesheet,
     /// sorted. A declared family referenced by no `font-family` anywhere is a
     /// dead web-font payload (cleanup candidate).
