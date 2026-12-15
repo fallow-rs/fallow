@@ -1433,7 +1433,7 @@ impl ModuleInfoExtractor {
         &mut self,
         bindings: ParameterSinkBindings,
     ) {
-        self.scoped_require_aliases.push(FxHashSet::default());
+        self.scoped_require_aliases.push(FxHashMap::default());
         if !self.skip_security {
             self.sink_aliases.scoped_bindings.push(bindings.0);
         }

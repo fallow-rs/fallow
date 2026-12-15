@@ -31,7 +31,7 @@ const JOIN_FUNCTIONS: &[&str] = &["join", "resolve"];
 impl ModuleRelativePath {
     /// Append a relative path. Returns false for an absolute path, which
     /// discards the base in `path.resolve`.
-    fn push(&mut self, text: &str) -> bool {
+    pub(super) fn push(&mut self, text: &str) -> bool {
         if text.starts_with('/') {
             return false;
         }
@@ -68,6 +68,16 @@ impl ModuleRelativePath {
     pub(super) fn script_specifier(&self) -> Option<String> {
         let (_, extension) = self.parts.last()?.rsplit_once('.')?;
         if !SCRIPT_EXTENSIONS.contains(&extension) {
+            return None;
+        }
+        self.relative_file_specifier()
+    }
+
+    /// The relative import specifier of the path, for any non-empty,
+    /// non-declaration file path.
+    pub(super) fn relative_file_specifier(&self) -> Option<String> {
+        let last = self.parts.last()?;
+        if last.ends_with(".d.ts") || last.ends_with(".d.mts") || last.ends_with(".d.cts") {
             return None;
         }
         let prefix = if self.parents == 0 {
@@ -406,21 +416,48 @@ impl ModuleInfoExtractor {
         }
     }
 
-    /// Remove the path reference to `source`. A `fork` of a `const` path
-    /// replaces the reference that the declaration of the `const` recorded.
+    /// Remove the plain path reference to `source`. A `fork` of a `const` path
+    /// replaces the reference that the declaration of the `const` recorded,
+    /// without removing a whole-module bundler entry edge (`value_escapes`).
     pub(super) fn drop_path_reference(&mut self, source: &str) {
         let marks = &mut self.import_load_kind_marks;
         self.dynamic_imports.retain(|import| {
-            let is_path_reference = import.is_speculative
+            let is_plain_path_reference = import.is_speculative
                 && import.local_name.is_none()
+                && !import.value_escapes
                 && import.source == source
                 && marks.iter().any(|(span, kind)| {
                     *span == import.span && *kind == ImportLoadKind::PathReference
                 });
-            if is_path_reference {
+            if is_plain_path_reference {
                 marks.retain(|(span, _)| *span != import.span);
             }
-            !is_path_reference
+            !is_plain_path_reference
         });
+    }
+
+    /// Remove plain path references for every source in `sources` in one pass.
+    pub(super) fn drop_path_references(&mut self, sources: &rustc_hash::FxHashSet<String>) {
+        if sources.is_empty() {
+            return;
+        }
+        let marks = &mut self.import_load_kind_marks;
+        let mut dropped_spans = rustc_hash::FxHashSet::default();
+        self.dynamic_imports.retain(|import| {
+            let is_plain_path_reference = import.is_speculative
+                && import.local_name.is_none()
+                && !import.value_escapes
+                && sources.contains(&import.source)
+                && marks.iter().any(|(span, kind)| {
+                    *span == import.span && *kind == ImportLoadKind::PathReference
+                });
+            if is_plain_path_reference {
+                dropped_spans.insert(import.span);
+            }
+            !is_plain_path_reference
+        });
+        if !dropped_spans.is_empty() {
+            marks.retain(|(span, _)| !dropped_spans.contains(span));
+        }
     }
 }

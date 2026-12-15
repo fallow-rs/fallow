@@ -1108,7 +1108,9 @@ pub(crate) struct ModuleInfoExtractor {
     module_require_aliases: FxHashSet<String>,
     /// Per `nested_declaration_stack` frame: the bindings of
     /// `createRequire(<this file>)` declared there.
-    scoped_require_aliases: Vec<FxHashSet<String>>,
+    /// Scoped `createRequire(<this file>)` bindings per block/function scope,
+    /// storing each alias with the enclosing `catch` depth at its declaration.
+    scoped_require_aliases: Vec<FxHashMap<String, usize>>,
     nested_declaration_stack: Vec<FxHashSet<String>>,
     /// Per `nested_declaration_stack` frame: the names declared there that
     /// provably hold no class instance, such as `const service = { m() {} }` or
