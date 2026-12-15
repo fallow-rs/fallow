@@ -793,6 +793,9 @@ pub enum Command {
     Workspaces,
 
     /// Find code duplication and clone groups across the project.
+    ///
+    /// `fallow duplication` is the v4 name of this command.
+    #[command(visible_alias = "duplication")]
     Dupes {
         /// Detection mode: `strict`, `mild`, `weak`, or `semantic`. Defaults to
         /// the config file value, or `mild` if unset.

@@ -315,6 +315,7 @@ mod type_only_nearer_manifest_tests;
 mod typeorm_datasource_tests;
 mod unresolved_gitignored_target_tests;
 mod unused_export_config_hint_tests;
+mod v4_name_tests;
 mod walk_ignore_precedence_tests;
 mod watch_workspace_diagnostics_tests;
 mod workspace_config_patterns_tests;

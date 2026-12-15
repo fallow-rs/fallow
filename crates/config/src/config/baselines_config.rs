@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 /// baseline.
 #[derive(Debug, Default, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(transform = super::v4_names::baselines_schema))]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct BaselinesConfig {
     /// Path to the dead-code baseline file created by

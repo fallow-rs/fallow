@@ -427,8 +427,15 @@ pub struct Cli {
 
     /// Exit with code 1 if findings are reported, including commands that
     /// normally exit 0 (`dupes`, and bare `fallow` in JSON, SARIF, CodeClimate,
-    /// GitHub, comment, and review formats).
-    #[arg(hide_short_help = true, long, global = true, help_heading = "Gates")]
+    /// GitHub, comment, and review formats). `--fail-on-findings` is the v4
+    /// name of this flag.
+    #[arg(
+        hide_short_help = true,
+        long,
+        visible_alias = "fail-on-findings",
+        global = true,
+        help_heading = "Gates"
+    )]
     pub fail_on_issues: bool,
 
     /// Write SARIF output to a file in addition to the primary `--format`
