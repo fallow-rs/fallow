@@ -29,7 +29,8 @@ use rustc_hash::FxHashMap;
 
 use super::{
     MAX_SCRIPT_INDIRECTION_DEPTH, ScriptAnalysis, ScriptCommand, ScriptCommandContext,
-    accumulate_parsed_commands, could_be_file_path, parse_script_with_context, rebase_path, shell,
+    accumulate_parsed_commands, bin_paths, could_be_file_path, parse_script_with_context,
+    rebase_path, shell,
 };
 
 /// Shells whose first file argument is a script file (`bash scripts/a.sh`).
@@ -159,6 +160,7 @@ fn accumulate_command_and_helpers(
     let walk = roots.map(|roots| HelperWalk::new(root, bin_map, context, files, roots));
     let helpers: Vec<PathBuf> = match &walk {
         Some(walk) if !changes_directory(command) => parsed
+            .commands
             .iter()
             .filter_map(|cmd| walk.helper_file(cmd, &walk.base))
             .collect(),
@@ -291,7 +293,7 @@ impl<'a, 'c> HelperWalk<'a, 'c> {
         cwd: Option<&Path>,
         result: &mut ScriptAnalysis,
     ) {
-        let parsed = parse_script_with_context(segment, self.root, self.bin_map, self.context);
+        let mut parsed = parse_script_with_context(segment, self.root, self.bin_map, self.context);
         let known = cwd.and_then(|cwd| {
             let prefix = cwd.strip_prefix(&self.base).ok()?;
             Some((cwd, prefix.to_string_lossy().replace('\\', "/")))
@@ -310,23 +312,29 @@ impl<'a, 'c> HelperWalk<'a, 'c> {
             return;
         };
         let helpers: Vec<PathBuf> = parsed
+            .commands
             .iter()
             .filter_map(|cmd| self.helper_file(cmd, cwd))
             .collect();
-        let parsed = parsed
-            .into_iter()
-            .map(|mut cmd| {
-                if !prefix.is_empty() {
-                    cmd.map_paths(|paths| {
-                        paths
-                            .iter()
-                            .map(|path| rebase_path(&prefix, path))
-                            .collect()
-                    });
-                }
-                cmd
-            })
-            .collect();
+        if !prefix.is_empty() {
+            for cmd in &mut parsed.commands {
+                cmd.map_paths(|paths| {
+                    paths
+                        .iter()
+                        .map(|path| rebase_path(&prefix, path))
+                        .collect()
+                });
+                cmd.map_bin_paths(|paths| {
+                    paths
+                        .iter()
+                        .map(|path| bin_paths::rebase_bin_path(&prefix, path))
+                        .collect()
+                });
+            }
+            for path in &mut parsed.extra_bin_paths {
+                *path = bin_paths::rebase_bin_path(&prefix, path);
+            }
+        }
         accumulate_parsed_commands(
             segment,
             self.root,

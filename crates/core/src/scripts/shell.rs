@@ -7,6 +7,7 @@ use std::borrow::Cow;
 pub(super) struct ShellWord<'a> {
     pub value: Cow<'a, str>,
     pub start: usize,
+    pub end: usize,
 }
 
 /// Preserve the literal argument prefix without evaluating shell expansions.
@@ -17,9 +18,11 @@ pub(super) fn split_words(source: &str) -> Vec<ShellWord<'_>> {
         let Some(end) = shell_word_end(rest) else {
             break;
         };
+        let start = source.len() - rest.len();
         words.push(ShellWord {
             value: decode_shell_word(&rest[..end]),
-            start: source.len() - rest.len(),
+            start,
+            end: start + end,
         });
         rest = rest[end..].trim_start();
     }
@@ -76,6 +79,17 @@ fn decode_shell_word(raw: &str) -> Cow<'_, str> {
                 .unwrap_or(raw),
         );
     }
+    // Preserve unquoted flag/assignment values whose RHS is a Windows path
+    // (for example `--plugin=.\node_modules\.bin\tool.cmd` or
+    // `--plugin=.\node_modules/.bin/tool.cmd`) without altering escapes inside
+    // quoted strings.
+    if !raw.starts_with(['"', '\''])
+        && let Some((_, rhs)) = raw.rsplit_once('=')
+        && !rhs.contains(['"', '\''])
+        && starts_windows_path(rhs)
+    {
+        return Cow::Borrowed(raw);
+    }
     if !raw.contains(['\'', '"', '\\']) {
         return Cow::Borrowed(raw);
     }
@@ -107,6 +121,7 @@ fn starts_windows_path(source: &str) -> bool {
     source.starts_with(".\\")
         || source.starts_with("..\\")
         || source.starts_with("\\\\")
+        || source.starts_with("node_modules\\")
         || matches!(source.as_bytes(), [drive, b':', b'\\', ..] if drive.is_ascii_alphabetic())
 }
 
