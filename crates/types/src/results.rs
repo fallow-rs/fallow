@@ -474,7 +474,7 @@ pub struct AnalysisResults {
     pub cascade_hidden: usize,
     /// Placement findings in scope before baselines and finding ID selection.
     /// Present when the run selects unused dependencies without misplaced dependencies.
-    /// Use `--unused-deps --misplaced-deps` for the v3 selection.
+    /// Use `--only-rules unused-deps,misplaced-deps` for the v3 selection.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub misplaced_dependencies_hidden: Option<usize>,
     /// In-process state of the unused-file cascade filter: the unused-file

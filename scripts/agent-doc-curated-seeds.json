@@ -18,7 +18,7 @@
       "section": "commands",
       "row": "architecture",
       "column": "Key Flags",
-      "seed": "`--shared-state`, `--cycles`, `--boundaries`, `--policy`, `--file`, `--finding-id`, `path`"
+      "seed": "`--shared-state`, `--only-rules`, `--skip-rules`, `--cycles`, `--boundaries`, `--policy`, `--file`, `--finding-id`"
     },
     {
       "section": "commands",
@@ -102,7 +102,7 @@
       "section": "commands",
       "row": "config",
       "column": "Key Flags",
-      "seed": "`--path`, `--resolved`, `--for`, `--only`, `--skip`, `--production-dead-code`, `--production-health`, `--production-dupes`"
+      "seed": "`--path`, `--resolved`, `--for`, `--only-analyses`, `--skip-analyses`, `--production-dead-code`, `--production-health`, `--production-dupes`"
     },
     {
       "section": "commands",
@@ -126,7 +126,7 @@
       "section": "commands",
       "row": "dead-code",
       "column": "Key Flags",
-      "seed": "`--unused-files`, `--unused-exports`, `--unused-deps`, `--misplaced-deps`, `--unused-types`, `--private-type-leaks`, `--deprecated-exports-in-use`, `--unused-enum-members`"
+      "seed": "`--only-rules`, `--skip-rules`, `--unused-files`, `--unused-exports`, `--unused-deps`, `--misplaced-deps`, `--unused-types`, `--private-type-leaks`"
     },
     {
       "section": "commands",
@@ -192,7 +192,7 @@
       "section": "commands",
       "row": "fallow",
       "column": "Purpose",
-      "seed": "Runs all analyses (dead-code + dupes + health)."
+      "seed": "Runs dead code, architecture, duplication and health."
     },
     {
       "section": "commands",
@@ -520,242 +520,320 @@
     },
     {
       "section": "flags:dead-code-filters",
-      "row": "--absent-component-props",
-      "column": "Issue Type",
+      "row": "absent-component-prop",
+      "column": "Description",
       "seed": "Known reachable callers omit an optional prop consumed inside its component"
     },
     {
       "section": "flags:dead-code-filters",
-      "row": "--constant-parameters",
-      "column": "Issue Type",
+      "row": "constant-parameter",
+      "column": "Description",
       "seed": "Each visible call passes a function parameter in the same way"
     },
     {
       "section": "flags:dead-code-filters",
-      "row": "--deprecated-exports-in-use",
-      "column": "Issue Type",
+      "row": "deprecated-export-in-use",
+      "column": "Description",
       "seed": "Export marked @deprecated is still referenced"
     },
     {
       "section": "flags:dead-code-filters",
-      "row": "--duplicate-export-aliases",
-      "column": "Issue Type",
-      "seed": "One module exports one binding under two or more names"
+      "row": "dev-dependency-in-production",
+      "column": "Description",
+      "seed": "devDependency imported by production code with a runtime import"
     },
     {
       "section": "flags:dead-code-filters",
-      "row": "--duplicate-exports",
-      "column": "Issue Type",
+      "row": "duplicate-export",
+      "column": "Description",
       "seed": "Export name appears in multiple modules"
     },
     {
       "section": "flags:dead-code-filters",
-      "row": "--empty-catalog-groups",
-      "column": "Issue Type",
+      "row": "duplicate-export-alias",
+      "column": "Description",
+      "seed": "One module exports one binding under two or more names"
+    },
+    {
+      "section": "flags:dead-code-filters",
+      "row": "duplicate-prop-shape",
+      "column": "Description",
+      "seed": "Three or more React/Preact components across two or more files declare an identical prop-name set (a missing shared Props type)"
+    },
+    {
+      "section": "flags:dead-code-filters",
+      "row": "dynamic-segment-name-conflict",
+      "column": "Description",
+      "seed": "Sibling Next.js dynamic route segments use different slug names at the same position"
+    },
+    {
+      "section": "flags:dead-code-filters",
+      "row": "empty-catalog-group",
+      "column": "Description",
       "seed": "Named catalog group has no entries"
     },
     {
       "section": "flags:dead-code-filters",
-      "row": "--low-signal-tests",
-      "column": "Issue Type",
+      "row": "invalid-client-export",
+      "column": "Description",
+      "seed": "\"use client\" file exports a server-only / route-config name"
+    },
+    {
+      "section": "flags:dead-code-filters",
+      "row": "low-signal-test",
+      "column": "Description",
       "seed": "Test provides weak or noisy verification signal"
     },
     {
       "section": "flags:dead-code-filters",
-      "row": "--misconfigured-dependency-overrides",
-      "column": "Issue Type",
+      "row": "misconfigured-dependency-override",
+      "column": "Description",
       "seed": "Package-manager override has an unparsable key or value"
     },
     {
       "section": "flags:dead-code-filters",
-      "row": "--misplaced-deps",
-      "column": "Issue Type",
-      "seed": "Production dependency only used via type-only imports; Production dependency only imported by test files; devDependency imported by production code with a runtime import"
+      "row": "misplaced-directive",
+      "column": "Description",
+      "seed": "\"use client\" / \"use server\" directive is not in the leading position and is ignored"
     },
     {
       "section": "flags:dead-code-filters",
-      "row": "--namespace-escapes",
-      "column": "Issue Type",
+      "row": "missing-suppression-reason",
+      "column": "Description",
+      "seed": "Suppression comment omits a required reason"
+    },
+    {
+      "section": "flags:dead-code-filters",
+      "row": "mixed-client-server-barrel",
+      "column": "Description",
+      "seed": "Barrel re-exports both a \"use client\" module and a server-only module"
+    },
+    {
+      "section": "flags:dead-code-filters",
+      "row": "namespace-escape",
+      "column": "Description",
       "seed": "Namespace binding is used as a whole value, so its exports are not checked"
     },
     {
       "section": "flags:dead-code-filters",
-      "row": "--private-type-leaks",
-      "column": "Issue Type",
+      "row": "private-type-leak",
+      "column": "Description",
       "seed": "Exported signature references a private type"
     },
     {
       "section": "flags:dead-code-filters",
-      "row": "--stale-suppressions",
-      "column": "Issue Type",
-      "seed": "Suppression comment or tag no longer matches any issue; Suppression comment omits a required reason"
+      "row": "prop-drilling",
+      "column": "Description",
+      "seed": "A React/Preact prop is forwarded unchanged through 2 or more components to a distant consumer"
     },
     {
       "section": "flags:dead-code-filters",
-      "row": "--test-only-exports",
-      "column": "Issue Type",
+      "row": "route-collision",
+      "column": "Description",
+      "seed": "Two or more Next.js App Router route files resolve to the same URL"
+    },
+    {
+      "section": "flags:dead-code-filters",
+      "row": "stale-suppression",
+      "column": "Description",
+      "seed": "Suppression comment or tag no longer matches any issue"
+    },
+    {
+      "section": "flags:dead-code-filters",
+      "row": "test-only-dependency",
+      "column": "Description",
+      "seed": "Production dependency only imported by test files"
+    },
+    {
+      "section": "flags:dead-code-filters",
+      "row": "test-only-export",
+      "column": "Description",
       "seed": "Export is used only by test-side files"
     },
     {
       "section": "flags:dead-code-filters",
-      "row": "--unlisted-binaries",
-      "column": "Issue Type",
+      "row": "thin-wrapper",
+      "column": "Description",
+      "seed": "A React/Preact component whose whole body is a single spread-forwarded child render (a candidate for inlining)"
+    },
+    {
+      "section": "flags:dead-code-filters",
+      "row": "type-only-dependency",
+      "column": "Description",
+      "seed": "Production dependency only used via type-only imports"
+    },
+    {
+      "section": "flags:dead-code-filters",
+      "row": "unlisted-binary",
+      "column": "Description",
       "seed": "Binary used but provided by no installed package"
     },
     {
       "section": "flags:dead-code-filters",
-      "row": "--unlisted-deps",
-      "column": "Issue Type",
+      "row": "unlisted-dependency",
+      "column": "Description",
       "seed": "Dependency used but not in package.json"
     },
     {
       "section": "flags:dead-code-filters",
-      "row": "--unproduced-catch-tags",
-      "column": "Issue Type",
+      "row": "unproduced-catch-tag",
+      "column": "Description",
       "seed": "A catchTag handler names a project error tag that no code produces"
     },
     {
       "section": "flags:dead-code-filters",
-      "row": "--unprovided-injects",
-      "column": "Issue Type",
+      "row": "unprovided-inject",
+      "column": "Description",
       "seed": "inject() / getContext() reads a key that no provide() / setContext() supplies"
     },
     {
       "section": "flags:dead-code-filters",
-      "row": "--unrendered-components",
-      "column": "Issue Type",
+      "row": "unrendered-component",
+      "column": "Description",
       "seed": "A component is reachable through a barrel but rendered nowhere"
     },
     {
       "section": "flags:dead-code-filters",
-      "row": "--unresolved-catalog-references",
-      "column": "Issue Type",
+      "row": "unresolved-catalog-reference",
+      "column": "Description",
       "seed": "package.json references a catalog that does not declare the package"
     },
     {
       "section": "flags:dead-code-filters",
-      "row": "--unresolved-imports",
-      "column": "Issue Type",
+      "row": "unresolved-import",
+      "column": "Description",
       "seed": "Import could not be resolved"
     },
     {
       "section": "flags:dead-code-filters",
-      "row": "--unused-catalog-entries",
-      "column": "Issue Type",
+      "row": "unused-catalog-entry",
+      "column": "Description",
       "seed": "Catalog entry not referenced by any workspace package"
     },
     {
       "section": "flags:dead-code-filters",
-      "row": "--unused-class-members",
-      "column": "Issue Type",
+      "row": "unused-class-member",
+      "column": "Description",
       "seed": "Class member is never referenced"
     },
     {
       "section": "flags:dead-code-filters",
-      "row": "--unused-component-emits",
-      "column": "Issue Type",
+      "row": "unused-component-emit",
+      "column": "Description",
       "seed": "A Vue <script setup> defineEmits event is emitted nowhere in its own component"
     },
     {
       "section": "flags:dead-code-filters",
-      "row": "--unused-component-inputs",
-      "column": "Issue Type",
+      "row": "unused-component-input",
+      "column": "Description",
       "seed": "An Angular @Input() / signal input() / model() input is read nowhere in its own component"
     },
     {
       "section": "flags:dead-code-filters",
-      "row": "--unused-component-outputs",
-      "column": "Issue Type",
+      "row": "unused-component-output",
+      "column": "Description",
       "seed": "An Angular @Output() / signal output() output is emitted nowhere in its own component"
     },
     {
       "section": "flags:dead-code-filters",
-      "row": "--unused-component-props",
-      "column": "Issue Type",
+      "row": "unused-component-prop",
+      "column": "Description",
       "seed": "A Vue, Svelte, or React component prop is referenced nowhere in its own component"
     },
     {
       "section": "flags:dead-code-filters",
-      "row": "--unused-dependency-overrides",
-      "column": "Issue Type",
+      "row": "unused-dependency",
+      "column": "Description",
+      "seed": "Dependency listed but never imported"
+    },
+    {
+      "section": "flags:dead-code-filters",
+      "row": "unused-dependency-override",
+      "column": "Description",
       "seed": "Package-manager override target is not declared or resolved"
     },
     {
       "section": "flags:dead-code-filters",
-      "row": "--unused-deps",
-      "column": "Issue Type",
-      "seed": "Dependency listed but never imported; Dev dependency listed but never imported; Optional dependency listed but never imported"
+      "row": "unused-dev-dependency",
+      "column": "Description",
+      "seed": "Dev dependency listed but never imported"
     },
     {
       "section": "flags:dead-code-filters",
-      "row": "--unused-effect-layers",
-      "column": "Issue Type",
+      "row": "unused-effect-layer",
+      "column": "Description",
       "seed": "An Effect layer is composed only into layers that nothing uses"
     },
     {
       "section": "flags:dead-code-filters",
-      "row": "--unused-enum-members",
-      "column": "Issue Type",
+      "row": "unused-enum-member",
+      "column": "Description",
       "seed": "Enum member is never referenced"
     },
     {
       "section": "flags:dead-code-filters",
-      "row": "--unused-exports",
-      "column": "Issue Type",
+      "row": "unused-export",
+      "column": "Description",
       "seed": "Export is never imported"
     },
     {
       "section": "flags:dead-code-filters",
-      "row": "--unused-files",
-      "column": "Issue Type",
+      "row": "unused-file",
+      "column": "Description",
       "seed": "File is not reachable from any entry point"
     },
     {
       "section": "flags:dead-code-filters",
-      "row": "--unused-load-data-keys",
-      "column": "Issue Type",
+      "row": "unused-load-data-key",
+      "column": "Description",
       "seed": "A SvelteKit load() or React Router / Remix loader return-object key is read by no consumer"
     },
     {
       "section": "flags:dead-code-filters",
-      "row": "--unused-namespace-members",
-      "column": "Issue Type",
+      "row": "unused-namespace-member",
+      "column": "Description",
       "seed": "Namespace member is never referenced"
     },
     {
       "section": "flags:dead-code-filters",
-      "row": "--unused-protected-class-members",
-      "column": "Issue Type",
+      "row": "unused-optional-dependency",
+      "column": "Description",
+      "seed": "Optional dependency listed but never imported"
+    },
+    {
+      "section": "flags:dead-code-filters",
+      "row": "unused-protected-class-member",
+      "column": "Description",
       "seed": "Protected class member is never referenced"
     },
     {
       "section": "flags:dead-code-filters",
-      "row": "--unused-server-actions",
-      "column": "Issue Type",
+      "row": "unused-server-action",
+      "column": "Description",
       "seed": "A Next.js Server Action exported from a \"use server\" file is referenced by no code in the project"
     },
     {
       "section": "flags:dead-code-filters",
-      "row": "--unused-store-members",
-      "column": "Issue Type",
+      "row": "unused-store-member",
+      "column": "Description",
       "seed": "Store member is never accessed by any consumer"
     },
     {
       "section": "flags:dead-code-filters",
-      "row": "--unused-svelte-events",
-      "column": "Issue Type",
+      "row": "unused-svelte-event",
+      "column": "Description",
       "seed": "A Svelte component dispatches a createEventDispatcher event whose name is listened to nowhere in the project"
     },
     {
       "section": "flags:dead-code-filters",
-      "row": "--unused-tagged-errors",
-      "column": "Issue Type",
+      "row": "unused-tagged-error",
+      "column": "Description",
       "seed": "An Effect tagged error class is referenced only as a type or a catchTag string, and no code constructs or fails with it"
     },
     {
       "section": "flags:dead-code-filters",
-      "row": "--unused-types",
-      "column": "Issue Type",
+      "row": "unused-type",
+      "column": "Description",
       "seed": "Type export is never imported"
     },
     {
@@ -1062,7 +1140,7 @@
       "section": "issue-types",
       "row": "test-only-dependency",
       "column": "Description",
-      "seed": "Production dependency only imported by test files; --misplaced-deps excludes this kind in --production mode"
+      "seed": "Production dependency only imported by test files; --only-rules misplaced-deps excludes this kind in --production mode"
     },
     {
       "section": "issue-types",
@@ -1080,7 +1158,7 @@
       "section": "issue-types",
       "row": "type-only-dependency",
       "column": "Description",
-      "seed": "Production dependency only used via type-only imports; --misplaced-deps reports this kind only in --production mode"
+      "seed": "Production dependency only used via type-only imports; --only-rules misplaced-deps reports this kind only in --production mode"
     },
     {
       "section": "issue-types",
@@ -1176,7 +1254,7 @@
       "section": "issue-types",
       "row": "unused-dependency",
       "column": "Description",
-      "seed": "Dependency listed but never imported; --unused-deps selects unused packages. Use --unused-deps --misplaced-deps for the v3 selection."
+      "seed": "Dependency listed but never imported; --only-rules unused-deps selects unused packages. Use --only-rules unused-deps,misplaced-deps for the v3 selection."
     },
     {
       "section": "issue-types",
@@ -1188,7 +1266,7 @@
       "section": "issue-types",
       "row": "unused-dev-dependency",
       "column": "Description",
-      "seed": "Dev dependency listed but never imported; --unused-deps selects unused packages. Use --unused-deps --misplaced-deps for the v3 selection."
+      "seed": "Dev dependency listed but never imported; --only-rules unused-deps selects unused packages. Use --only-rules unused-deps,misplaced-deps for the v3 selection."
     },
     {
       "section": "issue-types",
@@ -1230,7 +1308,7 @@
       "section": "issue-types",
       "row": "unused-optional-dependency",
       "column": "Description",
-      "seed": "Optional dependency listed but never imported; --unused-deps selects unused packages. Use --unused-deps --misplaced-deps for the v3 selection."
+      "seed": "Optional dependency listed but never imported; --only-rules unused-deps selects unused packages. Use --only-rules unused-deps,misplaced-deps for the v3 selection."
     },
     {
       "section": "issue-types",

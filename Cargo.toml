@@ -359,7 +359,7 @@ deny = ["clippy::struct_excessive_bools", "clippy::fn_params_excessive_bools"]
 message = "{path} exempts a struct from the bool limit. Use fallow_types::flag_set!, or add the file here with a reason when the struct is a clap struct or a public format"
 allow = [
     { path = "crates/cli/src/cli_args.rs", max = 1 },
-    { path = "crates/cli/src/cli_args_analysis.rs", max = 4 },
+    { path = "crates/cli/src/cli_args_analysis.rs", max = 3 },
     { path = "crates/cli/src/cli_args_metrics.rs", max = 2 },
     { path = "crates/cli/src/cli_args_root.rs", max = 1 },
     { path = "crates/cli/src/config_args.rs", max = 1 },
@@ -791,13 +791,12 @@ message = "{path} names a deleted rule list. Read fallow_types::rules::RULES or 
 rule = "filter-flags-from-selector-table"
 paths = ["crates/cli/src"]
 match = "text"
-deny = ["Issue types", "rule_selection_args::HEADING"]
+deny = ['"Rules"', "Issue types", "rule_selection_args::HEADING"]
 allow = [
     { path = "crates/cli/src/rule_selection_args.rs", max = 1 },
-    { path = "crates/cli/src/cli_args_analysis.rs", max = 1 },
     { path = "crates/cli/src/schema/cli_reference_tests.rs", max = 1 },
 ]
-message = "{path} defines an issue flag outside the selector table. Add a row to SELECTORS"
+message = "{path} defines a rule option outside rule_selection_args.rs. Use the shared rule lists"
 
 [[workspace.metadata.fallow.boundaries.sources]]
 rule = "no-test-stack-override"

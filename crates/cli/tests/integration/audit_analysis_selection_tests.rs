@@ -288,7 +288,7 @@ fn review_brief_keeps_every_sub_analysis() {
     assert!(
         output
             .stderr
-            .contains("--only and --skip have no effect on the review brief"),
+            .contains("--only-analyses and --skip-analyses have no effect on the review brief"),
         "stderr: {}",
         output.stderr
     );
@@ -323,11 +323,7 @@ fn bare_only_before_the_subcommand_points_at_audit() {
         "json",
     ]);
     assert_eq!(output.code, 2);
-    assert!(
-        output.stdout.contains("pass them after `audit`"),
-        "{}",
-        output.stdout
-    );
+    assert!(output.stdout.contains("after `audit`"), "{}", output.stdout);
 }
 
 #[test]

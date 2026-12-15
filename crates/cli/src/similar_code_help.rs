@@ -131,8 +131,8 @@ pub fn first_bare_run_option(cli: &Cli) -> Option<&'static str> {
         (cli.production_dead_code, "--production-dead-code"),
         (cli.production_health, "--production-health"),
         (cli.production_dupes, "--production-dupes"),
-        (!cli.only.is_empty(), "--only"),
-        (!cli.skip.is_empty(), "--skip"),
+        (!cli.only.is_empty(), "--only-analyses"),
+        (!cli.skip.is_empty(), "--skip-analyses"),
     ]
     .into_iter()
     .find_map(|(used, flag)| used.then_some(flag))
@@ -247,6 +247,8 @@ fn option_consumes_next(arg: &str) -> bool {
             | "--tolerance"
             | "--regression-baseline"
             | "--save-regression-baseline"
+            | "--only-analyses"
+            | "--skip-analyses"
             | "--only"
             | "--skip"
             | "--save-snapshot"

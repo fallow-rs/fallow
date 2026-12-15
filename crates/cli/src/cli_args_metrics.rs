@@ -360,10 +360,11 @@ pub struct AuditArgs {
     pub coverage_root: Option<PathBuf>,
 
     /// Run only these analyses (comma-separated: `dead-code`,
-    /// `architecture`, `dupes`, `health`), replacing `audit.deadCode`,
+    /// `architecture`, `duplication`, `health`), replacing `audit.deadCode`,
     /// `audit.health`, and `audit.dupes`. Review briefs (`--brief`) always run every analysis.
     #[arg(
-        long,
+        long = "only-analyses",
+        alias = "only",
         value_delimiter = ',',
         conflicts_with = "skip",
         help_heading = "Scope"
@@ -371,8 +372,13 @@ pub struct AuditArgs {
     pub only: Vec<AnalysisKind>,
 
     /// Skip these analyses (comma-separated: `dead-code`, `architecture`,
-    /// `dupes`, `health`) in addition to the `audit.*` config settings.
-    #[arg(long, value_delimiter = ',', help_heading = "Scope")]
+    /// `duplication`, `health`) in addition to the `audit.*` config settings.
+    #[arg(
+        long = "skip-analyses",
+        alias = "skip",
+        value_delimiter = ',',
+        help_heading = "Scope"
+    )]
     pub skip: Vec<AnalysisKind>,
 
     /// Disable styling analytics in `audit`.
@@ -419,7 +425,7 @@ pub struct AuditArgs {
     /// A counted `warn` dead-code, complexity or clone-group finding then
     /// fails the verdict with exit code 1. Each finding keeps its
     /// configured severity. Diff-risk findings and worsened findings that
-    /// the gate does not count stay `warn`. Use with `--only dead-code` to
+    /// the gate does not count stay `warn`. Use with `--only-analyses dead-code` to
     /// gate on new dead code only.
     #[arg(long, help_heading = "Gates")]
     pub fail_on_warnings: bool,

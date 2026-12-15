@@ -251,7 +251,7 @@ fn a_translator_that_drops_an_explicit_production_off_fails() {
 
 #[test]
 fn native_dead_code_lists_match_the_host_matrix() {
-    use fallow_types::rules::{RULES, Selector, SelectorSet};
+    use fallow_types::rules::{RULES, Selector};
 
     for row in &RULES {
         let Some(name) = row.hosts.napi.binding() else {
@@ -260,7 +260,7 @@ fn native_dead_code_lists_match_the_host_matrix() {
         };
         let selector = Selector::from_registry_selector(name).expect(row.code);
         assert_eq!(row.selector, Some(selector), "{}", row.code);
-        let set = SelectorSet::empty().with(selector);
+        let set = selector.rules();
         for (only, skip, expected) in [
             (
                 Some(vec![name.to_owned()]),

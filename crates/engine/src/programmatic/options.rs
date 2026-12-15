@@ -7,7 +7,7 @@ use fallow_config::{DetectionMode, EmailMode};
 use fallow_output::EffortEstimate;
 use fallow_output::ProgrammaticError;
 use fallow_types::issue_filter_set::Selection;
-use fallow_types::rules::{Selector, SelectorSet};
+use fallow_types::rules::{Rule, RuleSet, RuleSurface};
 use fallow_types::trace_usage::DependencyUsageQuery;
 
 /// Long names of the analysis-affecting global CLI flags that
@@ -35,8 +35,8 @@ pub const COMMON_ANALYSIS_OPTION_FLAGS: &[&str] = &[
 pub struct DeadCodeOptions {
     /// Shared analysis options.
     pub analysis: AnalysisOptions,
-    /// Select finding groups. An explicit empty inclusion list reports no findings.
-    pub selection: Selection<SelectorSet>,
+    /// Select individual rules or groups. An explicit empty inclusion list reports no findings.
+    pub selection: Selection<RuleSet>,
     /// Restrict findings to these files when non-empty.
     pub files: Vec<PathBuf>,
     /// Also report unused exports declared in entry-point files.
@@ -50,69 +50,36 @@ pub struct DeadCodeOptions {
     pub finding_ids: Vec<String>,
 }
 
-fallow_types::flag_set! {
-    /// Flags for [`ArchitectureOptions`].
-    pub struct ArchitectureFlags {
-        /// Include the optional advisory shared-state inventory.
-        SHARED_STATE,
-        /// Import cycles: circular dependencies, re-export cycles and workspace
-        /// package cycles.
-        CYCLES,
-        /// Boundary violations, boundary coverage and forbidden calls.
-        BOUNDARIES,
-        /// Rule-pack policy violations.
-        POLICY,
-    }
-}
-
 /// Options for the analysis of `fallow architecture`: import cycles, boundary
 /// violations and rule-pack policy violations.
 ///
-/// No selector reports every architecture issue type. Each selector keeps one
-/// kind, as `--cycles`, `--boundaries` and `--policy` do on the CLI.
+/// Without a selection, report all architecture findings. With only
+/// shared state enabled, return the inventory alone.
 #[derive(Debug, Clone, Default)]
 pub struct ArchitectureOptions {
-    /// Flags for this request.
-    pub flags: ArchitectureFlags,
+    /// Include the optional advisory shared-state inventory.
+    pub shared_state: bool,
     /// Shared analysis options.
     pub analysis: AnalysisOptions,
     /// Restrict findings to these files when non-empty.
     pub files: Vec<PathBuf>,
+    /// Include or exclude individual architecture rules.
+    pub selection: Selection<RuleSet>,
 }
 
 impl ArchitectureOptions {
-    /// The dead-code issue-type filters that the selectors stand for.
+    /// Resolve within the architecture rules so an exclusion cannot add dead code.
     #[must_use]
-    pub fn dead_code_filters(&self) -> SelectorSet {
-        let all = !(self.flags.contains(ArchitectureFlags::CYCLES)
-            || self.flags.contains(ArchitectureFlags::BOUNDARIES)
-            || self.flags.contains(ArchitectureFlags::POLICY)
-            || self.flags.contains(ArchitectureFlags::SHARED_STATE));
-        let mut selected = SelectorSet::empty();
-        selected.insert_if(
-            Selector::SharedState,
-            self.flags.contains(ArchitectureFlags::SHARED_STATE),
-        );
-        for &selector in Selector::ALL {
-            let enabled = match selector.architecture_flag() {
-                Some("--cycles") => self.flags.contains(ArchitectureFlags::CYCLES),
-                Some("--boundaries") => self.flags.contains(ArchitectureFlags::BOUNDARIES),
-                Some("--policy") => self.flags.contains(ArchitectureFlags::POLICY),
-                _ => continue,
-            };
-            selected.insert_if(selector, enabled || all);
-        }
-        selected
-    }
-
-    /// The canonical CLI selector of each selector that the caller set. No
-    /// selector asks for no specific check, so the list is empty.
-    pub(crate) fn requested_flags(&self) -> Vec<&'static str> {
-        crate::requested_rule_off::architecture_requested_flags(
-            self.flags.contains(ArchitectureFlags::CYCLES),
-            self.flags.contains(ArchitectureFlags::BOUNDARIES),
-            self.flags.contains(ArchitectureFlags::POLICY),
-        )
+    pub fn dead_code_filters(&self) -> RuleSet {
+        let mut rules = if self.shared_state && self.selection == Selection::Default {
+            RuleSet::empty()
+        } else {
+            self.selection
+                .selected()
+                .intersection(RuleSurface::Architecture.rules())
+        };
+        rules.insert_if(Rule::SharedState, self.shared_state);
+        rules
     }
 
     /// The dead-code options that run this analysis.

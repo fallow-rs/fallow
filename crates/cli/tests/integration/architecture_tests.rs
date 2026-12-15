@@ -986,3 +986,184 @@ fn prior_schema_saved_reports_preserve_strict_validation() {
         }
     }
 }
+
+#[test]
+fn rule_lists_match_each_legacy_flag_and_keep_commands_separate() {
+    use fallow_types::rules::{SELECTORS, SelectorSurface, legacy_rule_name};
+    let project = architecture_project("");
+    let report = |command, args: &[&str]| {
+        let mut flags = vec!["--format", "json", "--quiet", "--report-only"];
+        flags.extend_from_slice(args);
+        let output = run(command, project.path(), &flags);
+        assert_eq!(output.code, 0, "{args:?} {}", output.stdout);
+        let mut json = parse_json(&output);
+        json.as_object_mut().unwrap().remove("elapsed_ms");
+        if let Some(telemetry) = json
+            .pointer_mut("/_meta/telemetry")
+            .and_then(serde_json::Value::as_object_mut)
+        {
+            telemetry.remove("analysis_run_id");
+        }
+        json
+    };
+    let mut flags = std::collections::BTreeSet::new();
+    for row in SELECTORS
+        .iter()
+        .filter(|row| row.surface == SelectorSurface::Registered)
+    {
+        let (command, flag) = if let Some(flag) = row.selector.architecture_flag() {
+            ("architecture", flag)
+        } else {
+            ("dead-code", row.selector.filter_flag().unwrap())
+        };
+        if flags.insert(flag) {
+            let name = legacy_rule_name(flag).unwrap();
+            assert_eq!(
+                report(command, &[flag]),
+                report(command, &["--only-rules", name]),
+                "{flag}"
+            );
+        }
+    }
+    let empty = report(
+        "architecture",
+        &[
+            "--skip-rules",
+            "cycles,boundaries",
+            "--skip-rules",
+            "policy-violation",
+        ],
+    );
+    assert_eq!(empty["findings"], serde_json::json!([]));
+    let cycles = report("architecture", &["--only-rules", "circular-dependency"]);
+    assert_eq!(array_len(&cycles, "circular_dependencies"), 1);
+    let no_cycles = report("architecture", &["--skip-rules", "circular-dependency"]);
+    assert_eq!(array_len(&no_cycles, "circular_dependencies"), 0);
+    assert_eq!(array_len(&no_cycles, "boundary_violations"), 1);
+    assert_eq!(array_len(&no_cycles, "unused_exports"), 0);
+}
+
+#[test]
+fn rule_lists_accept_report_codes_and_explicit_empty_lists() {
+    let dir = tempfile::tempdir().unwrap();
+    write(
+        dir.path(),
+        "package.json",
+        r#"{"name":"fixture","main":"index.js","dependencies":{"unused-a":"1"},"devDependencies":{"unused-b":"1"},"optionalDependencies":{"unused-c":"1"}}"#,
+    );
+    write(dir.path(), "index.js", "export const entry = 1;");
+    let rules = |args: &[&str]| {
+        let mut flags = vec!["--format", "json", "--quiet", "--report-only"];
+        flags.extend_from_slice(args);
+        let result = run("dead-code", dir.path(), &flags);
+        assert_eq!(result.code, 0, "{}", result.stdout);
+        let mut names = parse_json(&result)["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|finding| finding["rule"].as_str().unwrap().to_owned())
+            .collect::<Vec<_>>();
+        names.sort();
+        names
+    };
+    assert_eq!(
+        rules(&["--only-rules", "unused-deps"]),
+        [
+            "unused-dependency",
+            "unused-dev-dependency",
+            "unused-optional-dependency"
+        ]
+    );
+    assert_eq!(
+        rules(&["--only-rules", "unused-dev-dependency"]),
+        ["unused-dev-dependency"]
+    );
+    assert_eq!(
+        rules(&["--skip-rules", "unused-dev-dependency"]),
+        ["unused-dependency", "unused-optional-dependency"]
+    );
+    assert!(rules(&["--only-rules="]).is_empty());
+    assert_eq!(rules(&["--skip-rules="]), rules(&[]));
+}
+
+#[test]
+fn rule_list_errors_suggest_the_correct_name_and_option() {
+    for (args, hint) in [
+        (
+            vec!["dead-code", "--only-rules", "unused-expor"],
+            "unused-export",
+        ),
+        (
+            vec!["dead-code", "--only-rules", "unused-file,"],
+            "Empty rule name",
+        ),
+        (
+            vec![
+                "dead-code",
+                "--skip-rules",
+                "",
+                "--skip-rules",
+                "unused-file",
+            ],
+            "Empty rule name",
+        ),
+        (
+            vec!["dead-code", "--only-rules", "unused-exports"],
+            "unused-export",
+        ),
+        (
+            vec!["architecture", "--skip-rules", "dead-code"],
+            "--skip-analyses dead-code",
+        ),
+        (
+            vec!["--only-analyses", "unused-export"],
+            "--only-rules unused-export",
+        ),
+        (
+            vec!["audit", "--skip-analyses", "cycles"],
+            "--skip-rules cycles",
+        ),
+        (
+            vec!["baselines", "prune", "--only-analyses", "healthx"],
+            "health",
+        ),
+        (
+            vec!["config", "--resolved", "--only-analyses", "unused-deps"],
+            "--only-rules unused-deps",
+        ),
+        (
+            vec![
+                "architecture",
+                "--only-rules",
+                "cycles",
+                "--skip-rules",
+                "boundaries",
+            ],
+            "--skip-rules",
+        ),
+        (
+            vec!["architecture", "--cycles", "--only-rules", "cycles"],
+            "--only-rules",
+        ),
+        (
+            vec![
+                "dead-code",
+                "--unused-files",
+                "--skip-rules",
+                "unused-export",
+            ],
+            "--skip-rules",
+        ),
+    ] {
+        let mut argv = vec!["--format", "json", "--quiet"];
+        argv.extend(&args);
+        let output = run_fallow_raw(&argv);
+        assert_eq!(output.code, 2, "{args:?}");
+        let json = parse_json(&output);
+        assert_eq!(json["code"], "FALLOW_INVALID_CLI_ARGUMENTS");
+        assert!(
+            json["message"].as_str().unwrap().contains(hint),
+            "{args:?} {json}"
+        );
+    }
+}

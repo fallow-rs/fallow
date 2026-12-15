@@ -92,20 +92,17 @@ fn the_type_aware_decision_applies_the_private_type_leak_default() {
 
 #[test]
 fn dependency_findings_are_reported_without_filters_or_with_a_dependency_filter() {
-    let reports = |filters: &IssueFilters| {
-        fallow_types::issue_filter_set::Selection::from_flags(filters.selected)
-            .selected()
-            .reports_dependency_findings()
-    };
+    let reports =
+        |filters: &IssueFilters| filters.selection.selected().reports_dependency_findings();
     assert!(reports(&no_filters()));
     let mut files_only = no_filters();
-    files_only.selected.insert(Selector::UnusedFiles);
+    files_only.enable(Selector::UnusedFiles);
     assert!(!reports(&files_only));
     let mut unlisted = files_only;
-    unlisted.selected.insert(Selector::UnlistedDeps);
+    unlisted.enable(Selector::UnlistedDeps);
     assert!(reports(&unlisted));
     let mut unused = no_filters();
-    unused.selected.insert(Selector::UnusedDeps);
+    unused.enable(Selector::UnusedDeps);
     assert!(reports(&unused));
 }
 
@@ -162,7 +159,7 @@ fn private_type_leaks_filter_opts_in_off_by_default_rule() {
     assert_eq!(rules.private_type_leaks, fallow_config::Severity::Off);
 
     let mut filters = no_filters();
-    filters.selected.insert(Selector::PrivateTypeLeaks);
+    filters.enable(Selector::PrivateTypeLeaks);
     filters.activate_explicit_opt_ins(&mut rules);
 
     assert_eq!(rules.private_type_leaks, fallow_config::Severity::Warn);
@@ -176,7 +173,7 @@ fn deprecated_exports_filter_enables_a_disabled_rule() {
     };
 
     let mut filters = no_filters();
-    filters.selected.insert(Selector::DeprecatedExportsInUse);
+    filters.enable(Selector::DeprecatedExportsInUse);
     filters.activate_explicit_opt_ins(&mut rules);
 
     assert_eq!(
@@ -407,7 +404,7 @@ fn apply_no_active_filters_preserves_all_results() {
 fn apply_unused_files_filter_keeps_only_unused_files() {
     let mut results = make_results();
     let mut f = no_filters();
-    f.selected.insert(Selector::UnusedFiles);
+    f.enable(Selector::UnusedFiles);
     f.apply(&mut results);
 
     assert_eq!(results.unused_files.len(), 1);
@@ -427,7 +424,7 @@ fn apply_unused_files_filter_keeps_only_unused_files() {
 fn unused_deps_excludes_used_packages() {
     let mut results = make_results();
     let mut f = no_filters();
-    f.selected.insert(Selector::UnusedDeps);
+    f.enable(Selector::UnusedDeps);
     f.apply(&mut results);
 
     assert_eq!(results.unused_dependencies.len(), 1);
@@ -441,8 +438,8 @@ fn unused_deps_excludes_used_packages() {
 fn apply_multiple_filters_keeps_selected_types() {
     let mut results = make_results();
     let mut f = no_filters();
-    f.selected.insert(Selector::UnusedFiles);
-    f.selected.insert(Selector::UnresolvedImports);
+    f.enable(Selector::UnusedFiles);
+    f.enable(Selector::UnresolvedImports);
     f.apply(&mut results);
 
     assert_eq!(results.unused_files.len(), 1);
@@ -471,7 +468,7 @@ fn apply_circular_deps_filter_keeps_only_circular_deps() {
         ),
     );
     let mut f = no_filters();
-    f.selected.insert(Selector::CircularDeps);
+    f.enable(Selector::CircularDeps);
     f.apply(&mut results);
 
     assert_eq!(results.circular_dependencies.len(), 1);
@@ -539,7 +536,7 @@ fn apply_boundary_violations_filter() {
         ),
     );
     let mut f = no_filters();
-    f.selected.insert(Selector::BoundaryViolations);
+    f.enable(Selector::BoundaryViolations);
     f.apply(&mut results);
 
     assert_eq!(results.boundary_violations.len(), 1);
@@ -585,7 +582,9 @@ fn apply_all_filter_types_simultaneously() {
     );
 
     let f = IssueFilters {
-        selected: fallow_types::issue_filter_set::Selection::Default.selected(),
+        selection: fallow_types::issue_filter_set::Selection::Only(
+            fallow_types::issue_filter_set::Selection::Default.selected(),
+        ),
         ..IssueFilters::default()
     };
     let total_before = results.total_issues();
@@ -620,7 +619,7 @@ fn apply_unused_deps_clears_optional_and_type_only() {
     );
 
     let mut f = no_filters();
-    f.selected.insert(Selector::UnusedExports); // Only keep unused exports
+    f.enable(Selector::UnusedExports); // Only keep unused exports
     f.apply(&mut results);
 
     assert!(results.unused_dependencies.is_empty());

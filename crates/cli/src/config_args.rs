@@ -33,20 +33,22 @@ pub struct ConfigArgs {
     )]
     pub for_command: Option<ForCommand>,
 
-    /// With `--resolved`: run only these analyses, as `--only` of the bare
+    /// With `--resolved`: run only these analyses, as `--only-analyses` of the bare
     /// run or of `fallow audit` does.
     #[arg(
-        long,
+        long = "only-analyses",
+        alias = "only",
         value_delimiter = ',',
         requires = "resolved",
         help_heading = "Run"
     )]
     pub only: Vec<AnalysisKind>,
 
-    /// With `--resolved`: skip these analyses, as `--skip` of the bare run or
+    /// With `--resolved`: skip these analyses, as `--skip-analyses` of the bare run or
     /// of `fallow audit` does.
     #[arg(
-        long,
+        long = "skip-analyses",
+        alias = "skip",
         value_delimiter = ',',
         requires = "resolved",
         conflicts_with = "only",

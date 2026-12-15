@@ -34,7 +34,7 @@ use fallow_output::runtime_output::{
     CircularDependenciesProgrammaticOutput, DeadCodeProgrammaticOutput,
 };
 use fallow_types::issue_filter_set::Selection;
-use fallow_types::rules::{Selector, SelectorSet};
+use fallow_types::rules::{Rule, RuleSet};
 
 use super::ProgrammaticResult;
 use super::dead_code_baseline::{
@@ -385,7 +385,7 @@ pub(super) fn run_dead_code_in_context(
 fn parse_finding_ids(
     options: &DeadCodeOptions,
 ) -> ProgrammaticResult<Option<crate::dead_code::FindingIdFilter>> {
-    if options.selection.explicit().contains(Selector::SharedState) {
+    if options.selection.explicit().contains(Rule::SharedState) {
         reject_finding_ids(options)?;
     }
     crate::dead_code::FindingIdFilter::parse(&options.finding_ids).map_err(|message| {
@@ -523,8 +523,8 @@ pub fn run_circular_dependencies(
 /// before JSON: import cycles, boundary violations and rule-pack policy
 /// violations.
 ///
-/// The selectors keep one kind each, and no selector keeps all of them, as on
-/// the CLI. The output is the dead-code envelope with the `architecture`
+/// Only architecture rules can produce findings or rule-off diagnostics.
+/// The output is the dead-code envelope with the `architecture`
 /// schema version, the architecture `_meta` and next steps that name
 /// `fallow architecture`.
 ///
@@ -559,7 +559,10 @@ pub fn run_architecture(
             std::mem::take(&mut output.output.workspace_diagnostics),
             crate::requested_rule_off::requested_rule_off_diagnostics(
                 session.config(),
-                &options.requested_flags(),
+                options
+                    .selection
+                    .explicit()
+                    .intersection(dead_code.selection.explicit()),
                 true,
             ),
         );
@@ -943,6 +946,7 @@ fn finish_dead_code_results(
         unfiltered_unused_files,
     )?;
     if type_aware_meta.is_some() {
+        options.selection.retain_rules(results);
         // Refinement can add findings, such as private-type leaks, anywhere in
         // the project. The scope narrows the final result, so it runs again.
         apply_dead_code_scope(options, resolved, session, Some(&change_scope), results)?;
@@ -976,7 +980,7 @@ fn finish_dead_code_results(
 
 fn refine_with_unfiltered_unused_files(
     analysis: &AnalysisOptions,
-    filters: &Selection<SelectorSet>,
+    filters: &Selection<RuleSet>,
     session: &AnalysisSession,
     results: &mut AnalysisResults,
     unfiltered_unused_files: Vec<fallow_types::output_dead_code::UnusedFileFinding>,
@@ -1069,11 +1073,9 @@ fn build_dead_code_programmatic_output(
         options.selection.selected().reports_dependency_findings() && options.files.is_empty();
     // The filters of an architecture run hold no request: no selector sets
     // every filter. `run_architecture` adds the entries of its own selectors.
-    let requested_flags = match envelope {
-        CheckEnvelope::DeadCode => {
-            crate::requested_rule_off::explicit_filter_flags(options.selection.explicit())
-        }
-        CheckEnvelope::Architecture => Vec::new(),
+    let requested_rules = match envelope {
+        CheckEnvelope::DeadCode => options.selection.explicit(),
+        CheckEnvelope::Architecture => RuleSet::empty(),
     };
     let (baseline_staleness, install_state) = baseline.map_or((None, None), |baseline| {
         (Some(baseline.staleness), baseline.install_state)
@@ -1084,7 +1086,7 @@ fn build_dead_code_programmatic_output(
             .into_iter()
             .chain(crate::requested_rule_off::requested_rule_off_diagnostics(
                 session.config(),
-                &requested_flags,
+                requested_rules,
                 reports_dependencies,
             ))
             .collect(),
@@ -1210,7 +1212,7 @@ pub(super) fn load_dead_code_session(
     let session = dead_code.open_session_adjusted(run::SessionAdjustments {
         rules: Some(rules),
         flags: fallow_types::flag_set!(SessionAdjustmentsFlags {
-            SHARED_STATE: options.selection.explicit().contains(Selector::SharedState),
+            SHARED_STATE: options.selection.explicit().contains(Rule::SharedState),
             SHOW_CASCADE: options.show_cascade,
             APPLY_TYPE_AWARE_DEFAULTS: !matches!(options.selection, Selection::Only(_)),
         }),

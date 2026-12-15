@@ -95,7 +95,7 @@
           "items": {
             "$ref": "#/definitions/WorkspaceDiagnostic"
           },
-          "description": "Workspace-discovery, source-discovery, and analysis-stage diagnostics\nfor the run (issue #2366). See `CheckOutput::workspace_diagnostics` for\nthe full contract: root-relative paths, omitted when empty. The\ncombined envelope carries them here rather than inside a section, so a\nrun that skips a section (`--skip check`, `--only health`,\n`--only dupes`) still reports every diagnostic its analyses recorded."
+          "description": "Workspace-discovery, source-discovery, and analysis-stage diagnostics\nfor the run (issue #2366). See `CheckOutput::workspace_diagnostics` for\nthe full contract: root-relative paths, omitted when empty. The\ncombined envelope carries them here rather than inside a section, so a\nrun that skips a section (`--skip-analyses dead-code`, `--only-analyses health`,\n`--only-analyses duplication`) still reports every diagnostic its analyses recorded."
         },
         "next_steps": {
           "type": "array",
@@ -872,7 +872,7 @@
             "integer",
             "null"
           ],
-          "description": "Placement findings in scope before baselines and finding ID selection.\nPresent when the run selects unused dependencies without misplaced dependencies.\nUse `--unused-deps --misplaced-deps` for the v3 selection."
+          "description": "Placement findings in scope before baselines and finding ID selection.\nPresent when the run selects unused dependencies without misplaced dependencies.\nUse `--only-rules unused-deps,misplaced-deps` for the v3 selection."
         },
         "baseline_deltas": {
           "anyOf": [
@@ -1074,7 +1074,7 @@
             "integer",
             "null"
           ],
-          "description": "Placement findings hidden by `--unused-deps` across all groups before baselines."
+          "description": "Placement findings hidden by `--only-rules unused-deps` across all groups before baselines."
         },
         "baseline_staleness": {
           "anyOf": [
@@ -1244,7 +1244,7 @@
             "integer",
             "null"
           ],
-          "description": "Placement findings in scope before baselines and finding ID selection.\nPresent when the run selects unused dependencies without misplaced dependencies.\nUse `--unused-deps --misplaced-deps` for the v3 selection."
+          "description": "Placement findings in scope before baselines and finding ID selection.\nPresent when the run selects unused dependencies without misplaced dependencies.\nUse `--only-rules unused-deps,misplaced-deps` for the v3 selection."
         },
         "findings": {
           "type": "array",
@@ -7588,7 +7588,7 @@
             "integer",
             "null"
           ],
-          "description": "Placement findings in scope before baselines and finding ID selection.\nPresent when the run selects unused dependencies without misplaced dependencies.\nUse `--unused-deps --misplaced-deps` for the v3 selection."
+          "description": "Placement findings in scope before baselines and finding ID selection.\nPresent when the run selects unused dependencies without misplaced dependencies.\nUse `--only-rules unused-deps,misplaced-deps` for the v3 selection."
         }
       },
       "required": [
@@ -8928,15 +8928,15 @@
         },
         "dead_code_skipped": {
           "type": "boolean",
-          "description": "True when the audit selection skips the dead-code sub-analysis: by\n`--only`, `--skip`, `audit.deadCode = false` or `AuditOptions`. The\ndead-code counts are then 0 and do not mean a clean result. A skip\nsets this field also when `changed_files_count` is 0. Omitted when false."
+          "description": "True when the audit selection skips the dead-code sub-analysis: by\n`--only-analyses`, `--skip-analyses`, `audit.deadCode = false` or `AuditOptions`. The\ndead-code counts are then 0 and do not mean a clean result. A skip\nsets this field also when `changed_files_count` is 0. Omitted when false."
         },
         "complexity_skipped": {
           "type": "boolean",
-          "description": "True when the audit selection skips the health sub-analysis: by\n`--only`, `--skip`, `audit.health = false` or `AuditOptions`. The\ncomplexity and styling counts are then 0 and do not mean a clean\nresult. A skip sets this field also when `changed_files_count` is 0.\nOmitted when false."
+          "description": "True when the audit selection skips the health sub-analysis: by\n`--only-analyses`, `--skip-analyses`, `audit.health = false` or `AuditOptions`. The\ncomplexity and styling counts are then 0 and do not mean a clean\nresult. A skip sets this field also when `changed_files_count` is 0.\nOmitted when false."
         },
         "duplication_skipped": {
           "type": "boolean",
-          "description": "True when the audit selection skips the duplication sub-analysis: by\n`--only`, `--skip`, `audit.dupes = false` or `AuditOptions`. The\nconfig key `duplicates.enabled = false` also skips it, unless\n`audit.dupes`, a flag or an option selects it. The clone-group counts\nare then 0 and do not mean a clean result. A skip sets this field also\nwhen `changed_files_count` is 0. Omitted when false."
+          "description": "True when the audit selection skips the duplication sub-analysis: by\n`--only-analyses`, `--skip-analyses`, `audit.dupes = false` or `AuditOptions`. The\nconfig key `duplicates.enabled = false` also skips it, unless\n`audit.dupes`, a flag or an option selects it. The clone-group counts\nare then 0 and do not mean a clean result. A skip sets this field also\nwhen `changed_files_count` is 0. Omitted when false."
         },
         "complexity_findings": {
           "type": "integer",
@@ -14166,7 +14166,7 @@
             "kind",
             "pattern"
           ],
-          "description": "A glob in `ignoreDependencies` matched no dependency that a\n`package.json` of the project declares, so the entry had no effect in\nthis run. The usual cause is a typo in the scope or the name.\n\nThe dead-code run records it only when the unused-dependency check ran\nand the run reports dependency findings. A run filtered to other issue\ntypes (`--unused-files`) or scoped to files (`--file`) does not record\nit. An exact-name entry never produces it. `path` is the project root.\n\nNot a degraded run: the analysis measured what it was asked to, so\n`degrades_analysis` is false and no finding carries a caveat."
+          "description": "A glob in `ignoreDependencies` matched no dependency that a\n`package.json` of the project declares, so the entry had no effect in\nthis run. The usual cause is a typo in the scope or the name.\n\nThe dead-code run records it only when the unused-dependency check ran\nand the run reports dependency findings. A run filtered to other issue\ntypes (`--only-rules unused-file`) or scoped to files (`--file`) does not record\nit. An exact-name entry never produces it. `path` is the project root.\n\nNot a degraded run: the analysis measured what it was asked to, so\n`degrades_analysis` is false and no finding carries a caveat."
         },
         {
           "type": "object",
@@ -14431,7 +14431,7 @@
             },
             "flag": {
               "type": "string",
-              "description": "The canonical CLI selector of the request, such as `--unused-deps`.\nA typed API or MCP request reports the same selector."
+              "description": "The canonical CLI selector of the request, such as `--only-rules unused-deps`.\nA typed API or MCP request reports the same selector."
             }
           },
           "required": [
@@ -31361,7 +31361,7 @@
         {
           "type": "string",
           "const": "issue-type-filter",
-          "description": "An active issue-type filter such as `--unused-exports`, which drops\nwhole baseline categories before the comparison."
+          "description": "An active issue-type filter such as `--only-rules unused-export`, which drops\nwhole baseline categories before the comparison."
         },
         {
           "type": "string",
@@ -32800,7 +32800,7 @@
         {
           "type": "string",
           "const": "issue-type-filter",
-          "description": "An issue-type filter such as `--unused-exports`."
+          "description": "An issue-type filter such as `--only-rules unused-export`."
         },
         {
           "type": "string",
@@ -33145,7 +33145,7 @@
             "integer",
             "null"
           ],
-          "description": "Placement findings hidden by `--unused-deps` across all groups before baselines."
+          "description": "Placement findings hidden by `--only-rules unused-deps` across all groups before baselines."
         },
         "baseline_staleness": {
           "anyOf": [
@@ -33327,7 +33327,7 @@
             "integer",
             "null"
           ],
-          "description": "Placement findings in scope before baselines and finding ID selection.\nPresent when the run selects unused dependencies without misplaced dependencies.\nUse `--unused-deps --misplaced-deps` for the v3 selection."
+          "description": "Placement findings in scope before baselines and finding ID selection.\nPresent when the run selects unused dependencies without misplaced dependencies.\nUse `--only-rules unused-deps,misplaced-deps` for the v3 selection."
         },
         "baseline_deltas": {
           "anyOf": [
@@ -53666,7 +53666,7 @@
             "integer",
             "null"
           ],
-          "description": "Placement findings in scope before baselines and finding ID selection.\nPresent when the run selects unused dependencies without misplaced dependencies.\nUse `--unused-deps --misplaced-deps` for the v3 selection."
+          "description": "Placement findings in scope before baselines and finding ID selection.\nPresent when the run selects unused dependencies without misplaced dependencies.\nUse `--only-rules unused-deps,misplaced-deps` for the v3 selection."
         },
         "baseline_deltas": {
           "anyOf": [

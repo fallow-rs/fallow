@@ -131,7 +131,7 @@ fn build_replay_flags<'a>(
     }
 }
 
-/// Deduplicate `--only` kinds in canonical `dead-code`, `health`, `dupes` order.
+/// Deduplicate `--only-analyses` kinds in canonical `dead-code`, `health`, `dupes` order.
 fn normalize_only_kinds(
     only: &[crate::cli_args::BaselineKindArg],
 ) -> Vec<fallow_engine::baseline::BaselineKind> {
@@ -174,7 +174,7 @@ fn missing_targets_message(only: &[fallow_engine::baseline::BaselineKind]) -> St
         })
         .collect();
     format!(
-        "no baseline to prune for --only {selected}. Set {} in the config, or pass {}",
+        "no baseline to prune for --only-analyses {selected}. Set {} in the config, or pass {}",
         join_with_or(&config_keys),
         join_with_or(&flags),
     )
@@ -189,7 +189,7 @@ fn join_with_or(items: &[&str]) -> String {
     }
 }
 
-/// Reject an explicit `--<kind>-baseline` flag whose kind `--only` excludes.
+/// Reject an explicit `--<kind>-baseline` flag whose kind `--only-analyses` excludes.
 fn conflicting_baseline_flag(
     only: &[fallow_engine::baseline::BaselineKind],
     [dead_code, health, dupes]: [&Option<PathBuf>; 3],
@@ -207,7 +207,7 @@ fn conflicting_baseline_flag(
     .find_map(|(kind, flag)| {
         (flag.is_some() && !only.contains(&kind)).then(|| {
             format!(
-                "--{}-baseline cannot be used when --only excludes `{}`",
+                "--{}-baseline cannot be used when --only-analyses excludes `{}`",
                 kind.as_str(),
                 kind.as_str()
             )

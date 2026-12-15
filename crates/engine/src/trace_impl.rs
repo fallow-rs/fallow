@@ -551,24 +551,25 @@ pub fn trace_class_member(
     // inconsistency.
     let owner_trace = trace_export(graph, root, file_path, &owner_name)?;
 
-    let class_filter = if is_protected {
-        "--unused-protected-class-members"
+    use fallow_types::rules::Rule;
+    let class_rule = if is_protected {
+        Rule::UnusedProtectedClassMember
     } else {
-        "--unused-class-members"
+        Rule::UnusedClassMember
     };
-    let (kind_str, filter_flag) = match member_kind {
-        MemberKind::ClassMethod => ("class-method", Some(class_filter)),
-        MemberKind::ClassProperty => ("class-property", Some(class_filter)),
-        MemberKind::EnumMember => ("enum-member", Some("--unused-enum-members")),
-        MemberKind::StoreMember => ("store-member", Some("--unused-store-members")),
-        MemberKind::NamespaceMember => ("namespace-member", Some("--unused-namespace-members")),
+    let (kind_str, rule) = match member_kind {
+        MemberKind::ClassMethod => ("class-method", class_rule),
+        MemberKind::ClassProperty => ("class-property", class_rule),
+        MemberKind::EnumMember => ("enum-member", Rule::UnusedEnumMember),
+        MemberKind::StoreMember => ("store-member", Rule::UnusedStoreMember),
+        MemberKind::NamespaceMember => ("namespace-member", Rule::UnusedNamespaceMember),
     };
 
     let reason = class_member_trace_reason(
         member_name,
         &owner_name,
         kind_str,
-        filter_flag,
+        rule.descriptor().code,
         file_path,
         &owner_trace,
     );
@@ -595,7 +596,7 @@ fn class_member_trace_reason(
     member_name: &str,
     owner_name: &str,
     kind_str: &str,
-    filter_flag: Option<&str>,
+    rule: &str,
     file_path: &str,
     owner_trace: &ExportTrace,
 ) -> String {
@@ -613,17 +614,11 @@ fn class_member_trace_reason(
         )
     } else {
         let refs = owner_trace.direct_references.len();
-        match filter_flag {
-            Some(flag) => format!(
-                "'{owner_name}' is used by {refs} file(s); whether '{member_name}' itself is \
-                 flagged depends on cross-file member-access resolution. Run \
-                 `fallow dead-code {flag} --file {file_path}` to see the member finding."
-            ),
-            None => format!(
-                "'{owner_name}' is used by {refs} file(s); '{member_name}' is credited through \
-                 its namespace export."
-            ),
-        }
+        format!(
+            "'{owner_name}' is used by {refs} file(s). Run \
+             `fallow dead-code --only-rules {rule} --file {file_path}` to check \
+             whether another file uses '{member_name}'."
+        )
     };
     format!("{head}{body}")
 }
@@ -2235,7 +2230,7 @@ mod tests {
         assert!(trace.owner_file_reachable);
         assert_eq!(trace.owner_direct_references.len(), 1);
         assert!(
-            trace.reason.contains("--unused-class-members"),
+            trace.reason.contains("--only-rules unused-class-member"),
             "reason should point at the member command: {}",
             trace.reason
         );
@@ -2451,7 +2446,7 @@ mod tests {
         );
         // The unreachable branch does not point at a member command (the file is
         // dead wholesale via the unused-file finding).
-        assert!(!trace.reason.contains("--unused-class-members"));
+        assert!(!trace.reason.contains("--only-rules unused-class-member"));
     }
 
     #[test]

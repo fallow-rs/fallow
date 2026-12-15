@@ -5,7 +5,6 @@
 //! has a positive control, because a build without the note reports no entry
 //! on every input.
 
-use fallow_engine::programmatic::ArchitectureFlags;
 use std::path::Path;
 
 use serde_json::{Value, json};
@@ -55,7 +54,7 @@ fn entry(rule: &str, flag: &str) -> (String, String) {
     (rule.to_owned(), flag.to_owned())
 }
 
-const NOTE: &str = "Note: unused-dependencies is off in config, so --unused-deps did not check \
+const NOTE: &str = "Note: unused-dependencies is off in config, so --only-rules unused-deps did not check \
                     it. Set the rule to \"error\" or \"warn\" to run this check.";
 
 /// The project of the issue: `left-pad` is declared and nothing imports it.
@@ -81,7 +80,7 @@ fn issue_project() -> tempfile::TempDir {
 #[test]
 fn issue_repro_prints_one_note_and_keeps_the_exit_code() {
     let dir = issue_project();
-    let output = run(dir.path(), &["dead-code", "--unused-deps"]);
+    let output = run(dir.path(), &["dead-code", "--only-rules", "unused-deps"]);
     assert_eq!(output.code, 0, "{}", output.stderr);
     let notes: Vec<&str> = output
         .stderr
@@ -90,12 +89,15 @@ fn issue_repro_prints_one_note_and_keeps_the_exit_code() {
         .collect();
     assert_eq!(notes, vec![NOTE], "{}", output.stderr);
 
-    let quiet = run(dir.path(), &["dead-code", "--unused-deps", "--quiet"]);
+    let quiet = run(
+        dir.path(),
+        &["dead-code", "--only-rules", "unused-deps", "--quiet"],
+    );
     assert_eq!(quiet.code, 0);
     assert!(!quiet.stderr.contains("did not check"), "{}", quiet.stderr);
 
     set_config(dir.path(), &json!({}));
-    let control = run(dir.path(), &["dead-code", "--unused-deps"]);
+    let control = run(dir.path(), &["dead-code", "--only-rules", "unused-deps"]);
     assert_eq!(control.code, 1, "the rule on finds the unused package");
     assert!(
         !control.stderr.contains("did not check"),
@@ -109,7 +111,14 @@ fn issue_repro_reaches_the_json_envelope() {
     let dir = issue_project();
     let output = run(
         dir.path(),
-        &["dead-code", "--unused-deps", "--format", "json", "--quiet"],
+        &[
+            "dead-code",
+            "--only-rules",
+            "unused-deps",
+            "--format",
+            "json",
+            "--quiet",
+        ],
     );
     assert_eq!(output.code, 0, "{}", output.stderr);
     let envelope = parse_analysis(&output);
@@ -121,11 +130,11 @@ fn issue_repro_reaches_the_json_envelope() {
         .find(|diagnostic| diagnostic["kind"] == "requested-rule-off")
         .expect("one requested-rule-off entry");
     assert_eq!(diagnostic["rule"], "unused-dependencies");
-    assert_eq!(diagnostic["flag"], "--unused-deps");
+    assert_eq!(diagnostic["flag"], "--only-rules unused-deps");
     assert_eq!(diagnostic["path"], ".");
     assert_eq!(
         diagnostic["message"],
-        "unused-dependencies is off in config, so --unused-deps did not check it. Set the rule \
+        "unused-dependencies is off in config, so --only-rules unused-deps did not check it. Set the rule \
          to \"error\" or \"warn\" to run this check."
     );
     assert!(
@@ -139,7 +148,13 @@ fn a_run_without_a_flag_reports_no_entry() {
     let dir = issue_project();
     let root = dir.path();
     assert!(entries(&json_run(root, &["dead-code"])).is_empty());
-    assert!(entries(&json_run(root, &["dead-code", "--unused-files"])).is_empty());
+    assert!(
+        entries(&json_run(
+            root,
+            &["dead-code", "--only-rules", "unused-file"]
+        ))
+        .is_empty()
+    );
     let human = run(root, &["dead-code"]);
     assert!(!human.stderr.contains("did not check"), "{}", human.stderr);
     let combined = json_run(root, &["--only", "dead-code"]);
@@ -148,8 +163,11 @@ fn a_run_without_a_flag_reports_no_entry() {
         "the bare combined run selects no rule: {combined}"
     );
     assert_eq!(
-        entries(&json_run(root, &["dead-code", "--unused-deps"])),
-        vec![entry("unused-dependencies", "--unused-deps")],
+        entries(&json_run(
+            root,
+            &["dead-code", "--only-rules", "unused-deps"]
+        )),
+        vec![entry("unused-dependencies", "--only-rules unused-deps")],
         "positive control"
     );
 }
@@ -170,11 +188,14 @@ fn only_the_unused_rules_fire_for_unused_deps() {
         }}),
     );
     assert_eq!(
-        entries(&json_run(root, &["dead-code", "--unused-deps"])),
+        entries(&json_run(
+            root,
+            &["dead-code", "--only-rules", "unused-deps"]
+        )),
         vec![
-            entry("unused-dependencies", "--unused-deps"),
-            entry("unused-dev-dependencies", "--unused-deps"),
-            entry("unused-optional-dependencies", "--unused-deps"),
+            entry("unused-dependencies", "--only-rules unused-deps"),
+            entry("unused-dev-dependencies", "--only-rules unused-deps"),
+            entry("unused-optional-dependencies", "--only-rules unused-deps"),
         ]
     );
 }
@@ -191,24 +212,36 @@ fn placement_diagnostics_follow_the_selector_and_production_mode() {
             "dev-dependencies-in-production": "off",
         }}),
     );
-    let output = run(root, &["dead-code", "--unused-deps"]);
+    let output = run(root, &["dead-code", "--only-rules", "unused-deps"]);
     assert_eq!(output.code, 1, "the unused package still fails the run");
     assert!(
         !output.stderr.contains("did not check"),
         "{}",
         output.stderr
     );
-    assert!(entries(&json_run(root, &["dead-code", "--unused-deps"])).is_empty());
+    assert!(
+        entries(&json_run(
+            root,
+            &["dead-code", "--only-rules", "unused-deps"]
+        ))
+        .is_empty()
+    );
 
     for (mode, key) in [
         ("--production", "type-only-dependencies"),
         ("--no-production", "test-only-dependencies"),
     ] {
         assert_eq!(
-            entries(&json_run(root, &["dead-code", "--misplaced-deps", mode])),
+            entries(&json_run(
+                root,
+                &["dead-code", "--only-rules", "misplaced-deps", mode]
+            )),
             vec![
-                entry(key, "--misplaced-deps"),
-                entry("dev-dependencies-in-production", "--misplaced-deps")
+                entry(key, "--only-rules misplaced-deps"),
+                entry(
+                    "dev-dependencies-in-production",
+                    "--only-rules misplaced-deps"
+                )
             ]
         );
     }
@@ -221,11 +254,17 @@ fn production_mode_stays_silent_about_the_rules_it_forces_off() {
     let dir = issue_project();
     let root = dir.path();
     set_config(root, &json!({}));
-    let flag = ["dead-code", "--unused-deps", "--production"];
+    let flag = ["dead-code", "--only-rules", "unused-deps", "--production"];
     assert!(entries(&json_run(root, &flag)).is_empty());
 
     set_config(root, &json!({ "production": { "deadCode": true } }));
-    assert!(entries(&json_run(root, &["dead-code", "--unused-deps"])).is_empty());
+    assert!(
+        entries(&json_run(
+            root,
+            &["dead-code", "--only-rules", "unused-deps"]
+        ))
+        .is_empty()
+    );
 
     set_config(
         root,
@@ -237,7 +276,7 @@ fn production_mode_stays_silent_about_the_rules_it_forces_off() {
     );
     assert_eq!(
         entries(&json_run(root, &flag)),
-        vec![entry("unused-dependencies", "--unused-deps")],
+        vec![entry("unused-dependencies", "--only-rules unused-deps")],
         "a rule that the user set off still fires"
     );
 
@@ -249,8 +288,11 @@ fn production_mode_stays_silent_about_the_rules_it_forces_off() {
         }),
     );
     assert_eq!(
-        entries(&json_run(root, &["dead-code", "--unused-deps"])),
-        vec![entry("unused-dependencies", "--unused-deps")],
+        entries(&json_run(
+            root,
+            &["dead-code", "--only-rules", "unused-deps"]
+        )),
+        vec![entry("unused-dependencies", "--only-rules unused-deps")],
     );
 }
 
@@ -265,18 +307,24 @@ fn a_file_run_skips_the_dependency_note_only() {
         &json!({ "rules": { "unused-dependencies": "off", "unused-exports": "off" } }),
     );
     let file = ["--file", "src/index.js"];
-    let mut args = vec!["dead-code", "--unused-deps", "--unused-exports"];
+    let mut args = vec![
+        "dead-code",
+        "--only-rules",
+        "unused-deps",
+        "--only-rules",
+        "unused-export",
+    ];
     assert_eq!(
         entries(&json_run(root, &args)),
         vec![
-            entry("unused-exports", "--unused-exports"),
-            entry("unused-dependencies", "--unused-deps"),
+            entry("unused-exports", "--only-rules unused-export"),
+            entry("unused-dependencies", "--only-rules unused-deps"),
         ],
     );
     args.extend_from_slice(&file);
     assert_eq!(
         entries(&json_run(root, &args)),
-        vec![entry("unused-exports", "--unused-exports")],
+        vec![entry("unused-exports", "--only-rules unused-export")],
     );
 }
 
@@ -291,7 +339,7 @@ fn suppression_project() -> tempfile::TempDir {
     write(
         root,
         "src/index.js",
-        "// fallow-ignore-next-line unused-exports\nexport const used = 1;\nconsole.log(used);\n",
+        "// fallow-ignore-next-line unused-export\nexport const used = 1;\nconsole.log(used);\n",
     );
     dir
 }
@@ -300,11 +348,40 @@ fn suppression_project() -> tempfile::TempDir {
 fn stale_suppressions_fires_only_for_its_own_rule() {
     let dir = suppression_project();
     let root = dir.path();
-    let flag = ["dead-code", "--stale-suppressions"];
+    let flag = ["dead-code", "--only-rules", "suppressions"];
 
-    assert!(
-        entries(&json_run(root, &flag)).is_empty(),
-        "default rules: `require-suppression-reason` defaults to off and stays silent"
+    let selected = |names| {
+        let report = crate::common::parse_json(&run(
+            root,
+            &[
+                "dead-code",
+                "--only-rules",
+                names,
+                "--format",
+                "json",
+                "--quiet",
+            ],
+        ));
+        assert!(entries(&report).is_empty());
+        let mut rules = report["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|finding| finding["rule"].as_str().unwrap().to_owned())
+            .collect::<Vec<_>>();
+        rules.sort();
+        rules
+    };
+    assert_eq!(selected("stale-suppression"), ["stale-suppression"]);
+    assert_eq!(
+        selected("missing-suppression-reason"),
+        ["missing-suppression-reason"]
+    );
+    let both = ["missing-suppression-reason", "stale-suppression"];
+    assert_eq!(selected("suppressions"), both);
+    assert_eq!(
+        selected("stale-suppression,missing-suppression-reason"),
+        both
     );
 
     set_config(
@@ -316,7 +393,7 @@ fn stale_suppressions_fires_only_for_its_own_rule() {
     );
     assert_eq!(
         entries(&json_run(root, &flag)),
-        vec![entry("stale-suppressions", "--stale-suppressions")],
+        vec![entry("stale-suppressions", "--only-rules suppressions")],
     );
 
     set_config(root, &json!({ "rules": { "stale-suppressions": "off" } }));
@@ -324,7 +401,7 @@ fn stale_suppressions_fires_only_for_its_own_rule() {
     assert_eq!(human.code, 0, "{}", human.stderr);
     assert!(
         human.stderr.contains(
-            "Note: stale-suppressions is off in config, so --stale-suppressions did not check it."
+            "Note: stale-suppressions is off in config, so --only-rules suppressions did not check it."
         ),
         "{}",
         human.stderr
@@ -355,8 +432,11 @@ fn a_flag_that_activates_its_rule_reports_no_entry() {
         );
     }
     assert_eq!(
-        entries(&json_run(root, &["dead-code", "--unused-exports"])),
-        vec![entry("unused-exports", "--unused-exports")],
+        entries(&json_run(
+            root,
+            &["dead-code", "--only-rules", "unused-export"]
+        )),
+        vec![entry("unused-exports", "--only-rules unused-export")],
         "positive control"
     );
 }
@@ -375,11 +455,11 @@ fn a_raised_override_of_a_top_level_off_rule_keeps_the_note() {
             "overrides": [{ "files": ["src/**"], "rules": { "unused-files": "error" } }],
         }),
     );
-    let envelope = json_run(root, &["dead-code", "--unused-files"]);
+    let envelope = json_run(root, &["dead-code", "--only-rules", "unused-file"]);
     assert_eq!(envelope["unused_files"].as_array().map(Vec::len), Some(0));
     assert_eq!(
         entries(&envelope),
-        vec![entry("unused-files", "--unused-files")]
+        vec![entry("unused-files", "--only-rules unused-file")]
     );
 }
 
@@ -421,29 +501,35 @@ fn architecture_fires_only_for_an_explicit_selector() {
         "no selector asks for nothing"
     );
     assert_eq!(
-        entries(&json_run(root, &["architecture", "--cycles"])),
-        vec![entry("circular-dependencies", "--cycles")],
+        entries(&json_run(root, &["architecture", "--only-rules", "cycles"])),
+        vec![entry("circular-dependencies", "--only-rules cycles")],
     );
     assert_eq!(
-        entries(&json_run(root, &["architecture", "--boundaries"])),
-        vec![entry("boundary-violation", "--boundaries")],
+        entries(&json_run(
+            root,
+            &["architecture", "--only-rules", "boundaries"]
+        )),
+        vec![entry("boundary-violation", "--only-rules boundaries")],
     );
     assert_eq!(
-        entries(&json_run(root, &["architecture", "--policy"])),
-        vec![entry("policy-violation", "--policy")],
+        entries(&json_run(
+            root,
+            &["architecture", "--only-rules", "policy-violation"]
+        )),
+        vec![entry("policy-violation", "--only-rules policy-violation")],
     );
-    let human = run(root, &["architecture", "--cycles"]);
+    let human = run(root, &["architecture", "--only-rules", "cycles"]);
     assert_eq!(human.code, 0, "{}", human.stderr);
     assert!(
         human.stderr.contains(
-            "Note: circular-dependencies is off in config, so --cycles did not check it."
+            "Note: circular-dependencies is off in config, so --only-rules cycles did not check it."
         ),
         "{}",
         human.stderr
     );
 
     set_config(root, &json!({}));
-    let control = run(root, &["architecture", "--cycles"]);
+    let control = run(root, &["architecture", "--only-rules", "cycles"]);
     assert_eq!(control.code, 1, "the rule on finds the cycle");
 }
 
@@ -460,11 +546,11 @@ fn cycles_reports_each_rule_that_is_off() {
         }}),
     );
     assert_eq!(
-        entries(&json_run(root, &["architecture", "--cycles"])),
+        entries(&json_run(root, &["architecture", "--only-rules", "cycles"])),
         vec![
-            entry("circular-dependencies", "--cycles"),
-            entry("re-export-cycle", "--cycles"),
-            entry("package-cycle", "--cycles"),
+            entry("circular-dependencies", "--only-rules cycles"),
+            entry("re-export-cycle", "--only-rules cycles"),
+            entry("package-cycle", "--only-rules cycles"),
         ]
     );
 }
@@ -479,12 +565,24 @@ fn grouped_envelopes_keep_the_entry() {
     );
     for (args, expected) in [
         (
-            vec!["dead-code", "--unused-exports", "--group-by", "directory"],
-            entry("unused-exports", "--unused-exports"),
+            vec![
+                "dead-code",
+                "--only-rules",
+                "unused-export",
+                "--group-by",
+                "directory",
+            ],
+            entry("unused-exports", "--only-rules unused-export"),
         ),
         (
-            vec!["architecture", "--cycles", "--group-by", "directory"],
-            entry("circular-dependencies", "--cycles"),
+            vec![
+                "architecture",
+                "--only-rules",
+                "cycles",
+                "--group-by",
+                "directory",
+            ],
+            entry("circular-dependencies", "--only-rules cycles"),
         ),
     ] {
         assert_eq!(entries(&json_run(root, &args)), vec![expected], "{args:?}");
@@ -503,7 +601,10 @@ fn a_lean_run_keeps_the_first_entry_and_the_count() {
             "unused-dev-dependencies": "off",
         }}),
     );
-    let envelope = json_run(root, &["dead-code", "--unused-deps", "--lean"]);
+    let envelope = json_run(
+        root,
+        &["dead-code", "--only-rules", "unused-deps", "--lean"],
+    );
     let diagnostics = envelope["workspace_diagnostics"]
         .as_array()
         .expect("workspace_diagnostics");
@@ -530,7 +631,14 @@ fn sarif_has_a_notification_and_no_result() {
     let dir = formats_project();
     let output = run(
         dir.path(),
-        &["dead-code", "--unused-deps", "--format", "sarif", "--quiet"],
+        &[
+            "dead-code",
+            "--only-rules",
+            "unused-deps",
+            "--format",
+            "sarif",
+            "--quiet",
+        ],
     );
     assert_eq!(output.code, 0, "{}", output.stderr);
     let sarif = parse_analysis(&output);
@@ -546,7 +654,7 @@ fn sarif_has_a_notification_and_no_result() {
     assert_eq!(found.len(), 2, "{notifications:?}");
     assert_eq!(found[0]["level"], "note");
     assert_eq!(found[0]["properties"]["rule"], "unused-dependencies");
-    assert_eq!(found[0]["properties"]["flag"], "--unused-deps");
+    assert_eq!(found[0]["properties"]["flag"], "--only-rules unused-deps");
     assert!(
         found[0]["message"]["text"]
             .as_str()
@@ -557,7 +665,7 @@ fn sarif_has_a_notification_and_no_result() {
 
 const SECTION: &str = "## Requested checks that did not run";
 const SECTION_LINE: &str =
-    "- `unused-dependencies` is off in config, so `--unused-deps` did not check it.";
+    "- `unused-dependencies` is off in config, so `--only-rules unused-deps` did not check it.";
 const SECTION_END: &str = "Set each rule to \"error\" or \"warn\" to run the check.";
 
 fn assert_section(text: &str, label: &str) {
@@ -583,7 +691,13 @@ fn markdown_formats_have_the_section() {
     ] {
         let output = run(
             dir.path(),
-            &["dead-code", "--unused-deps", "--format", format],
+            &[
+                "dead-code",
+                "--only-rules",
+                "unused-deps",
+                "--format",
+                format,
+            ],
         );
         assert_eq!(output.code, 0, "{format}: {}", output.stderr);
         let text = if format.starts_with("review-") {
@@ -604,14 +718,29 @@ fn stdout_formats_keep_stdout_and_print_the_note_on_stderr() {
     let dir = formats_project();
     let root = dir.path();
     for format in ["codeclimate", "compact", "github-annotations"] {
-        let output = run(root, &["dead-code", "--unused-deps", "--format", format]);
+        let output = run(
+            root,
+            &[
+                "dead-code",
+                "--only-rules",
+                "unused-deps",
+                "--format",
+                format,
+            ],
+        );
         assert_eq!(output.code, 0, "{format}: {}", output.stderr);
         assert!(!output.stdout.contains("did not check"), "{format}");
         assert!(output.stderr.contains(NOTE), "{format}: {}", output.stderr);
     }
     let code_climate = run(
         root,
-        &["dead-code", "--unused-deps", "--format", "codeclimate"],
+        &[
+            "dead-code",
+            "--only-rules",
+            "unused-deps",
+            "--format",
+            "codeclimate",
+        ],
     );
     assert_eq!(code_climate.stdout.trim(), "[]");
 }
@@ -622,7 +751,14 @@ fn report_from_a_saved_envelope_states_the_same_entry() {
     let root = dir.path();
     let saved = run(
         root,
-        &["dead-code", "--unused-deps", "--format", "json", "--quiet"],
+        &[
+            "dead-code",
+            "--only-rules",
+            "unused-deps",
+            "--format",
+            "json",
+            "--quiet",
+        ],
     );
     let from = root.join("saved.json");
     std::fs::write(&from, &saved.stdout).expect("write envelope");
@@ -677,7 +813,7 @@ fn the_cli_and_the_typed_route_report_the_same_entries() {
         }}),
     );
     let typed =
-        |selection: fallow_types::issue_filter_set::Selection<fallow_types::rules::SelectorSet>,
+        |selection: fallow_types::issue_filter_set::Selection<fallow_types::rules::RuleSet>,
          production: bool| {
             entries(
                 &fallow_engine::programmatic::serialize_dead_code_programmatic_json(
@@ -699,20 +835,22 @@ fn the_cli_and_the_typed_route_report_the_same_entries() {
         };
     let filters = |name: &str| {
         let selector = fallow_types::rules::Selector::from_registry_selector(name).expect(name);
-        fallow_types::issue_filter_set::Selection::Only(
-            fallow_types::rules::SelectorSet::empty().with(selector),
-        )
+        fallow_types::issue_filter_set::Selection::Only(selector.rules())
     };
     for (selector, args, production) in [
-        ("unused-deps", vec!["dead-code", "--unused-deps"], false),
         (
             "unused-deps",
-            vec!["dead-code", "--unused-deps", "--production"],
+            vec!["dead-code", "--only-rules", "unused-deps"],
+            false,
+        ),
+        (
+            "unused-deps",
+            vec!["dead-code", "--only-rules", "unused-deps", "--production"],
             true,
         ),
         (
             "stale-suppressions",
-            vec!["dead-code", "--stale-suppressions"],
+            vec!["dead-code", "--only-rules", "suppressions"],
             false,
         ),
     ] {
@@ -731,8 +869,10 @@ fn the_cli_and_the_typed_route_report_the_same_entries() {
                             root: Some(root.to_path_buf()),
                             ..fallow_engine::programmatic::AnalysisOptions::default()
                         },
-                        flags: ArchitectureFlags::empty()
-                            .with_value(ArchitectureFlags::CYCLES, cycles),
+                        selection:
+                            fallow_types::issue_filter_set::Selection::from_architecture_flags(
+                                cycles, false, false,
+                            ),
                         ..fallow_engine::programmatic::ArchitectureOptions::default()
                     },
                 )
@@ -743,7 +883,7 @@ fn the_cli_and_the_typed_route_report_the_same_entries() {
     };
     assert_eq!(
         architecture(true),
-        entries(&json_run(root, &["architecture", "--cycles"]))
+        entries(&json_run(root, &["architecture", "--only-rules", "cycles"]))
     );
     assert_eq!(
         architecture(false),

@@ -19,15 +19,12 @@ with the wrong edit. See [Mutant ID epochs](mutation-testing.md#mutant-id-epochs
 
 ## V4 dead-code options in Node and Rust
 
-Replace the boolean properties of `DeadCodeOptions` with one list of selector
-names. For example, replace `{ unusedFiles: true }` with
-`{ only: ["unused-files"] }`. Use the selector name without `--`.
-`only` enables the requested opt-in checks. `skip` removes checks from the
-default report. An empty `only` selects no findings. An empty `skip` keeps
-the defaults. The binding rejects unknown names and simultaneous lists.
+In Node, replace a boolean such as `{ unusedFiles: true }` with
+`{ onlyRules: ["unused-file"] }`. Use `skipRules` to exclude rules.
+The options take the same codes and groups as the CLI.
 
 In Rust, replace `filters` with `selection`. Use `Selection::Default`,
-`Selection::Only(set)` or `Selection::AllExcept(set)` with a `SelectorSet`.
+`Selection::Only(set)` or `Selection::AllExcept(set)` with a `RuleSet`.
 
 ## Coverage extension
 
@@ -53,26 +50,41 @@ build forwards these commands to a signed, version-matched `fallow-connect`
 beside the host. It runs no telemetry or update hook on exit. The local
 `ci-template` and `type-aware status` commands remain available without Connect.
 
+## V4 rule and analysis lists
+
+Use `--only-analyses` or `--skip-analyses` to choose analyses on the bare run,
+`audit` and `config --resolved`. Use `baselines prune --only-analyses` to limit
+the baseline kinds. On `dead-code` and `architecture`, use `--only-rules` or
+`--skip-rules`. Each pair is mutually exclusive. Repeat the option or separate
+names with commas.
+
+Use the exact code from `findings[].rule` for one rule. For example,
+`fallow dead-code --only-rules unused-dev-dependency` selects only the
+development dependency check. These groups select multiple rules.
+
+| Command | Group | Codes |
+|---|---|---|
+| `dead-code` | `unused-deps` | `unused-dependency`, `unused-dev-dependency`, `unused-optional-dependency` |
+| `dead-code` | `misplaced-deps` | `type-only-dependency`, `test-only-dependency`, `dev-dependency-in-production` |
+| `dead-code` | `suppressions` | `stale-suppression`, `missing-suppression-reason` |
+| `architecture` | `cycles` | `circular-dependency`, `re-export-cycle`, `package-cycle` |
+| `architecture` | `boundaries` | `boundary-violation`, `boundary-coverage`, `boundary-call-violation` |
+
+An empty `--only-rules=` selects no rules. An empty `--skip-rules=` excludes
+none. Rust callers can pass the result of `resolve_rule_names` to
+`Selection::Only` or `Selection::AllExcept` in either options struct.
+
 ## V4 migration for dependency selectors
 
-Use `fallow dead-code --unused-deps --misplaced-deps` to keep the v3 selection.
-`--unused-deps` selects unused production, development and optional packages.
-`--misplaced-deps` selects type-only dependencies in production mode, test-only
-dependencies outside production mode and dev dependencies used in production.
-
-In Rust, set `DeadCodeOptions.selection` to `Selection::Only` with
-`Selector::UnusedDeps` and `Selector::MisplacedDeps` in the same `SelectorSet`.
-For Node, pass `only: ["unused-deps", "misplaced-deps"]`. For MCP, set
-`issue_types` to `["unused-deps", "misplaced-deps"]`. For the GitHub Action and
-GitLab, use `unused-deps,misplaced-deps` in `issue-types` and `FALLOW_ISSUE_TYPES`,
-respectively.
+Use `fallow dead-code --only-rules unused-deps,misplaced-deps` to keep the v3
+selection. Use `--only-rules unused-deps` for unused packages alone.
 
 When a run selects unused packages without misplaced packages, the JSON field
 `misplaced_dependencies_hidden` counts enabled placement findings in scope
 before baselines and finding ID selection. The count includes zero and does
 not affect the gate. If saved regression counts include misplaced packages,
-the narrower comparison exits 2. Use both flags or save a new baseline with
-`--unused-deps` alone. See [#4114](https://github.com/fallow-rs/fallow/issues/4114).
+the narrower comparison exits 2. Use both groups or save a new baseline with
+`--only-rules unused-deps` alone. See [#4114](https://github.com/fallow-rs/fallow/issues/4114).
 
 ## Architecture reports in v4
 
@@ -85,9 +97,11 @@ rule counts and total. Audit and health still use the full analysis.
 
 | Removed option on `dead-code` | Replacement command |
 |---|---|
-| `--circular-deps`, `--re-export-cycles`, `--package-cycles` | `fallow architecture --cycles` |
-| `--boundary-violations` | `fallow architecture --boundaries` |
-| `--policy-violations` | `fallow architecture --policy` |
+| `--circular-deps` | `fallow architecture --only-rules circular-dependency` |
+| `--re-export-cycles` | `fallow architecture --only-rules re-export-cycle` |
+| `--package-cycles` | `fallow architecture --only-rules package-cycle` |
+| `--boundary-violations` | `fallow architecture --only-rules boundaries` |
+| `--policy-violations` | `fallow architecture --only-rules policy-violation` |
 
 For the GitHub Action, set `command: architecture` and `issue-types: cycles`.
 For GitLab, set `FALLOW_COMMAND: architecture` and `FALLOW_ISSUE_TYPES: cycles`.

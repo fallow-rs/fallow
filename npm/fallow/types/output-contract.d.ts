@@ -763,7 +763,7 @@ kind: "requested-rule-off"
  */
 rule: string
 /**
- * The canonical CLI selector of the request, such as `--unused-deps`.
+ * The canonical CLI selector of the request, such as `--only-rules unused-deps`.
  * A typed API or MCP request reports the same selector.
  */
 flag: string
@@ -3282,14 +3282,14 @@ dead_code_issues: number
 dead_code_has_errors: boolean
 /**
  * True when the audit selection skips the dead-code sub-analysis: by
- * `--only`, `--skip`, `audit.deadCode = false` or `AuditOptions`. The
+ * `--only-analyses`, `--skip-analyses`, `audit.deadCode = false` or `AuditOptions`. The
  * dead-code counts are then 0 and do not mean a clean result. A skip
  * sets this field also when `changed_files_count` is 0. Omitted when false.
  */
 dead_code_skipped?: boolean
 /**
  * True when the audit selection skips the health sub-analysis: by
- * `--only`, `--skip`, `audit.health = false` or `AuditOptions`. The
+ * `--only-analyses`, `--skip-analyses`, `audit.health = false` or `AuditOptions`. The
  * complexity and styling counts are then 0 and do not mean a clean
  * result. A skip sets this field also when `changed_files_count` is 0.
  * Omitted when false.
@@ -3297,7 +3297,7 @@ dead_code_skipped?: boolean
 complexity_skipped?: boolean
 /**
  * True when the audit selection skips the duplication sub-analysis: by
- * `--only`, `--skip`, `audit.dupes = false` or `AuditOptions`. The
+ * `--only-analyses`, `--skip-analyses`, `audit.dupes = false` or `AuditOptions`. The
  * config key `duplicates.enabled = false` also skips it, unless
  * `audit.dupes`, a flag or an option selects it. The clone-group counts
  * are then 0 and do not mean a clean result. A skip sets this field also
@@ -4559,7 +4559,7 @@ cascade_hidden?: number
 /**
  * Placement findings in scope before baselines and finding ID selection.
  * Present when the run selects unused dependencies without misplaced dependencies.
- * Use `--unused-deps --misplaced-deps` for the v3 selection.
+ * Use `--only-rules unused-deps,misplaced-deps` for the v3 selection.
  */
 misplaced_dependencies_hidden?: (number | null)
 /**
@@ -17502,7 +17502,7 @@ groups: CheckGroupedEntry[]
  */
 cascade_hidden?: number
 /**
- * Placement findings hidden by `--unused-deps` across all groups before baselines.
+ * Placement findings hidden by `--only-rules unused-deps` across all groups before baselines.
  */
 misplaced_dependencies_hidden?: (number | null)
 /**
@@ -17610,7 +17610,7 @@ cascade_hidden?: number
 /**
  * Placement findings in scope before baselines and finding ID selection.
  * Present when the run selects unused dependencies without misplaced dependencies.
- * Use `--unused-deps --misplaced-deps` for the v3 selection.
+ * Use `--only-rules unused-deps,misplaced-deps` for the v3 selection.
  */
 misplaced_dependencies_hidden?: (number | null)
 findings: CheckFinding[]
@@ -17641,7 +17641,7 @@ groups: CheckGroupedEntry[]
  */
 cascade_hidden?: number
 /**
- * Placement findings hidden by `--unused-deps` across all groups before baselines.
+ * Placement findings hidden by `--only-rules unused-deps` across all groups before baselines.
  */
 misplaced_dependencies_hidden?: (number | null)
 /**
@@ -19376,7 +19376,7 @@ cascade_hidden?: number
 /**
  * Placement findings in scope before baselines and finding ID selection.
  * Present when the run selects unused dependencies without misplaced dependencies.
- * Use `--unused-deps --misplaced-deps` for the v3 selection.
+ * Use `--only-rules unused-deps,misplaced-deps` for the v3 selection.
  */
 misplaced_dependencies_hidden?: (number | null)
 /**
@@ -19813,7 +19813,7 @@ cascade_hidden?: number
 /**
  * Placement findings in scope before baselines and finding ID selection.
  * Present when the run selects unused dependencies without misplaced dependencies.
- * Use `--unused-deps --misplaced-deps` for the v3 selection.
+ * Use `--only-rules unused-deps,misplaced-deps` for the v3 selection.
  */
 misplaced_dependencies_hidden?: (number | null)
 /**
@@ -20002,8 +20002,8 @@ health?: (HealthReportSection | null)
  * for the run (issue #2366). See `CheckOutput::workspace_diagnostics` for
  * the full contract: root-relative paths, omitted when empty. The
  * combined envelope carries them here rather than inside a section, so a
- * run that skips a section (`--skip check`, `--only health`,
- * `--only dupes`) still reports every diagnostic its analyses recorded.
+ * run that skips a section (`--skip-analyses dead-code`, `--only-analyses health`,
+ * `--only-analyses duplication`) still reports every diagnostic its analyses recorded.
  */
 workspace_diagnostics?: WorkspaceDiagnostic[]
 /**

@@ -19,7 +19,7 @@ use fallow_engine::programmatic::{
     serialize_duplication_programmatic_json,
 };
 use fallow_types::issue_filter_set::Selection;
-use fallow_types::rules::{Selector, SelectorSet};
+use fallow_types::rules::Selector;
 use serde_json::Value;
 
 use crate::common::{commit, git, write};
@@ -617,7 +617,7 @@ fn nested_diff_repository() -> tempfile::TempDir {
 fn diff_exports(options: AnalysisOptions) -> Value {
     run_dead_code(&DeadCodeOptions {
         analysis: options,
-        selection: Selection::Only(SelectorSet::empty().with(Selector::UnusedExports)),
+        selection: Selection::Only(Selector::UnusedExports.rules()),
         ..DeadCodeOptions::default()
     })
     .and_then(serialize_dead_code_programmatic_json)

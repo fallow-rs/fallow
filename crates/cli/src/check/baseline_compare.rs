@@ -212,7 +212,7 @@ mod tests {
                 CheckSurface::DeadCode,
                 &filters(&["--unused-files", "--unused-exports"])
             ),
-            "fallow dead-code --production --type-aware --unused-files --unused-exports --save-baseline base.json"
+            "fallow dead-code --production --type-aware --only-rules unused-file --only-rules unused-export --save-baseline base.json"
         );
     }
 
@@ -227,7 +227,7 @@ mod tests {
                 CheckSurface::DeadCode,
                 &filters(&["--unused-exports"])
             ),
-            "fallow dead-code --no-production --unused-exports --save-baseline base.json"
+            "fallow dead-code --no-production --only-rules unused-export --save-baseline base.json"
         );
     }
 
@@ -241,7 +241,7 @@ mod tests {
                 CheckSurface::DeadCode,
                 &filters(&["--unused-exports", "--unused-files"])
             ),
-            "fallow dead-code --production --unused-files --unused-exports --save-baseline base.json"
+            "fallow dead-code --production --only-rules unused-file --only-rules unused-export --save-baseline base.json"
         );
     }
 
@@ -249,18 +249,21 @@ mod tests {
     /// the selectors that the user passed, not those filters.
     #[test]
     fn the_architecture_hint_names_the_selectors() {
-        let mut filters = crate::dispatch::architecture_issue_filters(true, false, false);
-        filters
-            .selected
-            .insert(fallow_types::rules::Selector::SharedState);
+        let request =
+            fallow_types::issue_filter_set::Selection::from_architecture_flags(true, false, false);
+        let mut filters = IssueFilters {
+            selection: request,
+            ..IssueFilters::default()
+        };
+        filters.enable(fallow_types::rules::Selector::SharedState);
         assert_eq!(
             hint(
                 &from_config(false),
                 false,
-                CheckSurface::architecture(true, false, false),
+                CheckSurface::Architecture(request),
                 &filters
             ),
-            "fallow architecture --cycles --shared-state --save-baseline base.json"
+            "fallow architecture --only-rules cycles --shared-state --save-baseline base.json"
         );
     }
 }

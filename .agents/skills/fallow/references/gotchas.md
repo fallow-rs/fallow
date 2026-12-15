@@ -82,23 +82,23 @@ Don't use `--changed-since` when auditing the full project. Use it for PR checks
 `unused-svelte-event` reports a Svelte `createEventDispatcher` event that has no reachable listener in the project. This is different from `unused-component-emit`, which checks whether a Vue component ever emits its declared event.
 
 ```bash
-fallow dead-code --format json --quiet --unused-svelte-events
+fallow dead-code --format json --quiet --only-rules unused-svelte-event
 ```
 
 Dynamic event names, dispatcher values that escape the component, and projects without a declared Svelte dependency are abstained to avoid false positives.
 
 ---
 
-## Filter Flags Are Additive
+## Combining rules
 
-Issue type filter flags (`--unused-exports`, `--unused-files`, etc.) are inclusive. They select which issue types to show. Using multiple flags shows the union.
+Use `--only-rules` to include the rules in a list. Use `--skip-rules` to exclude them. Repeat the option or separate names with commas.
 
 ```bash
 # Shows only unused exports
-fallow dead-code --format json --quiet --unused-exports
+fallow dead-code --format json --quiet --only-rules unused-export
 
 # Shows unused exports AND unused files
-fallow dead-code --format json --quiet --unused-exports --unused-files
+fallow dead-code --format json --quiet --only-rules unused-export,unused-file
 
 # Shows ALL issue types (default when no filter is specified)
 fallow dead-code --format json --quiet
@@ -212,7 +212,7 @@ fallow dead-code --format json --quiet --save-baseline fallow-baselines/dead-cod
 fallow dead-code --format json --quiet --baseline fallow-baselines/dead-code.json --fail-on-issues
 ```
 
-Commit the baseline file to your repo. When a fix removes a finding or lowers a health finding severity, its entry stays in the file until you prune it. `fallow baselines prune` removes entries that match no current finding, tightens downgraded health severity buckets (reported in `tightened[]`), and never adds an entry, so it is safe to run after each fix. It reads the paths in `baselines.dead_code`, `baselines.health` and `baselines.dupes`. A prune runs in one mode and refuses a file saved in another mode, because the run cannot see the findings of that file. For a file saved with `--production` or `--include-entry-exports`, pass the same flag to the prune. When other configured baselines use a different mode, pass `--only <dead-code|health|dupes>` to select only the matching kinds. The refusal exits 2 and prints the command to use. Do not save the file again to clear a refusal without a review of its findings.
+Commit the baseline file to your repo. When a fix removes a finding or lowers a health finding severity, its entry stays in the file until you prune it. `fallow baselines prune` removes entries that match no current finding, tightens downgraded health severity buckets (reported in `tightened[]`), and never adds an entry, so it is safe to run after each fix. It reads the paths in `baselines.dead_code`, `baselines.health` and `baselines.dupes`. A prune runs in one mode and refuses a file saved in another mode, because the run cannot see the findings of that file. For a file saved with `--production` or `--include-entry-exports`, pass the same flag to the prune. When other configured baselines use a different mode, pass `--only-analyses <dead-code|health|dupes>` to select only the matching kinds. The refusal exits 2 and prints the command to use. Do not save the file again to clear a refusal without a review of its findings.
 
 ---
 
@@ -423,7 +423,7 @@ Fallow detects `// fallow-ignore` comments and `@expected-unused` JSDoc tags tha
 export const helper = () => {};  // imported in app.ts
 ```
 
-Use `--stale-suppressions` to filter for only stale suppression findings. The `stale-suppressions` rule defaults to `warn`. Set to `error` in CI to enforce suppression hygiene:
+Use `--only-rules stale-suppression` to filter for only stale suppression findings. The `stale-suppressions` rule defaults to `warn`. Set to `error` in CI to enforce suppression hygiene:
 
 ```jsonc
 {

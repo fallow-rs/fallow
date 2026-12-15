@@ -9,16 +9,15 @@ use fallow_types::workspace::WorkspaceDiagnostic;
 
 use super::{ArchitectureSelection, BaselineIo, CheckOptions, IssueFilters};
 use crate::baseline_gate::LoadedBaselineStaleness;
-use fallow_types::issue_meta::rule_for_result_key;
+use fallow_types::rules::RuleSet;
 
 impl IssueFilters {
     /// Whether an active filter keeps the findings of one dead-code baseline
     /// field. Mirrors [`Self::apply`]. A field with no mapping here reads as not
     /// reported, so a new field keeps the run inert on a file that holds it.
     pub fn reports_baseline_category(&self, category: &str) -> bool {
-        rule_for_result_key(category)
-            .and_then(|rule| rule.descriptor().selector)
-            .is_some_and(|selector| self.selected.contains(selector))
+        RuleSet::for_result_key(category)
+            .is_some_and(|rules| !self.selection.selected().intersection(rules).is_empty())
     }
 
     /// The filters that report exactly the non-empty categories of a file that
@@ -28,13 +27,14 @@ impl IssueFilters {
         if categories.is_empty() {
             return None;
         }
-        let mut filters = Self::default();
+        let mut rules = RuleSet::empty();
         for category in categories {
-            filters
-                .selected
-                .insert(rule_for_result_key(category)?.descriptor().selector?);
+            rules = rules.union(RuleSet::for_result_key(category)?);
         }
-        Some(filters)
+        Some(Self {
+            selection: fallow_types::issue_filter_set::Selection::Only(rules),
+            ..Self::default()
+        })
     }
 }
 
@@ -125,7 +125,9 @@ pub(super) fn run_notes(
     // A `--file` run drops dependency findings, so it reports none, like a
     // filter without the dependency issue types.
     let reports_dependencies = opts.filters.architecture_selection != ArchitectureSelection::Only
-        && fallow_types::issue_filter_set::Selection::from_flags(opts.filters.selected)
+        && opts
+            .filters
+            .selection
             .selected()
             .reports_dependency_findings()
         && opts.file.is_empty();
@@ -134,7 +136,7 @@ pub(super) fn run_notes(
     notes.extend(
         fallow_engine::requested_rule_off::requested_rule_off_diagnostics(
             config,
-            &opts.surface.requested_flags(opts.filters),
+            opts.surface.requested(opts.filters).explicit(),
             reports_dependencies,
         ),
     );
@@ -237,15 +239,12 @@ mod tests {
             ],
         );
         assert_eq!(reasons(&content, filtered, &deps), "issue-type-filter");
-        deps.selected
-            .insert(fallow_types::rules::Selector::MisplacedDeps);
+        deps.enable(fallow_types::rules::Selector::MisplacedDeps);
         assert_eq!(reasons(&content, filtered, &deps), "");
     }
 
-    /// `prop_drilling_chains` has no filter flag, so a filtered run cannot say
-    /// that it covers the field.
     #[test]
-    fn a_category_with_no_filter_flag_keeps_the_reason() {
+    fn a_category_outside_the_selection_keeps_the_reason() {
         let exports = filter("--unused-exports");
         let filtered = run(&[ScopeReason::IssueTypeFilter]);
         assert_eq!(

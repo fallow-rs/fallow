@@ -1,4 +1,4 @@
-use fallow_types::rules::{Rule, SelectorSet};
+use fallow_types::rules::{Rule, RuleSet};
 use serde::{Deserialize, Serialize};
 
 /// Severity level for a rule.
@@ -855,12 +855,16 @@ impl RulesConfig {
     }
 
     /// Raise explicitly requested opt-in rules without lowering configured errors.
-    pub fn activate_explicit_opt_ins(&mut self, selected: SelectorSet) {
-        for selector in selected.iter().filter(|s| s.descriptor().opt_in) {
-            for rule in selector.rules().iter() {
-                if let Some(level @ Severity::Off) = self.severity_mut(rule) {
-                    *level = Severity::Warn;
-                }
+    pub fn activate_explicit_opt_ins(&mut self, selected: RuleSet) {
+        for rule in selected.iter() {
+            if let Some(level @ Severity::Off) = self.severity_mut(rule)
+                && (rule
+                    .descriptor()
+                    .selector
+                    .is_some_and(|s| s.descriptor().opt_in)
+                    || is_opt_in_kind(rule))
+            {
+                *level = Severity::Warn;
             }
         }
     }

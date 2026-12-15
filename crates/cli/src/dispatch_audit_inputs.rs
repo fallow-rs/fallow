@@ -86,7 +86,7 @@ pub(super) fn resolve_audit_inputs(
         if flag.is_some() {
             return Err(emit_input_error(
                 &format!(
-                    "{flag_name} has no effect: this audit skips that sub-analysis (--only, --skip or the audit config)"
+                    "{flag_name} has no effect: this audit skips that sub-analysis (--only-analyses, --skip-analyses or the audit config)"
                 ),
                 output,
             ));
@@ -270,7 +270,7 @@ pub(super) fn note_brief_flags(args: &AuditDispatchArgs) {
     let brief = audit_renders_brief(args);
     if brief && (!args.only.is_empty() || !args.skip.is_empty()) {
         eprintln!(
-            "Note: --only and --skip have no effect on the review brief, which keeps every \
+            "Note: --only-analyses and --skip-analyses have no effect on the review brief, which keeps every \
              sub-analysis."
         );
     }

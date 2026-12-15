@@ -367,12 +367,10 @@ fn dispatch_check_command(
 
 #[path = "dispatch_architecture.rs"]
 mod architecture;
-#[cfg(test)]
-pub use architecture::architecture_issue_filters;
 use architecture::dispatch_architecture_command;
 pub fn check_issue_filters(args: &crate::cli_args::CheckArgs) -> IssueFilters {
     IssueFilters {
-        selected: args.selectors.only,
+        selection: args.selectors.0,
         architecture_selection: check::ArchitectureSelection::Exclude,
     }
 }

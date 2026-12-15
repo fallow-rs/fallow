@@ -9,7 +9,7 @@ pub struct CheckArgs {
     pub selectors: crate::rule_selection_args::RuleSelectionArgs,
 
     /// Also run duplication analysis and cross-reference clone groups with dead code.
-    #[arg(long, help_heading = crate::rule_selection_args::HEADING)]
+    #[arg(long, help_heading = "Scope")]
     pub include_dupes: bool,
 
     /// Trace why an export is used or unused (format: `FILE:EXPORT_NAME`).
@@ -66,36 +66,27 @@ pub struct CheckArgs {
 
 #[derive(clap::Args)]
 #[group(skip)]
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "clap needs one field per command line flag"
-)]
 pub struct ArchitectureArgs {
     /// List direct writes to imported bindings and custom global accesses.
-    #[arg(long)]
+    #[arg(long, help_heading = "Sections")]
     pub shared_state: bool,
-    /// Only report import cycles: circular dependencies, re-export cycles,
-    /// and package cycles.
-    #[arg(long)]
-    pub cycles: bool,
-
-    /// Only report boundary violations, boundary coverage, and forbidden calls.
-    #[arg(long)]
-    pub boundaries: bool,
-
-    /// Only report rule-pack policy violations.
-    #[arg(long)]
-    pub policy: bool,
+    #[command(flatten)]
+    pub selectors: crate::rule_selection_args::RuleSelectionArgs<true>,
 
     /// Only report findings in the specified files (repeatable). Fallow
     /// still builds the full project graph and filters only the reported
     /// findings.
-    #[arg(long, value_name = "PATH")]
+    #[arg(long, value_name = "PATH", help_heading = "Scope")]
     pub file: Vec<std::path::PathBuf>,
 
     /// Only report findings matching these `finding_id` values (repeatable
     /// or comma-separated).
-    #[arg(long = "finding-id", value_name = "ID", value_delimiter = ',')]
+    #[arg(
+        long = "finding-id",
+        value_name = "ID",
+        value_delimiter = ',',
+        help_heading = "Scope"
+    )]
     pub finding_id: Vec<String>,
 
     /// Limit reported findings to this file or directory (default: whole project).

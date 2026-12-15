@@ -155,7 +155,7 @@ pub fn run_config_command(
 /// `--for` names, without its side effects, and print the view of the run as
 /// JSON on stdout for each output format. A path under the root prints
 /// relative to the root. The run notices print as notes on stderr when the
-/// user selected the human format. A resolve error, and `--only` or `--skip`
+/// user selected the human format. A resolve error, and `--only-analyses` or `--skip-analyses`
 /// with a `--for` command of one analysis, print as a structured error and
 /// give exit code 2.
 pub fn run_resolved_view(
@@ -195,7 +195,7 @@ pub fn run_resolved_view(
     }
 }
 
-/// The error for `--only` or `--skip` with a `--for` command that runs one
+/// The error for `--only-analyses` or `--skip-analyses` with a `--for` command that runs one
 /// analysis: that command has no selection, so the flag would have no effect.
 fn single_analysis_list_error(args: &crate::cli_args::ConfigArgs) -> Option<String> {
     use crate::cli_args::ForCommand;
@@ -206,9 +206,9 @@ fn single_analysis_list_error(args: &crate::cli_args::ConfigArgs) -> Option<Stri
         ForCommand::Health => "health",
     };
     let flag = if !args.only.is_empty() {
-        "--only"
+        "--only-analyses"
     } else if !args.skip.is_empty() {
-        "--skip"
+        "--skip-analyses"
     } else {
         return None;
     };

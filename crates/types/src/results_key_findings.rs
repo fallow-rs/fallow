@@ -33,15 +33,25 @@ macro_rules! with_result_field {
 impl AnalysisResults {
     /// Clear this rule's result array and its dependent report data.
     pub fn clear_rule(&mut self, rule: Rule) {
+        // Both suppression checks write to the same result array.
+        if matches!(
+            rule,
+            Rule::StaleSuppression | Rule::MissingSuppressionReason
+        ) {
+            let stale = rule == Rule::StaleSuppression;
+            self.stale_suppressions
+                .retain(|entry| entry.missing_reason == stale);
+            if stale {
+                self.suppressed_semantic_groups.clear();
+            }
+            return;
+        }
         if let Some(key) = RESULT_KEYS[rule as usize] {
             let cleared = counted_analysis_result_fields!(with_result_field, (self, key, clear));
             debug_assert!(cleared.is_some(), "unknown result key {key}");
         }
         if rule == Rule::UnusedFile {
             self.cascade.suppressed_unused_files.clear();
-        }
-        if rule == Rule::StaleSuppression {
-            self.suppressed_semantic_groups.clear();
         }
     }
 

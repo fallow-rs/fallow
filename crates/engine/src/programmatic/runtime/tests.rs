@@ -25,7 +25,7 @@ use fallow_output::runtime_output::{
     serialize_health_report_json,
 };
 use fallow_types::issue_filter_set::Selection;
-use fallow_types::rules::{Selector, SelectorSet};
+use fallow_types::rules::{RuleSet, Selector};
 
 struct FakeHealthRunner {
     root: PathBuf,
@@ -876,7 +876,7 @@ fn serialized_dead_code_carries_workspace_diagnostics_and_next_steps() {
 
     let json = dead_code_json(&DeadCodeOptions {
         analysis: analysis_at(root),
-        selection: Selection::Only(SelectorSet::empty().with(Selector::UnusedExports)),
+        selection: Selection::Only(Selector::UnusedExports.rules()),
         ..DeadCodeOptions::default()
     })
     .expect("dead-code succeeds");
@@ -1044,7 +1044,7 @@ fn run_dead_code_returns_typed_output_before_json() {
 
     let run = run_dead_code(&DeadCodeOptions {
         analysis: analysis_at(root),
-        selection: Selection::Only(SelectorSet::empty().with(Selector::UnusedExports)),
+        selection: Selection::Only(Selector::UnusedExports.rules()),
         ..DeadCodeOptions::default()
     })
     .expect("dead-code succeeds");
@@ -1086,7 +1086,7 @@ fn cascade_project() -> tempfile::TempDir {
 #[test]
 fn run_dead_code_hides_cascade_findings_only_when_the_file_is_reported() {
     let project = cascade_project();
-    let run = |selection: Selection<SelectorSet>| {
+    let run = |selection: Selection<RuleSet>| {
         run_dead_code(&DeadCodeOptions {
             analysis: analysis_at(project.path()),
             selection,
@@ -1099,9 +1099,7 @@ fn run_dead_code_hides_cascade_findings_only_when_the_file_is_reported() {
     assert!(all.results().unused_exports.is_empty());
     assert_eq!(all.results().cascade_hidden, 2);
 
-    let exports_only = run(Selection::Only(
-        SelectorSet::empty().with(Selector::UnusedExports),
-    ));
+    let exports_only = run(Selection::Only(Selector::UnusedExports.rules()));
     assert_eq!(exports_only.results().unused_exports.len(), 2);
     assert_eq!(exports_only.results().cascade_hidden, 0);
 }
@@ -1149,7 +1147,7 @@ fn programmatic_dead_code_reports_ineffective_overrides_like_the_cli() {
             "private-type-leaks":"error","unused-dependencies":"off"}}]}"#,
     )
     .expect("write config");
-    let entries = |selection: Selection<SelectorSet>| -> Vec<(String, String)> {
+    let entries = |selection: Selection<RuleSet>| -> Vec<(String, String)> {
         let json = dead_code_json(&DeadCodeOptions {
             analysis: analysis_at(root),
             selection,
@@ -1178,10 +1176,7 @@ fn programmatic_dead_code_reports_ineffective_overrides_like_the_cli() {
         ]
     );
     assert!(
-        entries(Selection::Only(
-            SelectorSet::empty().with(Selector::PrivateTypeLeaks)
-        ))
-        .is_empty(),
+        entries(Selection::Only(Selector::PrivateTypeLeaks.rules())).is_empty(),
         "the filter starts the detector and removes the dependency row"
     );
 }
@@ -1202,7 +1197,7 @@ fn programmatic_dead_code_reports_unmatched_config_patterns_like_the_cli() {
             "ignoreDependencies":["@acme/*","@acm/*"]}"#,
     )
     .expect("write config");
-    let unmatched = |selection: Selection<SelectorSet>| -> Vec<(String, String)> {
+    let unmatched = |selection: Selection<RuleSet>| -> Vec<(String, String)> {
         let json = dead_code_json(&DeadCodeOptions {
             analysis: analysis_at(root),
             selection,
@@ -1241,9 +1236,7 @@ fn programmatic_dead_code_reports_unmatched_config_patterns_like_the_cli() {
         ]
     );
     assert_eq!(
-        unmatched(Selection::Only(
-            SelectorSet::empty().with(Selector::UnusedFiles)
-        )),
+        unmatched(Selection::Only(Selector::UnusedFiles.rules())),
         vec![(
             "ignore-findings-pattern-unmatched".to_owned(),
             "src/hiden.ts".to_owned()
@@ -1345,7 +1338,7 @@ fn serialized_dead_code_explain_includes_output_owned_meta() {
             explain: true,
             ..analysis_at(root)
         },
-        selection: Selection::Only(SelectorSet::empty().with(Selector::UnusedExports)),
+        selection: Selection::Only(Selector::UnusedExports.rules()),
         ..DeadCodeOptions::default()
     })
     .expect("dead-code succeeds");
@@ -1365,7 +1358,7 @@ fn serialized_dead_code_marks_duplicate_export_config_action_fixable() {
 
     let json = dead_code_json(&DeadCodeOptions {
         analysis: analysis_at(root),
-        selection: Selection::Only(SelectorSet::empty().with(Selector::DuplicateExports)),
+        selection: Selection::Only(Selector::DuplicateExports.rules()),
         ..DeadCodeOptions::default()
     })
     .expect("dead-code succeeds");
@@ -1413,7 +1406,7 @@ fn serialized_dead_code_keeps_duplicate_export_config_action_blocked_in_subpacka
 
     let json = dead_code_json(&DeadCodeOptions {
         analysis: analysis_at(&root),
-        selection: Selection::Only(SelectorSet::empty().with(Selector::DuplicateExports)),
+        selection: Selection::Only(Selector::DuplicateExports.rules()),
         ..DeadCodeOptions::default()
     })
     .expect("dead-code succeeds");
@@ -1430,7 +1423,7 @@ fn serialized_dead_code_file_filter_scopes_source_findings() {
 
     let json = dead_code_json(&DeadCodeOptions {
         analysis: analysis_at(root),
-        selection: Selection::Only(SelectorSet::empty().with(Selector::UnusedExports)),
+        selection: Selection::Only(Selector::UnusedExports.rules()),
         files: vec![PathBuf::from("src/a.ts")],
         ..DeadCodeOptions::default()
     })
@@ -1454,7 +1447,7 @@ fn serialized_dead_code_diff_file_filters_source_findings() {
             diff_file: Some(PathBuf::from("a.diff")),
             ..analysis_at(root)
         },
-        selection: Selection::Only(SelectorSet::empty().with(Selector::UnusedExports)),
+        selection: Selection::Only(Selector::UnusedExports.rules()),
         ..DeadCodeOptions::default()
     })
     .expect("dead-code succeeds");
@@ -1478,7 +1471,7 @@ fn an_unreadable_ambient_diff_stands_down_with_the_cli_outcome() {
             ambient_diff_file: Some(PathBuf::from("missing.diff")),
             ..analysis_at(root)
         },
-        selection: Selection::Only(SelectorSet::empty().with(Selector::UnusedExports)),
+        selection: Selection::Only(Selector::UnusedExports.rules()),
         ..DeadCodeOptions::default()
     })
     .expect("an inherited bad diff must not fail the call");
@@ -1540,7 +1533,7 @@ fn a_readable_ambient_diff_applies_and_states_its_scope() {
             ambient_diff_file: Some(PathBuf::from("a.diff")),
             ..analysis_at(root)
         },
-        selection: Selection::Only(SelectorSet::empty().with(Selector::UnusedExports)),
+        selection: Selection::Only(Selector::UnusedExports.rules()),
         ..DeadCodeOptions::default()
     })
     .expect("dead-code succeeds");

@@ -84,26 +84,26 @@ fn only_and_skip_select_the_analyses_of_the_bare_run_and_of_audit() {
     use PlannedAnalysis::{DeadCode, Duplication, Health};
     let cases: [(&[&str], SelectionInput); 6] = [
         (
-            &["fallow", "--only", "dupes"],
-            lists(&[Duplication], &[], "--only"),
+            &["fallow", "--only-analyses", "duplication"],
+            lists(&[Duplication], &[], "--only-analyses"),
         ),
         (
-            &["fallow", "--skip", "health"],
-            lists(&[], &[Health], "--skip"),
+            &["fallow", "--skip-analyses", "health"],
+            lists(&[], &[Health], "--skip-analyses"),
         ),
         (
-            &["fallow", "--only", "architecture"],
-            lists(&[DeadCode], &[], "--only"),
+            &["fallow", "--only-analyses", "architecture"],
+            lists(&[DeadCode], &[], "--only-analyses"),
         ),
         (
-            &["fallow", "audit", "--only", "health"],
-            lists(&[Health], &[], "--only"),
+            &["fallow", "audit", "--only-analyses", "health"],
+            lists(&[Health], &[], "--only-analyses"),
         ),
         (
-            &["fallow", "audit", "--skip", "dupes"],
-            lists(&[], &[Duplication], "--skip"),
+            &["fallow", "audit", "--skip-analyses", "duplication"],
+            lists(&[], &[Duplication], "--skip-analyses"),
         ),
-        (&["fallow", "audit"], lists(&[], &[], "--skip")),
+        (&["fallow", "audit"], lists(&[], &[], "--skip-analyses")),
     ];
     for (argv, expected) in cases {
         assert_eq!(inputs(argv).selection, expected, "{argv:?}");
@@ -116,7 +116,13 @@ fn the_audit_brief_names_every_analysis() {
     let every = lists(&[DeadCode, Duplication, Health], &[], "--brief");
     for argv in [
         ["fallow", "audit", "--brief"].as_slice(),
-        &["fallow", "audit", "--brief", "--skip", "dupes"],
+        &[
+            "fallow",
+            "audit",
+            "--brief",
+            "--skip-analyses",
+            "duplication",
+        ],
         &["fallow", "audit", "--walkthrough-guide"],
     ] {
         assert_eq!(inputs(argv).selection, every, "{argv:?}");

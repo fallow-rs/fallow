@@ -49,7 +49,7 @@ fn options_inputs(opts: &AuditOptions<'_>) -> RunInputs {
                     .flags
                     .contains(AuditAnalysisSelectionFlags::HEALTH),
             ),
-            origin: Origin::Flag("--only"),
+            origin: Origin::Flag("--only-analyses"),
         },
     );
     inputs.root = Some(flag("--root")(opts.root.to_path_buf()));

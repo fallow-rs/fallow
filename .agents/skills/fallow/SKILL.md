@@ -50,7 +50,7 @@ If `$ARGUMENTS` is provided, use it as the `--root` path or pass it as the targe
 2. **Preserve and interpret the exit status.** In every format, 0 means no enforced gate failed. Exit 1 means an enforced gate failed. Use `--report-only` to keep the findings and the computed `gate_outcomes` with `enforced: false`. Exit 2 means invalid input, an execution error or an incomplete required comparison. Check the status even if stdout contains a report. Do not force a successful status. This can hide configuration errors and failed gates. See `fallow schema` for other codes, including 8 for `security --gate`.
 3. **Use `--explain`** to include a `_meta` object in JSON output with metric definitions, ranges, and interpretation hints. In human format, `--explain` prints a `Description:` line under each section header.
 4. **Use the root `kind` field** to identify typed JSON envelopes (`dead-code`, `dead-code-grouped`, `architecture`, `architecture-grouped`, `health`, `dupes`, `combined`, `audit`, etc.).
-5. **Use issue type filters** (`--unused-exports`, `--unused-files`, etc.) to limit output scope
+5. **Filter rules by report code or group** with `--only-rules` or `--skip-rules`.
 6. **Always preview fixes and wait for approval.** Save the full JSON output of `fix --dry-run`. Show the proposed edits to the user. After approval, use `fix --plan <file>` with the same scope and policy flags.
 7. **All output paths are relative** to the project root
 8. **Never run `fallow watch`**. It is interactive and never exits
@@ -119,9 +119,16 @@ Full command catalogue, one row per command: **[references/cli-reference.md](ref
 
 ## Issue Types
 
-Dead-code filters select the union of the requested issue categories. With no filters, `fallow dead-code` reports all enabled categories. Use `--unused-deps` for unused packages and `--misplaced-deps` for used packages in the wrong manifest section. Use `--unused-deps --misplaced-deps` to keep the v3 selection.
+| Scope | Include | Exclude |
+|---|---|---|
+| Analyses on the bare run, `audit` and `config --resolved` | `--only-analyses` | `--skip-analyses` |
+| Rules on `dead-code` and `architecture` | `--only-rules` | `--skip-rules` |
 
-`fallow architecture` reports the architecture findings: circular dependencies, re-export cycles, package cycles, boundary violations and rule-pack policy violations. Use `--cycles`, `--boundaries` or `--policy` to select one kind. The JSON output has `kind: "architecture"` and a `findings` array. The `dead-code` command excludes these rules. To gate both sets of findings, run bare `fallow` or run both commands. Run `fallow guard <files>` before an edit and `fallow architecture` after it. In bare `fallow`, `--only architecture` reports only these findings and `--skip architecture` removes them.
+Use one option from a row. Repeat the option or separate names with commas. Use `baselines prune --only-analyses` for a subset of baselines. Do not pass rule lists to a bare run or to `audit`.
+
+Copy the exact code from `findings[].rule`, for example `--only-rules unused-export`. For a group, use `unused-deps`, `misplaced-deps` or `suppressions` on `dead-code`, and `cycles` or `boundaries` on `architecture`. Use `--only-rules unused-deps,misplaced-deps` for the v3 dependency selection. An empty `--only-rules=` reports nothing. An empty `--skip-rules=` excludes nothing. A positive request can enable an opt-in rule. Exclusions leave the other rules at their configured settings.
+
+Run `fallow architecture --only-rules cycles,boundaries,policy-violation` to report import cycles, boundaries and rule-pack policy violations. The JSON output has `kind: "architecture"` and a `findings` array. The `dead-code` command excludes these rules. To gate both sets of findings, run bare `fallow` or run both commands. Run `fallow guard <files>` before an edit and `fallow architecture` after it. In bare `fallow`, `--only-analyses architecture` reports only these findings and `--skip-analyses architecture` removes them.
 
 For suppressible findings, use the placement listed in the issue catalogue: `// fallow-ignore-next-line <issue-type>` above the finding, or `// fallow-ignore-file <issue-type>` at the top of the file. Some types support only file-level suppression; others have no suppression comment. A bare supported form without a type suppresses all matching findings at that placement. Put `-- <reason>` after the types to record why. Always give a reason on a `security-sink` or `security-client-server-leak` suppression: `fallow audit` marks an added security suppression without a reason with `suppression.security_without_reason: true`. A blanket comment without a kind does not set this flag. To list existing suppressions without a reason, run `fallow suppressions --format json` and select `reason_present: false`.
 
@@ -161,7 +168,7 @@ Parse the JSON output. It contains arrays for each issue type (`unused_files`, `
 
 ### Find only unused exports (smaller output)
 ```bash
-fallow dead-code --format json --quiet --unused-exports
+fallow dead-code --format json --quiet --only-rules unused-export
 ```
 
 ### Check if a PR introduces quality risk
@@ -238,7 +245,7 @@ Excludes test/dev files (`*.test.*`, `*.spec.*`, `*.stories.*`) and only analyze
 
 ### Review parameters that each call passes in one way
 ```bash
-fallow dead-code --constant-parameters --production --format json --quiet
+fallow dead-code --only-rules constant-parameter --production --format json --quiet
 ```
 
 The opt-in rule reports a parameter that each visible call passes the same value, or an optional parameter that no call passes; read [the triage order](references/patterns.md#constant-parameters) before a change.
@@ -372,7 +379,7 @@ fallow dead-code --format json --quiet --trace-dependency lodash        # trace 
 
 ```bash
 fallow type-aware status --format json --quiet
-fallow dead-code --unused-class-members --type-aware --format json --quiet
+fallow dead-code --only-rules unused-class-member --type-aware --format json --quiet
 fallow fix --type-aware --dry-run --format json --quiet
 fallow dead-code --type-aware --trace src/api.ts:Client --format json --quiet
 fallow dead-code --type-aware --symbol-impact src/api.ts:Client --format json --quiet

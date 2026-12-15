@@ -51,8 +51,8 @@ Available on all commands:
 | `--tolerance` | `string` | `0` | Allowed finding count increase before flagging a regression (default: 0). With `list --entry-weight`, sets the allowed growth in eager source bytes per entry point as a byte count (for example `1024`) or percentage (for example `5%`). |
 | `--regression-baseline` | `string` | - | Path to the regression baseline file |
 | `--save-regression-baseline` | `string` | - | Save the current finding counts in the specified regression baseline file |
-| `--only` | `dead-code\|dupes\|health\|architecture` | - | Run only the specified analyses in bare combined mode (comma-separated). Values: `dead-code`, `dupes`, `health`, `architecture`. Use `--only architecture` for cycles, boundaries and policy rules. |
-| `--skip` | `dead-code\|dupes\|health\|architecture` | - | Skip the specified analyses in bare combined mode (comma-separated). Values: `dead-code`, `dupes`, `health`, `architecture`. Use `--skip architecture` to omit cycles, boundaries and policy rules. |
+| `--only-analyses` | `dead-code\|duplication\|health\|architecture` | - | Run only the specified analyses in bare combined mode (comma-separated). Values: `dead-code`, `duplication`, `health`, `architecture`. Use `--only-analyses architecture` for cycles, boundaries and policy rules. |
+| `--skip-analyses` | `dead-code\|duplication\|health\|architecture` | - | Skip the specified analyses in bare combined mode (comma-separated). Values: `dead-code`, `duplication`, `health`, `architecture`. Use `--skip-analyses architecture` to omit cycles, boundaries and policy rules. |
 | `--include-entry-exports` | `bool` | `false` | Report unused exports in entry points instead of marking them as used |
 | `--show-cascade` | `bool` | `false` | Include unused exports, types, class members, enum members, and namespace escapes inside unused files. Hidden by default (since deleting the file removes them) and counted in `cascade_hidden` |
 | `--type-aware` | `bool` | `false` | Enable opt-in TypeScript type-aware analysis for project-wide symbol resolution. Does not emit compiler diagnostics or typed lint findings |
@@ -78,8 +78,8 @@ guarded edits.
 <!-- generated:flags:fallow-combined:start -->
 | Flag | Type | Default | Description |
 |---|---|---|---|
-| `--only` | `dead-code\|dupes\|health\|architecture` | - | Run only the specified analyses in bare combined mode (comma-separated). Values: `dead-code`, `dupes`, `health`, `architecture`. Use `--only architecture` for cycles, boundaries and policy rules. |
-| `--skip` | `dead-code\|dupes\|health\|architecture` | - | Skip the specified analyses in bare combined mode (comma-separated). Values: `dead-code`, `dupes`, `health`, `architecture`. Use `--skip architecture` to omit cycles, boundaries and policy rules. |
+| `--only-analyses` | `dead-code\|duplication\|health\|architecture` | - | Run only the specified analyses in bare combined mode (comma-separated). Values: `dead-code`, `duplication`, `health`, `architecture`. Use `--only-analyses architecture` for cycles, boundaries and policy rules. |
+| `--skip-analyses` | `dead-code\|duplication\|health\|architecture` | - | Skip the specified analyses in bare combined mode (comma-separated). Values: `dead-code`, `duplication`, `health`, `architecture`. Use `--skip-analyses architecture` to omit cycles, boundaries and policy rules. |
 | `--production` | `bool` | `false` | Enable production mode: exclude test, story, and dev files, keep only start and build scripts, and report type-only dependencies |
 | `--no-production` | `bool` | `false` | Disable production mode for every analysis, overriding `production: true` in the config file and `FALLOW_PRODUCTION`. Conflicts with `--production` |
 | `--production-dead-code` | `bool` | `false` | Run dead-code analysis in production mode during a bare combined run. `FALLOW_PRODUCTION_DEAD_CODE` sets the same mode and takes precedence over `FALLOW_PRODUCTION`. |

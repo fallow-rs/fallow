@@ -427,7 +427,7 @@ fn prune_refuses_a_production_baseline_without_production() {
     assert_refused(&path, &before, &json);
     assert_eq!(
         action(&json, "prune-baselines")["command"],
-        "fallow baselines prune --production --only dead-code --dead-code-baseline baseline.json"
+        "fallow baselines prune --production --only-analyses dead-code --dead-code-baseline baseline.json"
     );
 }
 
@@ -524,7 +524,7 @@ fn prune_honors_include_entry_exports() {
     assert_refused(&path, &before, &plain_json);
     assert_eq!(
         action(&plain_json, "prune-baselines")["command"],
-        "fallow baselines prune --include-entry-exports --only dead-code --dead-code-baseline baseline.json"
+        "fallow baselines prune --include-entry-exports --only-analyses dead-code --dead-code-baseline baseline.json"
     );
 
     let (flag, flag_json) = prune_dead_code(&dir, &["--include-entry-exports"]);
@@ -596,7 +596,7 @@ fn a_health_baseline_saved_in_production_prunes_in_production_only() {
     assert_refused(&path, &before, &plain_json);
     assert_eq!(
         action(&plain_json, "prune-baselines")["command"],
-        "fallow baselines prune --production --only health --health-baseline baseline.json"
+        "fallow baselines prune --production --only-analyses health --health-baseline baseline.json"
     );
 }
 

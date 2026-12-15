@@ -316,7 +316,7 @@ fn selector_in_production_mode_warns() {
     assert!(
         output
             .stderr
-            .contains("--test-only-exports finds nothing in production mode"),
+            .contains("--only-rules test-only-export finds nothing in production mode"),
         "stderr: {}",
         output.stderr
     );

@@ -72,7 +72,11 @@ fn unused_deps_counts_only_enabled_placement_findings_before_baselines() {
     let hidden = run(&["--lean"]);
     assert_eq!(hidden.code, 0, "{}", hidden.stdout);
     assert_eq!(parse_json(&hidden)["misplaced_dependencies_hidden"], 1);
-    assert!(hidden.stderr.contains("--misplaced-deps"));
+    assert!(
+        hidden
+            .stderr
+            .contains("--only-rules unused-deps,misplaced-deps")
+    );
     assert_eq!(run(&["--misplaced-deps"]).code, 1);
     std::fs::write(
         root.join(".fallowrc.json"),
