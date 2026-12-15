@@ -1,0 +1,1984 @@
+{
+  "target": {
+    "minimal": {
+      "stripped": 25000000,
+      "groups": {
+        "clap": 300000,
+        "css": 1000000,
+        "audit": 300000
+      }
+    }
+  },
+  "notes": [
+    "Linux minimal measured on devbox at 8ea251b0a99 with rustc 1.100.0. Default build not measured yet.",
+    "macOS arm64 not measured yet.",
+    "The gate strips release-debug without PGO. The release uses fat LTO, one codegen unit, panic abort, symbol stripping and PGO by default."
+  ],
+  "macos-arm64": null,
+  "linux-x86_64-musl": {
+    "budget": {
+      "minimal": {
+        "stripped": 44573512,
+        "groups": {
+          "clap": 222678,
+          "audit": 1162437,
+          "results": 87188,
+          "sort": 2572679,
+          "serde": 4724510,
+          "plugins": 2281409,
+          "mutation": 98165,
+          "css": 2968522,
+          "typeAware": 276635,
+          "similar": 144983,
+          "setup": 114963,
+          "ruleDocs": 129349,
+          "skills": 197268,
+          "impact": 155299,
+          "embeddedData": 34304
+        }
+      },
+      "default": null
+    },
+    "measurement": {
+      "minimal": {
+        "stripped": 44573512,
+        "unstripped": 768060512,
+        "sections": {
+          ".text": 35745410,
+          ".rodata": 3188672,
+          ".data.rel.ro": 887368,
+          ".eh_frame": 3124368,
+          ".gcc_except_table": 7780
+        },
+        "groups": {
+          "clap": 222678,
+          "audit": 1162437,
+          "results": 87188,
+          "sort": 2572679,
+          "serde": 4724510,
+          "plugins": 2281409,
+          "mutation": 98165,
+          "css": 2968522,
+          "typeAware": 276635,
+          "similar": 144983,
+          "setup": 114963,
+          "ruleDocs": 129349,
+          "skills": 197268,
+          "impact": 155299,
+          "embeddedData": 34304
+        },
+        "tables": {
+          "skills": 194835,
+          "ruleDocs": 109227
+        },
+        "crates": [
+          {
+            "name": "fallow_cli",
+            "size": 5222536
+          },
+          {
+            "name": "fallow_core",
+            "size": 4583705
+          },
+          {
+            "name": "fallow_engine",
+            "size": 4100664
+          },
+          {
+            "name": "std",
+            "size": 3824082
+          },
+          {
+            "name": "fallow_extract",
+            "size": 3404196
+          },
+          {
+            "name": "lightningcss",
+            "size": 2319539
+          },
+          {
+            "name": "fallow_output",
+            "size": 1588480
+          },
+          {
+            "name": "fallow_config",
+            "size": 1277956
+          },
+          {
+            "name": "fallow_graph",
+            "size": 918716
+          },
+          {
+            "name": "fallow_types",
+            "size": 728507
+          },
+          {
+            "name": "oxc_ast_visit",
+            "size": 645750
+          },
+          {
+            "name": "oxc_parser",
+            "size": 622228
+          },
+          {
+            "name": "rayon_core",
+            "size": 530148
+          },
+          {
+            "name": "cssparser",
+            "size": 480045
+          },
+          {
+            "name": "serde_core",
+            "size": 368718
+          },
+          {
+            "name": "fallow_type_aware",
+            "size": 346327
+          },
+          {
+            "name": "similar",
+            "size": 322440
+          },
+          {
+            "name": "regex_automata",
+            "size": 312496
+          },
+          {
+            "name": "hashbrown",
+            "size": 230659
+          },
+          {
+            "name": "serde_json",
+            "size": 217703
+          },
+          {
+            "name": "rayon",
+            "size": 207092
+          },
+          {
+            "name": "fallow_similar",
+            "size": 200623
+          },
+          {
+            "name": "oxc_resolver",
+            "size": 161073
+          },
+          {
+            "name": "[Unknown]",
+            "size": 146974
+          },
+          {
+            "name": "aho_corasick",
+            "size": 146195
+          },
+          {
+            "name": "bitcode",
+            "size": 143808
+          },
+          {
+            "name": "regress",
+            "size": 132990
+          },
+          {
+            "name": "clap_builder",
+            "size": 128822
+          },
+          {
+            "name": "fallow_process",
+            "size": 125508
+          },
+          {
+            "name": "oxc_semantic",
+            "size": 122096
+          },
+          {
+            "name": "regex_syntax",
+            "size": 113101
+          },
+          {
+            "name": "jsonc_parser",
+            "size": 102577
+          },
+          {
+            "name": "oxc_ast",
+            "size": 94500
+          },
+          {
+            "name": "toml",
+            "size": 89406
+          },
+          {
+            "name": "notify",
+            "size": 83658
+          },
+          {
+            "name": "pnp",
+            "size": 83556
+          },
+          {
+            "name": "ignore",
+            "size": 77411
+          },
+          {
+            "name": "toml_edit",
+            "size": 72593
+          },
+          {
+            "name": "miette",
+            "size": 63045
+          },
+          {
+            "name": "num_bigint",
+            "size": 55705
+          },
+          {
+            "name": "libmimalloc_sys",
+            "size": 54676
+          },
+          {
+            "name": "oxc_regular_expression",
+            "size": 53461
+          },
+          {
+            "name": "parcel_selectors",
+            "size": 53296
+          },
+          {
+            "name": "deser_yaml",
+            "size": 50355
+          },
+          {
+            "name": "globset",
+            "size": 48142
+          },
+          {
+            "name": "oxc_coverage_types",
+            "size": 48049
+          },
+          {
+            "name": "fallow_security",
+            "size": 43221
+          },
+          {
+            "name": "deser_core",
+            "size": 39612
+          },
+          {
+            "name": "postcard",
+            "size": 39583
+          },
+          {
+            "name": "curve25519_dalek",
+            "size": 36673
+          },
+          {
+            "name": "gimli",
+            "size": 32936
+          },
+          {
+            "name": "toml_parser",
+            "size": 31419
+          },
+          {
+            "name": "simd_json",
+            "size": 30571
+          },
+          {
+            "name": "sha2",
+            "size": 30510
+          },
+          {
+            "name": "fallow_io",
+            "size": 29537
+          },
+          {
+            "name": "indicatif",
+            "size": 29374
+          },
+          {
+            "name": "rustc_hash",
+            "size": 28266
+          },
+          {
+            "name": "url",
+            "size": 25543
+          },
+          {
+            "name": "deser_value",
+            "size": 20971
+          },
+          {
+            "name": "rustc_demangle",
+            "size": 20885
+          },
+          {
+            "name": "idna",
+            "size": 20858
+          },
+          {
+            "name": "tracing_subscriber",
+            "size": 20347
+          },
+          {
+            "name": "smallvec",
+            "size": 19017
+          },
+          {
+            "name": "memchr",
+            "size": 17843
+          },
+          {
+            "name": "data_encoding",
+            "size": 16666
+          },
+          {
+            "name": "regex",
+            "size": 15659
+          },
+          {
+            "name": "zlib_rs",
+            "size": 15086
+          },
+          {
+            "name": "textwrap",
+            "size": 14416
+          },
+          {
+            "name": "flate2",
+            "size": 12797
+          },
+          {
+            "name": "console",
+            "size": 12786
+          },
+          {
+            "name": "xxhash_rust",
+            "size": 12320
+          },
+          {
+            "name": "glob",
+            "size": 12195
+          },
+          {
+            "name": "walkdir",
+            "size": 12070
+          },
+          {
+            "name": "fallow_report_protocol",
+            "size": 624
+          },
+          {
+            "name": "fallow_viz",
+            "size": 181
+          }
+        ],
+        "symbols": [
+          {
+            "address": 7595355,
+            "size": 296120,
+            "name": "fallow_cli::dispatch::dispatch_subcommand"
+          },
+          {
+            "address": 25163600,
+            "size": 108620,
+            "name": "<fallow_extract::visitor::ModuleInfoExtractor>::finalize_resolution_phase"
+          },
+          {
+            "address": 3199393,
+            "size": 96092,
+            "name": "<fallow_cli::cli_args::Command as clap_builder::derive::Subcommand>::augment_subcommands"
+          },
+          {
+            "address": 35236816,
+            "size": 80789,
+            "name": "regex_automata::meta::strategy::new"
+          },
+          {
+            "address": 21892096,
+            "size": 74036,
+            "name": "<bitcode::derive::map::MapDecoder<alloc::string::String, fallow_extract::cache::types::CachedModule> as bitcode::coder::Decoder<std::collections::hash::map::HashMap<alloc::string::String, fallow_extract::cache::types::CachedModule, rustc_hash::FxBuildHasher>>>::decode::{closure#0}"
+          },
+          {
+            "address": 27340160,
+            "size": 67981,
+            "name": "<fallow_graph::graph::ModuleGraph>::build_with_declaration_seeding"
+          },
+          {
+            "address": 25509008,
+            "size": 66975,
+            "name": "fallow_extract::parse::compute_semantic_usage_with_candidates"
+          },
+          {
+            "address": 29284967,
+            "size": 66531,
+            "name": "fallow_output::dead_code_sarif::build_dead_code_sarif"
+          },
+          {
+            "address": 20638240,
+            "size": 64641,
+            "name": "<fallow_types::results::AnalysisResults as core::clone::Clone>::clone"
+          },
+          {
+            "address": 11543680,
+            "size": 62108,
+            "name": "fallow_core::analyze::setup_detect::run_setup_and_detect"
+          },
+          {
+            "address": 6713631,
+            "size": 61315,
+            "name": "fallow_cli::report::human::health::build_health_human_lines_with_explain"
+          },
+          {
+            "address": 4397864,
+            "size": 56751,
+            "name": "<fallow_cli::cli_args::Command as clap_builder::derive::FromArgMatches>::from_arg_matches_mut"
+          },
+          {
+            "address": 24632128,
+            "size": 56310,
+            "name": "<fallow_extract::visitor::ModuleInfoExtractor>::record_call_expression_facts"
+          },
+          {
+            "address": 8278357,
+            "size": 55495,
+            "name": "fallow_cli::cli_report::run_report"
+          },
+          {
+            "address": 24211888,
+            "size": 54656,
+            "name": "<fallow_extract::visitor::ModuleInfoExtractor>::record_variable_declarator"
+          },
+          {
+            "address": 12242880,
+            "size": 53131,
+            "name": "fallow_core::analyze::populate_component_contract_findings"
+          },
+          {
+            "address": 31329360,
+            "size": 53075,
+            "name": "<lightningcss::properties::Property>::parse"
+          },
+          {
+            "address": 3650584,
+            "size": 52789,
+            "name": "fallow_cli::check::execute_check"
+          },
+          {
+            "address": 31272960,
+            "size": 52771,
+            "name": "<lightningcss::parser::NestedRuleParser<lightningcss::parser::DefaultAtRuleParser> as cssparser::rules_and_declarations::AtRuleParser>::parse_block"
+          },
+          {
+            "address": 20489936,
+            "size": 51856,
+            "name": "fallow_engine::trace::trace_usage_impl::dependency_usage"
+          },
+          {
+            "address": 4017815,
+            "size": 51658,
+            "name": "fallow_cli::audit::in_memory_base::run_audit_head_analyses_with_delta"
+          },
+          {
+            "address": 13201920,
+            "size": 49562,
+            "name": "fallow_core::analyze::dependency_detectors::run_dependency_detectors"
+          },
+          {
+            "address": 4787490,
+            "size": 49077,
+            "name": "<fallow_types::workspace::WorkspaceDiagnosticKind as serde_core::de::Deserialize>::deserialize::<serde::private::de::FlatMapDeserializer<serde_json::error::Error>>"
+          },
+          {
+            "address": 26550032,
+            "size": 48498,
+            "name": "<fallow_extract::cache::types::_::CachedModuleDecoder as core::default::Default>::default"
+          },
+          {
+            "address": 20264944,
+            "size": 48388,
+            "name": "fallow_engine::viz::framework_findings::build_framework_findings"
+          },
+          {
+            "address": 12035648,
+            "size": 47319,
+            "name": "fallow_core::analyze::members::collect_typed_and_aux_member_accesses::{closure#1}"
+          },
+          {
+            "address": 25874416,
+            "size": 46779,
+            "name": "fallow_extract::astro::parse_astro_to_module_with_mode"
+          },
+          {
+            "address": 19754560,
+            "size": 46114,
+            "name": "fallow_engine::flag_report::build_retirement_report"
+          },
+          {
+            "address": 20555536,
+            "size": 45578,
+            "name": "fallow_engine::baseline::filter_new_findings"
+          },
+          {
+            "address": 12296016,
+            "size": 44988,
+            "name": "fallow_core::analyze::populate_react_health_findings"
+          },
+          {
+            "address": 27206848,
+            "size": 44901,
+            "name": "<fallow_graph::cache::store::GraphCacheStore as serde_core::ser::Serialize>::serialize::<&mut postcard::ser::serializer::Serializer<postcard::ser::flavors::alloc_vec::AllocVec>>"
+          },
+          {
+            "address": 11458384,
+            "size": 44048,
+            "name": "fallow_core::analyze::find_dead_code_full"
+          },
+          {
+            "address": 16006016,
+            "size": 43500,
+            "name": "<fallow_types::extract::ModuleInfo as core::clone::Clone>::clone"
+          },
+          {
+            "address": 4203601,
+            "size": 43168,
+            "name": "fallow_engine::audit::audit_run::attribute::<alloc::boxed::Box<fallow_cli::audit::AuditReports>>"
+          },
+          {
+            "address": 8033807,
+            "size": 42783,
+            "name": "fallow_cli::similar_code_cli::run"
+          },
+          {
+            "address": 26640864,
+            "size": 42448,
+            "name": "<fallow_extract::cache::types::_::CachedModuleEncoder as core::default::Default>::default"
+          },
+          {
+            "address": 20943888,
+            "size": 40970,
+            "name": "fallow_engine::result_scope::retain_in_scope::<fallow_engine::changed_files::ChangedPaths<fallow_engine::package_baselines::PackageChangeScope>>"
+          },
+          {
+            "address": 21695568,
+            "size": 40347,
+            "name": "<fallow_engine::programmatic::runtime::dead_code::SessionDeadCode as fallow_engine::programmatic::runtime::dead_code::DeadCodeRequest>::execute"
+          },
+          {
+            "address": 21053280,
+            "size": 39678,
+            "name": "fallow_engine::dead_code::apply_rule_severities"
+          },
+          {
+            "address": 11908416,
+            "size": 39393,
+            "name": "fallow_core::analyze::members::collect_propagated_member_accesses"
+          },
+          {
+            "address": 1631952,
+            "size": 39168,
+            "name": "fallow_core::run_plugins"
+          },
+          {
+            "address": 12357936,
+            "size": 39125,
+            "name": "fallow_core::analyze::constant_parameter::find_constant_parameters"
+          },
+          {
+            "address": 12986432,
+            "size": 38669,
+            "name": "fallow_core::analyze::policy::producer_state"
+          },
+          {
+            "address": 17591952,
+            "size": 38654,
+            "name": "fallow_engine::health::css_analytics::compute_css_analytics_report_with_delta"
+          },
+          {
+            "address": 20153600,
+            "size": 37591,
+            "name": "fallow_engine::viz::build_viz_data"
+          },
+          {
+            "address": 21120576,
+            "size": 37524,
+            "name": "fallow_engine::diff_risk::detect_config_changes"
+          },
+          {
+            "address": 21459488,
+            "size": 36892,
+            "name": "fallow_engine::project_config::loader::load_config_file"
+          },
+          {
+            "address": 8115373,
+            "size": 36837,
+            "name": "fallow_cli::cli_agent::run_agent_command"
+          },
+          {
+            "address": 17720752,
+            "size": 36805,
+            "name": "fallow_engine::health::css_analytics::finalize_css_analytics_computation"
+          },
+          {
+            "address": 18540384,
+            "size": 36564,
+            "name": "<<fallow_engine::baseline::BaselineData as serde_core::de::Deserialize>::deserialize::__Visitor as serde_core::de::Visitor>::visit_map::<serde_json::de::MapAccess<serde_json::read::StrRead>>"
+          },
+          {
+            "address": 18289488,
+            "size": 36508,
+            "name": "fallow_engine::health::runtime_sections::prepare_health_runtime_sections"
+          },
+          {
+            "address": 20215952,
+            "size": 36088,
+            "name": "fallow_engine::viz::build_dependencies"
+          },
+          {
+            "address": 8456533,
+            "size": 36074,
+            "name": "fallow_cli::audit::compute_audit_brief_data_with_lookups"
+          },
+          {
+            "address": 18028816,
+            "size": 36073,
+            "name": "fallow_engine::health::css_analytics::parse_css_file"
+          },
+          {
+            "address": 20602432,
+            "size": 35803,
+            "name": "fallow_engine::fix_plan::plan"
+          },
+          {
+            "address": 33177120,
+            "size": 35531,
+            "name": "parcel_selectors::parser::parse_selector::<lightningcss::selector::SelectorParser, lightningcss::selector::private::Selectors>"
+          },
+          {
+            "address": 29478155,
+            "size": 35471,
+            "name": "fallow_output::security::validate_saved_security_envelope"
+          },
+          {
+            "address": 23228112,
+            "size": 34843,
+            "name": "<fallow_extract::visitor::ModuleInfoExtractor as oxc_ast_visit::generated::visit::Visit>::visit_program"
+          },
+          {
+            "address": 28154161,
+            "size": 33737,
+            "name": "<fallow_output::check::check_json::Rows>::write::<serde_json::value::ser::SerializeMap>"
+          },
+          {
+            "address": 13734752,
+            "size": 33694,
+            "name": "fallow_core::discover_analysis_entry_points"
+          },
+          {
+            "address": 8174541,
+            "size": 33260,
+            "name": "fallow_cli::flags::print_flags_result"
+          },
+          {
+            "address": 2195072,
+            "size": 32995,
+            "name": "fallow_graph::graph::propagate_namespace_references"
+          },
+          {
+            "address": 28852589,
+            "size": 32851,
+            "name": "<fallow_output::check::check_json::Rows>::new"
+          },
+          {
+            "address": 6337279,
+            "size": 32431,
+            "name": "fallow_cli::report::github_summary::render_summary"
+          },
+          {
+            "address": 12084064,
+            "size": 32308,
+            "name": "fallow_core::analyze::members::playwright::build_playwright_fixture_targets"
+          },
+          {
+            "address": 9429948,
+            "size": 32295,
+            "name": "<fallow_config::config::FallowConfig as serde_core::ser::Serialize>::serialize::<serde_json::value::ser::Serializer>"
+          },
+          {
+            "address": 19020032,
+            "size": 32275,
+            "name": "fallow_engine::health::file_scores::compute_file_scores_and_churn::<core::option::Option<fallow_output::health_runtime_coverage::RuntimeCoverageReport>, fallow_engine::health::analysis_data::prepare_health_analysis_data::{closure#0}>::{closure#0}"
+          },
+          {
+            "address": 13628864,
+            "size": 31890,
+            "name": "fallow_core::analyze::run_export_detectors"
+          },
+          {
+            "address": 7470464,
+            "size": 31137,
+            "name": "fallow_cli::security::survivors_join::build_survivors_output"
+          },
+          {
+            "address": 19953968,
+            "size": 30825,
+            "name": "fallow_engine::result_scope::retain_in_scope::<fallow_engine::changed_files::ChangedPaths<fallow_engine::changed_files::NormalizedChangedFiles>>"
+          },
+          {
+            "address": 10703664,
+            "size": 30730,
+            "name": "fallow_core::plugins::jest::extract_jest_config::{closure#2}"
+          },
+          {
+            "address": 7359488,
+            "size": 30674,
+            "name": "fallow_cli::fix::execute"
+          },
+          {
+            "address": 7312456,
+            "size": 30652,
+            "name": "fallow_cli::list::collect_list_data"
+          },
+          {
+            "address": 26487008,
+            "size": 30384,
+            "name": "fallow_extract::cache::conversion::module_to_cached"
+          },
+          {
+            "address": 18953312,
+            "size": 30380,
+            "name": "fallow_engine::health::findings_pipeline::apply_optional_crap_findings"
+          },
+          {
+            "address": 25031776,
+            "size": 30164,
+            "name": "fallow_extract::parse::semantic_attachment::compute_semantic_usage_for_extractor_with_mode"
+          },
+          {
+            "address": 8334032,
+            "size": 30140,
+            "name": "fallow_cli::migrate::v4::plan"
+          },
+          {
+            "address": 29413967,
+            "size": 30056,
+            "name": "<fallow_output::dead_code_codeclimate::CodeClimateBuilder>::build"
+          },
+          {
+            "address": 19218032,
+            "size": 29985,
+            "name": "fallow_engine::health::scoring::parse_coverage_map_tolerantly"
+          },
+          {
+            "address": 20721008,
+            "size": 29676,
+            "name": "fallow_engine::fix_plan::exports::apply_export_fixes"
+          },
+          {
+            "address": 29905809,
+            "size": 29665,
+            "name": "<rayon_core::thread_pool::ThreadPool>::install::<fallow_similar::similar_code::runtime::run_similar_code::{closure#1}, core::result::Result<fallow_output::similar_code::SimilarCodeOutput, fallow_output::programmatic_error::ProgrammaticError>>::{closure#0}"
+          },
+          {
+            "address": 6240302,
+            "size": 29445,
+            "name": "fallow_cli::report::print_duplication_report"
+          },
+          {
+            "address": 25130608,
+            "size": 29441,
+            "name": "<fallow_extract::visitor::ModuleInfoExtractor>::into_module_info_with_facts"
+          },
+          {
+            "address": 20781056,
+            "size": 29003,
+            "name": "fallow_engine::fix_plan::enum_members::apply_enum_member_fixes"
+          },
+          {
+            "address": 23896656,
+            "size": 28920,
+            "name": "fallow_extract::sfc_template::angular::collect_snippet_refs"
+          },
+          {
+            "address": 29622784,
+            "size": 28893,
+            "name": "<fallow_process::extension::wire::ControlFrame as serde_core::de::Deserialize>::deserialize::<&mut serde_json::de::Deserializer<serde_json::read::SliceRead>>"
+          },
+          {
+            "address": 12564832,
+            "size": 28861,
+            "name": "fallow_core::analyze::effect::find_effect_findings::<fallow_core::analyze::effect_findings::populate_effect_findings::{closure#0}>"
+          },
+          {
+            "address": 25845568,
+            "size": 28834,
+            "name": "fallow_extract::sfc::parse_sfc_to_module_with_mode"
+          },
+          {
+            "address": 19676992,
+            "size": 28679,
+            "name": "fallow_engine::result_scope::retain_in_scope::<fallow_engine::diff_scope::DiffLines>"
+          },
+          {
+            "address": 18261024,
+            "size": 28463,
+            "name": "fallow_engine::health::findings_pipeline::prepare_health_findings"
+          },
+          {
+            "address": 23654752,
+            "size": 28450,
+            "name": "<fallow_extract::visitor::ModuleInfoExtractor as oxc_ast_visit::generated::visit::Visit>::visit_class"
+          },
+          {
+            "address": 27677312,
+            "size": 28394,
+            "name": "fallow_graph::resolve::resolve_all_imports_inner"
+          },
+          {
+            "address": 11833232,
+            "size": 28379,
+            "name": "fallow_core::analyze::members::prepare_member_scan"
+          },
+          {
+            "address": 22070624,
+            "size": 27680,
+            "name": "bitcode::derive::encode_inline_never::<fallow_extract::cache::types::CachedModule>"
+          },
+          {
+            "address": 17538544,
+            "size": 27136,
+            "name": "<fallow_engine::audit::audit_keys::DeadCodeAuditLedger>::retain_introduced_results"
+          },
+          {
+            "address": 7402575,
+            "size": 27108,
+            "name": "fallow_cli::security::build_security_command_output"
+          },
+          {
+            "address": 19411712,
+            "size": 26826,
+            "name": "<fallow_engine::audit::audit_keys::DeadCodeKeyCollector>::add_all_findings"
+          },
+          {
+            "address": 7555564,
+            "size": 26775,
+            "name": "fallow_cli::dispatch_before_analysis"
+          },
+          {
+            "address": 21985584,
+            "size": 26736,
+            "name": "bitcode::derive::encode_inline_never::<fallow_extract::cache::store::CacheStore>"
+          },
+          {
+            "address": 27578432,
+            "size": 26531,
+            "name": "<fallow_graph::cache::GraphCacheFileHashes>::of_module"
+          },
+          {
+            "address": 12468928,
+            "size": 26256,
+            "name": "fallow_core::analyze::prop_drilling::find_prop_drilling_chains"
+          },
+          {
+            "address": 29835296,
+            "size": 26247,
+            "name": "<toml::de::deserializer::value::ValueDeserializer as serde_core::de::Deserializer>::deserialize_any::<<fallow_security::RawMatcher as serde_core::de::Deserialize>::deserialize::__Visitor>"
+          },
+          {
+            "address": 27419360,
+            "size": 26189,
+            "name": "<fallow_graph::graph::effective_exports::EffectiveExportIndex>::build"
+          },
+          {
+            "address": 15421536,
+            "size": 26050,
+            "name": "fallow_core::analyze_all_scripts"
+          },
+          {
+            "address": 8603111,
+            "size": 26043,
+            "name": "fallow_cli::list::run_list"
+          },
+          {
+            "address": 20332672,
+            "size": 26006,
+            "name": "fallow_engine::viz::apply_health_report"
+          },
+          {
+            "address": 17630608,
+            "size": 25835,
+            "name": "fallow_engine::health::result::build_styling_findings"
+          },
+          {
+            "address": 21309520,
+            "size": 25827,
+            "name": "<<fallow_config::config::rules::PartialRulesConfig as serde_core::de::Deserialize>::deserialize::__Visitor as serde_core::de::Visitor>::visit_map::<&mut serde_json::value::de::MapDeserializer>"
+          },
+          {
+            "address": 6493550,
+            "size": 25778,
+            "name": "fallow_cli::report::print_results"
+          },
+          {
+            "address": 12510720,
+            "size": 25684,
+            "name": "fallow_core::analyze::populate_unrendered_component_findings"
+          },
+          {
+            "address": 33913232,
+            "size": 25563,
+            "name": "oxc_coverage_types::parse_coverage_map"
+          },
+          {
+            "address": 22037680,
+            "size": 25487,
+            "name": "<fallow_extract::cache::conversion::rows::_::RowViewEncoder as bitcode::coder::Encoder<fallow_extract::cache::conversion::rows::Rows>>::encode"
+          },
+          {
+            "address": 11729104,
+            "size": 25311,
+            "name": "fallow_core::analyze::annotate_security_findings"
+          },
+          {
+            "address": 20986640,
+            "size": 25172,
+            "name": "fallow_engine::result_scope::retain_in_scope::<fallow_engine::dead_code::WorkspaceMembers>"
+          },
+          {
+            "address": 11972816,
+            "size": 25026,
+            "name": "fallow_core::analyze::members::collect_direct_member_accesses"
+          },
+          {
+            "address": 7506870,
+            "size": 24770,
+            "name": "fallow_cli::run_command"
+          },
+          {
+            "address": 26099632,
+            "size": 24756,
+            "name": "<fallow_extract::visitor::ModuleInfoExtractor>::append_shared_state_imports"
+          },
+          {
+            "address": 21265408,
+            "size": 24752,
+            "name": "<fallow_engine::diff_risk::config_change::ConfigSides>::hits"
+          },
+          {
+            "address": 30429619,
+            "size": 24558,
+            "name": "fallow_type_aware::type_aware::client::reconcile::apply_dead_code_response"
+          },
+          {
+            "address": 20755984,
+            "size": 24475,
+            "name": "fallow_engine::fix_plan::config::apply_config_fixes"
+          },
+          {
+            "address": 20001376,
+            "size": 24330,
+            "name": "fallow_engine::affected_tests::affected_tests_listing"
+          },
+          {
+            "address": 27960464,
+            "size": 24231,
+            "name": "fallow_graph::resolve::resolve_module_imports::{closure#0}"
+          },
+          {
+            "address": 18589760,
+            "size": 24210,
+            "name": "fallow_engine::health::derived_sections::compute_targets"
+          },
+          {
+            "address": 18205408,
+            "size": 23988,
+            "name": "<core::iter::adapters::map::Map<alloc::vec::into_iter::IntoIter<fallow_engine::health::grouping::GroupBucket>, fallow_engine::health::grouping::build_health_grouping::{closure#2}> as core::iter::traits::iterator::Iterator>::unzip::<fallow_output::health_grouped::HealthGroup, fallow_engine::health::grouping::GroupVitals, alloc::vec::Vec<fallow_output::health_grouped::HealthGroup>, alloc::vec::Vec<fallow_engine::health::grouping::GroupVitals>>"
+          },
+          {
+            "address": 6822866,
+            "size": 23869,
+            "name": "fallow_cli::audit_brief::build_brief_output_with_diff"
+          },
+          {
+            "address": 6299587,
+            "size": 23763,
+            "name": "fallow_cli::report::github_annotations::collect_check"
+          },
+          {
+            "address": 25063312,
+            "size": 23640,
+            "name": "core::ptr::drop_glue::<fallow_extract::visitor::ModuleInfoExtractor>"
+          },
+          {
+            "address": 10376048,
+            "size": 23639,
+            "name": "fallow_core::plugins::vitest::resolve_vitest_config"
+          },
+          {
+            "address": 26159680,
+            "size": 23588,
+            "name": "fallow_extract::sfc::script_merge::merge_script_into_module"
+          },
+          {
+            "address": 29548786,
+            "size": 23583,
+            "name": "fallow_output::markdown_output::health::build_health_markdown"
+          },
+          {
+            "address": 6689578,
+            "size": 23468,
+            "name": "fallow_cli::report::print_health_report"
+          },
+          {
+            "address": 12953376,
+            "size": 23422,
+            "name": "fallow_core::analyze::policy::find_policy_violations"
+          },
+          {
+            "address": 30385580,
+            "size": 23361,
+            "name": "fallow_type_aware::type_aware::refine_configured_dead_code_results_with_signatures"
+          },
+          {
+            "address": 13252080,
+            "size": 23360,
+            "name": "fallow_core::analyze::unused_deps::collect_dependency_usage_indices"
+          },
+          {
+            "address": 3988709,
+            "size": 23246,
+            "name": "fallow_cli::duplication::execute_duplication_inner"
+          },
+          {
+            "address": 11754416,
+            "size": 23225,
+            "name": "fallow_core::analyze::populate_package_and_framework_findings"
+          },
+          {
+            "address": 27760096,
+            "size": 23123,
+            "name": "fallow_graph::resolve::specifier::resolve_plain_specifier"
+          },
+          {
+            "address": 18776464,
+            "size": 23052,
+            "name": "<fallow_engine::duplication::detector::detect::CloneDetector>::run_clone_pipeline"
+          },
+          {
+            "address": 4941680,
+            "size": 22697,
+            "name": "<<fallow_types::results::AnalysisResults as serde_core::de::Deserialize>::deserialize::__Visitor as serde_core::de::Visitor>::visit_map::<&mut serde_json::value::de::MapDeserializer>"
+          },
+          {
+            "address": 26725296,
+            "size": 22666,
+            "name": "<fallow_extract::cache::conversion::_::PayloadEncoder as bitcode::coder::Buffer>::collect_into"
+          },
+          {
+            "address": 13026432,
+            "size": 22649,
+            "name": "fallow_core::analyze::policy::tsconfig_soundness::collect_tsconfig_violations"
+          },
+          {
+            "address": 19069328,
+            "size": 22635,
+            "name": "fallow_engine::health::scoring::compute_file_scores"
+          },
+          {
+            "address": 13142752,
+            "size": 22566,
+            "name": "fallow_core::analyze::import_and_duplicate_detectors::run_import_and_duplicate_detectors::{closure#1}"
+          },
+          {
+            "address": 17690320,
+            "size": 22493,
+            "name": "fallow_engine::health::css_analytics::markup_scan::scan_markup_css_candidates"
+          },
+          {
+            "address": 15753632,
+            "size": 22305,
+            "name": "<fallow_config::config::resolution::ResolvedConfig as core::clone::Clone>::clone"
+          },
+          {
+            "address": 11690864,
+            "size": 22273,
+            "name": "fallow_core::analyze::security::tainted_sink::collect_module_tainted_sinks"
+          },
+          {
+            "address": 12536416,
+            "size": 22207,
+            "name": "fallow_core::analyze::absent_component_prop::find_absent_component_props"
+          },
+          {
+            "address": 11606192,
+            "size": 22019,
+            "name": "fallow_core::analyze::populate_post_detection_findings"
+          },
+          {
+            "address": 29376395,
+            "size": 21791,
+            "name": "fallow_output::markdown_output::push_markdown_graph_sections"
+          },
+          {
+            "address": 9178284,
+            "size": 21690,
+            "name": "<<fallow_config::config::FallowConfig as serde_core::de::Deserialize>::deserialize::__Visitor as serde_core::de::Visitor>::visit_map::<&mut serde_json::value::de::MapDeserializer>"
+          },
+          {
+            "address": 22015408,
+            "size": 21427,
+            "name": "<fallow_types::extract::semantic::_::SemanticFactEncoder as bitcode::coder::Encoder<fallow_types::extract::semantic::SemanticFact>>::encode_vectored::<core::slice::iter::Iter<fallow_types::extract::semantic::SemanticFact>>"
+          },
+          {
+            "address": 15501920,
+            "size": 21399,
+            "name": "fallow_core::scripts::ci::extract_ci_signals_in"
+          },
+          {
+            "address": 21749536,
+            "size": 21307,
+            "name": "fallow_engine::audit::audit_run::clone_regions::grade_clone_regions"
+          },
+          {
+            "address": 8520060,
+            "size": 21304,
+            "name": "fallow_cli::audit::print_audit_command_result"
+          },
+          {
+            "address": 23381360,
+            "size": 21255,
+            "name": "oxc_ast_visit::generated::visit::walk::walk_expression::<fallow_extract::visitor::ModuleInfoExtractor>"
+          },
+          {
+            "address": 21097280,
+            "size": 21254,
+            "name": "fallow_engine::diff_risk::detect_with_policy"
+          },
+          {
+            "address": 7446568,
+            "size": 21239,
+            "name": "<alloc::vec::Vec<fallow_types::extract::ModuleInfo> as core::clone::Clone>::clone"
+          },
+          {
+            "address": 11661248,
+            "size": 21199,
+            "name": "fallow_core::analyze::security::find_security_findings"
+          },
+          {
+            "address": 24985792,
+            "size": 21132,
+            "name": "fallow_extract::parse::parse_non_js_source_to_module"
+          },
+          {
+            "address": 33062096,
+            "size": 21018,
+            "name": "<lightningcss::properties::PropertyId>::from_name_and_prefix"
+          },
+          {
+            "address": 8758288,
+            "size": 20959,
+            "name": "<&mut serde_json::de::Deserializer<serde_json::read::StrRead> as serde_core::de::Deserializer>::deserialize_map::<<fallow_config::workspace::package_json::PackageJson as serde_core::de::Deserialize>::deserialize::__Visitor>"
+          },
+          {
+            "address": 26287360,
+            "size": 20873,
+            "name": "fallow_extract::sfc::merge_vue_props_emits_into"
+          },
+          {
+            "address": 18817664,
+            "size": 20831,
+            "name": "<fallow_engine::duplication::detector::detect::CloneDetector>::run_suffix_pipeline::<u32>"
+          },
+          {
+            "address": 13166400,
+            "size": 20812,
+            "name": "fallow_core::analyze::unused_exports::evaluate_duplicate_export_group"
+          },
+          {
+            "address": 15642640,
+            "size": 20729,
+            "name": "fallow_core::discover::walk::discover_files_config_candidates_and_diagnostics"
+          },
+          {
+            "address": 7283471,
+            "size": 20672,
+            "name": "<<fallow_types::results::AnalysisResults as serde_core::de::Deserialize>::deserialize::__Visitor as serde_core::de::Visitor>::visit_map::<&mut serde_json::value::de::MapRefDeserializer>"
+          },
+          {
+            "address": 3709850,
+            "size": 20672,
+            "name": "fallow_cli::check::handle_trace_side_effects::{closure#0}"
+          },
+          {
+            "address": 21641376,
+            "size": 20611,
+            "name": "fallow_engine::baseline::prune::prune_dead_code_baseline"
+          },
+          {
+            "address": 29139442,
+            "size": 20418,
+            "name": "<&serde_json::value::Value as serde_core::de::Deserializer>::deserialize_seq::<<alloc::vec::Vec<_> as serde_core::de::Deserialize>::deserialize::VecVisitor<fallow_types::results::security_finding::SecurityFinding>>"
+          },
+          {
+            "address": 23418592,
+            "size": 20345,
+            "name": "<fallow_extract::visitor::ModuleInfoExtractor>::join_conditional_binding_scopes"
+          },
+          {
+            "address": 3295485,
+            "size": 20279,
+            "name": "<fallow_cli::cli_args::root_args::GlobalArgs as clap_builder::derive::Args>::augment_args"
+          },
+          {
+            "address": 26233728,
+            "size": 20198,
+            "name": "fallow_extract::sfc_template::vue::collect_template_usage_seeded"
+          },
+          {
+            "address": 25611840,
+            "size": 20059,
+            "name": "fallow_extract::effect_facts::collect"
+          },
+          {
+            "address": 21166736,
+            "size": 19964,
+            "name": "fallow_engine::diff_risk::detect_file"
+          },
+          {
+            "address": 11392720,
+            "size": 19958,
+            "name": "fallow_core::graph_cache_key::resolver_options_hash"
+          },
+          {
+            "address": 21186704,
+            "size": 19929,
+            "name": "fallow_engine::diff_risk::detect_diverged_clones"
+          },
+          {
+            "address": 3379848,
+            "size": 19893,
+            "name": "fallow_cli::impact::store::read_store_file"
+          },
+          {
+            "address": 21601808,
+            "size": 19861,
+            "name": "fallow_engine::health::runner::run_ungrouped_health_with_session_artifacts"
+          },
+          {
+            "address": 8258472,
+            "size": 19780,
+            "name": "fallow_cli::cli_impact::dispatch_impact"
+          },
+          {
+            "address": 18122752,
+            "size": 19770,
+            "name": "fallow_engine::health::output_build::build_health_report_from_pipeline"
+          },
+          {
+            "address": 25730784,
+            "size": 19742,
+            "name": "<fallow_extract::component_contracts::ContractCollector>::collect_declarations"
+          },
+          {
+            "address": 17825808,
+            "size": 19711,
+            "name": "fallow_engine::health::css_analytics::markup_scan::scan_fused_file"
+          },
+          {
+            "address": 4711226,
+            "size": 19677,
+            "name": "<fallow_output::health_report::HealthReport as core::clone::Clone>::clone"
+          },
+          {
+            "address": 8221482,
+            "size": 19652,
+            "name": "fallow_cli::baselines::run_baselines_prune"
+          },
+          {
+            "address": 6617868,
+            "size": 19638,
+            "name": "fallow_cli::report::human::check::push_component_io_sections"
+          },
+          {
+            "address": 11322624,
+            "size": 19590,
+            "name": "fallow_core::build_analysis_graph_timed"
+          },
+          {
+            "address": 35466016,
+            "size": 19468,
+            "name": "<regex_automata::nfa::thompson::compiler::Compiler>::c"
+          },
+          {
+            "address": 9554565,
+            "size": 19097,
+            "name": "<fallow_config::config::FallowConfig>::resolve_inner"
+          },
+          {
+            "address": 27485024,
+            "size": 19053,
+            "name": "<fallow_graph::graph::ModuleGraph>::propagate_re_export_entry"
+          },
+          {
+            "address": 25951744,
+            "size": 19048,
+            "name": "fallow_extract::html::parse_html_to_module_with_complexity"
+          },
+          {
+            "address": 7536615,
+            "size": 18949,
+            "name": "fallow_cli::cli_startup::parse_cli_args"
+          },
+          {
+            "address": 12117056,
+            "size": 18945,
+            "name": "fallow_core::analyze::members::factory::propagate_factory_return_object_accesses"
+          },
+          {
+            "address": 29781056,
+            "size": 18929,
+            "name": "fallow_security::parse_catalogue"
+          },
+          {
+            "address": 11777648,
+            "size": 18909,
+            "name": "fallow_core::analyze::populate_stale_suppression_findings"
+          },
+          {
+            "address": 13049088,
+            "size": 18897,
+            "name": "fallow_core::analyze::policy::collect_node_policy_violations"
+          },
+          {
+            "address": 19248032,
+            "size": 18887,
+            "name": "fallow_engine::health::scoring::build_istanbul_coverage"
+          },
+          {
+            "address": 20399392,
+            "size": 18846,
+            "name": "fallow_engine::guard::build_guard_report"
+          },
+          {
+            "address": 19180352,
+            "size": 18789,
+            "name": "rayon::iter::plumbing::bridge_producer_consumer::helper::<rayon::slice::IterProducer<fallow_types::extract::ModuleInfo>, rayon::iter::filter_map::FilterMapConsumer<rayon::iter::extend::ListVecConsumer, <fallow_engine::health::runtime_inventory::coverage_callers::CallerIndex>::new<fallow_engine::health::runtime_inventory::build_static_files::{closure#0}>::{closure#0}>>"
+          },
+          {
+            "address": 20197248,
+            "size": 18694,
+            "name": "fallow_engine::viz::build_architecture"
+          },
+          {
+            "address": 36239061,
+            "size": 18660,
+            "name": "<std::backtrace_rs::symbolize::gimli::Cache>::with_global::<std::backtrace_rs::symbolize::gimli::resolve::{closure#1}>"
+          },
+          {
+            "address": 2740998,
+            "size": 18632,
+            "name": "<clap_builder::parser::parser::Parser>::get_matches_with"
+          },
+          {
+            "address": 27461840,
+            "size": 18628,
+            "name": "<fallow_graph::graph::ModuleGraph>::resolve_re_export_chains"
+          },
+          {
+            "address": 35061920,
+            "size": 18624,
+            "name": "pnp::load_pnp_manifest"
+          },
+          {
+            "address": 23849584,
+            "size": 18429,
+            "name": "<fallow_extract::sfc_template::angular::AngularTemplateScanner>::scan"
+          },
+          {
+            "address": 15396112,
+            "size": 18367,
+            "name": "fallow_core::plugins::push_tooling_trace_credits"
+          },
+          {
+            "address": 3595285,
+            "size": 18337,
+            "name": "rayon_core::join::join_context::<rayon_core::join::join::call<core::option::Option<fallow_engine::audit_delta::BaseDeadCodeDeltaOutput>, fallow_cli::run_facts::join<core::option::Option<fallow_engine::audit_delta::BaseDeadCodeDeltaOutput>, core::option::Option<fallow_engine::results::DuplicationAnalysis>, fallow_cli::audit::in_memory_base::compute_in_memory_base_snapshot::{closure#1}, fallow_cli::audit::in_memory_base::compute_in_memory_base_snapshot::{closure#2}>::{closure#0}>::{closure#0}, rayon_core::join::join::call<core::option::Option<fallow_engine::results::DuplicationAnalysis>, fallow_cli::run_facts::join<core::option::Option<fallow_engine::audit_delta::BaseDeadCodeDeltaOutput>, core::option::Option<fallow_engine::results::DuplicationAnalysis>, fallow_cli::audit::in_memory_base::compute_in_memory_base_snapshot::{closure#1}, fallow_cli::audit::in_memory_base::compute_in_memory_base_snapshot::{closure#2}>::{closure#1}>::{closure#0}, core::option::Option<fallow_engine::audit_delta::BaseDeadCodeDeltaOutput>, core::option::Option<fallow_engine::results::DuplicationAnalysis>>::{closure#0}"
+          },
+          {
+            "address": 13285136,
+            "size": 18324,
+            "name": "fallow_core::analyze::unused_deps::find_unlisted_dependencies"
+          },
+          {
+            "address": 26215472,
+            "size": 18244,
+            "name": "<fallow_extract::sfc_template::svelte::SvelteTemplateUsageScanner>::scan_next"
+          },
+          {
+            "address": 15078688,
+            "size": 18209,
+            "name": "fallow_core::plugins::nuxt::resolve_nuxt_main_config"
+          },
+          {
+            "address": 25979968,
+            "size": 18008,
+            "name": "<fallow_extract::visitor::ModuleInfoExtractor>::merge_into"
+          },
+          {
+            "address": 6077345,
+            "size": 17993,
+            "name": "<serde_json::value::Value as serde_core::de::Deserializer>::deserialize_seq::<<alloc::vec::Vec<_> as serde_core::de::Deserialize>::deserialize::VecVisitor<fallow_cli::mutation_inspect::SavedMutant>>"
+          },
+          {
+            "address": 19736480,
+            "size": 17870,
+            "name": "fallow_engine::duplication::apply_scope"
+          },
+          {
+            "address": 5460554,
+            "size": 17721,
+            "name": "<serde_json::value::Value as serde_core::de::Deserializer>::deserialize_struct::<<fallow_output::health_report::HealthReport as serde_core::de::Deserialize>::deserialize::__Visitor>"
+          },
+          {
+            "address": 28890887,
+            "size": 17678,
+            "name": "<fallow_types::envelope::TypeAwareMeta as serde_core::ser::Serialize>::serialize::<fallow_output::json_paths_stream::StrippingSerializer<serde_json::value::ser::Serializer>>"
+          },
+          {
+            "address": 12150336,
+            "size": 17628,
+            "name": "fallow_core::analyze::members::instance::augment_with_inherited_bindings"
+          },
+          {
+            "address": 19097024,
+            "size": 17602,
+            "name": "fallow_engine::health::coverage_gaps::scan_and_build"
+          },
+          {
+            "address": 26409408,
+            "size": 17596,
+            "name": "fallow_extract::cache::conversion::restore"
+          },
+          {
+            "address": 15378240,
+            "size": 17593,
+            "name": "fallow_core::plugins::trace_provenance::build_trace_provenance"
+          },
+          {
+            "address": 12899632,
+            "size": 17588,
+            "name": "fallow_core::analyze::package_cycles::find_package_cycles"
+          },
+          {
+            "address": 27722720,
+            "size": 17533,
+            "name": "fallow_graph::resolve::synthesize_project_edges"
+          },
+          {
+            "address": 36902048,
+            "size": 17499,
+            "name": "bool libunwind::CFI_Parser<libunwind::LocalAddressSpace>::parseFDEInstructions<libunwind::Registers_x86_64>(libunwind::LocalAddressSpace&, libunwind::CFI_Parser<libunwind::LocalAddressSpace>::FDE_Info const&, libunwind::CFI_Parser<libunwind::LocalAddressSpace>::CIE_Info const&, libunwind::Registers_x86_64::link_hardened_reg_arg_t, int, libunwind::CFI_Parser<libunwind::LocalAddressSpace>::PrologInfo*)"
+          },
+          {
+            "address": 26683312,
+            "size": 17476,
+            "name": "<fallow_extract::cache::types::_::CachedModuleEncoder as bitcode::coder::Buffer>::collect_into"
+          },
+          {
+            "address": 13775888,
+            "size": 17434,
+            "name": "fallow_core::discover::entry_points::plugin_entries::discover_plugin_entry_point_sets_timed"
+          },
+          {
+            "address": 8562440,
+            "size": 17336,
+            "name": "fallow_cli::audit_brief::print_brief_human"
+          },
+          {
+            "address": 23288368,
+            "size": 17330,
+            "name": "oxc_ast_visit::generated::visit::walk::walk_statement::<fallow_extract::visitor::ModuleInfoExtractor>"
+          },
+          {
+            "address": 8944039,
+            "size": 17283,
+            "name": "<toml::de::deserializer::value::ValueDeserializer as serde_core::de::Deserializer>::deserialize_any::<<fallow_config::external_plugin::ExternalPluginDef as serde_core::de::Deserialize>::deserialize::__Visitor>"
+          },
+          {
+            "address": 4686414,
+            "size": 17250,
+            "name": "fallow_output::grouped_output::group_analysis_results_with::<fallow_cli::report::grouping::group_analysis_results::{closure#0}, fallow_cli::report::grouping::group_analysis_results::{closure#1}>"
+          },
+          {
+            "address": 8092398,
+            "size": 17182,
+            "name": "fallow_cli::inspect::emit_inspect_bundle"
+          },
+          {
+            "address": 40107328,
+            "size": 17152,
+            "name": "zmij_ecma::STATIC_DATA"
+          },
+          {
+            "address": 40090176,
+            "size": 17152,
+            "name": "zmij::STATIC_DATA"
+          },
+          {
+            "address": 24934704,
+            "size": 17151,
+            "name": "fallow_extract::parse::parse_source_to_module_inner"
+          },
+          {
+            "address": 14325920,
+            "size": 17062,
+            "name": "<fallow_core::plugins::playwright::PlaywrightPlugin as fallow_core::plugins::Plugin>::resolve_config"
+          },
+          {
+            "address": 27145696,
+            "size": 16925,
+            "name": "<<fallow_graph::graph::ModuleGraph>::deserialize::__Visitor as serde_core::de::Visitor>::visit_seq::<postcard::de::deserializer::SeqAccess<postcard::de::flavors::Slice>>"
+          },
+          {
+            "address": 1560048,
+            "size": 16902,
+            "name": "fallow_core::analyze::security::emit_transitive_client_file_leaks"
+          },
+          {
+            "address": 29445113,
+            "size": 16890,
+            "name": "<fallow_output::dead_code_codeclimate::CodeClimateBuilder>::push_boundary_findings"
+          },
+          {
+            "address": 9616420,
+            "size": 16834,
+            "name": "fallow_config::external_plugin::parse_plugin"
+          },
+          {
+            "address": 12709008,
+            "size": 16768,
+            "name": "<fallow_core::analyze::ParallelDeadCodeDetectorResults>::into_analysis_results"
+          },
+          {
+            "address": 19579824,
+            "size": 16765,
+            "name": "<fallow_engine::package_baselines::PackageChangeScope>::resolve"
+          },
+          {
+            "address": 23439568,
+            "size": 16761,
+            "name": "<fallow_extract::visitor::ModuleInfoExtractor>::record_top_level_declaration"
+          },
+          {
+            "address": 6206742,
+            "size": 16754,
+            "name": "<fallow_cli::audit::CliAuditBackend as fallow_engine::audit::audit_run::AuditBackend>::run_head_with_in_memory_base"
+          },
+          {
+            "address": 31630960,
+            "size": 16648,
+            "name": "<lightningcss::properties::custom::TokenList>::parse_into"
+          },
+          {
+            "address": 7110851,
+            "size": 16638,
+            "name": "std::thread::scoped::scope::<fallow_cli::inspect::build_inspect_bundle::{closure#0}, (fallow_output::inspect_envelopes::InspectEvidence, core::option::Option<fallow_types::envelope::TypeAwareMeta>, alloc::vec::Vec<alloc::string::String>)>"
+          },
+          {
+            "address": 24284832,
+            "size": 16576,
+            "name": "<fallow_extract::visitor::ModuleInfoExtractor>::record_initialized_declarator_bindings"
+          },
+          {
+            "address": 20825216,
+            "size": 16506,
+            "name": "fallow_engine::fix_plan::check_source_edits"
+          },
+          {
+            "address": 19052512,
+            "size": 16473,
+            "name": "fallow_engine::health::shallow_directories::find_shallow_directories"
+          },
+          {
+            "address": 4130405,
+            "size": 16445,
+            "name": "<fallow_cli::audit::CliAuditBackend as fallow_engine::audit::audit_run::AuditBackend>::load_cached_base"
+          },
+          {
+            "address": 11892000,
+            "size": 16408,
+            "name": "rayon_core::join::join_context::<rayon_core::join::join::call<fallow_core::analyze::members::heritage::MemberHeritageContext, fallow_core::analyze::members::prepare_member_scan::{closure#0}>::{closure#0}, rayon_core::join::join::call<(std::collections::hash::map::HashMap<fallow_core::analyze::members::ExportKey, alloc::vec::Vec<fallow_core::analyze::members::ExportKey>, rustc_hash::FxBuildHasher>, fallow_core::analyze::members::export_aliases::ClassExportAliases), fallow_core::analyze::members::prepare_member_scan::{closure#1}>::{closure#0}, fallow_core::analyze::members::heritage::MemberHeritageContext, (std::collections::hash::map::HashMap<fallow_core::analyze::members::ExportKey, alloc::vec::Vec<fallow_core::analyze::members::ExportKey>, rustc_hash::FxBuildHasher>, fallow_core::analyze::members::export_aliases::ClassExportAliases)>::{closure#0}"
+          },
+          {
+            "address": 20463232,
+            "size": 16387,
+            "name": "fallow_engine::trace::trace_impl::trace_dependency"
+          },
+          {
+            "address": 44578112,
+            "size": 16385,
+            "name": "out_buf"
+          },
+          {
+            "address": 33265872,
+            "size": 16360,
+            "name": "<lightningcss::compat::Feature>::is_compatible"
+          },
+          {
+            "address": 4849148,
+            "size": 16335,
+            "name": "<<fallow_types::workspace::WorkspaceDiagnosticKind as serde_core::de::Deserialize>::deserialize::__FieldVisitor as serde_core::de::Visitor>::visit_bytes::<serde_json::error::Error>"
+          },
+          {
+            "address": 9573753,
+            "size": 16258,
+            "name": "fallow_config::rule_pack::load_rule_packs"
+          },
+          {
+            "address": 6190484,
+            "size": 16258,
+            "name": "fallow_engine::audit::audit_run::run::<fallow_cli::audit::CliAuditBackend>"
+          },
+          {
+            "address": 15533040,
+            "size": 15932,
+            "name": "fallow_core::scripts::hooks::analyze_hook_files"
+          },
+          {
+            "address": 6441743,
+            "size": 15930,
+            "name": "fallow_cli::report::ci::pr_comment::print_pr_comment_with_mutation"
+          },
+          {
+            "address": 13081632,
+            "size": 15883,
+            "name": "fallow_core::analyze::policy::proof_forging::collect_forging_violations"
+          },
+          {
+            "address": 17779952,
+            "size": 15854,
+            "name": "<core::iter::adapters::filter_map::FilterMap<core::slice::iter::Iter<fallow_types::extract::ModuleInfo>, fallow_engine::health::css_analytics::token_consumers::filter_modules_for_css_in_js_resolution::{closure#0}> as core::iter::traits::iterator::Iterator>::next"
+          },
+          {
+            "address": 19985248,
+            "size": 15725,
+            "name": "fallow_engine::list_inventory::collect_listing_inventory"
+          },
+          {
+            "address": 26076864,
+            "size": 15687,
+            "name": "fallow_extract::astro::analyze_template_scripts"
+          },
+          {
+            "address": 10757504,
+            "size": 15600,
+            "name": "fallow_core::plugins::eslint::extract_eslint_config"
+          },
+          {
+            "address": 27129664,
+            "size": 15581,
+            "name": "<fallow_graph::cache::store::GraphCacheStore>::load"
+          },
+          {
+            "address": 28636169,
+            "size": 15573,
+            "name": "<fallow_output::health_css::CssAnalyticsReport as serde_core::ser::Serialize>::serialize::<serde_json::value::ser::Serializer>"
+          },
+          {
+            "address": 13484064,
+            "size": 15549,
+            "name": "<core::marker::PhantomData<alloc::vec::Vec<fallow_core::scripts::flag_credits::FlagCreditEntry>> as serde_core::de::DeserializeSeed>::deserialize::<toml::de::deserializer::value::ValueDeserializer>"
+          },
+          {
+            "address": 18635600,
+            "size": 15533,
+            "name": "fallow_engine::duplication::detector::tokenize_corpus_for_duplication_with_plan"
+          },
+          {
+            "address": 17452736,
+            "size": 15427,
+            "name": "fallow_engine::repo_refs::overlays::sync_with"
+          },
+          {
+            "address": 33093264,
+            "size": 15425,
+            "name": "<lightningcss::rules::font_face::FontFaceDeclarationParser as cssparser::rules_and_declarations::DeclarationParser>::parse_value"
+          },
+          {
+            "address": 35866992,
+            "size": 15394,
+            "name": "sha2::sha512::compress512"
+          },
+          {
+            "address": 30950336,
+            "size": 15362,
+            "name": "std::sys::backtrace::__rust_begin_short_backtrace::<<ignore::walk::WalkParallel>::visit::{closure#1}::{closure#0}::{closure#0}, ()>"
+          },
+          {
+            "address": 6166269,
+            "size": 15361,
+            "name": "<fallow_engine::viz::VizData as serde_core::ser::Serialize>::serialize::<serde_json::value::ser::Serializer>"
+          },
+          {
+            "address": 11431184,
+            "size": 15290,
+            "name": "<alloc::vec::into_iter::IntoIter<&fallow_types::discover::DiscoveredFile> as core::iter::traits::iterator::Iterator>::fold::<(), core::iter::adapters::filter::filter_fold<&fallow_types::discover::DiscoveredFile, (), fallow_core::discover::orphan_declarations::find_orphan_module_declaration_files::{closure#3}, core::iter::adapters::filter::filter_fold<&fallow_types::discover::DiscoveredFile, (), fallow_core::discover::orphan_declarations::find_orphan_module_declaration_files::{closure#4}, core::iter::adapters::filter::filter_fold<&fallow_types::discover::DiscoveredFile, (), fallow_core::discover::orphan_declarations::find_orphan_module_declaration_files::{closure#5}, core::iter::adapters::map::map_fold<&fallow_types::discover::DiscoveredFile, fallow_types::discover::FileId, (), fallow_core::discover::orphan_declarations::find_orphan_module_declaration_files::{closure#6}, core::iter::adapters::map::map_fold<fallow_types::discover::FileId, (fallow_types::discover::FileId, ()), (), <hashbrown::set::HashSet<fallow_types::discover::FileId, rustc_hash::FxBuildHasher> as core::iter::traits::collect::Extend<fallow_types::discover::FileId>>::extend<core::iter::adapters::map::Map<core::iter::adapters::filter::Filter<core::iter::adapters::filter::Filter<core::iter::adapters::filter::Filter<alloc::vec::into_iter::IntoIter<&fallow_types::discover::DiscoveredFile>, fallow_core::discover::orphan_declarations::find_orphan_module_declaration_files::{closure#3}>, fallow_core::discover::orphan_declarations::find_orphan_module_declaration_files::{closure#4}>, fallow_core::discover::orphan_declarations::find_orphan_module_declaration_files::{closure#5}>, fallow_core::discover::orphan_declarations::find_orphan_module_declaration_files::{closure#6}>>::{closure#0}, core::iter::traits::iterator::Iterator::for_each::call<(fallow_types::discover::FileId, ()), <hashbrown::map::HashMap<fallow_types::discover::FileId, (), rustc_hash::FxBuildHasher> as core::iter::traits::collect::Extend<(fallow_types::discover::FileId, ())>>::extend<core::iter::adapters::map::Map<core::iter::adapters::map::Map<core::iter::adapters::filter::Filter<core::iter::adapters::filter::Filter<core::iter::adapters::filter::Filter<alloc::vec::into_iter::IntoIter<&fallow_types::discover::DiscoveredFile>, fallow_core::discover::orphan_declarations::find_orphan_module_declaration_files::{closure#3}>, fallow_core::discover::orphan_declarations::find_orphan_module_declaration_files::{closure#4}>, fallow_core::discover::orphan_declarations::find_orphan_module_declaration_files::{closure#5}>, fallow_core::discover::orphan_declarations::find_orphan_module_declaration_files::{closure#6}>, <hashbrown::set::HashSet<fallow_types::discover::FileId, rustc_hash::FxBuildHasher> as core::iter::traits::collect::Extend<fallow_types::discover::FileId>>::extend<core::iter::adapters::map::Map<core::iter::adapters::filter::Filter<core::iter::adapters::filter::Filter<core::iter::adapters::filter::Filter<alloc::vec::into_iter::IntoIter<&fallow_types::discover::DiscoveredFile>, fallow_core::discover::orphan_declarations::find_orphan_module_declaration_files::{closure#3}>, fallow_core::discover::orphan_declarations::find_orphan_module_declaration_files::{closure#4}>, fallow_core::discover::orphan_declarations::find_orphan_module_declaration_files::{closure#5}>, fallow_core::discover::orphan_declarations::find_orphan_module_declaration_files::{closure#6}>>::{closure#0}>>::{closure#0}>::{closure#0}>::{closure#0}>::{closure#0}>::{closure#0}>::{closure#0}>::{closure#0}>"
+          },
+          {
+            "address": 1959200,
+            "size": 15277,
+            "name": "fallow_engine::dead_code::input_files_digest"
+          },
+          {
+            "address": 18843600,
+            "size": 15243,
+            "name": "fallow_engine::duplication::detector::detect::consistency::refine_group"
+          },
+          {
+            "address": 12839888,
+            "size": 15241,
+            "name": "rayon_core::join::join_context::<rayon_core::join::join::call<fallow_types::results::AnalysisResults, fallow_core::analyze::run_member_and_dependency_detectors::{closure#0}>::{closure#0}, rayon_core::join::join::call<fallow_types::results::AnalysisResults, fallow_core::analyze::run_member_and_dependency_detectors::{closure#1}>::{closure#0}, fallow_types::results::AnalysisResults, fallow_types::results::AnalysisResults>::{closure#0}"
+          },
+          {
+            "address": 24957088,
+            "size": 15228,
+            "name": "fallow_extract::sfc_template::component_contracts::collect"
+          },
+          {
+            "address": 17762480,
+            "size": 15130,
+            "name": "fallow_engine::health::css_analytics::token_consumers::build_css_in_js_token_consumers"
+          },
+          {
+            "address": 14751376,
+            "size": 14973,
+            "name": "<fallow_core::plugins::docusaurus::DocusaurusPlugin as fallow_core::plugins::Plugin>::resolve_config"
+          },
+          {
+            "address": 12869808,
+            "size": 14930,
+            "name": "rayon_core::join::join_context::<rayon_core::join::join::call<alloc::vec::Vec<fallow_types::output_dead_code::BoundaryViolationFinding>, fallow_core::analyze::run_boundary_detectors::{closure#0}>::{closure#0}, rayon_core::join::join::call<(alloc::vec::Vec<fallow_types::output_dead_code::BoundaryCoverageViolationFinding>, (alloc::vec::Vec<fallow_types::output_dead_code::BoundaryCallViolationFinding>, alloc::vec::Vec<fallow_types::output_dead_code::output_policy::PolicyViolationFinding>)), fallow_core::analyze::run_boundary_detectors::{closure#1}>::{closure#0}, alloc::vec::Vec<fallow_types::output_dead_code::BoundaryViolationFinding>, (alloc::vec::Vec<fallow_types::output_dead_code::BoundaryCoverageViolationFinding>, (alloc::vec::Vec<fallow_types::output_dead_code::BoundaryCallViolationFinding>, alloc::vec::Vec<fallow_types::output_dead_code::output_policy::PolicyViolationFinding>))>::{closure#0}"
+          },
+          {
+            "address": 17362832,
+            "size": 14916,
+            "name": "fallow_engine::session_graph::discover_entry_points_and_graph_inner"
+          },
+          {
+            "address": 11349824,
+            "size": 14881,
+            "name": "fallow_core::graph_cache_manifest::build_graph_cache_manifest"
+          },
+          {
+            "address": 10138768,
+            "size": 14855,
+            "name": "fallow_extract::nesting::parse_bounded_or_default::<alloc::vec::Vec<fallow_core::analyze::low_signal_test_classifier::RawLowSignalTest>, fallow_core::analyze::low_signal_test_classifier::classify::{closure#0}>::{closure#0}"
+          },
+          {
+            "address": 25597008,
+            "size": 14830,
+            "name": "fallow_extract::component_contracts::collect"
+          },
+          {
+            "address": 34659472,
+            "size": 14801,
+            "name": "<oxc_resolver::tsconfig::TsConfig>::parse"
+          },
+          {
+            "address": 20705744,
+            "size": 14784,
+            "name": "fallow_engine::fix_plan::class_members::apply_class_member_fixes"
+          },
+          {
+            "address": 13793888,
+            "size": 14749,
+            "name": "fallow_core::discover::infrastructure::discover_infrastructure_entry_points"
+          },
+          {
+            "address": 8077363,
+            "size": 14728,
+            "name": "fallow_cli::mutation_cli::execute"
+          },
+          {
+            "address": 18906224,
+            "size": 14727,
+            "name": "fallow_engine::duplication::detector::save_duplication_token_cache"
+          },
+          {
+            "address": 15246016,
+            "size": 14726,
+            "name": "fallow_core::plugins::registry::helpers::process_config_result"
+          },
+          {
+            "address": 4527203,
+            "size": 14683,
+            "name": "<core::iter::adapters::map::Map<core::iter::adapters::filter_map::FilterMap<core::array::iter::IntoIter<(fallow_engine::baseline::BaselineKind, core::option::Option<&std::path::Path>), 3>, <fallow_cli::baselines::BaselineTargets>::iter::{closure#0}>, fallow_cli::baselines::run_baselines_prune::{closure#0}> as core::iter::traits::iterator::Iterator>::next"
+          },
+          {
+            "address": 24539920,
+            "size": 14683,
+            "name": "<fallow_extract::visitor::ModuleInfoExtractor>::record_top_level_class_declaration"
+          },
+          {
+            "address": 6391527,
+            "size": 14640,
+            "name": "fallow_cli::report::github_summary::audit::render_audit_summary"
+          },
+          {
+            "address": 11866336,
+            "size": 14630,
+            "name": "<&<fallow_core::analyze::members::MemberReportContext>::collect::{closure#0} as core::ops::function::FnMut<(&fallow_graph::graph::types::ModuleNode,)>>::call_mut"
+          },
+          {
+            "address": 12341008,
+            "size": 14630,
+            "name": "fallow_core::analyze::populate_nextjs_route_tree_findings"
+          },
+          {
+            "address": 7915066,
+            "size": 14598,
+            "name": "fallow_cli::combined::finish_combined_run"
+          },
+          {
+            "address": 11529088,
+            "size": 14582,
+            "name": "<rayon_core::job::HeapJob<<rayon_core::scope::Scope>::spawn<fallow_core::analyze::find_dead_code_full::{closure#0}::{closure#0}>::{closure#0}> as rayon_core::job::Job>::execute"
+          },
+          {
+            "address": 29360884,
+            "size": 14504,
+            "name": "fallow_output::markdown_output::push_markdown_primary_sections"
+          },
+          {
+            "address": 21361376,
+            "size": 14495,
+            "name": "fallow_engine::repo_refs::audit_materialized_context_fingerprint"
+          },
+          {
+            "address": 21583056,
+            "size": 14489,
+            "name": "fallow_engine::audit::audit_complexity::classify_with_moves"
+          },
+          {
+            "address": 15319968,
+            "size": 14485,
+            "name": "fallow_core::plugins::manifest_entries::build_rule_report"
+          },
+          {
+            "address": 30850848,
+            "size": 14450,
+            "name": "<globset::GlobSetBuilder>::build"
+          },
+          {
+            "address": 18984768,
+            "size": 14449,
+            "name": "fallow_engine::baseline::health_match::match_health_baseline"
+          }
+        ],
+        "rodata": [
+          {
+            "address": 40107328,
+            "size": 17152,
+            "name": "zmij_ecma::STATIC_DATA"
+          },
+          {
+            "address": 40090176,
+            "size": 17152,
+            "name": "zmij::STATIC_DATA"
+          },
+          {
+            "address": 37854912,
+            "size": 10416,
+            "name": "core::num::imp::dec2flt::table::POWER_OF_FIVE_128"
+          },
+          {
+            "address": 40081680,
+            "size": 8192,
+            "name": "zlib_rs::crc32::braid::CRC32_WORD_TABLE"
+          },
+          {
+            "address": 40042944,
+            "size": 8064,
+            "name": "unicode_id_start::tables::LEAF"
+          },
+          {
+            "address": 40059008,
+            "size": 6016,
+            "name": "unicode_width::tables::WIDTH_LEAVES"
+          },
+          {
+            "address": 40051328,
+            "size": 5760,
+            "name": "unicode_width::tables::WIDTH_LEAVES"
+          },
+          {
+            "address": 40172608,
+            "size": 4168,
+            "name": "__pow_log_data"
+          },
+          {
+            "address": 40180960,
+            "size": 2760,
+            "name": "ipio2"
+          },
+          {
+            "address": 40003712,
+            "size": 2472,
+            "name": "serde_json::de::POW10"
+          },
+          {
+            "address": 40170112,
+            "size": 2192,
+            "name": "__log2_data"
+          },
+          {
+            "address": 40167936,
+            "size": 2160,
+            "name": "__exp_data"
+          },
+          {
+            "address": 40178240,
+            "size": 1914,
+            "name": "errmsgstr"
+          },
+          {
+            "address": 40040960,
+            "size": 1800,
+            "name": "unicode_id_start::tables::TRIE_CONTINUE"
+          },
+          {
+            "address": 37840593,
+            "size": 1547,
+            "name": "core::unicode::unicode_data::alphabetic::OFFSETS"
+          },
+          {
+            "address": 37842140,
+            "size": 1461,
+            "name": "core::unicode::unicode_data::cn_planes_0_3::OFFSETS"
+          },
+          {
+            "address": 40057088,
+            "size": 1344,
+            "name": "unicode_width::tables::WIDTH_MIDDLE"
+          },
+          {
+            "address": 37865408,
+            "size": 1296,
+            "name": "core::num::imp::flt2dec::strategy::grisu::CACHED_POW10"
+          },
+          {
+            "address": 40065024,
+            "size": 1280,
+            "name": "unicode_width::tables::WIDTH_MIDDLE"
+          },
+          {
+            "address": 40080656,
+            "size": 1024,
+            "name": "zlib_rs::crc32::braid::CRC32_BYTE_TABLE"
+          }
+        ]
+      },
+      "default": null
+    }
+  }
+}

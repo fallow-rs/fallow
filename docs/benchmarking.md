@@ -5,6 +5,36 @@ Fallow uses Criterion-compatible Rust benchmarks with CodSpeed simulation in
 shards so PR feedback stays useful and noisy suites do not hide real
 regressions.
 
+## CLI binary size
+
+Release Validation checks the Linux x86_64 musl CLI each week and before
+publication. Install GNU binutils, musl-tools and the pinned Rust toolchain.
+Use Node 26 at the repository root.
+
+```bash
+rustup target add x86_64-unknown-linux-musl
+cargo install cargo-bloat --version 0.12.1 --locked
+node scripts/binary-size-ledger.mjs --check
+```
+
+The check builds `fallow-cli` without default features and then with default
+features. It uses `release-debug` for symbols and strips a copy of each file.
+The npm multicall package also includes the language and MCP servers. The
+release workflow can apply a new PGO profile. Compare the same package and
+profile when you assess a size change.
+
+Use `--write` to refresh the measurements in
+`benchmarks/ledger/binary-size.json`. Review the diff and lower each affected
+budget after a cut. Existing budgets stay in place until you edit them.
+Only budgets can fail the check. Targets describe future cuts. All sizes
+are bytes. Groups can overlap. Crate sizes estimate machine code after LTO.
+The rule and skill totals include matching text and compressed payloads in
+the stripped file.
+
+On Apple silicon, put Homebrew LLVM on PATH and use the same commands with
+the native Rust target. Mach-O symbol sizes are estimates from adjacent
+addresses. Run `--write` to set the first macOS budgets.
+
 ## When CodSpeed runs
 
 Every CodSpeed job lives in `.github/workflows/bench.yml`. CodSpeed takes the
