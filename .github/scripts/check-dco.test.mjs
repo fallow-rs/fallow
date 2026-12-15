@@ -141,6 +141,53 @@ test("the script still checks the pull request commits of a merge ref", () => {
   });
 });
 
+for (const branch of ["main", "v4"]) {
+  test(`a sync from ${branch} checks only commits outside protected history`, () => {
+    withRepo((dir, base) => {
+      git(dir, ["switch", "-q", "-c", "sync"]);
+      git(dir, [
+        "commit",
+        "-q",
+        "--allow-empty",
+        "-m",
+        "fix: squash",
+        "-m",
+        "Signed-off-by: Dev One <other@example.com>",
+      ]);
+      const squash = git(dir, ["rev-parse", "HEAD"]);
+      git(dir, ["update-ref", `refs/remotes/origin/${branch}`, squash]);
+      git(dir, ["commit", "-q", "--allow-empty", "-s", "-m", "fix: signed"]);
+      const signed = runScript(dir, base);
+      assert.equal(signed.status, 0, signed.stderr);
+
+      git(dir, ["commit", "-q", "--allow-empty", "-m", "fix: unsigned"]);
+      const unsigned = git(dir, ["rev-parse", "HEAD"]);
+      git(dir, ["update-ref", "refs/remotes/origin/feature", unsigned]);
+      git(dir, ["switch", "-q", "main"]);
+      git(dir, ["merge", "-q", "--no-ff", "--no-edit", "sync"]);
+      const run = runScript(dir, base);
+      assert.equal(run.status, 1);
+      assert.ok(run.stderr.includes(unsigned), run.stderr);
+      assert.ok(!run.stderr.includes(squash), run.stderr);
+    });
+  });
+}
+
+test("the check includes a merge made on the pull request branch", () => {
+  withRepo((dir, base) => {
+    git(dir, ["switch", "-q", "-c", "topic"]);
+    git(dir, ["commit", "-q", "--allow-empty", "-s", "-m", "fix: signed"]);
+    git(dir, ["switch", "-q", "-c", "feature", base]);
+    git(dir, ["merge", "-q", "--no-ff", "--no-edit", "topic"]);
+    const unsigned = git(dir, ["rev-parse", "HEAD"]);
+    git(dir, ["switch", "-q", "main"]);
+    git(dir, ["merge", "-q", "--no-ff", "--no-edit", "feature"]);
+    const run = runScript(dir, base);
+    assert.equal(run.status, 1);
+    assert.ok(run.stderr.includes(unsigned), run.stderr);
+  });
+});
+
 test("the script exits 2 without BASE_SHA", () => {
   const env = { ...process.env };
   delete env.BASE_SHA;
