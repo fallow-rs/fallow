@@ -176,38 +176,6 @@ pub fn mutation_gate_outcomes(
     .and_then(finish)
 }
 
-/// The gates a security run evaluated.
-///
-/// `gate_failed` is the verdict of `--gate` when it is set. A configured gate
-/// decides the exit code before the advisory, so the advisory is recorded as
-/// `skipped`: a passing gate that hides an advisory backlog is visible.
-/// Without `--gate`, the advisory is the default exit rule and is always in the
-/// object. It is `enforced` only when `--fail-on-findings` or an `error` rule
-/// severity lets it fail the run.
-pub fn security_gate_outcomes(
-    gate_failed: Option<bool>,
-    advisory_failed: bool,
-    advisory_enforced: bool,
-) -> Option<GateOutcomes> {
-    let mut gates = GateOutcomes::new();
-    if let Some(gate_failed) = gate_failed {
-        gates.insert(
-            GateName::Security,
-            GateOutcome::new(status_of(gate_failed), true),
-        );
-        gates.insert(
-            GateName::SecurityAdvisory,
-            GateOutcome::new(GateStatus::Skipped, false),
-        );
-        return finish(gates);
-    }
-    gates.insert(
-        GateName::SecurityAdvisory,
-        GateOutcome::new(status_of(advisory_failed), advisory_enforced),
-    );
-    finish(gates)
-}
-
 /// The audit verdict, for the envelope's `gate_outcomes`.
 ///
 /// The only three-valued gate: the warn tier reports `warn` and does not

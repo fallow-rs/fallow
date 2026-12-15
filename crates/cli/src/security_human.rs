@@ -46,18 +46,6 @@ fn unresolved_callee_human_hint(output: &SecurityOutput) -> Option<String> {
     ))
 }
 
-pub(super) fn unresolved_callee_reason_label(
-    reason: fallow_types::extract::SkippedSecurityCalleeReason,
-) -> &'static str {
-    match reason {
-        fallow_types::extract::SkippedSecurityCalleeReason::ComputedMember => "computed-member",
-        fallow_types::extract::SkippedSecurityCalleeReason::DynamicDispatch => "dynamic-dispatch",
-        fallow_types::extract::SkippedSecurityCalleeReason::UnsupportedAssignmentObject => {
-            "unsupported-assignment-object"
-        }
-    }
-}
-
 #[must_use]
 pub(super) fn render_human_summary(output: &SecurityOutput) -> String {
     use crate::report::plural;
