@@ -42,12 +42,11 @@ env:
 
 jobs:
   binary-size-build:
-    name: CLI size ${{ matrix.build }} ${{ matrix.debug }} ${{ matrix.branch }}
+    name: CLI size ${{ matrix.build }} ${{ matrix.branch }}
     strategy:
       fail-fast: false
       matrix:
         build: [minimal, default]
-        debug: ${{ fromJSON(inputs.ledger && '["full","none"]' || '["full"]') }}
         branch: ${{ fromJSON(github.event_name == 'schedule' && '["main","v4"]' || '[""]') }}
     defaults:
       run:
@@ -92,7 +91,6 @@ jobs:
         env:
           CARGO_HOME: /tmp/ledger-cargo
           BUILD: ${{ matrix.build }}
-          LEDGER_DEBUG: ${{ matrix.debug }}
         run: |
           df -h .
           free -h
@@ -111,11 +109,11 @@ jobs:
           while sleep 30; do sample; done &
           monitor=$!
           trap finish EXIT
-          /usr/bin/time -v node scripts/binary-size-ledger.mjs --measure "$BUILD"
+          /usr/bin/time -v nice -n 10 node scripts/binary-size-ledger.mjs --measure "$BUILD"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: cli-${{ matrix.branch || 'head' }}-${{ matrix.debug }}-${{ matrix.build }}
+          name: cli-${{ matrix.branch || 'head' }}-${{ matrix.build }}
           path: ${{ matrix.build }}.json
           if-no-files-found: error
           retention-days: 3
@@ -135,31 +133,40 @@ jobs:
     permissions:
       contents: read
     steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: cli-${{ matrix.branch || 'head' }}-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/parts
+
+      # The branch can move while the two links run.
+      - name: Select the measured revision for scheduled reports
+        id: revision
+        if: github.event_name == 'schedule'
+        run: |
+          sha=$(jq -er '.source.commit' "$RUNNER_TEMP/parts/minimal.json")
+          [[ "$sha" =~ ^[0-9a-f]{40}$ ]]
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ matrix.branch || github.sha }}
+          ref: ${{ steps.revision.outputs.sha || github.sha }}
           persist-credentials: false
 
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: '26'
 
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        with:
-          pattern: cli-${{ matrix.branch || 'head' }}-full-*
-          merge-multiple: true
-          path: parts
-
       - name: Combine minimal and default CLI measurements
         env:
           LEDGER: ${{ inputs.ledger }}
         run: |
           if [[ "$LEDGER" == true ]]; then
-            node scripts/binary-size-ledger.mjs --from parts --write --update-budgets
+            node scripts/binary-size-ledger.mjs --from "$RUNNER_TEMP/parts" --write --update-budgets
           elif [[ "$GITHUB_EVENT_NAME" == schedule ]]; then
-            node scripts/binary-size-ledger.mjs --from parts --report-only
+            node scripts/binary-size-ledger.mjs --from "$RUNNER_TEMP/parts" --report-only
           else
-            node scripts/binary-size-ledger.mjs --from parts --check
+            node scripts/binary-size-ledger.mjs --from "$RUNNER_TEMP/parts" --check
           fi
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7

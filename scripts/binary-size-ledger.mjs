@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import {
   appendFileSync,
@@ -209,9 +208,6 @@ function bloat(...args) {
       `#!/bin/sh
 unset CARGO_PROFILE_RELEASE_DEBUG_STRIP
 PATH=\${PATH#*:}
-if [ "$LEDGER_DEBUG" = none ]; then
-  exec cargo --config profile.release-debug.debug=0 "$@"
-fi
 exec cargo "$@"
 `,
       { mode: 0o700 },
@@ -350,15 +346,9 @@ function measure(minimal) {
       ]
     : sectionNames;
   const sections = sectionSizes(all, names);
-  const nm = mac
-    ? run("llvm-nm", "-n", "-C", "--defined-only", binary)
-    : run("nm", "-C", "--size-sort", "--print-size", binary);
-  if (process.env.LEDGER_DEBUG) {
-    for (const [tool, data] of Object.entries({ nm, bloat: output })) {
-      console.log(tool, createHash("sha256").update(data).digest("hex"));
-    }
-  }
-  const symbols = mac ? machSymbols(nm, all) : parseSymbols(nm);
+  const symbols = mac
+    ? machSymbols(run("llvm-nm", "-n", "-C", "--defined-only", binary), all)
+    : parseSymbols(run("nm", "-C", "--size-sort", "--print-size", binary));
   const { address, size } = all[names[1]];
   const rodata = symbols.filter((row) => row.address >= address && row.address < address + size);
   const temp = mkdtempSync(join(tmpdir(), "fallow-size-"));
@@ -403,6 +393,7 @@ function environment() {
     cargoBloat: run("cargo-bloat", "bloat", "--version").trim(),
     target,
     profile: "release-debug",
+    debug: "full",
     pgo: false,
   };
 }
@@ -424,7 +415,7 @@ export function combine(parts, commit) {
       part.source.rustc !== source.rustc ||
       part.source.binutils !== source.binutils ||
       part.source.cargoBloat !== source.cargoBloat ||
-      part.source.debug !== source.debug
+      part.source.debug !== "full"
     )
       throw new Error("Inconsistent measurement for " + build);
     const row = part.measurement;
@@ -433,8 +424,12 @@ export function combine(parts, commit) {
       if (!Number.isSafeInteger(size) || size <= 0) throw new Error("Invalid " + build + " " + key);
     }
     measurement[build] = row;
+    for (const group of [...Object.keys(patterns), "embeddedData"]) {
+      const size = measurement[build].groups[group];
+      if (!Number.isSafeInteger(size) || size < 0)
+        throw new Error("Invalid " + build + " " + group);
+    }
   }
-  compare(measurement, measurement);
   return {
     source: { ...source, images: builds.map((build) => parts[build].source.image) },
     measurement,
@@ -444,7 +439,7 @@ export function combine(parts, commit) {
 function main(args) {
   if (args[0] === "--measure" && args.length === 2 && builds.includes(args[1])) {
     const build = args[1];
-    const source = { ...environment(), debug: process.env.LEDGER_DEBUG ?? "full" };
+    const source = environment();
     const measurement = measure(build === "minimal");
     writeFileSync(build + ".json", JSON.stringify({ build, source, measurement }) + "\n");
     return;

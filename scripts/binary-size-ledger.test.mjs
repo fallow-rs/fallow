@@ -171,7 +171,7 @@ test("group growth is marked in descending delta order and missing groups are er
 });
 
 test("write preserves budgets unless update-budgets is set", () => {
-  const ledger = { linux: { budget: baseline }, target: { minimal: 25 } };
+  const ledger = { linux: { budget: baseline }, notes: ["fixture"] };
   const current = structuredClone(baseline);
   current.minimal.groups.audit++;
   const source = { image: "example" };
@@ -181,7 +181,7 @@ test("write preserves budgets unless update-budgets is set", () => {
   const refreshed = record(ledger, "linux", current, source, true);
   assert.deepEqual(refreshed.linux.budget, current);
   assert.deepEqual(refreshed.linux.source, source);
-  assert.deepEqual(refreshed.target, ledger.target);
+  assert.deepEqual(refreshed.notes, ledger.notes);
 });
 
 test("nightly growth warns for each build and keeps the full check report", () => {
@@ -231,6 +231,7 @@ test("two parts must describe the same build and include every section", () => {
       },
       measurement: {
         ...row,
+        groups: groupReport([], [], {}, { address: 0, size: 1 }).groups,
         unstripped: 20000,
         sections: {
           ".text": 1,

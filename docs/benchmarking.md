@@ -7,7 +7,9 @@ regressions.
 
 ## CLI binary size
 
-Release Validation checks the Linux x86_64 musl CLI before publication.
+The ledger is a ratchet for the Linux x86_64 musl CLI. Each accepted cut
+lowers its budget. Intended growth requires an explicit budget change.
+Release Validation checks both feature sets before publication.
 A release is held if either stripped file exceeds its budget by more than
 4,096 bytes. The same minimal build measured 44,573,512 bytes on devbox
 and 44,569,416 bytes on the hosted runner with identical machine code size
@@ -45,18 +47,20 @@ Use `--write` to refresh measurements and keep existing budgets. Use
 measurements. The ledger dispatch uses this second form. Check the image,
 compiler and binutils versions before accepting a new baseline.
 
-The gate strips copies of the `release-debug` CLI, first without default
-features and then with them. The npm multicall package also includes LSP
+Separate runners measure the `release-debug` CLI with and without default
+features. Each runner logs peak resident memory and samples disk use every
+30 seconds. A third job checks both measurements against the same commit.
+Keep full debug information until after the link. Turning it off changes
+the stripped size and the symbol totals. The npm multicall package also includes LSP
 and MCP. To compare release builds, dispatch `binary-size-pgo.yml` with
 the `profile` artifact ID of a trusted Linux x86_64 musl release. The
 `binary-size-pgo` artifact contains both sizes. PGO offsets can change.
-The 25,000,000 byte target needs a maintainer decision between the gate
-build and the shipped build, which would require a gate size below about
-22,985,000 bytes at the recorded PGO offset.
+In the recorded calibration, the stripped minimal gate build was
+2,015,144 bytes smaller than the minimal release with PGO.
 
 Crate sizes estimate machine code after LTO. Groups can overlap.
-`clapDerive` has the 300,000 byte target. `clapRuntime` excludes those
-derive symbols. Skill and rule totals include compressed files and matching
+`clapRuntime` excludes the symbols in `clapDerive`.
+Skill and rule totals include compressed files and matching
 rule strings. On Apple silicon, put Homebrew LLVM on PATH and run the Node
 commands with the native Rust target. Mach-O symbol sizes are estimates
 from adjacent addresses. The two constant sections use separate segment
