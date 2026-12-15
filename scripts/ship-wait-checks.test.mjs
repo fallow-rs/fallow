@@ -19,6 +19,7 @@ import {
   parseGitAncestor,
   parseGitHead,
   reportChecks,
+  skillsSyncStepOn,
   reviewRequiredNote,
   waitForChecks,
   waitForCommitRuns,
@@ -550,7 +551,7 @@ test("the head reader fetches and reads the branch that --follow names", () => {
 
   assert.equal(gitHeadReader(git, "next")().ok, true);
   assert.deepEqual(calls, [
-    ["fetch", "--quiet", "origin", "next"],
+    ["fetch", "--quiet", "origin", "+refs/heads/next:refs/remotes/origin/next"],
     ["rev-parse", "--verify", "refs/remotes/origin/next"],
   ]);
 });
@@ -1362,6 +1363,10 @@ test("the CLI accepts --follow only with --commit, once, and with a branch name"
       /Give only one of --follow and --follow-main/u,
     ],
     [[...commit, "--follow=-x"], /--follow must be a branch name/u],
+    [[...commit, "--follow", "bad..name"], /--follow must be a branch name/u],
+    [[...commit, "--follow", "@{-1}"], /--follow must be a branch name/u],
+    // A valid name passes the branch check, so the next check reports.
+    [[...commit, "--follow", "release/4+rc", "--interval", "0"], /--interval/u],
     [[...commit, "--repo", "fallow-rs/docs", "--follow", "next"], /does not work with --repo/u],
   ]) {
     const result = spawnSync(process.execPath, [SCRIPT, ...args], { encoding: "utf8" });
@@ -1748,4 +1753,36 @@ test("a changelog fragment, and no other path, asks for a check of the public do
   assert.equal(isChangelogFragment("CHANGELOG.md"), false);
   assert.equal(isChangelogFragment("docs/changelog.d/x.md"), false);
   assert.equal(isChangelogFragment("changelog.d/notes.txt"), false);
+});
+
+test("the companion sync step applies only to a change on main", () => {
+  assert.equal(
+    skillsSyncStepOn("main", "Merge the sync pull request."),
+    "Merge the sync pull request.",
+  );
+  const other = skillsSyncStepOn("v4", "Merge the sync pull request.");
+  assert.match(other, /runs only for main/u);
+  assert.match(other, /Do no sync for v4/u);
+  assert.doesNotMatch(other, /Merge the sync pull request/u);
+});
+
+test("a failed read of the base branch name does not name main", () => {
+  const result = compareWithMain(
+    { status: "fail", checks: [check("CI", "fail")] },
+    {
+      readMainCommits: () => ({ ok: false, error: "gh did not name the base branch" }),
+      readMainChecks: () => assert.fail("no check read without a base branch"),
+    },
+  );
+  const warnings = [];
+  const code = reportChecks(
+    result,
+    { label: "Pull request 7", minChecks: null },
+    () => {},
+    (line) => warnings.push(line),
+  );
+
+  assert.equal(code, 1);
+  assert.match(warnings.at(-1), /Read of the base branch checks failed/u);
+  assert.doesNotMatch(warnings.at(-1), /main/u);
 });

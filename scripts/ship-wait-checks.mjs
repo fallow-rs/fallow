@@ -72,8 +72,15 @@ const FOLLOW_REMOTE = "origin";
 // the script does not know the base branch.
 const DEFAULT_BRANCH = "main";
 const followRef = (branch) => `${FOLLOW_REMOTE}/${branch}`;
-// A branch name for --follow. A leading dash would read as a git option.
-const BRANCH_NAME_PATTERN = /^[\w.][\w./-]*$/u;
+/**
+ * True when `name` is a literal branch name for --follow. A leading dash
+ * would read as a git option, and `@{...}` is a reference to another branch.
+ * Git checks the other rules of a branch name.
+ */
+const isBranchName = (name) =>
+  !name.startsWith("-") &&
+  !name.includes("@{") &&
+  spawnSync("git", ["check-ref-format", "--branch", name], { stdio: "ignore" }).status === 0;
 // The maximum count of moves to a newer commit. Each move waits for a full
 // CI run, so the --timeout budget usually stops the wait first.
 const MAX_FOLLOW_HOPS = 10;
@@ -543,7 +550,10 @@ const REF_LOCK_ERROR = "cannot lock ref";
 export const gitHeadReader =
   (git, branch = DEFAULT_BRANCH) =>
   () => {
-    const fetch = () => git(["fetch", "--quiet", FOLLOW_REMOTE, branch]);
+    // A bare name can also match a tag, and the fetch then leaves the
+    // remote-tracking branch as it was. The refspec names the branch.
+    const refspec = `+refs/heads/${branch}:refs/remotes/${followRef(branch)}`;
+    const fetch = () => git(["fetch", "--quiet", FOLLOW_REMOTE, refspec]);
     let fetched = fetch();
     if (fetched.status !== 0 && fetched.stderr?.includes(REF_LOCK_ERROR)) {
       fetched = fetch();
@@ -1178,7 +1188,7 @@ const followOption = ({ follow, "follow-main": mainOnly, commit, repo }) => {
   if (branch === undefined) {
     return null;
   }
-  if (!BRANCH_NAME_PATTERN.test(branch)) {
+  if (!isBranchName(branch)) {
     throw new Error(`--follow must be a branch name, not "${branch}".`);
   }
   if (commit === undefined) {
@@ -1452,7 +1462,10 @@ export const compareWithMain = (result, { readMainCommits, readMainChecks }) => 
     return result;
   }
   const commits = readMainCommits();
-  const named = commits.branch === undefined ? result : { ...result, base: commits.branch };
+  const named =
+    commits.branch === undefined
+      ? { ...result, baseKnown: commits.ok }
+      : { ...result, base: commits.branch };
   if (!commits.ok) {
     return { ...named, mainError: commits.error };
   }
@@ -1472,6 +1485,15 @@ export const compareWithMain = (result, { readMainCommits, readMainChecks }) => 
     .every(({ main }) => main !== undefined);
   return { ...named, checks, status: shared ? "shared-with-main" : "fail" };
 };
+
+/**
+ * The warning for a failed read of the base branch checks. `baseKnown` is
+ * false when the read of the base branch name failed, so no name exists.
+ */
+const baseReadWarning = ({ base, baseKnown }, error) =>
+  baseKnown
+    ? `Read of the ${base} checks failed, so no check counts as shared with ${base}: ${error}`
+    : `Read of the base branch checks failed, so no check counts as shared with the base branch: ${error}`;
 
 /** The headline for runs that wait for maintainer approval. */
 const approvalHeadline = (label, checks, summary) => {
@@ -1513,6 +1535,7 @@ export const reportChecks = (
     errorMs = 0,
     mainError = null,
     base = DEFAULT_BRANCH,
+    baseKnown = true,
   },
   { label, minChecks, settleMs = SETTLE_MS, commit = null, follow = null },
   log = console.log,
@@ -1553,9 +1576,7 @@ export const reportChecks = (
     log(`  ${check.bucket.toUpperCase()}${also}: ${check.name} ${check.link ?? ""}`.trimEnd());
   }
   if (mainError !== null) {
-    warn(
-      `Read of the ${base} checks failed, so no check counts as shared with ${base}: ${mainError}`,
-    );
+    warn(baseReadWarning({ base, baseKnown }, mainError));
   }
   if (follow === null && commit !== null && checks.some(({ bucket }) => bucket === "cancel")) {
     log(CANCELLED_COMMIT_HINT);
@@ -1609,7 +1630,12 @@ const ghChangedPathsReader = (repo, resource, items) => () => {
  * Print the companion sync step when the change touches the released skills.
  * A failed read only warns, so it never changes the exit code of the wait.
  */
-const reportSkillsSync = (read, { label, step }, log = console.log, warn = console.error) => {
+const reportSkillsSync = (
+  read,
+  { label, step, onDefaultBranch = true },
+  log = console.log,
+  warn = console.error,
+) => {
   if (!read.ok) {
     warn(`${label}: read of the changed files failed: ${read.error}`);
     warn(`When the change touches ${SKILLS_PATH_PREFIX}: ${step}`);
@@ -1618,18 +1644,37 @@ const reportSkillsSync = (read, { label, step }, log = console.log, warn = conso
   }
   if (read.paths.some((path) => path.startsWith(SKILLS_PATH_PREFIX))) {
     log(`${label}: the change touches ${SKILLS_PATH_PREFIX}. ${step}`);
-    log(SKILLS_CONTRACT_NOTE);
+    if (onDefaultBranch) {
+      log(SKILLS_CONTRACT_NOTE);
+    }
   }
   if (read.paths.some(isChangelogFragment)) {
     log(`${label}: the change adds a changelog fragment. ${PUBLIC_DOCS_STEP}`);
   }
 };
 
-const reportPrSkillsSync = ({ pr, repo, label }) =>
+/**
+ * The companion sync step for a change on `branch`. The sync workflow and
+ * the hand run accept only a commit of the default branch, so a change on
+ * another branch waits for its merge into the default branch.
+ */
+export const skillsSyncStepOn = (branch, step) =>
+  branch === DEFAULT_BRANCH
+    ? step
+    : `The Skills companion sync runs only for ${DEFAULT_BRANCH}. Do no sync for ${branch}. The sync follows when ${branch} merges into ${DEFAULT_BRANCH}.`;
+
+const reportPrSkillsSync = ({ pr, repo, label }) => {
+  const base = ghBaseBranchReader({ pr, repo })();
+  const branch = base.ok ? base.branch : DEFAULT_BRANCH;
   reportSkillsSync(ghChangedPathsReader(repo, `pulls/${pr}/files`, ".[]")(), {
     label,
-    step: `After the merge, the Skills companion sync workflow opens a ${SKILLS_SYNC_BRANCH} pull request in ${SKILLS_COMPANION_REPO}. Merge that pull request. Only when none opens, run ${SKILLS_SYNC_COMMAND} <merge commit> ${SKILLS_PUBLISH_STEP}`,
+    step: skillsSyncStepOn(
+      branch,
+      `After the merge, the Skills companion sync workflow opens a ${SKILLS_SYNC_BRANCH} pull request in ${SKILLS_COMPANION_REPO}. Merge that pull request. Only when none opens, run ${SKILLS_SYNC_COMMAND} <merge commit> ${SKILLS_PUBLISH_STEP}`,
+    ),
+    onDefaultBranch: branch === DEFAULT_BRANCH,
   });
+};
 
 const SYNC_PIN = /fallow-rs\/fallow@([0-9a-f]{7,40})/u;
 // A hand run of scripts/sync-skills-companion.mjs prints this branch prefix.
@@ -1743,11 +1788,18 @@ const reportReviewRequired = ({ pr, repo }) => {
 
 // The merged commit needs the step on any result: the missing sync is itself
 // a reason for a failed contract job on main.
-const reportCommitSkillsSync = ({ commit, repo }) => {
+const reportCommitSkillsSync = ({ commit, repo, follow }) => {
   const read = ghChangedPathsReader(repo, `commits/${commit}`, ".files[]")();
+  const branch = follow ?? DEFAULT_BRANCH;
+  const onDefaultBranch = branch === DEFAULT_BRANCH;
   const touchesSkills = !read.ok || read.paths.some((path) => path.startsWith(SKILLS_PATH_PREFIX));
-  const step = touchesSkills ? commitSkillsSyncStep(readSkillsSyncPulls(), commit) : "";
-  reportSkillsSync(read, { label: commitLabel(commit), step });
+  const step =
+    touchesSkills && onDefaultBranch ? commitSkillsSyncStep(readSkillsSyncPulls(), commit) : "";
+  reportSkillsSync(read, {
+    label: commitLabel(commit),
+    step: skillsSyncStepOn(branch, step),
+    onDefaultBranch,
+  });
 };
 
 const main = async () => {
