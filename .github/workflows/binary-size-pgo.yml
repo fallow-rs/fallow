@@ -1,0 +1,71 @@
+name: CLI size with PGO
+
+on:
+  workflow_dispatch:
+    inputs:
+      profile:
+        description: Linux x86_64 musl PGO profile artifact ID from a trusted release
+        type: string
+        required: true
+
+permissions: {}
+
+jobs:
+  calibrate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    permissions:
+      contents: read
+      actions: read
+    env:
+      CARGO_BUILD_JOBS: '8'
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/setup-rust
+        with:
+          targets: x86_64-unknown-linux-musl
+          cache-key: binary-size-pgo
+          save-if: 'false'
+
+      - name: Install musl
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y musl-tools
+
+      - name: Download the release profile for calibration
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACT: ${{ inputs.profile }}
+        run: |
+          [[ "$ARTIFACT" =~ ^[0-9]+$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT/zip" > profile.zip
+          unzip -p profile.zip fallow.profdata > "$RUNNER_TEMP/fallow.profdata"
+          sha256sum "$RUNNER_TEMP/fallow.profdata"
+
+      - name: Measure the release profile with PGO
+        env:
+          CARGO_HOME: /tmp/ledger-cargo
+        run: |
+          target=x86_64-unknown-linux-musl
+          digest=$(sha256sum "$RUNNER_TEMP/fallow.profdata" | cut -c1-16)
+          mv "$RUNNER_TEMP/fallow.profdata" "$RUNNER_TEMP/$digest.profdata"
+          for variant in default minimal; do
+            args=()
+            if [[ "$variant" == minimal ]]; then args+=(--no-default-features); fi
+            cargo build --locked --release --target "$target" -p fallow-cli --bin fallow "${args[@]}" \
+              --config "target.$target.rustflags=['-Cprofile-use=$RUNNER_TEMP/$digest.profdata']"
+            bytes=$(stat -c %s "target/$target/release/fallow")
+            echo "$variant $bytes" | tee -a pgo.txt
+          done
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: binary-size-pgo
+          path: pgo.txt
+          if-no-files-found: error

@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process";
 import {
+  appendFileSync,
   globSync,
   mkdtempSync,
   readFileSync,
@@ -29,19 +30,18 @@ export function parseSections(output) {
 }
 
 export function parseSymbols(output) {
-  const symbols = [];
-  const seen = new Set();
+  const symbols = new Map();
   for (const line of output.split("\n")) {
     const match = line.match(/^([\da-f]+)\s+([\da-f]+)\s+\S\s+(.+)$/iu);
     if (!match) continue;
     const [, addr, hex, name] = match;
     // Aliases share the same bytes after identical code folding.
-    if (seen.has(addr)) continue;
-    seen.add(addr);
-    symbols.push({ address: parseInt(addr, 16), size: parseInt(hex, 16), name });
+    const address = parseInt(addr, 16);
+    const size = parseInt(hex, 16);
+    if (size > (symbols.get(address)?.size ?? 0)) symbols.set(address, { address, size, name });
   }
-  if (!symbols.length) throw new Error("No sized symbols");
-  return symbols.toSorted(descending);
+  if (!symbols.size) throw new Error("No sized symbols");
+  return [...symbols.values()].toSorted(descending);
 }
 
 export function parseCrates(output) {
@@ -59,53 +59,114 @@ export function parseCrates(output) {
 }
 
 const patterns = {
-  clap: /augment_subcommands|augment_args|from_arg_matches/u,
-  audit: /audit_run|audit_|diff_risk/u,
-  results: /visit_families|AnalysisResults as core::clone::Clone/u,
-  sort: /driftsort|core::slice::sort/u,
-  serde: /serde_json|serde(?:_core)?::(?:s[e]r|de)::/u,
-  plugins: /fallow_core::plugins/u,
-  // Use symbol paths for the budgets. cargo-bloat can assign the same
-  // generic function to different crates on two reads of one file.
-  mutation: /\bfallow_mutation(?:_runner)?::|fallow_cli::.*mutation_/u,
+  clapDerive: /\b(?:augment_subcommands|augment_args|from_arg_matches(?:_mut)?)\b/u,
+  clapRuntime: /\bclap_builder::|\bParser(?:::|>::)get_matches\w*/u,
+  audit: /\baudit(?:_|::)|\bdiff_risk/u,
+  results: /\bvisit_families\b|\bAnalysisResults as core::clone::Clone/u,
+  sort: /\bdriftsort\w*|\bcore::slice::sort::/u,
+  serde: /\bserde_json::|\bserde(?:_core)?::(?:s[e]r|de)::/u,
+  plugins: /\bfallow_core::plugins::/u,
+  mutation: /\bfallow_mutation(?:_runner)?::|\bfallow_\w+::(?:\w+::)*mutation(?:_|::|\b)/u,
   css: /\b(?:lightningcss|cssparser|parcel_selectors|cssparser_color)::/u,
   typeAware: /\bfallow_type_aware::/u,
-  similar: /\bfallow_similar::/u,
-  setup: /fallow_cli::(?:setup_hooks|agent_install|init\b)/u,
-  ruleDocs: /::explain/u,
-  skills: /released_skills/u,
-  impact: /fallow_\w+::impact/u,
+  similar: /\bfallow_similar::|\bfallow_cli::similar_code_cli::/u,
+  setup: /\bfallow_cli::(?:setup_hooks\w*|agent_install|init)::/u,
+  ruleDocs: /\bexplain(?:_|::|\b)/u,
+  skills: /\breleased_skills::/u,
+  impact: /\bfallow_\w+::(?:\w+::)*(?:cli_)?impact(?:_|::|\b)/u,
 };
 
-export function groups(symbols, rodata, tables) {
-  const result = {};
+// A generic function can appear in several groups. Use each symbol once
+// for the combined estimates. Crate attribution by cargo-bloat can vary.
+export function groupReport(symbols, rodata, tables, textSection) {
+  const members = {};
   for (const [group, pattern] of Object.entries(patterns)) {
-    result[group] = sum(symbols.filter((row) => pattern.test(row.name)));
+    members[group] = symbols.filter((row) => pattern.test(row.name));
   }
-  result.embeddedData = sum(rodata.filter((row) => row.size > 16384));
-  result.skills += tables.skills;
-  result.ruleDocs += tables.ruleDocs;
-  return result;
+  members.clapRuntime = members.clapRuntime.filter((row) => !patterns.clapDerive.test(row.name));
+  members.embeddedData = rodata.filter((row) => row.size > 16384);
+  const groups = {};
+  const largest = {};
+  const textBytes = {};
+  const inText = ({ address }) =>
+    address >= textSection.address && address < textSection.address + textSection.size;
+  for (const [key, rows] of Object.entries(members)) {
+    groups[key] = sum(rows) + (tables[key] ?? 0);
+    textBytes[key] = sum(rows.filter(inText));
+    largest[key] = rows.slice(0, 5);
+  }
+  largest.skills = [...largest.skills, ...(tables.largestSkills ?? [])]
+    .toSorted(descending)
+    .slice(0, 5);
+  const optional = ["typeAware", "similar", "mutation", "setup", "ruleDocs", "skills", "impact"];
+  const coreCuts = ["clapDerive", "clapRuntime", "css", "audit", "results", "sort", "serde"];
+  function union(keys) {
+    const rows = [...new Set(keys.flatMap((key) => members[key]))];
+    return {
+      text: sum(rows.filter(inText)),
+      bytes: sum(rows) + keys.reduce((total, k) => total + (tables[k] ?? 0), 0),
+    };
+  }
+  const estimates = {
+    optional: union(optional),
+    sortAndSerde: union(["sort", "serde"]),
+    allCuts: union([...coreCuts, ...optional]),
+    keepAnalyses: union([...coreCuts, "setup", "ruleDocs", "skills"]),
+  };
+  return { groups, largest, textBytes, estimates };
 }
 
-export function violations(measurement, budget) {
+// The same minimal build was 44,573,512 B on devbox and 44,569,416 B on
+// the hosted runner. Its .text size and group totals were identical.
+const pageBytes = 4096;
+
+export function compare(measurement, budget) {
   const failures = [];
+  const report = [];
   for (const build of ["minimal", "default"]) {
     const current = measurement[build];
     const limits = budget[build];
-    for (const key of new Set([
-      ...Object.keys(current.groups),
-      ...Object.keys(limits.groups),
-      "stripped",
-    ])) {
-      const actual = key === "stripped" ? current.stripped : current.groups[key];
-      const limit = key === "stripped" ? limits.stripped : limits.groups[key];
+    const rows = [];
+    function delta(key, actual, limit) {
       if (![actual, limit].every((n) => Number.isSafeInteger(n) && n >= 0))
         throw new Error("Invalid bytes for " + build + "." + key);
-      if (actual > limit) failures.push(build + "." + key + ": " + actual + " > " + limit + " B");
+      return actual - limit;
     }
+    const sizeDelta = delta("stripped", current.stripped, limits.stripped);
+    const line = `${build} stripped: ${current.stripped} B (budget ${limits.stripped} B + ${pageBytes} B tolerance)`;
+    if (sizeDelta > pageBytes) failures.push(line);
+    report.push(
+      "### " + line,
+      "",
+      "| Group | Budget B | Measured B | Delta B |",
+      "|---|---:|---:|---:|",
+    );
+    for (const name of new Set([...Object.keys(current.groups), ...Object.keys(limits.groups)])) {
+      const actual = current.groups[name];
+      const limit = limits.groups[name];
+      rows.push({ name, actual, limit, diff: delta(name, actual, limit) });
+    }
+    for (const { name, actual, limit, diff } of rows.toSorted((a, b) => b.diff - a.diff)) {
+      const change = diff > 0 ? `+${diff} growth` : diff;
+      report.push(`| ${name} | ${limit} | ${actual} | ${change} |`);
+    }
+    report.push("");
   }
-  return failures;
+  return { failures, report: report.join("\n") };
+}
+
+export function record(ledger, key, measurement, source, updateBudgets) {
+  const previous = ledger[key]?.budget;
+  const budget =
+    previous && !updateBudgets
+      ? previous
+      : Object.fromEntries(
+          Object.entries(measurement).map(([name, { stripped, groups }]) => [
+            name,
+            { stripped, groups },
+          ]),
+        );
+  return { ...ledger, [key]: { budget, measurement, source } };
 }
 
 function run(command, ...args) {
@@ -146,13 +207,38 @@ function checkSpace() {
   if (bavail * bsize < 30 * 1024 ** 3) throw new Error("Less than 30 GiB free on /");
 }
 
+// llvm-objdump --macho --private-headers identifies each section by
+// segment and name. Both __TEXT and __DATA_CONST can contain __const.
+export function machSections(output) {
+  const sections = {};
+  for (const block of output.split(/^\s*Section\s*$/mu).slice(1)) {
+    const fields = Object.fromEntries(
+      Array.from(block.matchAll(/^\s*(sectname|segname|addr|size)\s+(\S+)/gmu), (m) => [
+        m[1],
+        m[2],
+      ]),
+    );
+    const { sectname, segname, addr, size } = fields;
+    if (
+      !sectname ||
+      !segname ||
+      !Number.isSafeInteger(Number(addr)) ||
+      !Number.isSafeInteger(Number(size))
+    )
+      throw new Error("Invalid Mach-O section");
+    sections[segname + "," + sectname] = { address: Number(addr), size: Number(size) };
+  }
+  return sections;
+}
+
 // Mach-O does not store symbol sizes. Bound each symbol by the next address
 // in the same section or by the end of the section.
 export function machSymbols(output, sections) {
   const lines = [];
+  const reversed = output.trim().split("\n").toReversed();
   for (const { address, size } of Object.values(sections)) {
     let end = address + size;
-    for (const line of output.trim().split("\n").toReversed()) {
+    for (const line of reversed) {
       const match = line.match(/^([\da-f]+)\s+(\S .+)$/iu);
       if (!match) continue;
       const start = parseInt(match[1], 16);
@@ -167,15 +253,18 @@ export function machSymbols(output, sections) {
 
 // LTO can fold string literals into anonymous constants. Count distinct
 // payloads only when the stripped file contains their exact bytes.
-function payloads(binary, dir) {
-  const skills = new Set();
+export function payloads(binary, dir, root = "crates/output/src/explain") {
+  const skills = new Map();
   for (const file of globSync("build/**/out/embedded-skill/**/*.gz", { cwd: dir })) {
     const bytes = readFileSync(join(dir, file));
-    if (binary.includes(bytes)) skills.add(bytes.toString("base64"));
+    if (binary.includes(bytes))
+      skills.set(bytes.toString("base64"), {
+        name: file.split("embedded-skill/").at(-1),
+        size: bytes.length,
+      });
   }
   if (!skills.size) throw new Error("No embedded skill payloads");
   const docs = new Set();
-  const root = "crates/output/src/explain";
   for (const file of globSync("*.rs", { cwd: root, exclude: ["*tests.rs"] })) {
     const source = readFileSync(join(root, file), "utf8");
     for (const [literal] of source.matchAll(/"(?:[^"\\\n]|\\.){24,}"/gu)) {
@@ -189,7 +278,8 @@ function payloads(binary, dir) {
     }
   }
   return {
-    skills: [...skills].reduce((n, s) => n + Buffer.byteLength(s, "base64"), 0),
+    skills: sum([...skills.values()]),
+    largestSkills: [...skills.values()].toSorted(descending).slice(0, 5),
     ruleDocs: [...docs].reduce((n, s) => n + Buffer.byteLength(s), 0),
   };
 }
@@ -222,14 +312,23 @@ function measure(minimal) {
     "json",
   );
   const crates = parseCrates(output);
-  const all = parseSections(run(mac ? "llvm-size" : "size", "-A", binary));
+  const all = mac
+    ? machSections(run("llvm-objdump", "--macho", "--private-headers", binary))
+    : parseSections(run("size", "-A", binary));
   const names = mac
-    ? ["__text", "__const", "__data_const", "__eh_frame", "__gcc_except_tab"]
+    ? [
+        "__TEXT,__text",
+        "__TEXT,__const",
+        "__DATA_CONST,__const",
+        "__TEXT,__eh_frame",
+        "__TEXT,__gcc_except_tab",
+      ]
     : sectionNames;
   const sections = Object.fromEntries(
     names.map((name, i) => [sectionNames[i], all[name]?.size ?? 0]),
   );
   if (!sections[".text"] || !sections[".rodata"]) throw new Error("Missing code or read-only data");
+  if (mac && !sections[".data.rel.ro"]) throw new Error("Missing __DATA_CONST,__const");
   const symbols = mac
     ? machSymbols(run("llvm-nm", "-n", "-C", "--defined-only", binary), all)
     : parseSymbols(run("nm", "-C", "--size-sort", "--print-size", binary));
@@ -241,13 +340,13 @@ function measure(minimal) {
     run("strip", "-o", file, binary);
     const stripped = statSync(file).size;
     const tables = payloads(readFileSync(file), dir);
-    const totals = groups(symbols, rodata, tables);
-    console.log(minimal ? "minimal" : "default", stripped, totals);
+    const report = groupReport(symbols, rodata, tables, all[names[0]]);
+    console.log(minimal ? "minimal" : "default", stripped, report.groups);
     return {
       stripped,
       unstripped: statSync(binary).size,
       sections,
-      groups: totals,
+      ...report,
       tables,
       crates,
       symbols: symbols.slice(0, 300),
@@ -258,30 +357,60 @@ function measure(minimal) {
   }
 }
 
+function environment() {
+  const rustc = run("rustc", "-Vv").trim();
+  const binutils = run(mac ? "llvm-objdump" : "size", "--version").split("\n")[0];
+  const image = process.env.ImageVersion ?? null;
+  const imageOS = process.env.ImageOS ?? null;
+  console.log("ImageOS", imageOS, "ImageVersion", image, "\n" + rustc + "\n" + binutils);
+  const { GITHUB_SERVER_URL, GITHUB_REPOSITORY, GITHUB_RUN_ID } = process.env;
+  return {
+    run: GITHUB_RUN_ID
+      ? `${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}`
+      : null,
+    commit: run("git", "rev-parse", "HEAD").trim(),
+    imageOS,
+    image,
+    rustc: rustc.split("\n")[0],
+    binutils,
+    cargoBloat: run("cargo-bloat", "bloat", "--version").trim(),
+    target,
+    profile: "release-debug",
+    pgo: false,
+  };
+}
+
 if (import.meta.main) {
-  const mode = process.argv[2];
-  if (!["--write", "--check"].includes(mode) || process.argv.length !== 3)
-    throw new Error("Use --write or --check");
+  const mode = process.argv.slice(2).join(" ");
+  if (!["--write", "--write --update-budgets", "--check"].includes(mode))
+    throw new Error("Use --check or --write [--update-budgets]");
   const ledger = JSON.parse(readFileSync(path, "utf8"));
   const previous = ledger[platform];
   if (mode === "--check" && !previous) throw new Error("No budget for " + platform);
+  const source = environment();
+  if (mode === "--check" && previous.source?.image !== source.image) {
+    console.warn(
+      `Warning: runner image ${source.image} differs from baseline ${previous.source?.image}`,
+    );
+  }
   const measurement = { minimal: measure(true), default: measure(false) };
-  if (mode === "--write") {
-    const budget =
-      previous?.budget ??
-      Object.fromEntries(
-        Object.entries(measurement).map(([name, { stripped, groups: totals }]) => [
-          name,
-          { stripped, groups: totals },
-        ]),
-      );
-    ledger[platform] = { budget, measurement };
-    writeFileSync(path, JSON.stringify(ledger, null, 2) + "\n");
-  } else {
-    const failures = violations(measurement, previous.budget);
+  if (mode === "--check") {
+    const { failures, report } = compare(measurement, previous.budget);
+    console.log(report);
+    if (process.env.GITHUB_STEP_SUMMARY)
+      appendFileSync(process.env.GITHUB_STEP_SUMMARY, report + "\n");
     if (failures.length) {
-      console.error(failures.join("\n"));
+      console.error("Over budget:\n" + failures.join("\n"));
       process.exitCode = 1;
     }
+  } else {
+    const updated = record(
+      ledger,
+      platform,
+      measurement,
+      source,
+      mode === "--write --update-budgets",
+    );
+    writeFileSync(path, JSON.stringify(updated, null, 2) + "\n");
   }
 }

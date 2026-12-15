@@ -19,11 +19,14 @@ on:
         description: Run only the size job and upload both measurements
         type: boolean
         default: false
-      profile:
-        description: Optional musl release profile artifact ID for ledger calibration
-        type: string
+      check_size:
+        description: Check only the committed CLI size budgets
+        type: boolean
+        default: false
   schedule:
     - cron: '0 5 * * 1'
+    # On the other six days only the size job runs.
+    - cron: '0 5 * * 0,2-6'
 
 permissions: {}
 
@@ -39,17 +42,24 @@ env:
 
 jobs:
   binary-size:
-    name: CLI size (Linux x86_64 musl)
+    name: CLI size (Linux x86_64 musl) ${{ matrix.branch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        branch: ${{ fromJSON(github.event_name == 'schedule' && '["main","v4"]' || '[""]') }}
+    defaults:
+      run:
+        shell: bash
     runs-on: ubuntu-24.04
     timeout-minutes: 180
     permissions:
       contents: read
-      actions: read
     env:
       CARGO_BUILD_JOBS: '8'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ matrix.branch || github.sha }}
           persist-credentials: false
 
       - uses: ./.github/actions/setup-rust
@@ -85,7 +95,7 @@ jobs:
         run: |
           echo "$ImageOS $ImageVersion" > runner.txt
           rustc -Vv >> runner.txt
-          node scripts/binary-size-ledger.mjs --write
+          node scripts/binary-size-ledger.mjs --write --update-budgets
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: inputs.ledger
@@ -96,51 +106,14 @@ jobs:
             runner.txt
           if-no-files-found: error
 
-      - name: Download the release profile for calibration
-        if: inputs.ledger && inputs.profile
-        env:
-          GH_TOKEN: ${{ github.token }}
-          ARTIFACT: ${{ inputs.profile }}
-        run: |
-          [[ "$ARTIFACT" =~ ^[0-9]+$ ]]
-          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT/zip" > profile.zip
-          unzip -p profile.zip fallow.profdata > "$RUNNER_TEMP/fallow.profdata"
-          sha256sum "$RUNNER_TEMP/fallow.profdata"
-
-      - name: Measure the release profile with PGO
-        if: inputs.ledger && inputs.profile
-        env:
-          CARGO_HOME: /tmp/ledger-cargo
-        run: |
-          target=x86_64-unknown-linux-musl
-          digest=$(sha256sum "$RUNNER_TEMP/fallow.profdata" | cut -c1-16)
-          mv "$RUNNER_TEMP/fallow.profdata" "$RUNNER_TEMP/$digest.profdata"
-          for variant in default minimal; do
-            args=()
-            if [[ "$variant" == minimal ]]; then args+=(--no-default-features); fi
-            cargo build --locked --release --target "$target" -p fallow-cli --bin fallow "${args[@]}" \
-              --config "target.$target.rustflags=['-Cprofile-use=$RUNNER_TEMP/$digest.profdata']"
-            echo "$variant $(stat -c %s "target/$target/release/fallow")" | tee -a pgo.txt
-          done
-
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        if: inputs.ledger && inputs.profile
-        with:
-          name: binary-size-pgo
-          path: pgo.txt
-          if-no-files-found: error
-
-      - name: Restore the committed budgets
-        if: inputs.ledger
-        run: git restore -- benchmarks/ledger/binary-size.json
-
       - name: Check minimal and default CLI budgets
+        if: ${{ !inputs.ledger }}
         env:
           CARGO_HOME: /tmp/ledger-cargo
         run: node scripts/binary-size-ledger.mjs --check
 
   windows-verify:
-    if: ${{ !inputs.ledger }}
+    if: ${{ !inputs.ledger && !inputs.check_size && github.event.schedule != '0 5 * * 0,2-6' }}
     name: Windows correctness and lifecycle
     runs-on: windows-latest
     # The job takes about 75 minutes on a hosted Windows runner.
@@ -249,7 +222,7 @@ jobs:
   # TypeScript platform package in their contract paths, and the tracked
   # evidence comes from macOS arm64, so the job runs there.
   type-aware-corpus:
-    if: ${{ !inputs.ledger }}
+    if: ${{ !inputs.ledger && !inputs.check_size && github.event.schedule != '0 5 * * 0,2-6' }}
     name: Type-aware corpus evidence
     runs-on: macos-15
     timeout-minutes: 90
@@ -298,7 +271,7 @@ jobs:
   # bug cannot ship. Example: a hard-coded open flag that is O_NOFOLLOW only on
   # x86-64 Linux (#3539).
   arm64-verify:
-    if: ${{ !inputs.ledger }}
+    if: ${{ !inputs.ledger && !inputs.check_size && github.event.schedule != '0 5 * * 0,2-6' }}
     name: arm64 correctness (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 75
@@ -345,7 +318,7 @@ jobs:
         run: git diff --exit-code
 
   vscode-package-targets:
-    if: ${{ !inputs.ledger }}
+    if: ${{ !inputs.ledger && !inputs.check_size && github.event.schedule != '0 5 * * 0,2-6' }}
     name: Package VS Code target artifacts
     runs-on: ubuntu-26.04
     timeout-minutes: 20
@@ -376,7 +349,7 @@ jobs:
           path: ${{ runner.temp }}/fallow-vscode-targets
 
   vscode-target-host:
-    if: ${{ !inputs.ledger }}
+    if: ${{ !inputs.ledger && !inputs.check_size && github.event.schedule != '0 5 * * 0,2-6' }}
     name: VS Code target host (${{ matrix.target }})
     needs: vscode-package-targets
     runs-on: ${{ matrix.os }}
@@ -481,7 +454,7 @@ jobs:
         run: pnpm --dir editors/vscode run test:integration:real
 
   zed-verify:
-    if: ${{ !inputs.ledger }}
+    if: ${{ !inputs.ledger && !inputs.check_size && github.event.schedule != '0 5 * * 0,2-6' }}
     name: Zed verification (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
@@ -512,7 +485,7 @@ jobs:
   # dispatch before a version bump, and release.yml (which calls this
   # workflow) fails before any publication job starts.
   similar-code-audit:
-    if: ${{ !inputs.ledger }}
+    if: ${{ !inputs.ledger && !inputs.check_size && github.event.schedule != '0 5 * * 0,2-6' }}
     name: Similar-code sidecar dependency audit
     runs-on: ubuntu-26.04
     timeout-minutes: 20
@@ -550,6 +523,8 @@ jobs:
   heavy-runner:
     name: Select drift runner
     if: >-
+      github.event.schedule != '0 5 * * 0,2-6' &&
+      github.event.inputs.ledger != 'true' && github.event.inputs.check_size != 'true' &&
       vars.BLACKSMITH_HEAVY_ALLOCATION != '' &&
       github.repository == 'fallow-rs/fallow' && github.run_attempt == 1 &&
       github.actor != 'dependabot[bot]' &&
@@ -590,7 +565,7 @@ jobs:
   drift-full:
     name: Drift harness (full run)
     needs: heavy-runner
-    if: always() && !cancelled() && (github.event_name != 'workflow_dispatch' || !inputs.ledger)
+    if: always() && !cancelled() && (github.event_name != 'workflow_dispatch' || (!inputs.ledger && !inputs.check_size)) && (github.event_name != 'schedule' || github.event.schedule != '0 5 * * 0,2-6')
     runs-on: ${{ github.run_attempt == 1 && needs['heavy-runner'].result == 'success' && needs['heavy-runner'].outputs.runner == 'blacksmith-4vcpu-ubuntu-2404' && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-26.04' }}
     timeout-minutes: 90
     permissions:
@@ -619,7 +594,7 @@ jobs:
         run: cargo test -p fallow-cli --test drift -- --include-ignored
 
   check-codegen:
-    if: ${{ !inputs.ledger }}
+    if: ${{ !inputs.ledger && !inputs.check_size && github.event.schedule != '0 5 * * 0,2-6' }}
     name: Check codegen drift
     runs-on: ubuntu-26.04
     permissions:

@@ -3,22 +3,25 @@
     "minimal": {
       "stripped": 25000000,
       "groups": {
-        "clap": 300000,
         "css": 1000000,
-        "audit": 300000
+        "audit": 300000,
+        "clapDerive": 300000
       }
+    },
+    "basis": {
+      "status": "maintainer decision",
+      "gate": "Stripped minimal release-debug below 25,000,000 B.",
+      "shipped": "Minimal PGO release below 25,000,000 B. At the measured offset of 2,015,144 B the gate must be below 22,984,856 B (about 22,985,000 B)."
     }
   },
   "notes": [
-    "Use the hosted Linux runner as the reference. Budgets have zero tolerance. The minimal gap to 25,000,000 B is 19,569,416 B.",
+    "The hosted Linux runner sets the reference. Only stripped file sizes enforce budgets. Allow up to 4,096 B of growth. Report changes in groups separately.",
     "Two devbox links at 8ea251b0a99 each measured 44,573,512 B. The mimalloc time and ELF build ID differed. The hosted file was 4,096 B smaller. All group totals and .text matched. Host layout differences can affect the stripped size.",
     "macOS arm64 has no measurement yet. Use a native runner to set its first budgets.",
     "The gate strips release-debug without PGO. The release uses fat LTO, one codegen unit, opt-level 3 with package overrides, panic abort, symbol stripping and PGO by default.",
-    "The v3.58.0 Linux x86_64 musl CLI measured 65,970,856 B. The hosted default CLI is 8,002,400 B smaller. This comparison includes source and build differences.",
-    "The union of the planned symbol groups and payloads on devbox covers 12,295,404 B. Deleting all of them would leave 32,278,108 B. This is an inferred limit. The effect of opt-level s is unmeasured.",
     "Rust symbols account for 3,110,636 B of the 3,124,368 B .eh_frame on devbox. The musl target enables unwind tables by default.",
     "Groups overlap. Rule and skill totals include the payload estimates in tables. Crate estimates use cargo-bloat. Group budgets use symbol names to avoid variable attribution of generic functions.",
-    "The calibration measures the release profile with the v3.58.0 PGO data against the unprofiled release-debug gate. Each offset applies to this commit and profile only. New training data or code can change it."
+    "The PGO calibration and devbox attribution apply to the earlier source named in calibration.gateSource. They do not predict the offset after a source or training change."
   ],
   "macos-arm64": null,
   "linux-x86_64-musl": {
@@ -3971,17 +3974,6 @@
       }
     }
   },
-  "source": {
-    "run": "https://github.com/fallow-rs/fallow/actions/runs/49578997301",
-    "commit": "6de716cb13b7da658e726742924ec19af9067b74",
-    "runner": "ubuntu-24.04",
-    "image": "20261129.29.1",
-    "rustc": "1.100.0 (0ef1bc386 2026-11-09)",
-    "cargoBloat": "0.12.1",
-    "target": "x86_64-unknown-linux-musl",
-    "profile": "release-debug",
-    "pgo": false
-  },
   "calibration": {
     "profile": "release",
     "pgoArtifactId": 16681692988,
@@ -4000,6 +3992,17 @@
     "minimal": {
       "stripped": 46584560,
       "releaseMinusGate": 2015144
+    },
+    "gateSource": {
+      "run": "https://github.com/fallow-rs/fallow/actions/runs/49578997301",
+      "commit": "6de716cb13b7da658e726742924ec19af9067b74",
+      "runner": "ubuntu-24.04",
+      "image": "20261129.29.1",
+      "rustc": "1.100.0 (0ef1bc386 2026-11-09)",
+      "cargoBloat": "0.12.1",
+      "target": "x86_64-unknown-linux-musl",
+      "profile": "release-debug",
+      "pgo": false
     }
   }
 }

@@ -1,50 +1,49 @@
 import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
 import {
-  groups,
+  compare,
+  groupReport,
+  machSections,
   machSymbols,
   parseCrates,
   parseSections,
   parseSymbols,
-  violations,
+  payloads,
+  record,
 } from "./binary-size-ledger.mjs";
 
-test("size addresses select data and nm sizes are hexadecimal", () => {
+test("size addresses are decimal and nm keeps the largest alias in either order", () => {
   const sections = parseSections(
     "fallow  :\nsection size addr\n.text 240 4096\n.rodata 16385 8192\nTotal 16625",
   );
   assert.deepEqual(sections[".rodata"], { address: 8192, size: 16385 });
-  const symbols =
-    parseSymbols(`00001000 000a t <fallow_cli::DuplicationArgs as clap::Args>::augment_args
-00001000 000a T alias
-00001020 001f t <fallow_types::AnalysisResults as core::clone::Clone>::clone
+  const rows = parseSymbols(`00001000 000a t short
+00001000 001f T largest
+00001000 000c T other
 00002000 4001 r TABLE`);
-  assert.equal(symbols.length, 3);
-  assert.equal(symbols[0].size, 16385);
-  const bytes = groups(
-    [
-      ...symbols,
-      { name: "cssparser_color::parse", size: 23 },
-      { name: "fallow_mutation_runner::run", size: 10 },
-    ],
-    symbols.slice(0, 1),
-    { skills: 37, ruleDocs: 62 },
-  );
-  assert.equal(bytes.clap, 10);
-  assert.equal(bytes.results, 31);
-  assert.equal(bytes.embeddedData, 16385);
-  assert.equal(bytes.css, 23);
-  assert.equal(bytes.mutation, 10);
-  assert.equal(bytes.skills, 37);
-  assert.equal(bytes.ruleDocs, 62);
+  assert.equal(rows.length, 2);
+  assert.deepEqual(rows[1], { address: 4096, size: 31, name: "largest" });
   assert.throws(() => parseSymbols("no symbols"));
 });
 
-test("Mach-O estimates stop at section boundaries", () => {
-  const rows = machSymbols("1000 t foo\n100a T bar\n2000 r baz", {
-    __text: { address: 4096, size: 24 },
-    __const: { address: 8192, size: 7 },
-  });
+test("Mach-O resolves both constant sections and bounds the last symbol in each", () => {
+  const sections = machSections(`Section
+  sectname __const
+   segname __TEXT
+      addr 0x1000
+      size 0x18
+    offset 0
+Section
+  sectname __const
+   segname __DATA_CONST
+      addr 0x2000
+      size 0x7`);
+  assert.equal(sections["__TEXT,__const"].size, 24);
+  assert.equal(sections["__DATA_CONST,__const"].size, 7);
+  const rows = machSymbols("1000 t foo\n100a T bar\n2000 r baz", sections);
   assert.deepEqual(
     rows.map((row) => row.size),
     [14, 10, 7],
@@ -60,24 +59,125 @@ test("keep small workspace crates outside the first sixty dependencies", () => {
   assert.throws(() => parseCrates('{"crates":[]}'));
 });
 
-test("reject one extra group byte and a lower file budget for either build", () => {
-  const fixture = {
-    minimal: { stripped: 100, groups: { audit: 7 } },
-    default: { stripped: 130, groups: { audit: 8 } },
-  };
-  assert.deepEqual(violations(fixture, fixture), []);
-  for (const name of ["minimal", "default"]) {
-    const current = structuredClone(fixture);
-    current[name].groups.audit++;
-    assert.deepEqual(violations(current, fixture), [
-      name + ".audit: " + current[name].groups.audit + " > " + fixture[name].groups.audit + " B",
-    ]);
-    const budget = structuredClone(fixture);
-    budget[name].stripped--;
-    assert.deepEqual(violations(fixture, budget), [
-      name + ".stripped: " + fixture[name].stripped + " > " + budget[name].stripped + " B",
-    ]);
-    delete budget[name].groups.audit;
-    assert.throws(() => violations(fixture, budget), /Invalid bytes/u);
+const examples = {
+  clapDerive: [
+    "<fallow_cli::DuplicationArgs as clap_builder::derive::Args>::augment_args",
+    "augment_args_extra",
+  ],
+  clapRuntime: ["clap_builder::command::Command::build", "clap_builders::command"],
+  audit: ["fallow_engine::audit_run::run", "fallow_engine::auditor::run"],
+  results: [
+    "<fallow_types::AnalysisResults as core::clone::Clone>::clone",
+    "OtherAnalysisResults as core::clone::Clone",
+  ],
+  sort: ["core::slice::sort::stable::merge", "core::slice::sorter::merge"],
+  serde: ["serde_core::de::Deserialize", "serde_core::decode::Value"],
+  plugins: ["fallow_core::plugins::jest", "fallow_core::plugins_test::jest"],
+  mutation: ["fallow_engine::mutation::plan::build_staged", "fallow_engine::mutations::plan"],
+  css: ["cssparser_color::parse", "other_cssparser_color::parse"],
+  typeAware: ["fallow_type_aware::run", "fallow_type_awareness::run"],
+  similar: ["fallow_cli::similar_code_cli::run", "fallow_cli::similar_code_client::run"],
+  setup: ["fallow_cli::init::write", "fallow_cli::initialize::write"],
+  ruleDocs: ["fallow_output::explain::rule", "fallow_output::explainer::rule"],
+  skills: ["fallow_output::released_skills::read", "fallow_output::unreleased_skills::read"],
+  impact: ["fallow_cli::cli_impact::dispatch_impact", "fallow_cli::impactful::run"],
+};
+
+function report(names, rodata = []) {
+  return groupReport(
+    names.map((name, address) => ({ name, address, size: 10 })),
+    rodata,
+    { skills: 0, ruleDocs: 0 },
+    { address: 0, size: 2048 },
+  );
+}
+test("each named group accepts the intended path and rejects a similar name", () => {
+  for (const [group, [hit, miss]] of Object.entries(examples)) {
+    assert.equal(report([hit]).groups[group], 10, hit);
+    assert.equal(report([miss]).groups[group], 0, miss);
   }
+  const rows = report(
+    [
+      "fallow_output::mutation::summary",
+      "fallow_mutation_runner::run",
+      "fallow_cli::nested::impact::run",
+      "Parser::get_matches_from",
+      "clap_builder::derive::Args::augment_args",
+      "fallow_engine::diff_risk::run",
+      "fallow_types::identity::visit_families",
+      "fallow_similar::run",
+    ],
+    [
+      { name: "LARGE", size: 16385 },
+      { name: "SMALL", size: 16384 },
+    ],
+  );
+  assert.equal(rows.groups.mutation, 20);
+  for (const key of ["impact", "clapRuntime", "clapDerive", "audit", "results", "similar"])
+    assert.equal(rows.groups[key], 10, key);
+  assert.equal(rows.groups.embeddedData, 16385);
+  assert.equal(rows.largest.embeddedData[0].name, "LARGE");
+  assert.equal(rows.estimates.allCuts.text, 80);
+});
+
+test("payloads count distinct compressed files and embedded rule strings", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "ledger-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const root = join(dir, "build/pkg/out/embedded-skill/fallow");
+  mkdirSync(root, { recursive: true });
+  for (const file of ["a.gz", "b.gz"]) writeFileSync(join(root, file), "packed");
+  writeFileSync(join(root, "missing.gz"), "absent");
+  const doc = "This is a full rule explanation.";
+  writeFileSync(
+    join(dir, "rules.rs"),
+    `full: "${doc}"\nfull: "${doc}"\nfull: "This literal is absent from the file."`,
+  );
+  writeFileSync(join(dir, "tests.rs"), 'full: "This text only appears in tests."');
+  const data = payloads(Buffer.from("packed" + doc + "This text only appears in tests."), dir, dir);
+  assert.equal(data.skills, 6);
+  assert.equal(data.ruleDocs, Buffer.byteLength(doc));
+  assert.equal(data.largestSkills.length, 1);
+  assert.throws(() => payloads(Buffer.from("empty"), dir, dir), /No embedded skill/u);
+});
+
+const baseline = {
+  minimal: { stripped: 10000, groups: { audit: 7, sort: 3 } },
+  default: { stripped: 13000, groups: { audit: 8, sort: 4 } },
+};
+
+test("one page passes and one more byte fails on either stripped build", () => {
+  for (const build of ["minimal", "default"]) {
+    const current = structuredClone(baseline);
+    current[build].stripped += 4096;
+    assert.deepEqual(compare(current, baseline).failures, []);
+    current[build].stripped++;
+    assert.equal(compare(current, baseline).failures.length, 1);
+    const budget = structuredClone(baseline);
+    budget[build].stripped -= 4097;
+    assert.equal(compare(baseline, budget).failures.length, 1);
+  }
+});
+
+test("group growth is marked in descending delta order and missing groups are errors", () => {
+  const current = structuredClone(baseline);
+  current.minimal.groups.sort += 5;
+  const { failures, report: table } = compare(current, baseline);
+  assert.deepEqual(failures, []);
+  assert.match(table, /sort \| 3 \| 8 \| \+5 growth[^\n]*\n\| audit/u);
+  delete current.minimal.groups.audit;
+  assert.throws(() => compare(current, baseline), /Invalid bytes for minimal.audit/u);
+});
+
+test("write preserves budgets unless update-budgets is set", () => {
+  const ledger = { linux: { budget: baseline }, target: { minimal: 25 } };
+  const current = structuredClone(baseline);
+  current.minimal.groups.audit++;
+  const source = { image: "example" };
+  const preserved = record(ledger, "linux", current, source, false);
+  assert.equal(preserved.linux.measurement.minimal.groups.audit, 8);
+  assert.equal(preserved.linux.budget.minimal.groups.audit, 7);
+  const refreshed = record(ledger, "linux", current, source, true);
+  assert.deepEqual(refreshed.linux.budget, current);
+  assert.deepEqual(refreshed.linux.source, source);
+  assert.deepEqual(refreshed.target, ledger.target);
 });

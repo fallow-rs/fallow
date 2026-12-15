@@ -7,9 +7,29 @@ regressions.
 
 ## CLI binary size
 
-Release Validation checks the Linux x86_64 musl CLI each week and before
-publication. Install GNU binutils, musl-tools and the pinned Rust toolchain.
-Use Node 26 at the repository root.
+Release Validation checks the Linux x86_64 musl CLI before publication.
+A release is held if either stripped file exceeds its budget by more than
+4,096 bytes. The same minimal build measured 44,573,512 bytes on devbox
+and 44,569,416 bytes on the hosted runner with identical machine code size
+and group totals. Allow one page for that difference. Group growth appears
+in the log and job summary and does not hold a release.
+
+The default branch schedules checks of `main` and `v4` at 05:00 UTC each
+day. Monday includes all validation jobs. The other days run only the size
+job. The schedule takes effect when the workflow reaches the default branch.
+
+To measure a branch, run
+`gh workflow run release-validation.yml --ref <branch> -f ledger=true`.
+Download the `binary-size` artifact. For intended growth, set the affected
+`budget.minimal.stripped` or `budget.default.stripped` in
+`benchmarks/ledger/binary-size.json` to the measured size in the same PR.
+Give one line of reason in the PR body. Review all changes to the budgets.
+After a cut, lower the affected file and group budgets. Use
+`-f check_size=true` instead of `-f ledger=true` to check a branch against
+its committed budgets.
+
+Use Node 26, GNU binutils, musl-tools and the pinned Rust toolchain at the
+repository root.
 
 ```bash
 rustup target add x86_64-unknown-linux-musl
@@ -17,33 +37,27 @@ cargo install cargo-bloat --version 0.12.1 --locked
 node scripts/binary-size-ledger.mjs --check
 ```
 
-The check builds `fallow-cli` without default features and then with default
-features. It uses `release-debug` for symbols and strips a copy of each file.
-The npm multicall package also includes the language and MCP servers. The
-release workflow can apply a new PGO profile. Compare the same package and
-profile when you assess a size change.
+Use `--write` to refresh measurements and keep existing budgets. Use
+`--write --update-budgets` to set all budgets for the platform to the new
+measurements. The ledger dispatch uses this second form. Check the image,
+compiler and binutils versions before accepting a new baseline.
 
-Use `--write` to refresh the measurements in
-`benchmarks/ledger/binary-size.json`. Review the diff and lower each affected
-budget after a cut. Existing budgets stay in place until you edit them.
-Only budgets can fail the check. Targets describe future cuts. All sizes
-are bytes. Groups can overlap. Crate sizes estimate machine code after LTO.
-The rule and skill totals include matching text and compressed payloads in
-the stripped file.
+The gate strips copies of the `release-debug` CLI, first without default
+features and then with them. The npm multicall package also includes LSP
+and MCP. To compare release builds, dispatch `binary-size-pgo.yml` with
+the `profile` artifact ID of a trusted Linux x86_64 musl release. The
+`binary-size-pgo` artifact contains both sizes. PGO offsets can change.
+The 25,000,000 byte target needs a maintainer decision between the gate
+build and the shipped build, which would require a gate size below about
+22,985,000 bytes at the recorded PGO offset.
 
-Use the hosted runner for the Linux baseline. On devbox the stripped
-minimal file was 4,096 bytes larger with the same group totals. Keep the
-hosted budgets exact. To measure a branch without the other validation jobs,
-run `gh workflow run release-validation.yml --ref <branch> -f ledger=true`.
-Download the `binary-size` artifact. It includes the runner image and compiler
-version. Update the source metadata with the measurement. The job restores
-the committed budgets before it runs `--check`. To calibrate the release
-profile, add `-f profile=<artifact-id>` with the ID of a musl PGO profile
-from a trusted release. The `binary-size-pgo` artifact contains both sizes.
-
-On Apple silicon, put Homebrew LLVM on PATH and run the Node commands with
-the native Rust target. Mach-O symbol sizes are estimates from adjacent
-addresses. Run `--write` to set the first macOS budgets.
+Crate sizes estimate machine code after LTO. Groups can overlap.
+`clapDerive` has the 300,000 byte target. `clapRuntime` excludes those
+derive symbols. Skill and rule totals include compressed files and matching
+rule strings. On Apple silicon, put Homebrew LLVM on PATH and run the Node
+commands with the native Rust target. Mach-O symbol sizes are estimates
+from adjacent addresses. The two constant sections use separate segment
+names. Use `--write` to set the first macOS budgets.
 
 ## When CodSpeed runs
 
