@@ -28,6 +28,7 @@ use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
 
+#[cfg(unix)]
 pub use fallow_process::ScopedChild;
 
 /// Compatibility namespace for existing CLI subprocess call sites. The

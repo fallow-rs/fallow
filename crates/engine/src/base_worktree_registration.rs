@@ -10,13 +10,13 @@
 use std::fs;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
-#[cfg(test)]
+#[cfg(all(test, unix))]
 use std::process::Command;
 
 use crate::{EngineError, EngineResult};
 
 use crate::git_snapshot::is_regular_file;
-#[cfg(test)]
+#[cfg(all(test, unix))]
 use crate::git_snapshot::{UNREGISTERED_GITDIR_NAME, confine_git_to_host};
 pub use crate::git_snapshot::{
     enclosing_unregistered_snapshot, is_unregistered_gitdir_stub, parse_worktree_gitdir,
