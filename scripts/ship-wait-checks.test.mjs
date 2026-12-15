@@ -539,6 +539,22 @@ test("the head reader fetches again when another fetch holds the ref lock", () =
   assert.deepEqual(calls, ["fetch", "fetch", "rev-parse"]);
 });
 
+test("the head reader fetches and reads the branch that --follow names", () => {
+  const calls = [];
+  const git = (args) => {
+    calls.push(args);
+    return args[0] === "fetch"
+      ? { status: 0, stderr: "" }
+      : { status: 0, stdout: "2090fcdaf2eadca43e7d37452f17add066d57785\n", stderr: "" };
+  };
+
+  assert.equal(gitHeadReader(git, "next")().ok, true);
+  assert.deepEqual(calls, [
+    ["fetch", "--quiet", "origin", "next"],
+    ["rev-parse", "--verify", "refs/remotes/origin/next"],
+  ]);
+});
+
 test("a good read resets the backoff and the error window", async () => {
   const passing = { ok: true, checks: [check("lint", "pass")] };
   const pending = { ok: true, checks: [check("lint", "pending")] };
@@ -676,6 +692,7 @@ const runWithFakeGh = (
     prRuns = [[]],
     files = [],
     syncPulls = [],
+    baseRefName = "main",
     target = ["--pr", "7"],
   },
   args = [],
@@ -684,7 +701,7 @@ const runWithFakeGh = (
   try {
     writeFileSync(
       join(root, "responses.json"),
-      JSON.stringify({ selected, rollups, runs, prRuns, files, syncPulls }),
+      JSON.stringify({ selected, rollups, runs, prRuns, files, syncPulls, baseRefName }),
     );
     writeFileSync(
       join(root, "gh"),
@@ -723,7 +740,7 @@ const runWithFakeGh = (
         '  if (typeof responses.syncPulls === "string") { process.stderr.write(responses.syncPulls); process.exit(1); }',
         "  process.stdout.write(JSON.stringify(responses.syncPulls));",
         '} else if (args[0] === "pr" && args[1] === "view") {',
-        '  process.stdout.write(JSON.stringify({ mergeable: "MERGEABLE", mergeStateStatus: "BLOCKED" }));',
+        '  process.stdout.write(JSON.stringify({ mergeable: "MERGEABLE", mergeStateStatus: "BLOCKED", baseRefName: responses.baseRefName }));',
         "} else {",
         '  process.stderr.write("unexpected gh command");',
         "  process.exit(1);",
@@ -1336,6 +1353,24 @@ test("the CLI accepts --follow-main only with --commit and without --repo", () =
   }
 });
 
+test("the CLI accepts --follow only with --commit, once, and with a branch name", () => {
+  const commit = ["--commit", "a".repeat(40)];
+  for (const [args, message] of [
+    [["--pr", "7", "--follow", "next"], /--follow works only with --commit/u],
+    [
+      [...commit, "--follow", "next", "--follow-main"],
+      /Give only one of --follow and --follow-main/u,
+    ],
+    [[...commit, "--follow=-x"], /--follow must be a branch name/u],
+    [[...commit, "--repo", "fallow-rs/docs", "--follow", "next"], /does not work with --repo/u],
+  ]) {
+    const result = spawnSync(process.execPath, [SCRIPT, ...args], { encoding: "utf8" });
+
+    assert.equal(result.status, 2);
+    assert.match(result.stderr, message);
+  }
+});
+
 const ORIGIN = "a".repeat(40);
 const NEWER = "b".repeat(40);
 const NEWEST = "c".repeat(40);
@@ -1369,14 +1404,14 @@ const cancelled = { status: "fail", checks: [check("CI", "cancel"), check("Lint"
 const passed = { status: "pass", checks: [check("CI", "pass"), check("Lint", "skipping")] };
 const head = (sha) => ({ ok: true, sha });
 
-const follow = (script, { maxHops } = {}) =>
-  followMain({ ...script, commit: ORIGIN, timeoutMs: 10 * INTERVAL_MS, maxHops });
+const follow = (script, { maxHops, branch } = {}) =>
+  followMain({ ...script, commit: ORIGIN, timeoutMs: 10 * INTERVAL_MS, maxHops, branch });
 
-const report = (result, label) => {
+const report = (result, label, branch = "main") => {
   const lines = [];
   const code = reportChecks(
     result,
-    { label, minChecks: 1, commit: ORIGIN, followMain: true },
+    { label, minChecks: 1, commit: ORIGIN, follow: branch },
     (line) => lines.push(line),
   );
   return { code, lines };
@@ -1453,6 +1488,31 @@ test("--follow-main stops when the newest commit does not contain the original",
     "Commit aaaaaaaaaaaa: origin/main at bbbbbbbbbbbb does not contain commit aaaaaaaaaaaa, so the wait stops.",
     "  CANCEL: CI https://example.invalid/CI",
   ]);
+});
+
+test("--follow names the branch that it follows", async () => {
+  const moved = following({
+    results: new Map([
+      [ORIGIN, cancelled],
+      [NEWER, passed],
+    ]),
+    heads: [head(NEWER)],
+  });
+  const diverged = following({
+    results: new Map([[ORIGIN, cancelled]]),
+    heads: [head(NEWER)],
+    ancestors: new Set(),
+  });
+
+  await follow(moved, { branch: "next" });
+  const result = await follow(diverged, { branch: "next" });
+  const { lines } = report(result, "Commit aaaaaaaaaaaa", "next");
+
+  assert.match(moved.lines[0], /Wait for bbbbbbbbbbbb of origin\/next \(move 1 of 10\)\.$/u);
+  assert.equal(
+    lines[0],
+    "Commit aaaaaaaaaaaa: origin/next at bbbbbbbbbbbb does not contain commit aaaaaaaaaaaa, so the wait stops.",
+  );
 });
 
 test("--follow-main stops at the maximum count of moves", async () => {
@@ -1559,6 +1619,22 @@ test("a check that fails on the pull request and on main exits with code 4", fak
   assert.match(result.stdout, /FAIL \(also on main eeeeeeeeeeee\): Cargo Deny/u);
 });
 
+test("a pull request compares a failed check with its own base branch", fakeGhOptions, () => {
+  const result = runWithFakeGh({
+    ...prChecks(checkRun("Cargo Deny", "COMPLETED", "FAILURE")),
+    baseRefName: "next",
+    runs: {
+      "repos/{owner}/{repo}/commits?sha=next&per_page=10": [{ sha: NEWEST_MAIN }],
+      [mainCheckEndpoint(NEWEST_MAIN, "Cargo Deny")]: mainRun("Cargo Deny", "completed", "failure"),
+    },
+  });
+
+  assert.equal(result.status, 4, result.stdout + result.stderr);
+  assert.match(result.stdout, /each failed check also fails on next \(/u);
+  assert.match(result.stdout, /Wait for the fix on next, merge next into the branch/u);
+  assert.match(result.stdout, /FAIL \(also on next dddddddddddd\): Cargo Deny/u);
+});
+
 test("a cancelled check next to a shared failure keeps exit code 1", fakeGhOptions, () => {
   const result = runWithFakeGh({
     ...prChecks(
@@ -1659,10 +1735,11 @@ test("a pull request comparison with a cancelled newest main run uses the older 
   });
   const result = compareWithMain(
     failedCommit(check("Cargo Deny", "fail")),
-    ghMainReaders({ repo: null }, api),
+    ghMainReaders({ repo: null, pr: "7" }, api, undefined, () => ({ ok: true, branch: "main" })),
   );
 
   assert.equal(result.checks[0].main, OLDER_MAIN);
+  assert.equal(result.base, "main");
 });
 
 test("a changelog fragment, and no other path, asks for a check of the public docs", () => {

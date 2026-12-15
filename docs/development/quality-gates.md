@@ -861,8 +861,8 @@ Do not call a local failure or warning pre-existing or a flake, and do not
 skip a hook for it, until you prove it on `origin/main`. Run the same command
 in a clean worktree of `origin/main`, without the `.fallow/` cache of your
 branch. When it does not fail the same way there, treat the failure as caused
-by the change. For a failed CI run, use the `also on main` result of the
-`ship` monitor script.
+by the change. For a failed CI run, use the `also on <base branch>` result
+of the `ship` monitor script.
 
 ### Test evidence
 

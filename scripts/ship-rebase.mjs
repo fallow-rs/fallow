@@ -66,9 +66,12 @@ fails, when a step changes a file that is not a generated file, or when the
 branch comes from another repository (a fork).
 
 Options:
-  --pr <number>     Read the head branch of this pull request with gh.
+  --pr <number>     Read the head branch and the base branch of this pull
+                    request with gh.
   --branch <name>   The branch name on the remote.
-  --base <ref>      The ref to rebase onto (default: <remote>/main).
+  --base <ref>      The ref to rebase onto. The default with --pr is
+                    <remote>/<base branch of the pull request>. The
+                    default with --branch is <remote>/main.
   --remote <name>   The remote of the base and the branch (default: origin).
   --head-remote <remote>
                     The remote or URL that holds the branch, when it is not
