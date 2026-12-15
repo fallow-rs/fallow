@@ -234,7 +234,7 @@ fn stale_blanket_suppression() {
 
     assert!(
         stale_blanket,
-        "Blanket suppression on anotherUsedExport should be stale (no issues on next line)"
+        "Blanket suppression on anotherUsedExport should be stale (no findings on next line)"
     );
 }
 
@@ -849,7 +849,7 @@ fn stale_next_line_marker_explains_the_next_line() {
 
     assert_eq!(
         explanation(9),
-        "no unused-type issue found on the next line",
+        "no unused-type finding found on the next line",
         "a marker with no other finding on the next line keeps the plain message"
     );
 }
