@@ -648,7 +648,10 @@ fn route_dir_exclusions_empty_ignore_pattern_skips_segment_regex() {
 
 #[test]
 fn virtual_route_file_ending_in_lazy_gets_lazy_exports() {
-    let rule = virtual_route_used_export_rule("src/routes/about.lazy.tsx");
+    let rule = virtual_route_used_export_rule(
+        "src/routes/about.lazy.tsx",
+        "src/routes/about.lazy.tsx".to_string(),
+    );
     assert!(
         rule.exports.contains(&"component".to_string()),
         "lazy exports missing component: {:?}",
@@ -663,7 +666,8 @@ fn virtual_route_file_ending_in_lazy_gets_lazy_exports() {
 
 #[test]
 fn virtual_route_file_not_lazy_gets_full_route_exports() {
-    let rule = virtual_route_used_export_rule("src/routes/about.tsx");
+    let rule =
+        virtual_route_used_export_rule("src/routes/about.tsx", "src/routes/about.tsx".to_string());
     assert!(
         rule.exports.contains(&"loader".to_string()),
         "standard route missing loader: {:?}",
@@ -962,4 +966,575 @@ fn route_rules_preserve_segment_ignore_regexes() {
         vec!["^ignored\\.".to_string()]
     );
     assert!(route_rule.path.exclude_regexes.is_empty());
+}
+
+// ---------------------------------------------------------------------------
+// tanstackStart: srcDirectory and entry options
+// ---------------------------------------------------------------------------
+
+#[test]
+fn bundler_config_tanstack_start_src_directory_relocates_entries_and_routes() {
+    let plugin = TanstackRouterPlugin;
+    let source = r#"
+import { defineConfig } from "vite";
+import { tanstackStart } from "@tanstack/react-start/plugin/vite";
+export default defineConfig({
+  plugins: [
+    tanstackStart({ srcDirectory: "app", router: { routesDirectory: "routes" } }),
+  ],
+});
+"#;
+    let result = plugin.resolve_config(
+        Path::new("/project/vite.config.ts"),
+        source,
+        Path::new("/project"),
+    );
+    assert!(result.replace_entry_patterns);
+    assert!(result.replace_used_export_rules);
+
+    let patterns: Vec<&str> = result
+        .entry_patterns
+        .iter()
+        .map(|r| r.pattern.as_str())
+        .collect();
+    for expected in [
+        "app/routes/**/*.{ts,tsx,js,jsx}",
+        "app/routes/**/*.lazy.{ts,tsx,js,jsx}",
+        "app/routeTree.gen.ts",
+        "app/routeTree.gen.js",
+        "app/server.{ts,tsx,js,jsx,mts,mjs}",
+        "app/client.{ts,tsx,js,jsx,mts,mjs}",
+        "app/router.{ts,tsx,js,jsx,mts,mjs}",
+        "app/start.{ts,tsx,js,jsx,mts,mjs}",
+    ] {
+        assert!(
+            patterns.contains(&expected),
+            "missing pattern {expected} in {patterns:?}"
+        );
+    }
+    assert!(
+        !patterns.iter().any(|p| p.starts_with("src/")),
+        "srcDirectory: \"app\" must not emit src/ patterns: {patterns:?}"
+    );
+}
+
+#[test]
+fn bundler_config_tanstack_start_src_directory_without_router_option_normalizes_slashes() {
+    let plugin = TanstackRouterPlugin;
+    let source = r#"
+import { defineConfig } from "vite";
+import { tanstackStart } from "@tanstack/react-start/plugin/vite";
+export default defineConfig({
+  plugins: [tanstackStart({ srcDirectory: "./custom-app/" })],
+});
+"#;
+    let result = plugin.resolve_config(
+        Path::new("/project/vite.config.ts"),
+        source,
+        Path::new("/project"),
+    );
+    assert!(result.replace_entry_patterns);
+    assert!(result.replace_used_export_rules);
+
+    let patterns: Vec<&str> = result
+        .entry_patterns
+        .iter()
+        .map(|r| r.pattern.as_str())
+        .collect();
+    for expected in [
+        "custom-app/routes/**/*.{ts,tsx,js,jsx}",
+        "custom-app/routeTree.gen.ts",
+        "custom-app/client.{ts,tsx,js,jsx,mts,mjs}",
+        "custom-app/router.{ts,tsx,js,jsx,mts,mjs}",
+        "custom-app/server.{ts,tsx,js,jsx,mts,mjs}",
+        "custom-app/start.{ts,tsx,js,jsx,mts,mjs}",
+    ] {
+        assert!(
+            patterns.contains(&expected),
+            "missing pattern {expected} in {patterns:?}"
+        );
+    }
+}
+
+#[test]
+fn bundler_config_tanstack_start_custom_entries_resolve_against_src_directory() {
+    let plugin = TanstackRouterPlugin;
+    let source = r#"
+import { defineConfig } from "vite";
+import { tanstackStart } from "@tanstack/react-start/plugin/vite";
+export default defineConfig({
+  plugins: [
+    tanstackStart({
+      srcDirectory: "app",
+      client: { entry: "./entry-client.tsx" },
+      server: { entry: "entry-server" },
+      start: { entry: "custom/start" },
+      router: {
+        entry: "custom-router.ts",
+        routesDirectory: "pages",
+        generatedRouteTree: "gen/routeTree.ts",
+      },
+    }),
+  ],
+});
+"#;
+    let result = plugin.resolve_config(
+        Path::new("/project/vite.config.ts"),
+        source,
+        Path::new("/project"),
+    );
+    let patterns: Vec<&str> = result
+        .entry_patterns
+        .iter()
+        .map(|r| r.pattern.as_str())
+        .collect();
+    for expected in [
+        "app/pages/**/*.{ts,tsx,js,jsx}",
+        "app/gen/routeTree.ts",
+        "app/entry-client.tsx",
+        "app/entry-server.{ts,tsx,js,jsx,mts,mjs}",
+        "app/custom/start.{ts,tsx,js,jsx,mts,mjs}",
+        "app/custom-router.ts",
+    ] {
+        assert!(
+            patterns.contains(&expected),
+            "missing pattern {expected} in {patterns:?}"
+        );
+    }
+    for replaced in [
+        "app/client.{ts,tsx,js,jsx,mts,mjs}",
+        "app/server.{ts,tsx,js,jsx,mts,mjs}",
+        "app/router.{ts,tsx,js,jsx,mts,mjs}",
+        "app/start.{ts,tsx,js,jsx,mts,mjs}",
+    ] {
+        assert!(
+            !patterns.contains(&replaced),
+            "custom entry should replace default {replaced} in {patterns:?}"
+        );
+    }
+}
+
+#[test]
+fn bundler_config_tanstack_start_src_directory_dot_and_brackets() {
+    let plugin = TanstackRouterPlugin;
+    let dot_source = r#"
+import { tanstackStart } from "@tanstack/react-start/plugin/vite";
+export default { plugins: [tanstackStart({ srcDirectory: "." })] };
+"#;
+    let dot_result = plugin.resolve_config(
+        Path::new("/project/vite.config.ts"),
+        dot_source,
+        Path::new("/project"),
+    );
+    assert!(dot_result.replace_entry_patterns);
+    let dot_patterns: Vec<&str> = dot_result
+        .entry_patterns
+        .iter()
+        .map(|r| r.pattern.as_str())
+        .collect();
+    for expected in [
+        "routes/**/*.{ts,tsx,js,jsx}",
+        "routeTree.gen.ts",
+        "client.{ts,tsx,js,jsx,mts,mjs}",
+        "router.{ts,tsx,js,jsx,mts,mjs}",
+        "server.{ts,tsx,js,jsx,mts,mjs}",
+        "start.{ts,tsx,js,jsx,mts,mjs}",
+    ] {
+        assert!(
+            dot_patterns.contains(&expected),
+            "dot srcDirectory missing {expected} in {dot_patterns:?}"
+        );
+    }
+    assert!(
+        !dot_patterns.iter().any(|p| p.starts_with('/')),
+        "dot srcDirectory must not produce leading slash patterns: {dot_patterns:?}"
+    );
+
+    let bracket_source = r#"
+import { tanstackStart } from "@tanstack/react-start/plugin/vite";
+export default { plugins: [tanstackStart({ srcDirectory: "app[v2]" })] };
+"#;
+    let bracket_result = plugin.resolve_config(
+        Path::new("/project/vite.config.ts"),
+        bracket_source,
+        Path::new("/project"),
+    );
+    let matches_any = |candidate: &str| {
+        bracket_result.entry_patterns.iter().any(|rule| {
+            fallow_config::compile_path_glob(&rule.pattern)
+                .expect("valid glob")
+                .compile_matcher()
+                .is_match(candidate)
+        })
+    };
+    assert!(matches_any("app[v2]/client.tsx"));
+    assert!(matches_any("app[v2]/routes/index.tsx"));
+    assert!(!matches_any("appv/client.tsx"));
+    assert!(!matches_any("app2/routes/index.tsx"));
+}
+
+#[test]
+fn bundler_config_tanstack_start_rejects_src_directory_path_traversal() {
+    let plugin = TanstackRouterPlugin;
+    for bad in ["../outside", "../../etc", "/etc/passwd", ""] {
+        let source = format!(
+            r#"
+import {{ tanstackStart }} from "@tanstack/react-start/plugin/vite";
+export default {{ plugins: [tanstackStart({{ srcDirectory: "{bad}" }})] }};
+"#
+        );
+        let result = plugin.resolve_config(
+            Path::new("/project/vite.config.ts"),
+            &source,
+            Path::new("/project"),
+        );
+        assert!(
+            !result.replace_entry_patterns && result.entry_patterns.is_empty(),
+            "invalid srcDirectory {bad:?} should not emit patterns: {:?}",
+            result.entry_patterns
+        );
+    }
+
+    let escaping_routes = r#"
+import { tanstackStart } from "@tanstack/react-start/plugin/vite";
+export default {
+  plugins: [tanstackStart({ srcDirectory: "app", router: { routesDirectory: "../../outside" } })],
+};
+"#;
+    let result = plugin.resolve_config(
+        Path::new("/project/vite.config.ts"),
+        escaping_routes,
+        Path::new("/project"),
+    );
+    let patterns: Vec<&str> = result
+        .entry_patterns
+        .iter()
+        .map(|r| r.pattern.as_str())
+        .collect();
+    assert!(
+        patterns.contains(&"app/routes/**/*.{ts,tsx,js,jsx}"),
+        "escaping routesDirectory should fall back to <srcDirectory>/routes: {patterns:?}"
+    );
+    assert!(
+        !patterns.iter().any(|p| p.contains("outside")),
+        "escaping routesDirectory must not emit outside path: {patterns:?}"
+    );
+}
+
+#[test]
+fn bundler_config_tanstack_start_default_src_resolves_router_options_under_src() {
+    let plugin = TanstackRouterPlugin;
+    let source = r#"
+import { tanstackStart } from "@tanstack/react-start/plugin/vite";
+export default {
+  plugins: [
+    tanstackStart({
+      router: { routesDirectory: "pages", generatedRouteTree: "tree.gen.ts" },
+    }),
+  ],
+};
+"#;
+    let result = plugin.resolve_config(
+        Path::new("/project/vite.config.ts"),
+        source,
+        Path::new("/project"),
+    );
+    let patterns: Vec<&str> = result
+        .entry_patterns
+        .iter()
+        .map(|r| r.pattern.as_str())
+        .collect();
+    assert!(
+        patterns.contains(&"src/pages/**/*.{ts,tsx,js,jsx}"),
+        "router.routesDirectory should resolve relative to default src: {patterns:?}"
+    );
+    assert!(
+        patterns.contains(&"src/tree.gen.ts"),
+        "router.generatedRouteTree should resolve relative to default src: {patterns:?}"
+    );
+}
+
+#[test]
+fn bundler_config_tanstack_start_disable_types_rewrites_generated_route_tree_to_js() {
+    let plugin = TanstackRouterPlugin;
+    let source = r#"
+import { tanstackStart } from "@tanstack/react-start/plugin/vite";
+export default {
+  plugins: [
+    tanstackStart({
+      srcDirectory: "app",
+      router: { disableTypes: true, generatedRouteTree: "gen/tree.ts" },
+    }),
+  ],
+};
+"#;
+    let result = plugin.resolve_config(
+        Path::new("/project/vite.config.ts"),
+        source,
+        Path::new("/project"),
+    );
+    let patterns: Vec<&str> = result
+        .entry_patterns
+        .iter()
+        .map(|r| r.pattern.as_str())
+        .collect();
+    assert!(
+        patterns.contains(&"app/gen/tree.js"),
+        "disableTypes should rewrite .ts route tree to .js: {patterns:?}"
+    );
+    assert!(
+        !patterns.contains(&"app/gen/tree.ts"),
+        "disableTypes should not keep stale .ts route tree: {patterns:?}"
+    );
+}
+
+#[test]
+fn bundler_config_tanstack_start_leading_slash_and_empty_entry_overrides() {
+    let plugin = TanstackRouterPlugin;
+    let source = r#"
+import { tanstackStart } from "@tanstack/react-start/plugin/vite";
+export default {
+  plugins: [
+    tanstackStart({
+      srcDirectory: "app",
+      client: { entry: "/client.tsx" },
+      server: { entry: "" },
+    }),
+  ],
+};
+"#;
+    let result = plugin.resolve_config(
+        Path::new("/project/vite.config.ts"),
+        source,
+        Path::new("/project"),
+    );
+    let patterns: Vec<&str> = result
+        .entry_patterns
+        .iter()
+        .map(|r| r.pattern.as_str())
+        .collect();
+    assert!(
+        patterns.contains(&"app/client.tsx"),
+        "leading-slash entry should resolve under srcDirectory: {patterns:?}"
+    );
+    assert!(
+        patterns.contains(&"app/server.{ts,tsx,js,jsx,mts,mjs}"),
+        "empty entry string should fall back to default entry under srcDirectory: {patterns:?}"
+    );
+}
+
+#[test]
+fn bundler_config_tanstack_start_all_rejected_entries_do_not_restore_src_defaults() {
+    let plugin = TanstackRouterPlugin;
+    let source = r#"
+import { tanstackStart } from "@tanstack/react-start/plugin/vite";
+export default {
+  plugins: [
+    tanstackStart({
+      srcDirectory: "app",
+      client: { entry: "../../outside-client.tsx" },
+      server: { entry: "../../outside-server.ts" },
+      router: { entry: "../../outside-router.tsx" },
+      start: { entry: "../../outside-start.ts" },
+    }),
+  ],
+};
+"#;
+    let result = plugin.resolve_config(
+        Path::new("/project/vite.config.ts"),
+        source,
+        Path::new("/project"),
+    );
+    let patterns: Vec<&str> = result
+        .entry_patterns
+        .iter()
+        .map(|r| r.pattern.as_str())
+        .collect();
+    assert!(
+        !patterns.iter().any(|p| p.starts_with("src/")),
+        "rejected Start entries must not fall back to src/ defaults: {patterns:?}"
+    );
+    assert!(
+        !patterns.iter().any(|p| p.contains("outside")),
+        "rejected Start entries must not emit outside paths: {patterns:?}"
+    );
+}
+
+#[test]
+fn bundler_config_tanstack_start_nested_config_does_not_replace_root_defaults() {
+    let plugin = TanstackRouterPlugin;
+    let source = r#"
+import { tanstackStart } from "@tanstack/react-start/plugin/vite";
+export default {
+  plugins: [tanstackStart({ srcDirectory: "app" })],
+};
+"#;
+    let result = plugin.resolve_config(
+        Path::new("/project/examples/demo/vite.config.ts"),
+        source,
+        Path::new("/project"),
+    );
+    assert!(!result.replace_entry_patterns);
+    assert!(!result.replace_used_export_rules);
+    assert!(result.accumulate_config_entry_patterns);
+    assert!(
+        result
+            .entry_patterns
+            .iter()
+            .any(|r| r.pattern == "examples/demo/app/client.{ts,tsx,js,jsx,mts,mjs}"),
+        "nested Start config should emit prefixed entries: {:?}",
+        result.entry_patterns
+    );
+}
+
+#[cfg_attr(miri, ignore)]
+#[test]
+fn bundler_config_tanstack_start_virtual_route_file_resolves_against_routes_dir_and_escapes() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let root = tmp.path();
+    std::fs::create_dir_all(root.join("config")).expect("create config dir");
+    std::fs::write(
+        root.join("config/routes.ts"),
+        r#"import { rootRoute, index } from "@tanstack/virtual-file-routes";
+export default rootRoute("root.tsx", [index("home.tsx"), index("../../../escape.tsx")]);"#,
+    )
+    .expect("write routes.ts");
+
+    let plugin = TanstackRouterPlugin;
+    let source = r#"
+import { tanstackStart } from "@tanstack/react-start/plugin/vite";
+export default {
+  plugins: [
+    tanstackStart({
+      srcDirectory: "app[v2]",
+      router: { routesDirectory: "pages", virtualRouteConfig: "config/routes.ts" },
+    }),
+  ],
+};
+"#;
+    let result = plugin.resolve_config(&root.join("vite.config.ts"), source, root);
+    let matches_entry = |candidate: &str| {
+        result.entry_patterns.iter().any(|rule| {
+            fallow_config::compile_path_glob(&rule.pattern)
+                .expect("valid glob")
+                .compile_matcher()
+                .is_match(candidate)
+        })
+    };
+    assert!(matches_entry("config/routes.ts"));
+    assert!(matches_entry("app[v2]/pages/root.tsx"));
+    assert!(matches_entry("app[v2]/pages/home.tsx"));
+    assert!(!matches_entry("appv/pages/root.tsx"));
+    assert!(!matches_entry("config/root.tsx"));
+    assert!(!matches_entry("escape.tsx"));
+    assert!(result.used_exports.iter().any(|rule| {
+        fallow_config::compile_path_glob(&rule.path.pattern)
+            .expect("valid glob")
+            .compile_matcher()
+            .is_match("app[v2]/pages/root.tsx")
+    }));
+}
+
+#[test]
+fn bundler_config_tanstack_start_const_expansion_dynamic_guard_and_multiple_calls() {
+    let plugin = TanstackRouterPlugin;
+    let const_source = r#"
+import { tanstackStart } from "@tanstack/react-start/plugin/vite";
+const srcDirectory = "app";
+const client = { entry: "entry-client.tsx" };
+export default { plugins: [tanstackStart({ srcDirectory, client })] };
+"#;
+    let const_result = plugin.resolve_config(
+        Path::new("/project/vite.config.ts"),
+        const_source,
+        Path::new("/project"),
+    );
+    let const_patterns: Vec<&str> = const_result
+        .entry_patterns
+        .iter()
+        .map(|r| r.pattern.as_str())
+        .collect();
+    assert!(
+        const_patterns.contains(&"app/entry-client.tsx"),
+        "const srcDirectory and client should resolve: {const_patterns:?}"
+    );
+
+    let reassigned_source = r#"
+import { tanstackStart } from "@tanstack/react-start/plugin/vite";
+let opts = { srcDirectory: "old" };
+opts = { srcDirectory: "app" };
+export default { plugins: [tanstackStart(opts)] };
+"#;
+    let reassigned_result = plugin.resolve_config(
+        Path::new("/project/vite.config.ts"),
+        reassigned_source,
+        Path::new("/project"),
+    );
+    assert!(
+        !reassigned_result
+            .entry_patterns
+            .iter()
+            .any(|r| r.pattern.starts_with("old/")),
+        "reassigned let options must not credit stale initial value: {:?}",
+        reassigned_result.entry_patterns
+    );
+
+    let dynamic_source = r#"
+import { tanstackStart } from "@tanstack/react-start/plugin/vite";
+export default {
+  plugins: [tanstackStart({ srcDirectory: getSrcDir(), router: { routeFileIgnorePrefix: "__" } })],
+};
+"#;
+    let dynamic_result = plugin.resolve_config(
+        Path::new("/project/vite.config.ts"),
+        dynamic_source,
+        Path::new("/project"),
+    );
+    assert!(
+        dynamic_result.entry_patterns.is_empty(),
+        "dynamic srcDirectory must not fabricate src/ defaults: {:?}",
+        dynamic_result.entry_patterns
+    );
+
+    let multi_source = r#"
+import { tanstackStart } from "@tanstack/react-start/plugin/vite";
+export default {
+  plugins: [
+    process.env.MODE === "a"
+      ? tanstackStart({ srcDirectory: "app-a" })
+      : tanstackStart({ srcDirectory: "app-b" }),
+  ],
+};
+"#;
+    let multi_result = plugin.resolve_config(
+        Path::new("/project/vite.config.ts"),
+        multi_source,
+        Path::new("/project"),
+    );
+    let multi_patterns: Vec<&str> = multi_result
+        .entry_patterns
+        .iter()
+        .map(|r| r.pattern.as_str())
+        .collect();
+    assert!(
+        multi_patterns.contains(&"app-a/client.{ts,tsx,js,jsx,mts,mjs}")
+            && multi_patterns.contains(&"app-b/client.{ts,tsx,js,jsx,mts,mjs}"),
+        "conditional Start calls should combine both branches: {multi_patterns:?}"
+    );
+}
+
+#[test]
+fn route_rules_escape_literal_glob_characters_in_prefixes() {
+    let rule = route_dir_rule("app/routes", "", "[draft]", None, RouteFileKind::Standard);
+    let excluded = fallow_config::compile_path_glob(&rule.exclude_globs[0])
+        .expect("valid glob")
+        .compile_matcher();
+    assert!(excluded.is_match("app/routes/[draft]post.tsx"));
+    assert!(!excluded.is_match("app/routes/about.tsx"));
+}
+
+#[test]
+fn normalize_project_relative_rejects_excess_parent_traversal() {
+    assert!(normalize_project_relative("app", "../../secret.tsx").is_none());
+    assert!(normalize_project_relative("src/routes", "../../../outside.tsx").is_none());
 }
