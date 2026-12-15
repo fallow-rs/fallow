@@ -30,6 +30,13 @@ fn is_node_module_source(source: &StringLiteral<'_>) -> bool {
     NODE_MODULE_SOURCES.contains(&source.value.text().as_ref())
 }
 
+fn is_import_meta_url(expr: &Expression<'_>) -> bool {
+    let Expression::StaticMemberExpression(member) = expr else {
+        return false;
+    };
+    matches!(member.object, Expression::ImportMeta(_)) && member.property.name == "url"
+}
+
 fn is_import_meta_file(expr: &Expression<'_>) -> bool {
     let Expression::StaticMemberExpression(member) = expr else {
         return false;
@@ -47,7 +54,7 @@ fn is_file_url_to_path_of_import_meta(call: &CallExpression<'_>) -> bool {
     callee_matches
         && matches!(
             call.arguments.as_slice(),
-            [argument] if argument.as_expression().is_some_and(is_import_meta_file)
+            [argument] if argument.as_expression().is_some_and(is_import_meta_url)
         )
 }
 

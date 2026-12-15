@@ -1,7 +1,8 @@
 //! Trusted module-relative path expressions (issue #3711).
 //!
 //! A path that starts from the module location (`import.meta.url`,
-//! `import.meta.dirname`, `import.meta.filename`, `__dirname`, `__filename`)
+//! `import.meta.dirname`, `import.meta.dir`, `import.meta.filename`,
+//! `import.meta.path`, `__dirname`, `__filename`)
 //! or the process working directory (`process.cwd()`), and adds only literal
 //! segments, cannot carry caller input. Security sink capture treats such an
 //! argument like a literal, so it does not become a path-traversal candidate.

@@ -277,6 +277,8 @@ fn another_base_records_nothing() {
         "const req = createRequire('/other/base');\nreq('sax');\nreq.resolve('sax');",
         "createRequire(import.meta.url, 'extra')('sax');",
         "createRequire(fileURLToPath(other))('sax');",
+        "createRequire(fileURLToPath(import.meta.filename))('sax');",
+        "createRequire(fileURLToPath(import.meta.path))('sax');",
     ] {
         let source = with_import(body);
         assert!(loads(&source).is_empty(), "load in {body}");
