@@ -42,6 +42,9 @@ pub enum ResolveResult {
     NpmPackage(String),
     /// Bare npm package referenced through CommonJS `require()`.
     CommonJsNpmPackage(String),
+    /// Bare npm package referenced only at build time (for example a CSS
+    /// `@plugin` inside an external stylesheet).
+    BuildTimeNpmPackage(String),
     /// Could not resolve.
     Unresolvable(String),
 }
@@ -59,6 +62,7 @@ impl ResolveResult {
             Self::ExternalFile(_)
             | Self::NpmPackage(_)
             | Self::CommonJsNpmPackage(_)
+            | Self::BuildTimeNpmPackage(_)
             | Self::Unresolvable(_) => None,
         }
     }
@@ -83,7 +87,16 @@ impl ResolveResult {
     /// Return whether this target is an unresolved bare package edge.
     #[must_use]
     pub const fn is_bare_package(&self) -> bool {
-        matches!(self, Self::NpmPackage(_) | Self::CommonJsNpmPackage(_))
+        matches!(
+            self,
+            Self::NpmPackage(_) | Self::CommonJsNpmPackage(_) | Self::BuildTimeNpmPackage(_)
+        )
+    }
+
+    /// Return whether this target is a build-time-only bare package edge.
+    #[must_use]
+    pub(crate) const fn is_build_time_package(&self) -> bool {
+        matches!(self, Self::BuildTimeNpmPackage(_))
     }
 
     /// Retain CommonJS provenance on targets that can participate in upgrades.
@@ -110,7 +123,8 @@ impl ResolveResult {
             Self::InternalPackageModule { package_name, .. }
             | Self::CommonJsInternalPackageModule { package_name, .. }
             | Self::NpmPackage(package_name)
-            | Self::CommonJsNpmPackage(package_name) => Some(package_name),
+            | Self::CommonJsNpmPackage(package_name)
+            | Self::BuildTimeNpmPackage(package_name) => Some(package_name),
             Self::InternalModule(_)
             | Self::CommonJsInternalModule(_)
             | Self::SyntheticAutoImport(_)
@@ -256,9 +270,11 @@ pub struct ResolvedModule {
     /// All dynamic imports with resolved targets.
     pub resolved_dynamic_imports: Vec<ResolvedImport>,
     /// The module augmentations (`declare module "x" { ... }`) with resolved
-    /// targets, as type-only side-effect imports. Proof producer rules read
-    /// them. They are not graph edges: an augmentation does not load the
-    /// module that it names.
+    /// targets: one type-only named import for each top-level name that the
+    /// augmentation declares, or one type-only side-effect import when it
+    /// declares none. Proof producer rules read them. An augmentation of a
+    /// project file becomes a type-only graph edge that credits the merged
+    /// exports.
     pub resolved_augmentations: Vec<ResolvedImport>,
     /// Dynamic import patterns and their matched target files.
     pub resolved_dynamic_patterns: Vec<(fallow_types::extract::DynamicImportPattern, Vec<FileId>)>,
@@ -347,6 +363,22 @@ pub struct ScopedPathAlias {
     pub prefix: String,
     /// The replacement directory, relative to the project root.
     pub replacement: String,
+}
+
+/// A wildcard alias mapping from a plugin config, such as Next.js
+/// `turbopack.resolveAlias` (`"foo/*": "./stubs/*"`).
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct WildcardAlias {
+    /// Workspace root relative to the project root, or empty for root scope.
+    pub scope: String,
+    /// Literal prefix before `*` in the alias key (e.g. `foo/`).
+    pub find_prefix: String,
+    /// Literal suffix after `*` in the alias key (e.g. `""` or `.js`).
+    pub find_suffix: String,
+    /// Root-relative target prefix before `*` (e.g. `stubs/`).
+    pub target_prefix: String,
+    /// Target suffix after `*` (e.g. `""` or `.ts`).
+    pub target_suffix: String,
 }
 
 /// The missing paths that the `exports` map of a project package names for

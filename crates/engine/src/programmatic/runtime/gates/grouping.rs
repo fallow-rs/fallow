@@ -191,6 +191,7 @@ pub fn resolve_grouping(
     root: &Path,
     codeowners_path: Option<&str>,
     workspace_patterns: &[String],
+    ignore_workspaces: &fallow_config::IgnoreWorkspacesMatcher,
 ) -> Result<Option<OwnershipResolver>, String> {
     let Some(mode) = group_by else {
         return Ok(None);
@@ -217,9 +218,10 @@ pub fn resolve_grouping(
         },
         GroupByMode::Directory => Ok(Some(OwnershipResolver::Directory)),
         GroupByMode::Package => {
-            let workspaces = crate::discover::discover_workspace_packages_with_patterns(
+            let workspaces = crate::discover::discover_workspace_packages_with_ignores(
                 root,
                 workspace_patterns,
+                ignore_workspaces,
             );
             if workspaces.is_empty() {
                 Err(
@@ -250,6 +252,7 @@ pub(crate) fn for_config(
         &config.root,
         config.codeowners.as_deref(),
         &config.workspace_patterns,
+        &config.ignore_workspaces,
     )
     .map_err(|message| fallow_output::ProgrammaticError::new(message, 2).with_context("group_by"))?
     .ok_or_else(|| fallow_output::ProgrammaticError::new("missing group resolver", 2))

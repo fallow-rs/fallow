@@ -30,12 +30,19 @@ fn is_node_module_source(source: &StringLiteral<'_>) -> bool {
     NODE_MODULE_SOURCES.contains(&source.value.text().as_ref())
 }
 
+fn is_import_meta_url(expr: &Expression<'_>) -> bool {
+    let Expression::StaticMemberExpression(member) = expr else {
+        return false;
+    };
+    matches!(member.object, Expression::ImportMeta(_)) && member.property.name == "url"
+}
+
 fn is_import_meta_file(expr: &Expression<'_>) -> bool {
     let Expression::StaticMemberExpression(member) = expr else {
         return false;
     };
     matches!(member.object, Expression::ImportMeta(_))
-        && matches!(member.property.name.as_str(), "url" | "filename")
+        && matches!(member.property.name.as_str(), "url" | "filename" | "path")
 }
 
 fn is_file_url_to_path_of_import_meta(call: &CallExpression<'_>) -> bool {
@@ -47,7 +54,7 @@ fn is_file_url_to_path_of_import_meta(call: &CallExpression<'_>) -> bool {
     callee_matches
         && matches!(
             call.arguments.as_slice(),
-            [argument] if argument.as_expression().is_some_and(is_import_meta_file)
+            [argument] if argument.as_expression().is_some_and(is_import_meta_url)
         )
 }
 
@@ -180,7 +187,9 @@ impl ModuleInfoExtractor {
     }
 
     fn is_create_require_alias(&self, name: &str) -> bool {
-        self.create_require_aliases.contains(name) && !self.nested_scope_shadows(name)
+        self.create_require_aliases.contains(name)
+            && !self.nested_scope_shadows(name)
+            && !self.is_catch_param_name(name)
     }
 
     /// Whether the innermost declaration of `name` binds a `require` function
@@ -196,9 +205,73 @@ impl ModuleInfoExtractor {
             Some(index) => self
                 .scoped_require_aliases
                 .get(index)
-                .is_some_and(|scope| scope.contains(name)),
-            None => self.module_require_aliases.contains(name),
+                .and_then(|scope| scope.get(name))
+                .is_some_and(|&catch_depth| !self.is_catch_param_name_since(catch_depth, name)),
+            None => self.module_require_aliases.contains(name) && !self.is_catch_param_name(name),
         }
+    }
+
+    /// Whether a top-level statement in `program` declares a non-ambient
+    /// `require` binding that is not a proven `createRequire(<this file>)`.
+    ///
+    /// Used by pre-walk program scans that run before `local_declaration_names`
+    /// is populated during AST traversal.
+    pub(in crate::visitor) fn program_shadows_module_require(&self, program: &Program<'_>) -> bool {
+        program.body.iter().any(|statement| match statement {
+            Statement::ImportDeclaration(decl) if !decl.import_kind.is_type() => {
+                decl.specifiers.iter().flatten().any(|spec| match spec {
+                    ImportDeclarationSpecifier::ImportSpecifier(named) => {
+                        !named.import_kind.is_type() && named.local.name == REQUIRE
+                    }
+                    ImportDeclarationSpecifier::ImportDefaultSpecifier(default_spec) => {
+                        default_spec.local.name == REQUIRE
+                    }
+                    ImportDeclarationSpecifier::ImportNamespaceSpecifier(ns) => {
+                        ns.local.name == REQUIRE
+                    }
+                })
+            }
+            Statement::TSImportEqualsDeclaration(decl) => {
+                !decl.import_kind.is_type() && decl.id.name == REQUIRE
+            }
+            Statement::FunctionDeclaration(func) => {
+                !func.declare && func.id.as_ref().is_some_and(|id| id.name == REQUIRE)
+            }
+            Statement::ClassDeclaration(class) => {
+                !class.declare && class.id.as_ref().is_some_and(|id| id.name == REQUIRE)
+            }
+            Statement::VariableDeclaration(decl) => self.var_decl_shadows_module_require(decl),
+            Statement::ExportDeclaration(export) => match &export.declaration {
+                Declaration::TSImportEqualsDeclaration(decl) => {
+                    !decl.import_kind.is_type() && decl.id.name == REQUIRE
+                }
+                Declaration::FunctionDeclaration(func) => {
+                    !func.declare && func.id.as_ref().is_some_and(|id| id.name == REQUIRE)
+                }
+                Declaration::ClassDeclaration(class) => {
+                    !class.declare && class.id.as_ref().is_some_and(|id| id.name == REQUIRE)
+                }
+                Declaration::VariableDeclaration(decl) => {
+                    self.var_decl_shadows_module_require(decl)
+                }
+                _ => false,
+            },
+            _ => false,
+        })
+    }
+
+    fn var_decl_shadows_module_require(&self, decl: &VariableDeclaration<'_>) -> bool {
+        if decl.declare {
+            return false;
+        }
+        decl.declarations.iter().any(|declarator| {
+            self.this_file_require_binding(declarator) != Some(REQUIRE)
+                && declarator
+                    .id
+                    .get_binding_identifiers()
+                    .iter()
+                    .any(|id| id.name == REQUIRE)
+        })
     }
 
     /// Whether `expr` is a `require` function of this file: the inline call,
@@ -210,6 +283,29 @@ impl ModuleInfoExtractor {
                 is_this_file_create_require_call(inner, |name| self.is_create_require_alias(name))
             }
         }
+    }
+
+    /// Whether `callee` is a real module `require` function at the current
+    /// scope: a proven `createRequire` binding/call of this file, or an
+    /// unshadowed `require` identifier.
+    pub(in crate::visitor) fn is_unshadowed_module_require_callee(
+        &self,
+        callee: &Expression<'_>,
+    ) -> bool {
+        if self.is_this_file_require(callee) {
+            return true;
+        }
+        if !matches!(
+            callee.get_inner_expression(),
+            Expression::Identifier(ident) if ident.name == REQUIRE
+        ) {
+            return false;
+        }
+        let local_non_ambient =
+            self.local_declaration_names.contains(REQUIRE) && !self.opaque_loads.ambient_require;
+        !self.nested_scope_shadows(REQUIRE)
+            && !self.is_catch_param_name(REQUIRE)
+            && !local_non_ambient
     }
 
     fn is_require_load_callee(&self, callee: &Expression<'_>) -> bool {
@@ -299,11 +395,12 @@ impl ModuleInfoExtractor {
                 continue;
             }
             self.record_nested_declaration_names(declarator.id.get_binding_identifiers());
+            let catch_depth = self.catch_scope_depth();
             if let Some(name) = require_binding
                 && self.namespace_depth == 0
                 && let Some(scope) = self.scoped_require_aliases.last_mut()
             {
-                scope.insert(name.to_string());
+                scope.insert(name.to_string(), catch_depth);
             }
         }
     }

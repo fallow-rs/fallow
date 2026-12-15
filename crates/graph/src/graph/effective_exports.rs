@@ -508,6 +508,26 @@ impl EffectiveExportIndex {
             })
     }
 
+    /// Resolve `name` on `file_id` to a declaration in type space only: an
+    /// interface, a type alias or another type-only export. Unlike
+    /// [`Self::resolve`] with [`ExportNamespace::Type`], a value export does
+    /// not answer, so a module augmentation never credits a value of the
+    /// same name (issue #6547).
+    pub(super) fn resolve_declared_type(
+        &self,
+        file_id: FileId,
+        name: &str,
+    ) -> EffectiveExportResolution {
+        let Some(name) = self.name_ids.get(name) else {
+            return EffectiveExportResolution::Missing;
+        };
+        self.resolutions
+            .get(&ExportKey::new(file_id, *name))
+            .map_or(EffectiveExportResolution::Missing, |resolutions| {
+                resolutions.r#type
+            })
+    }
+
     /// The interned id of `name`, or `None` when no module resolves it.
     pub(in crate::graph) fn name_id(&self, name: &str) -> Option<ExportNameId> {
         self.name_ids.get(name).copied()

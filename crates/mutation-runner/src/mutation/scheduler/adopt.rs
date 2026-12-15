@@ -194,7 +194,7 @@ impl Worker<'_> {
     /// `need` files that it cannot run yet. A test that failed in a control run stays out, and so does a
     /// taken test that failed in a control run of a companion of this
     /// worker: each job without it then ends after at most one more run.
-    fn adopt(&mut self, need: &[String]) -> Result<(), EnsureError> {
+    pub(super) fn adopt(&mut self, need: &[String]) -> Result<(), EnsureError> {
         let Some(index) = self.index else {
             return Ok(());
         };
@@ -349,6 +349,7 @@ impl Worker<'_> {
             loop_budget_ms: None,
             bail: false,
             worker_mode: None,
+            confirm_reused_kills: false,
             isolate_passing_batches: false,
         });
         let watchdog = Duration::from_millis(timeout_ms + job.setup_ms + WATCHDOG_GRACE_MS);

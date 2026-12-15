@@ -1,4 +1,4 @@
-//! Orphan module declaration files.
+//! Declaration file and ambient TypeScript script entry-point seeding.
 //!
 //! The graph seeds every declaration file (`.d.ts`, `.d.mts`, `.d.cts`) as an
 //! entry point, because TypeScript reads ambient declarations through the
@@ -8,10 +8,20 @@
 //! block adds nothing to the global scope: it matters only when something
 //! points to it.
 //!
-//! [`find_orphan_module_declaration_files`] names the module declaration files
-//! that nothing points to. The graph does not seed them, so an orphan is
-//! reported as an unused file and its imports no longer keep other modules
-//! reachable. A declaration file stays seeded when any of these holds:
+//! A `.ts` or `.tsx` script file (no top-level import or export) that holds
+//! only ambient or global type declarations (for example `declare module "..."`,
+//! `declare const`, or `interface Window`) has the same global effect when a
+//! tsconfig includes it or a `/// <reference path="..." />` directive names it.
+//!
+//! [`find_declaration_seeding`] returns both overrides of the path-based
+//! default:
+//!
+//! - `unseeded_declarations`: orphan module declaration files that nothing
+//!   points to, so the graph does not seed them;
+//! - `seeded_ambient_scripts`: tsconfig-covered or referenced ambient-only
+//!   `.ts` and `.tsx` scripts, so the graph seeds them as entry points.
+//!
+//! A declaration file stays seeded when any of these holds:
 //!
 //! - it is a script file, or it has a top-level `declare global` or
 //!   string-named `declare module` block, or it did not parse cleanly;
@@ -34,7 +44,7 @@ use globset::GlobBuilder;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::extract::ModuleInfo;
-use crate::graph::is_declaration_file_path;
+use crate::graph::{DeclarationSeeding, is_declaration_file_path};
 
 use super::{DiscoveredFile, FileId};
 
@@ -47,63 +57,119 @@ const DECLARATION_SUFFIXES: &[&str] = &[".d.ts", ".d.mts", ".d.cts"];
 /// The `exclude` TypeScript applies when a config sets none.
 const DEFAULT_TSCONFIG_EXCLUDE: &[&str] = &["node_modules", "bower_components", "jspm_packages"];
 
-/// Name the module declaration files that nothing points to.
+/// Compute the declaration and ambient-script entry-point overrides for `files`.
 ///
 /// `root` bounds the directory-chain lookups for package.json and tsconfig
-/// files. The result is empty for a project without such files, and the cost
-/// past the first pass over `files` is limited to the candidates.
+/// files. When no file is a candidate for either override, this returns
+/// immediately without touching the filesystem.
 #[must_use]
-pub fn find_orphan_module_declaration_files(
+pub fn find_declaration_seeding(
     root: &Path,
     files: &[DiscoveredFile],
     modules: &[ModuleInfo],
-) -> FxHashSet<FileId> {
+) -> DeclarationSeeding {
     let module_by_id: FxHashMap<FileId, &ModuleInfo> = modules
         .iter()
         .map(|module| (module.file_id, module))
         .collect();
 
-    let candidates: Vec<&DiscoveredFile> = files
-        .iter()
-        .filter(|file| is_declaration_file_path(&file.path))
-        .filter(|file| {
-            module_by_id
-                .get(&file.id)
-                .is_some_and(|module| is_plain_module_declaration(module))
-        })
-        .collect();
-    if candidates.is_empty() {
-        return FxHashSet::default();
+    let mut orphan_candidates: Vec<&DiscoveredFile> = Vec::new();
+    let mut ambient_script_candidates: Vec<&DiscoveredFile> = Vec::new();
+    for file in files {
+        let Some(module) = module_by_id.get(&file.id) else {
+            continue;
+        };
+        if is_declaration_file_path(&file.path) {
+            if is_plain_module_declaration(module) {
+                orphan_candidates.push(file);
+            }
+        } else if is_ambient_script_ts_path(&file.path) && is_clean_ambient_script(module) {
+            ambient_script_candidates.push(file);
+        }
+    }
+
+    if orphan_candidates.is_empty() && ambient_script_candidates.is_empty() {
+        return DeclarationSeeding::default();
     }
 
     let referenced = triple_slash_reference_targets(files, &module_by_id);
     let mut lookups = DirectoryChainLookups::new(root);
 
-    candidates
+    let unseeded_declarations = orphan_candidates
         .into_iter()
-        .filter(|file| !referenced.contains(&normalize_lexically(&file.path)))
+        .filter(|file| !referenced.contains_key(&normalize_lexically(&file.path)))
         .filter(|file| !has_same_stem_sibling(&file.path))
         .filter(|file| {
             !lookups.named_by_package_json(root, &file.path)
                 && !lookups.covered_by_tsconfig(root, &file.path)
         })
         .map(|file| file.id)
-        .collect()
+        .collect();
+
+    let seeded_ambient_scripts = ambient_script_candidates
+        .into_iter()
+        .filter(|file| {
+            let normalized = normalize_lexically(&file.path);
+            let referenced_as_script = referenced.get(&normalized).is_some_and(|referrers| {
+                referrers.iter().any(|referrer| {
+                    lookups.reference_allows_ambient_script(root, referrer, &file.path)
+                })
+            });
+            referenced_as_script || lookups.source_covered_by_tsconfig_as_script(root, &file.path)
+        })
+        .map(|file| file.id)
+        .collect();
+
+    DeclarationSeeding {
+        unseeded_declarations,
+        seeded_ambient_scripts,
+    }
 }
 
 /// A cleanly parsed module file without global declarations.
 fn is_plain_module_declaration(module: &ModuleInfo) -> bool {
-    !module.has_global_declarations() && module.parse_error_count == 0 && !module.parse_panicked()
+    !module.declaration_scope.has_global_declarations()
+        && module.parse_error_count == 0
+        && !module.parse_panicked()
 }
 
-/// Every path a `/// <reference path="..." />` directive in the project can
-/// name, resolved against the directory of the file that holds it. A path
-/// without a declaration suffix also names the `.d.ts` file TypeScript tries.
+/// A non-declaration TypeScript path that TypeScript can read as a global
+/// script (`.ts` or `.tsx`). `.mts` and `.cts` are always module files.
+fn is_ambient_script_ts_path(path: &Path) -> bool {
+    !is_declaration_file_path(path)
+        && path
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .is_some_and(|ext| matches!(ext, "ts" | "tsx"))
+}
+
+/// A cleanly parsed script file that holds only ambient or global type
+/// declarations and no runtime statements.
+fn is_clean_ambient_script(module: &ModuleInfo) -> bool {
+    module.declaration_scope.is_ambient_script()
+        && module.parse_error_count == 0
+        && !module.parse_panicked()
+        && !module.parse_nesting_too_deep()
+}
+
+/// Extensions TypeScript tries in order for an extensionless
+/// `/// <reference path="..." />` directive.
+const REFERENCE_PATH_EXTENSIONS: &[&str] = &[".ts", ".tsx", ".d.ts"];
+
+/// Map each resolved target of a leading `/// <reference path="..." />`
+/// directive to the files that reference it.
+///
+/// An exact path wins when it exists; otherwise TypeScript tries `.ts`,
+/// `.tsx`, and `.d.ts` in order and resolves to the first existing file.
 fn triple_slash_reference_targets(
     files: &[DiscoveredFile],
     module_by_id: &FxHashMap<FileId, &ModuleInfo>,
-) -> FxHashSet<PathBuf> {
-    let mut targets = FxHashSet::default();
+) -> FxHashMap<PathBuf, Vec<PathBuf>> {
+    let discovered_paths: FxHashSet<PathBuf> = files
+        .iter()
+        .map(|file| normalize_lexically(&file.path))
+        .collect();
+    let mut targets: FxHashMap<PathBuf, Vec<PathBuf>> = FxHashMap::default();
     for file in files {
         let Some(module) = module_by_id.get(&file.id) else {
             continue;
@@ -112,14 +178,27 @@ fn triple_slash_reference_targets(
             continue;
         };
         for reference in &module.triple_slash_reference_paths {
-            let target = normalize_lexically(&dir.join(reference));
-            let mut with_suffix = target.clone().into_os_string();
-            with_suffix.push(".d.ts");
-            targets.insert(PathBuf::from(with_suffix));
-            targets.insert(target);
+            let base = normalize_lexically(&dir.join(reference));
+            let resolved = resolve_reference_path(&base, &discovered_paths);
+            targets.entry(resolved).or_default().push(file.path.clone());
         }
     }
     targets
+}
+
+fn resolve_reference_path(base: &Path, discovered_paths: &FxHashSet<PathBuf>) -> PathBuf {
+    if discovered_paths.contains(base) || base.is_file() {
+        return base.to_path_buf();
+    }
+    for extension in REFERENCE_PATH_EXTENSIONS {
+        let mut with_ext = base.as_os_str().to_os_string();
+        with_ext.push(extension);
+        let candidate = PathBuf::from(with_ext);
+        if discovered_paths.contains(&candidate) || candidate.is_file() {
+            return candidate;
+        }
+    }
+    base.to_path_buf()
 }
 
 /// The file name of a declaration file without its declaration suffix.
@@ -147,6 +226,9 @@ fn has_same_stem_sibling(path: &Path) -> bool {
 /// every candidate of one run.
 struct DirectoryChainLookups {
     package_type_targets: FxHashMap<PathBuf, Vec<PathTarget>>,
+    /// Per-directory `"type": "module"` check: `None` when no `package.json`
+    /// sits in that directory, `Some(true)` for ESM, `Some(false)` otherwise.
+    package_is_esm: FxHashMap<PathBuf, Option<bool>>,
     tsconfig_scopes: FxHashMap<PathBuf, Vec<TsconfigScope>>,
     /// The parsed tsconfig files of the run. The configs of many folders
     /// often extend one base config, which is then parsed once.
@@ -181,6 +263,7 @@ impl DirectoryChainLookups {
     fn new(root: &Path) -> Self {
         Self {
             package_type_targets: FxHashMap::default(),
+            package_is_esm: FxHashMap::default(),
             tsconfig_scopes: FxHashMap::default(),
             tsconfig_sources: TsconfigSources {
                 root: root.to_path_buf(),
@@ -206,9 +289,76 @@ impl DirectoryChainLookups {
                 .entry(dir.to_path_buf())
                 .or_insert_with(|| directory_tsconfig_scopes(dir, sources))
                 .iter()
-                .any(|scope| scope.covers(path))
+                .any(|scope| scope.covers_declaration(path))
         })
     }
+
+    fn nearest_package_is_esm(&mut self, root: &Path, path: &Path) -> bool {
+        for dir in directory_chain(root, path) {
+            let entry = *self
+                .package_is_esm
+                .entry(dir.to_path_buf())
+                .or_insert_with(|| directory_package_is_esm(root, dir));
+            if let Some(is_esm) = entry {
+                return is_esm;
+            }
+        }
+        false
+    }
+
+    fn source_covered_by_tsconfig_as_script(&mut self, root: &Path, path: &Path) -> bool {
+        let is_esm = self.nearest_package_is_esm(root, path);
+        let sources = &self.tsconfig_sources;
+        directory_chain(root, path).any(|dir| {
+            self.tsconfig_scopes
+                .entry(dir.to_path_buf())
+                .or_insert_with(|| directory_tsconfig_scopes(dir, sources))
+                .iter()
+                .any(|scope| scope.covers_source_as_script(path, is_esm))
+        })
+    }
+
+    /// Whether a `/// <reference path="..." />` in `referrer` loads `target`
+    /// as a global script rather than as an isolated module.
+    fn reference_allows_ambient_script(
+        &mut self,
+        root: &Path,
+        referrer: &Path,
+        target: &Path,
+    ) -> bool {
+        let is_esm = self.nearest_package_is_esm(root, target);
+        let sources = &self.tsconfig_sources;
+        let mut saw_covering_config = false;
+        for dir in directory_chain(root, referrer) {
+            let scopes = self
+                .tsconfig_scopes
+                .entry(dir.to_path_buf())
+                .or_insert_with(|| directory_tsconfig_scopes(dir, sources));
+            for scope in scopes {
+                if scope.script_mode == ScriptDetectionMode::Unreadable
+                    || !scope.covers_declaration(referrer)
+                {
+                    continue;
+                }
+                saw_covering_config = true;
+                if scope.script_mode.allows_ambient_script(is_esm) {
+                    return true;
+                }
+            }
+        }
+        !saw_covering_config
+    }
+}
+
+/// Whether `dir/package.json` exists and sets `"type": "module"`.
+fn directory_package_is_esm(root: &Path, dir: &Path) -> Option<bool> {
+    let manifest_path = dir.join("package.json");
+    if !manifest_path.is_file() {
+        return None;
+    }
+    let content = super::project_read::read_project_file(root, &manifest_path)?;
+    let manifest = serde_json::from_str::<serde_json::Value>(&content).ok()?;
+    Some(manifest.get("type").and_then(serde_json::Value::as_str) == Some("module"))
 }
 
 /// The ancestors of `path`, from its directory up to and including `root`.
@@ -315,36 +465,95 @@ fn package_target(dir: &Path, raw: &str) -> Vec<PathTarget> {
 }
 
 /// The file set of one tsconfig, after its `extends` chain.
+/// How a tsconfig classifies a `.ts` or `.tsx` file without top-level `import`
+/// or `export` syntax.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ScriptDetectionMode {
+    /// Fallback for an unreadable or malformed config: keeps `.d.ts` files
+    /// conservatively, but never affirmatively seeds `.ts` or `.tsx` scripts.
+    Unreadable,
+    /// `moduleDetection: "force"`: every non-declaration file is a module.
+    ForcedModule,
+    /// `moduleDetection: "auto"` (default) with a Node ESM `module` setting
+    /// (`node16`, `node18`, `node20`, `nodenext`): script only outside
+    /// `"type": "module"` packages.
+    NodeAuto,
+    /// `moduleDetection: "legacy"`, or `auto` with a non-Node-ESM `module`
+    /// setting: files without import or export syntax are global scripts.
+    Script,
+}
+
+impl ScriptDetectionMode {
+    fn from_merged(merged: &fallow_config::MergedTsconfig) -> Self {
+        let module_detection = merged.compiler_option_str("moduleDetection");
+        if module_detection.is_some_and(|v| v.eq_ignore_ascii_case("force")) {
+            return Self::ForcedModule;
+        }
+        if module_detection.is_some_and(|v| v.eq_ignore_ascii_case("legacy")) {
+            return Self::Script;
+        }
+        let is_node_module = merged.compiler_option_str("module").is_some_and(|value| {
+            value.eq_ignore_ascii_case("node16")
+                || value.eq_ignore_ascii_case("node18")
+                || value.eq_ignore_ascii_case("node20")
+                || value.eq_ignore_ascii_case("nodenext")
+        });
+        if is_node_module {
+            Self::NodeAuto
+        } else {
+            Self::Script
+        }
+    }
+
+    const fn allows_ambient_script(self, package_is_esm: bool) -> bool {
+        match self {
+            Self::Unreadable | Self::ForcedModule => false,
+            Self::NodeAuto => !package_is_esm,
+            Self::Script => true,
+        }
+    }
+}
+
 struct TsconfigScope {
     files: Vec<PathBuf>,
     include: Vec<PathMatcher>,
     exclude: Vec<PathMatcher>,
     type_roots: Vec<PathBuf>,
+    script_mode: ScriptDetectionMode,
 }
 
 impl TsconfigScope {
-    /// A scope that covers every file, for a config that does not parse.
-    fn everything(dir: &Path) -> Self {
+    /// A scope that covers every declaration file, for a config that does not
+    /// parse. Non-declaration `.ts`/`.tsx` scripts are not seeded by this
+    /// fallback.
+    fn everything_declarations_only(dir: &Path) -> Self {
         Self {
             files: Vec::new(),
             include: pattern_matchers(dir, "**/*"),
             exclude: Vec::new(),
             type_roots: Vec::new(),
+            script_mode: ScriptDetectionMode::Unreadable,
         }
     }
 
-    fn covers(&self, path: &Path) -> bool {
-        if self.files.iter().any(|file| file == path)
-            || self
-                .type_roots
-                .iter()
-                .any(|type_root| path.starts_with(type_root))
-        {
+    fn covers_declaration(&self, path: &Path) -> bool {
+        self.type_roots
+            .iter()
+            .any(|type_root| path.starts_with(type_root))
+            || self.covers_file_set(path)
+    }
+
+    fn covers_file_set(&self, path: &Path) -> bool {
+        if self.files.iter().any(|file| file == path) {
             return true;
         }
         let text = slash_path(path);
         self.include.iter().any(|glob| glob.is_match(&text))
             && !self.exclude.iter().any(|glob| glob.is_match(&text))
+    }
+
+    fn covers_source_as_script(&self, path: &Path, package_is_esm: bool) -> bool {
+        self.script_mode.allows_ambient_script(package_is_esm) && self.covers_file_set(path)
     }
 }
 
@@ -384,18 +593,18 @@ fn is_tsconfig_name(name: &str) -> bool {
 /// The `files`, `include`, `exclude` and `typeRoots` fields of a config
 /// after its `extends` chain. Each field keeps the directory of the
 /// config that set it, as TypeScript resolves them.
-#[derive(Default)]
 struct RawScope {
     files: Option<Vec<PathBuf>>,
     include: Option<Vec<fallow_config::TsconfigPattern>>,
     exclude: Option<Vec<fallow_config::TsconfigPattern>>,
     type_roots: Option<Vec<PathBuf>>,
+    script_mode: ScriptDetectionMode,
 }
 
 fn load_tsconfig_scope(config: &Path, sources: &TsconfigSources) -> TsconfigScope {
     let dir = config.parent().unwrap_or(config);
     let Some(raw) = load_raw_scope(config, sources) else {
-        return TsconfigScope::everything(dir);
+        return TsconfigScope::everything_declarations_only(dir);
     };
 
     let include = match (&raw.include, &raw.files) {
@@ -421,6 +630,7 @@ fn load_tsconfig_scope(config: &Path, sources: &TsconfigSources) -> TsconfigScop
         include,
         exclude,
         type_roots: raw.type_roots.unwrap_or_default(),
+        script_mode: raw.script_mode,
     }
 }
 
@@ -444,11 +654,13 @@ fn load_raw_scope(config: &Path, sources: &TsconfigSources) -> Option<RawScope> 
                     .collect(),
             )
         });
+    let script_mode = ScriptDetectionMode::from_merged(&merged);
     Some(RawScope {
         files,
         include: merged.file_set_patterns(fallow_config::TsconfigFileSet::Include),
         exclude: merged.file_set_patterns(fallow_config::TsconfigFileSet::Exclude),
         type_roots: merged.path_list_option("typeRoots"),
+        script_mode,
     })
 }
 
@@ -533,15 +745,24 @@ fn normalize_lexically(path: &Path) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use fallow_types::extract::ModuleFlags;
+
+    use fallow_types::extract::DeclarationScope;
 
     fn module(id: u32, has_global_declarations: bool, references: &[&str]) -> ModuleInfo {
         ModuleInfo {
-            module_flags: ModuleFlags::empty().with_value(
-                ModuleFlags::HAS_GLOBAL_DECLARATIONS,
-                has_global_declarations,
-            ),
+            declaration_scope: if has_global_declarations {
+                DeclarationScope::Global
+            } else {
+                DeclarationScope::Module
+            },
             triple_slash_reference_paths: references.iter().map(|r| (*r).to_string()).collect(),
+            ..ModuleInfo::empty(FileId(id))
+        }
+    }
+
+    fn ambient_script_module(id: u32) -> ModuleInfo {
+        ModuleInfo {
+            declaration_scope: DeclarationScope::AmbientScript,
             ..ModuleInfo::empty(FileId(id))
         }
     }
@@ -579,7 +800,30 @@ mod tests {
             files.push(file.clone());
             modules.push(info.clone());
         }
-        find_orphan_module_declaration_files(root, &files, &modules).contains(&FileId(0))
+        find_declaration_seeding(root, &files, &modules)
+            .unseeded_declarations
+            .contains(&FileId(0))
+    }
+
+    fn is_seeded_ambient(
+        root: &Path,
+        relative: &str,
+        module_info: ModuleInfo,
+        others: &[(DiscoveredFile, ModuleInfo)],
+    ) -> bool {
+        let mut files = vec![DiscoveredFile {
+            id: FileId(0),
+            path: root.join(relative),
+            size_bytes: 1,
+        }];
+        let mut modules = vec![module_info];
+        for (file, info) in others {
+            files.push(file.clone());
+            modules.push(info.clone());
+        }
+        find_declaration_seeding(root, &files, &modules)
+            .seeded_ambient_scripts
+            .contains(&FileId(0))
     }
 
     fn project() -> tempfile::TempDir {
@@ -846,5 +1090,177 @@ mod tests {
         assert_eq!(declaration_stem(Path::new("a/b.d.mts")), Some("b"));
         assert_eq!(declaration_stem(Path::new("a/b.css.d.cts")), Some("b.css"));
         assert_eq!(declaration_stem(Path::new("a/.d.ts")), None);
+    }
+
+    #[test]
+    fn ambient_ts_script_is_seeded_only_when_covered_by_tsconfig_or_reference() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        write(
+            dir.path(),
+            "src/types.ts",
+            "declare module \"pkg\" { export const x: number; }\n",
+        );
+        assert!(!is_seeded_ambient(
+            dir.path(),
+            "src/types.ts",
+            ambient_script_module(0),
+            &[],
+        ));
+
+        write(dir.path(), "tsconfig.json", r#"{"include": ["src"]}"#);
+        assert!(is_seeded_ambient(
+            dir.path(),
+            "src/types.ts",
+            ambient_script_module(0),
+            &[],
+        ));
+
+        write(
+            dir.path(),
+            "tsconfig.json",
+            r#"{"include": ["src"], "exclude": ["src/types.ts"]}"#,
+        );
+        assert!(!is_seeded_ambient(
+            dir.path(),
+            "src/types.ts",
+            ambient_script_module(0),
+            &[],
+        ));
+
+        // typeRoots alone does not load non-declaration `.ts` scripts.
+        write(
+            dir.path(),
+            "tsconfig.json",
+            r#"{"include": ["app"], "compilerOptions": {"typeRoots": ["./src"]}}"#,
+        );
+        assert!(!is_seeded_ambient(
+            dir.path(),
+            "src/types.ts",
+            ambient_script_module(0),
+            &[],
+        ));
+
+        // Leading triple-slash reference path (with or without extension) seeds it.
+        let referrer = DiscoveredFile {
+            id: FileId(1),
+            ..write(dir.path(), "app/index.ts", "export {};\n")
+        };
+        for target in ["../src/types.ts", "../src/types"] {
+            assert!(
+                is_seeded_ambient(
+                    dir.path(),
+                    "src/types.ts",
+                    ambient_script_module(0),
+                    &[(referrer.clone(), module(1, false, &[target]))],
+                ),
+                "{target} must seed src/types.ts"
+            );
+        }
+
+        // Malformed tsconfig fallback does not affirmatively seed `.ts` scripts.
+        write(dir.path(), "tsconfig.json", "{ not json");
+        assert!(!is_seeded_ambient(
+            dir.path(),
+            "src/types.ts",
+            ambient_script_module(0),
+            &[],
+        ));
+
+        // Parse errors and `.mts` paths stay unseeded even when tsconfig covers them.
+        write(dir.path(), "tsconfig.json", r#"{"include": ["src"]}"#);
+        let broken = ModuleInfo {
+            parse_error_count: 1,
+            ..ambient_script_module(0)
+        };
+        assert!(!is_seeded_ambient(dir.path(), "src/types.ts", broken, &[]));
+        write(
+            dir.path(),
+            "src/types.mts",
+            "declare module \"pkg\" { export const x: number; }\n",
+        );
+        assert!(!is_seeded_ambient(
+            dir.path(),
+            "src/types.mts",
+            ambient_script_module(0),
+            &[],
+        ));
+    }
+
+    #[test]
+    fn ambient_ts_script_respects_module_detection_and_node_esm_mode() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        write(
+            dir.path(),
+            "src/types.ts",
+            "interface Local { id: string }\n",
+        );
+        let referrer = DiscoveredFile {
+            id: FileId(1),
+            ..write(dir.path(), "app/index.ts", "export {};\n")
+        };
+
+        // `moduleDetection: "force"` treats `.ts` files as modules for both
+        // tsconfig include and `/// <reference path>` directives.
+        write(
+            dir.path(),
+            "tsconfig.json",
+            r#"{"include": ["src", "app"], "compilerOptions": {"moduleDetection": "force"}}"#,
+        );
+        assert!(!is_seeded_ambient(
+            dir.path(),
+            "src/types.ts",
+            ambient_script_module(0),
+            &[],
+        ));
+        assert!(!is_seeded_ambient(
+            dir.path(),
+            "src/types.ts",
+            ambient_script_module(0),
+            &[(referrer.clone(), module(1, false, &["../src/types"]))],
+        ));
+
+        // `module: "NodeNext"` under `"type": "module"` treats `.ts` as a
+        // module unless `moduleDetection` is `"legacy"`.
+        write(dir.path(), "package.json", r#"{"type": "module"}"#);
+        write(
+            dir.path(),
+            "tsconfig.json",
+            r#"{"include": ["src", "app"], "compilerOptions": {"module": "NodeNext"}}"#,
+        );
+        assert!(!is_seeded_ambient(
+            dir.path(),
+            "src/types.ts",
+            ambient_script_module(0),
+            &[],
+        ));
+        assert!(!is_seeded_ambient(
+            dir.path(),
+            "src/types.ts",
+            ambient_script_module(0),
+            &[(referrer, module(1, false, &["../src/types"]))],
+        ));
+        write(
+            dir.path(),
+            "tsconfig.json",
+            r#"{"include": ["src"], "compilerOptions": {"module": "NodeNext", "moduleDetection": "legacy"}}"#,
+        );
+        assert!(is_seeded_ambient(
+            dir.path(),
+            "src/types.ts",
+            ambient_script_module(0),
+            &[],
+        ));
+        write(dir.path(), "package.json", r#"{"type": "commonjs"}"#);
+        write(
+            dir.path(),
+            "tsconfig.json",
+            r#"{"include": ["src"], "compilerOptions": {"module": "NodeNext"}}"#,
+        );
+        assert!(is_seeded_ambient(
+            dir.path(),
+            "src/types.ts",
+            ambient_script_module(0),
+            &[],
+        ));
     }
 }

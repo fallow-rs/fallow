@@ -99,6 +99,7 @@ fn build_health_group_resolver(
         opts.root,
         config.codeowners.as_deref(),
         &config.workspace_patterns,
+        &config.ignore_workspaces,
         opts.output,
     )
 }
@@ -159,6 +160,7 @@ fn build_health_scope_inputs<'a>(
         opts.workspace,
         opts.changed_workspaces,
         &config.workspace_patterns,
+        &config.ignore_workspaces,
         opts.output,
     )?;
     let ws_roots =
@@ -988,7 +990,7 @@ fn maybe_print_score_gate_note(result: &HealthResult, options: HealthPrintOption
     if options.gates.min_score.is_none()
         || options.gates.min_severity.is_some()
         || options.flags.contains(HealthPrintFlags::QUIET)
-        || result.report.findings.is_empty()
+        || (result.report.findings.is_empty() && result.report.styling_findings.is_empty())
         || !matches!(result.config.output, OutputFormat::Human)
     {
         return;

@@ -86,7 +86,10 @@ mod type_flow;
 mod visit_module_require;
 #[path = "visit_impl_node_runtime.rs"]
 mod visit_node_runtime;
-pub(in crate::visitor) use visit_node_runtime::{NodeRuntimeBindingCache, ViteBindingKind};
+pub(in crate::visitor) use visit_node_runtime::{
+    BabelCoreBindingKind, EsbuildBindingKind, NodeRuntimeBindingCache, ScopedApiBinding,
+    ViteBindingKind,
+};
 #[path = "visit_impl_object_bindings.rs"]
 mod visit_object_bindings;
 #[path = "visit_impl_object_helpers.rs"]
@@ -229,13 +232,8 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
             VisitorFlags::IS_MODULE_FILE,
             program_has_module_syntax(program),
         );
-        self.flags = self.flags.with_value(
-            VisitorFlags::HAS_GLOBAL_DECLARATIONS,
-            program_has_global_declarations(
-                program,
-                self.flags.contains(VisitorFlags::IS_MODULE_FILE),
-            ),
-        );
+        self.declaration_scope =
+            program_declaration_scope(program, self.flags.contains(VisitorFlags::IS_MODULE_FILE));
         self.record_triple_slash_references(program);
         self.flags = self.flags.with_value(VisitorFlags::CAPTURE_SUBCLASS_PROVENANCE, program.body.iter().any(|statement| match statement {
             Statement::ClassDeclaration(class) => class.heritage.is_some(),
@@ -264,6 +262,8 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
         self.record_program_local_import_loaders(program);
         self.record_program_component_loader_imports(program);
         self.record_program_vite_imports(program);
+        self.record_program_babel_core_imports(program);
+        self.record_program_esbuild_imports(program);
         self.walk_program_and_finish_inert_callees(program);
         self.finish_local_import_loaders();
         self.finish_promise_import_bindings();
@@ -751,7 +751,7 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
             return;
         }
 
-        self.record_export_declaration(&decl.declaration, decl.export_kind().is_type());
+        self.record_export_declaration(&decl.declaration);
 
         if is_namespace {
             self.namespace_depth += 1;
@@ -1351,6 +1351,8 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
         }
         self.record_assignment_expression_facts(expr);
         walk::walk_assignment_expression(self, expr);
+        self.invalidate_babel_core_assignment(&expr.left);
+        self.invalidate_esbuild_assignment(&expr.left);
         self.record_direct_binding_assignment(expr);
     }
 

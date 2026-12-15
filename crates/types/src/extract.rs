@@ -39,14 +39,6 @@ crate::flag_set! {
         PARSE_PANICKED,
         /// `true` when the file nests too deep to parse, so it was not parsed.
         PARSE_NESTING_TOO_DEEP,
-        /// `true` when TypeScript reads this file as adding to the global scope:
-        /// a script file (no top-level import or export), or a module file with a
-        /// top-level `declare global` block or string-named `declare module`
-        /// block. Read only for declaration files (`.d.ts`, `.d.mts`, `.d.cts`):
-        /// a declaration file without global declarations is seeded as an entry
-        /// point only when something points to it. Captured only by JS/TS
-        /// extraction; `false` for every other module.
-        HAS_GLOBAL_DECLARATIONS,
     }
 }
 
@@ -150,6 +142,10 @@ pub struct ModuleInfo {
     /// references that can forge a proof. Read by proof producer rules.
     /// `None` when the module has none of these facts.
     pub proof_facts: Option<Box<ProofFacts>>,
+    /// How TypeScript treats this file's top-level declarations in the global
+    /// scope. Captured only by JS/TS extraction; [`DeclarationScope::Module`]
+    /// for every other module.
+    pub declaration_scope: DeclarationScope,
     /// Raw `path` values of `/// <reference path="..." />` directives in this
     /// file, in source order. A declaration file named by one stays an entry
     /// point. Captured only by JS/TS extraction.
@@ -209,13 +205,6 @@ impl ModuleInfo {
     pub const fn has_angular_component_template_url(&self) -> bool {
         self.module_flags
             .contains(ModuleFlags::HAS_ANGULAR_COMPONENT_TEMPLATE_URL)
-    }
-
-    /// Whether a declaration file adds names to global scope.
-    #[must_use]
-    pub const fn has_global_declarations(&self) -> bool {
-        self.module_flags
-            .contains(ModuleFlags::HAS_GLOBAL_DECLARATIONS)
     }
 
     /// Whether the parser stopped before it could finish the file.
@@ -281,6 +270,7 @@ impl ModuleInfo {
             imported_call_sites: Arc::default(),
             import_binding_references: Arc::default(),
             proof_facts: None,
+            declaration_scope: DeclarationScope::Module,
             triple_slash_reference_paths: Box::default(),
             referenced_import_bindings: Vec::new(),
             component_contracts: None,
@@ -537,6 +527,51 @@ impl VisibilityTag {
     /// For serde `skip_serializing_if`.
     pub fn is_none(&self) -> bool {
         matches!(self, Self::None)
+    }
+}
+
+/// How TypeScript treats a file's top-level declarations in the global scope.
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    Default,
+    PartialEq,
+    Eq,
+    serde::Serialize,
+    serde::Deserialize,
+    bitcode::Encode,
+    bitcode::Decode,
+)]
+pub enum DeclarationScope {
+    /// A module file with no top-level `declare global` or string-named
+    /// `declare module` block, or a non-JS/TS file.
+    #[default]
+    Module,
+    /// A module file with a top-level `declare global` or string-named
+    /// `declare module` block, or a script file that is empty or contains
+    /// runtime statements or directives.
+    Global,
+    /// A script file (no top-level import or export) with no directives or
+    /// runtime statements and at least one ambient or global type declaration.
+    AmbientScript,
+}
+
+impl DeclarationScope {
+    /// `true` when TypeScript reads the file as adding to the global scope.
+    ///
+    /// A declaration file (`.d.ts`, `.d.mts`, `.d.cts`) with this property
+    /// stays seeded as an entry point.
+    #[must_use]
+    pub const fn has_global_declarations(self) -> bool {
+        !matches!(self, Self::Module)
+    }
+
+    /// `true` when the file is a pure ambient or global-type script with no
+    /// top-level imports, exports, directives, or runtime statements.
+    #[must_use]
+    pub const fn is_ambient_script(self) -> bool {
+        matches!(self, Self::AmbientScript)
     }
 }
 

@@ -493,7 +493,7 @@ fn entry_named_re_export_through_star_records_route_provenance_without_duplicate
                 consumer_checked: &FxHashSet::default(),
             },
             &files,
-            &FxHashSet::default(),
+            &crate::graph::DeclarationSeeding::default(),
         )
     });
 

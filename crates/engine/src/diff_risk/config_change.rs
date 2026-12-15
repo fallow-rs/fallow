@@ -93,7 +93,7 @@ impl ConfigSides {
         read_base: &mut dyn FnMut(&Path) -> Option<String>,
     ) -> Vec<ConfigHit> {
         let mut weakenings = super::rule_severity::rule_weakenings(&self.base, &self.head);
-        weakenings.extend(ignore_weakenings(&self.base, &self.head));
+        weakenings.extend(ignore_weakenings(root, &self.base, &self.head));
         let mut used: FxHashMap<PathBuf, FxHashSet<u32>> = FxHashMap::default();
         weakenings
             .into_iter()
@@ -290,6 +290,12 @@ const fn key(
 /// only `files` and `rules`, so no list key is in an override.
 const LIST_KEYS: &[ListKey] = &[
     key("ignorePatterns", &["ignorePatterns"], Effect::Drop, true),
+    key(
+        "ignoreWorkspaces",
+        &["ignoreWorkspaces"],
+        Effect::Drop,
+        true,
+    ),
     key("ignoreFindings", &["ignoreFindings"], Effect::Hide, true),
     key(
         "production.ignore",
@@ -442,7 +448,7 @@ fn base_defaults(key: &ListKey, base: &ConfigChain) -> &'static [&'static str] {
 }
 
 /// New or broader entries of each list key, and removed `!` exceptions.
-fn ignore_weakenings(base: &ConfigChain, head: &ConfigChain) -> Vec<Weakening> {
+fn ignore_weakenings(root: &Path, base: &ConfigChain, head: &ConfigChain) -> Vec<Weakening> {
     let mut changes = Vec::new();
     for key in LIST_KEYS {
         let (Some((base_entries, base_file)), Some((head_entries, head_file))) = (
@@ -454,8 +460,18 @@ fn ignore_weakenings(base: &ConfigChain, head: &ConfigChain) -> Vec<Weakening> {
         let base_list = IgnoreList::new(key, &base_entries);
         let head_list = IgnoreList::new(key, &head_entries);
         let defaults = base_defaults(key, base);
+        let mut entry_changes = list_changes(key.name, defaults, &base_list, &head_list);
+        if key.name == "ignoreWorkspaces" {
+            append_workspace_exception_weakenings(
+                root,
+                head,
+                (&base_entries, &head_entries),
+                (&base_list, &head_list),
+                &mut entry_changes,
+            );
+        }
         changes.extend(
-            list_changes(key.name, defaults, &base_list, &head_list)
+            entry_changes
                 .into_iter()
                 .map(|(evidence, line_match)| Weakening {
                     kind: WeakenedTestKind::IgnorePattern,
@@ -468,6 +484,73 @@ fn ignore_weakenings(base: &ConfigChain, head: &ConfigChain) -> Vec<Weakening> {
         );
     }
     changes
+}
+
+/// Detect removed `!` exceptions in `ignoreWorkspaces` that newly exclude a
+/// workspace across the name/path namespaces (for example removing `!@app/api`
+/// when `services/*` matches `services/api`, whose syntactic string check
+/// `is_covered("@app/api", ["services/*"])` is false).
+fn append_workspace_exception_weakenings(
+    root: &Path,
+    head: &ConfigChain,
+    (base_entries, head_entries): (&[Value], &[Value]),
+    (base_list, head_list): (&IgnoreList<'_>, &IgnoreList<'_>),
+    changes: &mut Vec<(String, LineMatch)>,
+) {
+    let removed_exceptions: Vec<&str> = base_list
+        .kept
+        .iter()
+        .copied()
+        .filter(|entry| !head_list.kept.contains(entry))
+        .filter(|entry| {
+            let evidence = format!("ignoreWorkspaces: - !{entry}");
+            !changes.iter().any(|(existing, _)| existing == &evidence)
+        })
+        .collect();
+    if removed_exceptions.is_empty() || head_list.hidden.is_empty() {
+        return;
+    }
+    let head_ws_patterns: Vec<String> =
+        list_entries(&head.lookup(|map| nested(map, &["workspaces", "patterns"])))
+            .map(|(entries, _)| {
+                entries
+                    .iter()
+                    .filter_map(|v| v.as_str().map(str::to_owned))
+                    .collect()
+            })
+            .unwrap_or_default();
+    let workspaces = fallow_config::discover_workspaces_with_patterns(root, &head_ws_patterns);
+    if workspaces.is_empty() {
+        return;
+    }
+    let base_raw: Vec<String> = base_entries
+        .iter()
+        .filter_map(|v| v.as_str().map(str::to_owned))
+        .collect();
+    let head_raw: Vec<String> = head_entries
+        .iter()
+        .filter_map(|v| v.as_str().map(str::to_owned))
+        .collect();
+    let base_matcher = fallow_config::IgnoreWorkspacesMatcher::compile(&base_raw);
+    let head_matcher = fallow_config::IgnoreWorkspacesMatcher::compile(&head_raw);
+    let newly_excluded: Vec<&fallow_config::WorkspaceInfo> = workspaces
+        .iter()
+        .filter(|ws| {
+            !base_matcher.matches_workspace(root, ws) && head_matcher.matches_workspace(root, ws)
+        })
+        .collect();
+    if newly_excluded.is_empty() {
+        return;
+    }
+    for entry in removed_exceptions {
+        let entry_matcher = fallow_config::IgnoreWorkspacesMatcher::compile(&[entry.to_owned()]);
+        if newly_excluded
+            .iter()
+            .any(|ws| entry_matcher.matches_workspace(root, ws))
+        {
+            changes.push((format!("ignoreWorkspaces: - !{entry}"), LineMatch::None));
+        }
+    }
 }
 
 /// The entries of one ignore list.
@@ -865,6 +948,16 @@ mod tests {
             ),
             vec![(0, "ignorePatterns: - !src/keep/**".to_owned())]
         );
+        assert_eq!(
+            single_file_hits(
+                r#"{"ignoreWorkspaces": ["services/*", "!services/gateway"]}"#,
+                r#"{"ignoreWorkspaces": ["services/*", "infra/cdk"]}"#
+            ),
+            vec![
+                (1, "ignoreWorkspaces: + infra/cdk".to_owned()),
+                (0, "ignoreWorkspaces: - !services/gateway".to_owned()),
+            ]
+        );
     }
 
     #[test]
@@ -1029,5 +1122,38 @@ mod tests {
                 r#"ignoreCatalogReferences: + {"package":"@acme/ui"}"#.to_owned()
             )]
         );
+    }
+
+    #[test]
+    fn removing_name_exception_under_path_glob_reports_weakening() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let root = dir.path();
+        std::fs::create_dir_all(root.join("services/api")).expect("create services/api");
+        std::fs::write(
+            root.join("package.json"),
+            r#"{"name":"root","private":true,"workspaces":["services/*"]}"#,
+        )
+        .expect("write root package.json");
+        std::fs::write(
+            root.join("services/api/package.json"),
+            r#"{"name":"@app/api"}"#,
+        )
+        .expect("write api package.json");
+
+        let file = root.join(".fallowrc.json");
+        let base = super::ConfigChain::from_text(
+            &file,
+            r#"{"ignoreWorkspaces": ["services/*", "!@app/api"]}"#,
+        )
+        .expect("parse base config");
+        let head = super::ConfigChain::from_text(&file, r#"{"ignoreWorkspaces": ["services/*"]}"#)
+            .expect("parse head config");
+        let sides = super::ConfigSides { base, head };
+        let evidence: Vec<String> = sides
+            .hits(root, &mut |_| None)
+            .into_iter()
+            .map(|hit| hit.evidence)
+            .collect();
+        assert_eq!(evidence, vec!["ignoreWorkspaces: - !@app/api".to_owned()]);
     }
 }

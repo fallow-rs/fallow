@@ -736,8 +736,8 @@ fn contributions_reconstruct_aggregate_metrics() {
         "function f(a,b){ if(a){ if(b){} else if(a){} else {} } else if(b){ for(;;){} } }",
         "const f = (a) => a ? (a ? 1 : 2) : 3;",
         "function f(a){ do { if(a){} } while(a); }",
-        // React shapes: the JSX-depth, hook-density, and prop-count folds
-        // must reconstruct cognitive exactly like every other increment.
+        // React shapes: descriptive counts do not add to cognitive complexity,
+        // and recorded contributions must reconstruct both metrics exactly.
         "function App({ a, b, c, d, e, f, g }) { return <div><span><b><i/></b></span></div>; }",
         "function App() { useState(); useEffect(() => {}); return <div/>; }",
         "const App = ({ a, b }) => (<ul><li><a><img/></a></li></ul>);",
@@ -904,30 +904,69 @@ fn presentational_skeleton_jsx_does_not_emit_complexity() {
 }
 
 #[test]
-fn hook_density_folds_into_cognitive() {
-    // Each hook call in a component body adds a flat HookDensity cognitive
-    // increment and is counted descriptively.
+fn hook_probe_scores_zero_cognitive_and_keeps_hook_count() {
     let results = analyze(
-        "function App() { const [a, setA] = useState(0); useEffect(() => {}, []); const v = useMemo(() => 1, []); return <div/>; }",
+        r#"
+        import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+
+        export const HookProbe = () => {
+          const [a, setA] = useState(0);
+          const [b, setB] = useState(0);
+          const [c, setC] = useState(0);
+          const r1 = useRef(null);
+          const r2 = useRef(null);
+          const m1 = useMemo(() => a + b, [a, b]);
+          const m2 = useMemo(() => b + c, [b, c]);
+          const cb1 = useCallback(() => setA(1), []);
+          const cb2 = useCallback(() => setB(1), []);
+          const cb3 = useCallback(() => setC(1), []);
+          useEffect(() => { cb1(); }, [cb1]);
+          useEffect(() => { cb2(); }, [cb2]);
+          useEffect(() => { cb3(); }, [cb3]);
+          return <div ref={r1}><span ref={r2}>{m1 + m2}</span></div>;
+        };
+        "#,
     );
-    let f = find_fn(&results, "App");
-    assert_eq!(f.react_hook_count, 3, "three hook calls counted");
-    assert_eq!(count_kind(f, ComplexityContributionKind::HookDensity), 3);
-    assert!(f.cognitive >= 3, "three hooks add at least +3 cognitive");
+    let f = find_fn(&results, "HookProbe");
+    assert_eq!(f.cyclomatic, 1);
+    assert_eq!(f.cognitive, 0);
+    assert_eq!(f.react_hook_count, 13);
+    assert_eq!(count_kind(f, ComplexityContributionKind::HookDensity), 0);
+    assert!(f.contributions.is_empty());
 }
 
 #[test]
-fn custom_hook_callee_counts() {
-    // A custom `use*` hook call is folded just like a built-in hook.
+fn hook_calls_are_descriptive_only() {
+    // Hook calls in a component body are counted descriptively and do not add
+    // cognitive complexity. Control flow in the same component still scores.
+    let results = analyze(
+        "function App() { const [a, setA] = useState(0); useEffect(() => {}, []); const v = useMemo(() => 1, []); return <div/>; }\n\
+         function BranchingApp({ flag }) { const [a] = useState(0); if (flag) { return <div>{a}</div>; } return <span/>; }",
+    );
+    let f = find_fn(&results, "App");
+    assert_eq!(f.react_hook_count, 3, "three hook calls counted");
+    assert_eq!(count_kind(f, ComplexityContributionKind::HookDensity), 0);
+    assert_eq!(f.cognitive, 0, "hook calls add no cognitive complexity");
+
+    let branching = find_fn(&results, "BranchingApp");
+    assert_eq!(branching.react_hook_count, 1);
+    assert_eq!(branching.cognitive, 1, "control flow still scores");
+}
+
+#[test]
+fn custom_hook_callee_counts_descriptively() {
+    // A custom `use*` hook call increments the descriptive hook count without
+    // adding cognitive complexity.
     let results = analyze("function App() { const data = useFetchUser(); return <div/>; }");
     let f = find_fn(&results, "App");
     assert_eq!(f.react_hook_count, 1);
-    assert_eq!(count_kind(f, ComplexityContributionKind::HookDensity), 1);
+    assert_eq!(count_kind(f, ComplexityContributionKind::HookDensity), 0);
+    assert_eq!(f.cognitive, 0);
 }
 
 #[test]
 fn use_prefixed_non_hook_not_counted() {
-    // `use` / `used` (no following uppercase) is not a hook and must not fold.
+    // `use` / `used` (no following uppercase) is not a hook.
     let results = analyze("function App() { use(); used(); return <div/>; }");
     let f = find_fn(&results, "App");
     assert_eq!(f.react_hook_count, 0);
@@ -935,64 +974,47 @@ fn use_prefixed_non_hook_not_counted() {
 }
 
 #[test]
-fn hook_in_non_react_function_counts_but_does_not_fold() {
-    // A `use*` call inside an ordinary non-React function (not capitalized, not
-    // hook-named) is counted descriptively but does NOT fold into cognitive,
-    // keeping the zero-FP posture for non-React code.
+fn hook_in_non_react_function_counts_descriptively() {
     let results = analyze("function helper() { useState(); return 1; }");
     let f = find_fn(&results, "helper");
     assert_eq!(f.react_hook_count, 1, "still counted for context");
-    assert_eq!(
-        count_kind(f, ComplexityContributionKind::HookDensity),
-        0,
-        "but not folded into cognitive"
-    );
+    assert_eq!(count_kind(f, ComplexityContributionKind::HookDensity), 0);
     assert_eq!(f.cognitive, 0);
 }
 
 #[test]
-fn prop_count_under_floor_is_free() {
-    // A component with a small prop interface accrues no prop penalty.
-    let results = analyze("function App({ a, b, c }) { return <div/>; }");
-    let f = find_fn(&results, "App");
-    assert_eq!(f.react_prop_count, 3);
+fn prop_count_is_descriptive_only() {
+    // Destructured props are counted descriptively regardless of count and do
+    // not add cognitive complexity.
+    let small = analyze("function App({ a, b, c }) { return <div/>; }");
+    let f_small = find_fn(&small, "App");
+    assert_eq!(f_small.react_prop_count, 3);
+    assert_eq!(
+        count_kind(f_small, ComplexityContributionKind::PropCount),
+        0
+    );
+    assert_eq!(f_small.cognitive, 0);
+
+    let wide = analyze("function App({ a, b, c, d, e, f, g, h }) { return <div/>; }");
+    let f_wide = find_fn(&wide, "App");
+    assert_eq!(f_wide.react_prop_count, 8);
+    assert_eq!(count_kind(f_wide, ComplexityContributionKind::PropCount), 0);
+    assert_eq!(f_wide.cognitive, 0);
+}
+
+#[test]
+fn prop_count_without_jsx_is_descriptive() {
+    let results = analyze("function configure({ a, b, c, d, e, f, g, h }) { return a + b; }");
+    let f = find_fn(&results, "configure");
+    assert_eq!(f.react_prop_count, 8, "still counted descriptively");
     assert_eq!(count_kind(f, ComplexityContributionKind::PropCount), 0);
     assert_eq!(f.cognitive, 0);
 }
 
 #[test]
-fn wide_prop_interface_folds_excess_into_cognitive() {
-    // A wide prop interface folds the props past the floor into cognitive.
-    let results = analyze("function App({ a, b, c, d, e, f, g, h }) { return <div/>; }");
-    let f = find_fn(&results, "App");
-    assert_eq!(f.react_prop_count, 8);
-    let prop = f
-        .contributions
-        .iter()
-        .find(|c| c.kind == ComplexityContributionKind::PropCount)
-        .expect("a PropCount contribution");
-    assert_eq!(prop.weight, 8 - PROP_COUNT_FLOOR, "excess over the floor");
-    assert!(f.cognitive >= prop.weight);
-}
-
-#[test]
-fn prop_count_not_folded_without_jsx() {
-    // A plain function destructuring a wide options bag (no JSX) is NOT a
-    // component and must not accrue the prop penalty.
-    let results = analyze("function configure({ a, b, c, d, e, f, g, h }) { return a + b; }");
-    let f = find_fn(&results, "configure");
-    assert_eq!(f.react_prop_count, 8, "still counted descriptively");
-    assert_eq!(
-        count_kind(f, ComplexityContributionKind::PropCount),
-        0,
-        "but not folded: not a component"
-    );
-}
-
-#[test]
 fn bare_props_identifier_counts_zero_props() {
     // A component taking a bare `props` identifier is not statically
-    // prop-countable; prop_count is 0 and nothing folds.
+    // prop-countable; prop_count is 0.
     let results = analyze("function App(props) { return <div>{props.title}</div>; }");
     let f = find_fn(&results, "App");
     assert_eq!(f.react_prop_count, 0);
@@ -1000,9 +1022,9 @@ fn bare_props_identifier_counts_zero_props() {
 }
 
 #[test]
-fn arrow_component_folds_react_signals() {
-    // Arrow-bound components keep descriptive JSX depth while hook density
-    // and prop count still fold into cognitive complexity.
+fn arrow_component_keeps_react_signals_descriptive() {
+    // Arrow-bound components keep descriptive JSX depth, hook count, and prop
+    // count without adding cognitive complexity.
     let results = analyze(
         "const App = ({ a, b, c, d, e, f }) => { useState(); return <ul><li><span><b/></span></li></ul>; };",
     );
@@ -1010,8 +1032,9 @@ fn arrow_component_folds_react_signals() {
     assert_eq!(f.react_prop_count, 6);
     assert_eq!(f.react_hook_count, 1);
     assert!(f.react_jsx_max_depth >= 4);
-    assert!(count_kind(f, ComplexityContributionKind::PropCount) > 0);
-    assert!(count_kind(f, ComplexityContributionKind::HookDensity) > 0);
+    assert_eq!(f.cognitive, 0);
+    assert_eq!(count_kind(f, ComplexityContributionKind::PropCount), 0);
+    assert_eq!(count_kind(f, ComplexityContributionKind::HookDensity), 0);
     assert_eq!(count_kind(f, ComplexityContributionKind::JsxDepth), 0);
 }
 
@@ -1103,26 +1126,34 @@ fn conservation_holds_across_every_increment_family() {
 }
 
 #[test]
-fn cognitive_aggregate_excludes_prop_count_and_hook_density() {
-    // Both are cognitive-only and move without any branching changing, so
-    // the aggregate deliberately diverges from `FunctionComplexity::cognitive`.
-    let source = "function App({ a, b, c, d, e, f, g, h }) { return <div/>; }";
-    let units = analyze(source);
+fn cognitive_aggregate_excludes_legacy_prop_count_and_hook_density() {
+    let source =
+        "function App({ a, b, c, d, e, f, g, h }) { if (a) { return <div/>; } return <span/>; }";
+    let mut units = analyze(source);
+    // Attach legacy contributions and matching weighted score so a regression
+    // that sums `unit.cognitive` instead of filtering contributions fails.
+    units[0].cognitive = 7;
+    units[0].contributions.push(ComplexityContribution {
+        line: 1,
+        col: 0,
+        metric: ComplexityMetric::Cognitive,
+        kind: ComplexityContributionKind::PropCount,
+        weight: 4,
+        nesting: 0,
+        literal_membership: false,
+    });
+    units[0].contributions.push(ComplexityContribution {
+        line: 1,
+        col: 0,
+        metric: ComplexityMetric::Cognitive,
+        kind: ComplexityContributionKind::HookDensity,
+        weight: 2,
+        nesting: 0,
+        literal_membership: false,
+    });
     let totals = fallow_types::extract::FileBranching::from_units(&units);
-    let raw: u32 = units.iter().map(|unit| u32::from(unit.cognitive)).sum();
-    assert!(
-        units.iter().any(|unit| unit
-            .contributions
-            .iter()
-            .any(|c| c.kind == ComplexityContributionKind::PropCount)),
-        "fixture must actually produce a PropCount contribution"
-    );
-    assert!(
-        totals.cognitive < raw,
-        "prop-count excess must be excluded: {} vs {raw}",
-        totals.cognitive
-    );
-    assert_eq!(totals.branch_points, 0, "no branching in the fixture");
+    assert_eq!(totals.cognitive, 1, "only the `if` counts");
+    assert_eq!(totals.branch_points, 1);
 }
 
 #[test]

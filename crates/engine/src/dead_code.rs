@@ -383,7 +383,7 @@ fn input_files_digest(config: &ResolvedConfig) -> String {
         if !is_ignore_file && !globs.is_match(relative) {
             continue;
         }
-        if config.ignore_patterns.is_match(relative) {
+        if config.is_path_ignored(relative) {
             continue;
         }
         if let Some(content) = read_input_file(root, entry.path(), is_ignore_file) {
@@ -429,9 +429,9 @@ fn read_input_file(root: &Path, path: &Path, is_ignore_file: bool) -> Option<Vec
     .ok()
 }
 
-/// Follow the `extends` chain of one tsconfig or jsconfig file and add each
-/// file it names, also a file the walk did not see: one in a hidden
-/// directory, outside the root, or in `node_modules`.
+/// Follow the `extends` and in-root `references` chains of one tsconfig or
+/// jsconfig file and add each file they name, including files the walk did not
+/// see (for example in a hidden directory or under a custom config filename).
 fn add_extends_chain(
     root: &Path,
     project_config: &Path,
@@ -443,7 +443,10 @@ fn add_extends_chain(
         if depth >= MAX_EXTENDS_DEPTH || !seen.insert(current.clone()) {
             continue;
         }
-        for target in read_extends(&current).unwrap_or_default() {
+        let Some((extends_targets, reference_targets)) = read_project_config_links(&current) else {
+            continue;
+        };
+        for target in extends_targets {
             let Some(next) = resolve_extends_target(root, &current, &target) else {
                 continue;
             };
@@ -455,28 +458,73 @@ fn add_extends_chain(
                 frontier.push((next, depth + 1));
             }
         }
+        for target in reference_targets {
+            let Some(next) = resolve_reference_target(&current, &target) else {
+                continue;
+            };
+            if let Ok(content) = fallow_io::read_guard::read_bytes_inside(
+                root,
+                &next,
+                fallow_io::read_guard::DEFAULT_MAX_READ_BYTES,
+            ) {
+                files.insert(extends_key(root, &next), normalized_text(&content));
+                frontier.push((next, depth + 1));
+            }
+        }
     }
 }
 
-/// The `extends` targets of a tsconfig or jsconfig file: one string or an
-/// array of strings.
-fn read_extends(path: &Path) -> Option<Vec<String>> {
+/// The `extends` and `references[].path` targets of a tsconfig or jsconfig file.
+fn read_project_config_links(path: &Path) -> Option<(Vec<String>, Vec<String>)> {
     let content = fallow_io::read_guard::read_to_string_bounded(
         path,
         fallow_io::read_guard::DEFAULT_MAX_READ_BYTES,
     )
     .ok()?;
-    let value: serde_json::Value = fallow_config::jsonc::parse_to_value(&content).ok()?;
-    match value.get("extends")? {
-        serde_json::Value::String(target) => Some(vec![target.clone()]),
-        serde_json::Value::Array(items) => Some(
-            items
-                .iter()
-                .filter_map(|item| item.as_str().map(str::to_owned))
-                .collect(),
-        ),
-        _ => None,
+    let value: serde_json::Value =
+        fallow_config::jsonc::parse_to_value(content.trim_start_matches('\u{FEFF}')).ok()?;
+    let extends = match value.get("extends") {
+        Some(serde_json::Value::String(target)) => vec![target.clone()],
+        Some(serde_json::Value::Array(items)) => items
+            .iter()
+            .filter_map(|item| item.as_str().map(str::to_owned))
+            .collect(),
+        _ => Vec::new(),
+    };
+    let references = value
+        .get("references")
+        .and_then(serde_json::Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| entry.get("path")?.as_str().map(str::to_owned))
+        .collect();
+    Some((extends, references))
+}
+
+/// The tsconfig file a `references[].path` entry names relative to `from`.
+fn resolve_reference_target(from: &Path, target: &str) -> Option<PathBuf> {
+    let normalized = target.replace('\\', "/");
+    let joined = normalize_lexically(&from.parent()?.join(normalized));
+    let candidate = if joined.extension().is_some_and(|ext| ext == "json") {
+        joined
+    } else {
+        joined.join("tsconfig.json")
+    };
+    candidate.is_file().then_some(candidate)
+}
+
+fn normalize_lexically(path: &Path) -> PathBuf {
+    let mut normalized = PathBuf::new();
+    for component in path.components() {
+        match component {
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir => {
+                normalized.pop();
+            }
+            other => normalized.push(other),
+        }
     }
+    normalized
 }
 
 /// The file an `extends` target names: a relative path from the extending

@@ -68,6 +68,7 @@ pub(super) const RUNTIME_ENTRY_POINT_PLUGINS: &[&str] = &[
     "vercel",
     "vite",
     "vite-plus",
+    "vite-ruby",
     "vitepress",
     "waku",
     "webpack",

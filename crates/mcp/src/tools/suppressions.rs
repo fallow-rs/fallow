@@ -39,10 +39,7 @@ pub(super) fn run_list_suppressions_report(
     let session = slot.open_session();
     let scope = api::SuppressionScope {
         changed: api::analysis_context::changed_files_for_run(&context)?,
-        workspaces: api::analysis_context::workspace_roots_for_session(
-            &context,
-            session.workspaces(),
-        )?,
+        workspaces: api::analysis_context::workspace_roots_for_session(&context, &session)?,
         files: params
             .file
             .as_ref()

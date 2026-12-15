@@ -49,7 +49,8 @@ pub(crate) use entry_report::{record_entry_pattern_effect, summarize_entry_point
 pub use fallow_types::discover::{DiscoveredFile, EntryPoint, EntryPointSource, FileId};
 pub use hidden_dir_scope::{HiddenDirMatch, HiddenDirScope};
 pub(crate) use infrastructure::discover_infrastructure_entry_points;
-pub(crate) use orphan_declarations::find_orphan_module_declaration_files;
+pub(crate) use infrastructure::has_production_only_install_dockerfile;
+pub(crate) use orphan_declarations::find_declaration_seeding;
 pub(crate) use output_entry_source::{
     LazyTsconfigOutputMap, output_entry_source_file,
     resolve_entry_path_with_discovered_and_output_map,
@@ -58,7 +59,6 @@ pub(crate) use parse_scripts::CommandRefContext;
 pub(crate) use production_excludes::production_exclude_globs;
 pub use production_excludes::{PRODUCTION_EXCLUDE_PATTERNS, test_file_patterns};
 pub(crate) use source_probe::{probe_directory_index, probe_runnable_file};
-pub(crate) use static_site_index::add_static_site_index;
 pub(crate) use walk::discover_files_with_additional_hidden_dirs;
 pub use walk::{
     DiscoveredSources, SOURCE_EXTENSIONS, discover_files, discover_files_and_config_candidates,
@@ -169,8 +169,11 @@ fn push_plugin_hidden_dir_scope(
 #[must_use]
 pub fn discover_files_with_plugin_scopes(config: &ResolvedConfig) -> Vec<DiscoveredFile> {
     let root_pkg = fallow_config::load_dir_package_json(&config.root);
-    let workspaces =
-        fallow_config::discover_workspaces_with_patterns(&config.root, &config.workspace_patterns);
+    let workspaces = fallow_config::discover_workspaces_for_patterns_and_ignores(
+        &config.root,
+        &config.workspace_patterns,
+        &config.ignore_workspaces,
+    );
     let scopes = collect_hidden_dir_scopes(config, root_pkg.as_ref(), &workspaces);
     discover_files_with_additional_hidden_dirs(config, &scopes)
 }

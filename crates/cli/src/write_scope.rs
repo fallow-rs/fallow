@@ -228,6 +228,11 @@ fn read_inputs(cli: &Cli) -> Vec<(&'static str, &Path)> {
             inputs.push(("--mutation-report", path));
         }
     }
+    if let Some(Command::Flags(args)) = cli.command.as_ref()
+        && let Some(path) = &args.flag_state
+    {
+        inputs.push(("--flag-state", path.as_path()));
+    }
     inputs
 }
 
@@ -326,6 +331,25 @@ fn write_targets(cli: &Cli, root: &Path) -> Vec<(&'static str, PathBuf, WriteTar
         )
     ) {
         save_targets(cli, root)
+    } else if matches!(
+        cli.command,
+        Some(Command::Flags(ref args)) if args.retirement
+    ) {
+        // `flags --retirement` writes `--save-regression-baseline <PATH>` to a
+        // standalone file only; an empty path fails in `flags` with its own
+        // message because the config file holds no flags baseline.
+        cli.save_regression_baseline
+            .as_ref()
+            .and_then(|value| value.as_deref())
+            .filter(|path| !path.is_empty())
+            .map(|path| {
+                vec![(
+                    "--save-regression-baseline",
+                    PathBuf::from(path),
+                    WriteTarget::Path,
+                )]
+            })
+            .unwrap_or_default()
     } else {
         Vec::new()
     };

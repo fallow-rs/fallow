@@ -28,7 +28,10 @@ use crate::source_map::ExtractionResult;
 use crate::visitor::ModuleInfoExtractor;
 use crate::{ImportInfo, ImportedName, ModuleInfo};
 use fallow_types::discover::FileId;
-use fallow_types::extract::{FunctionComplexity, byte_offset_to_line_col, compute_line_offsets};
+use fallow_types::extract::{
+    FunctionComplexity, ImportLoadKind, ImportLoadKindOverrideFact, SemanticFact,
+    byte_offset_to_line_col, compute_line_offsets,
+};
 use oxc_span::Span;
 
 /// Regex to extract the `lang` attribute value from a script tag.
@@ -891,11 +894,20 @@ fn merge_style_into_module(style: &SfcStyle, combined: &mut ModuleInfo) {
     }
 
     let masked = crate::css_url::mask_style_block(&style.body, is_scss, combined);
+    let mut plugin_load_overrides = Vec::new();
     for source in crate::css::import_sources_from_masked(&masked, is_scss) {
         let source_span = Span::new(
             style.byte_offset as u32 + source.span.start,
             style.byte_offset as u32 + source.span.end,
         );
+        if source.is_plugin {
+            plugin_load_overrides.push(SemanticFact::ImportLoadKindOverride(
+                ImportLoadKindOverrideFact {
+                    span_start: source_span.start,
+                    kind: ImportLoadKind::BuildTime,
+                },
+            ));
+        }
         combined.imports.push(
             ImportInfo::new(
                 source.normalized,
@@ -909,6 +921,11 @@ fn merge_style_into_module(style: &SfcStyle, combined: &mut ModuleInfo) {
             .with_spans(source_span, source_span, oxc_span::Span::default())
             .with_style(true),
         );
+    }
+    if !plugin_load_overrides.is_empty() {
+        let mut merged = std::mem::take(&mut combined.semantic_facts).to_vec();
+        merged.extend(plugin_load_overrides);
+        combined.semantic_facts = merged.into();
     }
 }
 
@@ -1597,10 +1614,15 @@ export const foo = 1;
         let info = parse_sfc_to_module(
             FileId(0),
             Path::new("Foo.vue"),
-            r#"<template/><style>@plugin "./tailwind-plugin.js";</style>"#,
+            r#"<template/><style>@import "./reset.css"; @plugin "./tailwind-plugin.js";</style>"#,
             0,
             false,
         );
+        let style_import = info
+            .imports
+            .iter()
+            .find(|i| i.source == "./reset.css")
+            .expect("style @import should create an import");
         let plugin_import = info
             .imports
             .iter()
@@ -1611,6 +1633,26 @@ export const foo = 1;
             plugin_import.imported_name(),
             ImportedName::Default
         ));
+        let build_time_spans: Vec<u32> = info
+            .semantic_facts
+            .iter()
+            .filter_map(|fact| match fact {
+                fallow_types::extract::SemanticFact::ImportLoadKindOverride(override_fact)
+                    if override_fact.kind == fallow_types::extract::ImportLoadKind::BuildTime =>
+                {
+                    Some(override_fact.span_start)
+                }
+                _ => None,
+            })
+            .collect();
+        assert!(
+            build_time_spans.contains(&plugin_import.span.start),
+            "style @plugin import must carry a BuildTime load-kind override"
+        );
+        assert!(
+            !build_time_spans.contains(&style_import.span.start),
+            "style @import must not carry a BuildTime load-kind override"
+        );
     }
 
     #[test]

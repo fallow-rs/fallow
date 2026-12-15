@@ -1548,3 +1548,108 @@ fn migrate_v4_lists_expressions_and_unsafe_commands_with_replacements() {
             .all(|note| !note.starts_with(".github/workflows/test.yml:8:"))
     );
 }
+
+#[test]
+fn migrate_v4_handles_shared_and_inherited_inputs() {
+    let run = |root: &std::path::Path, extra: &[&str]| {
+        let mut args = vec!["migrate", "v4", "--write", "--root", root.to_str().unwrap()];
+        args.extend_from_slice(extra);
+        args.extend(["--format", "json", "--quiet"]);
+        run_fallow_raw(&args)
+    };
+    // The embedded counts and the named file are the same new file.
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(
+        root.join(".fallowrc.json"),
+        r#"{"regression":{"baseline":{"totalIssues":1}}}"#,
+    )
+    .unwrap();
+    let output = run(root, &["--regression-baseline", "fallow-regression.json"]);
+    assert_eq!(output.code, 0, "{}", output.stdout);
+    assert!(root.join("fallow-regression.json").exists());
+
+    // A project without a Fallow config.
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::create_dir(root.join("ci")).unwrap();
+    let old = serde_json::json!({"schema_version":2,"fallow_version":"3.58.0",
+        "timestamp":"t","check":{"total_issues":1}});
+    fs::write(root.join("ci/counts.json"), old.to_string()).unwrap();
+    let output = run(root, &["--regression-baseline", "ci/counts.json"]);
+    assert_eq!(output.code, 0, "{}", output.stdout);
+    let file: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(root.join("ci/counts.json")).unwrap()).unwrap();
+    assert_eq!(file["dead_code"]["total_findings"], 1);
+    assert!(!root.join(".fallowrc.json").exists());
+
+    // Two analyses use one container with the names of an earlier v3 build.
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(
+        root.join(".fallowrc.json"),
+        r#"{"baselines":{"deadCode":"all.json","health":"all.json"}}"#,
+    )
+    .unwrap();
+    let shared = serde_json::json!({"version":4,
+        "deadCode":{"settings":{"mode":"dead-code","production":false,"typeAware":false,
+            "thresholds":{"includeEntryExports":false}},"identity":"dc1","unused_files":[],
+            "unused_exports":[],"unused_types":[],"unused_dependencies":[],"unused_dev_dependencies":[]},
+        "health":{"settings":{"mode":"identity","production":false,"typeAware":false,
+            "thresholds":{"maxCyclomatic":20}},"identity_finding_counts":{}}});
+    fs::write(root.join("all.json"), shared.to_string()).unwrap();
+    let output = run(root, &[]);
+    assert_eq!(output.code, 0, "{}", output.stdout);
+    let file: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(root.join("all.json")).unwrap()).unwrap();
+    assert!(file.get("deadCode").is_none());
+    assert!(file["dead_code"]["analysis_identity"].is_object());
+    assert_eq!(file["dead_code"]["settings"]["type_aware"], false);
+    assert_eq!(
+        file["health"]["settings"]["thresholds"]["max_cyclomatic"],
+        20
+    );
+
+    // A base config from a package gets a note, because the user cannot edit it.
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let package = root.join("node_modules/@acme/fallow-config");
+    fs::create_dir_all(&package).unwrap();
+    fs::write(
+        package.join("package.json"),
+        r#"{"name":"@acme/fallow-config","version":"1.0.0","main":"fallow.json"}"#,
+    )
+    .unwrap();
+    fs::write(
+        package.join("fallow.json"),
+        r#"{"duplicates":{"minLines":5}}"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join(".fallowrc.json"),
+        r#"{"extends":"npm:@acme/fallow-config"}"#,
+    )
+    .unwrap();
+    let output = run(root, &[]);
+    assert_eq!(output.code, 0, "{}", output.stdout);
+    assert!(
+        output.stdout.contains("node_modules/@acme/fallow-config"),
+        "{}",
+        output.stdout
+    );
+
+    // The migration of a child does not edit its base config.
+    for base in [
+        r#"{"workspaces":{"packages":["packages/*"]}}"#,
+        r#"{"baselines":{"deadCode":"dead.json"}}"#,
+        r#"{"rules":{"unused-exports":"off"}}"#,
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fs::write(root.join("base.json"), base).unwrap();
+        fs::write(root.join(".fallowrc.json"), r#"{"extends":"./base.json"}"#).unwrap();
+        let output = run(root, &[]);
+        assert_eq!(output.code, 2, "{base}: {}", output.stdout);
+        assert!(output.stdout.contains("base.json"), "{}", output.stdout);
+    }
+}

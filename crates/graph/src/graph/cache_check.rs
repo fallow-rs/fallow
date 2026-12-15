@@ -128,6 +128,7 @@ impl ModuleGraph {
                 .chain(&self.runtime_entry_points)
                 .chain(&self.test_entry_points)
                 .chain(&self.support_entry_points)
+                .chain(&self.ambient_script_entry_points)
                 .all(in_range)
     }
 }

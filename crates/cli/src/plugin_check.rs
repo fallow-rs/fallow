@@ -88,9 +88,10 @@ fn build_plugin_check_doc(
     let external = run.declared_external_plugins();
 
     let packages = plugin_packages(root, dead_code.config())?;
+    let ignore_workspaces = dead_code.config().ignore_workspaces.snapshot_for(root);
     let mut plugins: Vec<Value> = external
         .iter()
-        .map(|ext| plugin_value(ext, &packages))
+        .map(|ext| plugin_value(ext, &packages, root, &ignore_workspaces))
         .collect();
     plugins.sort_by(|a, b| plugin_name(a).cmp(plugin_name(b)));
 
@@ -138,12 +139,9 @@ fn plugin_packages(
         })
         .into_iter()
         .collect();
-    let (mut workspaces, _) = fallow_config::discover_workspaces_with_diagnostics_and_patterns(
-        root,
-        &config.ignore_patterns,
-        &config.workspace_patterns,
-    )
-    .map_err(|error| error.to_string())?;
+    let (mut workspaces, _) =
+        fallow_engine::discover::discover_workspace_packages_for_config(root, config)
+            .map_err(|error| error.to_string())?;
     workspaces.sort_by(|a, b| a.root.cmp(&b.root));
     for ws in workspaces.into_iter().filter(|ws| ws.root != root) {
         let Some(pkg) = fallow_config::load_dir_package_json(&ws.root) else {
@@ -208,7 +206,12 @@ fn root_relative_rule(mut rule: Value, package: &str) -> Value {
 }
 
 /// Build the JSON for one external plugin.
-fn plugin_value(ext: &ExternalPluginDef, packages: &[PluginPackage]) -> Value {
+fn plugin_value(
+    ext: &ExternalPluginDef,
+    packages: &[PluginPackage],
+    project_root: &Path,
+    ignore_workspaces: &fallow_config::BoundIgnoreWorkspacesSnapshot,
+) -> Value {
     // The globs of a plugin that fails validation can reach outside the
     // project, so its detection is not evaluated.
     if let Err(errors) = ext.validate_user_globs() {
@@ -233,7 +236,7 @@ fn plugin_value(ext: &ExternalPluginDef, packages: &[PluginPackage]) -> Value {
     let rules: Vec<Value> = active
         .iter()
         .flat_map(|package| {
-            check_manifest_entries(ext, &package.dir)
+            check_manifest_entries(ext, &package.dir, Some((project_root, ignore_workspaces)))
                 .iter()
                 .map(|report| root_relative_rule(rule_value(report, &package.dir), &package.label))
                 .collect::<Vec<_>>()

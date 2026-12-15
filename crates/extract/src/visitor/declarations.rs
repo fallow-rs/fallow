@@ -82,41 +82,35 @@ impl ModuleInfoExtractor {
         }
     }
 
-    pub(crate) fn extract_declaration_exports(
-        &mut self,
-        decl: &Declaration<'_>,
-        is_type_only: bool,
-    ) {
+    pub(crate) fn extract_declaration_exports(&mut self, decl: &Declaration<'_>) {
         match decl {
             Declaration::VariableDeclaration(var) => {
                 for declarator in &var.declarations {
-                    self.extract_binding_pattern_names(&declarator.id, is_type_only);
-                    if !is_type_only {
+                    self.extract_binding_pattern_names(&declarator.id, var.declare);
+                    if !var.declare {
                         self.record_inline_server_action_const(declarator);
                     }
                 }
             }
             Declaration::FunctionDeclaration(func) => {
                 if let Some(id) = func.id.as_ref() {
-                    self.upsert_function_declaration_export(
-                        id.name.as_str(),
-                        id.span,
-                        is_type_only,
-                    );
+                    self.upsert_function_declaration_export(id.name.as_str(), id.span);
+                    if func.declare {
+                        self.semantic_facts
+                            .push(SemanticFact::AmbientValueExport(id.span.start));
+                    }
                     // An exported `async function f() { "use server" }` in a
                     // non-`"use server"` file is an inline Server Action; record
                     // its export name so the `unused-server-action` reclassifier
                     // can move a dead one out of `unused-export`. Only exported
                     // declarations reach this path, so capture is exported-only.
-                    if !is_type_only
-                        && super::visit_impl::function_body_has_use_server(func.body.as_deref())
-                    {
+                    if super::visit_impl::function_body_has_use_server(func.body.as_deref()) {
                         self.inline_server_action_exports.push(id.name.to_string());
                     }
                 }
             }
             Declaration::ClassDeclaration(class) => {
-                self.extract_class_declaration_export(class, is_type_only);
+                self.extract_class_declaration_export(class);
             }
             Declaration::TSTypeAliasDeclaration(alias) => {
                 self.push_type_export(&alias.id.name, alias.id.span);
@@ -125,11 +119,11 @@ impl ModuleInfoExtractor {
                 self.push_type_export(&iface.id.name, iface.id.span);
             }
             Declaration::TSEnumDeclaration(enumd) => {
-                self.extract_enum_declaration_export(enumd, is_type_only);
+                self.extract_enum_declaration_export(enumd);
             }
             Declaration::TSNamespaceDeclaration(namespace) => {
                 let structurally_type_only =
-                    !is_type_only && !namespace.declare && !namespace_is_instantiated(namespace);
+                    !namespace.declare && !namespace_is_instantiated(namespace);
                 if structurally_type_only {
                     self.structural_type_only_namespace_spans
                         .push(namespace.id.span);
@@ -137,14 +131,14 @@ impl ModuleInfoExtractor {
                 self.extract_module_declaration_export(
                     namespace.id.name.to_string(),
                     namespace.id.span,
-                    is_type_only || namespace.declare || structurally_type_only,
+                    namespace.declare || structurally_type_only,
                 );
             }
             Declaration::TSExternalModuleDeclaration(module) => {
                 self.extract_module_declaration_export(
                     module.id.value.text().into_owned(),
                     module.id.span,
-                    module.declare || is_type_only,
+                    module.declare,
                 );
             }
             Declaration::TSImportEqualsDeclaration(import_equals) => {
@@ -156,30 +150,21 @@ impl ModuleInfoExtractor {
         }
     }
 
-    fn upsert_function_declaration_export(
-        &mut self,
-        name: &str,
-        span: oxc_span::Span,
-        is_type_only: bool,
-    ) {
+    fn upsert_function_declaration_export(&mut self, name: &str, span: oxc_span::Span) {
         if let Some(existing) = self
             .exports
             .iter_mut()
             .find(|e| matches!(&e.name, ExportName::Named(n) if n == name))
         {
             existing.span = span;
-            existing.set_type_only(is_type_only);
+            existing.set_type_only(false);
         } else {
             self.exports
-                .push(ExportInfo::named(name.to_owned(), is_type_only, span));
+                .push(ExportInfo::named(name.to_owned(), false, span));
         }
     }
 
-    fn extract_class_declaration_export(
-        &mut self,
-        class: &oxc_ast::ast::Class<'_>,
-        is_type_only: bool,
-    ) {
+    fn extract_class_declaration_export(&mut self, class: &oxc_ast::ast::Class<'_>) {
         let Some(id) = class.id.as_ref() else {
             return;
         };
@@ -210,8 +195,12 @@ impl ModuleInfoExtractor {
                 local_base_implements: Vec::new(),
             });
         }
+        if class.declare {
+            self.semantic_facts
+                .push(SemanticFact::AmbientValueExport(id.span.start));
+        }
         self.exports.push({
-            let mut export_info = ExportInfo::named(id.name.to_string(), is_type_only, id.span);
+            let mut export_info = ExportInfo::named(id.name.to_string(), false, id.span);
             export_info.set_members(members);
             if let Some(value) = super_class {
                 export_info.set_super_class(value);
@@ -220,11 +209,7 @@ impl ModuleInfoExtractor {
         });
     }
 
-    fn extract_enum_declaration_export(
-        &mut self,
-        enumd: &oxc_ast::ast::TSEnumDeclaration<'_>,
-        is_type_only: bool,
-    ) {
+    fn extract_enum_declaration_export(&mut self, enumd: &oxc_ast::ast::TSEnumDeclaration<'_>) {
         let members: Vec<MemberInfo> = enumd
             .body
             .members
@@ -252,9 +237,13 @@ impl ModuleInfoExtractor {
                 })
             })
             .collect();
+        if enumd.declare {
+            self.semantic_facts
+                .push(SemanticFact::AmbientValueExport(enumd.id.span.start));
+        }
         self.exports.push({
             let mut export_info =
-                ExportInfo::named(enumd.id.name.to_string(), is_type_only, enumd.id.span);
+                ExportInfo::named(enumd.id.name.to_string(), false, enumd.id.span);
             export_info.set_members(members);
             export_info
         });
@@ -299,13 +288,14 @@ impl ModuleInfoExtractor {
             .push(ExportInfo::named(name, ns_type_only, span));
     }
 
-    fn extract_binding_pattern_names(&mut self, pattern: &BindingPattern<'_>, is_type_only: bool) {
+    fn extract_binding_pattern_names(&mut self, pattern: &BindingPattern<'_>, is_ambient: bool) {
         for id in pattern.get_binding_identifiers() {
-            self.exports.push(ExportInfo::named(
-                id.name.to_string(),
-                is_type_only,
-                id.span,
-            ));
+            if is_ambient {
+                self.semantic_facts
+                    .push(SemanticFact::AmbientValueExport(id.span.start));
+            }
+            self.exports
+                .push(ExportInfo::named(id.name.to_string(), false, id.span));
         }
     }
 

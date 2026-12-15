@@ -10,6 +10,11 @@ use super::config_parser;
 use super::extends_walk::{ExtendsWalk, workspace_package_dir, workspace_package_file};
 use super::{Plugin, PluginResult};
 
+#[path = "eslint_settings.rs"]
+mod settings;
+#[cfg(test)]
+use settings::resolve_eslint_resolver_name;
+
 pub struct EslintPlugin;
 
 const ENABLERS: &[&str] = &["eslint", "@eslint/js"];
@@ -309,7 +314,6 @@ struct EslintConfig {
 
 fn read_eslint_config(ast: &config_parser::ParsedConfigAst<'_, '_>) -> EslintConfig {
     let overrides = |key| ast.array_nested_string_or_array(&["overrides"], &[key]);
-    let resolver_path = &["settings", "import/resolver"];
     let mut parsers_and_plugins = Vec::new();
     if let Some(parser) = ast.string(&["parser"]) {
         parsers_and_plugins.push(crate::resolve::extract_package_name(&parser));
@@ -340,13 +344,7 @@ fn read_eslint_config(ast: &config_parser::ParsedConfigAst<'_, '_>) -> EslintCon
         extends: ast.shallow_strings("extends"),
         parsers_and_plugins,
         override_extends: overrides("extends"),
-        resolvers: ast
-            .object_keys(resolver_path)
-            .into_iter()
-            .chain(ast.string(resolver_path))
-            .chain(ast.string_array(resolver_path))
-            .filter_map(|name| resolve_eslint_resolver_name(&name))
-            .collect(),
+        resolvers: settings::extract_settings_dependencies(ast),
     }
 }
 
@@ -789,20 +787,9 @@ fn normalize_eslint_package_name(name: &str, prefix: &str) -> String {
     format!("@{scope}/{prefix}-{rest}")
 }
 
-/// Resolve ESLint import resolver name to a package dependency.
-///
-/// - `"typescript"` → `"eslint-import-resolver-typescript"`
-/// - `"node"` → `None` (built-in to eslint-plugin-import)
-/// - `"eslint-import-resolver-typescript"` → `"eslint-import-resolver-typescript"` (already full)
-fn resolve_eslint_resolver_name(name: &str) -> Option<String> {
-    if matches!(name, "node" | "webpack") {
-        None
-    } else if name.starts_with("eslint-import-resolver-") {
-        Some(name.to_string())
-    } else {
-        Some(format!("eslint-import-resolver-{name}"))
-    }
-}
+#[cfg(test)]
+#[path = "eslint_settings_tests.rs"]
+mod settings_tests;
 
 #[cfg(test)]
 mod tests {

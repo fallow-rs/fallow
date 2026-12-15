@@ -29,13 +29,9 @@ pub struct FileBranching {
     /// Highest single-unit cyclomatic score. Reported, never a verdict input:
     /// a split lowers it by construction.
     pub peak_cyclomatic: u16,
-    /// Summed weight of `Cognitive` contributions, excluding `PropCount` and
-    /// `HookDensity`. Both are cognitive-only with no cyclomatic counterpart,
-    /// and `PropCount` records the excess over a floor, so it is superlinear in
-    /// a split: one 14-prop component contributes `+10` while the same props
-    /// across two 7-prop components contribute `+3` and `+3`. Including them
-    /// would move this number with both `branch_points` and nesting flat.
-    /// This therefore does NOT equal the sum of `FunctionComplexity::cognitive`.
+    /// Summed weight of `Cognitive` contributions. Legacy `PropCount` and
+    /// `HookDensity` contributions are ignored when present so older units keep
+    /// pure control-flow totals.
     pub cognitive: u32,
     /// Summed `nesting` over the same cognitive contributions. Extraction
     /// rebases nesting to zero on every new frame, so a cognitive improvement
@@ -172,21 +168,19 @@ pub struct FunctionComplexity {
     pub line_count: u32,
     /// Number of parameters (excluding TypeScript's `this` parameter).
     pub param_count: u8,
-    /// Number of React hook calls (`useState` / `useEffect` / `useMemo` /
-    /// `useCallback` / custom `use*`) made directly in this function's body.
-    /// Non-zero only for React components/hooks; descriptive context surfaced in
-    /// the hotspot drill-down, never a tunable threshold (anti-numerology).
+    /// Number of `use<Uppercase>*` hook calls made directly in this function's
+    /// body. Descriptive context surfaced in the hotspot drill-down, never a
+    /// tunable threshold (anti-numerology).
     pub react_hook_count: u16,
     /// Maximum JSX element nesting depth reached in this function's body (the
     /// deepest chain of element-inside-element). `0` when the function renders
     /// no JSX. Descriptive context surfaced in the hotspot drill-down, never a
     /// tunable threshold (anti-numerology).
     pub react_jsx_max_depth: u16,
-    /// Number of props destructured from this component's first parameter (the
-    /// `{ a, b, c }` props object). `0` for non-component functions and for
-    /// components taking a bare `props` identifier (not statically countable).
-    /// Descriptive context surfaced in the hotspot drill-down, never a tunable
-    /// threshold (anti-numerology).
+    /// Number of properties destructured from this function's first parameter
+    /// when it is an object pattern (`{ a, b, c }`). `0` when there is no
+    /// object-pattern first parameter. Descriptive context surfaced in the
+    /// hotspot drill-down, never a tunable threshold (anti-numerology).
     pub react_prop_count: u16,
     /// Content digest of the function's full-span source slice.
     pub source_hash: Option<String>,
@@ -233,8 +227,7 @@ impl FunctionComplexity {
     reason = "The cache format stores each field separately"
 )]
 pub struct FunctionSplitFacts {
-    /// Cognitive complexity of the function alone, without `PropCount` and
-    /// `HookDensity` increments (see [`FileBranching::cognitive`]).
+    /// Cognitive complexity of the function alone (see [`FileBranching::cognitive`]).
     pub cognitive: u16,
     /// Cognitive complexity with the single-use helpers and the inline
     /// callbacks of the function read inline. An increment that carries a

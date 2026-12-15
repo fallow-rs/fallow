@@ -70,6 +70,8 @@ pub struct BaselinePrune {
 pub enum BaselinePruneRefusal {
     /// The file is not valid JSON or not a valid baseline of this kind.
     Parse(String),
+    /// The saved analysis settings differ from those used for this run.
+    SettingsMismatch(String),
     /// The file was saved with another analysis identity, for example a
     /// type-aware run. The fields that differ are listed.
     IncompatibleIdentity(Vec<&'static str>),
@@ -91,6 +93,7 @@ impl BaselinePruneRefusal {
     pub const fn code(&self) -> &'static str {
         match self {
             Self::Parse(_) => "parse-error",
+            Self::SettingsMismatch(_) => "settings-mismatch",
             Self::IncompatibleIdentity(_) => "incompatible-identity",
             Self::ScopeMismatch { .. } => "scope-mismatch",
         }
@@ -101,6 +104,7 @@ impl BaselinePruneRefusal {
     pub fn reason(&self) -> String {
         match self {
             Self::Parse(error) => format!("the file is not a valid baseline: {error}"),
+            Self::SettingsMismatch(reason) => reason.clone(),
             Self::IncompatibleIdentity(fields) => format!(
                 "the file was saved with another analysis mode ({}).{}",
                 fields.join(", "),
@@ -328,7 +332,9 @@ fn check_production(
             run_only: mode(run.production()),
         });
     }
-    saved.check(run).map_err(BaselinePruneRefusal::Parse)
+    saved
+        .check(run)
+        .map_err(BaselinePruneRefusal::SettingsMismatch)
 }
 
 /// Prune a health baseline against the findings of a whole-project run.

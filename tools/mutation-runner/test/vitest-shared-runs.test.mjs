@@ -252,6 +252,89 @@ for (const { packageName, version } of VITEST_MAJORS) {
       assert.equal(next.status, "survived", JSON.stringify(next));
     });
 
+    test("a repeated subset in a reused process confirms kills and recycles stale state", async () => {
+      const fixture = createFixtureProject({ packageName });
+      writeFileSync(join(fixture.root, "subset-state.cjs"), "module.exports = { runs: 0 };\n");
+      writeFileSync(
+        join(fixture.root, "subset-a.test.ts"),
+        `import { createRequire } from "node:module";
+import { expect, test } from "vitest";
+import { add } from "./src/math";
+const state = createRequire(import.meta.url)("./subset-state.cjs") as { runs: number };
+test("expects zero then increments", () => {
+  expect(state.runs).toBe(0);
+  state.runs += 1;
+  expect(add(2, 3)).toBe(5);
+});
+`,
+      );
+      writeFileSync(
+        join(fixture.root, "subset-b.test.ts"),
+        `import { createRequire } from "node:module";
+import { expect, test } from "vitest";
+import { add } from "./src/math";
+const state = createRequire(import.meta.url)("./subset-state.cjs") as { runs: number };
+test("resets counter", () => {
+  state.runs = 0;
+  expect(add(1, 1)).toBe(2);
+});
+`,
+      );
+      writeFileSync(
+        join(fixture.root, "vitest.subset.config.mjs"),
+        `export default { test: { include: ["subset-*.test.ts"] } };\n`,
+      );
+      const companion = startCompanion();
+      let nextId = 1;
+      const req = (message) => companion.request({ id: nextId++, ...message });
+      try {
+        const ready = await req({
+          type: "init",
+          root: fixture.root,
+          runner: "vitest",
+          config_path: "vitest.subset.config.mjs",
+          run_dir: fixture.runDir,
+          path_map: fixture.pathMap,
+        });
+        assert.equal(ready.type, "ready", JSON.stringify(ready));
+        const dryRun = await req({ type: "dry_run", test_files: [] });
+        assert.equal(dryRun.type, "dry_run_result", JSON.stringify(dryRun));
+        const subsetA = "subset-a.test.ts::expects zero then increments";
+        const subsetB = "subset-b.test.ts::resets counter";
+        const checked = await req({
+          type: "check_workers",
+          test_ids: [subsetA, subsetB],
+          timeout_ms: 10_000,
+        });
+        assert.equal(checked.worker_mode, "reused", JSON.stringify(checked));
+        const runSubsetA = () =>
+          req({
+            type: "run",
+            mutant_id: "m9",
+            test_ids: [subsetA],
+            timeout_ms: 10_000,
+            bail: true,
+            worker_mode: "reused",
+            confirm_reused_kills: true,
+          });
+        const first = await runSubsetA();
+        assert.equal(first.status, "survived", JSON.stringify(first));
+        // Second consecutive run of subsetA hits state.runs === 1 in the reused
+        // process without subsetB resetting it; isolated confirmation rejects
+        // the false kill and recycles the stale process.
+        const second = await runSubsetA();
+        assert.equal(second.status, "survived", JSON.stringify(second));
+        assert.equal(second.worker_mode, "isolated", JSON.stringify(second));
+        // The stale process was recycled, so the next run succeeds in a fresh reused process.
+        const third = await runSubsetA();
+        assert.equal(third.status, "survived", JSON.stringify(third));
+        assert.equal(third.worker_mode, "reused", JSON.stringify(third));
+      } finally {
+        companion.stop();
+        fixture.cleanup();
+      }
+    });
+
     test("a check of a file with no source code allows sharing with it", async () => {
       assert.equal(await noHit.check([NOHIT_FIRST, NOHIT_PLAIN]), "reused");
     });

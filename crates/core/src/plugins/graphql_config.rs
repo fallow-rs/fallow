@@ -277,7 +277,7 @@ fn toml_config_globs(source: &str) -> Vec<String> {
 
 /// Whether `raw` is a local glob that only names GraphQL files. A URL, a
 /// negated glob, and a glob for other file types return `false`.
-fn names_graphql_files(raw: &str) -> bool {
+pub fn names_graphql_files(raw: &str) -> bool {
     if raw.starts_with('!') || raw.contains("://") {
         return false;
     }

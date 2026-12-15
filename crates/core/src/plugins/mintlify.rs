@@ -91,17 +91,19 @@ mod tests {
 
     #[test]
     fn activates_from_docs_or_mint_config_file() {
+        let _scope = crate::discover::project_read::ListingScope::open();
         let plugin = MintlifyPlugin;
         let tmp = tempfile::tempdir().expect("temp dir");
 
         assert!(!plugin.is_enabled_with_deps(&[], tmp.path()));
 
-        std::fs::write(tmp.path().join("docs.json"), "{}\n").expect("docs config");
-        assert!(plugin.is_enabled_with_deps(&[], tmp.path()));
+        let docs_dir = tempfile::tempdir().expect("docs dir");
+        std::fs::write(docs_dir.path().join("docs.json"), "{}\n").expect("docs config");
+        assert!(plugin.is_enabled_with_deps(&[], docs_dir.path()));
 
-        std::fs::remove_file(tmp.path().join("docs.json")).expect("remove docs config");
-        std::fs::write(tmp.path().join("mint.json"), "{}\n").expect("mint config");
-        assert!(plugin.is_enabled_with_deps(&[], tmp.path()));
+        let mint_dir = tempfile::tempdir().expect("mint dir");
+        std::fs::write(mint_dir.path().join("mint.json"), "{}\n").expect("mint config");
+        assert!(plugin.is_enabled_with_deps(&[], mint_dir.path()));
     }
 
     #[test]

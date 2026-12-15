@@ -42,6 +42,23 @@ fn a_resolve_on_import_meta_dirname_references_the_file() {
 }
 
 #[test]
+fn a_join_on_bun_import_meta_dir_or_path_references_the_file() {
+    let from_dir = "import * as path from 'node:path';\n\
+         const fixture = path.join(import.meta.dir, 'fixtures/helper.ts');\n\
+         await Bun.spawn([process.execPath, fixture]);\n";
+    assert_eq!(references(from_dir), ["./fixtures/helper.ts"]);
+
+    let from_path = "import * as path from 'node:path';\n\
+         const dir = path.dirname(import.meta.path);\n\
+         export const helper = path.join(dir, 'fixtures/helper.ts');\n";
+    assert_eq!(references(from_path), ["./fixtures/helper.ts"]);
+
+    let from_filename = "import * as path from 'node:path';\n\
+         export const helper = path.join(path.dirname(import.meta.filename), 'fixtures/helper.ts');\n";
+    assert_eq!(references(from_filename), ["./fixtures/helper.ts"]);
+}
+
+#[test]
 fn a_join_of_another_path_library_references_the_file() {
     let source = "export function* run(Path) {\n\
            const path = yield* Path.Path;\n\

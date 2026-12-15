@@ -149,16 +149,18 @@ mod tests {
 
     #[test]
     fn config_file_enables_plugin_without_postcss_dependency() {
+        let _scope = crate::discover::project_read::ListingScope::open();
         let dir = tempfile::tempdir().expect("tempdir");
         let plugin = PostCssPlugin;
         assert!(!plugin.is_enabled_with_deps(&["next".to_string()], dir.path()));
         assert!(plugin.is_enabled_with_deps(&["postcss".to_string()], dir.path()));
 
+        let config_dir = tempfile::tempdir().expect("config dir");
         std::fs::write(
-            dir.path().join("postcss.config.mjs"),
+            config_dir.path().join("postcss.config.mjs"),
             "export default {};\n",
         )
         .expect("write");
-        assert!(plugin.is_enabled_with_deps(&["next".to_string()], dir.path()));
+        assert!(plugin.is_enabled_with_deps(&["next".to_string()], config_dir.path()));
     }
 }

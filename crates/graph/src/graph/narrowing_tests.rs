@@ -629,6 +629,7 @@ fn unbound_type_only_symbol(imported_name: ImportedNameRef<'_>) -> ImportedSymbo
         import_span: oxc_span::Span::new(0, 10),
         is_type_only: true,
         is_type_only_star: false,
+        is_augmentation: false,
         mechanism: ModuleLoadMechanism::EsModule,
         load_kind: fallow_types::extract::ImportLoadKind::Static,
         binding_use: crate::graph::import_elision::BindingUse::Value,
@@ -666,6 +667,7 @@ fn desired_import_namespaces_credits_both_lanes_only_for_the_ambient_star() {
     for imported_name in [ImportedNameRef::Namespace, ImportedNameRef::Default] {
         let type_star = ImportedSymbolRef {
             is_type_only_star: true,
+            is_augmentation: false,
             ..unbound_type_only_symbol(imported_name)
         };
         assert_eq!(

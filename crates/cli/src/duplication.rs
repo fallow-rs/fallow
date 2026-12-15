@@ -1,4 +1,3 @@
-use crate::report::ReportContextFlags;
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
@@ -9,10 +8,9 @@ use fallow_types::duplication::{DefaultIgnoreSkips, DuplicationReport};
 use self::baseline_file::apply_duplication_baseline;
 use crate::baseline::DuplicationBaselineData;
 use crate::check::resolve_workspace_scope;
-use crate::report;
+use crate::report::{self, ReportContextFlags};
 use crate::{error::emit_input_error, exit_codes::INVALID_INPUT};
-use fallow_engine::duplication::apply_top;
-use fallow_engine::workspace_scope::WorkspaceScope;
+use fallow_engine::{duplication::apply_top, workspace_scope::WorkspaceScope};
 
 #[derive(Clone, Copy, clap::ValueEnum)]
 pub enum DuplicationMode {
@@ -251,6 +249,7 @@ fn filter_duplication_report(
         opts.workspace,
         opts.changed_workspaces,
         &config.workspace_patterns,
+        &config.ignore_workspaces,
         opts.output,
     )?;
     let ws_roots = WorkspaceScope::with_root(ws_roots, opts.scope.as_ref());
@@ -578,6 +577,7 @@ pub fn run_duplication(opts: &DuplicationOptions<'_>) -> ExitCode {
         opts.root,
         result.config.codeowners.as_deref(),
         &result.config.workspace_patterns,
+        &result.config.ignore_workspaces,
         opts.output,
     ) {
         Ok(r) => r,

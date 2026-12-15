@@ -132,12 +132,26 @@ needs its runtime packages in `dependencies`.
 A plugin can still give a rule a narrow fact. For example,
 `dev-dependencies-in-production` reads the tooling dependencies that each
 active plugin declares, so a framework package that the plugin owns does not
-report. The rule does not stand down for the whole project.
+report. Tooling credits suppress only those named packages, not the whole
+project.
 
-A future exception for bundled applications must be a per-plugin declaration.
-Each plugin answers it from the adapter or build config that it already
-parses. The default answer keeps the strict behavior, so a plugin that does
-not answer changes nothing.
+The per-plugin declaration for self-contained production output is
+`ProductionOutputBundling` in `crates/core/src/plugins/production_output.rs`.
+Each plugin records its verdict scoped to the package root (`""` for the root
+project, or the workspace prefix for a workspace package) from the manifest and
+config it already parses. Within one `(scope, plugin)`, `ExternalRuntime`
+overrides `SelfContained`, and any non-`vite` `ExternalRuntime` vetoes the
+exemption across plugins in that scope. The default answer (`Unknown`) keeps
+the strict check active, so plugins that do not answer change nothing.
+`find_dev_dependencies_in_production` skips a private root package only when it
+declares no `main`, `module`, `exports`, or `bin` entry, has no independent
+Node/Bun/Deno start script, has
+`AggregatedPluginResult::has_self_contained_production_output("") == true`, and
+has no package script or Dockerfile (under `root`, `config`, `docker`,
+`deploy`, or `.docker`) that runs a production-only install (`--prod`,
+`--production`, or `--omit=dev`). When a higher-level framework plugin is
+active in the same scope as `vite`, `vite` stands down so that framework owns
+the verdict.
 
 ## Runtime-provided specifiers
 
@@ -183,8 +197,8 @@ manifests that the tool resolves the package from: that workspace manifest and
 each manifest above it, up to the root manifest. A sibling workspace that
 declares the same package gets no credit.
 
-A config file of the `browserslist`, `eslint`, `prettier` or `typescript`
-plugin gets the same scope. `config_scope::scope_config_dependencies` finds
+A config file of the `browserslist`, `changesets`, `eslint`, `prettier` or
+`typescript` plugin gets the same scope. `config_scope::scope_config_dependencies` finds
 the nearest `package.json` above the config file. When that manifest is not
 the root manifest, the packages that the config names count as used only in
 that manifest and in each manifest above it. A required dependency, such as a
@@ -731,7 +745,24 @@ directory. A
 config whose include directory is outside the plugin root adds no entries.
 An inline project in `test.projects` goes through `ProjectScope`: it merges
 its base config, gets its own `root` and `dir`, and runs the default include
-when it sets none. A project file with another name, such as
+when it sets none. A project element `mergeConfig(a, b)` is one inline
+project, also inside parentheses, `as` or `satisfies`. The plugin reads each
+argument that resolves to an object, also through `defineProject(...)` or a
+local variable, and merges the arguments as Vite does:
+
+- `include` and `exclude` concatenate in argument order.
+- `setupFiles` and `globalSetup` concatenate when one side is a list. A
+  later single string replaces an earlier single string.
+- `root`, `envDir` and `mode` come from the last argument that sets them.
+  `test.root` wins over the Vite `root` of a later argument.
+- An `oxc` object replaces an earlier `oxc: false`.
+
+An argument can be an import that the plugin cannot read, so the scope of
+a merged project is never complete, and the default include stays. When the
+config exports `mergeConfig(...)`, the `test.projects` lists of all
+arguments concatenate.
+
+A project file with another name, such as
 `vitest.unit.config.ts`, is the root of its project: its includes and setup
 files are relative to its own directory.
 
@@ -966,6 +997,18 @@ the root, through the candidate index of the discovery walk, and from a
 `graphql` object in `package.json`. Production mode has no candidate index,
 so the plugin probes only the root for a config file. The `graphql-codegen`
 plugin reads `graphql.config.*` too. Both results add up.
+
+The `graphql-codegen` plugin reads `documents` and `schema` at the top level
+and in each output of `generates`. A value can be a string, an array, or a
+map from a glob to its loader options. Each glob becomes an entry pattern.
+Codegen resolves a glob from its working directory, so the plugin resolves
+it from the root, not from the directory of the config file. A negated glob
+excludes files from the other globs of its scope. A top-level negated glob
+also applies to each output. Only a `schema` glob that passes the
+GraphQL-extension filter of the `graphql-config` plugin gets credit, so a
+URL, a JSON introspection file, and a TypeScript schema module get none. A
+glob that climbs out of a workspace package becomes a parent-relative entry
+pattern. An absolute path outside the root gets no credit.
 
 ## pnpm hook files
 

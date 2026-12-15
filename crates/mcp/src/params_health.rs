@@ -45,11 +45,11 @@ pub struct HealthParams {
 
     /// Include the per-decision-point complexity breakdown (`contributions[]`) on
     /// each complexity finding. Each entry names the construct (if, else-if,
-    /// Svelte await/then, loop, boolean operator, React hook density, wide prop
-    /// count, ...) and its cyclomatic/cognitive weight, so the agent can explain
-    /// WHY a function scored high and which lines to refactor. JSX depth remains
-    /// descriptive `react_jsx_max_depth` context, not a contribution. Forwards
-    /// `--complexity-breakdown`. Off by default to keep output lean.
+    /// Svelte await/then, loop, boolean operator, ...) and its
+    /// cyclomatic/cognitive weight, so the agent can explain WHY a function
+    /// scored high and which lines to refactor. React JSX depth, hook count,
+    /// and prop count stay descriptive context outside `contributions[]`.
+    /// Forwards `--complexity-breakdown`. Off by default to keep output lean.
     pub complexity_breakdown: Option<bool>,
 
     /// Add a structural CSS analytics section (`css_analytics`): specificity

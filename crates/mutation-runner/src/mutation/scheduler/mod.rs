@@ -755,6 +755,7 @@ impl<'a> Worker<'a> {
         caps: Capabilities,
         bail: bool,
     ) -> Result<Attempt, ScheduleError> {
+        let mut allow_check = true;
         loop {
             let needs_reload = !caps.hot_switch
                 || (job.flags.contains(JobFlags::STATIC_MUTANT) && !caps.fresh_modules_per_run);
@@ -776,9 +777,14 @@ impl<'a> Worker<'a> {
             if tests.is_empty() {
                 return Ok(self.no_tests_left(job, dropped_tests));
             }
-            let worker_mode = match self.worker_mode_for(job, &tests, caps) {
+            let exact_files = job.part.is_none() && dropped_tests.is_empty();
+            let run_mode = match self.worker_mode_for(job, &tests, caps, allow_check, exact_files) {
                 worker_checks::ModeStep::Mode(mode) => mode,
                 worker_checks::ModeStep::Restart => continue,
+                worker_checks::ModeStep::RestartWithoutCheck => {
+                    allow_check = false;
+                    continue;
+                }
             };
             let taken = self.taken_of(&tests);
             let evidence::Dispatch {
@@ -786,10 +792,10 @@ impl<'a> Worker<'a> {
                 load_kill,
                 mut has_error_killer,
                 loop_rest,
-            } = self.dispatch_run(job, &tests, bail, worker_mode, caps)?;
+            } = self.dispatch_run(job, &tests, bail, run_mode, caps)?;
             attempt.record_dropped_tests(dropped_tests);
             let attempt =
-                self.check_unrun_after_loop((job, caps), &loop_rest, worker_mode, attempt);
+                self.check_unrun_after_loop((job, caps), &loop_rest, run_mode.mode, attempt);
             has_error_killer |= attempt.failure_kind == Some(MutantFailureKind::Error);
             if job.flags.contains(JobFlags::STATIC_MUTANT)
                 && !caps.fresh_modules_per_run
@@ -1089,6 +1095,7 @@ impl<'a> Worker<'a> {
             loop_budget_ms: None,
             bail: false,
             worker_mode: None,
+            confirm_reused_kills: false,
             isolate_passing_batches: false,
         });
         let watchdog = Duration::from_millis(timeout_ms + job.setup_ms + WATCHDOG_GRACE_MS);

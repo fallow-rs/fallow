@@ -574,6 +574,7 @@ fn compute_in_memory_base_snapshot(
         opts.workspace,
         None,
         &head_config.workspace_patterns,
+        &head_config.ignore_workspaces,
         opts.output,
     )?;
     let ws_roots = fallow_engine::workspace_scope::WorkspaceScope::with_root(ws_roots, None);

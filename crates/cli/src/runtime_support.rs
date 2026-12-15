@@ -148,6 +148,7 @@ pub fn build_ownership_resolver(
     root: &Path,
     codeowners_path: Option<&str>,
     workspace_patterns: &[String],
+    ignore_workspaces: &fallow_config::IgnoreWorkspacesMatcher,
     output: OutputFormat,
 ) -> Result<Option<crate::report::OwnershipResolver>, ExitCode> {
     build_ownership_resolver_for_mode(
@@ -155,6 +156,7 @@ pub fn build_ownership_resolver(
         root,
         codeowners_path,
         workspace_patterns,
+        ignore_workspaces,
         output,
     )
 }
@@ -165,6 +167,7 @@ pub fn build_ownership_resolver_for_mode(
     root: &Path,
     codeowners_path: Option<&str>,
     workspace_patterns: &[String],
+    ignore_workspaces: &fallow_config::IgnoreWorkspacesMatcher,
     output: OutputFormat,
 ) -> Result<Option<crate::report::OwnershipResolver>, ExitCode> {
     fallow_engine::programmatic::gates::grouping::resolve_grouping(
@@ -172,6 +175,7 @@ pub fn build_ownership_resolver_for_mode(
         root,
         codeowners_path,
         workspace_patterns,
+        ignore_workspaces,
     )
     .map_err(|message| crate::error::emit_input_error(&message, output))
 }

@@ -79,15 +79,15 @@ Each entry lists the 7 items with the most outside users. To act on an entry, fo
     },
     ToolGuideSection {
         topic: "complexity_breakdown",
-        summary: "What a `contributions[]` entry names, and how JSX depth is carried.",
-        detail: r"Set complexity_breakdown=true to add a `contributions[]` array to each complexity finding. The array breaks down cyclomatic and cognitive scores per decision point. Each entry names the construct (if, else-if, ternary, boolean operator, loop, case, or catch), its source line, and its weight. React/Preact component entries also include hook-density and prop-count contributions. Use these entries to identify why a function scored high and which lines to refactor.
+        summary: "What a `contributions[]` entry names, and how React context is carried.",
+        detail: r"Set complexity_breakdown=true to add a `contributions[]` array to each complexity finding. The array breaks down cyclomatic and cognitive scores per decision point. Each entry names the construct (if, else-if, ternary, boolean operator, loop, case, or catch), its source line, and its weight. Use these entries to identify why a function scored high and which lines to refactor.
 
-JSX depth is descriptive `react_jsx_max_depth` context, outside the contribution array.",
+React hook count (`react_hook_count`), destructured prop count (`react_prop_count`), and JSX depth (`react_jsx_max_depth`) are descriptive context outside the contribution array.",
     },
     ToolGuideSection {
         topic: "react_hook_profile",
         summary: "When the React/Preact per-component hook breakdown is included.",
-        detail: r"React/Preact complexity findings carry a `react_hook_profile` object only when component-scope hooks were attributed. It needs no extra flag and is omitted when no such hooks were attributed, including non-React findings. The per-component breakdown includes `state`, `effect`, `memo`, `callback`, and `custom` counts. It also reports `max_effect_dep_arity`, the largest useEffect dependency-array arity among effects with a literal deps array.
+        detail: r"React/Preact complexity findings carry a `react_hook_profile` object only when component-scope hooks were attributed. It needs no extra flag and is omitted when no such hooks were attributed, including non-React findings. The breakdown counts `state` (`useState`, `useReducer`), `effect` (`useEffect`, `useLayoutEffect`, `useInsertionEffect`), `memo`, `callback`, optional `builtin` (other built-in React and Preact hooks such as `useRef`, `useContext`, and `useId`, omitted when zero), and `custom` hooks. It also reports `max_effect_dep_arity`, the largest dependency-array arity among effect hooks with a literal deps array.
 
 The breakdown refines the `react_hook_count` headline. A high `effect` count identifies components with many effects; a high `max_effect_dep_arity` identifies large effect dependency arrays. The breakdown counts component-scope hooks only. Its total may be lower than `react_hook_count` when a `use*` call sits in a plain helper.",
     },

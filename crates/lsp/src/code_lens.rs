@@ -181,6 +181,7 @@ pub fn react_hook_segment(
         + u32::from(hooks.effect)
         + u32::from(hooks.memo)
         + u32::from(hooks.callback)
+        + u32::from(hooks.builtin)
         + u32::from(hooks.custom);
     if total == 0 {
         return None;
@@ -192,6 +193,7 @@ pub fn react_hook_segment(
         (hooks.effect, "effect"),
         (hooks.memo, "memo"),
         (hooks.callback, "callback"),
+        (hooks.builtin, "builtin"),
         (hooks.custom, "custom"),
     ] {
         if count > 0 {
@@ -389,6 +391,7 @@ mod tests {
                 effect: 3,
                 memo: 1,
                 callback: 1,
+                builtin: 0,
                 custom: 0,
             },
             props: vec![ReactPropIntel {

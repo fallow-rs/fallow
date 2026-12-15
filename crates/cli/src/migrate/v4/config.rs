@@ -1,7 +1,5 @@
-use fallow_config::{
-    DuplicationConfig, KNOWN_RULE_NAMES, PartialRulesConfig, closest_known_rule_name,
-    replacement_rule_code,
-};
+use super::rule_codes::{correct_rules, pin_severities};
+use fallow_config::DuplicationConfig;
 use serde_json::{Map, Value, json};
 
 type Object = Map<String, Value>;
@@ -47,12 +45,7 @@ pub(super) fn upgrade(
                 .into(),
         );
     }
-    if let Some(root) = config.as_object_mut()
-        && let Some(section) = root.remove("duplicates")
-        && root.insert("duplication".into(), section).is_some()
-    {
-        return Err("Conflicting duplicates and duplication sections".into());
-    }
+    super::config_names::to_v4(config)?;
     move_paths(config, notes)?;
     if let Some(value) = config
         .pointer("/regression/baseline")
@@ -78,69 +71,11 @@ pub(super) fn upgrade(
         .as_object_mut()
         .ok_or("Expected a config object")?
         .remove("regression");
-    for (section, old, new) in [
-        ("workspaces", "packages", "patterns"),
-        ("baselines", "deadCode", "dead_code"),
-        ("baselines", "dupes", "duplication"),
-        ("production", "dupes", "duplication"),
-        ("audit", "dupes", "duplication"),
-    ] {
-        if let Some(fields) = config.get_mut(section).and_then(Value::as_object_mut)
-            && let Some(value) = fields.remove(old)
-            && fields
-                .insert(new.into(), value.clone())
-                .is_some_and(|prior| prior != value)
-        {
-            return Err(format!(
-                "Conflicting {section}.{old} and {section}.{new} values"
-            ));
-        }
-    }
     upgrade_duplication(config, effective)?;
     Ok(())
 }
 
-fn correct_rules(
-    value: &mut Value,
-    effective: &Value,
-    context: &str,
-    notes: &mut Vec<String>,
-) -> Result<(), String> {
-    let rules = value
-        .as_object_mut()
-        .ok_or_else(|| format!("{context} must be an object"))?;
-    let unknown: Vec<_> = rules
-        .keys()
-        .filter(|key| !KNOWN_RULE_NAMES.contains(&key.as_str()))
-        .cloned()
-        .collect();
-    for key in unknown {
-        let suggested = replacement_rule_code(&key)
-            .or_else(|| closest_known_rule_name(&key))
-            .ok_or_else(|| {
-                format!("Unknown rule {context}.{key}. Correct or remove it before migration.")
-            })?;
-        if rules.contains_key(suggested) || effective.get(suggested).is_some() {
-            return Err(format!(
-                "{context}.{key} conflicts with {suggested}. Choose one severity."
-            ));
-        }
-        let severity = rules.remove(&key).ok_or("Missing rule")?;
-        rules.insert(suggested.into(), severity);
-        notes.push(format!("Unknown rule {context}.{key}. Suggested replacement: {suggested}. Check the severity before you write."));
-    }
-    // A v3 boundary severity applies to all three detectors. Preserve explicit
-    // values when the project has already split its settings.
-    if let Some(level) = rules.get("boundary-violation").cloned() {
-        for code in ["boundary-coverage", "boundary-call-violation"] {
-            rules.entry(code).or_insert_with(|| level.clone());
-        }
-    }
-    explicit_rules(rules, effective).map_err(|error| format!("{context}: {error}"))?;
-    Ok(())
-}
-
-fn section<'a>(config: &'a mut Value, key: &str) -> Result<&'a mut Object, String> {
+pub(super) fn section<'a>(config: &'a mut Value, key: &str) -> Result<&'a mut Object, String> {
     config
         .as_object_mut()
         .ok_or("Expected a config object")?
@@ -148,47 +83,6 @@ fn section<'a>(config: &'a mut Value, key: &str) -> Result<&'a mut Object, Strin
         .or_insert_with(|| json!({}))
         .as_object_mut()
         .ok_or_else(|| format!("{key} must be an object"))
-}
-
-fn explicit_rules(
-    rules: &Object,
-    effective: &Value,
-) -> Result<PartialRulesConfig, serde_json::Error> {
-    let mut all = effective.as_object().cloned().unwrap_or_default();
-    // The merged input still contains the original spellings of corrected local rules.
-    all.retain(|key, _| KNOWN_RULE_NAMES.contains(&key.as_str()));
-    all.extend(rules.clone());
-    serde_json::from_value(Value::Object(all))
-}
-
-fn pin_severities(config: &mut Value, effective: &Value) -> Result<(), String> {
-    let rules = section(config, "rules")?;
-    let explicit = json!(explicit_rules(rules, &effective["rules"]).map_err(|e| e.to_string())?);
-    // The target binary can have different rule defaults.
-    let defaults: Object = serde_json::from_str(include_str!("v3-severities.json"))
-        .map_err(|error| error.to_string())?;
-    for (name, severity) in defaults {
-        let code = replacement_rule_code(&name).unwrap_or(&name);
-        // An implicit private-type-leak setting changes with --type-aware.
-        if code == "private-type-leak" {
-            continue;
-        }
-        let targets: &[&str] = if code == "boundary-violation" {
-            &[
-                "boundary-violation",
-                "boundary-coverage",
-                "boundary-call-violation",
-            ]
-        } else {
-            &[code]
-        };
-        for &target in targets {
-            if explicit.get(target).is_none() {
-                rules.entry(target).or_insert_with(|| severity.clone());
-            }
-        }
-    }
-    Ok(())
 }
 
 fn move_paths(config: &mut Value, notes: &mut Vec<String>) -> Result<(), String> {
@@ -216,8 +110,14 @@ fn move_paths(config: &mut Value, notes: &mut Vec<String>) -> Result<(), String>
         {
             return Err(format!("Conflicting paths for baselines.{name}"));
         }
+        let command = if name == "dead_code" {
+            "dead-code"
+        } else {
+            name
+        };
+        let file = path.as_str().unwrap_or("the baseline file");
         notes.push(format!(
-            "baselines.{name} applies to all commands that use this baseline, including audit."
+            "audit.{old} moves to baselines.{name}. Both `fallow {command}` and bare `fallow` will compare against {file} and hide matching findings, as `fallow audit` does."
         ));
     }
     if config["audit"].as_object().is_some_and(Object::is_empty)

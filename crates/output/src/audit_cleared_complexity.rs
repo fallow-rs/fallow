@@ -101,10 +101,6 @@ impl NewHelper {
 /// the total with the single-use helpers and the inline callbacks of the
 /// function read inline, which stays comparable when code moves between the
 /// function and its helpers.
-///
-/// Every cognitive number here excludes the prop-count and hook-density
-/// increments of a React component, so it can be lower than the cognitive
-/// score that the complexity finding reported.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct ClearedComplexity {

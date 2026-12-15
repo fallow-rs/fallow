@@ -43,8 +43,10 @@ pub fn find_boundary_violations(
         collect_node_boundary_violations(&mut violations, node, &mut zone_cache, &ctx);
     }
 
-    warn_unmatched_boundary_zones(config, &zone_cache);
-    warn_zones_without_public_files(config, &ctx.public_files);
+    let classified_zones: FxHashSet<&str> =
+        zone_cache.values().filter_map(|z| z.as_deref()).collect();
+    warn_unmatched_boundary_zones(config, &classified_zones);
+    warn_zones_without_public_files(config, &classified_zones, &ctx.public_files);
     violations
 }
 
@@ -521,16 +523,11 @@ fn boundary_import_specifier(target_node: &ModuleNode, config: &ResolvedConfig) 
     )
 }
 
-fn warn_unmatched_boundary_zones(
-    config: &ResolvedConfig,
-    zone_cache: &FxHashMap<FileId, Option<String>>,
-) {
+fn warn_unmatched_boundary_zones(config: &ResolvedConfig, classified_zones: &FxHashSet<&str>) {
     if config.boundaries.is_empty() {
         return;
     }
 
-    let classified_zones: rustc_hash::FxHashSet<&str> =
-        zone_cache.values().filter_map(|z| z.as_deref()).collect();
     for zone in &config.boundaries.zones {
         let name = zone.name.as_str();
         if classified_zones.contains(name) || config.boundaries.optional_zones.contains(&zone.name)
@@ -557,6 +554,7 @@ fn warn_unmatched_boundary_zones(
 /// because every import into that zone from another zone is then a finding.
 fn warn_zones_without_public_files(
     config: &ResolvedConfig,
+    classified_zones: &FxHashSet<&str>,
     public_files: &FxHashMap<String, Vec<std::path::PathBuf>>,
 ) {
     let mut empty: Vec<&str> = public_files
@@ -566,6 +564,19 @@ fn warn_zones_without_public_files(
         .collect();
     empty.sort_unstable();
     for zone in empty {
+        if !classified_zones.contains(zone)
+            && config.production()
+            && config
+                .boundaries
+                .production_excluded_zones
+                .contains_public_file(zone)
+        {
+            tracing::debug!(
+                "boundary zone '{zone}' sets publicFiles, which matched 0 files because \
+                 production mode excludes the zone's public files"
+            );
+            continue;
+        }
         tracing::warn!("{}", no_public_files_warning(zone, config));
     }
 }

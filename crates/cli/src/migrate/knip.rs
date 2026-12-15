@@ -3,8 +3,8 @@ use serde_json::Value;
 use super::knip_cycles::migrate_cycles;
 use super::knip_fields::{
     keep_error_severity, migrate_exclude, migrate_ignore, migrate_ignore_binaries,
-    migrate_ignore_deps, migrate_ignore_exports_used_in_file, migrate_include, migrate_rules,
-    warn_unhandled_root_keys, warn_unmappable_fields,
+    migrate_ignore_deps, migrate_ignore_exports_used_in_file, migrate_ignore_workspaces,
+    migrate_include, migrate_rules, warn_unhandled_root_keys, warn_unmappable_fields,
 };
 use super::knip_scoped::{
     KnipScope, WorkspaceMigration, config_marks_production_entry, migrate_entry,
@@ -32,7 +32,12 @@ pub(super) fn migrate_knip(
     };
 
     let root = KnipScope::root();
-    let production_split = config_marks_production_entry(obj);
+    let ignored_workspaces = obj
+        .get("ignoreWorkspaces")
+        .map_or_else(fallow_config::IgnoreWorkspacesMatcher::empty, |value| {
+            migrate_ignore_workspaces(value, config, warnings)
+        });
+    let production_split = config_marks_production_entry(obj, &ignored_workspaces);
     if let Some(value) = obj.get("entry") {
         migrate_entry(value, &root, production_split, config, warnings);
     }
@@ -96,6 +101,7 @@ pub(super) fn migrate_knip(
         let migration = WorkspaceMigration {
             root_include_entry_exports: include_entry_exports,
             production_split,
+            ignored_workspaces: &ignored_workspaces,
         };
         migrate_workspaces(workspaces, &migration, config, warnings);
     }
@@ -1387,5 +1393,111 @@ mod tests {
         assert!(!rules.contains_key("unused-file"));
         assert_eq!(rules.get("unused-export").unwrap(), "off");
         assert_eq!(rules.get("unused-dependency").unwrap(), "off");
+    }
+
+    #[test]
+    fn migrate_knip_ignore_workspaces_maps_globs_negations_and_warns_on_edge_cases() {
+        let knip = serde_json::json!({
+            "ignoreWorkspaces": [
+                "services/*",
+                "!services/gateway",
+                "./infra/cdk/",
+                "packages/docs!",
+                ".",
+                "../outside",
+                42
+            ]
+        });
+        let mut config = empty_config();
+        let mut warnings = Vec::new();
+        migrate_knip(&knip, &mut config, &mut warnings);
+
+        assert_eq!(
+            config.get("ignoreWorkspaces").unwrap(),
+            &serde_json::json!([
+                "services/*",
+                "!services/gateway",
+                "infra/cdk",
+                "packages/docs"
+            ])
+        );
+        assert!(
+            warnings
+                .iter()
+                .any(|w| w.field == "ignoreWorkspaces" && w.message.contains("production mode")),
+            "expected production-mode warning for trailing `!`: {warnings:?}"
+        );
+        assert!(
+            warnings
+                .iter()
+                .any(|w| w.field == "ignoreWorkspaces" && w.message.contains("root workspace")),
+            "expected root-workspace warning for `.`: {warnings:?}"
+        );
+        assert!(
+            warnings.iter().any(|w| w.field == "ignoreWorkspaces"
+                && w.message
+                    .contains("invalid ignoreWorkspaces entry `../outside`")),
+            "expected traversal warning for `../outside`: {warnings:?}"
+        );
+        assert!(
+            warnings.iter().any(|w| w.field == "ignoreWorkspaces[6]"),
+            "expected type warning for non-string item: {warnings:?}"
+        );
+    }
+
+    #[test]
+    fn migrate_knip_ignore_workspaces_clean_has_no_warnings() {
+        let knip = serde_json::json!({
+            "ignoreWorkspaces": ["services/*", "infra/cdk", "!services/gateway"]
+        });
+        let mut config = empty_config();
+        let mut warnings = Vec::new();
+        migrate_knip(&knip, &mut config, &mut warnings);
+
+        assert_eq!(
+            config.get("ignoreWorkspaces").unwrap(),
+            &serde_json::json!(["services/*", "infra/cdk", "!services/gateway"])
+        );
+        assert!(warnings.is_empty(), "unexpected warnings: {warnings:?}");
+    }
+
+    #[test]
+    fn migrate_knip_ignore_workspaces_filters_excluded_sections_and_invalid_globs() {
+        let knip = serde_json::json!({
+            "entry": ["src/main.ts"],
+            "ignoreWorkspaces": ["packages/old", "[unclosed", "{..,ok}/x", "!./", "   "],
+            "workspaces": {
+                "packages/old": {
+                    "entry": ["index.ts!"],
+                    "ignoreBinaries": ["foo"]
+                },
+                "packages/*": {
+                    "entry": ["src/app.ts"]
+                }
+            }
+        });
+        let mut config = empty_config();
+        let mut warnings = Vec::new();
+        migrate_knip(&knip, &mut config, &mut warnings);
+
+        assert_eq!(
+            config.get("ignoreWorkspaces").unwrap(),
+            &serde_json::json!(["packages/old"])
+        );
+        // Excluded section must not trigger production split or leak global ignoreBinaries.
+        assert_eq!(
+            config.get("entry").unwrap(),
+            &serde_json::json!(["src/main.ts", "packages/*/src/app.ts"])
+        );
+        assert!(config.get("supportEntry").is_none());
+        assert!(config.get("ignoreBinaries").is_none());
+        for bad in ["[unclosed", "{..,ok}/x", "!./"] {
+            assert!(
+                warnings
+                    .iter()
+                    .any(|w| w.field == "ignoreWorkspaces" && w.message.contains(bad)),
+                "expected invalid-glob warning for `{bad}`: {warnings:?}"
+            );
+        }
     }
 }

@@ -44,11 +44,14 @@ pub(super) fn print_combined_report(
         .or_else(|| duplication_result.map(|r| &r.config));
     let codeowners_cfg = config.and_then(|c| c.codeowners.as_deref());
     let workspace_patterns = config.map_or(&[][..], |c| c.workspace_patterns.as_slice());
+    let empty_ignores = fallow_config::IgnoreWorkspacesMatcher::empty();
+    let ignore_workspaces = config.map_or(&empty_ignores, |c| &c.ignore_workspaces);
     let resolver = crate::build_ownership_resolver(
         opts.group_by,
         opts.root,
         codeowners_cfg,
         workspace_patterns,
+        ignore_workspaces,
         opts.output,
     )?;
     print_section_ignore_list_notes(opts, check_result, duplication_result, health_result);
@@ -747,7 +750,7 @@ fn failure_summary_parts(
         && let Some(r) = health_result
     {
         // The findings after the baseline, the same count the gate reads.
-        let blocking = r.report.findings.iter().filter(|f| f.blocks()).count();
+        let blocking = fallow_engine::programmatic::gates::health::blocking_findings_count(r);
         parts.push(health_failure_label(blocking));
     }
     parts
@@ -1159,7 +1162,7 @@ fn combined_gate_outcomes(
         clone_groups: duplication_result.map(|result| result.report.stats.clone_groups),
         error_findings: combined_error_findings(check_result, duplication_result),
         health_blocking_findings: health_result
-            .map(|result| result.report.findings.iter().filter(|f| f.blocks()).count()),
+            .map(|r| fallow_engine::programmatic::gates::health::blocking_findings_count(r)),
         health_coverage_gaps: health_result.and_then(|result| {
             result
                 .should_fail_on_coverage_gaps

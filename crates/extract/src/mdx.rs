@@ -634,6 +634,8 @@ fn parse_statement_body(
     );
     extractor.remap_spans_with(|span| extraction.remap_span(span));
     let mut info = extractor.into_module_info(file_id, content_hash, parsed_suppressions);
+    // An MDX document compiles to a component module, never a global ambient TS script.
+    info.declaration_scope = fallow_types::extract::DeclarationScope::Module;
     crate::parse_degradation::ParseDegradation::from_parser(&parser_return).apply_to(&mut info);
     (info, accepted)
 }

@@ -85,6 +85,25 @@ impl ParsedConfigAst<'_, '_> {
         })
     }
 
+    /// The `(key, target)` alias pairs in the object at `object_path` that a
+    /// plain `key: 'target'` pair does not show: every string of an array
+    /// value, and every string or array string of a condition object value.
+    /// Reads both branches of conditional expressions and expanded spreads.
+    pub(crate) fn object_nested_alias_targets(
+        &self,
+        object_path: &[&str],
+    ) -> Vec<(String, String)> {
+        self.read(|program| {
+            read_each_config(program, |obj| {
+                let expr = get_nested_expression(obj, object_path)?;
+                let mut state = NestedAliasState::default();
+                let targets = collect_object_nested_alias_targets(program, expr, &mut state, 0);
+                (!targets.is_empty()).then_some(targets)
+            })
+        })
+        .unwrap_or_default()
+    }
+
     /// Shared helper for object-nested extraction.
     fn object_nested(
         &self,
@@ -203,6 +222,15 @@ impl ParsedConfigAst<'_, '_> {
                     collect_all_string_values(&prop.value, &mut values);
                 }
                 Some(values)
+            })
+        })
+        .unwrap_or_default()
+    }
+
+    pub(crate) fn babel_options_packages(&self) -> Vec<String> {
+        self.read(|program| {
+            read_each_config(program, |obj| {
+                Some(fallow_extract::collect_babel_options_packages(obj))
             })
         })
         .unwrap_or_default()
@@ -501,6 +529,155 @@ impl ParsedConfigAst<'_, '_> {
         vite_plugin_call::extract_vite_plugin_option_deps(self, &readers, |call, active, deps| {
             read_vite_plugin_call(call, active, 0, deps);
         })
+    }
+}
+
+const MAX_NESTED_ALIAS_STEPS: usize = 4_096;
+const MAX_NESTED_ALIAS_PAIRS: usize = 4_096;
+
+#[derive(Default)]
+struct NestedAliasState {
+    steps: usize,
+    resolved: rustc_hash::FxHashMap<(String, usize), Vec<(String, String)>>,
+    active: rustc_hash::FxHashSet<String>,
+}
+
+impl NestedAliasState {
+    fn step(&mut self) -> bool {
+        if self.steps >= MAX_NESTED_ALIAS_STEPS {
+            return false;
+        }
+        self.steps += 1;
+        true
+    }
+}
+
+fn extend_nested_targets(out: &mut Vec<(String, String)>, more: Vec<(String, String)>) {
+    let room = MAX_NESTED_ALIAS_PAIRS.saturating_sub(out.len());
+    out.extend(more.into_iter().take(room));
+}
+
+/// Walk an alias-map expression (object, conditional, spread, or local
+/// constant) and collect nested `(find, target)` pairs within bounded steps,
+/// memoizing identifier spreads so repeated self-spreads finish in linear time.
+fn collect_object_nested_alias_targets(
+    program: &Program<'_>,
+    expr: &Expression<'_>,
+    state: &mut NestedAliasState,
+    depth: usize,
+) -> Vec<(String, String)> {
+    if !state.step() || depth >= MAX_ALIAS_RESOLVE_DEPTH {
+        return Vec::new();
+    }
+    match expr.get_inner_expression() {
+        Expression::ObjectExpression(aliases) => {
+            let mut out = Vec::new();
+            for prop in &aliases.properties {
+                match prop {
+                    ObjectPropertyKind::ObjectProperty(prop) => {
+                        if let Some(find) = property_key_to_string(&prop.key) {
+                            nested_alias_targets(&find, &prop.value, 0, &mut out);
+                        }
+                    }
+                    ObjectPropertyKind::SpreadProperty(spread) => {
+                        let more = collect_object_nested_alias_targets(
+                            program,
+                            &spread.argument,
+                            state,
+                            depth,
+                        );
+                        extend_nested_targets(&mut out, more);
+                    }
+                }
+            }
+            out
+        }
+        Expression::ConditionalExpression(cond) => {
+            let mut out =
+                collect_object_nested_alias_targets(program, &cond.consequent, state, depth);
+            let alt = collect_object_nested_alias_targets(program, &cond.alternate, state, depth);
+            extend_nested_targets(&mut out, alt);
+            out
+        }
+        Expression::Identifier(id) => {
+            resolve_identifier_nested_alias_targets(program, id.name.as_str(), state, depth)
+        }
+        _ => Vec::new(),
+    }
+}
+
+fn resolve_identifier_nested_alias_targets(
+    program: &Program<'_>,
+    name: &str,
+    state: &mut NestedAliasState,
+    depth: usize,
+) -> Vec<(String, String)> {
+    let key = (name.to_owned(), depth);
+    if let Some(cached) = state.resolved.get(&key) {
+        return cached.clone();
+    }
+    if !state.active.insert(name.to_owned()) {
+        return Vec::new();
+    }
+    let targets = find_variable_init_expression(program, name)
+        .map(|init| collect_object_nested_alias_targets(program, init, state, depth + 1))
+        .unwrap_or_default();
+    state.active.remove(name);
+    state.resolved.insert(key, targets.clone());
+    targets
+}
+
+/// The strings of an array alias value, or of each condition of an object
+/// alias value. A plain string value gives nothing, because the pair reader
+/// already reads it.
+fn nested_alias_targets(
+    find: &str,
+    value: &Expression<'_>,
+    depth: usize,
+    out: &mut Vec<(String, String)>,
+) {
+    if depth >= MAX_ALIAS_RESOLVE_DEPTH {
+        return;
+    }
+    match value.get_inner_expression() {
+        Expression::ArrayExpression(_) => alias_target_strings(find, value, 0, out),
+        Expression::ObjectExpression(conditions) => {
+            for condition in &conditions.properties {
+                if let ObjectPropertyKind::ObjectProperty(condition) = condition {
+                    alias_target_strings(find, &condition.value, 0, out);
+                }
+            }
+        }
+        Expression::ConditionalExpression(cond) => {
+            nested_alias_targets(find, &cond.consequent, depth + 1, out);
+            nested_alias_targets(find, &cond.alternate, depth + 1, out);
+        }
+        _ => {}
+    }
+}
+
+/// The string of a string literal, or every string of an array literal.
+fn alias_target_strings(
+    find: &str,
+    expr: &Expression<'_>,
+    depth: usize,
+    out: &mut Vec<(String, String)>,
+) {
+    if depth >= MAX_ALIAS_RESOLVE_DEPTH {
+        return;
+    }
+    match expr.get_inner_expression() {
+        Expression::StringLiteral(s) => out.push((find.to_owned(), s.value.text().into_owned())),
+        Expression::ArrayExpression(arr) => arr
+            .elements
+            .iter()
+            .filter_map(ArrayExpressionElement::as_expression)
+            .for_each(|element| alias_target_strings(find, element, depth + 1, out)),
+        Expression::ConditionalExpression(cond) => {
+            alias_target_strings(find, &cond.consequent, depth + 1, out);
+            alias_target_strings(find, &cond.alternate, depth + 1, out);
+        }
+        _ => {}
     }
 }
 
@@ -1002,5 +1179,26 @@ mod tests {
                     .any(|dep| dep == "happy-dom")
             );
         });
+    }
+
+    #[test]
+    fn nested_alias_targets_repeated_self_spreads_finish_in_bounded_time() {
+        let spreads = vec!["...shared"; 14].join(", ");
+        let source = format!(
+            "const shared = {{ {spreads} }};\n\
+             export default {{ turbopack: {{ resolveAlias: {{ mocha: {{ browser: './a.ts' }}, ...shared }} }} }};"
+        );
+        let started = std::time::Instant::now();
+        let targets = super::super::ParsedConfigAst::with(
+            &source,
+            std::path::Path::new("next.config.ts"),
+            |ast| ast.object_nested_alias_targets(&["turbopack", "resolveAlias"]),
+        );
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(2),
+            "took {:?}",
+            started.elapsed()
+        );
+        assert_eq!(targets, vec![("mocha".to_string(), "./a.ts".to_string())]);
     }
 }

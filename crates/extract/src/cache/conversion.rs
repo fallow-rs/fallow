@@ -96,7 +96,7 @@ payload! {
         parse_error_count: u32,
         parse_panicked: bool => PARSE_PANICKED,
         parse_nesting_too_deep: bool => PARSE_NESTING_TOO_DEEP,
-        has_global_declarations: bool => HAS_GLOBAL_DECLARATIONS,
+        declaration_scope: fallow_types::extract::DeclarationScope,
     }
     lists {
         unused_import_bindings: String,
@@ -291,10 +291,6 @@ fn restore(
             .with_value(
                 ModuleFlags::PARSE_NESTING_TOO_DEEP,
                 payload.parse_nesting_too_deep,
-            )
-            .with_value(
-                ModuleFlags::HAS_GLOBAL_DECLARATIONS,
-                payload.has_global_declarations,
             ),
         parse_error_count: payload.parse_error_count,
         unused_import_bindings: payload.unused_import_bindings.into_vec(),
@@ -303,6 +299,7 @@ fn restore(
         class_heritage: payload.class_heritage.into_vec(),
         callee_uses: payload.callee_uses.into_vec(),
         proof_facts: payload.proof_facts,
+        declaration_scope: payload.declaration_scope,
         triple_slash_reference_paths: payload.triple_slash_reference_paths,
         effect_facts: payload.effect_facts,
         boundary_facts: payload.boundary_facts,

@@ -38,6 +38,11 @@ pub fn own_config_unused_code_keys(
     candidates: &AnalysisResults,
     root: &Path,
 ) -> FxHashSet<String> {
+    if !own_config.ignore_workspaces.is_empty()
+        && !own_config.ignore_workspaces.is_bound_for(&own_config.root)
+    {
+        let _ = fallow_config::refresh_ignore_workspaces_snapshot(own_config);
+    }
     let mut keys: FxHashSet<String> = collection_keys(&own.unused_files, root)
         .into_iter()
         .chain(collection_keys(&own.unused_exports, root))
@@ -72,7 +77,7 @@ fn relative<'a>(path: &'a Path, root: &Path) -> &'a Path {
 /// Whether `config` keeps every finding in the file at `relative` out of its
 /// report.
 fn hides_path(config: &ResolvedConfig, relative: &Path) -> bool {
-    config.ignore_patterns.is_match(relative)
+    config.is_path_ignored(relative)
         || config
             .ignore_findings
             .is_ignored_path(&config.root, relative)
@@ -97,4 +102,59 @@ fn hides_unused_export(config: &ResolvedConfig, relative: &Path, name: &str) -> 
                 .iter()
                 .any(|export| export == "*" || export == name)
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use fallow_types::output_dead_code::UnusedFileFinding;
+    use fallow_types::results::UnusedFile;
+
+    #[test]
+    fn own_config_hides_candidates_in_ignored_workspaces() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let root = dir.path();
+        std::fs::create_dir_all(root.join("packages/legacy/src")).expect("create legacy/src");
+        std::fs::write(
+            root.join("package.json"),
+            r#"{"name":"root","private":true,"workspaces":["packages/*"]}"#,
+        )
+        .expect("write root package.json");
+        std::fs::write(
+            root.join("packages/legacy/package.json"),
+            r#"{"name":"@app/legacy"}"#,
+        )
+        .expect("write legacy package.json");
+
+        let own_config = fallow_config::FallowConfig {
+            ignore_workspaces: vec!["@app/legacy".to_owned()],
+            ..Default::default()
+        }
+        .resolve(
+            root.to_path_buf(),
+            fallow_config::OutputFormat::Human,
+            1,
+            true,
+            true,
+            None,
+        );
+        let mut candidates = AnalysisResults::default();
+        candidates
+            .unused_files
+            .push(UnusedFileFinding::with_actions(UnusedFile {
+                path: root.join("packages/legacy/src/old.ts"),
+            }));
+
+        let keys = own_config_unused_code_keys(
+            &AnalysisResults::default(),
+            &own_config,
+            &candidates,
+            root,
+        );
+        assert_eq!(
+            keys.len(),
+            1,
+            "file excluded by base ignoreWorkspaces must stay in own-config keys"
+        );
+    }
 }

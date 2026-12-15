@@ -172,6 +172,8 @@ pub struct PluginResult {
     always_used_files: Vec<String>,
     /// Path alias mappings discovered from config (prefix -> replacement directory).
     path_aliases: Vec<(String, String)>,
+    /// Wildcard alias rules discovered from config (e.g. `"foo/*": "./stubs/*"`).
+    wildcard_aliases: Vec<fallow_graph::resolve::WildcardAlias>,
     /// The prefixes of the `path_aliases` that point at a directory that the
     /// config names. An unresolved import under one of these prefixes reports,
     /// also when a virtual module prefix of the plugin matches it.
@@ -216,9 +218,13 @@ pub struct PluginResult {
     /// Vite then does not use its own default runtime for the TypeScript
     /// files below these directories.
     tsconfig_jsx_dirs: Vec<registry::TsconfigJsxDir>,
+    /// In-root tsconfig files named by `references[].path` of a tsconfig.
+    tsconfig_references: Vec<PathBuf>,
     /// The directories of the apps that an end-to-end runner starts as its
     /// web server. See [`web_server_app`].
     web_server_app_dirs: Vec<PathBuf>,
+    /// Scoped production-output bundling facts reported by this plugin.
+    production_output_bundling: Vec<(String, ProductionOutputBundling)>,
 }
 
 /// Match the Module Federation sources of one analysis against the discovered
@@ -741,45 +747,6 @@ impl PluginResult {
     fn push_checked_path_alias(&mut self, prefix: String, replacement: String) {
         self.checked_alias_prefixes.push(prefix.clone());
         self.path_aliases.push((prefix, replacement));
-    }
-
-    /// Whether this result contributes nothing, which lets the registry skip a
-    /// config file entirely.
-    ///
-    /// A config that yields only a diagnostic is NOT empty: an unreadable
-    /// `exposes` in a config that declares nothing else is exactly the case the
-    /// advisory exists for, and skipping the result would drop it.
-    #[must_use]
-    const fn is_empty(&self) -> bool {
-        self.config_diagnostics.is_empty() && self.has_no_credits() && self.has_no_paths()
-    }
-
-    /// Whether the result adds no entry, export or dependency credit.
-    const fn has_no_credits(&self) -> bool {
-        self.entry_patterns.is_empty()
-            && self.used_exports.is_empty()
-            && self.entry_export_credits.is_empty()
-            && self.used_class_members.is_empty()
-            && self.referenced_dependencies.is_empty()
-            && self.package_referenced_dependencies.is_empty()
-            && self.required_dependencies.is_empty()
-            && self.provided_dependencies.is_empty()
-            && self.jsx_import_sources.is_empty()
-            && self.jsx_package_credits.is_empty()
-    }
-
-    /// Whether the result adds no file, folder or path mapping.
-    const fn has_no_paths(&self) -> bool {
-        self.always_used_files.is_empty()
-            && self.path_aliases.is_empty()
-            && self.setup_files.is_empty()
-            && self.fixture_patterns.is_empty()
-            && self.scss_include_paths.is_empty()
-            && self.static_dir_mappings.is_empty()
-            && self.framework_static_dir_mappings.is_empty()
-            && self.federation_sources.is_empty()
-            && self.tsconfig_jsx_dirs.is_empty()
-            && self.web_server_app_dirs.is_empty()
     }
 }
 
@@ -1374,6 +1341,11 @@ pub trait Plugin: Send + Sync {
         vec![]
     }
 
+    /// Directory-scoped path alias mappings provided by this framework.
+    fn scoped_path_aliases(&self, _root: &Path) -> Vec<fallow_graph::resolve::ScopedPathAlias> {
+        vec![]
+    }
+
     /// Directories this framework serves at a URL mount by convention, so a
     /// root-absolute reference in ANY HTML document in the project names a file
     /// inside one.
@@ -1790,6 +1762,7 @@ mod mise;
 mod osls;
 mod path_rule_index;
 pub(crate) mod prefix_glob_index;
+mod production_output;
 mod project_glob;
 mod railway;
 pub mod registry;
@@ -1813,6 +1786,7 @@ pub use federation_source::{FederationSource, FederationSourceTarget};
 pub(crate) use module_federation::runtime_remotes;
 pub(crate) use path_rule_index::PathRuleIndex;
 pub(crate) use prefix_glob_index::{IndexGlob, PrefixGlobIndex};
+pub use production_output::ProductionOutputBundling;
 pub(crate) use registry::module_specifiers;
 pub use registry::{
     AggregatedPluginResult, CheckedAliasPrefix, PluginRegistry, PluginToolingDependencies,
@@ -1971,6 +1945,7 @@ pub(crate) mod tsc_project_entries;
 mod tsd;
 mod tsdown;
 mod tsup;
+mod turbopack_alias;
 mod turborepo;
 mod typedoc;
 mod typeorm;
@@ -1986,6 +1961,7 @@ mod vite_plugin_pages;
 mod vite_plugin_pwa;
 pub(crate) mod vite_plus;
 mod vite_pwa_assets_generator;
+mod vite_ruby;
 mod vitepress;
 mod vitest;
 mod vscode;

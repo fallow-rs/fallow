@@ -444,7 +444,7 @@ function Panel({ a, b, c, d, e, f }) {
     );
     let panel = units.iter().find(|unit| unit.name == "Panel").unwrap();
     let facts = facts(&units, "Panel");
-    assert!(panel.cognitive > 1, "the score holds the React increments");
+    assert_eq!(panel.cognitive, 1);
     assert_eq!(facts.cognitive, 1);
     assert_eq!(facts.expanded_cognitive, 1);
 }

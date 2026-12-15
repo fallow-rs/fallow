@@ -860,3 +860,237 @@ fn relative_package_root_resolves_main_through_tsconfig_output_map() {
         "require('..') must resolve to the source entry, got: {unresolved:?}"
     );
 }
+
+#[cfg_attr(miri, ignore = "creates temp directories on disk")]
+#[test]
+fn ignore_workspaces_omits_workspaces_from_discovery_graph_and_catalog_checks() {
+    let dir = tempfile::tempdir().expect("create temp dir");
+    let root = dir.path();
+    std::fs::create_dir_all(root.join("apps/web/src")).unwrap();
+    std::fs::create_dir_all(root.join("services/api/src")).unwrap();
+    std::fs::create_dir_all(root.join("services/worker/src")).unwrap();
+    std::fs::create_dir_all(root.join("infra/cdk/src")).unwrap();
+
+    std::fs::write(
+        root.join("package.json"),
+        r#"{"name":"mono","private":true,"workspaces":["apps/*","services/*","infra/*"]}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("pnpm-workspace.yaml"),
+        "packages:\n  - 'apps/*'\n  - 'services/*'\n  - 'infra/*'\ncatalog:\n  express: ^5.0.0\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("apps/web/package.json"),
+        r#"{"name":"@acme/web","main":"src/index.ts","dependencies":{"@acme/api":"workspace:*"}}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("apps/web/src/index.ts"),
+        "import { apiClient } from '@acme/api';\nexport const run = () => apiClient;\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("services/api/package.json"),
+        r#"{"name":"@acme/api","main":"src/index.ts","dependencies":{"express":"catalog:"}}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("services/api/src/index.ts"),
+        "export const apiClient = 1;\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("services/api/src/dead-api.ts"),
+        "export const deadApi = 2;\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("services/worker/package.json"),
+        r#"{"name":"@acme/worker","main":"src/index.ts"}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("services/worker/src/index.ts"),
+        "export const start = () => 1;\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("services/worker/src/dead-worker.ts"),
+        "export const deadWorker = 3;\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("infra/cdk/package.json"),
+        r#"{"name":"@acme/cdk","main":"src/index.ts"}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("infra/cdk/src/index.ts"),
+        "export const stack = 1;\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("infra/cdk/src/dead-cdk.ts"),
+        "export const deadCdk = 4;\n",
+    )
+    .unwrap();
+
+    let mut config = fallow_config::FallowConfig {
+        ignore_workspaces: vec![
+            "services/*".to_owned(),
+            "!services/worker".to_owned(),
+            "@acme/cdk".to_owned(),
+        ],
+        ..Default::default()
+    }
+    .resolve(
+        root.to_path_buf(),
+        fallow_config::OutputFormat::Human,
+        1,
+        true,
+        true,
+        None,
+    );
+    config.rules.unused_catalog_entries = fallow_config::Severity::Error;
+
+    let discovered_files = fallow_core::discover::discover_files(&config);
+    let discovered_paths: Vec<String> = discovered_files
+        .iter()
+        .map(|f| {
+            f.path
+                .strip_prefix(root)
+                .unwrap_or(&f.path)
+                .to_string_lossy()
+                .replace('\\', "/")
+        })
+        .collect();
+    assert!(
+        discovered_paths
+            .iter()
+            .all(|p| !p.starts_with("services/api/") && !p.starts_with("infra/cdk/")),
+        "ignored workspaces must not enter discovery: {discovered_paths:?}"
+    );
+    assert!(
+        discovered_paths
+            .iter()
+            .any(|p| p == "services/worker/src/dead-worker.ts"),
+        "re-included workspace must still be discovered: {discovered_paths:?}"
+    );
+
+    let results = crate::run(&config).expect("analysis should succeed");
+    let unused_files: Vec<String> = results
+        .unused_files
+        .iter()
+        .map(|f| {
+            f.file
+                .path
+                .strip_prefix(root)
+                .unwrap_or(&f.file.path)
+                .to_string_lossy()
+                .replace('\\', "/")
+        })
+        .collect();
+    assert_eq!(
+        unused_files,
+        vec!["services/worker/src/dead-worker.ts"],
+        "only non-ignored workspaces should report unused files"
+    );
+    assert!(
+        results.unresolved_imports.is_empty(),
+        "importing an ignored workspace must not report unresolved-import: {:?}",
+        results.unresolved_imports
+    );
+    assert!(
+        results.unused_dependencies.is_empty(),
+        "declared dependency on an ignored workspace must stay credited: {:?}",
+        results.unused_dependencies
+    );
+    assert!(
+        results.unused_catalog_entries.is_empty(),
+        "catalog entries must not false-positive when workspaces are ignored: {:?}",
+        results.unused_catalog_entries
+    );
+}
+
+#[test]
+#[cfg(unix)]
+fn ignore_workspaces_blocks_symlinked_workspace_and_symlinked_source_and_refreshes_on_rename() {
+    let dir = tempfile::tempdir().expect("create temp dir");
+    let root = dir.path();
+    std::fs::create_dir_all(root.join("packages/app/src")).unwrap();
+    std::fs::create_dir_all(root.join("real/api/src")).unwrap();
+    std::fs::write(
+        root.join("package.json"),
+        r#"{"name":"root","private":true,"workspaces":["packages/*"]}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("packages/app/package.json"),
+        r#"{"name":"@app/web","main":"src/index.ts"}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("packages/app/src/index.ts"),
+        "export const ok = 1;\n",
+    )
+    .unwrap();
+    std::fs::write(root.join("real/api/package.json"), r#"{"name":"@app/api"}"#).unwrap();
+    std::fs::write(
+        root.join("real/api/src/index.ts"),
+        "export const secret = 1;\n",
+    )
+    .unwrap();
+    std::os::unix::fs::symlink(root.join("real/api"), root.join("packages/api")).unwrap();
+    std::os::unix::fs::symlink(
+        root.join("real/api/src/index.ts"),
+        root.join("packages/app/src/linked.ts"),
+    )
+    .unwrap();
+
+    let config = fallow_config::FallowConfig {
+        ignore_workspaces: vec!["@app/api".to_owned()],
+        ..Default::default()
+    }
+    .resolve(
+        root.to_path_buf(),
+        fallow_config::OutputFormat::Human,
+        1,
+        true,
+        true,
+        None,
+    );
+
+    let rel_paths = |files: &[fallow_types::discover::DiscoveredFile]| -> Vec<String> {
+        files
+            .iter()
+            .map(|f| {
+                f.path
+                    .strip_prefix(root)
+                    .unwrap_or(&f.path)
+                    .to_string_lossy()
+                    .replace('\\', "/")
+            })
+            .collect()
+    };
+
+    let before = rel_paths(&fallow_core::discover::discover_files(&config));
+    assert_eq!(
+        before,
+        vec!["packages/app/src/index.ts"],
+        "canonical workspace target and symlink pointing into it must both be excluded"
+    );
+
+    // Rename the ignored package on disk and reuse the same ResolvedConfig.
+    std::fs::write(
+        root.join("real/api/package.json"),
+        r#"{"name":"@app/current"}"#,
+    )
+    .unwrap();
+    let after = rel_paths(&fallow_core::discover::discover_files(&config));
+    assert!(
+        after.iter().any(|p| p == "real/api/src/index.ts"),
+        "standalone discovery must refresh ignoreWorkspaces after a package rename: {after:?}"
+    );
+}

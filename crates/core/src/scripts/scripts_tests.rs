@@ -1,6 +1,52 @@
 use super::*;
 
 #[test]
+fn script_installs_production_only_reads_pm_install_flags() {
+    for script in [
+        "npm ci --omit=dev",
+        "npm install --omit dev",
+        "npm i --omit=optional,dev",
+        "npm install --production",
+        "npm install --only=prod",
+        "npm prune --omit=dev",
+        "pnpm install --prod --frozen-lockfile",
+        "pnpm i -P",
+        "pnpm deploy --prod ./dist",
+        "yarn --production",
+        "yarn install --production",
+        "yarn workspaces focus --production",
+        "bun install --frozen-lockfile --production",
+        "NODE_ENV=production npm ci --omit=dev",
+        "echo building && pnpm --filter web install --prod",
+    ] {
+        assert!(
+            command_args::script_installs_production_only(script),
+            "{script}"
+        );
+    }
+}
+
+#[test]
+fn script_installs_production_only_ignores_other_commands() {
+    for script in [
+        "vercel --prod",
+        "fallow dead-code --production",
+        "vite build --mode production",
+        "npm run deploy -- --prod",
+        "pnpm run build --production",
+        "npm install -P",
+        "pnpm install --frozen-lockfile",
+        "bun install --frozen-lockfile",
+        "yarn install --frozen-lockfile",
+    ] {
+        assert!(
+            !command_args::script_installs_production_only(script),
+            "{script}"
+        );
+    }
+}
+
+#[test]
 fn script_externalizes_packages_reads_bun_build_and_esbuild() {
     for script in [
         "bun build ./src/index.ts --outdir dist --packages=external",
@@ -2206,6 +2252,7 @@ fn script_binaries_keep_a_script_named_x() {
 fn node_modules_bin_path_credits_the_package_of_the_binary() {
     let mut bin_map = FxHashMap::default();
     bin_map.insert("kysely-codegen".to_string(), "kysely-codegen".to_string());
+    bin_map.insert("protoc-gen-ts_proto".to_string(), "ts-proto".to_string());
     for script in [
         "./node_modules/.bin/kysely-codegen --out-file x.ts",
         "node_modules/.bin/kysely-codegen",
@@ -2224,6 +2271,375 @@ fn node_modules_bin_path_credits_the_package_of_the_binary() {
             result.used_packages
         );
     }
+
+    for script in [
+        "protoc --plugin=./node_modules/.bin/protoc-gen-ts_proto --ts_proto_out=./e2e/ ./a.proto",
+        "protoc --plugin=node_modules/.bin/protoc-gen-ts_proto ./a.proto",
+        "protoc --plugin=../node_modules/.bin/protoc-gen-ts_proto ./a.proto",
+        "protoc --plugin=../../node_modules/.bin/protoc-gen-ts_proto ./a.proto",
+        "protoc --plugin=protoc-gen-ts_proto=./node_modules/.bin/protoc-gen-ts_proto ./a.proto",
+        "protoc --plugin ./node_modules/.bin/protoc-gen-ts_proto ./a.proto",
+        r#"protoc --plugin="./node_modules/.bin/protoc-gen-ts_proto" ./a.proto"#,
+        "protoc --plugin='./node_modules/.bin/protoc-gen-ts_proto' ./a.proto",
+        r#"protoc "--plugin=./node_modules/.bin/protoc-gen-ts_proto" ./a.proto"#,
+        r#"protoc --plugin "./node_modules/.bin/protoc-gen-ts_proto" ./a.proto"#,
+        r"protoc --plugin=.\node_modules\.bin\protoc-gen-ts_proto.cmd ./a.proto",
+        r"protoc --plugin=.\node_modules/.bin/protoc-gen-ts_proto.cmd ./a.proto",
+        r"protoc --plugin=..\node_modules\.bin\protoc-gen-ts_proto.exe ./a.proto",
+        r#"protoc --plugin=".\node_modules\.bin\protoc-gen-ts_proto.cmd" ./a.proto"#,
+        r"protoc --plugin=protoc-gen-ts_proto=.\node_modules\.bin\protoc-gen-ts_proto.cmd ./a.proto",
+        r".\node_modules\.bin\protoc-gen-ts_proto.cmd --help",
+        r"node_modules\.bin\protoc-gen-ts_proto --help",
+        "node ./scripts/gen.mjs --plugin=./node_modules/.bin/protoc-gen-ts_proto",
+        "node ./scripts/gen.mjs ./node_modules/.bin/protoc-gen-ts_proto",
+        "cross-env NODE_ENV=test protoc --plugin=./node_modules/.bin/protoc-gen-ts_proto",
+        "cross-env PLUGIN=./node_modules/.bin/protoc-gen-ts_proto protoc",
+        "env PLUGIN=./node_modules/.bin/protoc-gen-ts_proto protoc",
+        "PLUGIN=./node_modules/.bin/protoc-gen-ts_proto protoc",
+        r#"concurrently "protoc --plugin=./node_modules/.bin/protoc-gen-ts_proto""#,
+        "sh -c './node_modules/.bin/protoc-gen-ts_proto --help'",
+        r#"sh -c "protoc --plugin=./node_modules/.bin/protoc-gen-ts_proto ./a.proto""#,
+        r#"sh -c "protoc --plugin=$(pwd)/node_modules/.bin/protoc-gen-ts_proto ./a.proto""#,
+        "bash -o pipefail -ec 'protoc --plugin=../node_modules/.bin/protoc-gen-ts_proto ./a.proto'",
+        "xargs ./node_modules/.bin/protoc-gen-ts_proto",
+        "protoc --plugin=$(npm bin)/protoc-gen-ts_proto ./a.proto",
+        "protoc --plugin=$PWD/node_modules/.bin/protoc-gen-ts_proto ./a.proto",
+        "protoc --plugin=$(pwd)/node_modules/.bin/protoc-gen-ts_proto ./a.proto",
+        r#"protoc --plugin="$(git rev-parse --show-toplevel)/node_modules/.bin/protoc-gen-ts_proto" ./a.proto"#,
+        "bun ./node_modules/.bin/protoc-gen-ts_proto",
+        "A=1 PLUGIN=./node_modules/.bin/protoc-gen-ts_proto",
+        "npm run gen -- --plugin=./node_modules/.bin/protoc-gen-ts_proto",
+    ] {
+        let result = analyze_command(script, Path::new("/nonexistent"), &bin_map);
+        assert!(
+            result.used_packages.contains("ts-proto"),
+            "{script}: {:?}",
+            result.used_packages
+        );
+    }
+
+    // Unicode binary names stay supported through bin_map.
+    bin_map.insert("ツール".to_string(), "my-cli".to_string());
+    let unicode = analyze_command(
+        "protoc --plugin=./node_modules/.bin/ツール ./a.proto",
+        Path::new("/nonexistent"),
+        &bin_map,
+    );
+    assert!(
+        unicode.used_packages.contains("my-cli"),
+        "unicode bin name should resolve: {:?}",
+        unicode.used_packages
+    );
+
+    // Escaped quotes inside a concurrently inline command stay intact alongside a Windows bin path.
+    let quoted_inline = analyze_command(
+        r#"concurrently "node \"./my script.js\" --config \"./my config.json\" --plugin=.\node_modules\.bin\protoc-gen-ts_proto.cmd""#,
+        Path::new("/nonexistent"),
+        &bin_map,
+    );
+    assert!(quoted_inline.used_packages.contains("ts-proto"));
+    assert_eq!(quoted_inline.entry_files, vec!["./my script.js"]);
+    assert_eq!(quoted_inline.config_files, vec!["./my config.json"]);
+
+    assert_eq!(
+        script_binaries("protoc --plugin=./node_modules/.bin/protoc-gen-ts_proto ./a.proto"),
+        vec!["protoc"],
+        "a node_modules/.bin argument must not be emitted as an invoked command binary"
+    );
+    assert!(
+        parse_script("npm run gen -- --plugin=./node_modules/.bin/protoc-gen-ts_proto").is_empty(),
+        "extra bin paths from non-command segments must not emit empty-binary ScriptCommands"
+    );
+
+    for script in [
+        "protoc --plugin=other_node_modules/.bin/protoc-gen-ts_proto",
+        "protoc --plugin=./node_modules/.bin/",
+        "protoc --plugin=./node_modules/.bin/protoc-gen-ts_proto/extra",
+        "protoc --plugin=./node_modules/.bin/$TOOL",
+        "protoc --plugin=./node_modules/.bin/*",
+        r#"echo "check ./node_modules/.bin/protoc-gen-ts_proto""#,
+        r#"echo "example --plugin=./node_modules/.bin/protoc-gen-ts_proto""#,
+        r#"echo $(pwd) "check ./node_modules/.bin/protoc-gen-ts_proto""#,
+        r#"sh -c 'echo "look at ./node_modules/.bin/protoc-gen-ts_proto"'"#,
+        "curl https://example.org/node_modules/.bin/protoc-gen-ts_proto",
+        "echo ok # ./node_modules/.bin/protoc-gen-ts_proto",
+        r#"echo "bad --plugin=./node_modules/.bin/protoc-gen-ts_proto"#,
+    ] {
+        let result = analyze_command(script, Path::new("/nonexistent"), &bin_map);
+        assert!(
+            !result.used_packages.contains("ts-proto"),
+            "must not over-match `{script}`: {:?}",
+            result.used_packages
+        );
+    }
+}
+
+#[test]
+fn node_modules_package_path_credits_the_package() {
+    let bin_map = FxHashMap::default();
+    for script in [
+        "node node_modules/typescript-native/bin/tsc --noEmit",
+        "node ./node_modules/typescript-native/bin/tsc",
+        "node ../../node_modules/typescript-native/bin/tsc --noEmit",
+        "./node_modules/typescript-native/bin/tsc --noEmit",
+        "node_modules/typescript-native/bin/tsc --noEmit",
+        r"node .\node_modules\typescript-native\bin\tsc --noEmit",
+        r"node ..\..\node_modules\typescript-native\bin\tsc --noEmit",
+        r"node node_modules\typescript-native\bin\tsc --noEmit",
+        r"node tools\mutation\node_modules\typescript-native\bin\tsc --noEmit",
+        "node --require=./node_modules/typescript-native/register.js scripts/app.js",
+        "node --require ./node_modules/typescript-native/register.js scripts/app.js",
+        r"node --require=.\node_modules\typescript-native\register.js scripts/app.js",
+        r"node --require=tools\mutation\node_modules\typescript-native\register.js scripts/app.js",
+        r#"node --require="./node_modules/typescript-native/register.js" scripts/app.js"#,
+        "protoc --plugin=./node_modules/typescript-native/bin/tsc ./a.proto",
+        "cross-env NODE_ENV=test node ./node_modules/typescript-native/bin/tsc --noEmit",
+        "TOOL=./node_modules/typescript-native/bin/tsc echo ok",
+        "TOOL=./node_modules/typescript-native/bin/tsc",
+        r#"sh -c "node ./node_modules/typescript-native/bin/tsc --noEmit""#,
+        "sh -c 'node node_modules/typescript-native/bin/tsc --noEmit' # typecheck",
+        r#"concurrently "node ./node_modules/typescript-native/bin/tsc --noEmit""#,
+        "node $(pwd)/node_modules/typescript-native/bin/tsc --noEmit",
+        "node $PWD/node_modules/typescript-native/bin/tsc --noEmit",
+        r#"node "$(git rev-parse --show-toplevel)/node_modules/typescript-native/bin/tsc" --noEmit"#,
+        "npm run typecheck -- --require=./node_modules/typescript-native/register.js",
+    ] {
+        let result = analyze_command(script, Path::new("/nonexistent"), &bin_map);
+        assert!(
+            result.used_packages.contains("typescript-native"),
+            "{script}: {:?}",
+            result.used_packages
+        );
+        assert!(
+            !result.used_packages.contains("typescript"),
+            "{script} must credit typescript-native directly, not typescript via tsc: {:?}",
+            result.used_packages
+        );
+    }
+
+    for script in [
+        "node node_modules/@scope/pkg/bin/cli.js",
+        "node ./node_modules/@scope/pkg/bin/cli.js --check",
+        "node ../../node_modules/@scope/pkg/bin/cli.js",
+        r"node .\node_modules\@scope\pkg\bin\cli.js",
+        r"node ..\..\node_modules\@scope\pkg\bin\cli.js",
+        r"node tools\mutation\node_modules\@scope\pkg\bin\cli.js",
+        "node --require=./node_modules/@scope/pkg/register.js scripts/app.js",
+        r"node --require=.\node_modules\@scope\pkg\register.js scripts/app.js",
+        "bun tools/mutation/node_modules/@scope/pkg/bin/cli.js run",
+        "./node_modules/@scope/pkg/bin/cli.js --help",
+    ] {
+        let result = analyze_command(script, Path::new("/nonexistent"), &bin_map);
+        assert!(
+            result.used_packages.contains("@scope/pkg"),
+            "{script}: {:?}",
+            result.used_packages
+        );
+    }
+}
+
+#[test]
+fn node_modules_package_path_avoids_pollution_and_false_positives() {
+    let bin_map = FxHashMap::default();
+
+    // Direct package paths must not pollute script_binaries, entry_files, or module_entry_files.
+    assert_eq!(
+        script_binaries("node node_modules/typescript-native/bin/tsc --noEmit"),
+        vec!["node"]
+    );
+    assert_eq!(
+        script_binaries("protoc --plugin=./node_modules/ts-proto/protoc-gen-ts_proto ./a.proto"),
+        vec!["protoc"]
+    );
+    assert!(
+        parse_script("npm run gen -- --require=./node_modules/pkg/register.js").is_empty(),
+        "extra package paths from non-command segments must not emit ScriptCommands"
+    );
+    assert!(
+        parse_script("TOOL=./node_modules/pkg/bin/cli.js").is_empty(),
+        "assignment-only package paths must not emit ScriptCommands"
+    );
+
+    let direct_node = analyze_command(
+        "node node_modules/typescript-native/bin/tsc --noEmit",
+        Path::new("/nonexistent"),
+        &bin_map,
+    );
+    assert!(
+        direct_node.entry_files.is_empty(),
+        "{:?}",
+        direct_node.entry_files
+    );
+    assert!(
+        direct_node.module_entry_files.is_empty(),
+        "{:?}",
+        direct_node.module_entry_files
+    );
+
+    let require_node = analyze_command(
+        "node --require=./node_modules/pkg/register.js scripts/app.js",
+        Path::new("/nonexistent"),
+        &bin_map,
+    );
+    assert!(require_node.used_packages.contains("pkg"));
+    assert_eq!(require_node.entry_files, vec!["scripts/app.js"]);
+    assert_eq!(require_node.module_entry_files, vec!["scripts/app.js"]);
+
+    let plugin_flag = analyze_command(
+        "protoc --plugin=./node_modules/ts-proto/protoc-gen-ts_proto ./a.proto",
+        Path::new("/nonexistent"),
+        &bin_map,
+    );
+    assert!(plugin_flag.used_packages.contains("ts-proto"));
+    assert_eq!(plugin_flag.entry_files, vec!["./a.proto"]);
+
+    // `.bin` must still resolve via binary lookup and never credit `.bin`.
+    let bin_result = analyze_command(
+        "node ./node_modules/.bin/tsc --noEmit",
+        Path::new("/nonexistent"),
+        &bin_map,
+    );
+    assert!(bin_result.used_packages.contains("typescript"));
+    assert!(!bin_result.used_packages.contains(".bin"));
+
+    // Negative controls: dot-directories, missing subpaths, traversal, globs, prose, URLs, comments.
+    for (script, forbidden) in [
+        (
+            "eslint --cache-location node_modules/.cache/eslint/fix .",
+            ".cache",
+        ),
+        ("node node_modules/.vite/deps/chunk.js", ".vite"),
+        ("node node_modules/.pnpm/lock.yaml", ".pnpm"),
+        (
+            "node node_modules/.pnpm/typescript@5.0.0/node_modules/typescript/bin/tsc",
+            "typescript",
+        ),
+        (
+            "node node_modules/.pnpm/typescript@5.0.0/node_modules/typescript/bin/tsc",
+            ".pnpm",
+        ),
+        ("rm -rf node_modules/typescript-native", "typescript-native"),
+        (
+            "rm -rf node_modules/typescript-native/",
+            "typescript-native",
+        ),
+        ("rm -rf node_modules/@scope/pkg", "@scope/pkg"),
+        ("rm -rf node_modules/@scope/pkg/", "@scope/pkg"),
+        (
+            "node other_node_modules/typescript-native/bin/tsc",
+            "typescript-native",
+        ),
+        (
+            "node node_modules/typescript-native/../other/bin/tsc",
+            "typescript-native",
+        ),
+        (
+            "node node_modules/typescript-native/bin/$FILE",
+            "typescript-native",
+        ),
+        (
+            "node node_modules/typescript-native/bin/*",
+            "typescript-native",
+        ),
+        (
+            "node node_modules/typescript-native/bin/",
+            "typescript-native",
+        ),
+        (
+            r#"echo "check ./node_modules/typescript-native/bin/tsc""#,
+            "typescript-native",
+        ),
+        (
+            r#"echo "node_modules/typescript-native/bin/tsc is cool""#,
+            "typescript-native",
+        ),
+        (
+            r#"echo "example --require=./node_modules/typescript-native/register.js""#,
+            "typescript-native",
+        ),
+        (
+            "curl https://example.org/node_modules/typescript-native/bin/tsc",
+            "typescript-native",
+        ),
+        (
+            "curl 'https://example.org/?file=node_modules/typescript-native/bin/tsc'",
+            "typescript-native",
+        ),
+        (
+            "echo ok # node_modules/typescript-native/bin/tsc",
+            "typescript-native",
+        ),
+        (
+            "sh -c # 'node node_modules/typescript-native/bin/tsc'",
+            "typescript-native",
+        ),
+        (
+            r#"echo "bad --require=./node_modules/typescript-native/register.js"#,
+            "typescript-native",
+        ),
+    ] {
+        let result = analyze_command(script, Path::new("/nonexistent"), &bin_map);
+        assert!(
+            !result.used_packages.contains(forbidden),
+            "must not credit `{forbidden}` for `{script}`: {:?}",
+            result.used_packages
+        );
+    }
+}
+
+#[cfg(unix)]
+#[cfg_attr(miri, ignore)]
+#[test]
+fn node_modules_bin_path_rebases_through_execution_directory() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let root_bin = dir.path().join("node_modules/.bin");
+    let app_bin = dir.path().join("packages/app/node_modules/.bin");
+    std::fs::create_dir_all(&root_bin).expect("root bin dir");
+    std::fs::create_dir_all(&app_bin).expect("app bin dir");
+    std::os::unix::fs::symlink("../root-gen/cli.js", root_bin.join("gen")).expect("root link");
+    std::os::unix::fs::symlink("../app-gen/cli.js", app_bin.join("gen")).expect("app link");
+
+    for script in [
+        "pnpm -C packages/app exec node ./node_modules/.bin/gen",
+        "pnpm -C packages/app exec protoc --plugin=./node_modules/.bin/gen ./a.proto",
+        r#"pnpm -C packages/app exec concurrently "protoc --plugin=./node_modules/.bin/gen ./a.proto""#,
+    ] {
+        let result = analyze_command(script, dir.path(), &FxHashMap::default());
+        assert!(
+            result.used_packages.contains("app-gen"),
+            "{script}: {:?}",
+            result.used_packages
+        );
+        assert!(
+            !result.used_packages.contains("root-gen"),
+            "{script} must not credit root-gen: {:?}",
+            result.used_packages
+        );
+    }
+
+    // Forwarded argument to a package script in packages/app must resolve in packages/app, not root.
+    let scripts = HashMap::from([(
+        "root-gen".to_string(),
+        "npm --prefix packages/app run gen -- --plugin=./node_modules/.bin/gen".to_string(),
+    )]);
+    let result = analyze_scripts_with_dependency_context(
+        &scripts,
+        dir.path(),
+        &FxHashMap::default(),
+        &package_set(&["root-gen", "app-gen"]),
+        &ScriptCatalog::from_scripts(&scripts),
+        IgnoredCommandEntries::NONE,
+    );
+    assert!(
+        result.used_packages.contains("app-gen"),
+        "forwarded arg in packages/app should credit app-gen: {:?}",
+        result.used_packages
+    );
+    assert!(
+        !result.used_packages.contains("root-gen"),
+        "forwarded arg in packages/app must not credit root-gen: {:?}",
+        result.used_packages
+    );
 }
 
 #[cfg(unix)]
@@ -2236,16 +2652,20 @@ fn node_modules_bin_path_follows_the_link_relative_to_the_given_path() {
     std::fs::create_dir_all(&bin_dir).expect("bin dir");
     std::os::unix::fs::symlink("../@scope/gen/cli.js", bin_dir.join("gen")).expect("bin link");
 
-    let result = analyze_command(
+    for script in [
         "../../node_modules/.bin/gen",
-        &workspace,
-        &FxHashMap::default(),
-    );
-    assert!(
-        result.used_packages.contains("@scope/gen"),
-        "{:?}",
-        result.used_packages
-    );
+        "protoc --plugin=../../node_modules/.bin/gen ./a.proto",
+        "protoc --plugin ../../node_modules/.bin/gen ./a.proto",
+        "protoc --plugin=gen=../../node_modules/.bin/gen ./a.proto",
+        r"protoc --plugin=..\..\node_modules\.bin\gen.cmd ./a.proto",
+    ] {
+        let result = analyze_command(script, &workspace, &FxHashMap::default());
+        assert!(
+            result.used_packages.contains("@scope/gen"),
+            "{script}: {:?}",
+            result.used_packages
+        );
+    }
 }
 
 #[test]

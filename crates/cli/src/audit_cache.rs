@@ -112,7 +112,8 @@ use fallow_engine::resolved_run::ResolvedRun;
 /// Version 35 stores the eager closure of each `--critical-entry` selector
 /// (#6140).
 /// Version 37 uses `duplication` in the snapshot and the serialized cache key.
-pub(super) const AUDIT_BASE_SNAPSHOT_CACHE_VERSION: u8 = 37;
+/// Version 38 drops React hook and prop weights from cognitive complexity.
+pub(super) const AUDIT_BASE_SNAPSHOT_CACHE_VERSION: u8 = 38;
 const MAX_AUDIT_BASE_SNAPSHOT_CACHE_SIZE: usize = 16 * 1024 * 1024;
 /// Most snapshot files that one cache version directory keeps. Each key folds
 /// in the base SHA and the changed files, so every new commit or edit adds a
@@ -885,6 +886,22 @@ pub(super) fn audit_workspace_patterns(opts: &AuditOptions<'_>) -> Vec<String> {
     loaded_config(opts.root, opts.config_path.as_deref(), options)
         .and_then(|config| config.workspaces)
         .map(|workspaces| workspaces.patterns)
+        .unwrap_or_default()
+}
+
+/// The `ignoreWorkspaces` matcher of the audit config.
+///
+/// A config that does not load gives an empty matcher. The head analysis loads
+/// the same config and reports the error, so this function stays silent.
+pub(super) fn audit_ignore_workspaces(
+    opts: &AuditOptions<'_>,
+) -> fallow_config::IgnoreWorkspacesMatcher {
+    let options = ConfigFileOptions::new(
+        opts.flags.contains(AuditFlags::ALLOW_REMOTE_EXTENDS),
+        &fallow_config::EnvSnapshot::capture(),
+    );
+    loaded_config(opts.root, opts.config_path.as_deref(), options)
+        .map(|config| fallow_config::IgnoreWorkspacesMatcher::compile(&config.ignore_workspaces))
         .unwrap_or_default()
 }
 

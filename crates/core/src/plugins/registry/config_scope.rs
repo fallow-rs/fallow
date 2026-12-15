@@ -1,6 +1,10 @@
 //! The manifests that the packages of one config file count as used for.
 
+use std::cell::RefCell;
+use std::collections::VecDeque;
+use std::ffi::OsStr;
 use std::path::{Component, Path, PathBuf};
+use std::sync::Arc;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -24,7 +28,7 @@ use crate::plugins::DependencyReference;
 fn scopes_config_dependencies(plugin: &dyn Plugin) -> bool {
     matches!(
         plugin.name(),
-        "browserslist" | "eslint" | "prettier" | "typescript"
+        "browserslist" | "changesets" | "eslint" | "prettier" | "typescript"
     )
 }
 
@@ -364,6 +368,360 @@ fn nearest_package_dir<'a>(config_path: &'a Path, project_root: &Path) -> Option
         .ancestors()
         .take_while(|dir| *dir != project_root && dir.starts_with(project_root))
         .find(|dir| dir.join("package.json").is_file())
+}
+
+const TSLIB: &str = "tslib";
+
+/// Maximum number of additional referenced tsconfig files to read outside
+/// `resolved_config_files` while building the tsconfig graph.
+const MAX_EXTRA_REF_READS: usize = 256;
+
+/// Record an in-root tsconfig explicitly named by a `tsc`/`tsgo`/`tsrs` script.
+pub(super) fn record_tsconfig_script_target(
+    plugin: &dyn Plugin,
+    package_root: &Path,
+    config_path: &str,
+    project_root: &Path,
+    aggregated: &mut AggregatedPluginResult,
+) {
+    if plugin.name() != "typescript" {
+        return;
+    }
+    let target = crate::plugins::typescript::resolve_reference_tsconfig(package_root, config_path);
+    if crate::plugins::config_parser::is_inside_root(&target, project_root)
+        && !aggregated.tsconfig_script_targets.contains(&target)
+    {
+        aggregated.tsconfig_script_targets.push(target);
+    }
+}
+
+/// Finalize `tslib` dependency credits from TypeScript configs:
+///
+/// 1. Credit any in-root referenced tsconfig not already resolved by the
+///    plugin walk (for example `configs/app.json` or `packages/a/configs/build.json`)
+///    on its own config path and canonical manifest chain.
+/// 2. Drop standalone `tslib` credits emitted by pure base tsconfigs
+///    (`tsconfig.*.json` extended by another tsconfig and neither named in
+///    `references` nor explicitly targeted by a `tsc -p`/`-b` script) so a
+///    child `importHelpers: false` override wins.
+/// 3. In a workspace project, reserve root-fallback credit for a non-solution
+///    root `tsconfig.json` that enables `importHelpers` itself, and narrow all
+///    other root-owned configs to the root manifest.
+pub fn scope_tsconfig_import_helpers(
+    result: &mut AggregatedPluginResult,
+    project_root: &Path,
+    workspace_roots: &[&Path],
+) {
+    let has_tslib_credit = result
+        .dependency_references
+        .iter()
+        .any(|reference| reference.plugin == "typescript" && reference.name == TSLIB);
+    if !has_tslib_credit && result.tsconfig_references.is_empty() {
+        return;
+    }
+
+    let graph = inspect_tsconfig_graph(result, project_root);
+    let mut changed = append_referenced_tslib_credits(result, &graph, project_root);
+    let references = std::mem::take(&mut result.dependency_references);
+    for reference in references {
+        if reference.plugin == "typescript" && reference.name == TSLIB {
+            if reference
+                .config
+                .as_deref()
+                .is_some_and(|config| is_pruned_base_tsconfig(config, &graph))
+            {
+                changed = true;
+                continue;
+            }
+            if reference.manifest.is_none()
+                && !workspace_roots.is_empty()
+                && let Some(config) = reference.config.as_deref()
+                && let Some(manifests) =
+                    root_tsconfig_manifests(config, &graph, project_root, workspace_roots)
+            {
+                changed = true;
+                result
+                    .dependency_references
+                    .extend(manifests.into_iter().map(|manifest| DependencyReference {
+                        manifest: Some(manifest),
+                        ..reference.clone()
+                    }));
+                continue;
+            }
+        }
+        result.dependency_references.push(reference);
+    }
+
+    if changed {
+        reconcile_tslib_credits(result);
+    }
+}
+
+struct TsconfigGraphFacts {
+    base_only: FxHashSet<PathBuf>,
+    solution_only: FxHashSet<PathBuf>,
+    extra_tslib_configs: Vec<PathBuf>,
+}
+
+fn is_tsconfig_file(path: &Path) -> bool {
+    let Some(name) = path.file_name().and_then(OsStr::to_str) else {
+        return false;
+    };
+    name == "tsconfig.json"
+        || name
+            .strip_prefix("tsconfig.")
+            .and_then(|rest| rest.strip_suffix(".json"))
+            .is_some_and(|middle| !middle.is_empty())
+}
+
+fn canonical_key(path: &Path) -> PathBuf {
+    dunce::canonicalize(path).unwrap_or_else(|_| normalize_lexically(path))
+}
+
+fn canonical_nearest_package_dir(config_path: &Path, project_root: &Path) -> Option<PathBuf> {
+    let canonical_root = canonical_key(project_root);
+    let canonical_cfg = canonical_key(config_path);
+    let pkg_dir = nearest_package_dir(&canonical_cfg, &canonical_root)?;
+    let relative = pkg_dir.strip_prefix(&canonical_root).ok()?;
+    Some(project_root.join(relative))
+}
+
+fn is_pruned_base_tsconfig(config: &Path, graph: &TsconfigGraphFacts) -> bool {
+    config.file_name() != Some(OsStr::new("tsconfig.json"))
+        && graph.base_only.contains(&canonical_key(config))
+}
+
+fn is_solution_only_merged(merged: &fallow_config::MergedTsconfig) -> bool {
+    merged
+        .file_set(fallow_config::TsconfigFileSet::Files)
+        .and_then(|value| value.value().as_array())
+        .is_some_and(Vec::is_empty)
+        && merged
+            .file_set(fallow_config::TsconfigFileSet::Include)
+            .is_none()
+}
+
+/// Collect initial tsconfig queue seeds and explicit compiled targets
+/// (script targets and `references`) for [`inspect_tsconfig_graph`].
+fn seed_tsconfig_queue(
+    result: &AggregatedPluginResult,
+) -> (FxHashSet<PathBuf>, VecDeque<PathBuf>, FxHashSet<PathBuf>) {
+    let mut visited: FxHashSet<PathBuf> = FxHashSet::default();
+    let mut queue: VecDeque<PathBuf> = VecDeque::new();
+    let mut explicit_targets: FxHashSet<PathBuf> = FxHashSet::default();
+
+    let mut enqueue = |path: &Path| {
+        let normalized = normalize_lexically(path);
+        if visited.insert(canonical_key(&normalized)) {
+            queue.push_back(normalized);
+        }
+    };
+
+    for path in result
+        .resolved_config_files
+        .iter()
+        .filter(|path| is_tsconfig_file(path))
+        .map(PathBuf::as_path)
+        .chain(
+            result
+                .dependency_references
+                .iter()
+                .filter(|reference| reference.plugin == "typescript")
+                .filter_map(|reference| reference.config.as_deref()),
+        )
+    {
+        enqueue(path);
+    }
+    for path in result
+        .tsconfig_script_targets
+        .iter()
+        .chain(result.tsconfig_references.iter())
+    {
+        explicit_targets.insert(canonical_key(path));
+        enqueue(path);
+    }
+    (visited, queue, explicit_targets)
+}
+
+/// Inspect every resolved, script-targeted, and referenced tsconfig once
+/// through a guarded, cached loader inside `project_root`.
+fn inspect_tsconfig_graph(
+    result: &AggregatedPluginResult,
+    project_root: &Path,
+) -> TsconfigGraphFacts {
+    let resolved_keys: FxHashSet<PathBuf> = result
+        .resolved_config_files
+        .iter()
+        .map(|path| canonical_key(path))
+        .collect();
+    let (mut visited, mut queue, mut explicit_targets) = seed_tsconfig_queue(result);
+
+    let parsed_cache: RefCell<FxHashMap<PathBuf, Option<Arc<serde_json::Value>>>> =
+        RefCell::default();
+    let load = |path: &Path| -> Option<Arc<serde_json::Value>> {
+        let key = normalize_lexically(path);
+        if let Some(cached) = parsed_cache.borrow().get(&key) {
+            return cached.clone();
+        }
+        let parsed = crate::discover::project_read::read_project_file(project_root, path)
+            .and_then(|content| {
+                fallow_config::jsonc::parse_to_value::<serde_json::Value>(
+                    content.trim_start_matches('\u{FEFF}'),
+                )
+                .ok()
+            })
+            .map(Arc::new);
+        parsed_cache.borrow_mut().insert(key, parsed.clone());
+        parsed
+    };
+
+    let mut extended_configs: FxHashSet<PathBuf> = FxHashSet::default();
+    let mut solution_only: FxHashSet<PathBuf> = FxHashSet::default();
+    let mut extra_tslib_configs: Vec<PathBuf> = Vec::new();
+    let mut extra_reads = 0usize;
+
+    while let Some(cfg) = queue.pop_front() {
+        let Some(raw) = load(&cfg) else {
+            continue;
+        };
+        let cfg_key = canonical_key(&cfg);
+        if let Some(merged) = fallow_config::MergedTsconfig::read_with_loader(&cfg, &load) {
+            for parent in merged.extended_configs() {
+                let parent_key = canonical_key(parent);
+                if parent_key != cfg_key {
+                    extended_configs.insert(parent_key);
+                }
+            }
+            if is_solution_only_merged(&merged) {
+                solution_only.insert(cfg_key.clone());
+            }
+            if !resolved_keys.contains(&cfg_key)
+                && merged.compiler_option_bool("importHelpers") == Some(true)
+            {
+                extra_tslib_configs.push(cfg.clone());
+            }
+        }
+        let base_dir = cfg.parent().unwrap_or(project_root);
+        for ref_path in crate::plugins::typescript::extract_reference_paths_from_value(&raw) {
+            let ref_tsconfig =
+                crate::plugins::typescript::resolve_reference_tsconfig(base_dir, &ref_path);
+            let ref_key = canonical_key(&ref_tsconfig);
+            explicit_targets.insert(ref_key.clone());
+            if extra_reads < MAX_EXTRA_REF_READS
+                && crate::plugins::config_parser::is_inside_root(&ref_tsconfig, project_root)
+                && visited.insert(ref_key)
+            {
+                extra_reads += 1;
+                queue.push_back(ref_tsconfig);
+            }
+        }
+    }
+
+    extended_configs.retain(|key| !explicit_targets.contains(key));
+    TsconfigGraphFacts {
+        base_only: extended_configs,
+        solution_only,
+        extra_tslib_configs,
+    }
+}
+
+/// Credit each non-auto-discovered referenced tsconfig that enables
+/// `importHelpers: true` on its own config path and canonical manifest chain.
+fn append_referenced_tslib_credits(
+    result: &mut AggregatedPluginResult,
+    graph: &TsconfigGraphFacts,
+    project_root: &Path,
+) -> bool {
+    let mut added = false;
+    for config in &graph.extra_tslib_configs {
+        if is_pruned_base_tsconfig(config, graph) {
+            continue;
+        }
+        let manifests = match canonical_nearest_package_dir(config, project_root) {
+            Some(pkg_dir) => manifest_chain(&pkg_dir, project_root),
+            None => vec![project_root.join("package.json")],
+        };
+        if manifests.is_empty() {
+            continue;
+        }
+        added = true;
+        result
+            .dependency_references
+            .extend(manifests.into_iter().map(|manifest| DependencyReference {
+                name: TSLIB.to_owned(),
+                plugin: "typescript".to_owned(),
+                config: Some(config.clone()),
+                manifest: Some(manifest),
+            }));
+    }
+    added
+}
+
+/// The manifests that a root-owned tsconfig credits for `tslib` in a workspace
+/// project, or `None` when the credit stays shared across every workspace.
+///
+/// Only a non-solution root `tsconfig.json` falls back to workspaces without
+/// their own `tsconfig.json`; other root configs (such as `tsconfig.app.json`
+/// or `tsconfig.build.json`) credit only the root manifest.
+fn root_tsconfig_manifests(
+    config_path: &Path,
+    graph: &TsconfigGraphFacts,
+    project_root: &Path,
+    workspace_roots: &[&Path],
+) -> Option<Vec<PathBuf>> {
+    let is_root_default = config_path.file_name() == Some(OsStr::new("tsconfig.json"))
+        && !graph.solution_only.contains(&canonical_key(config_path));
+    if !is_root_default {
+        return Some(vec![project_root.join("package.json")]);
+    }
+    let config_dir = config_path.parent()?;
+    let applicable: Vec<&Path> = workspace_roots
+        .iter()
+        .copied()
+        .filter(|ws_root| tsconfig_applies_to_workspace(config_dir, ws_root))
+        .collect();
+    if applicable.len() == workspace_roots.len() {
+        return None;
+    }
+    Some(
+        std::iter::once(project_root.join("package.json"))
+            .chain(applicable.into_iter().map(|dir| dir.join("package.json")))
+            .collect(),
+    )
+}
+
+fn tsconfig_applies_to_workspace(config_dir: &Path, workspace_root: &Path) -> bool {
+    if !workspace_root.starts_with(config_dir) {
+        return false;
+    }
+    workspace_root
+        .ancestors()
+        .take_while(|dir| *dir != config_dir)
+        .all(|dir| !dir.join("tsconfig.json").is_file())
+}
+
+fn reconcile_tslib_credits(result: &mut AggregatedPluginResult) {
+    let has_shared = result
+        .dependency_references
+        .iter()
+        .any(|reference| reference.name == TSLIB && reference.manifest.is_none());
+    if !has_shared {
+        result.referenced_dependencies.retain(|dep| dep != TSLIB);
+    }
+    result
+        .package_referenced_dependencies
+        .retain(|(_, dep)| dep != TSLIB);
+    let mut seen: FxHashSet<PathBuf> = FxHashSet::default();
+    for reference in &result.dependency_references {
+        if reference.name == TSLIB
+            && let Some(manifest) = &reference.manifest
+            && seen.insert(manifest.clone())
+        {
+            result
+                .package_referenced_dependencies
+                .push((manifest.clone(), TSLIB.to_owned()));
+        }
+    }
 }
 
 #[cfg(test)]

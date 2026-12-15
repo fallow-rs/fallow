@@ -30,6 +30,8 @@ mod astro_unrendered_component;
 mod astro_unused_component_prop;
 #[path = "integration_test/babel_module_prefix.rs"]
 mod babel_module_prefix;
+#[path = "integration_test/babel_plugin_dependencies.rs"]
+mod babel_plugin_dependencies;
 #[path = "integration_test/babel_scoped_names.rs"]
 mod babel_scoped_names;
 #[path = "integration_test/barrel_exports.rs"]
@@ -46,6 +48,8 @@ mod bundler_nested_config_entry;
 mod caching;
 #[path = "integration_test/callback_wrapper_provenance.rs"]
 mod callback_wrapper_provenance;
+#[path = "integration_test/changesets_local_modules.rs"]
+mod changesets_local_modules;
 #[path = "integration_test/class_factory_property_provenance.rs"]
 mod class_factory_property_provenance;
 #[path = "integration_test/class_member_default_alias.rs"]
@@ -124,6 +128,8 @@ mod entry_load_closure;
 mod entry_output_mapping;
 #[path = "integration_test/entry_point_spans.rs"]
 mod entry_point_spans;
+#[path = "integration_test/esbuild_entry_points.rs"]
+mod esbuild_entry_points;
 #[path = "integration_test/eslint_extends_crediting.rs"]
 mod eslint_extends_crediting;
 #[path = "integration_test/eve_agent_plugin.rs"]
@@ -238,10 +244,14 @@ mod n8n_plugin;
 mod nested_local_path_dependency;
 #[path = "integration_test/nesting_too_deep_diagnostic.rs"]
 mod nesting_too_deep_diagnostic;
+#[path = "integration_test/nextjs_turbopack_resolve_alias.rs"]
+mod nextjs_turbopack_resolve_alias;
 #[path = "integration_test/nub_script_commands.rs"]
 mod nub_script_commands;
 #[path = "integration_test/nx_project_json.rs"]
 mod nx_project_json;
+#[path = "integration_test/openapi_ts_plugin.rs"]
+mod openapi_ts_plugin;
 #[path = "integration_test/opentelemetry_plugin.rs"]
 mod opentelemetry_plugin;
 #[path = "integration_test/orm_entity_reflection.rs"]
@@ -942,6 +952,8 @@ mod issue_5366_setup_wrapper_receiver;
 mod issue_609_velite;
 #[path = "integration_test/issue_6247_build_output_entry_unmapped.rs"]
 mod issue_6247_build_output_entry_unmapped;
+#[path = "integration_test/issue_6547_package_augmentation.rs"]
+mod issue_6547_package_augmentation;
 #[path = "integration_test/issue_704_auto_import_components.rs"]
 mod issue_704_auto_import_components;
 #[path = "integration_test/issue_739_script_auto_imports.rs"]
@@ -988,6 +1000,8 @@ mod sanity_plugin;
 mod serverless_framework_plugin;
 #[path = "integration_test/textlint_plugin.rs"]
 mod textlint_plugin;
+#[path = "integration_test/tsconfig_import_helpers.rs"]
+mod tsconfig_import_helpers;
 #[path = "integration_test/type_only_namespace.rs"]
 mod type_only_namespace;
 #[path = "integration_test/typescript_content_mapper_plugin.rs"]
@@ -1002,6 +1016,8 @@ mod vite_programmatic_config;
 mod vite_pwa_assets_generator_config;
 #[path = "integration_test/vite_root_entries.rs"]
 mod vite_root_entries;
+#[path = "integration_test/vite_ruby_plugin.rs"]
+mod vite_ruby_plugin;
 #[path = "integration_test/vitest_include_scope.rs"]
 mod vitest_include_scope;
 #[path = "integration_test/vitest_merge_config_setup_files.rs"]

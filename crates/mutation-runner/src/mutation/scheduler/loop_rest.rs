@@ -83,6 +83,7 @@ impl Worker<'_> {
             loop_budget_ms: Some(job.loop_budget_ms),
             bail: true,
             worker_mode,
+            confirm_reused_kills: worker_mode == Some(RunWorkerMode::Reused),
             isolate_passing_batches: job.flags.contains(JobFlags::ISOLATE_PASSING_BATCHES),
         });
         let watchdog = Duration::from_millis(job.watchdog_ms());

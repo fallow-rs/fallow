@@ -416,11 +416,7 @@ fn collect_list_workspace_data(
             diagnostics: workspace_diagnostics.unwrap_or(&[]).to_vec(),
         }));
     }
-    match fallow_engine::discover::discover_workspace_packages_for_config(
-        opts.root,
-        &config.ignore_patterns,
-        &config.workspace_patterns,
-    ) {
+    match fallow_engine::discover::discover_workspace_packages_for_config(opts.root, config) {
         Ok((workspaces, mut diagnostics)) => {
             append_undeclared_workspace_diagnostics(
                 opts.root,
@@ -443,10 +439,11 @@ fn append_undeclared_workspace_diagnostics(
     workspaces: &[fallow_config::WorkspaceInfo],
     diagnostics: &mut Vec<fallow_config::WorkspaceDiagnostic>,
 ) {
-    let undeclared = fallow_config::find_undeclared_workspaces_with_ignores(
+    let undeclared = fallow_config::find_undeclared_workspaces_with_workspace_ignores(
         root,
         workspaces,
         &config.ignore_patterns,
+        &config.ignore_workspaces,
     );
     let already_flagged: rustc_hash::FxHashSet<std::path::PathBuf> = diagnostics
         .iter()

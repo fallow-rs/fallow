@@ -45,22 +45,53 @@ enum RegexAliasKey {
     SlashPrefix(String),
 }
 
-/// Build the `(find, replacement, is_bare)` tuple of one alias array entry.
+/// Build the `(find, replacement, is_bare)` tuples of one alias array entry,
+/// reading both branches when `replacement` is a conditional expression.
 ///
 /// A string `find` is the alias key as written. A regular expression `find`
 /// maps to a key only when the prefix alias model can express it; see
 /// [`regex_alias_pair`].
-pub(super) fn object_alias_pair(
+pub(super) fn object_alias_pairs(
     obj: &ObjectExpression<'_>,
     scope: PathScope<'_>,
-) -> Option<(String, String, bool)> {
-    let find = &find_property(obj, "find")?.value;
-    let (replacement, is_bare) = find_property(obj, "replacement")
-        .and_then(|prop| alias_replacement_kinded(&prop.value, scope))?;
-    match find.without_parentheses() {
-        Expression::RegExpLiteral(regex) => regex_alias_pair(regex, &replacement)
-            .map(|(key, replacement)| (key, replacement, is_bare)),
-        other => expression_to_string(other).map(|key| (key, replacement, is_bare)),
+) -> Vec<(String, String, bool)> {
+    let Some(find) = find_property(obj, "find").map(|prop| &prop.value) else {
+        return Vec::new();
+    };
+    let Some(replacement_expr) = find_property(obj, "replacement").map(|prop| &prop.value) else {
+        return Vec::new();
+    };
+    let mut replacements = Vec::new();
+    collect_entry_replacements(replacement_expr, scope, 0, &mut replacements);
+    replacements
+        .into_iter()
+        .filter_map(|(replacement, is_bare)| match find.without_parentheses() {
+            Expression::RegExpLiteral(regex) => regex_alias_pair(regex, &replacement)
+                .map(|(key, replacement)| (key, replacement, is_bare)),
+            other => expression_to_string(other).map(|key| (key, replacement, is_bare)),
+        })
+        .collect()
+}
+
+fn collect_entry_replacements(
+    expr: &Expression<'_>,
+    scope: PathScope<'_>,
+    depth: usize,
+    out: &mut Vec<(String, bool)>,
+) {
+    if depth >= MAX_ALIAS_RESOLVE_DEPTH {
+        return;
+    }
+    match expr.get_inner_expression() {
+        Expression::ConditionalExpression(cond) => {
+            collect_entry_replacements(&cond.consequent, scope, depth + 1, out);
+            collect_entry_replacements(&cond.alternate, scope, depth + 1, out);
+        }
+        _ => {
+            if let Some(pair) = alias_replacement_kinded(expr, scope) {
+                out.push(pair);
+            }
+        }
     }
 }
 

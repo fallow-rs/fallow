@@ -198,24 +198,27 @@ mod tests {
 
     #[test]
     fn activation_by_dependency_or_root_config_import() {
+        let _scope = crate::discover::project_read::ListingScope::open();
         let temp = tempfile::tempdir().expect("tempdir");
         let root = temp.path();
         assert!(VitePlusPlugin.is_enabled_with_deps(&["vite-plus".to_string()], root));
         assert!(!VitePlusPlugin.is_enabled_with_deps(&["vite".to_string()], root));
 
+        let vite_config_dir = tempfile::tempdir().expect("vite config dir");
         std::fs::write(
-            root.join("vite.config.ts"),
+            vite_config_dir.path().join("vite.config.ts"),
             "import { defineConfig } from 'vite';\nexport default defineConfig({});\n",
         )
         .expect("write config");
-        assert!(!VitePlusPlugin.is_enabled_with_deps(&[], root));
+        assert!(!VitePlusPlugin.is_enabled_with_deps(&[], vite_config_dir.path()));
 
+        let vite_plus_config_dir = tempfile::tempdir().expect("vite-plus config dir");
         std::fs::write(
-            root.join("vite.config.ts"),
+            vite_plus_config_dir.path().join("vite.config.ts"),
             "import { defineConfig } from 'vite-plus';\nexport default defineConfig({});\n",
         )
         .expect("write config");
-        assert!(VitePlusPlugin.is_enabled_with_deps(&[], root));
+        assert!(VitePlusPlugin.is_enabled_with_deps(&[], vite_plus_config_dir.path()));
     }
 
     #[test]

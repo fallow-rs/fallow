@@ -19,6 +19,10 @@ pub use outcome::{RegressionOutcome, print_regression_outcome};
 pub use recovery::RegressionArgs;
 pub use tolerance::Tolerance;
 
+/// The regression format written by the 3.59 bridge and read by v4.
+const V4_SCHEMA_VERSION: u32 = 3;
+const _: () = assert!(V4_SCHEMA_VERSION == counts::REGRESSION_SCHEMA_VERSION);
+
 /// Convert embedded counts to the file accepted by --regression-baseline.
 pub fn external_baseline(
     input: &fallow_config::RegressionBaseline,
@@ -51,7 +55,11 @@ pub fn upgrade_external_baseline(source: &str) -> Result<Option<String>, String>
     let fields = file.as_object_mut().ok_or("Expected a regression object")?;
     let mut changed = match fields.get("schema_version").and_then(Value::as_u64) {
         Some(1 | 2) => true,
-        Some(3) if !fields.contains_key("check") => false,
+        Some(version)
+            if version == u64::from(V4_SCHEMA_VERSION) && !fields.contains_key("check") =>
+        {
+            false
+        }
         _ => return Err("Expected a regression baseline with schema_version 1, 2 or 3.".into()),
     };
     for (old, new) in [("check", "dead_code"), ("dupes", "duplication")] {

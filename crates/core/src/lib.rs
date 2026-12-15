@@ -484,7 +484,7 @@ fn build_analysis_graph_timed(
 ) -> TimedGraph {
     let t = Instant::now();
     input.progress.set_stage("building module graph...");
-    let unseeded_declaration_files = orphan_module_declaration_files(input, modules);
+    let declaration_seeding = declaration_seeding(input, modules);
     let excluded = production_scope::excluded_file_ids(
         &entry_points.entry_points,
         input.files,
@@ -498,7 +498,7 @@ fn build_analysis_graph_timed(
         files: input.files,
         modules,
         workspaces: input.workspaces,
-        unseeded_declaration_files: &unseeded_declaration_files,
+        declaration_seeding: &declaration_seeding,
         excluded: &excluded,
     });
     let bins = &input.plugin_result.dependency_binaries;
@@ -509,13 +509,13 @@ fn build_analysis_graph_timed(
     }
 }
 
-/// The orphan module declaration files of this run, which the graph does not
-/// seed as entry points. See [`discover::find_orphan_module_declaration_files`].
-fn orphan_module_declaration_files(
+/// The declaration and ambient-script seeding overrides of this run. See
+/// [`discover::find_declaration_seeding`].
+fn declaration_seeding(
     input: &AnalysisCoreSharedInput<'_>,
     modules: &[extract::ModuleInfo],
-) -> FxHashSet<discover::FileId> {
-    discover::find_orphan_module_declaration_files(&input.config.root, input.files, modules)
+) -> graph::DeclarationSeeding {
+    discover::find_declaration_seeding(&input.config.root, input.files, modules)
 }
 
 fn analyze_dead_code_timed(
@@ -606,7 +606,7 @@ struct BuildAnalysisGraphInput<'a> {
     files: &'a [discover::DiscoveredFile],
     modules: &'a [extract::ModuleInfo],
     workspaces: &'a [fallow_config::WorkspaceInfo],
-    unseeded_declaration_files: &'a FxHashSet<discover::FileId>,
+    declaration_seeding: &'a graph::DeclarationSeeding,
     /// See [`production_scope`]. The cached resolver payload keeps these
     /// modules intact; the graph and the detectors see them inert.
     excluded: &'a FxHashSet<discover::FileId>,
@@ -629,7 +629,7 @@ fn build_analysis_graph(input: &mut BuildAnalysisGraphInput<'_>) -> graph::Modul
             files: input.files,
             workspaces: input.workspaces,
             modules: input.modules,
-            unseeded_declaration_files: input.unseeded_declaration_files,
+            declaration_seeding: input.declaration_seeding,
         })
     });
     let resolved_payload = current_manifest.as_ref().and_then(|_| {
@@ -643,7 +643,7 @@ fn build_analysis_graph(input: &mut BuildAnalysisGraphInput<'_>) -> graph::Modul
         input.entry_points,
         input.files,
         input.workspaces,
-        input.unseeded_declaration_files,
+        input.declaration_seeding,
     );
     graph.set_support_entry_points(&input.entry_points.support);
     credit_package_path_references(&mut graph, input.modules, input.excluded);
@@ -703,7 +703,7 @@ fn analyze_all_scripts(
     let nm_roots = collect_node_modules_roots(config, workspaces);
     let ws_manifests = workspace_pkgs.iter().map(|(_, pkg)| pkg);
     let bin_map = scripts::project_bin_map(&nm_roots, &all_dep_names, ws_manifests, &all_dep_set);
-    let registry = plugins::PluginRegistry::new(config.external_plugins.clone());
+    let registry = plugins::PluginRegistry::for_config(config);
     let deps = ScriptDependencyContext {
         bin_map: &bin_map,
         all_dep_set: &all_dep_set,
@@ -812,9 +812,8 @@ fn analyze_root_scripts(
     if scripts_to_analyze.is_empty() {
         return;
     }
-    let pkg_scripts = &pkg_scripts;
     let catalog =
-        scripts::ScriptCatalog::from_scripts_with_bodies(pkg_scripts, &scripts_to_analyze)
+        scripts::ScriptCatalog::from_scripts_with_bodies(&pkg_scripts, &scripts_to_analyze)
             .with_workspaces(std::sync::Arc::clone(deps.workspace_packages), "");
     let mut script_analysis = scripts::analyze_scripts_with_dependency_context(
         &scripts_to_analyze,
@@ -830,6 +829,7 @@ fn analyze_root_scripts(
         &config.root,
         &config.root,
         "",
+        deps.all_dep_set,
     ));
 
     for config_file in &script_analysis.config_files {
@@ -885,9 +885,6 @@ fn analyze_one_workspace_scripts(
     ws_pkg: &PackageJson,
     deps: &ScriptDependencyContext<'_>,
 ) -> WsScriptOut {
-    let mut used_packages = Vec::new();
-    let mut discovered_always_used: Vec<(String, String)> = Vec::new();
-    let mut entry_patterns: Vec<(plugins::PathRule, String)> = Vec::new();
     let ws_prefix = workspace_prefix(&config.root, &ws.root);
     let ws_scripts = ws_pkg.scripts.clone().unwrap_or_default();
     let mut scripts_to_analyze = if config.production() {
@@ -901,13 +898,11 @@ fn analyze_one_workspace_scripts(
         config.production(),
     ));
     if scripts_to_analyze.is_empty() {
-        return (
-            used_packages,
-            discovered_always_used,
-            entry_patterns,
-            plugins::AggregatedPluginResult::default(),
-        );
+        return Default::default();
     }
+    let mut used_packages = Vec::new();
+    let mut discovered_always_used: Vec<(String, String)> = Vec::new();
+    let mut entry_patterns: Vec<(plugins::PathRule, String)> = Vec::new();
     let catalog =
         scripts::ScriptCatalog::from_scripts_with_bodies(&ws_scripts, &scripts_to_analyze)
             .with_workspaces(std::sync::Arc::clone(deps.workspace_packages), &ws_prefix);
@@ -925,6 +920,7 @@ fn analyze_one_workspace_scripts(
         &ws.root,
         &config.root,
         &ws_prefix,
+        deps.all_dep_set,
     );
 
     for config_file in &ws_analysis.config_files {
@@ -1047,7 +1043,7 @@ fn discover_all_entry_points(
     }
     spans.dynamic_ms = split_ms(&mut mark);
     discover::record_entry_pattern_effect(input.config, input.files, &entry_points, other_sources);
-    discover::add_static_site_index(&mut entry_points, &input.config.root, input.files);
+    entry_points.add_html_entries(input.config, input.workspaces, input.files);
     discover::move_web_server_app_entries(&mut entry_points, input.config, input.plugin_result);
     let deduped = entry_points.dedup();
     spans.dedup_ms = split_ms(&mut mark);
@@ -1090,7 +1086,7 @@ fn run_plugins(
     workspace_pkgs: &[LoadedWorkspacePackage],
     config_candidates: &[std::path::PathBuf],
 ) -> Result<plugins::AggregatedPluginResult, FallowError> {
-    let registry = plugins::PluginRegistry::new(config.external_plugins.clone());
+    let registry = plugins::PluginRegistry::for_config(config);
     let file_paths: Vec<std::path::PathBuf> = files.iter().map(|f| f.path.clone()).collect();
 
     // The non-production config-discovery fast path: resolve plugin config

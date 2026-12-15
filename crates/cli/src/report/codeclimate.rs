@@ -191,7 +191,9 @@ fn saved_annotation_codeclimate_findings(
                 other_locations: Vec::new(),
                 owner: None,
                 group: None,
-                audit: None,
+                audit: annotation
+                    .introduced
+                    .map(fallow_output::audit_review_context),
             }
         })
         .collect::<Vec<_>>();

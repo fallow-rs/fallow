@@ -1810,11 +1810,6 @@
           {
             "status": "rejected",
             "message": "--ci, --fail-on-findings, --sarif-file, and --output-file are only valid with dead-code, architecture, duplication, health, security, or bare invocation",
-            "command": "flags"
-          },
-          {
-            "status": "rejected",
-            "message": "--ci, --fail-on-findings, --sarif-file, and --output-file are only valid with dead-code, architecture, duplication, health, security, or bare invocation",
             "command": "migrate"
           },
           {
@@ -1841,6 +1836,11 @@
             "status": "rejected",
             "message": "--ci, --fail-on-findings, --sarif-file, and --output-file are only valid with dead-code, architecture, duplication, health, security, or bare invocation",
             "command": "cache"
+          },
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with `fallow flags`. Use `--ci` and `--fail-on-findings` with dead-code, architecture, duplication, health, security, or bare invocation.",
+            "command": "flags"
           },
           {
             "status": "rejected",
@@ -1952,11 +1952,6 @@
           {
             "status": "rejected",
             "message": "--ci, --fail-on-findings, --sarif-file, and --output-file are only valid with dead-code, architecture, duplication, health, security, or bare invocation",
-            "command": "flags"
-          },
-          {
-            "status": "rejected",
-            "message": "--ci, --fail-on-findings, --sarif-file, and --output-file are only valid with dead-code, architecture, duplication, health, security, or bare invocation",
             "command": "migrate"
           },
           {
@@ -1983,6 +1978,11 @@
             "status": "rejected",
             "message": "--ci, --fail-on-findings, --sarif-file, and --output-file are only valid with dead-code, architecture, duplication, health, security, or bare invocation",
             "command": "cache"
+          },
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with `fallow flags`. Use `--ci` and `--fail-on-findings` with dead-code, architecture, duplication, health, security, or bare invocation.",
+            "command": "flags"
           },
           {
             "status": "rejected",
@@ -2227,11 +2227,6 @@
           {
             "status": "rejected",
             "message": "--ci, --fail-on-findings, --sarif-file, and --output-file are only valid with dead-code, architecture, duplication, health, security, or bare invocation",
-            "command": "flags"
-          },
-          {
-            "status": "rejected",
-            "message": "--ci, --fail-on-findings, --sarif-file, and --output-file are only valid with dead-code, architecture, duplication, health, security, or bare invocation",
             "command": "migrate"
           },
           {
@@ -2258,6 +2253,11 @@
             "status": "rejected",
             "message": "--ci, --fail-on-findings, --sarif-file, and --output-file are only valid with dead-code, architecture, duplication, health, security, or bare invocation",
             "command": "cache"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` does not write a SARIF file, so `--sarif-file` has no effect. Use `--format sarif` with `--output-file`, or use `--sarif-file` with bare `fallow`, `fallow dead-code`, `fallow architecture` or `fallow security`.",
+            "command": "flags"
           },
           {
             "status": "rejected",
@@ -2439,11 +2439,6 @@
           {
             "status": "rejected",
             "message": "--ci, --fail-on-findings, --sarif-file, and --output-file are only valid with dead-code, architecture, duplication, health, security, or bare invocation",
-            "command": "flags"
-          },
-          {
-            "status": "rejected",
-            "message": "--ci, --fail-on-findings, --sarif-file, and --output-file are only valid with dead-code, architecture, duplication, health, security, or bare invocation",
             "command": "migrate"
           },
           {
@@ -2529,6 +2524,19 @@
             "status": "rejected",
             "message": "--output-file is not valid with `fallow doctor`; doctor is read-only and writes its report to stdout",
             "command": "doctor"
+          },
+          {
+            "status": "supported_with_formats",
+            "formats": [
+              "human",
+              "json",
+              "compact",
+              "sarif",
+              "markdown",
+              "codeclimate"
+            ],
+            "message": "`fallow flags` writes the file of `--output-file` only with <formats>.",
+            "command": "flags"
           },
           {
             "status": "supported_with_formats",
@@ -20273,7 +20281,7 @@
         "id": "fallow/dev-dependency-in-production",
         "name": "Dev Dependencies Used in Production",
         "summary": "devDependency imported by production code with a runtime import",
-        "rationale": "A package in `devDependencies` that production code (non-test, non-config files) imports as a runtime value. Whether to move it to `dependencies` depends on how you deploy: a production-only install (`pnpm install --prod`) omits `devDependencies`, breaking runtime imports, whereas a bundled build that inlines the package resolves nothing at runtime. Type-only imports (`import type`) are ignored because types are erased at build time, and packages already listed in `dependencies`, `peerDependencies`, or `optionalDependencies` are skipped.",
+        "rationale": "A package in `devDependencies` that production code (non-test, non-config files) imports as a runtime value. Whether to move it to `dependencies` depends on how you deploy: a production-only install (`pnpm install --prod`) omits `devDependencies`, breaking runtime imports, whereas a bundled build that inlines the package resolves nothing at runtime. Type-only imports (`import type`) are ignored because types are erased at build time, and packages already listed in `dependencies`, `peerDependencies`, or `optionalDependencies` are skipped. Private apps whose framework plugin proves self-contained production output (SvelteKit, Nuxt, Nitro, Next.js static export, Astro static builds, and pure client Vite SPAs) are also skipped unless a script or Dockerfile runs a production-only install.",
         "example": "`yaml` is in `devDependencies`, yet `src/config.ts` imports `{ parse } from 'yaml'` at runtime.",
         "example_files": [
           {
@@ -26330,7 +26338,7 @@
         "id": "fallow/weakened-test",
         "name": "Weakened Tests",
         "summary": "The change weakens tests or a coverage threshold",
-        "rationale": "`fallow audit` compares the base and head versions of each changed file and reports how tests or gates were weakened in `kind`: `skip-only` (a new `.skip`, `.only`, `xit`, or `fit`), `removed-tests` (fewer test cases in a file when the total across changed test files also dropped), `assertion-drop` (fewer `expect`, `assert`, or `should` calls in a test file with no test case removed), `coverage-threshold` (a looser coverage or quality threshold), `rule-severity` (a weaker rule severity in the fallow config file, such as `error` to `off`, a removed rule with a weaker default, or a new `overrides` entry disabling a rule for some paths), or `ignore-pattern` (a new or broader ignore entry, or a removed `!` negation in `ignorePatterns` or `ignoreFindings`). Tracked config keys are `ignorePatterns`, `ignoreFindings`, `production.ignore`, `health.ignore`, `duplication.ignore`, `duplication.ignoredClones`, `entry`, `supportEntry`, `dynamicallyLoaded`, `publicPackages`, `usedClassMembers`, `ignoreDependencies`, `ignoreBinaries`, `ignoreUnresolvedImports`, `ignoreExports`, `ignoreCatalogReferences`, `ignoreDependencyOverrides`, and `boundaries.coverage.allowUnmatched`. Entries already covered by the base config file or built-in defaults are skipped. Config checks follow relative `extends` files (skipping `npm:` packages and `https://` URLs that cannot be read at the base commit). For `rule-severity` and `ignore-pattern`, fallow applies the stricter of the base and head `weakened-test` severities and ignores suppression comments in the head config file, so disabling the rule in the same diff still triggers it. Removed tests or assertions are skipped when the deleted lines reference symbols or fixture directories removed in the same diff (excluding names still defined in changed files, names only imported by deleted files, existing directories, and reserved words like `import`). An assertion drop triggers only when assertions make up at least half of the removed code lines, avoiding noise when setup moves into a helper. Defaults to `warn`.",
+        "rationale": "`fallow audit` compares the base and head versions of each changed file and reports how tests or gates were weakened in `kind`: `skip-only` (a new `.skip`, `.only`, `xit`, or `fit`), `removed-tests` (fewer test cases in a file when the total across changed test files also dropped), `assertion-drop` (fewer `expect`, `assert`, or `should` calls in a test file with no test case removed), `coverage-threshold` (a looser coverage or quality threshold), `rule-severity` (a weaker rule severity in the fallow config file, such as `error` to `off`, a removed rule with a weaker default, or a new `overrides` entry disabling a rule for some paths), or `ignore-pattern` (a new or broader ignore entry, or a removed `!` negation in `ignorePatterns`, `ignoreWorkspaces`, or `ignoreFindings`). Tracked config keys are `ignorePatterns`, `ignoreWorkspaces`, `ignoreFindings`, `production.ignore`, `health.ignore`, `duplication.ignore`, `duplication.ignoredClones`, `entry`, `supportEntry`, `dynamicallyLoaded`, `publicPackages`, `usedClassMembers`, `ignoreDependencies`, `ignoreBinaries`, `ignoreUnresolvedImports`, `ignoreExports`, `ignoreCatalogReferences`, `ignoreDependencyOverrides`, and `boundaries.coverage.allowUnmatched`. Entries already covered by the base config file or built-in defaults are skipped. Config checks follow relative `extends` files (skipping `npm:` packages and `https://` URLs that cannot be read at the base commit). For `rule-severity` and `ignore-pattern`, fallow applies the stricter of the base and head `weakened-test` severities and ignores suppression comments in the head config file, so disabling the rule in the same diff still triggers it. Removed tests or assertions are skipped when the deleted lines reference symbols or fixture directories removed in the same diff (excluding names still defined in changed files, names only imported by deleted files, existing directories, and reserved words like `import`). An assertion drop triggers only when assertions make up at least half of the removed code lines, avoiding noise when setup moves into a helper. Defaults to `warn`.",
         "example": "A change turns `it('charges tax', ...)` into `it.skip('charges tax', ...)`, or lowers `coverage.thresholds.lines` from 90 to 70.",
         "example_files": [
           {

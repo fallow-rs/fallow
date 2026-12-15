@@ -143,7 +143,7 @@ open = "5"
 # Testing
 criterion = { package = "codspeed-criterion-compat", version = "=4.7.0", default-features = false }
 insta = { version = "1", features = ["yaml"] }
-jsonschema = { version = "0.64", default-features = false }
+jsonschema = { version = "0.65", default-features = false }
 proptest = "1"
 tempfile = "3"
 libc = "0.2"
@@ -735,7 +735,8 @@ allow = [
     { path = "crates/core/src/plugins/nuxt/layer_names.rs", max = 1 },
     { path = "crates/core/src/plugins/nuxt/layers.rs", max = 1 },
     { path = "crates/core/src/plugins/nx.rs", max = 1 },
-    { path = "crates/core/src/plugins/oxlint.rs", max = 1 },
+    # Custom JSONC filenames and imported presets each need their own input.
+    { path = "crates/core/src/plugins/oxlint.rs", max = 2 },
     { path = "crates/core/src/plugins/react_router.rs", max = 2 },
     { path = "crates/core/src/plugins/react_router_vite_root.rs", max = 1 },
     { path = "crates/core/src/plugins/registry/config_files.rs", max = 1 },
@@ -744,6 +745,8 @@ allow = [
     { path = "crates/core/src/plugins/stylelint.rs", max = 1 },
     { path = "crates/core/src/plugins/tanstack_router.rs", max = 1 },
     { path = "crates/core/src/plugins/vite_plus.rs", max = 1 },
+    # Activation checks the root Vite config before reading config/vite.json.
+    { path = "crates/core/src/plugins/vite_ruby.rs", max = 1 },
     { path = "crates/core/src/plugins/vitest/mod.rs", max = 2 },
     { path = "crates/core/src/plugins/vitest/reexport.rs", max = 1 },
     { path = "crates/core/src/plugins/wuchale.rs", max = 1 },

@@ -117,6 +117,7 @@ mod signal;
 mod similar_code_cli;
 mod similar_code_help;
 mod state_file;
+mod subcommand_help;
 mod suppressions;
 mod task_matrix;
 use fallow_output::host::run_facts as telemetry;
@@ -151,10 +152,10 @@ use run_facts::{fallback_failure_reason_for, telemetry_workflow_for_command};
 use run_facts::{record_run_epilogue, start_telemetry_run};
 pub(crate) use runtime_support::build_ownership_resolver;
 pub(crate) use runtime_support::{AnalysisKind, GroupBy};
+use security_help::render_security_help;
 #[cfg(test)]
-use security_help::SecurityHelpTarget;
-use security_help::{render_security_help, security_help_target};
-use similar_code_help::{render_similar_code_help, similar_code_help_target};
+use security_help::{SecurityHelpTarget, security_help_target};
+use similar_code_help::render_similar_code_help;
 
 use crate::exit_codes::ErrorExitCode;
 

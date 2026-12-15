@@ -384,7 +384,7 @@ pub fn realign_styling_introductions(
 /// its path. Styling is verdict-neutral by default (rule `warn`).
 #[must_use]
 pub fn styling_finding_gates(finding: &fallow_output::StylingFinding) -> bool {
-    finding.effective_severity == fallow_output::StylingFindingSeverity::Error
+    finding.blocks()
 }
 
 /// The `introduced-clone-group` severity of one clone group.

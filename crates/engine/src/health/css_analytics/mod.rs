@@ -16,6 +16,7 @@ mod code_literals;
 mod cva;
 mod delta;
 mod keyframe_hints;
+mod layers;
 mod markup_scan;
 mod near_duplicates;
 mod preprocessor;
@@ -30,6 +31,7 @@ use classes::*;
 use code_literals::*;
 use cva::*;
 use keyframe_hints::*;
+use layers::*;
 use markup_scan::*;
 use near_duplicates::*;
 use preprocessor::*;
@@ -163,13 +165,11 @@ struct CssTokenSets {
     /// Declaration-block fingerprint -> (declaration count, occurrences as
     /// `(path, line)`), for cross-file duplicate-block detection.
     declaration_blocks: rustc_hash::FxHashMap<u64, (u16, Vec<(String, u32)>)>,
-    /// `@property` registrations + cascade-layer declarations / populations for
-    /// cross-file unused-at-rule detection, with the first defining file per name.
+    /// `@property` registrations and per-stylesheet cascade-layer facts for
+    /// cross-file unused-at-rule detection.
     registered_custom_props: rustc_hash::FxHashSet<String>,
-    declared_layers: rustc_hash::FxHashSet<String>,
-    populated_layers: rustc_hash::FxHashSet<String>,
     property_registrars: rustc_hash::FxHashMap<String, String>,
-    layer_declarers: rustc_hash::FxHashMap<String, String>,
+    layers: LayerGraph,
     /// `@font-face`-declared families + referenced font families for cross-file
     /// dead-web-font detection, with the first declaring file per family.
     defined_font_faces: rustc_hash::FxHashSet<String>,
@@ -398,15 +398,7 @@ impl CssTokenSets {
                 .entry(family.clone())
                 .or_insert_with(|| rel.to_owned());
         }
-        for name in &analytics.populated_layers {
-            self.populated_layers.insert(name.clone());
-        }
-        for name in &analytics.declared_layers {
-            self.declared_layers.insert(name.clone());
-            self.layer_declarers
-                .entry(name.clone())
-                .or_insert_with(|| rel.to_owned());
-        }
+        self.layers.record(analytics, rel);
     }
 
     fn record_raw_style_values(
@@ -476,6 +468,7 @@ impl CssTokenSets {
     /// summary counts and returns the located list sorted by (kind, path, name).
     fn group_unused_at_rules(
         &self,
+        layer_inputs: LayerResolutionInputs<'_>,
         summary: &mut fallow_output::CssAnalyticsSummary,
     ) -> Vec<fallow_output::UnusedAtRule> {
         use fallow_output::{CssCandidateAction, UnusedAtRule, UnusedAtRuleKind};
@@ -501,15 +494,16 @@ impl CssTokenSets {
         }
         summary.unused_property_registrations = saturate_len(out.len());
         let property_count = out.len();
-        for name in self.declared_layers.difference(&self.populated_layers) {
+        for (name, path) in self.layers.resolve_unused_layers(layer_inputs) {
+            let actions = vec![CssCandidateAction::verify_unused_at_rule(
+                UnusedAtRuleKind::Layer,
+                &name,
+            )];
             out.push(UnusedAtRule {
                 kind: UnusedAtRuleKind::Layer,
-                name: name.clone(),
-                path: self.layer_declarers.get(name).cloned().unwrap_or_default(),
-                actions: vec![CssCandidateAction::verify_unused_at_rule(
-                    UnusedAtRuleKind::Layer,
-                    name,
-                )],
+                name,
+                path,
+                actions,
             });
         }
         summary.unused_layers = saturate_len(out.len() - property_count);
@@ -1288,6 +1282,7 @@ fn finalize_css_token_metrics(
     mut prepared: PreparedTokenMetrics,
     markup_keyframes: rustc_hash::FxHashSet<String>,
     referenced_font_families: &rustc_hash::FxHashSet<String>,
+    layer_inputs: LayerResolutionInputs<'_>,
     summary: &mut fallow_output::CssAnalyticsSummary,
 ) -> CssTokenMetrics {
     prepared.referenced_keyframes.extend(markup_keyframes);
@@ -1310,7 +1305,7 @@ fn finalize_css_token_metrics(
         summary,
     );
     let duplicate_declaration_blocks = tokens.group_duplicate_blocks(summary);
-    let unused_at_rules = tokens.group_unused_at_rules(summary);
+    let unused_at_rules = tokens.group_unused_at_rules(layer_inputs, summary);
     let font_size_unit_mix = tokens.font_size_unit_mix(summary);
     let mut unused_font_faces = prepared.unused_font_faces;
     if !unused_font_faces.is_empty() {
@@ -1615,6 +1610,11 @@ fn finalize_css_analytics_computation(
         prepared_metrics,
         markup_keyframes,
         &referenced_fonts,
+        LayerResolutionInputs {
+            files,
+            modules,
+            config,
+        },
         &mut summary,
     );
     let tailwind_consumers = if let Some(plan) = theme_plan {

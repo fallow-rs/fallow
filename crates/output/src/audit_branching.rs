@@ -69,11 +69,9 @@ pub enum CognitiveAttribution {
 
 /// The cognitive figure and what drove it.
 ///
-/// `previous` and `current` exclude prop-count and hook-density increments.
-/// Both are cognitive-only, and prop count records an excess over a floor, so
-/// it is superlinear in a split and would move this number with branching and
-/// nesting both flat. This therefore does not match the cognitive score the
-/// complexity findings report.
+/// `previous` and `current` sum pure control-flow cognitive contributions
+/// across the compared files. Legacy `prop-count` and `hook-density`
+/// contributions are ignored if present on older units.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct BranchingCognitive {

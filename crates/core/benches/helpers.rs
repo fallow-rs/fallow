@@ -32,6 +32,7 @@ pub fn make_config(root: PathBuf, no_cache: bool) -> fallow_config::ResolvedConf
         entry: vec![],
         support_entry: vec![],
         ignore_patterns: vec![],
+        ignore_workspaces: vec![],
         ignore_findings: vec![],
         framework: vec![],
         workspaces: None,

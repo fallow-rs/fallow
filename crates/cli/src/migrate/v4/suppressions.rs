@@ -10,7 +10,8 @@ use std::path::Path;
 use fallow_config::{FallowConfig, OutputFormat};
 
 use super::files::{Edit, Plan};
-use super::suppression_tokens::{BOUNDARY_CODES, TokenRewrite, suppression_token};
+use super::rule_codes::BOUNDARY_CODES;
+use super::suppression_tokens::{TokenRewrite, suppression_token};
 
 /// The text that each line suppression comment starts with.
 const MARKER: &str = "fallow-ignore-";

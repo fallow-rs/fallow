@@ -406,21 +406,33 @@ fn tailwind_utility_is_not_a_typo_of_an_authored_class() {
         root,
         0,
         "src/styles/global.css",
-        "@import \"tailwindcss\";\n",
+        "@import \"tailwindcss\";\n\
+         .container { width: 100%; }\n\
+         .container-normal { width: 50%; }\n\
+         .container-size { width: 75%; }\n\
+         .container-header { font-weight: bold; }\n",
     );
     let header = write_file(
         root,
         1,
         "src/components/Header.astro",
-        "<div class=\"w-full\"></div>\n<img class=\"wl-full card-titl\" />\n\
+        "<div class=\"w-full @container @container-normal @container-size\"></div>\n\
+         <img class=\"wl-full card-titl container-headr @container-header\" />\n\
          <style>\n.wl-full { width: 90%; }\n.card-title { color: red; }\n</style>\n",
     );
 
     let computation = assert_cached_css_report_parity(root, &[entry, header], &[]);
     assert_eq!(
         unresolved_pairs(&computation),
-        vec![("card-titl".to_owned(), "card-title".to_owned())],
-        "a Tailwind utility is skipped, an authored-class typo is still reported"
+        vec![
+            (
+                "@container-header".to_owned(),
+                "container-header".to_owned()
+            ),
+            ("card-titl".to_owned(), "card-title".to_owned()),
+            ("container-headr".to_owned(), "container-header".to_owned()),
+        ],
+        "Tailwind utilities are skipped, authored-class typos and non-Tailwind @container-* tokens remain reported"
     );
 }
 

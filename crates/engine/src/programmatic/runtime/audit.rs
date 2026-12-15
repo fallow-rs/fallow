@@ -311,14 +311,20 @@ impl<'a> AuditBackend for ProgrammaticAuditBackend<'a> {
         self.config.workspace_patterns.clone()
     }
 
+    fn ignore_workspaces(&self) -> fallow_config::IgnoreWorkspacesMatcher {
+        self.config.ignore_workspaces.clone()
+    }
+
     fn workspace_scope(
         &self,
         workspaces: &[fallow_config::WorkspaceInfo],
+        ignore_workspaces: &fallow_config::IgnoreWorkspacesMatcher,
     ) -> Option<crate::workspace_scope::WorkspaceScope> {
         // The head run already reported an invalid workspace selection.
-        crate::programmatic::analysis_context::workspace_roots_for_session(
+        crate::programmatic::analysis_context::workspace_roots_for_workspaces(
             self.resolved,
             workspaces,
+            ignore_workspaces,
         )
         .ok()
         .flatten()

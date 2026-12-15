@@ -1,9 +1,11 @@
 mod action_outputs;
 mod config;
+mod config_names;
 mod files;
 mod gitlab_includes;
 mod invocation_files;
 mod invocations;
+mod rule_codes;
 mod suppression_tokens;
 mod suppressions;
 mod yaml_commands;
@@ -112,6 +114,22 @@ fn parse(source: &str, format: ConfigFormat) -> Result<Value, String> {
     }
 }
 
+fn effective_config(plan: &mut Plan, path: &Path, before: &Value) -> Result<Value, String> {
+    if before.get("extends").is_none() {
+        return Ok(before.clone());
+    }
+    let (merged, packages) =
+        FallowConfig::migration_input(&plan.root, path).map_err(|e| e.to_string())?;
+    for package in packages {
+        let shown = package.strip_prefix(&plan.root).unwrap_or(&package);
+        plan.notes.push(format!(
+            "The extended package config {} uses v3 names. V4 refuses it until the package publishes a v4 config.",
+            shown.display()
+        ));
+    }
+    Ok(merged)
+}
+
 fn plan(
     root: &Path,
     explicit: Option<&Path>,
@@ -136,11 +154,7 @@ fn plan(
         ConfigFormat::Json
     };
     let before = parse(&file.before, format)?;
-    let effective = if before.get("extends").is_some() {
-        FallowConfig::migration_input(&root, &path).map_err(|e| e.to_string())?
-    } else {
-        before.clone()
-    };
+    let effective = effective_config(&mut plan, &path, &before)?;
     let mut after = before.clone();
     // Strict v4 deserialization accepts only full keys. Keep the array in
     // place so the migration pins the mode even when the key list is empty.
@@ -203,13 +217,11 @@ fn plan(
             format,
             before.as_object().ok_or("Expected a config object")?,
             after.as_object().ok_or("Expected a config object")?,
-            &|key| match key {
-                "packages" => Some("patterns".to_owned()),
-                "deadCode" => Some("dead_code".to_owned()),
-                "dupes" | "duplicates" => Some("duplication".to_owned()),
-                _ => fallow_config::replacement_rule_code(key)
+            &|key| {
+                config_names::v4_name(key)
+                    .or_else(|| fallow_config::replacement_rule_code(key))
                     .or_else(|| fallow_config::closest_known_rule_name(key))
-                    .map(str::to_owned),
+                    .map(str::to_owned)
             },
         )
         .map_err(|e| e.to_string())?;

@@ -211,15 +211,20 @@ mod tests {
 
     #[test]
     fn activates_from_packages_or_source_config_file() {
+        let _scope = crate::discover::project_read::ListingScope::open();
         let plugin = FumadocsPlugin;
         let tmp = tempfile::tempdir().expect("temp dir");
 
         assert!(plugin.is_enabled_with_deps(&["fumadocs-mdx".to_string()], tmp.path()));
         assert!(!plugin.is_enabled_with_deps(&["next".to_string()], tmp.path()));
 
-        std::fs::write(tmp.path().join("source.config.ts"), "export default {};\n")
-            .expect("source config");
-        assert!(plugin.is_enabled_with_deps(&[], tmp.path()));
+        let config_dir = tempfile::tempdir().expect("config dir");
+        std::fs::write(
+            config_dir.path().join("source.config.ts"),
+            "export default {};\n",
+        )
+        .expect("source config");
+        assert!(plugin.is_enabled_with_deps(&[], config_dir.path()));
     }
 
     #[test]

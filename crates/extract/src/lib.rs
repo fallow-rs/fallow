@@ -24,6 +24,7 @@
 pub mod alchemy;
 mod asset_url;
 pub mod astro;
+mod babel;
 mod binding_references;
 pub mod cache;
 pub(crate) mod complexity;
@@ -100,6 +101,9 @@ use rayon::prelude::*;
 use cache::CacheStore;
 use fallow_types::discover::{DiscoveredFile, FileId};
 
+pub use babel::{
+    collect_babel_options_packages, resolve_babel_plugin_name, resolve_babel_preset_name,
+};
 pub use fallow_types::extract::{
     AngularComponentFieldArrayTypeFact, AngularTemplateMemberAccessFact, AngularThisSpreadFact,
     ClassHeritageInfo, ClassThisMemberAccessFact, ClassThisWholeObjectUseFact,
@@ -141,6 +145,7 @@ pub use dom_classes::{DomClassScan, scan_dom_class_values};
 pub use function_contracts::{ParameterCondition, parameter_conditions};
 pub use generated_file::is_generated_file;
 pub use glimmer::{is_glimmer_file, strip_glimmer_templates};
+pub use html::html_has_local_references;
 pub use js_text::JsText;
 pub use mdx::{extract_mdx_statements, extract_mdx_statements_mapped};
 pub(crate) use nesting::parse_style_bounded;

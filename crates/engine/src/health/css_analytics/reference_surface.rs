@@ -1042,7 +1042,7 @@ fn collect_markdown_walk_targets(
             }
             let path = entry.path();
             let relative = path.strip_prefix(&config.root).unwrap_or(path);
-            if ignore_set.is_match(relative) || config.ignore_patterns.is_match(relative) {
+            if ignore_set.is_match(relative) || config.is_path_ignored(relative) {
                 return ignore::WalkState::Continue;
             }
             let extension = path.extension().and_then(|ext| ext.to_str());

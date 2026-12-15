@@ -11,18 +11,9 @@
 //! Counts control flow breaks weighted by nesting depth. Boolean operator sequences
 //! add +1 per operator kind change. Optional chaining (`?.`) is NOT counted (Principle 3).
 //!
-//! **React context**: JSX max depth is tracked as descriptive render-layout
-//! context and does not alter cognitive complexity. React hook density and wide
-//! prop interfaces still fold into the EXISTING cognitive metric rather than
-//! minting new tunable rules. These fold as `HookDensity` / `PropCount`
-//! contributions and the raw counts surface as descriptive hotspot context. No
-//! new threshold knob: a god component surfaces through `max_cognitive` /
-//! `max_crap` like any other complex function.
-
-/// Prop count at or below which no cognitive penalty accrues. A handful of props
-/// is normal; a wide prop interface (the god-component shape) folds its excess
-/// into cognitive. Only props beyond this floor are counted.
-const PROP_COUNT_FLOOR: u16 = 4;
+//! **React context**: JSX max depth, hook calls, and destructured prop counts
+//! are tracked as descriptive hotspot context and do not alter cognitive
+//! complexity.
 
 /// Arguments that take the span name of `Effect.fn("span")(...)`: only the
 /// body. The later arguments are pipeline transforms.
@@ -69,8 +60,7 @@ struct FunctionFrame {
     hook_count: u16,
     /// Number of props destructured from this function's first parameter, if it
     /// is a flat object pattern (`{ a, b, c }`). `0` for a bare `props`
-    /// identifier or no parameter. Folded into cognitive only once the frame is
-    /// known to render JSX (a component), at pop time.
+    /// identifier or no parameter. Descriptive context only.
     prop_count: u16,
     /// Per-increment breakdown accumulated as the function body is walked.
     contributions: Vec<ComplexityContribution>,
@@ -80,8 +70,6 @@ struct FunctionFrame {
     unit: u32,
     /// Number of cognitive increments that carry a nesting penalty.
     penalized: u16,
-    /// Cognitive weight of the `HookDensity` and `PropCount` increments.
-    react_cognitive: u16,
 }
 
 #[derive(Clone)]
@@ -201,15 +189,10 @@ impl<'a> ComplexityVisitor<'a> {
             height: 0,
             unit,
             penalized: 0,
-            react_cognitive: 0,
         });
     }
 
     fn pop_function(&mut self) {
-        // Fold the component prop count into cognitive before popping, so the
-        // contribution lands on the still-current frame (a prop fold only fires
-        // for a JSX-rendering frame, i.e. a real component).
-        self.fold_component_prop_count();
         if let Some(frame) = self.stack.pop() {
             let (line, col) =
                 fallow_types::extract::byte_offset_to_line_col(self.line_offsets, frame.span.start);
@@ -240,7 +223,7 @@ impl<'a> ComplexityVisitor<'a> {
             self.split.exit(
                 frame.unit,
                 self.results.len() - 1,
-                frame.cognitive.saturating_sub(frame.react_cognitive),
+                frame.cognitive,
                 frame.penalized,
             );
         }
@@ -248,15 +231,13 @@ impl<'a> ComplexityVisitor<'a> {
 
     /// Pop the root module frame and emit it as a synthetic `<module>` unit.
     ///
-    /// Separate from [`Self::pop_function`] on three points:
+    /// Separate from [`Self::pop_function`] on two points:
     ///
-    /// 1. No `fold_component_prop_count`. That fold is a component signal and
-    ///    the root frame is not a function, let alone a component.
-    /// 2. The unit is dropped when it never branched (`cyclomatic == 1 &&
+    /// 1. The unit is dropped when it never branched (`cyclomatic == 1 &&
     ///    cognitive == 0`), mirroring the template unit's emission gate. A file
     ///    with no module-scope decision point gets no new unit, so its existing
     ///    numbers are untouched.
-    /// 3. It is anchored and sized by its own contributions rather than by the
+    /// 2. It is anchored and sized by its own contributions rather than by the
     ///    program span, matching the template unit's anchor convention. The
     ///    anchor points at real branching instead of at line 1, and the size is
     ///    the distance between the first and last decision point rather than
@@ -303,34 +284,6 @@ impl<'a> ComplexityVisitor<'a> {
             contributions: frame.contributions,
             split_facts: None,
         });
-    }
-
-    /// Fold a component's prop count past [`PROP_COUNT_FLOOR`] into cognitive,
-    /// recorded as a single `PropCount` contribution anchored at the function
-    /// span. Fires only when the frame rendered JSX (`jsx_max_depth > 0`), so a
-    /// plain function destructuring an options bag is never penalized. The fold
-    /// is one increment carrying the excess as its weight (a 14-prop component
-    /// with floor 4 adds `+10`), keeping the breakdown reconstructable.
-    fn fold_component_prop_count(&mut self) {
-        let Some(frame) = self.stack.last() else {
-            return;
-        };
-        if frame.jsx_max_depth == 0 || frame.prop_count <= PROP_COUNT_FLOOR {
-            return;
-        }
-        let excess = frame.prop_count - PROP_COUNT_FLOOR;
-        let span = frame.span;
-        self.push_contribution(
-            span,
-            ComplexityMetric::Cognitive,
-            ComplexityContributionKind::PropCount,
-            excess,
-            0,
-        );
-        if let Some(frame) = self.stack.last_mut() {
-            frame.cognitive = frame.cognitive.saturating_add(excess);
-            frame.react_cognitive = frame.react_cognitive.saturating_add(excess);
-        }
     }
 
     /// Record one increment event at `span` and return nothing; the caller is
@@ -421,25 +374,12 @@ impl<'a> ComplexityVisitor<'a> {
         }
     }
 
-    /// Record one React hook call in the current frame: bump the descriptive hook
-    /// count and, when the frame is React-shaped (a component or custom hook by
-    /// naming convention), fold a flat cognitive increment (recorded as
-    /// `HookDensity`). A hook-heavy component accrues cognitive load the same way
-    /// branching does. Gating on the name convention keeps a `use*` call inside an
-    /// ordinary non-React function from accruing the penalty (zero-FP posture).
-    fn record_hook(&mut self, span: Span) {
-        let react_shaped = self.stack.last().is_some_and(|frame| {
-            frame.identity.context_named.is_none()
-                && frame_name_is_react_shaped(&frame.identity.name)
-        });
+    /// Record one React hook call in the current frame for descriptive context.
+    /// Hook calls are function calls, not control-flow breaks, so they do not
+    /// add cognitive complexity.
+    fn record_hook(&mut self) {
         if let Some(frame) = self.stack.last_mut() {
             frame.hook_count = frame.hook_count.saturating_add(1);
-        }
-        if react_shaped {
-            self.inc_cognitive_flat(span, ComplexityContributionKind::HookDensity);
-            if let Some(frame) = self.stack.last_mut() {
-                frame.react_cognitive = frame.react_cognitive.saturating_add(1);
-            }
         }
     }
 
@@ -1097,7 +1037,7 @@ impl<'ast> Visit<'ast> for ComplexityVisitor<'_> {
         if let Expression::Identifier(callee) = &call.callee
             && is_hook_callee(callee.name.as_str())
         {
-            self.record_hook(call.span);
+            self.record_hook();
         }
         let (unit, nesting) = self
             .stack
@@ -1128,23 +1068,11 @@ impl<'ast> Visit<'ast> for ComplexityVisitor<'_> {
     }
 }
 
-/// Whether a function-frame name marks a React component (capitalized) or a
-/// custom hook (`use<Uppercase>`). Used to gate the hook-density cognitive fold
-/// so only React-shaped frames accrue it.
-fn frame_name_is_react_shaped(name: &str) -> bool {
-    let first = name.chars().next();
-    if first.is_some_and(char::is_uppercase) {
-        return true;
-    }
-    name.strip_prefix("use")
-        .and_then(|rest| rest.chars().next())
-        .is_some_and(char::is_uppercase)
-}
-
 /// Whether a callee identifier names a React hook: a built-in
-/// (`useState` / `useEffect` / `useMemo` / `useCallback`) or any custom `use*`
-/// hook (`use` followed by an uppercase letter, so a bare `use` / `used` is not
-/// a hook). Mirrors the React extractor's `hook_kind` / `is_custom_hook_name`.
+/// (`useState`, `useEffect`, `useMemo`, `useCallback`, `useRef`, etc.) or any
+/// custom `use*` hook (`use` followed by an uppercase letter, so a bare `use` /
+/// `used` is not a hook). Mirrors the React extractor's `hook_kind` /
+/// `is_custom_hook_name`.
 fn is_hook_callee(name: &str) -> bool {
     name.strip_prefix("use")
         .and_then(|rest| rest.chars().next())

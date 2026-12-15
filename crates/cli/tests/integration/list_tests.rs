@@ -1121,6 +1121,85 @@ fn workspace_selection_finds_a_workspace_declared_by_config_patterns() {
     );
 }
 
+#[test]
+fn ignore_workspaces_omits_workspaces_from_list_and_workspace_flag() {
+    let dir = tempfile::tempdir().expect("create temp dir");
+    let root = dir.path();
+    fs::create_dir_all(root.join("apps/web/src")).unwrap();
+    fs::create_dir_all(root.join("services/api/src")).unwrap();
+    fs::create_dir_all(root.join("infra/cdk/src")).unwrap();
+    fs::write(
+        root.join("package.json"),
+        r#"{"name":"mono","private":true,"workspaces":["apps/*","services/*","infra/*"]}"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("apps/web/package.json"),
+        r#"{"name":"@acme/web","main":"src/index.ts"}"#,
+    )
+    .unwrap();
+    fs::write(root.join("apps/web/src/index.ts"), "export const a = 1;\n").unwrap();
+    fs::write(
+        root.join("services/api/package.json"),
+        r#"{"name":"@acme/api","main":"src/index.ts"}"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("services/api/src/index.ts"),
+        "export const b = 2;\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("services/api/src/unused.ts"),
+        "export const dead = 3;\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("infra/cdk/package.json"),
+        r#"{"name":"@acme/cdk","main":"src/index.ts"}"#,
+    )
+    .unwrap();
+    fs::write(root.join("infra/cdk/src/index.ts"), "export const c = 4;\n").unwrap();
+    fs::write(
+        root.join(".fallowrc.json"),
+        r#"{"ignoreWorkspaces":["services/*","@acme/cdk"]}"#,
+    )
+    .unwrap();
+
+    let list_out = run_fallow_combined_in_root(
+        root,
+        &["list", "--workspaces", "--format", "json", "--quiet"],
+    );
+    assert_eq!(list_out.code, 0, "stderr: {}", list_out.stderr);
+    let json = parse_json(&list_out);
+    let names: Vec<&str> = json["workspaces"]
+        .as_array()
+        .expect("workspaces array")
+        .iter()
+        .filter_map(|w| w["name"].as_str())
+        .collect();
+    assert_eq!(names, vec!["@acme/web"]);
+
+    // Targeting an ignored workspace with --workspace must fail as unmatched.
+    let ws_out = run_fallow_combined_in_root(
+        root,
+        &[
+            "dead-code",
+            "--workspace",
+            "@acme/api",
+            "--format",
+            "json",
+            "--quiet",
+            "--no-cache",
+        ],
+    );
+    assert_eq!(
+        ws_out.code, 2,
+        "stdout: {} stderr: {}",
+        ws_out.stdout, ws_out.stderr
+    );
+}
+
 /// A workspace entry outside the project root is skipped before the walk.
 /// Every envelope reports one `workspace-glob-outside-root` entry anchored at
 /// the declaring file, and no envelope or stderr line names an outside path.

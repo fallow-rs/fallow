@@ -237,6 +237,30 @@ fn css_plugin_directive_creates_plugin_dependency() {
     assert!(sources.contains(&"tailwindcss"));
     assert!(sources.contains(&"@tailwindcss/typography"));
     assert!(sources.contains(&"daisyui"));
+
+    let build_time_spans: Vec<u32> = info
+        .semantic_facts
+        .iter()
+        .filter_map(|fact| match fact {
+            fallow_types::extract::SemanticFact::ImportLoadKindOverride(override_fact)
+                if override_fact.kind == fallow_types::extract::ImportLoadKind::BuildTime =>
+            {
+                Some(override_fact.span_start)
+            }
+            _ => None,
+        })
+        .collect();
+    let build_time_sources: Vec<&str> = info
+        .imports
+        .iter()
+        .filter(|import| build_time_spans.contains(&import.span.start))
+        .map(|import| import.source.as_str())
+        .collect();
+    assert_eq!(
+        build_time_sources,
+        vec!["@tailwindcss/typography", "daisyui"],
+        "@plugin imports must carry BuildTime load-kind overrides, while @import stays static"
+    );
 }
 
 #[test]

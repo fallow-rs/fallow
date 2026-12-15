@@ -71,14 +71,16 @@ pub struct RenderFanInComponent {
 /// `use*`-named call that is not one of the four built-ins.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ReactHookSummary {
-    /// `useState(...)` call count.
+    /// `useState(...)` and `useReducer(...)` call count.
     pub state: u16,
-    /// `useEffect(...)` call count.
+    /// `useEffect(...)`, `useLayoutEffect(...)`, and `useInsertionEffect(...)` call count.
     pub effect: u16,
     /// `useMemo(...)` call count.
     pub memo: u16,
     /// `useCallback(...)` call count.
     pub callback: u16,
+    /// Other built-in React hook call count (`useRef`, `useContext`, `useId`, etc.).
+    pub builtin: u16,
     /// Count of any other `use*`-named call (a custom hook).
     pub custom: u16,
 }

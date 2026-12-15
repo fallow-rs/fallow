@@ -224,7 +224,7 @@ pub fn run_list_boundaries(
     resolved.install(|| {
         resolved.ensure_not_cancelled("config load and file discovery")?;
         let session = load_list_session(&options.analysis)?;
-        validate_workspace_selection(&resolved, session.workspaces())?;
+        validate_workspace_selection(&resolved, &session)?;
         resolved.ensure_not_cancelled("the boundary listing")?;
         let changed_files = changed_files_for_run(&resolved)?;
         let discovered = scoped_discovered_files(session.files(), changed_files.as_ref());
@@ -252,7 +252,7 @@ pub fn run_project_info(
     resolved.install(|| {
         resolved.ensure_not_cancelled("config load and file discovery")?;
         let session = load_list_session(&options.analysis)?;
-        validate_workspace_selection(&resolved, session.workspaces())?;
+        validate_workspace_selection(&resolved, &session)?;
         resolved.ensure_not_cancelled("the project listing")?;
         let config = session.config();
         let workspaces = session.workspaces();

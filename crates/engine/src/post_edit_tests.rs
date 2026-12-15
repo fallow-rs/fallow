@@ -291,3 +291,43 @@ fn a_semicolon_after_an_index_signature_keeps_the_signature() {
     )];
     assert_eq!(before.check(path, &after, &deleted).map(|_| ()), Ok(()));
 }
+
+#[test]
+fn refuses_an_edit_that_turns_an_ambient_declaration_into_a_global_script() {
+    assert_eq!(
+        check(
+            "lib.ts",
+            "export declare const location: string;\n",
+            "export ",
+            ""
+        ),
+        Err(PostEditViolation::AmbientEscapedToGlobal)
+    );
+    assert_eq!(
+        check(
+            "lib.d.ts",
+            "export declare const location: string;\n",
+            "export ",
+            ""
+        ),
+        Err(PostEditViolation::AmbientEscapedToGlobal)
+    );
+    assert_eq!(
+        check(
+            "lib.d.ts",
+            "export function location(): void;\n",
+            "export ",
+            ""
+        ),
+        Err(PostEditViolation::AmbientEscapedToGlobal)
+    );
+    assert_eq!(
+        check(
+            "lib.ts",
+            "export declare const location: string;\nexport const kept = 1;\n",
+            "export declare const location: string;",
+            "declare const location: string;"
+        ),
+        Ok(())
+    );
+}

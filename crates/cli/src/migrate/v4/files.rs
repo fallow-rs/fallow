@@ -68,7 +68,9 @@ impl Plan {
     pub(super) fn new(root: &Path) -> Self {
         Self {
             root: root.into(),
-            notes: vec!["Use v4 to read the upgraded files.".into()],
+            notes: vec![
+                "fallow 3.59 and later read the upgraded files. Earlier versions do not.".into(),
+            ],
             edits: Vec::new(),
         }
     }
@@ -89,7 +91,7 @@ impl Plan {
 
     pub(super) fn add(&mut self, edit: Edit) -> Result<(), String> {
         if let Some(existing) = self.edits.iter().find(|e| e.path == edit.path) {
-            // Several analyses can refer to one baseline container.
+            // Several analyses can use one baseline file.
             if existing.before == edit.before && existing.after == edit.after {
                 return Ok(());
             }

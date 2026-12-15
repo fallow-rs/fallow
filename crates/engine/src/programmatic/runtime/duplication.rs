@@ -298,7 +298,7 @@ pub(super) fn run_duplication_report_with_session(
         run_report.focused_on_changed_files,
         &duplication_config,
     )?;
-    let workspace_roots = workspace_roots_for_session(resolved, session.workspaces())?;
+    let workspace_roots = workspace_roots_for_session(resolved, session)?;
     crate::duplication::apply_scope(
         &mut report,
         &crate::duplication::DuplicationScope {

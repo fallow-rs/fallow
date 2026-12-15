@@ -152,6 +152,163 @@ pub(super) fn migrate_ignore(
     append_unique(config, "ignoreFindings", migrated);
 }
 
+/// Migrate knip `ignoreWorkspaces` to fallow `ignoreWorkspaces`, returning the
+/// compiled matcher for filtering excluded `workspaces` sections during migration.
+///
+/// Keeps leading `!` re-inclusion overrides, strips knip's trailing `!`
+/// production-only suffix with a warning, and validates every entry through the
+/// shared Fallow validator instead of emitting invalid globs.
+pub(super) fn migrate_ignore_workspaces(
+    value: &Value,
+    config: &mut JsonMap,
+    warnings: &mut Vec<MigrationWarning>,
+) -> fallow_config::IgnoreWorkspacesMatcher {
+    let entries = collect_string_entries(value, "ignoreWorkspaces", warnings);
+    let mut migrated = Vec::new();
+    for raw in entries {
+        if let Some(entry) = normalize_knip_ignore_workspace(&raw, warnings) {
+            migrated.push(entry);
+        }
+    }
+    let matcher = fallow_config::IgnoreWorkspacesMatcher::compile(&migrated);
+    append_unique(config, "ignoreWorkspaces", migrated);
+    matcher
+}
+
+/// Whether a knip `workspaces` section key is fully excluded by the migrated
+/// `ignoreWorkspaces` entries.
+///
+/// Literal workspace keys are excluded whenever `ignored` excludes them.
+/// Wildcard workspace keys (such as `packages/*`) are preserved when only some
+/// members are ignored or when a `!` exception re-includes members, and dropped
+/// only on an exact un-negated match.
+pub(super) fn is_excluded_workspace_section(
+    key: &str,
+    ignored: &fallow_config::IgnoreWorkspacesMatcher,
+) -> bool {
+    if ignored.is_empty() {
+        return false;
+    }
+    let normalized = fallow_config::glob_validation::normalize_ignore_workspace_body(key);
+    if normalized.is_empty() || normalized == "." {
+        return false;
+    }
+    if normalized.contains(['*', '?', '[', '{']) {
+        let has_exceptions = ignored.patterns().iter().any(|p| p.trim().starts_with('!'));
+        !has_exceptions
+            && ignored.patterns().iter().any(|p| {
+                let trimmed = p.trim();
+                !trimmed.starts_with('!')
+                    && fallow_config::glob_validation::normalize_ignore_workspace_body(trimmed)
+                        == normalized
+            })
+    } else {
+        ignored.matches_path_only(&normalized)
+    }
+}
+
+fn collect_string_entries(
+    value: &Value,
+    field: &str,
+    warnings: &mut Vec<MigrationWarning>,
+) -> Vec<String> {
+    match value {
+        Value::String(s) => vec![s.clone()],
+        Value::Array(values) => values
+            .iter()
+            .enumerate()
+            .filter_map(|(index, item)| {
+                if let Some(s) = item.as_str() {
+                    Some(s.to_string())
+                } else {
+                    warnings.push(MigrationWarning {
+                        source: "knip",
+                        field: format!("{field}[{index}]"),
+                        message: "expected a string; value not migrated".to_string(),
+                        suggestion: None,
+                    });
+                    None
+                }
+            })
+            .collect(),
+        _ => {
+            warnings.push(MigrationWarning {
+                source: "knip",
+                field: field.to_string(),
+                message: "expected a string or array of strings; not migrated".to_string(),
+                suggestion: None,
+            });
+            Vec::new()
+        }
+    }
+}
+
+fn normalize_knip_ignore_workspace(
+    raw: &str,
+    warnings: &mut Vec<MigrationWarning>,
+) -> Option<String> {
+    let trimmed = raw.trim();
+    let (negation, rest) = match trimmed.strip_prefix('!') {
+        Some(rest) => ("!", rest.trim()),
+        None => ("", trimmed),
+    };
+    let (body, production_only) = match rest.strip_suffix(PRODUCTION_MARKER) {
+        Some(stripped) if !stripped.is_empty() => (stripped.trim(), true),
+        _ => (rest, false),
+    };
+    let candidate = format!("{negation}{body}");
+    let normalized_body = fallow_config::glob_validation::normalize_ignore_workspace_body(body);
+    if normalized_body == "." {
+        warnings.push(MigrationWarning {
+            source: "knip",
+            field: "ignoreWorkspaces".to_string(),
+            message:
+                "ignoring the root workspace `.` is not supported in ignoreWorkspaces; not migrated"
+                    .to_string(),
+            suggestion: Some("use ignorePatterns to exclude root files".to_string()),
+        });
+        return None;
+    }
+
+    let entry =
+        match fallow_config::validate_ignore_workspace_pattern(&candidate, "ignoreWorkspaces") {
+            Ok(valid) => valid,
+            Err(error) => {
+                let suggestion =
+                    matches!(
+                error,
+                fallow_config::glob_validation::GlobValidationError::AbsolutePath { .. }
+                    | fallow_config::glob_validation::GlobValidationError::TraversalSegment { .. }
+            )
+                    .then(|| "use a project-root-relative workspace path or name".to_string());
+                warnings.push(MigrationWarning {
+                    source: "knip",
+                    field: "ignoreWorkspaces".to_string(),
+                    message: format!(
+                        "invalid ignoreWorkspaces entry `{raw}` ({error}); not migrated"
+                    ),
+                    suggestion,
+                });
+                return None;
+            }
+        };
+
+    if production_only {
+        warnings.push(MigrationWarning {
+            source: "knip",
+            field: "ignoreWorkspaces".to_string(),
+            message: format!(
+                "`{raw}` applies only in production mode; fallow has no production-only \
+                 ignoreWorkspaces, so `{entry}` is now ignored in every mode"
+            ),
+            suggestion: Some(format!(
+                "remove `{entry}` if the default mode must analyze it"
+            )),
+        });
+    }
+    Some(entry)
+}
+
 /// Migrate knip `rules` to fallow `rules`, warning about unmappable rule names.
 pub(super) fn migrate_rules(
     rules_val: &Value,

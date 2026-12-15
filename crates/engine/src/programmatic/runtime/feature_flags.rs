@@ -189,7 +189,7 @@ fn feature_flags_scope<'a>(
     resolved: &'a ProgrammaticAnalysisContext,
     session: &AnalysisSession,
 ) -> ProgrammaticResult<FeatureFlagsScope<'a>> {
-    let workspace_roots = workspace_roots_for_session(resolved, session.workspaces())?;
+    let workspace_roots = workspace_roots_for_session(resolved, session)?;
     let changed_files = changed_files_for_run(resolved)?;
     if changed_files.is_some() {
         resolved

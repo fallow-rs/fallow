@@ -195,6 +195,9 @@ const NOT_READ_MESSAGE: &str =
     "`fallow <command>` does not read `<option>`, so the option has no effect.";
 const VIZ_OUTPUT_FILE_MESSAGE: &str = "`fallow viz` writes the map to the path of `--out`, so `--output-file` has no effect. Use `fallow viz --out <PATH>`.";
 const COVERAGE_ANALYZE_OUTPUT_FILE_MESSAGE: &str = "`fallow coverage analyze` writes a report only with <formats>, so use one of these formats with `--output-file`.";
+const FLAGS_OUTPUT_FILE_MESSAGE: &str =
+    "`fallow flags` writes the file of `--output-file` only with <formats>.";
+const FLAGS_GATE_MESSAGE: &str = "<option> is not valid with `fallow flags`. Use `--ci` and `--fail-on-findings` with dead-code, architecture, duplication, health, security, or bare invocation.";
 const STDOUT_REPORT_MESSAGE: &str = "`fallow <command>` prints its output to stdout, so `--output-file` has no effect. Redirect stdout to a file instead.";
 const DOCTOR_MESSAGE: &str = "<option> is not valid with `fallow doctor`.";
 const DOCTOR_OUTPUT_FILE_MESSAGE: &str = "--output-file is not valid with `fallow doctor`; doctor is read-only and writes its report to stdout";
@@ -252,7 +255,6 @@ const OUTPUT_GATE_REJECTED: &[CommandSupport] = &[
     rejected("list", OUTPUT_GATE_MESSAGE),
     rejected("inspect", OUTPUT_GATE_MESSAGE),
     rejected("trace", OUTPUT_GATE_MESSAGE),
-    rejected("flags", OUTPUT_GATE_MESSAGE),
     rejected("migrate", OUTPUT_GATE_MESSAGE),
     rejected("license", OUTPUT_GATE_MESSAGE),
     rejected("cloud", OUTPUT_GATE_MESSAGE),
@@ -260,6 +262,10 @@ const OUTPUT_GATE_REJECTED: &[CommandSupport] = &[
     rejected("hooks", OUTPUT_GATE_MESSAGE),
     rejected("cache", OUTPUT_GATE_MESSAGE),
 ];
+
+/// `fallow flags` writes reports to `--output-file`, but rejects `--ci` and
+/// `--fail-on-findings`.
+const FLAGS_GATE_REJECTED: &[CommandSupport] = &[rejected("flags", FLAGS_GATE_MESSAGE)];
 
 /// The commands that read no project and so reject `--config` and
 /// `--diff-file`.
@@ -532,6 +538,7 @@ pub const GLOBAL_OPTION_SUPPORT: &[GlobalOptionSupport] = &[
         "--ci",
         &[
             OUTPUT_GATE_REJECTED,
+            FLAGS_GATE_REJECTED,
             DOCTOR,
             SIMILAR_CODE,
             IMPACT_STATUSLINE,
@@ -567,6 +574,7 @@ pub const GLOBAL_OPTION_SUPPORT: &[GlobalOptionSupport] = &[
         "--fail-on-findings",
         &[
             OUTPUT_GATE_REJECTED,
+            FLAGS_GATE_REJECTED,
             DOCTOR,
             SIMILAR_CODE,
             IMPACT_STATUSLINE,
@@ -581,6 +589,7 @@ pub const GLOBAL_OPTION_SUPPORT: &[GlobalOptionSupport] = &[
         commands: &[
             SARIF_COMMANDS,
             OUTPUT_GATE_REJECTED,
+            &[rejected("flags", SARIF_COMMAND_MESSAGE)],
             DOCTOR,
             SIMILAR_CODE,
             SECURITY_SUBCOMMANDS,
@@ -600,6 +609,18 @@ pub const GLOBAL_OPTION_SUPPORT: &[GlobalOptionSupport] = &[
             STDOUT_REPORT_COMMANDS,
             &[
                 rejected("doctor", DOCTOR_OUTPUT_FILE_MESSAGE),
+                supported_with_formats(
+                    "flags",
+                    &[
+                        Format::Human,
+                        Format::Json,
+                        Format::Compact,
+                        Format::Sarif,
+                        Format::Markdown,
+                        Format::CodeClimate,
+                    ],
+                    FLAGS_OUTPUT_FILE_MESSAGE,
+                ),
                 // The `coverage` row of OUTPUT_GATE_REJECTED rejects the
                 // option for the other coverage subcommands.
                 supported_with_formats(
@@ -752,11 +773,16 @@ fn formats_text(support: Support) -> String {
     let Support::SupportedWithFormats { formats, .. } = support else {
         return String::new();
     };
-    formats
+    let names: Vec<String> = formats
         .iter()
         .map(|format| format!("`--format {}`", format_name(*format)))
-        .collect::<Vec<_>>()
-        .join(" or ")
+        .collect();
+    match names.as_slice() {
+        [] => String::new(),
+        [only] => only.clone(),
+        [first, second] => format!("{first} or {second}"),
+        [head @ .., last] => format!("{} or {last}", head.join(", ")),
+    }
 }
 
 /// The subcommand path of `matches`, such as `impact statusline`, and the

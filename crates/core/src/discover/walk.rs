@@ -3,8 +3,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use fallow_config::{
-    DEFAULT_IGNORE_PATTERNS, IgnorePatternSet, PermutationSite, ResolvedConfig,
-    WorkspaceDiagnostic, WorkspaceDiagnosticKind, sort_permuted,
+    BoundIgnoreWorkspacesSnapshot, DEFAULT_IGNORE_PATTERNS, IgnorePatternSet, PermutationSite,
+    ResolvedConfig, WorkspaceDiagnostic, WorkspaceDiagnosticKind, sort_permuted,
 };
 use fallow_types::discover::DiscoveredSymlinks;
 use fallow_types::discover::{DiscoveredFile, FileId};
@@ -16,8 +16,8 @@ use rustc_hash::FxHashMap;
 use super::bin_scripts::BinScripts;
 use super::hidden_dir_scope::HiddenDirScope;
 use super::source_partition::{
-    SizedFile, excluded_zone_file, excluded_zone_probe, is_declaration_file, partition_by_size,
-    partition_minified_generated_js, record_excluded_zones,
+    ProductionExcludeProbe, SizedFile, is_declaration_file, partition_by_size,
+    partition_minified_generated_js,
 };
 use super::walk_types::{walk_file_types, walk_skips_file};
 use super::{ALLOWED_HIDDEN_DIRS, SCRIPT_SCOPE_DENYLIST, should_emit_note_once};
@@ -441,7 +441,7 @@ pub(super) fn is_excluded_from_analysis(
     path: &Path,
 ) -> bool {
     let relative = path.strip_prefix(&config.root).unwrap_or(path);
-    config.ignore_patterns.is_match(relative)
+    config.is_path_ignored(relative)
         || production_excludes.is_some_and(|excludes| excludes.is_match(relative))
 }
 
@@ -752,6 +752,7 @@ struct FileVisitor<'a> {
     root: &'a Path,
     canonical_root: Option<&'a Path>,
     ignore_patterns: &'a IgnorePatternSet,
+    ignore_workspaces: &'a BoundIgnoreWorkspacesSnapshot,
     /// Globs at the front of `ignore_patterns` that came from the project's
     /// own `ignorePatterns`; the built-in defaults follow them.
     user_ignore_pattern_count: usize,
@@ -769,10 +770,10 @@ struct FileVisitor<'a> {
     config_local: Vec<std::path::PathBuf>,
     excluded_local: ExclusionTally,
     match_buf: Vec<usize>,
-    /// The boundaries whose zones a production-excluded file is recorded for.
-    zone_probe: Option<&'a fallow_config::ResolvedBoundaryConfig>,
-    zone_shared: &'a Mutex<Vec<SizedFile>>,
-    zone_local: Vec<SizedFile>,
+    /// Probe for production-excluded files matched by boundary zones or policy globs.
+    prod_probe: Option<&'a ProductionExcludeProbe<'a>>,
+    prod_shared: &'a Mutex<Vec<SizedFile>>,
+    prod_local: Vec<SizedFile>,
 }
 
 impl FileVisitor<'_> {
@@ -834,6 +835,9 @@ impl ignore::ParallelVisitor for FileVisitor<'_> {
             .path()
             .strip_prefix(self.root)
             .unwrap_or_else(|_| entry.path());
+        if self.ignore_workspaces.is_ignored_relative(relative) {
+            return ignore::WalkState::Continue;
+        }
         if self.ignore_patterns.is_match(relative) {
             self.record_ignore_exclusion(relative, has_source_extension(entry.path()));
             return ignore::WalkState::Continue;
@@ -842,7 +846,7 @@ impl ignore::ParallelVisitor for FileVisitor<'_> {
             .production_excludes
             .as_ref()
             .is_some_and(|excludes| excludes.is_match(relative));
-        if production_excluded && self.zone_probe.is_none() {
+        if production_excluded && self.prod_probe.is_none() {
             return ignore::WalkState::Continue;
         }
         if self.ignore_patterns.has_exceptions()
@@ -861,17 +865,22 @@ impl ignore::ParallelVisitor for FileVisitor<'_> {
                 );
                 return ignore::WalkState::Continue;
             };
+            if self
+                .ignore_workspaces
+                .is_ignored_abs(self.root, self.canonical_root, &info.0)
+            {
+                return ignore::WalkState::Continue;
+            }
             Some(info)
         } else {
             None
         };
         if production_excluded {
-            self.zone_local.extend(excluded_zone_file(
-                self.zone_probe,
-                &entry,
-                relative,
-                symlink_info.map(|(_, size)| size),
-            ));
+            if let Some(probe) = self.prod_probe {
+                let size = symlink_info.map(|(_, size)| size);
+                self.prod_local
+                    .extend(probe.collect(&entry, relative, self.bin_scripts, size));
+            }
             return ignore::WalkState::Continue;
         }
         if has_source_extension(entry.path()) || self.bin_scripts.admits(relative) {
@@ -909,9 +918,9 @@ impl Drop for FileVisitor<'_> {
                 .expect("config lock")
                 .append(&mut self.config_local);
         }
-        if !self.zone_local.is_empty() {
-            let mut shared = self.zone_shared.lock().expect("zone lock");
-            shared.append(&mut self.zone_local);
+        if !self.prod_local.is_empty() {
+            let mut shared = self.prod_shared.lock().expect("prod lock");
+            shared.append(&mut self.prod_local);
         }
         if !self.excluded_local.is_empty() {
             let mut shared = self.excluded_shared.lock().expect("exclusion lock");
@@ -927,6 +936,7 @@ struct FileVisitorBuilder<'a> {
     root: &'a Path,
     canonical_root: Option<&'a Path>,
     ignore_patterns: &'a IgnorePatternSet,
+    ignore_workspaces: &'a BoundIgnoreWorkspacesSnapshot,
     user_ignore_pattern_count: usize,
     hidden_dir_scopes: &'a [HiddenDirScope],
     bin_scripts: &'a BinScripts,
@@ -934,8 +944,8 @@ struct FileVisitorBuilder<'a> {
     shared: &'a WalkCollector,
     config_shared: Option<&'a Mutex<Vec<std::path::PathBuf>>>,
     excluded_shared: &'a Mutex<ExclusionTally>,
-    zone_probe: Option<&'a fallow_config::ResolvedBoundaryConfig>,
-    zone_shared: &'a Mutex<Vec<SizedFile>>,
+    prod_probe: Option<&'a ProductionExcludeProbe<'a>>,
+    prod_shared: &'a Mutex<Vec<SizedFile>>,
 }
 
 impl<'s> ignore::ParallelVisitorBuilder<'s> for FileVisitorBuilder<'s> {
@@ -944,6 +954,7 @@ impl<'s> ignore::ParallelVisitorBuilder<'s> for FileVisitorBuilder<'s> {
             root: self.root,
             canonical_root: self.canonical_root,
             ignore_patterns: self.ignore_patterns,
+            ignore_workspaces: self.ignore_workspaces,
             user_ignore_pattern_count: self.user_ignore_pattern_count,
             hidden_dir_scopes: self.hidden_dir_scopes,
             bin_scripts: self.bin_scripts,
@@ -956,9 +967,9 @@ impl<'s> ignore::ParallelVisitorBuilder<'s> for FileVisitorBuilder<'s> {
             config_local: Vec::new(),
             excluded_local: ExclusionTally::default(),
             match_buf: Vec::new(),
-            zone_probe: self.zone_probe,
-            zone_shared: self.zone_shared,
-            zone_local: Vec::new(),
+            prod_probe: self.prod_probe,
+            prod_shared: self.prod_shared,
+            prod_local: Vec::new(),
         })
     }
 }
@@ -1066,6 +1077,7 @@ fn build_source_walk_builder(
     additional_hidden_dir_scopes: &[HiddenDirScope],
     bin_scripts: &BinScripts,
     skipped_dotdirs: &SkippedDotdirSink,
+    ignore_workspaces: &BoundIgnoreWorkspacesSnapshot,
 ) -> WalkBuilder {
     // One filter, not two: `filter_entry` replaces rather than chains, and the
     // dropped-dotdir record has to happen on the same false path that decides
@@ -1076,16 +1088,19 @@ fn build_source_walk_builder(
     let sink = Arc::clone(skipped_dotdirs);
     let root = config.root.clone();
     let ignore_patterns = config.ignore_patterns.clone();
+    let ignore_workspaces = ignore_workspaces.clone();
     let file_types = walk_file_types(!config.production());
     let mut walk_builder = fallow_config::parallel_walk_builder(&config.root, move |entry| {
-        if walk_skips_file(file_types, entry)
-            && !bin_scripts.admits(
-                entry
-                    .path()
-                    .strip_prefix(&root)
-                    .unwrap_or_else(|_| entry.path()),
-            )
+        let relative = entry
+            .path()
+            .strip_prefix(&root)
+            .unwrap_or_else(|_| entry.path());
+        if entry.file_type().is_some_and(|ft| ft.is_dir())
+            && ignore_workspaces.is_prunable_relative(relative)
         {
+            return false;
+        }
+        if walk_skips_file(file_types, entry) && !bin_scripts.admits(relative) {
             return false;
         }
         if is_allowed_hidden_with_scopes(entry, &scopes) {
@@ -1096,16 +1111,13 @@ fn build_source_walk_builder(
         // files an exception matches.
         if ignore_patterns.has_exceptions()
             && entry.file_type().is_some_and(|ft| ft.is_dir())
-            && ignore_patterns.admits_hidden_dir(
-                entry
-                    .path()
-                    .strip_prefix(&root)
-                    .unwrap_or_else(|_| entry.path()),
-            )
+            && !ignore_workspaces.is_ignored_relative(relative)
+            && ignore_patterns.admits_hidden_dir(relative)
         {
             return true;
         }
         if entry.file_type().is_some_and(|ft| ft.is_dir())
+            && !ignore_workspaces.is_ignored_relative(relative)
             && let Ok(mut collected) = sink.lock()
         {
             collected.push(entry.path().to_path_buf());
@@ -1195,6 +1207,7 @@ pub fn discover_files_config_candidates_and_diagnostics(
     bin_scripts: &BinScripts,
 ) -> DiscoveredSources {
     let _span = tracing::info_span!("discover_files").entered();
+    let ignore_workspaces = fallow_config::refresh_ignore_workspaces_snapshot(config);
 
     let capture_config = !config.production();
     let skipped_dotdirs: SkippedDotdirSink = Arc::new(Mutex::new(Vec::new()));
@@ -1203,6 +1216,7 @@ pub fn discover_files_config_candidates_and_diagnostics(
         additional_hidden_dir_scopes,
         bin_scripts,
         &skipped_dotdirs,
+        &ignore_workspaces,
     );
     let production_excludes = super::production_excludes::build_production_excludes(config);
     let canonical_root = config.root.canonicalize().ok();
@@ -1210,12 +1224,13 @@ pub fn discover_files_config_candidates_and_diagnostics(
     let collected = Mutex::new((Vec::new(), DiscoveredSymlinks::empty_known()));
     let config_collected: Mutex<Vec<std::path::PathBuf>> = Mutex::new(Vec::new());
     let excluded_collected: Mutex<ExclusionTally> = Mutex::new(ExclusionTally::default());
-    let zone_collected: Mutex<Vec<SizedFile>> = Mutex::new(Vec::new());
-    let zone_probe = excluded_zone_probe(config);
+    let prod_collected: Mutex<Vec<SizedFile>> = Mutex::new(Vec::new());
+    let prod_probe = ProductionExcludeProbe::new(config);
     let mut visitor_builder = FileVisitorBuilder {
         root: &config.root,
         canonical_root: canonical_root.as_deref(),
         ignore_patterns: &config.ignore_patterns,
+        ignore_workspaces: &ignore_workspaces,
         user_ignore_pattern_count: config.user_ignore_pattern_count,
         hidden_dir_scopes: additional_hidden_dir_scopes,
         bin_scripts,
@@ -1223,14 +1238,14 @@ pub fn discover_files_config_candidates_and_diagnostics(
         shared: &collected,
         config_shared: capture_config.then_some(&config_collected),
         excluded_shared: &excluded_collected,
-        zone_probe,
-        zone_shared: &zone_collected,
+        prod_probe: prod_probe.as_ref(),
+        prod_shared: &prod_collected,
     };
     walk_builder.build_parallel().visit(&mut visitor_builder);
     config.ignore_patterns.mark_walked();
-    if let Some(boundaries) = zone_probe {
-        let candidates = zone_collected.into_inner().expect("zone lock poisoned");
-        record_excluded_zones(config, boundaries, candidates);
+    if let Some(probe) = prod_probe {
+        let candidates = prod_collected.into_inner().expect("prod lock poisoned");
+        probe.record(config, candidates);
     }
 
     let (mut raw, mut symlinks) = collected
@@ -1730,10 +1745,7 @@ mod tests {
     mod discover_files_integration {
         use std::path::PathBuf;
 
-        use fallow_config::{
-            DuplicationConfig, FallowConfig, FlagsConfig, HealthConfig, OutputFormat,
-            ResolveConfig, RulesConfig,
-        };
+        use fallow_config::{FallowConfig, OutputFormat};
 
         use super::*;
 
@@ -2263,49 +2275,7 @@ mod tests {
         /// Create a config with custom ignore patterns.
         fn make_config_with_ignores(root: PathBuf, ignores: Vec<String>) -> ResolvedConfig {
             FallowConfig {
-                type_aware: fallow_config::TypeAwareConfig::default(),
-                schema: None,
-                minimum_version: None,
-                extends: vec![],
-                entry: vec![],
                 ignore_patterns: ignores,
-                ignore_findings: vec![],
-                framework: vec![],
-                workspaces: None,
-                ignore_dependencies: vec![],
-                ignore_command_entries: vec![],
-                ignore_unresolved_imports: vec![],
-                ignore_exports: vec![],
-                ignore_catalog_references: vec![],
-                ignore_dependency_overrides: vec![],
-                ignore_exports_used_in_file: fallow_config::IgnoreExportsUsedInFileConfig::default(
-                ),
-                used_class_members: vec![],
-                ignore_decorators: vec![],
-                unused_component_props: fallow_config::UnusedComponentPropsConfig::default(),
-                circular_dependencies: fallow_config::CircularDependenciesConfig::default(),
-                duplication: DuplicationConfig::default(),
-                similar_code: fallow_config::SimilarCodeConfig::default(),
-                mutation: fallow_config::MutationConfig::default(),
-                health: HealthConfig::default(),
-                rules: RulesConfig::default(),
-                boundaries: fallow_config::BoundaryConfig::default(),
-                production: false.into(),
-                plugins: vec![],
-                rule_packs: vec![],
-                overrides: vec![],
-                codeowners: None,
-                public_packages: vec![],
-                flags: FlagsConfig::default(),
-                security: fallow_config::SecurityConfig::default(),
-                fix: fallow_config::FixConfig::default(),
-                resolve: ResolveConfig::default(),
-                sealed: false,
-                include_entry_exports: false,
-                show_cascade: false,
-                auto_imports: false,
-                fail_on_parse_error: false,
-                cache: fallow_config::CacheConfig::default(),
                 ..Default::default()
             }
             .resolve(root, OutputFormat::Human, 1, true, true, None)

@@ -5,8 +5,8 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use fallow_config::{
-    PackageJson, ResolvedConfig, WorkspaceDiagnostic, WorkspaceInfo, discover_workspaces,
-    find_undeclared_workspaces_with_ignores,
+    IgnoreWorkspacesMatcher, PackageJson, ResolvedConfig, WorkspaceDiagnostic, WorkspaceInfo,
+    discover_workspaces, find_undeclared_workspaces_with_workspace_ignores,
 };
 pub use fallow_types::discover::{DiscoveredFile, EntryPoint, EntryPointSource, FileId};
 
@@ -104,9 +104,24 @@ pub fn discover_workspace_packages_with_patterns(
     fallow_config::discover_workspaces_with_patterns(root, workspace_patterns)
 }
 
+/// Like [`discover_workspace_packages_with_patterns`], also excluding
+/// workspaces matched by `ignore_workspaces`.
+#[must_use]
+pub fn discover_workspace_packages_with_ignores(
+    root: &Path,
+    workspace_patterns: &[String],
+    ignore_workspaces: &IgnoreWorkspacesMatcher,
+) -> Vec<WorkspaceInfo> {
+    fallow_config::discover_workspaces_for_patterns_and_ignores(
+        root,
+        workspace_patterns,
+        ignore_workspaces,
+    )
+}
+
 /// Discover workspace packages and diagnostics through the engine boundary,
-/// with the `workspaces.patterns` of the resolved config added to the manifest
-/// patterns.
+/// applying the resolved config's `ignorePatterns`, `workspaces.patterns`, and
+/// `ignoreWorkspaces`.
 ///
 /// This is for CLI/API surfaces that need to render workspace diagnostics but
 /// do not otherwise need a full [`AnalysisSession`](crate::session::AnalysisSession).
@@ -116,13 +131,13 @@ pub fn discover_workspace_packages_with_patterns(
 /// Returns an engine error when workspace manifest loading fails.
 pub fn discover_workspace_packages_for_config(
     root: &Path,
-    ignore_patterns: &fallow_config::IgnorePatternSet,
-    workspace_patterns: &[String],
+    config: &ResolvedConfig,
 ) -> EngineResult<(Vec<WorkspaceInfo>, Vec<WorkspaceDiagnostic>)> {
-    fallow_config::discover_workspaces_with_diagnostics_and_patterns(
+    fallow_config::discover_workspaces_with_config(
         root,
-        ignore_patterns,
-        workspace_patterns,
+        &config.ignore_patterns,
+        &config.workspace_patterns,
+        &config.ignore_workspaces,
     )
     .map_err(|err| EngineError::new(err.to_string()))
 }
@@ -265,8 +280,11 @@ impl AnalysisDiscovery {
 #[must_use]
 pub(crate) fn prepare_analysis_discovery(config: &ResolvedConfig) -> AnalysisDiscovery {
     let workspaces_start = Instant::now();
-    let workspaces =
-        fallow_config::discover_workspaces_with_patterns(&config.root, &config.workspace_patterns);
+    let workspaces = fallow_config::discover_workspaces_for_patterns_and_ignores(
+        &config.root,
+        &config.workspace_patterns,
+        &config.ignore_workspaces,
+    );
     let workspaces_ms = workspaces_start.elapsed().as_secs_f64() * 1000.0;
     if !workspaces.is_empty() {
         tracing::info!(count = workspaces.len(), "workspaces discovered");
@@ -275,6 +293,7 @@ pub(crate) fn prepare_analysis_discovery(config: &ResolvedConfig) -> AnalysisDis
         &config.root,
         &workspaces,
         &config.ignore_patterns,
+        &config.ignore_workspaces,
         config.quiet(),
     );
 
@@ -401,9 +420,15 @@ fn warn_undeclared_workspaces(
     root: &Path,
     workspaces: &[WorkspaceInfo],
     ignore_patterns: &fallow_config::IgnorePatternSet,
+    ignore_workspaces: &IgnoreWorkspacesMatcher,
     quiet: bool,
 ) {
-    let undeclared = find_undeclared_workspaces_with_ignores(root, workspaces, ignore_patterns);
+    let undeclared = find_undeclared_workspaces_with_workspace_ignores(
+        root,
+        workspaces,
+        ignore_patterns,
+        ignore_workspaces,
+    );
     if undeclared.is_empty() {
         return;
     }
@@ -1013,8 +1038,11 @@ fn collect_bin_scripts(
 #[must_use]
 pub fn declared_bin_script_paths(config: &ResolvedConfig) -> Vec<PathBuf> {
     let root_pkg = fallow_config::load_dir_package_json(&config.root);
-    let workspaces =
-        fallow_config::discover_workspaces_with_patterns(&config.root, &config.workspace_patterns);
+    let workspaces = fallow_config::discover_workspaces_for_patterns_and_ignores(
+        &config.root,
+        &config.workspace_patterns,
+        &config.ignore_workspaces,
+    );
     collect_bin_scripts(config, root_pkg.as_ref(), &workspaces)
         .declared_paths()
         .iter()
@@ -1290,6 +1318,7 @@ mod workspace_warning_tests {
             dir.path(),
             &workspaces,
             &fallow_config::IgnorePatternSet::empty(),
+            &fallow_config::IgnoreWorkspacesMatcher::empty(),
             false,
         );
 

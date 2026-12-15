@@ -91,7 +91,7 @@ impl Collector<'_> {
         else {
             return;
         };
-        if self.config.ignore_patterns.is_match(relative) {
+        if self.config.is_path_ignored(relative) {
             return;
         }
         let Some(index) = self.matcher.first_match(relative) else {

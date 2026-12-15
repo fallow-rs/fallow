@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::discover::{CategorizedEntryPoints, DiscoveredFile, FileId};
-use crate::graph::{ModuleGraph, ReachabilityRoots};
+use crate::graph::{DeclarationSeeding, ModuleGraph, ReachabilityRoots};
 use crate::resolve::{ResolvedModule, ResolvedProject};
 use fallow_config::{ResolvedConfig, WorkspaceInfo};
 use fallow_types::extract::ImportedName;
@@ -177,7 +177,7 @@ pub fn build_module_graph(
     entry_points: &CategorizedEntryPoints,
     files: &[DiscoveredFile],
     workspaces: &[WorkspaceInfo],
-    unseeded_declaration_files: &FxHashSet<FileId>,
+    declaration_seeding: &DeclarationSeeding,
 ) -> ModuleGraph {
     visibility_scope::apply(&mut project.modules, &config.keep_export_tags);
     let mut consumer_checked = consumer_checked_entries(config, entry_points, files, workspaces);
@@ -193,7 +193,7 @@ pub fn build_module_graph(
             consumer_checked: &consumer_checked,
         },
         files,
-        unseeded_declaration_files,
+        declaration_seeding,
     );
     graph.set_fixture_entries(&fixture_only_ids(&fixtures, entry_points, files));
     import_elision_configs::read_decorator_metadata_options(&mut graph, &config.root);

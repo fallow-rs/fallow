@@ -446,6 +446,7 @@ enum FunctionTypeAliasBinding {
     /// `type X = ReturnType<typeof useFooStore>`, mapped to `useFooStore`.
     Store(String),
     ClassSelf,
+    LocalClass,
     NonFunction,
 }
 
@@ -699,8 +700,6 @@ fallow_types::flag_set! {
         /// non-identifier, a spread, or a transient nested-scope local) was seen.
         /// Forces the `unprovided-inject` detector to abstain project-wide.
         HAS_DYNAMIC_PROVIDE,
-        /// Global-scope declaration flag, set in `visit_program`.
-        HAS_GLOBAL_DECLARATIONS,
         /// Whether the program has a JSX element or fragment. The automatic JSX
         /// runtime adds its import only to such a file.
         HAS_JSX,
@@ -1159,7 +1158,9 @@ pub(crate) struct ModuleInfoExtractor {
     module_require_aliases: FxHashSet<String>,
     /// Per `nested_declaration_stack` frame: the bindings of
     /// `createRequire(<this file>)` declared there.
-    scoped_require_aliases: Vec<FxHashSet<String>>,
+    /// Scoped `createRequire(<this file>)` bindings per block/function scope,
+    /// storing each alias with the enclosing `catch` depth at its declaration.
+    scoped_require_aliases: Vec<FxHashMap<String, usize>>,
     nested_declaration_stack: Vec<FxHashSet<String>>,
     /// Per `nested_declaration_stack` frame: the names declared there that
     /// provably hold no class instance, such as `const service = { m() {} }` or
@@ -1274,6 +1275,8 @@ pub(crate) struct ModuleInfoExtractor {
     /// Vue `provide`/`inject` and Svelte `setContext`/`getContext` call sites
     /// keyed by a stable identifier symbol. Consumed by the `unprovided-inject` detector.
     di_key_sites: Vec<DiKeySite>,
+    /// Global-scope declaration classification, set in `visit_program`.
+    declaration_scope: fallow_types::extract::DeclarationScope,
     /// `/// <reference path>` values, set in `visit_program`.
     triple_slash_reference_paths: Vec<String>,
     /// Module-scope `const NAME = "literal"` names: a DI key bound to a string

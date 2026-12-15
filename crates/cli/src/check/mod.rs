@@ -855,6 +855,7 @@ pub fn execute_check(opts: &CheckOptions<'_>) -> Result<CheckResult, ExitCode> {
         opts.workspace,
         opts.changed_workspaces,
         &config.workspace_patterns,
+        &config.ignore_workspaces,
         opts.output,
     )?;
     let ws_roots =
@@ -1673,6 +1674,7 @@ pub fn run_check(opts: &CheckOptions<'_>) -> ExitCode {
         opts.root,
         result.config.codeowners.as_deref(),
         &result.config.workspace_patterns,
+        &result.config.ignore_workspaces,
         opts.output,
     ) {
         Ok(r) => r,

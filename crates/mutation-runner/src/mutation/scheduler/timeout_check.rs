@@ -241,6 +241,7 @@ impl Worker<'_> {
             loop_budget_ms: None,
             bail: true,
             worker_mode: None,
+            confirm_reused_kills: false,
             isolate_passing_batches: false,
         });
         let watchdog = Duration::from_millis(job.watchdog_ms());

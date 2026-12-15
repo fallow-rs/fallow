@@ -970,10 +970,15 @@ fn prune_actions(
             }));
             continue;
         }
+        let description = if outcome.reason_code == Some("settings-mismatch") {
+            "Restore the saved settings to prune, or review the findings and save this baseline with the current settings"
+        } else {
+            "Save this baseline again with the current key form, after a review of its findings"
+        };
         actions.push(serde_json::json!({
             "type": "resave-baseline",
             "auto_fixable": false,
-            "description": "Save this baseline again with the current key form, after a review of its findings",
+            "description": description,
             "path": display_path(&outcome.path, root),
             "command": save_command(outcome, root, mode_flags),
         }));

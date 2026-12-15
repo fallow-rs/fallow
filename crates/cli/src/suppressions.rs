@@ -94,7 +94,7 @@ pub fn run_suppressions(opts: &SuppressionsOptions<'_>) -> ExitCode {
         Ok(session) => session,
         Err(err) => return emit_input_error(&format!("Analysis error: {err}"), opts.output),
     };
-    let scope = match suppression_scope(opts, &session.config().workspace_patterns) {
+    let scope = match suppression_scope(opts, session.config()) {
         Ok(scope) => scope,
         Err(code) => return code,
     };
@@ -177,7 +177,7 @@ fn refine_suppressed_staleness(
 
 fn suppression_scope(
     opts: &SuppressionsOptions<'_>,
-    workspace_patterns: &[String],
+    config: &fallow_config::ResolvedConfig,
 ) -> Result<SuppressionScope, ExitCode> {
     let changed = opts
         .changed_since
@@ -186,7 +186,8 @@ fn suppression_scope(
         opts.root,
         opts.workspace,
         opts.changed_workspaces,
-        workspace_patterns,
+        &config.workspace_patterns,
+        &config.ignore_workspaces,
         opts.output,
     )?;
     let files = (!opts.file.is_empty()).then(|| {
@@ -459,7 +460,18 @@ mod tests {
             ..suppressions_opts(&fixture, OutputFormat::Json)
         };
 
-        let scope = suppression_scope(&opts, &[]).unwrap();
+        let scope = suppression_scope(
+            &opts,
+            &fallow_config::FallowConfig::default().resolve(
+                root.to_path_buf(),
+                OutputFormat::Json,
+                1,
+                true,
+                true,
+                None,
+            ),
+        )
+        .unwrap();
         let paths = scope.files.unwrap();
         assert_eq!(paths.len(), 1);
         assert!(paths.contains(Path::new("/proj/src/a.ts")));

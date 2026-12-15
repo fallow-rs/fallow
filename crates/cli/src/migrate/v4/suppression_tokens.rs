@@ -3,6 +3,7 @@
 //! In v4, the report code (the `rule` value of a JSON finding) is the only
 //! name of a rule. v4 renames two report codes.
 
+use super::rule_codes::BOUNDARY_CODES;
 use fallow_types::rules::Rule;
 
 /// Only the migration reads the v3 spellings. Config keys and selection
@@ -80,14 +81,6 @@ const V3_TOKENS: &[(&str, &str)] = &[
     ("thin-wrappers", "thin-wrapper"),
     ("duplicate-prop-shapes", "duplicate-prop-shape"),
     ("weakened-tests", "weakened-test"),
-];
-
-/// The three boundary rules. v3 gives them one suppression kind. v4 gives
-/// each rule its own token.
-pub(super) const BOUNDARY_CODES: [&str; 3] = [
-    "boundary-violation",
-    "boundary-coverage",
-    "boundary-call-violation",
 ];
 
 /// The scoped form of a policy suppression token.

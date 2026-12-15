@@ -742,6 +742,9 @@ pub(crate) fn parse_astro_to_module_with_mode(
     let mut html_template_assets = extractor.take_html_template_assets();
 
     let mut info = extractor.into_module_info(file_id, content_hash, parsed_suppressions);
+    // An Astro component compiles to a module with template output, so its
+    // frontmatter never makes the host file a global ambient TS script.
+    info.declaration_scope = fallow_types::extract::DeclarationScope::Module;
     degradation.apply_to(&mut info);
     crate::visitor::mark_template_callers(&mut info);
     if gates.component_contracts {

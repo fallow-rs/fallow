@@ -46,6 +46,7 @@ mod types;
 pub(crate) use types::multiline_statement_spans;
 mod upgrades;
 mod url_suffix;
+mod wildcard_aliases;
 mod work;
 mod worker_script_urls;
 mod workspace_alias;
@@ -64,7 +65,7 @@ pub use react_native::{PlatformFamilyKey, has_react_native_plugin, platform_fami
 pub use types::{
     MISSING_ONLY_OUTPUT_DIRS, MissingExportTarget, OUTPUT_DIRS, ResolveResult, ResolvedImport,
     ResolvedModule, ResolvedProject, ResolvedReExport, ResolvedReplacedModuleTarget,
-    ResolvedSourceEdge, ScopedPathAlias,
+    ResolvedSourceEdge, ScopedPathAlias, WildcardAlias,
 };
 pub use work::ResolveWork;
 
@@ -94,6 +95,7 @@ use specifier::{build_resolve_options, create_resolver};
 use static_imports::{drop_runtime_stylesheet_urls, resolve_static_imports};
 use types::{DenoImportMapEntry, PackageManifestInfo, ResolveContext};
 use upgrades::{ResolvedVitestMockOperation, apply_specifier_upgrades};
+use wildcard_aliases::synthesize_wildcard_alias_edges;
 use worker_script_urls::synthesize_worker_script_url_edges;
 
 /// Inputs used to resolve imports for a complete extracted project.
@@ -110,6 +112,8 @@ pub struct ResolveAllImportsInput<'a> {
     pub path_aliases: &'a [(String, String)],
     /// Plugin path aliases that apply only to the files of one workspace.
     pub scoped_path_aliases: &'a [ScopedPathAlias],
+    /// Wildcard alias rules (such as Next.js `turbopack.resolveAlias`).
+    pub wildcard_aliases: &'a [WildcardAlias],
     /// Auto-import rules that synthesize implicit graph edges.
     pub auto_imports: &'a [AutoImportRule],
     /// JSX import sources from bundler and test configs. Each adds a runtime
@@ -409,6 +413,7 @@ fn synthesize_project_edges(
 ) {
     synthesize_platform_family_edges(resolved, input.files, input.active_plugins);
     synthesize_package_import_condition_edges(resolved, ctx);
+    synthesize_wildcard_alias_edges(resolved, input.wildcard_aliases, ctx);
     synthesize_worker_script_url_edges(resolved, ctx);
     synthesize_auto_import_edges(
         resolved,
@@ -917,6 +922,14 @@ fn resolved_module_without_export_hints(input: ResolvedModuleBuildInput<'_>) -> 
 
 /// Resolve the specifier of each module augmentation that the proof facts of
 /// `module` record, with the resolver that resolves its imports.
+///
+/// Each augmentation gives one type-only named import for each name that its
+/// body declares, with the qualified name (`Plugins.Options`) for a
+/// namespace member. TypeScript merges such a declaration into the export or
+/// namespace member of the same name in the augmented module, so the
+/// augmentation uses it (issue #6547). The span of each import starts at the
+/// `declare module` keyword, so a finding on the import points at the
+/// augmentation.
 fn resolve_augmentations(
     ctx: &ResolveContext<'_>,
     file_path: &Path,
@@ -925,27 +938,37 @@ fn resolve_augmentations(
     let Some(facts) = module.proof_facts.as_deref() else {
         return Vec::new();
     };
-    facts
-        .type_sites
-        .iter()
-        .filter(|site| site.form == fallow_types::extract::ProofTypeForm::ModuleAugmentation)
-        .filter_map(|site| match &site.target {
-            fallow_types::extract::ProofTypeTarget::Augmentation { specifier, .. } => {
-                Some(specifier)
-            }
-            fallow_types::extract::ProofTypeTarget::Name { .. }
-            | fallow_types::extract::ProofTypeTarget::Import { .. } => None,
-        })
-        .map(|specifier| types::ResolvedImport {
-            target: specifier::resolve_import_specifier(ctx, file_path, specifier, false),
-            info: fallow_types::extract::ImportInfo::new(
-                specifier.to_string(),
-                fallow_types::extract::ImportedName::SideEffect,
-                String::new(),
-            )
-            .with_type_only(true),
-        })
-        .collect()
+    let mut resolved = Vec::new();
+    for site in &facts.type_sites {
+        if site.form != fallow_types::extract::ProofTypeForm::ModuleAugmentation {
+            continue;
+        }
+        let fallow_types::extract::ProofTypeTarget::Augmentation {
+            specifier,
+            declared,
+        } = &site.target
+        else {
+            continue;
+        };
+        let target = specifier::resolve_import_specifier(ctx, file_path, specifier, false);
+        let mut names: Vec<&str> = declared.iter().map(|name| &**name).collect();
+        names.sort_unstable();
+        names.dedup();
+        let span = oxc_span::Span::new(site.span_start, site.span_start + 1);
+        for name in names {
+            resolved.push(types::ResolvedImport {
+                target: target.clone(),
+                info: fallow_types::extract::ImportInfo::new(
+                    specifier.to_string(),
+                    fallow_types::extract::ImportedName::Named(name.to_string()),
+                    String::new(),
+                )
+                .with_type_only(true)
+                .with_spans(span, span, span),
+            });
+        }
+    }
+    resolved
 }
 
 fn is_auto_import_builtin(name: &str) -> bool {

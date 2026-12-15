@@ -123,10 +123,20 @@ const POSIX_ONLY = {
   skip: process.platform === "win32" && "a Windows backend reads a named pipe, not stdin",
 };
 
+/**
+ * Spawn a short-lived child, write its PID synchronously, and block the main
+ * thread so the event loop never runs to reap the exited child.
+ */
+const ZOMBIE_PARENT_SCRIPT = `
+import { spawn } from "node:child_process";
+import { writeSync } from "node:fs";
+const child = spawn(process.execPath, ["-e", ""], { stdio: "ignore" });
+writeSync(1, \`\${child.pid}\\n\`);
+Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 30_000);
+`;
+
 test("a zombie process does not count as alive", POSIX_ONLY, async () => {
-  // `sleep 2` replaces the shell and never waits, so the finished `sleep 0`
-  // child stays a zombie until `sleep 2` exits.
-  const parent = spawn("sh", ["-c", "sleep 0 & echo $!; exec sleep 2"], {
+  const parent = spawn(process.execPath, ["--input-type=module", "-e", ZOMBIE_PARENT_SCRIPT], {
     stdio: ["ignore", "pipe", "ignore"],
   });
   try {
@@ -134,19 +144,23 @@ test("a zombie process does not count as alive", POSIX_ONLY, async () => {
     parent.stdout.on("data", (chunk) => (output += chunk));
     await waitFor(
       () => /^\d+\n/u.test(output),
-      2_000,
+      5_000,
       () => `no child pid: ${output}`,
     );
     const zombie = Number(output.trim());
     await waitFor(
       () => isZombie(zombie),
-      1_500,
+      5_000,
       () => `process ${zombie} did not become a zombie`,
     );
     process.kill(zombie, 0);
     assert.equal(isAlive(zombie), false);
   } finally {
+    parent.stdout.destroy();
     parent.kill("SIGKILL");
+    if (parent.pid !== undefined && parent.exitCode === null && parent.signalCode === null) {
+      await new Promise((resolve) => parent.once("exit", resolve));
+    }
   }
 });
 
