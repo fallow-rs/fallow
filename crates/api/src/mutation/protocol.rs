@@ -67,6 +67,12 @@ pub struct RunRequest {
     /// tests. `None` sends no field: each test file gets its own worker.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub worker_mode: Option<RunWorkerMode>,
+    /// Confirm a detection in a reused worker process in an isolated worker
+    /// when the process already ran an earlier request, even for the same
+    /// module set. Set when the check proved a strict superset of this run's
+    /// test files, because repeating the subset alone was not checked.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub confirm_reused_kills: bool,
     /// When a process of more than one test file passes with the mutant
     /// active, the companion runs each of these files again in a process of
     /// its own, and these runs decide. An earlier file can leave global
@@ -896,6 +902,7 @@ mod tests {
             loop_budget_ms: Some(650),
             bail: true,
             worker_mode: None,
+            confirm_reused_kills: false,
             isolate_passing_batches: false,
         })
         .to_line(1, 3);
@@ -910,6 +917,7 @@ mod tests {
             loop_budget_ms: None,
             bail: true,
             worker_mode: None,
+            confirm_reused_kills: false,
             isolate_passing_batches: false,
         })
         .to_line(1, 4);

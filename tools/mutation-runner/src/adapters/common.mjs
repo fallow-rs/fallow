@@ -203,6 +203,10 @@ export const validateRun = (request) => {
     request.worker_mode === undefined || WORKER_MODES.has(request.worker_mode),
     "worker_mode must be isolated, shared or reused when present",
   );
+  expectRequest(
+    request.confirm_reused_kills === undefined || typeof request.confirm_reused_kills === "boolean",
+    "confirm_reused_kills must be a boolean when present",
+  );
 };
 
 /** The most calls of each side that one replay request can ask for. */

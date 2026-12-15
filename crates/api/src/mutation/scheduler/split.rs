@@ -51,6 +51,19 @@ pub(super) struct Part {
     first: String,
 }
 
+impl Part {
+    /// The sorted test files of the whole job before the split.
+    pub(super) fn whole_files(&self) -> &[String] {
+        &self.group.job.test_files
+    }
+
+    /// True on the first part of this split job that claims its worker mode,
+    /// so all parts of one job count as one job in its file set.
+    pub(super) fn claim_once(&self) -> bool {
+        !self.group.claimed.swap(true, Ordering::Relaxed)
+    }
+}
+
 /// The shared state of the parts of one job.
 #[derive(Debug)]
 pub(super) struct Split {
@@ -62,6 +75,8 @@ pub(super) struct Split {
     probe: Option<String>,
     /// The test sets of the parts that wait for the end of the probe.
     held: Mutex<Vec<Vec<String>>>,
+    /// True after a part of this job has claimed its worker mode.
+    claimed: AtomicBool,
 }
 
 #[derive(Debug, Default)]
@@ -374,13 +389,7 @@ impl Phase<'_> {
         let mut jobs = self.jobs.lock().ok()?;
         loop {
             if let Some(job) = self.pick(slot, worker, &mut jobs) {
-                let files = job.part.is_none().then(|| job.test_files.clone());
                 let job = self.lead(&mut jobs, job);
-                if let Some(files) = files
-                    && job.part.is_some()
-                {
-                    self.memo.checks.split(&files);
-                }
                 drop(jobs);
                 return Some(job);
             }
@@ -441,6 +450,7 @@ impl Phase<'_> {
             state: Mutex::new(SplitState::default()),
             probe,
             held: Mutex::new(held),
+            claimed: AtomicBool::new(false),
             job,
         });
         let mut parts = sets.into_iter().zip(firsts).map(|(tests, first)| {
@@ -569,6 +579,7 @@ mod tests {
             state: Mutex::new(SplitState::default()),
             probe: None,
             held: Mutex::default(),
+            claimed: AtomicBool::new(false),
         };
         (split, started)
     }
@@ -779,6 +790,7 @@ mod tests {
             state: Mutex::new(SplitState::default()),
             probe: None,
             held: Mutex::default(),
+            claimed: AtomicBool::new(false),
         });
         let facts = DryRunFacts {
             passing: BTreeMap::new(),
