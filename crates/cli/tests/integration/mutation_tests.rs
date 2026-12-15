@@ -55,7 +55,7 @@ fn plan_json_lists_unreached_mutants_and_runs_no_code() {
     );
     assert_eq!(
         value.as_object_mut().unwrap().shift_remove("id_epoch"),
-        Some(serde_json::json!(1))
+        Some(serde_json::json!(2))
     );
     value["elapsed_ms"] = serde_json::json!(0);
     value["version"] = serde_json::Value::String("[version]".to_owned());
@@ -436,27 +436,31 @@ fn inspect_reads_the_report_of_the_last_run_when_no_report_is_named() {
 fn id_epoch_limits_joins_but_keeps_historical_results_readable() {
     let project = untested_project();
     let root = project.path();
-    let (_, mut report) = json_mutation(root, &["--all"]);
-    assert_eq!(report["id_epoch"], 1);
-    let id = report["mutants"][0]["mutant_id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
+    // The epoch 1 relational mutant of isPositive in src/math.ts.
+    let id = "a95119edeb1e9ac4".to_owned();
+    let mut report = serde_json::json!({
+        "kind": "mutation", "schema_version": 1, "id_epoch": 1,
+        "completion": {"status": "complete", "reasons": []},
+        "mutants": [{
+            "mutant_id": id, "file": "src/math.ts", "line": 6, "column": 12,
+            "span": [131, 132], "operator": "relational-operator", "function": "isPositive",
+            "status": "no_coverage", "change": {"from": ">", "to": "!="}
+        }]
+    });
     let dir = tempfile::tempdir().unwrap();
     let saved = dir.path().join("report.json");
     let path = saved.to_str().unwrap();
-    report["id_epoch"] = serde_json::json!(99);
     fs::write(&saved, report.to_string()).unwrap();
 
     let (output, packet) = json_mutation(root, &["inspect", &id, "--report", path]);
     assert_eq!(output.code, 0, "{packet}");
-    assert_eq!(packet["id_epoch"], 99);
+    assert_eq!(packet["id_epoch"], 1);
     assert_eq!(packet["status"], "stale");
     assert_eq!(packet["stale_reason"], "id-epoch-mismatch");
     assert!(packet["code"].is_null());
     let (output, batch) = json_mutation(root, &["tasks", "--report", path]);
     assert_eq!(output.code, 0, "{batch}");
-    assert_eq!(batch["id_epoch"], 99);
+    assert_eq!(batch["id_epoch"], 1);
     assert_eq!(batch["tasks"][0]["stale_reason"], "id-epoch-mismatch");
     let human = mutation(root, &["tasks", "--report", path]);
     assert_eq!(human.code, 0, "{}", human.stderr);
@@ -467,7 +471,7 @@ fn id_epoch_limits_joins_but_keeps_historical_results_readable() {
     fs::write(
         &verdicts,
         serde_json::json!({
-            "schema_version": "1", "id_epoch": 99,
+            "schema_version": "1", "id_epoch": 1,
             "verdicts": [{"review_key": id, "verdict": "equivalent"}]
         })
         .to_string(),
@@ -487,7 +491,7 @@ fn id_epoch_limits_joins_but_keeps_historical_results_readable() {
             "{args:?} {error}"
         );
         let message = error["message"].as_str().unwrap();
-        for part in ["99", "epoch 1", "fallow mutation --format json"] {
+        for part in ["epoch 1", "epoch 2", "fallow mutation --format json"] {
             assert!(message.contains(part), "{args:?} {message}");
         }
     }
@@ -497,7 +501,7 @@ fn id_epoch_limits_joins_but_keeps_historical_results_readable() {
     let (output, packet) = json_mutation(root, &["inspect", &id, "--report", path]);
     assert_eq!(output.code, 0, "{packet}");
     assert_eq!(packet["id_epoch"], 1);
-    assert_eq!(packet["status"], "fresh");
+    assert_eq!(packet["stale_reason"], "id-epoch-mismatch");
 }
 
 #[test]
@@ -525,7 +529,7 @@ fn equivalent_verdicts_leave_the_score_and_report_unmatched_keys() {
     let verdict_path = project.path().join("verdicts.json");
     fs::write(
         &verdict_path,
-        serde_json::to_string(&serde_json::json!({ "schema_version": "1", "verdicts": verdicts }))
+        serde_json::to_string(&serde_json::json!({ "schema_version": "1", "id_epoch": before["id_epoch"], "verdicts": verdicts }))
             .unwrap(),
     )
     .expect("verdicts");
@@ -1565,6 +1569,7 @@ mod end_to_end {
             &verdict_path,
             serde_json::to_string(&serde_json::json!({
                 "schema_version": "1",
+                "id_epoch": checked["id_epoch"],
                 "verdicts": [{ "review_key": mutant["mutant_id"], "verdict": "equivalent" }],
             }))
             .expect("verdict json"),

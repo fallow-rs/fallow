@@ -195,7 +195,7 @@ fn a_resume_with_another_fingerprint_names_each_input_that_differs() {
     assert_eq!(
         mismatch.differences,
         vec![
-            "mutant ID epoch (journal: 1, this run: 99)".to_owned(),
+            "mutant ID epoch (journal: 2, this run: 99)".to_owned(),
             "runtime (journal: node 24.1.0, this run: node 22.18.0)".to_owned(),
             "planned source and instrumentation (journal: 0123456789ab, this run: fedcba987654)"
                 .to_owned(),
@@ -466,4 +466,28 @@ fn a_run_appends_to_its_own_journal_when_another_run_replaces_the_path() {
         "a run must not append to the journal of another run"
     );
     assert!(opened.journal.write_error().is_none());
+}
+
+#[test]
+fn an_epoch_one_journal_cannot_resume_or_lose_its_results() {
+    let dir = tempfile::tempdir().unwrap();
+    let old = JournalHeader {
+        journal_format: 3,
+        id_epoch: 1,
+        ..header()
+    };
+    let journal = open(dir.path(), &old, false).unwrap().journal;
+    journal.append("97e6b4584975b297", "k1", &killed("add"));
+    drop(journal);
+    let original = lines(dir.path());
+    let Err(mismatch) = open(dir.path(), &header(), true) else {
+        panic!("resumed an epoch 1 journal")
+    };
+    assert!(
+        mismatch
+            .differences
+            .iter()
+            .any(|message| message == "mutant ID epoch (journal: 1, this run: 2)")
+    );
+    assert_eq!(lines(dir.path()), original);
 }

@@ -178,6 +178,7 @@ fn write_fixture(root: &std::path::Path) {
     let switch_start = u32::try_from(SOURCE.find("n > 0").unwrap()).unwrap();
     let report = serde_json::json!({
         "kind": "mutation",
+        "id_epoch": fallow_output::MUTATION_ID_EPOCH,
         "mutants": [],
         "authored": {
             "counts": { "total": 2, "detected": 0, "survived": 2, "does_not_apply": 0, "other": 0 },

@@ -24,10 +24,6 @@ use xxhash_rust::xxh3::Xxh3;
     reason = "The erasure policy stays internal to mutation analysis"
 )]
 pub(crate) enum Erase {
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "Mutant IDs still use source text")
-    )]
     Trivia,
     TriviaAndTypes,
 }
@@ -82,17 +78,9 @@ impl<'s> RuntimeFingerprint<'s> {
     }
 }
 
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "Mutant IDs still use source text")
-)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AnchorFingerprint(pub u64);
 
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "Mutant IDs still use source text")
-)]
 #[derive(Default)]
 pub struct TokenIndex<'s> {
     tokens: Vec<(u32, Token<'s>)>,
@@ -130,10 +118,6 @@ impl<'s> Sink<'s> for TokenIndex<'s> {
     }
 }
 
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "Mutant IDs still use source text")
-)]
 impl<'s> TokenIndex<'s> {
     pub fn new(program: &Program<'s>, erase: Erase) -> Self {
         let mut index = Self::default();

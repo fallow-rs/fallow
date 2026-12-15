@@ -39,6 +39,7 @@ fn entry(mutant: &fallow_mutation::Mutant, status: &str, extra: &Value) -> Value
 fn report(mutants: &[Value], completion: &Value) -> SavedReport {
     serde_json::from_value(json!({
         "kind": "mutation",
+        "id_epoch": fallow_output::MUTATION_ID_EPOCH,
         "schema_version": "2",
         "completion": completion,
         "mutants": mutants,
@@ -227,6 +228,7 @@ fn a_plan_or_a_changed_file_is_refused() {
 fn report_for(file_bytes: &str, mutants: &[Value]) -> SavedReport {
     serde_json::from_value(json!({
         "kind": "mutation",
+        "id_epoch": fallow_output::MUTATION_ID_EPOCH,
         "completion": complete(),
         "mutants": mutants,
         "files": [{ "path": "src/math.ts", "source_sha256": sha256_hex(file_bytes.as_bytes()) }],

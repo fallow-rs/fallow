@@ -897,12 +897,12 @@ fn plan_file(context: &Context<'_>, candidate: &Candidate<'_>) -> FileOutcome {
         .get(candidate.rel.as_str())
         .map_or(&[][..], Vec::as_slice);
     let mut authored = super::authored::FileEdits::bind(requests, candidate.layout, source, &bytes);
-    let instrumented = match authored.instrument(
+    let mut instrumented = match authored.instrument(
         &|options| candidate.layout.instrument(source, &candidate.rel, options),
         &mut options,
     ) {
         Ok(instrumented) => instrumented,
-        Err(error) => return skipped(skip_reason(&error)),
+        Err(error) => return instrumentation_failure(&candidate.rel, error),
     };
     let reverts_skipped = instrumented
         .reverts_skipped
@@ -918,12 +918,17 @@ fn plan_file(context: &Context<'_>, candidate: &Candidate<'_>) -> FileOutcome {
         && !context.runner_unreached.contains(&candidate.file_id))
         || context.child_covered.contains(&candidate.file_id);
     let facts = FileFacts::new(context, candidate, module, source, covered);
-    let mut mutants = assign(candidate, &facts, covered, instrumented.mutants.clone());
+    let mut mutants = assign(
+        candidate,
+        &facts,
+        covered,
+        std::mem::take(&mut instrumented.mutants),
+    );
     prune_base_sinks(context, candidate, &instrumented, &mut mutants);
     let (instrumented, options) =
         match without_pruned(candidate, source, options, &mutants, instrumented) {
             Ok(result) => result,
-            Err(error) => return skipped(skip_reason(&error)),
+            Err(error) => return instrumentation_failure(&candidate.rel, error),
         };
     let probe = context.request.probes.then(|| ProbeInput {
         source: source.to_owned(),
@@ -996,13 +1001,24 @@ fn prune_base_sinks(
     }
 }
 
-const fn skip_reason(error: &MutationError) -> SkipReason {
-    match error {
-        // Only the probe pass gives `ProbePlacement`, and that pass keeps the
-        // plain copy.
+fn instrumentation_failure(path: &str, error: MutationError) -> FileOutcome {
+    let reason = match error {
+        MutationError::IdCollision { id, .. } => {
+            return FileOutcome {
+                fault: Some(MutationPlanError::IdCollision(id)),
+                ..FileOutcome::default()
+            };
+        }
         MutationError::Parse { .. } | MutationError::ProbePlacement => SkipReason::Parse,
         MutationError::ReservedName { .. } => SkipReason::ReservedName,
         MutationError::TooLarge => SkipReason::TooLarge,
+    };
+    FileOutcome {
+        skipped: Some(SkippedFile {
+            path: path.to_owned(),
+            reason,
+        }),
+        ..FileOutcome::default()
     }
 }
 

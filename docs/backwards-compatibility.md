@@ -2,6 +2,21 @@
 
 Starting with v1.0, fallow follows [semantic versioning](https://semver.org/).
 
+## Mutant ID epochs
+
+Mutation documents version their ID rules separately from `schema_version`.
+
+| `id_epoch` | Operator mutant identity | Compatibility |
+|---|---|---|
+| 1 or absent | Anchor text, relative byte span and rendered replacement | Historical results remain readable. Inspect and tasks report stale code. |
+| 2 | Named owner path, anchor tokens and syntax, relative token range, edit recipe and occurrence before filtering | Current reports, plans, verdicts and joins use this epoch. |
+
+Both epochs include the path and operator. Authored IDs keep their byte-based
+inputs. Export, replay, comparison, recheck and verdicts refuse a different
+epoch with exit code 2. Regenerate reports and review the new keys before
+reusing verdicts. Changing the epoch number alone can associate a verdict
+with the wrong edit. See [Mutant ID epochs](mutation-testing.md#mutant-id-epochs).
+
 ## V4 dead-code options in Node and Rust
 
 Replace the boolean properties of `DeadCodeOptions` with one list of selector

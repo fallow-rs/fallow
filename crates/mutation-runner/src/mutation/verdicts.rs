@@ -478,7 +478,7 @@ mod tests {
             .iter()
             .map(|key| serde_json::json!({ "review_key": key, "verdict": "equivalent" }))
             .collect();
-        serde_json::to_vec(&serde_json::json!({ "schema_version": "1", "verdicts": verdicts }))
+        serde_json::to_vec(&serde_json::json!({ "schema_version": "1", "id_epoch": fallow_output::MUTATION_ID_EPOCH, "verdicts": verdicts }))
             .unwrap()
     }
 
@@ -772,11 +772,11 @@ mod tests {
         let cases: [(&[u8], &str); 4] = [
             (b"{", "invalid mutation verdict document"),
             (
-                br#"{"schema_version":"1","verdicts":[{"review_key":"m1","verdict":"survived"}]}"#,
+                br#"{"schema_version":"1","id_epoch":2,"verdicts":[{"review_key":"m1","verdict":"survived"}]}"#,
                 "invalid mutation verdict document",
             ),
             (
-                br#"{"schema_version":"1","verdicts":[{"review_key":" ","verdict":"equivalent"}]}"#,
+                br#"{"schema_version":"1","id_epoch":2,"verdicts":[{"review_key":" ","verdict":"equivalent"}]}"#,
                 "empty review_key",
             ),
             (&document(&["m1", "m1"]), "more than one time"),

@@ -41,6 +41,7 @@ fn entry(
 fn report(mutants: &[serde_json::Value], completion: &str) -> SavedReport {
     let value = serde_json::json!({
         "kind": "mutation",
+        "id_epoch": fallow_output::MUTATION_ID_EPOCH,
         "schema_version": "2",
         "completion": { "status": completion, "reasons": [] },
         "mutants": mutants,
@@ -151,6 +152,7 @@ fn a_plan_document_and_an_escaping_path_are_refused() {
 
     let escaping: SavedReport = serde_json::from_value(serde_json::json!({
         "kind": "mutation",
+        "id_epoch": fallow_output::MUTATION_ID_EPOCH,
         "mutants": [{"mutant_id": "m1", "file": "../x.ts", "line": 1, "column": 1,
                      "span": [0, 1], "operator": "x", "status": "survived"}],
     }))
@@ -235,6 +237,7 @@ fn the_markdown_batch_fences_the_code_longer_than_its_backticks() {
     let plus = find(source, ">", ">=");
     let value = serde_json::json!({
         "kind": "mutation",
+        "id_epoch": fallow_output::MUTATION_ID_EPOCH,
         "mutants": [{"mutant_id": plus.id.as_str(), "file": "src/math.ts", "line": 1,
                      "column": 1, "span": [plus.span.0, plus.span.1], "operator": "x",
                      "status": "survived"}],
@@ -330,6 +333,7 @@ fn scoped_report(scope: Option<serde_json::Value>) -> SavedReport {
     let plus = find(SOURCE, "+", "-");
     let mut value = serde_json::json!({
         "kind": "mutation",
+        "id_epoch": fallow_output::MUTATION_ID_EPOCH,
         "schema_version": "2",
         "completion": { "status": "complete", "reasons": [] },
         "mutants": [
@@ -398,6 +402,7 @@ fn status_entry(file: &str, id: &str, status: &str) -> serde_json::Value {
 fn the_scope_lists_only_files_with_a_run_result() {
     let report: SavedReport = serde_json::from_value(serde_json::json!({
         "kind": "mutation",
+        "id_epoch": fallow_output::MUTATION_ID_EPOCH,
         "schema_version": "2",
         "completion": { "status": "partial", "reasons": ["mutant-limit"] },
         "scope": { "kind": "all" },
@@ -535,6 +540,7 @@ fn authored_report(status: &str) -> SavedReport {
     let start = u32::try_from(SOURCE.find("n > 0").unwrap()).unwrap();
     let value = serde_json::json!({
         "kind": "mutation",
+        "id_epoch": fallow_output::MUTATION_ID_EPOCH,
         "mutants": [],
         "files": [],
         "authored": {
@@ -675,6 +681,7 @@ export function check(x: number, limit: number, logger: { debug: (m: string) => 
             .collect();
         serde_json::from_value(serde_json::json!({
             "kind": "mutation",
+            "id_epoch": fallow_output::MUTATION_ID_EPOCH,
             "schema_version": "2",
             "completion": { "status": "complete", "reasons": [] },
             "mutants": items,
@@ -721,6 +728,7 @@ export function check(x: number, limit: number, logger: { debug: (m: string) => 
 fn stale_tasks_preserve_saved_logger_classification_behind_regular_strings() {
     let report: SavedReport = serde_json::from_value(serde_json::json!({
         "kind": "mutation",
+        "id_epoch": fallow_output::MUTATION_ID_EPOCH,
         "schema_version": "2",
         "completion": { "status": "complete", "reasons": [] },
         "mutants": [
@@ -777,6 +785,7 @@ fn overlay_and_356_report(
     let sha = sha256_hex(source.as_bytes());
     serde_json::from_value(serde_json::json!({
         "kind": "mutation",
+        "id_epoch": fallow_output::MUTATION_ID_EPOCH,
         "mutants": [],
         "authored": {
             "counts": { "total": 2, "detected": 0, "survived": 2, "does_not_apply": 0, "other": 0 },

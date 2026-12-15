@@ -50,6 +50,7 @@ use oxc_syntax::reference::ReferenceId;
 use oxc_syntax::scope::ScopeFlags;
 
 use crate::logging_only::callee_without_wrappers;
+use crate::owner::{MemberKind, OwnerPathId, OwnerSegment, Owners};
 use crate::replacements::{
     arithmetic_replacement, assignment_replacement, equivalent_zero_replacement, is_boolean_valued,
     is_comparison_level, is_relational, is_text_operand, lowers_precedence, mirrored,
@@ -97,14 +98,16 @@ pub struct Site {
     /// statement. See `opt_in`.
     pub statement: bool,
     pub candidates: Vec<Candidate>,
-    /// The span of the node that anchors the mutant ids: the innermost
-    /// function, or the top-level statement.
+    /// The innermost function, member initializer or top-level statement
+    /// that anchors the token range of this site.
     pub anchor: (u32, u32),
+    pub owner: OwnerPathId,
     pub function: Option<FunctionRef>,
 }
 
 /// The collector output.
 pub struct Collected {
+    pub owners: Owners,
     /// The sites, ordered by start, then by end descending (outer first).
     pub sites: Vec<Site>,
     /// The start offsets of expression statements. A wrapper that starts a
@@ -122,6 +125,7 @@ impl Collected {
         span: (u32, u32),
         statement: bool,
         function: FunctionRef,
+        owner: OwnerPathId,
         candidate: Candidate,
     ) {
         if let Some(site) = self
@@ -138,6 +142,7 @@ impl Collected {
             statement,
             candidates: vec![candidate],
             anchor: function.span,
+            owner,
             function: Some(function),
         };
         let index = self.sites.partition_point(|other| key(other) < key(&site));
@@ -146,6 +151,7 @@ impl Collected {
 }
 
 struct Frame {
+    owner: OwnerPathId,
     reference: FunctionRef,
     constructor: bool,
     generator: bool,
@@ -180,6 +186,8 @@ pub fn collect(program: &Program<'_>, source: &str) -> Collected {
         sites: BTreeMap::new(),
         statement_starts: BTreeSet::new(),
         frames: Vec::new(),
+        owners: Owners::default(),
+        member: None,
         top_statement: (0, 0),
         pending: None,
         no_wrap: BTreeSet::new(),
@@ -204,6 +212,7 @@ pub fn collect(program: &Program<'_>, source: &str) -> Collected {
     // a statement can hold an expression, not the reverse.
     sites.sort_by_key(|site| (site.span.0, std::cmp::Reverse(site.span.1), !site.statement));
     Collected {
+        owners: collector.owners,
         sites,
         statement_starts: collector.statement_starts,
     }
@@ -214,6 +223,8 @@ struct Collector<'s> {
     sites: BTreeMap<((u32, u32), bool), Site>,
     statement_starts: BTreeSet<u32>,
     frames: Vec<Frame>,
+    owners: Owners,
+    member: Option<(u32, u32)>,
     top_statement: (u32, u32),
     pending: Option<PendingFunction>,
     /// Chain expressions that must keep their reference semantics, for
@@ -847,10 +858,16 @@ impl Collector<'_> {
 
     fn add_site(&mut self, site: Span, statement: bool, mut candidate: Candidate) {
         candidate.replacement = self.separate(candidate.region, candidate.replacement);
-        let anchor = self
-            .frames
-            .last()
-            .map_or(self.top_statement, |frame| frame.reference.span);
+        let owner = self.owners.current();
+        let anchor = match (self.frames.last(), self.member) {
+            (Some(frame), Some(member))
+                if frame.owner != owner && member.0 > frame.reference.span.0 =>
+            {
+                member
+            }
+            (Some(frame), _) => frame.reference.span,
+            (None, member) => member.unwrap_or(self.top_statement),
+        };
         let function = self.frames.last().map(|frame| frame.reference.clone());
         self.sites
             .entry((pair(site), statement))
@@ -859,6 +876,7 @@ impl Collector<'_> {
                 statement,
                 candidates: Vec::new(),
                 anchor,
+                owner,
                 function,
             })
             .candidates
@@ -1043,7 +1061,9 @@ impl Collector<'_> {
         let pending = self.pending.take();
         let constructor = pending.as_ref().is_some_and(|pending| pending.constructor);
         let name = name.or_else(|| pending.and_then(|pending| pending.name));
+        let owner = self.owners.current();
         self.frames.push(Frame {
+            owner,
             reference: FunctionRef {
                 name,
                 span: pair(span),
@@ -1052,6 +1072,24 @@ impl Collector<'_> {
             generator,
             arrow,
         });
+    }
+
+    fn member_value(
+        &mut self,
+        span: Span,
+        key: &PropertyKey<'_>,
+        segment: Option<OwnerSegment>,
+        value: &Expression<'_>,
+    ) {
+        let outer = self.member;
+        if segment.is_some() {
+            self.member = Some(pair(span));
+        }
+        self.owners.push(segment);
+        self.set_pending(value, key_name(key), false);
+        self.visit_expression(value);
+        self.owners.pop();
+        self.member = outer;
     }
 
     fn set_pending(&mut self, value: &Expression<'_>, name: Option<String>, constructor: bool) {
@@ -1231,12 +1269,17 @@ impl<'a> Visit<'a> for Collector<'_> {
         }
         let saved_logger_depth = std::mem::replace(&mut self.logger_call_depth, 0);
         let name = it.id.as_ref().map(|id| id.name.as_str().to_owned());
+        self.owners.push(
+            name.as_deref()
+                .map(|name| OwnerSegment::Binding(name.into())),
+        );
         self.push_frame(it.span, name, it.generator, false);
         if let Some(body) = &it.body {
             self.empty_function_body(body);
         }
         walk::walk_function(self, it, flags);
         self.frames.pop();
+        self.owners.pop();
         self.logger_call_depth = saved_logger_depth;
     }
 
@@ -1279,7 +1322,14 @@ impl<'a> Visit<'a> for Collector<'_> {
             name: key_name(&it.key),
             constructor,
         });
+        self.owners.push(OwnerSegment::member(
+            &it.key,
+            it.computed,
+            it.kind.into(),
+            it.r#static,
+        ));
         self.visit_function(&it.value, ScopeFlags::Function);
+        self.owners.pop();
     }
 
     fn visit_property_definition(&mut self, it: &PropertyDefinition<'a>) {
@@ -1287,21 +1337,33 @@ impl<'a> Visit<'a> for Collector<'_> {
             return;
         }
         if let Some(value) = &it.value {
-            self.set_pending(value, key_name(&it.key), false);
-            self.visit_expression(value);
+            self.member_value(
+                it.span,
+                &it.key,
+                OwnerSegment::member(&it.key, it.computed, MemberKind::Field, it.r#static),
+                value,
+            );
         }
     }
 
     fn visit_accessor_property(&mut self, it: &AccessorProperty<'a>) {
         if let Some(value) = &it.value {
-            self.set_pending(value, key_name(&it.key), false);
-            self.visit_expression(value);
+            self.member_value(
+                it.span,
+                &it.key,
+                OwnerSegment::member(&it.key, it.computed, MemberKind::Field, it.r#static),
+                value,
+            );
         }
     }
 
     fn visit_object_property(&mut self, it: &ObjectProperty<'a>) {
-        self.set_pending(&it.value, key_name(&it.key), false);
-        self.visit_expression(&it.value);
+        self.member_value(
+            it.span,
+            &it.key,
+            OwnerSegment::member(&it.key, it.computed, MemberKind::property(it), false),
+            &it.value,
+        );
     }
 
     fn visit_variable_declaration(&mut self, it: &VariableDeclaration<'a>) {
@@ -1320,17 +1382,26 @@ impl<'a> Visit<'a> for Collector<'_> {
                 .id
                 .get_binding_identifier()
                 .map(|id| id.name.as_str().to_owned());
+            self.owners
+                .push(OwnerSegment::binding(name.as_deref(), init));
             self.set_pending(init, name, false);
             let outer = self.const_initializer;
             self.const_initializer = self.const_declaration;
             self.visit_expression(init);
             self.const_initializer = outer;
+            self.owners.pop();
         }
     }
 
     fn visit_class(&mut self, it: &Class<'a>) {
         if !it.declare {
+            self.owners.push(
+                it.id
+                    .as_ref()
+                    .map(|id| OwnerSegment::Binding(id.name.as_str().into())),
+            );
             walk::walk_class(self, it);
+            self.owners.pop();
         }
     }
 
@@ -1357,7 +1428,10 @@ impl<'a> Visit<'a> for Collector<'_> {
         if let Some(expression) = it.declaration.as_expression() {
             self.expression_starts.insert(expression.span().start);
         }
+        self.owners
+            .push(OwnerSegment::default_export(&it.declaration));
         walk::walk_export_default_declaration(self, it);
+        self.owners.pop();
     }
 
     fn visit_return_statement(&mut self, it: &ReturnStatement<'a>) {

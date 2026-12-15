@@ -301,3 +301,24 @@ fn a_parse_error_in_one_block_fails_the_file() {
         .expect_err("a parse error");
     assert!(error.to_string().contains("does not parse"));
 }
+
+#[test]
+fn identical_blocks_count_occurrences_before_range_selection() {
+    let source = "x = true;\nx = true;";
+    let blocks = [
+        block((10, 19), SourceKind::Js, ScriptRole::SvelteInstance),
+        block((0, 9), SourceKind::Js, ScriptRole::SvelteModule),
+    ];
+    let full = run(source, &blocks, &MutationOptions::default());
+    let selected = run(
+        source,
+        &blocks,
+        &MutationOptions {
+            ranges: Some(vec![(10, 19)]),
+            ..MutationOptions::default()
+        },
+    );
+    assert_eq!(full.mutants.len(), 2);
+    assert_ne!(full.mutants[0].id, full.mutants[1].id);
+    assert_eq!(selected.mutants, full.mutants[1..]);
+}

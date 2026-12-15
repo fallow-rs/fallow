@@ -289,6 +289,7 @@ fn a_recheck_never_samples_whatever_the_config_and_the_flags_say() {
     let digest = crate::mutation_inspect::sha256_hex(b"export const add = (a, b) => a + b;\n");
     let report = serde_json::json!({
         "kind": "mutation",
+        "id_epoch": fallow_output::MUTATION_ID_EPOCH,
         "mutants": [{
             "mutant_id": "a", "file": "src/add.js", "line": 1, "column": 1,
             "span": [0, 1], "operator": "x", "status": "survived",
@@ -617,6 +618,7 @@ fn a_recheck_drops_the_configured_minimum_so_its_report_has_no_gate_object() {
     std::fs::write(dir.path().join("src/add.js"), source).unwrap();
     let saved = serde_json::json!({
         "kind": "mutation",
+        "id_epoch": fallow_output::MUTATION_ID_EPOCH,
         "mutants": [{
             "mutant_id": "a", "file": "src/add.js", "line": 1, "column": 1,
             "span": [0, 1], "operator": "x", "status": "survived",
@@ -2979,6 +2981,7 @@ fn a_recheck_merges_the_earlier_authored_mutants_that_it_did_not_run() {
     not_applied.reason = Some(fallow_output::AuthoredNotAppliedReason::NoMatch);
     let saved = serde_json::json!({
         "kind": "mutation",
+        "id_epoch": fallow_output::MUTATION_ID_EPOCH,
         "mutants": [],
         "files": [{ "path": "src/add.js", "source_sha256": sha }],
         "authored": { "mutants": [
@@ -3066,6 +3069,7 @@ fn recheck_merge_preserves_overlay_mode_on_new_and_carried_entries() {
     };
     let saved = serde_json::json!({
         "kind": "mutation",
+        "id_epoch": fallow_output::MUTATION_ID_EPOCH,
         "mutants": [],
         "authored": { "mutants": [
             overlay_entry("ov-carried", AuthoredMutantStatus::Survived),

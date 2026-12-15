@@ -324,13 +324,8 @@ pub struct Reproduced {
 /// Instruments `source` and finds the mutant `mutant_id` of `operator` at
 /// `span`.
 ///
-/// The instrumentation selects only `operator`, so an opt-in operator that
-/// the default set leaves out is reproduced too. A mutant id hashes its
-/// operator, so the other operators of the run cannot change it, and with one
-/// operator no other candidate can take its place as a text duplicate. An
-/// unknown name selects every operator. The mutant id can depend on the
-/// other mutants of the file when two mutants have the same inputs, so a
-/// second pass keeps only the mutants that overlap `span`.
+/// Select the requested operator to include opt-in mutations and avoid
+/// deduplication against another operator. Selection preserves IDs.
 #[cfg(feature = "mutation")]
 pub fn reproduce(
     source: &str,
@@ -343,35 +338,21 @@ pub fn reproduce(
         || fallow_mutation::Operator::ALL.to_vec(),
         |operator| vec![operator],
     );
-    let passes = [
-        MutationOptions {
-            operators: operators.clone(),
-            ranges: None,
-            record_exports: false,
-            observe: false,
-            ..MutationOptions::default()
-        },
-        MutationOptions {
-            operators,
-            ranges: Some(vec![span]),
-            record_exports: false,
-            observe: false,
-            ..MutationOptions::default()
-        },
-    ];
-    passes.iter().find_map(|options| {
-        let instrumented =
-            fallow_engine::mutation::instrument_source(source, file, options)?.ok()?;
-        instrumented
-            .mutants
-            .into_iter()
-            .find(|mutant| mutant.id.as_str() == mutant_id && mutant.span == span)
-            .map(|mutant| Reproduced {
-                original: mutant.original,
-                replacement: mutant.replacement,
-                in_logger_call: mutant.in_logger_call,
-            })
-    })
+    let options = MutationOptions {
+        operators,
+        ranges: Some(vec![span]),
+        ..MutationOptions::default()
+    };
+    fallow_engine::mutation::instrument_source(source, file, &options)?
+        .ok()?
+        .mutants
+        .into_iter()
+        .find(|mutant| mutant.id.as_str() == mutant_id && mutant.span == span)
+        .map(|mutant| Reproduced {
+            original: mutant.original,
+            replacement: mutant.replacement,
+            in_logger_call: mutant.in_logger_call,
+        })
 }
 
 /// The text of the source lines around `span`: the part before the span on
@@ -815,6 +796,7 @@ mod tests {
     fn report_json(id: &str, span: (u32, u32), sha: &str) -> Vec<u8> {
         serde_json::to_vec(&serde_json::json!({
             "kind": "mutation",
+            "id_epoch": fallow_output::MUTATION_ID_EPOCH,
             "schema_version": "1",
             "mutants": [{
                 "mutant_id": id, "file": "src/math.ts", "line": 2, "column": 10,
@@ -1105,6 +1087,7 @@ mod tests {
         let report = parse_saved_report(
             &serde_json::to_vec(&serde_json::json!({
                 "kind": "mutation",
+                "id_epoch": fallow_output::MUTATION_ID_EPOCH,
                 "mutants": [],
                 "authored": { "mutants": [{
                     "id": "sub", "author": "reviewer", "intent": "add subtracts",
@@ -1166,6 +1149,7 @@ mod tests {
         let report = parse_saved_report(
             &serde_json::to_vec(&serde_json::json!({
                 "kind": "mutation",
+                "id_epoch": fallow_output::MUTATION_ID_EPOCH,
                 "mutants": [],
                 "authored": { "mutants": [{
                     "id": "limit-raised",
