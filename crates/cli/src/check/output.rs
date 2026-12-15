@@ -597,6 +597,7 @@ mod tests {
             boundaries: fallow_config::ResolvedBoundaryConfig::default(),
             production: false,
             production_ignore: Vec::new(),
+            production_excluded_files: fallow_config::ProductionExcludedFiles::default(),
             quiet: true,
             external_plugins: vec![],
             rule_packs: vec![],

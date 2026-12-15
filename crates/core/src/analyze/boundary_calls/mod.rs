@@ -62,7 +62,7 @@ pub fn find_boundary_call_violations(
         ));
     }
 
-    warn_empty_boundary_call_zones(&zone_file_counts);
+    warn_empty_boundary_call_zones(config, &zone_file_counts);
     violations
 }
 
@@ -153,15 +153,26 @@ fn boundary_call_violations_for_module(
     violations
 }
 
-fn warn_empty_boundary_call_zones(zone_file_counts: &FxHashMap<&str, usize>) {
+fn warn_empty_boundary_call_zones(
+    config: &ResolvedConfig,
+    zone_file_counts: &FxHashMap<&str, usize>,
+) {
     for (zone, count) in zone_file_counts {
-        if *count == 0 {
-            tracing::warn!(
-                "boundaries.calls.forbidden references zone '{zone}', but no analyzed file \
-                 classified into that zone; forbidden-call rules only apply to files matched \
-                 by a zone's patterns"
-            );
+        if *count != 0 {
+            continue;
         }
+        if config.production && config.boundaries.production_excluded_zones.contains(zone) {
+            tracing::debug!(
+                "boundaries.calls.forbidden references zone '{zone}', which matched 0 files \
+                 because production mode excludes its files"
+            );
+            continue;
+        }
+        tracing::warn!(
+            "boundaries.calls.forbidden references zone '{zone}', but no analyzed file \
+             classified into that zone; forbidden-call rules only apply to files matched \
+             by a zone's patterns"
+        );
     }
 }
 

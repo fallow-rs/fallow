@@ -64,13 +64,56 @@ pub(super) fn collect_banned_dependencies(
         violations,
     );
 
-    for (index, rule) in compiled.rules().iter().enumerate() {
-        if !rule.rule.files.is_empty() && scoped_file_counts[index] == 0 {
-            tracing::warn!(
-                "bannedDependencies['{}']: `files` globs matched no analyzed file or manifest; the rule currently enforces nothing",
+    warn_unmatched_banned_dep_files(input.config, &compiled, &ws_index, &scoped_file_counts);
+}
+
+/// Warn for each `files`-scoped `bannedDependencies` rule that matched zero
+/// analyzed files or manifests, unless production mode dropped a matching
+/// source file (issue #6608).
+fn warn_unmatched_banned_dep_files(
+    config: &ResolvedConfig,
+    compiled: &CompiledBannedDependencies,
+    ws_index: &BannedDependencyWorkspaceIndex,
+    scoped_file_counts: &[usize],
+) {
+    let rules = compiled.rules();
+    let unmatched: Vec<usize> = rules
+        .iter()
+        .enumerate()
+        .filter(|(index, rule)| !rule.rule.files.is_empty() && scoped_file_counts[*index] == 0)
+        .map(|(index, _)| index)
+        .collect();
+    if unmatched.is_empty() {
+        return;
+    }
+    let mut production_matched = vec![false; unmatched.len()];
+    super::visit_production_excluded_policy_files(config, |path, relative, zone| {
+        let (owner_name, owner_rel_root) = ws_index.owner_of(path);
+        for (matched, &rule_index) in production_matched.iter_mut().zip(&unmatched) {
+            if !*matched
+                && let Some(rule) = rules.get(rule_index)
+                && rule.scope_applies(relative, zone, owner_name, owner_rel_root)
+            {
+                *matched = true;
+            }
+        }
+    });
+    for (matched, &rule_index) in production_matched.into_iter().zip(&unmatched) {
+        let Some(rule) = rules.get(rule_index) else {
+            continue;
+        };
+        if matched {
+            tracing::debug!(
+                "bannedDependencies['{}']: `files` globs matched 0 analyzed files because \
+                 production mode excludes its files",
                 rule.key
             );
+            continue;
         }
+        tracing::warn!(
+            "bannedDependencies['{}']: `files` globs matched no analyzed file or manifest; the rule currently enforces nothing",
+            rule.key
+        );
     }
 }
 
