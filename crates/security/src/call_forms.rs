@@ -1,8 +1,27 @@
 //! The call forms and the argument positions that a call row accepts.
 
-use fallow_types::extract::SinkShape;
+use fallow_types::extract::{ImportedName, ModuleInfo, SinkShape};
 
-use crate::{LiteralPredicate, Matcher, ObjectPropertyPredicate, RawMatcher};
+use crate::{
+    CalleePattern, LiteralPredicate, Matcher, ObjectPropertyPredicate, RawMatcher, WrittenCallee,
+};
+
+/// Global-object prefixes that reach a browser or worker global namespace
+/// (`globalThis.chrome.tabs.query`, `window.navigator.permissions.query`,
+/// `self.browser.tabs.query`).
+const BROWSER_GLOBAL_PREFIXES: [&str; 3] = ["globalThis.", "window.", "self."];
+
+fn strip_browser_global_prefixes(mut path: &str) -> &str {
+    loop {
+        let Some(rest) = BROWSER_GLOBAL_PREFIXES
+            .iter()
+            .find_map(|prefix| path.strip_prefix(prefix))
+        else {
+            return path;
+        };
+        path = rest;
+    }
+}
 
 /// The call forms that a call row accepts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -99,6 +118,142 @@ impl Matcher {
         }
         self.first_matching_pattern(callee_path).is_some()
     }
+
+    /// Whether `callee_path` matches one of this row's
+    /// `excluded_callee_patterns`, directly or after stripping leading browser
+    /// global-object prefixes (`globalThis.`, `window.`, `self.`).
+    #[must_use]
+    pub(crate) fn is_callee_excluded(&self, callee_path: &str) -> bool {
+        if self.excluded_callee_patterns.is_empty() {
+            return false;
+        }
+        let stripped = strip_browser_global_prefixes(callee_path);
+        self.excluded_callee_patterns.iter().any(|pattern| {
+            pattern.matches(callee_path) || (stripped != callee_path && pattern.matches(stripped))
+        })
+    }
+
+    /// Whether `callee` resolves through a package ES import or CommonJS
+    /// `require()` in `module` to a canonical path matched by
+    /// `excluded_callee_patterns` (for example `import ext from
+    /// "webextension-polyfill"; ext.tabs.query(...)`).
+    ///
+    /// Skips allocation when the row has no exclusions or when no excluded
+    /// pattern starts with the imported package specifier.
+    #[must_use]
+    pub fn is_imported_callee_excluded<'c>(
+        &self,
+        module: &ModuleInfo,
+        callee: impl Into<WrittenCallee<'c>>,
+    ) -> bool {
+        if self.excluded_callee_patterns.is_empty() {
+            return false;
+        }
+        let callee = callee.into();
+        let (head, rest) = match callee.path().split_once('.') {
+            Some((head, rest)) => (head, Some(rest)),
+            None => (callee.path(), None),
+        };
+        if !callee.root_local()
+            && let Some(import) = module
+                .imports
+                .iter()
+                .find(|import| !import.is_type_only && import.local_name == head)
+        {
+            return self.import_binding_is_excluded(&import.source, &import.imported_name, rest);
+        }
+        module.require_calls.iter().any(|call| {
+            if call.is_type_only {
+                return false;
+            }
+            if call.local_name.as_deref() == Some(head) {
+                self.package_member_is_excluded(&call.source, None, rest)
+            } else if let Some((key, _)) = call
+                .destructured_locals
+                .iter()
+                .find(|(_, local)| local == head)
+            {
+                self.package_member_is_excluded(&call.source, Some(key.as_str()), rest)
+            } else {
+                false
+            }
+        })
+    }
+
+    fn import_binding_is_excluded(
+        &self,
+        source: &str,
+        imported_name: &ImportedName,
+        rest: Option<&str>,
+    ) -> bool {
+        match imported_name {
+            ImportedName::Named(imported) => {
+                self.package_member_is_excluded(source, Some(imported.as_str()), rest)
+            }
+            ImportedName::Namespace | ImportedName::Default => {
+                self.package_member_is_excluded(source, None, rest)
+            }
+            ImportedName::SideEffect => false,
+        }
+    }
+
+    fn package_member_is_excluded(
+        &self,
+        source: &str,
+        member: Option<&str>,
+        rest: Option<&str>,
+    ) -> bool {
+        if source.starts_with('.') || source.starts_with('/') || source.starts_with('#') {
+            return false;
+        }
+        let source = source.strip_prefix("node:").unwrap_or(source);
+        let candidate_exists = self.excluded_callee_patterns.iter().any(|pattern| {
+            !pattern.leading_wildcard
+                && pattern
+                    .suffix_segments
+                    .first()
+                    .is_some_and(|first| first == source)
+        });
+        if !candidate_exists {
+            return false;
+        }
+        let canonical = match (member, rest) {
+            (Some(member), Some(rest)) => format!("{source}.{member}.{rest}"),
+            (Some(member), None) => format!("{source}.{member}"),
+            (None, Some(rest)) => format!("{source}.{rest}"),
+            (None, None) => source.to_owned(),
+        };
+        self.is_callee_excluded(&canonical)
+    }
+}
+
+/// Parse and validate `excluded_callee_patterns`. Rejects empty, whitespace,
+/// wildcard-only, double-wildcard, empty-segment, and internal-wildcard
+/// patterns so every entry matches valid dotted paths.
+pub fn parse_excluded_callee_patterns(
+    id: &str,
+    raw: &[String],
+) -> Result<Vec<CalleePattern>, String> {
+    let mut patterns = Vec::with_capacity(raw.len());
+    for entry in raw {
+        let parsed = crate::parse_callee_pattern(entry).ok_or_else(|| {
+            format!("matcher {id:?} has an empty / whitespace excluded_callee_pattern {entry:?}")
+        })?;
+        if parsed.suffix_segments.is_empty()
+            || (parsed.leading_wildcard && parsed.trailing_wildcard)
+            || parsed
+                .suffix_segments
+                .iter()
+                .any(|segment| segment.trim().is_empty() || segment == "*")
+        {
+            return Err(format!(
+                "matcher {id:?} has an invalid excluded_callee_pattern {entry:?}; \
+                 segments must be non-empty concrete identifiers with at most one outer wildcard"
+            ));
+        }
+        patterns.push(parsed);
+    }
+    Ok(patterns)
 }
 
 /// Whether a callee path is a member of `this` itself (`this.query`).
@@ -412,5 +567,209 @@ evidence_template = "x"
         let assign = call_row("this_receiver = true").replace("member-call", "member-assign");
         let err = parse_catalogue(&assign).unwrap_err();
         assert!(err.contains("this_receiver"), "got: {err}");
+    }
+
+    #[test]
+    fn excluded_callee_patterns_skip_browser_apis_and_keep_database_receivers() {
+        let sql = catalogue()
+            .matchers()
+            .iter()
+            .find(|m| {
+                m.id == "sql-injection" && m.callee_patterns.iter().any(|p| p.raw() == "*.query")
+            })
+            .unwrap();
+        for excluded in [
+            "chrome.tabs.query",
+            "browser.tabs.query",
+            "chrome.tabGroups.query",
+            "browser.tabGroups.query",
+            "navigator.permissions.query",
+            "navigator.locks.query",
+            "globalThis.chrome.tabs.query",
+            "window.browser.tabs.query",
+            "self.navigator.permissions.query",
+            "self.navigator.locks.query",
+            "globalThis.window.chrome.tabs.query",
+            "webextension-polyfill.tabs.query",
+            "webextension-polyfill.tabGroups.query",
+            "wxt/browser.browser.tabs.query",
+            "wxt/browser.browser.tabGroups.query",
+        ] {
+            assert!(
+                sql.is_callee_excluded(excluded),
+                "{excluded} should be excluded"
+            );
+            assert!(
+                sql.first_matching_pattern(excluded).is_none(),
+                "{excluded} should not match sql-injection"
+            );
+            assert!(
+                !sql.admits_callee(SinkShape::MemberCall, excluded),
+                "{excluded} should not be admitted"
+            );
+        }
+        for database in [
+            "db.query",
+            "pool.execute",
+            "this.db.query",
+            "browser.query",
+            "browser.db.execute",
+            "chrome.db.query",
+            "navigator.db.query",
+            "chromeDb.query",
+            "browserDb.execute",
+            "db.chrome.query",
+            "window.db.query",
+            "self.db.query",
+        ] {
+            assert!(
+                !sql.is_callee_excluded(database),
+                "{database} must stay eligible"
+            );
+            assert!(
+                sql.first_matching_pattern(database).is_some(),
+                "{database} must match sql-injection"
+            );
+            assert!(
+                sql.admits_callee(SinkShape::MemberCall, database),
+                "{database} must be admitted"
+            );
+        }
+    }
+
+    #[test]
+    fn imported_callee_exclusion_covers_es_and_commonjs_aliases_only_for_known_packages() {
+        use fallow_types::discover::FileId;
+        use fallow_types::extract::{ImportInfo, RequireCallInfo};
+        use oxc_span::Span;
+
+        let sql = catalogue()
+            .matchers()
+            .iter()
+            .find(|m| {
+                m.id == "sql-injection" && m.callee_patterns.iter().any(|p| p.raw() == "*.query")
+            })
+            .unwrap();
+        let es_module = ModuleInfo {
+            imports: vec![
+                ImportInfo {
+                    source: "webextension-polyfill".to_owned(),
+                    imported_name: ImportedName::Default,
+                    local_name: "ext".to_owned(),
+                    is_type_only: false,
+                    is_type_only_star: false,
+                    from_style: false,
+                    span: Span::default(),
+                    source_span: Span::default(),
+                    statement_span: Span::default(),
+                },
+                ImportInfo {
+                    source: "wxt/browser".to_owned(),
+                    imported_name: ImportedName::Named("browser".to_owned()),
+                    local_name: "wxtBrowser".to_owned(),
+                    is_type_only: false,
+                    is_type_only_star: false,
+                    from_style: false,
+                    span: Span::default(),
+                    source_span: Span::default(),
+                    statement_span: Span::default(),
+                },
+                ImportInfo {
+                    source: "pg".to_owned(),
+                    imported_name: ImportedName::Default,
+                    local_name: "browser".to_owned(),
+                    is_type_only: false,
+                    is_type_only_star: false,
+                    from_style: false,
+                    span: Span::default(),
+                    source_span: Span::default(),
+                    statement_span: Span::default(),
+                },
+            ],
+            ..ModuleInfo::empty(FileId(0))
+        };
+        assert!(sql.is_imported_callee_excluded(&es_module, "ext.tabs.query"));
+        assert!(sql.is_imported_callee_excluded(&es_module, "wxtBrowser.tabGroups.query"));
+        assert!(!sql.is_imported_callee_excluded(&es_module, "browser.query"));
+        assert!(!sql.is_imported_callee_excluded(&es_module, "ext.query"));
+        let shadowed = fallow_types::extract::CalleeUse {
+            callee_path: "ext.tabs.query".to_owned(),
+            span_starts: vec![0],
+            is_new: false,
+            root_local: true,
+        };
+        assert!(
+            !sql.is_imported_callee_excluded(&es_module, WrittenCallee::of_callee_use(&shadowed))
+        );
+
+        let cjs_module = ModuleInfo {
+            require_calls: vec![
+                RequireCallInfo {
+                    source: "webextension-polyfill".to_owned(),
+                    span: Span::default(),
+                    source_span: Span::default(),
+                    destructured_names: Vec::new(),
+                    destructured_locals: Vec::new(),
+                    local_name: Some("ext".to_owned()),
+                    is_type_only: false,
+                },
+                RequireCallInfo {
+                    source: "webextension-polyfill".to_owned(),
+                    span: Span::default(),
+                    source_span: Span::default(),
+                    destructured_names: vec!["tabs".to_owned()],
+                    destructured_locals: vec![("tabs".to_owned(), "extTabs".to_owned())],
+                    local_name: None,
+                    is_type_only: false,
+                },
+            ],
+            ..ModuleInfo::empty(FileId(0))
+        };
+        assert!(sql.is_imported_callee_excluded(&cjs_module, "ext.tabs.query"));
+        assert!(sql.is_imported_callee_excluded(&cjs_module, "extTabs.query"));
+        assert!(!sql.is_imported_callee_excluded(&cjs_module, "ext.execute"));
+    }
+
+    #[test]
+    fn parse_rejects_invalid_excluded_callee_patterns() {
+        for (raw, message) in [
+            (r#"excluded_callee_patterns = [""]"#, "empty / whitespace"),
+            (r#"excluded_callee_patterns = ["  "]"#, "empty / whitespace"),
+            (
+                r#"excluded_callee_patterns = ["*"]"#,
+                "invalid excluded_callee_pattern",
+            ),
+            (
+                r#"excluded_callee_patterns = ["*.*"]"#,
+                "invalid excluded_callee_pattern",
+            ),
+            (
+                r#"excluded_callee_patterns = ["*.chrome.*"]"#,
+                "invalid excluded_callee_pattern",
+            ),
+            (
+                r#"excluded_callee_patterns = ["chrome..*"]"#,
+                "invalid excluded_callee_pattern",
+            ),
+            (
+                r#"excluded_callee_patterns = ["chrome.*.query"]"#,
+                "invalid excluded_callee_pattern",
+            ),
+            (
+                r#"excluded_callee_patterns = ["chrome.*.*"]"#,
+                "invalid excluded_callee_pattern",
+            ),
+            (
+                r#"excluded_callee_patterns = [".chrome"]"#,
+                "invalid excluded_callee_pattern",
+            ),
+            (
+                r#"excluded_callee_patterns = ["chrome."]"#,
+                "invalid excluded_callee_pattern",
+            ),
+        ] {
+            let err = parse_catalogue(&call_row(raw)).unwrap_err();
+            assert!(err.contains(message), "{raw}: got {err}");
+        }
     }
 }

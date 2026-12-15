@@ -921,13 +921,11 @@ fn match_tainted_sink<'a>(
             .find(|(id, _, _)| !identifier_only && matcher_accepts_source_kind(m, id));
         let source_id = source.map(|(id, title, _)| (id, title));
         let pattern_path = m.pattern_callee_path(&sink.callee_path, alias.as_ref());
+        let written_callee = WrittenCallee::of_sink(sink);
         (matcher_admits_sink(m, sink, pattern_path, source_id)
+            && !m.is_imported_callee_excluded(module, written_callee)
             && module_source_satisfied(run, m, source, module_kinds)
-            && m.provenance_satisfied(
-                module,
-                WrittenCallee::of_sink(sink),
-                ProvenanceBindings::Imports,
-            ))
+            && m.provenance_satisfied(module, written_callee, ProvenanceBindings::Imports))
         .then_some((m, source))
     })
 }
@@ -1418,5 +1416,72 @@ mod tests {
             "Non-literal HTML passed to ranges.{callee}.createContextualFragment(). \
              See *.createContextualFragment and ranges.{callee}.createContextualFragment. {other}"
         );
+    }
+
+    #[test]
+    fn sql_matcher_excludes_browser_apis_and_keeps_browser_named_db_queries() {
+        use fallow_types::discover::FileId;
+        use fallow_types::extract::{ImportInfo, ImportedName, ModuleInfo, SinkArgKind, SinkShape};
+        use oxc_span::Span;
+
+        let sql = catalogue()
+            .matchers()
+            .iter()
+            .find(|m| {
+                m.id == "sql-injection" && m.callee_patterns.iter().any(|p| p.raw() == "*.query")
+            })
+            .unwrap();
+        let make_sink = |callee_path: &str| {
+            let mut sink = sink_with_idents(&["id"]);
+            sink.sink_shape = SinkShape::MemberCall;
+            sink.callee_path = callee_path.to_owned();
+            sink.arg_kind = SinkArgKind::Concat;
+            sink
+        };
+        let matches = |module: &ModuleInfo, callee_path: &str| {
+            let sink = make_sink(callee_path);
+            let written = WrittenCallee::of_sink(&sink);
+            matcher_admits_sink(sql, &sink, &sink.callee_path, None)
+                && !sql.is_imported_callee_excluded(module, written)
+        };
+
+        let empty = ModuleInfo::empty(FileId(0));
+        assert!(!matches(&empty, "chrome.tabs.query"));
+        assert!(!matches(&empty, "browser.tabs.query"));
+        assert!(!matches(&empty, "navigator.permissions.query"));
+        assert!(matches(&empty, "browser.query"));
+        assert!(matches(&empty, "db.query"));
+
+        let polyfill = ModuleInfo {
+            imports: vec![ImportInfo {
+                source: "webextension-polyfill".to_owned(),
+                imported_name: ImportedName::Default,
+                local_name: "ext".to_owned(),
+                is_type_only: false,
+                is_type_only_star: false,
+                from_style: false,
+                span: Span::default(),
+                source_span: Span::default(),
+                statement_span: Span::default(),
+            }],
+            ..ModuleInfo::empty(FileId(0))
+        };
+        assert!(!matches(&polyfill, "ext.tabs.query"));
+
+        let pg = ModuleInfo {
+            imports: vec![ImportInfo {
+                source: "pg".to_owned(),
+                imported_name: ImportedName::Default,
+                local_name: "browser".to_owned(),
+                is_type_only: false,
+                is_type_only_star: false,
+                from_style: false,
+                span: Span::default(),
+                source_span: Span::default(),
+                statement_span: Span::default(),
+            }],
+            ..ModuleInfo::empty(FileId(0))
+        };
+        assert!(matches(&pg, "browser.query"));
     }
 }

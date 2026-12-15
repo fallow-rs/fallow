@@ -1119,6 +1119,7 @@ fn matcher_matches_callee<'c>(
         && matcher
             .first_matching_pattern(matcher.pattern_callee_path(callee.path(), alias))
             .is_some()
+        && !matcher.is_imported_callee_excluded(module, callee)
         && matcher.enabler_satisfied(declared_deps)
         && matcher.provenance_satisfied(
             module,

@@ -523,6 +523,142 @@ fn banned_effect_matches_catalogue_effect() {
 }
 
 #[test]
+fn banned_effect_ignores_browser_api_queries_while_flagging_database_calls() {
+    // Standard browser and WebExtension `.query()` APIs must not classify as
+    // `database` (#6607), while database `.query` / `.execute` calls stay
+    // reported, including on local receivers named `browser` or `chrome`.
+    let root = PathBuf::from("/tmp/policy-test");
+    let config = make_config(
+        root.clone(),
+        vec![pack(vec![banned_effect(
+            "no-database",
+            &[EffectKind::Database],
+        )])],
+        Severity::Error,
+    );
+    let callees = |names: &[&str]| {
+        names
+            .iter()
+            .enumerate()
+            .map(|(idx, name)| callee(name, u32::try_from(idx * 10).unwrap_or(0)))
+            .collect()
+    };
+    let graph = build_graph(&root, &["src/extension.ts", "src/db.ts"]);
+    let modules = vec![
+        module(
+            0,
+            callees(&[
+                "chrome.tabs.query",
+                "browser.tabs.query",
+                "chrome.tabGroups.query",
+                "browser.tabGroups.query",
+                "navigator.permissions.query",
+                "navigator.locks.query",
+                "globalThis.chrome.tabs.query",
+                "window.browser.tabs.query",
+                "self.navigator.permissions.query",
+                "document.querySelector",
+            ]),
+            Vec::new(),
+        ),
+        module(
+            1,
+            callees(&[
+                "db.query",
+                "pool.execute",
+                "this.db.query",
+                "chromeDb.query",
+                "browser.query",
+                "browser.db.execute",
+                "chrome.db.query",
+            ]),
+            Vec::new(),
+        ),
+    ];
+    let violations = find_policy_violations(
+        &graph,
+        &modules,
+        &config,
+        &SuppressionContext::empty(),
+        &FxHashMap::default(),
+    );
+    let matched: Vec<&str> = violations.iter().map(|v| v.matched.as_str()).collect();
+    assert_eq!(
+        matched,
+        vec![
+            "database: db.query",
+            "database: pool.execute",
+            "database: this.db.query",
+            "database: chromeDb.query",
+            "database: browser.query",
+            "database: browser.db.execute",
+            "database: chrome.db.query",
+        ]
+    );
+}
+
+#[test]
+fn banned_effect_ignores_webextension_package_imports_while_flagging_pg() {
+    let root = PathBuf::from("/tmp/policy-test");
+    let config = make_config(
+        root.clone(),
+        vec![pack(vec![banned_effect(
+            "no-database",
+            &[EffectKind::Database],
+        )])],
+        Severity::Error,
+    );
+    let graph = build_graph(
+        &root,
+        &["src/polyfill.ts", "src/polyfill.cjs", "src/shadowed-pg.ts"],
+    );
+    let mut cjs_polyfill = module(1, vec![callee("ext.tabs.query", 0)], Vec::new());
+    cjs_polyfill
+        .require_calls
+        .push(require_call("webextension-polyfill", Some("ext"), &[]));
+    let modules = vec![
+        module(
+            0,
+            vec![
+                callee("browser.tabs.query", 0),
+                callee("ext.tabs.query", 10),
+                callee("wxtBrowser.tabs.query", 20),
+            ],
+            vec![
+                import(
+                    "webextension-polyfill",
+                    ImportedName::Default,
+                    "browser",
+                    false,
+                ),
+                import("webextension-polyfill", ImportedName::Default, "ext", false),
+                import(
+                    "wxt/browser",
+                    ImportedName::Named("browser".to_owned()),
+                    "wxtBrowser",
+                    false,
+                ),
+            ],
+        ),
+        cjs_polyfill,
+        module(
+            2,
+            vec![callee("browser.query", 0)],
+            vec![import("pg", ImportedName::Default, "browser", false)],
+        ),
+    ];
+    let violations = find_policy_violations(
+        &graph,
+        &modules,
+        &config,
+        &SuppressionContext::empty(),
+        &FxHashMap::default(),
+    );
+    let matched: Vec<&str> = violations.iter().map(|v| v.matched.as_str()).collect();
+    assert_eq!(matched, vec!["database: browser.query"]);
+}
+
+#[test]
 fn banned_effect_ignores_a_call_of_an_assignment_sink_path() {
     let root = PathBuf::from("/tmp/policy-test");
     let config = make_config(
@@ -1892,6 +2028,7 @@ fn effect_by_full_scan(
             && matcher
                 .first_matching_pattern(matcher.pattern_callee_path(path, alias))
                 .is_some()
+            && !matcher.is_imported_callee_excluded(module, path)
     };
     let alias = fallow_security::AliasedCallee::find(module, callee_path);
     if let Some(matcher) = matchers
