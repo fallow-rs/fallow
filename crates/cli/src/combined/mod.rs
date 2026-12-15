@@ -32,7 +32,7 @@ pub use shared_parse::CombinedDupesOnParse;
 
 fallow_types::flag_set! {
     /// Flags for [`CombinedOptions`].
-    pub struct CombinedFlags {
+    pub(crate) struct CombinedFlags {
         NO_CACHE,
         QUIET,
         ALLOW_REMOTE_EXTENDS,
@@ -66,7 +66,7 @@ pub struct CombinedOptions<'a> {
     pub output: OutputFormat,
     pub json_style: crate::json_style::JsonStyle,
     /// Flags for this request.
-    pub flags: CombinedFlags,
+    pub(crate) flags: CombinedFlags,
     pub threads: usize,
     pub sarif_file: Option<&'a std::path::Path>,
     pub changed_since: Option<&'a str>,
@@ -725,6 +725,8 @@ fn build_health_opts<'a>(opts: &'a CombinedOptions<'a>) -> HealthOptions<'a> {
                 .contains(CombinedFlags::HEALTH_BASELINE_MODE_EXPLICIT),
             COMPLEXITY: true,
             FILE_SCORES: true,
+            // Bare `fallow` includes health, so an enabled `coverage-gaps` rule
+            // reports and gates here exactly as it does on `fallow health`.
             CONFIG_ACTIVATES_COVERAGE_GAPS: true,
             HOTSPOTS: true,
             TARGETS: true,
@@ -746,8 +748,6 @@ fn build_health_opts<'a>(opts: &'a CombinedOptions<'a>) -> HealthOptions<'a> {
         baseline: opts.health_baseline,
         save_baseline: None,
         baseline_mode: opts.health_baseline_mode,
-        // Bare `fallow` includes health, so an enabled `coverage-gaps` rule
-        // reports and gates here exactly as it does on `fallow health`.
         ownership_emails: None,
         effort: None,
         // The flag reaches the health config here; the combined run applies

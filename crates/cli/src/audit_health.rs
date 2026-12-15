@@ -144,6 +144,9 @@ fn build_audit_health_options<'a>(
             ALLOW_REMOTE_EXTENDS: opts.flags.contains(AuditFlags::ALLOW_REMOTE_EXTENDS),
             USE_SHARED_DIFF_INDEX: true,
             COMPLEXITY: true,
+            // Styling analytics are in `fallow audit` next to dead code and complexity.
+            // They read the changed files only, need the styling dependencies, and
+            // never change the verdict.
             CSS: opts.flags.contains(AuditFlags::CSS),
             CSS_DEEP: opts.flags.contains(AuditFlags::CSS_DEEP),
             EXPLAIN: opts.flags.contains(AuditFlags::EXPLAIN),
@@ -168,9 +171,6 @@ fn build_audit_health_options<'a>(
         save_baseline: None,
         baseline_mode: opts.health_baseline_mode,
         ownership_emails: None,
-        // Styling analytics are in `fallow audit` next to dead code and complexity.
-        // They read the changed files only, need the styling dependencies, and
-        // never change the verdict.
         effort: None,
         // The flag reaches the health config here; the audit applies the
         // parse-error gate itself, so the health print never does.

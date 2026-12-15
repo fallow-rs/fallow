@@ -128,7 +128,7 @@ pub struct SecurityOptions<'a> {
     /// Presentation style for JSON output.
     pub json_style: crate::json_style::JsonStyle,
     /// Flags for this request.
-    pub flags: SecurityFlags,
+    pub(crate) flags: SecurityFlags,
     /// Resolved thread-pool size.
     pub threads: usize,
     /// Write SARIF to a sidecar file in addition to the primary output.

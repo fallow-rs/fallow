@@ -26,7 +26,7 @@ pub struct SetupHooksOptions<'a> {
     pub root: &'a Path,
     pub agent: Option<HookAgentArg>,
     /// Flags for this request.
-    pub flags: SetupHooksFlags,
+    pub(crate) flags: SetupHooksFlags,
     /// Home directory for `--user` targets; `None` reads `$HOME`.
     pub home: Option<&'a Path>,
     /// Strict mode of the gate script: `Some(true)` for `--strict`,

@@ -17,7 +17,7 @@ fallow_types::flag_set! {
 /// `audit.deadCode` / `audit.health` / `audit.dupes` config keys.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct AuditAnalysisSelection {
-    pub flags: AuditAnalysisSelectionFlags,
+    pub(crate) flags: AuditAnalysisSelectionFlags,
     /// Which dead-code findings stay in the report (`--only architecture`,
     /// `--skip architecture`).
     pub architecture: ArchitectureSelection,

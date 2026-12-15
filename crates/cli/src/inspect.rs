@@ -33,7 +33,7 @@ const UNSUPPORTED_FORMAT_MESSAGE: &str = "inspect supports --format json, human 
 
 fallow_types::flag_set! {
     /// Flags for [`InspectOptions`].
-    pub struct InspectFlags {
+    pub(crate) struct InspectFlags {
         NO_CACHE,
         /// `--allow-remote-extends`, passed to each child process.
         ALLOW_REMOTE_EXTENDS,
@@ -52,7 +52,7 @@ pub struct InspectOptions<'a> {
     pub output: OutputFormat,
     pub json_style: crate::json_style::JsonStyle,
     /// Flags for this request.
-    pub flags: InspectFlags,
+    pub(crate) flags: InspectFlags,
     /// Resolves the run of the command line for the in-process semantic
     /// evidence. `None` gives no semantic evidence. The child processes run
     /// on other threads, so the resolver is `Sync`.

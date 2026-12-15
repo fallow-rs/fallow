@@ -319,7 +319,7 @@ fn slashes(path: &Path) -> String {
 
 fallow_types::flag_set! {
     /// Flags for [`AgentInstallOptions`].
-    pub struct AgentInstallFlags {
+    pub(crate) struct AgentInstallFlags {
         /// True when `--root` was passed explicitly; otherwise the git toplevel wins.
         ROOT_EXPLICIT,
         USER,
@@ -334,7 +334,7 @@ fallow_types::flag_set! {
 pub struct AgentInstallOptions<'a> {
     pub root: &'a Path,
     /// Flags for this request.
-    pub flags: AgentInstallFlags,
+    pub(crate) flags: AgentInstallFlags,
     pub harnesses: &'a [HarnessArg],
     pub without: &'a [Step],
     /// See [`crate::setup_hooks::SetupHooksOptions::strict`].
@@ -343,7 +343,7 @@ pub struct AgentInstallOptions<'a> {
 
 fallow_types::flag_set! {
     /// Flags for [`AgentUninstallOptions`].
-    pub struct AgentUninstallFlags {
+    pub(crate) struct AgentUninstallFlags {
         ROOT_EXPLICIT,
         USER,
         DRY_RUN,
@@ -355,13 +355,13 @@ fallow_types::flag_set! {
 pub struct AgentUninstallOptions<'a> {
     pub root: &'a Path,
     /// Flags for this request.
-    pub flags: AgentUninstallFlags,
+    pub(crate) flags: AgentUninstallFlags,
     pub harnesses: &'a [HarnessArg],
 }
 
 fallow_types::flag_set! {
     /// Flags for [`Ctx`].
-    pub struct CtxFlags {
+    pub(crate) struct CtxFlags {
         USER,
         DRY_RUN,
         FORCE,
@@ -374,7 +374,7 @@ fallow_types::flag_set! {
 pub struct Ctx {
     pub root: PathBuf,
     pub home: Option<PathBuf>,
-    pub flags: CtxFlags,
+    pub(crate) flags: CtxFlags,
     pub strict: Option<bool>,
     pub mode: Mode,
 }

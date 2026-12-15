@@ -26,7 +26,7 @@ const REATTACH_ERROR_INTERVAL: Duration = Duration::from_secs(5);
 
 fallow_types::flag_set! {
     /// Flags for [`WatchOptions`].
-    pub struct WatchFlags {
+    pub(crate) struct WatchFlags {
         QUIET,
         CLEAR_SCREEN,
         EXPLAIN,
@@ -41,7 +41,7 @@ pub struct WatchOptions<'a> {
     pub output: OutputFormat,
     pub json_style: crate::json_style::JsonStyle,
     /// Flags for this request.
-    pub flags: WatchFlags,
+    pub(crate) flags: WatchFlags,
     /// Resolve the run of the command line, with the side effects of the
     /// config load. The first analysis and each config reload call it.
     pub resolve: &'a dyn Fn() -> Result<ResolvedRun, ExitCode>,

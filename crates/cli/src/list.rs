@@ -16,7 +16,7 @@ mod entry_weight_base;
 
 fallow_types::flag_set! {
     /// Flags for [`ListOptions`].
-    pub struct ListFlags {
+    pub(crate) struct ListFlags {
         ENTRY_POINTS,
         FILES,
         PLUGINS,
@@ -32,7 +32,7 @@ pub struct ListOptions<'a> {
     pub output: OutputFormat,
     pub json_style: crate::json_style::JsonStyle,
     /// Flags for this request.
-    pub flags: ListFlags,
+    pub(crate) flags: ListFlags,
     /// Regression baseline flags for `--entry-weight`; `None` ignores them.
     pub entry_weight_gate: Option<crate::regression::EntryWeightGate<'a>>,
     /// `--base <REF>` of `--entry-weight`: compare the eager closure of each

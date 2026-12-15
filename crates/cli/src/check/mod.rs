@@ -158,7 +158,7 @@ pub use fallow_engine::programmatic::DupesOnSharedParse;
 
 fallow_types::flag_set! {
     /// Flags for [`CheckOptions`].
-    pub struct CheckFlags {
+    pub(crate) struct CheckFlags {
         QUIET,
         FAIL_ON_ISSUES,
         /// `--no-package-baselines`: ignore `workspaces.changedSince` for this run.
@@ -201,7 +201,7 @@ pub struct CheckOptions<'a> {
     pub output: OutputFormat,
     pub json_style: crate::json_style::JsonStyle,
     /// Flags for this request.
-    pub flags: CheckFlags,
+    pub(crate) flags: CheckFlags,
     pub filters: &'a IssueFilters,
     pub changed_since: Option<&'a str>,
     /// Pre-resolved changed files for `changed_since`, supplied by callers such
@@ -259,7 +259,7 @@ pub struct CheckOptions<'a> {
 
 fallow_types::flag_set! {
     /// Flags for [`CheckResult`].
-    pub struct CheckResultFlags {
+    pub(crate) struct CheckResultFlags {
         CONFIG_FIXABLE,
         FAIL_ON_ISSUES,
         /// Whether `--fail-on-stale-baseline` was requested.
@@ -277,7 +277,7 @@ pub struct CheckResult {
     pub package_baselines: Vec<fallow_output::PackageBaselineStatus>,
     pub results: AnalysisResults,
     pub config: ResolvedConfig,
-    pub flags: CheckResultFlags,
+    pub(crate) flags: CheckResultFlags,
     pub elapsed: Duration,
     pub regression: Option<RegressionOutcome>,
     pub baseline_deltas: Option<crate::baseline::BaselineDeltas>,
@@ -1277,7 +1277,7 @@ fn validate_effective_type_aware_output(
 
 fallow_types::flag_set! {
     /// Flags for [`PrintCheckOptions`].
-    pub struct PrintCheckFlags {
+    pub(crate) struct PrintCheckFlags {
         QUIET,
         EXPLAIN,
         REGRESSION_JSON,
@@ -1297,7 +1297,7 @@ fallow_types::flag_set! {
 
 pub struct PrintCheckOptions {
     /// Flags for this request.
-    pub flags: PrintCheckFlags,
+    pub(crate) flags: PrintCheckFlags,
     pub group_by: Option<report::OwnershipResolver>,
     pub top: Option<usize>,
     pub type_aware_scope: Option<&'static str>,

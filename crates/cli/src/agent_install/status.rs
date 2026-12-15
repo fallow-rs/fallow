@@ -8,7 +8,7 @@ use serde::Serialize;
 use super::{
     Harness, NextAction, SCHEMA_VERSION, Step, display_path, hosts, mcp, resolve_root, skill,
 };
-use crate::setup_hooks::{build_hooks_status, find_managed_block_bounds};
+use crate::setup_hooks::{find_managed_block_bounds, inspect_hooks};
 use crate::state_file::{Existing, read_optional_text};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -397,11 +397,27 @@ fn surfaces(root: &Path, home: Option<&Path>) -> Vec<SurfaceStatus> {
         rows.extend(user_gate_rows(root, home));
     }
 
-    let hooks = build_hooks_status(root);
+    let inspection = inspect_hooks(root);
+    let hooks = inspection.report;
     let runtime = GateRuntime::probe(root, &hooks);
-    rows.push(hook_row(Some(Harness::Claude), &hooks.claude, &runtime));
-    rows.push(hook_row(Some(Harness::Codex), &hooks.codex_gate, &runtime));
-    rows.push(hook_row(Some(Harness::Codex), &hooks.codex, &runtime));
+    rows.push(hook_row(
+        Some(Harness::Claude),
+        &hooks.claude,
+        inspection.claude_handler_stale,
+        &runtime,
+    ));
+    rows.push(hook_row(
+        Some(Harness::Codex),
+        &hooks.codex_gate,
+        inspection.codex_handler_stale,
+        &runtime,
+    ));
+    rows.push(hook_row(
+        Some(Harness::Codex),
+        &hooks.codex,
+        false,
+        &runtime,
+    ));
     rows
 }
 
@@ -693,6 +709,7 @@ fn mcp_row(root: &Path, home: Option<&Path>, harness: Harness, path: &Path) -> S
 fn hook_row(
     harness: Option<Harness>,
     status: &crate::setup_hooks::HookSurfaceStatus,
+    handler_stale: bool,
     runtime: &GateRuntime,
 ) -> SurfaceStatus {
     // Only a script-backed surface executes the gate; the AGENTS.md routing
@@ -703,7 +720,7 @@ fn hook_row(
         _ => None,
     };
     let script_stale = script_version.is_some_and(|version| version != env!("CARGO_PKG_VERSION"))
-        || (status.installed && status.handler_stale);
+        || (status.installed && handler_stale);
     let state = if status.installed {
         if script_stale || blocker.is_some() {
             SurfaceState::Stale
@@ -716,7 +733,7 @@ fn hook_row(
         SurfaceState::Absent
     };
     let mut parts: Vec<String> = Vec::new();
-    if status.installed && status.handler_stale {
+    if status.installed && handler_stale {
         parts.push(
             "the hook handler is not the one that this fallow writes for this root, so it may not run this gate"
                 .to_string(),
@@ -980,7 +997,6 @@ mod tests {
             path: ".claude/hooks/fallow-gate.sh".to_string(),
             script_version: script_version.map(str::to_string),
             min_version_floor: Some("2.85.0".to_string()),
-            handler_stale: false,
         }
     }
 
@@ -989,6 +1005,7 @@ mod tests {
         let row = hook_row(
             Some(Harness::Claude),
             &claude_gate(Some("1.0.0")),
+            false,
             &GateRuntime::default(),
         );
         assert_eq!(row.state, SurfaceState::Stale);
@@ -1009,6 +1026,7 @@ mod tests {
         let row = hook_row(
             Some(Harness::Claude),
             &claude_gate(Some(env!("CARGO_PKG_VERSION"))),
+            false,
             &GateRuntime::default(),
         );
         assert_eq!(row.state, SurfaceState::Installed);
@@ -1025,6 +1043,7 @@ mod tests {
         let row = hook_row(
             Some(Harness::Claude),
             &claude_gate(Some(env!("CARGO_PKG_VERSION"))),
+            false,
             &runtime,
         );
         assert_eq!(row.state, SurfaceState::Stale);
@@ -1064,6 +1083,7 @@ mod tests {
             let row = hook_row(
                 Some(Harness::Claude),
                 &claude_gate(Some(env!("CARGO_PKG_VERSION"))),
+                false,
                 &runtime,
             );
             if ready {
@@ -1091,6 +1111,7 @@ mod tests {
         let row = hook_row(
             Some(Harness::Claude),
             &claude_gate(Some(env!("CARGO_PKG_VERSION"))),
+            false,
             &runtime,
         );
         assert_eq!(row.state, SurfaceState::Stale);
@@ -1117,7 +1138,7 @@ mod tests {
             native_gates: Vec::new(),
             path_version: Some("3.17.0".to_string()),
         };
-        let row = hook_row(Some(Harness::Claude), &status, &runtime);
+        let row = hook_row(Some(Harness::Claude), &status, false, &runtime);
         assert_eq!(row.state, SurfaceState::Absent);
         assert_eq!(row.blocker, None);
         assert!(
@@ -1136,14 +1157,13 @@ mod tests {
             path: "AGENTS.md".to_string(),
             script_version: None,
             min_version_floor: None,
-            handler_stale: false,
         };
         let runtime = GateRuntime {
             jq_missing: true,
             native_gates: Vec::new(),
             path_version: Some("3.17.0".to_string()),
         };
-        let row = hook_row(Some(Harness::Codex), &status, &runtime);
+        let row = hook_row(Some(Harness::Codex), &status, false, &runtime);
         assert_eq!(row.state, SurfaceState::Installed);
         assert_eq!(row.blocker, None);
         assert_eq!(row.detail, None);

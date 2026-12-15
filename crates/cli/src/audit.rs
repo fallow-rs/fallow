@@ -109,7 +109,7 @@ pub struct AuditResult {
 
 fallow_types::flag_set! {
     /// Flags for [`AuditOptions`].
-    pub struct AuditFlags {
+    pub(crate) struct AuditFlags {
         NO_CACHE,
         QUIET,
         ALLOW_REMOTE_EXTENDS,
@@ -171,7 +171,7 @@ pub struct AuditOptions<'a> {
     pub output: OutputFormat,
     pub json_style: crate::json_style::JsonStyle,
     /// Flags for this request.
-    pub flags: AuditFlags,
+    pub(crate) flags: AuditFlags,
     pub threads: usize,
     pub changed_since: Option<&'a str>,
     pub production_dead_code: Option<bool>,

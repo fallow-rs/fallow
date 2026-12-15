@@ -60,6 +60,8 @@ impl BaseRunInputs {
                 FILE_LINES_CHECK: opts.flags.contains(AuditFlags::FILE_LINES_CHECK),
                 INCLUDE_ENTRY_EXPORTS: opts.flags.contains(AuditFlags::INCLUDE_ENTRY_EXPORTS),
                 SHOW_CASCADE: opts.flags.contains(AuditFlags::SHOW_CASCADE),
+                // Base styling keys keep opt-in `rules.css-* = error` gated on
+                // introduced findings only; the base snapshot is cached.
                 CSS: opts.flags.contains(AuditFlags::CSS),
                 CSS_DEEP: opts.flags.contains(AuditFlags::CSS_DEEP),
             }),
@@ -83,8 +85,6 @@ impl BaseRunInputs {
             fail_on_warnings: super::FailOnWarnings::Off,
             fail_on_weakening: super::WeakeningGate::default(),
             analyses: opts.analyses,
-            // Base styling keys keep opt-in `rules.css-* = error` gated on
-            // introduced findings only; the base snapshot is cached.
             runtime_coverage: None,
             min_invocations_hot: opts.min_invocations_hot,
             mutation_report: None,

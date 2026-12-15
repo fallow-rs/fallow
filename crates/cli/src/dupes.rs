@@ -101,7 +101,7 @@ pub struct DupesOptions<'a> {
     pub output: OutputFormat,
     pub json_style: crate::json_style::JsonStyle,
     /// Flags for this request.
-    pub flags: DupesFlags,
+    pub(crate) flags: DupesFlags,
     /// CLI overrides of the `duplicates` config.
     pub overrides: DupesOverrides,
     /// Positional `[PATH]` scope: root-joined absolute file or directory inside
@@ -214,7 +214,7 @@ pub struct DupesResult {
     /// the human-format note to display the value that was actually applied;
     /// `config.duplicates.min_occurrences` only carries the toml value.
     pub min_occurrences: usize,
-    pub flags: DupesResultFlags,
+    pub(crate) flags: DupesResultFlags,
     /// Workspace, source-discovery, and analysis-stage diagnostics as THIS
     /// analysis saw them, mirroring `CheckResult::workspace_diagnostics` and
     /// the programmatic `DuplicationProgrammaticOutput`. Combined mode runs the
@@ -528,7 +528,7 @@ use fallow_engine::programmatic::{DupesSource, PreparedDupes};
 pub struct DupesRenderOptions<'a> {
     pub result: &'a DupesResult,
     /// Flags for this request.
-    pub flags: DupesRenderFlags,
+    pub(crate) flags: DupesRenderFlags,
     pub json_style: crate::json_style::JsonStyle,
 }
 

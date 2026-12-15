@@ -96,7 +96,7 @@ pub enum SimilarCodeCacheSubcommand {
 
 fallow_types::flag_set! {
     /// Flags for [`SimilarCodeCliInput`].
-    pub struct SimilarCodeCliInputFlags {
+    pub(crate) struct SimilarCodeCliInputFlags {
         ALLOW_REMOTE_EXTENDS,
         NO_CACHE,
         EXPLAIN,
@@ -107,7 +107,7 @@ fallow_types::flag_set! {
 pub struct SimilarCodeCliInput<'a> {
     pub(crate) root: &'a Path,
     pub(crate) config_path: Option<&'a Path>,
-    pub flags: SimilarCodeCliInputFlags,
+    pub(crate) flags: SimilarCodeCliInputFlags,
     pub(crate) threads: usize,
     pub(crate) changed_since: Option<&'a str>,
     pub(crate) diff_file: Option<&'a Path>,

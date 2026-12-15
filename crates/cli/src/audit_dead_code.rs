@@ -192,6 +192,7 @@ fn run_audit_check<'a>(
         config_path: opts.config_path,
         output: opts.output,
         json_style: opts.json_style,
+        // Audit checks for stale baselines once, before the dead code pass.
         flags: fallow_types::flag_set!(CheckFlags {
             QUIET: opts.flags.contains(AuditFlags::QUIET),
             USE_SHARED_DIFF_INDEX: true,
@@ -219,8 +220,6 @@ fn run_audit_check<'a>(
         diff_index: None,
         baseline: opts.dead_code_baseline,
         save_baseline: None,
-        // The gate is answered once by `note_stale_baseline_gate_inert`;
-        // this sub-pass is change-scoped and could only stand down again.
         sarif_file: None,
         run: runnable,
         workspace: opts.workspace,
@@ -447,6 +446,7 @@ fn build_audit_dupes_options<'a>(
         root: opts.root,
         output: opts.output,
         json_style: opts.json_style,
+        // Audit checks for stale baselines once and applies its own gate to clone groups.
         flags: fallow_types::flag_set!(DupesFlags {
             NO_CACHE: opts.flags.contains(AuditFlags::NO_CACHE),
             QUIET: opts.flags.contains(AuditFlags::QUIET),
@@ -470,8 +470,6 @@ fn build_audit_dupes_options<'a>(
         top: None,
         baseline_path: opts.dupes_baseline,
         save_baseline_path: None,
-        // See the dead-code sub-pass: audit answers the flag once itself.
-        // Audit ignores `--fail-on-issues`; its own verdict gates clone groups.
         run: runnable,
         trace: None,
         changed_since,

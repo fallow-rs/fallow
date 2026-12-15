@@ -26,7 +26,7 @@ const AGENTS_GUIDE_TEMPLATE: &str = include_str!("init_agents_guide_template.md"
 
 fallow_types::flag_set! {
     /// Flags for [`ProjectInfo`].
-    pub struct ProjectInfoFlags {
+    pub(crate) struct ProjectInfoFlags {
         IS_MONOREPO,
         HAS_TYPESCRIPT,
         HAS_STORYBOOK,
@@ -47,7 +47,7 @@ fallow_types::flag_set! {
 
 /// Detected project characteristics used to tailor config scaffolding.
 pub struct ProjectInfo {
-    pub flags: ProjectInfoFlags,
+    pub(crate) flags: ProjectInfoFlags,
     pub workspace_patterns: Vec<String>,
     pub workspace_tool: Option<String>,
     pub test_framework: Option<String>,
@@ -602,7 +602,7 @@ fn print_detection_summary(info: &ProjectInfo) {
 
 fallow_types::flag_set! {
     /// Flags for [`InitOptions`].
-    pub struct InitFlags {
+    pub(crate) struct InitFlags {
         USE_TOML,
         AGENTS,
         HOOKS,
@@ -615,7 +615,7 @@ fallow_types::flag_set! {
 pub struct InitOptions<'a> {
     pub root: &'a Path,
     /// Flags for this request.
-    pub flags: InitFlags,
+    pub(crate) flags: InitFlags,
 }
 
 /// Options for installing a managed Git pre-commit hook.

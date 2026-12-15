@@ -250,10 +250,6 @@ pub struct HooksStatusReport {
 }
 
 #[derive(Debug, Serialize)]
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "The JSON format defines separate fields for these values"
-)]
 pub struct HookSurfaceStatus {
     pub installed: bool,
     pub managed_block_present: bool,
@@ -261,18 +257,31 @@ pub struct HookSurfaceStatus {
     pub path: String,
     pub script_version: Option<String>,
     pub min_version_floor: Option<String>,
-    /// A fallow handler is present, but not the one that this install writes
-    /// for the root, so it may not run this gate.
-    #[serde(skip)]
-    pub handler_stale: bool,
+}
+
+pub struct HookInspection {
+    pub report: HooksStatusReport,
+    /// The installed handler differs from the command for this project root.
+    pub claude_handler_stale: bool,
+    pub codex_handler_stale: bool,
 }
 
 pub fn build_hooks_status(root: &Path) -> HooksStatusReport {
-    HooksStatusReport {
-        git: git_hook_status(root),
-        claude: claude_hook_status(root),
-        codex: codex_hook_status(root),
-        codex_gate: codex_gate_status(root),
+    inspect_hooks(root).report
+}
+
+pub fn inspect_hooks(root: &Path) -> HookInspection {
+    let (claude, claude_handler_stale) = claude_hook_status(root);
+    let (codex_gate, codex_handler_stale) = codex_gate_status(root);
+    HookInspection {
+        report: HooksStatusReport {
+            git: git_hook_status(root),
+            claude,
+            codex: codex_hook_status(root),
+            codex_gate,
+        },
+        claude_handler_stale,
+        codex_handler_stale,
     }
 }
 
@@ -291,11 +300,10 @@ fn git_hook_status(root: &Path) -> HookSurfaceStatus {
         path: display_rel(root, &path),
         script_version: None,
         min_version_floor: None,
-        handler_stale: false,
     }
 }
 
-fn claude_hook_status(root: &Path) -> HookSurfaceStatus {
+fn claude_hook_status(root: &Path) -> (HookSurfaceStatus, bool) {
     gate_hook_status(
         root,
         &root.join(".claude").join("settings.json"),
@@ -304,7 +312,7 @@ fn claude_hook_status(root: &Path) -> HookSurfaceStatus {
     )
 }
 
-fn codex_gate_status(root: &Path) -> HookSurfaceStatus {
+fn codex_gate_status(root: &Path) -> (HookSurfaceStatus, bool) {
     gate_hook_status(
         root,
         &root.join(".codex").join("hooks.json"),
@@ -320,7 +328,7 @@ fn gate_hook_status(
     settings_path: &Path,
     script_path: &Path,
     expected_handler: &str,
-) -> HookSurfaceStatus {
+) -> (HookSurfaceStatus, bool) {
     let settings = read_in_root(root, settings_path).ok().flatten();
     let settings_has_handler = settings.as_deref().is_some_and(settings_has_fallow_handler);
     let handler_stale = settings_has_handler
@@ -331,15 +339,17 @@ fn gate_hook_status(
     let script_managed = script
         .as_deref()
         .is_some_and(|text| text.contains(HOOK_SCRIPT_MARKER));
-    HookSurfaceStatus {
-        installed: settings_has_handler && script_managed,
-        managed_block_present: settings_has_handler,
-        user_edited: script.is_some() && !script_managed,
-        path: display_rel(root, script_path),
-        script_version: script.as_deref().and_then(extract_installer_version),
-        min_version_floor: script.as_deref().and_then(extract_min_version_floor),
+    (
+        HookSurfaceStatus {
+            installed: settings_has_handler && script_managed,
+            managed_block_present: settings_has_handler,
+            user_edited: script.is_some() && !script_managed,
+            path: display_rel(root, script_path),
+            script_version: script.as_deref().and_then(extract_installer_version),
+            min_version_floor: script.as_deref().and_then(extract_min_version_floor),
+        },
         handler_stale,
-    }
+    )
 }
 
 fn codex_hook_status(root: &Path) -> HookSurfaceStatus {
@@ -361,7 +371,6 @@ fn codex_hook_status(root: &Path) -> HookSurfaceStatus {
         path: display_rel(root, &path),
         script_version: None,
         min_version_floor: None,
-        handler_stale: false,
     }
 }
 

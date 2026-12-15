@@ -111,7 +111,7 @@ pub fn narrowing_flag(cli: &crate::cli_args::Cli) -> Option<&'static str> {
 
 fallow_types::flag_set! {
     /// Flags for [`BaselinesPruneOptions`].
-    pub struct BaselinesPruneFlags {
+    pub(crate) struct BaselinesPruneFlags {
         NO_CACHE,
         QUIET,
         ALLOW_REMOTE_EXTENDS,
@@ -125,7 +125,7 @@ pub struct BaselinesPruneOptions<'a> {
     pub output: OutputFormat,
     pub json_style: crate::json_style::JsonStyle,
     /// Flags for this request.
-    pub flags: BaselinesPruneFlags,
+    pub(crate) flags: BaselinesPruneFlags,
     pub threads: usize,
     pub only: Vec<BaselineKind>,
     pub targets: BaselineTargets,

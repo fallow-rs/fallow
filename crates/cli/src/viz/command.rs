@@ -321,6 +321,9 @@ fn viz_health_options<'a>(
         root: opts.root,
         config_path: opts.config_path,
         output: OutputFormat::Human,
+        // Churn and ownership require a full git-history walk. Keep Viz on the
+        // retained single-session artifacts and report those capabilities as
+        // unavailable unless a future Viz input supplies them explicitly.
         flags: fallow_types::flag_set!(HealthExecutionFlags {
             NO_CACHE: opts.flags.contains(VizFlags::NO_CACHE),
             QUIET: true,
@@ -347,9 +350,6 @@ fn viz_health_options<'a>(
         baseline: None,
         save_baseline: None,
         baseline_mode: HealthBaselineMode::default(),
-        // Churn and ownership require a full git-history walk. Keep Viz on the
-        // retained single-session artifacts and report those capabilities as
-        // unavailable unless a future Viz input supplies them explicitly.
         ownership_emails: None,
         effort: None,
         gates: HealthGateOptions::default(),

@@ -21,7 +21,7 @@ pub use fallow_config::is_config_fixable;
 
 fallow_types::flag_set! {
     /// Flags for [`FixOptions`].
-    pub struct FixFlags {
+    pub(crate) struct FixFlags {
         QUIET,
         EMIT_OUTPUT,
         DRY_RUN,
@@ -45,7 +45,7 @@ pub struct FixOptions<'a> {
     pub output: OutputFormat,
     pub json_style: crate::json_style::JsonStyle,
     /// Flags for this request.
-    pub flags: FixFlags,
+    pub(crate) flags: FixFlags,
     /// The resolved run of the command. `None` in a test or a benchmark hook,
     /// which loads the config without production mode.
     pub run: crate::cli_production::DeadCodeRun<'a>,

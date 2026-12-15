@@ -1,5 +1,5 @@
 //! Subcommand dispatch for the `fallow` command line.
-/// The path in the environment variable `name`, when it is set and not empty.
+
 use crate::audit::AuditFlags;
 use crate::check::CheckFlags;
 use crate::dupes::DupesFlags;
@@ -9,6 +9,8 @@ use crate::security::SecurityFlags;
 use crate::watch::WatchFlags;
 use fallow_engine::health::HealthExecutionFlags;
 use fallow_engine::health::HealthRunOptionsInputFlags;
+
+/// The path in the environment variable `name`, when it is set and not empty.
 fn path_from_env(name: &str) -> Option<std::path::PathBuf> {
     std::env::var_os(name)
         .filter(|value| !value.is_empty())
@@ -1357,6 +1359,9 @@ fn run_resolved_audit(
                 INCLUDE_ENTRY_EXPORTS: cli.include_entry_exports,
                 SHOW_CASCADE: cli.show_cascade,
                 FAIL_ON_PARSE_ERROR: cli.fail_on_parse_error,
+                // Styling analytics, including deep cross-file reachability, is on
+                // by default in `fallow audit`; both layers remain verdict-neutral
+                // unless a user escalates a styling rule to error.
                 CSS: audit_css_enabled(&inputs.audit_cfg, args),
                 CSS_DEEP: audit_css_deep_enabled(&inputs.audit_cfg, args),
                 BRIEF: args.flags.contains(AuditDispatchArgsFlags::BRIEF),
@@ -1393,9 +1398,6 @@ fn run_resolved_audit(
             fail_on_warnings: audit_fail_on_warnings(&inputs.audit_cfg, args),
             fail_on_weakening: audit_fail_on_weakening(&inputs.audit_cfg, args),
             analyses: inputs.analyses,
-            // Styling analytics, including deep cross-file reachability, is on
-            // by default in `fallow audit`; both layers remain verdict-neutral
-            // unless a user escalates a styling rule to error.
             runtime_coverage: args.runtime_coverage.as_deref(),
             min_invocations_hot: args.min_invocations_hot,
             mutation_report: mutation_report.as_ref(),

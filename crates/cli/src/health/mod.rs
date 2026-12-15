@@ -626,7 +626,7 @@ impl HealthResult {
 
 fallow_types::flag_set! {
     /// Flags for [`HealthPrintOptions`].
-    pub struct HealthPrintFlags {
+    pub(crate) struct HealthPrintFlags {
         QUIET,
         EXPLAIN,
         SUMMARY,
@@ -667,7 +667,7 @@ fallow_types::flag_set! {
 #[derive(Clone, Copy)]
 pub struct HealthPrintOptions<'a> {
     /// Flags for this request.
-    pub flags: HealthPrintFlags,
+    pub(crate) flags: HealthPrintFlags,
     pub gates: HealthGateOptions,
     /// Loaded `--baseline` path, so the stale-baseline gate can name the file
     /// to re-save. `None` when no baseline was loaded, which makes the gate
