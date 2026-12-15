@@ -12681,7 +12681,12 @@
           "id": "only",
           "long": "--only",
           "short": null,
-          "aliases": [],
+          "aliases": [
+            {
+              "name": "--only-analyses",
+              "visible": true
+            }
+          ],
           "value_name": "ONLY",
           "value_names": [
             "ONLY"
@@ -12739,7 +12744,12 @@
           "id": "skip",
           "long": "--skip",
           "short": null,
-          "aliases": [],
+          "aliases": [
+            {
+              "name": "--skip-analyses",
+              "visible": true
+            }
+          ],
           "value_name": "SKIP",
           "value_names": [
             "SKIP"
@@ -15803,7 +15813,12 @@
               "id": "only",
               "long": "--only",
               "short": null,
-              "aliases": [],
+              "aliases": [
+                {
+                  "name": "--only-analyses",
+                  "visible": true
+                }
+              ],
               "value_name": "ONLY",
               "value_names": [
                 "ONLY"
@@ -15827,14 +15842,16 @@
                 },
                 {
                   "name": "dupes",
-                  "aliases": [],
+                  "aliases": [
+                    "duplication"
+                  ],
                   "help": "Duplication baseline (`baselines.dupes`)",
                   "hidden": false
                 }
               ],
               "default": null,
               "env": null,
-              "help": "Prune only these baseline kinds (`dead-code`, `health`, `dupes`). Repeatable or comma-separated",
+              "help": "Prune only these baseline kinds (`dead-code`, `health`, `dupes`). Repeatable or comma-separated. `--only-analyses` is the version 4 name",
               "long_help": null,
               "hidden": false,
               "hidden_in_short_help": false,
@@ -16341,7 +16358,12 @@
           "id": "only",
           "long": "--only",
           "short": null,
-          "aliases": [],
+          "aliases": [
+            {
+              "name": "--only-analyses",
+              "visible": true
+            }
+          ],
           "value_name": "ONLY",
           "value_names": [
             "ONLY"
@@ -16397,7 +16419,12 @@
           "id": "skip",
           "long": "--skip",
           "short": null,
-          "aliases": [],
+          "aliases": [
+            {
+              "name": "--skip-analyses",
+              "visible": true
+            }
+          ],
           "value_name": "SKIP",
           "value_names": [
             "SKIP"

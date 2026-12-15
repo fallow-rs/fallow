@@ -33,6 +33,7 @@ pub struct ConfigArgs {
     /// run or of `fallow audit` does.
     #[arg(
         long,
+        visible_alias = "only-analyses",
         value_delimiter = ',',
         requires = "resolved",
         help_heading = "Run"
@@ -43,6 +44,7 @@ pub struct ConfigArgs {
     /// of `fallow audit` does.
     #[arg(
         long,
+        visible_alias = "skip-analyses",
         value_delimiter = ',',
         requires = "resolved",
         conflicts_with = "only",
