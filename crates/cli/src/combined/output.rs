@@ -36,11 +36,14 @@ pub(super) fn print_combined_report(
         .or_else(|| dupes_result.map(|r| &r.config));
     let codeowners_cfg = config.and_then(|c| c.codeowners.as_deref());
     let workspace_patterns = config.map_or(&[][..], |c| c.workspace_patterns.as_slice());
+    let empty_ignores = fallow_config::IgnoreWorkspacesMatcher::empty();
+    let ignore_workspaces = config.map_or(&empty_ignores, |c| &c.ignore_workspaces);
     let resolver = crate::build_ownership_resolver(
         opts.group_by,
         opts.root,
         codeowners_cfg,
         workspace_patterns,
+        ignore_workspaces,
         opts.output,
     )?;
     print_section_ignore_list_notes(opts, check_result, dupes_result, health_result);

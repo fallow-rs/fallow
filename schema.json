@@ -50,6 +50,14 @@
       },
       "default": []
     },
+    "ignoreWorkspaces": {
+      "description": "Workspace package names, project-root-relative directory paths, or globs to exclude from workspace discovery, file discovery, and the module graph (default: `[]`).\n\nMatching workspaces are omitted before fallow walks or parses their files, saving time and memory in large monorepos. Unlike `--workspace`, which builds the full graph and filters only the report, `ignoreWorkspaces` leaves matching workspaces out of analysis completely.\n\nEntries match either the workspace package name (such as `@acme/api`) or its project-root-relative directory path (such as `services/api` or `services/*`). A single `*` matches within one path segment; use `**` to match across directories. Prefix an entry with `!` to re-include a workspace matched by an earlier wildcard (for example `[\"services/*\", \"!services/gateway\"]`). Patterns are validated at load.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "default": []
+    },
     "supportEntry": {
       "description": "Project-root-relative glob patterns for support entry points: dev scripts, tooling, and setup files that do not run in production (default: `[]`).\n\nIn normal runs, a support entry point keeps its file and imports reachable, just like `entry`. In production mode (`--production` or `production` for dead-code analysis), files matched only by `supportEntry` are excluded so their imports do not mark exports, files, or dependencies as used. Files that also match `entry`, a plugin, or `package.json` stay entry points, and any support file imported by production code remains a normal module. A single `*` matches within one path segment; use `**` to match across directories.",
       "type": "array",

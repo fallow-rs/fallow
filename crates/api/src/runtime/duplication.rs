@@ -161,7 +161,7 @@ pub(super) fn run_duplication_report_with_session(
     let baseline_staleness =
         apply_run_dupes_baseline(&mut report, resolved, session, focused_on_changed_files)?;
     let dupes_config = build_dupes_config(options, &session.config().duplicates);
-    let workspace_roots = workspace_roots_for_session(resolved, session.workspaces())?;
+    let workspace_roots = workspace_roots_for_session(resolved, session)?;
     fallow_engine::duplicates::apply_scope(
         &mut report,
         &fallow_engine::duplicates::DuplicationScope {

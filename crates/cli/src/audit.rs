@@ -292,8 +292,8 @@ use cache::{
     ensure_audit_base_snapshot_cache_dir, snapshot_from_cached,
 };
 use cache::{
-    AuditBaseSnapshotCacheKey, audit_base_snapshot_cache_key, audit_workspace_patterns,
-    load_cached_base_snapshot, save_cached_base_snapshot, sorted_keys,
+    AuditBaseSnapshotCacheKey, audit_base_snapshot_cache_key, audit_ignore_workspaces,
+    audit_workspace_patterns, load_cached_base_snapshot, save_cached_base_snapshot, sorted_keys,
 };
 use fallow_api::audit_run::{AuditShas, RepositoryAudit, RepositoryOutcome};
 use snapshot_hash::compute_graph_snapshot_hash;
@@ -704,6 +704,7 @@ fn compute_brief_co_change_gaps(
         opts.workspace,
         opts.changed_workspaces,
         &check.workspaces,
+        &check.config.ignore_workspaces,
     )
     .ok()
     .flatten();
