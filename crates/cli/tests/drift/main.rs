@@ -578,8 +578,9 @@ fn i13_group_selector_and_trend_baseline_agree_across_surfaces() {
         ));
         let mcp = with_server(|server| {
             server.call_tool(
-                "check_health",
+                "analyze",
                 &serde_json::json!({
+                    "kind":"health",
                     "root": root.display().to_string(),
                     "no_cache": true,
                     "group_by": "directory",
@@ -624,20 +625,41 @@ fn i11_finding_id_queries_agree_across_surfaces() {
         let mut requested = expected.clone();
         requested.push(UNKNOWN_FINDING_ID.to_string());
 
-        let mut runs = vec![
-            ("CLI".to_string(), cli_finding_id_query(root, &requested)),
+        let query = |server: &mut McpServer, path| {
+            mcp_finding_id_query(server, path, root, &requested, &project.scratch)
+        };
+        let runs = [
+            (
+                "CLI".to_string(),
+                cli_finding_id_query(root, &requested, None),
+            ),
             (
                 "fallow_engine".to_string(),
                 api_finding_id_query(root, &requested),
             ),
+            (
+                "MCP Typed".to_string(),
+                with_typed_server(|server| query(server, McpPath::Typed)),
+            ),
         ];
-        for path in [McpPath::Typed, McpPath::CliFallback] {
-            let envelope = with_server(|server| {
-                mcp_finding_id_query(server, path, root, &requested, &project.scratch)
-            });
-            runs.push((format!("MCP {path:?}"), envelope));
-        }
-        project.explain(invariants::i11_finding_id_query_agrees(&runs, &expected))
+        project.explain(invariants::i11_finding_id_query_agrees(&runs, &expected))?;
+
+        // Even an empty baseline makes the query inconclusive. Give the CLI
+        // and the MCP fallback the same file to compare the complete verdict.
+        let baseline_runs = [
+            (
+                "CLI with baseline".to_string(),
+                cli_finding_id_query(root, &requested, Some(&project.scratch)),
+            ),
+            (
+                "MCP CliFallback".to_string(),
+                with_server(|server| query(server, McpPath::CliFallback)),
+            ),
+        ];
+        project.explain(invariants::i11_finding_id_query_agrees(
+            &baseline_runs,
+            &expected,
+        ))
     });
 }
 
@@ -931,14 +953,14 @@ fn type_aware_config_agrees_across_surfaces() {
         }
         assert_trace_export_agrees(config, root);
         for (analysis, tool) in [
-            (Analysis::DeadCode, "analyze"),
-            (Analysis::Health, "check_health"),
+            (Analysis::DeadCode, "dead-code"),
+            (Analysis::Health, "health"),
         ] {
             let cli = cli_analysis_envelope(analysis, root, &Scope::default(), None);
             let mcp = with_server(|server| {
                 server.call_tool(
-                    tool,
-                    &serde_json::json!({"root": root.display().to_string(), "no_cache": true}),
+                    "analyze",
+                    &serde_json::json!({"kind":tool,"root": root.display().to_string(), "no_cache": true}),
                 )
             });
             assert_type_aware_meta_agrees(&format!("{tool}, {config}"), &cli, &mcp);
@@ -1003,7 +1025,7 @@ fn lsp_counts_agree_with_options(
     options: &Value,
     cli_args: &[&str],
 ) -> Result<BTreeMap<String, u64>, String> {
-    let mut args = vec!["--skip".to_string(), "health".to_string()];
+    let mut args = vec!["--skip-analyses".to_string(), "health".to_string()];
     args.extend(cli_args.iter().map(ToString::to_string));
     let cli = cli_envelope(&run_cli(&project.root, &args));
     let params = lsp::lsp_analysis_complete(&project.root, &project.scratch, options);
@@ -1180,8 +1202,9 @@ fn assert_trace_export_agrees(config: &str, root: &std::path::Path) {
     let cli = crate::common::parse_json(&output);
     let mcp = with_server(|server| {
         server.call_tool_allowing_error(
-            "trace_export",
+            "inspect",
             &serde_json::json!({
+                "kind":"export",
                 "root": root.display().to_string(),
                 "file": file,
                 "export_name": export,
@@ -1191,15 +1214,15 @@ fn assert_trace_export_agrees(config: &str, root: &std::path::Path) {
     });
     assert_eq!(
         mcp["error"], cli["error"],
-        "trace_export, {config}: CLI {cli}, MCP {mcp}"
+        "inspect export, {config}: CLI {cli}, MCP {mcp}"
     );
     if cli["error"] == true {
-        assert_eq!(mcp["message"], cli["message"], "trace_export, {config}");
+        assert_eq!(mcp["message"], cli["message"], "inspect export, {config}");
     } else {
         assert_eq!(
             mcp.get("semantic").is_some(),
             cli.get("semantic").is_some(),
-            "trace_export, {config}: CLI {cli}, MCP {mcp}"
+            "inspect export, {config}: CLI {cli}, MCP {mcp}"
         );
     }
     assert_api_refuses(
@@ -1603,10 +1626,8 @@ fn audit_controls_see_renames_and_manifests() {
         .unwrap_or_else(|err| panic!("{err}"));
 }
 
-/// I5 for the audit sub-analysis keys: under each config, the CLI, the MCP
-/// typed route and `fallow_engine` skip the same sub-analyses, mark them in the
-/// summary, and report the same keys. With `duplication.enabled` false, a
-/// `skip` of health also agrees, and on MCP that call takes the CLI route.
+/// I5 checks the skipped analyses, summary and finding keys in each audit.
+/// The typed MCP route must honor both the config and `skip_analyses`.
 #[test]
 #[ignore = "needs the fallow-mcp binary; run with: cargo build -p fallow-mcp && cargo test -p fallow-cli --test drift -- --include-ignored"]
 fn i5_audit_sub_analysis_keys_agree_across_surfaces() {
@@ -1620,21 +1641,17 @@ fn i5_audit_sub_analysis_keys_agree_across_surfaces() {
     for (config, skip, skipped) in cases {
         let project = audit_config_project(config);
         let root = &project.root;
-        let (mcp_route, mcp) = if skip.is_empty() {
-            (
-                "MCP Typed",
-                with_typed_server(|server| mcp_audit(server, root)),
-            )
-        } else {
-            (
-                "MCP CLI route",
-                with_server(|server| mcp_audit_skipping(server, root, skip)),
-            )
-        };
+        let mcp = with_typed_server(|server| {
+            if skip.is_empty() {
+                mcp_audit(server, root)
+            } else {
+                mcp_audit_skipping(server, root, skip)
+            }
+        });
         let health = skip.contains(&"health").then_some(false);
         let envelopes = vec![
             ("CLI".to_string(), cli_audit_skipping(root, skip)),
-            (mcp_route.to_string(), mcp),
+            ("MCP Typed".to_string(), mcp),
             (
                 "fallow_engine".to_string(),
                 api_audit_with_health(root, health),
@@ -2436,25 +2453,20 @@ fn every_verdict_command_row_has_an_i7_case() {
     }
 }
 
-/// First parallel I7 shard: standalone analysis commands and MCP CLI-fallback
-/// verdict parity, reusing the CLI JSON envelopes without initializing git.
+/// Compare the standalone gates and the MCP subprocess verdicts without Git.
 #[test]
 #[ignore = "needs the fallow-mcp binary; run with: cargo build -p fallow-mcp && cargo test -p fallow-cli --test drift -- --include-ignored"]
 fn i7_standalone_and_mcp_verdicts_agree() {
     run_invariant("I7 (standalone/MCP)", |model| {
         let project = Project::new_without_git(model, true);
-        let mut cli_envelopes: BTreeMap<&str, Value> = BTreeMap::new();
         for command in VERDICT_COMMANDS
             .iter()
             .filter(|command| command.shard == VerdictShard::Standalone)
         {
             let runs = verdict_runs(&project, command, &[]);
-            if let Some(cmd) = command.args.first().copied() {
-                cli_envelopes.insert(cmd, runs.machine[0].1.clone());
-            }
             project.explain(invariants::i7_verdicts_agree(&runs))?;
         }
-        project.explain(mcp_verdicts_agree(&project, &cli_envelopes))
+        project.explain(mcp_verdicts_agree(&project))
     });
 }
 
@@ -2574,16 +2586,14 @@ fn verdict_runs(
     }
 }
 
-/// The MCP tools that wrap the CLI envelope state the verdict of the CLI run.
-/// The typed path runs `fallow_engine`, which runs no CLI gate and publishes no
-/// `gate_outcomes`, so only the CLI-fallback path is compared.
-fn mcp_verdicts_agree(project: &Project, cli_envelopes: &BTreeMap<&str, Value>) -> Verdict {
+/// The baseline that selects the subprocess route also adds a gate.
+/// Give both commands the same file to compare all gate outcomes.
+fn mcp_verdicts_agree(project: &Project) -> Verdict {
     let unscoped = Scope::default();
     let mut problems = Vec::new();
     for analysis in Analysis::ALL {
-        let cli = cli_envelopes
-            .get(analysis.cli_command())
-            .expect("standalone shard ran every analysis CLI command");
+        let file = surfaces::fallback_baseline(analysis, &project.scratch, false);
+        let cli = cli_analysis_envelope(analysis, &project.root, &unscoped, Some(&file));
         let mcp = with_server(|server| {
             mcp_envelope(
                 server,
@@ -2595,10 +2605,10 @@ fn mcp_verdicts_agree(project: &Project, cli_envelopes: &BTreeMap<&str, Value>) 
             )
         });
         let (cli_verdict, mcp_verdict) = (
-            invariants::stated_verdict(cli),
+            invariants::stated_verdict(&cli),
             invariants::stated_verdict(&mcp),
         );
-        if cli_verdict != mcp_verdict {
+        if cli_verdict != mcp_verdict || cli["gate_outcomes"] != mcp["gate_outcomes"] {
             problems.push(format!(
                 "{analysis:?}: CLI states {cli_verdict:?} ({}), MCP CliFallback states \
                  {mcp_verdict:?} ({})",

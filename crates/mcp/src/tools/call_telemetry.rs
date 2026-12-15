@@ -52,6 +52,7 @@ const RECORD_TIMEOUT: Duration = Duration::from_secs(60);
 const RECORD_SLOTS: usize = 2;
 
 tokio::task_local! {
+    pub(super) static ROUTE: (&'static str,&'static str);
     static CLI_STARTED: Arc<AtomicBool>;
 }
 
@@ -132,14 +133,25 @@ pub(super) fn note_cli_started() {
 
 /// Run one tool call and, when it ran in this process, record it after the
 /// answer. The answer never waits for telemetry.
-pub async fn track_call<F>(binary: &str, tool: &str, work: F) -> Result<CallToolResponse, McpError>
+pub async fn track_call<F>(
+    binary: &str,
+    tool: &str,
+    operation: &'static str,
+    work: F,
+) -> Result<CallToolResponse, McpError>
 where
     F: Future<Output = Result<CallToolResponse, McpError>>,
 {
     let started = Instant::now();
     let cli_started = Arc::new(AtomicBool::new(false));
     let in_flight = InFlight::start();
-    let result = CLI_STARTED.scope(Arc::clone(&cli_started), work).await;
+    let name = recorded_tool(tool).unwrap_or_default();
+    let result = ROUTE
+        .scope(
+            (name, operation),
+            CLI_STARTED.scope(Arc::clone(&cli_started), work),
+        )
+        .await;
     drop(in_flight);
     let Some(failed) = call_outcome(&result) else {
         return result;
@@ -161,8 +173,18 @@ where
     tokio::spawn(async move {
         let wanted = telemetry_wanted(&binary).await;
         if wanted != Wanted::No {
-            let count = text.and_then(|text| call_counts::result_count(tool, &text));
-            run_record(&binary, tool, elapsed, Outcome { failed, count }, wanted).await;
+            let count = text.and_then(|text| {
+                call_counts::result_count(if tool == "analyze" { operation } else { tool }, &text)
+            });
+            run_record(
+                &binary,
+                tool,
+                operation,
+                elapsed,
+                Outcome { failed, count },
+                wanted,
+            )
+            .await;
         }
     });
     result
@@ -284,7 +306,14 @@ fn wanted_from_status(stdout: &[u8]) -> Option<Wanted> {
 
 /// Run `fallow telemetry record` for one call, in a bounded slot and under
 /// [`RECORD_TIMEOUT`]. Its result never reaches the client.
-async fn run_record(binary: &str, tool: &str, elapsed: Duration, outcome: Outcome, wanted: Wanted) {
+async fn run_record(
+    binary: &str,
+    tool: &str,
+    operation: &str,
+    elapsed: Duration,
+    outcome: Outcome,
+    wanted: Wanted,
+) {
     let Ok(_slot) = RECORDS.acquire().await else {
         return;
     };
@@ -295,6 +324,7 @@ async fn run_record(binary: &str, tool: &str, elapsed: Duration, outcome: Outcom
         .arg(duration_ms.to_string())
         .env("FALLOW_INTEGRATION_SURFACE", "mcp")
         .env("FALLOW_MCP_TOOL", tool)
+        .env("FALLOW_MCP_OPERATION", operation)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(if wanted == Wanted::Print {
@@ -382,7 +412,7 @@ mod tests {
 
     #[test]
     fn only_known_tools_outside_code_mode_are_recorded() {
-        assert_eq!(recorded_tool("project_info"), Some("project_info"));
+        assert_eq!(recorded_tool("project"), Some("project"));
         assert_eq!(recorded_tool("code_execute"), None);
         assert_eq!(recorded_tool("../private/tool"), None);
     }

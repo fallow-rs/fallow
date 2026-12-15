@@ -23,7 +23,6 @@ use super::api_runtime::{EnvScope, SharedParams, shared_analysis_options};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum TypedTool {
     Analyze,
-    CheckChanged,
     CheckArchitecture,
     FindDuplication,
     CheckHealth,
@@ -46,9 +45,8 @@ pub(super) enum TypedTool {
 impl TypedTool {
     /// Every typed tool.
     #[cfg(test)]
-    const ALL: [Self; 18] = [
+    const ALL: [Self; 17] = [
         Self::Analyze,
-        Self::CheckChanged,
         Self::CheckArchitecture,
         Self::FindDuplication,
         Self::CheckHealth,
@@ -67,36 +65,43 @@ impl TypedTool {
         Self::Combined,
     ];
 
-    /// The name of the tool on the MCP wire. Code Mode names the combined
-    /// host call `combined`.
     #[cfg(test)]
-    pub(super) const fn name(self) -> &'static str {
+    const fn route(self) -> (&'static str, &'static str) {
         match self {
-            Self::Analyze => "analyze",
-            Self::CheckChanged => "check_changed",
-            Self::CheckArchitecture => "check_architecture",
-            Self::FindDuplication => "find_duplication",
-            Self::CheckHealth => "check_health",
-            Self::Audit => "audit",
-            Self::DecisionSurface => "decision_surface",
-            Self::ProjectInfo => "project_info",
-            Self::ListBoundaries => "list_boundaries",
-            Self::FeatureFlags => "feature_flags",
-            Self::TraceExport => "trace_export",
-            Self::TraceFile => "trace_file",
-            Self::TraceImportPath => "trace_import_path",
-            Self::TraceError => "trace_error",
-            Self::TraceDependency => "trace_dependency",
-            Self::TraceClone => "trace_clone",
-            Self::MutationPlan => "mutation_plan",
-            Self::Combined => "combined",
+            Self::Analyze => ("analyze", "dead-code"),
+            Self::CheckArchitecture => ("analyze", "architecture"),
+            Self::FindDuplication => ("analyze", "duplication"),
+            Self::CheckHealth => ("analyze", "health"),
+            Self::Audit => ("audit", "report"),
+            Self::DecisionSurface => ("audit", "decision-surface"),
+            Self::ProjectInfo => ("project", "info"),
+            Self::ListBoundaries => ("project", "boundaries"),
+            Self::FeatureFlags => ("analyze", "flags"),
+            Self::TraceExport => ("inspect", "export"),
+            Self::TraceFile => ("inspect", "file"),
+            Self::TraceImportPath => ("trace", "import-path"),
+            Self::TraceError => ("trace", "error"),
+            Self::TraceDependency => ("trace", "dependency"),
+            Self::TraceClone => ("trace", "clone"),
+            Self::MutationPlan => ("mutation", "plan"),
+            Self::Combined => ("analyze", "combined"),
         }
     }
 
-    /// The tool with the wire name `name`.
     #[cfg(test)]
-    fn from_name(name: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|tool| tool.name() == name)
+    fn name(self) -> String {
+        let (tool, operation) = self.route();
+        format!("{tool} {operation}")
+    }
+
+    #[cfg(test)]
+    fn from_input(input: &serde_json::Value) -> Option<Self> {
+        let name = input["tool"].as_str()?;
+        let group = crate::routes::group(name)?;
+        let operation = group.validate(input["params"].as_object()?).ok()?;
+        Self::ALL
+            .into_iter()
+            .find(|tool| tool.route() == (name, operation))
     }
 
     /// The entry that the `fallow-engine` runner of the tool uses, with the
@@ -109,9 +114,7 @@ impl TypedTool {
     #[cfg(test)]
     pub(super) fn entry(self, production: ToolProduction) -> ProgrammaticEntry {
         match self {
-            Self::Analyze | Self::CheckChanged | Self::CheckArchitecture => {
-                ProgrammaticEntry::DeadCode
-            }
+            Self::Analyze | Self::CheckArchitecture => ProgrammaticEntry::DeadCode,
             Self::FindDuplication | Self::TraceClone => ProgrammaticEntry::Duplication,
             Self::CheckHealth => ProgrammaticEntry::Health,
             Self::DecisionSurface => ProgrammaticEntry::DecisionSurface,
@@ -152,7 +155,6 @@ impl TypedTool {
     const fn env_scope(self) -> EnvScope {
         match self {
             Self::Analyze
-            | Self::CheckChanged
             | Self::CheckArchitecture
             | Self::FindDuplication
             | Self::CheckHealth

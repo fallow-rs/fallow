@@ -3,9 +3,9 @@ use std::sync::atomic::AtomicBool;
 
 use crate::params::AuditParams;
 
-use fallow_config::{AuditGate, AuditWorsened};
-use fallow_engine::programmatic::AnalysisOptions;
+use fallow_config::{AuditGate, AuditWorsened, CommandKind, PlannedAnalysis};
 use fallow_engine::programmatic::run::EnvSnapshot;
+use fallow_engine::programmatic::{AnalysisOptions, AnalysisSelection};
 use fallow_engine::programmatic::{
     AuditOptions, CoverageInputs, run_audit as run_audit_api, serialize_audit_programmatic_json,
 };
@@ -20,7 +20,7 @@ use super::{
         run_api_blocking, shared_params, typed_tool_result, typed_type_aware,
         workspace_patterns_from_param,
     },
-    fallback_policy::{baseline_requested, filled, grouped_requested, type_aware_requested},
+    fallback_policy::{filled, grouped_requested, type_aware_requested},
     push_global, push_remote_extends, push_scope, push_str_flag,
     run_inputs::{ToolProduction, TypedTool, typed_call},
     run_tool, validation_error_body,
@@ -154,8 +154,16 @@ pub fn build_audit_args(params: &AuditParams) -> Result<Vec<String>, String> {
     push_str_flag(&mut args, "--base", params.base.as_deref());
     push_scope(&mut args, params.production, params.workspace.as_deref());
     push_audit_production_flags(&mut args, params);
-    push_selection(&mut args, "--only", params.only.as_deref());
-    push_selection(&mut args, "--skip", params.skip.as_deref());
+    push_selection(
+        &mut args,
+        "--only-analyses",
+        params.only_analyses.as_deref(),
+    );
+    push_selection(
+        &mut args,
+        "--skip-analyses",
+        params.skip_analyses.as_deref(),
+    );
     if params.css == Some(false) {
         args.push("--no-css".to_string());
     }
@@ -246,84 +254,51 @@ fn push_audit_coverage_flags(args: &mut Vec<String>, params: &AuditParams) {
     }
 }
 
-/// The values of `only` and `skip`, as bare `fallow --only` takes them.
-const AUDIT_SELECTION_VALUES: [&str; 5] = [
-    "dead-code",
-    "check",
-    "architecture",
-    "duplication",
-    "health",
-];
-
-/// Reject a selection the CLI would reject, with the MCP parameter names.
+/// A baseline needs its analysis. Architecture uses the dead-code baseline.
 fn validate_audit_selection(params: &AuditParams) -> Result<(), String> {
-    let only = params.only.as_deref().unwrap_or_default();
-    let skip = params.skip.as_deref().unwrap_or_default();
-    if !only.is_empty() && !skip.is_empty() {
-        return Err(validation_error_body(
-            "only and skip are mutually exclusive. Remove one of the two parameters.",
-        ));
-    }
-    if let Some(value) = only
-        .iter()
-        .chain(skip)
-        .find(|value| !AUDIT_SELECTION_VALUES.contains(&value.as_str()))
-    {
-        return Err(validation_error_body(format!(
-            "Invalid sub-analysis '{value}'. Valid values: dead-code, architecture, duplication, health"
-        )));
-    }
-    let left_out = |names: &[&str]| {
-        if only.is_empty() {
-            skip.iter().any(|value| names.contains(&value.as_str()))
-        } else {
-            !only.iter().any(|value| names.contains(&value.as_str()))
-        }
-    };
-    for (names, param, baseline) in [
+    let (only, skip) = fallow_types::mcp_manifest::analysis_selection(
+        params.only_analyses.as_deref(),
+        params.skip_analyses.as_deref(),
+        true,
+    )
+    .map_err(validation_error_body)?;
+    let selection = AnalysisSelection::from_lists(CommandKind::Audit, &only, &skip);
+    for (pass, param, baseline) in [
         (
-            &["dead-code", "check", "architecture"][..],
+            PlannedAnalysis::DeadCode,
             "dead_code_baseline",
             params.dead_code_baseline.as_deref(),
         ),
         (
-            &["health"][..],
+            PlannedAnalysis::Health,
             "health_baseline",
             params.health_baseline.as_deref(),
         ),
         (
-            &["duplication"][..],
+            PlannedAnalysis::Duplication,
             "duplication_baseline",
             params.duplication_baseline.as_deref(),
         ),
     ] {
-        // `skip: ["architecture"]` keeps the dead-code pass, so only the
-        // dead-code names count on the skip side.
-        let names = if only.is_empty() {
-            &names[..names.len().min(2)]
-        } else {
-            names
-        };
-        if filled(baseline) && left_out(names) {
+        let excluded = selection.skip.contains(&pass)
+            || (!selection.only.is_empty() && !selection.only.contains(&pass));
+        if excluded && filled(baseline) {
             return Err(validation_error_body(format!(
-                "{param} has no effect: only or skip leaves that sub-analysis out. Remove one of the parameters."
+                "{param} has no effect. The analysis is outside only_analyses or in skip_analyses."
             )));
         }
     }
     Ok(())
 }
 
-/// Push `--only` or `--skip` with a comma-separated value list.
+/// Pass the selected analysis names in one comma-separated list.
 fn push_selection(args: &mut Vec<String>, flag: &str, values: Option<&[String]>) {
     if let Some(values) = values.filter(|values| !values.is_empty()) {
         args.extend([flag.to_string(), values.join(",")]);
     }
 }
 
-/// An invalid `gate` or `worsened` also takes the CLI, so the CLI reports the
-/// error. A
-/// sub-analysis selection takes the CLI too, so `only` and `skip` keep the
-/// exact bare `fallow` semantics, including `architecture`.
+/// Let the CLI report an invalid gate or worsening policy.
 fn requires_cli_fallback(params: &AuditParams) -> bool {
     let gate = params.gate.as_deref().unwrap_or("new-only");
     !VALID_AUDIT_GATES.contains(&gate)
@@ -331,22 +306,14 @@ fn requires_cli_fallback(params: &AuditParams) -> bool {
             .worsened
             .as_deref()
             .is_some_and(|worsened| !VALID_AUDIT_WORSENED.contains(&worsened))
-        || params
-            .only
-            .as_ref()
-            .is_some_and(|values| !values.is_empty())
-        || params
-            .skip
-            .as_ref()
-            .is_some_and(|values| !values.is_empty())
         || type_aware_requested(
             params.type_aware,
             params.type_aware_projects.as_deref(),
             params.type_aware_require.as_ref(),
         )
-        || baseline_requested(params.dead_code_baseline.as_deref(), None)
-        || baseline_requested(params.health_baseline.as_deref(), None)
-        || baseline_requested(params.duplication_baseline.as_deref(), None)
+        || filled(params.dead_code_baseline.as_deref())
+        || filled(params.health_baseline.as_deref())
+        || filled(params.duplication_baseline.as_deref())
         || grouped_requested(params.group_by.as_deref())
         || params.explain_skipped == Some(true)
         || filled(params.runtime_coverage.as_deref())
@@ -377,21 +344,27 @@ pub(super) fn audit_options_from_params(
         cancellation,
     );
     let audit = production.audit();
+    let mut analysis = call.analysis;
+    (analysis.gates.only_analyses, analysis.gates.skip_analyses) =
+        fallow_types::mcp_manifest::analysis_selection(
+            params.only_analyses.as_deref(),
+            params.skip_analyses.as_deref(),
+            true,
+        )
+        .map_err(validation_error_body)?;
     Ok(AuditOptions {
         analysis: AnalysisOptions {
             workspace: workspace_patterns_from_param(params.workspace.as_deref()),
             explain: true,
             type_aware: typed_type_aware(params.type_aware),
             no_baseline: params.no_baseline.unwrap_or(false),
-            ..call.analysis
+            ..analysis
         },
         base: non_empty_string(params.base.as_deref()),
         production: audit.production,
         production_dead_code: audit.dead_code,
         production_health: audit.health,
         production_duplication: audit.duplication,
-        // The typed route runs only without `only` and `skip`, so the config
-        // decides the selection.
         dead_code: None,
         health: None,
         duplication: None,

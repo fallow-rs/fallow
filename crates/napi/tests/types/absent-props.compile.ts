@@ -1,43 +1,25 @@
-import {
-  detectDeadCode,
-  type AbsentComponentPropFinding,
-  type ConstantParameterFinding,
-  type DeadCodeOptions,
-} from "../../types/index.js";
+import { analyze, audit } from "../../types/index.js";
 
-const options: DeadCodeOptions = { root: ".", only: ["absent-component-props"] };
-const consume = async (): Promise<void> => {
-  const report = await detectDeadCode(options);
-  const candidates: AbsentComponentPropFinding[] = report.absent_component_props ?? [];
-  for (const candidate of candidates) {
-    const defaults: boolean = candidate.has_default;
-    const callers: string[] = candidate.inspected_call_sites.map((caller) => caller.path);
-    const count: number = report.summary.absent_component_props;
-    void defaults;
-    void callers;
-    void count;
+async function consume() {
+  const report = await analyze({
+    kind: "dead-code",
+    onlyRules: ["absent-component-prop", "constant-parameter"],
+  });
+  for (const finding of report.findings) {
+    if (finding.rule === "absent-component-prop") {
+      const defaults: boolean = finding.details.has_default;
+      const callers: string[] = finding.details.inspected_call_sites.map((caller) => caller.path);
+      void [defaults, callers];
+    }
+    if (finding.rule === "constant-parameter") {
+      const reason: string = finding.details.reason;
+      void reason;
+    }
   }
-};
+  const combined: "combined" = (await analyze()).kind;
+  const review: "audit" = (await audit({ onlyAnalyses: ["dead-code"] })).kind;
+  void [combined, review];
+  // @ts-expect-error Only the duplication analysis accepts minTokens.
+  await analyze({ kind: "flags", minTokens: 10 });
+}
 void consume;
-
-const constantOptions: DeadCodeOptions = { root: ".", only: ["constant-parameters"] };
-const consumeConstantParameters = async (): Promise<void> => {
-  const report = await detectDeadCode(constantOptions);
-  const candidates: ConstantParameterFinding[] = report.constant_parameters ?? [];
-  const total: number | undefined = report.summary.constant_parameters;
-  void total;
-  for (const candidate of candidates) {
-    const reason: string = candidate.reason;
-    const text: string | undefined = candidate.value?.text;
-    const callers: string[] = candidate.inspected_call_sites.map((caller) => caller.path);
-    void reason;
-    void text;
-    void callers;
-  }
-};
-void consumeConstantParameters;
-
-const dependencyOptions: DeadCodeOptions = { root: ".", only: ["unused-deps"] };
-const hiddenCount = async (): Promise<number | undefined> =>
-  (await detectDeadCode(dependencyOptions)).misplaced_dependencies_hidden;
-void hiddenCount;

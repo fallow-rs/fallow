@@ -8,8 +8,10 @@
   },
   "inputs": {
     "mcp": {
-      "tool": "find_duplication",
-      "params": {}
+      "tool": "analyze",
+      "params": {
+        "kind": "duplication"
+      }
     },
     "cli": {
       "argv": [
@@ -22,7 +24,10 @@
       "entry": "duplication"
     },
     "node": {
-      "function": "detectDuplication"
+      "function": "analyze",
+      "options": {
+        "kind": "duplication"
+      }
     },
     "lsp": {
       "initializationOptions": {}

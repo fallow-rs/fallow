@@ -99,17 +99,21 @@ fn dead_code_agrees(seed: u64) {
         "the CLI reports no finding".into()
     });
 
-    let mcp = facts::dead_code(&run.mcp.call("analyze", &root, &json!({ "no_cache": true })));
-    failures.same("MCP `analyze` findings", &reference, &mcp);
+    let mcp = facts::dead_code(&run.mcp.call(
+        "analyze",
+        &root,
+        &json!({"kind":"dead-code",  "no_cache": true }),
+    ));
+    failures.same("MCP `analyze dead-code` findings", &reference, &mcp);
     let scratch = tempfile::tempdir().expect("scratch dir");
     let baseline = empty_baseline(scratch.path(), "dead-code");
     let mcp_cli_route = facts::dead_code(&run.mcp.call(
         "analyze",
         &root,
-        &json!({ "no_cache": true, "baseline": baseline }),
+        &json!({"kind":"dead-code",  "no_cache": true, "baseline": baseline }),
     ));
     failures.same(
-        "MCP `analyze` with `baseline` (CLI route) findings",
+        "MCP `analyze dead-code` with `baseline` (CLI route) findings",
         &reference,
         &mcp_cli_route,
     );
@@ -121,13 +125,13 @@ fn dead_code_agrees(seed: u64) {
     if let Some(addon) = surfaces::node_addon() {
         let node = surfaces::node(
             &addon,
-            "detectDeadCode",
-            &json!({ "root": root, "noCache": true }),
+            "analyze",
+            &json!({ "kind": "dead-code", "root": root, "noCache": true }),
             &std::env::temp_dir(),
             &[],
         );
         failures.same(
-            "Node `detectDeadCode` findings",
+            "Node `analyze dead-code` findings",
             &reference,
             &facts::dead_code(&node),
         );
@@ -159,6 +163,40 @@ fn empty_baseline(dir: &Path, command: &str) -> String {
     baseline_arg
 }
 
+fn duplication_gate_agrees(mcp: &mut Mcp, root: &Path) {
+    let gated = surfaces::cli(
+        root,
+        &["duplication", "--no-cache", "--threshold", "0"],
+        &[],
+    );
+    let typed = mcp.call(
+        "analyze",
+        root,
+        &json!({"kind": "duplication","threshold":0,"no_cache":true}),
+    );
+    assert_eq!(gated["exit_code"], 1);
+    assert_eq!(typed["exit_code"], gated["exit_code"]);
+    assert_eq!(typed["gate_outcomes"], gated["gate_outcomes"]);
+    let report = mcp.call(
+        "analyze",
+        root,
+        &json!({"kind": "duplication","threshold":0,"report_only":true,"no_cache":true}),
+    );
+    assert_eq!(report["exit_code"], 0);
+    let cli_report = surfaces::cli(
+        root,
+        &[
+            "duplication",
+            "--no-cache",
+            "--threshold",
+            "0",
+            "--report-only",
+        ],
+        &[],
+    );
+    assert_eq!(report["gate_outcomes"], cli_report["gate_outcomes"]);
+}
+
 /// The clone groups and families, in report order, agree on every surface
 /// and on every scope that covers each file: no scope, `--changed-since`
 /// the base commit, an empty baseline, and `audit` against the base commit.
@@ -170,6 +208,7 @@ fn duplication_agrees(seed: u64) {
     let baseline = empty_baseline(scratch.path(), "duplication");
     let mut failures = Failures::default();
 
+    duplication_gate_agrees(&mut run.mcp, &root);
     let reference = facts::duplication(&surfaces::cli(&root, &["duplication", "--no-cache"], &[]));
     failures.check(reference.families.len() >= 2, || {
         format!("the CLI reports fewer than two clone families: {reference:?}")
@@ -198,24 +237,27 @@ fn duplication_agrees(seed: u64) {
                 .clone(),
         ),
         (
-            "MCP `find_duplication`",
-            run.mcp
-                .call("find_duplication", &root, &json!({ "no_cache": true })),
-        ),
-        (
-            "MCP `find_duplication` with `changed_since`",
+            "MCP `analyze duplication`",
             run.mcp.call(
-                "find_duplication",
+                "analyze",
                 &root,
-                &json!({ "no_cache": true, "changed_since": base }),
+                &json!({"kind": "duplication",  "no_cache": true }),
             ),
         ),
         (
-            "MCP `find_duplication` with `baseline` (CLI route)",
+            "MCP `analyze duplication` with `changed_since`",
             run.mcp.call(
-                "find_duplication",
+                "analyze",
                 &root,
-                &json!({ "no_cache": true, "baseline": baseline }),
+                &json!({"kind": "duplication",  "no_cache": true, "changed_since": base }),
+            ),
+        ),
+        (
+            "MCP `analyze duplication` with `baseline` (CLI route)",
+            run.mcp.call(
+                "analyze",
+                &root,
+                &json!({"kind": "duplication",  "no_cache": true, "baseline": baseline }),
             ),
         ),
         (
@@ -234,25 +276,15 @@ fn duplication_agrees(seed: u64) {
         ),
     ];
     if let Some(addon) = surfaces::node_addon() {
+        let mut options = json!({"kind":"duplication","root":root,"noCache":true});
+        let analyze = |options: &Value| {
+            surfaces::node(&addon, "analyze", options, &std::env::temp_dir(), &[])
+        };
+        candidates.push(("Node `analyze duplication`", analyze(&options)));
+        options["changedSince"] = json!(base);
         candidates.push((
-            "Node `detectDuplication`",
-            surfaces::node(
-                &addon,
-                "detectDuplication",
-                &json!({ "root": root, "noCache": true }),
-                &std::env::temp_dir(),
-                &[],
-            ),
-        ));
-        candidates.push((
-            "Node `detectDuplication` with `changedSince`",
-            surfaces::node(
-                &addon,
-                "detectDuplication",
-                &json!({ "root": root, "noCache": true, "changedSince": base }),
-                &std::env::temp_dir(),
-                &[],
-            ),
+            "Node `analyze duplication` with `changedSince`",
+            analyze(&options),
         ));
     }
     for (surface, report) in &candidates {
@@ -291,9 +323,9 @@ fn traces_agree(seed: u64) {
             &[],
         );
         let mcp = run.mcp.call(
-            "trace_dependency",
+            "trace",
             &root,
-            &json!({ "package_name": package }),
+            &json!({"kind":"dependency",  "package_name": package }),
         );
         let api = api::trace_dependency(&root, &package);
         let what = format!("`{package}` dependency trace");
@@ -360,9 +392,9 @@ fn trace_export_everywhere(
     let target = format!("{file}:{name}");
     let cli = surfaces::cli(root, &["dead-code", "--no-cache", "--trace", &target], &[]);
     let from_mcp = mcp.call(
-        "trace_export",
+        "inspect",
         root,
-        &json!({ "file": file, "export_name": name }),
+        &json!({"kind":"export",  "file": file, "export_name": name }),
     );
     failures.same(
         &format!("`{target}` trace on MCP"),

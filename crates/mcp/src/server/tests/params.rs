@@ -1,44 +1,19 @@
 use crate::params::*;
-use crate::tools::RULE_FLAGS;
 
 #[test]
-fn rule_flags_are_complete() {
-    let expected = fallow_types::rules::RULES
-        .iter()
-        .filter_map(|row| {
-            Some((
-                row.hosts.mcp.binding()?,
-                row.selector
-                    .and_then(fallow_types::rules::Selector::filter_flag)
-                    .expect(row.code),
-            ))
-        })
-        .collect::<Vec<_>>();
-    assert_eq!(RULE_FLAGS.as_slice(), expected);
-    for &(name, key) in RULE_FLAGS.iter() {
-        let row = fallow_types::rules::RULES
-            .iter()
-            .find(|row| row.hosts.mcp.binding() == Some(name))
-            .expect(name);
-        let args = crate::tools::build_analyze_args(&AnalyzeParams {
-            only_rules: Some(vec![name.to_owned()]),
-            ..AnalyzeParams::default()
-        });
-        let (command, flag) = match row.architecture_flag() {
-            Some("--cycles") => {
-                assert!(args.unwrap_err().contains("check_architecture"), "{name}");
-                continue;
-            }
-            Some(flag) => ("architecture", flag),
-            None => ("dead-code", key),
-        };
-        let args = args.expect(name);
-        assert_eq!(args[0], command, "{name}");
-        assert!(
-            args.iter().any(|arg| arg == flag),
-            "{name} must select {flag}"
-        );
-    }
+fn empty_rule_lists_reach_the_cli() {
+    let args = crate::tools::build_analyze_args(&AnalyzeParams {
+        only_rules: Some(Vec::new()),
+        ..Default::default()
+    })
+    .unwrap();
+    assert!(args.contains(&"--only-rules=".to_owned()));
+    let args = crate::tools::build_architecture_args(&ArchitectureParams {
+        skip_rules: Some(Vec::new()),
+        ..Default::default()
+    })
+    .unwrap();
+    assert!(args.contains(&"--skip-rules=".to_owned()));
 }
 
 #[test]

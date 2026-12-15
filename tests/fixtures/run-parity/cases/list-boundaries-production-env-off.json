@@ -9,8 +9,10 @@
   },
   "inputs": {
     "mcp": {
-      "tool": "list_boundaries",
-      "params": {}
+      "tool": "project",
+      "params": {
+        "view": "boundaries"
+      }
     },
     "cli": {
       "argv": [

@@ -58,13 +58,10 @@ analysis result, and only the CLI has that input.
 | `crates/cli/src/report/gate_outcome_text.rs` (`summary_line`, `gate_rows`, `exit_reason_line`) | the CLI gate lines from `gate_outcomes` | sentences stay in the CLI; facts from `verdict_facts` |
 | `crates/cli/src/report/request_outcome_text.rs` (`summary_line`) | the CLI request lines from `request_outcomes` | sentences stay in the CLI; facts from `verdict_facts` |
 | `crates/cli/src/report/baseline_advisory_text.rs` (`advisory_line`) | the stale baseline advisory from `baseline_staleness` | sentences stay in the CLI; facts from `verdict_facts` |
-| `crates/mcp/src/tools/gate_verdicts.rs` (`annotate_gate_verdicts`) | the verdicts of a CLI-backed MCP tool | sentences stay in the MCP server; facts from `verdict_facts` |
+| `crates/mcp/src/tools/mod.rs` | The CLI report in `structuredContent` | Read `exit_code` and `gate_outcomes` directly. |
 
-The CLI and the MCP server write different sentences on purpose. For example,
-the CLI baseline advisory uses Markdown and a remedy without a channel, and
-the MCP sentence names the `save_baseline` parameter. So each surface keeps
-its sentences. The facts under the sentences must agree, so both surfaces read
-them from `fallow-output`:
+The MCP server keeps the CLI verdict fields. The CLI uses `fallow-output`
+to format each verdict.
 
 - A gate number shows two decimals at most, and a whole number shows no
   fraction. The mutation score shows one decimal, rounded down. An observed
@@ -82,7 +79,6 @@ them from `fallow-output`:
 
 | Site | What it builds | Verdict |
 |---|---|---|
-| `crates/mcp/src/tools/mod.rs:1173` (`ensure_top_level_warnings`) | the root `warnings` member of an MCP tool result | stays MCP-owned |
 | `crates/cli/src/report/json.rs:143` (`check_output_meta`) | the `_meta` member of the CLI JSON | stays; it picks a builder of `fallow-output` (`check_meta`, `architecture_meta`), and the programmatic JSON has `_meta` too |
 | `crates/lsp/src/diagnostics/unused.rs`, `structural.rs`, `quality.rs` and the other files in `crates/lsp/src/diagnostics/` | the message text of each editor diagnostic | a shared message source later; no known need |
 | `action/scripts/analyze.sh:669` (`BASELINE_STALENESS_JQ`) | the baseline advisory of the GitHub Action, read with `jq` | out of scope: the Action reads the envelope with shell tools |

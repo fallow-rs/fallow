@@ -29,9 +29,10 @@
       "entry": "trace-error"
     },
     "mcp": {
-      "tool": "trace_error",
+      "tool": "trace",
       "params": {
-        "trace": "Error: x"
+        "trace": "Error: x",
+        "kind": "error"
       }
     }
   },

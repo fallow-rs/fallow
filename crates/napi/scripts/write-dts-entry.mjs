@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -19,4 +19,12 @@ if (check) {
 } else {
   mkdirSync(dirname(outputTarget), { recursive: true });
   writeFileSync(outputTarget, declarationEntry);
+}
+
+// The package carries the same output types as the CLI.
+if (!outputRoot && !check) {
+  copyFileSync(
+    join(root, "../../npm/fallow/types/output-contract.d.ts"),
+    join(root, "types/output-contract.d.ts"),
+  );
 }

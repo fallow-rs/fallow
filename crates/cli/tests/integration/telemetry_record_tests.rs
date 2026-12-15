@@ -27,6 +27,7 @@ fn run_fallow(home: &Path, args: &[&str], extra_env: &[(&str, &str)]) -> Command
         "FALLOW_AGENT_SOURCE",
         "FALLOW_INTEGRATION_SURFACE",
         "FALLOW_MCP_TOOL",
+        "FALLOW_MCP_OPERATION",
         "CLAUDECODE",
         "CLAUDE_CODE_CHILD_SESSION",
     ] {
@@ -94,17 +95,18 @@ fn admin_kill_switch_with_any_set_value_disables_telemetry() {
 
 const MCP_RECORD: &[&str] = &["telemetry", "record", "--duration-ms", "750"];
 
-fn mcp_env(tool: &str) -> [(&'static str, String); 3] {
+fn mcp_env(tool: &str, operation: &str) -> [(&'static str, String); 4] {
     [
         ("FALLOW_TELEMETRY", "inspect".to_owned()),
         ("FALLOW_INTEGRATION_SURFACE", "mcp".to_owned()),
         ("FALLOW_MCP_TOOL", tool.to_owned()),
+        ("FALLOW_MCP_OPERATION", operation.to_owned()),
     ]
 }
 
-fn record_inspect(tool: &str, extra_args: &[&str]) -> CommandOutput {
+fn record_inspect(tool: &str, operation: &str, extra_args: &[&str]) -> CommandOutput {
     let home = tempfile::tempdir().expect("temp home");
-    let env = mcp_env(tool);
+    let env = mcp_env(tool, operation);
     let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (*k, v.as_str())).collect();
     let args: Vec<&str> = MCP_RECORD.iter().chain(extra_args).copied().collect();
     run_fallow(home.path(), &args, &env)
@@ -120,7 +122,7 @@ fn parse_event(output: &CommandOutput) -> serde_json::Value {
 
 #[test]
 fn record_prints_one_mcp_event_for_an_in_process_tool() {
-    let output = record_inspect("check_health", &[]);
+    let output = record_inspect("analyze", "health", &[]);
     assert_eq!(output.code, 0, "record should exit 0: {}", output.stderr);
     assert!(
         output.stdout.trim().is_empty(),
@@ -130,7 +132,7 @@ fn record_prints_one_mcp_event_for_an_in_process_tool() {
     assert_eq!(event["event"], "workflow_completed");
     assert_eq!(event["workflow"], "health");
     assert_eq!(event["integration_surface"], "mcp");
-    assert_eq!(event["mcp_tool"], "check_health");
+    assert_eq!(event["mcp_tool"], "analyze");
     assert_eq!(event["output_format"], "json");
     assert_eq!(event["outcome"], "success");
     assert_eq!(event["duration_bucket_ms"], "500-2000");
@@ -139,7 +141,7 @@ fn record_prints_one_mcp_event_for_an_in_process_tool() {
 
 #[test]
 fn record_marks_a_failed_call_as_failed() {
-    let output = record_inspect("audit", &["--failed"]);
+    let output = record_inspect("audit", "report", &["--failed"]);
     let event = parse_event(&output);
     assert_eq!(event["event"], "workflow_failed");
     assert_eq!(event["workflow"], "audit");
@@ -149,7 +151,7 @@ fn record_marks_a_failed_call_as_failed() {
 
 #[test]
 fn record_drops_a_tool_off_the_allowlist() {
-    let output = record_inspect("private_tool_name", &[]);
+    let output = record_inspect("private_tool_name", "", &[]);
     assert_eq!(output.code, 0, "record should exit 0: {}", output.stderr);
     assert!(
         !output.stderr.contains('{'),
@@ -206,7 +208,8 @@ fn record_with_telemetry_on_spools_one_event() {
             // spooled event stays on disk for the assertion.
             ("FALLOW_API_URL", "http://127.0.0.1:9"),
             ("FALLOW_INTEGRATION_SURFACE", "mcp"),
-            ("FALLOW_MCP_TOOL", "find_duplication"),
+            ("FALLOW_MCP_TOOL", "analyze"),
+            ("FALLOW_MCP_OPERATION", "duplication"),
         ],
     );
     assert_eq!(output.code, 0, "record should exit 0: {}", output.stderr);
@@ -217,10 +220,7 @@ fn record_with_telemetry_on_spools_one_event() {
     let raw = std::fs::read_to_string(spool).expect("read spool");
     let lines: Vec<&str> = raw.lines().filter(|line| !line.is_empty()).collect();
     assert_eq!(lines.len(), 1, "one spooled event: {raw}");
-    assert!(
-        lines[0].contains("\"mcp_tool\":\"find_duplication\""),
-        "{raw}"
-    );
+    assert!(lines[0].contains("\"mcp_tool\":\"analyze\""), "{raw}");
     assert!(lines[0].contains("\"workflow\":\"duplication\""), "{raw}");
 }
 
@@ -293,34 +293,42 @@ fn no_claim_after_a_recorded_decision() {
 
 #[test]
 fn record_reports_the_result_count_of_the_call() {
-    let event = parse_event(&record_inspect("check_health", &["--result-count", "3"]));
+    let event = parse_event(&record_inspect(
+        "analyze",
+        "health",
+        &["--result-count", "3"],
+    ));
     assert_eq!(event["findings_present"], true);
     assert_eq!(event["result_count_bucket"], "1-9");
 }
 
 #[test]
 fn record_reports_a_clean_call_as_no_findings() {
-    let event = parse_event(&record_inspect("analyze", &["--result-count", "0"]));
+    let event = parse_event(&record_inspect(
+        "analyze",
+        "dead-code",
+        &["--result-count", "0"],
+    ));
     assert_eq!(event["findings_present"], false);
     assert_eq!(event["result_count_bucket"], "0");
 }
 
 #[test]
 fn record_gives_the_audit_tool_the_gate_mode_of_the_cli() {
-    let event = parse_event(&record_inspect("audit", &[]));
+    let event = parse_event(&record_inspect("audit", "report", &[]));
     assert_eq!(event["workflow"], "audit");
     assert_eq!(event["audit_mode"], "gate");
 }
 
 #[test]
 fn record_gives_the_decision_surface_tool_its_own_audit_mode() {
-    let event = parse_event(&record_inspect("decision_surface", &[]));
+    let event = parse_event(&record_inspect("audit", "decision-surface", &[]));
     assert_eq!(event["workflow"], "audit");
     assert_eq!(event["audit_mode"], "decision_surface");
 }
 
 #[test]
 fn record_sends_no_audit_mode_for_other_tools() {
-    let event = parse_event(&record_inspect("check_health", &[]));
+    let event = parse_event(&record_inspect("analyze", "health", &[]));
     assert!(event.get("audit_mode").is_none(), "{event}");
 }

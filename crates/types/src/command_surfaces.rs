@@ -70,7 +70,7 @@ pub const COMMAND_ENVELOPES: &[CommandEnvelope] = &[
         kind: "architecture",
         grouped_kind: Some("architecture-grouped"),
         report_from: ReportFrom::Renders,
-        mcp_tool: Some("check_architecture"),
+        mcp_tool: Some("analyze"),
         mcp_omission: None,
         verdict: true,
         ci: CiIntegration::Routed,
@@ -80,7 +80,7 @@ pub const COMMAND_ENVELOPES: &[CommandEnvelope] = &[
         kind: "duplication",
         grouped_kind: None,
         report_from: ReportFrom::Renders,
-        mcp_tool: Some("find_duplication"),
+        mcp_tool: Some("analyze"),
         mcp_omission: None,
         verdict: true,
         ci: CiIntegration::Routed,
@@ -90,7 +90,7 @@ pub const COMMAND_ENVELOPES: &[CommandEnvelope] = &[
         kind: "health",
         grouped_kind: None,
         report_from: ReportFrom::Renders,
-        mcp_tool: Some("check_health"),
+        mcp_tool: Some("analyze"),
         mcp_omission: None,
         verdict: true,
         ci: CiIntegration::Routed,
@@ -100,7 +100,7 @@ pub const COMMAND_ENVELOPES: &[CommandEnvelope] = &[
         kind: "security",
         grouped_kind: None,
         report_from: ReportFrom::Renders,
-        mcp_tool: Some("security_candidates"),
+        mcp_tool: Some("security"),
         mcp_omission: None,
         verdict: true,
         ci: CiIntegration::Routed,
@@ -122,7 +122,7 @@ pub const COMMAND_ENVELOPES: &[CommandEnvelope] = &[
         report_from: ReportFrom::Refused(
             "feature flags are an inventory with no CI annotation or review surface",
         ),
-        mcp_tool: Some("feature_flags"),
+        mcp_tool: Some("analyze"),
         mcp_omission: None,
         verdict: false,
         ci: CiIntegration::Omitted("feature flags are an inventory with no CI gate or annotation"),
@@ -134,7 +134,7 @@ pub const COMMAND_ENVELOPES: &[CommandEnvelope] = &[
         report_from: ReportFrom::Refused(
             "similar-code candidates are unverified and never feed a CI surface",
         ),
-        mcp_tool: Some("find_similar_code"),
+        mcp_tool: Some("similar_code"),
         mcp_omission: None,
         verdict: false,
         ci: CiIntegration::Omitted(
@@ -148,7 +148,7 @@ pub const COMMAND_ENVELOPES: &[CommandEnvelope] = &[
         report_from: ReportFrom::Refused(
             "a mutation report is a side input: pass it with fallow report --from <results> --mutation-report <file>",
         ),
-        mcp_tool: Some("mutation_plan"),
+        mcp_tool: Some("mutation"),
         mcp_omission: None,
         verdict: false,
         ci: CiIntegration::Omitted(
@@ -253,7 +253,15 @@ mod tests {
                     .iter()
                     .find(|info| info.name == tool)
                     .unwrap_or_else(|| panic!("{}: no MCP tool `{tool}`", row.command));
-                let expected = format!("fallow {} ", row.command);
+                let expected = if tool == "analyze" {
+                    assert!(matches!(
+                        row.command,
+                        "dead-code" | "architecture" | "duplication" | "health" | "flags"
+                    ));
+                    "fallow --format ".to_owned()
+                } else {
+                    format!("fallow {} ", row.command)
+                };
                 assert!(
                     info.cli_command
                         .is_some_and(|cli| cli.starts_with(expected.as_str())),

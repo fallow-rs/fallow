@@ -244,7 +244,7 @@ into a finding. If setup is missing, ask the user to run
 tests, callers, and side effects before it authors a verdict. It should abstain
 with `needs-human-review` when the evidence is insufficient.
 
-The Node API exposes `detectSimilarCode(options)` and a precise
+The Node API exposes `similarCode(options)` and a precise
 `SimilarCodeReport` declaration for generation provenance, completion, skips,
 diagnostics, and candidate actions. The npm loader resolves the
 exact companion package, verifies its detached Ed25519 signature and embedded

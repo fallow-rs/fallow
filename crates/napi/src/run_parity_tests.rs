@@ -43,8 +43,11 @@ fn analysis_of(
 > {
     let root = Some(input.root.clone());
     let threads = Some(1);
-    let result = match function {
-        "detectDeadCode" => DeadCodeOptions {
+    if function != "analyze" {
+        return None;
+    }
+    let result = match input.options["kind"].as_str()? {
+        "dead-code" => DeadCodeOptions {
             root,
             threads,
             production: input.bool("production"),
@@ -60,7 +63,7 @@ fn analysis_of(
         }
         .to_api(env)
         .map(|options| (options.analysis, ProgrammaticEntry::DeadCode)),
-        "detectDuplication" => DuplicationOptions {
+        "duplication" => DuplicationOptions {
             root,
             threads,
             production: input.bool("production"),
@@ -69,7 +72,7 @@ fn analysis_of(
         }
         .to_api(env)
         .map(|options| (options.analysis, ProgrammaticEntry::Duplication)),
-        "computeHealth" => ComplexityOptions {
+        "health" => ComplexityOptions {
             root,
             threads,
             production: input.bool("production"),
@@ -77,7 +80,7 @@ fn analysis_of(
         }
         .to_api(env)
         .map(|options| (options.analysis, ProgrammaticEntry::Health)),
-        "detectFeatureFlags" => FeatureFlagsOptions {
+        "flags" => FeatureFlagsOptions {
             root,
             threads,
             production: input.bool("production"),
@@ -167,7 +170,7 @@ fn declared_options(interface: &str) -> BTreeSet<String> {
 #[test]
 fn dead_code_options_match_typescript() {
     let (_, rest) = include_str!("lib.rs")
-        .split_once("pub struct DeadCodeOptions {")
+        .split_once("struct DeadCodeOptions {")
         .unwrap();
     let (body, _) = rest.split_once("\n}").unwrap();
     let mut native = BTreeSet::new();
@@ -175,7 +178,7 @@ fn dead_code_options_match_typescript() {
         if line.is_empty() || line.starts_with("//") {
             continue;
         }
-        let (field, ty) = line.strip_prefix("pub ").unwrap().split_once(':').unwrap();
+        let (field, ty) = line.split_once(':').unwrap();
         let mut words = field.split('_');
         let mut name = words.next().unwrap().to_owned();
         for word in words {
@@ -250,24 +253,11 @@ fn a_translator_that_drops_an_explicit_production_off_fails() {
 }
 
 #[test]
-fn native_dead_code_lists_match_the_host_matrix() {
-    use fallow_types::rules::{RULES, Selector};
+fn native_dead_code_lists_select_exact_rules_and_groups() {
+    use fallow_types::rules::RuleSurface;
 
-    for row in &RULES {
-        let Some(name) = row.hosts.napi.binding() else {
-            assert!(
-                row.selector
-                    .and_then(fallow_types::rules::Selector::filter_flag)
-                    .is_none(),
-                "{}",
-                row.code
-            );
-            continue;
-        };
-        let selector = Selector::from_registry_selector(name).expect(row.code);
-        assert_eq!(row.selector, Some(selector), "{}", row.code);
-        let set = selector.rules();
-        for (only, skip, expected) in [
+    for (name, set) in RuleSurface::DeadCode.names() {
+        for (only_rules, skip_rules, expected) in [
             (
                 Some(vec![name.to_owned()]),
                 None,
@@ -280,13 +270,13 @@ fn native_dead_code_lists_match_the_host_matrix() {
             ),
         ] {
             let options = DeadCodeOptions {
-                only,
-                skip,
+                only_rules,
+                skip_rules,
                 ..Default::default()
             }
             .to_api(EnvSnapshot::none())
             .unwrap();
-            assert_eq!(options.selection, expected, "{}", row.code);
+            assert_eq!(options.selection, expected, "{name}");
         }
     }
 }

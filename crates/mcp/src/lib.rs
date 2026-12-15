@@ -26,6 +26,7 @@ mod nearest;
 mod params;
 mod resources;
 mod root_scope;
+mod routes;
 pub mod schemas;
 mod server;
 mod skills;

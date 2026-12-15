@@ -15,9 +15,10 @@
       }
     },
     "node": {
-      "function": "detectDuplication",
+      "function": "analyze",
       "options": {
-        "noPackageBaselines": true
+        "noPackageBaselines": true,
+        "kind": "duplication"
       }
     },
     "lsp": {

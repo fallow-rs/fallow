@@ -45,7 +45,7 @@ impl Client {
         let server = FallowMcp {
             binary: fallow_binary(),
             cargo_fallow: "cargo-fallow".to_string(),
-            tool_router: FallowMcp::tool_router(),
+            tool_router: FallowMcp::public_router(),
             confirm_timeout,
             tasks: crate::tasks::TaskStore::new(),
             code_mode_worker: None,
@@ -158,8 +158,24 @@ pub(super) fn library(root: &Path) -> String {
     std::fs::read_to_string(root.join("src/lib.ts")).expect("read library")
 }
 
-fn arguments(root: &Path) -> Value {
+pub(super) fn arguments(root: &Path) -> Value {
+    let output = std::process::Command::new(fallow_binary())
+        .args([
+            "fix",
+            "--dry-run",
+            "--format",
+            "json",
+            "--quiet",
+            "--no-create-config",
+            "--no-cache",
+            "--root",
+        ])
+        .arg(root)
+        .output()
+        .expect("preview");
+    let plan: Value = serde_json::from_slice(&output.stdout).expect("preview report");
     json!({
+        "plan":plan,
         "root": root.to_string_lossy(),
         "no_cache": true,
         "no_create_config": true

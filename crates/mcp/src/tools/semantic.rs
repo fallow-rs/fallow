@@ -8,7 +8,7 @@ use super::{
     validation_error_body,
 };
 
-fn build_semantic_symbol_args(
+pub(super) fn build_semantic_symbol_args(
     params: &SemanticSymbolParams,
     flag: &str,
 ) -> Result<Vec<String>, String> {
@@ -71,7 +71,9 @@ pub async fn run_symbol_impact(
     }
 }
 
-fn build_symbol_impact_args(params: &SemanticImpactParams) -> Result<Vec<String>, String> {
+pub(super) fn build_symbol_impact_args(
+    params: &SemanticImpactParams,
+) -> Result<Vec<String>, String> {
     require_non_empty("file", &params.file)?;
     let target = match &params.target {
         SemanticImpactSelector::Export(selector) => {

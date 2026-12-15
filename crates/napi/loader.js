@@ -64,7 +64,7 @@ const similarCodeProviderError = (cause) => {
   const error = new Error(
     "The exact local similar-code companion is unavailable. Reinstall @fallow-cli/fallow-node, then run `fallow similar-code setup --local`.",
   );
-  error.name = "FallowNodeError";
+  error.name = "FallowError";
   error.code = "FALLOW_SIMILAR_CODE_PROVIDER_NOT_READY";
   error.exitCode = 3;
   error.help = "Model setup is an explicit CLI action and is never started by the Node API.";
@@ -72,28 +72,52 @@ const similarCodeProviderError = (cause) => {
   return error;
 };
 
-// Every export declares a Promise. The native functions convert and check
-// their options before they create the promise, so an invalid option throws.
-// This wrapper turns that throw into a rejection.
-const rejectInsteadOfThrow =
-  (fn) =>
-  (...args) => {
+configureTypeAwareCompanion();
+const native = require("./index.js");
+
+function wrap(run) {
+  return async (options = {}) => {
     try {
-      return fn(...args);
+      return await run(options);
     } catch (error) {
-      return Promise.reject(error);
+      if (error.name === "FallowError") throw error;
+      const failure = new Error(error.message, { cause: error });
+      failure.name = "FallowError";
+      failure.code = error.code?.startsWith("FALLOW_") ? error.code : "FALLOW_INVALID_INPUT";
+      failure.exitCode = error.exitCode ?? 2;
+      throw failure;
     }
   };
-
-configureTypeAwareCompanion();
-const binding = require("./index.js");
-const nativeDetectSimilarCode = binding.detectSimilarCode;
-binding.detectSimilarCode = (options = {}) => {
-  const companion = resolveSimilarCodeCompanion();
-  if (companion.error) throw similarCodeProviderError(companion.error);
-  return nativeDetectSimilarCode({ ...options, adapterProviderPath: companion.binary });
-};
-for (const [name, value] of Object.entries(binding)) {
-  if (typeof value === "function") binding[name] = rejectInsteadOfThrow(value);
 }
-module.exports = binding;
+
+const binding = {
+  analyze: wrap(native.analyze),
+  audit: wrap(native.audit),
+  similarCode: wrap((options) => {
+    const companion = resolveSimilarCodeCompanion();
+    if (companion.error) throw similarCodeProviderError(companion.error);
+    return native.similarCode({ ...options, adapterProviderPath: companion.binary });
+  }),
+};
+
+const removed = {
+  detectDeadCode: 'analyze({ kind: "dead-code" })',
+  detectArchitecture: 'analyze({ kind: "architecture" })',
+  detectCircularDependencies: 'analyze({ kind: "architecture", onlyRules: ["cycles"] })',
+  detectBoundaryViolations: 'analyze({ kind: "architecture", onlyRules: ["boundaries"] })',
+  detectDuplication: 'analyze({ kind: "duplication" })',
+  detectFeatureFlags: 'analyze({ kind: "flags" })',
+  computeComplexity: 'analyze({ kind: "health", complexity: true })',
+  computeHealth: 'analyze({ kind: "health" })',
+  detectSimilarCode: "similarCode(options)",
+};
+module.exports = new Proxy(binding, {
+  get(target, name, receiver) {
+    if (!Object.hasOwn(removed, name)) return Reflect.get(target, name, receiver);
+    const replacement = removed[name];
+    const error = new Error(name + " was removed in v4. Use " + replacement + ".");
+    error.name = "FallowRemovedExportError";
+    error.replacement = replacement;
+    throw error;
+  },
+});

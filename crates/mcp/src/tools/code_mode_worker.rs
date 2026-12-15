@@ -419,7 +419,7 @@ impl ServerHost<'_> {
         params: serde_json::Value,
         max_output_bytes: usize,
     ) -> Result<String, String> {
-        let tool = CodeModeTool::from_name(tool)?;
+        let tool = CodeModeTool::resolve(tool, &params)?;
         self.check_root(tool, &params)?;
         self.spend(1)?;
         dispatch_host_call(
@@ -442,7 +442,7 @@ impl ServerHost<'_> {
         let mut outcomes: Vec<Option<WireOutcome>> = Vec::with_capacity(calls.len());
         let mut pending = Vec::with_capacity(calls.len());
         for (index, call) in calls.into_iter().enumerate() {
-            match CodeModeTool::from_name(&call.tool)
+            match CodeModeTool::resolve(&call.tool, &call.params)
                 .and_then(|tool| self.check_root(tool, &call.params).map(|()| tool))
             {
                 Ok(tool) => {
@@ -828,14 +828,14 @@ mod tests {
     fn the_server_keeps_its_own_host_call_budget() {
         let mut host = host_with_spent_budget();
         assert_eq!(
-            host.call("project_info", serde_json::json!({}), 1_000),
+            host.call("project", serde_json::json!({}), 1_000),
             Err(format!(
                 "code mode host call limit exceeded ({MAX_HOST_CALLS})"
             ))
         );
         let outcomes = host.batch(
             vec![WireCall {
-                tool: "project_info".to_string(),
+                tool: "project".to_string(),
                 params: serde_json::json!({}),
             }],
             1_000,
@@ -857,13 +857,13 @@ mod tests {
         host.scope = &scope;
         let params = serde_json::json!({ "root": other.to_string_lossy() });
         let error = host
-            .call("project_info", params.clone(), 1_000)
+            .call("project", params.clone(), 1_000)
             .expect_err("a root outside the scope must not run");
         assert!(error.contains("outside the directories"), "{error}");
         assert_eq!(host.dispatched, 0, "a refused root must spend no slot");
         let outcomes = host.batch(
             vec![WireCall {
-                tool: "project_info".to_string(),
+                tool: "project".to_string(),
                 params,
             }],
             1_000,

@@ -55,12 +55,14 @@ pub fn build_security_candidates_args(
 
     let mut args = vec![
         "security".to_string(),
-        "--candidates".to_string(),
         "--format".to_string(),
         "json".to_string(),
         "--quiet".to_string(),
     ];
 
+    if params.candidates == Some(true) {
+        args.insert(1, "--candidates".into());
+    }
     push_global(
         &mut args,
         params.root.as_deref(),

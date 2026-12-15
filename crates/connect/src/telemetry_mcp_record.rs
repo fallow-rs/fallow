@@ -75,7 +75,8 @@ fn record_mcp_call(call: McpCall) -> ExitCode {
     let Some(tool) = mcp_tool() else {
         return ExitCode::SUCCESS;
     };
-    let (workflow, analysis_mode) = workflow_for_mcp_tool(tool);
+    let operation = mcp_operation().unwrap_or_default();
+    let (workflow, analysis_mode) = workflow_for_mcp_tool(tool, operation);
     let record = WorkflowRecord {
         workflow,
         output: OutputFormat::Json,
@@ -93,7 +94,7 @@ fn record_mcp_call(call: McpCall) -> ExitCode {
             config_shape: ConfigShape::Unknown,
             output_destination: OutputDestination::Unknown,
             analysis_mode,
-            audit_mode: audit_mode_for_mcp_tool(tool),
+            audit_mode: audit_mode_for_mcp_tool(tool, operation),
         },
     };
     // This process runs no analysis, so the count from the server is the
@@ -124,19 +125,21 @@ fn record_mcp_call(call: McpCall) -> ExitCode {
 /// The workflow and the analysis mode of the CLI command that does the same
 /// work as the tool, so the in-process route and the CLI route of one tool
 /// give the same values.
-fn workflow_for_mcp_tool(tool: &str) -> (Workflow, AnalysisMode) {
-    let workflow = match tool {
-        "analyze" | "check_changed" | "trace_export" | "trace_file" | "trace_dependency" => {
+fn workflow_for_mcp_tool(tool: &str, operation: &str) -> (Workflow, AnalysisMode) {
+    let workflow = match (tool, operation) {
+        ("analyze", "dead-code") | ("inspect", "file" | "export") | ("trace", "dependency") => {
             Workflow::DeadCode
         }
-        "check_architecture" => Workflow::Architecture,
-        "find_duplication" | "trace_clone" => Workflow::Duplication,
-        "check_health" => Workflow::Health,
-        "audit" => Workflow::Audit,
-        "feature_flags" => Workflow::CodeQualityReview,
-        "decision_surface" => return (Workflow::Audit, AnalysisMode::Unknown),
-        "fallow_explain" => return (Workflow::Explain, AnalysisMode::Unknown),
-        "project_info" | "list_boundaries" | "trace_import_path" | "trace_error" => {
+        ("analyze", "architecture") => Workflow::Architecture,
+        ("analyze", "duplication") | ("trace", "clone") => Workflow::Duplication,
+        ("analyze", "health") => Workflow::Health,
+        ("analyze", _) => Workflow::CodeQualityReview,
+        ("audit", "decision-surface") => return (Workflow::Audit, AnalysisMode::Unknown),
+        ("audit", _) => Workflow::Audit,
+        ("security", _) => Workflow::Security,
+        ("similar_code", _) => Workflow::SimilarCode,
+        ("explain", _) => return (Workflow::Explain, AnalysisMode::Unknown),
+        ("project", _) | ("trace", "import-path" | "error") => {
             return (Workflow::ProjectInventory, AnalysisMode::Unknown);
         }
         _ => return (Workflow::Unknown, AnalysisMode::Unknown),
@@ -144,66 +147,79 @@ fn workflow_for_mcp_tool(tool: &str) -> (Workflow, AnalysisMode) {
     (workflow, AnalysisMode::Static)
 }
 
-/// The audit mode of the CLI command that does the same work as the tool. The
-/// `audit` tool has no brief option, so it always runs the gate.
-fn audit_mode_for_mcp_tool(tool: &str) -> Option<AuditMode> {
-    match tool {
-        "audit" => Some(AuditMode::Gate),
-        "decision_surface" => Some(AuditMode::DecisionSurface),
+fn audit_mode_for_mcp_tool(tool: &str, operation: &str) -> Option<AuditMode> {
+    match (tool, operation) {
+        ("audit", "decision-surface") => Some(AuditMode::DecisionSurface),
+        ("audit", "brief") => Some(AuditMode::Brief),
+        ("audit", _) => Some(AuditMode::Gate),
         _ => None,
     }
 }
 
+pub(super) fn mcp_operation() -> Option<&'static str> {
+    let name = mcp_tool()?;
+    let operation = std::env::var("FALLOW_MCP_OPERATION").ok()?;
+    registered_operation(name, &operation)
+}
+
+fn registered_operation(name: &str, operation: &str) -> Option<&'static str> {
+    fallow_types::mcp_manifest::MCP_TOOLS
+        .iter()
+        .find(|row| row.name == name)?
+        .cli_commands
+        .iter()
+        .map(|(key, _)| *key)
+        .find(|key| *key == operation)
+}
+
 #[cfg(test)]
 mod tests {
+    use super::super::mcp_tool_from_value;
     use super::*;
 
     #[test]
-    fn every_in_process_analysis_tool_has_a_workflow() {
-        for tool in [
-            "analyze",
-            "audit",
-            "check_architecture",
-            "check_changed",
-            "check_health",
-            "decision_surface",
-            "fallow_explain",
-            "feature_flags",
-            "find_duplication",
-            "list_boundaries",
-            "project_info",
-            "trace_clone",
-            "trace_dependency",
-            "trace_error",
-            "trace_export",
-            "trace_file",
-            "trace_import_path",
-        ] {
-            assert_ne!(
-                workflow_for_mcp_tool(tool).0,
-                Workflow::Unknown,
-                "{tool} needs a workflow"
-            );
+    fn mcp_tool_value_is_allowlist_validated() {
+        for name in ["code_execute", "inspect", "analyze"] {
+            assert_eq!(mcp_tool_from_value(name), Some(name));
         }
+        assert_eq!(mcp_tool_from_value("  audit  "), Some("audit"));
+        assert_eq!(mcp_tool_from_value("find_duplication"), None);
+        assert_eq!(mcp_tool_from_value("/etc/passwd"), None);
+        assert_eq!(mcp_tool_from_value(""), None);
+        assert_eq!(mcp_tool_from_value("duplication"), None);
     }
 
     #[test]
-    fn mutation_keeps_the_unknown_workflow_of_the_cli() {
+    fn operation_must_belong_to_the_tool() {
         assert_eq!(
-            workflow_for_mcp_tool("mutation_plan"),
-            (Workflow::Unknown, AnalysisMode::Unknown)
+            registered_operation("analyze", "duplication"),
+            Some("duplication")
         );
+        assert_eq!(registered_operation("audit", "duplication"), None);
+        assert_eq!(registered_operation("analyze", "private/path"), None);
     }
 
     #[test]
-    fn inventory_tools_keep_the_unknown_analysis_mode_of_the_cli() {
+    fn operation_selects_the_workflow() {
         assert_eq!(
-            workflow_for_mcp_tool("trace_error"),
-            (Workflow::ProjectInventory, AnalysisMode::Unknown)
+            audit_mode_for_mcp_tool("audit", "brief"),
+            Some(AuditMode::Brief)
         );
-        assert_eq!(
-            workflow_for_mcp_tool("check_health"),
-            (Workflow::Health, AnalysisMode::Static)
-        );
+        for (tool, operation, workflow) in [
+            ("analyze", "health", Workflow::Health),
+            ("analyze", "architecture", Workflow::Architecture),
+            ("analyze", "duplication", Workflow::Duplication),
+            ("analyze", "dead-code", Workflow::DeadCode),
+            ("trace", "clone", Workflow::Duplication),
+            ("trace", "error", Workflow::ProjectInventory),
+            ("inspect", "file", Workflow::DeadCode),
+            ("audit", "report", Workflow::Audit),
+            ("project", "info", Workflow::ProjectInventory),
+            ("mutation", "plan", Workflow::Unknown),
+            ("security", "", Workflow::Security),
+            ("similar_code", "find", Workflow::SimilarCode),
+        ] {
+            assert_eq!(workflow_for_mcp_tool(tool, operation).0, workflow);
+        }
     }
 }

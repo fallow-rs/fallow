@@ -9,8 +9,10 @@
   },
   "inputs": {
     "mcp": {
-      "tool": "project_info",
-      "params": {}
+      "tool": "project",
+      "params": {
+        "view": "info"
+      }
     },
     "cli": {
       "argv": [

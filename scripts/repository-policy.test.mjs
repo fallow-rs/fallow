@@ -64,8 +64,11 @@ const markdownSection = (document, heading) => {
   return nextHeading === -1 ? remaining : remaining.slice(0, nextHeading);
 };
 
-const exportedNodeFunctions = (declarations) =>
-  [...declarations.matchAll(/^export function ([A-Za-z_$][\w$]*)\(/gmu)].map((match) => match[1]);
+const exportedNodeFunctions = (declarations) => [
+  ...new Set(
+    [...declarations.matchAll(/^export function ([A-Za-z_$][\w$]*)\(/gmu)].map((match) => match[1]),
+  ),
+];
 
 const missingDocumentedNodeFunctions = (declarations, readme) => {
   const section = markdownSection(readme, "Editors and integrations");
@@ -317,8 +320,8 @@ test("Fallow skills preserve similar-code agent safety rules", () => {
   const releasedSkill = readFileSync("npm/fallow/skills/fallow/SKILL.md", "utf8");
   for (const required of [
     "compare semantically similar functions",
-    "find_similar_code",
-    "inspect_similar_code",
+    "similar_code",
+    'action: "inspect"',
     "paths:",
     "fallow similar-code review",
     'completion.status: "complete"',
@@ -341,16 +344,16 @@ test("Fallow skills preserve similar-code agent safety rules", () => {
       .split("\n")
       .find(
         (candidate) =>
-          candidate.includes("find_similar_code") &&
+          candidate.includes("similar_code") &&
           (candidate.includes("Scope") ||
             candidate.includes("Supports") ||
             candidate.includes("paths:")),
       );
-    assert.ok(line, `${path} must document find_similar_code`);
+    assert.ok(line, `${path} must document similar_code`);
     assert.match(line, /(?:`paths`|paths:)/u, `${path} must use the live MCP paths parameter`);
     assert.doesNotMatch(
       line,
-      /find_similar_code[^.\n]*(?:`files`|files:)/u,
+      /similar_code[^.\n]*(?:`files`|files:)/u,
       `${path} must not advertise the unknown MCP files parameter`,
     );
   }
@@ -370,14 +373,10 @@ test("released Node reference follows the published declarations", () => {
 test("NAPI similar-code declarations and compile fixture stay precise", () => {
   const declarations = readFileSync("crates/napi/types/index.d.ts", "utf8");
   const fixture = readFileSync("crates/napi/tests/types/similar-code.compile.ts", "utf8");
-  const similarCodeSection = declarations.slice(
-    declarations.indexOf("export type SimilarCodeProvider"),
-    declarations.indexOf("export interface HealthFinding"),
-  );
-
-  assert.doesNotMatch(similarCodeSection, /Record<string, unknown>/u);
-  assert.match(similarCodeSection, /embedding_semantics_version: number/u);
-  assert.match(similarCodeSection, /completion: SimilarCodeCompletion/u);
+  assert.match(declarations, /SimilarCodeReport = Report<"similar-code">/u);
+  const contract = readFileSync("npm/fallow/types/output-contract.d.ts", "utf8");
+  assert.match(contract, /embedding_semantics_version: number/u);
+  assert.match(contract, /completion: SimilarCodeCompletion/u);
   assert.match(fixture, /generation\.embedding_semantics_version/u);
 });
 
@@ -444,7 +443,7 @@ test("NAPI declarations have one canonical public source", () => {
   assert.ok(packageJson.files.includes("types"));
   assert.equal(entry, 'export * from "./types/index";\n');
   assert.match(declarations, /export interface AnalysisOptions/u);
-  assert.match(declarations, /export function detectDeadCode/u);
+  assert.match(declarations, /export function analyze/u);
 });
 
 test("NAPI package publishes its ES module entry", () => {

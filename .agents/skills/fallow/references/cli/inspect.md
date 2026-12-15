@@ -1,6 +1,6 @@
 # `inspect`: Target Evidence Bundle
 
-Compose one evidence bundle before editing a file or exported symbol. This is the CLI equivalent of the MCP `inspect_target` tool. The MCP tool takes `cloud: true` for `--cloud`, `repo` for `--repo`, and `format: "compact"` for `--format compact`.
+Compose one evidence bundle before editing a file or exported symbol. In MCP, call `inspect` with `kind = target`. The MCP tool takes `cloud: true` for `--cloud`, `repo` for `--repo`, and `format: "compact"` for `--format compact`.
 
 ## Usage
 

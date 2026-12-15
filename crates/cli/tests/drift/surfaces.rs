@@ -500,9 +500,7 @@ impl Drop for McpServer {
 pub enum McpPath {
     /// In-process `fallow_engine` inside the server.
     Typed,
-    /// A `fallow` subprocess. `save_baseline` forces it: every analysis tool
-    /// routes a baseline parameter to the CLI, and saving a baseline does not
-    /// change the findings of the run.
+    /// The CLI reads an empty baseline and reports its age.
     CliFallback,
 }
 
@@ -523,13 +521,33 @@ pub const fn mcp_supports(analysis: Analysis, scope: &Scope) -> bool {
     true
 }
 
+/// Make an empty baseline with the production setting of the request.
+pub fn fallback_baseline(analysis: Analysis, scratch: &Path, production: bool) -> PathBuf {
+    let dir = tempfile::tempdir_in(scratch).expect("baseline project");
+    std::fs::write(dir.path().join("package.json"), r#"{"name":"empty"}"#).expect("package");
+    let file = scratch.join(format!(
+        "empty-{}-{production}.json",
+        analysis.cli_command()
+    ));
+    if !file.exists() {
+        let mut args = vec![
+            analysis.cli_command().to_string(),
+            "--save-baseline".into(),
+            file.display().to_string(),
+        ];
+        if production {
+            args.push("--production".into());
+        }
+        cli_envelope(&run_cli(dir.path(), &args));
+    }
+    file
+}
+
 /// Run one analysis through the MCP server and return its envelope.
-///
-/// `scratch` receives the baseline file that proves the fallback path ran.
 ///
 /// # Panics
 ///
-/// Panics when the tool fails, or when the fallback path wrote no baseline.
+/// Panics if the tool fails or takes a different route.
 pub fn mcp_envelope(
     server: &mut McpServer,
     path: McpPath,
@@ -539,19 +557,13 @@ pub fn mcp_envelope(
     scratch: &Path,
 ) -> Value {
     let mut arguments = json!({"root": root.display().to_string(), "no_cache": true});
-    let tool = match analysis {
-        Analysis::DeadCode if scope.changed_since.is_some() => "check_changed",
-        Analysis::DeadCode => "analyze",
-        Analysis::Duplication => "find_duplication",
-        Analysis::Health => "check_health",
-    };
+    arguments["kind"] = json!(if matches!(analysis, Analysis::Duplication) {
+        "duplication"
+    } else {
+        analysis.cli_command()
+    });
     if let Some(reference) = &scope.changed_since {
-        let key = if tool == "check_changed" {
-            "since"
-        } else {
-            "changed_since"
-        };
-        arguments[key] = json!(reference);
+        arguments["changed_since"] = json!(reference);
     }
     if let Some(workspace) = &scope.workspace {
         arguments["workspace"] = json!(workspace);
@@ -565,23 +577,27 @@ pub fn mcp_envelope(
     if scope.no_package_baselines {
         arguments["no_package_baselines"] = json!(true);
     }
-    let proof = scratch.join(format!("mcp-fallback-{tool}.json"));
-    let _ = std::fs::remove_file(&proof);
     if path == McpPath::CliFallback {
-        arguments["save_baseline"] = json!(proof.display().to_string());
+        arguments["baseline"] = json!(fallback_baseline(analysis, scratch, scope.production));
     }
-    let envelope = server.call_tool(tool, &arguments);
+    let envelope = server.call_tool("analyze", &arguments);
+    // The test reader restores the health baseline to the summary. A
+    // configured baseline can also appear on the typed route.
+    let baseline = if analysis == Analysis::Health {
+        &envelope["summary"]["baseline_staleness"]
+    } else {
+        &envelope["baseline_staleness"]
+    };
     assert_eq!(
-        proof.is_file(),
+        baseline["source"] == "flag",
         path == McpPath::CliFallback,
-        "the MCP {tool} call did not take the {path:?} path (baseline proof file at {})",
-        proof.display()
+        "unexpected route: {envelope}"
     );
     envelope
 }
 
 /// The `fallow architecture` envelope of every surface, labelled for a diff:
-/// the CLI, `fallow_engine::programmatic::run_architecture`, and the MCP `check_architecture`
+/// the CLI, `fallow_engine::programmatic::run_architecture`, and the MCP `analyze` architecture
 /// tool on its typed path and on its CLI fallback.
 ///
 /// The fallback path is proved by a `baseline` with no entries, which only the
@@ -620,13 +636,14 @@ pub fn architecture_envelopes(
         |err| panic!("fallow_engine run_architecture failed: {err:?}"),
         crate::common::analysis,
     );
-    let typed = server.call_tool("check_architecture", &arguments);
+    arguments["kind"] = json!("architecture");
+    let typed = server.call_tool("analyze", &arguments);
     let mut fallback_arguments = arguments;
     fallback_arguments["baseline"] = json!(empty_baseline.display().to_string());
-    let fallback = server.call_tool("check_architecture", &fallback_arguments);
+    let fallback = server.call_tool("analyze", &fallback_arguments);
     assert!(
         fallback.get("baseline_staleness").is_some(),
-        "the MCP check_architecture call with a baseline did not take the CLI path: {fallback}"
+        "the MCP architecture call with a baseline did not take the CLI path: {fallback}"
     );
     let envelopes = vec![
         ("CLI".to_string(), cli),
@@ -738,12 +755,12 @@ pub fn cli_security(root: &Path) -> Value {
     ))
 }
 
-/// Run the MCP `security_candidates` tool. The tool has no typed path: it
+/// Run the MCP `security` tool. The tool has no typed path: it
 /// always runs the CLI in a subprocess.
 pub fn mcp_security(server: &mut McpServer, root: &Path) -> Value {
     server.call_tool(
-        "security_candidates",
-        &json!({"root": root.display().to_string(), "no_cache": true}),
+        "security",
+        &json!({"candidates":true,"root": root.display().to_string(), "no_cache": true}),
     )
 }
 
@@ -789,8 +806,12 @@ pub fn api_security(root: &Path) -> Value {
 }
 
 /// Run a dead-code finding-id query through the CLI and return its envelope.
-pub fn cli_finding_id_query(root: &Path, ids: &[String]) -> Value {
+pub fn cli_finding_id_query(root: &Path, ids: &[String], baseline_dir: Option<&Path>) -> Value {
     let mut args = vec!["dead-code".to_string()];
+    if let Some(dir) = baseline_dir {
+        let file = fallback_baseline(Analysis::DeadCode, dir, false);
+        args.extend(["--baseline".to_string(), file.display().to_string()]);
+    }
     for id in ids {
         args.extend(["--finding-id".to_string(), id.clone()]);
     }
@@ -836,18 +857,17 @@ pub fn mcp_finding_id_query(
     let mut arguments = json!({
         "root": root.display().to_string(),
         "no_cache": true,
+        "kind":"dead-code",
         "finding_ids": ids,
     });
-    let proof = scratch.join("mcp-fallback-finding-ids.json");
-    let _ = std::fs::remove_file(&proof);
     if path == McpPath::CliFallback {
-        arguments["save_baseline"] = json!(proof.display().to_string());
+        arguments["baseline"] = json!(fallback_baseline(Analysis::DeadCode, scratch, false));
     }
     let envelope = server.call_tool("analyze", &arguments);
     assert_eq!(
-        proof.is_file(),
+        envelope.get("baseline_staleness").is_some(),
         path == McpPath::CliFallback,
-        "the MCP analyze call did not take the {path:?} path"
+        "unexpected route: {envelope}"
     );
     envelope
 }
@@ -860,7 +880,7 @@ pub fn cli_audit(root: &Path) -> Value {
     cli_audit_skipping(root, &[])
 }
 
-/// Run `fallow audit` with one `--skip` flag for each entry of `skip` against
+/// Run `fallow audit` with one `--skip-analyses` flag for each entry of `skip` against
 /// the base commit, and return its envelope.
 pub fn cli_audit_skipping(root: &Path, skip: &[&str]) -> Value {
     let mut args = vec![
@@ -869,7 +889,7 @@ pub fn cli_audit_skipping(root: &Path, skip: &[&str]) -> Value {
         AUDIT_BASE_REF.to_string(),
     ];
     for analysis in skip {
-        args.extend(["--skip".to_string(), (*analysis).to_string()]);
+        args.extend(["--skip-analyses".to_string(), (*analysis).to_string()]);
     }
     cli_envelope(&run_cli(root, &args))
 }
@@ -888,9 +908,7 @@ pub fn mcp_audit(server: &mut McpServer, root: &Path) -> Value {
     )
 }
 
-/// Run the MCP `audit` tool with `skip` against the base commit. A non-empty
-/// `skip` sends the call to the CLI subprocess, so `server` must be a
-/// [`McpServer::start`] server.
+/// Run the typed MCP audit with an explicit `skip_analyses` list.
 pub fn mcp_audit_skipping(server: &mut McpServer, root: &Path, skip: &[&str]) -> Value {
     server.call_tool(
         "audit",
@@ -898,7 +916,7 @@ pub fn mcp_audit_skipping(server: &mut McpServer, root: &Path, skip: &[&str]) ->
             "root": root.display().to_string(),
             "base": AUDIT_BASE_REF,
             "no_cache": true,
-            "skip": skip,
+            "skip_analyses": skip,
         }),
     )
 }
@@ -915,7 +933,7 @@ pub fn api_audit(root: &Path) -> Value {
 }
 
 /// [`api_audit`] with the `health` option set to `health`. `Some(false)`
-/// skips the health domain, as `fallow audit --skip health` does.
+/// skips the health domain, as `fallow audit --skip-analyses health` does.
 ///
 /// # Panics
 ///

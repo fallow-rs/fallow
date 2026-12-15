@@ -3,6 +3,7 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
 use crate::params::ArchitectureParams;
+use fallow_types::rules::RuleSurface;
 
 use fallow_engine::programmatic::AnalysisOptions;
 use fallow_engine::programmatic::run::EnvSnapshot;
@@ -11,49 +12,50 @@ use fallow_engine::programmatic::{
     serialize_architecture_programmatic_json,
 };
 use rmcp::ErrorData as McpError;
-use rmcp::model::CallToolResult;
+use rmcp::model::{CallToolResult, ContentBlock};
 
 use super::{
     api_runtime::{
         call_cancellation, run_api_blocking, shared_params, typed_tool_result,
         workspace_patterns_from_param,
     },
-    fallback_policy::{baseline_requested, filled, grouped_requested},
+    fallback_policy::{filled, grouped_requested},
     push_baseline, push_global, push_no_baseline, push_remote_extends, push_scope, push_str_flag,
     run_inputs::{ToolProduction, TypedTool, typed_call},
     run_tool,
 };
 
-/// Run `check_architecture` through the typed API. A baseline or a grouping
-/// is a CLI-only surface, so those calls run `fallow architecture` instead.
+/// Run the architecture analysis. Forward baselines and grouping to the CLI.
 pub async fn run_architecture(
     binary: &str,
     params: ArchitectureParams,
 ) -> Result<CallToolResult, McpError> {
-    if requires_cli_fallback(&params) {
-        let args = build_architecture_args(&params);
-        return run_tool(binary, "check_architecture", &args).await;
+    if !requires_cli_fallback(&params) {
+        let cancellation = call_cancellation();
+        let options = match architecture_options_from_params(
+            &params,
+            Some(Arc::clone(&cancellation)),
+            EnvSnapshot::capture(),
+        ) {
+            Ok(options) => options,
+            Err(body) => return Ok(CallToolResult::error(vec![ContentBlock::text(body)])),
+        };
+        let result = run_api_blocking("check_architecture", cancellation, move || {
+            run_api_architecture(&options).and_then(serialize_architecture_programmatic_json)
+        })
+        .await?;
+        if let Some(result) = typed_tool_result("check_architecture", result) {
+            return Ok(result);
+        }
     }
-
-    let cancellation = call_cancellation();
-    let options = architecture_options_from_params(
-        &params,
-        Some(Arc::clone(&cancellation)),
-        EnvSnapshot::capture(),
-    );
-    let result = run_api_blocking("check_architecture", cancellation, move || {
-        run_api_architecture(&options).and_then(serialize_architecture_programmatic_json)
-    })
-    .await?;
-    if let Some(result) = typed_tool_result("check_architecture", result) {
-        return Ok(result);
+    match build_architecture_args(&params) {
+        Ok(args) => run_tool(binary, "check_architecture", &args).await,
+        Err(body) => Ok(CallToolResult::error(vec![ContentBlock::text(body)])),
     }
-    let args = build_architecture_args(&params);
-    run_tool(binary, "check_architecture", &args).await
 }
 
 /// Build CLI arguments for the `check_architecture` tool.
-pub fn build_architecture_args(params: &ArchitectureParams) -> Vec<String> {
+pub fn build_architecture_args(params: &ArchitectureParams) -> Result<Vec<String>, String> {
     let mut args = vec![
         "architecture".to_string(),
         "--format".to_string(),
@@ -75,16 +77,13 @@ pub fn build_architecture_args(params: &ArchitectureParams) -> Vec<String> {
         "--changed-since",
         params.changed_since.as_deref(),
     );
-    for (flag, selected) in [
-        ("--cycles", params.cycles),
-        ("--boundaries", params.boundaries),
-        ("--policy", params.policy),
-    ] {
-        if selected == Some(true) {
-            args.push(flag.to_string());
-        }
-    }
-    push_baseline(&mut args, params.baseline.as_deref(), None);
+    super::analyze::push_rules(
+        &mut args,
+        params.only_rules.as_deref(),
+        params.skip_rules.as_deref(),
+        RuleSurface::Architecture,
+    )?;
+    push_baseline(&mut args, params.baseline.as_deref());
     push_no_baseline(&mut args, params.no_baseline);
     push_str_flag(&mut args, "--group-by", params.group_by.as_deref());
     for file in params.file.as_deref().unwrap_or_default() {
@@ -92,19 +91,18 @@ pub fn build_architecture_args(params: &ArchitectureParams) -> Vec<String> {
             args.extend(["--file".to_string(), file.clone()]);
         }
     }
-    args
+    Ok(args)
 }
 
 fn requires_cli_fallback(params: &ArchitectureParams) -> bool {
-    baseline_requested(params.baseline.as_deref(), None)
-        || grouped_requested(params.group_by.as_deref())
+    filled(params.baseline.as_deref()) || grouped_requested(params.group_by.as_deref())
 }
 
 pub(super) fn architecture_options_from_params(
     params: &ArchitectureParams,
     cancellation: Option<Arc<AtomicBool>>,
     env: EnvSnapshot,
-) -> ArchitectureOptions {
+) -> Result<ArchitectureOptions, String> {
     let call = typed_call(
         TypedTool::CheckArchitecture,
         shared_params!(params),
@@ -117,8 +115,13 @@ pub(super) fn architecture_options_from_params(
         .as_deref()
         .filter(|value| filled(Some(value)))
         .map(str::to_string);
-    ArchitectureOptions {
+    Ok(ArchitectureOptions {
         shared_state: false,
+        selection: super::analyze::selection(
+            params.only_rules.as_deref(),
+            params.skip_rules.as_deref(),
+            RuleSurface::Architecture,
+        )?,
         analysis: AnalysisOptions {
             changed_since,
             workspace: workspace_patterns_from_param(params.workspace.as_deref()),
@@ -134,12 +137,7 @@ pub(super) fn architecture_options_from_params(
             .filter(|path| !path.is_empty())
             .map(PathBuf::from)
             .collect(),
-        selection: fallow_types::finding_filter_set::Selection::from_architecture_flags(
-            params.cycles.unwrap_or(false),
-            params.boundaries.unwrap_or(false),
-            params.policy.unwrap_or(false),
-        ),
-    }
+    })
 }
 
 #[cfg(test)]
@@ -173,10 +171,10 @@ mod tests {
             };
             serde_json::from_str(&text.text).expect("json")
         };
-        let params = |cycles: Option<bool>| ArchitectureParams {
+        let params = |only_rules| ArchitectureParams {
             root: Some(project.path().display().to_string()),
             no_cache: Some(true),
-            cycles,
+            only_rules,
             ..ArchitectureParams::default()
         };
 
@@ -189,16 +187,12 @@ mod tests {
         assert!(!bare.to_string().contains("requested-rule-off"), "{bare}");
 
         let selected = envelope(
-            run_architecture("unused-binary-on-api-path", params(Some(true)))
-                .await
-                .expect("api result"),
-        );
-        assert_eq!(
-            selected["warnings"],
-            serde_json::json!([
-                "Requested checks did not run because their rules are off in config: \
-                 circular-dependency (--only-rules cycles). A zero count for these rules measures nothing."
-            ])
+            run_architecture(
+                "unused-binary-on-api-path",
+                params(Some(vec!["cycles".to_owned()])),
+            )
+            .await
+            .expect("api result"),
         );
         assert!(
             selected["workspace_diagnostics"]
@@ -214,7 +208,7 @@ mod tests {
 
     #[test]
     fn architecture_args_start_with_the_architecture_command() {
-        let args = build_architecture_args(&ArchitectureParams::default());
+        let args = build_architecture_args(&ArchitectureParams::default()).unwrap();
         assert_eq!(
             args,
             ["architecture", "--format", "json", "--quiet", "--explain"]
@@ -225,20 +219,18 @@ mod tests {
     fn architecture_args_forward_selectors_scope_and_baseline() {
         let args = build_architecture_args(&ArchitectureParams {
             root: Some("/project".to_string()),
-            cycles: Some(true),
-            policy: Some(true),
-            boundaries: Some(false),
+            only_rules: Some(vec!["re-export-cycle".into(), "policy-violation".into()]),
             changed_since: Some("main".to_string()),
             baseline: Some("baseline.json".to_string()),
             group_by: Some("directory".to_string()),
             file: Some(vec!["src/a.ts".to_string(), String::new()]),
             ..ArchitectureParams::default()
-        });
+        })
+        .unwrap();
         let joined = args.join(" ");
         for expected in [
             "--root /project",
-            "--cycles",
-            "--policy",
+            "--only-rules=re-export-cycle,policy-violation",
             "--changed-since main",
             "--baseline baseline.json",
             "--group-by directory",
@@ -264,20 +256,23 @@ mod tests {
     }
 
     #[test]
-    fn options_map_the_selectors() {
-        let options = architecture_options_from_params(
-            &ArchitectureParams {
-                boundaries: Some(true),
-                ..ArchitectureParams::default()
-            },
-            None,
-            EnvSnapshot::capture(),
-        );
-        assert_eq!(
-            options.selection.explicit(),
-            fallow_types::rules::Selector::BoundaryViolations.rules()
-        );
-        assert!(options.analysis.explain);
+    fn architecture_rules_and_groups_reach_both_routes() {
+        for (name, rules) in RuleSurface::Architecture.names() {
+            let params = ArchitectureParams {
+                skip_rules: Some(vec![name.to_owned()]),
+                ..Default::default()
+            };
+            let options =
+                architecture_options_from_params(&params, None, EnvSnapshot::none()).expect(name);
+            assert_eq!(
+                options.selection,
+                fallow_types::finding_filter_set::Selection::AllExcept(rules),
+                "{name}"
+            );
+            assert!(options.analysis.explain);
+            let args = build_architecture_args(&params).expect(name);
+            assert!(args.contains(&format!("--skip-rules={name}")));
+        }
     }
 
     /// `baselines.dead_code` makes `fallow architecture` hide the findings of
@@ -309,9 +304,11 @@ mod route_parity_tests {
         super::super::route_parity::assert_routes_agree(
             "check_architecture",
             &serde_json::json!({}),
-            |params: ArchitectureParams| build_architecture_args(&params),
+            |params: ArchitectureParams| build_architecture_args(&params).unwrap(),
             |params: ArchitectureParams| {
-                architecture_options_from_params(&params, None, EnvSnapshot::capture()).analysis
+                architecture_options_from_params(&params, None, EnvSnapshot::capture())
+                    .unwrap()
+                    .analysis
             },
         );
     }

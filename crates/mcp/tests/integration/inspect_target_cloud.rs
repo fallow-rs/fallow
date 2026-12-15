@@ -4,7 +4,7 @@
     reason = "tests use unwrap and expect to keep fixture setup concise"
 )]
 
-//! `inspect_target` with `cloud: true`, end to end, against a stubbed cloud.
+//! `inspect target` with `cloud: true`, end to end, against a stubbed cloud.
 //!
 //! The tool runs `fallow inspect --file <path> --cloud`, so the parts to pin
 //! are the ones a unit test on the argument builder cannot reach: the call
@@ -78,7 +78,7 @@ fn inspect_target_with_a_key_returns_the_cloud_section() {
     let (endpoint, request, handle) = serve_once(FILE_CONTEXT_BODY);
     let mut server = McpServer::start(Some(&endpoint));
     let result = server.call_tool(
-        "inspect_target",
+        "inspect",
         &arguments(project.path(), &serde_json::json!({})),
     );
 
@@ -113,7 +113,7 @@ fn inspect_target_without_a_key_reports_no_key_and_does_not_fail() {
     write_project(project.path());
     let mut server = McpServer::start(None);
     let result = server.call_tool(
-        "inspect_target",
+        "inspect",
         &arguments(project.path(), &serde_json::json!({})),
     );
 
@@ -136,7 +136,7 @@ fn inspect_target_compact_returns_the_plain_text() {
     let (endpoint, _request, handle) = serve_once(FILE_CONTEXT_BODY);
     let mut server = McpServer::start(Some(&endpoint));
     let result = server.call_tool(
-        "inspect_target",
+        "inspect",
         &arguments(project.path(), &serde_json::json!({ "format": "compact" })),
     );
 

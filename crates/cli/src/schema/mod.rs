@@ -1511,51 +1511,23 @@ mod tests {
             .find(|t| t["name"] == "analyze")
             .expect("analyze in mcp_tools");
         assert_eq!(
-            analyze["cli_command"],
+            analyze["cli_commands"]["combined"],
+            "fallow --format json --quiet"
+        );
+        assert_eq!(
+            analyze["cli_commands"]["dead-code"],
             "fallow dead-code --format json --quiet"
         );
     }
 
-    /// `read_only: false` also covers a tool that writes a baseline or report
-    /// file on request, so `modifies_source` tells an agent which tools edit
-    /// source files.
+    /// Only fix_apply edits files. Feedback can send a report.
     #[test]
-    fn mcp_tools_block_separates_source_edits_from_report_writes() {
+    fn only_fix_apply_and_feedback_can_write() {
         let schema = schema();
-        let tools = schema["mcp_tools"]["tools"].as_array().unwrap();
-        let row = |name: &str| {
-            tools
-                .iter()
-                .find(|t| t["name"] == name)
-                .unwrap_or_else(|| panic!("{name} in mcp_tools"))
-        };
-        for name in [
-            "analyze",
-            "check_changed",
-            "find_duplication",
-            "check_health",
-        ] {
-            assert_eq!(row(name)["read_only"], false, "{name} read_only");
-            assert_eq!(
-                row(name)["modifies_source"],
-                false,
-                "{name} modifies_source"
-            );
-        }
-        assert_eq!(row("fix_apply")["modifies_source"], true);
-        for tool in tools {
-            assert!(
-                tool["modifies_source"].is_boolean(),
-                "mcp tool {} needs a boolean modifies_source",
-                tool["name"]
-            );
-            if tool["read_only"] == true {
-                assert_eq!(
-                    tool["modifies_source"], false,
-                    "read-only tool {} cannot modify source",
-                    tool["name"]
-                );
-            }
+        for row in schema["mcp_tools"]["tools"].as_array().unwrap() {
+            let name = row["name"].as_str().unwrap();
+            assert_eq!(row["modifies_source"], name == "fix_apply");
+            assert_eq!(row["read_only"], !matches!(name, "fix_apply" | "feedback"));
         }
     }
 
@@ -1582,8 +1554,8 @@ mod tests {
             "code_execute",
             "fix_preview",
             "fix_apply",
-            "find_similar_code",
-            "inspect_similar_code",
+            "similar_code",
+            "feedback",
         ] {
             let row = tools
                 .iter()
@@ -1599,7 +1571,7 @@ mod tests {
             .iter()
             .filter_map(|row| row["code_mode_alias"].as_str())
             .collect();
-        assert!(exposed.contains(&"checkHealth"));
+        assert!(exposed.contains(&"analyze"));
         assert!(exposed.contains(&"explain"));
     }
 

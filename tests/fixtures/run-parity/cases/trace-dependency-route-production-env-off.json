@@ -29,9 +29,10 @@
       "not_expressible": "The case trace-dependency-production-env-off covers the API dependency trace"
     },
     "mcp": {
-      "tool": "trace_dependency",
+      "tool": "trace",
       "params": {
-        "package_name": "react"
+        "package_name": "react",
+        "kind": "dependency"
       }
     }
   },

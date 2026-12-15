@@ -10,7 +10,8 @@
     "mcp": {
       "tool": "audit",
       "params": {
-        "base": "release"
+        "base": "release",
+        "view": "report"
       }
     },
     "cli": {

@@ -876,7 +876,7 @@
       "section": "mcp-resources",
       "row": "fallow://schema/similar-code-snapshot",
       "column": "Description",
-      "seed": "JSON Schema for the inspect_similar_code snapshot object returned by find_similar_code and passed back unchanged"
+      "seed": "Schema for the similar_code snapshot. Pass the snapshot from action = find unchanged to action = inspect."
     },
     {
       "section": "mcp-resources",
@@ -900,271 +900,91 @@
       "section": "mcp-tools",
       "row": "analyze",
       "column": "Description",
-      "seed": "Full dead-code analysis: unused files, exports, types, dependencies, circular dependencies, and boundary violations, each with a stable finding_id"
+      "seed": "Find unused exports, duplicate code, import cycles, complexity hotspots or feature flags."
     },
     {
       "section": "mcp-tools",
       "row": "audit",
       "column": "Description",
-      "seed": "Run a changed-code check covering dead code, complexity, duplication, styling, and diff risk with a pass, warn, or fail verdict. Diff-risk rules: weakened-test, added-suppression, test-only-branch, diverged-clone-sibling, and added-dependency"
-    },
-    {
-      "section": "mcp-tools",
-      "row": "check_architecture",
-      "column": "Description",
-      "seed": "Architecture check: import cycles, boundary violations, and rule-pack policy violations under the architecture field, each with a stable finding_id"
-    },
-    {
-      "section": "mcp-tools",
-      "row": "check_changed",
-      "column": "Description",
-      "seed": "Dead-code analysis scoped to files changed since a git ref; findings include their stable finding_id"
-    },
-    {
-      "section": "mcp-tools",
-      "row": "check_health",
-      "column": "Description",
-      "seed": "Analyze complexity, styling health, hotspots, ownership, refactoring targets, coverage gaps, and CSS or CSS-in-JS candidates"
-    },
-    {
-      "section": "mcp-tools",
-      "row": "check_runtime_coverage",
-      "column": "Description",
-      "seed": "Merge V8 or Istanbul runtime coverage into the health report (hot paths, cold paths, verdicts)"
+      "seed": "Review a diff and check gates against a Git base."
     },
     {
       "section": "mcp-tools",
       "row": "code_execute",
       "column": "Description",
-      "seed": "Run a bounded, read-only JavaScript snippet inside a sandbox to compose fallow's analysis tools (Code Mode meta-tool)"
+      "seed": "Combine read-only analyses with sandboxed JavaScript."
     },
     {
       "section": "mcp-tools",
-      "row": "decision_surface",
+      "row": "coverage",
       "column": "Description",
-      "seed": "List the key structural decisions in a change (coupling, public API, and dependencies) as ranked, capped judgment questions linked to a signal_id and reviewer role"
+      "seed": "Check runtime coverage, hot paths, blast radius, importance and cleanup candidates."
     },
     {
       "section": "mcp-tools",
-      "row": "fallow_explain",
+      "row": "explain",
       "column": "Description",
-      "seed": "Explain a rule (rationale, examples, and fix guidance) without running an analysis"
+      "seed": "Look up a rule or read a tool guide."
     },
     {
       "section": "mcp-tools",
-      "row": "feature_flags",
+      "row": "feedback",
       "column": "Description",
-      "seed": "Detect feature flag patterns (environment variables, SDK calls, config objects)"
-    },
-    {
-      "section": "mcp-tools",
-      "row": "find_duplication",
-      "column": "Description",
-      "seed": "Detect code duplication, reporting clone groups and refactoring suggestions"
-    },
-    {
-      "section": "mcp-tools",
-      "row": "find_similar_code",
-      "column": "Description",
-      "seed": "Find unverified semantically similar function candidates using the pinned local model"
+      "seed": "Prepare feedback or submit a GitHub issue."
     },
     {
       "section": "mcp-tools",
       "row": "fix_apply",
       "column": "Description",
-      "seed": "Apply auto-fixes: removes unused exports, dependencies, and enum members (mutates files)"
+      "seed": "Apply approved fixes to source files."
     },
     {
       "section": "mcp-tools",
       "row": "fix_preview",
       "column": "Description",
-      "seed": "Dry-run auto-fix preview; shows what would change without modifying files"
-    },
-    {
-      "section": "mcp-tools",
-      "row": "get_blast_radius",
-      "column": "Description",
-      "seed": "Return blast-radius context (caller counts and risk bands) from runtime coverage for review; does not gate safe_to_delete, which is set by three-state tracking"
-    },
-    {
-      "section": "mcp-tools",
-      "row": "get_cleanup_candidates",
-      "column": "Description",
-      "seed": "Cleanup candidates with safe_to_delete, review_required, and low_traffic verdicts from runtime coverage"
-    },
-    {
-      "section": "mcp-tools",
-      "row": "get_cloud_deployment_changes",
-      "column": "Description",
-      "seed": "Fetch the Fallow Cloud change report showing how production behavior shifted between two deployments"
-    },
-    {
-      "section": "mcp-tools",
-      "row": "get_cloud_review_packet",
-      "column": "Description",
-      "seed": "Fetch production runtime facts for specific changed files or functions from Fallow Cloud without pulling the full runtime context"
-    },
-    {
-      "section": "mcp-tools",
-      "row": "get_cloud_runtime_context",
-      "column": "Description",
-      "seed": "Fetch runtime coverage for a repository from Fallow Cloud, returning the same runtime_coverage block as the local runtime-coverage tools"
-    },
-    {
-      "section": "mcp-tools",
-      "row": "get_hot_paths",
-      "column": "Description",
-      "seed": "Production hot paths from runtime coverage, sorted by invocation volume"
-    },
-    {
-      "section": "mcp-tools",
-      "row": "get_importance",
-      "column": "Description",
-      "seed": "Return production-importance scores (0-100) combining invocations, complexity, and ownership for review; does not gate safe_to_delete, which is set by three-state tracking"
-    },
-    {
-      "section": "mcp-tools",
-      "row": "get_token_blast_radius",
-      "column": "Description",
-      "seed": "Estimate design-token blast radius for Tailwind v4 @theme tokens and CSS-in-JS defineVars or createTheme definitions. Returns a static lower-bound consumer_count and a capped consumers[] sample tagged theme-var, css-var, utility, apply, js-member, or js-call. Use this context to size a token change; it does not gate deletion."
+      "seed": "Preview safe fixes for unused code without changing files."
     },
     {
       "section": "mcp-tools",
       "row": "guard",
       "column": "Description",
-      "seed": "Report the architecture rules for specific files before editing them: boundary zone, allowed import zones, forbidden calls, and rule-pack policies"
+      "seed": "Check architecture rules before you edit files."
     },
     {
       "section": "mcp-tools",
-      "row": "impact",
+      "row": "inspect",
       "column": "Description",
-      "seed": "Read the local Fallow Impact report for this project (stored in the user config directory, never in the repo; local development only)"
+      "seed": "Inspect a file or exported symbol and its consumers."
     },
     {
       "section": "mcp-tools",
-      "row": "impact_all",
+      "row": "mutation",
       "column": "Description",
-      "seed": "Combine all tracked fallow projects on this machine into a cross-repo impact report (uses hashed keys and directory basenames instead of full paths; local development only)"
+      "seed": "Plan mutation tests, inspect one mutant or list test tasks."
     },
     {
       "section": "mcp-tools",
-      "row": "impact_closure",
+      "row": "project",
       "column": "Description",
-      "seed": "Trace files transitively affected by a file that are outside the current diff, along with coordination gaps"
+      "seed": "List project entry points, plugins, architecture boundaries or suppressions."
     },
     {
       "section": "mcp-tools",
-      "row": "inspect_similar_code",
+      "row": "security",
       "column": "Description",
-      "seed": "Inspect a saved similar-code candidate snapshot without rerunning retrieval or global ranking"
+      "seed": "Find security findings for review."
     },
     {
       "section": "mcp-tools",
-      "row": "inspect_target",
+      "row": "similar_code",
       "column": "Description",
-      "seed": "Return a combined evidence bundle for a file or exported symbol: trace, dead-code actions, duplication, complexity, and security candidates"
+      "seed": "Find semantically similar code or inspect one candidate."
     },
     {
       "section": "mcp-tools",
-      "row": "list_boundaries",
+      "row": "trace",
       "column": "Description",
-      "seed": "List architecture boundary zones and access rules"
-    },
-    {
-      "section": "mcp-tools",
-      "row": "list_suppressions",
-      "column": "Description",
-      "seed": "List active fallow-ignore suppression markers grouped by file (line, kind, level, reason, and stale status); read-only and always exits 0"
-    },
-    {
-      "section": "mcp-tools",
-      "row": "mutation_inspect",
-      "column": "Description",
-      "seed": "Inspect a mutant from a saved mutation report (defaults to the last run report), flagging it as stale if its source changed; runs no tests"
-    },
-    {
-      "section": "mcp-tools",
-      "row": "mutation_plan",
-      "column": "Description",
-      "seed": "Build a static mutation plan for changed code (mutant IDs, operators, dispositions, and static test files) without running tests"
-    },
-    {
-      "section": "mcp-tools",
-      "row": "mutation_tasks",
-      "column": "Description",
-      "seed": "List all open tasks from a saved mutation report (defaults to the last run report): every survived or uncovered mutant with before-and-after source lines; runs no tests"
-    },
-    {
-      "section": "mcp-tools",
-      "row": "project_info",
-      "column": "Description",
-      "seed": "Project metadata: active framework plugins, discovered files, entry points, and boundary zones"
-    },
-    {
-      "section": "mcp-tools",
-      "row": "recommend",
-      "column": "Description",
-      "seed": "Recommend a project-tailored config file from detected frameworks, workspaces, and tooling, returning a validated proposed_config and auto, default, or taste decisions"
-    },
-    {
-      "section": "mcp-tools",
-      "row": "security_candidates",
-      "column": "Description",
-      "seed": "Find unverified local security candidates (tainted sinks) for follow-up review"
-    },
-    {
-      "section": "mcp-tools",
-      "row": "submit_feedback",
-      "column": "Description",
-      "seed": "File feedback about Fallow as a public GitHub issue; previews by default and submits only when passed submit and the preview digest"
-    },
-    {
-      "section": "mcp-tools",
-      "row": "symbol_impact",
-      "column": "Description",
-      "seed": "List type-checked references, affected files, and related tests for a TypeScript export or exported class method (pass export_name, or both class_name and member_name). Reports impact only; run tsc or Oxlint for type and lint diagnostics."
-    },
-    {
-      "section": "mcp-tools",
-      "row": "trace_clone",
-      "column": "Description",
-      "seed": "Inspect a clone group in detail by file location or fingerprint"
-    },
-    {
-      "section": "mcp-tools",
-      "row": "trace_dependency",
-      "column": "Description",
-      "seed": "Trace where a dependency is imported, whether scripts or CI use it, and how the code uses each imported name"
-    },
-    {
-      "section": "mcp-tools",
-      "row": "trace_error",
-      "column": "Description",
-      "seed": "Resolve runtime stack trace frames against the project module graph"
-    },
-    {
-      "section": "mcp-tools",
-      "row": "trace_export",
-      "column": "Description",
-      "seed": "Trace why an export is used or unused, including re-export chains and entry-point status"
-    },
-    {
-      "section": "mcp-tools",
-      "row": "trace_file",
-      "column": "Description",
-      "seed": "Trace all module-graph edges for a file (imports, exports, importers, re-exports)"
-    },
-    {
-      "section": "mcp-tools",
-      "row": "trace_import_path",
-      "column": "Description",
-      "seed": "Trace the shortest import path between two modules, hop by hop"
-    },
-    {
-      "section": "mcp-tools",
-      "row": "trace_symbol",
-      "column": "Description",
-      "seed": "Trace a TypeScript symbol with type-checker references, namespace identity, aliases, and re-export hops. Root trace fields show syntactic context, while semantic.references, semantic.status, and semantic.identity give exact type-checked evidence scoped to semantic.target.namespace (extra root references reflect broader syntactic matches). Reports project-wide reference evidence for Fallow decisions."
+      "seed": "Trace a symbol, an import path, dependency use, a clone, a stack trace or the impact of a symbol change."
     },
     {
       "section": "rules",

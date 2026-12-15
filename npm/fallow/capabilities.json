@@ -9392,6 +9392,7 @@
     "FALLOW_MCP_WARM_SESSION": "MCP server: set to 0, false, off, or no to disable keeping parsed modules in memory between in-process tool calls (default on).",
     "FALLOW_MCP_SKILLS": "MCP server: set to 0, false, off, or no to disable serving the fallow and fallow-setup skills through the MCP skills extension (default on). fallow agent install sets this to off when it installs the skills on disk.",
     "FALLOW_INTEGRATION_SURFACE": "Telemetry integration_surface override for non-CLI integrations: mcp, lsp, vscode, napi, or programmatic. Set automatically by fallow-mcp on spawned CLI processes.",
+    "FALLOW_MCP_OPERATION": "The MCP server sets this telemetry label to a known kind, action or view for FALLOW_MCP_TOOL.",
     "FALLOW_MCP_TOOL": "Telemetry mcp_tool label, validated against the MCP tool-name allowlist. Set automatically by fallow-mcp alongside FALLOW_INTEGRATION_SURFACE=mcp.",
     "FALLOW_LSP_REUSE_SESSION": "Language server: set to 0, false, off, or no to start a fresh project session on each analysis run (default on). By default, the server reuses a session per project root across saves and reparses only changed files.",
     "FALLOW_GATE_REPORT": "Commit gate (installed by fallow agent install): path where the commit gate writes the full JSON report when it blocks a commit or push (default .fallow/gate-report.json). Not read by the fallow binary.",
@@ -9955,403 +9956,49 @@
     "note": "key_params is a curated subset; the live MCP input schemas (tools/list) are authoritative for the full parameter list. cli_command is the nearest CLI fallback, not a full MCP input-schema projection",
     "tools": [
       {
-        "name": "code_execute",
-        "kind": "composition",
-        "description": "Run a bounded, read-only JavaScript snippet inside a sandbox to compose fallow's analysis tools (Code Mode meta-tool)",
-        "cli_command": null,
+        "name": "analyze",
+        "kind": "analysis",
+        "description": "Find unused exports, duplicate code, import cycles, complexity hotspots or feature flags.",
+        "cli_command": "fallow --format json --quiet",
+        "cli_commands": {
+          "architecture": "fallow architecture --format json --quiet",
+          "combined": "fallow --format json --quiet",
+          "dead-code": "fallow dead-code --format json --quiet",
+          "duplication": "fallow duplication --format json --quiet",
+          "flags": "fallow flags --format json --quiet",
+          "health": "fallow health --format json --quiet"
+        },
         "key_params": [
-          "code",
-          "timeout_ms",
-          "max_output_bytes"
+          "kind",
+          "only_rules",
+          "skip_rules",
+          "only_analyses",
+          "skip_analyses",
+          "changed_since",
+          "report_only"
         ],
         "license": "free",
         "license_note": null,
         "read_only": true,
-        "modifies_source": false,
-        "code_mode_alias": null
-      },
-      {
-        "name": "analyze",
-        "kind": "analysis",
-        "description": "Full dead-code analysis: unused files, exports, types, dependencies, circular dependencies, and boundary violations, each with a stable finding_id",
-        "cli_command": "fallow dead-code --format json --quiet",
-        "key_params": [
-          "only_rules",
-          "production",
-          "workspace",
-          "baseline",
-          "group_by",
-          "file"
-        ],
-        "license": "free",
-        "license_note": null,
-        "read_only": false,
         "modifies_source": false,
         "code_mode_alias": "analyze"
       },
       {
-        "name": "check_changed",
-        "kind": "analysis",
-        "description": "Dead-code analysis scoped to files changed since a git ref; findings include their stable finding_id",
-        "cli_command": "fallow dead-code --changed-since <ref> --format json --quiet",
-        "key_params": [
-          "since",
-          "baseline",
-          "fail_on_regression"
-        ],
-        "license": "free",
-        "license_note": null,
-        "read_only": false,
-        "modifies_source": false,
-        "code_mode_alias": "checkChanged"
-      },
-      {
-        "name": "check_architecture",
-        "kind": "analysis",
-        "description": "Architecture check: import cycles, boundary violations, and rule-pack policy violations under the architecture field, each with a stable finding_id",
-        "cli_command": "fallow architecture --format json --quiet",
-        "key_params": [
-          "cycles",
-          "boundaries",
-          "policy",
-          "baseline",
-          "group_by",
-          "file"
-        ],
-        "license": "free",
-        "license_note": null,
-        "read_only": true,
-        "modifies_source": false,
-        "code_mode_alias": "checkArchitecture"
-      },
-      {
-        "name": "security_candidates",
-        "kind": "analysis",
-        "description": "Find unverified local security candidates (tainted sinks) for follow-up review",
-        "cli_command": "fallow security --candidates --format json --quiet",
-        "key_params": [
-          "gate",
-          "surface",
-          "changed_since",
-          "paths"
-        ],
-        "license": "free",
-        "license_note": null,
-        "read_only": true,
-        "modifies_source": false,
-        "code_mode_alias": "securityCandidates"
-      },
-      {
-        "name": "find_similar_code",
-        "kind": "analysis",
-        "description": "Find unverified semantically similar function candidates using the pinned local model",
-        "cli_command": "fallow similar-code --format json --quiet",
-        "key_params": [
-          "threshold",
-          "min_lines",
-          "top",
-          "changed_since",
-          "paths"
-        ],
-        "license": "free",
-        "license_note": null,
-        "read_only": true,
-        "modifies_source": false,
-        "code_mode_alias": null
-      },
-      {
-        "name": "inspect_similar_code",
-        "kind": "trace",
-        "description": "Inspect a saved similar-code candidate snapshot without rerunning retrieval or global ranking",
-        "cli_command": "fallow similar-code inspect <candidate-id> --candidates <report.json> --format json --quiet",
-        "key_params": [
-          "candidate_id",
-          "snapshot"
-        ],
-        "license": "free",
-        "license_note": null,
-        "read_only": true,
-        "modifies_source": false,
-        "code_mode_alias": null
-      },
-      {
-        "name": "mutation_plan",
-        "kind": "analysis",
-        "description": "Build a static mutation plan for changed code (mutant IDs, operators, dispositions, and static test files) without running tests",
-        "cli_command": "fallow mutation --plan --format json --quiet",
-        "key_params": [
-          "changed_since",
-          "all",
-          "paths",
-          "max_mutants",
-          "mutants_per_line",
-          "function_scope",
-          "operators"
-        ],
-        "license": "free",
-        "license_note": null,
-        "read_only": true,
-        "modifies_source": false,
-        "code_mode_alias": null
-      },
-      {
-        "name": "mutation_inspect",
-        "kind": "trace",
-        "description": "Inspect a mutant from a saved mutation report (defaults to the last run report), flagging it as stale if its source changed; runs no tests",
-        "cli_command": "fallow mutation inspect <mutant-id> [--report <report.json>] --format json --quiet",
-        "key_params": [
-          "mutant_id",
-          "report"
-        ],
-        "license": "free",
-        "license_note": null,
-        "read_only": true,
-        "modifies_source": false,
-        "code_mode_alias": null
-      },
-      {
-        "name": "mutation_tasks",
-        "kind": "trace",
-        "description": "List all open tasks from a saved mutation report (defaults to the last run report): every survived or uncovered mutant with before-and-after source lines; runs no tests",
-        "cli_command": "fallow mutation tasks [--report <report.json>] --format json --quiet",
-        "key_params": [
-          "report"
-        ],
-        "license": "free",
-        "license_note": null,
-        "read_only": true,
-        "modifies_source": false,
-        "code_mode_alias": null
-      },
-      {
-        "name": "inspect_target",
-        "kind": "analysis",
-        "description": "Return a combined evidence bundle for a file or exported symbol: trace, dead-code actions, duplication, complexity, and security candidates",
-        "cli_command": "fallow inspect --format json --quiet",
-        "key_params": [
-          "target",
-          "production",
-          "include_churn",
-          "cloud"
-        ],
-        "license": "free",
-        "license_note": null,
-        "read_only": true,
-        "modifies_source": false,
-        "code_mode_alias": null
-      },
-      {
-        "name": "guard",
-        "kind": "introspection",
-        "description": "Report the architecture rules for specific files before editing them: boundary zone, allowed import zones, forbidden calls, and rule-pack policies",
-        "cli_command": "fallow guard <file> --format json --quiet",
-        "key_params": [
-          "files"
-        ],
-        "license": "free",
-        "license_note": null,
-        "read_only": true,
-        "modifies_source": false,
-        "code_mode_alias": null
-      },
-      {
-        "name": "find_duplication",
-        "kind": "analysis",
-        "description": "Detect code duplication, reporting clone groups and refactoring suggestions",
-        "cli_command": "fallow duplication --format json --quiet",
-        "key_params": [
-          "mode",
-          "near",
-          "min_tokens",
-          "min_occurrences",
-          "top",
-          "threshold"
-        ],
-        "license": "free",
-        "license_note": null,
-        "read_only": false,
-        "modifies_source": false,
-        "code_mode_alias": "findDuplication"
-      },
-      {
-        "name": "check_health",
-        "kind": "analysis",
-        "description": "Analyze complexity, styling health, hotspots, ownership, refactoring targets, coverage gaps, and CSS or CSS-in-JS candidates",
-        "cli_command": "fallow health --format json --quiet",
-        "key_params": [
-          "score",
-          "css",
-          "file_scores",
-          "hotspots",
-          "targets",
-          "coverage",
-          "runtime_coverage",
-          "max_crap",
-          "group_by"
-        ],
-        "license": "free",
-        "license_note": null,
-        "read_only": false,
-        "modifies_source": false,
-        "code_mode_alias": "checkHealth"
-      },
-      {
-        "name": "check_runtime_coverage",
-        "kind": "runtime-coverage",
-        "description": "Merge V8 or Istanbul runtime coverage into the health report (hot paths, cold paths, verdicts)",
-        "cli_command": "fallow health --runtime-coverage <path> --format json --quiet",
-        "key_params": [
-          "coverage",
-          "min_invocations_hot",
-          "min_observation_volume",
-          "low_traffic_threshold",
-          "group_by"
-        ],
-        "license": "freemium",
-        "license_note": "A single local runtime-coverage capture is free; continuous or multi-capture runtime monitoring requires an active license (fallow license activate).",
-        "read_only": true,
-        "modifies_source": false,
-        "code_mode_alias": "checkRuntimeCoverage"
-      },
-      {
-        "name": "get_hot_paths",
-        "kind": "runtime-coverage",
-        "description": "Production hot paths from runtime coverage, sorted by invocation volume",
-        "cli_command": "fallow health --runtime-coverage <path> --format json --quiet",
-        "key_params": [
-          "coverage",
-          "top",
-          "min_invocations_hot"
-        ],
-        "license": "freemium",
-        "license_note": "A single local runtime-coverage capture is free; continuous or multi-capture runtime monitoring requires an active license (fallow license activate).",
-        "read_only": true,
-        "modifies_source": false,
-        "code_mode_alias": "getHotPaths"
-      },
-      {
-        "name": "get_blast_radius",
-        "kind": "runtime-coverage",
-        "description": "Return blast-radius context (caller counts and risk bands) from runtime coverage for review; does not gate safe_to_delete, which is set by three-state tracking",
-        "cli_command": "fallow health --runtime-coverage <path> --format json --quiet",
-        "key_params": [
-          "coverage",
-          "group_by"
-        ],
-        "license": "freemium",
-        "license_note": "A single local runtime-coverage capture is free; continuous or multi-capture runtime monitoring requires an active license (fallow license activate).",
-        "read_only": true,
-        "modifies_source": false,
-        "code_mode_alias": "getBlastRadius"
-      },
-      {
-        "name": "get_importance",
-        "kind": "runtime-coverage",
-        "description": "Return production-importance scores (0-100) combining invocations, complexity, and ownership for review; does not gate safe_to_delete, which is set by three-state tracking",
-        "cli_command": "fallow health --runtime-coverage <path> --format json --quiet",
-        "key_params": [
-          "coverage",
-          "group_by"
-        ],
-        "license": "freemium",
-        "license_note": "A single local runtime-coverage capture is free; continuous or multi-capture runtime monitoring requires an active license (fallow license activate).",
-        "read_only": true,
-        "modifies_source": false,
-        "code_mode_alias": "getImportance"
-      },
-      {
-        "name": "get_cleanup_candidates",
-        "kind": "runtime-coverage",
-        "description": "Cleanup candidates with safe_to_delete, review_required, and low_traffic verdicts from runtime coverage",
-        "cli_command": "fallow health --runtime-coverage <path> --format json --quiet",
-        "key_params": [
-          "coverage",
-          "group_by"
-        ],
-        "license": "freemium",
-        "license_note": "A single local runtime-coverage capture is free; continuous or multi-capture runtime monitoring requires an active license (fallow license activate).",
-        "read_only": true,
-        "modifies_source": false,
-        "code_mode_alias": "getCleanupCandidates"
-      },
-      {
-        "name": "get_cloud_runtime_context",
-        "kind": "runtime-coverage",
-        "description": "Fetch runtime coverage for a repository from Fallow Cloud, returning the same runtime_coverage block as the local runtime-coverage tools",
-        "cli_command": "fallow coverage analyze --cloud --repo <owner/repo> --format json --quiet",
-        "key_params": [
-          "repo",
-          "period_days",
-          "environment",
-          "commit_sha",
-          "top"
-        ],
-        "license": "freemium",
-        "license_note": "Reading runtime coverage from Fallow Cloud requires a FALLOW_API_KEY for a Team-tier organization. No local license is needed.",
-        "read_only": true,
-        "modifies_source": false,
-        "code_mode_alias": null
-      },
-      {
-        "name": "get_cloud_review_packet",
-        "kind": "runtime-coverage",
-        "description": "Fetch production runtime facts for specific changed files or functions from Fallow Cloud without pulling the full runtime context",
-        "cli_command": "fallow coverage review-packet --repo <owner/repo> --file <path> --format json --quiet",
-        "key_params": [
-          "repo",
-          "files",
-          "functions",
-          "period_days",
-          "project_id"
-        ],
-        "license": "freemium",
-        "license_note": "Reading runtime coverage from Fallow Cloud requires a FALLOW_API_KEY for a Team-tier organization. No local license is needed.",
-        "read_only": true,
-        "modifies_source": false,
-        "code_mode_alias": null
-      },
-      {
-        "name": "get_cloud_deployment_changes",
-        "kind": "runtime-coverage",
-        "description": "Fetch the Fallow Cloud change report showing how production behavior shifted between two deployments",
-        "cli_command": "fallow coverage deployment-changes --repo <owner/repo> --sha <sha> --format json --quiet",
-        "key_params": [
-          "repo",
-          "sha",
-          "base",
-          "change"
-        ],
-        "license": "freemium",
-        "license_note": "Reading runtime coverage from Fallow Cloud requires a FALLOW_API_KEY for a Team-tier organization. No local license is needed.",
-        "read_only": true,
-        "modifies_source": false,
-        "code_mode_alias": null
-      },
-      {
-        "name": "get_token_blast_radius",
-        "kind": "analysis",
-        "description": "Estimate design-token blast radius for Tailwind v4 @theme tokens and CSS-in-JS defineVars or createTheme definitions. Returns a static lower-bound consumer_count and a capped consumers[] sample tagged theme-var, css-var, utility, apply, js-member, or js-call. Use this context to size a token change; it does not gate deletion.",
-        "cli_command": "fallow health --css --format json --quiet",
-        "key_params": [],
-        "license": "free",
-        "license_note": null,
-        "read_only": true,
-        "modifies_source": false,
-        "code_mode_alias": null
-      },
-      {
         "name": "audit",
         "kind": "analysis",
-        "description": "Run a changed-code check covering dead code, complexity, duplication, styling, and diff risk with a pass, warn, or fail verdict. Diff-risk rules: weakened-test, added-suppression, test-only-branch, diverged-clone-sibling, and added-dependency",
+        "description": "Review a diff and check gates against a Git base.",
         "cli_command": "fallow audit --format json --quiet",
+        "cli_commands": {
+          "brief": "fallow audit --brief --format json --quiet",
+          "decision-surface": "fallow decision-surface --format json --quiet",
+          "report": "fallow audit --format json --quiet"
+        },
         "key_params": [
-          "gate",
+          "view",
           "base",
-          "skip",
-          "css_deep",
-          "max_crap",
-          "coverage",
-          "runtime_coverage"
+          "only_analyses",
+          "skip_analyses",
+          "report_only"
         ],
         "license": "free",
         "license_note": null,
@@ -10360,60 +10007,73 @@
         "code_mode_alias": "audit"
       },
       {
-        "name": "decision_surface",
+        "name": "inspect",
+        "kind": "trace",
+        "description": "Inspect a file or exported symbol and its consumers.",
+        "cli_command": "fallow inspect --format json --quiet",
+        "cli_commands": {
+          "export": "fallow dead-code --trace <file:export> --format json --quiet",
+          "file": "fallow dead-code --trace-file <file> --format json --quiet",
+          "impact-closure": "fallow dead-code --impact-closure <path> --format json --quiet",
+          "target": "fallow inspect --format json --quiet"
+        },
+        "key_params": [
+          "kind",
+          "target",
+          "file"
+        ],
+        "license": "free",
+        "license_note": null,
+        "read_only": true,
+        "modifies_source": false,
+        "code_mode_alias": "inspect"
+      },
+      {
+        "name": "trace",
+        "kind": "trace",
+        "description": "Trace a symbol, an import path, dependency use, a clone, a stack trace or the impact of a symbol change.",
+        "cli_command": "fallow dead-code --type-aware --trace <file:export> --format json --quiet",
+        "cli_commands": {
+          "clone": "fallow duplication --trace <file:line> --format json --quiet",
+          "dependency": "fallow dead-code --trace-dependency <package> --format json --quiet",
+          "error": "fallow trace error - --format json --quiet",
+          "import-path": "fallow trace --path <from> <to> --format json --quiet",
+          "symbol": "fallow dead-code --type-aware --trace <file:export> --format json --quiet",
+          "symbol-impact": "fallow dead-code --type-aware --symbol-impact <file:export-or-class.member> --format json --quiet"
+        },
+        "key_params": [
+          "kind",
+          "file"
+        ],
+        "license": "free",
+        "license_note": null,
+        "read_only": true,
+        "modifies_source": false,
+        "code_mode_alias": "trace"
+      },
+      {
+        "name": "guard",
         "kind": "analysis",
-        "description": "List the key structural decisions in a change (coupling, public API, and dependencies) as ranked, capped judgment questions linked to a signal_id and reviewer role",
-        "cli_command": "fallow decision-surface --format json --quiet",
+        "description": "Check architecture rules before you edit files.",
+        "cli_command": "fallow guard --format json --quiet",
+        "cli_commands": {},
         "key_params": [
-          "base",
-          "max_decisions",
-          "workspace"
+          "files"
         ],
         "license": "free",
         "license_note": null,
         "read_only": true,
         "modifies_source": false,
-        "code_mode_alias": null
-      },
-      {
-        "name": "fallow_explain",
-        "kind": "introspection",
-        "description": "Explain a rule (rationale, examples, and fix guidance) without running an analysis",
-        "cli_command": "fallow explain <rule> --format json --quiet",
-        "key_params": [
-          "rule"
-        ],
-        "license": "free",
-        "license_note": null,
-        "read_only": true,
-        "modifies_source": false,
-        "code_mode_alias": "explain"
-      },
-      {
-        "name": "submit_feedback",
-        "kind": "introspection",
-        "description": "File feedback about Fallow as a public GitHub issue; previews by default and submits only when passed submit and the preview digest",
-        "cli_command": "fallow feedback <message> --format json --quiet",
-        "key_params": [
-          "message",
-          "type",
-          "impact",
-          "submit",
-          "confirm"
-        ],
-        "license": "free",
-        "license_note": null,
-        "read_only": false,
-        "modifies_source": false,
-        "code_mode_alias": null
+        "code_mode_alias": "guard"
       },
       {
         "name": "fix_preview",
         "kind": "fix",
-        "description": "Dry-run auto-fix preview; shows what would change without modifying files",
+        "description": "Preview safe fixes for unused code without changing files.",
         "cli_command": "fallow fix --dry-run --format json --quiet",
+        "cli_commands": {},
         "key_params": [
-          "no_create_config"
+          "root"
         ],
         "license": "free",
         "license_note": null,
@@ -10424,10 +10084,12 @@
       {
         "name": "fix_apply",
         "kind": "fix",
-        "description": "Apply auto-fixes: removes unused exports, dependencies, and enum members (mutates files)",
-        "cli_command": "fallow fix --plan <FILE> --format json --quiet",
+        "description": "Apply approved fixes to source files.",
+        "cli_command": "fallow fix --plan <file> --format json --quiet",
+        "cli_commands": {},
         "key_params": [
-          "no_create_config"
+          "plan",
+          "root"
         ],
         "license": "free",
         "license_note": null,
@@ -10436,251 +10098,150 @@
         "code_mode_alias": null
       },
       {
-        "name": "project_info",
+        "name": "explain",
         "kind": "introspection",
-        "description": "Project metadata: active framework plugins, discovered files, entry points, and boundary zones",
+        "description": "Look up a rule or read a tool guide.",
+        "cli_command": "fallow explain --format json --quiet",
+        "cli_commands": {},
+        "key_params": [
+          "rule",
+          "tool"
+        ],
+        "license": "free",
+        "license_note": null,
+        "read_only": true,
+        "modifies_source": false,
+        "code_mode_alias": "explain"
+      },
+      {
+        "name": "security",
+        "kind": "analysis",
+        "description": "Find security findings for review.",
+        "cli_command": "fallow security --format json --quiet",
+        "cli_commands": {},
+        "key_params": [
+          "candidates",
+          "report_only"
+        ],
+        "license": "free",
+        "license_note": null,
+        "read_only": true,
+        "modifies_source": false,
+        "code_mode_alias": "security"
+      },
+      {
+        "name": "mutation",
+        "kind": "analysis",
+        "description": "Plan mutation tests, inspect one mutant or list test tasks.",
+        "cli_command": "fallow mutation --plan --format json --quiet",
+        "cli_commands": {
+          "inspect": "fallow mutation inspect <mutant-id> [--report <report.json>] --format json --quiet",
+          "plan": "fallow mutation --plan --format json --quiet",
+          "tasks": "fallow mutation tasks [--report <report.json>] --format json --quiet"
+        },
+        "key_params": [
+          "action"
+        ],
+        "license": "free",
+        "license_note": null,
+        "read_only": true,
+        "modifies_source": false,
+        "code_mode_alias": null
+      },
+      {
+        "name": "similar_code",
+        "kind": "analysis",
+        "description": "Find semantically similar code or inspect one candidate.",
+        "cli_command": "fallow similar-code --format json --quiet",
+        "cli_commands": {
+          "find": "fallow similar-code --format json --quiet",
+          "inspect": "fallow similar-code inspect <candidate-id> --candidates <report.json> --format json --quiet"
+        },
+        "key_params": [
+          "action",
+          "paths"
+        ],
+        "license": "free",
+        "license_note": null,
+        "read_only": true,
+        "modifies_source": false,
+        "code_mode_alias": null
+      },
+      {
+        "name": "coverage",
+        "kind": "runtime-coverage",
+        "description": "Check runtime coverage, hot paths, blast radius, importance and cleanup candidates.",
+        "cli_command": "fallow health --runtime-coverage <path> --format json --quiet",
+        "cli_commands": {
+          "blast-radius": "fallow health --runtime-coverage <path> --format json --quiet",
+          "cleanup-candidates": "fallow health --runtime-coverage <path> --format json --quiet",
+          "cloud-context": "fallow coverage analyze --cloud --repo <owner/repo> --format json --quiet",
+          "cloud-deployment-changes": "fallow coverage deployment-changes --repo <owner/repo> --sha <sha> --format json --quiet",
+          "cloud-review-packet": "fallow coverage review-packet --repo <owner/repo> --file <path> --format json --quiet",
+          "hot-paths": "fallow health --runtime-coverage <path> --format json --quiet",
+          "importance": "fallow health --runtime-coverage <path> --format json --quiet",
+          "summary": "fallow health --runtime-coverage <path> --format json --quiet"
+        },
+        "key_params": [
+          "view"
+        ],
+        "license": "freemium",
+        "license_note": "A single local runtime-coverage capture is free; continuous or multi-capture runtime monitoring requires an active license (fallow license activate).",
+        "read_only": true,
+        "modifies_source": false,
+        "code_mode_alias": "coverage"
+      },
+      {
+        "name": "project",
+        "kind": "introspection",
+        "description": "List project entry points, plugins, architecture boundaries or suppressions.",
         "cli_command": "fallow list --files --entry-points --plugins --format json --quiet",
+        "cli_commands": {
+          "boundaries": "fallow list --boundaries --format json --quiet",
+          "info": "fallow list --files --entry-points --plugins --format json --quiet",
+          "suppressions": "fallow suppressions --format json --quiet"
+        },
         "key_params": [
-          "entry_points",
-          "files",
-          "plugins",
-          "boundaries"
+          "view"
         ],
         "license": "free",
         "license_note": null,
         "read_only": true,
         "modifies_source": false,
-        "code_mode_alias": "projectInfo"
+        "code_mode_alias": "project"
       },
       {
-        "name": "recommend",
+        "name": "code_execute",
+        "kind": "composition",
+        "description": "Combine read-only analyses with sandboxed JavaScript.",
+        "cli_command": null,
+        "cli_commands": {},
+        "key_params": [
+          "code",
+          "timeout_ms"
+        ],
+        "license": "free",
+        "license_note": null,
+        "read_only": true,
+        "modifies_source": false,
+        "code_mode_alias": null
+      },
+      {
+        "name": "feedback",
         "kind": "introspection",
-        "description": "Recommend a project-tailored config file from detected frameworks, workspaces, and tooling, returning a validated proposed_config and auto, default, or taste decisions",
-        "cli_command": "fallow recommend --format json --quiet",
+        "description": "Prepare feedback or submit a GitHub issue.",
+        "cli_command": "fallow feedback --format json --quiet",
+        "cli_commands": {},
         "key_params": [
-          "root"
+          "message",
+          "submit",
+          "confirm"
         ],
         "license": "free",
         "license_note": null,
-        "read_only": true,
+        "read_only": false,
         "modifies_source": false,
         "code_mode_alias": null
-      },
-      {
-        "name": "list_boundaries",
-        "kind": "introspection",
-        "description": "List architecture boundary zones and access rules",
-        "cli_command": "fallow list --boundaries --format json --quiet",
-        "key_params": [],
-        "license": "free",
-        "license_note": null,
-        "read_only": true,
-        "modifies_source": false,
-        "code_mode_alias": "listBoundaries"
-      },
-      {
-        "name": "feature_flags",
-        "kind": "analysis",
-        "description": "Detect feature flag patterns (environment variables, SDK calls, config objects)",
-        "cli_command": "fallow flags --format json --quiet",
-        "key_params": [
-          "workspace",
-          "production"
-        ],
-        "license": "free",
-        "license_note": null,
-        "read_only": true,
-        "modifies_source": false,
-        "code_mode_alias": "featureFlags"
-      },
-      {
-        "name": "list_suppressions",
-        "kind": "analysis",
-        "description": "List active fallow-ignore suppression markers grouped by file (line, kind, level, reason, and stale status); read-only and always exits 0",
-        "cli_command": "fallow suppressions --format json --quiet",
-        "key_params": [
-          "workspace",
-          "changed_since",
-          "file"
-        ],
-        "license": "free",
-        "license_note": null,
-        "read_only": true,
-        "modifies_source": false,
-        "code_mode_alias": null
-      },
-      {
-        "name": "impact",
-        "kind": "introspection",
-        "description": "Read the local Fallow Impact report for this project (stored in the user config directory, never in the repo; local development only)",
-        "cli_command": "fallow impact --format json --quiet",
-        "key_params": [
-          "root"
-        ],
-        "license": "free",
-        "license_note": null,
-        "read_only": true,
-        "modifies_source": false,
-        "code_mode_alias": "impact"
-      },
-      {
-        "name": "impact_all",
-        "kind": "introspection",
-        "description": "Combine all tracked fallow projects on this machine into a cross-repo impact report (uses hashed keys and directory basenames instead of full paths; local development only)",
-        "cli_command": "fallow impact --all --format json --quiet",
-        "key_params": [
-          "sort",
-          "limit"
-        ],
-        "license": "free",
-        "license_note": null,
-        "read_only": true,
-        "modifies_source": false,
-        "code_mode_alias": null
-      },
-      {
-        "name": "trace_export",
-        "kind": "trace",
-        "description": "Trace why an export is used or unused, including re-export chains and entry-point status",
-        "cli_command": "fallow dead-code --trace <file:export> --format json --quiet",
-        "key_params": [
-          "file",
-          "export_name"
-        ],
-        "license": "free",
-        "license_note": null,
-        "read_only": true,
-        "modifies_source": false,
-        "code_mode_alias": "traceExport"
-      },
-      {
-        "name": "trace_symbol",
-        "kind": "trace",
-        "description": "Trace a TypeScript symbol with type-checker references, namespace identity, aliases, and re-export hops. Root trace fields show syntactic context, while semantic.references, semantic.status, and semantic.identity give exact type-checked evidence scoped to semantic.target.namespace (extra root references reflect broader syntactic matches). Reports project-wide reference evidence for Fallow decisions.",
-        "cli_command": "fallow dead-code --type-aware --trace <file:export> --format json --quiet",
-        "key_params": [
-          "file",
-          "export_name",
-          "type_aware_projects",
-          "type_aware_require"
-        ],
-        "license": "free",
-        "license_note": null,
-        "read_only": true,
-        "modifies_source": false,
-        "code_mode_alias": null
-      },
-      {
-        "name": "symbol_impact",
-        "kind": "impact",
-        "description": "List type-checked references, affected files, and related tests for a TypeScript export or exported class method (pass export_name, or both class_name and member_name). Reports impact only; run tsc or Oxlint for type and lint diagnostics.",
-        "cli_command": "fallow dead-code --type-aware --symbol-impact <file:export-or-class.member> --format json --quiet",
-        "key_params": [
-          "file",
-          "export_name",
-          "class_name",
-          "member_name",
-          "type_aware_projects",
-          "type_aware_require"
-        ],
-        "license": "free",
-        "license_note": null,
-        "read_only": true,
-        "modifies_source": false,
-        "code_mode_alias": null
-      },
-      {
-        "name": "trace_file",
-        "kind": "trace",
-        "description": "Trace all module-graph edges for a file (imports, exports, importers, re-exports)",
-        "cli_command": "fallow dead-code --trace-file <file> --format json --quiet",
-        "key_params": [
-          "file"
-        ],
-        "license": "free",
-        "license_note": null,
-        "read_only": true,
-        "modifies_source": false,
-        "code_mode_alias": "traceFile"
-      },
-      {
-        "name": "trace_import_path",
-        "kind": "trace",
-        "description": "Trace the shortest import path between two modules, hop by hop",
-        "cli_command": "fallow trace --path <from> <to> --format json --quiet",
-        "key_params": [
-          "from",
-          "to"
-        ],
-        "license": "free",
-        "license_note": null,
-        "read_only": true,
-        "modifies_source": false,
-        "code_mode_alias": null
-      },
-      {
-        "name": "trace_error",
-        "kind": "trace",
-        "description": "Resolve runtime stack trace frames against the project module graph",
-        "cli_command": "fallow trace error - --format json --quiet",
-        "key_params": [
-          "trace"
-        ],
-        "license": "free",
-        "license_note": null,
-        "read_only": true,
-        "modifies_source": false,
-        "code_mode_alias": null
-      },
-      {
-        "name": "impact_closure",
-        "kind": "trace",
-        "description": "Trace files transitively affected by a file that are outside the current diff, along with coordination gaps",
-        "cli_command": "fallow dead-code --impact-closure <path> --format json --quiet",
-        "key_params": [
-          "path"
-        ],
-        "license": "free",
-        "license_note": null,
-        "read_only": true,
-        "modifies_source": false,
-        "code_mode_alias": "impactClosure"
-      },
-      {
-        "name": "trace_dependency",
-        "kind": "trace",
-        "description": "Trace where a dependency is imported, whether scripts or CI use it, and how the code uses each imported name",
-        "cli_command": "fallow dead-code --trace-dependency <package> --format json --quiet",
-        "key_params": [
-          "package_name",
-          "specifiers",
-          "sites",
-          "limit",
-          "cursor"
-        ],
-        "license": "free",
-        "license_note": null,
-        "read_only": true,
-        "modifies_source": false,
-        "code_mode_alias": "traceDependency"
-      },
-      {
-        "name": "trace_clone",
-        "kind": "trace",
-        "description": "Inspect a clone group in detail by file location or fingerprint",
-        "cli_command": "fallow duplication --trace <file:line> --format json --quiet",
-        "key_params": [
-          "file",
-          "line",
-          "fingerprint",
-          "near",
-          "min_occurrences"
-        ],
-        "license": "free",
-        "license_note": null,
-        "read_only": true,
-        "modifies_source": false,
-        "code_mode_alias": "traceClone"
       }
     ]
   },
@@ -10748,7 +10309,7 @@
         "uri": "fallow://schema/similar-code-snapshot",
         "name": "schema-similar-code-snapshot",
         "title": "Similar-code snapshot JSON Schema",
-        "description": "JSON Schema for the inspect_similar_code snapshot object returned by find_similar_code and passed back unchanged",
+        "description": "Schema for the similar_code snapshot. Pass the snapshot from action = find unchanged to action = inspect.",
         "mime_type": "application/json",
         "template": false
       },

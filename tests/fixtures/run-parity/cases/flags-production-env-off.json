@@ -21,14 +21,19 @@
       "not_expressible": "The editor has no flags input for the language server"
     },
     "node": {
-      "function": "detectFeatureFlags"
+      "function": "analyze",
+      "options": {
+        "kind": "flags"
+      }
     },
     "api": {
       "entry": "feature-flags"
     },
     "mcp": {
-      "tool": "feature_flags",
-      "params": {}
+      "tool": "analyze",
+      "params": {
+        "kind": "flags"
+      }
     }
   },
   "expected": {

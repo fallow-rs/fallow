@@ -124,13 +124,110 @@ where
         .collect()
 }
 
+#[cfg(test)]
 /// The single closest candidate, or `None` when nothing is close enough to say.
 #[must_use]
-pub fn nearest_name<'a, I>(token: &str, candidates: I) -> Option<&'a str>
+fn nearest_name<'a, I>(token: &str, candidates: I) -> Option<&'a str>
 where
     I: IntoIterator<Item = &'a str> + Clone,
 {
     nearest_names(token, candidates, 1).into_iter().next()
+}
+
+/// Migration instructions for names that still accept calls.
+pub const RETAINED: &[(&str, &str)] = &[
+    (
+        "analyze",
+        "For the v3 dead-code report, set kind to dead-code. The default runs combined checks.",
+    ),
+    (
+        "audit",
+        "For the v3 audit report, set view to report. Use only_analyses or skip_analyses to limit the checks.",
+    ),
+    (
+        "code_execute",
+        "Use the v4 tool names in scripts. Replace the v3 combined call with fallow.analyze({}).",
+    ),
+    (
+        "fix_preview",
+        "Keep the v3 tool name. Review the report and pass it as plan to fix_apply.",
+    ),
+    (
+        "fix_apply",
+        "Replace a v3 call without a plan with the complete fix_preview report in plan.",
+    ),
+    (
+        "guard",
+        "Keep the v3 tool name and supply the paths in files.",
+    ),
+];
+
+/// Replacement for each retired MCP name. These names do not register routes.
+pub const REMOVED: &[(&str, &str)] = &[
+    ("check_architecture", "analyze with kind = architecture"),
+    ("find_dupes", "analyze with kind = duplication"),
+    ("check_health", "analyze with kind = health"),
+    ("feature_flags", "analyze with kind = flags"),
+    ("decision_surface", "audit with view = decision-surface"),
+    ("inspect_target", "inspect with kind = target"),
+    ("trace_file", "inspect with kind = file"),
+    ("trace_export", "inspect with kind = export"),
+    ("impact_closure", "inspect with kind = impact-closure"),
+    ("trace_symbol", "trace with kind = symbol"),
+    ("trace_import_path", "trace with kind = import-path"),
+    ("trace_dependency", "trace with kind = dependency"),
+    ("trace_clone", "trace with kind = clone"),
+    ("trace_error", "trace with kind = error"),
+    ("symbol_impact", "trace with kind = symbol-impact"),
+    ("fallow_explain", "explain with rule"),
+    ("security_candidates", "security with candidates = true"),
+    ("mutation_plan", "mutation with action = plan"),
+    ("mutation_inspect", "mutation with action = inspect"),
+    ("mutation_tasks", "mutation with action = tasks"),
+    ("find_similar_code", "similar_code with action = find"),
+    ("inspect_similar_code", "similar_code with action = inspect"),
+    ("check_runtime_coverage", "coverage with view = summary"),
+    ("get_hot_paths", "coverage with view = hot-paths"),
+    ("get_blast_radius", "coverage with view = blast-radius"),
+    ("get_importance", "coverage with view = importance"),
+    (
+        "get_cleanup_candidates",
+        "coverage with view = cleanup-candidates",
+    ),
+    (
+        "get_cloud_runtime_context",
+        "coverage with view = cloud-context",
+    ),
+    (
+        "get_cloud_review_packet",
+        "coverage with view = cloud-review-packet",
+    ),
+    (
+        "get_cloud_deployment_changes",
+        "coverage with view = cloud-deployment-changes",
+    ),
+    ("project_info", "project with view = info"),
+    ("list_boundaries", "project with view = boundaries"),
+    ("list_suppressions", "project with view = suppressions"),
+    ("submit_feedback", "feedback"),
+    (
+        "check_changed",
+        "analyze with kind = dead-code and changed_since",
+    ),
+    (
+        "get_token_blast_radius",
+        "analyze with kind = health and css = true",
+    ),
+    ("impact", "the CLI command fallow impact"),
+    ("impact_all", "the CLI command fallow impact --all"),
+    ("recommend", "the CLI command fallow recommend"),
+];
+
+pub fn removed_tool(name: &str) -> Option<String> {
+    REMOVED
+        .iter()
+        .find(|(old, _)| *old == name)
+        .map(|(_, replacement)| format!("Tool '{name}' was removed in v4. Use {replacement}."))
 }
 
 #[cfg(test)]

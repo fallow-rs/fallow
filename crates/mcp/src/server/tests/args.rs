@@ -1,16 +1,15 @@
 use crate::params::*;
 use crate::tools::{
-    build_analyze_args, build_audit_args, build_check_changed_args,
-    build_check_runtime_coverage_args, build_explain_args, build_feature_flags_args,
-    build_find_duplication_args, build_find_similar_code_args, build_fix_apply_args,
-    build_fix_preview_args, build_get_blast_radius_args, build_get_cleanup_candidates_args,
-    build_get_cloud_deployment_changes_args, build_get_cloud_review_packet_args,
-    build_get_cloud_runtime_context_args, build_get_hot_paths_args, build_get_importance_args,
-    build_get_token_blast_radius_args, build_guard_args, build_health_args, build_impact_all_args,
-    build_impact_args, build_impact_closure_args, build_inspect_similar_code_args,
-    build_list_boundaries_args, build_list_suppressions_args, build_project_info_args,
-    build_security_candidates_args, build_trace_clone_args, build_trace_dependency_args,
-    build_trace_export_args, build_trace_file_args, parse_candidate_snapshot,
+    build_analyze_args, build_audit_args, build_check_runtime_coverage_args, build_explain_args,
+    build_feature_flags_args, build_find_duplication_args, build_find_similar_code_args,
+    build_fix_apply_args, build_fix_preview_args, build_get_blast_radius_args,
+    build_get_cleanup_candidates_args, build_get_cloud_deployment_changes_args,
+    build_get_cloud_review_packet_args, build_get_cloud_runtime_context_args,
+    build_get_hot_paths_args, build_get_importance_args, build_guard_args, build_health_args,
+    build_impact_closure_args, build_inspect_similar_code_args, build_list_boundaries_args,
+    build_list_suppressions_args, build_project_info_args, build_security_candidates_args,
+    build_trace_clone_args, build_trace_dependency_args, build_trace_export_args,
+    build_trace_file_args, parse_candidate_snapshot,
 };
 
 /// Parse a validation error body into its `message` field. Arg builders emit
@@ -55,28 +54,6 @@ fn check_runtime_coverage(coverage: &str) -> CheckRuntimeCoverageParams {
     }
 }
 
-fn check_changed(since: &str) -> CheckChangedParams {
-    CheckChangedParams {
-        root: None,
-        since: since.to_string(),
-        config: None,
-        allow_remote_extends: None,
-        production: None,
-        workspace: None,
-        baseline: None,
-        no_baseline: None,
-        save_baseline: None,
-        fail_on_regression: None,
-        tolerance: None,
-        regression_baseline: None,
-        save_regression_baseline: None,
-        include_entry_exports: None,
-        show_cascade: None,
-        no_cache: None,
-        threads: None,
-    }
-}
-
 #[test]
 fn explain_args_emit_json_quiet() {
     let args = build_explain_args(&ExplainParams {
@@ -105,17 +82,10 @@ fn shared_helpers_drop_empty_string_paths() {
         allow_remote_extends: None,
         workspace: Some(String::new()),
         baseline: Some(String::new()),
-        save_baseline: Some(String::new()),
         ..Default::default()
     })
     .unwrap();
-    for forbidden in [
-        "--root",
-        "--config",
-        "--workspace",
-        "--baseline",
-        "--save-baseline",
-    ] {
+    for forbidden in ["--root", "--config", "--workspace", "--baseline"] {
         assert!(
             !args.iter().any(|a| a == forbidden),
             "expected empty-string {forbidden} to be dropped, got {args:?}"
@@ -126,24 +96,20 @@ fn shared_helpers_drop_empty_string_paths() {
 #[test]
 fn analyze_args_with_all_options() {
     let params = AnalyzeParams {
+        changed_since: None,
+        skip_rules: None,
         root: Some("/my/project".to_string()),
         config: Some("fallow.toml".to_string()),
         allow_remote_extends: None,
         production: Some(true),
         no_package_baselines: Some(true),
         workspace: Some("@my/pkg".to_string()),
-        only_rules: Some(vec![
-            "unused-files".to_string(),
-            "unused-exports".to_string(),
-        ]),
-        boundary_violations: None,
+        only_rules: Some(vec!["unused-file".to_string(), "unused-export".to_string()]),
         baseline: Some("baseline.json".to_string()),
         no_baseline: None,
-        save_baseline: Some("new-baseline.json".to_string()),
         fail_on_regression: Some(true),
         tolerance: Some("2%".to_string()),
         regression_baseline: Some("reg.json".to_string()),
-        save_regression_baseline: Some("new-reg.json".to_string()),
         group_by: Some("owner".to_string()),
         file: None,
         finding_ids: None,
@@ -175,19 +141,14 @@ fn analyze_args_with_all_options() {
             "--workspace",
             "@my/pkg",
             "--no-package-baselines",
-            "--unused-files",
-            "--unused-exports",
+            "--only-rules=unused-file,unused-export",
             "--baseline",
             "baseline.json",
-            "--save-baseline",
-            "new-baseline.json",
             "--fail-on-regression",
             "--tolerance",
             "2%",
             "--regression-baseline",
             "reg.json",
-            "--save-regression-baseline",
-            "new-reg.json",
             "--group-by",
             "owner",
         ]
@@ -195,42 +156,24 @@ fn analyze_args_with_all_options() {
 }
 
 #[test]
-fn analyze_args_invalid_rule_returns_error() {
+fn analyze_args_suggest_the_nearest_rule() {
     let params = AnalyzeParams {
-        only_rules: Some(vec!["nonexistent-type".to_string()]),
+        only_rules: Some(vec!["unused-fil".to_owned()]),
         ..Default::default()
     };
     let err = build_analyze_args(&params).unwrap_err();
     let msg = parse_validation_message(&err);
-    assert!(msg.contains("Unknown rule 'nonexistent-type'"));
-    assert!(msg.contains("unused-files"));
+    assert!(msg.contains("Unknown rule 'unused-fil'"));
+    assert!(msg.contains("unused-file"));
 }
 
 #[test]
-fn analyze_args_accept_all_dead_code_selectors() {
-    let selectors: Vec<_> = fallow_types::rules::RULES
-        .iter()
-        .filter(|row| row.hosts.cli.binding().is_some())
-        .filter_map(|row| row.mcp_pair())
-        .collect();
-    let params = AnalyzeParams {
-        only_rules: Some(
-            selectors
-                .iter()
-                .map(|(name, _)| (*name).to_string())
-                .collect(),
-        ),
+fn analyze_args_include_changed_since() {
+    let args = build_analyze_args(&AnalyzeParams {
+        changed_since: Some("main".into()),
         ..Default::default()
-    };
-    let args = build_analyze_args(&params).unwrap();
-    for (_, flag) in selectors {
-        assert!(args.iter().any(|arg| arg == flag), "missing {flag}");
-    }
-}
-
-#[test]
-fn check_changed_args_includes_since_ref() {
-    let args = build_check_changed_args(check_changed("main"));
+    })
+    .unwrap();
     assert_eq!(
         args,
         [
@@ -246,74 +189,15 @@ fn check_changed_args_includes_since_ref() {
 }
 
 #[test]
-fn check_changed_args_with_all_options() {
-    let params = CheckChangedParams {
-        root: Some("/app".to_string()),
-        since: "HEAD~5".to_string(),
-        config: Some("custom.json".to_string()),
-        allow_remote_extends: None,
-        production: Some(true),
-        workspace: Some("frontend".to_string()),
-        baseline: Some("base.json".to_string()),
-        no_baseline: None,
-        save_baseline: Some("new.json".to_string()),
-        fail_on_regression: Some(true),
-        tolerance: Some("5".to_string()),
-        regression_baseline: Some("reg.json".to_string()),
-        save_regression_baseline: Some("new-reg.json".to_string()),
-        include_entry_exports: None,
-        show_cascade: None,
-        no_cache: Some(true),
-        threads: Some(2),
-    };
-    let args = build_check_changed_args(params);
-    assert_eq!(
-        args,
-        [
-            "dead-code",
-            "--format",
-            "json",
-            "--quiet",
-            "--explain",
-            "--changed-since",
-            "HEAD~5",
-            "--root",
-            "/app",
-            "--config",
-            "custom.json",
-            "--no-cache",
-            "--threads",
-            "2",
-            "--production",
-            "--workspace",
-            "frontend",
-            "--baseline",
-            "base.json",
-            "--save-baseline",
-            "new.json",
-            "--fail-on-regression",
-            "--tolerance",
-            "5",
-            "--regression-baseline",
-            "reg.json",
-            "--save-regression-baseline",
-            "new-reg.json",
-        ]
-    );
-}
-
-#[test]
 fn security_candidates_args_minimal() {
     let args = build_security_candidates_args(&SecurityCandidatesParams::default()).unwrap();
-    assert_eq!(
-        args,
-        ["security", "--candidates", "--format", "json", "--quiet"]
-    );
+    assert_eq!(args, ["security", "--format", "json", "--quiet"]);
 }
 
 #[test]
 fn security_candidates_args_with_scope_and_performance_options() {
     let params = SecurityCandidatesParams {
+        candidates: Some(true),
         root: Some("/repo".to_string()),
         config: Some("fallow.toml".to_string()),
         allow_remote_extends: None,
@@ -354,6 +238,7 @@ fn security_candidates_args_with_scope_and_performance_options() {
 #[test]
 fn security_candidates_args_support_surface_inventory() {
     let params = SecurityCandidatesParams {
+        candidates: Some(true),
         surface: Some(true),
         ..Default::default()
     };
@@ -374,6 +259,7 @@ fn security_candidates_args_support_surface_inventory() {
 #[test]
 fn security_candidates_args_support_paths() {
     let params = SecurityCandidatesParams {
+        candidates: Some(true),
         paths: Some(vec![
             "src/app.tsx".to_string(),
             "src/lib/secret.ts".to_string(),
@@ -566,11 +452,12 @@ fn inspect_similar_code_names_a_malformed_snapshot_refusal() {
 
     assert_eq!(body["code"], "FALLOW_MCP_INVALID_CANDIDATE_SNAPSHOT");
     assert_eq!(body["exit_code"], 2);
-    assert_eq!(body["context"], "inspect_similar_code.snapshot");
+    assert_eq!(body["context"], "similar_code.snapshot");
     assert!(
         body["help"]
             .as_str()
-            .is_some_and(|help| help.contains("fallow://schema/similar-code-snapshot")),
+            .is_some_and(|help| help.contains("action = find")
+                && help.contains("fallow://schema/similar-code-snapshot")),
         "{body}"
     );
 }
@@ -704,7 +591,6 @@ fn find_duplication_args_with_all_options() {
         top: Some(5),
         baseline: Some("base.json".to_string()),
         no_baseline: None,
-        save_baseline: Some("new.json".to_string()),
         no_cache: Some(true),
         threads: Some(8),
         changed_since: Some("main".to_string()),
@@ -748,8 +634,6 @@ fn find_duplication_args_with_all_options() {
             "5",
             "--baseline",
             "base.json",
-            "--save-baseline",
-            "new.json",
             "--changed-since",
             "main",
         ]
@@ -1661,10 +1545,8 @@ fn health_args_with_all_options() {
         churn_file: None,
         workspace: Some("packages/ui".to_string()),
         production: Some(true),
-        save_snapshot: None,
         baseline: Some("base.json".to_string()),
         no_baseline: None,
-        save_baseline: Some("new.json".to_string()),
         baseline_mode: Some(crate::params::BaselineModeParam::Identity),
         no_cache: Some(true),
         threads: Some(4),
@@ -1726,8 +1608,6 @@ fn health_args_with_all_options() {
             "5",
             "--baseline",
             "base.json",
-            "--save-baseline",
-            "new.json",
             "--baseline-mode",
             "identity",
             "--effort",
@@ -1767,25 +1647,6 @@ fn health_args_group_selector_and_trend_from() {
         args.windows(2)
             .any(|w| w == ["--trend-from", "/tmp/baseline.json"]),
         "expected --trend-from, got {args:?}"
-    );
-}
-
-#[test]
-fn impact_args_with_root() {
-    let args = build_impact_args(&ImpactParams {
-        root: Some("/some/project".to_string()),
-        max_output_bytes: None,
-    });
-    assert_eq!(
-        args,
-        [
-            "impact",
-            "--format",
-            "json",
-            "--quiet",
-            "--root",
-            "/some/project"
-        ]
     );
 }
 
@@ -1830,21 +1691,6 @@ fn guard_args_with_root() {
             "--root",
             "/repo",
             "src/domain/user.ts"
-        ]
-    );
-}
-
-#[test]
-fn impact_all_args_with_sort_and_limit() {
-    let args = build_impact_all_args(&ImpactAllParams {
-        sort: Some("resolved".to_string()),
-        limit: Some(5),
-        max_output_bytes: None,
-    });
-    assert_eq!(
-        args,
-        [
-            "impact", "--all", "--format", "json", "--quiet", "--sort", "resolved", "--limit", "5"
         ]
     );
 }
@@ -2060,32 +1906,6 @@ fn parse_typed_validation_code(err: &str) -> Option<String> {
 }
 
 #[test]
-fn get_token_blast_radius_threads_root_and_config() {
-    let params = GetTokenBlastRadiusParams {
-        root: Some("/repo".to_string()),
-        config: Some("fallow.toml".to_string()),
-        allow_remote_extends: None,
-        no_cache: Some(true),
-        threads: Some(4),
-        max_output_bytes: None,
-    };
-    let args = build_get_token_blast_radius_args(&params);
-    assert!(args.starts_with(&[
-        "health".to_string(),
-        "--css".to_string(),
-        "--format".to_string(),
-        "json".to_string(),
-    ]));
-    assert!(args.contains(&"--root".to_string()));
-    assert!(args.contains(&"/repo".to_string()));
-    assert!(args.contains(&"--config".to_string()));
-    assert!(args.contains(&"fallow.toml".to_string()));
-    assert!(args.contains(&"--no-cache".to_string()));
-    assert!(args.contains(&"--threads".to_string()));
-    assert!(args.contains(&"4".to_string()));
-}
-
-#[test]
 fn audit_args_minimal_produces_base_args() {
     let args = build_audit_args(&AuditParams::default()).expect("default params are valid");
     assert_eq!(args, ["audit", "--format", "json", "--quiet", "--explain"]);
@@ -2102,8 +1922,8 @@ fn audit_args_with_all_options() {
         production_dead_code: None,
         production_health: Some(true),
         production_duplication: None,
-        only: None,
-        skip: None,
+        only_analyses: None,
+        skip_analyses: None,
         css: None,
         css_deep: Some(true),
         workspace: Some("@app/core".to_string()),
@@ -2185,51 +2005,61 @@ fn audit_args_css_opt_outs_forward_to_cli() {
 #[test]
 fn audit_args_forward_the_sub_analysis_selection() {
     let skip = |values: &[&str]| AuditParams {
-        skip: Some(values.iter().map(ToString::to_string).collect()),
+        skip_analyses: Some(values.iter().map(ToString::to_string).collect()),
         ..Default::default()
     };
     let args = build_audit_args(&skip(&["dead-code", "duplication"])).expect("skip is valid");
     assert!(
         args.windows(2)
-            .any(|w| w == ["--skip", "dead-code,duplication"])
+            .any(|w| w == ["--skip-analyses", "dead-code,duplication"])
     );
 
     let args = build_audit_args(&AuditParams {
-        only: Some(vec!["health".to_string()]),
+        only_analyses: Some(vec!["health".to_string()]),
         ..Default::default()
     })
     .expect("only is valid");
-    assert!(args.windows(2).any(|w| w == ["--only", "health"]));
+    assert!(args.windows(2).any(|w| w == ["--only-analyses", "health"]));
 
     let unset = build_audit_args(&AuditParams::default()).expect("defaults are valid");
-    assert!(!unset.iter().any(|arg| arg == "--only" || arg == "--skip"));
+    assert!(
+        !unset
+            .iter()
+            .any(|arg| arg == "--only-analyses" || arg == "--skip-analyses")
+    );
 }
 
 #[test]
 fn audit_args_reject_an_invalid_sub_analysis_selection() {
     let both = build_audit_args(&AuditParams {
-        only: Some(vec!["health".to_string()]),
-        skip: Some(vec!["duplication".to_string()]),
+        only_analyses: Some(vec!["health".to_string()]),
+        skip_analyses: Some(vec!["duplication".to_string()]),
         ..Default::default()
     })
-    .expect_err("only and skip are exclusive");
-    assert!(both.contains("mutually exclusive"), "{both}");
-
-    let unknown = build_audit_args(&AuditParams {
-        skip: Some(vec!["styling".to_string()]),
-        ..Default::default()
-    })
-    .expect_err("styling is not a sub-analysis");
+    .expect_err("only_analyses and skip_analyses exclude each other");
     assert!(
-        unknown.contains("Invalid sub-analysis 'styling'"),
-        "{unknown}"
+        both.contains("only_analyses") && both.contains("skip_analyses"),
+        "{both}"
     );
+
+    for (name, hint) in [
+        ("helth", "health"),
+        ("unused-export", "only_rules"),
+        ("check", "Unknown analysis"),
+    ] {
+        let unknown = build_audit_args(&AuditParams {
+            skip_analyses: Some(vec![name.to_string()]),
+            ..Default::default()
+        })
+        .expect_err("invalid analysis");
+        assert!(unknown.contains(hint), "{unknown}");
+    }
 }
 
 #[test]
 fn audit_args_reject_a_baseline_for_a_left_out_sub_analysis() {
     let err = build_audit_args(&AuditParams {
-        skip: Some(vec!["dead-code".to_string()]),
+        skip_analyses: Some(vec!["dead-code".to_string()]),
         dead_code_baseline: Some("baseline.json".to_string()),
         ..Default::default()
     })
@@ -2237,7 +2067,7 @@ fn audit_args_reject_a_baseline_for_a_left_out_sub_analysis() {
     assert!(err.contains("dead_code_baseline"), "{err}");
 
     let err = build_audit_args(&AuditParams {
-        only: Some(vec!["dead-code".to_string()]),
+        only_analyses: Some(vec!["dead-code".to_string()]),
         health_baseline: Some("health.json".to_string()),
         ..Default::default()
     })
@@ -2245,26 +2075,18 @@ fn audit_args_reject_a_baseline_for_a_left_out_sub_analysis() {
     assert!(err.contains("health_baseline"), "{err}");
 
     build_audit_args(&AuditParams {
-        skip: Some(vec!["architecture".to_string()]),
+        skip_analyses: Some(vec!["architecture".to_string()]),
         dead_code_baseline: Some("baseline.json".to_string()),
         ..Default::default()
     })
     .expect("skipping architecture keeps the dead-code pass");
-
-    let err = build_audit_args(&AuditParams {
-        skip: Some(vec!["check".to_string()]),
-        dead_code_baseline: Some("baseline.json".to_string()),
-        ..Default::default()
-    })
-    .expect_err("check is the dead-code alias");
-    assert!(err.contains("dead_code_baseline"), "{err}");
 
     for (only, baseline) in [
         ("architecture", "dead_code_baseline"),
         ("duplication", "duplication_baseline"),
     ] {
         let mut params = AuditParams {
-            only: Some(vec![only.to_string()]),
+            only_analyses: Some(vec![only.to_string()]),
             ..Default::default()
         };
         match baseline {
@@ -2276,11 +2098,11 @@ fn audit_args_reject_a_baseline_for_a_left_out_sub_analysis() {
     }
 
     build_audit_args(&AuditParams {
-        only: Some(Vec::new()),
-        skip: Some(vec!["duplication".to_string()]),
+        only_analyses: Some(Vec::new()),
+        skip_analyses: Some(vec!["duplication".to_string()]),
         ..Default::default()
     })
-    .expect("an empty only is unset");
+    .expect_err("an empty list still conflicts with the other parameter");
 }
 
 #[test]
@@ -2395,32 +2217,15 @@ fn list_boundaries_args_all_options() {
 }
 
 #[test]
-fn analyze_args_boundary_violations_deduped_with_rules() {
+fn analyze_args_reject_mixed_rule_surfaces() {
     let params = AnalyzeParams {
-        boundary_violations: Some(true),
-        only_rules: Some(vec!["boundary-violations".to_string()]),
-        ..Default::default()
-    };
-    let args = build_analyze_args(&params).unwrap();
-    assert_eq!(args[0], "architecture");
-    let count = args.iter().filter(|a| *a == "--boundaries").count();
-    assert_eq!(
-        count, 1,
-        "boundary_violations convenience param is skipped when only_rules already includes it"
-    );
-}
-
-#[test]
-fn analyze_args_reject_mixed_cli_selectors() {
-    let params = AnalyzeParams {
-        boundary_violations: Some(true),
-        only_rules: Some(vec!["unused-files".to_string()]),
+        only_rules: Some(vec!["unused-file".into(), "boundaries".into()]),
         ..Default::default()
     };
     assert!(
         build_analyze_args(&params)
             .unwrap_err()
-            .contains("check_architecture")
+            .contains("kind = architecture")
     );
 }
 
@@ -2655,9 +2460,8 @@ fn analysis_tools_forward_no_baseline() {
         build_analyze_args(&params(&[])).expect("analyze args"),
         build_health_args(&params(&[])),
         build_find_duplication_args(&params(&[])).expect("duplication args"),
-        crate::tools::build_architecture_args(&params(&[])),
+        crate::tools::build_architecture_args(&params(&[])).unwrap(),
         build_audit_args(&params(&[])).expect("audit args"),
-        build_check_changed_args(params(&[("since", "main")])),
     ];
     for args in arg_lists {
         assert!(args.contains(&no_baseline), "{args:?}");

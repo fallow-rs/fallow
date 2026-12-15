@@ -429,6 +429,12 @@ pub(super) const ENVIRONMENT_VARIABLES: &[EnvironmentVariable] = &[
         "Telemetry integration_surface override for non-CLI integrations: mcp, lsp, vscode, napi, or programmatic. Set automatically by fallow-mcp on spawned CLI processes.",
     ),
     var(
+        "FALLOW_MCP_OPERATION",
+        TELEMETRY,
+        None,
+        "The MCP server sets this telemetry label to a known kind, action or view for FALLOW_MCP_TOOL.",
+    ),
+    var(
         "FALLOW_MCP_TOOL",
         TELEMETRY,
         None,

@@ -32,7 +32,7 @@ fn a_checked_box_turns_telemetry_on_after_the_idle_wait() {
     let home = tempfile::tempdir().expect("home");
     let project = project();
     let mut server = Server::start(home.path(), &[], &forms());
-    server.call("project_info", &root_of(&project));
+    server.call("project", &root_of(&project));
     let answered = Instant::now();
     let form = server
         .next_request("elicitation/create", FORM_WAIT)

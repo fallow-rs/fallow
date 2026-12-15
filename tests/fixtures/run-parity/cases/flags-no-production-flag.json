@@ -19,7 +19,7 @@
       "not_expressible": "The editor has no flags input for the language server"
     },
     "node": {
-      "not_expressible": "detectFeatureFlags takes production as a bool, and false leaves the config in charge"
+      "not_expressible": "analyze with kind flags takes production as a bool, and false leaves the config in charge"
     },
     "api": {
       "entry": "feature-flags",
@@ -28,9 +28,10 @@
       }
     },
     "mcp": {
-      "tool": "feature_flags",
+      "tool": "analyze",
       "params": {
-        "production": false
+        "production": false,
+        "kind": "flags"
       }
     }
   },

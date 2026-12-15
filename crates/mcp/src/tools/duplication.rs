@@ -18,22 +18,21 @@ use super::{
         workspace_patterns_from_param,
     },
     duplication_mode_from_param,
-    fallback_policy::{baseline_requested, duplication_needs_cli},
+    fallback_policy::{duplication_needs_cli, filled},
     min_occurrences_from_param, push_baseline, push_global, push_no_baseline, push_remote_extends,
     push_str_flag,
     run_inputs::{ToolProduction, TypedTool, typed_call},
     run_tool, validation_error_body,
 };
 
-/// Run `find_duplication` through the typed API when parameters map cleanly to the
-/// programmatic contract, falling back to the CLI for CLI-only surfaces.
+/// Run duplication in process when the engine supports all options.
 pub async fn run_find_duplication(
     binary: &str,
     params: FindDuplicationParams,
 ) -> Result<CallToolResult, McpError> {
     if requires_cli_fallback(&params) {
         return match build_find_duplication_args(&params) {
-            Ok(args) => run_tool(binary, "find_duplication", &args).await,
+            Ok(args) => run_tool(binary, "analyze", &args).await,
             Err(msg) => Ok(CallToolResult::error(vec![ContentBlock::text(msg)])),
         };
     }
@@ -48,21 +47,20 @@ pub async fn run_find_duplication(
         Err(msg) => return Ok(CallToolResult::error(vec![ContentBlock::text(msg)])),
     };
 
-    let result = run_api_blocking("find_duplication", cancellation, move || {
+    let result = run_api_blocking("analyze", cancellation, move || {
         run_duplication(&options).and_then(serialize_duplication_programmatic_json)
     })
     .await?;
-    if let Some(result) = typed_tool_result("find_duplication", result) {
+    if let Some(result) = typed_tool_result("analyze", result) {
         return Ok(result);
     }
     match build_find_duplication_args(&params) {
-        Ok(args) => run_tool(binary, "find_duplication", &args).await,
+        Ok(args) => run_tool(binary, "analyze", &args).await,
         Err(msg) => Ok(CallToolResult::error(vec![ContentBlock::text(msg)])),
     }
 }
 
-/// Build CLI arguments for the `find_duplication` tool.
-/// Returns `Err(message)` if an invalid mode is provided.
+/// Build the CLI arguments for a duplication report.
 pub fn build_find_duplication_args(params: &FindDuplicationParams) -> Result<Vec<String>, String> {
     let mut args = vec![
         "duplication".to_string(),
@@ -86,11 +84,7 @@ pub fn build_find_duplication_args(params: &FindDuplicationParams) -> Result<Vec
     }
     push_duplication_detection_flags(&mut args, params)?;
     push_duplication_toggle_flags(&mut args, params);
-    push_baseline(
-        &mut args,
-        params.baseline.as_deref(),
-        params.save_baseline.as_deref(),
-    );
+    push_baseline(&mut args, params.baseline.as_deref());
     push_no_baseline(&mut args, params.no_baseline);
     push_str_flag(
         &mut args,
@@ -103,12 +97,8 @@ pub fn build_find_duplication_args(params: &FindDuplicationParams) -> Result<Vec
 }
 
 fn requires_cli_fallback(params: &FindDuplicationParams) -> bool {
-    baseline_requested(params.baseline.as_deref(), params.save_baseline.as_deref())
-        || duplication_needs_cli(
-            params.group_by.as_deref(),
-            params.explain_skipped,
-            params.threshold,
-        )
+    filled(params.baseline.as_deref())
+        || duplication_needs_cli(params.group_by.as_deref(), params.explain_skipped)
 }
 
 pub(super) fn duplication_options_from_params(
@@ -147,8 +137,7 @@ pub(super) fn duplication_options_from_params(
     })
 }
 
-/// Push the validated detection-tuning flags (`--mode`, `--min-tokens`,
-/// `--min-lines`, `--min-occurrences`, `--threshold`) for `find_duplication`.
+/// Validate the detection options before the CLI runs.
 fn push_duplication_detection_flags(
     args: &mut Vec<String>,
     params: &FindDuplicationParams,
@@ -184,12 +173,7 @@ fn push_duplication_detection_flags(
     Ok(())
 }
 
-/// Push the boolean toggle flags (`--skip-local`, `--cross-language`,
-/// ignore-symlinks, ignore-imports, `--explain-skipped`, `--top`, `--no-fragments`) for
-/// `find_duplication`.
-///
-/// Fragments are opt-in over MCP: the CLI emits them by default, so the
-/// fallback has to pass `--no-fragments` unless the caller asked for them.
+/// The CLI includes fragments by default. MCP requires an explicit request.
 fn push_duplication_toggle_flags(args: &mut Vec<String>, params: &FindDuplicationParams) {
     if params.near == Some(true) {
         args.push("--near".to_string());
@@ -228,17 +212,14 @@ mod tests {
 
     use super::*;
 
-    /// `threshold` is not a pure analysis parameter: it arms the duplication
-    /// gate, and the programmatic route has no gate to arm. A typed call would
-    /// compare nothing, publish no `gate_outcomes`, and read as a pass.
     #[test]
-    fn a_threshold_takes_the_cli_because_the_api_evaluates_no_gate() {
+    fn threshold_is_enforced_by_the_typed_runner() {
         let params = FindDuplicationParams {
             threshold: Some(0.1),
             ..FindDuplicationParams::default()
         };
 
-        assert!(requires_cli_fallback(&params));
+        assert!(!requires_cli_fallback(&params));
         let args = build_find_duplication_args(&params).expect("args build");
         assert!(
             args.windows(2).any(|pair| pair == ["--threshold", "0.1"]),
@@ -319,10 +300,6 @@ mod tests {
         for params in [
             FindDuplicationParams {
                 baseline: Some("baseline.json".to_string()),
-                ..FindDuplicationParams::default()
-            },
-            FindDuplicationParams {
-                save_baseline: Some("baseline.json".to_string()),
                 ..FindDuplicationParams::default()
             },
             FindDuplicationParams {
@@ -449,7 +426,7 @@ mod route_parity_tests {
     #[test]
     fn typed_and_cli_routes_agree_on_shared_settings() {
         super::super::route_parity::assert_routes_agree(
-            "find_duplication",
+            "analyze",
             &serde_json::json!({}),
             |params: FindDuplicationParams| build_find_duplication_args(&params).expect("argv"),
             |params: FindDuplicationParams| {

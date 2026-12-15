@@ -31,15 +31,18 @@ fn an_in_process_call_and_a_cli_call_each_give_one_event() {
     let mut server = McpServer::start(home.path(), Some("on"));
     let root = serde_json::json!({ "root": project.path() });
 
-    server.call("project_info", &root);
-    server.call("list_suppressions", &root);
-    wait_for_spool(home.path(), &["project_info", "list_suppressions"]);
+    server.call("project", &root);
+    server.call(
+        "project",
+        &serde_json::json!({"root":project.path(),"view":"suppressions"}),
+    );
+    wait_for_spool(home.path(), &["project", "project"]);
 
     thread::sleep(SETTLE);
     let spool = spool_text(home.path());
-    assert_eq!(count(&spool, "\"mcp_tool\":\"project_info\""), 1, "{spool}");
+    assert_eq!(count(&spool, "\"mcp_tool\":\"project\""), 2, "{spool}");
     assert_eq!(
-        count(&spool, "\"mcp_tool\":\"list_suppressions\""),
+        count(&spool, "\"mcp_operation\":\"suppressions\""),
         1,
         "{spool}"
     );
@@ -81,33 +84,49 @@ fn every_counted_tool_reports_a_count_from_its_real_output() {
     let mut server = McpServer::start(home.path(), Some("on"));
     let root = project.path().to_string_lossy().into_owned();
     let calls = [
-        ("analyze", serde_json::json!({ "root": root })),
-        ("check_architecture", serde_json::json!({ "root": root })),
-        ("find_duplication", serde_json::json!({ "root": root })),
-        ("check_health", serde_json::json!({ "root": root })),
         (
-            "check_changed",
-            serde_json::json!({ "root": root, "since": "HEAD" }),
+            "analyze",
+            serde_json::json!({ "root": root,"kind":"dead-code" }),
+        ),
+        (
+            "analyze",
+            serde_json::json!({ "root": root,"kind":"architecture" }),
+        ),
+        (
+            "analyze",
+            serde_json::json!({ "root": root,"kind": "duplication" }),
+        ),
+        (
+            "analyze",
+            serde_json::json!({ "root": root,"kind":"health" }),
         ),
         ("audit", serde_json::json!({ "root": root, "base": "HEAD" })),
     ];
     for (tool, arguments) in &calls {
         server.call(tool, arguments);
     }
-    let tools: Vec<&str> = calls.iter().map(|(tool, _)| *tool).collect();
-    wait_for_spool(home.path(), &tools);
+    wait_for_spool(
+        home.path(),
+        &["analyze", "analyze", "analyze", "analyze", "audit"],
+    );
     let spool = spool_text(home.path());
-    for tool in tools {
+    for operation in [
+        "dead-code",
+        "architecture",
+        "duplication",
+        "health",
+        "report",
+    ] {
         let event = spool
             .lines()
-            .find(|line| line.contains(&format!("\"mcp_tool\":\"{tool}\"")))
-            .unwrap_or_else(|| panic!("an event for {tool}: {spool}"));
-        assert!(event.contains("\"result_count_bucket\""), "{tool}: {event}");
+            .find(|line| line.contains(&format!("\"mcp_operation\":\"{operation}\"")))
+            .unwrap_or_else(|| panic!("Missing {operation} in {spool}"));
+        assert!(event.contains("\"result_count_bucket\""), "{event}");
     }
     let analyze = spool
         .lines()
-        .find(|line| line.contains("\"mcp_tool\":\"analyze\""))
-        .expect("an analyze event");
+        .find(|line| line.contains("\"mcp_operation\":\"dead-code\""))
+        .unwrap();
     // `run_scope: unknown` marks the event of the server, not of a CLI run.
     assert!(analyze.contains("\"run_scope\":\"unknown\""), "{analyze}");
     assert!(analyze.contains("\"findings_present\":true"), "{analyze}");
@@ -132,18 +151,11 @@ fn in_inspect_mode_an_in_process_call_prints_its_event() {
     write_project(project.path());
     let home = tempfile::tempdir().expect("home");
     let mut server = McpServer::start(home.path(), Some("inspect"));
-    server.call(
-        "project_info",
-        &serde_json::json!({ "root": project.path() }),
-    );
-    server.wait_for_events("\"mcp_tool\": \"project_info\"", 1);
+    server.call("project", &serde_json::json!({ "root": project.path() }));
+    server.wait_for_events("\"mcp_tool\": \"project\"", 1);
     thread::sleep(SETTLE);
     let stderr = server.stderr();
-    assert_eq!(
-        count(&stderr, "\"mcp_tool\": \"project_info\""),
-        1,
-        "{stderr}"
-    );
+    assert_eq!(count(&stderr, "\"mcp_tool\": \"project\""), 1, "{stderr}");
     assert!(
         stderr.contains("\"workflow\": \"project_inventory\""),
         "{stderr}"
@@ -181,7 +193,7 @@ fn wait_for_spool(home: &Path, tools: &[&str]) {
             .iter()
             .filter(|tool| !spool.contains(&format!("\"mcp_tool\":\"{tool}\"")))
             .collect();
-        if missing.is_empty() {
+        if missing.is_empty() && spool.lines().count() >= tools.len() {
             return;
         }
         assert!(
@@ -199,8 +211,11 @@ fn a_failed_in_process_call_gives_a_failed_event() {
     let home = tempfile::tempdir().expect("home");
     let mut server = McpServer::start(home.path(), Some("on"));
     // `trace_file` without its `file` parameter fails in the server process.
-    server.call_raw("trace_file", &serde_json::json!({ "root": project.path() }));
-    wait_for_spool(home.path(), &["trace_file"]);
+    server.call_raw(
+        "inspect",
+        &serde_json::json!({"kind":"file", "root": project.path() }),
+    );
+    wait_for_spool(home.path(), &["inspect"]);
     let spool = spool_text(home.path());
     assert!(spool.contains("\"outcome\":\"failed\""), "{spool}");
 }
@@ -231,10 +246,7 @@ fn a_kill_switch_starts_no_telemetry_process() {
     let (binary, log) = logging_binary(home.path());
     let mut server =
         McpServer::start_with(home.path(), Some("on"), &binary, &[("DO_NOT_TRACK", "yes")]);
-    server.call(
-        "project_info",
-        &serde_json::json!({ "root": project.path() }),
-    );
+    server.call("project", &serde_json::json!({ "root": project.path() }));
     thread::sleep(SETTLE);
     let calls = std::fs::read_to_string(&log).unwrap_or_default();
     assert!(!calls.contains("telemetry"), "{calls}");
@@ -249,8 +261,8 @@ fn with_telemetry_off_the_server_reads_the_state_once_and_records_nothing() {
     let (binary, log) = logging_binary(home.path());
     let mut server = McpServer::start_with(home.path(), None, &binary, &[]);
     let root = serde_json::json!({ "root": project.path() });
-    server.call("project_info", &root);
-    server.call("project_info", &root);
+    server.call("project", &root);
+    server.call("project", &root);
     thread::sleep(SETTLE);
     let calls = std::fs::read_to_string(&log).unwrap_or_default();
     assert_eq!(count(&calls, "telemetry status"), 1, "{calls}");
@@ -277,8 +289,8 @@ fn a_slow_status_read_does_not_delay_the_answer() {
     let mut server = McpServer::start_with(home.path(), Some("on"), &script, &[]);
     let root = serde_json::json!({ "root": project.path() });
     let started = Instant::now();
-    server.call("project_info", &root);
-    server.call("project_info", &root);
+    server.call("project", &root);
+    server.call("project", &root);
     assert!(
         started.elapsed() < Duration::from_secs(3),
         "the answer waited {:?}",

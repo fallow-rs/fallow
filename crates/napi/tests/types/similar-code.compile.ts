@@ -1,5 +1,5 @@
 import {
-  detectSimilarCode,
+  similarCode,
   type SimilarCodeAction,
   type SimilarCodeDiagnostic,
   type SimilarCodeGeneration,
@@ -8,7 +8,7 @@ import {
 } from "../../types/index.js";
 
 const consumeSimilarCode = async (): Promise<void> => {
-  const report: SimilarCodeReport = await detectSimilarCode({
+  const report: SimilarCodeReport = await similarCode({
     root: ".",
     files: ["src/index.ts"],
     threshold: 0.8,
@@ -19,7 +19,7 @@ const consumeSimilarCode = async (): Promise<void> => {
   const embeddingSemanticsVersion: number = generation.embedding_semantics_version;
   const extractionSemanticsVersion: number = generation.extraction_semantics_version;
   const provider: "official-local-companion" = generation.provider.provider;
-  const sourceStayedLocal: false = generation.provider.source_left_machine;
+  const sourceStayedLocal: boolean = generation.provider.source_left_machine;
   const companionVersion: string = generation.provider.companion_version;
   const protocolVersion: number = generation.provider.protocol_version;
   const modelId: string = generation.model.model_id;
@@ -51,13 +51,13 @@ const consumeSimilarCode = async (): Promise<void> => {
     const domain: typeof diagnostic.domain = diagnostic.domain;
     const code: string = diagnostic.code;
     const message: string = diagnostic.message;
-    const path: string | null = diagnostic.path;
+    const path: string | null | undefined = diagnostic.path;
     void [domain, code, message, path];
   }
   if (action !== undefined) {
     const actionType: "inspect" | "review" = action.action;
     const description: string = action.description;
-    const readOnly: true = action.read_only;
+    const readOnly: boolean = action.read_only;
     void [actionType, description, readOnly];
   }
   const candidate = report.candidates[0];
@@ -86,8 +86,8 @@ const consumeSimilarCode = async (): Promise<void> => {
     const phaseName: typeof phase.phase = phase.phase;
     const phaseStatus: typeof phase.status = phase.status;
     const processed: number = phase.processed;
-    const total: number | null = phase.total;
-    const reason: string | null = phase.reason;
+    const total: number | null | undefined = phase.total;
+    const reason: string | null | undefined = phase.reason;
     void [phaseName, phaseStatus, processed, total, reason];
   }
   const completionStatus: "complete" | "partial" = report.completion.status;

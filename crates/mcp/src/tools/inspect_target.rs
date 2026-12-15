@@ -23,7 +23,7 @@ pub async fn inspect_target(
     }
 }
 
-fn build_inspect_args(params: &InspectTargetParams) -> Result<Vec<String>, String> {
+pub(super) fn build_inspect_args(params: &InspectTargetParams) -> Result<Vec<String>, String> {
     let format = params.format.unwrap_or(InspectFormatParam::Json);
     let mut args = vec![
         "inspect".to_string(),

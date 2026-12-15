@@ -16,6 +16,6 @@ keep schema and router parity tests authoritative.
 - Preserve structured errors, project-relative paths, filtering, and sibling
   tool parity. API deadlines do not promise to stop blocking work immediately.
 - Treat descriptions and parameter schemas as public agent contracts.
-- Scope `find_similar_code` with `paths`. Inspect candidates
+- Scope `similar_code` with `action: "find"` with `paths`. Inspect candidates
   before judging equivalence; discovery never authorizes model setup or edits.
 - Run MCP contract tests and the corresponding CLI behavior smoke.

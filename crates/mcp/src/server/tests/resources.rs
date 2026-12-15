@@ -133,11 +133,8 @@ fn tools_resource_mirrors_the_shared_manifest() {
         .iter()
         .find(|t| t["name"] == "analyze")
         .expect("analyze row");
-    assert_eq!(
-        analyze["cli_command"],
-        "fallow dead-code --format json --quiet"
-    );
-    assert_eq!(analyze["read_only"], false);
+    assert_eq!(analyze["cli_command"], "fallow --format json --quiet");
+    assert_eq!(analyze["read_only"], true);
     assert_eq!(analyze["modifies_source"], false);
     assert_eq!(analyze["license"], "free");
 
@@ -289,8 +286,8 @@ fn schema_resources_equal_the_cli_schema_documents_plus_version() {
 /// longer does, so every section that moved must still be reachable.
 #[test]
 fn tool_guide_template_serves_the_prose_kept_out_of_tools_list() {
-    let json = read_json("fallow://tools/check_health");
-    assert_eq!(json["tool"], "check_health");
+    let json = read_json("fallow://tools/analyze");
+    assert_eq!(json["tool"], "analyze");
     let sections = json["sections"].as_array().expect("sections array");
     let topics: BTreeSet<&str> = sections
         .iter()
@@ -334,7 +331,7 @@ fn analyze_guide_serves_the_prose_kept_out_of_tools_list() {
             .unwrap_or_else(|| panic!("analyze guide missing {topic}: {sections:?}"))
             .to_owned()
     };
-    assert!(detail("boundary_violations").contains("check only architecture boundary violations"));
+    assert!(detail("only_rules").contains(r#"only_rules to ["boundaries"]"#));
     assert!(detail("group_by").contains("`[Section]` headers"));
     assert!(detail("next_steps").contains("dispatch on `id`"));
 
@@ -346,8 +343,6 @@ fn analyze_guide_serves_the_prose_kept_out_of_tools_list() {
         .and_then(|tool| tool.description.as_deref())
         .expect("analyze description");
     assert!(analyze.contains("fallow://tools/analyze"));
-    assert!(analyze.contains("stable `finding_id`"));
-    assert!(analyze.contains("means unknown, not resolved"));
     assert!(!analyze.contains("`[Section]` headers"));
 }
 
@@ -444,7 +439,7 @@ fn leaked_prose_run(haystack: &[String], prose: &str) -> Option<String> {
 #[test]
 fn tool_guide_prose_stays_out_of_the_tools_catalogue() {
     let catalogue = normalized_string_leaves(&read_json("fallow://tools"));
-    for guide in crate::tool_guides::TOOL_GUIDES {
+    for guide in crate::tool_guides::TOOL_GUIDES.iter() {
         let json = read_json(&format!("fallow://tools/{}", guide.tool));
         for section in json["sections"].as_array().expect("sections array") {
             let topic = section["topic"].as_str().expect("section topic");
@@ -467,7 +462,7 @@ fn tool_guide_prose_stays_out_of_the_tools_catalogue() {
 /// earlier whole-string check demanded) must be caught.
 #[test]
 fn a_partial_guide_paste_is_caught_in_the_catalogue() {
-    let guide = read_json("fallow://tools/check_health");
+    let guide = read_json("fallow://tools/analyze");
     let detail = guide["sections"][0]["detail"]
         .as_str()
         .expect("first section detail");
@@ -492,35 +487,13 @@ fn a_partial_guide_paste_is_caught_in_the_catalogue() {
 
 #[test]
 fn misspelled_tool_guide_suggests_the_nearest_documented_tool() {
-    let error = read_resource("fallow://tools/check_helth").expect_err("unknown tool guide");
+    let error = read_resource("fallow://tools/anlyze").expect_err("unknown tool guide");
     let data = error.data.expect("structured error data");
     assert_eq!(data["code"], "unknown_tool");
     assert_eq!(data["registered_tool"], false);
     assert_eq!(
         data["nearest_matches"],
-        serde_json::json!(["fallow://tools/check_health"])
-    );
-}
-
-/// A typo and a real tool that simply has no guide are different problems with
-/// different fixes. With byte-identical bodies, a caller cannot tell "correct
-/// the name" from "stop looking, the description is the whole contract".
-#[test]
-fn a_typo_and_an_undocumented_tool_are_distinguishable() {
-    let undocumented =
-        read_resource("fallow://tools/fix_apply").expect_err("fix_apply has no guide");
-    let typo = read_resource("fallow://tools/totally_made_up").expect_err("not a tool");
-
-    let undocumented_data = undocumented.data.expect("structured error data");
-    let typo_data = typo.data.expect("structured error data");
-
-    assert_eq!(undocumented_data["code"], "no_tool_guide");
-    assert_eq!(undocumented_data["registered_tool"], true);
-    assert_eq!(typo_data["code"], "unknown_tool");
-    assert_eq!(typo_data["registered_tool"], false);
-    assert_ne!(
-        undocumented.message, typo.message,
-        "a registered tool with no guide must not read like a hallucinated name"
+        serde_json::json!(["fallow://tools/analyze"])
     );
 }
 

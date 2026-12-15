@@ -63,10 +63,12 @@
     "prepublishOnly": "npm run publish:prepare",
     "artifacts": "napi artifacts",
     "create-npm-dirs": "napi create-npm-dirs",
+    "pretest": "npm run publish:prepare",
     "test": "node test.mjs && node tests/package-imports.mjs"
   },
   "devDependencies": {
-    "@napi-rs/cli": "3.11.1"
+    "@napi-rs/cli": "3.11.1",
+    "ajv": "8.17.1"
   },
   "optionalDependencies": {
     "@fallow-cli/fallow-node-darwin-arm64": "3.58.0",

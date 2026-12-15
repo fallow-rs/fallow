@@ -26,6 +26,7 @@ fallow-similar = { workspace = true }
 fallow-type-aware = { workspace = true }
 napi = { version = "3", features = ["serde-json", "tokio_rt"] }
 napi-derive = "3"
+serde.workspace = true
 serde_json = { workspace = true }
 
 [build-dependencies]
