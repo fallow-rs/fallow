@@ -213,6 +213,9 @@ fn collect_static_plugin_metadata(
         result.path_aliases.push((prefix.to_string(), replacement));
     }
     result
+        .scoped_path_aliases
+        .extend(plugin.scoped_path_aliases(root));
+    result
         .framework_static_dir_mappings
         .extend(plugin.static_dir_mappings(root));
     result
@@ -961,6 +964,9 @@ fn merge_path_aliases(
         result
             .path_aliases
             .retain(|(existing_prefix, _)| existing_prefix != &prefix);
+        result
+            .scoped_path_aliases
+            .retain(|existing| existing.prefix != prefix);
         result
             .checked_alias_prefixes
             .retain(|checked| checked.prefix != prefix);

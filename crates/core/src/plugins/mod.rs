@@ -1380,6 +1380,11 @@ pub trait Plugin: Send + Sync {
         vec![]
     }
 
+    /// Directory-scoped path alias mappings provided by this framework.
+    fn scoped_path_aliases(&self, _root: &Path) -> Vec<fallow_graph::resolve::ScopedPathAlias> {
+        vec![]
+    }
+
     /// Directories this framework serves at a URL mount by convention, so a
     /// root-absolute reference in ANY HTML document in the project names a file
     /// inside one.
@@ -1983,6 +1988,7 @@ mod vite_plugin_pages;
 mod vite_plugin_pwa;
 pub(crate) mod vite_plus;
 mod vite_pwa_assets_generator;
+mod vite_ruby;
 mod vitepress;
 mod vitest;
 mod vscode;

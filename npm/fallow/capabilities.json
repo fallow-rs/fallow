@@ -12348,7 +12348,7 @@
     ]
   },
   "plugins": {
-    "count": 165,
+    "count": 166,
     "note": "Built-in framework plugins, auto-activated when their enabler dependency is present; run fallow list --plugins for the set active in a specific project",
     "names": [
       "nextjs",
@@ -12408,6 +12408,7 @@
       "vite",
       "vite-plugin-pages",
       "vite-plugin-pwa",
+      "vite-ruby",
       "vscode",
       "webpack",
       "rollup",

@@ -1012,6 +1012,8 @@ mod vite_programmatic_config;
 mod vite_pwa_assets_generator_config;
 #[path = "integration_test/vite_root_entries.rs"]
 mod vite_root_entries;
+#[path = "integration_test/vite_ruby_plugin.rs"]
+mod vite_ruby_plugin;
 #[path = "integration_test/vitest_include_scope.rs"]
 mod vitest_include_scope;
 #[path = "integration_test/vitest_merge_config_setup_files.rs"]
