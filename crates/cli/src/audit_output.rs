@@ -40,7 +40,7 @@ use verdict_line::{fail_on_warnings_reason, print_audit_verdict_line};
 mod quiet;
 #[cfg(test)]
 use codeclimate::build_audit_codeclimate;
-use codeclimate::{build_audit_codeclimate_issues, print_audit_codeclimate};
+use codeclimate::{audit_gate_policy, build_audit_codeclimate_issues, print_audit_codeclimate};
 pub use quiet::print_audit_report;
 
 /// Print audit results and return the appropriate exit code.
@@ -311,6 +311,7 @@ fn print_audit_pr_comment(
             message: note.as_deref(),
             gates: &report::gate_outcome_text::gate_rows_for_gates(gates.as_ref()),
             config_patterns: audit_config_patterns(result),
+            audit_gate: Some(audit_gate_policy(result)),
         },
     )
 }
@@ -350,10 +351,7 @@ fn print_audit_review(
         report::ci::review::ReviewSummaryNotes {
             message: note.as_deref(),
             config_patterns: audit_config_patterns(result),
-            audit_gate: Some(report::ci::review::AuditGatePolicy {
-                new_only: matches!(result.attribution.gate, AuditGate::NewOnly),
-                worsened: result.attribution.worsened,
-            }),
+            audit_gate: Some(audit_gate_policy(result)),
         },
     )
 }

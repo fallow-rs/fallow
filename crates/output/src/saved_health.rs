@@ -290,7 +290,15 @@ impl From<SavedHealthFinding> for HealthFinding {
             Vec::new(),
             saved.introduced,
         );
-        finding.attribution = saved.attribution;
+        finding.attribution = saved.attribution.or_else(|| {
+            saved.introduced.map(|introduced| {
+                if introduced {
+                    crate::AuditFindingAttribution::Introduced
+                } else {
+                    crate::AuditFindingAttribution::Inherited
+                }
+            })
+        });
         finding.worsened_metrics = saved.worsened_metrics;
         finding.gate_exemption = saved.gate_exemption;
         finding
