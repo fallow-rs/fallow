@@ -67,7 +67,12 @@ To check a selection, use `options.flags.contains(CombinedFlags::HEALTH)`.
 | `CombinedOptions` | `CombinedFlags` |
 | `ComplexityOptions` | `ComplexityFlags` |
 | `ProjectInfoOptions` | `ProjectInfoFlags` |
-| `HealthSectionOptions` | `fallow_engine::health::HealthSectionFlags` |
+| `fallow_engine::health::HealthGateOptions` | `fallow_engine::health::HealthGateFlags` |
+| `fallow_engine::health::HealthRunOptionsInput` | `fallow_engine::health::HealthRunOptionsInputFlags` |
+| `fallow_engine::health::HealthExecutionOptions` | `fallow_engine::health::HealthExecutionFlags` |
+
+Use `derive_complexity_sections` with `ComplexitySectionOptions` for a
+programmatic request. The engine builds `HealthSectionOptions` internally.
 
 For each former switch, use its name in upper case. For example, use
 `ComplexityFlags::FILE_SCORES` for `file_scores`. Start with

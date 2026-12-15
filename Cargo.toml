@@ -364,7 +364,6 @@ allow = [
     { path = "crates/cli/src/cli_args_root.rs", max = 1 },
     { path = "crates/cli/src/config_args.rs", max = 1 },
     { path = "crates/cli/src/mutation_options.rs", max = 1 },
-    { path = "crates/cli/src/setup_hooks.rs", max = 1 },
     { path = "crates/config/src/config/duplicates_config.rs", max = 2 },
     { path = "crates/config/src/config/mod.rs", max = 1 },
     { path = "crates/connect/src/telemetry.rs", max = 1 },
