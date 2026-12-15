@@ -93,11 +93,11 @@ pub(super) fn plugin_referenced_set(
         .unwrap_or_default()
 }
 
-/// Whether `ignorePatterns` covers the config file.
+/// Whether `ignorePatterns` or `ignoreWorkspaces` covers the config file.
 fn config_path_is_ignored(config_path: &Path, config: &ResolvedConfig) -> bool {
     config_path
         .strip_prefix(&config.root)
-        .is_ok_and(|relative| config.ignore_patterns.is_match(relative))
+        .is_ok_and(|relative| config.is_path_ignored(relative))
 }
 
 /// Whether the manifest that owns `config_path`, an ancestor manifest, or the

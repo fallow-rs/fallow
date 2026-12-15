@@ -1220,17 +1220,13 @@ pub fn discover_dynamically_loaded_entry_points(
 mod tests {
     use super::*;
 
-    use fallow_config::{EntryPointRole, FallowConfig, OutputFormat, RulesConfig};
+    use fallow_config::{EntryPointRole, FallowConfig, OutputFormat};
     use fallow_types::discover::FileId;
     use proptest::prelude::*;
 
     proptest! {}
 
     #[test]
-    #[expect(
-        clippy::too_many_lines,
-        reason = "test fixture; linear setup/assert, length is not a maintainability concern"
-    )]
     fn plugin_entry_point_sets_preserve_runtime_test_and_support_roles() {
         let dir = tempfile::tempdir().expect("create temp dir");
         let root = dir.path();
@@ -1240,53 +1236,14 @@ mod tests {
         std::fs::write(root.join("src/setup.ts"), "export const setup = 1;").unwrap();
         std::fs::write(root.join("tests/app.test.ts"), "export const test = 1;").unwrap();
 
-        let config = FallowConfig {
-            type_aware: fallow_config::TypeAwareConfig::default(),
-            schema: None,
-            minimum_version: None,
-            extends: vec![],
-            entry: vec![],
-            ignore_patterns: vec![],
-            ignore_findings: vec![],
-            framework: vec![],
-            workspaces: None,
-            ignore_dependencies: vec![],
-            ignore_command_entries: vec![],
-            ignore_unresolved_imports: vec![],
-            ignore_exports: vec![],
-            ignore_catalog_references: vec![],
-            ignore_dependency_overrides: vec![],
-            ignore_exports_used_in_file: fallow_config::IgnoreExportsUsedInFileConfig::default(),
-            used_class_members: vec![],
-            ignore_decorators: vec![],
-            unused_component_props: fallow_config::UnusedComponentPropsConfig::default(),
-            circular_dependencies: fallow_config::CircularDependenciesConfig::default(),
-            duplicates: fallow_config::DuplicatesConfig::default(),
-            similar_code: fallow_config::SimilarCodeConfig::default(),
-            mutation: fallow_config::MutationConfig::default(),
-            health: fallow_config::HealthConfig::default(),
-            rules: RulesConfig::default(),
-            boundaries: fallow_config::BoundaryConfig::default(),
-            production: false.into(),
-            plugins: vec![],
-            rule_packs: vec![],
-            overrides: vec![],
-            regression: None,
-            codeowners: None,
-            public_packages: vec![],
-            flags: fallow_config::FlagsConfig::default(),
-            security: fallow_config::SecurityConfig::default(),
-            fix: fallow_config::FixConfig::default(),
-            resolve: fallow_config::ResolveConfig::default(),
-            sealed: false,
-            include_entry_exports: false,
-            show_cascade: false,
-            auto_imports: false,
-            fail_on_parse_error: false,
-            cache: fallow_config::CacheConfig::default(),
-            ..Default::default()
-        }
-        .resolve(root.to_path_buf(), OutputFormat::Human, 4, true, true, None);
+        let config = FallowConfig::default().resolve(
+            root.to_path_buf(),
+            OutputFormat::Human,
+            4,
+            true,
+            true,
+            None,
+        );
 
         let files = vec![
             DiscoveredFile {
@@ -1407,53 +1364,14 @@ mod tests {
         )
         .unwrap();
 
-        let config = FallowConfig {
-            type_aware: fallow_config::TypeAwareConfig::default(),
-            schema: None,
-            minimum_version: None,
-            extends: vec![],
-            entry: vec![],
-            ignore_patterns: vec![],
-            ignore_findings: vec![],
-            framework: vec![],
-            workspaces: None,
-            ignore_dependencies: vec![],
-            ignore_command_entries: vec![],
-            ignore_unresolved_imports: vec![],
-            ignore_exports: vec![],
-            ignore_catalog_references: vec![],
-            ignore_dependency_overrides: vec![],
-            ignore_exports_used_in_file: fallow_config::IgnoreExportsUsedInFileConfig::default(),
-            used_class_members: vec![],
-            ignore_decorators: vec![],
-            unused_component_props: fallow_config::UnusedComponentPropsConfig::default(),
-            circular_dependencies: fallow_config::CircularDependenciesConfig::default(),
-            duplicates: fallow_config::DuplicatesConfig::default(),
-            similar_code: fallow_config::SimilarCodeConfig::default(),
-            mutation: fallow_config::MutationConfig::default(),
-            health: fallow_config::HealthConfig::default(),
-            rules: RulesConfig::default(),
-            boundaries: fallow_config::BoundaryConfig::default(),
-            production: false.into(),
-            plugins: vec![],
-            rule_packs: vec![],
-            overrides: vec![],
-            regression: None,
-            codeowners: None,
-            public_packages: vec![],
-            flags: fallow_config::FlagsConfig::default(),
-            security: fallow_config::SecurityConfig::default(),
-            fix: fallow_config::FixConfig::default(),
-            resolve: fallow_config::ResolveConfig::default(),
-            sealed: false,
-            include_entry_exports: false,
-            show_cascade: false,
-            auto_imports: false,
-            fail_on_parse_error: false,
-            cache: fallow_config::CacheConfig::default(),
-            ..Default::default()
-        }
-        .resolve(root.to_path_buf(), OutputFormat::Human, 4, true, true, None);
+        let config = FallowConfig::default().resolve(
+            root.to_path_buf(),
+            OutputFormat::Human,
+            4,
+            true,
+            true,
+            None,
+        );
 
         let files = vec![
             DiscoveredFile {

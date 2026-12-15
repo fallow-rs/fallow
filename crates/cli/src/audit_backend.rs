@@ -114,11 +114,16 @@ impl AuditBackend for CliAuditBackend<'_> {
         self.config_workspace_patterns().to_vec()
     }
 
+    fn ignore_workspaces(&self) -> fallow_config::IgnoreWorkspacesMatcher {
+        super::audit_ignore_workspaces(self.opts)
+    }
+
     fn workspace_scope(
         &self,
         workspaces: &[fallow_config::WorkspaceInfo],
+        ignore_workspaces: &fallow_config::IgnoreWorkspacesMatcher,
     ) -> Option<fallow_engine::workspace_scope::WorkspaceScope> {
-        manifest_deltas::selected_workspaces(self.opts, workspaces)
+        manifest_deltas::selected_workspaces(self.opts, workspaces, ignore_workspaces)
     }
 
     fn shared_diff(&self) -> Option<SharedDiff<'_>> {

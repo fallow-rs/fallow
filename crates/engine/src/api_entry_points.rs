@@ -88,7 +88,7 @@ fn push_glob_matches(config: &ResolvedConfig, pattern: &str, paths: &mut Vec<Pat
         let relative = relative_path(root, entry.path());
         if is_source_file(relative)
             && matcher.is_match(relative)
-            && !config.ignore_patterns.is_match(relative)
+            && !config.is_path_ignored(relative)
         {
             paths.push(entry.into_path());
         }

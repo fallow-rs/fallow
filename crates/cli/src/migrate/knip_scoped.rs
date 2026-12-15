@@ -53,7 +53,10 @@ pub(super) struct KnipScope {
 /// Whether any `entry` pattern of the knip config, at the root or in a
 /// workspace, carries the production marker. Only then does the migration
 /// split the entries into `entry` and `supportEntry`.
-pub(super) fn config_marks_production_entry(obj: &JsonMap) -> bool {
+pub(super) fn config_marks_production_entry(
+    obj: &JsonMap,
+    ignored_workspaces: &fallow_config::IgnoreWorkspacesMatcher,
+) -> bool {
     let marks = |section: &JsonMap| {
         section.get("entry").is_some_and(|value| {
             string_or_array(value)
@@ -65,7 +68,15 @@ pub(super) fn config_marks_production_entry(obj: &JsonMap) -> bool {
         || obj
             .get("workspaces")
             .and_then(Value::as_object)
-            .is_some_and(|workspaces| workspaces.values().filter_map(Value::as_object).any(marks))
+            .is_some_and(|workspaces| {
+                workspaces
+                    .iter()
+                    .filter(|(key, _)| {
+                        !super::knip_fields::is_excluded_workspace_section(key, ignored_workspaces)
+                    })
+                    .filter_map(|(_, value)| value.as_object())
+                    .any(marks)
+            })
 }
 
 impl KnipScope {
@@ -371,11 +382,13 @@ struct SectionSettings {
 }
 
 /// The settings that the root and the workspace sections share.
-pub(super) struct WorkspaceMigration {
+pub(super) struct WorkspaceMigration<'a> {
     /// The effective root value of `includeEntryExports`.
     pub(super) root_include_entry_exports: bool,
     /// Whether unmarked entry patterns become `supportEntry` patterns.
     pub(super) production_split: bool,
+    /// Workspaces excluded by `ignoreWorkspaces` whose exact sections are skipped.
+    pub(super) ignored_workspaces: &'a fallow_config::IgnoreWorkspacesMatcher,
 }
 
 /// Migrate the knip `workspaces` map.
@@ -385,7 +398,7 @@ pub(super) struct WorkspaceMigration {
 /// root workspace `.`, which uses the global settings.
 pub(super) fn migrate_workspaces(
     workspaces: &Value,
-    migration: &WorkspaceMigration,
+    migration: &WorkspaceMigration<'_>,
     config: &mut JsonMap,
     warnings: &mut Vec<MigrationWarning>,
 ) {
@@ -401,6 +414,9 @@ pub(super) fn migrate_workspaces(
 
     let mut sections = Vec::new();
     for (key, section) in workspaces {
+        if super::knip_fields::is_excluded_workspace_section(key, migration.ignored_workspaces) {
+            continue;
+        }
         let Some(section) = section.as_object() else {
             warnings.push(MigrationWarning {
                 source: "knip",

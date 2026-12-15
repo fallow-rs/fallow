@@ -719,7 +719,12 @@ fn collect_unmatched_paths(
                 reason: if mutation_ignored[index] {
                     UnmatchedReason::MutationIgnored
                 } else {
-                    super::unmatched::reason(root, &root.join(path), context.inputs.ignore_patterns)
+                    super::unmatched::reason(
+                        root,
+                        &root.join(path),
+                        context.inputs.ignore_patterns,
+                        context.inputs.ignore_workspaces,
+                    )
                 },
             })
             .collect(),

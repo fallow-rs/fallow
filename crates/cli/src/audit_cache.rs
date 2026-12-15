@@ -881,6 +881,22 @@ pub(super) fn audit_workspace_patterns(opts: &AuditOptions<'_>) -> Vec<String> {
         .unwrap_or_default()
 }
 
+/// The `ignoreWorkspaces` matcher of the audit config.
+///
+/// A config that does not load gives an empty matcher. The head analysis loads
+/// the same config and reports the error, so this function stays silent.
+pub(super) fn audit_ignore_workspaces(
+    opts: &AuditOptions<'_>,
+) -> fallow_config::IgnoreWorkspacesMatcher {
+    let options = ConfigFileOptions::new(
+        opts.allow_remote_extends,
+        &fallow_config::EnvSnapshot::capture(),
+    );
+    loaded_config(opts.root, opts.config_path.as_deref(), options)
+        .map(|config| fallow_config::IgnoreWorkspacesMatcher::compile(&config.ignore_workspaces))
+        .unwrap_or_default()
+}
+
 #[cfg(test)]
 pub(super) fn config_file_fingerprint(
     opts: &AuditOptions<'_>,

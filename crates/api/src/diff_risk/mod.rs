@@ -181,9 +181,27 @@ pub fn detect_with_policy(
         reader,
         commit,
     };
-    let files = read_files(input, &mut base);
-
-    let mut workspaces: Option<crate::dependency_deltas::WorkspaceLookup> = None;
+    let (ignored_workspaces, mut workspaces) = match input.rules {
+        DiffRiskRules::Config(config) if !config.ignore_workspaces.is_empty() => {
+            let discovered = fallow_engine::discover::discover_workspace_packages_with_ignores(
+                input.root,
+                &config.workspace_patterns,
+                &config.ignore_workspaces,
+            );
+            (
+                config.ignore_workspaces.snapshot_for(input.root),
+                Some(crate::dependency_deltas::WorkspaceLookup::new(
+                    &discovered,
+                    input.root,
+                )),
+            )
+        }
+        _ => (
+            fallow_config::BoundIgnoreWorkspacesSnapshot::default(),
+            None,
+        ),
+    };
+    let files = read_files(input, &mut base, &ignored_workspaces);
     let mut raw = Vec::new();
     let approved = input.rules.approved_dependencies();
     for file in &files {
@@ -194,9 +212,10 @@ pub fn detect_with_policy(
         {
             let discovered = match input.rules {
                 DiffRiskRules::Config(config) => {
-                    fallow_engine::discover::discover_workspace_packages_with_patterns(
+                    fallow_engine::discover::discover_workspace_packages_with_ignores(
                         input.root,
                         &config.workspace_patterns,
+                        &config.ignore_workspaces,
                     )
                 }
                 DiffRiskRules::Rules(_) => {
@@ -290,7 +309,12 @@ fn read_head(root: &Path, abs: &Path) -> Result<Option<String>, ReadRefusal> {
     }
 }
 
-fn read_files(input: &DiffRiskInput<'_>, source: &mut BaseSource) -> Vec<FileTexts> {
+fn read_files(
+    input: &DiffRiskInput<'_>,
+    source: &mut BaseSource,
+    ignored_workspaces: &fallow_config::BoundIgnoreWorkspacesSnapshot,
+) -> Vec<FileTexts> {
+    let canonical_root = dunce::canonicalize(input.root).ok();
     let rename_sources: FxHashSet<&Path> = input
         .renames
         .iter()
@@ -312,6 +336,13 @@ fn read_files(input: &DiffRiskInput<'_>, source: &mut BaseSource) -> Vec<FileTex
             continue;
         }
         if !abs.starts_with(input.root) {
+            continue;
+        }
+        if ignored_workspaces.is_ignored_abs(input.root, canonical_root.as_deref(), abs)
+            || dunce::canonicalize(abs).is_ok_and(|canonical| {
+                ignored_workspaces.is_ignored_abs(input.root, canonical_root.as_deref(), &canonical)
+            })
+        {
             continue;
         }
         let base_abs = rename_targets

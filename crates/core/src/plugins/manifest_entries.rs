@@ -207,10 +207,14 @@ pub struct RuleReport {
 /// plugin detection's file-existence fallback) to find them. Manifests under
 /// gitignored / `node_modules` directories are intentionally invisible.
 #[must_use]
-pub(crate) fn evaluate_manifest_entries(ext: &ExternalPluginDef, root: &Path) -> Vec<PathRule> {
+pub(crate) fn evaluate_manifest_entries(
+    ext: &ExternalPluginDef,
+    root: &Path,
+    ignored_workspaces: Option<(&Path, &fallow_config::BoundIgnoreWorkspacesSnapshot)>,
+) -> Vec<PathRule> {
     let mut out = Vec::new();
     for rule in &ext.manifest_entries {
-        let report = build_rule_report(rule, root);
+        let report = build_rule_report(rule, root, ignored_workspaces);
         for manifest in &report.matched {
             for seed in &manifest.seeded {
                 out.push(PathRule::new(seed.clone()));
@@ -225,16 +229,24 @@ pub(crate) fn evaluate_manifest_entries(ext: &ExternalPluginDef, root: &Path) ->
 /// rule, without seeding or warning. This is the read-only dry-run the
 /// `fallow plugin-check` command surfaces to agents.
 #[must_use]
-pub fn check_manifest_entries(ext: &ExternalPluginDef, root: &Path) -> Vec<RuleReport> {
+pub fn check_manifest_entries(
+    ext: &ExternalPluginDef,
+    root: &Path,
+    ignored_workspaces: Option<(&Path, &fallow_config::BoundIgnoreWorkspacesSnapshot)>,
+) -> Vec<RuleReport> {
     ext.manifest_entries
         .iter()
-        .map(|rule| build_rule_report(rule, root))
+        .map(|rule| build_rule_report(rule, root, ignored_workspaces))
         .collect()
 }
 
 /// The shared core: walk manifests, gate on `when`, seed entries, and collect
 /// diagnostics into a [`RuleReport`]. Deterministically ordered.
-fn build_rule_report(rule: &ManifestEntryRule, root: &Path) -> RuleReport {
+fn build_rule_report(
+    rule: &ManifestEntryRule,
+    root: &Path,
+    ignored_workspaces: Option<(&Path, &fallow_config::BoundIgnoreWorkspacesSnapshot)>,
+) -> RuleReport {
     let mut report = RuleReport {
         manifests: rule.manifests.clone(),
         manifests_matched: Vec::new(),
@@ -269,7 +281,7 @@ fn build_rule_report(rule: &ManifestEntryRule, root: &Path) -> RuleReport {
     let mut parsed = 0usize;
     let mut gate_errors = 0usize;
 
-    for file in discover_manifest_paths(root, &matcher) {
+    for file in discover_manifest_paths(root, &matcher, ignored_workspaces) {
         let rel_manifest = root_relative_forward_slash(&file, root)
             .unwrap_or_else(|| file.to_string_lossy().replace('\\', "/"));
         report.manifests_matched.push(rel_manifest.clone());
@@ -721,12 +733,37 @@ fn push_field_value<'a>(
 /// Walk `root` (respecting `.gitignore`, skipping `node_modules`) and return the
 /// absolute paths of files whose root-relative path matches `matcher`. Bounded
 /// to the manifest glob; runs only when an active plugin declares manifestEntries.
-fn discover_manifest_paths(root: &Path, matcher: &fallow_config::PathMatcher) -> Vec<PathBuf> {
+fn discover_manifest_paths(
+    root: &Path,
+    matcher: &fallow_config::PathMatcher,
+    ignored_workspaces: Option<(&Path, &fallow_config::BoundIgnoreWorkspacesSnapshot)>,
+) -> Vec<PathBuf> {
     let mut out = Vec::new();
     let canonical_root = root.canonicalize().ok();
-    let walker =
-        fallow_config::source_walk_builder(root, |entry| entry.file_name() != "node_modules")
-            .build();
+    let filter_ignored = ignored_workspaces.map(|(project_root, snapshot)| {
+        (
+            project_root.to_path_buf(),
+            dunce::canonicalize(project_root).ok(),
+            snapshot.clone(),
+        )
+    });
+    let walk_ignored = filter_ignored.clone();
+    let walker = fallow_config::source_walk_builder(root, move |entry| {
+        if entry.file_name() == "node_modules" {
+            return false;
+        }
+        if entry.file_type().is_some_and(|ft| ft.is_dir())
+            && let Some((project_root, _, snapshot)) = walk_ignored.as_ref()
+            && entry
+                .path()
+                .strip_prefix(project_root)
+                .is_ok_and(|rel| snapshot.is_prunable_relative(rel))
+        {
+            return false;
+        }
+        true
+    })
+    .build();
     for entry in walker.flatten() {
         let Some(file_type) = entry.file_type() else {
             continue;
@@ -735,14 +772,25 @@ fn discover_manifest_paths(root: &Path, matcher: &fallow_config::PathMatcher) ->
             continue;
         }
         let path = entry.path();
-        if file_type.is_symlink()
-            && !is_contained_regular_file_symlink(path, canonical_root.as_deref())
+        if let Some((project_root, canonical_project_root, snapshot)) = filter_ignored.as_ref()
+            && snapshot.is_ignored_abs(project_root, canonical_project_root.as_deref(), path)
         {
-            tracing::debug!(
-                path = %path.display(),
-                "skipping manifest symlink with a broken, non-file, or outside-root target"
-            );
             continue;
+        }
+        if file_type.is_symlink() {
+            let Some(target) = contained_regular_file_symlink(path, canonical_root.as_deref())
+            else {
+                tracing::debug!(
+                    path = %path.display(),
+                    "skipping manifest symlink with a broken, non-file, or outside-root target"
+                );
+                continue;
+            };
+            if let Some((project_root, canonical_project_root, snapshot)) = filter_ignored.as_ref()
+                && snapshot.is_ignored_abs(project_root, canonical_project_root.as_deref(), &target)
+            {
+                continue;
+            }
         }
         if let Some(rel) = root_relative_forward_slash(path, root)
             && matcher.is_match(Path::new(&rel))
@@ -757,14 +805,11 @@ fn discover_manifest_paths(root: &Path, matcher: &fallow_config::PathMatcher) ->
     out
 }
 
-fn is_contained_regular_file_symlink(path: &Path, canonical_root: Option<&Path>) -> bool {
-    let Some(root) = canonical_root else {
-        return false;
-    };
-    let Ok(target) = path.canonicalize() else {
-        return false;
-    };
-    target.starts_with(root) && target.metadata().is_ok_and(|metadata| metadata.is_file())
+fn contained_regular_file_symlink(path: &Path, canonical_root: Option<&Path>) -> Option<PathBuf> {
+    let root = canonical_root?;
+    let target = path.canonicalize().ok()?;
+    (target.starts_with(root) && target.metadata().is_ok_and(|metadata| metadata.is_file()))
+        .then_some(target)
 }
 
 /// Root-relative forward-slash string for a discovered (absolute) path, or
@@ -924,7 +969,7 @@ mod tests {
         let mut manifest_rule = rule("**/manifest.json", &[], vec![seed("index.ts", &[])]);
         manifest_rule.when = BTreeMap::from([exists("main", false)]);
 
-        let reports = check_manifest_entries(&plugin_with(vec![manifest_rule]), root);
+        let reports = check_manifest_entries(&plugin_with(vec![manifest_rule]), root, None);
         assert!(reports[0].warnings.is_empty());
         assert!(reports[0].matched[0].when_passed);
         assert_eq!(reports[0].matched[0].seeded, vec!["plugins/alpha/index.ts"]);
@@ -1061,7 +1106,7 @@ mod tests {
             used_class_members: vec![],
         };
 
-        let rules = evaluate_manifest_entries(&ext, root);
+        let rules = evaluate_manifest_entries(&ext, root, None);
         let paths: Vec<&str> = rules.iter().map(|r| r.pattern.as_str()).collect();
 
         // browser:true seeds public; server:false does NOT seed server; extraPublicDirs fans out.
@@ -1094,7 +1139,7 @@ mod tests {
             vec![seed("${content_scripts[*].js}", &[])],
         )]);
 
-        let reports = check_manifest_entries(&ext, root);
+        let reports = check_manifest_entries(&ext, root, None);
         assert!(reports[0].warnings.is_empty());
         assert_eq!(
             reports[0].matched[0].seeded,
@@ -1181,7 +1226,7 @@ mod tests {
         let matcher =
             fallow_config::try_compile_matcher(&globset::Glob::new("**/*-kibana.jsonc").unwrap())
                 .expect("test glob compiles");
-        let paths = discover_manifest_paths(root, &matcher);
+        let paths = discover_manifest_paths(root, &matcher, None);
         let relative: Vec<String> = paths
             .iter()
             .filter_map(|path| root_relative_forward_slash(path, root))
@@ -1226,7 +1271,7 @@ mod tests {
             ],
         )]);
 
-        let reports = check_manifest_entries(&ext, root);
+        let reports = check_manifest_entries(&ext, root, None);
         assert_eq!(reports.len(), 1);
         let report = &reports[0];
         assert!(
@@ -1273,7 +1318,7 @@ mod tests {
             vec![seed("public/index.ts", &[])],
         )]);
 
-        let reports = check_manifest_entries(&ext, root);
+        let reports = check_manifest_entries(&ext, root, None);
         assert_eq!(
             reports[0].manifests_matched,
             vec!["plugins/alpha/kibana.jsonc".to_string()]
@@ -1288,7 +1333,7 @@ mod tests {
             &[],
             vec![seed("public/index.ts", &[])],
         )]);
-        let reports = check_manifest_entries(&ext, dir.path());
+        let reports = check_manifest_entries(&ext, dir.path(), None);
         assert!(kinds(&reports).contains(&WarningKind::ManifestsMatchedNone));
         assert_eq!(
             reports[0].warnings[0].glob.as_deref(),
@@ -1311,7 +1356,7 @@ mod tests {
             // typo: plugin.extarPublicDirs does not exist
             vec![seed("${plugin.extarPublicDirs}/index.ts", &[])],
         )]);
-        let reports = check_manifest_entries(&ext, root);
+        let reports = check_manifest_entries(&ext, root, None);
         let warn = reports[0]
             .warnings
             .iter()
@@ -1338,7 +1383,7 @@ mod tests {
             vec![seed("static.ts", &[]), seed("${entries}/index.ts", &[])],
         )]);
 
-        let reports = check_manifest_entries(&ext, root);
+        let reports = check_manifest_entries(&ext, root, None);
         let warning = reports[0]
             .warnings
             .iter()
@@ -1378,7 +1423,7 @@ mod tests {
             vec![seed("index.ts", &[])],
         )]);
 
-        let reports = check_manifest_entries(&ext, root);
+        let reports = check_manifest_entries(&ext, root, None);
         assert!(
             kinds(&reports).contains(&WarningKind::FieldValuesLimitExceeded),
             "wildcard fan-out must report its explicit bound"
@@ -1400,7 +1445,7 @@ mod tests {
             &[("type", Value::String("plugin".into()))],
             vec![seed("public/index.ts", &[])],
         )]);
-        let reports = check_manifest_entries(&ext, root);
+        let reports = check_manifest_entries(&ext, root, None);
         assert!(kinds(&reports).contains(&WarningKind::WhenExcludedAll));
     }
 
@@ -1415,7 +1460,7 @@ mod tests {
             &[("type", Value::String("plugin".into()))],
             vec![seed("public/index.ts", &[])],
         )]);
-        let reports = check_manifest_entries(&ext, root);
+        let reports = check_manifest_entries(&ext, root, None);
         let warn = reports[0]
             .warnings
             .iter()
@@ -1443,7 +1488,7 @@ mod tests {
             // escapes root -> one entry-outside-root warning per manifest.
             vec![seed("../../../../escape/index.ts", &[])],
         )]);
-        let reports = check_manifest_entries(&ext, root);
+        let reports = check_manifest_entries(&ext, root, None);
         let r = &reports[0];
         // manifests_matched and the per-file warnings are sorted, not walk order.
         let mut sorted = r.manifests_matched.clone();
@@ -1476,7 +1521,7 @@ mod tests {
             // escapes above root from plugins/alpha
             vec![seed("../../../../escape/index.ts", &[])],
         )]);
-        let reports = check_manifest_entries(&ext, root);
+        let reports = check_manifest_entries(&ext, root, None);
         let warn = reports[0]
             .warnings
             .iter()
@@ -1484,5 +1529,42 @@ mod tests {
             .expect("entry-outside-root warning");
         assert!(warn.entry.as_deref().is_some_and(|e| e.contains("escape")));
         assert_eq!(warn.manifest.as_deref(), Some("plugins/alpha/kibana.jsonc"));
+    }
+
+    #[test]
+    fn manifest_walk_skips_ignored_workspaces() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        write_manifest(
+            root,
+            "packages/app/routes.json",
+            r#"{"entry":"src/app.ts"}"#,
+        );
+        write_manifest(root, "packages/old/routes.json", "{invalid json");
+
+        let matcher = fallow_config::IgnoreWorkspacesMatcher::compile(&["packages/old".to_owned()]);
+        matcher.bind(
+            root,
+            &[root.join("packages/app")],
+            &[root.join("packages/old")],
+            1,
+        );
+        let snapshot = matcher.snapshot_for(root);
+
+        let ext = plugin_with(vec![rule(
+            "packages/*/routes.json",
+            &[],
+            vec![seed("{{entry}}", &[])],
+        )]);
+        let reports = check_manifest_entries(&ext, root, Some((root, &snapshot)));
+        assert_eq!(
+            reports[0].manifests_matched,
+            vec!["packages/app/routes.json"]
+        );
+        assert!(
+            reports[0].warnings.is_empty(),
+            "malformed manifest in ignored workspace must not warn: {:?}",
+            reports[0].warnings
+        );
     }
 }

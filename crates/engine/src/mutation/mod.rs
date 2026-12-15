@@ -252,6 +252,9 @@ pub struct MutationPlanInputs<'a> {
     /// The ignore globs of the config. They give the reason of an unmatched
     /// path. `None` when the caller has no config.
     pub ignore_patterns: Option<&'a fallow_config::IgnorePatternSet>,
+    /// The ignored workspaces of the config, used alongside `ignore_patterns`
+    /// to classify unmatched paths inside ignored workspaces.
+    pub ignore_workspaces: Option<&'a fallow_config::IgnoreWorkspacesMatcher>,
     /// Compiled `mutation.include` globs from the config, when non-empty.
     /// `None` selects all non-ignored source files.
     pub mutation_include: Option<&'a globset::GlobSet>,
@@ -736,6 +739,7 @@ pub fn plan_mutations_for_session_with(
         framework_config_exports: Some(&framework_config_exports),
         setup_files: &setup_files,
         ignore_patterns: Some(&session.config().ignore_patterns),
+        ignore_workspaces: Some(&session.config().ignore_workspaces),
         mutation_include: mutation_include.as_ref(),
         mutation_ignore: mutation_ignore.as_ref(),
         test_includes: Some(&test_includes),

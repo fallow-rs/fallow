@@ -103,6 +103,7 @@ pub fn run_trace_dependency(opts: &TraceDependencyOptions<'_>) -> ExitCode {
         opts.workspace,
         opts.changed_workspaces,
         &dead_code.config().workspace_patterns,
+        &dead_code.config().ignore_workspaces,
         opts.output,
     ) {
         return code;

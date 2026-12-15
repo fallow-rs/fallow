@@ -3,7 +3,7 @@
 use std::ffi::OsStr;
 use std::path::Path;
 
-use fallow_config::{DEFAULT_IGNORE_PATTERNS, IgnorePatternSet};
+use fallow_config::{DEFAULT_IGNORE_PATTERNS, IgnorePatternSet, IgnoreWorkspacesMatcher};
 
 use super::UnmatchedReason;
 use super::layout::Layout;
@@ -31,18 +31,21 @@ pub(super) fn reason(
     root: &Path,
     absolute: &Path,
     ignore_patterns: Option<&IgnorePatternSet>,
+    ignore_workspaces: Option<&IgnoreWorkspacesMatcher>,
 ) -> UnmatchedReason {
     if !absolute.exists() {
         return UnmatchedReason::NotFound;
     }
-    let Some(ignore_patterns) = ignore_patterns else {
+    if ignore_patterns.is_none() && ignore_workspaces.is_none() {
         return UnmatchedReason::NoSourceFile;
-    };
+    }
     let root = dunce::simplified(root);
     let is_ignored = |path: &Path| {
         let path = dunce::simplified(path);
         let relative = path.strip_prefix(root).unwrap_or(path);
-        ignore_patterns.is_match(relative)
+        ignore_patterns.is_some_and(|patterns| patterns.is_match(relative))
+            || ignore_workspaces
+                .is_some_and(|workspaces| workspaces.is_ignored_relative_for(root, relative))
     };
     let ignored = if absolute.is_dir() {
         ignore::WalkBuilder::new(absolute)
@@ -121,7 +124,7 @@ mod tests {
     }
 
     fn classify(root: &Path, path: &str, user: &[&str]) -> UnmatchedReason {
-        reason(root, &root.join(path), Some(&ignore_set(user)))
+        reason(root, &root.join(path), Some(&ignore_set(user)), None)
     }
 
     #[test]

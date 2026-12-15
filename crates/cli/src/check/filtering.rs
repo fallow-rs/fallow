@@ -128,20 +128,23 @@ pub fn resolve_workspace_scope(
     workspace: Option<&[String]>,
     changed_workspaces: Option<&str>,
     workspace_patterns: &[String],
+    ignore_workspaces: &fallow_config::IgnoreWorkspacesMatcher,
     output: OutputFormat,
 ) -> Result<Option<WorkspaceScope>, ExitCode> {
     if workspace.is_none() && changed_workspaces.is_none() {
         return Ok(None);
     }
-    let workspaces = fallow_engine::discover::discover_workspace_packages_with_patterns(
+    let workspaces = fallow_engine::discover::discover_workspace_packages_with_ignores(
         root,
         workspace_patterns,
+        ignore_workspaces,
     );
     fallow_engine::workspace_scope::resolve_workspace_scope(
         root,
         workspace,
         changed_workspaces,
         &workspaces,
+        ignore_workspaces,
     )
     .map_err(|err| emit_workspace_scope_error(err, output))
 }
@@ -154,18 +157,25 @@ pub fn resolve_workspace_scope_in(
     workspaces: &[fallow_config::WorkspaceInfo],
     output: OutputFormat,
 ) -> Result<WorkspaceScope, ExitCode> {
-    fallow_engine::workspace_scope::resolve_workspace_scope(root, Some(patterns), None, workspaces)
-        .map_err(|err| emit_workspace_scope_error(err, output))?
-        .ok_or_else(|| {
-            emit_workspace_scope_error(
-                WorkspaceScopeError::NoWorkspaces {
-                    mode: WorkspaceScopeMode::Workspace,
-                    patterns: patterns.to_vec(),
-                    git_ref: None,
-                },
-                output,
-            )
-        })
+    let empty = fallow_config::IgnoreWorkspacesMatcher::empty();
+    fallow_engine::workspace_scope::resolve_workspace_scope(
+        root,
+        Some(patterns),
+        None,
+        workspaces,
+        &empty,
+    )
+    .map_err(|err| emit_workspace_scope_error(err, output))?
+    .ok_or_else(|| {
+        emit_workspace_scope_error(
+            WorkspaceScopeError::NoWorkspaces {
+                mode: WorkspaceScopeMode::Workspace,
+                patterns: patterns.to_vec(),
+                git_ref: None,
+            },
+            output,
+        )
+    })
 }
 
 fn emit_workspace_scope_error(err: WorkspaceScopeError, output: OutputFormat) -> ExitCode {
@@ -374,7 +384,9 @@ mod tests {
     #[test]
     fn resolve_workspace_scope_neither_flag_returns_none() {
         let root = Path::new("/project");
-        let got = resolve_workspace_scope(root, None, None, &[], OutputFormat::Human).unwrap();
+        let empty = fallow_config::IgnoreWorkspacesMatcher::empty();
+        let got =
+            resolve_workspace_scope(root, None, None, &[], &empty, OutputFormat::Human).unwrap();
         assert!(got.is_none());
     }
 
@@ -382,11 +394,13 @@ mod tests {
     fn resolve_workspace_scope_both_flags_is_error() {
         let root = Path::new("/project");
         let patterns = ["web".to_owned()];
+        let empty = fallow_config::IgnoreWorkspacesMatcher::empty();
         let got = resolve_workspace_scope(
             root,
             Some(&patterns),
             Some("main"),
             &[],
+            &empty,
             OutputFormat::Human,
         );
         assert!(
@@ -636,11 +650,13 @@ mod tests {
 
     #[test]
     fn resolve_workspace_scope_returns_none_without_workspace_flags() {
+        let empty = fallow_config::IgnoreWorkspacesMatcher::empty();
         let result = resolve_workspace_scope(
             Path::new("/nonexistent/root"),
             None,
             None,
             &["packages/*".to_string()],
+            &empty,
             OutputFormat::Json,
         );
         assert!(matches!(result, Ok(None)));

@@ -208,6 +208,26 @@ pub(super) fn session_workspace_diagnostics(
 
 /// The stderr notes of a standalone run: the `--performance` panel and the
 /// `duplicates.ignore` globs that match no file.
+pub(super) fn dupes_probe_request<'a>(
+    opts: &DupesOptions<'a>,
+) -> crate::combined::report_probes::ProbeRequest<'a> {
+    use crate::combined::report_probes::{NextStepsProbes, ProbeRequest};
+    let next_steps = if matches!(opts.output, fallow_config::OutputFormat::Json)
+        && crate::report::suggestions::suggestions_enabled()
+        && opts.trace.is_none()
+    {
+        NextStepsProbes::Dupes
+    } else {
+        NextStepsProbes::None
+    };
+    ProbeRequest {
+        root: opts.root,
+        next_steps,
+        head: false,
+        snapshot_impact: false,
+    }
+}
+
 pub(super) fn print_run_notes(result: &DupesResult, opts: &DupesOptions<'_>) {
     if opts.performance {
         super::print_dupes_performance(result, opts.output);

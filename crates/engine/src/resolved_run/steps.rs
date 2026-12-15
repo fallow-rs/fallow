@@ -260,13 +260,13 @@ pub(crate) fn collect_workspace_metadata(
     config: &ResolvedConfig,
 ) -> EngineResult<WorkspaceMetadata> {
     let start = std::time::Instant::now();
-    let (workspaces, diagnostics) =
-        fallow_config::discover_workspaces_with_diagnostics_and_patterns(
-            &config.root,
-            &config.ignore_patterns,
-            &config.workspace_patterns,
-        )
-        .map_err(|err| EngineError::new(err.to_string()))?;
+    let (workspaces, diagnostics) = fallow_config::discover_workspaces_with_config(
+        &config.root,
+        &config.ignore_patterns,
+        &config.workspace_patterns,
+        &config.ignore_workspaces,
+    )
+    .map_err(|err| EngineError::new(err.to_string()))?;
     let diagnostics = with_undeclared_workspace_diagnostics(config, &workspaces, diagnostics);
     let elapsed_ms = start.elapsed().as_secs_f64() * 1000.0;
     Ok((workspaces, diagnostics, elapsed_ms))
@@ -283,10 +283,11 @@ fn with_undeclared_workspace_diagnostics(
             dunce::canonicalize(&diagnostic.path).unwrap_or_else(|_| diagnostic.path.clone())
         })
         .collect();
-    for diagnostic in fallow_config::find_undeclared_workspaces_with_ignores(
+    for diagnostic in fallow_config::find_undeclared_workspaces_with_workspace_ignores(
         &config.root,
         workspaces,
         &config.ignore_patterns,
+        &config.ignore_workspaces,
     ) {
         let canonical =
             dunce::canonicalize(&diagnostic.path).unwrap_or_else(|_| diagnostic.path.clone());

@@ -5,8 +5,8 @@ use std::path::{Component, Path};
 
 use fallow_config::{
     BannedDependencyWorkspaceIndex, CompiledBannedDependencies, ResolvedBoundaryConfig,
-    ResolvedConfig, RulePackRule, RulePackRuleKind, Severity,
-    discover_workspaces_with_diagnostics_and_patterns, load_dir_package_json,
+    ResolvedConfig, RulePackRule, RulePackRuleKind, Severity, discover_workspaces_with_config,
+    load_dir_package_json,
 };
 use fallow_types::guard::{
     GuardBoundary, GuardFileReport, GuardPolicyRule, GuardReport, GuardSeverities, GuardZone,
@@ -47,10 +47,11 @@ pub fn build_guard_report(
     let scopes = compile_rule_scopes(config);
     let banned_deps = CompiledBannedDependencies::compile(&config.banned_dependencies);
     let ws_index = (!banned_deps.is_empty()).then(|| {
-        let workspaces = discover_workspaces_with_diagnostics_and_patterns(
+        let workspaces = discover_workspaces_with_config(
             &config.root,
             &config.ignore_patterns,
             &config.workspace_patterns,
+            &config.ignore_workspaces,
         )
         .map(|(workspaces, _)| workspaces)
         .unwrap_or_default();
