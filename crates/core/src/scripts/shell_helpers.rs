@@ -504,15 +504,16 @@ pub(super) fn script_file_commands(content: &str) -> Vec<String> {
     split_command_lines(&lines, true)
 }
 
-/// Split `lines` into commands. With `join_quotes`, a line that leaves a
-/// quote open continues on the next line. When the quote stays open up to
+/// Split `lines` into commands. With `join_quotes`, a line that ends inside
+/// a quoted string continues on the next line. A line in an open `$(...)` or
+/// backtick body stays a command of its own. When a string stays open up to
 /// the end of the script, the quote is not a real multi-line string, so the
 /// lines from its command on are split again without this join.
 fn split_command_lines(lines: &[&str], join_quotes: bool) -> Vec<String> {
     let mut commands = Vec::new();
     let mut pending = String::new();
     let mut pending_start = 0;
-    let mut quotes = QuoteState::default();
+    let mut context = ShellContext::default();
     let mut heredoc_end: Option<String> = None;
     for (index, line) in lines.iter().enumerate() {
         let trimmed = line.trim();
@@ -529,23 +530,22 @@ fn split_command_lines(lines: &[&str], join_quotes: bool) -> Vec<String> {
             pending_start = index;
         }
         if let Some(continued) = trimmed.strip_suffix('\\') {
-            quotes.read(continued);
+            context.read(continued);
             pending.push_str(continued.trim_end());
             pending.push(' ');
             continue;
         }
-        quotes.read(trimmed);
+        context.read(trimmed);
         pending.push_str(trimmed);
-        if join_quotes && quotes.is_open() {
+        if join_quotes && context.in_string() {
             pending.push(' ');
             continue;
         }
-        quotes = QuoteState::default();
         heredoc_end = heredoc_delimiter(&pending);
         commands.push(std::mem::take(&mut pending));
     }
     if !pending.trim().is_empty() {
-        if join_quotes && quotes.is_open() {
+        if join_quotes && context.in_string() {
             commands.extend(split_command_lines(&lines[pending_start..], false));
         } else {
             commands.push(pending);
@@ -554,36 +554,120 @@ fn split_command_lines(lines: &[&str], join_quotes: bool) -> Vec<String> {
     commands
 }
 
-/// The quote state at the end of the shell text read so far.
-#[derive(Default)]
-struct QuoteState {
-    single: bool,
-    double: bool,
+/// One open quoting or substitution context of a shell script.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Context {
+    /// `'...'`: no escapes, no substitutions.
+    Single,
+    /// `$'...'`: a `\` escapes the next byte.
+    AnsiC,
+    /// `"..."`: a `\` escapes the next byte, and `$(` opens a substitution.
+    Double,
+    /// `$(...)` with the number of plain `(` open in its body.
+    Substitution(usize),
+    /// `` `...` ``.
+    Backtick,
 }
 
-impl QuoteState {
-    /// Read one more piece of `text`. A quote after a `\` or in a comment
+/// The open contexts at the end of the shell text read so far. The state
+/// carries from one line to the next, so the scan of a script is linear.
+#[derive(Default)]
+struct ShellContext {
+    open: Vec<Context>,
+}
+
+impl ShellContext {
+    /// Read one more line of shell text. A quote after a `\` or in a comment
     /// (`# don't`) does not open a string.
     fn read(&mut self, text: &str) {
         let bytes = text.as_bytes();
         let mut i = 0;
         while i < bytes.len() {
-            match bytes[i] {
-                b'\\' if !self.single => i += 1,
-                b'\'' if !self.double => self.single = !self.single,
-                b'"' if !self.single => self.double = !self.double,
-                b'#' if !self.is_open() && (i == 0 || bytes[i - 1].is_ascii_whitespace()) => {
-                    return;
+            let byte = bytes[i];
+            match self.open.last().copied() {
+                Some(Context::Single) => {
+                    if byte == b'\'' {
+                        self.open.pop();
+                    }
                 }
-                _ => {}
+                Some(Context::AnsiC) => match byte {
+                    b'\\' => i += 1,
+                    b'\'' => {
+                        self.open.pop();
+                    }
+                    _ => {}
+                },
+                Some(Context::Double) => match byte {
+                    b'\\' => i += 1,
+                    b'"' => {
+                        self.open.pop();
+                    }
+                    b'`' => self.open.push(Context::Backtick),
+                    b'$' if bytes.get(i + 1) == Some(&b'(') => {
+                        self.open.push(Context::Substitution(0));
+                        i += 1;
+                    }
+                    _ => {}
+                },
+                code => {
+                    if byte == b'#' && starts_word(bytes, i) {
+                        return;
+                    }
+                    self.read_code(bytes, &mut i, code);
+                }
             }
             i += 1;
         }
     }
 
-    fn is_open(&self) -> bool {
-        self.single || self.double
+    /// Read the byte at `i` outside a string: at the top level, in a
+    /// substitution body, or in a backtick body.
+    fn read_code(&mut self, bytes: &[u8], i: &mut usize, code: Option<Context>) {
+        match bytes[*i] {
+            b'\\' => *i += 1,
+            b'\'' => self.open.push(Context::Single),
+            b'"' => self.open.push(Context::Double),
+            b'`' if code == Some(Context::Backtick) => {
+                self.open.pop();
+            }
+            b'`' => self.open.push(Context::Backtick),
+            b'$' if bytes.get(*i + 1) == Some(&b'\'') => {
+                self.open.push(Context::AnsiC);
+                *i += 1;
+            }
+            b'$' if bytes.get(*i + 1) == Some(&b'(') => {
+                self.open.push(Context::Substitution(0));
+                *i += 1;
+            }
+            b'(' => {
+                if let Some(Context::Substitution(depth)) = self.open.last_mut() {
+                    *depth += 1;
+                }
+            }
+            b')' => match self.open.last_mut() {
+                Some(Context::Substitution(0)) => {
+                    self.open.pop();
+                }
+                Some(Context::Substitution(depth)) => *depth -= 1,
+                _ => {}
+            },
+            _ => {}
+        }
     }
+
+    /// Whether the text read so far ends inside a quoted string.
+    fn in_string(&self) -> bool {
+        matches!(
+            self.open.last(),
+            Some(Context::Single | Context::AnsiC | Context::Double)
+        )
+    }
+}
+
+/// Whether the byte at `i` starts a shell word, so a `#` there opens a
+/// comment.
+fn starts_word(bytes: &[u8], i: usize) -> bool {
+    i == 0 || bytes[i - 1].is_ascii_whitespace() || b";&|()".contains(&bytes[i - 1])
 }
 
 /// The end word of a here-document that `line` opens (`cat <<'EOF'`). A

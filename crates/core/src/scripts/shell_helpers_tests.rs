@@ -420,6 +420,45 @@ fn multi_line_quoted_string_is_one_command() {
     );
 }
 
+/// The file references that `bash run.sh` finds in the helper `script`.
+fn helper_entries(script: &str) -> Vec<String> {
+    let dir = tempfile::tempdir().unwrap();
+    write(dir.path(), "run.sh", script);
+    let mut entries: Vec<String> = analyze(dir.path(), "bash run.sh")
+        .entry_files
+        .into_iter()
+        .filter(|entry| entry != "run.sh")
+        .collect();
+    entries.sort();
+    entries
+}
+
+#[test]
+fn text_in_a_multi_line_string_is_not_a_command() {
+    for script in [
+        "printf '%s\\n' '\nnode a.mjs\n'\nnode b.mjs\n",
+        "echo \"\nnode a.mjs\n\"\nnode b.mjs\n",
+        "echo $'it\\'s\nnode a.mjs\n'\nnode b.mjs\n",
+    ] {
+        assert_eq!(helper_entries(script), vec!["b.mjs"], "{script:?}");
+    }
+}
+
+#[test]
+fn commands_around_multi_line_strings_and_substitutions_count() {
+    for script in [
+        "x=\"$(\nnode a.mjs\nnode b.mjs\n)\"\n",
+        "x=`\nnode a.mjs\nnode b.mjs\n`\n",
+        "echo \"a $(\nnode a.mjs\n)\nnot-a-command\"\nnode b.mjs\n",
+        "echo $'can\\'t'\nnode a.mjs\n# it's done\nnode b.mjs\n",
+        "echo \"$(printf '\"')\"\nnode a.mjs\necho \"$(printf '\"')\"\nnode b.mjs\n",
+        "cat <<EOF;# don't\ntext\nEOF\n# it's done\nnode a.mjs\nnode b.mjs\n",
+        "echo it's\nnode a.mjs\nnode b.mjs\n",
+    ] {
+        assert_eq!(helper_entries(script), vec!["a.mjs", "b.mjs"], "{script:?}");
+    }
+}
+
 #[test]
 fn quote_in_comment_or_escape_does_not_join_lines() {
     let commands = script_file_commands(
