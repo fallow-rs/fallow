@@ -5,6 +5,15 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
+// The schema must cover the concrete report type that the engine supplies.
+#[cfg(feature = "schema")]
+const _: () = {
+    const fn require_schema<T: schemars::JsonSchema>() {}
+    require_schema::<
+        fallow_output::output_contracts::FallowOutput<crate::duplicates::EngineCloneMetadata>,
+    >();
+};
+
 pub mod analysis_context;
 pub mod coverage;
 pub mod decision_surface;

@@ -38,7 +38,7 @@ pub struct TypeAwareInputs {
 pub enum Surface {
     /// The `fallow` command line.
     Cli,
-    /// The Rust API of `fallow-api`.
+    /// The Rust API of `fallow-engine`.
     Api,
     /// The Node bindings.
     Node,

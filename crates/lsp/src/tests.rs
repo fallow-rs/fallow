@@ -31,7 +31,7 @@ fn analyze_project_root_for_test(
     );
     let cancellation = Arc::new(AtomicBool::new(false));
     let type_aware_sessions = Arc::new(StdMutex::new(FxHashMap::default()));
-    let type_aware_changes = fallow_api::TypeAwareFileChanges::default();
+    let type_aware_changes = fallow_type_aware::TypeAwareFileChanges::default();
     let mut package_scopes = Vec::new();
     let run_options = LspInitializationOptions {
         config_path: config_path.map(|path| path.to_string_lossy().into_owned()),
@@ -121,7 +121,7 @@ fn blocking_analysis_surfaces_project_analysis_errors() {
         duplication_options: None,
         inline_complexity_enabled: false,
         type_aware_sessions: Arc::new(StdMutex::new(FxHashMap::default())),
-        type_aware_changes: fallow_api::TypeAwareFileChanges::default(),
+        type_aware_changes: fallow_type_aware::TypeAwareFileChanges::default(),
         root: root.clone(),
         toplevel: Some(root.clone()),
         changed_since: None,
@@ -486,7 +486,7 @@ fn type_aware_file_classification_covers_source_and_resolution_inputs() {
 
 #[test]
 fn type_aware_change_queue_deduplicates_and_fails_closed_at_capacity() {
-    let mut changes = fallow_api::TypeAwareFileChanges::default();
+    let mut changes = fallow_type_aware::TypeAwareFileChanges::default();
     record_type_aware_file_change(
         &mut changes,
         PathBuf::from("src/index.ts"),
@@ -513,13 +513,13 @@ fn type_aware_change_queue_deduplicates_and_fails_closed_at_capacity() {
 
 #[test]
 fn failed_analysis_restores_semantic_changes_as_full_invalidation() {
-    let pending = StdMutex::new(fallow_api::TypeAwareFileChanges {
+    let pending = StdMutex::new(fallow_type_aware::TypeAwareFileChanges {
         created: vec![PathBuf::from("src/newer.ts")],
-        ..fallow_api::TypeAwareFileChanges::default()
+        ..fallow_type_aware::TypeAwareFileChanges::default()
     });
-    let attempted = fallow_api::TypeAwareFileChanges {
+    let attempted = fallow_type_aware::TypeAwareFileChanges {
         changed: vec![PathBuf::from("src/changed.ts")],
-        ..fallow_api::TypeAwareFileChanges::default()
+        ..fallow_type_aware::TypeAwareFileChanges::default()
     };
 
     restore_failed_type_aware_changes(&pending, &attempted);
@@ -534,18 +534,18 @@ fn failed_analysis_restores_semantic_changes_as_full_invalidation() {
 
 #[test]
 fn cancelled_analysis_requeues_unused_semantic_changes_incrementally() {
-    let pending = StdMutex::new(fallow_api::TypeAwareFileChanges {
+    let pending = StdMutex::new(fallow_type_aware::TypeAwareFileChanges {
         changed: vec![PathBuf::from("src/shared.ts")],
         created: vec![PathBuf::from("src/newer.ts")],
-        ..fallow_api::TypeAwareFileChanges::default()
+        ..fallow_type_aware::TypeAwareFileChanges::default()
     });
-    let attempted = fallow_api::TypeAwareFileChanges {
+    let attempted = fallow_type_aware::TypeAwareFileChanges {
         changed: vec![
             PathBuf::from("src/shared.ts"),
             PathBuf::from("src/changed.ts"),
         ],
         deleted: vec![PathBuf::from("src/removed.ts")],
-        ..fallow_api::TypeAwareFileChanges::default()
+        ..fallow_type_aware::TypeAwareFileChanges::default()
     };
 
     requeue_unused_type_aware_changes(&pending, &attempted);
@@ -566,15 +566,15 @@ fn cancelled_analysis_requeues_unused_semantic_changes_incrementally() {
 
 #[test]
 fn cancelled_analysis_requeue_fails_closed_past_capacity() {
-    let pending = StdMutex::new(fallow_api::TypeAwareFileChanges {
+    let pending = StdMutex::new(fallow_type_aware::TypeAwareFileChanges {
         changed: (0..MAX_PENDING_TYPE_AWARE_CHANGES)
             .map(|index| PathBuf::from(format!("src/file-{index}.ts")))
             .collect(),
-        ..fallow_api::TypeAwareFileChanges::default()
+        ..fallow_type_aware::TypeAwareFileChanges::default()
     });
-    let attempted = fallow_api::TypeAwareFileChanges {
+    let attempted = fallow_type_aware::TypeAwareFileChanges {
         changed: vec![PathBuf::from("src/overflow.ts")],
-        ..fallow_api::TypeAwareFileChanges::default()
+        ..fallow_type_aware::TypeAwareFileChanges::default()
     };
 
     requeue_unused_type_aware_changes(&pending, &attempted);
@@ -2272,7 +2272,7 @@ fn changed_since_input(
         duplication_options,
         inline_complexity_enabled: false,
         type_aware_sessions: Arc::new(StdMutex::new(FxHashMap::default())),
-        type_aware_changes: fallow_api::TypeAwareFileChanges::default(),
+        type_aware_changes: fallow_type_aware::TypeAwareFileChanges::default(),
         root: root.to_path_buf(),
         toplevel: Some(root.to_path_buf()),
         changed_since: Some(changed_since.to_string()),
@@ -4730,7 +4730,7 @@ const RUNNER_RELEASE_LIMIT: Duration = Duration::from_secs(5);
 /// checks the run token after the release, the way the engine checks it at a
 /// stage boundary.
 struct GatedRunner {
-    started: tokio::sync::mpsc::UnboundedSender<fallow_api::TypeAwareFileChanges>,
+    started: tokio::sync::mpsc::UnboundedSender<fallow_type_aware::TypeAwareFileChanges>,
     release: StdMutex<std::sync::mpsc::Receiver<()>>,
     reached_analyze: std::sync::atomic::AtomicUsize,
     source: PathBuf,
@@ -4739,7 +4739,7 @@ struct GatedRunner {
 struct GatedServer {
     service: LspService<FallowLspServer>,
     gate: Arc<GatedRunner>,
-    started: tokio::sync::mpsc::UnboundedReceiver<fallow_api::TypeAwareFileChanges>,
+    started: tokio::sync::mpsc::UnboundedReceiver<fallow_type_aware::TypeAwareFileChanges>,
     release: std::sync::mpsc::Sender<()>,
     publishes: Arc<std::sync::atomic::AtomicUsize>,
     _dir: tempfile::TempDir,
@@ -4835,7 +4835,7 @@ impl GatedServer {
 
     /// Wait for the next run to reach the runner. Returns its type-aware
     /// changes.
-    async fn next_run(&mut self) -> fallow_api::TypeAwareFileChanges {
+    async fn next_run(&mut self) -> fallow_type_aware::TypeAwareFileChanges {
         tokio::time::timeout(Duration::from_secs(30), self.started.recv())
             .await
             .expect("a run must start")

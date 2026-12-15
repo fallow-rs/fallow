@@ -199,7 +199,7 @@ pub fn verify_mldsa65_detached(
 }
 
 #[cfg(not(any(feature = "release-signatures", test)))]
-const NO_VERIFIER: &str = "This build cannot verify release signatures. Rebuild fallow-api with `--features release-signatures`.";
+const NO_VERIFIER: &str = "This build cannot verify release signatures. Rebuild fallow-engine with `--features release-signatures`.";
 
 /// Reject every artifact when the build has no Ed25519 verifier.
 #[cfg(not(any(feature = "release-signatures", test)))]

@@ -56,7 +56,6 @@ const MAX_STDERR_BYTES: usize = MAX_STDERR_CHARS * 4;
 const MAX_STDERR_CHARS: usize = 4_096;
 static NEXT_ACTIVE_SIDECAR_ID: AtomicU64 = AtomicU64::new(1);
 static SIDECAR_TERMINATION_EPOCH: AtomicU64 = AtomicU64::new(0);
-static SIDECAR_SHUTDOWN: AtomicBool = AtomicBool::new(false);
 static ACTIVE_SIDECARS: OnceLock<Mutex<BTreeMap<u64, fallow_process::ProcessTreeTerminator>>> =
     OnceLock::new();
 
@@ -100,16 +99,6 @@ pub fn terminate_active_type_aware_sidecars() {
     for terminator in terminators {
         let _ = terminator.terminate();
     }
-}
-
-/// Permanently close semantic sidecar spawning and terminate active children.
-///
-/// LSP shutdown uses this terminal lifecycle transition. The persistent gate
-/// closes the race where analysis finishes query preparation after the final
-/// active-process drain and would otherwise start a new sidecar.
-pub fn shutdown_type_aware_sidecars() {
-    SIDECAR_SHUTDOWN.store(true, Ordering::SeqCst);
-    terminate_active_type_aware_sidecars();
 }
 
 struct ActiveSidecarGuard {

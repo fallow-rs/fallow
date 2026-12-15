@@ -13,7 +13,7 @@ fn resolved_config_with_max_crap(max_crap: f64) -> fallow_config::ResolvedConfig
         ..FallowConfig::default()
     }
     .resolve(
-        std::env::temp_dir().join("fallow-api-runtime-test"),
+        std::env::temp_dir().join("fallow-engine-runtime-test"),
         OutputFormat::Json,
         1,
         true,

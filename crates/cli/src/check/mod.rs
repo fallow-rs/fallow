@@ -693,7 +693,7 @@ struct CheckCompletionInput<'a> {
     elapsed: Duration,
     regression_outcome: Option<RegressionOutcome>,
     baseline_staleness: Option<LoadedBaselineStaleness>,
-    type_aware: Option<fallow_api::TypeAwareOutcome>,
+    type_aware: Option<fallow_type_aware::TypeAwareOutcome>,
     type_coupling: Option<fallow_types::semantic::TypeCouplingReport>,
     public_api_signatures: PublicApiSignatures,
     syntactic_dead_code_keys: Option<rustc_hash::FxHashSet<String>>,
@@ -954,7 +954,7 @@ pub fn execute_check(opts: &CheckOptions<'_>) -> Result<CheckResult, ExitCode> {
             public_signatures::query_paths(opts.public_api_signatures, &entry_points);
         let reported_unused_files =
             std::mem::replace(&mut data.results.unused_files, unfiltered_unused_files);
-        let outcome = fallow_api::refine_type_aware_results_with_signatures(
+        let outcome = fallow_type_aware::refine_type_aware_results_with_signatures(
             &config,
             &mut data.results,
             &type_aware_projects,
@@ -965,7 +965,7 @@ pub fn execute_check(opts: &CheckOptions<'_>) -> Result<CheckResult, ExitCode> {
             signature_paths.as_deref(),
         );
         let signature_root = config.root.clone();
-        let signatures = |outcome: Option<&mut fallow_api::SemanticDeadCodeOutcome>| {
+        let signatures = |outcome: Option<&mut fallow_type_aware::SemanticDeadCodeOutcome>| {
             let paths = signature_paths.as_deref();
             PublicApiSignatures::from_outcome(outcome, paths, &entry_points, &signature_root)
         };
@@ -991,7 +991,7 @@ pub fn execute_check(opts: &CheckOptions<'_>) -> Result<CheckResult, ExitCode> {
                 // which has no quiet or format guard. The warning still travels
                 // in `meta` for `_meta.type_aware.warnings`.
                 (
-                    Some(fallow_api::TypeAwareOutcome {
+                    Some(fallow_type_aware::TypeAwareOutcome {
                         meta,
                         warnings: Vec::new(),
                     }),
@@ -1104,7 +1104,7 @@ pub fn execute_check(opts: &CheckOptions<'_>) -> Result<CheckResult, ExitCode> {
 /// `None` and the dead-code metadata stays `None`, matching a standalone
 /// dead-code run so `--type-aware-require complete` evaluates only health.
 fn split_type_aware_outcome(
-    type_aware: Option<fallow_api::TypeAwareOutcome>,
+    type_aware: Option<fallow_type_aware::TypeAwareOutcome>,
     type_coupling: Option<fallow_types::semantic::TypeCouplingReport>,
     config: &ResolvedConfig,
 ) -> (

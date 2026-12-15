@@ -125,7 +125,7 @@ test("Rust inputs, configuration, unknown paths and non-PR events always scan", 
     "new/input",
     "docs/new.toml",
     "npm/fallow/Cargo.toml",
-    "crates/api/data.json",
+    "crates/similar/data.json",
   ]) {
     repo.git("reset", "--hard", repo.base);
     repo.write(path);

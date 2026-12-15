@@ -1281,9 +1281,7 @@ fn normalize_path(path: &Path) -> String {
 /// forward slashes on every platform. Paths outside `root` keep their
 /// simplified absolute form so keys stay unique.
 ///
-/// The engine keys its per-module maps with this function, and
-/// `fallow-api` builds its lookup keys with the same function, so both sides
-/// of the join always agree.
+/// Use this function for both map entries and lookups so the keys match.
 pub fn relative_key_path(path: &Path, root: &Path) -> String {
     let simple_path = dunce::simplified(path);
     let simple_root = dunce::simplified(root);

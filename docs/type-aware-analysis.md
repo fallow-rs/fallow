@@ -149,7 +149,7 @@ operations, backend identity, and session envelope. Generated Rust and
 JavaScript constants keep the native client, sidecar, corpus, and editor bundle
 on that single contract. Fallow accepts a companion of another release when
 it speaks the same `wire_protocol_version`, so every change of the wire format
-must raise that version. `crates/api/type-aware-protocol-contract.json` pins a
+must raise that version. `crates/type-aware/type-aware-protocol-contract.json` pins a
 SHA-256 of the contract sources to the version: the manifest, the request and
 response modules of the sidecar (`protocol.mjs`, `cli.mjs`,
 `response-normalization.mjs`), and the serde wire types of the Rust client,

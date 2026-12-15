@@ -1,17 +1,17 @@
 use super::*;
 
 #[test]
-fn api_does_not_own_sarif_family_assembly() {
-    for source_path in [
-        "crates/api/src/dead_code_sarif.rs",
-        "crates/api/src/sarif_output.rs",
-    ] {
-        assert!(
-            !workspace_root().join(source_path).exists(),
-            "{source_path} must stay in fallow-output"
-        );
+fn companions_do_not_own_sarif_family_assembly() {
+    let clients = ["crates/similar/src", "crates/type-aware/src"];
+    for client in clients {
+        for file in ["dead_code_sarif.rs", "sarif_output.rs"] {
+            assert!(
+                !workspace_root().join(client).join(file).exists(),
+                "{file} must stay in fallow-output"
+            );
+        }
     }
-    for source_path in rust_sources_under(["crates/api/src"]) {
+    for source_path in rust_sources_under(clients) {
         let source = read_source_without_line_comments(&source_path)
             .unwrap_or_else(|error| panic!("read {source_path}: {error}"));
         if source_path.contains("sarif") || source.contains("Sarif") {

@@ -287,7 +287,7 @@ shared store.
 
 The companion is native Rust built with Candle. It uses the pinned
 `jinaai/jina-embeddings-v2-base-code` revision declared in
-`crates/api/similar-code-protocol.json`. Setup verifies exact artifact sizes and
+`crates/similar/similar-code-protocol.json`. Setup verifies exact artifact sizes and
 SHA-256 digests. Analysis runs with network-related environment removed and an
 offline marker set. Source fragments are sent only to the local companion over
 bounded stdio and are not persisted. The persistent cache contains vectors
@@ -322,9 +322,9 @@ Ownership is split as follows:
   extraction and source digests.
 - `crates/engine/src/similar_code.rs` owns provider-neutral validation,
   admission, comparison, stable identities, and ranking.
-- `crates/api/src/similar_code/` owns trusted companion discovery, protocol,
+- `crates/similar/src/similar_code/` owns trusted companion discovery, protocol,
   vector persistence, and local transport.
-- `crates/api/src/similar_code/runtime.rs` owns orchestration, scope, inspect
+- `crates/similar/src/similar_code/runtime.rs` owns orchestration, scope, inspect
   enrichment, and verdict joining.
 - `crates/mutation-runner/src/runtime/similar_code_runtime.rs` owns the runtime check of
   equivalence claims.

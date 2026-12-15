@@ -37,7 +37,8 @@ test("report transitive dependencies once per root and enforce leaf independence
 test("default consumers exclude schema derives and minimal roots exclude transports", () => {
   const tree = treeWith(
     {
-      "fallow-api": "schemars v1.0.0",
+      "fallow-type-aware": "schemars v1.0.0",
+      "fallow-similar": "ureq v3.0.0",
       "fallow-cli": "ureq v3.0.0\nschemars_derive v1.0.0",
       "fallow-lsp": "schemars_derive v1.0.0",
       "fallow-node": "schemars v1.0.0",
@@ -49,7 +50,8 @@ test("default consumers exclude schema derives and minimal roots exclude transpo
     },
   );
   assert.deepEqual(checkClosures(tree), [
-    "fallow-api depends on schemars",
+    "fallow-type-aware depends on schemars",
+    "fallow-similar depends on ureq",
     "fallow-cli depends on schemars_derive",
     "fallow-lsp depends on schemars_derive",
     "fallow-node depends on schemars",

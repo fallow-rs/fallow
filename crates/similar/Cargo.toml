@@ -1,5 +1,5 @@
 [package]
-name = "fallow-api"
+name = "fallow-similar"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -9,7 +9,7 @@ homepage.workspace = true
 documentation = "https://fallow.tools/docs/analysis/"
 keywords.workspace = true
 categories.workspace = true
-description = "Programmatic API contract types for fallow"
+description = "Local similar-code companion client for Fallow"
 readme = "../../README.md"
 
 [lib]
@@ -18,7 +18,6 @@ doctest = false
 [dependencies]
 fallow-config = { workspace = true }
 fallow-engine = { workspace = true, default-features = false, features = ["analysis"] }
-fallow-mutation-runner = { workspace = true, optional = true }
 fallow-io = { workspace = true }
 fallow-output = { workspace = true }
 fallow-process = { workspace = true }
@@ -28,26 +27,13 @@ globset = { workspace = true }
 rustc-hash = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
-schemars = { workspace = true, optional = true }
 sha2 = { workspace = true }
-
-[features]
-default = ["remote-extends", "coverage", "release-signatures", "mutation"]
-mutation = ["dep:fallow-mutation-runner", "fallow-engine/mutation"]
-remote-extends = ["fallow-engine/remote-extends"]
-coverage = ["fallow-engine/coverage"]
-release-signatures = ["fallow-engine/release-signatures"]
-# Test constructors and the parity harness of the resolved run, for the
-# tests of this crate and of other crates. Release builds leave it off.
-testing = ["fallow-engine/testing"]
-schema = ["dep:schemars", "fallow-config/schema", "fallow-engine/schema", "fallow-output/schema", "fallow-types/schema"]
 
 [dev-dependencies]
 # The signed companion fixtures use both signature algorithms.
 ed25519-dalek = { version = "3", default-features = false, features = ["alloc"] }
 ml-dsa = { workspace = true }
-fallow-engine = { workspace = true, default-features = false, features = ["testing"] }
-jsonschema = { workspace = true }
+fallow-engine = { workspace = true, default-features = false, features = ["testing", "release-signatures"] }
 tempfile = { workspace = true }
 
 [build-dependencies]

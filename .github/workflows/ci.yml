@@ -99,7 +99,7 @@ jobs:
             #   - crates/types/src/                       (analysis and base payload types)
             #   - crates/output/src/                      (health, action, and envelope wire shapes)
             #   - crates/report-protocol/src/             (error document and gate outcome wire shapes)
-            #   - crates/api/src/                         (programmatic and attribution wrappers)
+            #   - crates/engine/src/programmatic/         (typed analysis reports)
             #   - crates/cli/src/bin/schema_emit.rs       (derived definition registry and schema assembly)
             #   - crates/config/src/config/              (FallowConfig + RulesConfig + presets, source of schema.json)
             # Both `docs/output-schema.json` and `schema.json` are included so
@@ -277,10 +277,11 @@ jobs:
               - 'crates/io/**'
               - 'crates/mutation-runner/src/mutation/companion_temp.rs'
               - 'crates/mutation-runner/src/mutation/discovery.rs'
-              - 'crates/api/src/similar_code/cache.rs'
-              - 'crates/api/src/similar_code/transport.rs'
-              - 'crates/api/src/type_aware/client/mod.rs'
-              - 'crates/api/tests/integration/common.rs'
+              - 'crates/similar/src/similar_code/cache.rs'
+              - 'crates/similar/src/similar_code/transport.rs'
+              - 'crates/type-aware/src/type_aware/client/mod.rs'
+              - 'crates/engine/tests/integration/common.rs'
+              - 'crates/type-aware/tests/integration/common.rs'
               - 'crates/graph/src/missed_probes.rs'
               - 'crates/graph/src/resolve/fallbacks.rs'
               - 'crates/graph/src/resolve/specifier.rs'
@@ -309,7 +310,7 @@ jobs:
               - 'editors/vscode/src/typeAwareCompanion.ts'
               - 'editors/vscode/test/integration/fixtures/real-workspace/**'
               - 'editors/vscode/test/integration/real/**'
-              - 'crates/api/src/type_aware/transport/**'
+              - 'crates/type-aware/src/type_aware/transport/**'
               - '.github/workflows/ci.yml'
               - '.github/workflows/release-validation.yml'
               - 'scripts/repository-policy.test.mjs'
@@ -420,7 +421,7 @@ jobs:
             # clippy run in `check-lint` does not cover it.
             similar-code-sidecar:
               - 'tools/similar-code-sidecar/**'
-              - 'crates/api/similar-code-protocol.json'
+              - 'crates/similar/similar-code-protocol.json'
               - 'rust-toolchain.toml'
               - '.github/actions/setup-rust/**'
               - '.github/workflows/ci.yml'
@@ -845,7 +846,7 @@ jobs:
     runs-on: windows-latest
     # The suite plus the platform clippy pass takes around 14 minutes of real
     # work on a warm cache, so a 15-minute budget cancels the job during
-    # cache-save cleanup even though every step succeeded. The graph, api and
+    # cache-save cleanup even though every step succeeded. The graph, companion and
     # multicall test builds add more on top.
     timeout-minutes: 40
     permissions:
@@ -876,7 +877,7 @@ jobs:
       #   - CLI subprocess cleanup (the Windows Job Object test lives in
       #     fallow-process, so the old `-p fallow-cli` call selected no test)
       #   - file guards, config and workspace diagnostic paths (`--lib` only)
-      # The groups for fallow-graph, fallow-api and fallow-multicall run the
+      # The graph, companion and multicall groups run the
       # tests that hold Windows-only code: symlinked package sources, drive
       # prefixes, verbatim paths, `.exe` binary names and the missed probes
       # of the resolver file system.
@@ -887,7 +888,7 @@ jobs:
           cargo nextest run --profile ci
           -p fallow-engine -p fallow-core -p fallow-lsp -p fallow-mcp
           -p fallow-process -p fallow-cli -p fallow-config -p fallow-types -p fallow-io
-          -p fallow-graph -p fallow-api -p fallow-multicall
+          -p fallow-graph -p fallow-type-aware -p fallow-similar -p fallow-multicall
           -E '(package(fallow-engine) & (test(changed_files::tests) | test(churn::tests) | test(repo_refs::tests) | test(write_guard::tests)))
           | (package(fallow-engine) & test(base_worktree_registration::tests))
           | (package(fallow-cli) & kind(lib) & test(the_command_tree_builds_on_a_1_mib_stack))
@@ -900,7 +901,8 @@ jobs:
           | ((package(fallow-config) | package(fallow-types) | package(fallow-io)) & kind(lib))
           | (package(fallow-graph) & (test(package_source) | test(resolve_honors_) | test(static_dir_relative_path_safety)))
           | (package(fallow-graph) & test(missed_probes::tests))
-          | (package(fallow-api) & (test(protocol_path_accepts_windows_verbatim_paths_within_root) | test(discovery_only_accepts_a_sibling_file)))
+          | (package(fallow-type-aware) & test(protocol_path_accepts_windows_verbatim_paths_within_root))
+          | (package(fallow-similar) & test(discovery_only_accepts_a_sibling_file))
           | (binary_id(fallow-multicall::integration) & test(/^parity::/))'
       - name: Upload test report
         if: always()
@@ -911,7 +913,7 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
       - name: Clippy platform-specific paths
-        run: cargo clippy -p fallow-cli -p fallow-connect -p fallow-coverage-runner -p fallow-core -p fallow-engine -p fallow-lsp -p fallow-mcp -p fallow-graph -p fallow-api -p fallow-multicall -p fallow-mutation-runner -p fallow-config -p fallow-process -p fallow-output -p fallow-types -p fallow-io --all-targets -- -D warnings
+        run: cargo clippy -p fallow-cli -p fallow-connect -p fallow-coverage-runner -p fallow-core -p fallow-engine -p fallow-lsp -p fallow-mcp -p fallow-graph -p fallow-type-aware -p fallow-similar -p fallow-multicall -p fallow-mutation-runner -p fallow-config -p fallow-process -p fallow-output -p fallow-types -p fallow-io --all-targets -- -D warnings
 
   # The drift harness runs in its own Windows job, in parallel with the job
   # above. It has the same trigger, so a change that the job above tests also
@@ -971,7 +973,7 @@ jobs:
       - name: Test Windows child-process wiring
         run: node --test tools/type-aware-sidecar/test/windows-child-process.test.mjs
       - name: Test Rust type-aware transport
-        run: cargo test -p fallow-api type_aware::transport
+        run: cargo test -p fallow-type-aware type_aware::transport
       - name: Build current CLI binary
         run: cargo build -p fallow-cli --bin fallow
       - name: Run installed npm candidate against pinned Preact

@@ -247,7 +247,7 @@ pub(super) fn shared_analysis_options(
         EnvScope::Own => (None, None, None),
     };
     AnalysisOptions {
-        semantic_refinement: Some(fallow_api::refine_programmatic_dead_code),
+        semantic_refinement: Some(fallow_type_aware::refine_programmatic_dead_code),
         root: non_empty_path(shared.root),
         config_path: non_empty_path(shared.config),
         allow_remote_extends: shared.allow_remote_extends == Some(true),

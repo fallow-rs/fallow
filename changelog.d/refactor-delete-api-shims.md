@@ -14,7 +14,7 @@
   - Use `fallow_output::released_skills` for `fallow_api::released_skills`.
   - Replace `fallow_api::type_aware_setup` with `fallow_engine::type_aware_setup`
     for bundle and store operations. Use `fallow_engine::release_signature::RELEASE_KEYS`
-    for signing keys. Use `fallow_api::discover_companion` to check availability.
+    for signing keys. Use `fallow_type_aware::discover_companion` to check availability.
   - Import run helpers from `fallow_engine::programmatic::run` and audit base
     helpers from `fallow_engine::programmatic::audit_base`. Import
     `relative_key_path` from `fallow_engine::module_graph`.

@@ -127,7 +127,7 @@ fn generate_similar_code_protocol(
         .collect::<Vec<_>>()
         .join(", ");
     let generated = format!(
-        "// Generated from crates/api/similar-code-protocol.json. Do not edit.\n\
+        "// Generated from crates/similar/similar-code-protocol.json. Do not edit.\n\
          pub(super) const WIRE_PROTOCOL_VERSION: u32 = {};\n\
          pub(super) const EXTRACTION_SEMANTICS_VERSION: u32 = {};\n\
          pub(super) const EMBEDDING_SEMANTICS_VERSION: u32 = {};\n\

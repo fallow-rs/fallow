@@ -1684,7 +1684,7 @@ mod tests {
         let root = Path::new("/private/work/project");
         let output = type_aware_status_output(
             root,
-            fallow_api::TypeAwareStatus {
+            fallow_type_aware::TypeAwareStatus {
                 available: false,
                 discovery_source: Some("environment-override"),
                 companion_path: Some(PathBuf::from("/private/tools/fallow-type-aware")),

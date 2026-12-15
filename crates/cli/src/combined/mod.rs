@@ -507,7 +507,7 @@ fn run_combined_health(
         .map_err(|message| crate::error::emit_input_error(&message, opts.output))?;
         let mut degraded_meta = None;
         let semantic = if resolved.enabled {
-            match fallow_api::analyze_type_coupling(opts.root, &config, &resolved.projects) {
+            match fallow_type_aware::analyze_type_coupling(opts.root, &config, &resolved.projects) {
                 Ok(outcome) => Some(outcome),
                 Err(error) => {
                     degraded_meta = Some(crate::type_aware_degrade::degrade_or_fail(
@@ -598,25 +598,25 @@ fn resolve_combined_type_coupling(
         .iter()
         .map(std::path::PathBuf::from)
         .collect::<Vec<_>>();
-    let coupling_meta = match fallow_api::analyze_type_coupling(opts.root, &check.config, &projects)
-    {
-        Ok(outcome) => {
-            let mut meta = outcome.type_aware.meta;
-            meta.required_completeness = Some(check.config.type_aware.require.into());
-            meta
-        }
-        Err(error) => crate::type_aware_degrade::degrade_or_fail(
-            &crate::type_aware_degrade::DegradeContext {
-                root: opts.root,
-                error: &error.to_string(),
-                failure_label: "Type-aware coupling failed",
-                require: check.config.type_aware.require,
-                quiet: opts.quiet,
-                output: opts.output,
-                refinable_lowered: false,
-            },
-        )?,
-    };
+    let coupling_meta =
+        match fallow_type_aware::analyze_type_coupling(opts.root, &check.config, &projects) {
+            Ok(outcome) => {
+                let mut meta = outcome.type_aware.meta;
+                meta.required_completeness = Some(check.config.type_aware.require.into());
+                meta
+            }
+            Err(error) => crate::type_aware_degrade::degrade_or_fail(
+                &crate::type_aware_degrade::DegradeContext {
+                    root: opts.root,
+                    error: &error.to_string(),
+                    failure_label: "Type-aware coupling failed",
+                    require: check.config.type_aware.require,
+                    quiet: opts.quiet,
+                    output: opts.output,
+                    refinable_lowered: false,
+                },
+            )?,
+        };
     Ok(Some(coupling_meta))
 }
 

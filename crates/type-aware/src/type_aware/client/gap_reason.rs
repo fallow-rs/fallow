@@ -9,7 +9,7 @@ use fallow_types::semantic::{
 
 use super::contract_decision::contract_relation_phrase;
 
-pub(super) const fn gap_reason_phrase(reason: Option<SemanticGapReason>) -> &'static str {
+const fn gap_reason_phrase(reason: Option<SemanticGapReason>) -> &'static str {
     match reason {
         Some(SemanticGapReason::NoProject) => "no owning TypeScript project",
         Some(SemanticGapReason::AmbiguousProject) => "ambiguous owning projects",
@@ -40,7 +40,7 @@ pub(super) const fn gap_reason_phrase(reason: Option<SemanticGapReason>) -> &'st
     }
 }
 
-pub(super) const fn edit_blocker_phrase(blocker: SemanticEditBlocker) -> &'static str {
+const fn edit_blocker_phrase(blocker: SemanticEditBlocker) -> &'static str {
     match blocker {
         SemanticEditBlocker::AttachedComment => "the attached source comment",
         SemanticEditBlocker::OutOfScopeDynamicBehavior => {

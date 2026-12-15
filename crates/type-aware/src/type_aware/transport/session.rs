@@ -49,11 +49,6 @@ pub(super) struct TypeAwareSessionProcess {
 
 impl TypeAwareSessionProcess {
     pub(super) fn spawn(sidecar: &Path, root: &Path) -> Result<Self, TypeAwareError> {
-        if SIDECAR_SHUTDOWN.load(Ordering::SeqCst) {
-            return Err(TypeAwareError::from(
-                "type-aware sidecar spawning is closed during shutdown".to_string(),
-            ));
-        }
         let termination_epoch = SIDECAR_TERMINATION_EPOCH.load(Ordering::SeqCst);
         let mut command = sidecar_command(sidecar, root).map_err(TypeAwareError::from)?;
         command.arg("--session");
@@ -70,9 +65,7 @@ impl TypeAwareSessionProcess {
             )
         })?;
         let active = ActiveSidecarGuard::register(terminator.clone());
-        if SIDECAR_SHUTDOWN.load(Ordering::SeqCst)
-            || SIDECAR_TERMINATION_EPOCH.load(Ordering::SeqCst) != termination_epoch
-        {
+        if SIDECAR_TERMINATION_EPOCH.load(Ordering::SeqCst) != termination_epoch {
             let _ = terminator.terminate();
             return Err(TypeAwareError::from(
                 "persistent type-aware sidecar start was cancelled".to_string(),

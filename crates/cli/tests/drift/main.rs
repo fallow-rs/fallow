@@ -7,7 +7,7 @@
 //! Differential drift harness.
 //!
 //! Generates small projects, runs them through the CLI, the MCP server and
-//! `fallow_api` in-process, and checks the invariants that
+//! `fallow_engine` in-process, and checks the invariants that
 //! `docs/development/drift-contract.md` marks as checked by the harness.
 //!
 //! - `FALLOW_DRIFT_CASES`: cases per invariant (default [`DEFAULT_CASES`]).
@@ -338,7 +338,7 @@ fn surface_envelopes(analysis: Analysis, project: &Project, scope: &Scope) -> Ve
             cli_analysis_envelope(analysis, root, scope, None),
         ),
         (
-            "fallow_api".to_string(),
+            "fallow_engine".to_string(),
             api_envelope(analysis, root, scope),
         ),
     ];
@@ -626,7 +626,7 @@ fn i11_finding_id_queries_agree_across_surfaces() {
         let mut runs = vec![
             ("CLI".to_string(), cli_finding_id_query(root, &requested)),
             (
-                "fallow_api".to_string(),
+                "fallow_engine".to_string(),
                 api_finding_id_query(root, &requested),
             ),
         ];
@@ -756,7 +756,7 @@ fn i10_control_sees_an_id_on_every_finding() {
             )),
         ),
         (
-            "fallow_api".to_string(),
+            "fallow_engine".to_string(),
             dead_code_finding_ids(&api_envelope(Analysis::DeadCode, &project.root, &scope)),
         ),
     ];
@@ -813,7 +813,7 @@ fn security_ids_agree(project: &Project, with_mcp: bool) {
     let mut results = vec![
         ("CLI".to_string(), security_finding_ids(&cli_security(root))),
         (
-            "fallow_api".to_string(),
+            "fallow_engine".to_string(),
             security_finding_ids(&api_security(root)),
         ),
     ];
@@ -837,14 +837,14 @@ fn security_ids_agree(project: &Project, with_mcp: bool) {
         .unwrap_or_else(|err| panic!("{err}"));
 }
 
-/// I12 on the CLI and `fallow_api`, without the MCP binary.
+/// I12 on the CLI and `fallow_engine`, without the MCP binary.
 #[test]
 fn i12_control_security_ids_agree_on_cli_and_api() {
     security_ids_agree(&Project::from_head_files(security_files()), false);
 }
 
 /// I12: every security finding has the same `finding_id` on the CLI, MCP and
-/// `fallow_api`.
+/// `fallow_engine`.
 #[test]
 #[ignore = "needs the fallow-mcp binary; run with: cargo build -p fallow-mcp && cargo test -p fallow-cli --test drift -- --include-ignored"]
 fn i12_security_ids_agree_across_surfaces() {
@@ -879,7 +879,7 @@ fn i5_audit_agrees_across_surfaces() {
                 })),
             ),
             (
-                "fallow_api".to_string(),
+                "fallow_engine".to_string(),
                 audit_keys(&api_audit(&project.root)),
             ),
         ];
@@ -893,7 +893,7 @@ fn i5_audit_agrees_across_surfaces() {
 ///
 /// The harness has no type-aware companion, so the CLI degrades: it records
 /// `_meta.type_aware` with `executed: false` and keeps the syntactic findings.
-/// `fallow_api` refuses the config with a stable code, and each MCP tool falls
+/// `fallow_engine` refuses the config with a stable code, and each MCP tool falls
 /// back to the CLI. The MCP envelope then carries the `_meta.type_aware` of
 /// the CLI. A typed run would carry none.
 #[test]
@@ -1224,7 +1224,7 @@ fn api_analysis(root: &std::path::Path) -> fallow_engine::programmatic::Analysis
 
 #[track_caller]
 fn assert_api_refuses(config: &str, result: Result<(), fallow_output::ProgrammaticError>) {
-    let err = result.expect_err("fallow_api must refuse config type-aware analysis");
+    let err = result.expect_err("fallow_engine must refuse config type-aware analysis");
     assert_eq!(
         err.code.as_deref(),
         Some(fallow_engine::programmatic::run::TYPE_AWARE_CONFIG_UNSUPPORTED),
@@ -1555,7 +1555,7 @@ fn audit_controls_see_renames_and_manifests() {
             })),
         ),
         (
-            "fallow_api".to_string(),
+            "fallow_engine".to_string(),
             audit_keys(&api_audit(&project.root)),
         ),
     ];
@@ -1580,7 +1580,7 @@ fn audit_controls_see_renames_and_manifests() {
             })),
         ),
         (
-            "fallow_api".to_string(),
+            "fallow_engine".to_string(),
             audit_keys(&api_audit(&unchanged.root)),
         ),
     ];
@@ -1603,7 +1603,7 @@ fn audit_controls_see_renames_and_manifests() {
 }
 
 /// I5 for the audit sub-analysis keys: under each config, the CLI, the MCP
-/// typed route and `fallow_api` skip the same sub-analyses, mark them in the
+/// typed route and `fallow_engine` skip the same sub-analyses, mark them in the
 /// summary, and report the same keys. With `duplicates.enabled` false, a
 /// `skip` of health also agrees, and on MCP that call takes the CLI route.
 #[test]
@@ -1635,7 +1635,7 @@ fn i5_audit_sub_analysis_keys_agree_across_surfaces() {
             ("CLI".to_string(), cli_audit_skipping(root, skip)),
             (mcp_route.to_string(), mcp),
             (
-                "fallow_api".to_string(),
+                "fallow_engine".to_string(),
                 api_audit_with_health(root, health),
             ),
         ];
@@ -1658,7 +1658,7 @@ fn i5_audit_sub_analysis_keys_agree_across_surfaces() {
 ///
 /// - Gate and styling keys: every surface takes its typed or CLI path and
 ///   reports the gate of the config.
-/// - Baseline key: the CLI, MCP (both paths) and `fallow_api` all apply the
+/// - Baseline key: the CLI, MCP (both paths) and `fallow_engine` all apply the
 ///   configured `baselines.dead_code` and report the same split.
 #[test]
 #[ignore = "needs the fallow-mcp binary; run with: cargo build -p fallow-mcp && cargo test -p fallow-cli --test drift -- --include-ignored"]
@@ -1671,7 +1671,7 @@ fn i5_audit_config_section_agrees_across_surfaces() {
             "MCP Typed".to_string(),
             with_typed_server(|server| mcp_audit(server, &project.root)),
         ),
-        ("fallow_api".to_string(), api_audit(&project.root)),
+        ("fallow_engine".to_string(), api_audit(&project.root)),
     ];
     for (surface, envelope) in &envelopes {
         assert_eq!(
@@ -1722,7 +1722,7 @@ fn i5_audit_config_section_agrees_across_surfaces() {
             })),
         ),
         (
-            "fallow_api".to_string(),
+            "fallow_engine".to_string(),
             audit_keys(&api_audit(&project.root)),
         ),
     ];
@@ -2130,15 +2130,15 @@ fn check_baseline_monotonic(
             "partial baseline",
             &partial_ids,
         ))?;
-        // `fallow_api` reads a dead-code baseline with the same engine
+        // `fallow_engine` reads a dead-code baseline with the same engine
         // function, so the partial baseline hides the same findings there,
         // and the findings that stay keep the same ids.
         project.explain(ids_sound_and_equal(
-            &format!("{context}: CLI and fallow_api"),
+            &format!("{context}: CLI and fallow_engine"),
             &[
                 ("CLI with the partial baseline".to_string(), partial_ids),
                 (
-                    "fallow_api with the partial baseline".to_string(),
+                    "fallow_engine with the partial baseline".to_string(),
                     dead_code_finding_ids(&api_dead_code_envelope_with_baseline(
                         &project.root,
                         &partial,
@@ -2227,7 +2227,7 @@ fn combined_sections_agree(project: &Project, baselines: Option<&[PathBuf; 3]>) 
             invariants::keys_equal(
                 &format!("CLI {label}"),
                 cli_keys,
-                &format!("fallow_api {label}"),
+                &format!("fallow_engine {label}"),
                 api_keys,
             )?;
         }
@@ -2566,7 +2566,7 @@ fn verdict_runs(
 }
 
 /// The MCP tools that wrap the CLI envelope state the verdict of the CLI run.
-/// The typed path runs `fallow_api`, which runs no CLI gate and publishes no
+/// The typed path runs `fallow_engine`, which runs no CLI gate and publishes no
 /// `gate_outcomes`, so only the CLI-fallback path is compared.
 fn mcp_verdicts_agree(project: &Project, cli_envelopes: &BTreeMap<&str, Value>) -> Verdict {
     let unscoped = Scope::default();

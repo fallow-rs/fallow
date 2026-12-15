@@ -43,10 +43,11 @@ fn public_run_fns(source: &str) -> BTreeSet<String> {
 
 #[test]
 fn api_run_fns_match_capability_parity_table() {
-    let mut scanned = public_run_fns(include_str!("../../src/lib.rs"));
+    let mut scanned = public_run_fns(include_str!("../../src/programmatic/mod.rs"));
     scanned.extend(public_run_fns(include_str!(
-        "../../../engine/src/programmatic/mod.rs"
+        "../../../type-aware/src/lib.rs"
     )));
+    scanned.extend(public_run_fns(include_str!("../../../similar/src/lib.rs")));
     assert!(
         scanned.len() >= 7,
         "source scan found too few run_* re-exports ({}); the scan pattern likely broke",

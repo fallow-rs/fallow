@@ -27,7 +27,7 @@ impl PublicApiSignatures {
     /// `query_paths`. A run without an outcome has no signature data for any
     /// entry point.
     pub(super) fn from_outcome(
-        outcome: Option<&mut fallow_api::SemanticDeadCodeOutcome>,
+        outcome: Option<&mut fallow_type_aware::SemanticDeadCodeOutcome>,
         query_paths: Option<&[PathBuf]>,
         entry_points: &PublicApiEntryPoints,
         root: &Path,

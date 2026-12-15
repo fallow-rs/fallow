@@ -51,7 +51,8 @@ export const FAST_BENCHMARKS = [
     package: "fallow-benchmarks",
     bench: "programmatic_stable",
     paths: [
-      "crates/api/",
+      "crates/type-aware/",
+      "crates/similar/",
       "crates/benchmarks/benches/programmatic_stable.rs",
       "crates/lsp/src/editor/",
       "crates/cli/src/audit.rs",

@@ -2,9 +2,9 @@
 //!
 //! - the `fallow` CLI binary;
 //! - the `fallow-mcp` binary over the stdio transport, which calls
-//!   `fallow_api` on the typed route and the CLI on the subprocess route;
+//!   `fallow_engine` on the typed route and the CLI on the subprocess route;
 //! - the `fallow-lsp` binary over the Language Server Protocol on stdio;
-//! - `fallow_api`, the runners and serializers that the Node bindings call;
+//! - `fallow_engine`, the runners and serializers that the Node bindings call;
 //! - the built Node bindings, when `FALLOW_SURFACE_NODE_ADDON` names the
 //!   `crates/napi` directory of a build.
 
@@ -26,7 +26,7 @@ const LSP_SETTLE: Duration = Duration::from_millis(500);
 const EXIT_WAIT: Duration = Duration::from_secs(5);
 
 /// Environment controls that change the result of an in-process
-/// `fallow_api` call. The test process must not set them, because only a
+/// `fallow_engine` call. The test process must not set them, because only a
 /// child process can start without them.
 const RESULT_ENV: [&str; 16] = [
     "FALLOW_CACHE_DIR",
@@ -67,7 +67,7 @@ pub fn command(program: &Path, env: Env<'_>) -> Command {
 }
 
 /// Fail when the test process sets a control that changes an in-process
-/// `fallow_api` result, so a difference cannot come from the environment.
+/// `fallow_engine` result, so a difference cannot come from the environment.
 fn assert_clean_test_env() {
     let set: Vec<&str> = RESULT_ENV
         .into_iter()
@@ -75,7 +75,7 @@ fn assert_clean_test_env() {
         .collect();
     assert!(
         set.is_empty(),
-        "unset {set:?} before you run the surface differential: they change the in-process fallow_api results"
+        "unset {set:?} before you run the surface differential: they change the in-process fallow_engine results"
     );
 }
 
@@ -429,7 +429,7 @@ pub fn lsp(root: &Path, opened: &str, cwd: &Path, env: Env<'_>) -> BTreeSet<Diag
     finding_diagnostics(root, published)
 }
 
-/// The `fallow_api` calls of the Node bindings, in this process.
+/// The `fallow_engine` calls of the Node bindings, in this process.
 pub mod api {
     use std::path::Path;
 

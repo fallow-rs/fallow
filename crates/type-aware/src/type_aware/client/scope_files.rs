@@ -11,7 +11,7 @@ use super::{SemanticQuery, SemanticRequest, SemanticRequestTransport};
 
 /// Maximum number of scope files accepted in one semantic request.
 /// Matches `MAX_PROJECT_FILES` in `tools/type-aware-sidecar/src/protocol.mjs`.
-pub(super) const MAX_SCOPE_FILES: usize = 100_000;
+const MAX_SCOPE_FILES: usize = 100_000;
 
 /// Normalize a path to a project-root-relative path for the wire protocol.
 pub(super) fn protocol_path(root: &Path, path: &Path) -> Result<PathBuf, TypeAwareError> {

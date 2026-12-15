@@ -174,7 +174,7 @@ fn dead_code_reports_the_loader_text_when_the_analysis_loads_first() {
         let expected = format!("failed to load config: {}", detail(&root, explicit));
         let err = run_dead_code(&DeadCodeOptions {
             analysis: AnalysisOptions {
-                semantic_refinement: Some(fallow_api::refine_programmatic_dead_code),
+                semantic_refinement: Some(fallow_type_aware::refine_programmatic_dead_code),
                 type_aware: TypeAwareOptions {
                     enabled: Some(false),
                     ..TypeAwareOptions::default()

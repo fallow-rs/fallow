@@ -274,7 +274,7 @@ fn security_categories_schema() -> serde_json::Value {
 
 fn issue_types_schema() -> serde_json::Value {
     // A flat map of config_key -> default severity string, serialized ONCE from
-    // RulesConfig::default() through the shared fallow-api accessor. It covers
+    // RulesConfig::default() through the shared fallow-output accessor. It covers
     // every rule with a config key, including rules that share a suppression.
     let default_severities = fallow_output::explain::default_rule_severities();
     let mut rows = Vec::new();

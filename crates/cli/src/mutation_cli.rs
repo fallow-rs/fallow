@@ -13,7 +13,6 @@ use std::process::ExitCode;
 mod options;
 pub use options::*;
 
-use fallow_api::{run_mutation, run_mutation_with_progress};
 use fallow_config::OutputFormat;
 use fallow_engine::programmatic::AnalysisOptions;
 use fallow_engine::programmatic::mutation::run_exit_code;
@@ -31,6 +30,7 @@ use fallow_output::{
     serialize_mutation_json_output, serialize_mutation_plan_json_output,
     serialize_mutation_tasks_json_output,
 };
+use fallow_type_aware::{run_mutation, run_mutation_with_progress};
 
 use crate::json_style::JsonStyle;
 use crate::mutation_human::{

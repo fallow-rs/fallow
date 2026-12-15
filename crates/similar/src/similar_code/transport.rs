@@ -101,7 +101,7 @@ fn discover_provider_from(
             return Ok(canonical);
         }
     }
-    if crate::companion_install::is_standalone_fallow_binary(Some(&current_exe)) {
+    if fallow_engine::companion_install::is_standalone_fallow_binary(Some(&current_exe)) {
         return Err(standalone_missing_provider(install_dir));
     }
     Err(format!(
@@ -327,10 +327,6 @@ impl Drop for ProviderSession {
     }
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "the protocol validator keeps all envelope invariants in one fail-closed boundary"
-)]
 fn validate_embed_response(
     response: &EmbedBatchResponse,
     request: &[EmbedFunctionRequest<'_>],
@@ -369,8 +365,42 @@ fn validate_embed_response(
     }) {
         return Err("similar-code provider returned an invalid vector".to_owned());
     }
+    validate_completion_counts(response, request.len())?;
+    validate_embedding_errors(response, &expected, &actual)?;
+    validate_completion_status(response, request.len())
+}
+
+fn validate_completion_status(
+    response: &EmbedBatchResponse,
+    requested: usize,
+) -> Result<(), String> {
     let completion = &response.completion;
-    if completion.requested_functions != request.len()
+    match response.status {
+        EmbedCompletionStatus::Complete
+            if response.vectors.len() == requested
+                && response.errors.is_empty()
+                && completion.skipped_functions == 0 => {}
+        EmbedCompletionStatus::Partial
+            if !response.vectors.is_empty()
+                && response.vectors.len() < requested
+                && !response.errors.is_empty() => {}
+        EmbedCompletionStatus::Error
+            if response.vectors.is_empty()
+                && completion.skipped_functions == requested
+                && !response.errors.is_empty() => {}
+        _ => {
+            return Err("similar-code provider returned an invalid completion state".to_owned());
+        }
+    }
+    Ok(())
+}
+
+fn validate_completion_counts(
+    response: &EmbedBatchResponse,
+    requested: usize,
+) -> Result<(), String> {
+    let completion = &response.completion;
+    if completion.requested_functions != requested
         || completion.embedded_functions != response.vectors.len()
         || completion.skipped_functions
             != completion
@@ -391,6 +421,14 @@ fn validate_embed_response(
     {
         return Err("similar-code provider returned inconsistent completion accounting".to_owned());
     }
+    Ok(())
+}
+
+fn validate_embedding_errors(
+    response: &EmbedBatchResponse,
+    expected: &[u32],
+    actual: &[u32],
+) -> Result<(), String> {
     let mut error_keys = response
         .errors
         .iter()
@@ -422,23 +460,6 @@ fn validate_embed_response(
         })
     {
         return Err("similar-code provider returned invalid error accounting".to_owned());
-    }
-    match response.status {
-        EmbedCompletionStatus::Complete
-            if response.vectors.len() == request.len()
-                && response.errors.is_empty()
-                && completion.skipped_functions == 0 => {}
-        EmbedCompletionStatus::Partial
-            if !response.vectors.is_empty()
-                && response.vectors.len() < request.len()
-                && !response.errors.is_empty() => {}
-        EmbedCompletionStatus::Error
-            if response.vectors.is_empty()
-                && completion.skipped_functions == request.len()
-                && !response.errors.is_empty() => {}
-        _ => {
-            return Err("similar-code provider returned an invalid completion state".to_owned());
-        }
     }
     Ok(())
 }

@@ -1120,30 +1120,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f0440157235aa4badd45ea073af8de2ba44ffead74bf8a7833b215533c36f08e"
 
 [[package]]
-name = "fallow-api"
-version = "3.58.0"
-dependencies = [
- "dunce",
- "ed25519-dalek",
- "fallow-config",
- "fallow-engine",
- "fallow-io",
- "fallow-mutation-runner",
- "fallow-output",
- "fallow-process",
- "fallow-types",
- "globset",
- "jsonschema",
- "ml-dsa",
- "rustc-hash",
- "schemars",
- "serde",
- "serde_json",
- "sha2",
- "tempfile",
-]
-
-[[package]]
 name = "fallow-benchmarks"
 version = "3.58.0"
 dependencies = [
@@ -1172,7 +1148,6 @@ dependencies = [
  "clap_lex",
  "colored 3.1.1",
  "dunce",
- "fallow-api",
  "fallow-config",
  "fallow-connect",
  "fallow-coverage-runner",
@@ -1183,6 +1158,8 @@ dependencies = [
  "fallow-output",
  "fallow-process",
  "fallow-security",
+ "fallow-similar",
+ "fallow-type-aware",
  "fallow-types",
  "fallow-viz",
  "flate2",
@@ -1388,6 +1365,7 @@ dependencies = [
  "globset",
  "ignore",
  "insta",
+ "jsonschema",
  "libc",
  "memchr",
  "ml-dsa",
@@ -1406,6 +1384,7 @@ dependencies = [
  "rustc-hash",
  "rustix",
  "rustls",
+ "schemars",
  "serde",
  "serde_json",
  "sha2",
@@ -1502,10 +1481,10 @@ name = "fallow-lsp"
 version = "3.58.0"
 dependencies = [
  "dunce",
- "fallow-api",
  "fallow-config",
  "fallow-engine",
  "fallow-output",
+ "fallow-type-aware",
  "fallow-types",
  "futures",
  "ls-types",
@@ -1529,12 +1508,12 @@ dependencies = [
 name = "fallow-mcp"
 version = "3.58.0"
 dependencies = [
- "fallow-api",
  "fallow-config",
  "fallow-engine",
  "fallow-mutation-runner",
  "fallow-output",
  "fallow-process",
+ "fallow-type-aware",
  "fallow-types",
  "libc",
  "mimalloc",
@@ -1610,10 +1589,11 @@ dependencies = [
 name = "fallow-node"
 version = "3.58.0"
 dependencies = [
- "fallow-api",
  "fallow-config",
  "fallow-engine",
  "fallow-output",
+ "fallow-similar",
+ "fallow-type-aware",
  "fallow-types",
  "napi",
  "napi-build",
@@ -1678,6 +1658,47 @@ dependencies = [
  "serde",
  "tempfile",
  "toml",
+]
+
+[[package]]
+name = "fallow-similar"
+version = "3.58.0"
+dependencies = [
+ "dunce",
+ "ed25519-dalek",
+ "fallow-config",
+ "fallow-engine",
+ "fallow-io",
+ "fallow-output",
+ "fallow-process",
+ "fallow-types",
+ "globset",
+ "ml-dsa",
+ "rustc-hash",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+]
+
+[[package]]
+name = "fallow-type-aware"
+version = "3.58.0"
+dependencies = [
+ "dunce",
+ "ed25519-dalek",
+ "fallow-config",
+ "fallow-engine",
+ "fallow-mutation-runner",
+ "fallow-output",
+ "fallow-process",
+ "fallow-types",
+ "ml-dsa",
+ "rustc-hash",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
 ]
 
 [[package]]

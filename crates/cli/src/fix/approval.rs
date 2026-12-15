@@ -345,7 +345,7 @@ pub(super) fn checked_results(
             .iter()
             .map(PathBuf::from)
             .collect::<Vec<_>>();
-        let outcome = match fallow_api::refine_type_aware_results_with_config(
+        let outcome = match fallow_type_aware::refine_type_aware_results_with_config(
             config,
             &mut results,
             &projects,

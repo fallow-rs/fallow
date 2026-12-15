@@ -76,7 +76,7 @@ impl SavePublishLab {
             duplication_options: None,
             inline_complexity_enabled: false,
             type_aware_sessions: Arc::default(),
-            type_aware_changes: fallow_api::TypeAwareFileChanges::default(),
+            type_aware_changes: fallow_type_aware::TypeAwareFileChanges::default(),
             root: self.root.clone(),
             toplevel: None,
             changed_since: None,

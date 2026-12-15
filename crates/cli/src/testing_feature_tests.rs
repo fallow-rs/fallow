@@ -1,4 +1,4 @@
-//! The `testing` feature of `fallow-config`, `fallow-engine` and `fallow-api`
+//! The `testing` feature of `fallow-config` and `fallow-engine`
 //! makes the session constructors that take a config without a resolved run
 //! public. The `testing` feature of `fallow-graph` gives mutable access to a
 //! built graph. A release build must not have them, so only a dev-dependency may
@@ -126,15 +126,15 @@ fn the_check_finds_each_release_entry() {
         fallow-engine = { workspace = true, features = ["testing"] }
         fallow-config = { workspace = true }
         [target.'cfg(unix)'.dependencies]
-        fallow-api = { workspace = true, features = ["schema", "testing"] }
+        fallow-config = { workspace = true, features = ["schema", "testing"] }
         [workspace.dependencies]
         fallow-config = { path = "crates/config", features = ["testing"] }
         [features]
         default = ["testing"]
-        schema = ["fallow-api?/testing"]
+        schema = ["fallow-config?/testing"]
         testing = ["fallow-engine/testing"]
         [dev-dependencies]
-        fallow-api = { workspace = true, features = ["testing"] }
+        fallow-config = { workspace = true, features = ["testing"] }
         "#,
     )
     .expect("parse");
@@ -146,7 +146,7 @@ fn the_check_finds_each_release_entry() {
             "dependencies.fallow-engine",
             "features.default",
             "features.schema",
-            "target.cfg(unix).dependencies.fallow-api",
+            "target.cfg(unix).dependencies.fallow-config",
             "workspace.dependencies.fallow-config",
         ]
     );

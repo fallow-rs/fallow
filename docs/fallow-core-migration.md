@@ -52,7 +52,7 @@ Use these boundaries when adding new product flows:
   extension path before a general arbitrary-code plugin runtime.
 - **Core stays backend-only**: `fallow-core` may keep private detector
   implementation details and compatibility shims, but product surfaces should
-  depend on `fallow-engine` or `fallow-api`, not `fallow-core`.
+  depend on `fallow-engine`. Only the engine can depend on `fallow-core`.
 
 ## Function mapping
 
@@ -78,8 +78,12 @@ JSON, call the matching `serialize_*_programmatic_json` function at its
 protocol boundary.
 
 For type-aware dead-code analysis, set `AnalysisOptions::semantic_refinement`
-to `Some(fallow_api::refine_programmatic_dead_code)` and select type-aware
-analysis in the request. The companion client stays in `fallow-api`.
+to `Some(fallow_type_aware::refine_programmatic_dead_code)` and select type-aware
+analysis in the request. Use `fallow-type-aware` for the TypeScript client and
+`fallow-similar` for the similar-code client. Enable the `release-signatures`
+feature of `fallow-engine` to verify the provider that the npm launcher
+specifies in `FALLOW_SIMILAR_CODE_PROVIDER`. Without this feature, the
+client rejects that provider.
 
 ## Minimal example
 

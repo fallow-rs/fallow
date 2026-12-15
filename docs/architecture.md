@@ -27,7 +27,7 @@ config -> discovery -> extract -> resolve -> graph -> analyze -> output
 | JSON, SARIF, CodeClimate, compact, markdown and badge output | Fallow to CI and tools | Typed output contract. See [output schema](output-schema.json). |
 | LSP server (`fallow-lsp`) | Editor to Fallow | Diagnostics, code actions, code lens and hover. See [LSP internals](reference/lsp-internals.md). |
 | MCP server (`fallow-mcp`) | Agent to Fallow | Tools over the shared analysis. See [MCP internals](reference/mcp-internals.md). |
-| Node.js bindings | Node.js to Fallow | `crates/napi` calls typed runs in `crates/api` and `crates/engine`. |
+| Node.js bindings | Node.js to Fallow | `crates/napi` calls `fallow_engine::programmatic` and the companion clients. |
 | `fallow` npm package | Registry to user | Wrapper package with per-platform binary packages. |
 | GitHub Action and GitLab CI template | CI to Fallow | `action.yml`, `action/` and `ci/`. |
 | VS Code extension | Editor to Fallow | `editors/vscode`, a client of the LSP server. |

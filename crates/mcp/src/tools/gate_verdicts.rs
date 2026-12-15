@@ -25,7 +25,7 @@
 //! # Every route, not only the subprocess
 //!
 //! The three sources are envelope members, not process state, so the typed
-//! `fallow-api` route reads them too and is annotated at its one exit point.
+//! `fallow-engine` route reads them too and is annotated at its one exit point.
 //! Without that a tool would answer differently depending on whether a
 //! parameter happened to force the CLI fallback, and an agent reading an empty
 //! `warnings` array on the typed route would conclude the run was clean.

@@ -7,7 +7,7 @@
 //! FALLOW_MUTATION_CORPUS_ROOT=/abs/project \
 //! FALLOW_MUTATION_CORPUS_REPORT=/abs/report.json \
 //! FALLOW_MUTATION_CORPUS_MAX=150 \
-//! cargo test -p fallow-api --test mutation_corpus -- --ignored --nocapture
+//! cargo test -p fallow-type-aware --features mutation --test mutation_corpus -- --ignored --nocapture
 //! ```
 #![expect(
     clippy::expect_used,
@@ -17,9 +17,9 @@
 
 use std::path::PathBuf;
 
-use fallow_api::run_mutation;
 use fallow_engine::programmatic::AnalysisOptions;
 use fallow_mutation_runner::{MutationRunOptions, MutationRunScope};
+use fallow_type_aware::run_mutation;
 
 #[test]
 #[ignore = "runs the tests of an external project; set FALLOW_MUTATION_CORPUS_ROOT"]

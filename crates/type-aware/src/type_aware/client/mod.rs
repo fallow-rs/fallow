@@ -1580,6 +1580,57 @@ fn validate_symbol_use_data(
             result.query_id
         )));
     }
+    validate_symbol_identity(requested, result, data, fix_supported)?;
+    if !data
+        .edit_blockers
+        .windows(2)
+        .all(|items| items[0].as_str() < items[1].as_str())
+    {
+        return Err(TypeAwareError::from(format!(
+            "type-aware query {} returned unsorted or duplicate edit blockers",
+            result.query_id
+        )));
+    }
+    if data.closed_world_eligible
+        && (result.status != SemanticCompleteness::Complete
+            || result.truncated
+            || !result.omissions.is_empty()
+            || data.total_reference_count != 0
+            || !data.contract_relations.is_empty()
+            || !data.framework_contract_relations.is_empty())
+    {
+        return Err(TypeAwareError::from(format!(
+            "type-aware query {} claimed unsafe closed-world eligibility",
+            result.query_id
+        )));
+    }
+    if contract_decision::has_unrequested_evidence(
+        &data.framework_contract_relations,
+        requested_framework_contracts,
+    ) {
+        return Err(TypeAwareError::from(format!(
+            "type-aware query {} returned unrequested framework contract evidence",
+            result.query_id
+        )));
+    }
+    if fix_supported {
+        validate_edit_guard(
+            root,
+            &data.symbol,
+            &data.edit_guard,
+            result.query_id,
+            source_cache,
+        )?;
+    }
+    Ok(())
+}
+
+fn validate_symbol_identity(
+    requested: &SemanticSymbol,
+    result: &SemanticQueryResponse,
+    data: &SymbolUseData,
+    fix_supported: bool,
+) -> Result<(), TypeAwareError> {
     if data.symbol.namespace != requested.namespace
         || data.symbol.exported_name != requested.exported_name
         || data.owning_projects.is_empty()
@@ -1608,64 +1659,7 @@ fn validate_symbol_use_data(
             result.query_id
         )));
     }
-    if !data
-        .edit_blockers
-        .windows(2)
-        .all(|items| items[0].as_str() < items[1].as_str())
-    {
-        return Err(TypeAwareError::from(format!(
-            "type-aware query {} returned unsorted or duplicate edit blockers",
-            result.query_id
-        )));
-    }
-    if data.closed_world_eligible
-        && (result.status != SemanticCompleteness::Complete
-            || result.truncated
-            || !result.omissions.is_empty()
-            || data.total_reference_count != 0
-            || !data.contract_relations.is_empty()
-            || !data.framework_contract_relations.is_empty())
-    {
-        return Err(TypeAwareError::from(format!(
-            "type-aware query {} claimed unsafe closed-world eligibility",
-            result.query_id
-        )));
-    }
-    if data.framework_contract_relations.len() > 1
-        || data.framework_contract_relations.iter().any(|evidence| {
-            !requested_framework_contracts.iter().any(|contract| {
-                contract.framework == evidence.framework
-                    && contract.package == evidence.package
-                    && contract.relation == evidence.relation
-                    && contract.heritage_symbol == evidence.declaration.exported_name
-                    && declaration_path_matches_package(
-                        &evidence.declaration.path,
-                        &contract.package,
-                    )
-            })
-        })
-    {
-        return Err(TypeAwareError::from(format!(
-            "type-aware query {} returned unrequested framework contract evidence",
-            result.query_id
-        )));
-    }
-    if fix_supported {
-        validate_edit_guard(
-            root,
-            &data.symbol,
-            &data.edit_guard,
-            result.query_id,
-            source_cache,
-        )?;
-    }
     Ok(())
-}
-
-fn declaration_path_matches_package(path: &Path, package: &str) -> bool {
-    let normalized = path.to_string_lossy().replace('\\', "/");
-    let marker = format!("/node_modules/{package}/");
-    format!("/{normalized}").contains(&marker)
 }
 
 fn validate_reference_provenance(

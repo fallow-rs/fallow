@@ -1,6 +1,11 @@
 //! The contract relation that decides a class-member result, and its text.
 
-use fallow_types::semantic::{SemanticContractEvidence, SemanticContractRelation};
+use std::path::Path;
+
+use fallow_types::semantic::{
+    SemanticContractEvidence, SemanticContractRelation, SemanticFrameworkContract,
+    SemanticFrameworkContractEvidence,
+};
 
 /// The first contract that keeps the declaration: a required member, or an
 /// optional hook that a dependency declares. An optional member of a project
@@ -27,6 +32,31 @@ pub(super) const fn contract_relation_phrase(relation: SemanticContractRelation)
         SemanticContractRelation::OptionalContract => "matches the optional contract",
         SemanticContractRelation::DependencyHook => "implements the optional hook",
     }
+}
+
+pub(super) fn has_unrequested_evidence(
+    relations: &[SemanticFrameworkContractEvidence],
+    requested: &[SemanticFrameworkContract],
+) -> bool {
+    relations.len() > 1
+        || relations.iter().any(|evidence| {
+            !requested.iter().any(|contract| {
+                contract.framework == evidence.framework
+                    && contract.package == evidence.package
+                    && contract.relation == evidence.relation
+                    && contract.heritage_symbol == evidence.declaration.exported_name
+                    && declaration_path_matches_package(
+                        &evidence.declaration.path,
+                        &contract.package,
+                    )
+            })
+        })
+}
+
+fn declaration_path_matches_package(path: &Path, package: &str) -> bool {
+    let normalized = path.to_string_lossy().replace('\\', "/");
+    let marker = format!("/node_modules/{package}/");
+    format!("/{normalized}").contains(&marker)
 }
 
 #[cfg(test)]

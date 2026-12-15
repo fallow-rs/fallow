@@ -28,7 +28,7 @@ impl ResponseScope {
     }
 
     /// The scope of `root` with the given compiler package directories.
-    pub(super) fn with_compiler_dirs(root: &Path, compiler_dirs: Vec<PathBuf>) -> Self {
+    fn with_compiler_dirs(root: &Path, compiler_dirs: Vec<PathBuf>) -> Self {
         let root = dunce::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
         let mut allowed = vec![fallow_config::project_scope_base(&root)];
         allowed.extend(compiler_dirs);

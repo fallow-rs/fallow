@@ -1045,10 +1045,10 @@ fn combined_check_type_aware_meta(
     if let Some(health_meta) = health_result.and_then(|result| result.type_aware_meta.as_ref()) {
         match meta.as_mut() {
             Some(base) if base.type_coupling.is_none() => {
-                fallow_api::merge_type_aware_meta(base, health_meta.clone());
+                fallow_type_aware::merge_type_aware_meta(base, health_meta.clone());
             }
             Some(base) => {
-                fallow_api::merge_semantic_identity(
+                fallow_type_aware::merge_semantic_identity(
                     &mut base.identity,
                     health_meta.identity.clone(),
                 );

@@ -11,9 +11,6 @@
 //! When a new publishable crate joins the workspace (or one is retired / marked
 //! `publish = false`) without updating that list, a release silently stops
 //! publishing at the first crate whose dependency is missing from the index.
-//! v2.103.0 hit exactly this: the new `fallow-output` / `fallow-engine` /
-//! `fallow-api` crates were absent from the list, so the chain broke right
-//! after `fallow-types` and the rest of the workspace never reached crates.io.
 //!
 //! This test fails loudly the moment the list and the publishable set diverge.
 
@@ -121,6 +118,10 @@ fn release_publish_list_matches_publishable_workspace_crates() {
         listed.contains("fallow-connect"),
         "publish the interactive Connect extension"
     );
+
+    for client in ["fallow-similar", "fallow-type-aware"] {
+        assert!(listed.contains(client), "publish {client}");
+    }
 
     assert!(
         !listed.is_empty(),

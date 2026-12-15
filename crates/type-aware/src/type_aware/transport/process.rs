@@ -13,9 +13,6 @@ where
     Request: Serialize + ?Sized,
     Response: DeserializeOwned,
 {
-    if SIDECAR_SHUTDOWN.load(Ordering::SeqCst) {
-        return Err("type-aware sidecar spawning is closed during shutdown".to_owned());
-    }
     let mut request_bytes = serde_json::to_vec(request)
         .map_err(|err| format!("failed to serialize type-aware request: {err}"))?;
     if request_bytes.len() > MAX_REQUEST_BYTES {
@@ -33,9 +30,7 @@ where
         return Err("type-aware sidecar process tree was not available".to_owned());
     };
     let _active_sidecar = ActiveSidecarGuard::register(terminator.clone());
-    if SIDECAR_SHUTDOWN.load(Ordering::SeqCst)
-        || SIDECAR_TERMINATION_EPOCH.load(Ordering::SeqCst) != termination_epoch
-    {
+    if SIDECAR_TERMINATION_EPOCH.load(Ordering::SeqCst) != termination_epoch {
         let _ = terminator.terminate();
         return Err("type-aware sidecar start was cancelled during shutdown".to_owned());
     }
@@ -137,12 +132,12 @@ pub(super) fn sidecar_command_with_script(
 
 /// The environment variable that names the read scope base of the checker.
 /// The companion accepts it only when it is the root or a directory above it.
-pub(super) const SCOPE_ROOT_ENV: &str = "FALLOW_TYPE_AWARE_SCOPE_ROOT";
+const SCOPE_ROOT_ENV: &str = "FALLOW_TYPE_AWARE_SCOPE_ROOT";
 
 /// The environment variable that gives the checkout relation of an audit
 /// base snapshot (see [`fallow_config::snapshot_checkout`]) as JSON. fallow
 /// sets it only for a root inside a base snapshot.
-pub(super) const BASE_SNAPSHOT_ENV: &str = "FALLOW_TYPE_AWARE_BASE_SNAPSHOT";
+const BASE_SNAPSHOT_ENV: &str = "FALLOW_TYPE_AWARE_BASE_SNAPSHOT";
 
 fn snapshot_pair(link: &fallow_config::SnapshotLink) -> Option<[&str; 2]> {
     Some([link.snapshot.to_str()?, link.checkout.to_str()?])

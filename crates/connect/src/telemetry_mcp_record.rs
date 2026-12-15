@@ -3,7 +3,7 @@
 //!
 //! `record`:
 //! The MCP server runs most analysis tools in its own process through
-//! `fallow-api`, so no CLI run and no CLI telemetry event happens for them.
+//! `fallow-engine`, so no CLI run and no CLI telemetry event happens for them.
 //! After such a call, the server runs this command with the same
 //! `FALLOW_INTEGRATION_SURFACE=mcp` and `FALLOW_MCP_TOOL=<tool>` tags that it
 //! gives a CLI fallback. This command builds the one event for that call.

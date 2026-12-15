@@ -968,7 +968,8 @@ test("regular CI keeps affected checks on Ubuntu", () => {
     "package(fallow-process) & test(windows_job_object_terminates_descendants_without_taskkill_lookup)",
     "(package(fallow-config) | package(fallow-types) | package(fallow-io)) & kind(lib)",
     "package(fallow-graph) & (test(package_source) | test(resolve_honors_) | test(static_dir_relative_path_safety))",
-    "package(fallow-api) & (test(protocol_path_accepts_windows_verbatim_paths_within_root) | test(discovery_only_accepts_a_sibling_file))",
+    "package(fallow-type-aware) & test(protocol_path_accepts_windows_verbatim_paths_within_root)",
+    "package(fallow-similar) & test(discovery_only_accepts_a_sibling_file)",
     "(binary_id(fallow-multicall::integration) & test(/^parity::/))",
   ]) {
     assert.ok(windowsRustJob.includes(group), `Windows nextest filter is missing ${group}`);
@@ -976,7 +977,7 @@ test("regular CI keeps affected checks on Ubuntu", () => {
   assert.match(windowsRustJob, /name: nextest-junit-windows-rust/);
   assert.match(
     windowsRustJob,
-    /^[ \t]+run: cargo clippy -p fallow-cli -p fallow-connect -p fallow-coverage-runner -p fallow-core -p fallow-engine -p fallow-lsp -p fallow-mcp -p fallow-graph -p fallow-api -p fallow-multicall -p fallow-mutation-runner -p fallow-config -p fallow-process -p fallow-output -p fallow-types -p fallow-io --all-targets -- -D warnings$/m,
+    /^[ \t]+run: cargo clippy -p fallow-cli -p fallow-connect -p fallow-coverage-runner -p fallow-core -p fallow-engine -p fallow-lsp -p fallow-mcp -p fallow-graph -p fallow-type-aware -p fallow-similar -p fallow-multicall -p fallow-mutation-runner -p fallow-config -p fallow-process -p fallow-output -p fallow-types -p fallow-io --all-targets -- -D warnings$/m,
   );
   assert.match(windowsTypeAwareJob, /needs: changes/);
   assert.match(windowsTypeAwareJob, /if: "?needs\.changes\.outputs\.windows-type-aware == 'true'/);
@@ -991,8 +992,8 @@ test("regular CI keeps affected checks on Ubuntu", () => {
   assert.ok(
     windowsTypeAwarePaths.includes("editors/vscode/scripts/verify-packaged-type-aware.mjs"),
   );
-  assert.ok(windowsTypeAwarePaths.includes("crates/api/src/type_aware/transport/**"));
-  assert.match(windowsTypeAwareJob, /cargo test -p fallow-api type_aware::transport/);
+  assert.ok(windowsTypeAwarePaths.includes("crates/type-aware/src/type_aware/transport/**"));
+  assert.match(windowsTypeAwareJob, /cargo test -p fallow-type-aware type_aware::transport/);
   assert.match(windowsTypeAwareJob, /type-aware-windows-candidate-smoke\.mjs/);
   assert.doesNotMatch(windowsTypeAwareJob, /pnpm package|verify:vsix|FALLOW_EXTENSION_PATH/);
   assert.match(vscodePackageTargetsJob, /package:variants/);
@@ -2491,7 +2492,7 @@ test("CI runs clippy on the similar-code sidecar workspace", () => {
   // build.rs reads the protocol file, so a change there must lint too.
   for (const path of [
     "tools/similar-code-sidecar/**",
-    "crates/api/similar-code-protocol.json",
+    "crates/similar/similar-code-protocol.json",
     "rust-toolchain.toml",
   ]) {
     assert.ok(paths.includes(path), `the similar-code-sidecar filter must list ${path}`);

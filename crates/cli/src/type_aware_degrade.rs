@@ -86,7 +86,7 @@ pub fn degrade_or_fail(ctx: &DegradeContext<'_>) -> Result<TypeAwareMeta, ExitCo
 /// the base rules and in each override, so these findings do not fail the
 /// gate. A sidecar that started and then failed keeps the configured rules.
 pub fn degrade_dead_code(
-    error: &fallow_api::TypeAwareError,
+    error: &fallow_type_aware::TypeAwareError,
     config: &mut ResolvedConfig,
     quiet: bool,
     output: OutputFormat,

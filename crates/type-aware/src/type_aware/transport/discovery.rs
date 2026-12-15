@@ -147,7 +147,7 @@ pub(super) fn missing_sidecar_install_hint(
     project_root: Option<&Path>,
     current_exe: Option<&Path>,
 ) -> String {
-    if crate::companion_install::is_standalone_fallow_binary(current_exe) {
+    if fallow_engine::companion_install::is_standalone_fallow_binary(current_exe) {
         return standalone_install_hint(cfg!(windows));
     }
     let project_command = fallow_config::PackageManager::suggested_add_dev_command(
@@ -217,7 +217,7 @@ fn find_sidecar_in(dir: &Path) -> Option<PathBuf> {
     })
 }
 
-pub(super) fn binary_names(binary: &str) -> Vec<String> {
+fn binary_names(binary: &str) -> Vec<String> {
     if cfg!(windows) {
         vec![
             binary.to_owned(),

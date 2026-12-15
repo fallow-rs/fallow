@@ -3,6 +3,7 @@
 
 import { cpSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { legacyApi } from "./legacy-api.mjs";
 
 const TESTS = "crates/cli/tests/integration/platform";
 const INTEGRATION_MAIN = "crates/cli/tests/integration/main.rs";
@@ -48,7 +49,7 @@ const OPTIONAL_MODULES = [
         .replace("use fallow_engine::duplicates::EngineCloneMetadata;\n", "")
         .replace(
           "fallow_output::dupes_output::build_duplication_codeclimate::<EngineCloneMetadata>",
-          "fallow_api::build_duplication_codeclimate",
+          `${legacyApi.module}::build_duplication_codeclimate`,
         ),
   },
   {
@@ -59,7 +60,7 @@ const OPTIONAL_MODULES = [
     adapt: (source) =>
       source.replace(
         "fallow_output::build_health_groups_markdown",
-        "fallow_api::build_health_groups_markdown",
+        `${legacyApi.module}::build_health_groups_markdown`,
       ),
   },
 ];
@@ -103,8 +104,8 @@ const port = (tree, source) => {
       )
         continue;
       if (
-        hasAnchor(tree, ["crates/api/src/lib.rs", module.legacy]) &&
-        hasAnchor(tree, ["crates/cli/Cargo.toml", "fallow-api"])
+        hasAnchor(tree, [join(legacyApi.src, "lib.rs"), module.legacy]) &&
+        hasAnchor(tree, ["crates/cli/Cargo.toml", legacyApi.package])
       ) {
         const path = join(tree, TESTS, module.name + ".rs");
         writeFileSync(path, module.adapt(readFileSync(path, "utf8")));
