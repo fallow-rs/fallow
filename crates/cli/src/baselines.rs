@@ -469,21 +469,19 @@ fn prune_one(
                     "the health analysis did not run",
                 ));
             };
-            // The run uses the health settings of the config.
-            let config = fallow_engine::project_config::load_config_file(
-                root,
-                opts.config_path.as_deref(),
-                fallow_engine::project_config::ConfigFileOptions::new(
-                    opts.allow_remote_extends,
-                    &fallow_config::EnvSnapshot::capture(),
-                ),
-            )
-            .map_err(|_| PruneFailure::MissingAnalysis("the config could not be loaded"))?;
+            // The settings of the resolved health run.
+            let Some(health_run) =
+                crate::cli_production::runnable(opts.run, fallow_config::PlannedAnalysis::Health)
+            else {
+                return Err(PruneFailure::MissingAnalysis(
+                    "the health analysis did not run",
+                ));
+            };
             fallow_engine::baseline::saved_file::check_v4_settings(
                 content,
                 kind,
                 "identity",
-                &fallow_engine::baseline::upgrade::health_thresholds(&config.config.health),
+                &fallow_engine::baseline::upgrade::health_thresholds(&health_run.config().health),
             )
             .map_err(PruneFailure::Refused)?;
             let findings: Vec<_> = health
