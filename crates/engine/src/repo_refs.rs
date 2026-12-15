@@ -1008,7 +1008,7 @@ fn git_ref_exists(root: &Path, reference: &str) -> bool {
 /// checked, so the extra canonicalization is a by-construction guard rather
 /// than a behavior change. It keeps both sides of the prefix comparison in
 /// `base_analysis_root` in one path space.
-fn git_toplevel(root: &Path) -> Option<PathBuf> {
+pub(crate) fn git_toplevel(root: &Path) -> Option<PathBuf> {
     let toplevel = PathBuf::from(run_git(root, &["rev-parse", "--show-toplevel"])?);
     Some(dunce::canonicalize(&toplevel).unwrap_or(toplevel))
 }

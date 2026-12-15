@@ -7,7 +7,7 @@ use rmcp::model::CallToolResult;
 use super::api_runtime::{json_success, programmatic_error_body};
 
 /// Run the `fallow_explain` tool through the typed programmatic API.
-pub async fn run_explain(_binary: &str, params: ExplainParams) -> Result<CallToolResult, McpError> {
+pub async fn run_explain(params: ExplainParams) -> Result<CallToolResult, McpError> {
     match serialize_explain_programmatic_json(&params.rule, None) {
         Ok(value) => Ok(json_success("fallow_explain", &value)),
         Err(error) => Ok(CallToolResult::error(vec![
@@ -17,6 +17,7 @@ pub async fn run_explain(_binary: &str, params: ExplainParams) -> Result<CallToo
 }
 
 /// Build legacy CLI arguments for Code Mode compatibility and tests.
+#[cfg(test)]
 pub fn build_explain_args(params: &ExplainParams) -> Vec<String> {
     vec![
         "explain".to_string(),
@@ -35,12 +36,9 @@ mod tests {
 
     #[tokio::test]
     async fn run_explain_uses_api_path_without_cli_binary() {
-        let result = run_explain(
-            "unused-binary-on-api-path",
-            ExplainParams {
-                rule: "unused-export".to_string(),
-            },
-        )
+        let result = run_explain(ExplainParams {
+            rule: "unused-export".to_string(),
+        })
         .await
         .expect("mcp result");
 
@@ -58,12 +56,9 @@ mod tests {
 
     #[tokio::test]
     async fn run_explain_returns_structured_api_error_for_unknown_rule() {
-        let result = run_explain(
-            "unused-binary-on-api-path",
-            ExplainParams {
-                rule: "not-a-real-rule".to_string(),
-            },
-        )
+        let result = run_explain(ExplainParams {
+            rule: "not-a-real-rule".to_string(),
+        })
         .await
         .expect("mcp result");
 

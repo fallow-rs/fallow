@@ -1512,11 +1512,13 @@ dependencies = [
 name = "fallow-mcp"
 version = "3.58.0"
 dependencies = [
+ "ed25519-dalek",
  "fallow-config",
  "fallow-engine",
  "fallow-mutation-runner",
  "fallow-output",
  "fallow-process",
+ "fallow-similar",
  "fallow-type-aware",
  "fallow-types",
  "libc",
@@ -1527,6 +1529,7 @@ dependencies = [
  "schemars",
  "serde",
  "serde_json",
+ "sha2",
  "tempfile",
  "tokio",
  "tokio-util",

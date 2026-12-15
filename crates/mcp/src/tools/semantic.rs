@@ -3,12 +3,12 @@ use crate::params::{SemanticImpactParams, SemanticImpactSelector, SemanticSymbol
 use rmcp::ErrorData as McpError;
 use rmcp::model::CallToolResult;
 
-use super::{
-    push_global, push_remote_extends, push_type_aware, require_non_empty, run_tool_with_limit,
-    validation_error_body,
-};
+use super::require_non_empty;
+#[cfg(test)]
+use super::{push_global, push_remote_extends, push_type_aware};
 
-pub(super) fn build_semantic_symbol_args(
+#[cfg(test)]
+fn build_semantic_symbol_args(
     params: &SemanticSymbolParams,
     flag: &str,
 ) -> Result<Vec<String>, String> {
@@ -43,37 +43,73 @@ pub(super) fn build_semantic_symbol_args(
     Ok(args)
 }
 
-pub async fn run_symbol_trace(
-    binary: &str,
-    params: SemanticSymbolParams,
-) -> Result<CallToolResult, McpError> {
-    match build_semantic_symbol_args(&params, "--trace") {
-        Ok(args) => {
-            run_tool_with_limit(binary, "trace_symbol", &args, params.max_output_bytes).await
-        }
-        Err(error) => Ok(CallToolResult::error(vec![
-            rmcp::model::ContentBlock::text(validation_error_body(error)),
-        ])),
-    }
+pub async fn run_symbol_trace(params: SemanticSymbolParams) -> Result<CallToolResult, McpError> {
+    let limit = params.max_output_bytes;
+    super::embedded::call("semantic", params, limit, run_symbol_trace_report).await
 }
 
-pub async fn run_symbol_impact(
-    binary: &str,
-    params: SemanticImpactParams,
-) -> Result<CallToolResult, McpError> {
-    match build_symbol_impact_args(&params) {
-        Ok(args) => {
-            run_tool_with_limit(binary, "symbol_impact", &args, params.max_output_bytes).await
-        }
-        Err(error) => Ok(CallToolResult::error(vec![
-            rmcp::model::ContentBlock::text(validation_error_body(error)),
-        ])),
-    }
+pub(super) fn run_symbol_trace_report(
+    params: &SemanticSymbolParams,
+    token: super::embedded::Token,
+) -> super::embedded::Report {
+    use super::embedded::*;
+    use fallow_engine::programmatic as api;
+    require_non_empty("file", &params.file).map_err(invalid)?;
+    require_non_empty("export_name", &params.export_name).map_err(invalid)?;
+    let mut opts = analysis(
+        super::api_runtime::shared_params!(params),
+        None,
+        None,
+        token,
+    );
+    opts.type_aware = super::api_runtime::typed_type_aware(
+        Some(true),
+        params.type_aware_projects.as_deref(),
+        params.type_aware_require,
+    );
+    opts.explain = true;
+
+    api::inspect::run_focused_trace(
+        &opts,
+        &params.file,
+        api::inspect::FocusedTrace::Export(&params.export_name),
+        &fallow_type_aware::InspectCompanion(&opts, None),
+    )
 }
 
-pub(super) fn build_symbol_impact_args(
+pub async fn run_symbol_impact(params: SemanticImpactParams) -> Result<CallToolResult, McpError> {
+    let limit = params.max_output_bytes;
+    super::embedded::call("semantic", params, limit, run_symbol_impact_report).await
+}
+
+pub(super) fn run_symbol_impact_report(
     params: &SemanticImpactParams,
-) -> Result<Vec<String>, String> {
+    token: super::embedded::Token,
+) -> super::embedded::Report {
+    use super::embedded::*;
+    use fallow_engine::programmatic as api;
+    let name = impact_target(params).map_err(invalid)?;
+    let mut opts = analysis(
+        super::api_runtime::shared_params!(params),
+        None,
+        None,
+        token,
+    );
+    opts.type_aware = super::api_runtime::typed_type_aware(
+        Some(true),
+        params.type_aware_projects.as_deref(),
+        params.type_aware_require,
+    );
+    opts.explain = true;
+    api::inspect::run_focused_trace(
+        &opts,
+        &params.file,
+        api::inspect::FocusedTrace::SymbolImpact(&name),
+        &fallow_type_aware::InspectCompanion(&opts, None),
+    )
+}
+
+fn impact_target(params: &SemanticImpactParams) -> Result<String, String> {
     require_non_empty("file", &params.file)?;
     let target = match &params.target {
         SemanticImpactSelector::Export(selector) => {
@@ -92,6 +128,12 @@ pub(super) fn build_symbol_impact_args(
             format!("{}.{}", selector.class_name, selector.member_name)
         }
     };
+    Ok(target)
+}
+
+#[cfg(test)]
+fn build_symbol_impact_args(params: &SemanticImpactParams) -> Result<Vec<String>, String> {
+    let target = impact_target(params)?;
     let mut args = vec![
         "dead-code".to_string(),
         "--format".to_string(),
@@ -153,21 +195,18 @@ mod tests {
 
     #[tokio::test]
     async fn semantic_symbol_validation_errors_are_structured_json() {
-        let result = run_symbol_trace(
-            "unused-test-binary",
-            SemanticSymbolParams {
-                file: " ".to_string(),
-                export_name: String::new(),
-                root: None,
-                config: None,
-                allow_remote_extends: None,
-                type_aware_projects: None,
-                type_aware_require: None,
-                no_cache: None,
-                threads: None,
-                max_output_bytes: None,
-            },
-        )
+        let result = run_symbol_trace(SemanticSymbolParams {
+            file: " ".to_string(),
+            export_name: String::new(),
+            root: None,
+            config: None,
+            allow_remote_extends: None,
+            type_aware_projects: None,
+            type_aware_require: None,
+            no_cache: None,
+            threads: None,
+            max_output_bytes: None,
+        })
         .await
         .expect("validation stays a tool result");
 

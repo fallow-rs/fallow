@@ -1,39 +1,60 @@
 use crate::params::SecurityCandidatesParams;
 
 use rmcp::ErrorData as McpError;
-use rmcp::model::{CallToolResult, ContentBlock};
+use rmcp::model::CallToolResult;
 
-use super::{
-    fallback_policy::filled, push_global, push_remote_extends, push_str_flag, run_tool_with_limit,
-    validation_error_body,
-};
+use super::{api_runtime::filled, validation_error_body};
+#[cfg(test)]
+use super::{push_global, push_remote_extends, push_str_flag};
 
 const VALID_SECURITY_GATES: &[&str] = &["new", "newly-reachable"];
 
-/// Run `security_candidates`. This remains CLI-backed until the security
-/// candidate surface has a command-neutral programmatic API.
 pub async fn run_security_candidates(
-    binary: &str,
     params: SecurityCandidatesParams,
 ) -> Result<CallToolResult, McpError> {
-    match build_security_candidates_args(&params) {
-        Ok(args) => {
-            run_tool_with_limit(
-                binary,
-                "security_candidates",
-                &args,
-                params.max_output_bytes,
-            )
-            .await
-        }
-        Err(msg) => Ok(CallToolResult::error(vec![ContentBlock::text(msg)])),
-    }
+    let limit = params.max_output_bytes;
+    super::embedded::call("security", params, limit, run_security_candidates_report).await
 }
 
-/// Build CLI arguments for the `security_candidates` tool.
-pub fn build_security_candidates_args(
+pub(super) fn run_security_candidates_report(
     params: &SecurityCandidatesParams,
-) -> Result<Vec<String>, String> {
+    token: super::embedded::Token,
+) -> super::embedded::Report {
+    use super::embedded::*;
+    use fallow_engine::programmatic as api;
+    validate_security_candidates(params).map_err(invalid)?;
+    use api::SecurityFlags;
+    use api::security::SecurityGateMode;
+    let mut analysis = analysis(
+        super::api_runtime::shared_params!(params),
+        None,
+        params.workspace.as_deref(),
+        token,
+    );
+    analysis.changed_since.clone_from(&params.changed_since);
+    analysis
+        .changed_workspaces
+        .clone_from(&params.changed_workspaces);
+    let opts = api::SecurityOptions {
+        analysis,
+        flags: fallow_types::flag_set!(SecurityFlags {
+            CANDIDATES: params.candidates.unwrap_or(false),
+            SURFACE: params.surface.unwrap_or(false),
+        }),
+        gate: params.gate.as_deref().map(|name| {
+            if name == "new" {
+                SecurityGateMode::New
+            } else {
+                SecurityGateMode::NewlyReachable
+            }
+        }),
+        file: params.paths.iter().flatten().map(Into::into).collect(),
+        ..Default::default()
+    };
+    api::serialize_security_programmatic_json(api::security::run_security(&opts)?, None)
+}
+
+fn validate_security_candidates(params: &SecurityCandidatesParams) -> Result<(), String> {
     if filled(params.workspace.as_deref()) && filled(params.changed_workspaces.as_deref()) {
         return Err(validation_error_body(
             "workspace and changed_workspaces are mutually exclusive for security_candidates",
@@ -53,6 +74,23 @@ pub fn build_security_candidates_args(
         ));
     }
 
+    if params
+        .paths
+        .iter()
+        .flatten()
+        .any(|path| path.trim().is_empty())
+    {
+        return Err(validation_error_body("paths entries must not be empty"));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+/// Build CLI arguments for the `security_candidates` tool.
+pub fn build_security_candidates_args(
+    params: &SecurityCandidatesParams,
+) -> Result<Vec<String>, String> {
+    validate_security_candidates(params)?;
     let mut args = vec![
         "security".to_string(),
         "--format".to_string(),
@@ -79,9 +117,6 @@ pub fn build_security_candidates_args(
     );
     if let Some(paths) = params.paths.as_ref() {
         for path in paths {
-            if path.trim().is_empty() {
-                return Err(validation_error_body("paths entries must not be empty"));
-            }
             args.extend(["--file".to_string(), path.clone()]);
         }
     }

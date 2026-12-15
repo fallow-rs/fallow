@@ -1,8 +1,5 @@
 use crate::params::*;
-use crate::tools::{
-    build_analyze_args, build_find_duplication_args, build_fix_apply_args, build_fix_preview_args,
-    build_health_args,
-};
+use crate::tools::{build_analyze_args, build_find_duplication_args, build_health_args};
 
 #[test]
 fn analyze_args_with_spaces_in_paths() {
@@ -60,27 +57,6 @@ fn find_duplication_args_ignore_imports_false_emits_opt_out() {
     let args = build_find_duplication_args(&params).unwrap();
     assert!(args.contains(&"--no-ignore-imports".to_string()));
     assert!(!args.contains(&"--ignore-imports".to_string()));
-}
-
-#[test]
-fn fix_args_pass_show_cascade_only_when_true() {
-    for show_cascade in [None, Some(false), Some(true)] {
-        let params = FixParams {
-            show_cascade,
-            ..Default::default()
-        };
-        let expected = show_cascade == Some(true);
-        for args in [
-            build_fix_preview_args(&params),
-            build_fix_apply_args(&params, "plan.json"),
-        ] {
-            assert_eq!(
-                args.contains(&"--show-cascade".to_string()),
-                expected,
-                "{show_cascade:?}: {args:?}"
-            );
-        }
-    }
 }
 
 #[test]

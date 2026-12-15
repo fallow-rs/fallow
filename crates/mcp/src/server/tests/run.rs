@@ -22,8 +22,6 @@ use crate::tools::run_tool_with_limit;
 #[cfg(any(unix, windows))]
 use crate::tools::run_tool_with_timeout;
 
-use super::super::resolve_binary_from;
-
 /// Extract the text content from a `CallToolResult`.
 #[cfg(unix)]
 fn extract_text(result: &CallToolResult) -> &str {
@@ -198,7 +196,7 @@ async fn run_fallow_missing_binary() {
     assert!(result.is_err());
     let err = result.unwrap_err();
     assert!(err.message.contains("nonexistent-binary-12345"));
-    assert!(err.message.contains("FALLOW_BIN"));
+    assert!(err.message.contains("extension"));
 }
 
 #[cfg(unix)]
@@ -439,15 +437,6 @@ async fn run_fallow_stderr_is_trimmed_in_error_message() {
     assert!(msg.ends_with("whitespace around"));
 }
 
-#[test]
-fn resolve_binary_behavior() {
-    let bin = resolve_binary_from(None);
-    assert!(bin.contains("fallow"));
-
-    let bin = resolve_binary_from(Some("/custom/path/fallow".to_string()));
-    assert_eq!(bin, "/custom/path/fallow");
-}
-
 #[cfg(unix)]
 #[tokio::test]
 async fn run_fallow_killed_by_signal_returns_error_with_negative_code() {
@@ -489,7 +478,7 @@ async fn run_fallow_missing_binary_error_includes_install_hint() {
     assert!(result.is_err());
     let err = result.unwrap_err();
     assert!(
-        err.message.contains("Ensure fallow is installed"),
+        err.message.contains("Check the extension installation"),
         "error should include install hint"
     );
 }

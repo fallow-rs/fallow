@@ -27,15 +27,15 @@ use crate::tools::{
     inspect_target, mutation_inspect_call, mutation_plan_call, request_cancellation,
     resolve_cargo_fallow, run_analyze, run_architecture, run_audit, run_check_runtime_coverage,
     run_decision_surface, run_explain, run_feature_flags, run_find_duplication,
-    run_find_similar_code, run_fix_apply_confirmed, run_fix_preview, run_get_blast_radius,
-    run_get_cleanup_candidates, run_get_cloud_deployment_changes, run_get_cloud_review_packet,
-    run_get_cloud_runtime_context, run_get_hot_paths, run_get_importance, run_guard, run_health,
-    run_impact_closure, run_inspect_similar_code, run_list_boundaries, run_list_suppressions,
-    run_mutation_inspect, run_mutation_plan, run_mutation_tasks, run_project_info, run_rust_call,
-    run_security_candidates, run_submit_feedback, run_symbol_impact, run_symbol_trace,
-    run_trace_clone_tool, run_trace_dependency_tool, run_trace_error_tool, run_trace_export_tool,
-    run_trace_file_tool, run_trace_import_path_tool, rust_manifest, track_call,
-    unsupported_tool_body, with_mixed_root_warning, with_request_cancellation,
+    run_find_similar_code, run_fix_apply_confirmed, run_fix_preview,
+    run_get_cloud_deployment_changes, run_get_cloud_review_packet, run_get_cloud_runtime_context,
+    run_guard, run_health, run_impact_closure, run_inspect_similar_code, run_list_boundaries,
+    run_list_suppressions, run_mutation_inspect, run_mutation_plan, run_mutation_tasks,
+    run_project_info, run_rust_call, run_security_candidates, run_submit_feedback,
+    run_symbol_impact, run_symbol_trace, run_trace_clone_tool, run_trace_dependency_tool,
+    run_trace_error_tool, run_trace_export_tool, run_trace_file_tool, run_trace_import_path_tool,
+    rust_manifest, track_call, unsupported_tool_body, with_mixed_root_warning,
+    with_request_cancellation,
 };
 
 #[cfg(test)]
@@ -69,6 +69,7 @@ fn large_result_meta() -> MetaObject {
 
 #[derive(Clone)]
 pub struct FallowMcp {
+    /// An injected stand-in for signed extensions in unit tests.
     binary: String,
     /// The `cargo-fallow` binary for a call on a Rust workspace.
     cargo_fallow: String,
@@ -96,9 +97,8 @@ fn operation(request: &CallToolRequestParams) -> &'static str {
 
 impl FallowMcp {
     pub fn new() -> Self {
-        let binary = resolve_binary();
         Self {
-            binary,
+            binary: String::new(),
             cargo_fallow: resolve_cargo_fallow(),
             tool_router: Self::public_router(),
             confirm_timeout: crate::tools::CONFIRM_TIMEOUT,
@@ -192,32 +192,6 @@ impl FallowMcp {
     }
 }
 
-/// Resolve the fallow binary path.
-/// Priority: `FALLOW_BIN` env var > sibling binary next to fallow-mcp > PATH lookup.
-fn resolve_binary() -> String {
-    resolve_binary_from(std::env::var("FALLOW_BIN").ok())
-}
-
-/// [`resolve_binary`] over an injected override, so the resolution order is
-/// testable without mutating the process environment that concurrent tests in
-/// this binary read while spawning the real fallow executable.
-fn resolve_binary_from(override_bin: Option<String>) -> String {
-    if let Some(bin) = override_bin {
-        return bin;
-    }
-
-    if let Ok(exe) = std::env::current_exe() {
-        let sibling = exe.with_file_name("fallow");
-        if sibling.is_file()
-            && let Some(path) = sibling.to_str()
-        {
-            return path.to_string();
-        }
-    }
-
-    "fallow".to_string()
-}
-
 impl FallowMcp {
     fn public_router() -> ToolRouter<Self> {
         let mut router = Self::tool_router();
@@ -264,9 +238,7 @@ impl FallowMcp {
         crate::tools::REPORT_ONLY
             .scope(report_only, async move {
                 match (name, kind) {
-                    ("analyze", "combined") => {
-                        crate::tools::run_combined_tool(&self.binary, args).await
-                    }
+                    ("analyze", "combined") => crate::tools::run_combined_tool(args).await,
                     ("analyze", "dead-code") => invoke!(run_analyze),
                     ("analyze", "architecture") => invoke!(check_architecture),
                     ("analyze", "duplication") => invoke!(find_duplication),
@@ -315,13 +287,7 @@ impl FallowMcp {
         &self,
         params: Parameters<AuditParams>,
     ) -> Result<CallToolResult, McpError> {
-        match crate::tools::build_audit_args(&params.0) {
-            Ok(mut args) => {
-                args.push("--brief".into());
-                crate::tools::run_tool(&self.binary, "audit", &args).await
-            }
-            Err(error) => Ok(CallToolResult::error(vec![ContentBlock::text(error)])),
-        }
+        crate::tools::run_brief(params.0).await
     }
     async fn run_analyze(
         &self,
@@ -331,7 +297,7 @@ impl FallowMcp {
         if let Some(manifest) = rust_manifest(root.as_deref()) {
             return run_rust_call(&self.cargo_fallow, analyze_call(&params.0, &manifest)).await;
         }
-        with_mixed_root_warning(root.as_deref(), run_analyze(&self.binary, params.0).await)
+        with_mixed_root_warning(root.as_deref(), run_analyze(params.0).await)
     }
     async fn check_architecture(
         &self,
@@ -342,10 +308,7 @@ impl FallowMcp {
                 .await;
         }
         let root = params.0.root.clone();
-        with_mixed_root_warning(
-            root.as_deref(),
-            run_architecture(&self.binary, params.0).await,
-        )
+        with_mixed_root_warning(root.as_deref(), run_architecture(params.0).await)
     }
     async fn find_duplication(
         &self,
@@ -355,10 +318,7 @@ impl FallowMcp {
             return run_rust_call(&self.cargo_fallow, duplication_call(&params.0, &manifest)).await;
         }
         let root = params.0.root.clone();
-        with_mixed_root_warning(
-            root.as_deref(),
-            run_find_duplication(&self.binary, params.0).await,
-        )
+        with_mixed_root_warning(root.as_deref(), run_find_duplication(params.0).await)
     }
     async fn check_health(
         &self,
@@ -368,28 +328,28 @@ impl FallowMcp {
             return run_rust_call(&self.cargo_fallow, health_call(&params.0, &manifest)).await;
         }
         let root = params.0.root.clone();
-        with_mixed_root_warning(root.as_deref(), run_health(&self.binary, params.0).await)
+        with_mixed_root_warning(root.as_deref(), run_health(params.0).await)
     }
     async fn feature_flags(
         &self,
         params: Parameters<FeatureFlagsParams>,
     ) -> Result<CallToolResult, McpError> {
-        run_feature_flags(&self.binary, params.0).await
+        run_feature_flags(params.0).await
     }
     async fn run_audit(&self, params: Parameters<AuditParams>) -> Result<CallToolResult, McpError> {
-        run_audit(&self.binary, params.0).await
+        run_audit(params.0).await
     }
     async fn decision_surface(
         &self,
         params: Parameters<DecisionSurfaceParams>,
     ) -> Result<CallToolResult, McpError> {
-        run_decision_surface(&self.binary, params.0).await
+        run_decision_surface(params.0).await
     }
     async fn inspect_target(
         &self,
         params: Parameters<InspectTargetParams>,
     ) -> Result<CallToolResult, McpError> {
-        inspect_target(&self.binary, &params.0).await
+        inspect_target(&params.0).await
     }
     async fn trace_file(
         &self,
@@ -401,19 +361,19 @@ impl FallowMcp {
         &self,
         params: Parameters<TraceExportParams>,
     ) -> Result<CallToolResult, McpError> {
-        run_trace_export_tool(&self.binary, params.0).await
+        run_trace_export_tool(params.0).await
     }
     async fn impact_closure(
         &self,
         params: Parameters<ImpactClosureParams>,
     ) -> Result<CallToolResult, McpError> {
-        run_impact_closure(&self.binary, params.0).await
+        run_impact_closure(params.0).await
     }
     async fn trace_symbol(
         &self,
         params: Parameters<SemanticSymbolParams>,
     ) -> Result<CallToolResult, McpError> {
-        run_symbol_trace(&self.binary, params.0).await
+        run_symbol_trace(params.0).await
     }
     async fn trace_import_path(
         &self,
@@ -443,19 +403,19 @@ impl FallowMcp {
         &self,
         params: Parameters<SemanticImpactParams>,
     ) -> Result<CallToolResult, McpError> {
-        run_symbol_impact(&self.binary, params.0).await
+        run_symbol_impact(params.0).await
     }
     async fn fallow_explain(
         &self,
         params: Parameters<ExplainParams>,
     ) -> Result<CallToolResult, McpError> {
-        run_explain(&self.binary, params.0).await
+        run_explain(params.0).await
     }
     async fn security_candidates(
         &self,
         params: Parameters<SecurityCandidatesParams>,
     ) -> Result<CallToolResult, McpError> {
-        run_security_candidates(&self.binary, params.0).await
+        run_security_candidates(params.0).await
     }
     async fn mutation_plan(
         &self,
@@ -466,10 +426,7 @@ impl FallowMcp {
             return run_rust_call(&self.cargo_fallow, mutation_plan_call(&params.0, &manifest))
                 .await;
         }
-        with_mixed_root_warning(
-            root.as_deref(),
-            run_mutation_plan(&self.binary, params.0).await,
-        )
+        with_mixed_root_warning(root.as_deref(), run_mutation_plan(params.0).await)
     }
     async fn mutation_inspect(
         &self,
@@ -483,10 +440,7 @@ impl FallowMcp {
             )
             .await;
         }
-        with_mixed_root_warning(
-            root.as_deref(),
-            run_mutation_inspect(&self.binary, params.0).await,
-        )
+        with_mixed_root_warning(root.as_deref(), run_mutation_inspect(params.0).await)
     }
     async fn mutation_tasks(
         &self,
@@ -498,52 +452,49 @@ impl FallowMcp {
             )]));
         }
         let root = params.0.root.clone();
-        with_mixed_root_warning(
-            root.as_deref(),
-            run_mutation_tasks(&self.binary, params.0).await,
-        )
+        with_mixed_root_warning(root.as_deref(), run_mutation_tasks(params.0).await)
     }
     async fn find_similar_code(
         &self,
         params: Parameters<FindSimilarCodeParams>,
     ) -> Result<CallToolResult, McpError> {
-        run_find_similar_code(&self.binary, params.0).await
+        run_find_similar_code(params.0).await
     }
     async fn inspect_similar_code(
         &self,
         params: Parameters<InspectSimilarCodeParams>,
     ) -> Result<CallToolResult, McpError> {
-        run_inspect_similar_code(&self.binary, params.0).await
+        run_inspect_similar_code(params.0).await
     }
     async fn check_runtime_coverage(
         &self,
         params: Parameters<CheckRuntimeCoverageParams>,
     ) -> Result<CallToolResult, McpError> {
-        run_check_runtime_coverage(&self.binary, params.0).await
+        run_check_runtime_coverage(params.0).await
     }
     async fn get_hot_paths(
         &self,
         params: Parameters<CheckRuntimeCoverageParams>,
     ) -> Result<CallToolResult, McpError> {
-        run_get_hot_paths(&self.binary, params.0).await
+        run_check_runtime_coverage(params.0).await
     }
     async fn get_blast_radius(
         &self,
         params: Parameters<CheckRuntimeCoverageParams>,
     ) -> Result<CallToolResult, McpError> {
-        run_get_blast_radius(&self.binary, params.0).await
+        run_check_runtime_coverage(params.0).await
     }
     async fn get_importance(
         &self,
         params: Parameters<CheckRuntimeCoverageParams>,
     ) -> Result<CallToolResult, McpError> {
-        run_get_importance(&self.binary, params.0).await
+        run_check_runtime_coverage(params.0).await
     }
     async fn get_cleanup_candidates(
         &self,
         params: Parameters<CheckRuntimeCoverageParams>,
     ) -> Result<CallToolResult, McpError> {
-        run_get_cleanup_candidates(&self.binary, params.0).await
+        run_check_runtime_coverage(params.0).await
     }
     async fn get_cloud_runtime_context(
         &self,
@@ -572,19 +523,19 @@ impl FallowMcp {
                 unsupported_tool_body("project with view = info", PROJECT_INFO_RUST_HELP),
             )]));
         }
-        run_project_info(&self.binary, params.0).await
+        run_project_info(params.0).await
     }
     async fn list_boundaries(
         &self,
         params: Parameters<ListBoundariesParams>,
     ) -> Result<CallToolResult, McpError> {
-        run_list_boundaries(&self.binary, params.0).await
+        run_list_boundaries(params.0).await
     }
     async fn list_suppressions(
         &self,
         params: Parameters<ListSuppressionsParams>,
     ) -> Result<CallToolResult, McpError> {
-        run_list_suppressions(&self.binary, params.0).await
+        run_list_suppressions(params.0).await
     }
     async fn submit_feedback(
         &self,
@@ -632,12 +583,12 @@ impl FallowMcp {
     /// Check architecture rules before you edit files. Pass the proposed project paths in files.
     #[tool(annotations(read_only_hint = true, open_world_hint = false))]
     async fn guard(&self, params: Parameters<GuardParams>) -> Result<CallToolResult, McpError> {
-        run_guard(&self.binary, params.0).await
+        run_guard(params.0).await
     }
     /// Preview safe fixes without changing the source. Review the full report before you pass it as plan to fix_apply.
     #[tool(meta = large_result_meta(), annotations(read_only_hint = true, open_world_hint = true))]
     async fn fix_preview(&self, params: Parameters<FixParams>) -> Result<CallToolResult, McpError> {
-        run_fix_preview(&self.binary, params.0).await
+        run_fix_preview(params.0).await
     }
     /// Apply approved fixes to source files. Pass the complete fix_preview report as plan and use the same project and options.
     #[tool(annotations(
@@ -653,7 +604,6 @@ impl FallowMcp {
         RequestState(state): RequestState,
     ) -> Result<CallToolResponse, McpError> {
         run_fix_apply_confirmed(
-            &self.binary,
             params.0,
             &context,
             responses.as_ref(),

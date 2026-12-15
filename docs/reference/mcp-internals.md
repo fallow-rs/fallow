@@ -1,6 +1,6 @@
 # MCP internals
 
-Use this reference for MCP tool contracts, typed execution, CLI fallback, and
+Use this reference for MCP tool contracts, typed execution, extensions, and
 subprocess safety.
 
 ## Sources of truth
@@ -12,7 +12,7 @@ subprocess safety.
 - `crates/mcp/src/tools/` owns tool-specific argument building and execution.
 - `crates/mcp/src/tools/api_runtime.rs` runs supported tools through typed
   APIs.
-- `crates/mcp/src/tools/fallback_policy.rs` makes CLI fallback explicit.
+- `crates/mcp/src/tools/fallback_policy.rs` lists the allowed child processes.
 - `crates/mcp/src/tools/code_mode.rs` and `code_mode_subprocess.rs` own code
   execution and subprocess isolation.
 - `crates/process/` owns shared descendant cleanup for MCP and type-aware
@@ -44,7 +44,7 @@ task route too. A tool without `root`, such as `explain`, needs no roots.
   server host of the snippet process checks the root of each host call,
   with the same missing-root rule.
 - `FALLOW_MCP_ALLOW_ANY_ROOT=1` turns off the root check.
-- The CLI checks write access to each file in an approved fix plan.
+- The fix runner checks write access to each file in an approved fix plan.
   Use the CLI to save a baseline or snapshot.
 
 ## Resources
@@ -161,8 +161,9 @@ gets the skill of the same version as the tools, with no separate install.
 
 ## Contract rules
 
-- Prefer typed API execution. Use CLI subprocess fallback only where the policy
-  explicitly allows it.
+- Run offline analysis in the server. Direct tools and Code Mode use the
+  same runners. Only Connect, coverage, `cargo-fallow` and the Code Mode
+  worker have separate process routes.
 - Keep the three routes equal on the rules a caller acts on:
   - The direct subprocess route (`captured_output_result`) and Code Mode
     (`code_mode_subprocess::normalize_output`) call one exit-code policy,
@@ -211,13 +212,13 @@ gets the skill of the same version as the tools, with no separate install.
     child must not consume them.
 - Return structured results and structured errors. Do not require clients to
   parse human output.
-- Use JSON, quiet mode, and explanation metadata for CLI-backed analysis.
 - Return the CLI report in `structuredContent` and the serialized JSON in
   the text block for clients that read only text. Apply the result cap to
   the report. Read `exit_code` and `gate_outcomes` from that report.
-- Check `protocol_version` on CLI reports before dispatch to a client or
-  sandbox. `FALLOW_MCP_PROTOCOL_MISMATCH` identifies the binary. Resolve
-  `FALLOW_BIN` first, then a sibling binary, then the executable on `PATH`.
+- Check `protocol_version` on external reports before a client or sandbox
+  receives them. `FALLOW_MCP_PROTOCOL_MISMATCH` identifies the binary.
+  The engine verifies the manifests and binary hashes of signed extensions.
+  The extension checks the host version before it accepts a command.
 - `crates/mcp/src/routes.rs` combines the variants into a flat input schema.
   Check the selected variant before execution. A parameter for a different
   variant must name the choices that accept it. Keep `kind`, `action` and
@@ -229,20 +230,11 @@ gets the skill of the same version as the tools, with no separate install.
   descriptions synchronized with the shared manifest.
 - Every dead-code finding carries a `finding_id` (`dc1:<rule>:<hash>`).
   `run_engine_owned_dead_code_pipeline` stamps it once, before the filters,
-  so the typed path and the CLI fallback return the same id. The `analyze`
-  and `analyze` with `kind = dead-code` and `changed_since` descriptions name the field. They also say that an id
-  that is absent from a scoped run, or from a run with other config, means
-  unknown and not resolved. Drift invariant I10 checks the ids on both
-  paths.
-- `analyze` with `kind = architecture` is the MCP surface of `fallow architecture`. It runs
-  `fallow_engine::programmatic::run_architecture` and returns the `kind: "architecture"`
-  envelope. A `baseline` or `group_by` call runs `fallow architecture` as a
-  subprocess, because the typed runner takes no baseline path and does not
-  group. The typed runner applies the `baselines.dead_code` config key.
-  Code Mode exposes it as `checkArchitecture` on the subprocess path, like
-  `analyze`. The `analyze` tool keeps the architecture findings in its
-  `kind: "dead-code"` result. Drift invariant I2 compares the CLI,
-  `fallow_engine::programmatic` and both MCP paths for this command.
+  so a finding has the same id across surfaces. If an id is absent from
+  a scoped run or a run with other config, its status is unknown.
+- `analyze` with `kind = architecture` runs the architecture report in
+  process. The runner applies the dead-code baseline and grouping.
+  The dead-code report also includes architecture findings.
 - `mutation` with `action = plan` and `mutation` with `action = inspect` are the read-only halves of
   `fallow mutation`. `mutation` with `action = plan` calls `fallow_mutation_runner::plan_mutation` in
   process and serializes with
@@ -251,21 +243,12 @@ gets the skill of the same version as the tools, with no separate install.
   `max_mutants`, `mutants_per_line` and `function_scope` params map to the
   CLI flags of the same name, and an omitted param falls back to the
   `mutation.mutantsPerLine` and `mutation.functionScope` config keys.
-  `mutation` with `action = inspect` runs `fallow mutation inspect <id> [--report <file>]` as
-  a subprocess. A relative `report` resolves against `root`, and outer
-  whitespace is trimmed. Without `report`, the CLI reads
-  `<cache dir>/mutation/last-report.json`, and `root`, `config` and
-  `allow_remote_extends` select that cache directory. A plan document is a
-  valid `report` input. `mutation` with `action = tasks` runs
-  `fallow mutation tasks [--report <file>]` as a subprocess, with the same
-  `report`, `root`, `config` and `allow_remote_extends` rules. It refuses a
-  plan document, and it refuses a Rust root with
-  `FALLOW_RUST_UNSUPPORTED_TOOL`. After a `--record-args values` run, a task
-  packet can have `witness` with the cached input and the result of each
-  side; the CLI joins them, so the tool stays thin. `mutation` with `action = inspect` and
-  `mutation` with `action = tasks` forward `mutants` as `--mutants <file>`, with the path
-  rule of `report`: the authored mutants document gives the code of an
-  authored mutant. No MCP tool runs
+  The `inspect` and `tasks` actions read a report in process. A relative
+  `report` resolves against `root`. Without it, the runner reads
+  `<cache dir>/mutation/last-report.json`. The `root`, `config` and
+  `allow_remote_extends` parameters select that cache directory.
+  Only `inspect` accepts a plan as a report. Both actions accept
+  `mutants` to read authored mutants. No MCP tool runs
   mutants in version 1: a run executes the tests of the project, so the agent
   host decides it through the CLI. The descriptions name `fallow mutation`
   for that reason. Code Mode refuses the three tools and names the
@@ -304,12 +287,9 @@ gets the skill of the same version as the tools, with no separate install.
   no upper bound, because duplication detection and the dead-code detectors
   hold no check once entered and are each seconds of work on a large
   repository. The host can stop a subprocess at its deadline.
-  An in-process call that does outlive `timeout_ms` is counted as abandoned,
-  and while abandoned work is still winding down later host calls fall back to
-  the subprocess, which bounds how much orphaned analysis a long-lived server
-  can accumulate. The direct tools count into the same total, so Code Mode
-  also falls back while a direct typed call that timed out or was cancelled
-  still winds down.
+  The server counts work that continues past a deadline or cancellation
+  until that work stops. When the count reaches its limit, new analysis
+  calls get a retry error. Direct tools and Code Mode share this limit.
 - Host calls are memoized per snippet, keyed on the tool plus its merged params
   in canonical form (object keys sorted, array order preserved), so
   `{ a: 1, b: 2 }` and `{ b: 2, a: 1 }` are one entry. A hit spawns nothing,
@@ -386,7 +366,7 @@ gets the skill of the same version as the tools, with no separate install.
   (`resolve_typed_coverage_inputs` takes the layer as `None` on every
   production call and injects it only in tests) and loads the config's
   `health` section through `fallow_engine::programmatic::load_health_config` only when a higher
-  layer leaves an input unset, so a typed call and its CLI fallback score CRAP
+  layer leaves an input unset, so MCP and the CLI score CRAP
   from the same map (#2368). Three known costs of that boundary: the lazy load
   parses the project config once more than the analysis context does (a second
   remote fetch for a config using `extends` over HTTPS with
@@ -403,8 +383,7 @@ gets the skill of the same version as the tools, with no separate install.
   parameter wins, then `audit.gate`, `audit.worsened`,
   `audit.failOnWarnings`, `audit.css` and `audit.cssDeep`, then the
   defaults. A `gate_test_files` parameter wins over `audit.gateTestFiles`
-  in the same way. An invalid `worsened` value takes the CLI route, so the CLI
-  reports the error, as for `gate`. `css: false` turns
+  in the same way. The server rejects invalid `worsened` and `gate` values. `css: false` turns
   styling off, as `--no-css` does, but `css: true` cannot override
   `audit.css: false`, because the CLI has no flag for that. `fallow_engine::programmatic::run_audit` resolves the
   section after it loads the config, so an unset `AuditOptions` field means
@@ -416,36 +395,14 @@ gets the skill of the same version as the tools, with no separate install.
   files on its `ProgrammaticAnalysisContext`, and each analysis reads its file
   from there, so the shared-session paths of combined and audit apply them
   too. A key that names a missing file fails with
-  `FALLOW_CONFIG_BASELINE_MISSING`. The `no_baseline` parameter of `analyze`,
-  `analyze` with `kind = health`, `analyze` with `kind = duplication`, `analyze` with `kind = architecture`, `audit`,
-  `analyze` with `kind = dead-code` and `changed_since` and the code-mode `combined` call sets
-  `AnalysisOptions::no_baseline` on the typed route and passes
-  `--no-baseline` on the CLI route. The
-  drift case `i5_audit_config_section_agrees_across_surfaces` holds both
-  routes to the CLI result.
-- The typed routes run type-aware analysis only when the caller sets
-  `AnalysisOptions.type_aware`. The CLI also turns it on from
-  `FALLOW_TYPE_AWARE`, `audit.typeAware` (audit only) and
-  `typeAware.enabled`, with that precedence. `fallow_engine::programmatic` therefore refuses a
-  run that these layers make type-aware with
-  `FALLOW_TYPE_AWARE_CONFIG_UNSUPPORTED`: `run_dead_code`,
-  `run_circular_dependencies`, `run_boundary_violations`, `run_audit`,
-  `run_combined` when its dead-code or health section runs, and `run_health`
-  when no section and no `css` is selected (the CLI adds type coupling only
-  then). `api_runtime::typed_error_needs_cli` reads the code, and `analyze`,
-  `analyze` with `kind = dead-code` and `changed_since`, `analyze` with `kind = health`, `audit` and the Code Mode `combined` and
-  `checkChanged` routes run the CLI instead. `TypeAwareOptions.enabled` is
-  an `Option<bool>`, like the `--type-aware` and `--no-type-aware` flags: a
-  set value wins over the environment and the config, so `Some(false)` runs
-  syntactic without a refusal. The `type_aware: false` parameter passes
-  `Some(false)` to the typed route and `--no-type-aware` to the CLI fallback.
-  `run_trace_export` refuses every type-aware request, the `Some(true)`
-  option included: `fallow dead-code --trace` then adds semantic evidence
-  and its completeness exit, which the typed trace cannot. The
-  `inspect` with `kind = export` tool and the Code Mode `traceExport` route run the CLI on
-  that code. The drift case `type_aware_config_agrees_across_surfaces` holds
-  the MCP envelope to the `_meta.type_aware` of the CLI, and the
-  `inspect` with `kind = export` answer to the CLI trace.
+  `FALLOW_CONFIG_BASELINE_MISSING`. The `no_baseline` parameter sets
+  `AnalysisOptions::no_baseline` in direct tools and Code Mode.
+- For type-aware analysis the server supplies a companion and selects
+  `TypeAwarePolicy::Configured`. An explicit `type_aware` value takes
+  precedence over `FALLOW_TYPE_AWARE`, `audit.typeAware` for audit, and
+  `typeAware.enabled`. Set `type_aware: false` to request syntactic analysis.
+  The differential tests compare the semantic evidence, completeness,
+  gate outcomes and exit code with the CLI.
 - `trace` with `kind = symbol` and `trace` with `kind = symbol-impact` expose exact TypeScript evidence for
   Fallow-owned project questions. They do not expose compiler diagnostics or
   typed lint findings.
@@ -455,9 +412,8 @@ gets the skill of the same version as the tools, with no separate install.
 `fix_apply` asks the user to confirm before it writes when the client
 declares form elicitation (`elicitation.form`, or a bare `elicitation: {}`).
 Every call requires a `plan` from `fix_preview`, including a call from a
-client without form support. The server sends the approved plan to
-`fallow fix --plan`. The CLI checks it against the current files before
-it writes. See `crates/mcp/src/tools/fix_confirm.rs` and the tests in
+client without form support. The server passes the approved plan to the shared fix runner.
+The runner checks it against the current files before it writes. See `crates/mcp/src/tools/fix_confirm.rs` and the tests in
 `crates/mcp/src/server/tests/fix_confirmation.rs`.
 
 - An empty plan applies without a
@@ -503,16 +459,11 @@ it writes. See `crates/mcp/src/tools/fix_confirm.rs` and the tests in
   and `closure_depth`. `specifiers`, `limit` and `cursor` imply `sites`;
   `sites` and `closure_depth` imply `usage`. `usage: false` or
   `sites: false` alone sets nothing.
-- With no usage parameter, the typed path leaves
-  `TraceDependencyOptions.usage` as `None` and the CLI fallback keeps
-  `dead-code --trace-dependency <pkg>`. The response is byte-identical to the
-  response before these parameters existed.
+- With no usage parameter, the runner leaves
+  `TraceDependencyOptions.usage` as `None`.
 - With a usage parameter, `dependency_usage_query` builds the query with
   `DependencyUsageQuery::new`, which checks `limit` 1 to 500 and
-  `closure_depth` 1 to 10 at run time. The CLI fallback
-  (`build_trace_dependency_args`) then emits
-  `trace --dependency <pkg> [--specifier NAME]... [--sites --limit N
-  [--cursor TOKEN]] [--callers --depth N]` plus the same `push_scope` flags.
+  `closure_depth` 1 to 10 at run time.
 - Code Mode deserializes `TraceDependencyParams` on the in-process route, so
   `traceDependency({ package_name, specifiers, sites })` needs no binding
   change. One page is one call inside the host-call cap.
@@ -520,8 +471,7 @@ it writes. See `crates/mcp/src/tools/fix_confirm.rs` and the tests in
 ## Finding-id queries
 
 - `analyze` accepts `finding_ids`. The typed path passes them to
-  `fallow_engine::programmatic::run_dead_code`; the CLI fallback passes one `--finding-id` per
-  id. A query always runs the full dead-code family: `analyze_family` never
+  `fallow_engine::programmatic::run_dead_code`. A query always runs the full dead-code family: `analyze_family` never
   routes it to the circular-dependency or boundary runner, because a missing id
   there says nothing about the other families. `fallow_engine::programmatic` refuses
   `finding_ids` on those runners with `FALLOW_UNSUPPORTED_OPTION`.
@@ -589,10 +539,8 @@ instruction names it.
 
 ## Execution and telemetry
 
-The standalone tools choose typed execution or an explicit CLI fallback; the
-server is not universally a subprocess wrapper. The Code Mode backing policy
-above is a separate timeout boundary. `FALLOW_BIN` selects the CLI for routes
-that need it, and `FALLOW_TIMEOUT_SECS` controls response deadlines.
+The server runs offline analyses in process. `FALLOW_TIMEOUT_SECS`
+controls response deadlines. Code Mode also enforces its snippet deadline.
 
 A tool call stops for two reasons: its deadline passes, or the client
 sends `notifications/cancelled`. rmcp reports a cancel only through the
@@ -799,8 +747,8 @@ reads that file and compares its content hash with the kept module. The
 store never changes an answer:
 `crates/mcp/tests/integration/warm_session.rs` compares the text of each typed
 answer with and without the store.
-`FALLOW_MCP_WARM_SESSION=0` turns the store off. CLI subprocess calls and
-subprocess-backed Code Mode calls run in their own process and do not use it.
+`FALLOW_MCP_WARM_SESSION=0` turns the store off. The separate extensions do
+not use this store.
 Code Mode host calls with an API backing, such as `traceFile`, `traceExport`
 and `projectInfo`, run in the server process and share the store.
 

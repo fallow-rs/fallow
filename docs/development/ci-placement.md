@@ -189,7 +189,11 @@ the `crates/napi` directory. It compares normalized facts, not wire formats:
 
 Pull request CI runs three fixed project seeds without the Node bindings in
 the `fallow-mcp` integration tests. The scheduled job builds the Node
-bindings and runs 100 new project seeds a day.
+bindings and runs 100 new project seeds a day. On pull requests, the `Check`
+partitions also run the report comparisons between the CLI and MCP. The
+`NAPI package` job runs them with the built addon. The tests compare each
+gate and analysis on one fixture through the CLI, MCP and each available
+Node export.
 
 By hand only: `VS Code Watch Loop` (`workflow_dispatch`). It builds the CLI,
 the language server and the extension of the selected ref on Linux and on

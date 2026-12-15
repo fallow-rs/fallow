@@ -15,7 +15,7 @@
 //! `prod <name:line> <text>`, `cloud <status>: <text>` (only for a status other
 //! than `ok`) and `truncated <n> more` when the byte cap cuts lines.
 
-use fallow_output::{
+use crate::{
     InspectCloudEvidence, InspectCloudFunction, InspectCloudStatus, InspectEvidenceSection,
     InspectOutput, InspectTargetDescriptor,
 };
@@ -348,7 +348,7 @@ fn prod_text(function: &InspectCloudFunction, period: u16) -> String {
 const PROD_LINE_CALLERS: usize = 2;
 
 /// `prod callers a (src/a.ts), b (src/b.ts) and 3 more`.
-fn production_callers_text(callers: &[fallow_output::InspectCloudCaller]) -> String {
+fn production_callers_text(callers: &[crate::InspectCloudCaller]) -> String {
     let named: Vec<String> = callers
         .iter()
         .take(PROD_LINE_CALLERS)
@@ -416,6 +416,7 @@ fn cut_text(text: &str, max: usize) -> String {
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used, reason = "Missing fixture output fails the test.")]
     use super::*;
 
     #[test]
@@ -462,7 +463,7 @@ mod tests {
             name: "a".to_owned(),
             line: 1,
             stable_id: None,
-            match_kind: fallow_output::InspectCloudMatch::StableId,
+            match_kind: crate::InspectCloudMatch::StableId,
             state: "never_called".to_owned(),
             period_state: period_state.map(str::to_owned),
             calls: Some(0),
@@ -478,7 +479,7 @@ mod tests {
 
     #[test]
     fn prod_callers_past_the_line_limit_are_counted() {
-        let caller = |name: &str| fallow_output::InspectCloudCaller {
+        let caller = |name: &str| crate::InspectCloudCaller {
             stable_id: None,
             file: "src/b.ts".to_owned(),
             function: name.to_owned(),

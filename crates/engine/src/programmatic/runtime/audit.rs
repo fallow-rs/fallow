@@ -366,6 +366,7 @@ impl<'a> AuditBackend for ProgrammaticAuditBackend<'a> {
             self.options.coverage_root.as_deref(),
         );
         let base_options = AuditOptions {
+            runtime_coverage: None,
             coverage: coverage.coverage,
             coverage_root: coverage.coverage_root,
             ..self.options.clone()
@@ -590,14 +591,6 @@ fn validate_audit_api_options(options: &AuditOptions) -> ProgrammaticResult<()> 
             .with_code("FALLOW_INVALID_COVERAGE_ROOT")
             .with_context("audit.coverageRoot"));
     }
-    if options.runtime_coverage.is_some() {
-        return Err(ProgrammaticError::new(
-            "programmatic audit does not yet support runtime coverage; use the CLI path",
-            2,
-        )
-        .with_code("FALLOW_AUDIT_RUNTIME_COVERAGE_UNSUPPORTED")
-        .with_context("audit.runtimeCoverage"));
-    }
     Ok(())
 }
 
@@ -743,6 +736,14 @@ fn audit_subanalysis_options(
             ..DuplicationOptions::default()
         },
         complexity: ComplexityOptions {
+            runtime_coverage: options.runtime_coverage.clone().map(|path| {
+                crate::health::RuntimeCoverageOptions {
+                    path,
+                    min_invocations_hot: options.min_invocations_hot,
+                    min_observation_volume: None,
+                    low_traffic_threshold: None,
+                }
+            }),
             analysis: analysis.clone(),
             max_crap: options.max_crap,
             flags: fallow_types::flag_set!(ComplexityFlags {

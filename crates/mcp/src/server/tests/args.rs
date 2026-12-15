@@ -2,14 +2,14 @@ use crate::params::*;
 use crate::tools::{
     build_analyze_args, build_audit_args, build_check_runtime_coverage_args, build_explain_args,
     build_feature_flags_args, build_find_duplication_args, build_find_similar_code_args,
-    build_fix_apply_args, build_fix_preview_args, build_get_blast_radius_args,
-    build_get_cleanup_candidates_args, build_get_cloud_deployment_changes_args,
-    build_get_cloud_review_packet_args, build_get_cloud_runtime_context_args,
-    build_get_hot_paths_args, build_get_importance_args, build_guard_args, build_health_args,
-    build_impact_closure_args, build_inspect_similar_code_args, build_list_boundaries_args,
-    build_list_suppressions_args, build_project_info_args, build_security_candidates_args,
-    build_trace_clone_args, build_trace_dependency_args, build_trace_export_args,
-    build_trace_file_args, parse_candidate_snapshot,
+    build_get_blast_radius_args, build_get_cleanup_candidates_args,
+    build_get_cloud_deployment_changes_args, build_get_cloud_review_packet_args,
+    build_get_cloud_runtime_context_args, build_get_hot_paths_args, build_get_importance_args,
+    build_guard_args, build_health_args, build_impact_closure_args,
+    build_inspect_similar_code_args, build_list_boundaries_args, build_list_suppressions_args,
+    build_project_info_args, build_security_candidates_args, build_trace_clone_args,
+    build_trace_dependency_args, build_trace_export_args, build_trace_file_args,
+    parse_candidate_snapshot,
 };
 
 /// Parse a validation error body into its `message` field. Arg builders emit
@@ -691,99 +691,6 @@ fn find_duplication_args_min_occurrences_rejects_one() {
     let msg = parse_validation_message(&err);
     assert!(msg.contains("min_occurrences must be at least 2"), "{msg}");
     assert!(msg.contains("(got 1)"), "{msg}");
-}
-
-#[test]
-fn fix_preview_args_include_dry_run() {
-    let args = build_fix_preview_args(&FixParams::default());
-    assert_eq!(args, ["fix", "--dry-run", "--format", "json", "--quiet"]);
-}
-
-#[test]
-fn fix_apply_args_include_plan() {
-    let args = build_fix_apply_args(&FixParams::default(), "plan.json");
-    assert_eq!(args[1..3], ["--plan", "plan.json"]);
-    assert!(!args.contains(&"--dry-run".to_string()));
-    assert_eq!(args[0], "fix");
-}
-
-#[test]
-fn fix_preview_args_with_all_options() {
-    let params = FixParams {
-        root: Some("/app".to_string()),
-        config: Some("config.json".to_string()),
-        allow_remote_extends: None,
-        production: Some(true),
-        workspace: Some("frontend".to_string()),
-        no_create_config: Some(true),
-        show_cascade: Some(true),
-        no_cache: Some(true),
-        threads: Some(4),
-        max_output_bytes: None,
-    };
-    let args = build_fix_preview_args(&params);
-    assert_eq!(
-        args,
-        [
-            "fix",
-            "--dry-run",
-            "--format",
-            "json",
-            "--quiet",
-            "--no-create-config",
-            "--show-cascade",
-            "--root",
-            "/app",
-            "--config",
-            "config.json",
-            "--no-cache",
-            "--threads",
-            "4",
-            "--production",
-            "--workspace",
-            "frontend",
-        ]
-    );
-}
-
-#[test]
-fn fix_apply_args_with_all_options() {
-    let params = FixParams {
-        root: Some("/app".to_string()),
-        config: Some("config.json".to_string()),
-        allow_remote_extends: None,
-        production: Some(true),
-        workspace: Some("frontend".to_string()),
-        no_create_config: Some(true),
-        show_cascade: Some(true),
-        no_cache: Some(true),
-        threads: Some(4),
-        max_output_bytes: None,
-    };
-    let args = build_fix_apply_args(&params, "plan.json");
-    assert_eq!(
-        args,
-        [
-            "fix",
-            "--plan",
-            "plan.json",
-            "--format",
-            "json",
-            "--quiet",
-            "--no-create-config",
-            "--show-cascade",
-            "--root",
-            "/app",
-            "--config",
-            "config.json",
-            "--no-cache",
-            "--threads",
-            "4",
-            "--production",
-            "--workspace",
-            "frontend",
-        ]
-    );
 }
 
 #[test]

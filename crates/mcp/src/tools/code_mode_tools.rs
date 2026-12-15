@@ -5,10 +5,8 @@ use std::sync::LazyLock;
 use std::sync::atomic::AtomicBool;
 
 use crate::params::{
-    AnalyzeParams, ArchitectureParams, AuditParams, CheckRuntimeCoverageParams, CombinedParams,
-    ExplainParams, FeatureFlagsParams, FindDuplicationParams, HealthParams, ImpactClosureParams,
-    ListBoundariesParams, ProjectInfoParams, SecurityCandidatesParams, TraceCloneParams,
-    TraceDependencyParams, TraceExportParams, TraceFileParams,
+    AnalyzeParams, CombinedParams, FeatureFlagsParams, ListBoundariesParams, ProjectInfoParams,
+    TraceCloneParams, TraceDependencyParams, TraceExportParams, TraceFileParams,
 };
 
 use fallow_config::DetectionMode as DuplicationMode;
@@ -27,17 +25,9 @@ use super::super::{
         non_empty_path, non_empty_string, programmatic_error_body, resolve_typed_coverage_inputs,
         shared_params, typed_api_value, workspace_patterns_from_param,
     },
-    build_analyze_args, build_architecture_args, build_audit_args,
-    build_check_runtime_coverage_args, build_explain_args, build_feature_flags_args,
-    build_find_duplication_args, build_get_blast_radius_args, build_get_cleanup_candidates_args,
-    build_get_hot_paths_args, build_get_importance_args, build_health_args,
-    build_impact_closure_args, build_list_boundaries_args, build_project_info_args,
-    build_security_candidates_args, build_trace_clone_args, build_trace_dependency_args,
-    build_trace_export_args, build_trace_file_args,
     flags::run_feature_flags_api_value,
     list_boundaries::run_list_boundaries_api_value,
     project_info::run_project_info_api_value,
-    push_global, push_production, push_remote_extends,
     run_inputs::{ToolProduction, TypedTool, typed_call},
     trace::{
         run_trace_clone_api_value, run_trace_dependency_api_value, run_trace_export_api_value,
@@ -252,39 +242,10 @@ impl CodeModeTool {
     }
 }
 
-/// How Code Mode executes one host call.
-///
-/// Standalone MCP tools always prefer `fallow-engine`. Code Mode is stricter,
-/// because `timeout_ms` has to mean something inside a sandbox capped at 30
-/// seconds, and `fallow-engine` cancellation is cooperative: the deadline asks an
-/// in-process analysis to stop, and it stops at its next stage boundary rather
-/// than immediately.
+/// The sandbox cancels analyses cooperatively and stops cloud children at the deadline.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum CodeModeBacking {
-    /// Runs in this process through `fallow-engine`. The deadline both answers the
-    /// caller and sets the call's cancellation token.
-    ///
-    /// What that buys differs per route, and the difference is the reason this
-    /// backing is not a promise of promptness:
-    ///
-    /// - `combined`, `checkChanged`, `featureFlags`, and the four trace routes
-    ///   carry the token into the engine session. They stop inside the per-file
-    ///   parse loop and at each pipeline stage boundary.
-    /// - `projectInfo` and `listBoundaries` parse nothing. Config load and file
-    ///   discovery are the whole call, so the token is read on either side of
-    ///   that and nowhere within it.
-    /// - `explain` reads a static table and never looks at the token.
-    ///
-    /// Even on the first group the stop is cooperative and unbounded: a token
-    /// set inside duplication detection or the dead-code detectors is not seen
-    /// until that stage ends, which on a large repository is seconds. This is
-    /// why the abandoned-call accounting still exists rather than being
-    /// replaced by cancellation.
     Api,
-    /// Runs as a child `fallow` process that is killed when `timeout_ms`
-    /// expires. Either `fallow-engine` has no programmatic route for the tool, or
-    /// the route exists and Code Mode trades its speed for a stop that is
-    /// bounded rather than cooperative.
     Subprocess,
 }
 
@@ -348,38 +309,25 @@ fn decision_surface(
 /// can claim a route the other does not have and no dispatch arm can go
 /// unreachable.
 fn api_route(tool: CodeModeTool) -> Option<ApiRoute> {
+    macro_rules! report_route {
+        ($report:path) => {
+            Some(|params, token| typed_api_value($report(&parse_params(params)?, token)))
+        };
+    }
     match tool {
         CodeModeTool::ImportPath => Some(import_path),
         CodeModeTool::ErrorTrace => Some(error_trace),
         CodeModeTool::Decision => Some(decision_surface),
-        CodeModeTool::Combined => Some(|params, cancellation| {
-            let params: CombinedParams = parse_params(params)?;
-            run_combined_api_value(&params, cancellation)
-        }),
-        CodeModeTool::ChangedDeadCode => Some(|params, cancellation| {
+        CodeModeTool::Combined => Some(call_combined),
+        CodeModeTool::Analyze | CodeModeTool::ChangedDeadCode => Some(|params, cancellation| {
             let params: AnalyzeParams = parse_params(params)?;
             run_changed_api_value(&params, cancellation)
         }),
-        CodeModeTool::ProjectInfo => Some(|params, cancellation| {
-            let params: ProjectInfoParams = parse_params(params)?;
-            run_project_info_api_value(&params, cancellation)
-        }),
-        CodeModeTool::TraceExport => Some(|params, cancellation| {
-            let params: TraceExportParams = parse_params(params)?;
-            run_trace_export_api_value(&params, cancellation)
-        }),
-        CodeModeTool::TraceFile => Some(|params, cancellation| {
-            let params: TraceFileParams = parse_params(params)?;
-            run_trace_file_api_value(&params, cancellation).map(Some)
-        }),
-        CodeModeTool::TraceDependency => Some(|params, cancellation| {
-            let params: TraceDependencyParams = parse_params(params)?;
-            run_trace_dependency_api_value(&params, cancellation).map(Some)
-        }),
-        CodeModeTool::TraceClone => Some(|params, cancellation| {
-            let params: TraceCloneParams = parse_params(params)?;
-            run_trace_clone_api_value(&params, cancellation).map(Some)
-        }),
+        CodeModeTool::ProjectInfo => Some(call_project_info),
+        CodeModeTool::TraceExport => Some(call_trace_export),
+        CodeModeTool::TraceFile => Some(call_trace_file),
+        CodeModeTool::TraceDependency => Some(call_trace_dependency),
+        CodeModeTool::TraceClone => Some(call_trace_clone),
         CodeModeTool::FallowExplain => Some(|params, _cancellation| {
             if let Some(name) = params["tool"].as_str()
                 && params.get("rule").is_none()
@@ -397,46 +345,145 @@ fn api_route(tool: CodeModeTool) -> Option<ApiRoute> {
                 .map(Some)
                 .map_err(|error| error.message)
         }),
-        CodeModeTool::FeatureFlags => Some(|params, cancellation| {
-            let params: FeatureFlagsParams = parse_params(params)?;
-            run_feature_flags_api_value(&params, cancellation)
-        }),
-        CodeModeTool::ListBoundaries => Some(|params, cancellation| {
-            let params: ListBoundariesParams = parse_params(params)?;
-            run_list_boundaries_api_value(&params, cancellation)
-        }),
-        // `fallow-engine` can run the first four and `check_architecture` (their
-        // standalone MCP tools do).
-        // They stay on the subprocess because killing the child is the only
-        // stop with an upper bound: cooperative cancellation unwinds at the
-        // next stage boundary, and a detector or graph pass on a large
-        // repository is not a bound `timeout_ms` can promise. `check_health`
-        // additionally builds its own session below the API options, and
-        // `audit` runs a second analysis in a temporary base worktree whose
-        // cleanup under cancellation is unexamined. The rest have no
-        // `fallow-engine` route at all.
-        CodeModeTool::Analyze
-        | CodeModeTool::CheckArchitecture
-        | CodeModeTool::FindDuplication
-        | CodeModeTool::CheckHealth
-        | CodeModeTool::Audit
-        | CodeModeTool::SecurityCandidates
-        | CodeModeTool::ImpactClosure
-        | CodeModeTool::CheckRuntimeCoverage
+        CodeModeTool::FeatureFlags => Some(call_feature_flags),
+        CodeModeTool::ListBoundaries => Some(call_list_boundaries),
+        CodeModeTool::CheckArchitecture => Some(call_check_architecture),
+        CodeModeTool::FindDuplication => Some(call_find_duplication),
+        CodeModeTool::CheckHealth => Some(call_check_health),
+        CodeModeTool::Audit => Some(call_audit),
+        CodeModeTool::SecurityCandidates => {
+            report_route!(crate::tools::security::run_security_candidates_report)
+        }
+        CodeModeTool::ImpactClosure => {
+            report_route!(crate::tools::impact::run_impact_closure_report)
+        }
+        CodeModeTool::Guard => report_route!(crate::tools::guard::run_guard_report),
+        CodeModeTool::Target => report_route!(crate::tools::inspect_target::inspect_target_report),
+        CodeModeTool::Symbol => report_route!(crate::tools::semantic::run_symbol_trace_report),
+        CodeModeTool::SymbolImpact => {
+            report_route!(crate::tools::semantic::run_symbol_impact_report)
+        }
+        CodeModeTool::Suppressions => {
+            report_route!(crate::tools::suppressions::run_list_suppressions_report)
+        }
+        CodeModeTool::CheckRuntimeCoverage
         | CodeModeTool::GetHotPaths
         | CodeModeTool::GetBlastRadius
         | CodeModeTool::GetImportance
-        | CodeModeTool::Guard
-        | CodeModeTool::Target
-        | CodeModeTool::Symbol
-        | CodeModeTool::SymbolImpact
-        | CodeModeTool::CloudContext
-        | CodeModeTool::CloudReview
-        | CodeModeTool::CloudChanges
-        | CodeModeTool::Brief
-        | CodeModeTool::Suppressions
-        | CodeModeTool::GetCleanupCandidates => None,
+        | CodeModeTool::GetCleanupCandidates => {
+            report_route!(crate::tools::check_runtime_coverage::coverage_report)
+        }
+        CodeModeTool::Brief => report_route!(crate::tools::audit::brief_report),
+        CodeModeTool::CloudContext | CodeModeTool::CloudReview | CodeModeTool::CloudChanges => None,
     }
+}
+
+fn call_combined(
+    params: serde_json::Value,
+    cancellation: crate::tools::embedded::Token,
+) -> Result<Option<serde_json::Value>, String> {
+    let params: CombinedParams = parse_params(params)?;
+    run_combined_api_value(&params, cancellation)
+}
+
+fn call_project_info(
+    params: serde_json::Value,
+    cancellation: crate::tools::embedded::Token,
+) -> Result<Option<serde_json::Value>, String> {
+    let params: ProjectInfoParams = parse_params(params)?;
+    run_project_info_api_value(&params, cancellation)
+}
+
+fn call_trace_export(
+    params: serde_json::Value,
+    cancellation: crate::tools::embedded::Token,
+) -> Result<Option<serde_json::Value>, String> {
+    let params: TraceExportParams = parse_params(params)?;
+    run_trace_export_api_value(&params, cancellation)
+}
+
+fn call_trace_file(
+    params: serde_json::Value,
+    cancellation: crate::tools::embedded::Token,
+) -> Result<Option<serde_json::Value>, String> {
+    let params: TraceFileParams = parse_params(params)?;
+    run_trace_file_api_value(&params, cancellation).map(Some)
+}
+
+fn call_trace_dependency(
+    params: serde_json::Value,
+    cancellation: crate::tools::embedded::Token,
+) -> Result<Option<serde_json::Value>, String> {
+    let params: TraceDependencyParams = parse_params(params)?;
+    run_trace_dependency_api_value(&params, cancellation).map(Some)
+}
+
+fn call_trace_clone(
+    params: serde_json::Value,
+    cancellation: crate::tools::embedded::Token,
+) -> Result<Option<serde_json::Value>, String> {
+    let params: TraceCloneParams = parse_params(params)?;
+    run_trace_clone_api_value(&params, cancellation).map(Some)
+}
+
+fn call_feature_flags(
+    params: serde_json::Value,
+    cancellation: crate::tools::embedded::Token,
+) -> Result<Option<serde_json::Value>, String> {
+    let params: FeatureFlagsParams = parse_params(params)?;
+    run_feature_flags_api_value(&params, cancellation)
+}
+
+fn call_list_boundaries(
+    params: serde_json::Value,
+    cancellation: crate::tools::embedded::Token,
+) -> Result<Option<serde_json::Value>, String> {
+    let params: ListBoundariesParams = parse_params(params)?;
+    run_list_boundaries_api_value(&params, cancellation)
+}
+
+fn call_check_architecture(
+    params: serde_json::Value,
+    token: crate::tools::embedded::Token,
+) -> Result<Option<serde_json::Value>, String> {
+    use fallow_engine::programmatic::{run_architecture, serialize_architecture_programmatic_json};
+    let options = crate::tools::architecture::architecture_options_from_params(
+        &parse_params(params)?,
+        token,
+        EnvSnapshot::capture(),
+    )?;
+    typed_api_value(run_architecture(&options).and_then(serialize_architecture_programmatic_json))
+}
+
+fn call_find_duplication(
+    params: serde_json::Value,
+    token: crate::tools::embedded::Token,
+) -> Result<Option<serde_json::Value>, String> {
+    use fallow_engine::programmatic::{run_duplication, serialize_duplication_programmatic_json};
+    let options = crate::tools::duplication::duplication_options_from_params(
+        &parse_params(params)?,
+        token,
+        EnvSnapshot::capture(),
+    )?;
+    typed_api_value(run_duplication(&options).and_then(serialize_duplication_programmatic_json))
+}
+
+fn call_check_health(
+    params: serde_json::Value,
+    token: crate::tools::embedded::Token,
+) -> Result<Option<serde_json::Value>, String> {
+    use crate::tools::health::*;
+    let options = health_report_from_params(&parse_params(params)?, token, EnvSnapshot::capture())?;
+    typed_api_value(health_typed_value(options, None))
+}
+
+fn call_audit(
+    params: serde_json::Value,
+    token: crate::tools::embedded::Token,
+) -> Result<Option<serde_json::Value>, String> {
+    use crate::tools::audit::*;
+    let options = audit_options_from_params(&parse_params(params)?, token, EnvSnapshot::capture())?;
+    typed_api_value(audit_typed_value(options, None))
 }
 
 /// An in-process host call: params and a cancellation token in, serialized
@@ -518,16 +565,20 @@ pub(super) fn run_api_tool(
                 .with_code("FALLOW_CANCELLED"),
         ));
     }
+    let mut params = params;
+    if let Some(args) = params.as_object_mut()
+        && let Some(group) = crate::routes::group(tool.name())
+    {
+        args.remove(group.key);
+    }
     api_route(tool).map_or(Ok(None), |route| route(params, cancellation))
 }
 
-pub(super) fn build_tool_args(
+pub(super) fn cloud_args(
     tool: CodeModeTool,
     params: serde_json::Value,
 ) -> Result<Vec<String>, String> {
-    use crate::tools::{
-        cloud_reads, cloud_runtime_context, guard, inspect_target, semantic, suppressions,
-    };
+    use crate::tools::{cloud_reads, cloud_runtime_context};
     let mut params = params;
     if let Some(args) = params.as_object_mut()
         && let Some(group) = crate::routes::group(tool.name())
@@ -535,15 +586,6 @@ pub(super) fn build_tool_args(
         args.remove(group.key);
     }
     match tool {
-        CodeModeTool::Guard => guard::build_guard_args(&parse_params(params)?),
-        CodeModeTool::Suppressions => {
-            suppressions::build_list_suppressions_args(&parse_params(params)?)
-        }
-        CodeModeTool::Target => inspect_target::build_inspect_args(&parse_params(params)?),
-        CodeModeTool::Symbol => {
-            semantic::build_semantic_symbol_args(&parse_params(params)?, "--trace")
-        }
-        CodeModeTool::SymbolImpact => semantic::build_symbol_impact_args(&parse_params(params)?),
         CodeModeTool::CloudContext => {
             cloud_runtime_context::build_get_cloud_runtime_context_args(&parse_params(params)?)
         }
@@ -553,170 +595,7 @@ pub(super) fn build_tool_args(
         CodeModeTool::CloudChanges => {
             cloud_reads::build_get_cloud_deployment_changes_args(&parse_params(params)?)
         }
-        CodeModeTool::ImportPath | CodeModeTool::ErrorTrace | CodeModeTool::Decision => {
-            Err("The analysis queue is full. Retry this call.".into())
-        }
-        CodeModeTool::Brief => {
-            let mut args = build_audit_args(&parse_params(params)?)?;
-            args.push("--brief".into());
-            Ok(args)
-        }
-        CodeModeTool::Analyze
-        | CodeModeTool::CheckArchitecture
-        | CodeModeTool::Combined
-        | CodeModeTool::ChangedDeadCode
-        | CodeModeTool::SecurityCandidates
-        | CodeModeTool::FindDuplication
-        | CodeModeTool::ProjectInfo => build_project_tool_args(tool, params),
-        CodeModeTool::TraceExport
-        | CodeModeTool::TraceFile
-        | CodeModeTool::ImpactClosure
-        | CodeModeTool::TraceDependency
-        | CodeModeTool::TraceClone => build_trace_tool_args(tool, params),
-        CodeModeTool::CheckHealth
-        | CodeModeTool::Audit
-        | CodeModeTool::FallowExplain
-        | CodeModeTool::ListBoundaries
-        | CodeModeTool::FeatureFlags => build_health_and_config_tool_args(tool, params),
-        CodeModeTool::CheckRuntimeCoverage
-        | CodeModeTool::GetHotPaths
-        | CodeModeTool::GetBlastRadius
-        | CodeModeTool::GetImportance
-        | CodeModeTool::GetCleanupCandidates => build_runtime_coverage_tool_args(tool, params),
-    }
-}
-
-fn build_project_tool_args(
-    tool: CodeModeTool,
-    params: serde_json::Value,
-) -> Result<Vec<String>, String> {
-    match tool {
-        CodeModeTool::Analyze | CodeModeTool::ChangedDeadCode => {
-            let params: AnalyzeParams = parse_params(params)?;
-            build_analyze_args(&params)
-        }
-        CodeModeTool::CheckArchitecture => {
-            let params: ArchitectureParams = parse_params(params)?;
-            build_architecture_args(&params)
-        }
-        CodeModeTool::Combined => {
-            let params: CombinedParams = parse_params(params)?;
-            if params.duplication_mode.is_some()
-                || params.duplication_near.is_some()
-                || params.duplication_min_tokens.is_some()
-                || params.duplication_min_lines.is_some()
-                || params.duplication_min_occurrences.is_some()
-                || params.duplication_threshold.is_some()
-                || params.duplication_skip_local.is_some()
-                || params.duplication_cross_language.is_some()
-                || params.duplication_ignore_imports.is_some()
-                || params.duplication_ignore_symlinks.is_some()
-                || params.score == Some(true)
-            {
-                return Err("The combined CLI cannot apply these overrides. Use analyze with kind = duplication or health, or set the options in your config.".into());
-            }
-            Ok(build_combined_args(&params))
-        }
-        CodeModeTool::SecurityCandidates => {
-            let params: SecurityCandidatesParams = parse_params(params)?;
-            build_security_candidates_args(&params)
-        }
-        CodeModeTool::FindDuplication => {
-            let params: FindDuplicationParams = parse_params(params)?;
-            build_find_duplication_args(&params)
-        }
-        CodeModeTool::ProjectInfo => {
-            let params: ProjectInfoParams = parse_params(params)?;
-            Ok(build_project_info_args(&params))
-        }
-        _ => unreachable!("project tool helper called with non-project tool"),
-    }
-}
-
-fn build_trace_tool_args(
-    tool: CodeModeTool,
-    params: serde_json::Value,
-) -> Result<Vec<String>, String> {
-    match tool {
-        CodeModeTool::TraceExport => {
-            let params: TraceExportParams = parse_params(params)?;
-            build_trace_export_args(&params)
-        }
-        CodeModeTool::TraceFile => {
-            let params: TraceFileParams = parse_params(params)?;
-            build_trace_file_args(&params)
-        }
-        CodeModeTool::ImpactClosure => {
-            let params: ImpactClosureParams = parse_params(params)?;
-            build_impact_closure_args(&params)
-        }
-        CodeModeTool::TraceDependency => {
-            let params: TraceDependencyParams = parse_params(params)?;
-            build_trace_dependency_args(&params)
-        }
-        CodeModeTool::TraceClone => {
-            let params: TraceCloneParams = parse_params(params)?;
-            build_trace_clone_args(&params)
-        }
-        _ => unreachable!("trace tool helper called with non-trace tool"),
-    }
-}
-
-fn build_health_and_config_tool_args(
-    tool: CodeModeTool,
-    params: serde_json::Value,
-) -> Result<Vec<String>, String> {
-    match tool {
-        CodeModeTool::CheckHealth => {
-            let params: HealthParams = parse_params(params)?;
-            Ok(build_health_args(&params))
-        }
-        CodeModeTool::Audit => {
-            let params: AuditParams = parse_params(params)?;
-            build_audit_args(&params)
-        }
-        CodeModeTool::FallowExplain => {
-            let params: ExplainParams = parse_params(params)?;
-            Ok(build_explain_args(&params))
-        }
-        CodeModeTool::ListBoundaries => {
-            let params: ListBoundariesParams = parse_params(params)?;
-            Ok(build_list_boundaries_args(&params))
-        }
-        CodeModeTool::FeatureFlags => {
-            let params: FeatureFlagsParams = parse_params(params)?;
-            Ok(build_feature_flags_args(&params))
-        }
-        _ => unreachable!("health/config helper called with unrelated tool"),
-    }
-}
-
-fn build_runtime_coverage_tool_args(
-    tool: CodeModeTool,
-    params: serde_json::Value,
-) -> Result<Vec<String>, String> {
-    match tool {
-        CodeModeTool::CheckRuntimeCoverage => {
-            let params: CheckRuntimeCoverageParams = parse_params(params)?;
-            Ok(build_check_runtime_coverage_args(&params))
-        }
-        CodeModeTool::GetHotPaths => {
-            let params: CheckRuntimeCoverageParams = parse_params(params)?;
-            Ok(build_get_hot_paths_args(&params))
-        }
-        CodeModeTool::GetBlastRadius => {
-            let params: CheckRuntimeCoverageParams = parse_params(params)?;
-            Ok(build_get_blast_radius_args(&params))
-        }
-        CodeModeTool::GetImportance => {
-            let params: CheckRuntimeCoverageParams = parse_params(params)?;
-            Ok(build_get_importance_args(&params))
-        }
-        CodeModeTool::GetCleanupCandidates => {
-            let params: CheckRuntimeCoverageParams = parse_params(params)?;
-            Ok(build_get_cleanup_candidates_args(&params))
-        }
-        _ => unreachable!("runtime coverage helper called with unrelated tool"),
+        _ => Err("Only cloud reads can use the coverage extension.".into()),
     }
 }
 
@@ -818,7 +697,9 @@ fn combined_duplication_mode(value: Option<&str>) -> Result<Option<DuplicationMo
     }
 }
 
+#[cfg(test)]
 fn build_combined_args(params: &CombinedParams) -> Vec<String> {
+    use super::super::{push_global, push_production, push_remote_extends};
     let mut args = vec![
         "--format".to_string(),
         "json".to_string(),
@@ -860,6 +741,7 @@ fn build_combined_args(params: &CombinedParams) -> Vec<String> {
     args
 }
 
+#[cfg(test)]
 fn push_opt_arg(args: &mut Vec<String>, flag: &str, value: Option<&str>) {
     if let Some(value) = value.filter(|value| !value.is_empty()) {
         args.extend([flag.to_string(), value.to_string()]);
@@ -874,7 +756,6 @@ where
 }
 
 pub async fn run_combined_tool(
-    binary: &str,
     args: crate::routes::Arguments,
 ) -> Result<rmcp::model::CallToolResult, rmcp::ErrorData> {
     use crate::tools::api_runtime::{call_cancellation, run_api_blocking, typed_tool_result};
@@ -896,13 +777,7 @@ pub async fn run_combined_tool(
         run_combined(&options).and_then(serialize_combined_programmatic_json)
     })
     .await?;
-    if let Some(result) = typed_tool_result("analyze", result) {
-        return Ok(result);
-    }
-    match build_tool_args(CodeModeTool::Combined, value) {
-        Ok(args) => crate::tools::run_tool(binary, "analyze", &args).await,
-        Err(error) => Ok(crate::server::invalid(error)),
-    }
+    Ok(typed_tool_result("analyze", result))
 }
 
 #[cfg(test)]
@@ -922,11 +797,21 @@ mod tests {
         }
     }
     #[test]
-    fn symbol_impact_forwards_the_target_without_the_tool_discriminator() {
-        let params = serde_json::json!({"kind":"symbol-impact","file":"src/lib.ts","export_name":"parse","max_output_bytes":4000});
-        let tool = CodeModeTool::resolve("trace", &params).unwrap();
-        let args = build_tool_args(tool, params).unwrap();
-        assert!(args.iter().any(|arg| arg.contains("parse")));
+    fn only_cloud_reads_use_a_subprocess() {
+        for &tool in CodeModeTool::all() {
+            let cloud = matches!(
+                tool,
+                CodeModeTool::CloudContext | CodeModeTool::CloudReview | CodeModeTool::CloudChanges
+            );
+            assert_eq!(
+                tool.backing() == CodeModeBacking::Subprocess,
+                cloud,
+                "{tool:?}"
+            );
+            if !cloud {
+                assert!(cloud_args(tool, serde_json::json!({})).is_err());
+            }
+        }
     }
 
     #[test]
@@ -1069,7 +954,7 @@ mod tests {
     /// The in-process route declines the call, so Code Mode runs the
     /// subprocess.
     #[test]
-    fn combined_declines_config_type_aware_analysis() {
+    fn combined_runs_config_type_aware_analysis() {
         let project = tempfile::tempdir().expect("project");
         std::fs::write(
             project.path().join("package.json"),
@@ -1087,7 +972,10 @@ mod tests {
             no_cache: Some(true),
             ..CombinedParams::default()
         };
-        assert_eq!(run_combined_api_value(&params, None), Ok(None));
+        assert_eq!(
+            run_combined_api_value(&params, None).unwrap().unwrap()["kind"],
+            "combined"
+        );
     }
 
     #[test]
@@ -1124,81 +1012,6 @@ mod tests {
 
         let args = build_combined_args(&CombinedParams::default());
         assert!(!args.contains(&"--no-baseline".to_string()), "{args:?}");
-    }
-
-    #[test]
-    fn combined_fallback_explains_how_to_apply_overrides() {
-        let params = serde_json::json!({"duplication_mode": "semantic"});
-        let error = build_tool_args(CodeModeTool::Combined, params).unwrap_err();
-        assert!(error.contains("duplication"));
-    }
-
-    #[test]
-    fn subprocess_tools_forward_remote_extends_only_when_explicitly_enabled() {
-        for tool in [
-            CodeModeTool::Analyze,
-            CodeModeTool::Combined,
-            CodeModeTool::FindDuplication,
-            CodeModeTool::CheckHealth,
-            CodeModeTool::Audit,
-        ] {
-            for (value, expected) in [(Some(true), true), (Some(false), false), (None, false)] {
-                let params = value.map_or_else(
-                    || serde_json::json!({}),
-                    |value| serde_json::json!({ "allow_remote_extends": value }),
-                );
-                let args = build_tool_args(tool, params).expect("subprocess arguments");
-
-                assert_eq!(
-                    args.contains(&"--allow-remote-extends".to_string()),
-                    expected,
-                    "{} with allow_remote_extends={value:?}",
-                    tool.name()
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn changed_dead_code_builder_forwards_remote_extends_only_when_explicitly_enabled() {
-        for (value, expected) in [(Some(true), true), (Some(false), false), (None, false)] {
-            let mut params = serde_json::json!({ "changed_since": "main" });
-            if let Some(value) = value {
-                params["allow_remote_extends"] = serde_json::json!(value);
-            }
-            let args = build_tool_args(CodeModeTool::ChangedDeadCode, params)
-                .expect("changed_dead_code arguments");
-
-            assert_eq!(
-                args.contains(&"--allow-remote-extends".to_string()),
-                expected,
-                "allow_remote_extends={value:?}"
-            );
-        }
-    }
-
-    #[test]
-    fn config_listing_builders_forward_remote_extends_only_when_explicitly_enabled() {
-        for tool in [
-            CodeModeTool::ProjectInfo,
-            CodeModeTool::ListBoundaries,
-            CodeModeTool::FeatureFlags,
-        ] {
-            for (value, expected) in [(Some(true), true), (Some(false), false), (None, false)] {
-                let params = value.map_or_else(
-                    || serde_json::json!({}),
-                    |value| serde_json::json!({ "allow_remote_extends": value }),
-                );
-                let args = build_tool_args(tool, params).expect("config listing arguments");
-
-                assert_eq!(
-                    args.contains(&"--allow-remote-extends".to_string()),
-                    expected,
-                    "{} with allow_remote_extends={value:?}",
-                    tool.name()
-                );
-            }
-        }
     }
 
     /// The modelled backing and the dispatcher cannot disagree: every

@@ -178,8 +178,11 @@ async fn cancel_tool_call(name: &str, arguments: serde_json::Value) -> (u32, boo
 
 #[tokio::test]
 async fn a_client_cancel_kills_the_subprocess_of_a_direct_tool_call() {
-    let (pid, exited) =
-        cancel_tool_call("project", serde_json::json!({"view":"suppressions"})).await;
+    let (pid, exited) = cancel_tool_call(
+        "coverage",
+        serde_json::json!({"view":"cloud-context","repo":"owner/project"}),
+    )
+    .await;
     assert!(
         exited,
         "the cancelled call left its subprocess {pid} running"
@@ -198,7 +201,7 @@ async fn a_client_cancel_kills_the_subprocess_of_a_code_mode_host_call() {
     let (pid, exited) = cancel_tool_call(
         "code_execute",
         serde_json::json!({
-            "code": "return fallow.analyze({kind:'health'});",
+            "code": "return fallow.coverage({view:'cloud-context',repo:'owner/project'});",
             "root": project.path().to_string_lossy(),
             "timeout_ms": 30_000
         }),

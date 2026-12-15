@@ -1,0 +1,371 @@
+use std::fs;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use serde_json::{Value, json};
+
+use super::{cli, compare, fixture};
+
+fn failed(report: &Value, gate: &str) {
+    let outcome = &report["gate_outcomes"][gate];
+    assert_eq!(outcome["status"], "fail", "{gate}: {outcome}");
+    assert_eq!(outcome["enforced"], true);
+    assert_eq!(report["exit_code"], 1);
+}
+
+#[test]
+fn baseline() {
+    let run = fixture();
+    let path = run.root.join("saved.json");
+    let file = path.to_str().unwrap();
+    let before = cli(&run.root, &["dead-code", "--save-baseline", file]);
+    failed(&before, "error-severity-findings");
+    let report = compare(
+        &run,
+        &["dead-code", "--explain", "--baseline", file],
+        "analyze",
+        json!({"kind":"dead-code","baseline":file}),
+    );
+    assert_eq!(report["gate_outcomes"]["stale-baseline"]["status"], "pass");
+    assert_eq!(report["exit_code"], 0);
+}
+
+#[test]
+fn regression() {
+    let run = fixture();
+    let path = run.root.join("counts.json");
+    let file = path.to_str().unwrap();
+    cli(
+        &run.root,
+        &["dead-code", "--save-regression-baseline", file],
+    );
+    for name in ["more", "extra"] {
+        fs::write(
+            run.root.join(format!("src/{name}.ts")),
+            "export const x = 0;\n",
+        )
+        .unwrap();
+    }
+    let report = compare(
+        &run,
+        &[
+            "dead-code",
+            "--explain",
+            "--fail-on-regression",
+            "--tolerance",
+            "1",
+            "--regression-baseline",
+            file,
+        ],
+        "analyze",
+        json!({"kind":"dead-code","fail_on_regression":true,"tolerance":"1","regression_baseline":file}),
+    );
+    failed(&report, "regression");
+    assert_eq!(
+        report["gate_outcomes"]["regression"]["threshold_label"],
+        "1"
+    );
+}
+
+#[test]
+fn group_by() {
+    let report = compare(
+        &fixture(),
+        &["dead-code", "--explain", "--group-by", "directory"],
+        "analyze",
+        json!({"kind":"dead-code","group_by":"directory"}),
+    );
+    assert_eq!(report["grouped_by"], "directory");
+}
+
+#[test]
+fn duplication_threshold() {
+    let report = compare(
+        &fixture(),
+        &["duplication", "--explain", "--threshold", "0.1"],
+        "analyze",
+        json!({"kind":"duplication","threshold":0.1,"include_fragments":true}),
+    );
+    failed(&report, "duplication-threshold");
+}
+
+#[test]
+fn explain_skipped() {
+    let run = fixture();
+    let skipped = run.root.join("storybook-static");
+    fs::create_dir(&skipped).unwrap();
+    fs::copy(run.root.join("src/a.ts"), skipped.join("copy.ts")).unwrap();
+    fs::write(
+        run.root.join(".fallowrc.json"),
+        r#"{"duplication":{"threshold":1}}"#,
+    )
+    .unwrap();
+    let report = compare(
+        &run,
+        &["duplication", "--explain", "--explain-skipped"],
+        "analyze",
+        json!({"kind":"duplication","explain_skipped":true,"include_fragments":true}),
+    );
+    failed(&report, "duplication-threshold");
+    assert_eq!(report["stats"]["clone_instances"], 2);
+    assert_eq!(report["stats"]["duplication_percentage"], 96.875);
+}
+
+fn health(args: &[&str], params: Value) -> Value {
+    compare(
+        &fixture(),
+        &[&["health", "--explain"][..], args].concat(),
+        "analyze",
+        {
+            let mut input = params;
+            input["kind"] = json!("health");
+            input
+        },
+    )
+}
+
+#[test]
+fn health_min_score() {
+    let report = health(&["--min-score", "100"], json!({"min_score":100}));
+    failed(&report, "health-min-score");
+}
+
+#[test]
+fn health_min_severity() {
+    let report = health(
+        &["--min-severity", "critical"],
+        json!({"min_severity":"critical"}),
+    );
+    assert_eq!(
+        report["gate_outcomes"]["health-min-severity"]["threshold_label"],
+        "critical"
+    );
+}
+
+#[test]
+fn shallow_directories() {
+    health(
+        &["--shallow-directories"],
+        json!({"shallow_directories":true}),
+    );
+}
+
+#[test]
+fn type_coupling() {
+    health(
+        &["--type-aware", "--type-coupling"],
+        json!({"type_aware":true,"type_coupling":true}),
+    );
+}
+
+#[test]
+fn churn_file() {
+    let run = fixture();
+    let file = run.root.join("churn.json");
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let events: Vec<_> = (1..=4)
+        .map(|days| {
+            json!({
+                "path": "src/a.ts", "timestamp": now - days * 86_400,
+                "author": "dev@example.com", "added": 6, "deleted": 1
+            })
+        })
+        .collect();
+    fs::write(
+        &file,
+        json!({"schema":"fallow-churn/v1","events":events}).to_string(),
+    )
+    .unwrap();
+    compare(
+        &run,
+        &[
+            "health",
+            "--explain",
+            "--hotspots",
+            "--churn-file",
+            file.to_str().unwrap(),
+        ],
+        "analyze",
+        json!({"kind":"health","hotspots":true,"churn_file":file}),
+    );
+}
+
+#[test]
+fn trend() {
+    let run = fixture();
+    cli(&run.root, &["health", "--save-snapshot"]);
+    compare(
+        &run,
+        &["health", "--explain", "--trend"],
+        "analyze",
+        json!({"kind":"health","trend":true}),
+    );
+}
+
+#[test]
+fn trend_from() {
+    let run = fixture();
+    let file = run.root.join("snapshot.json");
+    let path = file.to_str().unwrap();
+    cli(&run.root, &["health", "--save-snapshot", path]);
+    compare(
+        &run,
+        &["health", "--explain", "--trend-from", path],
+        "analyze",
+        json!({"kind":"health","trend_from":path}),
+    );
+}
+
+#[test]
+fn type_aware() {
+    let report = compare(
+        &fixture(),
+        &["dead-code", "--explain", "--type-aware"],
+        "analyze",
+        json!({"kind":"dead-code","type_aware":true}),
+    );
+    assert_eq!(report["type_aware"]["enabled"], true);
+}
+
+#[test]
+fn security_gate() {
+    let run = fixture();
+    let report = compare(
+        &run,
+        &[
+            "security",
+            "--candidates",
+            "--gate",
+            "new",
+            "--changed-since",
+            &run.base,
+        ],
+        "security",
+        json!({"candidates":true,"gate":"new","changed_since":run.base}),
+    );
+    assert_eq!(report["gate_outcomes"]["security"]["status"], "pass");
+}
+
+#[test]
+fn architecture_group_by() {
+    compare(
+        &fixture(),
+        &["architecture", "--explain", "--group-by", "directory"],
+        "analyze",
+        json!({"kind":"architecture","group_by":"directory"}),
+    );
+}
+
+#[test]
+fn audit_group_by() {
+    let run = fixture();
+    compare(
+        &run,
+        &[
+            "audit",
+            "--explain",
+            "--base",
+            &run.base,
+            "--group-by",
+            "directory",
+        ],
+        "audit",
+        json!({"base":run.base,"group_by":"directory"}),
+    );
+}
+
+#[test]
+fn changed_files_baseline() {
+    let run = fixture();
+    let path = run.root.join("saved.json");
+    let file = path.to_str().unwrap();
+    cli(&run.root, &["dead-code", "--save-baseline", file]);
+    compare(
+        &run,
+        &[
+            "dead-code",
+            "--explain",
+            "--changed-since",
+            &run.base,
+            "--baseline",
+            file,
+        ],
+        "analyze",
+        json!({"kind":"dead-code","changed_since":run.base,"baseline":file}),
+    );
+}
+
+#[test]
+fn health_group_by() {
+    health(
+        &["--group-by", "directory"],
+        json!({"group_by":"directory"}),
+    );
+}
+
+#[test]
+fn health_group() {
+    health(
+        &["--group-by", "directory", "--group", "src"],
+        json!({"group_by":"directory","group":"src"}),
+    );
+}
+
+#[test]
+fn health_summary() {
+    compare(
+        &fixture(),
+        &["health", "--explain", "--summary"],
+        "analyze",
+        json!({"kind":"health","summary":true}),
+    );
+}
+
+#[test]
+fn duplication_group_by() {
+    compare(
+        &fixture(),
+        &["duplication", "--explain", "--group-by", "directory"],
+        "analyze",
+        json!({"kind":"duplication","group_by":"directory","include_fragments":true}),
+    );
+}
+
+#[test]
+fn configured_type_aware() {
+    let run = fixture();
+    fs::write(
+        run.root.join(".fallowrc.json"),
+        r#"{"typeAware":{"enabled":true}}"#,
+    )
+    .unwrap();
+    let report = compare(
+        &run,
+        &["dead-code", "--explain"],
+        "analyze",
+        json!({"kind":"dead-code"}),
+    );
+    assert_eq!(report["type_aware"]["enabled"], true);
+}
+
+#[test]
+fn report_only() {
+    let report = compare(
+        &fixture(),
+        &[
+            "duplication",
+            "--explain",
+            "--threshold",
+            "0.1",
+            "--report-only",
+        ],
+        "analyze",
+        json!({"kind":"duplication","threshold":0.1,"include_fragments":true,"report_only":true}),
+    );
+    let gate = &report["gate_outcomes"]["duplication-threshold"];
+    assert_eq!(gate["status"], "fail");
+    assert_eq!(gate["enforced"], false);
+    assert_eq!(report["exit_code"], 0);
+}

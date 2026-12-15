@@ -807,11 +807,9 @@ pub const CAPABILITY_PARITY: &[CapabilityParityRow] = &[
     CapabilityParityRow {
         capability: "dead-code baseline",
         api_runner: Some("run_dead_code_with_baseline"),
-        napi_export: None,
-        mcp_tool: None,
-        omission_note: Some(
-            "Dead-code analysis that hides the findings of a saved dead-code baseline, read by the same engine function as `fallow dead-code --baseline`. No napi export. The MCP `analyze` tool takes a baseline through its CLI fallback, so it has no dedicated tool.",
-        ),
+        napi_export: Some("analyze"),
+        mcp_tool: Some("analyze"),
+        omission_note: None,
     },
     CapabilityParityRow {
         capability: "changed-scope dead code",
@@ -823,6 +821,13 @@ pub const CAPABILITY_PARITY: &[CapabilityParityRow] = &[
     CapabilityParityRow {
         capability: "changed-code review gate",
         api_runner: Some("run_audit"),
+        napi_export: Some("audit"),
+        mcp_tool: Some("audit"),
+        omission_note: None,
+    },
+    CapabilityParityRow {
+        capability: "audit brief",
+        api_runner: Some("run_audit_brief"),
         napi_export: Some("audit"),
         mcp_tool: Some("audit"),
         omission_note: None,
@@ -967,7 +972,7 @@ pub const CAPABILITY_PARITY: &[CapabilityParityRow] = &[
         napi_export: None,
         mcp_tool: Some("mutation"),
         omission_note: Some(
-            "One mutant of a saved mutation report, with a stale status when the source changed. MCP shells out to `fallow mutation inspect`; no run_* API runner and no napi export.",
+            "The mutation runner reads a saved mutant and checks the source. Node has no mutation export.",
         ),
     },
     CapabilityParityRow {
@@ -976,11 +981,9 @@ pub const CAPABILITY_PARITY: &[CapabilityParityRow] = &[
         napi_export: None,
         mcp_tool: Some("mutation"),
         omission_note: Some(
-            "The open tasks of a saved mutation report as one batch. MCP shells out to `fallow mutation tasks`; no run_* API runner and no napi export.",
+            "The mutation runner lists open tasks from the saved report. Node has no mutation export.",
         ),
     },
-    // -- MCP-only tools that shell out to the CLI: no api runner, no napi
-    //    export. --
     CapabilityParityRow {
         capability: "Code Mode composition",
         api_runner: None,
@@ -992,12 +995,10 @@ pub const CAPABILITY_PARITY: &[CapabilityParityRow] = &[
     },
     CapabilityParityRow {
         capability: "security candidates",
-        api_runner: None,
+        api_runner: Some("run_security"),
         napi_export: None,
         mcp_tool: Some("security"),
-        omission_note: Some(
-            "MCP runs `fallow security` as a child process. The engine and the Node addon have no security candidate runner.",
-        ),
+        omission_note: Some("The Node addon has no security analysis."),
     },
     CapabilityParityRow {
         capability: "semantic similar-code inspection",
@@ -1005,105 +1006,85 @@ pub const CAPABILITY_PARITY: &[CapabilityParityRow] = &[
         napi_export: None,
         mcp_tool: Some("similar_code"),
         omission_note: Some(
-            "Use similar_code with action inspect to check an exact snapshot through the CLI.",
+            "Use similar_code with action inspect to check an exact snapshot with the similar-code companion.",
         ),
     },
     CapabilityParityRow {
         capability: "target inspection",
-        api_runner: None,
-        napi_export: None,
+        api_runner: Some("run_inspect"),
+        napi_export: Some("inspect"),
         mcp_tool: Some("inspect"),
-        omission_note: Some(
-            "Single-target evidence bundle. MCP shells out to `fallow inspect`; served by a bespoke serializer rather than a run_* runner, and no napi export.",
-        ),
+        omission_note: None,
     },
     CapabilityParityRow {
         capability: "architecture guard",
-        api_runner: None,
-        napi_export: None,
+        api_runner: Some("run_guard"),
+        napi_export: Some("guard"),
         mcp_tool: Some("guard"),
-        omission_note: Some("The CLI checks proposed paths against the architecture rules."),
+        omission_note: None,
     },
     CapabilityParityRow {
         capability: "runtime-coverage merge",
         api_runner: None,
         napi_export: None,
         mcp_tool: Some("coverage"),
-        omission_note: Some(
-            "Runtime-coverage merge into health. MCP shells out to `fallow health --runtime-coverage`; no dedicated run_* runner (run_health covers base health) and no napi export.",
-        ),
+        omission_note: Some("The health runner supplies this view through the coverage tool."),
     },
     CapabilityParityRow {
         capability: "cloud runtime context",
         api_runner: None,
         napi_export: None,
         mcp_tool: Some("coverage"),
-        omission_note: Some(
-            "Runtime coverage read from Fallow Cloud. MCP shells out to `fallow coverage analyze --cloud`; no dedicated run_* runner and no napi export, and the pull is the CLI's only networked coverage path.",
-        ),
+        omission_note: Some("The signed coverage extension reads cloud data for MCP."),
     },
     CapabilityParityRow {
         capability: "cloud review packet",
         api_runner: None,
         napi_export: None,
         mcp_tool: Some("coverage"),
-        omission_note: Some(
-            "Production facts of changed code read from fallow cloud. MCP shells out to `fallow coverage review-packet`; no dedicated run_* runner and no napi export, because the read is a network call with no local analysis.",
-        ),
+        omission_note: Some("The signed coverage extension reads cloud data for MCP."),
     },
     CapabilityParityRow {
         capability: "cloud deployment changes",
         api_runner: None,
         napi_export: None,
         mcp_tool: Some("coverage"),
-        omission_note: Some(
-            "The fallow cloud deployment change report. MCP shells out to `fallow coverage deployment-changes`; no dedicated run_* runner and no napi export, because the read is a network call with no local analysis.",
-        ),
+        omission_note: Some("The signed coverage extension reads cloud data for MCP."),
     },
     CapabilityParityRow {
         capability: "runtime-coverage hot paths",
         api_runner: None,
         napi_export: None,
         mcp_tool: Some("coverage"),
-        omission_note: Some(
-            "Runtime-coverage hot-path view. MCP shells out to `fallow health --runtime-coverage`; no dedicated run_* runner and no napi export.",
-        ),
+        omission_note: Some("The health runner supplies this view through the coverage tool."),
     },
     CapabilityParityRow {
         capability: "runtime-coverage blast radius",
         api_runner: None,
         napi_export: None,
         mcp_tool: Some("coverage"),
-        omission_note: Some(
-            "Runtime-coverage blast-radius view. MCP shells out to `fallow health --runtime-coverage`; no dedicated run_* runner and no napi export.",
-        ),
+        omission_note: Some("The health runner supplies this view through the coverage tool."),
     },
     CapabilityParityRow {
         capability: "runtime-coverage importance",
         api_runner: None,
         napi_export: None,
         mcp_tool: Some("coverage"),
-        omission_note: Some(
-            "Runtime-coverage importance view. MCP shells out to `fallow health --runtime-coverage`; no dedicated run_* runner and no napi export.",
-        ),
+        omission_note: Some("The health runner supplies this view through the coverage tool."),
     },
     CapabilityParityRow {
         capability: "runtime-coverage cleanup candidates",
         api_runner: None,
         napi_export: None,
         mcp_tool: Some("coverage"),
-        omission_note: Some(
-            "Runtime-coverage cleanup-candidate view. MCP shells out to `fallow health --runtime-coverage`; no dedicated run_* runner and no napi export.",
-        ),
+        omission_note: Some("The health runner supplies this view through the coverage tool."),
     },
     CapabilityParityRow {
         capability: "design-token blast radius",
         api_runner: None,
         napi_export: None,
         mcp_tool: Some("analyze"),
-        omission_note: Some(
-            "Design-token blast radius. MCP shells out to `fallow health --css`; no dedicated run_* runner and no napi export.",
-        ),
+        omission_note: Some("The health runner supplies this view through the coverage tool."),
     },
     CapabilityParityRow {
         capability: "rule explanation",
@@ -1119,18 +1100,14 @@ pub const CAPABILITY_PARITY: &[CapabilityParityRow] = &[
         api_runner: None,
         napi_export: None,
         mcp_tool: Some("feedback"),
-        omission_note: Some(
-            "Feedback report for the Fallow maintainers. MCP shells out to `fallow feedback`, which calls the GitHub CLI; no run_* runner and no napi export.",
-        ),
+        omission_note: Some("The signed fallow-connect extension handles feedback for MCP."),
     },
     CapabilityParityRow {
         capability: "auto-fix preview",
         api_runner: None,
         napi_export: None,
         mcp_tool: Some("fix_preview"),
-        omission_note: Some(
-            "Auto-fix dry run. MCP shells out to `fallow fix --dry-run`; no run_* runner and no napi export (the addon has no fix surface).",
-        ),
+        omission_note: Some("The fix module builds a preview in process. Node has no fix export."),
     },
     CapabilityParityRow {
         capability: "auto-fix apply",
@@ -1138,17 +1115,15 @@ pub const CAPABILITY_PARITY: &[CapabilityParityRow] = &[
         napi_export: None,
         mcp_tool: Some("fix_apply"),
         omission_note: Some(
-            "MCP applies the preview with `fallow fix --plan <FILE>`. The API and Node addon have no fix runner.",
+            "The fix module checks and applies the approved preview. Node has no fix export.",
         ),
     },
     CapabilityParityRow {
         capability: "suppression inventory",
-        api_runner: None,
+        api_runner: Some("run_suppressions"),
         napi_export: None,
         mcp_tool: Some("project"),
-        omission_note: Some(
-            "Active fallow-ignore inventory. MCP shells out to `fallow suppressions`; no run_* runner and no napi export.",
-        ),
+        omission_note: Some("The Node addon has no suppression inventory."),
     },
     CapabilityParityRow {
         capability: "reverse-dependency closure",
@@ -1156,7 +1131,7 @@ pub const CAPABILITY_PARITY: &[CapabilityParityRow] = &[
         napi_export: None,
         mcp_tool: Some("inspect"),
         omission_note: Some(
-            "Reverse-dependency closure for a path. MCP shells out to `fallow dead-code --impact-closure`; no dedicated run_* runner and no napi export.",
+            "The inspection module computes the closure for MCP. Node exposes file and symbol targets.",
         ),
     },
 ];
@@ -1419,7 +1394,13 @@ mod tests {
             .collect();
         assert_eq!(
             exports,
-            std::collections::BTreeSet::from(["analyze", "audit", "similarCode"])
+            std::collections::BTreeSet::from([
+                "analyze",
+                "audit",
+                "guard",
+                "inspect",
+                "similarCode"
+            ])
         );
     }
 }

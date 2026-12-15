@@ -30,7 +30,6 @@ use rmcp::model::{
 };
 use rmcp::service::{Peer, PeerRequestOptions, RoleServer};
 use serde_json::Value;
-use tokio::process::Command;
 
 use super::call_telemetry;
 use super::fix_confirm::ConfirmRoute;
@@ -196,11 +195,11 @@ async fn apply(binary: &str, decision: Decision) {
 /// Run `fallow telemetry <args> --format json --quiet` and return its
 /// stdout on success.
 async fn run_telemetry(binary: &str, args: &[&str]) -> Option<Vec<u8>> {
-    let mut command = Command::new(binary);
+    let mut command = super::fallback_policy::prepare(binary, &["telemetry".into()])
+        .await
+        .ok()?;
     command
-        .arg("telemetry")
         .args(args)
-        .args(["--format", "json", "--quiet"])
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())

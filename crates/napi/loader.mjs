@@ -7,5 +7,5 @@ import { createRequire } from "node:module";
 const require = createRequire(import.meta.url);
 const binding = require("./loader.js");
 
-export const { analyze, audit, similarCode } = binding;
+export const { analyze, audit, guard, inspect, similarCode } = binding;
 export default binding;

@@ -681,24 +681,11 @@ fn compute_brief_impact_closure(
     fallow_engine::module_graph::impact_closure_for_changed_paths(graph, root, changed_files)
 }
 
-/// Scope note on every co-change gap fact.
-const CO_CHANGE_GAP_NOTE: &str = "history evidence, not a proof that the partner must change";
-
-/// Compute the co-change gaps for the review brief: changed files whose
-/// hidden change-coupling partner is not in the diff.
-///
-/// Reads the churn pass on `check.brief_churn`, which routing also reads, and
-/// the retained graph for the static edges. Applies `health.ignore` and the
-/// workspace filter like the `change_coupling` health section. Empty off the
-/// brief path, without a commit history, and on a shallow clone, whose
-/// history cannot show coupling.
 fn compute_brief_co_change_gaps(
     opts: &AuditOptions<'_>,
     check: &CheckResult,
     changed_files: &FxHashSet<PathBuf>,
 ) -> Vec<fallow_output::CoChangeGapFact> {
-    use fallow_engine::change_coupling as coupling;
-
     let root = opts.root;
     let Some(graph) = check
         .shared_parse
@@ -708,15 +695,6 @@ fn compute_brief_co_change_gaps(
     else {
         return Vec::new();
     };
-    let Some(churn) = check.brief_churn.as_ref() else {
-        return Vec::new();
-    };
-    if churn.shallow_clone {
-        return Vec::new();
-    }
-    let links = coupling::StaticLinkIndex::from_retained_graph(graph);
-    let settings = coupling::ChangeCouplingSettings::from(&check.config.health.change_coupling);
-    let mut analysis = coupling::analyze_change_history(&churn.commits, &links, &settings);
     // The check already reported an invalid workspace selection.
     let ws_roots = fallow_engine::workspace_scope::resolve_workspace_scope(
         root,
@@ -726,32 +704,14 @@ fn compute_brief_co_change_gaps(
     )
     .ok()
     .flatten();
-    let ignore_set = coupling::health_ignore_set(&check.config.health.ignore);
-    let scope = coupling::PairScope {
+    fallow_engine::programmatic::brief::co_change_gaps(
         root,
-        ignore_set: &ignore_set,
-        ws_roots: ws_roots.as_ref(),
-        diff_index: None,
-    };
-    analysis
-        .hidden_pairs
-        .retain(|pair| scope.contains(&pair.path_a, &pair.path_b));
-    let relative = |path: &std::path::Path| {
-        path.strip_prefix(root)
-            .unwrap_or(path)
-            .to_string_lossy()
-            .replace('\\', "/")
-    };
-    coupling::co_change_gaps(&analysis, changed_files)
-        .into_iter()
-        .map(|gap| fallow_output::CoChangeGapFact {
-            changed_file: relative(&gap.changed),
-            partner_file: relative(&gap.partner),
-            shared_revisions: gap.shared_revisions,
-            degree: gap.degree,
-            note: CO_CHANGE_GAP_NOTE.to_owned(),
-        })
-        .collect()
+        &check.config,
+        Some(graph),
+        check.brief_churn.as_ref(),
+        ws_roots.as_ref(),
+        changed_files,
+    )
 }
 
 /// Compute the partition + order for the review brief's stage 2 from the
@@ -878,31 +838,7 @@ fn compute_brief_test_reach(
 /// diff. The brief labels an export `new` only when its name is not among
 /// them. A renamed file is read at its path before the rename. `None` when
 /// the project has no tests, because the brief then lists no rows.
-fn compute_brief_test_reach_base_exports(
-    root: &std::path::Path,
-    base_ref: &str,
-    reach: &fallow_engine::module_graph::TestReachPaths,
-    diff_index: &fallow_output::DiffIndex,
-) -> Option<FxHashMap<String, FxHashSet<String>>> {
-    if !reach.has_tests {
-        return None;
-    }
-    let mut files: Vec<(String, String)> = Vec::new();
-    for export in &reach.exports {
-        // The rows keep the file order of the graph, so the rows of one file
-        // are adjacent.
-        if files.last().is_some_and(|(head, _)| *head == export.file) {
-            continue;
-        }
-        let base = diff_index
-            .old_path_for_root_relative(&export.file)
-            .map_or_else(|| export.file.clone(), std::borrow::Cow::into_owned);
-        files.push((export.file.clone(), base));
-    }
-    Some(fallow_engine::audit::audit_run::export_names_at_base(
-        root, base_ref, &files,
-    ))
-}
+use fallow_engine::programmatic::brief::compute_brief_test_reach_base_exports;
 
 /// Run the audit of `opts` with the run that its options resolve.
 #[cfg(test)]

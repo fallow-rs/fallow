@@ -18,13 +18,11 @@ use super::api_runtime::{
     shared_params, workspace_patterns_from_param,
 };
 use super::run_inputs::{ToolProduction, TypedTool, typed_call};
+#[cfg(test)]
 use super::{push_global, push_remote_extends, push_scope};
 
 /// Run `feature_flags` through the typed API.
-pub async fn run_feature_flags(
-    _binary: &str,
-    params: FeatureFlagsParams,
-) -> Result<CallToolResult, McpError> {
+pub async fn run_feature_flags(params: FeatureFlagsParams) -> Result<CallToolResult, McpError> {
     let cancellation = call_cancellation();
     let options = match feature_flags_options_from_params(
         &params,
@@ -58,6 +56,7 @@ pub fn run_feature_flags_api_value(
 }
 
 /// Build CLI arguments for the `feature_flags` tool.
+#[cfg(test)]
 pub fn build_feature_flags_args(params: &FeatureFlagsParams) -> Vec<String> {
     let mut args = vec![
         "flags".to_string(),
@@ -169,14 +168,11 @@ mod tests {
         )
         .expect("write source");
 
-        let result = run_feature_flags(
-            "unused-binary-on-api-path",
-            FeatureFlagsParams {
-                root: Some(project.path().display().to_string()),
-                no_cache: Some(true),
-                ..FeatureFlagsParams::default()
-            },
-        )
+        let result = run_feature_flags(FeatureFlagsParams {
+            root: Some(project.path().display().to_string()),
+            no_cache: Some(true),
+            ..FeatureFlagsParams::default()
+        })
         .await
         .expect("mcp result");
 
@@ -210,15 +206,12 @@ mod tests {
         )
         .expect("write source");
 
-        let result = run_feature_flags(
-            "unused-binary-on-api-path",
-            FeatureFlagsParams {
-                root: Some(project.path().display().to_string()),
-                no_cache: Some(true),
-                top: Some(1),
-                ..FeatureFlagsParams::default()
-            },
-        )
+        let result = run_feature_flags(FeatureFlagsParams {
+            root: Some(project.path().display().to_string()),
+            no_cache: Some(true),
+            top: Some(1),
+            ..FeatureFlagsParams::default()
+        })
         .await;
 
         let result = result.expect("mcp result");

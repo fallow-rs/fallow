@@ -1,6 +1,7 @@
 //! Type-aware `_meta` field and metric definitions for `--explain` and MCP JSON output.
 
-pub(super) fn add_type_aware_explanations(meta: &mut fallow_types::envelope::Meta) {
+/// Explain the semantic fields of a dead-code report.
+pub fn add_type_aware_explanations(meta: &mut fallow_types::envelope::Meta) {
     add_type_aware_field_definitions(meta);
     add_type_aware_metric_definitions(meta);
 }
@@ -444,4 +445,64 @@ fn type_aware_metric(
         range: Some(range.to_owned()),
         interpretation: Some(interpretation.to_owned()),
     }
+}
+
+/// Explain exact symbol traces and impact reports.
+pub fn attach_semantic_explain_meta(value: &mut serde_json::Value, explain: bool) {
+    if !explain {
+        return;
+    }
+    let Some(root) = value.as_object_mut() else {
+        return;
+    };
+    let meta = root
+        .entry("_meta")
+        .or_insert_with(|| serde_json::Value::Object(serde_json::Map::new()));
+    let Some(meta) = meta.as_object_mut() else {
+        return;
+    };
+    meta.entry("docs").or_insert_with(|| {
+        serde_json::Value::String("https://fallow.tools/docs/analysis/type-aware/".to_string())
+    });
+    meta.entry("field_definitions").or_insert_with(|| {
+        serde_json::json!({
+            "semantic": "Authoritative checker-backed evidence. When present, trust semantic.identity, semantic.status, and semantic.references over the syntactic root trace fields. The proof covers only the lane named by semantic.target.namespace, so when the root trace lists a reference the proof does not, the root evidence is wider rather than stale.",
+            "semantic.identity": "Compatibility identity for the selected effective TypeScript projects and semantic capabilities.",
+            "semantic.status": "Whether checker-backed evidence is complete, partial, or unavailable.",
+            "semantic.references": "Bounded exact TypeScript checker references for the requested module export or class member.",
+            "identity": "Compatibility identity for this exact-symbol semantic impact query.",
+            "status": "Whether exact-symbol impact evidence is complete, partial, or unavailable.",
+            "direct_consumers": "Files that import or re-export this exact module export.",
+            "affected_files": "Transitively affected project files derived from the exact consumer graph.",
+            "targeted_tests": "Test entry points with a proven dependency path to the exact symbol."
+        })
+    });
+    meta.entry("metrics").or_insert_with(|| {
+        serde_json::json!({
+            "semantic.total_reference_count": {
+                "name": "Exact reference count",
+                "description": "Checker-resolved references before evidence bounding.",
+                "range": "[0, infinity)",
+                "interpretation": "Zero is meaningful only when semantic.status is complete."
+            },
+            "total_direct_consumer_count": {
+                "name": "Direct consumer count",
+                "description": "Exact module consumers before evidence bounding.",
+                "range": "[0, infinity)",
+                "interpretation": "Higher means a wider immediate change surface."
+            },
+            "total_affected_file_count": {
+                "name": "Affected file count",
+                "description": "Transitive exact-symbol impact files before evidence bounding.",
+                "range": "[0, infinity)",
+                "interpretation": "Higher means a wider downstream change surface."
+            },
+            "total_targeted_test_count": {
+                "name": "Targeted test count",
+                "description": "Tests with a proven dependency path to the exact symbol.",
+                "range": "[0, infinity)",
+                "interpretation": "Use these tests first, then retain the normal project verification gates."
+            }
+        })
+    });
 }

@@ -47,6 +47,7 @@ pub use runtime::gates::{
     RegressionOptions, SkippedFiles, TypeAwarePolicy,
     health::{HealthReportOptions, HealthRequest},
 };
+pub use runtime::run_audit_brief;
 pub use runtime::{AuditComparisonRun, AuditRequest, PreparedAudit};
 pub use runtime::{CONFIG_BASELINE_MISSING, layers_turn_on_type_aware};
 pub use runtime::{
@@ -65,17 +66,18 @@ pub use runtime::{
     run_trace_export, run_trace_file, run_trace_import_path,
 };
 pub use runtime::{
-    guard::{self, GuardOptions, GuardReport, serialize_guard_programmatic_json},
+    guard::{self, GuardOptions, GuardReport, run_guard, serialize_guard_programmatic_json},
     inspect::{
         self, InspectHost, InspectOptions, InspectOutput, InspectRun, InspectSemanticEvidence,
-        InspectSymbol, InspectTarget, inspect_symbol, semantic_error_sections,
+        InspectSymbol, InspectTarget, inspect_symbol, run_inspect, semantic_error_sections,
     },
     security::{
-        self, PreparedSecurity, SecurityFlags, SecurityOptions, SecurityRun,
+        self, PreparedSecurity, SecurityFlags, SecurityOptions, SecurityRun, run_security,
         serialize_security_programmatic_json,
     },
     suppressions::{
         self, SuppressionInventoryOutput, SuppressionScope, SuppressionsError, SuppressionsOptions,
+        run_suppressions,
     },
 };
 pub use runtime_json::{
@@ -108,7 +110,9 @@ pub use crate::public_api::{
 };
 pub use crate::session::{AnalysisSession, SessionParseCounts};
 pub mod audit_base;
+pub mod brief;
 pub mod context;
+pub mod extensions;
 pub mod mutation;
 pub mod mutation_report;
 pub mod run;

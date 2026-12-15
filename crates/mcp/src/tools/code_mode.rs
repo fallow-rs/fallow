@@ -91,12 +91,11 @@ use code_mode_envelope::{SnippetLimits, error_envelope, omitted_field, refuse_be
 use code_mode_rust::reject_rust_root;
 #[cfg(test)]
 use code_mode_subprocess::normalize_output;
-use code_mode_subprocess::run_fallow_sync;
+use code_mode_subprocess::run_extension_sync;
 #[cfg(test)]
 pub use code_mode_tools::code_mode_subprocess_aliases;
 use code_mode_tools::{
-    CODE_MODE_ALIASES, CodeModeBacking, CodeModeTool, build_tool_args, merge_default_root,
-    run_api_tool,
+    CODE_MODE_ALIASES, CodeModeBacking, CodeModeTool, cloud_args, merge_default_root, run_api_tool,
 };
 pub use code_mode_worker::{
     CODE_MODE_WORKER_FLAG, CodeModeWorker, execute_code_mode_isolated, run_code_mode_worker,
@@ -1050,11 +1049,11 @@ fn dispatch_host_call(
         return Ok(serde_json::to_string(&value).unwrap_or_else(|_| "{}".to_string()));
     }
     let report_only = params["report_only"] == true;
-    let mut args = build_tool_args(tool, params)?;
+    let mut args = cloud_args(tool, params)?;
     if report_only {
         args.push("--report-only".into());
     }
-    run_fallow_sync(
+    run_extension_sync(
         binary,
         "code_execute",
         &args,
@@ -1244,18 +1243,9 @@ fn run_api_tool_with_deadline(
     )
 }
 
-/// Run an in-process host call under the sandbox deadline, or decline it so the
-/// caller falls back to the killable subprocess.
-///
-/// The deadline and a client cancel of `request` set the call's cancellation
-/// token, so the abandoned analysis
-/// stops at its next `fallow-engine` stage boundary rather than always running to
-/// completion. That stop is cooperative and has no upper bound: a token set
-/// inside a long stage is not seen until the stage ends, and one route
-/// (`explain`) does not read it at all. `abandoned` is therefore still what
-/// bounds how much orphaned work a long-lived server can stack up: once the
-/// bound is reached, further host calls take the subprocess path until the
-/// abandoned analyses drain.
+/// A timeout or client cancellation sets the token. Analysis can continue
+/// until the next stage boundary. Reject new work when the outstanding
+/// analyses reach the limit. Only cloud reads return no API route.
 fn run_api_tool_with_deadline_and_runner<F>(
     tool: CodeModeTool,
     params: serde_json::Value,
@@ -1280,7 +1270,7 @@ where
         return Err("code mode execution timed out".to_string());
     }
     if abandoned.saturated() {
-        return Ok(None);
+        return Err("The analysis queue is full. Retry this call.".into());
     }
     let (state, completion) = abandoned.start();
     let cancellation = Arc::new(AtomicBool::new(false));
@@ -1503,7 +1493,7 @@ mod tests {
     }
 
     #[test]
-    fn heavy_code_mode_analyze_uses_cancellable_subprocess_path() {
+    fn heavy_code_mode_analyze_runs_without_the_cli() {
         let temp = tempfile::tempdir().expect("tempdir");
         fs::create_dir(temp.path().join("src")).expect("src dir");
         fs::write(
@@ -1529,13 +1519,10 @@ mod tests {
             },
             None,
         )
-        .expect_err("heavy analyze should use the cancellable subprocess path");
-
-        let json: serde_json::Value = serde_json::from_str(&output).expect("code mode json");
-        assert_eq!(json["ok"].as_bool(), Some(false));
-        assert_eq!(json["calls"][0]["tool"].as_str(), Some("analyze"));
-        assert_eq!(json["calls"][0]["ok"].as_bool(), Some(false));
-        assert_eq!(json["calls"][0]["error_kind"].as_str(), Some("subprocess"));
+        .expect("in-process analysis");
+        let json: serde_json::Value = serde_json::from_str(&output).unwrap();
+        assert_eq!(json["result"]["kind"], "dead-code");
+        assert_eq!(json["calls"][0]["ok"], true);
     }
 
     #[test]
@@ -1984,7 +1971,7 @@ mod tests {
     /// A timed-out in-process call is asked to stop but stops cooperatively, so
     /// the next host call must not stack a second analysis on top of it.
     #[test]
-    fn abandoned_in_process_work_pushes_later_host_calls_to_the_subprocess() {
+    fn abandoned_work_refuses_new_analysis_until_the_worker_stops() {
         static ABANDONED: AbandonedApiCalls = AbandonedApiCalls::new();
 
         let (release_tx, release_rx) = mpsc::channel::<()>();
@@ -2016,8 +2003,8 @@ mod tests {
             &ABANDONED,
         );
         assert_eq!(
-            declined.expect("a saturated host falls back instead of failing"),
-            None
+            declined.unwrap_err(),
+            "The analysis queue is full. Retry this call."
         );
 
         drop(release_tx);
@@ -2281,208 +2268,6 @@ mod tests {
             parsed["message"].as_str().is_some_and(|m| m.contains('5')),
             "message was: {}",
             parsed["message"]
-        );
-    }
-
-    // ---- build_tool_args dispatch ------------------------------------------
-
-    #[test]
-    fn build_tool_args_analyze_includes_dead_code_subcommand() {
-        let params = serde_json::json!({ "root": "/tmp/proj" });
-        let args =
-            build_tool_args(CodeModeTool::Analyze, params).expect("analyze args should build");
-        assert!(args.contains(&"dead-code".to_string()));
-        assert!(args.contains(&"--format".to_string()));
-        assert!(args.contains(&"json".to_string()));
-    }
-
-    #[test]
-    fn build_tool_args_combined_uses_bare_command_flags() {
-        let params = serde_json::json!({ "root": "/tmp/proj" });
-        let args =
-            build_tool_args(CodeModeTool::Combined, params).expect("combined args should build");
-        assert!(!args.contains(&"dead-code".to_string()));
-        assert!(args.contains(&"--format".to_string()));
-        assert!(args.contains(&"json".to_string()));
-    }
-
-    #[test]
-    fn build_tool_args_find_duplication_includes_duplication_subcommand() {
-        let params = serde_json::json!({ "root": "/tmp/proj" });
-        let args = build_tool_args(CodeModeTool::FindDuplication, params)
-            .expect("find_duplication args should build");
-        assert!(args.contains(&"duplication".to_string()));
-    }
-
-    #[test]
-    fn build_tool_args_project_info_includes_list_subcommand() {
-        let params = serde_json::json!({});
-        let args = build_tool_args(CodeModeTool::ProjectInfo, params)
-            .expect("project_info args should build");
-        assert!(args.contains(&"list".to_string()));
-    }
-
-    #[test]
-    fn build_tool_args_changed_dead_code_includes_changed_since_flag() {
-        let params = serde_json::json!({ "changed_since": "main" });
-        let args = build_tool_args(CodeModeTool::ChangedDeadCode, params)
-            .expect("changed_dead_code args should build");
-        assert!(args.contains(&"--changed-since".to_string()));
-        assert!(args.contains(&"main".to_string()));
-    }
-
-    #[test]
-    fn security_candidates_requests_the_full_scan() {
-        let params = serde_json::json!({"candidates":true});
-        let args = build_tool_args(CodeModeTool::SecurityCandidates, params)
-            .expect("security_candidates args should build");
-        assert_eq!(&args[..2], ["security", "--candidates"]);
-    }
-
-    #[test]
-    fn build_tool_args_trace_export_includes_trace_flag() {
-        let params = serde_json::json!({
-            "file": "src/index.ts",
-            "export_name": "MyFn"
-        });
-        let args = build_tool_args(CodeModeTool::TraceExport, params)
-            .expect("trace_export args should build");
-        assert!(args.contains(&"--trace".to_string()));
-        assert!(args.iter().any(|a| a.contains("src/index.ts")));
-    }
-
-    #[test]
-    fn build_tool_args_trace_file_includes_trace_file_flag() {
-        let params = serde_json::json!({ "file": "src/utils.ts" });
-        let args =
-            build_tool_args(CodeModeTool::TraceFile, params).expect("trace_file args should build");
-        assert!(args.contains(&"--trace-file".to_string()));
-        assert!(args.contains(&"src/utils.ts".to_string()));
-    }
-
-    #[test]
-    fn build_tool_args_impact_closure_includes_impact_closure_flag() {
-        let params = serde_json::json!({ "path": "src/utils.ts" });
-        let args = build_tool_args(CodeModeTool::ImpactClosure, params)
-            .expect("impact_closure args should build");
-        assert!(args.contains(&"--impact-closure".to_string()));
-        assert!(args.contains(&"src/utils.ts".to_string()));
-    }
-
-    #[test]
-    fn build_tool_args_trace_dependency_includes_trace_dependency_flag() {
-        let params = serde_json::json!({ "package_name": "lodash" });
-        let args = build_tool_args(CodeModeTool::TraceDependency, params)
-            .expect("trace_dependency args should build");
-        assert!(args.contains(&"--trace-dependency".to_string()));
-        assert!(args.contains(&"lodash".to_string()));
-    }
-
-    #[test]
-    fn build_tool_args_trace_clone_with_fingerprint_includes_trace_flag() {
-        let params = serde_json::json!({ "fingerprint": "dup:abcd1234" });
-        let args = build_tool_args(CodeModeTool::TraceClone, params)
-            .expect("trace_clone args should build");
-        assert!(args.contains(&"--trace".to_string()));
-        assert!(args.contains(&"dup:abcd1234".to_string()));
-    }
-
-    #[test]
-    fn build_tool_args_check_health_includes_health_subcommand() {
-        let params = serde_json::json!({});
-        let args = build_tool_args(CodeModeTool::CheckHealth, params)
-            .expect("check_health args should build");
-        assert!(args.contains(&"health".to_string()));
-    }
-
-    #[test]
-    fn build_tool_args_audit_includes_audit_subcommand() {
-        let params = serde_json::json!({});
-        let args = build_tool_args(CodeModeTool::Audit, params).expect("audit args should build");
-        assert!(args.contains(&"audit".to_string()));
-    }
-
-    #[test]
-    fn build_tool_args_explain_includes_explain_subcommand() {
-        let params = serde_json::json!({ "rule": "unused-export" });
-        let args = build_tool_args(CodeModeTool::FallowExplain, params)
-            .expect("explain args should build");
-        assert!(args.contains(&"explain".to_string()));
-    }
-
-    #[test]
-    fn build_tool_args_list_boundaries_includes_boundaries_flag() {
-        let params = serde_json::json!({});
-        let args = build_tool_args(CodeModeTool::ListBoundaries, params)
-            .expect("list_boundaries args should build");
-        assert!(args.contains(&"--boundaries".to_string()));
-    }
-
-    #[test]
-    fn build_tool_args_feature_flags_includes_flags_subcommand() {
-        let params = serde_json::json!({});
-        let args = build_tool_args(CodeModeTool::FeatureFlags, params)
-            .expect("feature_flags args should build");
-        assert!(args.contains(&"flags".to_string()));
-    }
-
-    #[test]
-    fn build_tool_args_check_runtime_coverage_includes_runtime_coverage_flag() {
-        let params = serde_json::json!({ "coverage": "./coverage" });
-        let args = build_tool_args(CodeModeTool::CheckRuntimeCoverage, params)
-            .expect("check_runtime_coverage args should build");
-        assert!(args.contains(&"--runtime-coverage".to_string()));
-        assert!(args.contains(&"./coverage".to_string()));
-    }
-
-    #[test]
-    fn build_tool_args_get_hot_paths_includes_runtime_coverage_flag() {
-        let params = serde_json::json!({ "coverage": "./cov" });
-        let args = build_tool_args(CodeModeTool::GetHotPaths, params)
-            .expect("get_hot_paths args should build");
-        assert!(args.contains(&"--runtime-coverage".to_string()));
-    }
-
-    #[test]
-    fn build_tool_args_get_blast_radius_includes_runtime_coverage_flag() {
-        let params = serde_json::json!({ "coverage": "./cov" });
-        let args = build_tool_args(CodeModeTool::GetBlastRadius, params)
-            .expect("get_blast_radius args should build");
-        assert!(args.contains(&"--runtime-coverage".to_string()));
-    }
-
-    #[test]
-    fn build_tool_args_get_importance_includes_runtime_coverage_flag() {
-        let params = serde_json::json!({ "coverage": "./cov" });
-        let args = build_tool_args(CodeModeTool::GetImportance, params)
-            .expect("get_importance args should build");
-        assert!(args.contains(&"--runtime-coverage".to_string()));
-    }
-
-    #[test]
-    fn build_tool_args_get_cleanup_candidates_includes_runtime_coverage_flag() {
-        let params = serde_json::json!({ "coverage": "./cov" });
-        let args = build_tool_args(CodeModeTool::GetCleanupCandidates, params)
-            .expect("get_cleanup_candidates args should build");
-        assert!(args.contains(&"--runtime-coverage".to_string()));
-    }
-
-    // ---- build_tool_args invalid-params rejection --------------------------
-
-    #[test]
-    fn build_tool_args_changed_dead_code_invalid_ref_returns_error() {
-        let params = serde_json::json!({"changed_since":123});
-        let err = build_tool_args(CodeModeTool::ChangedDeadCode, params).unwrap_err();
-        assert!(err.contains("invalid tool params"), "error was: {err}");
-    }
-
-    #[test]
-    fn build_tool_args_trace_export_missing_file_returns_error() {
-        let params = serde_json::json!({ "export_name": "MyFn" });
-        let err = build_tool_args(CodeModeTool::TraceExport, params).unwrap_err();
-        assert!(
-            err.contains("invalid tool params") || err.contains("must not be empty"),
-            "error was: {err}"
         );
     }
 
@@ -3406,7 +3191,7 @@ mod tests {
             r#"
             return fallow.all([
                 { tool: "explain", params: { rule: "unused-export" } },
-                { tool: "guard", params: { files: ["src/index.ts"] } }
+                { tool: "guard", params: { files: [""] } }
             ]);
             "#,
             200_000,
@@ -3420,12 +3205,12 @@ mod tests {
         assert!(
             elements[1]["error"]
                 .as_str()
-                .is_some_and(|error| error.contains("failed to execute fallow binary")),
+                .is_some_and(|error| error.contains("files entries must not be empty")),
             "error was: {}",
             elements[1]["error"]
         );
         assert_eq!(json["calls"][1]["tool"], "guard");
-        assert_eq!(json["calls"][1]["error_kind"], "subprocess");
+        assert_eq!(json["calls"][1]["error_kind"], "programmatic");
     }
 
     #[test]
@@ -3649,7 +3434,7 @@ mod tests {
         }
     }
 
-    /// A stand-in `fallow` that behaves as `run_fallow_sync` expects: it
+    /// A stand-in `fallow` that behaves as `run_extension_sync` expects: it
     /// ignores the analysis arguments, so only its timing matters.
     #[cfg(unix)]
     fn stub_binary(dir: &std::path::Path, name: &str, script: &str) -> String {
@@ -3664,17 +3449,17 @@ mod tests {
             .map(|(key, tool)| PendingHostCall {
                 key: (*key).to_string(),
                 tool: *tool,
-                params: serde_json::json!({"files":["src/index.ts"]}),
+                params: serde_json::json!({"repo":"owner/project"}),
             })
             .collect()
     }
 
     #[cfg(unix)]
     const SUBPROCESS_BATCH: &[(&str, CodeModeTool)] = &[
-        ("guard", CodeModeTool::Guard),
-        ("audit", CodeModeTool::Audit),
-        ("health", CodeModeTool::CheckHealth),
-        ("analyze", CodeModeTool::Analyze),
+        ("guard", CodeModeTool::CloudContext),
+        ("audit", CodeModeTool::CloudContext),
+        ("health", CodeModeTool::CloudContext),
+        ("analyze", CodeModeTool::CloudContext),
     ];
 
     /// Overlapping the subprocess-backed elements is the entire point of

@@ -3,33 +3,48 @@ use crate::params::ImpactClosureParams;
 use rmcp::ErrorData as McpError;
 use rmcp::model::CallToolResult;
 
-use super::{
-    push_global, push_remote_extends, push_scope, run_tool_with_limit, validation_error_body,
-};
+use super::validation_error_body;
+#[cfg(test)]
+use super::{push_global, push_remote_extends, push_scope};
 
-/// Run the read-only `impact_closure` evidence query through the existing
-/// `dead-code --impact-closure` CLI path.
-pub async fn run_impact_closure(
-    binary: &str,
-    params: ImpactClosureParams,
-) -> Result<CallToolResult, McpError> {
-    let args = match build_impact_closure_args(&params) {
-        Ok(args) => args,
-        Err(msg) => {
-            return Ok(CallToolResult::error(vec![
-                rmcp::model::ContentBlock::text(msg),
-            ]));
-        }
-    };
-    run_tool_with_limit(binary, "impact_closure", &args, params.max_output_bytes).await
+pub async fn run_impact_closure(params: ImpactClosureParams) -> Result<CallToolResult, McpError> {
+    let limit = params.max_output_bytes;
+    super::embedded::call("impact", params, limit, run_impact_closure_report).await
 }
 
-/// Build CLI arguments for the `impact_closure` tool.
-pub fn build_impact_closure_args(params: &ImpactClosureParams) -> Result<Vec<String>, String> {
+pub(super) fn run_impact_closure_report(
+    params: &ImpactClosureParams,
+    token: super::embedded::Token,
+) -> super::embedded::Report {
+    use super::embedded::*;
+    use fallow_engine::programmatic as api;
+    validate_impact_closure(params).map_err(invalid)?;
+    let opts = analysis(
+        super::api_runtime::shared_params!(params),
+        params.production,
+        params.workspace.as_deref(),
+        token,
+    );
+    api::inspect::run_focused_trace(
+        &opts,
+        &params.path,
+        api::inspect::FocusedTrace::Closure,
+        &fallow_type_aware::InspectCompanion(&opts, None),
+    )
+}
+
+fn validate_impact_closure(params: &ImpactClosureParams) -> Result<(), String> {
     if params.path.trim().is_empty() {
         return Err(validation_error_body("path must not be empty"));
     }
 
+    Ok(())
+}
+
+#[cfg(test)]
+/// Build CLI arguments for the `impact_closure` tool.
+pub fn build_impact_closure_args(params: &ImpactClosureParams) -> Result<Vec<String>, String> {
+    validate_impact_closure(params)?;
     let mut args = vec![
         "dead-code".to_string(),
         "--format".to_string(),

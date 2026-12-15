@@ -1,20 +1,57 @@
 use crate::params::GuardParams;
 
 use rmcp::ErrorData as McpError;
-use rmcp::model::{CallToolResult, ContentBlock};
+use rmcp::model::CallToolResult;
 
-use super::{push_remote_extends, push_str_flag, run_tool_with_limit, validation_error_body};
+use super::validation_error_body;
+#[cfg(test)]
+use super::{push_remote_extends, push_str_flag};
 
-/// Run the read-only architecture guard report through the CLI.
-pub async fn run_guard(binary: &str, params: GuardParams) -> Result<CallToolResult, McpError> {
-    match build_guard_args(&params) {
-        Ok(args) => run_tool_with_limit(binary, "guard", &args, params.max_output_bytes).await,
-        Err(msg) => Ok(CallToolResult::error(vec![ContentBlock::text(msg)])),
-    }
+pub async fn run_guard(params: GuardParams) -> Result<CallToolResult, McpError> {
+    let limit = params.max_output_bytes;
+    super::embedded::call("guard", params, limit, run_guard_report).await
 }
 
+pub(super) fn run_guard_report(
+    params: &GuardParams,
+    token: super::embedded::Token,
+) -> super::embedded::Report {
+    use super::embedded::*;
+    use fallow_engine::programmatic as api;
+    validate_guard(params).map_err(invalid)?;
+    let opts = analysis(
+        super::api_runtime::SharedParams {
+            root: params.root.as_deref(),
+            allow_remote_extends: params.allow_remote_extends,
+            ..Default::default()
+        },
+        None,
+        None,
+        token,
+    );
+    api::guard::report(&opts, &params.files)
+}
+
+fn validate_guard(params: &GuardParams) -> Result<(), String> {
+    for file in &params.files {
+        if file.trim().is_empty() {
+            return Err(validation_error_body(format!(
+                "files entries must not be empty (got '{file}')"
+            )));
+        }
+        if file.starts_with('-') {
+            return Err(validation_error_body(format!(
+                "files entries must not start with '-' (got '{file}')"
+            )));
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
 /// Build CLI arguments for the `guard` tool.
 pub fn build_guard_args(params: &GuardParams) -> Result<Vec<String>, String> {
+    validate_guard(params)?;
     let mut args = vec![
         "guard".to_string(),
         "--format".to_string(),
@@ -24,22 +61,7 @@ pub fn build_guard_args(params: &GuardParams) -> Result<Vec<String>, String> {
 
     push_str_flag(&mut args, "--root", params.root.as_deref());
     push_remote_extends(&mut args, params.allow_remote_extends);
-    for file in &params.files {
-        if file.trim().is_empty() {
-            return Err(validation_error_body(format!(
-                "files entries must not be empty (got '{file}')"
-            )));
-        }
-        // Files are appended as positional argv; a leading '-' would let clap
-        // consume the entry as a flag (e.g. --allow-remote-extends, --config).
-        if file.starts_with('-') {
-            return Err(validation_error_body(format!(
-                "files entries must not start with '-' (got '{file}')"
-            )));
-        }
-        args.push(file.clone());
-    }
-
+    args.extend(params.files.iter().cloned());
     Ok(args)
 }
 

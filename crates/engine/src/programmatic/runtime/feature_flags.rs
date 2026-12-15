@@ -86,6 +86,7 @@ fn run_feature_flags_inner(
     let mut flags = analysis.flags;
     flags.retain(|flag| scope.contains(&flag.path, session.root()));
     let mut workspace_diagnostics = session.current_workspace_diagnostics();
+    workspace_diagnostics.retain(|d| !super::is_unconfigured_detector_kind(&d.kind));
     let retirement = options.retirement.as_ref().map(|retirement| {
         let build = build_retirement_report(RetirementRequest {
             root: session.root(),

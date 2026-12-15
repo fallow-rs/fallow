@@ -1,4 +1,4 @@
-import { analyze, audit } from "../../types/index.js";
+import { analyze, audit, guard, inspect } from "../../types/index.js";
 
 async function consume() {
   const report = await analyze({
@@ -18,7 +18,20 @@ async function consume() {
   }
   const combined: "combined" = (await analyze()).kind;
   const review: "audit" = (await audit({ onlyAnalyses: ["dead-code"] })).kind;
-  void [combined, review];
+  const brief = await audit({ view: "brief" });
+  const { files, exit_code, type_aware } = await guard({ files: ["src/main.ts"] });
+  const evidence = await inspect({
+    target: { type: "symbol", file: "src/main.ts", exportName: "main" },
+  });
+  void [
+    combined,
+    review,
+    brief.verdict,
+    exit_code,
+    type_aware.enabled,
+    files[0]?.boundary.allowed_zones,
+    evidence.evidence,
+  ];
   // @ts-expect-error Only the duplication analysis accepts minTokens.
   await analyze({ kind: "flags", minTokens: 10 });
 }

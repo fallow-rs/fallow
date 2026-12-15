@@ -190,23 +190,11 @@ pub fn serialize_decision_surface_programmatic_json(
 pub fn serialize_audit_programmatic_json(
     output: AuditProgrammaticOutput<EngineCloneMetadata>,
 ) -> ProgrammaticResult<serde_json::Value> {
-    let base_snapshot = output.base_snapshot.as_ref();
-    let dead_code = output
-        .dead_code
-        .as_ref()
-        .map(|dead_code| serialize_audit_dead_code(dead_code, base_snapshot))
-        .transpose()?;
-    let duplication = output
-        .duplication
-        .as_ref()
-        .map(|duplication| serialize_audit_duplication(duplication, base_snapshot))
-        .transpose()?;
-    let complexity = output
-        .complexity
-        .as_ref()
-        .map(|complexity| serialize_audit_complexity(complexity, base_snapshot))
-        .transpose()?;
-
+    let fallow_output::ReviewBriefSubtractSections {
+        dead_code,
+        duplication,
+        complexity,
+    } = audit_sections(&output)?;
     let gates = output.gate_outcomes;
     fallow_output::audit_output::audit_render_model(
         fallow_output::audit_output::AuditJsonOutputInput {
@@ -763,6 +751,57 @@ pub(super) fn group_by_mode_from_label(label: &str) -> Option<GroupByMode> {
         "section" => Some(GroupByMode::Section),
         _ => None,
     }
+}
+
+pub(super) fn audit_sections(
+    output: &AuditProgrammaticOutput<EngineCloneMetadata>,
+) -> ProgrammaticResult<fallow_output::ReviewBriefSubtractSections> {
+    let base_snapshot = output.base_snapshot.as_ref();
+    let dead_code = output
+        .dead_code
+        .as_ref()
+        .map(|dead_code| serialize_audit_dead_code(dead_code, base_snapshot))
+        .transpose()?;
+    let duplication = output
+        .duplication
+        .as_ref()
+        .map(|duplication| serialize_audit_duplication(duplication, base_snapshot))
+        .transpose()?;
+    let complexity = output
+        .complexity
+        .as_ref()
+        .map(|complexity| serialize_audit_complexity(complexity, base_snapshot))
+        .transpose()?;
+
+    Ok(fallow_output::ReviewBriefSubtractSections {
+        dead_code,
+        duplication,
+        complexity,
+    })
+}
+
+pub(super) fn render_brief(
+    output: AuditProgrammaticOutput<EngineCloneMetadata>,
+    brief: fallow_output::StandardReviewBriefOutput,
+) -> ProgrammaticResult<serde_json::Value> {
+    let sections = audit_sections(&output)?;
+    let header = fallow_output::audit_output::AuditJsonHeaderInput {
+        schema_version: SchemaVersion(AUDIT_SCHEMA_VERSION),
+        version: ToolVersion(env!("CARGO_PKG_VERSION").to_string()),
+        verdict: output.verdict,
+        changed_files_count: u32::try_from(output.changed_files_count).unwrap_or(u32::MAX),
+        base_ref: output.base_ref,
+        base_description: output.base_description,
+        head_sha: output.head_sha,
+        elapsed_ms: ElapsedMs(u64::try_from(output.elapsed.as_millis()).unwrap_or(u64::MAX)),
+        base_snapshot_skipped: output.base_snapshot_skipped,
+        summary: output.summary,
+        attribution: output.attribution,
+    };
+    let err = |error: serde_json::Error| ProgrammaticError::new(error.to_string(), 2);
+    let mut document = crate::programmatic::brief::render(brief, header, sections).map_err(err)?;
+    document = fallow_output::serialize_review_brief_json_output(document, None).map_err(err)?;
+    Ok(fallow_output::wire::into_report(document))
 }
 
 #[cfg(test)]

@@ -17,6 +17,7 @@ pub enum EmailModeParam {
     Hash,
 }
 
+#[cfg(test)]
 impl EmailModeParam {
     pub const fn as_cli(self) -> &'static str {
         match self {
@@ -36,6 +37,7 @@ pub enum BaselineModeParam {
     Identity,
 }
 
+#[cfg(test)]
 impl BaselineModeParam {
     pub const fn as_cli(self) -> &'static str {
         match self {
@@ -51,6 +53,7 @@ pub enum TypeAwareRequireParam {
     Complete,
 }
 
+#[cfg(test)]
 impl TypeAwareRequireParam {
     pub const fn as_cli(self) -> &'static str {
         match self {
@@ -574,7 +577,7 @@ pub struct SubmitFeedbackParams {
     pub no_diagnostics: Option<bool>,
 }
 
-#[derive(Default, Deserialize, JsonSchema)]
+#[derive(Clone, Default, Deserialize, JsonSchema)]
 pub struct FixParams {
     /// Project root; defaults to the working directory.
     pub root: Option<String>,
@@ -650,7 +653,7 @@ pub struct ProjectInfoParams {
 /// The tool composes several existing read-only analyses into one evidence
 /// bundle. Large repositories can exceed the default MCP subprocess timeout;
 /// raise `FALLOW_TIMEOUT_SECS` in the server environment when needed.
-#[derive(Deserialize, JsonSchema)]
+#[derive(Clone, Deserialize, JsonSchema)]
 pub struct InspectTargetParams {
     /// The file or exported symbol to inspect. See the tool description for
     /// the two addressing shapes.
@@ -735,6 +738,7 @@ pub enum InspectFormatParam {
     Compact,
 }
 
+#[cfg(test)]
 impl InspectFormatParam {
     /// The value of the CLI `--format` flag.
     pub const fn as_cli(self) -> &'static str {
@@ -763,7 +767,7 @@ pub struct GuardParams {
     pub max_output_bytes: Option<usize>,
 }
 
-#[derive(Deserialize, JsonSchema)]
+#[derive(Clone, Deserialize, JsonSchema)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum InspectTarget {
     File {
@@ -1591,17 +1595,13 @@ pub struct AuditParams {
     /// (a `NODE_V8_COVERAGE` directory or one V8 JSON file) for accurate
     /// per-function CRAP scores in audit's health sub-analysis.
     /// When omitted, `FALLOW_COVERAGE` and then the `health.coverage` config
-    /// field apply, on the typed route and on the CLI fallback alike (where
-    /// the value is forwarded as `--coverage`), with the same precedence as
-    /// `fallow audit --coverage`.
+    /// field apply in that order, as in `fallow audit --coverage`.
     pub coverage: Option<String>,
 
     /// Absolute prefix to strip from coverage data paths before CRAP matching.
     /// Use when coverage was generated in a different checkout root in CI or Docker.
     /// When omitted, `FALLOW_COVERAGE_ROOT` and then the `health.coverageRoot`
-    /// config field apply, on the typed route and on the CLI fallback alike
-    /// (where the value is forwarded as `--coverage-root`), with the same
-    /// precedence as `fallow audit --coverage-root`.
+    /// config field apply in that order, as in `fallow audit --coverage-root`.
     pub coverage_root: Option<String>,
 
     /// Report unused exports in entry files instead of auto-marking them as

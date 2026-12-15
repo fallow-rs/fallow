@@ -180,15 +180,13 @@ pub struct HealthParams {
     /// map (coverage-final.json), a directory containing one, a raw V8 coverage
     /// directory (`NODE_V8_COVERAGE`), or a single V8 coverage JSON file.
     /// When omitted, `FALLOW_COVERAGE` and then the `health.coverage` config
-    /// field apply, on the typed route and on the CLI fallback alike, with the
-    /// same precedence as `fallow health --coverage`.
+    /// field apply in that order, as in `fallow health --coverage`.
     pub coverage: Option<String>,
 
     /// Absolute prefix to strip from coverage data paths before prepending the project root.
     /// Use when coverage was generated in a different environment (CI runner, Docker).
     /// When omitted, `FALLOW_COVERAGE_ROOT` and then the `health.coverageRoot`
-    /// config field apply, on the typed route and on the CLI fallback alike,
-    /// with the same precedence as `fallow health --coverage-root`.
+    /// config field apply in that order, as in `fallow health --coverage-root`.
     pub coverage_root: Option<String>,
 
     /// Path to runtime coverage input. Accepts a V8 coverage directory

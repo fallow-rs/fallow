@@ -76,6 +76,13 @@ impl AnalysisSelection {
 }
 
 impl GateOptions {
+    /// Whether the explicit analysis filters permit health evidence in an audit.
+    #[must_use]
+    pub fn includes_health(&self) -> bool {
+        (self.only_analyses.is_empty() || self.only_analyses.contains(&AnalysisKind::Health))
+            && !self.skip_analyses.contains(&AnalysisKind::Health)
+    }
+
     pub(in crate::programmatic) fn selection(
         &self,
         command: CommandKind,

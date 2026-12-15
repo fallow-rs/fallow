@@ -586,6 +586,8 @@ for (const filters of [{ onlyAnalyses: ["dead-code"] }, { skipAnalyses: ["archit
   assert.equal(report.architecture.total_findings, 0);
   assert.ok(findingsFor(report.dead_code, "unused-export").length > 0);
 }
+await assert.rejects(analyze({ kind: "duplication", minScore: 90 }), /minScore/);
+await assert.rejects(analyze({ kind: "health", failOnRegression: true }), /failOnRegression/);
 const selected = await analyze({ root, onlyAnalyses: ["duplication"] });
 assert.equal(selected.health, undefined);
 assert.ok(selected.duplication.stats);

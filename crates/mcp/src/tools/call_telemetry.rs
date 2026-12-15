@@ -1,11 +1,8 @@
 //! Opt-in telemetry for tool calls that run in this process.
 //!
-//! A tool call that runs the fallow CLI gets its events from those CLI runs,
-//! tagged with the `mcp` surface and the tool name. Most analysis tools run in
-//! this process through `fallow-engine` instead, so no CLI event exists for them.
-//! For such a call, the server runs `fallow telemetry record` after the
-//! answer. The CLI owns the consent rules, the event schema and the spool, so
-//! this module decides only whether a call needs that command.
+//! Connect owns consent, event formatting and the spool. The server asks
+//! the signed extension to record a call after it returns the answer.
+//! A tool that runs an extension already gets its events from that process.
 //!
 //! All the work happens after the answer, on a detached task. The server
 //! runs `record` only while `fallow telemetry status` reports `on` or
@@ -21,13 +18,13 @@ use std::time::{Duration, Instant};
 
 use rmcp::ErrorData as McpError;
 use rmcp::model::CallToolResponse;
-use tokio::process::Command;
+
 use tokio::sync::{Mutex, Semaphore};
 
 use super::call_counts;
 
 /// Code Mode runs its host calls on a blocking thread outside the call scope,
-/// and each CLI host call already records its own event. A server event for
+/// and each external host call already records its own event. A server event for
 /// the snippet would count those calls twice.
 const UNTRACKED_TOOLS: &[&str] = &["code_execute"];
 
@@ -53,10 +50,10 @@ const RECORD_SLOTS: usize = 2;
 
 tokio::task_local! {
     pub(super) static ROUTE: (&'static str,&'static str);
-    static CLI_STARTED: Arc<AtomicBool>;
+    static CHILD_STARTED: Arc<AtomicBool>;
 }
 
-/// What the CLI does with a call event in the current telemetry state.
+/// What Connect does with a call event in the current telemetry state.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Wanted {
     /// Telemetry is off: no `record` process.
@@ -125,10 +122,10 @@ pub(super) async fn forget_state() {
     *STATE.lock().await = None;
 }
 
-/// Note that the current tool call started a fallow CLI process. That process
+/// Note that the current tool call started a child process. That process
 /// records the event of the call.
-pub(super) fn note_cli_started() {
-    let _ = CLI_STARTED.try_with(|started| started.store(true, Ordering::Relaxed));
+pub(super) fn note_child_started() {
+    let _ = CHILD_STARTED.try_with(|started| started.store(true, Ordering::Relaxed));
 }
 
 /// Run one tool call and, when it ran in this process, record it after the
@@ -143,20 +140,21 @@ where
     F: Future<Output = Result<CallToolResponse, McpError>>,
 {
     let started = Instant::now();
-    let cli_started = Arc::new(AtomicBool::new(false));
+    let child_started = Arc::new(AtomicBool::new(false));
     let in_flight = InFlight::start();
     let name = recorded_tool(tool).unwrap_or_default();
     let result = ROUTE
         .scope(
             (name, operation),
-            CLI_STARTED.scope(Arc::clone(&cli_started), work),
+            CHILD_STARTED.scope(Arc::clone(&child_started), work),
         )
         .await;
     drop(in_flight);
     let Some(failed) = call_outcome(&result) else {
         return result;
     };
-    if cli_started.load(Ordering::Relaxed) || fallow_types::telemetry_opt_out::telemetry_opted_out()
+    if child_started.load(Ordering::Relaxed)
+        || fallow_types::telemetry_opt_out::telemetry_opted_out()
     {
         return result;
     }
@@ -276,9 +274,11 @@ fn fresh(reading: Option<Reading>, now: Instant) -> Option<Wanted> {
 /// Run `fallow telemetry status`. `None` when the run fails, times out or
 /// prints no status.
 async fn read_state(binary: &str) -> Option<Wanted> {
-    let mut command = Command::new(binary);
+    let mut command =
+        super::fallback_policy::prepare(binary, &["telemetry".into(), "status".into()])
+            .await
+            .ok()?;
     command
-        .args(["telemetry", "status", "--format", "json", "--quiet"])
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -317,10 +317,14 @@ async fn run_record(
     let Ok(_slot) = RECORDS.acquire().await else {
         return;
     };
-    let mut command = Command::new(binary);
+    let Ok(mut command) =
+        super::fallback_policy::prepare(binary, &["telemetry".into(), "record".into()]).await
+    else {
+        return;
+    };
     let duration_ms = u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX);
     command
-        .args(["telemetry", "record", "--duration-ms"])
+        .arg("--duration-ms")
         .arg(duration_ms.to_string())
         .env("FALLOW_INTEGRATION_SURFACE", "mcp")
         .env("FALLOW_MCP_TOOL", tool)
@@ -418,10 +422,10 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_cli_start_inside_the_call_is_seen() {
+    async fn a_child_start_inside_the_call_is_seen() {
         let started = Arc::new(AtomicBool::new(false));
-        CLI_STARTED
-            .scope(Arc::clone(&started), async { note_cli_started() })
+        CHILD_STARTED
+            .scope(Arc::clone(&started), async { note_child_started() })
             .await;
         assert!(started.load(Ordering::Relaxed));
     }

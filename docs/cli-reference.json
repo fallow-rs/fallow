@@ -19345,13 +19345,13 @@
       "name": "FALLOW_COVERAGE",
       "group": "coverage",
       "default": null,
-      "description": "Path to Istanbul coverage data (coverage-final.json) or raw V8 coverage (a NODE_V8_COVERAGE directory or a V8 JSON file) for per-function CRAP scores. Overridden by --coverage; takes precedence over the health.coverage config field. Used by the health, bare fallow, audit, and viz CLI commands and by the MCP audit and check_health tools on both the typed route and CLI fallback (where the explicit coverage parameter overrides it). viz has no coverage flags of its own."
+      "description": "Path to Istanbul coverage data (coverage-final.json) or raw V8 coverage (a NODE_V8_COVERAGE directory or a V8 JSON file) for per-function CRAP scores. Overridden by --coverage; takes precedence over the health.coverage config field. Used by the health, bare fallow, audit, and viz CLI commands and by MCP audit and analyze with kind health (where the explicit coverage parameter overrides it). viz has no coverage flags of its own."
     },
     {
       "name": "FALLOW_COVERAGE_ROOT",
       "group": "coverage",
       "default": null,
-      "description": "Absolute path prefix for rebasing Istanbul or V8 coverage paths in CI or containers. Overridden by --coverage-root; takes precedence over the health.coverageRoot config field. Used by the health, bare fallow, audit, and viz CLI commands and by the MCP audit and check_health tools on both the typed route and CLI fallback (where the explicit coverage_root parameter overrides it). viz has no coverage flags of its own."
+      "description": "Absolute path prefix for rebasing Istanbul or V8 coverage paths in CI or containers. Overridden by --coverage-root; takes precedence over the health.coverageRoot config field. Used by the health, bare fallow, audit, and viz CLI commands and by MCP audit and analyze with kind health (where the explicit coverage_root parameter overrides it). viz has no coverage flags of its own."
     },
     {
       "name": "FALLOW_MAX_FILE_SIZE",
@@ -19546,16 +19546,10 @@
       "description": "Highest-precedence telemetry kill switch (consoledonottrack.com convention). Any value except empty, 0, false, no, or off disables telemetry."
     },
     {
-      "name": "FALLOW_BIN",
-      "group": "mcp",
-      "default": null,
-      "description": "Path to the fallow binary that fallow-mcp runs. If unset, fallow-mcp runs the fallow binary next to its own executable, or falls back to fallow on PATH."
-    },
-    {
       "name": "FALLOW_TIMEOUT_SECS",
       "group": "mcp",
       "default": "120",
-      "description": "MCP server: per-tool-call CLI subprocess timeout in seconds (default 120, or 1800 for calls running as an MCP task). Raise this for long runs such as runtime coverage on large dumps."
+      "description": "MCP server tool timeout in seconds (default 120, or 1800 for calls running as an MCP task). Raise this for long runs such as runtime coverage on large dumps."
     },
     {
       "name": "FALLOW_MCP_MAX_OUTPUT_BYTES",

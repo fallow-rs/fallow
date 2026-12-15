@@ -63,7 +63,7 @@ pub fn serve(input: impl Read, output: impl Write) -> io::Result<()> {
     writer.write_frame(&Frame::Control(ControlFrame::Response {
         protocol_version: PROTOCOL_VERSION,
         request_id: id,
-        payload: serde_json::Value::Null,
+        payload: serde_json::json!({"version": env!("CARGO_PKG_VERSION")}),
     }))?;
     stream::send(&document, |frame| writer.write_frame(&frame))?;
     match reader.read_frame()? {

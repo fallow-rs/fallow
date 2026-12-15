@@ -174,13 +174,13 @@ pub(super) const ENVIRONMENT_VARIABLES: &[EnvironmentVariable] = &[
         "FALLOW_COVERAGE",
         COVERAGE,
         None,
-        "Path to Istanbul coverage data (coverage-final.json) or raw V8 coverage (a NODE_V8_COVERAGE directory or a V8 JSON file) for per-function CRAP scores. Overridden by --coverage; takes precedence over the health.coverage config field. Used by the health, bare fallow, audit, and viz CLI commands and by the MCP audit and check_health tools on both the typed route and CLI fallback (where the explicit coverage parameter overrides it). viz has no coverage flags of its own.",
+        "Path to Istanbul coverage data (coverage-final.json) or raw V8 coverage (a NODE_V8_COVERAGE directory or a V8 JSON file) for per-function CRAP scores. Overridden by --coverage; takes precedence over the health.coverage config field. Used by the health, bare fallow, audit, and viz CLI commands and by MCP audit and analyze with kind health (where the explicit coverage parameter overrides it). viz has no coverage flags of its own.",
     ),
     var(
         "FALLOW_COVERAGE_ROOT",
         COVERAGE,
         None,
-        "Absolute path prefix for rebasing Istanbul or V8 coverage paths in CI or containers. Overridden by --coverage-root; takes precedence over the health.coverageRoot config field. Used by the health, bare fallow, audit, and viz CLI commands and by the MCP audit and check_health tools on both the typed route and CLI fallback (where the explicit coverage_root parameter overrides it). viz has no coverage flags of its own.",
+        "Absolute path prefix for rebasing Istanbul or V8 coverage paths in CI or containers. Overridden by --coverage-root; takes precedence over the health.coverageRoot config field. Used by the health, bare fallow, audit, and viz CLI commands and by MCP audit and analyze with kind health (where the explicit coverage_root parameter overrides it). viz has no coverage flags of its own.",
     ),
     var(
         "FALLOW_MAX_FILE_SIZE",
@@ -375,16 +375,10 @@ pub(super) const ENVIRONMENT_VARIABLES: &[EnvironmentVariable] = &[
         "Highest-precedence telemetry kill switch (consoledonottrack.com convention). Any value except empty, 0, false, no, or off disables telemetry.",
     ),
     var(
-        "FALLOW_BIN",
-        MCP,
-        None,
-        "Path to the fallow binary that fallow-mcp runs. If unset, fallow-mcp runs the fallow binary next to its own executable, or falls back to fallow on PATH.",
-    ),
-    var(
         "FALLOW_TIMEOUT_SECS",
         MCP,
         Some("120"),
-        "MCP server: per-tool-call CLI subprocess timeout in seconds (default 120, or 1800 for calls running as an MCP task). Raise this for long runs such as runtime coverage on large dumps.",
+        "MCP server tool timeout in seconds (default 120, or 1800 for calls running as an MCP task). Raise this for long runs such as runtime coverage on large dumps.",
     ),
     var(
         "FALLOW_MCP_MAX_OUTPUT_BYTES",

@@ -412,7 +412,7 @@ message = "{path} selects an extension feature. Keep feature checks in crates/cl
 paths = ["crates/cli/src"]
 deny = ['feature = "network"', 'feature = "connect"', 'feature = "coverage"']
 allow = [
-    { path = "crates/cli/src/ext_dispatch.rs", max = 29 },
+    { path = "crates/cli/src/ext_dispatch.rs", max = 24 },
 ]
 
 [[workspace.metadata.fallow.boundaries.sources]]
@@ -625,10 +625,7 @@ deny = [
     "impl ManifestSignatureVerifier",
 ]
 scope = "production"
-message = "{path} starts an extension directly. Call crate::ext_dispatch::run, find or provider_exchange"
-allow = [
-    { path = "crates/cli/src/ext_dispatch.rs", max = 4 },
-]
+message = "{path} starts an extension directly. Use fallow_engine::programmatic::extensions."
 
 [[workspace.metadata.fallow.boundaries.sources]]
 rule = "host-helpers-owned-by-output"

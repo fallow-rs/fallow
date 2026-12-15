@@ -140,6 +140,7 @@ struct SimilarCodeOptions {
 #[derive(Default, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct FeatureFlagsOptions {
+    report_only: Option<bool>,
     root: Option<String>,
     config_path: Option<String>,
     allow_remote_extends: Option<bool>,
@@ -157,6 +158,10 @@ struct FeatureFlagsOptions {
 #[derive(Default, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct ComplexityOptions {
+    runtime_coverage: Option<String>,
+    min_invocations_hot: Option<u64>,
+    min_observation_volume: Option<u32>,
+    low_traffic_threshold: Option<f64>,
     root: Option<String>,
     config_path: Option<String>,
     allow_remote_extends: Option<bool>,
@@ -243,6 +248,10 @@ fn map_common_options(
 
     let type_aware = map_type_aware_options(input.type_aware)?;
     Ok(fallow_engine::programmatic::AnalysisOptions {
+        gates: api::GateOptions {
+            type_aware_policy: api::TypeAwarePolicy::Configured,
+            ..Default::default()
+        },
         semantic_refinement: Some(fallow_type_aware::refine_programmatic_dead_code),
         root: input.root.map(std::path::PathBuf::from),
         config_path: input.config_path.map(std::path::PathBuf::from),
@@ -659,6 +668,14 @@ impl ToApiOptions for ComplexityOptions {
     fn to_api(self, env: EnvSnapshot) -> napi::Result<api::ComplexityOptions> {
         let value = self;
         Ok(api::ComplexityOptions {
+            runtime_coverage: value.runtime_coverage.map(Into::into).map(|path| {
+                fallow_engine::health::RuntimeCoverageOptions {
+                    path,
+                    min_invocations_hot: value.min_invocations_hot.unwrap_or(100),
+                    min_observation_volume: value.min_observation_volume,
+                    low_traffic_threshold: value.low_traffic_threshold,
+                }
+            }),
             analysis: map_common_options(
                 CommonOptionsInput {
                     root: value.root,
@@ -829,6 +846,7 @@ fn decode<T: serde::de::DeserializeOwned>(value: Value) -> napi::Result<T> {
 #[derive(Default, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct CombinedInput {
+    report_only: Option<bool>,
     only_analyses: Option<Vec<String>>,
     skip_analyses: Option<Vec<String>>,
     #[serde(flatten)]
@@ -840,6 +858,15 @@ struct CombinedInput {
 #[derive(Default, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct AuditInput {
+    view: Option<AuditView>,
+    runtime_coverage: Option<std::path::PathBuf>,
+    min_invocations_hot: Option<u64>,
+    group_by: Option<String>,
+    explain_skipped: Option<bool>,
+    dead_code_baseline: Option<std::path::PathBuf>,
+    duplication_baseline: Option<std::path::PathBuf>,
+    health_baseline: Option<std::path::PathBuf>,
+    report_only: Option<bool>,
     #[serde(flatten)]
     common: CommonOptionsInput,
     base: Option<String>,
@@ -867,17 +894,41 @@ fn selection_error(message: &str) -> napi::Error {
     )
 }
 
+#[derive(Deserialize, Clone, Copy)]
+#[serde(rename_all = "kebab-case")]
+enum AuditView {
+    Report,
+    Brief,
+}
+
 impl AuditInput {
     fn options(self, env: EnvSnapshot) -> napi::Result<api::AuditOptions> {
         let mut analysis = map_common_options(self.common, env)?;
-        (analysis.gates.only_analyses, analysis.gates.skip_analyses) =
+        let mut gates = api::GateOptions::report(
+            self.group_by.as_deref(),
+            self.explain_skipped.unwrap_or(false),
+        )
+        .map_err(|e| selection_error(&e))?;
+        gates.baselines = api::BaselinePaths {
+            dead_code: self.dead_code_baseline,
+            duplication: self.duplication_baseline,
+            health: self.health_baseline,
+        };
+        gates.report_only = self.report_only.unwrap_or(false);
+        (gates.only_analyses, gates.skip_analyses) =
             fallow_types::mcp_manifest::analysis_selection(
                 self.only_analyses.as_deref(),
                 self.skip_analyses.as_deref(),
                 true,
             )
             .map_err(|error| selection_error(&error))?;
+        analysis.gates = gates;
+        if analysis.gates.includes_health() || matches!(self.view, Some(AuditView::Brief)) {
+            analysis.semantic_refinement = Some(fallow_type_aware::refine_audit);
+        }
         Ok(api::AuditOptions {
+            runtime_coverage: self.runtime_coverage,
+            min_invocations_hot: self.min_invocations_hot.unwrap_or(100),
             production: analysis.production,
             analysis,
             base: self.base,
@@ -969,6 +1020,253 @@ fn validate_analysis_input(kind: &Value, args: &Value) -> napi::Result<()> {
     Ok(())
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ReportInput<T> {
+    #[serde(flatten)]
+    options: T,
+    baseline: Option<std::path::PathBuf>,
+    group_by: Option<String>,
+    report_only: Option<bool>,
+    explain_skipped: Option<bool>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct DeadCodeInput {
+    #[serde(flatten)]
+    options: DeadCodeOptions,
+    baseline: Option<std::path::PathBuf>,
+    group_by: Option<String>,
+    report_only: Option<bool>,
+    explain_skipped: Option<bool>,
+    fail_on_regression: Option<bool>,
+    regression_baseline: Option<std::path::PathBuf>,
+    tolerance: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct HealthInput {
+    #[serde(flatten)]
+    options: ComplexityOptions,
+    baseline: Option<std::path::PathBuf>,
+    group_by: Option<String>,
+    report_only: Option<bool>,
+    explain_skipped: Option<bool>,
+    min_score: Option<f64>,
+    min_severity: Option<fallow_output::FindingSeverity>,
+    churn_file: Option<std::path::PathBuf>,
+    trend_from: Option<std::path::PathBuf>,
+    trend: Option<bool>,
+    shallow_directories: Option<bool>,
+    type_coupling: Option<bool>,
+    group: Option<String>,
+    #[serde(rename = "summary")]
+    _summary: Option<bool>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct GuardInput {
+    #[serde(flatten)]
+    common: CommonOptionsInput,
+    files: Vec<String>,
+}
+
+#[napi(js_name = "guard")]
+pub fn guard(options: Value) -> napi::Result<AsyncTask<ProgrammaticTask>> {
+    let input: GuardInput = decode(options)?;
+    let analysis = map_common_options(input.common, EnvSnapshot::capture())?;
+    Ok(AsyncTask::new(ProgrammaticTask::new(move || {
+        api::guard::report(&analysis, &input.files)
+    })))
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "type", rename_all = "lowercase", deny_unknown_fields)]
+enum Target {
+    File {
+        file: String,
+    },
+    Symbol {
+        file: String,
+        #[serde(rename = "exportName")]
+        export_name: String,
+    },
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct InspectInput {
+    #[serde(flatten)]
+    common: CommonOptionsInput,
+    target: Target,
+    symbol_chain: Option<bool>,
+    include_churn: Option<bool>,
+}
+
+#[napi(js_name = "inspect")]
+pub fn inspect(options: Value) -> napi::Result<AsyncTask<ProgrammaticTask>> {
+    let input: InspectInput = decode(options)?;
+    let mut analysis = map_common_options(input.common, EnvSnapshot::capture())?;
+    analysis.explain = false;
+    let target = match input.target {
+        Target::File { file } => api::InspectTarget::File { file },
+        Target::Symbol { file, export_name } => api::InspectTarget::Symbol { file, export_name },
+    };
+    Ok(AsyncTask::new(ProgrammaticTask::new(move || {
+        let cache = api::context::resolve_analysis_root(analysis.root.as_deref())?.join(".fallow");
+        let opts = api::InspectOptions {
+            analysis,
+            target,
+            symbol_chain: input.symbol_chain.unwrap_or(false),
+            cloud: false,
+            churn_cache_dir: input
+                .include_churn
+                .unwrap_or(false)
+                .then_some(cache.as_path()),
+            analysis_run_id: None,
+            max_file_size: None,
+        };
+        api::inspect::report(
+            &opts,
+            &fallow_type_aware::InspectCompanion(&opts.analysis, None),
+        )
+    })))
+}
+
+fn combined_task(args: Value, env: EnvSnapshot) -> napi::Result<ProgrammaticTask> {
+    let value: CombinedInput = decode(args)?;
+    let mut analysis = map_common_options(value.common, env)?;
+    analysis.gates.report_only = value.report_only.unwrap_or(false);
+    (analysis.gates.only_analyses, analysis.gates.skip_analyses) =
+        fallow_types::mcp_manifest::analysis_selection(
+            value.only_analyses.as_deref(),
+            value.skip_analyses.as_deref(),
+            false,
+        )
+        .map_err(|error| selection_error(&error))?;
+    let options = api::CombinedOptions {
+        analysis,
+        health_options: api::ComplexityOptions {
+            flags: fallow_types::flag_set!(ComplexityFlags {
+                COMPLEXITY: true,
+                FILE_SCORES: true,
+                HOTSPOTS: true,
+                TARGETS: true
+            }),
+            ..Default::default()
+        },
+        flags: CombinedFlags::ALL_DOMAINS.with(fallow_types::flag_set!(CombinedFlags {
+            INCLUDE_ENTRY_EXPORTS: value.include_entry_exports.unwrap_or(false),
+            SHOW_CASCADE: value.show_cascade.unwrap_or(false),
+        })),
+        ..Default::default()
+    };
+    Ok(ProgrammaticTask::new(move || {
+        api::run_combined(&options).and_then(api::serialize_combined_programmatic_json)
+    }))
+}
+
+fn dead_code_task(args: Value, env: EnvSnapshot) -> napi::Result<ProgrammaticTask> {
+    let input: DeadCodeInput = decode(args)?;
+    let mut options = input.options.to_api(env)?;
+    let mut gates = api::GateOptions::report(
+        input.group_by.as_deref(),
+        input.explain_skipped.unwrap_or(false),
+    )
+    .map_err(|e| selection_error(&e))?;
+    gates.baselines.dead_code = input.baseline;
+    gates.report_only = input.report_only.unwrap_or(false);
+    options.analysis.gates = gates;
+    options
+        .analysis
+        .gates
+        .regression(
+            input.fail_on_regression.unwrap_or(false),
+            input.regression_baseline,
+            input.tolerance.as_deref(),
+        )
+        .map_err(|e| selection_error(&e))?;
+    Ok(ProgrammaticTask::new(move || {
+        api::run_dead_code(&options).and_then(api::serialize_dead_code_programmatic_json)
+    }))
+}
+
+fn architecture_task(args: Value, env: EnvSnapshot) -> napi::Result<ProgrammaticTask> {
+    let input: ReportInput<ArchitectureOptions> = decode(args)?;
+    let mut options = input.options.to_api(env)?;
+    let mut gates = api::GateOptions::report(
+        input.group_by.as_deref(),
+        input.explain_skipped.unwrap_or(false),
+    )
+    .map_err(|e| selection_error(&e))?;
+    gates.baselines.dead_code = input.baseline;
+    gates.report_only = input.report_only.unwrap_or(false);
+    options.analysis.gates = gates;
+    Ok(ProgrammaticTask::new(move || {
+        api::run_architecture(&options).and_then(api::serialize_architecture_programmatic_json)
+    }))
+}
+
+fn health_task(args: Value, env: EnvSnapshot) -> napi::Result<ProgrammaticTask> {
+    let input: HealthInput = decode(args)?;
+    let mut options = input.options.to_api(env)?;
+    let mut gates = api::GateOptions::report(
+        input.group_by.as_deref(),
+        input.explain_skipped.unwrap_or(false),
+    )
+    .map_err(|e| selection_error(&e))?;
+    gates.baselines.health = input.baseline;
+    gates.report_only = input.report_only.unwrap_or(false);
+    options.analysis.gates = gates;
+    let options = api::HealthReportOptions {
+        complexity: options,
+        min_score: input.min_score,
+        min_severity: input.min_severity,
+        churn_file: input.churn_file,
+        trend_from: input.trend_from,
+        trend: input.trend.unwrap_or(false),
+        shallow_directories: input.shallow_directories.unwrap_or(false),
+        type_coupling: input.type_coupling.unwrap_or(false),
+        companion: Some(fallow_type_aware::programmatic_coupling),
+        group_filter: input
+            .group
+            .map(|names| names.split(',').map(str::to_string).collect()),
+        ..Default::default()
+    };
+    Ok(ProgrammaticTask::new(move || {
+        api::run_health(&options).and_then(api::serialize_health_programmatic_json)
+    }))
+}
+
+fn duplication_task(args: Value, env: EnvSnapshot) -> napi::Result<ProgrammaticTask> {
+    let input: ReportInput<DuplicationOptions> = decode(args)?;
+    let mut options = input.options.to_api(env)?;
+    let mut gates = api::GateOptions::report(
+        input.group_by.as_deref(),
+        input.explain_skipped.unwrap_or(false),
+    )
+    .map_err(|e| selection_error(&e))?;
+    gates.baselines.duplication = input.baseline;
+    gates.report_only = input.report_only.unwrap_or(false);
+    options.analysis.gates = gates;
+    Ok(ProgrammaticTask::new(move || {
+        api::run_duplication(&options).and_then(api::serialize_duplication_programmatic_json)
+    }))
+}
+
+fn flags_task(args: Value, env: EnvSnapshot) -> napi::Result<ProgrammaticTask> {
+    let input = decode::<FeatureFlagsOptions>(args)?;
+    let report_only = input.report_only.unwrap_or(false);
+    let mut options = input.to_api(env)?;
+    options.analysis.gates.report_only = report_only;
+    Ok(ProgrammaticTask::new(move || {
+        api::run_feature_flags(&options).and_then(api::serialize_feature_flags_programmatic_json)
+    }))
+}
+
 #[napi(js_name = "analyze")]
 pub fn analyze(options: Option<Value>) -> napi::Result<AsyncTask<ProgrammaticTask>> {
     let mut args = options.unwrap_or_else(|| serde_json::json!({}));
@@ -979,61 +1277,12 @@ pub fn analyze(options: Option<Value>) -> napi::Result<AsyncTask<ProgrammaticTas
     validate_analysis_input(&kind, &args)?;
     let env = EnvSnapshot::capture();
     let task = match kind.as_str() {
-        Some("combined") => {
-            let value: CombinedInput = decode(args)?;
-            let mut analysis = map_common_options(value.common, env)?;
-            (analysis.gates.only_analyses, analysis.gates.skip_analyses) =
-                fallow_types::mcp_manifest::analysis_selection(
-                    value.only_analyses.as_deref(),
-                    value.skip_analyses.as_deref(),
-                    false,
-                )
-                .map_err(|error| selection_error(&error))?;
-            let options = api::CombinedOptions {
-                analysis,
-                flags: CombinedFlags::ALL_DOMAINS.with(fallow_types::flag_set!(CombinedFlags {
-                    INCLUDE_ENTRY_EXPORTS: value.include_entry_exports.unwrap_or(false),
-                    SHOW_CASCADE: value.show_cascade.unwrap_or(false),
-                })),
-                ..Default::default()
-            };
-            ProgrammaticTask::new(move || {
-                api::run_combined(&options).and_then(api::serialize_combined_programmatic_json)
-            })
-        }
-        Some("dead-code") => {
-            let options = decode::<DeadCodeOptions>(args)?.to_api(env)?;
-            ProgrammaticTask::new(move || {
-                api::run_dead_code(&options).and_then(api::serialize_dead_code_programmatic_json)
-            })
-        }
-        Some("architecture") => {
-            let options = decode::<ArchitectureOptions>(args)?.to_api(env)?;
-            ProgrammaticTask::new(move || {
-                api::run_architecture(&options)
-                    .and_then(api::serialize_architecture_programmatic_json)
-            })
-        }
-        Some("health") => {
-            let options = decode::<ComplexityOptions>(args)?.to_api(env)?;
-            ProgrammaticTask::new(move || {
-                api::run_health(&options).and_then(api::serialize_health_programmatic_json)
-            })
-        }
-        Some("duplication") => {
-            let options = decode::<DuplicationOptions>(args)?.to_api(env)?;
-            ProgrammaticTask::new(move || {
-                api::run_duplication(&options)
-                    .and_then(api::serialize_duplication_programmatic_json)
-            })
-        }
-        Some("flags") => {
-            let options = decode::<FeatureFlagsOptions>(args)?.to_api(env)?;
-            ProgrammaticTask::new(move || {
-                api::run_feature_flags(&options)
-                    .and_then(api::serialize_feature_flags_programmatic_json)
-            })
-        }
+        Some("combined") => combined_task(args, env)?,
+        Some("dead-code") => dead_code_task(args, env)?,
+        Some("architecture") => architecture_task(args, env)?,
+        Some("health") => health_task(args, env)?,
+        Some("duplication") => duplication_task(args, env)?,
+        Some("flags") => flags_task(args, env)?,
         _ => {
             return Err(napi::Error::new(
                 Status::InvalidArg,
@@ -1048,8 +1297,13 @@ pub fn analyze(options: Option<Value>) -> napi::Result<AsyncTask<ProgrammaticTas
 pub fn audit(options: Option<Value>) -> napi::Result<AsyncTask<ProgrammaticTask>> {
     let args = options.unwrap_or_else(|| serde_json::json!({}));
     validate_analysis_input(&Value::from("audit"), &args)?;
-    let options = decode::<AuditInput>(args)?.options(EnvSnapshot::capture())?;
+    let input = decode::<AuditInput>(args)?;
+    let brief = matches!(input.view, Some(AuditView::Brief));
+    let options = input.options(EnvSnapshot::capture())?;
     Ok(AsyncTask::new(ProgrammaticTask::new(move || {
+        if brief {
+            return api::run_audit_brief(options);
+        }
         api::run_audit(&options).and_then(api::serialize_audit_programmatic_json)
     })))
 }
@@ -1362,6 +1616,7 @@ mod tests {
     #[test]
     fn feature_flags_options_map_common_fields_and_top() {
         let options = to_api(FeatureFlagsOptions {
+            report_only: None,
             root: Some("/repo".to_string()),
             config_path: Some("/repo/fallow.toml".to_string()),
             allow_remote_extends: Some(true),
@@ -1660,8 +1915,8 @@ mod tests {
         let scanned: BTreeSet<String> = scanned_function_exports();
         assert_eq!(
             scanned.len(),
-            3,
-            "expected three #[napi(js_name = ...)] function exports, scanned {scanned:?}"
+            5,
+            "expected five #[napi(js_name = ...)] function exports, scanned {scanned:?}"
         );
 
         let table: BTreeSet<String> = fallow_types::mcp_manifest::CAPABILITY_PARITY

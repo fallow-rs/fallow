@@ -38,3 +38,26 @@ pub fn serialize_guard_programmatic_json(
     value["kind"] = "guard".into();
     Ok(fallow_output::wire::into_report(value))
 }
+
+/// Resolve a guard request for an embedded host.
+pub fn report(
+    analysis: &crate::programmatic::AnalysisOptions,
+    files: &[String],
+) -> ProgrammaticResult<serde_json::Value> {
+    use crate::programmatic::run::{ProgrammaticEntry, resolve_programmatic_run};
+    let run = resolve_programmatic_run(analysis, &ProgrammaticEntry::DeadCode)?;
+    let crate::resolved_run::AnalysisSlot::Runs(slot) =
+        run.analysis(fallow_config::PlannedAnalysis::DeadCode)
+    else {
+        return Err(ProgrammaticError::new(
+            "Guard requires dead-code analysis.",
+            2,
+        ));
+    };
+    let report = run_guard(&GuardOptions {
+        config: slot.config(),
+        files,
+    })?;
+    serialize_guard_programmatic_json(&report)
+        .map_err(|error| ProgrammaticError::new(error.to_string(), 2))
+}

@@ -1,13 +1,16 @@
 # Node bindings
 
-Install `@fallow-cli/fallow-node`. Import `analyze`, `audit` and `similarCode`
-as named ES exports or use `require`. Each function returns a promise.
+Install `@fallow-cli/fallow-node`. Import `analyze`, `audit`, `guard`,
+`inspect` and `similarCode` as named ES exports or use `require`. Each
+function returns a promise.
 
 ```js
-import { analyze, audit } from "@fallow-cli/fallow-node";
+import { analyze, audit, guard, inspect } from "@fallow-cli/fallow-node";
 
 const unused = await analyze({ root: ".", kind: "dead-code", onlyRules: ["unused-file"] });
 const changes = await audit({ root: ".", base: "HEAD^", onlyAnalyses: ["health"] });
+const rules = await guard({ files: ["src/new.ts"] });
+const evidence = await inspect({ target: { type: "file", file: "src/index.ts" } });
 ```
 
 Use `analyze()` for a combined check. To run one analysis, set `kind` to
@@ -15,7 +18,12 @@ Use `analyze()` for a combined check. To run one analysis, set `kind` to
 `skipAnalyses` for analyses on combined runs and audits. Use `onlyRules` or `skipRules`
 for rules on dead-code or architecture runs. Pass one list per call.
 
-Read `exit_code` and `gate_outcomes` from the report. An invalid request
+Use `audit({ view: "brief" })` for a review brief. Use `guard` before
+creating a file to check which boundaries and policy rules apply.
+To inspect an export, set `target` to
+`{ type: "symbol", file: "src/index.ts", exportName: "main" }`.
+
+Read `exit_code` and, for gated analyses, `gate_outcomes` from the report. An invalid request
 rejects the promise with a `FallowError`. Read `message`, `exitCode` and
 `code`. Use `help` and `context` when available.
 

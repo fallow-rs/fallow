@@ -151,8 +151,21 @@ pub struct Mcp {
 impl Mcp {
     /// Start the server in `cwd`, which is outside each project.
     pub fn start(cwd: &Path, env: Env<'_>) -> Self {
-        let mut child = command(Path::new(env!("CARGO_BIN_EXE_fallow-mcp")), env)
-            .env("FALLOW_BIN", crate::fallow_binary())
+        Self::start_with_binary(cwd, env, &crate::fallow_binary())
+    }
+
+    pub fn start_with_binary(cwd: &Path, env: Env<'_>, binary: &Path) -> Self {
+        Self::start_executable(
+            cwd,
+            env,
+            binary,
+            Path::new(env!("CARGO_BIN_EXE_fallow-mcp")),
+        )
+    }
+
+    pub fn start_executable(cwd: &Path, env: Env<'_>, binary: &Path, server: &Path) -> Self {
+        let mut child = command(server, env)
+            .env("FALLOW_BIN", binary)
             .env("FALLOW_MCP_ALLOW_ANY_ROOT", "1")
             .current_dir(cwd)
             .stdin(Stdio::piped())
@@ -187,7 +200,13 @@ impl Mcp {
 
     /// The JSON answer of `tool` on `root`. The call must succeed.
     pub fn call(&mut self, tool: &str, root: &Path, arguments: &Value) -> Value {
-        let mut arguments = arguments.clone();
+        let (error, report) = self.call_report(tool, root, arguments.clone());
+        assert!(!error, "`{tool}` must succeed: {report}");
+        report
+    }
+
+    /// An incomplete comparison returns a full report with the MCP error bit set.
+    pub fn call_report(&mut self, tool: &str, root: &Path, mut arguments: Value) -> (bool, Value) {
         arguments["root"] = json!(root);
         let id = self.request(
             "tools/call",
@@ -195,7 +214,7 @@ impl Mcp {
         );
         let answer = self.response(id);
         let result = &answer["result"];
-        assert_ne!(result["isError"], true, "`{tool}` must succeed: {answer}");
+
         let text = result["content"][0]["text"]
             .as_str()
             .unwrap_or_else(|| panic!("`{tool}` answers with text: {answer}"));
@@ -205,7 +224,7 @@ impl Mcp {
             result["structuredContent"], report,
             "{tool} content differs"
         );
-        report
+        (result["isError"] == true, report)
     }
 
     fn request(&mut self, method: &str, params: &Value) -> u64 {

@@ -31,6 +31,26 @@ pub fn run_decision_surface(
     options: &DecisionSurfaceOptions,
 ) -> ProgrammaticResult<DecisionSurfaceProgrammaticOutput> {
     let start = Instant::now();
+    let comparison = compare(options, false)?;
+    Ok(DecisionSurfaceProgrammaticOutput {
+        surface: comparison.map(|c| c.surface).unwrap_or_default(),
+        elapsed: start.elapsed(),
+        telemetry_analysis_run_id: None,
+    })
+}
+
+struct Comparison {
+    surface: fallow_output::DecisionSurface,
+    head: DecisionAnalysis,
+    deltas: ReviewDeltas,
+    changed_files: FxHashSet<PathBuf>,
+    base: AuditKeySnapshot,
+}
+
+fn compare(
+    options: &DecisionSurfaceOptions,
+    brief: bool,
+) -> ProgrammaticResult<Option<Comparison>> {
     let audit_options = audit_options_for_decision_surface(options);
     let resolved_base = super::audit_base_ref::resolve_audit_base_ref(&audit_options)?;
     let analysis = AnalysisOptions {
@@ -40,17 +60,10 @@ pub fn run_decision_surface(
     let resolved = resolve_programmatic_analysis_context(&analysis)?;
     let changed_files = changed_files_for_run(&resolved)?.unwrap_or_default();
     if changed_files.is_empty() {
-        return Ok(DecisionSurfaceProgrammaticOutput {
-            surface: fallow_output::DecisionSurface::default(),
-            elapsed: start.elapsed(),
-            telemetry_analysis_run_id: None,
-        });
+        return Ok(None);
     }
-
-    // The caller can be a 2 MiB Tokio blocking thread. Parse on the worker
-    // stack of the analysis pool instead.
-    let head = resolved
-        .install(|| run_decision_analysis(&resolved, &analysis, Some(&changed_files), None))?;
+    let head =
+        resolved.install(|| analyze(&resolved, &analysis, Some(&changed_files), None, brief))?;
     let manifests = changed_manifests(&resolved.root, &changed_files);
     let renames = renamed_files(&resolved.root, &resolved_base.git_ref);
     let old_paths = renamed_old_paths(&resolved.root, &renames);
@@ -63,6 +76,7 @@ pub fn run_decision_surface(
             old_paths: &old_paths,
         },
         &head.config,
+        brief,
     )?;
     base.keys.remap_for_renames(&renames, &resolved.root);
     absorb_inherited_bases(
@@ -98,12 +112,18 @@ pub fn run_decision_surface(
         &changed_files,
     );
 
-    Ok(DecisionSurfaceProgrammaticOutput {
+    Ok(Some(Comparison {
+        head,
+        deltas,
         surface,
-        elapsed: start.elapsed(),
-        telemetry_analysis_run_id: None,
-    })
+        changed_files,
+        base: base.keys,
+    }))
 }
+
+#[path = "audit_review.rs"]
+mod review;
+pub use review::run_audit_brief;
 
 fn audit_options_for_decision_surface(options: &DecisionSurfaceOptions) -> AuditOptions {
     AuditOptions {
@@ -114,6 +134,10 @@ fn audit_options_for_decision_surface(options: &DecisionSurfaceOptions) -> Audit
 }
 
 pub(super) struct DecisionAnalysis {
+    workspace_roots: Option<crate::workspace_scope::WorkspaceScope>,
+    retained: Option<crate::module_graph::RetainedModuleGraph>,
+    provenance: crate::trace::TraceProvenance,
+    branching: fallow_output::BranchingSnapshot,
     root: PathBuf,
     pub(super) results: fallow_types::results::AnalysisResults,
     public_api: FxHashSet<String>,
@@ -200,11 +224,22 @@ fn manifest_pairs(
 /// rule severity in place of the session's own configuration; the base
 /// snapshot passes the head configuration so both revisions are judged by the
 /// rules under review, as the CLI's base worktree pass already does.
+#[cfg(test)]
 pub(super) fn run_decision_analysis(
     resolved: &ProgrammaticAnalysisContext,
     analysis: &AnalysisOptions,
     changed_files: Option<&FxHashSet<PathBuf>>,
     severity_config: Option<&fallow_config::ResolvedConfig>,
+) -> ProgrammaticResult<DecisionAnalysis> {
+    analyze(resolved, analysis, changed_files, severity_config, false)
+}
+
+fn analyze(
+    resolved: &ProgrammaticAnalysisContext,
+    analysis: &AnalysisOptions,
+    changed_files: Option<&FxHashSet<PathBuf>>,
+    severity_config: Option<&fallow_config::ResolvedConfig>,
+    brief: bool,
 ) -> ProgrammaticResult<DecisionAnalysis> {
     let options = super::dead_code::default_dead_code_options(analysis);
     let run = super::dead_code::resolve_dead_code_run(
@@ -242,7 +277,24 @@ pub(super) fn run_decision_analysis(
         crate::programmatic::routing::compute_routing(&root, session.config(), files)
     });
 
+    let branching = if brief {
+        let parts = session.shared_parsed_parts(true);
+        crate::audit::audit_run::branching_keys(
+            &crate::health::branching::branching_by_file(&parts.files, &parts.modules),
+            &root,
+        )
+    } else {
+        fallow_output::BranchingSnapshot::default()
+    };
     Ok(DecisionAnalysis {
+        workspace_roots,
+        retained: if brief && changed_files.is_some() {
+            output.graph
+        } else {
+            None
+        },
+        provenance: output.trace_provenance,
+        branching,
         root,
         results: output.results,
         public_api: graph_signals.public_api,
@@ -357,6 +409,7 @@ fn absorb_inherited_bases(
             inherited_ref,
             &no_manifests,
             head_config,
+            false,
         ) else {
             continue;
         };
@@ -372,6 +425,7 @@ fn compute_base_decision_snapshot(
     base_ref: &str,
     manifests: &BaseManifests<'_>,
     head_config: &fallow_config::ResolvedConfig,
+    brief: bool,
 ) -> ProgrammaticResult<DecisionSnapshot> {
     let worktree =
         TemporaryBaseWorktree::create(current_root, base_ref, &head_config.workspace_patterns)
@@ -409,8 +463,8 @@ fn compute_base_decision_snapshot(
         ..options.analysis.clone()
     };
     let resolved = resolve_programmatic_analysis_context(&base_analysis)?;
-    let base = resolved
-        .install(|| run_decision_analysis(&resolved, &base_analysis, None, Some(head_config)))?;
+    let base =
+        resolved.install(|| analyze(&resolved, &base_analysis, None, Some(head_config), brief))?;
     let mut snapshot = snapshot_from_decision_analysis(&base);
     snapshot.manifests = base_manifests;
     Ok(snapshot)
@@ -430,6 +484,7 @@ struct DecisionSnapshot {
 fn snapshot_from_decision_analysis(analysis: &DecisionAnalysis) -> DecisionSnapshot {
     DecisionSnapshot {
         keys: AuditKeySnapshot {
+            branching: analysis.branching.clone(),
             boundary_edges: crate::programmatic::review_deltas::boundary_edge_keys(
                 &analysis.results.boundary_violations,
             ),

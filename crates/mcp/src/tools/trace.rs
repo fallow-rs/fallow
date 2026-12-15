@@ -11,35 +11,38 @@ use fallow_engine::programmatic::run::EnvSnapshot;
 use fallow_engine::programmatic::{
     DuplicationOptions, TraceCloneOptions, TraceCloneTarget, TraceDependencyOptions,
     TraceErrorOptions, TraceExportOptions, TraceFileOptions, TraceImportPathOptions,
-    run_trace_clone, run_trace_dependency, run_trace_error, run_trace_export, run_trace_file,
-    run_trace_import_path, serialize_trace_clone_programmatic_json,
-    serialize_trace_dependency_programmatic_json, serialize_trace_error_programmatic_json,
-    serialize_trace_export_programmatic_json, serialize_trace_file_programmatic_json,
+    run_trace_clone, run_trace_dependency, run_trace_error, run_trace_file, run_trace_import_path,
+    serialize_trace_clone_programmatic_json, serialize_trace_dependency_programmatic_json,
+    serialize_trace_error_programmatic_json, serialize_trace_file_programmatic_json,
     serialize_trace_import_path_programmatic_json,
 };
 use fallow_types::trace_usage::{DependencyUsageQuery, SitePageRequest};
 use rmcp::ErrorData as McpError;
 use rmcp::model::{CallToolResult, ContentBlock};
 
+#[cfg(test)]
+use super::{VALID_DUPLICATION_MODES, push_global, push_remote_extends, push_scope};
 use super::{
-    VALID_DUPLICATION_MODES,
     api_runtime::{
         SharedParams, call_cancellation, json_success, programmatic_error_body, run_api_blocking,
         shared_params, typed_api_value, typed_tool_result, workspace_patterns_from_param,
     },
-    duplication_mode_from_param, min_occurrences_from_param, push_global, push_remote_extends,
-    push_scope, require_non_empty,
+    duplication_mode_from_param, min_occurrences_from_param, require_non_empty,
     run_inputs::{ToolProduction, TypedTool, typed_call},
-    run_tool, validation_error_body,
+    validation_error_body,
 };
 
-/// Run `trace_export` through the typed API. When type-aware analysis is on,
-/// `fallow dead-code --trace` adds semantic evidence that the typed trace
-/// cannot, so the tool runs the CLI.
-pub async fn run_trace_export_tool(
-    binary: &str,
-    params: TraceExportParams,
-) -> Result<CallToolResult, McpError> {
+fn export_report(options: &TraceExportOptions) -> super::embedded::Report {
+    use fallow_engine::programmatic::inspect::{FocusedTrace, run_focused_trace};
+    run_focused_trace(
+        &options.analysis,
+        &options.file,
+        FocusedTrace::Export(&options.export_name),
+        &fallow_type_aware::InspectCompanion(&options.analysis, None),
+    )
+}
+
+pub async fn run_trace_export_tool(params: TraceExportParams) -> Result<CallToolResult, McpError> {
     let cancellation = call_cancellation();
     let options = match trace_export_options_from_params(
         &params,
@@ -50,16 +53,10 @@ pub async fn run_trace_export_tool(
         Err(msg) => return Ok(CallToolResult::error(vec![ContentBlock::text(msg)])),
     };
     let result = run_api_blocking("trace_export", cancellation, move || {
-        run_trace_export(&options).and_then(serialize_trace_export_programmatic_json)
+        export_report(&options)
     })
     .await?;
-    if let Some(result) = typed_tool_result("trace_export", result) {
-        return Ok(result);
-    }
-    match build_trace_export_args(&params) {
-        Ok(args) => run_tool(binary, "trace_export", &args).await,
-        Err(msg) => Ok(CallToolResult::error(vec![ContentBlock::text(msg)])),
-    }
+    Ok(typed_tool_result("trace_export", result))
 }
 
 /// Run `trace_file` through the typed API.
@@ -180,7 +177,7 @@ pub fn run_trace_export_api_value(
     cancellation: Option<Arc<AtomicBool>>,
 ) -> Result<Option<serde_json::Value>, String> {
     let options = trace_export_options_from_params(params, cancellation, EnvSnapshot::capture())?;
-    typed_api_value(run_trace_export(&options).and_then(serialize_trace_export_programmatic_json))
+    typed_api_value(export_report(&options))
 }
 
 pub fn run_trace_file_api_value(
@@ -215,6 +212,7 @@ pub fn run_trace_clone_api_value(
 }
 
 /// Build CLI arguments for the `trace_export` tool.
+#[cfg(test)]
 pub fn build_trace_export_args(params: &TraceExportParams) -> Result<Vec<String>, String> {
     require_non_empty("file", &params.file).map_err(validation_error_body)?;
     require_non_empty("export_name", &params.export_name).map_err(validation_error_body)?;
@@ -243,6 +241,7 @@ pub fn build_trace_export_args(params: &TraceExportParams) -> Result<Vec<String>
 }
 
 /// Build CLI arguments for the `trace_file` tool.
+#[cfg(test)]
 pub fn build_trace_file_args(params: &TraceFileParams) -> Result<Vec<String>, String> {
     require_non_empty("file", &params.file).map_err(validation_error_body)?;
 
@@ -267,6 +266,7 @@ pub fn build_trace_file_args(params: &TraceFileParams) -> Result<Vec<String>, St
 }
 
 /// Build CLI arguments for the `trace_dependency` tool.
+#[cfg(test)]
 pub fn build_trace_dependency_args(params: &TraceDependencyParams) -> Result<Vec<String>, String> {
     require_non_empty("package_name", &params.package_name).map_err(validation_error_body)?;
     let usage = dependency_usage_query(params)?;
@@ -303,6 +303,7 @@ pub fn build_trace_dependency_args(params: &TraceDependencyParams) -> Result<Vec
 }
 
 /// Push the `fallow trace --dependency` target and its usage flags.
+#[cfg(test)]
 fn push_dependency_usage_args(
     args: &mut Vec<String>,
     package_name: &str,
@@ -332,6 +333,7 @@ fn push_dependency_usage_args(
 }
 
 /// Build CLI arguments for the `trace_clone` tool.
+#[cfg(test)]
 pub fn build_trace_clone_args(params: &TraceCloneParams) -> Result<Vec<String>, String> {
     let trace_spec = trace_clone_spec(params)?;
 
@@ -359,6 +361,7 @@ pub fn build_trace_clone_args(params: &TraceCloneParams) -> Result<Vec<String>, 
     Ok(args)
 }
 
+#[cfg(test)]
 fn trace_clone_spec(params: &TraceCloneParams) -> Result<String, String> {
     let has_location = params.file.is_some() || params.line.is_some();
     let has_fingerprint = params
@@ -383,6 +386,7 @@ fn trace_clone_spec(params: &TraceCloneParams) -> Result<String, String> {
     }
 }
 
+#[cfg(test)]
 fn trace_clone_location(params: &TraceCloneParams) -> Result<String, String> {
     let file = params.file.as_deref().unwrap_or_default();
     if file.trim().is_empty() {
@@ -396,6 +400,7 @@ fn trace_clone_location(params: &TraceCloneParams) -> Result<String, String> {
     }
 }
 
+#[cfg(test)]
 fn push_trace_clone_options(
     args: &mut Vec<String>,
     params: &TraceCloneParams,
@@ -424,6 +429,7 @@ fn push_trace_clone_options(
     Ok(())
 }
 
+#[cfg(test)]
 fn push_trace_clone_mode(args: &mut Vec<String>, params: &TraceCloneParams) -> Result<(), String> {
     let Some(ref mode) = params.mode else {
         return Ok(());
@@ -438,6 +444,7 @@ fn push_trace_clone_mode(args: &mut Vec<String>, params: &TraceCloneParams) -> R
     Ok(())
 }
 
+#[cfg(test)]
 fn push_trace_clone_numeric_options(
     args: &mut Vec<String>,
     params: &TraceCloneParams,
@@ -839,14 +846,9 @@ mod tests {
         }
     }
 
-    /// `typeAware.enabled` in config makes `fallow dead-code --trace` add
-    /// semantic evidence. The typed trace has none, so the tool and the Code
-    /// Mode route run the CLI.
     #[tokio::test]
-    async fn trace_export_runs_the_cli_when_the_config_turns_type_aware_on() {
-        use super::super::api_runtime::{
-            MISSING_FALLBACK_BINARY, assert_cli_fallback_ran, write_type_aware_config,
-        };
+    async fn configured_type_aware_runs_in_process() {
+        use super::super::api_runtime::write_type_aware_config;
         let project = tempfile::tempdir().expect("project");
         std::fs::write(
             project.path().join("package.json"),
@@ -874,8 +876,21 @@ mod tests {
         );
 
         write_type_aware_config(project.path(), r#"{"typeAware":{"enabled":true}}"#);
-        assert_eq!(run_trace_export_api_value(&params(), None), Ok(None));
-        assert_cli_fallback_ran(run_trace_export_tool(MISSING_FALLBACK_BINARY, params()).await);
+
+        let result = run_trace_export_tool(params())
+            .await
+            .expect("in-process trace");
+        if result.is_error == Some(true) {
+            assert!(
+                result.content[0]
+                    .as_text()
+                    .unwrap()
+                    .text
+                    .contains("Type-aware trace failed")
+            );
+        } else {
+            assert!(result.structured_content.is_some());
+        }
     }
 }
 

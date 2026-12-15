@@ -145,10 +145,12 @@ fn declared_options(interface: &str) -> BTreeSet<String> {
         .1
         .split_once('{')
         .unwrap();
-    let mut fields = match base.trim() {
-        "" => BTreeSet::new(),
-        parent => declared_options(parent.strip_prefix("extends ").unwrap()),
-    };
+    let mut fields = BTreeSet::new();
+    if let Some(parents) = base.trim().strip_prefix("extends ") {
+        for parent in parents.split(',') {
+            fields.extend(declared_options(parent.trim()));
+        }
+    }
     let (mut body, _) = rest.split_once("\n}").unwrap();
     while !body.trim().is_empty() {
         body = body.trim_start();
@@ -167,14 +169,19 @@ fn declared_options(interface: &str) -> BTreeSet<String> {
     fields
 }
 
-#[test]
-fn dead_code_options_match_typescript() {
+/// Serde flattens the analysis options into the public report input.
+fn native_options(input: &str, native: &mut BTreeSet<String>) {
     let (_, rest) = include_str!("lib.rs")
-        .split_once("struct DeadCodeOptions {")
+        .split_once(&format!("struct {input} {{"))
         .unwrap();
     let (body, _) = rest.split_once("\n}").unwrap();
-    let mut native = BTreeSet::new();
-    for line in body.lines().map(str::trim) {
+    let mut lines = body.lines().map(str::trim);
+    while let Some(line) = lines.next() {
+        if line == "#[serde(flatten)]" {
+            let (_, ty) = lines.next().unwrap().split_once(':').unwrap();
+            native_options(ty.trim().trim_end_matches(','), native);
+            continue;
+        }
         if line.is_empty() || line.starts_with("//") {
             continue;
         }
@@ -188,7 +195,10 @@ fn dead_code_options_match_typescript() {
         }
         let js_type = match ty.trim().trim_end_matches(',') {
             "Option<bool>" => "boolean",
-            "Option<String>" => "string",
+            "Option<String>" if name == "groupBy" => {
+                r#""directory" | "owner" | "package" | "section""#
+            }
+            "Option<String>" | "Option<std::path::PathBuf>" => "string",
             "Option<Vec<String>>" => "string[]",
             "Option<u32>" => "number",
             "Option<TypeAwareOptions>" => "TypeAwareOptions",
@@ -199,6 +209,12 @@ fn dead_code_options_match_typescript() {
             "duplicate native property {name}"
         );
     }
+}
+
+#[test]
+fn dead_code_options_match_typescript() {
+    let mut native = BTreeSet::new();
+    native_options("DeadCodeInput", &mut native);
     let declared = declared_options("DeadCodeOptions");
     assert!(
         native == declared,

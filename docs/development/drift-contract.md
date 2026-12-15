@@ -177,9 +177,7 @@ tests are in `crates/engine/src/changed_files.rs`,
 
 - **Statement**: CLI `audit`, MCP `audit` and `fallow_engine::programmatic::run_audit` give the
   same introduced set, the same inherited set and the same verdict.
-- **Surfaces**: CLI, MCP (typed path), `fallow_engine::programmatic` in-process. The MCP
-  server of this check has `FALLOW_BIN` set to a file that does not exist, so
-  a CLI fallback cannot answer the call.
+- **Surfaces**: CLI, MCP (typed path), `fallow_engine::programmatic` in-process.
 - **Comparison**: finding keys, split by attribution, and the verdict.
 - **Positive control**: the fixed project of the I4 control, on all three
   surfaces, with and without the manifest change. Without the manifest
@@ -504,11 +502,11 @@ controls in `crates/cli/tests/drift/controls.rs` and
 and `audit` options.
 
 The runners are in `crates/cli/tests/drift/surfaces.rs`. The MCP runner starts
-the `fallow-mcp` binary next to the `fallow` binary, with `FALLOW_BIN` set to
-the CLI under test. To force the CLI-fallback path, it passes `save_baseline`.
-Each analysis tool sends a baseline parameter to the CLI, and saving a baseline
-does not change the findings of the run. The runner then checks that the
-baseline file exists, which proves that the fallback path ran. The LSP runner
+the `fallow-mcp` binary next to the `fallow` binary. The server runs
+offline analyses in process. The report tests in
+`crates/mcp/tests/integration/surface_differential/reports/` compare the
+complete reports on every available surface and fail on a CLI invocation.
+The LSP runner
 in `crates/cli/tests/drift/lsp.rs` starts the `fallow-lsp` binary next to the
 `fallow` binary for each case, opens one source file, and reads the first
 `fallow/analysisComplete` notification. It writes the cache of the session to

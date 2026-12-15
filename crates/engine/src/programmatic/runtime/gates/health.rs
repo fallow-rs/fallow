@@ -127,7 +127,7 @@ fn run_health_report(
         };
         resolved.measure_changed_since_scope(prepared.files.iter().map(|file| file.path.as_path()));
         let seams = HealthSeams {
-            runtime_coverage_provider: None,
+            runtime_coverage_provider: Some(&programmatic::extensions::ExtensionCoverageProvider),
             note_graph_structure: &|_, _| {},
         };
         let (mut result, _) =

@@ -501,7 +501,8 @@ fn options_with_run_plan(options: &CombinedOptions, run: &ResolvedRun) -> Combin
 }
 
 /// Each analysis that the run skips, with the reason.
-fn skipped_analyses(run: &ResolvedRun) -> Vec<SkippedAnalysis> {
+#[must_use]
+pub fn skipped_analyses(run: &ResolvedRun) -> Vec<SkippedAnalysis> {
     [
         (PlannedAnalysis::DeadCode, SkippedAnalysisName::DeadCode),
         (

@@ -34,6 +34,9 @@ The ES module entry also has a default export with all functions.
 
 - `analyze(options?)` runs the combined analysis by default. To run one check, set `kind` to `dead-code`, `architecture`, `duplication`, `health`, or `flags`.
 - `audit(options?)` compares changes with a Git base.
+  Set `view: "brief"` for a review brief.
+- `guard({ files: ["src/new.ts"] })` lists the architecture rules for a path, even if the file does not exist.
+- `inspect({ target: { type: "file", file: "src/index.ts" } })` collects evidence for one file. Use `type: "symbol"` with `exportName` for one export.
 - `similarCode(options?)` finds candidates for review.
 
 For combined runs and audits, use `onlyAnalyses` or `skipAnalyses` with

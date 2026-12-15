@@ -15,46 +15,37 @@ use rmcp::ErrorData as McpError;
 use rmcp::model::{CallToolResult, ContentBlock};
 
 use super::{
+    api_runtime::filled,
     api_runtime::{
         call_cancellation, run_api_blocking, shared_params, typed_tool_result,
         workspace_patterns_from_param,
     },
-    fallback_policy::{filled, grouped_requested},
-    push_baseline, push_global, push_no_baseline, push_remote_extends, push_scope, push_str_flag,
     run_inputs::{ToolProduction, TypedTool, typed_call},
-    run_tool,
+};
+#[cfg(test)]
+use super::{
+    push_baseline, push_global, push_no_baseline, push_remote_extends, push_scope, push_str_flag,
 };
 
-/// Run the architecture analysis. Forward baselines and grouping to the CLI.
-pub async fn run_architecture(
-    binary: &str,
-    params: ArchitectureParams,
-) -> Result<CallToolResult, McpError> {
-    if !requires_cli_fallback(&params) {
-        let cancellation = call_cancellation();
-        let options = match architecture_options_from_params(
-            &params,
-            Some(Arc::clone(&cancellation)),
-            EnvSnapshot::capture(),
-        ) {
-            Ok(options) => options,
-            Err(body) => return Ok(CallToolResult::error(vec![ContentBlock::text(body)])),
-        };
-        let result = run_api_blocking("check_architecture", cancellation, move || {
-            run_api_architecture(&options).and_then(serialize_architecture_programmatic_json)
-        })
-        .await?;
-        if let Some(result) = typed_tool_result("check_architecture", result) {
-            return Ok(result);
-        }
-    }
-    match build_architecture_args(&params) {
-        Ok(args) => run_tool(binary, "check_architecture", &args).await,
-        Err(body) => Ok(CallToolResult::error(vec![ContentBlock::text(body)])),
-    }
+pub async fn run_architecture(params: ArchitectureParams) -> Result<CallToolResult, McpError> {
+    let cancellation = call_cancellation();
+    let options = match architecture_options_from_params(
+        &params,
+        Some(Arc::clone(&cancellation)),
+        EnvSnapshot::capture(),
+    ) {
+        Ok(options) => options,
+        Err(body) => return Ok(CallToolResult::error(vec![ContentBlock::text(body)])),
+    };
+    let result = run_api_blocking("check_architecture", cancellation, move || {
+        run_api_architecture(&options).and_then(serialize_architecture_programmatic_json)
+    })
+    .await?;
+    Ok(typed_tool_result("check_architecture", result))
 }
 
 /// Build CLI arguments for the `check_architecture` tool.
+#[cfg(test)]
 pub fn build_architecture_args(params: &ArchitectureParams) -> Result<Vec<String>, String> {
     let mut args = vec![
         "architecture".to_string(),
@@ -94,15 +85,15 @@ pub fn build_architecture_args(params: &ArchitectureParams) -> Result<Vec<String
     Ok(args)
 }
 
-fn requires_cli_fallback(params: &ArchitectureParams) -> bool {
-    filled(params.baseline.as_deref()) || grouped_requested(params.group_by.as_deref())
-}
-
 pub(super) fn architecture_options_from_params(
     params: &ArchitectureParams,
     cancellation: Option<Arc<AtomicBool>>,
     env: EnvSnapshot,
 ) -> Result<ArchitectureOptions, String> {
+    let mut gates =
+        fallow_engine::programmatic::GateOptions::report(params.group_by.as_deref(), false)
+            .map_err(super::validation_error_body)?;
+    gates.baselines.dead_code = super::api_runtime::non_empty_path(params.baseline.as_deref());
     let call = typed_call(
         TypedTool::CheckArchitecture,
         shared_params!(params),
@@ -123,6 +114,7 @@ pub(super) fn architecture_options_from_params(
             RuleSurface::Architecture,
         )?,
         analysis: AnalysisOptions {
+            gates,
             changed_since,
             workspace: workspace_patterns_from_param(params.workspace.as_deref()),
             explain: true,
@@ -178,21 +170,14 @@ mod tests {
             ..ArchitectureParams::default()
         };
 
-        let bare = envelope(
-            run_architecture("unused-binary-on-api-path", params(None))
-                .await
-                .expect("api result"),
-        );
+        let bare = envelope(run_architecture(params(None)).await.expect("api result"));
         assert!(!bare.to_string().contains("Requested checks"), "{bare}");
         assert!(!bare.to_string().contains("requested-rule-off"), "{bare}");
 
         let selected = envelope(
-            run_architecture(
-                "unused-binary-on-api-path",
-                params(Some(vec!["cycles".to_owned()])),
-            )
-            .await
-            .expect("api result"),
+            run_architecture(params(Some(vec!["cycles".to_owned()])))
+                .await
+                .expect("api result"),
         );
         assert!(
             selected["workspace_diagnostics"]
@@ -243,19 +228,6 @@ mod tests {
     }
 
     #[test]
-    fn baseline_and_grouping_use_the_cli() {
-        assert!(!requires_cli_fallback(&ArchitectureParams::default()));
-        assert!(requires_cli_fallback(&ArchitectureParams {
-            baseline: Some("baseline.json".to_string()),
-            ..ArchitectureParams::default()
-        }));
-        assert!(requires_cli_fallback(&ArchitectureParams {
-            group_by: Some("owner".to_string()),
-            ..ArchitectureParams::default()
-        }));
-    }
-
-    #[test]
     fn architecture_rules_and_groups_reach_both_routes() {
         for (name, rules) in RuleSurface::Architecture.names() {
             let params = ArchitectureParams {
@@ -279,17 +251,14 @@ mod tests {
     /// that file. The typed route applies it too, so the tool needs no CLI.
     #[tokio::test]
     async fn config_dead_code_baseline_stays_on_the_typed_route() {
-        use super::super::api_runtime::{
-            MISSING_FALLBACK_BINARY, baselines_config_project, typed_result_json,
-        };
+        use super::super::api_runtime::{baselines_config_project, typed_result_json};
         let project = baselines_config_project(r#"{"dead_code":"d.json"}"#);
         let params = ArchitectureParams {
             root: Some(project.path().display().to_string()),
             no_cache: Some(true),
             ..ArchitectureParams::default()
         };
-        assert!(!requires_cli_fallback(&params));
-        let json = typed_result_json(run_architecture(MISSING_FALLBACK_BINARY, params).await);
+        let json = typed_result_json(run_architecture(params).await);
         assert_eq!(json["baseline_staleness"]["source"], "config", "{json}");
     }
 }
