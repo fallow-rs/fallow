@@ -21,6 +21,7 @@ use fallow_output::{GateFile, GateFileReason, GateName, GateOutcome, GateOutcome
 
 pub use fallow_output::exit_code::{report_only, set_report_only, status_of};
 
+#[cfg(any(feature = "mutation", test))]
 fn finish(mut gates: GateOutcomes) -> Option<GateOutcomes> {
     if report_only() {
         gates.make_advisory();
