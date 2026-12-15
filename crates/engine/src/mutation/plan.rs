@@ -1715,7 +1715,7 @@ pub(super) fn rank(mutants: &mut [RankEntry], max_mutants: Option<usize>) {
         .enumerate()
     {
         entry.rank = u32::try_from(index + 1).ok();
-        if !entry.mutant.operator.policy().counts_toward_limit {
+        if entry.mutant.operator.policy() != fallow_mutation::MutantPolicy::Standard {
             continue;
         }
         if counted >= limit {

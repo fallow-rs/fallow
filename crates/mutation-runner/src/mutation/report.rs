@@ -326,7 +326,7 @@ pub fn function_results(
 ) -> Vec<MutationFunctionResult> {
     let mut groups: BTreeMap<FunctionKey, MutationFunctionResult> = BTreeMap::new();
     for (mutant, result) in plan.mutants.iter().zip(results) {
-        if !mutant.mutant.operator.policy().scored {
+        if mutant.mutant.operator.policy() != fallow_engine::mutation::MutantPolicy::Standard {
             continue;
         }
         let function = mutant.function.as_ref();
@@ -752,14 +752,14 @@ mod tests {
     #[test]
     fn output_score_filter_agrees_with_operator_policy() {
         // The runner puts authored edits in a separate section before scoring.
-        assert!(!Operator::Authored.policy().scored);
+        assert!(Operator::Authored.policy() != fallow_engine::mutation::MutantPolicy::Standard);
         let mut entry = planned("m", Some(1), MutantDisposition::Planned, None);
         for operator in Operator::ALL {
             entry.mutant.operator = operator;
             let result = mutant_result(&entry, None);
             assert_eq!(
                 !fallow_output::is_reverted_change(&result),
-                operator.policy().scored,
+                operator.policy() == fallow_engine::mutation::MutantPolicy::Standard,
                 "{operator}"
             );
         }

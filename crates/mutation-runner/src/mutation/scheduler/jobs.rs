@@ -48,7 +48,10 @@ pub(super) fn record_unrun(
             static_mutant: flags.static_mutant,
             ..MutantOutcome::no_coverage()
         }
-    } else if context.ignore_static && flags.static_mutant && mutant.policy.honors_ignore_static {
+    } else if context.ignore_static
+        && flags.static_mutant
+        && mutant.policy != fallow_engine::mutation::MutantPolicy::Authored
+    {
         if flags.map_miss {
             outcome.issues.push(static_map_miss_issue(mutant));
         }
@@ -132,7 +135,7 @@ pub(super) fn build_jobs(
         if record_unrun(context, mutant, &tests, flags, outcome) {
             continue;
         }
-        if !map_miss && mutant.policy.counts_toward_limit {
+        if !map_miss && mutant.policy == fallow_engine::mutation::MutantPolicy::Standard {
             covered += 1;
         }
         if source == JobSource::Pending {

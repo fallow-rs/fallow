@@ -166,7 +166,7 @@ impl SchedulePlan {
     fn limited_count(&self) -> usize {
         self.mutants
             .iter()
-            .filter(|mutant| mutant.policy.counts_toward_limit)
+            .filter(|mutant| mutant.policy == fallow_engine::mutation::MutantPolicy::Standard)
             .count()
     }
 }
