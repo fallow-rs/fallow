@@ -5,6 +5,67 @@ Fallow uses Criterion-compatible Rust benchmarks with CodSpeed simulation in
 shards so PR feedback stays useful and noisy suites do not hide real
 regressions.
 
+## CLI binary size
+
+The ledger is a ratchet for the Linux x86_64 musl CLI. Each accepted cut
+lowers its budget. Intended growth requires an explicit budget change.
+Release Validation checks both feature sets before publication.
+A release is held if either stripped file exceeds its budget by more than
+4,096 bytes. The same minimal build measured 44,573,512 bytes on devbox
+and 44,569,416 bytes on the hosted runner with identical machine code size
+and group totals. Allow one page for that difference. Group growth appears
+in the log and job summary and does not hold a release.
+
+The default branch schedules checks of `main` and `v4` at 05:00 UTC each
+day. Scheduled runs use `--report-only`. They warn for each stripped file
+above budget and show all group changes in the job summary. Growth does
+not fail a scheduled run. An invalid measurement fails every run. Monday
+includes all validation jobs. The other days run only the size job. The
+schedule takes effect when the workflow reaches the default branch.
+
+To measure a branch, run
+`gh workflow run release-validation.yml --ref <branch> -f ledger=true`.
+Download the `binary-size` artifact. For intended growth, set the affected
+`budget.minimal.stripped` or `budget.default.stripped` in
+`benchmarks/ledger/binary-size.json` to the measured size in the same PR.
+Give one line of reason in the PR body. Review all changes to the budgets.
+After a cut, lower the affected file and group budgets. Use
+`-f check_size=true` instead of `-f ledger=true` to check a branch against
+its committed budgets with the same limits as a release.
+
+Use Node 26, GNU binutils, musl-tools and the pinned Rust toolchain at the
+repository root.
+
+```bash
+rustup target add x86_64-unknown-linux-musl
+cargo install cargo-bloat --version 0.12.1 --locked
+node scripts/binary-size-ledger.mjs --check
+```
+
+Use `--write` to refresh measurements and keep existing budgets. Use
+`--write --update-budgets` to set all budgets for the platform to the new
+measurements. The ledger dispatch uses this second form. Check the image,
+compiler and binutils versions before accepting a new baseline.
+
+Separate runners measure the `release-debug` CLI with and without default
+features. Each runner logs peak resident memory and samples disk use every
+30 seconds. A third job checks both measurements against the same commit.
+Keep full debug information until after the link. Turning it off changes
+the stripped size and the symbol totals. The npm multicall package also includes LSP
+and MCP. To compare release builds, dispatch `binary-size-pgo.yml` with
+the `profile` artifact ID of a trusted Linux x86_64 musl release. The
+`binary-size-pgo` artifact contains both sizes. PGO offsets can change.
+In the recorded calibration, the stripped minimal gate build was
+2,015,144 bytes smaller than the minimal release with PGO.
+
+Crate sizes estimate machine code after LTO. Groups can overlap.
+`clapRuntime` excludes the symbols in `clapDerive`.
+Skill and rule totals include compressed files and matching
+rule strings. On Apple silicon, put Homebrew LLVM on PATH and run the Node
+commands with the native Rust target. Mach-O symbol sizes are estimates
+from adjacent addresses. The two constant sections use separate segment
+names. Use `--write` to set the first macOS budgets.
+
 ## When CodSpeed runs
 
 Every CodSpeed job lives in `.github/workflows/bench.yml`. CodSpeed takes the

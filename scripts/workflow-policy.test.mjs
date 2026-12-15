@@ -3981,7 +3981,7 @@ const heavySelectorContext = (eventName) => ({
     actor: "maintainer",
     ref: "refs/heads/main",
     event_name: eventName,
-    event: { pull_request: { head: { repo: { full_name: "fallow-rs/fallow" } } } },
+    event: { inputs: {}, pull_request: { head: { repo: { full_name: "fallow-rs/fallow" } } } },
   },
   steps: { filter: { outputs: { rust: "true" } }, policy: { outputs: { "main-full": "true" } } },
   needs: { changes: { outputs: { rust: "true", "main-full": "true" } } },
@@ -5314,4 +5314,51 @@ test("every --exact Rust test in release-validation.yml exists in its crate", ()
       ),
     /no matching mod missing_module in crates\/cli/u,
   );
+});
+
+test("release callers grant every permission of each called workflow job", () => {
+  function permissions(block, indent, inherited) {
+    const prefix = " ".repeat(indent);
+    const line = block.split("\n").find((row) => row.startsWith(prefix + "permissions:"));
+    if (!line) return inherited;
+    if (line.trim() === "permissions: {}") return {};
+    assert.equal(line.trim(), "permissions:", "use explicit permission blocks");
+    const result = {};
+    for (const row of indentedBlock(block, "permissions", indent).split("\n").slice(1)) {
+      if (isIgnoredLine(row)) continue;
+      const match = row.match(/^\s+([\w-]+): (read|write|none)\s*(?:#.*)?$/u);
+      assert.ok(match, row);
+      result[match[1]] = match[2];
+    }
+    return result;
+  }
+
+  function jobs(source) {
+    const block = indentedBlock(source, "jobs", 0);
+    const defaults = permissions(source, 0, {});
+    return Array.from(block.matchAll(/^  ([\w-]+):$/gmu), ([, name]) => {
+      const job = indentedBlock(block, name, 2);
+      return { name, job, grants: permissions(job, 4, defaults) };
+    });
+  }
+
+  const levels = { none: 0, read: 1, write: 2 };
+  let checked = 0;
+  for (const caller of jobs(readWorkflow(".github/workflows/release.yml"))) {
+    const file = caller.job.match(/^    uses: \.\/(\.github\/workflows\/[\w.-]+\.ya?ml)/mu)?.[1];
+    if (!file) continue;
+    const called = jobs(readWorkflow(file));
+    assert.ok(called.length, file);
+    for (const { name, grants } of called) {
+      for (const [scope, level] of Object.entries(grants)) {
+        const grant = caller.grants[scope] ?? "none";
+        assert.ok(
+          levels[level] <= levels[grant],
+          `${file} job ${name} requests ${scope}: ${level}, caller ${caller.name} grants ${grant}`,
+        );
+      }
+    }
+    checked++;
+  }
+  assert.ok(checked > 0, "release must call validation");
 });
