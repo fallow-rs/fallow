@@ -566,36 +566,41 @@ fn project_glob_with_a_node_modules_base_gives_nothing() {
 
 #[test]
 fn vite_config_next_to_a_vitest_config_gives_no_jsx_rule() {
-    let temp = tempfile::tempdir().expect("tempdir");
-    let dir = temp.path();
-    let vite_config = dir.join("vite.config.ts");
+    let _scope = crate::discover::project_read::ListingScope::open();
     let vite_source = "export default defineConfig({ oxc: { jsx: { importSource: './jsx' } } });";
     let rules = |dir: &Path| {
-        let result = VitestPlugin.resolve_config(&vite_config, vite_source, dir);
+        let result = VitestPlugin.resolve_config(&dir.join("vite.config.ts"), vite_source, dir);
         (
             result.jsx_import_sources.len(),
             result.jsx_package_credits.len(),
         )
     };
     // Without a vitest config, Vitest loads the vite config.
-    assert_eq!(rules(dir), (1, 0));
+    let no_vitest = tempfile::tempdir().expect("tempdir");
+    assert_eq!(rules(no_vitest.path()), (1, 0));
 
+    let shadowed = tempfile::tempdir().expect("tempdir");
     std::fs::write(
-        dir.join("vitest.config.ts"),
+        shadowed.path().join("vitest.config.ts"),
         "export default defineConfig({ test: {} });",
     )
     .expect("write vitest config");
-    assert_eq!(rules(dir), (0, 0));
+    assert_eq!(rules(shadowed.path()), (0, 0));
 
     // A vitest config that merges the vite config gets its settings.
+    let merging = tempfile::tempdir().expect("tempdir");
     std::fs::write(
-        dir.join("vitest.config.ts"),
+        merging.path().join("vitest.config.ts"),
         "import viteConfig from './vite.config';\nexport default mergeConfig(viteConfig, defineConfig({ test: {} }));",
     )
     .expect("write merging vitest config");
-    assert_eq!(rules(dir), (1, 0));
+    assert_eq!(rules(merging.path()), (1, 0));
 
-    let plain = VitestPlugin.resolve_config(&vite_config, "export default defineConfig({});", dir);
+    let plain = VitestPlugin.resolve_config(
+        &merging.path().join("vite.config.ts"),
+        "export default defineConfig({});",
+        merging.path(),
+    );
     assert_eq!(plain.jsx_package_credits.len(), 1);
 }
 
