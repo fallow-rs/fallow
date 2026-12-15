@@ -1,5 +1,5 @@
-//! Parsing and extraction of `node_modules/.bin/<name>` paths from shell
-//! command arguments.
+//! Parsing and extraction of `node_modules/.bin/<name>` and
+//! `node_modules/<package>/...` paths from shell command arguments.
 
 use std::borrow::Cow;
 use std::path::Path;
@@ -16,6 +16,61 @@ const SHELLS: &[&str] = &["sh", "bash", "zsh", "dash"];
 
 /// Maximum nesting depth for `sh -c "sh -c '...'"` scans.
 const MAX_SHELL_C_DEPTH: usize = 4;
+
+/// A parsed path inside a `node_modules` directory.
+pub(super) enum NodeModulesPath<'a> {
+    /// A binary shim under `node_modules/.bin/<name>`.
+    Bin(NodeModulesBinPath<'a>),
+    /// A direct file path under `node_modules/<package>/...` or
+    /// `node_modules/@scope/<package>/...`.
+    Package(NodeModulesPackagePath<'a>),
+}
+
+impl<'a> NodeModulesPath<'a> {
+    /// Parse `path` as a `.bin` binary path or a direct package file path.
+    ///
+    /// `.bin` paths take precedence so they continue to resolve through
+    /// binary-name and symlink lookup without ever crediting `.bin`.
+    pub(super) fn parse(path: &'a str) -> Option<Self> {
+        if let Some(bin) = NodeModulesBinPath::parse(path) {
+            return Some(Self::Bin(bin));
+        }
+        NodeModulesPackagePath::parse(path).map(Self::Package)
+    }
+}
+
+/// A path that names a file inside `node_modules/<package>/...` or
+/// `node_modules/@scope/<package>/...`.
+pub(super) struct NodeModulesPackagePath<'a> {
+    /// Optional npm scope including the leading `@` (for example `@scope`).
+    scope: Option<&'a str>,
+    /// The package directory name (for example `typescript-native` or `pkg`).
+    name: &'a str,
+}
+
+impl<'a> NodeModulesPackagePath<'a> {
+    /// Parse `path`, or return `None` when it does not name a file inside a
+    /// valid npm package under `node_modules`.
+    pub(super) fn parse(path: &'a str) -> Option<Self> {
+        let (base, after_nm) = split_package_dir_segment(path)?;
+        if !is_valid_bin_base(base) || has_hidden_node_modules_dir(base) {
+            return None;
+        }
+        let (scope, name, subpath) = split_package_and_subpath(after_nm)?;
+        if !is_valid_package_parts(scope, name) || !is_valid_package_subpath(subpath) {
+            return None;
+        }
+        Some(Self { scope, name })
+    }
+
+    /// Return the normalized npm package name (`<name>` or `@scope/<name>`).
+    pub(super) fn package_name(&self) -> String {
+        match self.scope {
+            Some(scope) => format!("{scope}/{}", self.name),
+            None => self.name.to_string(),
+        }
+    }
+}
 
 /// A path that names a binary in a `node_modules/.bin` directory.
 pub(super) struct NodeModulesBinPath<'a> {
@@ -210,25 +265,126 @@ fn strip_windows_bin_extension(name: &str) -> &str {
     }
 }
 
-/// Extract a `node_modules/.bin/<name>` path from one decoded shell token.
+/// Split `path` around the rightmost `node_modules<sep>` segment.
+fn split_package_dir_segment(path: &str) -> Option<(&str, &str)> {
+    const NODE_MODULES: &str = "node_modules";
+    for (start, _) in path.rmatch_indices(NODE_MODULES) {
+        let base = &path[..start];
+        if !base.is_empty() && !base.ends_with(['/', '\\']) {
+            continue;
+        }
+        let rest = &path[start + NODE_MODULES.len()..];
+        if let Some(after_sep) = rest.strip_prefix('/').or_else(|| rest.strip_prefix('\\')) {
+            return Some((base, after_sep));
+        }
+    }
+    None
+}
+
+/// Return `true` when `base` enters a dot-directory directly under
+/// `node_modules` (for example `node_modules/.pnpm/...`).
+fn has_hidden_node_modules_dir(base: &str) -> bool {
+    const NODE_MODULES: &str = "node_modules";
+    base.match_indices(NODE_MODULES).any(|(start, _)| {
+        let prefix = &base[..start];
+        (prefix.is_empty() || prefix.ends_with(['/', '\\']))
+            && base[start + NODE_MODULES.len()..]
+                .strip_prefix(['/', '\\'])
+                .is_some_and(|after| after.starts_with('.'))
+    })
+}
+
+/// Split `path` at the first `/` or `\`.
+fn split_first_path_segment(path: &str) -> Option<(&str, &str)> {
+    let idx = path.find(['/', '\\'])?;
+    Some((&path[..idx], &path[idx + 1..]))
+}
+
+/// Split the suffix after `node_modules/` into `(scope, package_name, subpath)`.
+fn split_package_and_subpath(after_nm: &str) -> Option<(Option<&str>, &str, &str)> {
+    let (first, rest) = split_first_path_segment(after_nm)?;
+    if first.starts_with('@') {
+        let (name, subpath) = split_first_path_segment(rest)?;
+        Some((Some(first), name, subpath))
+    } else {
+        Some((None, first, rest))
+    }
+}
+
+/// Return `true` when `segment` is a valid npm scope or package name segment.
 ///
-/// Matches a direct path token (`./node_modules/.bin/tool`) and the value side
-/// of a `=` flag or assignment (`--plugin=./node_modules/.bin/tool`,
-/// `--plugin=name=./node_modules/.bin/tool`, `BIN=./node_modules/.bin/tool`).
-/// Rejects tokens whose prefix before `=` contains whitespace, such as a
-/// quoted prose string `"example --plugin=./node_modules/.bin/tool"`.
+/// Rejects dot-directories (`.bin`, `.pnpm`, `.vite`, `.cache`), double
+/// underscores, globs, shell variables, whitespace, and non-package characters.
+fn is_valid_npm_segment(segment: &str) -> bool {
+    !segment.is_empty()
+        && !segment.starts_with('.')
+        && !segment.starts_with("__")
+        && segment
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+        && segment.bytes().any(|b| b.is_ascii_alphanumeric())
+}
+
+/// Return `true` when `(scope, name)` forms a valid npm package name.
+fn is_valid_package_parts(scope: Option<&str>, name: &str) -> bool {
+    if !is_valid_npm_segment(name) {
+        return false;
+    }
+    match scope {
+        Some(scope) => scope.strip_prefix('@').is_some_and(is_valid_npm_segment),
+        None => name.bytes().any(|b| b.is_ascii_alphabetic()),
+    }
+}
+
+/// Return `true` when `subpath` is a non-empty literal relative file path
+/// inside a package directory without traversal segments, globs, or spaces.
+fn is_valid_package_subpath(subpath: &str) -> bool {
+    !subpath.is_empty()
+        && subpath.split(['/', '\\']).all(|segment| {
+            !segment.is_empty()
+                && segment != "."
+                && segment != ".."
+                && !segment.chars().any(is_disallowed_bin_name_char)
+        })
+}
+
+/// Append entry paths from `entries` to `out`, omitting direct
+/// `node_modules/<package>/...` paths that name dependency files rather than
+/// project entry points.
+pub(super) fn extend_non_package_entries(out: &mut Vec<String>, entries: &[String]) {
+    out.extend(
+        entries
+            .iter()
+            .filter(|path| NodeModulesPackagePath::parse(path).is_none())
+            .cloned(),
+    );
+}
+
+/// Extract a `node_modules/.bin/<name>` or `node_modules/<package>/...` path
+/// from one decoded shell token.
+///
+/// Matches a direct path token (`./node_modules/.bin/tool`,
+/// `node_modules/pkg/bin/cli.js`) and the value side of a `=` flag or
+/// assignment (`--plugin=./node_modules/.bin/tool`,
+/// `--require=./node_modules/pkg/register.js`, `BIN=./node_modules/.bin/tool`).
+/// Rejects URLs (`https://example.org/?file=node_modules/...`) and tokens
+/// whose prefix before `=` contains whitespace, such as a quoted prose string
+/// `"example --plugin=./node_modules/.bin/tool"`.
 fn bin_path_from_token(token: &str) -> Option<&str> {
     let token = strip_surrounding_quotes(token);
+    if token.contains("://") {
+        return None;
+    }
     if let Some((prefix, value)) = token.rsplit_once('=')
         && !prefix.is_empty()
         && !prefix.contains(char::is_whitespace)
     {
         let value = strip_surrounding_quotes(value);
-        if NodeModulesBinPath::parse(value).is_some() {
+        if NodeModulesPath::parse(value).is_some() {
             return Some(value);
         }
     }
-    NodeModulesBinPath::parse(token).map(|_| token)
+    NodeModulesPath::parse(token).map(|_| token)
 }
 
 /// Return `true` when the raw source word at `word.start` begins an unquoted
@@ -324,27 +480,31 @@ pub(super) fn segment_bin_path_args(
     command_idx: Option<usize>,
 ) -> Vec<String> {
     let mut collector = BinPathCollector::default();
-    let mut hit_comment = false;
-    for (i, word) in words.iter().enumerate() {
-        if is_comment_word(segment, word) {
-            hit_comment = true;
-            break;
-        }
+    let comment_idx = words.iter().position(|word| is_comment_word(segment, word));
+    let limit = comment_idx.unwrap_or(words.len());
+    for (i, &token) in tokens[..limit].iter().enumerate() {
         if command_idx == Some(i) {
             continue;
         }
-        if let Some(path) = bin_path_from_token(tokens[i]) {
+        if let Some(path) = bin_path_from_token(token) {
             collector.push(path);
         }
     }
 
-    if !hit_comment {
+    if comment_idx.is_none() {
         collect_tail_bin_paths(segment, words, &mut collector);
-        if let Some(idx) = command_idx
-            && let Some(inline) = shell_c_command_or_tail(segment, words, tokens, idx)
-        {
-            collect_shell_c_bin_paths(inline.as_ref(), 0, &mut collector);
-        }
+    }
+    if let Some(idx) = command_idx
+        && idx < limit
+        && let Some(inline) = shell_c_command_or_tail(
+            segment,
+            &words[..limit],
+            &tokens[..limit],
+            idx,
+            comment_idx.is_none(),
+        )
+    {
+        collect_shell_c_bin_paths(inline.as_ref(), 0, &mut collector);
     }
 
     collector.finish()
@@ -484,6 +644,7 @@ fn shell_c_command_or_tail<'a>(
     words: &[shell::ShellWord<'_>],
     tokens: &[&'a str],
     idx: usize,
+    allow_tail: bool,
 ) -> Option<Cow<'a, str>> {
     if !SHELLS.contains(&tool_name(tokens[idx])) {
         return None;
@@ -495,6 +656,9 @@ fn shell_c_command_or_tail<'a>(
         } else if is_c_flag(flag) {
             if let Some(&cmd) = tokens.get(i + 1) {
                 return Some(Cow::Borrowed(cmd));
+            }
+            if !allow_tail {
+                return None;
             }
             let raw = split_tail_words(unparsed_tail(segment, words))
                 .into_iter()
@@ -565,22 +729,24 @@ fn collect_shell_c_bin_paths(script: &str, depth: usize, out: &mut BinPathCollec
         let segment = expanded.as_ref();
         let words = shell::split_words(segment);
         let tokens: Vec<&str> = words.iter().map(|word| word.value.as_ref()).collect();
-        let mut hit_comment = false;
-        for (i, word) in words.iter().enumerate() {
-            if is_comment_word(segment, word) {
-                hit_comment = true;
-                break;
-            }
-            if let Some(path) = bin_path_from_token(tokens[i]) {
+        let comment_idx = words.iter().position(|word| is_comment_word(segment, word));
+        let limit = comment_idx.unwrap_or(words.len());
+        for &token in &tokens[..limit] {
+            if let Some(path) = bin_path_from_token(token) {
                 out.push(path);
             }
         }
-        if hit_comment {
-            continue;
+        if comment_idx.is_none() {
+            collect_tail_bin_paths(segment, &words, out);
         }
-        collect_tail_bin_paths(segment, &words, out);
-        if let Some(inner_idx) = shell::skip_initial_wrappers(&tokens, 0)
-            && let Some(nested) = shell_c_command_or_tail(segment, &words, &tokens, inner_idx)
+        if let Some(inner_idx) = shell::skip_initial_wrappers(&tokens[..limit], 0)
+            && let Some(nested) = shell_c_command_or_tail(
+                segment,
+                &words[..limit],
+                &tokens[..limit],
+                inner_idx,
+                comment_idx.is_none(),
+            )
         {
             collect_shell_c_bin_paths(nested.as_ref(), depth + 1, out);
         }

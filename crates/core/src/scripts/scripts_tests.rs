@@ -2318,12 +2318,224 @@ fn node_modules_bin_path_credits_the_package_of_the_binary() {
         "curl https://example.org/node_modules/.bin/protoc-gen-ts_proto",
         "echo ok # ./node_modules/.bin/protoc-gen-ts_proto",
         r#"echo "bad --plugin=./node_modules/.bin/protoc-gen-ts_proto"#,
-        "protoc --plugin=./node_modules/ts-proto/protoc-gen-ts_proto",
     ] {
         let result = analyze_command(script, Path::new("/nonexistent"), &bin_map);
         assert!(
             !result.used_packages.contains("ts-proto"),
             "must not over-match `{script}`: {:?}",
+            result.used_packages
+        );
+    }
+}
+
+#[test]
+fn node_modules_package_path_credits_the_package() {
+    let bin_map = FxHashMap::default();
+    for script in [
+        "node node_modules/typescript-native/bin/tsc --noEmit",
+        "node ./node_modules/typescript-native/bin/tsc",
+        "node ../../node_modules/typescript-native/bin/tsc --noEmit",
+        "./node_modules/typescript-native/bin/tsc --noEmit",
+        "node_modules/typescript-native/bin/tsc --noEmit",
+        r"node .\node_modules\typescript-native\bin\tsc --noEmit",
+        r"node ..\..\node_modules\typescript-native\bin\tsc --noEmit",
+        r"node node_modules\typescript-native\bin\tsc --noEmit",
+        r"node tools\mutation\node_modules\typescript-native\bin\tsc --noEmit",
+        "node --require=./node_modules/typescript-native/register.js scripts/app.js",
+        "node --require ./node_modules/typescript-native/register.js scripts/app.js",
+        r"node --require=.\node_modules\typescript-native\register.js scripts/app.js",
+        r"node --require=tools\mutation\node_modules\typescript-native\register.js scripts/app.js",
+        r#"node --require="./node_modules/typescript-native/register.js" scripts/app.js"#,
+        "protoc --plugin=./node_modules/typescript-native/bin/tsc ./a.proto",
+        "cross-env NODE_ENV=test node ./node_modules/typescript-native/bin/tsc --noEmit",
+        "TOOL=./node_modules/typescript-native/bin/tsc echo ok",
+        "TOOL=./node_modules/typescript-native/bin/tsc",
+        r#"sh -c "node ./node_modules/typescript-native/bin/tsc --noEmit""#,
+        "sh -c 'node node_modules/typescript-native/bin/tsc --noEmit' # typecheck",
+        r#"concurrently "node ./node_modules/typescript-native/bin/tsc --noEmit""#,
+        "node $(pwd)/node_modules/typescript-native/bin/tsc --noEmit",
+        "node $PWD/node_modules/typescript-native/bin/tsc --noEmit",
+        r#"node "$(git rev-parse --show-toplevel)/node_modules/typescript-native/bin/tsc" --noEmit"#,
+        "npm run typecheck -- --require=./node_modules/typescript-native/register.js",
+    ] {
+        let result = analyze_command(script, Path::new("/nonexistent"), &bin_map);
+        assert!(
+            result.used_packages.contains("typescript-native"),
+            "{script}: {:?}",
+            result.used_packages
+        );
+        assert!(
+            !result.used_packages.contains("typescript"),
+            "{script} must credit typescript-native directly, not typescript via tsc: {:?}",
+            result.used_packages
+        );
+    }
+
+    for script in [
+        "node node_modules/@scope/pkg/bin/cli.js",
+        "node ./node_modules/@scope/pkg/bin/cli.js --check",
+        "node ../../node_modules/@scope/pkg/bin/cli.js",
+        r"node .\node_modules\@scope\pkg\bin\cli.js",
+        r"node ..\..\node_modules\@scope\pkg\bin\cli.js",
+        r"node tools\mutation\node_modules\@scope\pkg\bin\cli.js",
+        "node --require=./node_modules/@scope/pkg/register.js scripts/app.js",
+        r"node --require=.\node_modules\@scope\pkg\register.js scripts/app.js",
+        "bun tools/mutation/node_modules/@scope/pkg/bin/cli.js run",
+        "./node_modules/@scope/pkg/bin/cli.js --help",
+    ] {
+        let result = analyze_command(script, Path::new("/nonexistent"), &bin_map);
+        assert!(
+            result.used_packages.contains("@scope/pkg"),
+            "{script}: {:?}",
+            result.used_packages
+        );
+    }
+}
+
+#[test]
+fn node_modules_package_path_avoids_pollution_and_false_positives() {
+    let bin_map = FxHashMap::default();
+
+    // Direct package paths must not pollute script_binaries, entry_files, or module_entry_files.
+    assert_eq!(
+        script_binaries("node node_modules/typescript-native/bin/tsc --noEmit"),
+        vec!["node"]
+    );
+    assert_eq!(
+        script_binaries("protoc --plugin=./node_modules/ts-proto/protoc-gen-ts_proto ./a.proto"),
+        vec!["protoc"]
+    );
+    assert!(
+        parse_script("npm run gen -- --require=./node_modules/pkg/register.js").is_empty(),
+        "extra package paths from non-command segments must not emit ScriptCommands"
+    );
+    assert!(
+        parse_script("TOOL=./node_modules/pkg/bin/cli.js").is_empty(),
+        "assignment-only package paths must not emit ScriptCommands"
+    );
+
+    let direct_node = analyze_command(
+        "node node_modules/typescript-native/bin/tsc --noEmit",
+        Path::new("/nonexistent"),
+        &bin_map,
+    );
+    assert!(
+        direct_node.entry_files.is_empty(),
+        "{:?}",
+        direct_node.entry_files
+    );
+    assert!(
+        direct_node.module_entry_files.is_empty(),
+        "{:?}",
+        direct_node.module_entry_files
+    );
+
+    let require_node = analyze_command(
+        "node --require=./node_modules/pkg/register.js scripts/app.js",
+        Path::new("/nonexistent"),
+        &bin_map,
+    );
+    assert!(require_node.used_packages.contains("pkg"));
+    assert_eq!(require_node.entry_files, vec!["scripts/app.js"]);
+    assert_eq!(require_node.module_entry_files, vec!["scripts/app.js"]);
+
+    let plugin_flag = analyze_command(
+        "protoc --plugin=./node_modules/ts-proto/protoc-gen-ts_proto ./a.proto",
+        Path::new("/nonexistent"),
+        &bin_map,
+    );
+    assert!(plugin_flag.used_packages.contains("ts-proto"));
+    assert_eq!(plugin_flag.entry_files, vec!["./a.proto"]);
+
+    // `.bin` must still resolve via binary lookup and never credit `.bin`.
+    let bin_result = analyze_command(
+        "node ./node_modules/.bin/tsc --noEmit",
+        Path::new("/nonexistent"),
+        &bin_map,
+    );
+    assert!(bin_result.used_packages.contains("typescript"));
+    assert!(!bin_result.used_packages.contains(".bin"));
+
+    // Negative controls: dot-directories, missing subpaths, traversal, globs, prose, URLs, comments.
+    for (script, forbidden) in [
+        (
+            "eslint --cache-location node_modules/.cache/eslint/fix .",
+            ".cache",
+        ),
+        ("node node_modules/.vite/deps/chunk.js", ".vite"),
+        ("node node_modules/.pnpm/lock.yaml", ".pnpm"),
+        (
+            "node node_modules/.pnpm/typescript@5.0.0/node_modules/typescript/bin/tsc",
+            "typescript",
+        ),
+        (
+            "node node_modules/.pnpm/typescript@5.0.0/node_modules/typescript/bin/tsc",
+            ".pnpm",
+        ),
+        ("rm -rf node_modules/typescript-native", "typescript-native"),
+        (
+            "rm -rf node_modules/typescript-native/",
+            "typescript-native",
+        ),
+        ("rm -rf node_modules/@scope/pkg", "@scope/pkg"),
+        ("rm -rf node_modules/@scope/pkg/", "@scope/pkg"),
+        (
+            "node other_node_modules/typescript-native/bin/tsc",
+            "typescript-native",
+        ),
+        (
+            "node node_modules/typescript-native/../other/bin/tsc",
+            "typescript-native",
+        ),
+        (
+            "node node_modules/typescript-native/bin/$FILE",
+            "typescript-native",
+        ),
+        (
+            "node node_modules/typescript-native/bin/*",
+            "typescript-native",
+        ),
+        (
+            "node node_modules/typescript-native/bin/",
+            "typescript-native",
+        ),
+        (
+            r#"echo "check ./node_modules/typescript-native/bin/tsc""#,
+            "typescript-native",
+        ),
+        (
+            r#"echo "node_modules/typescript-native/bin/tsc is cool""#,
+            "typescript-native",
+        ),
+        (
+            r#"echo "example --require=./node_modules/typescript-native/register.js""#,
+            "typescript-native",
+        ),
+        (
+            "curl https://example.org/node_modules/typescript-native/bin/tsc",
+            "typescript-native",
+        ),
+        (
+            "curl 'https://example.org/?file=node_modules/typescript-native/bin/tsc'",
+            "typescript-native",
+        ),
+        (
+            "echo ok # node_modules/typescript-native/bin/tsc",
+            "typescript-native",
+        ),
+        (
+            "sh -c # 'node node_modules/typescript-native/bin/tsc'",
+            "typescript-native",
+        ),
+        (
+            r#"echo "bad --require=./node_modules/typescript-native/register.js"#,
+            "typescript-native",
+        ),
+    ] {
+        let result = analyze_command(script, Path::new("/nonexistent"), &bin_map);
+        assert!(
+            !result.used_packages.contains(forbidden),
+            "must not credit `{forbidden}` for `{script}`: {:?}",
             result.used_packages
         );
     }

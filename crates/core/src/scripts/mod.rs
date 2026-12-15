@@ -1267,17 +1267,17 @@ fn accumulate_parsed_commands(
                 .extend(resolve_binary_to_packages(bin_path, root, bin_map));
         }
 
-        result
-            .test_entry_files
-            .extend_from_slice(cmd.test_entry_files(ignored));
+        bin_paths::extend_non_package_entries(
+            &mut result.test_entry_files,
+            cmd.test_entry_files(ignored),
+        );
         if cmd.runs_modules {
-            result
-                .module_entry_files
-                .extend_from_slice(cmd.entry_files(ignored));
+            bin_paths::extend_non_package_entries(
+                &mut result.module_entry_files,
+                cmd.entry_files(ignored),
+            );
         }
-        result
-            .entry_files
-            .extend_from_slice(cmd.entry_files(ignored));
+        bin_paths::extend_non_package_entries(&mut result.entry_files, cmd.entry_files(ignored));
         result.used_packages.extend(cmd.flag_packages);
         result
             .binary_config_files
