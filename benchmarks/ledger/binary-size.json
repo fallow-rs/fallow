@@ -15,9 +15,10 @@
     "macOS arm64 has no measurement yet. Use a native runner to set its first budgets.",
     "The gate strips release-debug without PGO. The release uses fat LTO, one codegen unit, opt-level 3 with package overrides, panic abort, symbol stripping and PGO by default.",
     "The v3.58.0 Linux x86_64 musl CLI measured 65,970,856 B. The hosted default CLI is 8,002,400 B smaller. This comparison includes source and build differences.",
-    "On devbox, the union of the planned symbol groups and payloads was 12,295,404 B. This leaves 32,278,108 B before any profile change. These are attribution estimates. Cut 6 is unmeasured.",
+    "The union of the planned symbol groups and payloads on devbox covers 12,295,404 B. Deleting all of them would leave 32,278,108 B. This is an inferred limit. The effect of opt-level s is unmeasured.",
     "Rust symbols account for 3,110,636 B of the 3,124,368 B .eh_frame on devbox. The musl target enables unwind tables by default.",
-    "Groups overlap. Rule and skill totals include the payload estimates in tables. Crate estimates use cargo-bloat. Group budgets use symbol names to avoid variable attribution of generic functions."
+    "Groups overlap. Rule and skill totals include the payload estimates in tables. Crate estimates use cargo-bloat. Group budgets use symbol names to avoid variable attribution of generic functions.",
+    "The calibration measures the release profile with the v3.58.0 PGO data against the unprofiled release-debug gate. Each offset applies to this commit and profile only. New training data or code can change it."
   ],
   "macos-arm64": null,
   "linux-x86_64-musl": {
@@ -3980,5 +3981,25 @@
     "target": "x86_64-unknown-linux-musl",
     "profile": "release-debug",
     "pgo": false
+  },
+  "calibration": {
+    "profile": "release",
+    "pgoArtifactId": 16681692988,
+    "pgoSourceCommit": "78d3fa200bb9c467ab301581a550045875a4a0ce",
+    "pgoSha256": "fc4f605fce8eb833eeae11e498a8c7db4235cb7a60a44d42fc8deaffe1850f9d",
+    "published": {
+      "tag": "v3.58.0",
+      "asset": "fallow-x86_64-unknown-linux-musl.tar.gz",
+      "file": "fallow",
+      "bytes": 65970856
+    },
+    "default": {
+      "stripped": 60167920,
+      "releaseMinusGate": 2199464
+    },
+    "minimal": {
+      "stripped": 46584560,
+      "releaseMinusGate": 2015144
+    }
   }
 }
