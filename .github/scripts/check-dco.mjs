@@ -1,4 +1,4 @@
-// Checks that every commit in a pull request carries a Developer Certificate
+// Checks that every new commit in a pull request carries a Developer Certificate
 // of Origin sign-off: a `Signed-off-by: Name <email>` trailer whose email
 // matches the commit author. Merge commits are skipped.
 //
@@ -95,6 +95,10 @@ const main = () => {
     stdio: "ignore",
   });
   const lower = mergeRef.status === 0 ? "HEAD^1" : base;
+  // A v4 sync imports commits that passed review on main. GitHub can give a
+  // squash commit a different author email from the signed source (#6505).
+  // Exclude only the history reachable from the repository's main branch.
+  const accepted = process.env.GITHUB_BASE_REF === "v4" ? ["^refs/remotes/origin/main"] : [];
   const output = execFileSync(
     "git",
     [
@@ -102,6 +106,7 @@ const main = () => {
       "--no-merges",
       `--format=%H${FIELD_SEPARATOR}%ae${FIELD_SEPARATOR}%B${RECORD_SEPARATOR}`,
       `${lower}..HEAD`,
+      ...accepted,
     ],
     { encoding: "utf8" },
   );

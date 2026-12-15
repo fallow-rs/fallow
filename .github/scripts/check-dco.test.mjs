@@ -86,10 +86,10 @@ const withRepo = (callback) => {
   }
 };
 
-const runScript = (cwd, base) =>
+const runScript = (cwd, base, baseRef = "main") =>
   spawnSync(process.execPath, [SCRIPT_PATH], {
     cwd,
-    env: cleanEnv({ BASE_SHA: base }),
+    env: cleanEnv({ BASE_SHA: base, GITHUB_BASE_REF: baseRef }),
     encoding: "utf8",
   });
 
@@ -138,6 +138,26 @@ test("the script still checks the pull request commits of a merge ref", () => {
     const run = runScript(dir, base);
     assert.equal(run.status, 1);
     assert.match(run.stderr, new RegExp(unsigned, "u"));
+  });
+});
+
+test("a v4 sync checks new commits but excludes the history already on main", () => {
+  withRepo((dir, base) => {
+    git(dir, ["commit", "-q", "--allow-empty", "-m", "fix: squash on main"]);
+    const squash = git(dir, ["rev-parse", "HEAD"]);
+    git(dir, ["update-ref", "refs/remotes/origin/main", squash]);
+    git(dir, ["switch", "-q", "-c", "sync", base]);
+    git(dir, ["commit", "-q", "--allow-empty", "-s", "-m", "chore: prepare sync"]);
+    git(dir, ["merge", "-q", "--no-ff", "--no-edit", "main"]);
+    git(dir, ["commit", "-q", "--allow-empty", "-m", "fix: unsigned"]);
+    const unsigned = git(dir, ["rev-parse", "HEAD"]);
+    git(dir, ["switch", "-q", "-c", "v4", base]);
+    git(dir, ["merge", "-q", "--no-ff", "--no-edit", "sync"]);
+    const run = runScript(dir, base, "v4");
+    assert.equal(run.status, 1);
+    assert.ok(run.stderr.includes(unsigned), run.stderr);
+    assert.ok(!run.stderr.includes(squash), run.stderr);
+    assert.ok(runScript(dir, base, "main").stderr.includes(squash));
   });
 });
 
