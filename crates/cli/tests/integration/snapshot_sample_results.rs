@@ -2,10 +2,10 @@
 
 use super::*;
 
-/// Build sample `AnalysisResults` with one issue of each type for consistent snapshots.
+/// Build sample `AnalysisResults` with one finding of each type for consistent snapshots.
 #[expect(
     clippy::too_many_lines,
-    reason = "One block per issue type used across the snapshot suite; the line count grows with new issue types and the structure is intentional."
+    reason = "One block per rule used across the snapshot suite; the line count grows with new rules and the structure is intentional."
 )]
 pub(super) fn sample_results(root: &Path) -> AnalysisResults {
     let mut r = AnalysisResults::default();

@@ -42,7 +42,7 @@ pub(super) fn render_audit_summary(env: &Value) -> String {
             "Dead code",
             &summary,
             "dead_code_skipped",
-            &num(&summary, "dead_code_issues"),
+            &num(&summary, "dead_code_findings"),
             &attribution,
             "dead_code",
         ),

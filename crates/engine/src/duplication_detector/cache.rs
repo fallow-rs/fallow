@@ -447,7 +447,7 @@ impl CachedTokenFile {
                         suppression.policy_rule_id.clone(),
                     )))
                 } else {
-                    Rule::from_cache_index(suppression.kind).map(SuppressionTarget::Issue)
+                    Rule::from_cache_index(suppression.kind).map(SuppressionTarget::Finding)
                 };
                 Suppression {
                     line: suppression.line,
@@ -497,7 +497,9 @@ const fn cached_span(span: Span) -> CachedSpan {
 fn cached_suppression(suppression: &Suppression) -> CachedSuppression {
     let (kind, policy_pack, policy_rule_id) = match &suppression.target {
         None => (0, String::new(), String::new()),
-        Some(SuppressionTarget::Issue(kind)) => (kind.cache_index(), String::new(), String::new()),
+        Some(SuppressionTarget::Finding(kind)) => {
+            (kind.cache_index(), String::new(), String::new())
+        }
         Some(SuppressionTarget::PolicyRule(target)) => (
             Rule::PolicyViolation.cache_index(),
             target.pack.clone(),
@@ -550,7 +552,7 @@ mod tests {
                 source: source.to_owned(),
                 line_count: 1,
             },
-            suppressions: vec![Suppression::issue(2, 1, Rule::CodeDuplication)],
+            suppressions: vec![Suppression::finding(2, 1, Rule::CodeDuplication)],
             range_problems: Vec::new(),
         }
     }
@@ -605,7 +607,7 @@ mod tests {
         assert_eq!(hit.suppressions[0].line, 2);
         assert_eq!(hit.suppressions[0].comment_line, 1);
         assert_eq!(
-            hit.suppressions[0].issue_kind_target(),
+            hit.suppressions[0].finding_kind_target(),
             Some(Rule::CodeDuplication)
         );
     }

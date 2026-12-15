@@ -123,9 +123,9 @@ fn rule_by_id_returns_none_for_unknown() {
 }
 
 #[test]
-fn explain_output_prefers_issue_result_registry_contract_fields() {
-    let output = explain_issue_type("unused-type").unwrap();
-    let meta = fallow_types::issue_meta::issue_result_meta_by_code("unused-type").unwrap();
+fn explain_output_prefers_finding_result_registry_contract_fields() {
+    let output = explain_rule("unused-type").unwrap();
+    let meta = fallow_types::finding_meta::finding_result_meta_by_code("unused-type").unwrap();
     assert_eq!(output.name, meta.meta_name);
     assert_eq!(output.summary, meta.sarif_description);
     assert_eq!(output.docs, crate::rule_docs_url(meta.meta_docs_path));
@@ -133,13 +133,13 @@ fn explain_output_prefers_issue_result_registry_contract_fields() {
 
 #[test]
 fn dependency_override_explanations_cover_supported_package_managers() {
-    let unused = explain_issue_type("unused-dependency-override").unwrap();
+    let unused = explain_rule("unused-dependency-override").unwrap();
     assert_eq!(unused.name, "Unused dependency override");
     assert!(unused.summary.contains("Package-manager override"));
     assert!(unused.rationale.contains("npm"));
     assert!(unused.rationale.contains("Bun"));
 
-    let misconfigured = explain_issue_type("misconfigured-dependency-override").unwrap();
+    let misconfigured = explain_rule("misconfigured-dependency-override").unwrap();
     assert_eq!(misconfigured.name, "Misconfigured dependency override");
     assert!(misconfigured.summary.contains("Package-manager override"));
     assert!(misconfigured.rationale.contains("npm"));
@@ -148,7 +148,7 @@ fn dependency_override_explanations_cover_supported_package_managers() {
 
 #[test]
 fn result_sarif_rule_ids_have_explain_metadata() {
-    for contract in crate::issue_output_contracts() {
+    for contract in crate::finding_output_contracts() {
         for rule_id in contract.sarif_rule_ids {
             assert!(
                 rule_by_id(&rule_id).is_some(),
@@ -206,7 +206,7 @@ fn registry_token_is_unique(token: &str) -> bool {
             CHECK_RULES
                 .iter()
                 .any(|rule| rule.id.strip_prefix("fallow/") == Some(meta.code))
-                && fallow_types::issue_meta::issue_meta_matches_contract_token(meta, token)
+                && fallow_types::finding_meta::finding_meta_matches_contract_token(meta, token)
         })
         .count()
         == 1
@@ -445,7 +445,7 @@ fn duplication_rules_all_have_non_empty_fields() {
     }
 }
 
-/// The docs site has one rule page for each issue type, at `rules/<id>/`.
+/// The docs site has one rule page for each rule, at `rules/<id>/`.
 #[test]
 fn every_rule_links_to_its_rule_page() {
     for rule in all_rules() {
@@ -762,7 +762,7 @@ fn matcher_entries_from_security_catalogue() -> Vec<MatcherEntry> {
 #[test]
 fn unknown_explain_error_names_the_token_one_edit_away() {
     let error = unknown_explain_error("unused-exportz");
-    assert_eq!(error.code.as_deref(), Some("unknown_issue_type"));
+    assert_eq!(error.code.as_deref(), Some("unknown_rule"));
     assert!(error.message.contains("unused-export"), "{}", error.message);
     assert_eq!(error.help.as_deref(), Some("fallow explain unused-export"));
     assert!(

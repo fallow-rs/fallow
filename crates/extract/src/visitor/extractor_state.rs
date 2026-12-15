@@ -294,7 +294,7 @@ impl ModuleInfoExtractor {
     /// Seed the array/reactive-array element-type map from an already-parsed
     /// scope (the Astro frontmatter). Used by the Astro template-expression pass
     /// so a fresh extractor visiting `{utils.map((util) => util.getter)}` can bind
-    /// `util` to the frontmatter's `const utils: Util[]` element class. See issue
+    /// `util` to the frontmatter's `const utils: Util[]` element class. See finding
     /// #1713.
     pub(crate) fn seed_array_binding_element_types(
         &mut self,

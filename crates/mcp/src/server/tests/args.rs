@@ -80,7 +80,7 @@ fn check_changed(since: &str) -> CheckChangedParams {
 #[test]
 fn explain_args_emit_json_quiet() {
     let args = build_explain_args(&ExplainParams {
-        issue_type: "unused-export".to_string(),
+        rule: "unused-export".to_string(),
     });
     assert_eq!(
         args,
@@ -132,7 +132,7 @@ fn analyze_args_with_all_options() {
         production: Some(true),
         no_package_baselines: Some(true),
         workspace: Some("@my/pkg".to_string()),
-        issue_types: Some(vec![
+        only_rules: Some(vec![
             "unused-files".to_string(),
             "unused-exports".to_string(),
         ]),
@@ -195,14 +195,14 @@ fn analyze_args_with_all_options() {
 }
 
 #[test]
-fn analyze_args_invalid_issue_type_returns_error() {
+fn analyze_args_invalid_rule_returns_error() {
     let params = AnalyzeParams {
-        issue_types: Some(vec!["nonexistent-type".to_string()]),
+        only_rules: Some(vec!["nonexistent-type".to_string()]),
         ..Default::default()
     };
     let err = build_analyze_args(&params).unwrap_err();
     let msg = parse_validation_message(&err);
-    assert!(msg.contains("Unknown issue type 'nonexistent-type'"));
+    assert!(msg.contains("Unknown rule 'nonexistent-type'"));
     assert!(msg.contains("unused-files"));
 }
 
@@ -214,7 +214,7 @@ fn analyze_args_accept_all_dead_code_selectors() {
         .filter_map(|row| row.mcp_pair())
         .collect();
     let params = AnalyzeParams {
-        issue_types: Some(
+        only_rules: Some(
             selectors
                 .iter()
                 .map(|(name, _)| (*name).to_string())
@@ -1527,7 +1527,7 @@ fn validation_errors_use_structured_json_body() {
         })
         .unwrap_err(),
         build_analyze_args(&AnalyzeParams {
-            issue_types: Some(vec!["bogus".to_string()]),
+            only_rules: Some(vec!["bogus".to_string()]),
             ..Default::default()
         })
         .unwrap_err(),
@@ -2395,10 +2395,10 @@ fn list_boundaries_args_all_options() {
 }
 
 #[test]
-fn analyze_args_boundary_violations_deduped_with_issue_types() {
+fn analyze_args_boundary_violations_deduped_with_rules() {
     let params = AnalyzeParams {
         boundary_violations: Some(true),
-        issue_types: Some(vec!["boundary-violations".to_string()]),
+        only_rules: Some(vec!["boundary-violations".to_string()]),
         ..Default::default()
     };
     let args = build_analyze_args(&params).unwrap();
@@ -2406,7 +2406,7 @@ fn analyze_args_boundary_violations_deduped_with_issue_types() {
     let count = args.iter().filter(|a| *a == "--boundaries").count();
     assert_eq!(
         count, 1,
-        "boundary_violations convenience param is skipped when issue_types already includes it"
+        "boundary_violations convenience param is skipped when only_rules already includes it"
     );
 }
 
@@ -2414,7 +2414,7 @@ fn analyze_args_boundary_violations_deduped_with_issue_types() {
 fn analyze_args_reject_mixed_cli_selectors() {
     let params = AnalyzeParams {
         boundary_violations: Some(true),
-        issue_types: Some(vec!["unused-files".to_string()]),
+        only_rules: Some(vec!["unused-files".to_string()]),
         ..Default::default()
     };
     assert!(

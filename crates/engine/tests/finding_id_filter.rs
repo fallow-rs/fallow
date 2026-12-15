@@ -87,15 +87,16 @@ fn finding_ids_keep_only_the_requested_findings() {
 
     let report = run(&options(root, &[&wanted, UNKNOWN_ID]), None);
 
-    assert_eq!(report["total_issues"], 1);
+    assert_eq!(report["total_findings"], 1);
     assert_eq!(export_id(&report, "unusedA"), wanted);
     let query = &report["finding_id_query"];
     assert_eq!(query["found"], serde_json::json!([wanted]));
     assert_eq!(query["missing"], serde_json::json!([UNKNOWN_ID]));
     assert_eq!(query["conclusive"], true);
     let mut unfiltered = options(root, &[&wanted, UNKNOWN_ID]);
-    unfiltered.selection =
-        fallow_types::issue_filter_set::Selection::AllExcept(fallow_types::rules::RuleSet::empty());
+    unfiltered.selection = fallow_types::finding_filter_set::Selection::AllExcept(
+        fallow_types::rules::RuleSet::empty(),
+    );
     assert_eq!(&run(&unfiltered, None)["finding_id_query"], query);
     assert!(full.get("finding_id_query").is_none());
 }

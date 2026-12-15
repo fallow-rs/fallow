@@ -432,6 +432,7 @@ fn migration_error(error: clap::Error) -> clap::Error {
     };
     let flag = argument.split([' ', '=']).next().unwrap_or_default();
     let hint = match flag {
+        "--fail-on-issues" => "Use `--fail-on-findings`.".to_owned(),
         "--output" => "Use `--format`.".to_owned(),
         "--branch" => "Remove `--branch`. The hook compares staged changes with HEAD.".to_owned(),
         "--health-baseline" => {

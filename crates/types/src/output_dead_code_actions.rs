@@ -2,7 +2,7 @@
 
 use super::*;
 
-/// Build the `IssueAction` vec for the three `unused_dependencies`,
+/// Build the `FindingAction` vec for the three `unused_dependencies`,
 /// `unused_dev_dependencies`, `unused_optional_dependencies` views over the
 /// same bare [`UnusedDependency`] struct. Each wrapper differs only in the
 /// `package_json_location` string (`"dependencies"` / `"devDependencies"` /
@@ -14,11 +14,11 @@ use super::*;
 pub(super) fn build_unused_dependency_actions(
     dep: &UnusedDependency,
     package_json_location: &str,
-) -> Vec<IssueAction> {
+) -> Vec<FindingAction> {
     let mut actions = Vec::with_capacity(2);
     let cross_workspace = !dep.used_in_workspaces.is_empty();
     actions.push(if cross_workspace {
-        IssueAction::Fix(FixAction {
+        FindingAction::Fix(FixAction {
             kind: FixActionType::MoveDependency,
             auto_fixable: false,
             description: "Move this dependency to the workspace package.json that imports it"
@@ -31,7 +31,7 @@ pub(super) fn build_unused_dependency_actions(
             suggested_target: None,
         })
     } else {
-        IssueAction::Fix(FixAction {
+        FindingAction::Fix(FixAction {
             kind: FixActionType::RemoveDependency,
             auto_fixable: true,
             description: format!("Remove from {package_json_location} in package.json"),

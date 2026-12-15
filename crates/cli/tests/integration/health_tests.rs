@@ -1839,7 +1839,7 @@ fn health_identity_baseline_reports_replacement_hotspot() {
         &[
             "--baseline",
             baseline_path.to_str().unwrap(),
-            "--fail-on-issues",
+            "--fail-on-findings",
         ],
     );
     let json = crate::common::parse_analysis(&identity_mode);
@@ -1924,7 +1924,7 @@ fn health_identity_baseline_survives_line_shifts() {
             baseline_path.to_str().unwrap(),
             "--baseline-mode",
             "identity",
-            "--fail-on-issues",
+            "--fail-on-findings",
         ],
     );
     assert_eq!(
@@ -1944,7 +1944,7 @@ fn health_exits_1_when_threshold_exceeded() {
             "--max-cyclomatic",
             "3",
             "--complexity",
-            "--fail-on-issues",
+            "--fail-on-findings",
             "--format",
             "json",
             "--quiet",
@@ -2001,7 +2001,7 @@ fn health_exits_1_when_crap_threshold_exceeded() {
             "--max-crap",
             "1",
             "--complexity",
-            "--fail-on-issues",
+            "--fail-on-findings",
             "--format",
             "json",
             "--quiet",
@@ -6642,7 +6642,7 @@ fn issue_2163_override_config(max_crap: Option<&str>) -> String {
     )
 }
 
-fn write_issue_2163_fixture(root: &Path, config: &str) {
+fn write_finding_2163_fixture(root: &Path, config: &str) {
     super::common::copy_fixture_tree(&fixture_path("issue-2163-sfc-template-complexity"), root);
     std::fs::remove_file(root.join("src/Panel.vue")).expect("drop vue sibling");
     std::fs::remove_file(root.join("src/Board.astro")).expect("drop astro sibling");
@@ -6661,7 +6661,7 @@ fn write_issue_2163_fixture(root: &Path, config: &str) {
 #[test]
 fn health_override_raising_complexity_ceilings_clears_a_template_finding() {
     let dir = tempdir().expect("create temp dir");
-    write_issue_2163_fixture(dir.path(), &issue_2163_override_config(None));
+    write_finding_2163_fixture(dir.path(), &issue_2163_override_config(None));
 
     let json = crate::common::parse_analysis(&run_fallow_in_root(
         "health",
@@ -6722,7 +6722,7 @@ fn health_override_raising_complexity_ceilings_clears_a_template_finding() {
 #[test]
 fn health_max_crap_on_a_template_reports_a_removable_row() {
     let dir = tempdir().expect("create temp dir");
-    write_issue_2163_fixture(dir.path(), &issue_2163_override_config(Some("40")));
+    write_finding_2163_fixture(dir.path(), &issue_2163_override_config(Some("40")));
 
     let json = crate::common::parse_analysis(&run_fallow_in_root(
         "health",
@@ -6917,7 +6917,7 @@ fn health_no_match_row_names_the_dimension_the_entry_configures() {
 #[test]
 fn health_compact_output_names_the_breaching_dimension() {
     let dir = tempdir().expect("create temp dir");
-    write_issue_2163_fixture(
+    write_finding_2163_fixture(
         dir.path(),
         r#"{
   "health": {
@@ -7107,7 +7107,7 @@ fn finding_for<'a>(
     })
 }
 
-/// The issue's three-variant shape, with a byte-identical row body: the
+/// The finding's three-variant shape, with a byte-identical row body: the
 /// snippet variant's units equal the file split's units, and the monolithic
 /// variant pays the nesting surcharge the snippet extraction removes.
 #[test]

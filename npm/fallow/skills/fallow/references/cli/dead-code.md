@@ -25,7 +25,7 @@ Common global flags for this command: [`--format`](global-flags.md), [`--quiet`]
 
 Pass one or more codes from the table to `--only-rules` or `--skip-rules`. Separate them with commas or repeat the option. The groups are `unused-deps`, `misplaced-deps` and `suppressions`.
 
-Use `--only-rules unused-deps,misplaced-deps` for the v3 selection. With `--only-rules unused-deps`, JSON includes `misplaced_dependencies_hidden`. This counts enabled placement findings in scope before baselines and finding ID selection. The count can be zero. It does not contribute to `total_issues`. If a regression baseline includes placement findings, use both groups or save a new baseline for unused packages alone.
+Use `--only-rules unused-deps,misplaced-deps` for the v3 selection. With `--only-rules unused-deps`, JSON includes `misplaced_dependencies_hidden`. This counts enabled placement findings in scope before baselines and finding ID selection. The count can be zero. It does not contribute to `total_findings`. If a regression baseline includes placement findings, use both groups or save a new baseline for unused packages alone.
 
 <!-- generated:flags:dead-code-filters:start -->
 | Rule | Description |
@@ -54,7 +54,7 @@ Use `--only-rules unused-deps,misplaced-deps` for the v3 selection. With `--only
 | `unlisted-binary` | Binary used but provided by no installed package |
 | `duplicate-export` | Export name appears in multiple modules |
 | `duplicate-export-alias` | One module exports one binding under two or more names |
-| `stale-suppression` | Suppression comment or tag no longer matches any issue |
+| `stale-suppression` | Suppression comment or tag no longer matches any finding |
 | `missing-suppression-reason` | Suppression comment omits a required reason |
 | `unused-catalog-entry` | Catalog entry not referenced by any workspace package |
 | `empty-catalog-group` | Named catalog group has no entries |
@@ -117,7 +117,7 @@ fallow dead-code --format json --quiet
 fallow dead-code --format json --quiet --only-rules unused-export
 
 # PR check: only changed files
-fallow dead-code --format json --quiet --changed-since main --fail-on-issues
+fallow dead-code --format json --quiet --changed-since main --fail-on-findings
 
 # CI mode with SARIF upload
 fallow dead-code --ci
@@ -145,7 +145,7 @@ fallow dead-code --format json --quiet --trace src/utils.ts:myFunction
 
 # Incremental adoption with baseline
 fallow dead-code --format json --quiet --save-baseline fallow-baselines/dead-code.json
-fallow dead-code --format json --quiet --baseline fallow-baselines/dead-code.json --fail-on-issues
+fallow dead-code --format json --quiet --baseline fallow-baselines/dead-code.json --fail-on-findings
 
 # Save regression counts in a separate file
 fallow dead-code --format json --quiet --save-regression-baseline counts.json

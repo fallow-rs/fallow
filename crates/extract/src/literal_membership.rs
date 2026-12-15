@@ -130,7 +130,7 @@ mod tests {
     }
 
     #[test]
-    fn issue_example_chain_is_one_predicate() {
+    fn finding_example_chain_is_one_predicate() {
         let source = r#"export function byComparisons(kind: string) {
   if (kind === "a" || kind === "b" || kind === "c" || kind === "d" ||
       kind === "e" || kind === "f" || kind === "g") {

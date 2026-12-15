@@ -20,7 +20,7 @@ A stale plan exits with code 2. Get a new preview and approval. The `--yes` flag
 
 ## Don't Create Config Unless Needed
 
-Fallow works with zero configuration for most projects thanks to auto-detecting framework plugins. Read `fallow schema.plugins` for the current registry. Creating an unnecessary config file can mask issues or override detection behavior.
+Fallow works with zero configuration for most projects thanks to auto-detecting framework plugins. Read `fallow schema.plugins` for the current registry. Creating an unnecessary config file can mask findings or override detection behavior.
 
 ```bash
 # WRONG: creating config for a standard Next.js project
@@ -56,7 +56,7 @@ The `--quiet` flag suppresses progress bars on stderr. Keep stderr separate from
 
 ---
 
-<a id="--changed-since-shows-only-new-issues"></a>
+<a id="--changed-since-shows-only-new-findings"></a>
 
 ## `--changed-since` Scopes Findings to Changed Files
 
@@ -69,7 +69,7 @@ fallow dead-code --format json --quiet --changed-since main
 # Same for duplication, only clone groups involving changed files
 fallow duplication --format json --quiet --changed-since main
 
-# This shows ALL issues in the project
+# This shows ALL findings in the project
 fallow dead-code --format json --quiet
 ```
 
@@ -100,7 +100,7 @@ fallow dead-code --format json --quiet --only-rules unused-export
 # Shows unused exports AND unused files
 fallow dead-code --format json --quiet --only-rules unused-export,unused-file
 
-# Shows ALL issue types (default when no filter is specified)
+# Shows ALL rules (default when no filter is specified)
 fallow dead-code --format json --quiet
 ```
 
@@ -182,9 +182,9 @@ Bare `fallow` enforces the same gates in every output format. For a job that onl
 
 ---
 
-## `--fail-on-issues` Promotes Warn to Error
+## `--fail-on-findings` Promotes Warn to Error
 
-The `--fail-on-issues` flag promotes all `warn`-severity rules to `error` for that run. This means exit code 1 for ANY reported issue.
+The `--fail-on-findings` flag promotes all `warn`-severity rules to `error` for that run. This means exit code 1 for ANY reported finding.
 
 ```bash
 # With rules: { "unused-exports": "warn" }
@@ -192,24 +192,24 @@ The `--fail-on-issues` flag promotes all `warn`-severity rules to `error` for th
 # This exits 0 even with warn-level findings
 fallow dead-code --format json --quiet
 
-# This exits 1 if ANY issue is found (warn promoted to error)
-fallow dead-code --format json --quiet --fail-on-issues
+# This exits 1 if ANY finding is found (warn promoted to error)
+fallow dead-code --format json --quiet --fail-on-findings
 ```
 
-Use `--fail-on-issues` for strict CI gates. Use the rules system for gradual adoption.
+Use `--fail-on-findings` for strict CI gates. Use the rules system for gradual adoption.
 
 ---
 
 ## Baseline Comparison Tracks Issue Identity
 
-Baselines track issues by identity (file + issue type + name), not by count. Adding a new unused export while fixing an old one doesn't cancel out.
+Baselines track findings by identity (file + rule + name), not by count. Adding a new unused export while fixing an old one doesn't cancel out.
 
 ```bash
 # Save current state as baseline
 fallow dead-code --format json --quiet --save-baseline fallow-baselines/dead-code.json
 
-# Later: only fail on NEW issues not in the baseline
-fallow dead-code --format json --quiet --baseline fallow-baselines/dead-code.json --fail-on-issues
+# Later: only fail on NEW findings not in the baseline
+fallow dead-code --format json --quiet --baseline fallow-baselines/dead-code.json --fail-on-findings
 ```
 
 Commit the baseline file to your repo. When a fix removes a finding or lowers a health finding severity, its entry stays in the file until you prune it. `fallow baselines prune` removes entries that match no current finding, tightens downgraded health severity buckets (reported in `tightened[]`), and never adds an entry, so it is safe to run after each fix. It reads the paths in `baselines.dead_code`, `baselines.health` and `baselines.duplication`. A prune runs in one mode and refuses a file saved in another mode, because the run cannot see the findings of that file. For a file saved with `--production` or `--include-entry-exports`, pass the same flag to the prune. When other configured baselines use a different mode, pass `--only-analyses <dead-code|health|duplication>` to select only the matching kinds. The refusal exits 2 and prints the command to use. Do not save the file again to clear a refusal without a review of its findings.
@@ -245,10 +245,10 @@ The `--workspace` flag scopes **output** to a single package, but the full cross
 
 - Imports from other workspace packages are still resolved
 - Re-export chains crossing package boundaries are still tracked
-- Only issues IN the specified package are reported
+- Only findings IN the specified package are reported
 
 ```bash
-# Analyze everything, show only issues in "my-package"
+# Analyze everything, show only findings in "my-package"
 fallow dead-code --format json --quiet --workspace my-package
 ```
 
@@ -266,10 +266,10 @@ fallow dead-code --format json --quiet --workspace my-package
 ```bash
 # WRONG: using --production for a full audit
 fallow dead-code --format json --quiet --production
-# Misses test-file dead code and devDependency issues
+# Misses test-file dead code and devDependency findings
 
 # CORRECT: use --production only for production-focused CI
-fallow dead-code --format json --quiet --production --fail-on-issues
+fallow dead-code --format json --quiet --production --fail-on-findings
 ```
 
 ---
@@ -415,7 +415,7 @@ Only `/** */` JSDoc block comments are recognized. The tag works on all export t
 
 ## Stale Suppression Detection
 
-Fallow detects `// fallow-ignore` comments and `@expected-unused` JSDoc tags that no longer match any issue. This prevents suppression comments from silently hiding issues that have been resolved or moved.
+Fallow detects `// fallow-ignore` comments and `@expected-unused` JSDoc tags that no longer match any finding. This prevents suppression comments from silently hiding findings that have been resolved or moved.
 
 ```typescript
 // STALE: the export below is actually used now
@@ -649,8 +649,8 @@ The `test-only-dependencies` rule defaults to `warn`. Suppress with `"test-only-
 
 These are separate features and can be used independently or together:
 
-- **`FALLOW_COMMENT: "true"`**: posts a single summary comment on the MR with issue counts and a findings table
-- **`FALLOW_REVIEW: "true"`**: posts inline code review comments on the exact MR diff lines where issues were found
+- **`FALLOW_COMMENT: "true"`**: posts a single summary comment on the MR with finding counts and a findings table
+- **`FALLOW_REVIEW: "true"`**: posts inline code review comments on the exact MR diff lines where findings were found
 
 ```yaml
 # WRONG: expecting inline review comments from FALLOW_COMMENT

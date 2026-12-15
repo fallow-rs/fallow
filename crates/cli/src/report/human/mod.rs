@@ -46,8 +46,8 @@ use std::path::Path;
 use std::sync::{Mutex, OnceLock};
 
 use crate::report::colorize::Colorize;
-use fallow_types::issue_meta::issue_meta_for_contract_token;
-use fallow_types::suppress::{Rule, issue_kind_to_kebab};
+use fallow_types::finding_meta::finding_meta_for_contract_token;
+use fallow_types::suppress::{Rule, finding_kind_to_kebab};
 use rustc_hash::FxHashSet;
 
 use super::{Level, format_display_path, plural, relative_path, split_dir_filename};
@@ -82,7 +82,7 @@ fn print_explain_tip_if_tty(has_findings: bool, quiet: bool) {
     {
         println!(
             "{}",
-            "Tip: run `fallow explain <issue label>`; spaces and hyphens both work, e.g. `fallow explain unused files`."
+            "Tip: run `fallow explain <finding label>`; spaces and hyphens both work, e.g. `fallow explain unused files`."
                 .dimmed()
         );
         println!();
@@ -244,7 +244,7 @@ fn section_dependency_footer_text(title: &str) -> Option<(&'static str, &'static
             "https://fallow.tools/docs/rules/boundary-violation/",
         )),
         "Stale suppressions" => Some((
-            "Suppression comments or JSDoc tags that no longer match any issue",
+            "Suppression comments or JSDoc tags that no longer match any finding",
             "https://fallow.tools/docs/rules/stale-suppression/",
         )),
         "Unused catalog entries" => Some((
@@ -371,13 +371,13 @@ fn section_component_footer_text(title: &str) -> Option<(&'static str, &'static 
     }
 }
 
-/// Map a human-output section title to the issue kind it reports.
+/// Map a human-output section title to the finding kind it reports.
 ///
 /// This title-to-kind map is the only hand-maintained association; every
 /// suppression token and file-level flag is then derived from the registry in
 /// [`fallow_types::rules::RULES`], so the printed hint can never
 /// drift from what [`fallow_types::suppress::parse_suppression_target`] accepts.
-fn section_issue_kind(title: &str) -> Option<Rule> {
+fn section_finding_kind(title: &str) -> Option<Rule> {
     Some(match title {
         "Unused files" => Rule::UnusedFile,
         "Unused exports" => Rule::UnusedExport,
@@ -428,7 +428,7 @@ fn section_issue_kind(title: &str) -> Option<Rule> {
 }
 
 /// Map a section title to the fallow-ignore suppression token to print, derived
-/// from the issue registry so it always parses back to the same kind.
+/// from the finding registry so it always parses back to the same kind.
 ///
 /// Returns `None` when the section's findings have no inline suppression surface:
 /// a kind with no dedicated `suppress_token` whose findings live in package.json
@@ -438,9 +438,9 @@ fn section_issue_kind(title: &str) -> Option<Rule> {
 /// [`is_config_only_suppression`]. Catalog entries have their own token and
 /// print a YAML comment, see [`is_yaml_comment_only`].
 fn section_suppress_rule(title: &str) -> Option<&'static str> {
-    let kind = section_issue_kind(title)?;
+    let kind = section_finding_kind(title)?;
     let meta = kind.descriptor();
-    let token = issue_kind_to_kebab(kind);
+    let token = finding_kind_to_kebab(kind);
     if meta.suppress_token().is_none()
         && !is_yaml_comment_only(token)
         && !is_config_only_suppression(token)
@@ -451,10 +451,10 @@ fn section_suppress_rule(title: &str) -> Option<&'static str> {
 }
 
 /// Rules that only support file-level suppression (not next-line), derived from
-/// the issue registry's `suppress_file_level` flag so the printed hint form
+/// the finding registry's `suppress_file_level` flag so the printed hint form
 /// matches how each kind's detector actually consumes suppressions.
 fn is_file_level_only(rule: &str) -> bool {
-    issue_meta_for_contract_token(rule).is_some_and(|meta| meta.suppress_file_level())
+    finding_meta_for_contract_token(rule).is_some_and(|meta| meta.suppress_file_level())
 }
 
 /// Rules whose findings live in YAML files (so the suppression comment must
@@ -989,8 +989,8 @@ mod tests {
                 "{title:?} prints suppress token {rule:?}, which parse_suppression_target rejects",
             );
 
-            let kind = section_issue_kind(title)
-                .expect("a section with a suppress rule has a mapped issue kind");
+            let kind = section_finding_kind(title)
+                .expect("a section with a suppress rule has a mapped finding kind");
             let registry_file_level = kind.descriptor().suppress_file_level();
             assert_eq!(
                 is_file_level_only(rule),

@@ -181,11 +181,11 @@ fn programmatic_dead_code_reports_a_requested_rule_that_is_off_like_the_cli() {
 
 #[test]
 fn every_registered_filter_flag_maps_to_itself_on_the_typed_route() {
-    for flag in fallow_types::issue_meta::DEAD_CODE_FILTER_FLAGS
+    for flag in fallow_types::finding_meta::DEAD_CODE_FILTER_FLAGS
         .iter()
         .copied()
     {
-        let selector = fallow_types::issue_meta::MCP_ISSUE_TYPE_FLAGS
+        let selector = fallow_types::finding_meta::MCP_RULE_FLAGS
             .iter()
             .find_map(|&(name, mapped)| (mapped == flag).then_some(name))
             .unwrap_or_else(|| panic!("{flag} has no registry selector"));

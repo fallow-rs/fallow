@@ -1132,7 +1132,7 @@ fn unconfirmed_calls_with_different_default_providers_share_one_row() {
         serde_json::from_str(&codeclimate.stdout).expect("valid CodeClimate JSON");
     let fingerprints: Vec<&str> = issues
         .as_array()
-        .expect("issue array")
+        .expect("finding array")
         .iter()
         .filter_map(|issue| issue["fingerprint"].as_str())
         .collect();

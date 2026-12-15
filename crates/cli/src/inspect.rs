@@ -354,7 +354,7 @@ fn collect_semantic_evidence(
             config_override: None,
             projects: opts.type_aware_projects,
             require: opts.type_aware_require,
-            issue_filters_active: false,
+            finding_filters_active: false,
         },
         &config.type_aware,
         &config.root,

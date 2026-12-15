@@ -13,7 +13,7 @@ use rustc_hash::FxHashSet;
 
 use super::{AuditOptions, AuditTypeAwareOptions, BaseRunInputs, runs};
 use crate::check::{
-    CheckOptions, CheckResult, IssueFilters, RunHandover, TraceOptions, WalkedFilesSlot,
+    CheckOptions, CheckResult, FindingFilters, RunHandover, TraceOptions, WalkedFilesSlot,
 };
 use crate::combined::CombinedDuplicationOnParse;
 use crate::duplication::{
@@ -64,7 +64,7 @@ pub(super) fn validate_audit_type_aware_options(
             config_override: type_aware.config_default,
             projects: type_aware.projects,
             require: type_aware.require,
-            issue_filters_active: false,
+            finding_filters_active: false,
         },
         &dead_code.config().type_aware,
         opts.root,
@@ -171,9 +171,9 @@ fn run_audit_check<'a>(
             matches!(opts.gate, fallow_config::AuditGate::NewOnly)
         }
     };
-    let filters = IssueFilters {
+    let filters = FindingFilters {
         architecture_selection: opts.analyses.architecture,
-        ..IssueFilters::default()
+        ..FindingFilters::default()
     };
     // The review brief needs the module graph for the impact closure, which
     // rides the retained-modules path. Force retention on the brief path even

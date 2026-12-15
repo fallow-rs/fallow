@@ -22,8 +22,8 @@ use std::path::{Path, PathBuf};
 
 use fallow_config::{MergedTsconfig, ResolvedConfig};
 use fallow_types::output::{
-    AddToConfigAction, AddToConfigKind, AddToConfigValue, GENERATED_FILE_EXPORTS_HINT,
-    IgnoreExportsRule, IssueAction, UI_FOLDER_EXPORTS_HINT,
+    AddToConfigAction, AddToConfigKind, AddToConfigValue, FindingAction,
+    GENERATED_FILE_EXPORTS_HINT, IgnoreExportsRule, UI_FOLDER_EXPORTS_HINT,
 };
 use fallow_types::output_dead_code::{IGNORE_EXPORTS_VALUE_SCHEMA, TEST_IMPORTERS_NOTE};
 use fallow_types::results::AnalysisResults;
@@ -111,19 +111,19 @@ impl FileFacts<'_> {
     }
 }
 
-fn has_ignore_exports_action(actions: &[IssueAction]) -> bool {
+fn has_ignore_exports_action(actions: &[FindingAction]) -> bool {
     actions.iter().any(
-        |action| matches!(action, IssueAction::AddToConfig(add) if add.config_key == "ignoreExports"),
+        |action| matches!(action, FindingAction::AddToConfig(add) if add.config_key == "ignoreExports"),
     )
 }
 
 /// Set the actions of a finding in a generated file: the code fix is not
 /// auto-fixable, the inline suppression is gone, and the config action is
 /// present one time.
-fn mark_generated(actions: &mut Vec<IssueAction>, file: &str) {
-    actions.retain(|action| !matches!(action, IssueAction::SuppressLine(_)));
+fn mark_generated(actions: &mut Vec<FindingAction>, file: &str) {
+    actions.retain(|action| !matches!(action, FindingAction::SuppressLine(_)));
     for action in actions.iter_mut() {
-        if let IssueAction::Fix(fix) = action {
+        if let FindingAction::Fix(fix) = action {
             fix.auto_fixable = false;
             fix.note = Some(GENERATED_FILE_EXPORTS_HINT.to_string());
         }
@@ -138,17 +138,17 @@ fn mark_generated(actions: &mut Vec<IssueAction>, file: &str) {
 
 /// Make the code fix of an export that a test-side file imports not
 /// auto-fixable, with the reason in its note. The removal breaks that import.
-fn mark_test_imported(actions: &mut [IssueAction]) {
+fn mark_test_imported(actions: &mut [FindingAction]) {
     for action in actions.iter_mut() {
-        if let IssueAction::Fix(fix) = action {
+        if let FindingAction::Fix(fix) = action {
             fix.auto_fixable = false;
             fix.note = Some(TEST_IMPORTERS_NOTE.to_string());
         }
     }
 }
 
-fn ignore_exports_action(description: &str, file: String) -> IssueAction {
-    IssueAction::AddToConfig(AddToConfigAction {
+fn ignore_exports_action(description: &str, file: String) -> FindingAction {
+    FindingAction::AddToConfig(AddToConfigAction {
         kind: AddToConfigKind::AddToConfig,
         auto_fixable: false,
         description: description.to_string(),
@@ -394,7 +394,7 @@ mod tests {
         );
     }
 
-    fn remove_export_actions() -> Vec<IssueAction> {
+    fn remove_export_actions() -> Vec<FindingAction> {
         use fallow_types::output_dead_code::UnusedExportFinding;
         use fallow_types::results::UnusedExport;
         UnusedExportFinding::with_actions(UnusedExport {
@@ -416,10 +416,10 @@ mod tests {
         let mut actions = remove_export_actions();
         mark_generated(&mut actions, "src/a.graphql.ts");
         assert_eq!(actions.len(), 2, "the fix and the config action");
-        assert!(!actions.iter().any(IssueAction::is_auto_fixable));
+        assert!(!actions.iter().any(FindingAction::is_auto_fixable));
 
         // The type-aware pass can set the fix action of the finding again.
-        if let IssueAction::Fix(fix) = &mut actions[0] {
+        if let FindingAction::Fix(fix) = &mut actions[0] {
             fix.auto_fixable = true;
             fix.note = None;
         }
@@ -430,7 +430,7 @@ mod tests {
             2,
             "a second run adds no second config action"
         );
-        assert!(!actions.iter().any(IssueAction::is_auto_fixable));
+        assert!(!actions.iter().any(FindingAction::is_auto_fixable));
     }
 
     #[test]
@@ -478,7 +478,7 @@ mod tests {
             results.unused_exports[0]
                 .actions
                 .iter()
-                .all(|action| !matches!(action, IssueAction::AddToConfig(_))),
+                .all(|action| !matches!(action, FindingAction::AddToConfig(_))),
             "base snapshot should leave add-to-config actions empty"
         );
 
@@ -488,7 +488,7 @@ mod tests {
             results.unused_exports[0]
                 .actions
                 .iter()
-                .any(|action| matches!(action, IssueAction::AddToConfig(_))),
+                .any(|action| matches!(action, FindingAction::AddToConfig(_))),
             "current snapshot should still add the generated-file config action"
         );
     }

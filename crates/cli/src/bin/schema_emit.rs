@@ -80,7 +80,7 @@ use fallow_output::{
 };
 use fallow_output::{
     CloneFamilyAction, CloneFamilyActionType, CloneGroupAction, CloneGroupActionType,
-    CodeClimateIssue, CodeClimateIssueKind, CodeClimateLines, CodeClimateLocation,
+    CodeClimateFinding, CodeClimateFindingKind, CodeClimateLines, CodeClimateLocation,
     CodeClimateOutput, CodeClimateSeverity, LeanOutput,
 };
 use fallow_types::duplication::{
@@ -97,9 +97,9 @@ use fallow_types::extract::{
     SkippedSecurityCalleeReason,
 };
 use fallow_types::output::{
-    AddToConfigAction, AddToConfigKind, AddToConfigValue, FixAction, FixActionType,
-    IgnoreExportsRule, IssueAction, NextStep, SuppressFileAction, SuppressFileKind,
-    SuppressLineAction, SuppressLineKind, SuppressLineScope,
+    AddToConfigAction, AddToConfigKind, AddToConfigValue, FindingAction, FixAction, FixActionType,
+    IgnoreExportsRule, NextStep, SuppressFileAction, SuppressFileKind, SuppressLineAction,
+    SuppressLineKind, SuppressLineScope,
 };
 use fallow_types::output_dead_code::{
     BoundaryViolationFinding, CircularDependencyFinding, PrivateTypeLeakFinding,
@@ -313,7 +313,7 @@ const DERIVED_DEFINITION_NAMES: &[&str] = &[
     "MirroredDirectory",
     "AddToConfigAction",
     "FixAction",
-    "IssueAction",
+    "FindingAction",
     "NextStep",
     "SuppressFileAction",
     "SuppressLineAction",
@@ -397,7 +397,7 @@ const DERIVED_DEFINITION_NAMES: &[&str] = &[
     "CheckOutput",
     "ArchitectureGroupedOutput",
     "ArchitectureOutput",
-    "CodeClimateIssue",
+    "CodeClimateFinding",
     "CodeClimateOutput",
     "CombinedOutput",
     "LeanOutput",
@@ -648,10 +648,10 @@ struct FindingAugmentation {
     include_introduced: bool,
 }
 
-/// Augmentation applied to dead-code findings: actions ref `IssueAction`,
+/// Augmentation applied to dead-code findings: actions ref `FindingAction`,
 /// `introduced` flag attached.
 const DEFAULT_FINDING_AUGMENTATION: FindingAugmentation = FindingAugmentation {
-    actions_item_ref: "#/definitions/IssueAction",
+    actions_item_ref: "#/definitions/FindingAction",
     include_introduced: true,
 };
 
@@ -700,7 +700,7 @@ const ARCHITECTURE_ENVELOPE_DEFINITIONS: &[(&str, &str, &str, &str)] = &[
         "ArchitectureGroupedOutput",
         "CheckGroupedOutput",
         "fallow architecture --group-by <owner|directory|package|section> --format json",
-        "Envelope emitted by `fallow architecture --group-by ... --format json`.\n\nEach group has a `key`, a `total_issues` count and a `findings` array. The grouping can use owners, directories, workspace packages or GitLab CODEOWNERS sections.",
+        "Envelope emitted by `fallow architecture --group-by ... --format json`.\n\nEach group has a `key`, a `total_findings` count and a `findings` array. The grouping can use owners, directories, workspace packages or GitLab CODEOWNERS sections.",
     ),
 ];
 
@@ -824,7 +824,7 @@ fn register_duplication_definitions(generator: &mut schemars::SchemaGenerator) {
 }
 
 fn register_dead_code_action_definitions(generator: &mut schemars::SchemaGenerator) {
-    let _ = generator.subschema_for::<IssueAction>();
+    let _ = generator.subschema_for::<FindingAction>();
     let _ = generator.subschema_for::<FixAction>();
     let _ = generator.subschema_for::<FixActionType>();
     let _ = generator.subschema_for::<SuppressLineAction>();
@@ -1128,8 +1128,8 @@ fn register_per_command_envelope_definitions(generator: &mut schemars::SchemaGen
     let _ = generator.subschema_for::<fallow_output::ErrorOutput>();
     let _ = generator.subschema_for::<CodeClimateOutput>();
     let _ = generator.subschema_for::<LeanOutput>();
-    let _ = generator.subschema_for::<CodeClimateIssue>();
-    let _ = generator.subschema_for::<CodeClimateIssueKind>();
+    let _ = generator.subschema_for::<CodeClimateFinding>();
+    let _ = generator.subschema_for::<CodeClimateFindingKind>();
     let _ = generator.subschema_for::<CodeClimateSeverity>();
     let _ = generator.subschema_for::<CodeClimateLocation>();
     let _ = generator.subschema_for::<CodeClimateLines>();
@@ -1351,7 +1351,7 @@ fn augment_finding_definition(
             serde_json::json!({
                 "type": "array",
                 "items": { "$ref": augmentation.actions_item_ref },
-                "description": "Suggested actions to resolve this issue."
+                "description": "Suggested actions to resolve this finding."
             }),
         );
     }

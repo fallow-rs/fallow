@@ -59,7 +59,7 @@ pub fn security_meta<'a>(rules: impl IntoIterator<Item = SecurityRuleMeta<'a>>) 
                     MetaRule {
                         name: Some(rule.name.to_string()),
                         description: Some(rule.description.to_string()),
-                        docs: Some(crate::issue_contract::rule_docs_url(rule.docs_path)),
+                        docs: Some(crate::finding_contract::rule_docs_url(rule.docs_path)),
                     },
                 )
             })
@@ -600,7 +600,7 @@ fn health_churn_and_target_metrics() -> [(String, MetaMetric); 10] {
         health_metric(
             "health_score",
             "Health Score",
-            "Project-level aggregate score computed from vital signs and issue signals.",
+            "Project-level aggregate score computed from vital signs and finding signals.",
             Some("[0, 100]"),
             "higher is better; missing metrics are not penalized",
         ),

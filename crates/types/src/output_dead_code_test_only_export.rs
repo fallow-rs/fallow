@@ -27,7 +27,7 @@ pub struct TestOnlyExportFinding {
     pub finding_id: Option<String>,
     /// Suggested next steps. Always emitted (possibly empty for
     /// forward-compat).
-    pub actions: Vec<IssueAction>,
+    pub actions: Vec<FindingAction>,
     /// Set by the audit pass when this finding is introduced relative to
     /// the merge-base.
     #[serde(default, skip_serializing_if = "Option::is_none")]

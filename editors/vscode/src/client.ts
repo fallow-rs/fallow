@@ -14,7 +14,7 @@ import {
   getLspPath,
   getTraceLevel,
   getAutoDownload,
-  getIssueTypes,
+  getRules,
   getChangedSince,
   getPackageBaselines,
   getResolvedConfigPath,
@@ -74,7 +74,7 @@ export const createInitializationOptions = (
     lspVersion === undefined ||
     (lspVersion !== null && compareVersions(lspVersion, TYPE_AWARE_MIN_CLI_VERSION) >= 0);
   return {
-    issueTypes: getIssueTypes(),
+    rules: getRules(),
     changedSince: getChangedSince(),
     packageBaselines: getPackageBaselines(),
     configPath: getResolvedConfigPath(),
@@ -203,12 +203,12 @@ export const loadDiagnosticCategories = async (
   outputChannel: vscode.OutputChannel,
 ): Promise<void> => {
   try {
-    const response = await lspClient.sendRequest<unknown>("fallow/issueTypes");
+    const response = await lspClient.sendRequest<unknown>("fallow/rules");
     const categories = parseDiagnosticCategories(response);
     if (!categories) {
       resetDiagnosticCategories();
       outputChannel.appendLine(
-        "fallow/issueTypes returned an invalid response; using bundled diagnostic categories.",
+        "fallow/rules returned an invalid response; using bundled diagnostic categories.",
       );
       return;
     }
@@ -218,7 +218,7 @@ export const loadDiagnosticCategories = async (
     resetDiagnosticCategories();
     const message = err instanceof Error ? err.message : String(err);
     outputChannel.appendLine(
-      `fallow/issueTypes unavailable (${message}); using bundled diagnostic categories.`,
+      `fallow/rules unavailable (${message}); using bundled diagnostic categories.`,
     );
   }
 };

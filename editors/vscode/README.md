@@ -5,17 +5,17 @@ Keep TypeScript and JavaScript codebases clean in your editor. Real-time diagnos
 ## Features
 
 - **Real-time diagnostics** via the fallow LSP server: unused files, exports, types, dependencies, enum/class members, unresolved imports, unlisted deps, duplicate exports, circular dependencies, and code duplication
-- **Component health hints** (opt-in): when you turn on the `prop-drilling`, `thin-wrapper` or `duplicate-prop-shape` rule in your Fallow config, each finding shows as a hint on the component and in the sidebar tree. The hints do not add to the issue count.
+- **Component health hints** (opt-in): when you turn on the `prop-drilling`, `thin-wrapper` or `duplicate-prop-shape` rule in your Fallow config, each finding shows as a hint on the component and in the sidebar tree. The hints do not add to the finding count.
 - **Config pattern checks**: an `ignoreDependencies` glob or an `ignoreFindings` pattern that matched nothing gets an information diagnostic on its entry in the config file (`.fallowrc.json`, `.fallowrc.jsonc`, `fallow.toml`, or the file in the `extends` chain that declares the list)
 - **Quick-fix code actions**: remove unused exports, delete unused files
 - **Refactor code actions**: extract duplicate code into a shared function
 - **Code Lens**: the number of importing files above each used export declaration, with click-to-navigate (opens Peek References panel)
 - **Hover information**: export usage status, unused status, and duplicate block locations
-- **Tree views**: browse unused code by issue type and duplication by clone family in the sidebar
+- **Tree views**: browse unused code by rule and duplication by clone family in the sidebar
 - **Health view**: project health score and grade, complexity findings (click to open `file:line`), plus churn-and-complexity hotspot candidates and refactoring candidates (framed as heuristics to verify, not facts). Runs a separate `fallow health` analysis when the view is first opened.
 - **Security Candidates view** (opt-in): surfaces local `client-server-leak` and tainted-sink CWE findings from `fallow security` as UNVERIFIED candidates for you or an AI agent to verify, never confirmed vulnerabilities. Off by default. When enabled, it runs a separate `fallow security` scan when the view is opened.
 - **Runtime Coverage view**: point Fallow at a local runtime-coverage capture to see hot paths and cleanup candidates (safe-to-delete and review-required), framed as candidates to verify, not facts. Local-only and offline (cloud/continuous monitoring is never invoked). Requires the fallow-cov sidecar (and a runtime-coverage license or trial when a license is present): run `fallow coverage setup` first. Loads only when you point it at a capture.
-- **Status bar**: one **Fallow** item shows the finding count and the health grade, for example `Fallow 9 · C`. Its hover shows the issue breakdown, duplication, health, the audit verdict, the license state, the active workspace and whether findings are visible in the editor. A click opens a menu: run the analysis, apply auto-fixes, hide or show findings in the editor, run the audit, switch the workspace, show the output, or open the settings.
+- **Status bar**: one **Fallow** item shows the finding count and the health grade, for example `Fallow 9 · C`. Its hover shows the finding breakdown, duplication, health, the audit verdict, the license state, the active workspace and whether findings are visible in the editor. A click opens a menu: run the analysis, apply auto-fixes, hide or show findings in the editor, run the audit, switch the workspace, show the output, or open the settings.
 - **Audit verdict** (on by default): run `Fallow: Audit Changed Files` to get a pass/warn/fail verdict for your current change set. The Fallow status bar item gets an error background on `fail` and a warning background on `warn`, and its hover shows the gating-candidate count and a per-category breakdown. Opt into re-running it on every JS/TS save with `fallow.audit.runOnSave`. The verdict is the CLI's own gate result; findings are static candidates to verify.
 - **License management**: activate, refresh, or deactivate a Fallow license without leaving the editor. The hover of the Fallow status bar item shows your tier, seats, features and expiry, and offers a refresh when one is due. The item text shows the license only when it expires within 14 days, has expired, or is not valid. A license past its grace window (paid features blocked) also gives the item a warning background. The activation token travels only via the CLI's stdin (never the command line), and the indicator probes status passively, so it never blocks startup.
 - **Auto-fix**: remove unused exports, dependencies, and enum members with one command
@@ -78,7 +78,7 @@ Duplicate-code findings can span many lines and drown out TypeScript / ESLint di
 - **Hide findings in the editor** in the menu of the Fallow status bar item hides every Fallow squiggle with one click; the item then shows a closed-eye icon.
 - The Fallow language status item (right gutter of the status bar) appears with a yellow indicator whenever anything is muted; click it to open the manage picker.
 
-Mute state is stored in the workspace, so it survives reload but does not bleed across projects. Precedence: rules in your `fallow.config.json` and the `fallow.issueTypes` setting take effect server-side; muting is a **local view filter only**, applied client-side. CI and `fallow dead-code` still report every finding.
+Mute state is stored in the workspace, so it survives reload but does not bleed across projects. Precedence: rules in your `fallow.config.json` and the `fallow.rules` setting take effect server-side; muting is a **local view filter only**, applied client-side. CI and `fallow dead-code` still report every finding.
 
 ## Settings
 
@@ -87,7 +87,7 @@ Mute state is stored in the workspace, so it survives reload but does not bleed 
 | `fallow.lspPath` | `""` | Path to the `fallow-lsp` binary. Leave empty for auto-detection. |
 | `fallow.configPath` | `""` | Path to a Fallow config file. Relative paths are resolved from the workspace root (the first folder, in multi-root workspaces). Mirrors the CLI's `--config`; empty uses config auto-discovery. |
 | `fallow.autoDownload` | `true` | Automatically download managed `fallow-lsp` and `fallow` CLI binaries if not found. |
-| `fallow.issueTypes` | all enabled | Toggle individual issue types on/off. |
+| `fallow.rules` | all enabled | Toggle individual rules on/off. |
 | `fallow.duplication.threshold` | `0` | Maximum allowed duplication percentage before the analysis is marked as failing. `0` (the default) means no limit. |
 | `fallow.duplication.minTokens` | `50` | Minimum token count for a clone before it can be reported as duplicated code. |
 | `fallow.duplication.minLines` | `5` | Minimum line count for a clone before it can be reported as duplicated code. |

@@ -6,7 +6,7 @@ use crate::{
     SarifDocumentInput, SarifFindingFields as SarifFields,
     SarifSourceSnippetCache as SourceSnippetCache, append_sarif_findings as push_sarif_results,
     build_sarif_document, build_sarif_result_with_snippet as sarif_result_with_snippet,
-    issue_output_contracts, normalize_uri, sarif::sarif_utf16_column,
+    finding_output_contracts, normalize_uri, sarif::sarif_utf16_column,
 };
 use fallow_config::{RulesConfig, Severity};
 #[path = "dead_code_sarif_members.rs"]
@@ -14,7 +14,7 @@ mod members;
 #[path = "dead_code_sarif_type_only.rs"]
 mod type_only;
 use fallow_types::{
-    issue_meta::issue_sarif_rule_description,
+    finding_meta::finding_sarif_rule_description,
     output_dead_code::*,
     results::{
         AnalysisResults, BoundaryCallViolation, BoundaryCoverageViolation, BoundaryViolation,
@@ -1197,11 +1197,11 @@ fn build_sarif_rules(
     rule_builder: &dyn Fn(&str, &str, &str) -> serde_json::Value,
 ) -> Vec<serde_json::Value> {
     let mut sarif_rules = Vec::new();
-    for contract in issue_output_contracts() {
+    for contract in finding_output_contracts() {
         for rule_id in contract.sarif_rule_ids {
             let severity = sarif_rule_severity(rules, contract.code, &rule_id);
-            let description = issue_sarif_rule_description(&rule_id).unwrap_or_else(|| {
-                panic!("dead-code SARIF rule {rule_id} is missing issue metadata")
+            let description = finding_sarif_rule_description(&rule_id).unwrap_or_else(|| {
+                panic!("dead-code SARIF rule {rule_id} is missing finding metadata")
             });
             sarif_rules.push(rule_builder(
                 &rule_id,
@@ -1213,17 +1213,17 @@ fn build_sarif_rules(
     sarif_rules
 }
 
-fn sarif_rule_severity(rules: &RulesConfig, issue_code: &str, rule_id: &str) -> Severity {
+fn sarif_rule_severity(rules: &RulesConfig, finding_code: &str, rule_id: &str) -> Severity {
     if rule_id == "fallow/missing-suppression-reason" {
         return rules.require_suppression_reason;
     }
-    dead_code_rule_severity(rules, issue_code)
+    dead_code_rule_severity(rules, finding_code)
         .unwrap_or_else(|| panic!("dead-code SARIF rule {rule_id} has no severity mapping"))
 }
 
 /// Builds the complete SARIF `run` value for a dead-code analysis.
 ///
-/// Emits one SARIF result per finding across every dead-code issue kind,
+/// Emits one SARIF result per finding across every dead-code finding kind,
 /// mapping each configured rule severity to a SARIF level. `rule_builder`
 /// constructs the tool-driver rule object for a `(rule id, name, help URI)`
 /// triple so the caller controls rule metadata.

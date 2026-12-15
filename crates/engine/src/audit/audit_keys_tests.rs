@@ -443,7 +443,7 @@ fn graph_boundary_catalog_override_results(root: &std::path::Path) -> AnalysisRe
         line: 2,
         col: 0,
         origin: SuppressionOrigin::Comment {
-            issue_kind: Some("unused-export".to_string()),
+            finding_kind: Some("unused-export".to_string()),
             reason: None,
             is_file_level: false,
             is_range: false,
@@ -462,7 +462,7 @@ fn graph_boundary_catalog_override_results(root: &std::path::Path) -> AnalysisRe
         line: 2,
         col: 0,
         origin: SuppressionOrigin::Comment {
-            issue_kind: Some("unused-export".to_string()),
+            finding_kind: Some("unused-export".to_string()),
             reason: None,
             is_file_level: false,
             is_range: false,
@@ -1194,7 +1194,7 @@ fn annotate_dead_code_json_marks_members_and_dependencies_correctly() {
 }
 
 #[test]
-fn annotate_dead_code_json_is_noop_when_issue_keys_absent() {
+fn annotate_dead_code_json_is_noop_when_finding_keys_absent() {
     let root = root();
     let results = sample_results(&root);
     let base = FxHashSet::default();
@@ -1779,7 +1779,7 @@ fn stale_suppression_fallback_preserves_introduced_annotation() {
         line: 2,
         col: 0,
         origin: SuppressionOrigin::Comment {
-            issue_kind: Some("unused-export".to_string()),
+            finding_kind: Some("unused-export".to_string()),
             reason: None,
             is_file_level: false,
             is_range: false,
@@ -2040,7 +2040,7 @@ fn every_rule_config(base: [&str; 2], scoped: Option<[&str; 2]>) -> fallow_confi
 
 /// The audit ledger and the exit-code rule resolve severity in two
 /// places. With every finding introduced, the ledger must report an
-/// error exactly when `has_error_severity_issues` does, for every
+/// error exactly when `has_error_severity_findings` does, for every
 /// collection, with and without `overrides`.
 #[test]
 fn audit_ledger_errors_match_the_exit_code_rule_for_every_collection() {
@@ -2118,7 +2118,7 @@ fn audit_ledger_errors_match_the_exit_code_rule_for_every_collection() {
         for (collection, results) in &findings {
             let ledger = dead_code_audit_ledger(results, &root, &config, Some(&empty_base));
             covered.extend(ledger.records().iter().map(|record| record.collection));
-            let exit_rule = crate::error_severity::has_error_severity_issues(
+            let exit_rule = crate::error_severity::has_error_severity_findings(
                 results,
                 &config.rules,
                 Some(&config),
@@ -2153,7 +2153,7 @@ fn audit_suppression(root: &Path, line: u32, reason: Option<&str>) -> StaleSuppr
         line,
         col: 0,
         origin: SuppressionOrigin::Comment {
-            issue_kind: Some("unused-export".to_string()),
+            finding_kind: Some("unused-export".to_string()),
             reason: reason.map(str::to_owned),
             is_file_level: false,
             is_range: false,

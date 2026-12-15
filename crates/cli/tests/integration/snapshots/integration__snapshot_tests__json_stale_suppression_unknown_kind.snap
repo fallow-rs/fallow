@@ -8,9 +8,9 @@ expression: redact_version(&json_str)
   "schema_version": 1,
   "version": "[VERSION]",
   "elapsed_ms": 0,
-  "total_issues": 2,
+  "total_findings": 2,
   "summary": {
-    "total_issues": 2,
+    "total_findings": 2,
     "unused_files": 0,
     "unused_exports": 0,
     "unused_types": 0,
@@ -95,7 +95,7 @@ expression: redact_version(&json_str)
         "col": 0,
         "origin": {
           "type": "comment",
-          "issue_kind": "complexity-typo",
+          "finding_kind": "complexity-typo",
           "is_file_level": false,
           "kind_known": false
         }
@@ -130,7 +130,7 @@ expression: redact_version(&json_str)
         "col": 0,
         "origin": {
           "type": "comment",
-          "issue_kind": "unused-export",
+          "finding_kind": "unused-export",
           "is_file_level": false
         }
       }

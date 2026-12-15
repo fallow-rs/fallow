@@ -299,10 +299,10 @@ fn a_filter_that_does_not_cover_the_file_stays_skipped() {
     let (output, json) = gate(&dir, &["--production", "--unused-files"]);
 
     assert_eq!(output.code, 2, "{}", output.stderr);
-    assert_eq!(scope_reasons(&json), ["issue-type-filter"], "{json}");
+    assert_eq!(scope_reasons(&json), ["rule-filter"], "{json}");
     assert!(
         output.stderr.contains(
-            "holds unused_exports, which this run does not report. Re-run without the issue-type \
+            "holds unused_exports, which this run does not report. Re-run without the rule \
              filter"
         ),
         "{}",

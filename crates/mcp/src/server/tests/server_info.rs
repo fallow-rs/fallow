@@ -316,7 +316,7 @@ fn server_instructions_route_instead_of_enumerating_tools() {
     assert!(instructions.contains("fallow_explain"));
     for resource in [
         "fallow://tools",
-        "fallow://issue-types",
+        "fallow://rules",
         "fallow://explain",
         "fallow://task-matrix",
     ] {
@@ -395,7 +395,7 @@ const TOOL_SCHEMA_EXPECTATIONS: &[(&str, &[&str], &[&str])] = &[
             "config",
             "production",
             "workspace",
-            "issue_types",
+            "only_rules",
             "boundary_violations",
             "baseline",
             "save_baseline",
@@ -808,7 +808,7 @@ fn security_candidates_schema_omits_inert_properties() {
     let properties = schema_properties(&schema, "security_candidates");
     for inert in [
         "ci",
-        "fail_on_issues",
+        "fail_on_findings",
         "sarif_file",
         "summary",
         "baseline",

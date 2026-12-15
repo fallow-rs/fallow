@@ -191,7 +191,7 @@ pub fn cli_human_verdict_code(root: &Path, args: &[String]) -> i32 {
     human.code
 }
 
-/// Save the dead-code issue counts of `root` as a regression baseline at
+/// Save the dead-code finding counts of `root` as a regression baseline at
 /// `target`.
 pub fn cli_save_regression_baseline(root: &Path, target: &Path) {
     let args = vec![

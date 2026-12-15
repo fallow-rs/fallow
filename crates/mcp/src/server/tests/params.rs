@@ -1,17 +1,17 @@
 use crate::params::*;
-use crate::tools::ISSUE_TYPE_FLAGS;
+use crate::tools::RULE_FLAGS;
 
 #[test]
-fn issue_type_flags_are_complete() {
+fn rule_flags_are_complete() {
     let expected = fallow_types::rules::RULES
         .iter()
         .filter_map(|row| Some((row.hosts.mcp.binding()?, row.filter_flag().expect(row.code))))
         .collect::<Vec<_>>();
-    assert_eq!(ISSUE_TYPE_FLAGS.as_slice(), expected);
-    for &(name, key) in ISSUE_TYPE_FLAGS.iter() {
-        let row = fallow_types::issue_meta::issue_meta_for_contract_token(name).expect(name);
+    assert_eq!(RULE_FLAGS.as_slice(), expected);
+    for &(name, key) in RULE_FLAGS.iter() {
+        let row = fallow_types::finding_meta::finding_meta_for_contract_token(name).expect(name);
         let args = crate::tools::build_analyze_args(&AnalyzeParams {
-            issue_types: Some(vec![name.to_owned()]),
+            only_rules: Some(vec![name.to_owned()]),
             ..AnalyzeParams::default()
         });
         let (command, flag) = match row.architecture_flag() {

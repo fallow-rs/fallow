@@ -1,7 +1,7 @@
 use crate::common::{copy_fixture, parse_json, run_fallow_in_root};
 
 #[test]
-fn grouped_clone_issues_keep_the_owner_of_each_region_in_live_and_saved_reports() {
+fn grouped_clone_findings_keep_the_owner_of_each_region_in_live_and_saved_reports() {
     let project = copy_fixture("duplicate-code");
     let root = project.path();
     std::fs::write(
@@ -32,7 +32,7 @@ fn grouped_clone_issues_keep_the_owner_of_each_region_in_live_and_saved_reports(
         let json = parse_json(&output);
         let mut regions: Vec<_> = json
             .as_array()
-            .expect("issues")
+            .expect("findings")
             .iter()
             .filter(|issue| issue["location"]["path"] == "src/copy1.ts")
             .map(|issue| {
@@ -70,7 +70,7 @@ fn a_second_read_of_one_flag_on_the_same_line_has_its_own_fingerprint() {
     )
     .expect("two reads");
     let both = render();
-    let rows = both.as_array().expect("issues");
+    let rows = both.as_array().expect("findings");
     assert_eq!(rows.len(), 2);
     let first = rows[0]["fingerprint"].as_str().expect("first fingerprint");
     assert_eq!(single[0]["fingerprint"], first);

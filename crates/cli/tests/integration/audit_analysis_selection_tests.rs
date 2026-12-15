@@ -176,7 +176,7 @@ fn skip_dead_code_leaves_complexity_and_duplication_to_decide() {
     assert_eq!(output.code, 0, "a warn verdict exits 0: {json:#}");
     assert_eq!(json["verdict"], "warn", "{json:#}");
     assert_eq!(sections(&json), [false, true, true], "{json:#}");
-    assert_eq!(json["summary"]["dead_code_issues"], 0, "{json:#}");
+    assert_eq!(json["summary"]["dead_code_findings"], 0, "{json:#}");
     assert_eq!(json["attribution"]["complexity_introduced"], 1, "{json:#}");
 }
 

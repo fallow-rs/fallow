@@ -741,7 +741,7 @@ fn a_suppressed_unused_file_still_hides_its_findings() {
 
 #[test]
 fn a_file_missing_from_the_report_hides_nothing() {
-    // An issue-type filter without `unused-files`, a scope or a rule can
+    // A rule filter without `unused-files`, a scope or a rule can
     // remove the unused file from the report. Its findings must then stay,
     // or the report loses them without a pointer to the file.
     let config = resolve(fallow_config::FallowConfig::default());

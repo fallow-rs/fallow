@@ -24,7 +24,7 @@ import {
   getHealthTopFindings,
   getComplexityBreakdownEnabled,
   getComplexityDecorationCap,
-  getIssueTypes,
+  getRules,
   getChangedSince,
   getPackageBaselines,
   getResolvedConfigPath,
@@ -35,10 +35,10 @@ import {
 } from "./config.js";
 import {
   buildAnalysisArgs,
-  countCheckIssues,
+  countCheckFindings,
   countFindings,
   describeAnalysisFailure,
-  ISSUE_TYPE_FILTERS,
+  RULE_FILTERS,
   planDegradation,
   type CheckFindingKey,
 } from "./analysis-utils.js";
@@ -501,18 +501,18 @@ const showAnalysisPausedMessage = (failures: number, cause: string | null): void
 
 const summarizeCheckResult = (
   result: FallowCheckResult,
-  totalIssues: number,
+  totalFindings: number,
 ): FallowCheckResult["summary"] => {
   const count = (...keys: CheckFindingKey[]): number => countFindings(result, keys);
   return {
     ...visibleRuleCounts(result),
-    total_issues: totalIssues,
+    total_findings: totalFindings,
     unused_files: count("unused_files"),
     unused_exports: count("unused_exports"),
     unused_types: count("unused_types"),
     private_type_leaks: count("private_type_leaks"),
     // The extension has no deprecated-export surface in v1, and
-    // countCheckIssues does not count these findings.
+    // countCheckFindings does not count these findings.
     deprecated_exports_in_use: 0,
     unused_dependencies: count(
       "unused_dependencies",
@@ -546,20 +546,18 @@ const summarizeCheckResult = (
   };
 };
 
-/** Filter check results based on the user's issueTypes configuration. */
+/** Filter check results based on the user's rules configuration. */
 const filterCheckResult = (result: FallowCheckResult): FallowCheckResult => {
-  const types = getIssueTypes();
+  const types = getRules();
   const filtered: FallowCheckResult = {
     ...result,
-    ...Object.fromEntries(
-      ISSUE_TYPE_FILTERS.map(([key, type]) => [key, types[type] ? result[key] : []]),
-    ),
+    ...Object.fromEntries(RULE_FILTERS.map(([key, type]) => [key, types[type] ? result[key] : []])),
   };
-  const totalIssues = countCheckIssues(filtered);
+  const totalFindings = countCheckFindings(filtered);
   return {
     ...filtered,
-    total_issues: totalIssues,
-    summary: summarizeCheckResult(filtered, totalIssues),
+    total_findings: totalFindings,
+    summary: summarizeCheckResult(filtered, totalFindings),
   };
 };
 

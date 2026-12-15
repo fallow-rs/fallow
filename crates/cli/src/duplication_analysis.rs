@@ -28,7 +28,7 @@ impl DuplicationResult {
 
 /// The exit code of the findings gates of a duplication run.
 ///
-/// `--fail-on-issues` and `--ci` fail on any clone group the report shows.
+/// `--fail-on-findings` and `--ci` fail on any clone group the report shows.
 /// The same builder gives the `gate_outcomes` entry, so the two agree. A
 /// stale `code-duplication` marker at `error` fails the
 /// `error-severity-findings` gate. The report lists each group and each
@@ -38,7 +38,7 @@ pub(super) fn duplication_findings_exit_code(result: &DuplicationResult) -> u8 {
         result.report.stats.clone_groups,
         result
             .flags
-            .contains(crate::duplication::DuplicationResultFlags::FAIL_ON_ISSUES),
+            .contains(crate::duplication::DuplicationResultFlags::FAIL_ON_FINDINGS),
     )
     .is_some_and(|outcome| outcome.fails_run());
     let stale_markers_failed =

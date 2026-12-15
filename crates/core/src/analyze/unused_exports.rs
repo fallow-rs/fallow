@@ -770,7 +770,7 @@ fn unused_export_for_module(
     let (line, col) =
         byte_offset_to_line_col(ctx.line_offsets_by_file, module.file_id, export.span.start);
     let is_type = export.is_type_only || is_schema;
-    let issue_kind = if is_type {
+    let finding_kind = if is_type {
         Rule::UnusedType
     } else {
         Rule::UnusedExport
@@ -787,7 +787,7 @@ fn unused_export_for_module(
         ctx.suppressions.suppress_refinable_candidate(
             module.file_id,
             line,
-            issue_kind,
+            finding_kind,
             is_schema.then_some(Rule::UnusedExport),
             || {
                 let unused = build_unused_export(
@@ -807,7 +807,7 @@ fn unused_export_for_module(
         )
     } else {
         ctx.suppressions
-            .is_suppressed(module.file_id, line, issue_kind)
+            .is_suppressed(module.file_id, line, finding_kind)
             || (is_schema
                 && ctx.suppressions.is_suppressed_by_compat_kind(
                     module.file_id,

@@ -18,7 +18,7 @@ use fallow_types::mcp_manifest::{MCP_RESOURCES, MCP_TOOLS};
 use fallow_types::suppress::DEAD_CODE_FILTER_FLAGS;
 
 use super::super::FallowMcp;
-use crate::tools::ISSUE_TYPE_FLAGS;
+use crate::tools::RULE_FLAGS;
 
 #[test]
 fn manifest_names_match_live_tool_router_both_directions() {
@@ -208,12 +208,12 @@ fn resource_manifest_matches_live_catalogue_both_directions() {
 }
 
 #[test]
-fn issue_type_flags_match_shared_filter_flag_list() {
-    let mcp_flags: BTreeSet<&str> = ISSUE_TYPE_FLAGS.iter().map(|(_, flag)| *flag).collect();
+fn rule_flags_match_shared_filter_flag_list() {
+    let mcp_flags: BTreeSet<&str> = RULE_FLAGS.iter().map(|(_, flag)| *flag).collect();
     let shared: BTreeSet<&str> = DEAD_CODE_FILTER_FLAGS.iter().copied().collect();
     assert_eq!(
         mcp_flags, shared,
-        "crates/mcp ISSUE_TYPE_FLAGS and fallow_types::suppress::DEAD_CODE_FILTER_FLAGS \
-         must carry the same dead-code filter flags; update both when adding an issue type"
+        "crates/mcp RULE_FLAGS and fallow_types::suppress::DEAD_CODE_FILTER_FLAGS \
+         must carry the same dead-code filter flags; update both when adding a rule"
     );
 }

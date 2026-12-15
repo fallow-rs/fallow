@@ -26,7 +26,7 @@ import { runGenerationTransaction } from "./generation-transaction.mjs";
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const CAPABILITY_SCHEMA_PATH = "npm/fallow/capabilities.json";
-const ISSUE_REGISTRY_PATH = "npm/fallow/issue-registry.json";
+const RULE_REGISTRY_PATH = "npm/fallow/rule-registry.json";
 const OUTPUT_SCHEMA_PATH = "docs/output-schema.json";
 const CLI_REFERENCE_PATH = "docs/cli-reference.json";
 const SIMILAR_CODE_SNAPSHOT_SCHEMA_PATH = "crates/mcp/similar-code-snapshot-schema.json";
@@ -98,9 +98,9 @@ const writeStaged = (stagingRoot, path, content) => {
 
 export const ensureTrailingNewline = (text) => (text.endsWith("\n") ? text : `${text}\n`);
 
-export const issueRegistry = (capabilitySchema) => {
+export const ruleRegistry = (capabilitySchema) => {
   const parsed = JSON.parse(capabilitySchema);
-  const issueTypes = (parsed.issue_types ?? []).toSorted((a, b) => {
+  const rules = (parsed.rules ?? []).toSorted((a, b) => {
     const leftIndex = Number.isInteger(a.registry_index)
       ? a.registry_index
       : Number.MAX_SAFE_INTEGER;
@@ -113,8 +113,8 @@ export const issueRegistry = (capabilitySchema) => {
     JSON.stringify(
       {
         schema_version: 1,
-        source: "fallow schema issue_types",
-        issue_types: issueTypes,
+        source: "fallow schema rules",
+        rules: rules,
       },
       null,
       2,
@@ -135,12 +135,12 @@ const generateSchemaFiles = (stagingRoot) => {
   }
   const capabilitySchema = ensureTrailingNewline(cargoFallow("schema", "--pretty"));
   const cliReference = ensureTrailingNewline(cargoFallow("schema", "--cli-reference", "--pretty"));
-  const registry = issueRegistry(capabilitySchema);
+  const registry = ruleRegistry(capabilitySchema);
   const output = ensureTrailingNewline(outputSchema());
   const similarCodeSnapshotSchema = ensureTrailingNewline(outputSchema("--similar-code-snapshot"));
 
   writeStaged(stagingRoot, CAPABILITY_SCHEMA_PATH, capabilitySchema);
-  writeStaged(stagingRoot, ISSUE_REGISTRY_PATH, registry);
+  writeStaged(stagingRoot, RULE_REGISTRY_PATH, registry);
   writeStaged(stagingRoot, CLI_REFERENCE_PATH, cliReference);
   writeStaged(stagingRoot, OUTPUT_SCHEMA_PATH, output);
   writeStaged(stagingRoot, SIMILAR_CODE_SNAPSHOT_SCHEMA_PATH, similarCodeSnapshotSchema);

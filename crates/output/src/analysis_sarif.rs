@@ -263,7 +263,7 @@ fn append_health_sarif_results(
 }
 
 /// SARIF results for the styling-domain findings (css-token-drift, ...). Uses the
-/// finding's kebab `code` as the SARIF rule id via the shared issue_meta contract,
+/// finding's kebab `code` as the SARIF rule id via the shared finding_meta contract,
 /// so every styling family surfaces uniformly. Advisory (`warning` level).
 fn append_styling_sarif_results(
     sarif_results: &mut Vec<serde_json::Value>,

@@ -17,7 +17,7 @@ use std::collections::BTreeSet;
 use fallow_cli::report::github::{PackageManager, PathRebase, RenderOptions};
 use fallow_cli::report::github_annotations::{EnvelopeKind, render_annotations};
 use fallow_cli::report::github_summary::{LinkContext, render_summary};
-use fallow_types::issue_meta::{ISSUE_RESULT_META, IssueResultMeta};
+use fallow_types::finding_meta::{FINDING_RESULT_META, FindingResultMeta};
 use serde_json::{Value, json};
 
 fn plain_options() -> RenderOptions {
@@ -163,7 +163,7 @@ fn consumer_contract_audit_styling_details_keep_new_errors_visible() {
 
 #[test]
 fn consumer_contract_audit_legacy_attribution_is_unknown() {
-    let env = json!({ "kind": "audit", "summary": { "dead_code_issues": 1 },
+    let env = json!({ "kind": "audit", "summary": { "dead_code_findings": 1 },
         "dead_code": { "unused_exports": [{ "path": "src/old.ts", "export_name": "legacyExport" }] } });
     let summary = render_summary(EnvelopeKind::Audit, &env, &LinkContext::default());
     assert!(
@@ -322,7 +322,7 @@ fn check_envelope() -> Value {
     json!({
         "kind": "dead-code",
         "schema_version": 7,
-        "total_issues": 12,
+        "total_findings": 12,
         "elapsed_ms": 321,
         "unused_files": [
             { "path": "src/a,b.ts" },
@@ -369,8 +369,8 @@ fn check_envelope() -> Value {
         ],
         "stale_suppressions": [
             { "path": "src/kept.ts", "line": 11, "col": 0, "origin": { "type": "jsdoc_tag", "export_name": "keptExport" } },
-            { "path": "src/typo.ts", "line": 5, "col": 0, "origin": { "type": "comment", "kind_known": false, "issue_kind": "not-a-kind", "is_file_level": false } },
-            { "path": "src/old.ts", "line": 1, "col": 0, "origin": { "type": "comment", "kind_known": true, "issue_kind": "unused-export", "is_file_level": true } }
+            { "path": "src/typo.ts", "line": 5, "col": 0, "origin": { "type": "comment", "kind_known": false, "finding_kind": "not-a-kind", "is_file_level": false } },
+            { "path": "src/old.ts", "line": 1, "col": 0, "origin": { "type": "comment", "kind_known": true, "finding_kind": "unused-export", "is_file_level": true } }
         ],
         "unresolved_catalog_references": [
             { "path": "packages/web/package.json", "line": 14, "entry_name": "react", "catalog_name": "default", "available_in_catalogs": [] }
@@ -478,7 +478,7 @@ fn audit_envelope() -> Value {
         "verdict": "warn",
         "elapsed_ms": 640,
         "changed_files_count": 4,
-        "summary": { "dead_code_issues": 3, "complexity_findings": 1, "duplication_clone_groups": 1 },
+        "summary": { "dead_code_findings": 3, "complexity_findings": 1, "duplication_clone_groups": 1 },
         "attribution": {
             "gate": "new-only",
             "dead_code_introduced": 2, "dead_code_inherited": 1,
@@ -559,7 +559,7 @@ fn combined_envelope() -> Value {
         "kind": "combined",
         "elapsed_ms": 1500,
         "check": {
-            "total_issues": 3,
+            "total_findings": 3,
             "unused_files": [ { "path": "src/dead.ts" } ],
             "unused_exports": [
                 { "path": "src/api/client.ts", "line": 42, "col": 9, "export_name": "unusedFn", "is_re_export": false, "is_type_only": false }
@@ -776,7 +776,7 @@ fn annotations_end_with_budget_notice() {
 fn annotations_empty_run_renders_nothing() {
     let rendered = render_annotations(
         EnvelopeKind::DeadCode,
-        &json!({ "kind": "dead-code", "total_issues": 0 }),
+        &json!({ "kind": "dead-code", "total_findings": 0 }),
         &plain_options(),
     );
     assert_eq!(rendered, "");
@@ -833,7 +833,7 @@ fn root_dependency_declared_in_workspace_envelope() -> Value {
     json!({
         "kind": "dead-code",
         "schema_version": 7,
-        "total_issues": 1,
+        "total_findings": 1,
         "elapsed_ms": 12,
         "unused_dependencies": [
             {
@@ -900,7 +900,7 @@ fn annotations_stale_suppression_unknown_kind_branch() {
     let rendered = render_annotations(EnvelopeKind::DeadCode, &check_envelope(), &plain_options());
     assert!(
         rendered.contains(
-            "title=Unknown suppression kind::'not-a-kind' is not a recognized fallow issue kind."
+            "title=Unknown suppression kind::'not-a-kind' is not a recognized fallow rule."
         ),
         "{rendered}"
     );
@@ -964,7 +964,7 @@ fn github_summary_check_snapshot() {
 fn github_summary_check_clean_snapshot() {
     let rendered = render_summary(
         EnvelopeKind::DeadCode,
-        &json!({ "kind": "dead-code", "total_issues": 0, "elapsed_ms": 45 }),
+        &json!({ "kind": "dead-code", "total_findings": 0, "elapsed_ms": 45 }),
         &LinkContext::default(),
     );
     insta::assert_snapshot!("github_summary_check_clean", rendered);
@@ -1312,7 +1312,7 @@ fn fix_summary_does_not_report_an_export_behind_a_kept_re_export_as_removed() {
     let rendered = fallow_cli::report::github_summary::render_fix_summary(&env);
 
     assert!(
-        !rendered.contains("No fixable issues found"),
+        !rendered.contains("No fixable findings found"),
         "a withheld export is not a clean run: {rendered}"
     );
     assert!(
@@ -1349,7 +1349,7 @@ fn fix_summary_does_not_report_an_export_behind_a_shared_declaration_as_removed(
     let rendered = fallow_cli::report::github_summary::render_fix_summary(&env);
 
     assert!(
-        !rendered.contains("No fixable issues found"),
+        !rendered.contains("No fixable findings found"),
         "a withheld export is not a clean run: {rendered}"
     );
     assert!(
@@ -1388,7 +1388,7 @@ fn fix_summary_does_not_report_a_test_imported_export_as_removed() {
     let rendered = fallow_cli::report::github_summary::render_fix_summary(&env);
 
     assert!(
-        !rendered.contains("No fixable issues found"),
+        !rendered.contains("No fixable findings found"),
         "a withheld export is not a clean run: {rendered}"
     );
     assert!(
@@ -1426,7 +1426,7 @@ fn fix_summary_does_not_report_an_export_held_by_a_kept_import_as_removed() {
     let rendered = fallow_cli::report::github_summary::render_fix_summary(&env);
 
     assert!(
-        !rendered.contains("No fixable issues found"),
+        !rendered.contains("No fixable findings found"),
         "a withheld export is not a clean run: {rendered}"
     );
     assert!(
@@ -1464,7 +1464,7 @@ fn github_summary_combined_snapshot() {
 
 /// Backticks and pipes in envelope strings must not break out of their table
 /// cell: a suppression comment token is arbitrary source text, so an unknown
-/// `issue_kind` is the canonical markdown-injection vector into
+/// `finding_kind` is the canonical markdown-injection vector into
 /// `GITHUB_STEP_SUMMARY`.
 #[test]
 fn github_summary_escapes_hostile_stale_suppression_kind() {
@@ -1472,12 +1472,12 @@ fn github_summary_escapes_hostile_stale_suppression_kind() {
         EnvelopeKind::DeadCode,
         &json!({
             "kind": "dead-code",
-            "total_issues": 1,
+            "total_findings": 1,
             "elapsed_ms": 5,
             "stale_suppressions": [{
                 "path": "src/a.ts",
                 "line": 3,
-                "origin": { "type": "comment", "kind_known": false, "issue_kind": "x`|![evil](u)" }
+                "origin": { "type": "comment", "kind_known": false, "finding_kind": "x`|![evil](u)" }
             }]
         }),
         &LinkContext::default(),
@@ -1500,7 +1500,7 @@ fn github_summary_escapes_pipes_and_backticks_in_check_cells() {
         EnvelopeKind::DeadCode,
         &json!({
             "kind": "dead-code",
-            "total_issues": 2,
+            "total_findings": 2,
             "elapsed_ms": 5,
             "unused_exports": [{
                 "path": "src/we|ird.ts",
@@ -1537,7 +1537,7 @@ fn github_summary_stale_description_survives_crlf_kind() {
         EnvelopeKind::DeadCode,
         &json!({
             "kind": "dead-code",
-            "total_issues": 1,
+            "total_findings": 1,
             "elapsed_ms": 5,
             "circular_dependencies": [{
                 "files": ["src/a\r\nb.ts", "src/c.ts"],
@@ -1587,7 +1587,7 @@ fn summary_has_no_em_dashes() {
 // Rule's serialized `result_key` reaches the GitHub summary + annotation
 // surfaces. Those surfaces render natively since v3.4.2, but no Rust test held
 // the same line: a new `counts_in_total` Rule could land in
-// `ISSUE_RESULT_META` and silently miss `render_summary` / `render_annotations`.
+// `FINDING_RESULT_META` and silently miss `render_summary` / `render_annotations`.
 // These tests iterate the registry (the `counts_in_total == true` rows the shell
 // guard gates) and assert each kind renders in BOTH github-summary and
 // github-annotations.
@@ -1596,8 +1596,10 @@ fn summary_has_no_em_dashes() {
 /// The counted dead-code result rows: exactly the set the shell guard gates
 /// (`counts_in_total == true`). Prop-drilling participates when explicitly
 /// enforced, as do thin-wrapper and duplicate-prop-shape errors.
-fn counted_dead_code_metas() -> impl Iterator<Item = &'static IssueResultMeta> {
-    ISSUE_RESULT_META.iter().filter(|meta| meta.counts_in_total)
+fn counted_dead_code_metas() -> impl Iterator<Item = &'static FindingResultMeta> {
+    FINDING_RESULT_META
+        .iter()
+        .filter(|meta| meta.counts_in_total)
 }
 
 /// Number of counted dead-code rules the GitHub surfaces must carry. This
@@ -1673,7 +1675,7 @@ fn every_dead_code_kind_envelope() -> Value {
         );
         total += 1;
     }
-    env.insert("total_issues".to_owned(), json!(total));
+    env.insert("total_findings".to_owned(), json!(total));
     env.insert("elapsed_ms".to_owned(), json!(1));
     Value::Object(env)
 }
@@ -1696,7 +1698,7 @@ fn fixture_tracks_the_counted_registry_exactly() {
         .collect();
     assert_eq!(
         fixture, registry,
-        "fixture drifted from the counted ISSUE_RESULT_META set"
+        "fixture drifted from the counted FINDING_RESULT_META set"
     );
     assert_eq!(
         registry.len(),
@@ -1750,7 +1752,7 @@ fn caveated_check_envelope() -> Value {
     json!({
         "kind": "dead-code",
         "schema_version": 7,
-        "total_issues": 3,
+        "total_findings": 3,
         "elapsed_ms": 12,
         "unused_files": [
             { "path": "src/lib.ts", "reachability_caveats": ["incomplete-import-graph"] }
@@ -2018,7 +2020,7 @@ fn github_annotations_render_unrecognised_and_multiple_caveat_tokens() {
 /// Every withholding counter has to reach the fix headline. A run whose only
 /// outcome is a withheld enum member still leaves entries in `fixes`, which the
 /// action's gate counts, so a summary that skips the counter reports the run as
-/// clean under a job that reports fixable issues.
+/// clean under a job that reports fixable findings.
 #[test]
 fn fix_summary_names_the_withheld_enum_members() {
     let env = json!({
@@ -2038,7 +2040,7 @@ fn fix_summary_names_the_withheld_enum_members() {
     let rendered = fallow_cli::report::github_summary::render_fix_summary(&env);
 
     assert!(
-        !rendered.contains("No fixable issues found"),
+        !rendered.contains("No fixable findings found"),
         "a withheld member is not a clean run: {rendered}"
     );
     assert!(
@@ -2054,7 +2056,7 @@ fn fix_summary_names_the_withheld_enum_members() {
 #[test]
 fn combined_summary_counts_visible_groups_plus_what_a_cap_withheld() {
     let mut filtered = combined_envelope();
-    filtered["check"]["total_issues"] = json!(0);
+    filtered["check"]["total_findings"] = json!(0);
     filtered["check"]["unused_files"] = json!([]);
     filtered["check"]["unused_exports"] = json!([]);
     filtered["check"]["unused_dependencies"] = json!([]);
@@ -2086,7 +2088,7 @@ fn an_unknown_effective_severity_keeps_the_legacy_level() {
     let envelope = json!({
         "kind": "dead-code",
         "schema_version": 7,
-        "total_issues": 3,
+        "total_findings": 3,
         "unused_exports": [
             { "path": "src/a.ts", "line": 1, "col": 0, "export_name": "a", "is_re_export": false, "is_type_only": false, "effective_severity": "info" }
         ],
@@ -2135,7 +2137,7 @@ fn truncated_package_cycle_group_is_visible_in_github_formats() {
 
     let check = json!({
         "kind": "dead-code",
-        "total_issues": 2,
+        "total_findings": 2,
         "package_cycles": [cycle(true), cycle(false)],
     });
     let rendered = render_annotations(EnvelopeKind::DeadCode, &check, &plain_options());
@@ -2146,7 +2148,7 @@ fn truncated_package_cycle_group_is_visible_in_github_formats() {
     let audit = json!({
         "kind": "audit",
         "verdict": "warn",
-        "summary": { "dead_code_issues": 2, "complexity_findings": 0, "duplication_clone_groups": 0 },
+        "summary": { "dead_code_findings": 2, "complexity_findings": 0, "duplication_clone_groups": 0 },
         "dead_code": { "package_cycles": [cycle(true), cycle(false)] },
     });
     let summary = render_summary(EnvelopeKind::Audit, &audit, &LinkContext::default());
@@ -2160,7 +2162,7 @@ fn audit_diff_risk_envelope() -> Value {
         "verdict": "fail",
         "elapsed_ms": 12,
         "changed_files_count": 1,
-        "summary": { "dead_code_issues": 0, "complexity_findings": 0, "duplication_clone_groups": 0 },
+        "summary": { "dead_code_findings": 0, "complexity_findings": 0, "duplication_clone_groups": 0 },
         "attribution": { "gate": "new-only", "diff_risk_introduced": 2 },
         "diff_risk": {
             "findings": [

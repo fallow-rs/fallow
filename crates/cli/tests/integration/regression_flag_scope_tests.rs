@@ -509,7 +509,7 @@ fn recovery_explains_syntactic_fallback_and_saves_with_the_sidecar() {
 }
 
 #[test]
-fn recovery_keeps_the_selected_issue_types_and_entry_exports() {
+fn recovery_keeps_the_selected_rules_and_entry_exports() {
     let project = crate::common::copy_fixture("production-mode");
     let root = project.path();
     let output = run_fallow_raw_in_dir(

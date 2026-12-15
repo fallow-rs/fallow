@@ -2138,13 +2138,13 @@ fn an_error_line_names_its_mutant() {
         Vec::new(),
     );
     errored.errors = vec![
-        fallow_output::MutationRunIssue {
+        fallow_output::MutationRunFinding {
             code: "runtime-error".to_owned(),
             message: "the companion exited".to_owned(),
             mutant_id: Some("m1".to_owned()),
             stderr_tail: None,
         },
-        fallow_output::MutationRunIssue {
+        fallow_output::MutationRunFinding {
             code: "test-files-not-discovered".to_owned(),
             message: "the runner does not list 1 static test file".to_owned(),
             mutant_id: None,
@@ -2163,16 +2163,16 @@ fn an_error_line_names_its_mutant() {
 }
 
 #[test]
-fn duplicate_test_ids_show_as_a_warning_and_other_issues_as_errors() {
+fn duplicate_test_ids_show_as_a_warning_and_other_findings_as_errors() {
     let mut warned = report(Vec::new(), Vec::new());
     warned.errors = vec![
-        fallow_output::MutationRunIssue {
+        fallow_output::MutationRunFinding {
             code: fallow_output::DUPLICATE_TEST_IDS_CODE.to_owned(),
             message: "2 dry-run test ids belong to tests with the same title".to_owned(),
             mutant_id: None,
             stderr_tail: None,
         },
-        fallow_output::MutationRunIssue {
+        fallow_output::MutationRunFinding {
             code: "runtime-error".to_owned(),
             message: "the companion exited".to_owned(),
             mutant_id: None,

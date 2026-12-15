@@ -270,7 +270,8 @@ pub(super) fn error_rules_with_warn_default(config: &Value) -> Vec<&'static str>
             rules
                 .and_then(|rules| {
                     rules.get(*name).or_else(|| {
-                        let meta = fallow_types::issue_meta::issue_meta_for_contract_token(name)?;
+                        let meta =
+                            fallow_types::finding_meta::finding_meta_for_contract_token(name)?;
                         rules.get(meta.code)
                     })
                 })
@@ -869,20 +870,20 @@ mod tests {
     }
 
     #[test]
-    fn suppression_suggestions_use_recognized_issue_kinds() {
+    fn suppression_suggestions_use_recognized_finding_kinds() {
         use fallow_types::suppress::{Rule, parse_suppression_target};
 
         for (_, _, suggestion) in KNIP_UNMAPPABLE_FIELDS {
             let Some(suggestion) = suggestion else {
                 continue;
             };
-            let Some(issue_kind) = concrete_suppression_kind(suggestion) else {
+            let Some(finding_kind) = concrete_suppression_kind(suggestion) else {
                 continue;
             };
 
             assert!(
-                parse_suppression_target(issue_kind).is_some(),
-                "suppression suggestion uses unrecognized issue kind {issue_kind:?}: {suggestion}"
+                parse_suppression_target(finding_kind).is_some(),
+                "suppression suggestion uses unrecognized issue kind {finding_kind:?}: {suggestion}"
             );
         }
 
@@ -895,7 +896,7 @@ mod tests {
             .split_whitespace()
             .next_back()
             .and_then(parse_suppression_target)
-            .and_then(|target| target.issue_kind());
+            .and_then(|target| target.finding_kind());
 
         assert_eq!(unresolved_kind, Some(Rule::UnresolvedImport));
     }

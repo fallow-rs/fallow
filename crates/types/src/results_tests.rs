@@ -6,10 +6,10 @@ use crate::output_dead_code::{
 };
 
 #[test]
-fn empty_results_no_issues() {
+fn empty_results_no_findings() {
     let results = AnalysisResults::default();
-    assert_eq!(results.total_issues(), 0);
-    assert!(!results.has_issues());
+    assert_eq!(results.total_findings(), 0);
+    assert!(!results.has_findings());
 }
 
 #[test]
@@ -217,28 +217,28 @@ fn results_total_counts_all_types() {
     };
 
     // 15 categories, one of each
-    assert_eq!(results.total_issues(), 15);
-    assert!(results.has_issues());
+    assert_eq!(results.total_findings(), 15);
+    assert!(results.has_findings());
 }
 
-// ── total_issues counts each category independently ─────────
+// ── total_findings counts each category independently ─────────
 
 #[test]
-fn total_issues_sums_all_categories_independently() {
+fn total_findings_sums_all_categories_independently() {
     let mut results = AnalysisResults::default();
     results
         .unused_files
         .push(UnusedFileFinding::with_actions(UnusedFile {
             path: PathBuf::from("a.ts"),
         }));
-    assert_eq!(results.total_issues(), 1);
+    assert_eq!(results.total_findings(), 1);
 
     results
         .unused_files
         .push(UnusedFileFinding::with_actions(UnusedFile {
             path: PathBuf::from("b.ts"),
         }));
-    assert_eq!(results.total_issues(), 2);
+    assert_eq!(results.total_findings(), 2);
 
     results
         .unresolved_imports
@@ -249,7 +249,7 @@ fn total_issues_sums_all_categories_independently() {
             col: 0,
             specifier_col: 0,
         }));
-    assert_eq!(results.total_issues(), 3);
+    assert_eq!(results.total_findings(), 3);
 }
 
 // ── sort: unused_files by path ──────────────────────────────
@@ -919,7 +919,7 @@ fn protected_architecture_findings(path: &Path) -> AnalysisResults {
             line: 1,
             col: 0,
             origin: SuppressionOrigin::Comment {
-                issue_kind: Some("unused-file".to_string()),
+                finding_kind: Some("unused-file".to_string()),
                 reason: None,
                 is_file_level: false,
                 is_range: false,
@@ -1048,7 +1048,7 @@ fn finding_ignore_requires_every_source_owner_to_match() {
 }
 
 #[test]
-fn finding_ignore_retains_unowned_package_issues() {
+fn finding_ignore_retains_unowned_package_findings() {
     let mut results = AnalysisResults {
         unused_dependencies: vec![UnusedDependencyFinding::with_actions(UnusedDependency {
             package_name: "unused-package".to_string(),
@@ -1215,10 +1215,10 @@ fn finding_ignore_retains_security_findings_and_blind_spot_diagnostics() {
     assert_eq!(results.security_unresolved_callee_diagnostics.len(), 1);
 }
 
-// ── export_usages not counted in total_issues ───────────────
+// ── export_usages not counted in total_findings ───────────────
 
 #[test]
-fn export_usages_not_counted_in_total_issues() {
+fn export_usages_not_counted_in_total_findings() {
     let mut r = AnalysisResults::default();
     r.export_usages.push(ExportUsage {
         path: PathBuf::from("mod.ts"),
@@ -1228,15 +1228,15 @@ fn export_usages_not_counted_in_total_issues() {
         reference_count: 3,
         reference_locations: vec![],
     });
-    // export_usages is metadata, not an issue type
-    assert_eq!(r.total_issues(), 0);
-    assert!(!r.has_issues());
+    // export_usages is metadata, not a rule
+    assert_eq!(r.total_findings(), 0);
+    assert!(!r.has_findings());
 }
 
-// ── entry_point_summary not counted in total_issues ─────────
+// ── entry_point_summary not counted in total_findings ─────────
 
 #[test]
-fn entry_point_summary_not_counted_in_total_issues() {
+fn entry_point_summary_not_counted_in_total_findings() {
     let r = AnalysisResults {
         entry_point_summary: Some(EntryPointSummary {
             total: 10,
@@ -1244,8 +1244,8 @@ fn entry_point_summary_not_counted_in_total_issues() {
         }),
         ..AnalysisResults::default()
     };
-    assert_eq!(r.total_issues(), 0);
-    assert!(!r.has_issues());
+    assert_eq!(r.total_findings(), 0);
+    assert!(!r.has_findings());
 }
 
 fn stale_next_line(kinds: &[&str], blank: bool) -> StaleSuppression {
@@ -1254,7 +1254,7 @@ fn stale_next_line(kinds: &[&str], blank: bool) -> StaleSuppression {
         line: 1,
         col: 0,
         origin: SuppressionOrigin::Comment {
-            issue_kind: Some("unused-export".to_string()),
+            finding_kind: Some("unused-export".to_string()),
             reason: None,
             is_file_level: false,
             is_range: false,
@@ -1273,7 +1273,7 @@ fn stale_next_line(kinds: &[&str], blank: bool) -> StaleSuppression {
 #[test]
 fn stale_next_line_message_names_the_kind_on_the_line() {
     let stale = stale_next_line(&["unused-type"], false);
-    let expected = "no unused-export issue found on the next line; the next line has an unused-type issue, use `fallow-ignore-next-line unused-type`";
+    let expected = "no unused-export finding found on the next line; the next line has an unused-type finding, use `fallow-ignore-next-line unused-type`";
     assert_eq!(stale.explanation(), expected);
     assert_eq!(
         stale.display_message(),
@@ -1286,7 +1286,7 @@ fn stale_next_line_message_names_each_kind_on_the_line() {
     let stale = stale_next_line(&["circular-dependency", "unused-type"], false);
     assert_eq!(
         stale.explanation(),
-        "no unused-export issue found on the next line; the next line has circular-dependency and unused-type issues, use `fallow-ignore-next-line circular-dependency, unused-type`"
+        "no unused-export finding found on the next line; the next line has circular-dependency and unused-type findings, use `fallow-ignore-next-line circular-dependency, unused-type`"
     );
 }
 
@@ -1295,7 +1295,7 @@ fn stale_next_line_message_says_the_line_is_blank() {
     let stale = stale_next_line(&[], true);
     assert_eq!(
         stale.explanation(),
-        "no unused-export issue found on the next line; the next line is blank, and a next-line marker applies only to the line directly after it"
+        "no unused-export finding found on the next line; the next line is blank, and a next-line marker applies only to the line directly after it"
     );
 }
 
@@ -1304,7 +1304,7 @@ fn stale_next_line_message_without_a_cause_keeps_the_wire_bytes() {
     let stale = stale_next_line(&[], false);
     assert_eq!(
         stale.explanation(),
-        "no unused-export issue found on the next line"
+        "no unused-export finding found on the next line"
     );
     assert_eq!(
         stale.display_message(),

@@ -752,17 +752,17 @@ case "$*" in
     ;;
   *"--type-aware"*)
     if [ "${MOCK_TYPE_AWARE_INCOMPLETE:-false}" = "true" ]; then
-      printf '%s\n' '{"total_issues":0,"_meta":{"type_aware":{"identity":{"completeness":"partial"},"queries":[]}}}'
+      printf '%s\n' '{"total_findings":0,"_meta":{"type_aware":{"identity":{"completeness":"partial"},"queries":[]}}}'
       exit 1
     fi
     if [ "${MOCK_TYPE_AWARE_HEALTH_ONLY:-false}" = "true" ]; then
-      printf '%s\n' '{"total_issues":0,"_meta":{"health":{"type_aware":{"required_completeness":"complete","identity":{"completeness":"complete"},"queries":[]}}}}'
+      printf '%s\n' '{"total_findings":0,"_meta":{"health":{"type_aware":{"required_completeness":"complete","identity":{"completeness":"complete"},"queries":[]}}}}'
       exit 0
     fi
-    printf '%s\n' '{"total_issues":0,"_meta":{"type_aware":{"identity":{"completeness":"complete"},"queries":[]}}}'
+    printf '%s\n' '{"total_findings":0,"_meta":{"type_aware":{"identity":{"completeness":"complete"},"queries":[]}}}'
     ;;
   *)
-    printf '%s\n' '{"total_issues":0}'
+    printf '%s\n' '{"total_findings":0}'
     ;;
 esac
 SH
@@ -1001,9 +1001,9 @@ cat > "$ANALYZE_TMP/bin/fallow" <<'SH'
 # `unused-exports: warn` has a PR introducing a new unused export.
 case "$*" in
   *audit*)
-    printf '%s\n' '{"command":"audit","verdict":"warn","attribution":{"gate":"new-only","dead_code_introduced":1,"dead_code_inherited":0,"complexity_introduced":0,"complexity_inherited":0,"duplication_introduced":0,"duplication_inherited":0},"summary":{"dead_code_issues":1,"dead_code_has_errors":false,"complexity_findings":0,"max_cyclomatic":null,"duplication_clone_groups":0}}'
+    printf '%s\n' '{"command":"audit","verdict":"warn","attribution":{"gate":"new-only","dead_code_introduced":1,"dead_code_inherited":0,"complexity_introduced":0,"complexity_inherited":0,"duplication_introduced":0,"duplication_inherited":0},"summary":{"dead_code_findings":1,"dead_code_has_errors":false,"complexity_findings":0,"max_cyclomatic":null,"duplication_clone_groups":0}}'
     ;;
-  *) printf '{"total_issues":0}\n' ;;
+  *) printf '{"total_findings":0}\n' ;;
 esac
 SH
 chmod +x "$ANALYZE_TMP/bin/fallow"
@@ -1015,14 +1015,14 @@ OUT=$(PATH="$ANALYZE_TMP/bin:$PATH" GITHUB_OUTPUT="$ANALYZE_TMP/output" \
 cd "$DIR"
 VERDICT=$(grep '^verdict=' "$ANALYZE_TMP/output" | cut -d= -f2)
 GATE=$(grep '^gate=' "$ANALYZE_TMP/output" | cut -d= -f2)
-ISSUES=$(grep '^issues=' "$ANALYZE_TMP/output" | cut -d= -f2)
+FINDINGS=$(grep '^findings=' "$ANALYZE_TMP/output" | cut -d= -f2)
 [ "$VERDICT" = "warn" ] && pass "analyze: emits verdict to GITHUB_OUTPUT for audit" || fail "analyze: verdict output" "expected warn, got '$VERDICT'"
 [ "$GATE" = "new-only" ] && pass "analyze: emits gate to GITHUB_OUTPUT for audit" || fail "analyze: gate output" "expected new-only, got '$GATE'"
-[ "$ISSUES" = "1" ] && pass "analyze: still emits issues count for audit" || fail "analyze: issues output" "expected 1, got '$ISSUES'"
+[ "$FINDINGS" = "1" ] && pass "analyze: still emits findings count for audit" || fail "analyze: findings output" "expected 1, got '$FINDINGS'"
 
 cat > "$ANALYZE_TMP/bin/fallow" <<'SH'
 #!/usr/bin/env bash
-printf '%s\n' '{"command":"audit","verdict":"fail","attribution":{"gate":"new-only","dead_code_introduced":0,"complexity_introduced":0,"duplication_introduced":0,"styling_introduced":1},"summary":{"dead_code_issues":0,"complexity_findings":0,"duplication_clone_groups":0},"complexity":{"styling_findings":[{"effective_severity":"error","introduced":true}]}}'
+printf '%s\n' '{"command":"audit","verdict":"fail","attribution":{"gate":"new-only","dead_code_introduced":0,"complexity_introduced":0,"duplication_introduced":0,"styling_introduced":1},"summary":{"dead_code_findings":0,"complexity_findings":0,"duplication_clone_groups":0},"complexity":{"styling_findings":[{"effective_severity":"error","introduced":true}]}}'
 SH
 chmod +x "$ANALYZE_TMP/bin/fallow"
 cd "$ANALYZE_TMP/work" && rm -f "$ANALYZE_TMP/output"
@@ -1030,12 +1030,12 @@ OUT=$(PATH="$ANALYZE_TMP/bin:$PATH" GITHUB_OUTPUT="$ANALYZE_TMP/output" \
   INPUT_ROOT="." INPUT_COMMAND="audit" INPUT_FORMAT="json" \
   bash "$DIR/../scripts/analyze.sh" 2>&1) || true
 cd "$DIR"
-ISSUES=$(grep '^issues=' "$ANALYZE_TMP/output" | cut -d= -f2)
-[ "$ISSUES" = "1" ] && pass "analyze: new-only audit counts introduced styling findings" || fail "analyze: new-only styling issues" "expected 1, got '$ISSUES'"
+FINDINGS=$(grep '^findings=' "$ANALYZE_TMP/output" | cut -d= -f2)
+[ "$FINDINGS" = "1" ] && pass "analyze: new-only audit counts introduced styling findings" || fail "analyze: new-only styling findings" "expected 1, got '$FINDINGS'"
 
 cat > "$ANALYZE_TMP/bin/fallow" <<'SH'
 #!/usr/bin/env bash
-printf '%s\n' '{"command":"audit","verdict":"fail","attribution":{"gate":"all"},"summary":{"dead_code_issues":0,"complexity_findings":0,"duplication_clone_groups":0},"complexity":{"styling_findings":[{"effective_severity":"error"},{"effective_severity":"warn"}]}}'
+printf '%s\n' '{"command":"audit","verdict":"fail","attribution":{"gate":"all"},"summary":{"dead_code_findings":0,"complexity_findings":0,"duplication_clone_groups":0},"complexity":{"styling_findings":[{"effective_severity":"error"},{"effective_severity":"warn"}]}}'
 SH
 chmod +x "$ANALYZE_TMP/bin/fallow"
 cd "$ANALYZE_TMP/work" && rm -f "$ANALYZE_TMP/output"
@@ -1043,14 +1043,14 @@ OUT=$(PATH="$ANALYZE_TMP/bin:$PATH" GITHUB_OUTPUT="$ANALYZE_TMP/output" \
   INPUT_ROOT="." INPUT_COMMAND="audit" INPUT_FORMAT="json" \
   bash "$DIR/../scripts/analyze.sh" 2>&1) || true
 cd "$DIR"
-ISSUES=$(grep '^issues=' "$ANALYZE_TMP/output" | cut -d= -f2)
-[ "$ISSUES" = "2" ] && pass "analyze: all-gate audit counts every styling finding" || fail "analyze: all-gate styling issues" "expected 2, got '$ISSUES'"
+FINDINGS=$(grep '^findings=' "$ANALYZE_TMP/output" | cut -d= -f2)
+[ "$FINDINGS" = "2" ] && pass "analyze: all-gate audit counts every styling finding" || fail "analyze: all-gate styling findings" "expected 2, got '$FINDINGS'"
 
 # Diff-risk findings are introduced by the change, so both gates count them.
 for diff_risk_gate in new-only all; do
   cat > "$ANALYZE_TMP/bin/fallow" <<SH
 #!/usr/bin/env bash
-printf '%s\n' '{"command":"audit","verdict":"warn","attribution":{"gate":"$diff_risk_gate","dead_code_introduced":0,"complexity_introduced":0,"duplication_introduced":0,"styling_introduced":0,"diff_risk_introduced":2},"summary":{"dead_code_issues":0,"complexity_findings":0,"duplication_clone_groups":0}}'
+printf '%s\n' '{"command":"audit","verdict":"warn","attribution":{"gate":"$diff_risk_gate","dead_code_introduced":0,"complexity_introduced":0,"duplication_introduced":0,"styling_introduced":0,"diff_risk_introduced":2},"summary":{"dead_code_findings":0,"complexity_findings":0,"duplication_clone_groups":0}}'
 SH
   chmod +x "$ANALYZE_TMP/bin/fallow"
   cd "$ANALYZE_TMP/work" && rm -f "$ANALYZE_TMP/output"
@@ -1058,8 +1058,8 @@ SH
     INPUT_ROOT="." INPUT_COMMAND="audit" INPUT_FORMAT="json" \
     bash "$DIR/../scripts/analyze.sh" 2>&1) || true
   cd "$DIR"
-  ISSUES=$(grep '^issues=' "$ANALYZE_TMP/output" | cut -d= -f2)
-  [ "$ISSUES" = "2" ] && pass "analyze: $diff_risk_gate audit counts diff-risk findings" || fail "analyze: $diff_risk_gate diff-risk issues" "expected 2, got '$ISSUES'"
+  FINDINGS=$(grep '^findings=' "$ANALYZE_TMP/output" | cut -d= -f2)
+  [ "$FINDINGS" = "2" ] && pass "analyze: $diff_risk_gate audit counts diff-risk findings" || fail "analyze: $diff_risk_gate diff-risk findings" "expected 2, got '$FINDINGS'"
 done
 
 cat > "$ANALYZE_TMP/bin/fallow" <<'SH'
@@ -1071,7 +1071,7 @@ case "$*" in
   *"security"*)
     printf '%s\n' '{"kind":"security","summary":{"security_findings":3},"security_findings":[]}'
     ;;
-  *) printf '{"total_issues":0}\n' ;;
+  *) printf '{"total_findings":0}\n' ;;
 esac
 SH
 chmod +x "$ANALYZE_TMP/bin/fallow"
@@ -1082,10 +1082,10 @@ OUT=$(PATH="$ANALYZE_TMP/bin:$PATH" GITHUB_OUTPUT="$ANALYZE_TMP/output" \
   bash "$DIR/../scripts/analyze.sh" 2>&1) || true
 cd "$DIR"
 GATE=$(grep '^gate=' "$ANALYZE_TMP/output" | cut -d= -f2)
-ISSUES=$(grep '^issues=' "$ANALYZE_TMP/output" | cut -d= -f2)
+FINDINGS=$(grep '^findings=' "$ANALYZE_TMP/output" | cut -d= -f2)
 ARGS=$(cat "$ANALYZE_TMP/work/fallow-analysis-args.sh")
 [ "$GATE" = "newly-reachable" ] && pass "analyze: emits gate to GITHUB_OUTPUT for security" || fail "analyze: security gate output" "expected newly-reachable, got '$GATE'"
-[ "$ISSUES" = "2" ] && pass "analyze: security gate uses new_count for issues" || fail "analyze: security gate issues" "expected 2, got '$ISSUES'"
+[ "$FINDINGS" = "2" ] && pass "analyze: security gate uses new_count for findings" || fail "analyze: security gate findings" "expected 2, got '$FINDINGS'"
 assert_contains "$ARGS" "--gate newly-reachable" "analyze: forwards security-gate to fallow"
 
 cd "$ANALYZE_TMP/work" && rm -f "$ANALYZE_TMP/output"
@@ -1105,8 +1105,8 @@ assert_contains "$OUT" "security-gate must be 'new' or 'newly-reachable'" "analy
 cat > "$ANALYZE_TMP/bin/fallow" <<'SH'
 #!/usr/bin/env bash
 case "$*" in
-  *dead-code*) printf '{"total_issues":3}\n' ;;
-  *) printf '{"check":{"total_issues":3}}\n' ;;
+  *dead-code*) printf '{"total_findings":3}\n' ;;
+  *) printf '{"check":{"total_findings":3}}\n' ;;
 esac
 SH
 chmod +x "$ANALYZE_TMP/bin/fallow"
@@ -1174,7 +1174,7 @@ case "$*" in
     printf '%s\n' 'Usage: fallow dead-code --sarif-file <PATH>'
     ;;
   *)
-    printf '%s\n' '{"check":{"total_issues":0},"duplication":{"clone_groups":[],"clone_families":[],"stats":{"clone_groups":2,"clone_instances":5,"files_with_clones":4,"duplicated_lines":59,"duplication_percentage":0.16}},"health":{"summary":{"functions_above_threshold":0},"runtime_coverage":{"findings":[]}}}'
+    printf '%s\n' '{"check":{"total_findings":0},"duplication":{"clone_groups":[],"clone_families":[],"stats":{"clone_groups":2,"clone_instances":5,"files_with_clones":4,"duplicated_lines":59,"duplication_percentage":0.16}},"health":{"summary":{"functions_above_threshold":0},"runtime_coverage":{"findings":[]}}}'
     ;;
 esac
 SH
@@ -1184,9 +1184,9 @@ OUT=$(PATH="$ANALYZE_TMP/bin:$PATH" GITHUB_OUTPUT="$ANALYZE_TMP/output" \
   INPUT_ROOT="." INPUT_COMMAND="" INPUT_FORMAT="json" \
   bash "$DIR/../scripts/analyze.sh" 2>&1) || true
 cd "$DIR"
-ISSUES=$(grep '^issues=' "$ANALYZE_TMP/output" | cut -d= -f2)
-[ "$ISSUES" = "0" ] && pass "analyze: combined empty duplication groups ignore nonzero stats" || fail "analyze: combined empty duplication groups" "expected 0, got '$ISSUES'"
-assert_not_contains "$OUT" "Fallow found 2 issues" "analyze: combined empty duplication groups do not fail"
+FINDINGS=$(grep '^findings=' "$ANALYZE_TMP/output" | cut -d= -f2)
+[ "$FINDINGS" = "0" ] && pass "analyze: combined empty duplication groups ignore nonzero stats" || fail "analyze: combined empty duplication groups" "expected 0, got '$FINDINGS'"
+assert_not_contains "$OUT" "Fallow found 2 findings" "analyze: combined empty duplication groups do not fail"
 
 # Issue #735: generated artifacts can be moved out of the workspace root.
 cat > "$ANALYZE_TMP/bin/fallow" <<'SH'
@@ -1199,7 +1199,7 @@ case "$*" in
     printf '%s\n' '{"version":"2.1.0","runs":[{"results":[{"ruleId":"fallow/test"}]}]}'
     ;;
   *)
-    printf '%s\n' '{"total_issues":0}'
+    printf '%s\n' '{"total_findings":0}'
     ;;
 esac
 SH
@@ -1267,7 +1267,7 @@ if [ "$fmt" = "sarif" ]; then
      { [ "${MOCK_SARIF_MODE:-valid}" = "report-empty-direct-valid" ] && [ "${1:-}" != "report" ]; }; then
     printf '%s\n' '{"version":"2.1.0","runs":[{"tool":{"driver":{"name":"fallow"}},"results":[{"ruleId":"fallow/test"}]}]}'
   fi
-  # exit 1 = issues found (valid mode) OR genuine failure (empty mode writes nothing)
+  # exit 1 = findings found (valid mode) OR genuine failure (empty mode writes nothing)
   exit 1
 fi
 # Primary run is always --format json.
@@ -1357,7 +1357,7 @@ cat > "$ANALYZE_TMP/bin/fallow" <<'SH'
 #!/usr/bin/env bash
 case "$*" in
   *"--help"*) printf '%s\n' 'Usage: fallow dead-code' ;;
-  *) printf '%s\n' '{"kind":"dead-code","total_issues":0,"gate_outcomes":"truncated","workspace_diagnostics":"truncated"}' ;;
+  *) printf '%s\n' '{"kind":"dead-code","total_findings":0,"gate_outcomes":"truncated","workspace_diagnostics":"truncated"}' ;;
 esac
 SH
 chmod +x "$ANALYZE_TMP/bin/fallow"
@@ -1375,7 +1375,7 @@ cat > "$ANALYZE_TMP/bin/fallow" <<'SH'
 #!/usr/bin/env bash
 case "$*" in
   *"--help"*) printf '%s\n' 'Usage: fallow dead-code' ;;
-  *) printf '%s\n' '{"kind":"dead-code","total_issues":0,"gate_outcomes":{},"workspace_diagnostics":[],"request_outcomes":{}}' ;;
+  *) printf '%s\n' '{"kind":"dead-code","total_findings":0,"gate_outcomes":{},"workspace_diagnostics":[],"request_outcomes":{}}' ;;
 esac
 SH
 chmod +x "$ANALYZE_TMP/bin/fallow"
@@ -1399,7 +1399,7 @@ case "$*" in
     printf '%s\n' 'probe wrote line one' '::error::probe wrote line two' >&2
     printf '%s\n' 'Usage: fallow dead-code'
     ;;
-  *) printf '%s\n' '{"kind":"dead-code","total_issues":0,"gate_outcomes":"::error::x"}' ;;
+  *) printf '%s\n' '{"kind":"dead-code","total_findings":0,"gate_outcomes":"::error::x"}' ;;
 esac
 SH
 chmod +x "$ANALYZE_TMP/bin/fallow"
@@ -1442,14 +1442,14 @@ echo "  summary-check.jq:"
 OUT=$(jq -r -f "$JQ_DIR/summary-check.jq" "$FIXTURES/check.json" 2>&1)
 assert_valid_markdown "$OUT" "produces output"
 assert_contains "$OUT" "Fallow Analysis" "has title"
-assert_contains "$OUT" "issues" "mentions issues"
+assert_contains "$OUT" "findings" "mentions findings"
 assert_contains "$OUT" "Unused" "lists unused categories"
 assert_contains "$OUT" "Imported elsewhere" "shows dependency workspace context column"
 assert_contains "$OUT" 'packages/client' "shows dependency workspace context value"
 assert_contains "$OUT" "Empty catalog groups" "shows empty catalog group row"
 assert_contains "$OUT" 'legacy' "shows empty catalog group name"
 
-OUT_POLICY=$(jq '.policy_violations = [{"path": "src/app.ts", "line": 7, "col": 2, "pack": "team-policy", "rule_id": "no-moment", "kind": "banned-import", "matched": "moment", "severity": "error", "actions": []}] | .total_issues = (.total_issues + 1)' "$FIXTURES/check.json" | jq -r -f "$JQ_DIR/summary-check.jq" 2>&1)
+OUT_POLICY=$(jq '.policy_violations = [{"path": "src/app.ts", "line": 7, "col": 2, "pack": "team-policy", "rule_id": "no-moment", "kind": "banned-import", "matched": "moment", "severity": "error", "actions": []}] | .total_findings = (.total_findings + 1)' "$FIXTURES/check.json" | jq -r -f "$JQ_DIR/summary-check.jq" 2>&1)
 assert_contains "$OUT_POLICY" "Policy violations" "policy: shows summary row and section"
 assert_contains "$OUT_POLICY" "team-policy/no-moment" "policy: shows pack/rule identity"
 
@@ -1486,7 +1486,7 @@ assert_contains "$OUT_GATE_UNKNOWN" "::warning file=src/unknown.ts,line=2,col=14
 OUT_POLICY_FILTERED=$(jq '.policy_violations = [{"path": "src/app.ts", "line": 7, "col": 2, "pack": "team-policy", "rule_id": "no-moment", "kind": "banned-import", "matched": "moment", "severity": "warn", "actions": []}, {"path": "src/other.ts", "line": 1, "col": 0, "pack": "team-policy", "rule_id": "no-moment", "kind": "banned-import", "matched": "moment", "severity": "warn", "actions": []}]' "$FIXTURES/check.json" | jq --argjson changed '["src/app.ts"]' -f "$JQ_DIR/filter-changed.jq" 2>&1)
 assert_json_value "$OUT_POLICY_FILTERED" '.policy_violations | length' "1" "policy: filter-changed keeps only changed-file findings"
 
-OUT_ICE=$(jq '.invalid_client_exports = [{"path": "src/app.ts", "line": 5, "col": 0, "export_name": "metadata", "directive": "use client", "actions": []}] | .total_issues = (.total_issues + 1)' "$FIXTURES/check.json" | jq -r -f "$JQ_DIR/summary-check.jq" 2>&1)
+OUT_ICE=$(jq '.invalid_client_exports = [{"path": "src/app.ts", "line": 5, "col": 0, "export_name": "metadata", "directive": "use client", "actions": []}] | .total_findings = (.total_findings + 1)' "$FIXTURES/check.json" | jq -r -f "$JQ_DIR/summary-check.jq" 2>&1)
 assert_contains "$OUT_ICE" "Invalid client exports" "ice: shows summary row and section"
 assert_contains "$OUT_ICE" "metadata" "ice: shows export name in section"
 
@@ -1510,7 +1510,7 @@ assert_contains "$OUT_LST" "::warning file=src/price.test.ts,line=12,col=3,title
 OUT_ICE_FILTERED=$(jq '.invalid_client_exports = [{"path": "src/app.ts", "line": 5, "col": 0, "export_name": "metadata", "directive": "use client", "actions": []}, {"path": "src/other.ts", "line": 3, "col": 0, "export_name": "generateMetadata", "directive": "use client", "actions": []}]' "$FIXTURES/check.json" | jq --argjson changed '["src/app.ts"]' -f "$JQ_DIR/filter-changed.jq" 2>&1)
 assert_json_value "$OUT_ICE_FILTERED" '.invalid_client_exports | length' "1" "ice: filter-changed keeps only changed-file findings"
 
-OUT_MCSB=$(jq '.mixed_client_server_barrels = [{"path": "src/index.ts", "line": 2, "col": 0, "client_origin": "./Button", "server_origin": "./fetchUser", "actions": []}] | .total_issues = (.total_issues + 1)' "$FIXTURES/check.json" | jq -r -f "$JQ_DIR/summary-check.jq" 2>&1)
+OUT_MCSB=$(jq '.mixed_client_server_barrels = [{"path": "src/index.ts", "line": 2, "col": 0, "client_origin": "./Button", "server_origin": "./fetchUser", "actions": []}] | .total_findings = (.total_findings + 1)' "$FIXTURES/check.json" | jq -r -f "$JQ_DIR/summary-check.jq" 2>&1)
 assert_contains "$OUT_MCSB" "Mixed client/server barrels" "mcsb: shows summary row and section"
 assert_contains "$OUT_MCSB" "./fetchUser" "mcsb: shows server origin in section"
 
@@ -1520,7 +1520,7 @@ assert_contains "$OUT_MCSB_ANN" "::warning file=src/index.ts,line=2,col=3,title=
 OUT_MCSB_FILTERED=$(jq '.mixed_client_server_barrels = [{"path": "src/index.ts", "line": 2, "col": 0, "client_origin": "./Button", "server_origin": "./fetchUser", "actions": []}, {"path": "src/other/index.ts", "line": 1, "col": 0, "client_origin": "./Widget", "server_origin": "./loadData", "actions": []}]' "$FIXTURES/check.json" | jq --argjson changed '["src/index.ts"]' -f "$JQ_DIR/filter-changed.jq" 2>&1)
 assert_json_value "$OUT_MCSB_FILTERED" '.mixed_client_server_barrels | length' "1" "mcsb: filter-changed keeps only changed-file findings"
 
-OUT_MD=$(jq '.misplaced_directives = [{"path": "src/widget.tsx", "line": 4, "col": 0, "directive": "use client", "actions": []}] | .total_issues = (.total_issues + 1)' "$FIXTURES/check.json" | jq -r -f "$JQ_DIR/summary-check.jq" 2>&1)
+OUT_MD=$(jq '.misplaced_directives = [{"path": "src/widget.tsx", "line": 4, "col": 0, "directive": "use client", "actions": []}] | .total_findings = (.total_findings + 1)' "$FIXTURES/check.json" | jq -r -f "$JQ_DIR/summary-check.jq" 2>&1)
 assert_contains "$OUT_MD" "Misplaced directives" "md: shows summary row and section"
 assert_contains "$OUT_MD" "use client" "md: shows directive in section"
 
@@ -1536,11 +1536,11 @@ assert_json_value "$OUT_MD_FILTERED" '.misplaced_directives | length' "1" "md: f
 assert_contains "$OUT_ICE" '`metadata` | `"use client"` |' "ice: directive column renders with surrounding quotes"
 # `"use server"` directive path (the section description mentions both, so a use-server-only
 # fixture proves the row template, not just the header text).
-OUT_MD_SERVER=$(jq '.misplaced_directives = [{"path": "src/action.ts", "line": 3, "col": 0, "directive": "use server", "actions": []}] | .total_issues = (.total_issues + 1)' "$FIXTURES/check.json" | jq -r -f "$JQ_DIR/summary-check.jq" 2>&1)
+OUT_MD_SERVER=$(jq '.misplaced_directives = [{"path": "src/action.ts", "line": 3, "col": 0, "directive": "use server", "actions": []}] | .total_findings = (.total_findings + 1)' "$FIXTURES/check.json" | jq -r -f "$JQ_DIR/summary-check.jq" 2>&1)
 assert_contains "$OUT_MD_SERVER" '`"use server"` |' "md: use-server directive renders in section row"
 
 # Vue/Next framework rules: summary row + section + annotation + filter parity.
-OUT_USA=$(jq '.unused_server_actions = [{"path": "src/actions.ts", "line": 9, "col": 0, "action_name": "submitForm", "actions": []}] | .total_issues = (.total_issues + 1)' "$FIXTURES/check.json" | jq -r -f "$JQ_DIR/summary-check.jq" 2>&1)
+OUT_USA=$(jq '.unused_server_actions = [{"path": "src/actions.ts", "line": 9, "col": 0, "action_name": "submitForm", "actions": []}] | .total_findings = (.total_findings + 1)' "$FIXTURES/check.json" | jq -r -f "$JQ_DIR/summary-check.jq" 2>&1)
 assert_contains "$OUT_USA" "Unused server actions" "usa: shows summary row and section"
 assert_contains "$OUT_USA" "submitForm" "usa: shows action name in section"
 OUT_USA_ANN=$(jq '.unused_server_actions = [{"path": "src/actions.ts", "line": 9, "col": 2, "action_name": "submitForm", "actions": []}]' "$FIXTURES/check.json" | jq -r -f "$JQ_DIR/annotations-check.jq" 2>&1)
@@ -1548,7 +1548,7 @@ assert_contains "$OUT_USA_ANN" "::warning file=src/actions.ts,line=9,col=3,title
 OUT_USA_FILTERED=$(jq '.unused_server_actions = [{"path": "src/actions.ts", "line": 9, "col": 0, "action_name": "submitForm", "actions": []}, {"path": "src/other.ts", "line": 1, "col": 0, "action_name": "delUser", "actions": []}]' "$FIXTURES/check.json" | jq --argjson changed '["src/actions.ts"]' -f "$JQ_DIR/filter-changed.jq" 2>&1)
 assert_json_value "$OUT_USA_FILTERED" '.unused_server_actions | length' "1" "usa: filter-changed keeps only changed-file findings"
 
-OUT_URC=$(jq '.unrendered_components = [{"path": "src/Foo.vue", "line": 1, "col": 0, "component_name": "Foo", "framework": "vue", "actions": []}] | .total_issues = (.total_issues + 1)' "$FIXTURES/check.json" | jq -r -f "$JQ_DIR/summary-check.jq" 2>&1)
+OUT_URC=$(jq '.unrendered_components = [{"path": "src/Foo.vue", "line": 1, "col": 0, "component_name": "Foo", "framework": "vue", "actions": []}] | .total_findings = (.total_findings + 1)' "$FIXTURES/check.json" | jq -r -f "$JQ_DIR/summary-check.jq" 2>&1)
 assert_contains "$OUT_URC" "Unrendered components" "urc: shows summary row and section"
 assert_contains "$OUT_URC" "Foo" "urc: shows component name in section"
 OUT_URC_ANN=$(jq '.unrendered_components = [{"path": "src/Foo.vue", "line": 1, "col": 0, "component_name": "Foo", "framework": "vue", "actions": []}]' "$FIXTURES/check.json" | jq -r -f "$JQ_DIR/annotations-check.jq" 2>&1)
@@ -1556,7 +1556,7 @@ assert_contains "$OUT_URC_ANN" "::warning file=src/Foo.vue,line=1,col=1,title=Un
 OUT_URC_FILTERED=$(jq '.unrendered_components = [{"path": "src/Foo.vue", "line": 1, "col": 0, "component_name": "Foo", "framework": "vue", "actions": []}, {"path": "src/Bar.vue", "line": 1, "col": 0, "component_name": "Bar", "framework": "vue", "actions": []}]' "$FIXTURES/check.json" | jq --argjson changed '["src/Foo.vue"]' -f "$JQ_DIR/filter-changed.jq" 2>&1)
 assert_json_value "$OUT_URC_FILTERED" '.unrendered_components | length' "1" "urc: filter-changed keeps only changed-file findings"
 
-OUT_UCP=$(jq '.unused_component_props = [{"path": "src/Widget.vue", "line": 12, "col": 0, "component_name": "Widget", "prop_name": "variant", "actions": []}] | .total_issues = (.total_issues + 1)' "$FIXTURES/check.json" | jq -r -f "$JQ_DIR/summary-check.jq" 2>&1)
+OUT_UCP=$(jq '.unused_component_props = [{"path": "src/Widget.vue", "line": 12, "col": 0, "component_name": "Widget", "prop_name": "variant", "actions": []}] | .total_findings = (.total_findings + 1)' "$FIXTURES/check.json" | jq -r -f "$JQ_DIR/summary-check.jq" 2>&1)
 assert_contains "$OUT_UCP" "Unused component props" "ucp: shows summary row and section"
 assert_contains "$OUT_UCP" "variant" "ucp: shows prop name in section"
 OUT_UCP_ANN=$(jq '.unused_component_props = [{"path": "src/Widget.vue", "line": 12, "col": 4, "component_name": "Widget", "prop_name": "variant", "actions": []}]' "$FIXTURES/check.json" | jq -r -f "$JQ_DIR/annotations-check.jq" 2>&1)
@@ -1564,13 +1564,13 @@ assert_contains "$OUT_UCP_ANN" "::warning file=src/Widget.vue,line=12,col=5,titl
 OUT_UCP_FILTERED=$(jq '.unused_component_props = [{"path": "src/Widget.vue", "line": 12, "col": 0, "component_name": "Widget", "prop_name": "variant", "actions": []}, {"path": "src/Other.vue", "line": 3, "col": 0, "component_name": "Other", "prop_name": "size", "actions": []}]' "$FIXTURES/check.json" | jq --argjson changed '["src/Widget.vue"]' -f "$JQ_DIR/filter-changed.jq" 2>&1)
 assert_json_value "$OUT_UCP_FILTERED" '.unused_component_props | length' "1" "ucp: filter-changed keeps only changed-file findings"
 
-OUT_ABSENT_FILTERED=$(jq -n '{"total_issues":2,"absent_component_props":[{"path":"src/Widget.vue","component_name":"Widget","prop_name":"flag","inspected_call_sites":[{"path":"src/main.vue","line":2,"col":0}]},{"path":"src/Other.vue","component_name":"Other","prop_name":"flag"}]}' | jq --argjson changed '["src/Widget.vue"]' -f "$JQ_DIR/filter-changed.jq" 2>&1)
+OUT_ABSENT_FILTERED=$(jq -n '{"total_findings":2,"absent_component_props":[{"path":"src/Widget.vue","component_name":"Widget","prop_name":"flag","inspected_call_sites":[{"path":"src/main.vue","line":2,"col":0}]},{"path":"src/Other.vue","component_name":"Other","prop_name":"flag"}]}' | jq --argjson changed '["src/Widget.vue"]' -f "$JQ_DIR/filter-changed.jq" 2>&1)
 assert_json_value "$OUT_ABSENT_FILTERED" '.absent_component_props | length' "1" "absent props: changed filter owns declaration"
-assert_json_value "$OUT_ABSENT_FILTERED" '.total_issues' "1" "absent props: changed filter recomputes enabled category total"
+assert_json_value "$OUT_ABSENT_FILTERED" '.total_findings' "1" "absent props: changed filter recomputes enabled category total"
 assert_json_value "$OUT_ABSENT_FILTERED" '.absent_component_props[0].inspected_call_sites[0].path' "src/main.vue" "absent props: unchanged caller evidence survives"
 
 
-OUT_UCE=$(jq '.unused_component_emits = [{"path": "src/Widget.vue", "line": 14, "col": 0, "component_name": "Widget", "emit_name": "submit", "actions": []}] | .total_issues = (.total_issues + 1)' "$FIXTURES/check.json" | jq -r -f "$JQ_DIR/summary-check.jq" 2>&1)
+OUT_UCE=$(jq '.unused_component_emits = [{"path": "src/Widget.vue", "line": 14, "col": 0, "component_name": "Widget", "emit_name": "submit", "actions": []}] | .total_findings = (.total_findings + 1)' "$FIXTURES/check.json" | jq -r -f "$JQ_DIR/summary-check.jq" 2>&1)
 assert_contains "$OUT_UCE" "Unused component emits" "uce: shows summary row and section"
 assert_contains "$OUT_UCE" "submit" "uce: shows emit name in section"
 OUT_UCE_ANN=$(jq '.unused_component_emits = [{"path": "src/Widget.vue", "line": 14, "col": 4, "component_name": "Widget", "emit_name": "submit", "actions": []}]' "$FIXTURES/check.json" | jq -r -f "$JQ_DIR/annotations-check.jq" 2>&1)
@@ -1578,7 +1578,7 @@ assert_contains "$OUT_UCE_ANN" "::warning file=src/Widget.vue,line=14,col=5,titl
 OUT_UCE_FILTERED=$(jq '.unused_component_emits = [{"path": "src/Widget.vue", "line": 14, "col": 0, "component_name": "Widget", "emit_name": "submit", "actions": []}, {"path": "src/Other.vue", "line": 5, "col": 0, "component_name": "Other", "emit_name": "close", "actions": []}]' "$FIXTURES/check.json" | jq --argjson changed '["src/Widget.vue"]' -f "$JQ_DIR/filter-changed.jq" 2>&1)
 assert_json_value "$OUT_UCE_FILTERED" '.unused_component_emits | length' "1" "uce: filter-changed keeps only changed-file findings"
 
-OUT_UCI=$(jq '.unused_component_inputs = [{"path": "src/widget.component.ts", "line": 12, "col": 0, "component_name": "Widget", "input_name": "variant", "actions": []}] | .total_issues = (.total_issues + 1)' "$FIXTURES/check.json" | jq -r -f "$JQ_DIR/summary-check.jq" 2>&1)
+OUT_UCI=$(jq '.unused_component_inputs = [{"path": "src/widget.component.ts", "line": 12, "col": 0, "component_name": "Widget", "input_name": "variant", "actions": []}] | .total_findings = (.total_findings + 1)' "$FIXTURES/check.json" | jq -r -f "$JQ_DIR/summary-check.jq" 2>&1)
 assert_contains "$OUT_UCI" "Unused component inputs" "uci: shows summary row and section"
 assert_contains "$OUT_UCI" "variant" "uci: shows input name in section"
 OUT_UCI_ANN=$(jq '.unused_component_inputs = [{"path": "src/widget.component.ts", "line": 12, "col": 4, "component_name": "Widget", "input_name": "variant", "actions": []}]' "$FIXTURES/check.json" | jq -r -f "$JQ_DIR/annotations-check.jq" 2>&1)
@@ -1586,7 +1586,7 @@ assert_contains "$OUT_UCI_ANN" "::warning file=src/widget.component.ts,line=12,c
 OUT_UCI_FILTERED=$(jq '.unused_component_inputs = [{"path": "src/widget.component.ts", "line": 12, "col": 0, "component_name": "Widget", "input_name": "variant", "actions": []}, {"path": "src/other.component.ts", "line": 3, "col": 0, "component_name": "Other", "input_name": "size", "actions": []}]' "$FIXTURES/check.json" | jq --argjson changed '["src/widget.component.ts"]' -f "$JQ_DIR/filter-changed.jq" 2>&1)
 assert_json_value "$OUT_UCI_FILTERED" '.unused_component_inputs | length' "1" "uci: filter-changed keeps only changed-file findings"
 
-OUT_UCO=$(jq '.unused_component_outputs = [{"path": "src/widget.component.ts", "line": 14, "col": 0, "component_name": "Widget", "output_name": "submit", "actions": []}] | .total_issues = (.total_issues + 1)' "$FIXTURES/check.json" | jq -r -f "$JQ_DIR/summary-check.jq" 2>&1)
+OUT_UCO=$(jq '.unused_component_outputs = [{"path": "src/widget.component.ts", "line": 14, "col": 0, "component_name": "Widget", "output_name": "submit", "actions": []}] | .total_findings = (.total_findings + 1)' "$FIXTURES/check.json" | jq -r -f "$JQ_DIR/summary-check.jq" 2>&1)
 assert_contains "$OUT_UCO" "Unused component outputs" "uco: shows summary row and section"
 assert_contains "$OUT_UCO" "submit" "uco: shows output name in section"
 OUT_UCO_ANN=$(jq '.unused_component_outputs = [{"path": "src/widget.component.ts", "line": 14, "col": 4, "component_name": "Widget", "output_name": "submit", "actions": []}]' "$FIXTURES/check.json" | jq -r -f "$JQ_DIR/annotations-check.jq" 2>&1)
@@ -1594,7 +1594,7 @@ assert_contains "$OUT_UCO_ANN" "::warning file=src/widget.component.ts,line=14,c
 OUT_UCO_FILTERED=$(jq '.unused_component_outputs = [{"path": "src/widget.component.ts", "line": 14, "col": 0, "component_name": "Widget", "output_name": "submit", "actions": []}, {"path": "src/other.component.ts", "line": 5, "col": 0, "component_name": "Other", "output_name": "close", "actions": []}]' "$FIXTURES/check.json" | jq --argjson changed '["src/widget.component.ts"]' -f "$JQ_DIR/filter-changed.jq" 2>&1)
 assert_json_value "$OUT_UCO_FILTERED" '.unused_component_outputs | length' "1" "uco: filter-changed keeps only changed-file findings"
 
-OUT_USE=$(jq '.unused_svelte_events = [{"path": "src/Child.svelte", "line": 6, "col": 0, "component_name": "Child", "event_name": "dead", "actions": []}] | .total_issues = (.total_issues + 1)' "$FIXTURES/check.json" | jq -r -f "$JQ_DIR/summary-check.jq" 2>&1)
+OUT_USE=$(jq '.unused_svelte_events = [{"path": "src/Child.svelte", "line": 6, "col": 0, "component_name": "Child", "event_name": "dead", "actions": []}] | .total_findings = (.total_findings + 1)' "$FIXTURES/check.json" | jq -r -f "$JQ_DIR/summary-check.jq" 2>&1)
 assert_contains "$OUT_USE" "Unused Svelte events" "use: shows summary row and section"
 assert_contains "$OUT_USE" "dead" "use: shows event name in section"
 OUT_USE_ANN=$(jq '.unused_svelte_events = [{"path": "src/Child.svelte", "line": 6, "col": 4, "component_name": "Child", "event_name": "dead", "actions": []}]' "$FIXTURES/check.json" | jq -r -f "$JQ_DIR/annotations-check.jq" 2>&1)
@@ -1602,7 +1602,7 @@ assert_contains "$OUT_USE_ANN" "::warning file=src/Child.svelte,line=6,col=5,tit
 OUT_USE_FILTERED=$(jq '.unused_svelte_events = [{"path": "src/Child.svelte", "line": 6, "col": 0, "component_name": "Child", "event_name": "dead", "actions": []}, {"path": "src/Other.svelte", "line": 5, "col": 0, "component_name": "Other", "event_name": "gone", "actions": []}]' "$FIXTURES/check.json" | jq --argjson changed '["src/Child.svelte"]' -f "$JQ_DIR/filter-changed.jq" 2>&1)
 assert_json_value "$OUT_USE_FILTERED" '.unused_svelte_events | length' "1" "use: filter-changed keeps only changed-file findings"
 
-OUT_UEL=$(jq '.unused_effect_layers = [{"path": "src/services.ts", "line": 3, "col": 0, "name": "CacheLive", "kind": "top_level", "dead_consumers": ["OrphanLive"], "actions": []}] | .total_issues = (.total_issues + 1)' "$FIXTURES/check.json" | jq -r -f "$JQ_DIR/summary-check.jq" 2>&1)
+OUT_UEL=$(jq '.unused_effect_layers = [{"path": "src/services.ts", "line": 3, "col": 0, "name": "CacheLive", "kind": "top_level", "dead_consumers": ["OrphanLive"], "actions": []}] | .total_findings = (.total_findings + 1)' "$FIXTURES/check.json" | jq -r -f "$JQ_DIR/summary-check.jq" 2>&1)
 assert_contains "$OUT_UEL" "Unused Effect layers" "uel: shows summary row and section"
 assert_contains "$OUT_UEL" "CacheLive" "uel: shows layer name in section"
 OUT_UEL_ANN=$(jq '.unused_effect_layers = [{"path": "src/services.ts", "line": 3, "col": 6, "name": "CacheLive", "kind": "top_level", "dead_consumers": ["OrphanLive"], "actions": []}]' "$FIXTURES/check.json" | jq -r -f "$JQ_DIR/annotations-check.jq" 2>&1)
@@ -1611,7 +1611,7 @@ OUT_UEL_FILTERED=$(jq '.unused_effect_layers = [{"path": "src/services.ts", "lin
 assert_json_value "$OUT_UEL_FILTERED" '.unused_effect_layers | length' "1" "uel: filter-changed keeps only changed-file findings"
 
 DEA_ITEM='{"path": "src/worker.ts", "line": 1, "col": 13, "local_name": "layer", "export_names": ["layer", "default"], "locations": [], "actions": []}'
-OUT_DEA=$(jq --argjson item "$DEA_ITEM" '.duplicate_export_aliases = [$item] | .total_issues = (.total_issues + 1)' "$FIXTURES/check.json" | jq -r -f "$JQ_DIR/summary-check.jq" 2>&1)
+OUT_DEA=$(jq --argjson item "$DEA_ITEM" '.duplicate_export_aliases = [$item] | .total_findings = (.total_findings + 1)' "$FIXTURES/check.json" | jq -r -f "$JQ_DIR/summary-check.jq" 2>&1)
 assert_contains "$OUT_DEA" "Duplicate export aliases" "dea: shows summary row and section"
 assert_contains "$OUT_DEA" '`layer`, `default`' "dea: shows export names in section"
 OUT_DEA_ANN=$(jq --argjson item "$DEA_ITEM" '.duplicate_export_aliases = [$item]' "$FIXTURES/check.json" | jq -r -f "$JQ_DIR/annotations-check.jq" 2>&1)
@@ -1619,7 +1619,7 @@ assert_contains "$OUT_DEA_ANN" "::warning file=src/worker.ts,line=1,col=14,title
 OUT_DEA_FILTERED=$(jq --argjson item "$DEA_ITEM" '.duplicate_export_aliases = [$item, ($item | .path = "src/other.ts")]' "$FIXTURES/check.json" | jq --argjson changed '["src/worker.ts"]' -f "$JQ_DIR/filter-changed.jq" 2>&1)
 assert_json_value "$OUT_DEA_FILTERED" '.duplicate_export_aliases | length' "1" "dea: filter-changed keeps only changed-file findings"
 
-OUT_UTE=$(jq '.unused_tagged_errors = [{"path": "src/errors.ts", "line": 4, "col": 0, "name": "Expired", "tag": "Expired", "catch_sites": [], "actions": []}] | .total_issues = (.total_issues + 1)' "$FIXTURES/check.json" | jq -r -f "$JQ_DIR/summary-check.jq" 2>&1)
+OUT_UTE=$(jq '.unused_tagged_errors = [{"path": "src/errors.ts", "line": 4, "col": 0, "name": "Expired", "tag": "Expired", "catch_sites": [], "actions": []}] | .total_findings = (.total_findings + 1)' "$FIXTURES/check.json" | jq -r -f "$JQ_DIR/summary-check.jq" 2>&1)
 assert_contains "$OUT_UTE" "Unused tagged errors" "ute: shows summary row and section"
 assert_contains "$OUT_UTE" "Expired" "ute: shows class name in section"
 OUT_UTE_ANN=$(jq '.unused_tagged_errors = [{"path": "src/errors.ts", "line": 4, "col": 13, "name": "Expired", "tag": "Expired", "catch_sites": [], "actions": []}]' "$FIXTURES/check.json" | jq -r -f "$JQ_DIR/annotations-check.jq" 2>&1)
@@ -1627,7 +1627,7 @@ assert_contains "$OUT_UTE_ANN" "::warning file=src/errors.ts,line=4,col=14,title
 OUT_UTE_FILTERED=$(jq '.unused_tagged_errors = [{"path": "src/errors.ts", "line": 4, "col": 0, "name": "Expired", "tag": "Expired", "actions": []}, {"path": "src/other.ts", "line": 2, "col": 0, "name": "Gone", "tag": "Gone", "actions": []}]' "$FIXTURES/check.json" | jq --argjson changed '["src/errors.ts"]' -f "$JQ_DIR/filter-changed.jq" 2>&1)
 assert_json_value "$OUT_UTE_FILTERED" '.unused_tagged_errors | length' "1" "ute: filter-changed keeps only changed-file findings"
 
-OUT_UCT=$(jq '.unproduced_catch_tags = [{"path": "src/main.ts", "line": 9, "col": 0, "tag": "Expired", "candidate_classes": ["Expired"], "actions": []}] | .total_issues = (.total_issues + 1)' "$FIXTURES/check.json" | jq -r -f "$JQ_DIR/summary-check.jq" 2>&1)
+OUT_UCT=$(jq '.unproduced_catch_tags = [{"path": "src/main.ts", "line": 9, "col": 0, "tag": "Expired", "candidate_classes": ["Expired"], "actions": []}] | .total_findings = (.total_findings + 1)' "$FIXTURES/check.json" | jq -r -f "$JQ_DIR/summary-check.jq" 2>&1)
 assert_contains "$OUT_UCT" "Unproduced catch tags" "uct: shows summary row and section"
 assert_contains "$OUT_UCT" "Expired" "uct: shows tag in section"
 OUT_UCT_ANN=$(jq '.unproduced_catch_tags = [{"path": "src/main.ts", "line": 9, "col": 20, "tag": "Expired", "candidate_classes": ["Expired"], "actions": []}]' "$FIXTURES/check.json" | jq -r -f "$JQ_DIR/annotations-check.jq" 2>&1)
@@ -1635,7 +1635,7 @@ assert_contains "$OUT_UCT_ANN" "::warning file=src/main.ts,line=9,col=21,title=U
 OUT_UCT_FILTERED=$(jq '.unproduced_catch_tags = [{"path": "src/main.ts", "line": 9, "col": 0, "tag": "Expired", "actions": []}, {"path": "src/other.ts", "line": 2, "col": 0, "tag": "Gone", "actions": []}]' "$FIXTURES/check.json" | jq --argjson changed '["src/main.ts"]' -f "$JQ_DIR/filter-changed.jq" 2>&1)
 assert_json_value "$OUT_UCT_FILTERED" '.unproduced_catch_tags | length' "1" "uct: filter-changed keeps only changed-file findings"
 
-OUT_UPI=$(jq '.unprovided_injects =[{"path": "src/useTheme.ts", "line": 7, "col": 0, "key_name": "themeKey", "framework": "vue", "actions": []}] | .total_issues = (.total_issues + 1)' "$FIXTURES/check.json" | jq -r -f "$JQ_DIR/summary-check.jq" 2>&1)
+OUT_UPI=$(jq '.unprovided_injects =[{"path": "src/useTheme.ts", "line": 7, "col": 0, "key_name": "themeKey", "framework": "vue", "actions": []}] | .total_findings = (.total_findings + 1)' "$FIXTURES/check.json" | jq -r -f "$JQ_DIR/summary-check.jq" 2>&1)
 assert_contains "$OUT_UPI" "Unprovided injects" "upi: shows summary row and section"
 assert_contains "$OUT_UPI" "themeKey" "upi: shows inject key in section"
 OUT_UPI_ANN=$(jq '.unprovided_injects = [{"path": "src/useTheme.ts", "line": 7, "col": 2, "key_name": "themeKey", "framework": "vue", "actions": []}]' "$FIXTURES/check.json" | jq -r -f "$JQ_DIR/annotations-check.jq" 2>&1)
@@ -1648,22 +1648,22 @@ assert_json_value "$OUT_UPI_FILTERED" '.unprovided_injects | length' "1" "upi: f
 OUT_NO_FRAMEWORK_KEYS=$(jq 'del(.unused_server_actions, .unrendered_components, .unused_component_props, .unused_component_emits, .unused_component_inputs, .unused_component_outputs, .unused_svelte_events, .unused_effect_layers, .unused_tagged_errors, .unproduced_catch_tags, .unprovided_injects, .route_collisions, .dynamic_segment_name_conflicts, .invalid_client_exports, .mixed_client_server_barrels, .misplaced_directives)' "$FIXTURES/check.json" | jq -r -f "$JQ_DIR/summary-check.jq" 2>&1)
 assert_contains "$OUT_NO_FRAMEWORK_KEYS" "Fallow Analysis" "missing-keys: summary-check survives absent framework keys"
 
-# filter-changed recalculates total_issues from the surviving arrays (synthetic minimal input
+# filter-changed recalculates total_findings from the surviving arrays (synthetic minimal input
 # so the assertion does not depend on the base fixture's other findings).
-OUT_RSC_RECALC=$(jq -n '{total_issues: 2, invalid_client_exports: [{"path": "src/a.tsx", "line": 1, "col": 0, "export_name": "metadata", "directive": "use client", "actions": []}, {"path": "src/b.tsx", "line": 1, "col": 0, "export_name": "revalidate", "directive": "use client", "actions": []}]}' | jq --argjson changed '["src/a.tsx"]' -f "$JQ_DIR/filter-changed.jq" 2>&1)
-assert_json_value "$OUT_RSC_RECALC" '.total_issues' "1" "rsc: filter-changed recalculates total_issues after dropping non-changed finding"
+OUT_RSC_RECALC=$(jq -n '{total_findings: 2, invalid_client_exports: [{"path": "src/a.tsx", "line": 1, "col": 0, "export_name": "metadata", "directive": "use client", "actions": []}, {"path": "src/b.tsx", "line": 1, "col": 0, "export_name": "revalidate", "directive": "use client", "actions": []}]}' | jq --argjson changed '["src/a.tsx"]' -f "$JQ_DIR/filter-changed.jq" 2>&1)
+assert_json_value "$OUT_RSC_RECALC" '.total_findings' "1" "rsc: filter-changed recalculates total_findings after dropping non-changed finding"
 
 OUT_CLEAN=$(jq -r -f "$JQ_DIR/summary-check.jq" "$FIXTURES/check-clean.json" 2>&1)
-assert_contains "$OUT_CLEAN" "No issues found" "clean: shows no issues"
+assert_contains "$OUT_CLEAN" "No findings found" "clean: shows no findings"
 assert_not_contains "$OUT_CLEAN" "WARNING" "clean: no warning"
 
 # Issue #449: kind_known: false renders "unknown kind \`token\`" in the table,
 # distinguishing it from a stale-but-known kind which renders just \`token\`.
-OUT_UNKNOWN_KIND_SUMMARY=$(jq '.unused_files = [] | .unused_exports = [] | .unused_types = [] | .unused_dependencies = [] | .unused_dev_dependencies = [] | .unused_optional_dependencies = [] | .unused_enum_members = [] | .unused_class_members = [] | .unresolved_imports = [] | .unlisted_dependencies = [] | .duplicate_exports = [] | .circular_dependencies = [] | .boundary_violations = [] | .type_only_dependencies = [] | .test_only_dependencies = [] | .unused_catalog_entries = [] | .empty_catalog_groups = [] | .unresolved_catalog_references = [] | .unused_dependency_overrides = [] | .misconfigured_dependency_overrides = [] | .private_type_leaks = [] | .stale_suppressions = [{"path": "src/utils.ts", "line": 1, "col": 0, "origin": {"type": "comment", "issue_kind": "complexity-typo", "is_file_level": false, "kind_known": false}}] | .total_issues = 1' "$FIXTURES/check.json" | jq -r -f "$JQ_DIR/summary-check.jq" 2>&1)
+OUT_UNKNOWN_KIND_SUMMARY=$(jq '.unused_files = [] | .unused_exports = [] | .unused_types = [] | .unused_dependencies = [] | .unused_dev_dependencies = [] | .unused_optional_dependencies = [] | .unused_enum_members = [] | .unused_class_members = [] | .unresolved_imports = [] | .unlisted_dependencies = [] | .duplicate_exports = [] | .circular_dependencies = [] | .boundary_violations = [] | .type_only_dependencies = [] | .test_only_dependencies = [] | .unused_catalog_entries = [] | .empty_catalog_groups = [] | .unresolved_catalog_references = [] | .unused_dependency_overrides = [] | .misconfigured_dependency_overrides = [] | .private_type_leaks = [] | .stale_suppressions = [{"path": "src/utils.ts", "line": 1, "col": 0, "origin": {"type": "comment", "finding_kind": "complexity-typo", "is_file_level": false, "kind_known": false}}] | .total_findings = 1' "$FIXTURES/check.json" | jq -r -f "$JQ_DIR/summary-check.jq" 2>&1)
 assert_contains "$OUT_UNKNOWN_KIND_SUMMARY" 'unknown kind' "summary unknown kind: prefix renders"
 assert_contains "$OUT_UNKNOWN_KIND_SUMMARY" 'complexity-typo' "summary unknown kind: verbatim token renders"
 
-OUT_MISSING_REASON_SUMMARY=$(jq '.stale_suppressions = [{"path": "src/utils.ts", "line": 3, "col": 0, "missing_reason": true, "origin": {"type": "comment", "issue_kind": "code-duplication", "is_file_level": false, "kind_known": true}}] | .total_issues = 1' "$FIXTURES/check.json" | jq -r -f "$JQ_DIR/summary-check.jq" 2>&1)
+OUT_MISSING_REASON_SUMMARY=$(jq '.stale_suppressions = [{"path": "src/utils.ts", "line": 3, "col": 0, "missing_reason": true, "origin": {"type": "comment", "finding_kind": "code-duplication", "is_file_level": false, "kind_known": true}}] | .total_findings = 1' "$FIXTURES/check.json" | jq -r -f "$JQ_DIR/summary-check.jq" 2>&1)
 assert_contains "$OUT_MISSING_REASON_SUMMARY" 'missing reason for `code-duplication`' "summary missing reason: row names the missing reason"
 
 echo "  summary-security.jq:"
@@ -1711,13 +1711,13 @@ assert_not_contains "$OUT" "2 fixes" "skip record does not inflate the fix-attem
 # "No fixable issues found" headline (issue #602): exports were found, just
 # not auto-removed.
 OUT_ONLY_SKIP=$(jq '.fixes = [.fixes[1]] | .total_fixed = 0' "$FIXTURES/fix.json" | jq -r -f "$JQ_DIR/summary-fix.jq" 2>&1)
-assert_not_contains "$OUT_ONLY_SKIP" "No fixable issues found" "low-confidence-only run is not reported as clean"
+assert_not_contains "$OUT_ONLY_SKIP" "No fixable findings found" "low-confidence-only run is not reported as clean"
 assert_contains "$OUT_ONLY_SKIP" "kept exports in 1 file" "low-confidence-only run surfaces the skip"
 
 # Every withholding counter has to reach the headline. A run whose only outcome
 # is a withheld dependency or enum member still puts entries in `fixes`, which
 # the analyze gate counts, so a summary that reads only the export counter
-# prints "No fixable issues found" under a job reporting fixable issues.
+# prints "No fixable findings found" under a job reporting fixable findings.
 FIX_DEP_WITHHELD='{
   "dry_run": false,
   "fixes": [{"type": "remove_dependency", "package": "lodash", "file": "package.json", "location": "dependencies", "skipped": true, "skip_reason": "low_confidence_reachability_caveat"}],
@@ -1728,7 +1728,7 @@ FIX_DEP_WITHHELD='{
   "skipped_low_confidence_members": 0
 }'
 OUT_DEP_WITHHELD=$(printf '%s' "$FIX_DEP_WITHHELD" | jq -r -f "$JQ_DIR/summary-fix.jq" 2>&1)
-assert_not_contains "$OUT_DEP_WITHHELD" "No fixable issues found" "withheld dependency is not reported as clean"
+assert_not_contains "$OUT_DEP_WITHHELD" "No fixable findings found" "withheld dependency is not reported as clean"
 assert_contains "$OUT_DEP_WITHHELD" "kept 1 declared package(s)" "withheld dependency reaches the headline"
 # A withheld removal is not a removal: listing it under the count table would
 # report a write that never happened.
@@ -1738,34 +1738,34 @@ assert_not_contains "$OUT_DEP_WITHHELD" "lodash" "withheld dependency is not lis
 OUT_MEMBER_WITHHELD=$(printf '%s' "$FIX_DEP_WITHHELD" \
   | jq '.skipped_low_confidence_dependencies = 0 | .skipped_low_confidence_members = 1 | .fixes[0].type = "remove_enum_member"' \
   | jq -r -f "$JQ_DIR/summary-fix.jq" 2>&1)
-assert_not_contains "$OUT_MEMBER_WITHHELD" "No fixable issues found" "withheld enum member is not reported as clean"
+assert_not_contains "$OUT_MEMBER_WITHHELD" "No fixable findings found" "withheld enum member is not reported as clean"
 assert_contains "$OUT_MEMBER_WITHHELD" "kept 1 unused enum member(s)" "withheld enum member reaches the headline"
 
 OUT_KEPT_RE_EXPORT=$(printf '%s' "$FIX_DEP_WITHHELD" \
   | jq '.skipped_low_confidence_dependencies = 0 | .skipped_kept_re_exports = 1 | .fixes = [{"type": "remove_export", "path": "src/mod.ts", "line": 1, "name": "a", "applied": false, "skipped": true, "skip_reason": "kept_re_export"}]' \
   | jq -r -f "$JQ_DIR/summary-fix.jq" 2>&1)
-assert_not_contains "$OUT_KEPT_RE_EXPORT" "No fixable issues found" "export held back by a kept re-export is not reported as clean"
+assert_not_contains "$OUT_KEPT_RE_EXPORT" "No fixable findings found" "export held back by a kept re-export is not reported as clean"
 assert_contains "$OUT_KEPT_RE_EXPORT" "kept 1 unused export(s) that a kept re-export still names" "export held back by a kept re-export reaches the headline"
 assert_not_contains "$OUT_KEPT_RE_EXPORT" "Export removals | 1" "export held back by a kept re-export is not counted as removed"
 
 OUT_SHARED_DECLARATION=$(printf '%s' "$FIX_DEP_WITHHELD" \
   | jq '.skipped_low_confidence_dependencies = 0 | .skipped_shared_declarations = 1 | .fixes = [{"type": "remove_export", "path": "src/store.ts", "line": 2, "name": "b", "applied": false, "skipped": true, "skip_reason": "shared_declaration_in_use"}]' \
   | jq -r -f "$JQ_DIR/summary-fix.jq" 2>&1)
-assert_not_contains "$OUT_SHARED_DECLARATION" "No fixable issues found" "export held back by its shared declaration is not reported as clean"
+assert_not_contains "$OUT_SHARED_DECLARATION" "No fixable findings found" "export held back by its shared declaration is not reported as clean"
 assert_contains "$OUT_SHARED_DECLARATION" "kept 1 unused export(s) whose \`export\` keyword also exports a name that is in use" "export held back by its shared declaration reaches the headline"
 assert_not_contains "$OUT_SHARED_DECLARATION" "Export removals | 1" "export held back by its shared declaration is not counted as removed"
 
 OUT_TEST_IMPORTERS=$(printf '%s' "$FIX_DEP_WITHHELD" \
   | jq '.skipped_low_confidence_dependencies = 0 | .skipped_test_importers = 1 | .fixes = [{"type": "remove_export", "path": "src/a.ts", "line": 2, "name": "onlyTest", "applied": false, "skipped": true, "skip_reason": "test_importers"}]' \
   | jq -r -f "$JQ_DIR/summary-fix.jq" 2>&1)
-assert_not_contains "$OUT_TEST_IMPORTERS" "No fixable issues found" "export that a test imports is not reported as clean"
+assert_not_contains "$OUT_TEST_IMPORTERS" "No fixable findings found" "export that a test imports is not reported as clean"
 assert_contains "$OUT_TEST_IMPORTERS" "kept 1 unused export(s) that a file outside the production scope imports" "export that a test imports reaches the headline"
 assert_not_contains "$OUT_TEST_IMPORTERS" "Export removals | 1" "export that a test imports is not counted as removed"
 
 OUT_KEPT_IMPORT=$(printf '%s' "$FIX_DEP_WITHHELD" \
   | jq '.skipped_low_confidence_dependencies = 0 | .skipped_kept_imports = 1 | .fixes = [{"type": "remove_export", "path": "src/lib.ts", "line": 1, "name": "A", "applied": false, "skipped": true, "skip_reason": "kept_import"}]' \
   | jq -r -f "$JQ_DIR/summary-fix.jq" 2>&1)
-assert_not_contains "$OUT_KEPT_IMPORT" "No fixable issues found" "export held back by a kept import is not reported as clean"
+assert_not_contains "$OUT_KEPT_IMPORT" "No fixable findings found" "export held back by a kept import is not reported as clean"
 assert_contains "$OUT_KEPT_IMPORT" "kept 1 unused export(s) that a file imports where fix cannot remove the import" "export held back by a kept import reaches the headline"
 assert_not_contains "$OUT_KEPT_IMPORT" "Export removals | 1" "export held back by a kept import is not counted as removed"
 
@@ -1911,7 +1911,7 @@ OUT_AUDIT=$(jq -n --slurpfile h "$FIXTURES/health.json" --slurpfile c "$FIXTURES
   verdict: "fail",
   changed_files_count: 2,
   elapsed_ms: 42,
-  summary: {dead_code_issues: 1, complexity_findings: 3, duplication_clone_groups: 1},
+  summary: {dead_code_findings: 1, complexity_findings: 3, duplication_clone_groups: 1},
   attribution: {gate: "new-only", dead_code_introduced: 1, dead_code_inherited: 0, complexity_introduced: 2, complexity_inherited: 1, duplication_introduced: 0, duplication_inherited: 1, styling_introduced: 1, styling_inherited: 1, duplication_demoted: 1},
   dead_code: ($c[0] | .unused_exports |= map(. + {introduced: true}) | .unused_dependencies |= map(. + {introduced: false})),
   complexity: ($h[0]
@@ -1947,7 +1947,7 @@ assert_contains "$OUT_AUDIT" "1 introduced clone region demoted to inherited" "a
 
 OUT_AUDIT_NEW_COPY=$(jq -n '{
   command: "audit", verdict: "fail", changed_files_count: 1, elapsed_ms: 4,
-  summary: {dead_code_issues: 0, complexity_findings: 0, duplication_clone_groups: 1},
+  summary: {dead_code_findings: 0, complexity_findings: 0, duplication_clone_groups: 1},
   attribution: {gate: "new-only", dead_code_introduced: 0, dead_code_inherited: 0, complexity_introduced: 0, complexity_inherited: 0, duplication_introduced: 1, duplication_inherited: 0},
   duplication: {clone_groups: [{line_count: 9, token_count: 80, introduced: true, instances: [
     {file: "src/a.ts", start_line: 1, end_line: 9, added: false},
@@ -1959,7 +1959,7 @@ assert_not_contains "$OUT_AUDIT_NEW_COPY" "src/a.ts:1\`" "audit: a clone row doe
 
 OUT_AUDIT_STYLE_NEW=$(jq -n '{
   command: "audit", verdict: "fail", changed_files_count: 1, elapsed_ms: 4,
-  summary: {dead_code_issues: 0, complexity_findings: 0, duplication_clone_groups: 0},
+  summary: {dead_code_findings: 0, complexity_findings: 0, duplication_clone_groups: 0},
   attribution: {gate: "new-only", styling_introduced: 1, styling_inherited: 0},
   complexity: {styling_findings: [{code: "css-important", path: "src/styles.css", line: 2, value: "!important", effective_severity: "error", introduced: true}]}
 }' | jq -r -f "$JQ_DIR/summary-audit.jq" 2>&1)
@@ -1969,7 +1969,7 @@ assert_not_contains "$OUT_AUDIT_STYLE_NEW" "demoted to inherited" "audit: no dem
 
 OUT_AUDIT_DEAD_SKIPPED=$(jq -n '{
   command: "audit", verdict: "warn", changed_files_count: 1, elapsed_ms: 3,
-  summary: {dead_code_issues: 0, dead_code_skipped: true, complexity_findings: 1, duplication_clone_groups: 0},
+  summary: {dead_code_findings: 0, dead_code_skipped: true, complexity_findings: 1, duplication_clone_groups: 0},
   attribution: {gate: "new-only", complexity_introduced: 1}
 }' | jq -r -f "$JQ_DIR/summary-audit.jq" 2>&1)
 assert_contains "$OUT_AUDIT_DEAD_SKIPPED" "| Dead code | skipped | - | - |" "audit: a skipped dead-code pass is not a clean row"
@@ -1977,7 +1977,7 @@ assert_contains "$OUT_AUDIT_DEAD_SKIPPED" "| Complexity | 1 | 1 | 0 |" "audit: a
 
 OUT_AUDIT_HEALTH_DUPLICATION_SKIPPED=$(jq -n '{
   command: "audit", verdict: "pass", changed_files_count: 1, elapsed_ms: 3,
-  summary: {dead_code_issues: 0, complexity_findings: 0, duplication_clone_groups: 0, complexity_skipped: true, duplication_skipped: true},
+  summary: {dead_code_findings: 0, complexity_findings: 0, duplication_clone_groups: 0, complexity_skipped: true, duplication_skipped: true},
   attribution: {gate: "new-only"}
 }' | jq -r -f "$JQ_DIR/summary-audit.jq" 2>&1)
 assert_contains "$OUT_AUDIT_HEALTH_DUPLICATION_SKIPPED" "| Complexity | skipped | - | - |" "audit: a skipped health pass is not a clean row"
@@ -1986,7 +1986,7 @@ assert_contains "$OUT_AUDIT_HEALTH_DUPLICATION_SKIPPED" "| Styling | skipped | -
 
 OUT_AUDIT_STYLE_ALL=$(jq -n '{
   command: "audit", verdict: "fail", changed_files_count: 1, elapsed_ms: 4,
-  summary: {dead_code_issues: 0, complexity_findings: 0, duplication_clone_groups: 0},
+  summary: {dead_code_findings: 0, complexity_findings: 0, duplication_clone_groups: 0},
   attribution: {gate: "all"},
   complexity: {styling_findings: [{code: "css-important", path: null, line: null, value: "!important", effective_severity: "error"}]}
 }' | jq -r -f "$JQ_DIR/summary-audit.jq" 2>&1)
@@ -1997,7 +1997,7 @@ assert_contains "$OUT_AUDIT_STYLE_ALL" "Audit gate: all" "audit: styling-only al
 # Low match-rate variant: footer should warn about --coverage-root
 OUT_AUDIT_LOWMATCH=$(jq -n --slurpfile h "$FIXTURES/health.json" '{
   schema_version: 3, command: "audit", verdict: "fail", changed_files_count: 2, elapsed_ms: 42,
-  summary: {dead_code_issues: 0, complexity_findings: 3, duplication_clone_groups: 0},
+  summary: {dead_code_findings: 0, complexity_findings: 3, duplication_clone_groups: 0},
   attribution: {gate: "new-only", dead_code_introduced: 0, dead_code_inherited: 0, complexity_introduced: 3, complexity_inherited: 0, duplication_introduced: 0, duplication_inherited: 0},
   complexity: ($h[0] | .summary.coverage_model = "istanbul" | .summary.istanbul_matched = 1 | .summary.istanbul_total = 10)
 }' | jq -r -f "$JQ_DIR/summary-audit.jq" 2>&1)
@@ -2006,7 +2006,7 @@ assert_contains "$OUT_AUDIT_LOWMATCH" "Low match rate" "audit: low match rate fl
 # Static-estimate variant: footer should suggest --coverage
 OUT_AUDIT_STATIC=$(jq -n --slurpfile h "$FIXTURES/health.json" --slurpfile c "$FIXTURES/check.json" --slurpfile d "$FIXTURES/duplication.json" '{
   schema_version: 3, command: "audit", verdict: "fail", changed_files_count: 2, elapsed_ms: 42,
-  summary: {dead_code_issues: 0, complexity_findings: 3, duplication_clone_groups: 0},
+  summary: {dead_code_findings: 0, complexity_findings: 3, duplication_clone_groups: 0},
   attribution: {gate: "new-only", dead_code_introduced: 0, dead_code_inherited: 0, complexity_introduced: 3, complexity_inherited: 0, duplication_introduced: 0, duplication_inherited: 0},
   complexity: ($h[0] | .summary.coverage_model = "static_estimated")
 }' | jq -r -f "$JQ_DIR/summary-audit.jq" 2>&1)
@@ -2016,7 +2016,7 @@ assert_contains "$OUT_AUDIT_STATIC" "for measured coverage" "audit: static branc
 # Absent-model variant: footer should not be present at all
 OUT_AUDIT_NOMODEL=$(jq -n --slurpfile h "$FIXTURES/health.json" '{
   schema_version: 3, command: "audit", verdict: "fail", changed_files_count: 2, elapsed_ms: 42,
-  summary: {dead_code_issues: 0, complexity_findings: 3, duplication_clone_groups: 0},
+  summary: {dead_code_findings: 0, complexity_findings: 3, duplication_clone_groups: 0},
   attribution: {gate: "new-only", dead_code_introduced: 0, dead_code_inherited: 0, complexity_introduced: 3, complexity_inherited: 0, duplication_introduced: 0, duplication_inherited: 0},
   complexity: ($h[0] | del(.summary.coverage_model))
 }' | jq -r -f "$JQ_DIR/summary-audit.jq" 2>&1)
@@ -2026,7 +2026,7 @@ echo "  summary-combined.jq:"
 OUT=$(jq -r -f "$JQ_DIR/summary-combined.jq" "$FIXTURES/combined.json" 2>&1)
 assert_valid_markdown "$OUT" "produces output"
 assert_contains "$OUT" "Fallow" "has title"
-assert_contains "$OUT" "code issues" "mentions code issues"
+assert_contains "$OUT" "code findings" "mentions code findings"
 assert_contains "$OUT" "Maintainability" "shows vital signs"
 
 assert_contains "$OUT" "Codebase health" "has codebase health header"
@@ -2054,11 +2054,11 @@ assert_not_contains "$OUT_EMPTY_DUPLICATION" "2 groups" "combined: nonzero dupli
 # whole measurement instead of the visible slice.
 OUT_CAPPED_DUPLICATION=$(jq '.duplication.clone_groups_omitted = 4' "$FIXTURES/combined.json" | jq -r -f "$JQ_DIR/summary-combined.jq" 2>&1)
 assert_contains "$OUT_CAPPED_DUPLICATION" "clone group" "combined: capped duplication still render"
-OUT_CAPPED_ISSUES=$(jq -r '((.check.total_issues // 0) + (((.duplication.clone_groups // []) | length) + (.duplication.clone_groups_omitted // 0)) + (.health.summary.functions_above_threshold // 0))' <(jq '.duplication.clone_groups_omitted = 4' "$FIXTURES/combined.json"))
-OUT_UNCAPPED_ISSUES=$(jq -r '((.check.total_issues // 0) + (((.duplication.clone_groups // []) | length) + (.duplication.clone_groups_omitted // 0)) + (.health.summary.functions_above_threshold // 0))' "$FIXTURES/combined.json")
-[ "$OUT_CAPPED_ISSUES" = "$((OUT_UNCAPPED_ISSUES + 4))" ] \
-  && pass "combined gate: withheld clone groups reach the issue count" \
-  || fail "combined gate: withheld clone groups reach the issue count" "expected $((OUT_UNCAPPED_ISSUES + 4)), got '$OUT_CAPPED_ISSUES'"
+OUT_CAPPED_FINDINGS=$(jq -r '((.check.total_findings // 0) + (((.duplication.clone_groups // []) | length) + (.duplication.clone_groups_omitted // 0)) + (.health.summary.functions_above_threshold // 0))' <(jq '.duplication.clone_groups_omitted = 4' "$FIXTURES/combined.json"))
+OUT_UNCAPPED_FINDINGS=$(jq -r '((.check.total_findings // 0) + (((.duplication.clone_groups // []) | length) + (.duplication.clone_groups_omitted // 0)) + (.health.summary.functions_above_threshold // 0))' "$FIXTURES/combined.json")
+[ "$OUT_CAPPED_FINDINGS" = "$((OUT_UNCAPPED_FINDINGS + 4))" ] \
+  && pass "combined gate: withheld clone groups reach the finding count" \
+  || fail "combined gate: withheld clone groups reach the finding count" "expected $((OUT_UNCAPPED_FINDINGS + 4)), got '$OUT_CAPPED_FINDINGS'"
 
 # Linkified cells engage when GH_REPO + PR_HEAD_SHA are set
 OUT_LINKED=$(GH_REPO="fallow-rs/fallow" PR_HEAD_SHA="abcdef1234567890" jq -r -f "$JQ_DIR/summary-combined.jq" "$FIXTURES/combined.json" 2>&1)
@@ -2078,9 +2078,9 @@ assert_contains "$OUT_ONE" "(1 group ·" "duplication: singular group header"
 assert_not_contains "$OUT_ONE" "(1 groups ·" "duplication: no '1 groups' grammar"
 
 # Status-bar pluralization: 1 of each renders singular
-OUT_SINGULAR=$(jq '.check.unused_files = [.check.unused_files[0]] | .check.unused_exports = [] | .check.unused_dependencies = [] | .check.unused_dev_dependencies = [] | .check.unused_optional_dependencies = [] | .check.unused_types = [] | .check.unused_enum_members = [] | .check.unused_class_members = [] | .check.unresolved_imports = [] | .check.unlisted_dependencies = [] | .check.duplicate_exports = [] | .check.circular_dependencies = [] | .check.boundary_violations = [] | .check.type_only_dependencies = [] | .check.test_only_dependencies = [] | .check.stale_suppressions = [] | .check.unused_catalog_entries = [] | .check.unresolved_catalog_references = [] | .check.unused_dependency_overrides = [] | .check.misconfigured_dependency_overrides = [] | .check.private_type_leaks = [] | .check.total_issues = 1 | .duplication.stats.clone_groups = 1 | .duplication.clone_groups = [.duplication.clone_groups[0]] | .health.summary.functions_above_threshold = 1 | .health.findings = [.health.findings[0]]' "$FIXTURES/combined.json" | jq -r -f "$JQ_DIR/summary-combined.jq" 2>&1)
-assert_contains "$OUT_SINGULAR" "**1** code issue " "status-bar: singular code issue"
-assert_not_contains "$OUT_SINGULAR" "**1** code issues" "status-bar: no '1 code issues' grammar"
+OUT_SINGULAR=$(jq '.check.unused_files = [.check.unused_files[0]] | .check.unused_exports = [] | .check.unused_dependencies = [] | .check.unused_dev_dependencies = [] | .check.unused_optional_dependencies = [] | .check.unused_types = [] | .check.unused_enum_members = [] | .check.unused_class_members = [] | .check.unresolved_imports = [] | .check.unlisted_dependencies = [] | .check.duplicate_exports = [] | .check.circular_dependencies = [] | .check.boundary_violations = [] | .check.type_only_dependencies = [] | .check.test_only_dependencies = [] | .check.stale_suppressions = [] | .check.unused_catalog_entries = [] | .check.unresolved_catalog_references = [] | .check.unused_dependency_overrides = [] | .check.misconfigured_dependency_overrides = [] | .check.private_type_leaks = [] | .check.total_findings = 1 | .duplication.stats.clone_groups = 1 | .duplication.clone_groups = [.duplication.clone_groups[0]] | .health.summary.functions_above_threshold = 1 | .health.findings = [.health.findings[0]]' "$FIXTURES/combined.json" | jq -r -f "$JQ_DIR/summary-combined.jq" 2>&1)
+assert_contains "$OUT_SINGULAR" "**1** code finding " "status-bar: singular code finding"
+assert_not_contains "$OUT_SINGULAR" "**1** code findings" "status-bar: no '1 code findings' grammar"
 assert_contains "$OUT_SINGULAR" "**1** clone group " "status-bar: singular clone group"
 assert_not_contains "$OUT_SINGULAR" "**1** clone groups" "status-bar: no '1 clone groups' grammar"
 assert_not_contains "$OUT_SINGULAR" "**1** health findings" "status-bar: no '1 health findings' grammar"
@@ -2088,19 +2088,19 @@ assert_not_contains "$OUT_SINGULAR" "**1** health findings" "status-bar: no '1 h
 assert_contains "$OUT_SINGULAR" "(1 function above threshold)" "complexity dropdown: singular function"
 assert_not_contains "$OUT_SINGULAR" "(1 functions above threshold)" "complexity dropdown: no '1 functions' grammar"
 
-# RSC findings appear in the combined-mode Code issues breakdown table (not just
+# RSC findings appear in the combined-mode Code findings breakdown table (not just
 # summary-check.jq standalone). All three RSC types injected into .check at once.
-OUT_RSC=$(jq '.check.invalid_client_exports = [{"path": "src/app.tsx", "line": 5, "col": 0, "export_name": "metadata", "directive": "use client", "actions": []}] | .check.mixed_client_server_barrels = [{"path": "src/index.ts", "line": 2, "col": 0, "client_origin": "./Button", "server_origin": "./fetchUser", "actions": []}] | .check.misplaced_directives = [{"path": "src/widget.tsx", "line": 4, "col": 0, "directive": "use server", "actions": []}] | .check.total_issues = (.check.total_issues + 3)' "$FIXTURES/combined.json" | jq -r -f "$JQ_DIR/summary-combined.jq" 2>&1)
+OUT_RSC=$(jq '.check.invalid_client_exports = [{"path": "src/app.tsx", "line": 5, "col": 0, "export_name": "metadata", "directive": "use client", "actions": []}] | .check.mixed_client_server_barrels = [{"path": "src/index.ts", "line": 2, "col": 0, "client_origin": "./Button", "server_origin": "./fetchUser", "actions": []}] | .check.misplaced_directives = [{"path": "src/widget.tsx", "line": 4, "col": 0, "directive": "use server", "actions": []}] | .check.total_findings = (.check.total_findings + 3)' "$FIXTURES/combined.json" | jq -r -f "$JQ_DIR/summary-combined.jq" 2>&1)
 assert_contains "$OUT_RSC" "| [Invalid client exports](" "combined: RSC invalid-client-exports row in breakdown"
 assert_contains "$OUT_RSC" "| [Mixed client/server barrels](" "combined: RSC mixed-barrel row in breakdown"
 assert_contains "$OUT_RSC" "| [Misplaced directives](" "combined: RSC misplaced-directives row in breakdown"
 
-OUT_ROUTING=$(jq '.check.route_collisions = [{"path": "src/app/(a)/p/page.tsx", "url": "/p", "conflicting_paths": ["src/app/(b)/p/page.tsx"], "actions": []}] | .check.dynamic_segment_name_conflicts = [{"path": "src/app/[id]/page.tsx", "position": "0", "conflicting_segments": ["id", "slug"], "actions": []}] | .check.total_issues = (.check.total_issues + 2)' "$FIXTURES/combined.json" | jq -r -f "$JQ_DIR/summary-combined.jq" 2>&1)
+OUT_ROUTING=$(jq '.check.route_collisions = [{"path": "src/app/(a)/p/page.tsx", "url": "/p", "conflicting_paths": ["src/app/(b)/p/page.tsx"], "actions": []}] | .check.dynamic_segment_name_conflicts = [{"path": "src/app/[id]/page.tsx", "position": "0", "conflicting_segments": ["id", "slug"], "actions": []}] | .check.total_findings = (.check.total_findings + 2)' "$FIXTURES/combined.json" | jq -r -f "$JQ_DIR/summary-combined.jq" 2>&1)
 assert_contains "$OUT_ROUTING" "| [Route collisions](" "combined: route-collisions row in breakdown"
 assert_contains "$OUT_ROUTING" "| [Dynamic segment conflicts](" "combined: dynamic-segment-conflicts row in breakdown"
 
-# Vue/Next framework keys appear in the combined-mode Code issues breakdown table.
-OUT_FRAMEWORK=$(jq '.check.unused_server_actions = [{"path": "src/actions.ts", "line": 9, "col": 0, "action_name": "submitForm", "actions": []}] | .check.unrendered_components = [{"path": "src/Foo.vue", "line": 1, "col": 0, "component_name": "Foo", "framework": "vue", "actions": []}] | .check.unused_component_props = [{"path": "src/Widget.vue", "line": 12, "col": 0, "component_name": "Widget", "prop_name": "variant", "actions": []}] | .check.unused_component_emits = [{"path": "src/Widget.vue", "line": 14, "col": 0, "component_name": "Widget", "emit_name": "submit", "actions": []}] | .check.unused_component_inputs = [{"path": "src/widget.component.ts", "line": 12, "col": 0, "component_name": "Widget", "input_name": "variant", "actions": []}] | .check.unused_component_outputs = [{"path": "src/widget.component.ts", "line": 14, "col": 0, "component_name": "Widget", "output_name": "submit", "actions": []}] | .check.unused_svelte_events = [{"path": "src/Child.svelte", "line": 6, "col": 0, "component_name": "Child", "event_name": "dead", "actions": []}] | .check.unprovided_injects = [{"path": "src/useTheme.ts", "line": 7, "col": 0, "key_name": "themeKey", "framework": "vue", "actions": []}] | .check.total_issues = (.check.total_issues + 8)' "$FIXTURES/combined.json" | jq -r -f "$JQ_DIR/summary-combined.jq" 2>&1)
+# Vue/Next framework keys appear in the combined-mode Code findings breakdown table.
+OUT_FRAMEWORK=$(jq '.check.unused_server_actions = [{"path": "src/actions.ts", "line": 9, "col": 0, "action_name": "submitForm", "actions": []}] | .check.unrendered_components = [{"path": "src/Foo.vue", "line": 1, "col": 0, "component_name": "Foo", "framework": "vue", "actions": []}] | .check.unused_component_props = [{"path": "src/Widget.vue", "line": 12, "col": 0, "component_name": "Widget", "prop_name": "variant", "actions": []}] | .check.unused_component_emits = [{"path": "src/Widget.vue", "line": 14, "col": 0, "component_name": "Widget", "emit_name": "submit", "actions": []}] | .check.unused_component_inputs = [{"path": "src/widget.component.ts", "line": 12, "col": 0, "component_name": "Widget", "input_name": "variant", "actions": []}] | .check.unused_component_outputs = [{"path": "src/widget.component.ts", "line": 14, "col": 0, "component_name": "Widget", "output_name": "submit", "actions": []}] | .check.unused_svelte_events = [{"path": "src/Child.svelte", "line": 6, "col": 0, "component_name": "Child", "event_name": "dead", "actions": []}] | .check.unprovided_injects = [{"path": "src/useTheme.ts", "line": 7, "col": 0, "key_name": "themeKey", "framework": "vue", "actions": []}] | .check.total_findings = (.check.total_findings + 8)' "$FIXTURES/combined.json" | jq -r -f "$JQ_DIR/summary-combined.jq" 2>&1)
 assert_contains "$OUT_FRAMEWORK" "| [Unused server actions](" "combined: unused-server-actions row in breakdown"
 assert_contains "$OUT_FRAMEWORK" "| [Unrendered components](" "combined: unrendered-components row in breakdown"
 assert_contains "$OUT_FRAMEWORK" "| [Unused component props](" "combined: unused-component-props row in breakdown"
@@ -2118,7 +2118,7 @@ assert_contains "$OUT_FRAMEWORK" "| [Unprovided injects](" "combined: unprovided
 OUT_LARGE=$(jq -n '
   {
     schema_version: 3,
-    check: {total_issues: 0, unused_files: [], unused_exports: [], unused_types: [], unused_dependencies: [], unused_dev_dependencies: [], unused_optional_dependencies: [], unused_enum_members: [], unused_class_members: [], unresolved_imports: [], unlisted_dependencies: [], duplicate_exports: [], circular_dependencies: [], boundary_violations: [], type_only_dependencies: [], test_only_dependencies: [], stale_suppressions: [], unused_catalog_entries: [], unresolved_catalog_references: [], unused_dependency_overrides: [], misconfigured_dependency_overrides: [], private_type_leaks: []},
+    check: {total_findings: 0, unused_files: [], unused_exports: [], unused_types: [], unused_dependencies: [], unused_dev_dependencies: [], unused_optional_dependencies: [], unused_enum_members: [], unused_class_members: [], unresolved_imports: [], unlisted_dependencies: [], duplicate_exports: [], circular_dependencies: [], boundary_violations: [], type_only_dependencies: [], test_only_dependencies: [], stale_suppressions: [], unused_catalog_entries: [], unresolved_catalog_references: [], unused_dependency_overrides: [], misconfigured_dependency_overrides: [], private_type_leaks: []},
     duplication: {
       stats: {clone_groups: 50, clone_instances: 200, files_with_clones: 50, duplicated_lines: 5000, total_lines: 100000, duplication_percentage: 5.0},
       clone_groups: ([range(0;50)] | map(. as $g | {line_count: ($g + 1), token_count: ($g * 5 + 50), instances: ([range(0;4)] | map(. as $i | {file: ("src/group_\($g)/file_\($i).ts"), start_line: ($i * 10 + 1), end_line: ($i * 10 + 9)}))}))
@@ -2177,15 +2177,15 @@ echo "  summary-combined.jq (no scoped row when unfiltered):"
 assert_not_contains "$OUT" "changed files" "unfiltered: no scoped maintainability row"
 
 echo "  summary-combined.jq (conditional tips):"
-assert_contains "$OUT" "fallow fix --dry-run" "tip: shows fix tip when fixable issues present"
+assert_contains "$OUT" "fallow fix --dry-run" "tip: shows fix tip when fixable findings present"
 assert_contains "$OUT" "@public" "tip: shows @public tip when unused exports present"
-OUT_NO_FIX=$(jq '.check.unused_exports = [] | .check.unused_dependencies = [] | .check.unused_enum_members = [] | .check.circular_dependencies = [{"files":["a.ts","b.ts"],"length":2}] | .check.total_issues = 1' "$FIXTURES/combined.json" | jq -r -f "$JQ_DIR/summary-combined.jq" 2>&1)
-assert_not_contains "$OUT_NO_FIX" "fallow fix" "tip: no fix tip when no fixable issues"
+OUT_NO_FIX=$(jq '.check.unused_exports = [] | .check.unused_dependencies = [] | .check.unused_enum_members = [] | .check.circular_dependencies = [{"files":["a.ts","b.ts"],"length":2}] | .check.total_findings = 1' "$FIXTURES/combined.json" | jq -r -f "$JQ_DIR/summary-combined.jq" 2>&1)
+assert_not_contains "$OUT_NO_FIX" "fallow fix" "tip: no fix tip when no fixable findings"
 assert_not_contains "$OUT_NO_FIX" "@public" "tip: no @public tip when no unused exports"
 
 echo "  summary-combined.jq (clean state):"
 OUT_CLEAN=$(jq -r -f "$JQ_DIR/summary-combined.jq" "$FIXTURES/combined-clean.json" 2>&1)
-assert_contains "$OUT_CLEAN" "Quality gate passed" "clean: no issues"
+assert_contains "$OUT_CLEAN" "Quality gate passed" "clean: no findings"
 assert_contains "$OUT_CLEAN" "Maintainability" "clean: shows maintainability"
 
 echo "  summary-combined.jq (delta header with trend):"
@@ -2267,21 +2267,21 @@ CAVEAT_LINES=$(printf '%s\n' "$OUT_CAVEAT" | grep -c "Caveat: ")
 assert_not_contains "$OUT" "Caveat:" "uncaveated run carries no caveat text"
 
 # Issue #449: kind_known: false branch renders a typo-fix annotation rather
-# than the "no longer matches any active issue" copy used for stale-but-known.
-OUT_UNKNOWN_KIND=$(jq '.unused_files = [] | .unused_exports = [] | .unused_types = [] | .unused_dependencies = [] | .unused_dev_dependencies = [] | .unused_optional_dependencies = [] | .unused_enum_members = [] | .unused_class_members = [] | .unresolved_imports = [] | .unlisted_dependencies = [] | .duplicate_exports = [] | .circular_dependencies = [] | .boundary_violations = [] | .type_only_dependencies = [] | .test_only_dependencies = [] | .unused_catalog_entries = [] | .empty_catalog_groups = [] | .unresolved_catalog_references = [] | .unused_dependency_overrides = [] | .misconfigured_dependency_overrides = [] | .private_type_leaks = [] | .stale_suppressions = [{"path": "src/utils.ts", "line": 1, "col": 0, "origin": {"type": "comment", "issue_kind": "complexity-typo", "is_file_level": false, "kind_known": false}}] | .total_issues = 1' "$FIXTURES/check.json" | jq -r -f "$JQ_DIR/annotations-check.jq" 2>&1)
+# than the "no longer matches any active finding" copy used for stale-but-known.
+OUT_UNKNOWN_KIND=$(jq '.unused_files = [] | .unused_exports = [] | .unused_types = [] | .unused_dependencies = [] | .unused_dev_dependencies = [] | .unused_optional_dependencies = [] | .unused_enum_members = [] | .unused_class_members = [] | .unresolved_imports = [] | .unlisted_dependencies = [] | .duplicate_exports = [] | .circular_dependencies = [] | .boundary_violations = [] | .type_only_dependencies = [] | .test_only_dependencies = [] | .unused_catalog_entries = [] | .empty_catalog_groups = [] | .unresolved_catalog_references = [] | .unused_dependency_overrides = [] | .misconfigured_dependency_overrides = [] | .private_type_leaks = [] | .stale_suppressions = [{"path": "src/utils.ts", "line": 1, "col": 0, "origin": {"type": "comment", "finding_kind": "complexity-typo", "is_file_level": false, "kind_known": false}}] | .total_findings = 1' "$FIXTURES/check.json" | jq -r -f "$JQ_DIR/annotations-check.jq" 2>&1)
 assert_contains "$OUT_UNKNOWN_KIND" "Unknown suppression kind" "unknown kind: typo title"
 assert_contains "$OUT_UNKNOWN_KIND" "complexity-typo" "unknown kind: verbatim token in message"
 assert_contains "$OUT_UNKNOWN_KIND" "fallow-ignore-next-line" "unknown kind: directive type preserved"
 assert_contains "$OUT_UNKNOWN_KIND" "Fix the typo" "unknown kind: actionable next step"
 
-OUT_MISSING_REASON=$(jq '.unused_files = [] | .unused_exports = [] | .unused_types = [] | .unused_dependencies = [] | .unused_dev_dependencies = [] | .unused_optional_dependencies = [] | .unused_enum_members = [] | .unused_class_members = [] | .unresolved_imports = [] | .unlisted_dependencies = [] | .duplicate_exports = [] | .circular_dependencies = [] | .boundary_violations = [] | .type_only_dependencies = [] | .test_only_dependencies = [] | .unused_catalog_entries = [] | .empty_catalog_groups = [] | .unresolved_catalog_references = [] | .unused_dependency_overrides = [] | .misconfigured_dependency_overrides = [] | .private_type_leaks = [] | .stale_suppressions = [{"path": "src/utils.ts", "line": 3, "col": 0, "missing_reason": true, "origin": {"type": "comment", "issue_kind": "code-duplication", "is_file_level": false, "kind_known": true}}] | .total_issues = 1' "$FIXTURES/check.json" | jq -r -f "$JQ_DIR/annotations-check.jq" 2>&1)
+OUT_MISSING_REASON=$(jq '.unused_files = [] | .unused_exports = [] | .unused_types = [] | .unused_dependencies = [] | .unused_dev_dependencies = [] | .unused_optional_dependencies = [] | .unused_enum_members = [] | .unused_class_members = [] | .unresolved_imports = [] | .unlisted_dependencies = [] | .duplicate_exports = [] | .circular_dependencies = [] | .boundary_violations = [] | .type_only_dependencies = [] | .test_only_dependencies = [] | .unused_catalog_entries = [] | .empty_catalog_groups = [] | .unresolved_catalog_references = [] | .unused_dependency_overrides = [] | .misconfigured_dependency_overrides = [] | .private_type_leaks = [] | .stale_suppressions = [{"path": "src/utils.ts", "line": 3, "col": 0, "missing_reason": true, "origin": {"type": "comment", "finding_kind": "code-duplication", "is_file_level": false, "kind_known": true}}] | .total_findings = 1' "$FIXTURES/check.json" | jq -r -f "$JQ_DIR/annotations-check.jq" 2>&1)
 assert_contains "$OUT_MISSING_REASON" "title=Suppression without a reason" "missing reason: own title"
 assert_contains "$OUT_MISSING_REASON" "after \`--\`" "missing reason: says where the reason goes"
 assert_not_contains "$OUT_MISSING_REASON" "Remove the suppression comment" "missing reason: does not tell the user to remove the comment"
 
 # A missing reason on a fallow-ignore-start range names the range marker,
 # not the next-line marker.
-OUT_RANGE_REASON=$(jq '.unused_files = [] | .unused_exports = [] | .unused_types = [] | .unused_dependencies = [] | .unused_dev_dependencies = [] | .unused_optional_dependencies = [] | .unused_enum_members = [] | .unused_class_members = [] | .unresolved_imports = [] | .unlisted_dependencies = [] | .duplicate_exports = [] | .circular_dependencies = [] | .boundary_violations = [] | .type_only_dependencies = [] | .test_only_dependencies = [] | .unused_catalog_entries = [] | .empty_catalog_groups = [] | .unresolved_catalog_references = [] | .unused_dependency_overrides = [] | .misconfigured_dependency_overrides = [] | .private_type_leaks = [] | .stale_suppressions = [{"path": "src/utils.ts", "line": 3, "col": 0, "origin": {"type": "comment", "issue_kind": "code-duplication", "is_file_level": false, "is_range": true}, "missing_reason": true}] | .total_issues = 1' "$FIXTURES/check.json" | jq -r -f "$JQ_DIR/annotations-check.jq" 2>&1)
+OUT_RANGE_REASON=$(jq '.unused_files = [] | .unused_exports = [] | .unused_types = [] | .unused_dependencies = [] | .unused_dev_dependencies = [] | .unused_optional_dependencies = [] | .unused_enum_members = [] | .unused_class_members = [] | .unresolved_imports = [] | .unlisted_dependencies = [] | .duplicate_exports = [] | .circular_dependencies = [] | .boundary_violations = [] | .type_only_dependencies = [] | .test_only_dependencies = [] | .unused_catalog_entries = [] | .empty_catalog_groups = [] | .unresolved_catalog_references = [] | .unused_dependency_overrides = [] | .misconfigured_dependency_overrides = [] | .private_type_leaks = [] | .stale_suppressions = [{"path": "src/utils.ts", "line": 3, "col": 0, "origin": {"type": "comment", "finding_kind": "code-duplication", "is_file_level": false, "is_range": true}, "missing_reason": true}] | .total_findings = 1' "$FIXTURES/check.json" | jq -r -f "$JQ_DIR/annotations-check.jq" 2>&1)
 assert_contains "$OUT_RANGE_REASON" "title=Suppression without a reason" "range marker: missing-reason title"
 assert_contains "$OUT_RANGE_REASON" "fallow-ignore-start" "range marker: directive is fallow-ignore-start"
 assert_not_contains "$OUT_RANGE_REASON" "fallow-ignore-next-line" "range marker: no next-line directive"
@@ -2428,8 +2428,8 @@ OUT=$(jq --argjson changed '["src/helpers/api.ts"]' -f "$JQ_DIR/filter-changed.j
 assert_valid_json "$OUT" "valid JSON"
 assert_json_value "$OUT" '.unused_exports | length' "3" "keeps only exports in changed files"
 assert_json_value "$OUT" '.unused_files | length' "0" "no unused files match changed path"
-assert_json_value "$OUT" '.unused_dependencies | length' "3" "preserves dependency issues (not file-scoped)"
-assert_json_value "$OUT" '.total_issues' "7" "recalculates total_issues"
+assert_json_value "$OUT" '.unused_dependencies | length' "3" "preserves dependency findings (not file-scoped)"
+assert_json_value "$OUT" '.total_findings' "7" "recalculates total_findings"
 
 echo "  check with no matching files:"
 OUT=$(jq --argjson changed '["nonexistent.ts"]' -f "$JQ_DIR/filter-changed.jq" "$FIXTURES/check.json" 2>&1)
@@ -2438,7 +2438,7 @@ assert_json_value "$OUT" '.unused_dependencies | length' "3" "deps preserved eve
 
 echo "  check clean passthrough:"
 OUT=$(jq --argjson changed '["src/a.ts"]' -f "$JQ_DIR/filter-changed.jq" "$FIXTURES/check-clean.json" 2>&1)
-assert_json_value "$OUT" '.total_issues' "0" "clean results stay at 0"
+assert_json_value "$OUT" '.total_findings' "0" "clean results stay at 0"
 
 echo "  health format:"
 OUT=$(jq --argjson changed '["src/helpers/content-parser.ts"]' -f "$JQ_DIR/filter-changed.jq" "$FIXTURES/health.json" 2>&1)
@@ -2465,20 +2465,20 @@ echo "  combined format:"
 OUT=$(jq --argjson changed '["src/helpers/api.ts"]' -f "$JQ_DIR/filter-changed.jq" "$FIXTURES/combined.json" 2>&1)
 assert_valid_json "$OUT" "valid JSON"
 assert_json_value "$OUT" '.check.unused_exports | length' "3" "filters check sub-object"
-assert_json_value "$OUT" '.check.total_issues' "6" "recalculates check total"
+assert_json_value "$OUT" '.check.total_findings' "6" "recalculates check total"
 
 echo "  combined clean passthrough:"
 OUT=$(jq --argjson changed '["src/a.ts"]' -f "$JQ_DIR/filter-changed.jq" "$FIXTURES/combined-clean.json" 2>&1)
-assert_json_value "$OUT" '.check.total_issues' "0" "clean combined stays at 0"
+assert_json_value "$OUT" '.check.total_findings' "0" "clean combined stays at 0"
 
 echo "  boundary violation filter:"
-BV_INPUT='{"total_issues":2,"unused_files":[],"unused_exports":[],"unused_types":[],"unused_dependencies":[],"unused_dev_dependencies":[],"unused_optional_dependencies":[],"unused_enum_members":[],"unused_class_members":[],"unresolved_imports":[],"unlisted_dependencies":[],"duplicate_exports":[],"circular_dependencies":[],"boundary_violations":[{"from_path":"src/ui/App.ts","to_path":"src/db/query.ts","from_zone":"ui","to_zone":"db","import_specifier":"src/db/query.ts","line":5,"col":9},{"from_path":"src/api/handler.ts","to_path":"src/db/repo.ts","from_zone":"api","to_zone":"db","import_specifier":"src/db/repo.ts","line":10,"col":9}],"type_only_dependencies":[]}'
+BV_INPUT='{"total_findings":2,"unused_files":[],"unused_exports":[],"unused_types":[],"unused_dependencies":[],"unused_dev_dependencies":[],"unused_optional_dependencies":[],"unused_enum_members":[],"unused_class_members":[],"unresolved_imports":[],"unlisted_dependencies":[],"duplicate_exports":[],"circular_dependencies":[],"boundary_violations":[{"from_path":"src/ui/App.ts","to_path":"src/db/query.ts","from_zone":"ui","to_zone":"db","import_specifier":"src/db/query.ts","line":5,"col":9},{"from_path":"src/api/handler.ts","to_path":"src/db/repo.ts","from_zone":"api","to_zone":"db","import_specifier":"src/db/repo.ts","line":10,"col":9}],"type_only_dependencies":[]}'
 OUT=$(echo "$BV_INPUT" | jq --argjson changed '["src/ui/App.ts"]' -f "$JQ_DIR/filter-changed.jq" 2>&1)
 assert_json_value "$OUT" '.boundary_violations | length' "1" "keeps only violations from changed files"
-assert_json_value "$OUT" '.total_issues' "1" "recalculates total after filtering"
+assert_json_value "$OUT" '.total_findings' "1" "recalculates total after filtering"
 
 echo "  circular dependency filter:"
-CD_INPUT='{"total_issues":1,"unused_files":[],"unused_exports":[],"unused_types":[],"unused_dependencies":[],"unused_dev_dependencies":[],"unused_optional_dependencies":[],"unused_enum_members":[],"unused_class_members":[],"unresolved_imports":[],"unlisted_dependencies":[],"duplicate_exports":[],"circular_dependencies":[{"files":["src/a.ts","src/b.ts"],"length":2,"line":1,"col":0}],"boundary_violations":[],"type_only_dependencies":[]}'
+CD_INPUT='{"total_findings":1,"unused_files":[],"unused_exports":[],"unused_types":[],"unused_dependencies":[],"unused_dev_dependencies":[],"unused_optional_dependencies":[],"unused_enum_members":[],"unused_class_members":[],"unresolved_imports":[],"unlisted_dependencies":[],"duplicate_exports":[],"circular_dependencies":[{"files":["src/a.ts","src/b.ts"],"length":2,"line":1,"col":0}],"boundary_violations":[],"type_only_dependencies":[]}'
 OUT=$(echo "$CD_INPUT" | jq --argjson changed '["src/a.ts"]' -f "$JQ_DIR/filter-changed.jq" 2>&1)
 assert_json_value "$OUT" '.circular_dependencies | length' "1" "keeps cycle if any file changed"
 OUT=$(echo "$CD_INPUT" | jq --argjson changed '["src/c.ts"]' -f "$JQ_DIR/filter-changed.jq" 2>&1)
@@ -3244,7 +3244,7 @@ assert_contains "$(cat "$SCRIPTS_DIR/review.sh")" "fallow ci post-review" "revie
 assert_contains "$(cat "$SCRIPTS_DIR/review.sh")" "RESOLUTION_NOUN" "review.sh logs and pluralizes reconciliation reply counts"
 assert_contains "$(cat "$SCRIPTS_DIR/review.sh")" "THREAD_NOUN" "review.sh logs and pluralizes resolved-thread counts"
 assert_not_contains "$(cat "$SCRIPTS_DIR/review.sh")" "--input -" "review.sh does not retry with consumed stdin"
-if sed -n '/name: Post review comments/,/run: bash/p' "$DIR/../../action.yml" | /usr/bin/grep -q "steps.analyze.outputs.issues != '0'"; then
+if sed -n '/name: Post review comments/,/run: bash/p' "$DIR/../../action.yml" | /usr/bin/grep -q "steps.analyze.outputs.findings != '0'"; then
   fail "Post review comments action condition" "must run on zero-issue analyses so stale inline review threads can be resolved"
 else
   pass "Post review comments action condition runs on zero-issue analyses"
@@ -3591,9 +3591,9 @@ OUT=$(cd "$WORK_DIR" && \
         RESULTS_FILE="fallow-results-scoped.json"
       fi
     fi
-    jq -r ".total_issues" "$RESULTS_FILE"
+    jq -r ".total_findings" "$RESULTS_FILE"
   ' 2>&1)
-[ "$OUT" = "7" ] && pass "filters to 7 issues (pre-computed)" || fail "pre-computed filter" "expected 7, got $OUT"
+[ "$OUT" = "7" ] && pass "filters to 7 findings (pre-computed)" || fail "pre-computed filter" "expected 7, got $OUT"
 
 echo "  fallback to unfiltered when no pre-computed file:"
 rm -f "$WORK_DIR/fallow-changed-files.json"
@@ -3617,9 +3617,9 @@ OUT=$(cd "$WORK_DIR" && \
     if [ -n "$CHANGED_JSON" ] && [ "$CHANGED_JSON" != "[]" ]; then
       jq --argjson changed "$CHANGED_JSON" -f "${ACTION_JQ_DIR}/filter-changed.jq" fallow-results.json > fallow-results-scoped.json 2>/dev/null && RESULTS_FILE="fallow-results-scoped.json"
     fi
-    jq -r ".total_issues" "$RESULTS_FILE"
+    jq -r ".total_findings" "$RESULTS_FILE"
   ' 2>&1)
-EXPECTED_TOTAL=$(jq -r '.total_issues' "$FIXTURES/check.json")
+EXPECTED_TOTAL=$(jq -r '.total_findings' "$FIXTURES/check.json")
 [ "$OUT" = "$EXPECTED_TOTAL" ] && pass "unfiltered when no pre-computed file" || fail "no pre-computed fallback" "expected $EXPECTED_TOTAL, got $OUT"
 
 echo "  empty changed list produces no filtering:"
@@ -3636,7 +3636,7 @@ OUT=$(cd "$WORK_DIR" && \
     if [ -n "$CHANGED_JSON" ] && [ "$CHANGED_JSON" != "[]" ]; then
       jq --argjson changed "$CHANGED_JSON" -f "${ACTION_JQ_DIR}/filter-changed.jq" fallow-results.json > fallow-results-scoped.json 2>/dev/null && RESULTS_FILE="fallow-results-scoped.json"
     fi
-    jq -r ".total_issues" "$RESULTS_FILE"
+    jq -r ".total_findings" "$RESULTS_FILE"
   ' 2>&1)
 [ "$OUT" = "$EXPECTED_TOTAL" ] && pass "empty list skips filtering" || fail "empty list guard" "expected $EXPECTED_TOTAL, got $OUT"
 
@@ -3655,7 +3655,7 @@ OUT=$(cd "$WORK_DIR" && \
     if [ -n "$CHANGED_JSON" ] && [ "$CHANGED_JSON" != "[]" ]; then
       jq --argjson changed "$CHANGED_JSON" -f "${ACTION_JQ_DIR}/filter-changed.jq" fallow-results.json > fallow-results-scoped.json 2>/dev/null && RESULTS_FILE="fallow-results-scoped.json"
     fi
-    jq -r ".check.total_issues" "$RESULTS_FILE"
+    jq -r ".check.total_findings" "$RESULTS_FILE"
   ' 2>&1)
 [ "$OUT" = "6" ] && pass "combined format filters check section" || fail "combined pre-computed" "expected 6, got $OUT"
 
@@ -3669,7 +3669,7 @@ OUT=$(cd "$WORK_DIR" && \
     if [ -n "${CHANGED_SINCE:-}" ]; then
       echo "ERROR: should not enter filter block"
     fi
-    jq -r ".total_issues" "$RESULTS_FILE"
+    jq -r ".total_findings" "$RESULTS_FILE"
   ' 2>&1)
 [ "$OUT" = "$EXPECTED_TOTAL" ] && pass "no CHANGED_SINCE skips filtering" || fail "no CHANGED_SINCE guard" "expected $EXPECTED_TOTAL, got $OUT"
 
@@ -3736,7 +3736,7 @@ assert_not_contains "$(cat "$DEGRADED_SUMMARY_FILE")" "Some files never reached 
 
 # summary.sh writes a `Gates:` line from `FALLOW_GATES_FAILED` alone. The
 # analyze.sh cases cover how a failing default rule reaches that list when
-# `fail-on-issues` is false.
+# `fail-on-findings` is false.
 GATES_SUMMARY_FILE="$WORK_DIR/gates-summary.md"
 : > "$GATES_SUMMARY_FILE"
 OUT=$(cd "$WORK_DIR" && \
@@ -4271,39 +4271,39 @@ assert_contains "$GATE_LOG" "::debug::" "gate: unreadable visibility with probe 
 
 rm -rf "$GATE_DIR"
 
-PROP_CHECK=$(jq -nc '{total_issues:1,prop_drilling_chains:[{prop:"user",depth:3,effective_severity:"error",hops:[{file:"src/Page.tsx",line:4,component:"Page"},{file:"src/Profile.tsx",line:3,component:"Profile"}]}]}')
+PROP_CHECK=$(jq -nc '{total_findings:1,prop_drilling_chains:[{prop:"user",depth:3,effective_severity:"error",hops:[{file:"src/Page.tsx",line:4,component:"Page"},{file:"src/Profile.tsx",line:3,component:"Profile"}]}]}')
 PROP_SCOPED=$(jq --argjson changed '["src/Profile.tsx"]' -f "$JQ_DIR/filter-changed.jq" <<< "$PROP_CHECK")
-assert_contains "$(jq -c '[.total_issues,.prop_drilling_chains[0].hops[0].file]' <<< "$PROP_SCOPED")" '[1,"src/Page.tsx"]' "prop scope: downstream changes keep enforced chain and source anchor"
+assert_contains "$(jq -c '[.total_findings,.prop_drilling_chains[0].hops[0].file]' <<< "$PROP_SCOPED")" '[1,"src/Page.tsx"]' "prop scope: downstream changes keep enforced chain and source anchor"
 PROP_SCOPED=$(jq --argjson changed '["src/main.tsx"]' -f "$JQ_DIR/filter-changed.jq" <<< "$PROP_CHECK")
-assert_contains "$(jq -c '[.total_issues,(.prop_drilling_chains|length)]' <<< "$PROP_SCOPED")" '[0,0]' "prop scope: unrelated changes remove enforced chain"
-PROP_WARN=$(jq '.total_issues=0 | .prop_drilling_chains[0].effective_severity="warn"' <<< "$PROP_CHECK")
+assert_contains "$(jq -c '[.total_findings,(.prop_drilling_chains|length)]' <<< "$PROP_SCOPED")" '[0,0]' "prop scope: unrelated changes remove enforced chain"
+PROP_WARN=$(jq '.total_findings=0 | .prop_drilling_chains[0].effective_severity="warn"' <<< "$PROP_CHECK")
 PROP_SCOPED=$(jq --argjson changed '["src/Page.tsx"]' -f "$JQ_DIR/filter-changed.jq" <<< "$PROP_WARN")
-assert_contains "$(jq -c '[.total_issues,(.prop_drilling_chains|length)]' <<< "$PROP_SCOPED")" '[0,1]' "prop scope: source-owned warning stays advisory"
+assert_contains "$(jq -c '[.total_findings,(.prop_drilling_chains|length)]' <<< "$PROP_SCOPED")" '[0,1]' "prop scope: source-owned warning stays advisory"
 PROP_SCOPED=$(jq --argjson changed '["src/Profile.tsx"]' -f "$JQ_DIR/filter-changed.jq" <<< "$PROP_WARN")
-assert_contains "$(jq -c '[.total_issues,(.prop_drilling_chains|length)]' <<< "$PROP_SCOPED")" '[0,0]' "prop scope: warnings retain source-only scope"
+assert_contains "$(jq -c '[.total_findings,(.prop_drilling_chains|length)]' <<< "$PROP_SCOPED")" '[0,0]' "prop scope: warnings retain source-only scope"
 PROP_EMPTY=$(jq '.prop_drilling_chains[0].hops=[]' <<< "$PROP_CHECK")
 PROP_SCOPED=$(jq --argjson changed '["src/main.tsx"]' -f "$JQ_DIR/filter-changed.jq" <<< "$PROP_EMPTY")
-assert_contains "$(jq -c '[.total_issues,(.prop_drilling_chains|length)]' <<< "$PROP_SCOPED")" '[1,1]' "prop scope: empty-hop imported error stays counted without fabricated path"
+assert_contains "$(jq -c '[.total_findings,(.prop_drilling_chains|length)]' <<< "$PROP_SCOPED")" '[1,1]' "prop scope: empty-hop imported error stays counted without fabricated path"
 
 # Component health errors count after changed-file filtering; warnings remain advisory.
-COMPONENT_CHECK='{"total_issues":2,"thin_wrappers":[{"file":"src/Wrapper.tsx","effective_severity":"error"}],"duplicate_prop_shapes":[{"file":"src/Field.tsx","effective_severity":"error"},{"file":"src/Other.tsx","effective_severity":"warn"}]}'
+COMPONENT_CHECK='{"total_findings":2,"thin_wrappers":[{"file":"src/Wrapper.tsx","effective_severity":"error"}],"duplicate_prop_shapes":[{"file":"src/Field.tsx","effective_severity":"error"},{"file":"src/Other.tsx","effective_severity":"warn"}]}'
 COMPONENT_SCOPED=$(jq --argjson changed '["src/Wrapper.tsx"]' -f "$JQ_DIR/filter-changed.jq" <<< "$COMPONENT_CHECK")
-assert_contains "$(jq -c '[.total_issues,(.thin_wrappers|length),(.duplicate_prop_shapes|length)]' <<< "$COMPONENT_SCOPED")" '[1,1,0]' "component scope: wrapper errors retain their own anchor and total"
+assert_contains "$(jq -c '[.total_findings,(.thin_wrappers|length),(.duplicate_prop_shapes|length)]' <<< "$COMPONENT_SCOPED")" '[1,1,0]' "component scope: wrapper errors retain their own anchor and total"
 COMPONENT_SCOPED=$(jq --argjson changed '["src/Field.tsx"]' -f "$JQ_DIR/filter-changed.jq" <<< "$COMPONENT_CHECK")
-assert_contains "$(jq -c '[.total_issues,(.thin_wrappers|length),(.duplicate_prop_shapes|length)]' <<< "$COMPONENT_SCOPED")" '[1,0,1]' "component scope: duplicate shape errors retain their own anchor and total"
+assert_contains "$(jq -c '[.total_findings,(.thin_wrappers|length),(.duplicate_prop_shapes|length)]' <<< "$COMPONENT_SCOPED")" '[1,0,1]' "component scope: duplicate shape errors retain their own anchor and total"
 COMPONENT_SCOPED=$(jq --argjson changed '["src/Other.tsx"]' -f "$JQ_DIR/filter-changed.jq" <<< "$COMPONENT_CHECK")
-assert_contains "$(jq -c '[.total_issues,(.thin_wrappers|length),(.duplicate_prop_shapes|length)]' <<< "$COMPONENT_SCOPED")" '[0,0,1]' "component scope: shape warnings remain visible and advisory"
+assert_contains "$(jq -c '[.total_findings,(.thin_wrappers|length),(.duplicate_prop_shapes|length)]' <<< "$COMPONENT_SCOPED")" '[0,0,1]' "component scope: shape warnings remain visible and advisory"
 
 # --- Rule summary drift guard ---
 #
 # A new fallow dead-code Rule must be wired into every GitHub jq surface
 # that serves every fallow version, or it vanishes silently from PR output.
 # This guard derives the canonical dead-code id set (from `fallow schema`,
-# falling back to issue_meta.rs) and asserts each one's JSON key is referenced
+# falling back to finding_meta.rs) and asserts each one's JSON key is referenced
 # by every gated surface.
 #
 # Surface expectations:
-#   filter-changed.jq     "all"    per-changed-file filter + total_issues recount
+#   filter-changed.jq     "all"    per-changed-file filter + total_findings recount
 #
 # The summary-*.jq and annotations-*.jq files are frozen legacy renderers for
 # fallow before 3.4.2, which do not emit newer kinds, so this guard does not
@@ -4312,7 +4312,7 @@ assert_contains "$(jq -c '[.total_issues,(.thin_wrappers|length),(.duplicate_pro
 # crates/cli/src/report/github_summary.rs check it.
 #
 # History: filter-changed.jq once omitted `test-only-dependency` (the key was
-# absent from the total_issues recount so a --changed-since count undercounted
+# absent from the total_findings recount so a --changed-since count undercounted
 # it). That omission is now closed, so the surface gates "all" with no
 # allow-list.
 
@@ -4330,7 +4330,7 @@ assert_issuekind_summary_coverage "github filter-changed" "$JQ_DIR/filter-change
 # dead-code kind missing from it leaves the kind uncounted and unfilterable in
 # the editor sidebar even though the server emits a squiggle for it.
 assert_issuekind_vscode_category_coverage "vscode DIAGNOSTIC_CATEGORIES" \
-  "$DIR/../../editors/vscode/src/generated/issue-types.ts"
+  "$DIR/../../editors/vscode/src/generated/rules.ts"
 
 # --- VS Code drift guard pipefail regression ---
 
@@ -4341,7 +4341,7 @@ assert_large_vscode_drift_guard() {
   catalog="$work/catalog.ts"
   wiring="$work/editors/vscode/test/deadCodeKindDrift.test.ts"
   mkdir -p "$work/action/tests" "$(dirname "$wiring")"
-  cp "$DIR/../../editors/vscode/src/generated/issue-types.ts" "$catalog"
+  cp "$DIR/../../editors/vscode/src/generated/rules.ts" "$catalog"
   cp "$DIR/../../editors/vscode/test/deadCodeKindDrift.test.ts" "$wiring"
   # Matching tokens occur before padding that exceeds platform pipe buffers.
   awk 'BEGIN { for (i = 0; i < 20000; i++) print "// large-source padding preserves the existing diagnostic catalog and finding wiring" }' > "$work/padding"
@@ -4417,7 +4417,7 @@ fi
 # The real binary serializes the array in its own declaration order, never in
 # argv order, so the mock sorts into that order too: the script's rule reads the
 # list and a mock that emitted argv order would test a shape no run produces.
-REASON_ORDER="diff changed-since changed-files workspace changed-workspaces scope file issue-type-filter production include-entry-exports"
+REASON_ORDER="diff changed-since changed-files workspace changed-workspaces scope file rule-filter production include-entry-exports"
 found=""
 for arg in "$@"; do
   case "$arg" in
@@ -4449,25 +4449,25 @@ if [ -n "$reasons" ]; then
   scoped=true
 fi
 if [ "${MOCK_NO_STALENESS:-}" = "1" ]; then
-  printf '{"schema_version":9,"total_issues":0,"baseline":{"entries":8,"matched":3}}\n'
+  printf '{"schema_version":9,"total_findings":0,"baseline":{"entries":8,"matched":3}}\n'
   exit 0
 fi
 # An audit-shaped envelope: one staleness object per section, which is what
 # makes the first-match `//` chain the wrong reader for this command.
 if [ "${MOCK_AUDIT_BASELINES:-}" = "1" ]; then
-  printf '{"kind":"audit","schema_version":6,"total_issues":0,"verdict":"pass","dead_code":{"baseline_staleness":{"baseline_entries":12,"matched_entries":4,"stale_entries":8,"current_findings":4,"change_scoped":true,"stale":false,"warning":"none","gate_trips":false,"scope_reasons":["changed-since"]}},"duplication":{"baseline_staleness":{"baseline_entries":3,"matched_entries":0,"stale_entries":3,"current_findings":0,"change_scoped":true,"stale":false,"warning":"none","gate_trips":false,"scope_reasons":["changed-files"]}},"complexity":{"summary":{"baseline_staleness":{"baseline_entries":0,"matched_entries":0,"stale_entries":0,"current_findings":0,"change_scoped":true,"stale":false,"warning":"none","gate_trips":false,"unrecognised_format":true,"scope_reasons":["changed-files"]}}},"gate_outcomes":{"stale-baseline":{"status":"skipped","enforced":false},"audit-verdict":{"status":"pass","enforced":true}}}\n'
+  printf '{"kind":"audit","schema_version":6,"total_findings":0,"verdict":"pass","dead_code":{"baseline_staleness":{"baseline_entries":12,"matched_entries":4,"stale_entries":8,"current_findings":4,"change_scoped":true,"stale":false,"warning":"none","gate_trips":false,"scope_reasons":["changed-since"]}},"duplication":{"baseline_staleness":{"baseline_entries":3,"matched_entries":0,"stale_entries":3,"current_findings":0,"change_scoped":true,"stale":false,"warning":"none","gate_trips":false,"scope_reasons":["changed-files"]}},"complexity":{"summary":{"baseline_staleness":{"baseline_entries":0,"matched_entries":0,"stale_entries":0,"current_findings":0,"change_scoped":true,"stale":false,"warning":"none","gate_trips":false,"unrecognised_format":true,"scope_reasons":["changed-files"]}}},"gate_outcomes":{"stale-baseline":{"status":"skipped","enforced":false},"audit-verdict":{"status":"pass","enforced":true}}}\n'
   exit 0
 fi
 # The same shape with every section stating its recognition verdict outright,
 # including a literal `false`, which the shared reader keeps distinct from an
 # absent member.
 if [ "${MOCK_AUDIT_BASELINES:-}" = "2" ]; then
-  printf '{"kind":"audit","schema_version":6,"total_issues":0,"verdict":"pass","dead_code":{"baseline_staleness":{"baseline_entries":12,"matched_entries":4,"stale_entries":8,"current_findings":4,"change_scoped":true,"stale":false,"warning":"none","gate_trips":false,"unrecognised_format":false,"scope_reasons":["changed-since"]}},"complexity":{"summary":{"baseline_staleness":{"baseline_entries":0,"matched_entries":0,"stale_entries":0,"current_findings":0,"change_scoped":true,"stale":false,"warning":"none","gate_trips":true,"unrecognised_format":true,"scope_reasons":["changed-files"]}}},"gate_outcomes":{"stale-baseline":{"status":"skipped","enforced":false},"audit-verdict":{"status":"pass","enforced":true}}}\n'
+  printf '{"kind":"audit","schema_version":6,"total_findings":0,"verdict":"pass","dead_code":{"baseline_staleness":{"baseline_entries":12,"matched_entries":4,"stale_entries":8,"current_findings":4,"change_scoped":true,"stale":false,"warning":"none","gate_trips":false,"unrecognised_format":false,"scope_reasons":["changed-since"]}},"complexity":{"summary":{"baseline_staleness":{"baseline_entries":0,"matched_entries":0,"stale_entries":0,"current_findings":0,"change_scoped":true,"stale":false,"warning":"none","gate_trips":true,"unrecognised_format":true,"scope_reasons":["changed-files"]}}},"gate_outcomes":{"stale-baseline":{"status":"skipped","enforced":false},"audit-verdict":{"status":"pass","enforced":true}}}\n'
   exit 0
 fi
 # The audit shape with a writer named on the complexity section.
 if [ "${MOCK_AUDIT_BASELINES:-}" = "3" ]; then
-  printf '{"kind":"audit","schema_version":6,"total_issues":0,"verdict":"pass","complexity":{"summary":{"baseline_staleness":{"baseline_entries":0,"matched_entries":0,"stale_entries":0,"current_findings":0,"change_scoped":true,"stale":false,"warning":"none","gate_trips":true,"unrecognised_format":true,"saved_by":"dead-code","scope_reasons":["changed-files"]}}},"gate_outcomes":{"stale-baseline":{"status":"skipped","enforced":false},"audit-verdict":{"status":"pass","enforced":true}}}\n'
+  printf '{"kind":"audit","schema_version":6,"total_findings":0,"verdict":"pass","complexity":{"summary":{"baseline_staleness":{"baseline_entries":0,"matched_entries":0,"stale_entries":0,"current_findings":0,"change_scoped":true,"stale":false,"warning":"none","gate_trips":true,"unrecognised_format":true,"saved_by":"dead-code","scope_reasons":["changed-files"]}}},"gate_outcomes":{"stale-baseline":{"status":"skipped","enforced":false},"audit-verdict":{"status":"pass","enforced":true}}}\n'
   exit 0
 fi
 # A bare-run envelope with a health or duplication section baseline. The `check`
@@ -4475,22 +4475,22 @@ fi
 # each section has to be read on its own.
 if [ "${MOCK_BARE_SECTIONS:-}" = "1" ]; then
   if [ "$scoped" = "true" ]; then
-    printf '{"schema_version":9,"total_issues":0,"health":{"summary":{"baseline_staleness":{"baseline_entries":6,"matched_entries":0,"stale_entries":6,"current_findings":0,"change_scoped":true,"stale":false,"warning":"none","gate_trips":false,"scope_reasons":[%s]}}},"gate_outcomes":{"stale-baseline":{"status":"skipped","enforced":false}}}\n' "$reasons"
+    printf '{"schema_version":9,"total_findings":0,"health":{"summary":{"baseline_staleness":{"baseline_entries":6,"matched_entries":0,"stale_entries":6,"current_findings":0,"change_scoped":true,"stale":false,"warning":"none","gate_trips":false,"scope_reasons":[%s]}}},"gate_outcomes":{"stale-baseline":{"status":"skipped","enforced":false}}}\n' "$reasons"
   else
-    printf '{"schema_version":9,"total_issues":0,"health":{"summary":{"baseline_staleness":{"baseline_entries":6,"matched_entries":2,"stale_entries":4,"current_findings":2,"change_scoped":false,"stale":true,"warning":"partial","gate_trips":true}}},"gate_outcomes":{"stale-baseline":{"status":"fail","enforced":false}}}\n'
+    printf '{"schema_version":9,"total_findings":0,"health":{"summary":{"baseline_staleness":{"baseline_entries":6,"matched_entries":2,"stale_entries":4,"current_findings":2,"change_scoped":false,"stale":true,"warning":"partial","gate_trips":true}}},"gate_outcomes":{"stale-baseline":{"status":"fail","enforced":false}}}\n'
   fi
   exit 0
 fi
 if [ "${MOCK_BARE_SECTIONS:-}" = "2" ]; then
-  printf '{"schema_version":9,"total_issues":0,"duplication":{"baseline_staleness":{"baseline_entries":0,"matched_entries":0,"stale_entries":0,"current_findings":0,"change_scoped":false,"stale":false,"warning":"none","gate_trips":true,"unrecognised_format":true,"saved_by":"health"}},"gate_outcomes":{"stale-baseline":{"status":"fail","enforced":false}}}\n'
+  printf '{"schema_version":9,"total_findings":0,"duplication":{"baseline_staleness":{"baseline_entries":0,"matched_entries":0,"stale_entries":0,"current_findings":0,"change_scoped":false,"stale":false,"warning":"none","gate_trips":true,"unrecognised_format":true,"saved_by":"health"}},"gate_outcomes":{"stale-baseline":{"status":"fail","enforced":false}}}\n'
   exit 0
 fi
 if [ "${MOCK_BARE_SECTIONS:-}" = "3" ]; then
-  printf '{"schema_version":9,"total_issues":0,"health":{"summary":{"baseline_staleness":{"baseline_entries":6,"matched_entries":6,"stale_entries":0,"current_findings":6,"change_scoped":false,"stale":false,"warning":"none","gate_trips":false}}},"gate_outcomes":{"stale-baseline":{"status":"pass","enforced":false}}}\n'
+  printf '{"schema_version":9,"total_findings":0,"health":{"summary":{"baseline_staleness":{"baseline_entries":6,"matched_entries":6,"stale_entries":0,"current_findings":6,"change_scoped":false,"stale":false,"warning":"none","gate_trips":false}}},"gate_outcomes":{"stale-baseline":{"status":"pass","enforced":false}}}\n'
   exit 0
 fi
 if [ "${MOCK_BARE_SECTIONS:-}" = "4" ]; then
-  printf '{"schema_version":9,"total_issues":0,"health":{"summary":{"baseline_staleness":{"baseline_entries":6,"matched_entries":6,"stale_entries":0,"tightenable_entries":1,"current_findings":6,"change_scoped":false,"stale":false,"warning":"none","gate_trips":true}}},"gate_outcomes":{"stale-baseline":{"status":"fail","enforced":false}}}\n'
+  printf '{"schema_version":9,"total_findings":0,"health":{"summary":{"baseline_staleness":{"baseline_entries":6,"matched_entries":6,"stale_entries":0,"tightenable_entries":1,"current_findings":6,"change_scoped":false,"stale":false,"warning":"none","gate_trips":true}}},"gate_outcomes":{"stale-baseline":{"status":"fail","enforced":false}}}\n'
   exit 0
 fi
 if [ "${MOCK_GATE_RUN_BROKEN:-}" = "1" ] && [ "$scoped" = "false" ]; then
@@ -4504,9 +4504,9 @@ stale=$((entries - matched))
 findings=${MOCK_FINDINGS:-3}
 if [ "$scoped" = "true" ]; then
   if [ "${MOCK_NO_SCOPE_REASONS:-}" = "1" ]; then
-    printf '{"schema_version":9,"total_issues":0,"baseline_staleness":{"baseline_entries":%s,"matched_entries":0,"stale_entries":%s,"current_findings":0,"change_scoped":true,"stale":false,"warning":"none","gate_trips":false}}\n' "$entries" "$entries"
+    printf '{"schema_version":9,"total_findings":0,"baseline_staleness":{"baseline_entries":%s,"matched_entries":0,"stale_entries":%s,"current_findings":0,"change_scoped":true,"stale":false,"warning":"none","gate_trips":false}}\n' "$entries" "$entries"
   else
-    printf '{"schema_version":9,"total_issues":0,"baseline_staleness":{"baseline_entries":%s,"matched_entries":0,"stale_entries":%s,"current_findings":0,"change_scoped":true,"stale":false,"warning":"none","gate_trips":false,"scope_reasons":[%s]}}\n' "$entries" "$entries" "$reasons"
+    printf '{"schema_version":9,"total_findings":0,"baseline_staleness":{"baseline_entries":%s,"matched_entries":0,"stale_entries":%s,"current_findings":0,"change_scoped":true,"stale":false,"warning":"none","gate_trips":false,"scope_reasons":[%s]}}\n' "$entries" "$entries" "$reasons"
   fi
   exit 0
 fi
@@ -4533,9 +4533,9 @@ if [ "${MOCK_UNRECOGNISED:-}" = "1" ]; then
     unrecognised="${unrecognised},\"saved_by\":null"
   fi
 fi
-# `stats.clone_groups` is the issue count of `fallow duplication`.
-printf '{"schema_version":9,"total_issues":%s,"stats":{"clone_groups":0},"baseline_staleness":{"baseline_entries":%s,"matched_entries":%s,"stale_entries":%s,"current_findings":%s,"change_scoped":false,"stale":%s,"warning":"%s","gate_trips":%s%s%s}}\n' \
-  "${MOCK_TOTAL_ISSUES:-0}" "$entries" "$matched" "$stale" "$findings" "$stale_flag" "$advisory" "$gate_trips" "$tightenable_json" "$unrecognised"
+# `stats.clone_groups` is the finding count of `fallow duplication`.
+printf '{"schema_version":9,"total_findings":%s,"stats":{"clone_groups":0},"baseline_staleness":{"baseline_entries":%s,"matched_entries":%s,"stale_entries":%s,"current_findings":%s,"change_scoped":false,"stale":%s,"warning":"%s","gate_trips":%s%s%s}}\n' \
+  "${MOCK_TOTAL_FINDINGS:-0}" "$entries" "$matched" "$stale" "$findings" "$stale_flag" "$advisory" "$gate_trips" "$tightenable_json" "$unrecognised"
 if [ "${MOCK_EXIT_ONE:-}" = "1" ]; then
   exit 1
 fi
@@ -4591,7 +4591,7 @@ run_stale_analyze INPUT_COMMAND="dead-code" INPUT_BASELINE="baseline.json" \
 assert_contains "$STALE_STDOUT" "::warning::fallow: baseline has 8 entries but matched nothing this run" \
   "stale gate: zero overlap keeps its own wording"
 
-# 3. The issue's headline case: nothing left to report, every entry dead, the
+# 3. The finding's headline case: nothing left to report, every entry dead, the
 # advisory silent by design, and the gate the only thing that can speak.
 run_stale_analyze INPUT_COMMAND="dead-code" INPUT_BASELINE="baseline.json" \
   MOCK_ADVISORY="none" MOCK_MATCHED="0" MOCK_FINDINGS="0" \
@@ -4605,28 +4605,28 @@ if [ "$STALE_EXIT" -eq 1 ]; then
 else
   fail "stale gate: a tripped gate exits 1" "exit ${STALE_EXIT}"
 fi
-assert_contains "$(cat "$STALE_OUTPUT_FILE")" "issues=0" \
+assert_contains "$(cat "$STALE_OUTPUT_FILE")" "findings=0" \
   "stale gate: outputs are published before the gate fails"
 
-# 4. `fail-on-issues` is a different gate and does not switch this one off.
+# 4. `fail-on-findings` is a different gate and does not switch this one off.
 run_stale_analyze INPUT_COMMAND="dead-code" INPUT_BASELINE="baseline.json" \
-  INPUT_FAIL_ON_ISSUES="false" INPUT_FAIL_ON_STALE_BASELINE="true"
+  INPUT_FAIL_ON_FINDINGS="false" INPUT_FAIL_ON_STALE_BASELINE="true"
 if [ "$STALE_EXIT" -eq 1 ]; then
-  pass "stale gate: fail-on-issues false does not disable the stale-baseline gate"
+  pass "stale gate: fail-on-findings false does not disable the stale-baseline gate"
 else
-  fail "stale gate: fail-on-issues false does not disable the stale-baseline gate" "exit ${STALE_EXIT}"
+  fail "stale gate: fail-on-findings false does not disable the stale-baseline gate" "exit ${STALE_EXIT}"
 fi
 
-# The dependency issue types reach the command line as their own flags.
-run_stale_analyze INPUT_COMMAND="dead-code" INPUT_ISSUE_TYPES="unused-deps, misplaced-deps"
-assert_contains "$STALE_ANALYSIS_LOG" "--unused-deps --misplaced-deps" \
-  "issue-types forwards unused-deps and misplaced-deps"
+# The dependency groups use one rule list.
+run_stale_analyze INPUT_COMMAND="dead-code" INPUT_ONLY_RULES="unused-deps, misplaced-deps"
+assert_contains "$STALE_ANALYSIS_LOG" "--only-rules=unused-deps,misplaced-deps" \
+  "only-rules forwards unused-deps and misplaced-deps"
 
 # 5. A pull-request run is narrowed, so the gate re-runs the comparison unscoped
 # and the second argv carries no narrowing and no writing flag.
 run_stale_analyze INPUT_COMMAND="dead-code" INPUT_BASELINE="baseline.json" \
   INPUT_SAVE_BASELINE="baseline.json" INPUT_CHANGED_SINCE="abc123" \
-  INPUT_ISSUE_TYPES="unused-files" INPUT_FAIL_ON_STALE_BASELINE="true"
+  INPUT_ONLY_RULES="unused-file" INPUT_FAIL_ON_STALE_BASELINE="true"
 GATE_ARGV=$(printf '%s\n' "$STALE_ANALYSIS_LOG" | grep '^analysis ' | sed -n '2p')
 assert_contains "$STALE_ANALYSIS_LOG" "--changed-since abc123" \
   "stale gate: the primary run keeps its PR scoping"
@@ -4634,8 +4634,8 @@ assert_not_contains "$GATE_ARGV" "--changed-since" \
   "stale gate: the unscoped re-run drops --changed-since"
 assert_not_contains "$GATE_ARGV" "--save-baseline" \
   "stale gate: the unscoped re-run never rewrites the baseline"
-assert_not_contains "$GATE_ARGV" "--unused-files" \
-  "stale gate: the unscoped re-run drops the issue-type filter"
+assert_not_contains "$GATE_ARGV" "--only-rules" \
+  "stale gate: the unscoped re-run drops the rule filter"
 
 run_stale_analyze INPUT_COMMAND="dead-code" INPUT_BASELINE="baseline.json" \
   INPUT_CHANGED_SINCE="abc123" INPUT_ONLY_RULES="unused-file" INPUT_FAIL_ON_STALE_BASELINE="true"
@@ -4770,7 +4770,7 @@ assert_contains "$STALE_STDOUT" "::error::Fallow baseline gate failed" \
 # 8. The re-run exits 1 on findings, which is not an error here.
 run_stale_analyze INPUT_COMMAND="dead-code" INPUT_BASELINE="baseline.json" \
   INPUT_CHANGED_SINCE="abc123" INPUT_FAIL_ON_STALE_BASELINE="true" \
-  MOCK_EXIT_ONE="1" MOCK_TOTAL_ISSUES="4"
+  MOCK_EXIT_ONE="1" MOCK_TOTAL_FINDINGS="4"
 assert_contains "$STALE_STDOUT" "::error::Fallow baseline gate failed" \
   "stale gate: a re-run that exits 1 on findings still yields its verdict"
 
@@ -5081,7 +5081,7 @@ run_stale_summary() {
   shift
   local run_dir
   run_dir=$(mktemp -d "$STALE_WORK/summary.XXXXXX")
-  printf '{"schema_version":9,"total_issues":0}\n' > "$run_dir/fallow-results.json"
+  printf '{"schema_version":9,"total_findings":0}\n' > "$run_dir/fallow-results.json"
   printf '{"body":"### typed body"}\n' > "$run_dir/envelope.json"
   set +e
   (
@@ -5580,7 +5580,7 @@ chmod +x "$GATE_BIN/fallow"
 # under test, so the surrounding script behaves exactly as it does in production.
 gate_envelope() {
   local gates=$1 extra=${2:-} body
-  body='"kind":"dead-code","schema_version":9,"version":"3.27.0","total_issues":0,"summary":{"total_issues":0},"unused_files":[],"unused_exports":[]'
+  body='"kind":"dead-code","schema_version":9,"version":"3.27.0","total_findings":0,"summary":{"total_findings":0},"unused_files":[],"unused_exports":[]'
   [ -n "$gates" ] && body="${body},\"gate_outcomes\":${gates}"
   [ -n "$extra" ] && body="${body},${extra}"
   printf '{%s}\n' "$body"
@@ -5626,8 +5626,8 @@ assert_requests_unapplied_empty() {
   fi
 }
 
-# The headline of every issue in this batch: the gate fails the job even though
-# fail-on-issues is false, because the two are independent.
+# The headline of every finding in this batch: the gate fails the job even though
+# fail-on-findings is false, because the two are independent.
 for gate_case in \
   'regression|INPUT_FAIL_ON_REGRESSION=true|Fallow regression gate failed' \
   'duplication-threshold|INPUT_THRESHOLD=5|Fallow duplication-threshold gate failed' \
@@ -5643,9 +5643,9 @@ for gate_case in \
   esac
   printf -v gate_outcome '{"%s":{"status":"fail","enforced":true}}' "$gate_name"
   run_gate_analyze "$(gate_envelope "$gate_outcome" "$extra_for_gate")" \
-    INPUT_COMMAND="$command_for_gate" INPUT_FAIL_ON_ISSUES="false" "$gate_input"
+    INPUT_COMMAND="$command_for_gate" INPUT_FAIL_ON_FINDINGS="false" "$gate_input"
   assert_contains "$GATE_STDOUT" "::error::$expected" \
-    "gate: $gate_name fails the job with fail-on-issues false"
+    "gate: $gate_name fails the job with fail-on-findings false"
   if [ "$GATE_EXIT" = "1" ]; then
     pass "gate: $gate_name exits 1"
   else
@@ -5661,10 +5661,10 @@ for parse_case in 'config|' 'flag|INPUT_ARGS=--fail-on-parse-error'; do
   IFS='|' read -r parse_label parse_input <<< "$parse_case"
   if [ -n "$parse_input" ]; then
     run_gate_analyze "$(gate_envelope "$PARSE_ERROR_ENTRY")" \
-      INPUT_COMMAND="dead-code" INPUT_FAIL_ON_ISSUES="false" "$parse_input"
+      INPUT_COMMAND="dead-code" INPUT_FAIL_ON_FINDINGS="false" "$parse_input"
   else
     run_gate_analyze "$(gate_envelope "$PARSE_ERROR_ENTRY")" \
-      INPUT_COMMAND="dead-code" INPUT_FAIL_ON_ISSUES="false"
+      INPUT_COMMAND="dead-code" INPUT_FAIL_ON_FINDINGS="false"
   fi
   assert_contains "$GATE_STDOUT" "::error::Fallow parse-error gate failed: fallow could not parse src/Broken.tsx (1 parser error, the parser stopped)." \
     "gate: parse-error armed by $parse_label fails the job and names the file"
@@ -5679,7 +5679,7 @@ done
 # only when `audit.failOnWeakening` or `--fail-on-weakening` armed it.
 WEAKENING_ENTRY='{"guardrail-weakening":{"status":"fail","enforced":true,"observed":2.0,"threshold":0.0,"threshold_label":"test-weakened,suppression-added"}}'
 run_gate_analyze "$(gate_envelope "$WEAKENING_ENTRY")" \
-  INPUT_COMMAND="audit" INPUT_FAIL_ON_ISSUES="false"
+  INPUT_COMMAND="audit" INPUT_FAIL_ON_FINDINGS="false"
 assert_contains "$GATE_STDOUT" "::error::Fallow guardrail-weakening gate failed: the change weakens 2 guardrail(s) (kinds: test-weakened,suppression-added). Restore the guardrail, or remove failOnWeakening and --fail-on-weakening." \
   "gate: guardrail-weakening fails the job and names the kinds"
 if [ "$GATE_EXIT" = "1" ]; then
@@ -5693,7 +5693,7 @@ fi
 # `--fail-on-stale-threshold-override` armed it.
 STALE_OVERRIDE_ENTRY='{"stale-threshold-override":{"status":"fail","enforced":true,"observed":2.0,"threshold":0.0,"threshold_label":"stale"}}'
 run_gate_analyze "$(gate_envelope "$STALE_OVERRIDE_ENTRY")" \
-  INPUT_COMMAND="health" INPUT_FAIL_ON_ISSUES="false"
+  INPUT_COMMAND="health" INPUT_FAIL_ON_FINDINGS="false"
 assert_contains "$GATE_STDOUT" "::error::Fallow stale-threshold-override gate failed: 2 health.thresholdOverrides entr(ies) are out of date (level: stale); run \`fallow health --fail-on-stale-threshold-override=stale\` to list them." \
   "gate: stale-threshold-override fails the job and names the level"
 if [ "$GATE_EXIT" = "1" ]; then
@@ -5706,7 +5706,7 @@ fi
 # workflow command, and the enforced failure still fails the job.
 HOSTILE_WEAKENING='{"guardrail-weakening":{"status":"fail","enforced":true,"observed":"1\n::warning::injected","threshold_label":"all\n::warning::label"}}'
 run_gate_analyze "$(gate_envelope "$HOSTILE_WEAKENING")" \
-  INPUT_COMMAND="audit" INPUT_FAIL_ON_ISSUES="false"
+  INPUT_COMMAND="audit" INPUT_FAIL_ON_FINDINGS="false"
 assert_contains "$GATE_STDOUT" "::error::Fallow guardrail-weakening gate failed. Restore the guardrail" \
   "gate: a hostile guardrail-weakening entry still fails the job"
 assert_not_contains "$GATE_STDOUT" "::warning::injected" \
@@ -5718,7 +5718,7 @@ assert_not_contains "$GATE_STDOUT" "::warning::label" \
 # parser error, so the message names the reason instead.
 DEEP_PARSE_ENTRY='{"parse-error":{"status":"fail","enforced":true,"observed":1.0,"files":[{"path":"src/deep.ts","error_count":1,"panicked":true,"reason":"nesting-too-deep"}]}}'
 run_gate_analyze "$(gate_envelope "$DEEP_PARSE_ENTRY")" \
-  INPUT_COMMAND="dead-code" INPUT_FAIL_ON_ISSUES="false"
+  INPUT_COMMAND="dead-code" INPUT_FAIL_ON_FINDINGS="false"
 assert_contains "$GATE_STDOUT" "::error::Fallow parse-error gate failed: fallow could not parse src/deep.ts (nests too deep to parse)." \
   "gate: parse-error names a too-deep file by its reason"
 
@@ -5729,7 +5729,7 @@ HOSTILE_PARSE_PATH='src/a%\r\n::error title=pwned::injected.ts'
 for hostile_enforced in true false; do
   HOSTILE_GATE_JSON="{\"parse-error\":{\"status\":\"fail\",\"enforced\":${hostile_enforced},\"observed\":1.0,\"files\":[{\"path\":\"${HOSTILE_PARSE_PATH}\",\"error_count\":1,\"panicked\":true}]}}"
   run_gate_analyze "$(gate_envelope "$HOSTILE_GATE_JSON")" \
-    INPUT_COMMAND="dead-code" INPUT_FAIL_ON_ISSUES="false"
+    INPUT_COMMAND="dead-code" INPUT_FAIL_ON_FINDINGS="false"
   assert_contains "$GATE_STDOUT" "src/a%25%0D%0A::error title=pwned::injected.ts (1 parser error, the parser stopped)" \
     "gate: a hostile parse-error path is escaped (enforced ${hostile_enforced})"
   if grep -q '^::error title=pwned' <<< "$GATE_STDOUT"; then
@@ -5741,7 +5741,7 @@ done
 
 # `health --report-only` publishes the entry unenforced: report it, never fail.
 run_gate_analyze "$(gate_envelope '{"parse-error":{"status":"fail","enforced":false,"observed":1.0,"files":[{"path":"src/Broken.tsx","error_count":1,"panicked":true}]}}')" \
-  INPUT_COMMAND="dead-code" INPUT_FAIL_ON_ISSUES="false"
+  INPUT_COMMAND="dead-code" INPUT_FAIL_ON_FINDINGS="false"
 assert_not_contains "$GATE_STDOUT" "::error::Fallow parse-error gate failed" \
   "gate: an unenforced parse-error entry does not fail the job"
 if [ "$GATE_EXIT" = "0" ]; then
@@ -5751,11 +5751,11 @@ else
 fi
 
 # #2685: the security gate keeps its documented exit 8. It must stay reachable
-# when the gate branch is not inside the fail-on-issues conditional.
+# when the gate branch is not inside the fail-on-findings conditional.
 run_gate_analyze "$(gate_envelope '{"security":{"status":"fail","enforced":true}}' '"gate":{"mode":"new","verdict":"fail","new_count":2}')" \
-  INPUT_COMMAND="security" INPUT_FAIL_ON_ISSUES="false" INPUT_SECURITY_GATE="new"
+  INPUT_COMMAND="security" INPUT_FAIL_ON_FINDINGS="false" INPUT_SECURITY_GATE="new"
 assert_contains "$GATE_STDOUT" "::error::Fallow security gate failed" \
-  "gate: security fails with fail-on-issues false"
+  "gate: security fails with fail-on-findings false"
 if [ "$GATE_EXIT" = "8" ]; then
   pass "gate: security keeps exit 8"
 else
@@ -5764,7 +5764,7 @@ fi
 
 # #2685's second criterion: the verdict wins over the count.
 run_gate_analyze "$(gate_envelope '{"security":{"status":"fail","enforced":true}}' '"gate":{"mode":"new","verdict":"fail","new_count":0}')" \
-  INPUT_COMMAND="security" INPUT_FAIL_ON_ISSUES="false" INPUT_SECURITY_GATE="new"
+  INPUT_COMMAND="security" INPUT_FAIL_ON_FINDINGS="false" INPUT_SECURITY_GATE="new"
 if [ "$GATE_EXIT" = "8" ]; then
   pass "gate: a fail verdict with new_count 0 still exits 8"
 else
@@ -5772,9 +5772,9 @@ else
 fi
 
 # A gate the repository did not ask for reports and never fails, so
-# fail-on-issues: false stays authoritative for a flag passed through args:.
+# fail-on-findings: false stays authoritative for a flag passed through args:.
 run_gate_analyze "$(gate_envelope '{"regression":{"status":"fail","enforced":true}}')" \
-  INPUT_COMMAND="dead-code" INPUT_FAIL_ON_ISSUES="false"
+  INPUT_COMMAND="dead-code" INPUT_FAIL_ON_FINDINGS="false"
 assert_contains "$GATE_STDOUT" "::warning::Fallow regression gate reports a failure" \
   "gate: an unowned failure warns"
 assert_not_contains "$GATE_STDOUT" "::error::Fallow regression gate failed" \
@@ -5787,11 +5787,11 @@ fi
 
 # The findings switch controls exit 1. Exit 2 still fails after publication.
 for status in 1 2; do
-  run_gate_analyze '{"command":"combined","dead_code":{"total_issues":1},"gate_outcomes":{"error-severity-findings":{"status":"fail","enforced":true,"observed":1}}}' \
-    INPUT_COMMAND="" INPUT_FAIL_ON_ISSUES=false MOCK_GATE_EXIT="$status"
+  run_gate_analyze '{"command":"combined","dead_code":{"total_findings":1},"gate_outcomes":{"error-severity-findings":{"status":"fail","enforced":true,"observed":1}}}' \
+    INPUT_COMMAND="" INPUT_FAIL_ON_FINDINGS=false MOCK_GATE_EXIT="$status"
   expected=0
   [ "$status" = 2 ] && expected=2
-  if [ "$GATE_EXIT" = "$expected" ] && grep -qx 'issues=1' <<< "$GATE_OUTPUTS" && grep -q '^results=' <<< "$GATE_OUTPUTS"; then
+  if [ "$GATE_EXIT" = "$expected" ] && grep -qx 'findings=1' <<< "$GATE_OUTPUTS" && grep -q '^results=' <<< "$GATE_OUTPUTS"; then
     pass "combined report is available after CLI exit $status with findings disabled"
   else
     fail "combined CLI exit $status" "got $GATE_EXIT: $GATE_STDOUT $GATE_OUTPUTS"
@@ -5799,7 +5799,7 @@ for status in 1 2; do
 done
 
 # Every envelope carries its default exit rule, also when no gate was armed.
-# A failing default rule belongs to the count gate: with fail-on-issues false
+# A failing default rule belongs to the count gate: with fail-on-findings false
 # it prints nothing and leaves the job green, whether the CLI enforced it or
 # (combined mode) did not.
 # The outputs still name the failing default rule, so a step that reads
@@ -5812,7 +5812,7 @@ for default_case in \
   ; do
   IFS='|' read -r default_command default_gates default_extra default_failed <<< "$default_case"
   run_gate_analyze "$(gate_envelope "$default_gates" "$default_extra")" \
-    INPUT_COMMAND="$default_command" INPUT_FAIL_ON_ISSUES="false"
+    INPUT_COMMAND="$default_command" INPUT_FAIL_ON_FINDINGS="false"
   if grep -qx "gates_failed=${default_failed}" <<< "$GATE_OUTPUTS"; then
     pass "gate: a default rule on $default_command is named in gates_failed"
   else
@@ -5833,7 +5833,7 @@ done
 # A gate the CLI reports as unenforced (--report-only) is
 # honoured rather than overridden, and says which it was.
 run_gate_analyze "$(gate_envelope '{"duplication-threshold":{"status":"fail","enforced":false,"observed":100.0,"threshold":5.0}}' '"stats":{"clone_groups":1}')" \
-  INPUT_COMMAND="duplication" INPUT_FAIL_ON_ISSUES="false" INPUT_THRESHOLD="5"
+  INPUT_COMMAND="duplication" INPUT_FAIL_ON_FINDINGS="false" INPUT_THRESHOLD="5"
 assert_contains "$GATE_STDOUT" "this run does not enforce that gate" \
   "gate: an unenforced verdict names the reason"
 if [ "$GATE_EXIT" = "0" ]; then
@@ -5842,11 +5842,11 @@ else
   fail "gate: an unenforced verdict leaves the job green" "got $GATE_EXIT"
 fi
 
-# fail-on-issues controls the combined threshold even when the CLI enforces it.
+# fail-on-findings controls the combined threshold even when the CLI enforces it.
 COMBINED_THRESHOLD_ENTRY='{"duplication-threshold":{"status":"fail","enforced":true,"observed":40.0,"threshold":5.0}}'
 run_gate_analyze "$(gate_envelope "$COMBINED_THRESHOLD_ENTRY")" \
-  INPUT_COMMAND="" INPUT_FAIL_ON_ISSUES="false" INPUT_ARGS="--fail-on-issues"
-assert_contains "$GATE_STDOUT" "fail-on-issues is off for the combined run" \
+  INPUT_COMMAND="" INPUT_FAIL_ON_FINDINGS="false" INPUT_ARGS="--fail-on-findings"
+assert_contains "$GATE_STDOUT" "fail-on-findings is off for the combined run" \
   "gate: an enforced combined threshold warns"
 assert_not_contains "$GATE_STDOUT" "::error::Fallow duplication-threshold gate failed" \
   "gate: an enforced combined threshold prints no error"
@@ -5856,29 +5856,29 @@ else
   fail "gate: an enforced combined threshold leaves the job green" "got $GATE_EXIT: $GATE_STDOUT"
 fi
 run_gate_analyze "$(gate_envelope "$COMBINED_THRESHOLD_ENTRY")" \
-  INPUT_COMMAND="" INPUT_FAIL_ON_ISSUES="true" INPUT_ARGS="--fail-on-issues"
+  INPUT_COMMAND="" INPUT_FAIL_ON_FINDINGS="true" INPUT_ARGS="--fail-on-findings"
 assert_contains "$GATE_STDOUT" "::error::Fallow duplication-threshold gate failed" \
-  "gate: a combined threshold verdict fails with fail-on-issues true"
+  "gate: a combined threshold verdict fails with fail-on-findings true"
 if [ "$GATE_EXIT" = "1" ]; then
-  pass "gate: a combined threshold verdict with fail-on-issues true exits 1"
+  pass "gate: a combined threshold verdict with fail-on-findings true exits 1"
 else
-  fail "gate: a combined threshold verdict with fail-on-issues true exits 1" "got $GATE_EXIT: $GATE_STDOUT"
+  fail "gate: a combined threshold verdict with fail-on-findings true exits 1" "got $GATE_EXIT: $GATE_STDOUT"
 fi
 
 # skipped is neither a pass nor a failure, and a gate the repository asked for
 # and did not get is worth a warning (the #2674 stand-down rule).
 run_gate_analyze "$(gate_envelope '{"regression":{"status":"skipped","enforced":false}}')" \
-  INPUT_COMMAND="dead-code" INPUT_FAIL_ON_ISSUES="false" INPUT_FAIL_ON_REGRESSION="true"
+  INPUT_COMMAND="dead-code" INPUT_FAIL_ON_FINDINGS="false" INPUT_FAIL_ON_REGRESSION="true"
 assert_contains "$GATE_STDOUT" "::warning::Fallow regression gate stood down" \
   "gate: a requested gate that stood down warns"
 run_gate_analyze "$(gate_envelope '{"regression":{"status":"skipped","enforced":false}}')" \
-  INPUT_COMMAND="dead-code" INPUT_FAIL_ON_ISSUES="false"
+  INPUT_COMMAND="dead-code" INPUT_FAIL_ON_FINDINGS="false"
 assert_contains "$GATE_STDOUT" "::notice::Fallow regression gate stood down" \
   "gate: an unrequested gate that stood down is a notice"
 
 # Three gates at once: every line prints and the step exits once.
 run_gate_analyze "$(gate_envelope '{"regression":{"status":"fail","enforced":true},"security":{"status":"fail","enforced":true},"health-min-score":{"status":"fail","enforced":true}}')" \
-  INPUT_COMMAND="security" INPUT_FAIL_ON_ISSUES="false" INPUT_FAIL_ON_REGRESSION="true" INPUT_SECURITY_GATE="new"
+  INPUT_COMMAND="security" INPUT_FAIL_ON_FINDINGS="false" INPUT_FAIL_ON_REGRESSION="true" INPUT_SECURITY_GATE="new"
 assert_contains "$GATE_STDOUT" "::error::Fallow regression gate failed" "gate: multi-failure prints regression"
 assert_contains "$GATE_STDOUT" "::error::Fallow security gate failed" "gate: multi-failure prints security"
 if [ "$GATE_EXIT" = "8" ]; then
@@ -5892,34 +5892,34 @@ fi
 assert_contains "$GATE_OUTPUTS" "gates_failed=" "gate: outputs are written before the exit"
 assert_contains "$GATE_OUTPUTS" "results=" "gate: the results output survives a failing gate"
 
-# Audit stays governed by fail-on-issues, so a reporting configuration keeps
+# Audit stays governed by fail-on-findings, so a reporting configuration keeps
 # reporting.
 run_gate_analyze "$(gate_envelope '{"audit-verdict":{"status":"fail","enforced":true}}' '"verdict":"fail","attribution":{"gate":"all"}')" \
-  INPUT_COMMAND="audit" INPUT_FAIL_ON_ISSUES="false" INPUT_GATE="all"
+  INPUT_COMMAND="audit" INPUT_FAIL_ON_FINDINGS="false" INPUT_GATE="all"
 if [ "$GATE_EXIT" = "0" ]; then
-  pass "gate: audit with fail-on-issues false stays a reporting configuration"
+  pass "gate: audit with fail-on-findings false stays a reporting configuration"
 else
-  fail "gate: audit with fail-on-issues false stays a reporting configuration" "got $GATE_EXIT: $GATE_STDOUT"
+  fail "gate: audit with fail-on-findings false stays a reporting configuration" "got $GATE_EXIT: $GATE_STDOUT"
 fi
 
 # A pinned binary older than the index: the gates that already published a
 # feature-local field still work, and only the three that never had one warn.
 run_gate_analyze "$(gate_envelope '' '"regression":{"exceeded":true,"delta":4,"baseline_total":1,"current_total":5}')" \
-  INPUT_COMMAND="dead-code" INPUT_FAIL_ON_ISSUES="false" INPUT_FAIL_ON_REGRESSION="true"
+  INPUT_COMMAND="dead-code" INPUT_FAIL_ON_FINDINGS="false" INPUT_FAIL_ON_REGRESSION="true"
 assert_contains "$GATE_STDOUT" "::error::Fallow regression gate failed" \
   "gate: the regression fallback reads .regression.exceeded"
 run_gate_analyze "$(gate_envelope '' '"stats":{"clone_groups":0}')" \
-  INPUT_COMMAND="duplication" INPUT_FAIL_ON_ISSUES="false" INPUT_THRESHOLD="5"
+  INPUT_COMMAND="duplication" INPUT_FAIL_ON_FINDINGS="false" INPUT_THRESHOLD="5"
 assert_contains "$GATE_STDOUT" "could not be checked" \
   "gate: a gate with no fallback fails open with one warning"
-run_gate_analyze "$(gate_envelope '')" INPUT_COMMAND="dead-code" INPUT_FAIL_ON_ISSUES="false"
+run_gate_analyze "$(gate_envelope '')" INPUT_COMMAND="dead-code" INPUT_FAIL_ON_FINDINGS="false"
 assert_not_contains "$GATE_STDOUT" "could not be checked" \
   "gate: a pinned binary warns about nothing the repository did not configure"
 
 # #2686: one aggregated warning, not one per kind, and the empty case is its own
 # sentence behind its own input.
 DEGRADED='"workspace_diagnostics":[{"path":"a","kind":"skipped-large-file","message":"m","degrades_analysis":true},{"path":"b","kind":"skipped-large-file","message":"m","degrades_analysis":true},{"path":"c","kind":"node-modules-missing","message":"m","degrades_analysis":true},{"path":".","kind":"boundaries-not-configured","message":"m"}]'
-run_gate_analyze "$(gate_envelope '' "$DEGRADED")" INPUT_COMMAND="dead-code" INPUT_FAIL_ON_ISSUES="false"
+run_gate_analyze "$(gate_envelope '' "$DEGRADED")" INPUT_COMMAND="dead-code" INPUT_FAIL_ON_FINDINGS="false"
 assert_contains "$GATE_STDOUT" "node-modules-missing (1), skipped-large-file (2)" \
   "degraded: kinds and counts are aggregated into one warning"
 assert_contains "$GATE_STDOUT" "Fallow ran with degraded inputs" \
@@ -5932,14 +5932,14 @@ assert_contains "$GATE_OUTPUTS" "analysis_degraded=true" "degraded: the output i
 # also on a review-only run, whose summary body is posted only with new inline
 # comments. Audit keeps the entries under `dead_code`.
 UNMATCHED_PATTERNS='"workspace_diagnostics":[{"path":".","kind":"ignore-findings-pattern-unmatched","pattern":"src/legcy/**","message":"m"},{"path":".","kind":"ignore-dependencies-glob-unmatched","pattern":"@typo/*","message":"m"},{"path":".","kind":"boundaries-not-configured","message":"m"}]'
-run_gate_analyze "$(gate_envelope '' "$UNMATCHED_PATTERNS")" INPUT_COMMAND="dead-code" INPUT_FAIL_ON_ISSUES="false"
+run_gate_analyze "$(gate_envelope '' "$UNMATCHED_PATTERNS")" INPUT_COMMAND="dead-code" INPUT_FAIL_ON_FINDINGS="false"
 assert_contains "$GATE_STDOUT" "::warning::Fallow config entries matched nothing in this run, so they have no effect: ignoreDependencies @typo/*, ignoreFindings src/legcy/**." \
   "unmatched patterns: one warning names each setting and pattern"
 AUDIT_UNMATCHED='"dead_code":{"workspace_diagnostics":[{"path":".","kind":"ignore-dependencies-glob-unmatched","pattern":"@typo/*","message":"m"}]}'
-run_gate_analyze "$(gate_envelope '' "$AUDIT_UNMATCHED")" INPUT_COMMAND="audit" INPUT_FAIL_ON_ISSUES="false"
+run_gate_analyze "$(gate_envelope '' "$AUDIT_UNMATCHED")" INPUT_COMMAND="audit" INPUT_FAIL_ON_FINDINGS="false"
 assert_contains "$GATE_STDOUT" "have no effect: ignoreDependencies @typo/*." \
   "unmatched patterns: the audit envelope is read under dead_code"
-run_gate_analyze "$(gate_envelope '' "$DEGRADED")" INPUT_COMMAND="dead-code" INPUT_FAIL_ON_ISSUES="false"
+run_gate_analyze "$(gate_envelope '' "$DEGRADED")" INPUT_COMMAND="dead-code" INPUT_FAIL_ON_FINDINGS="false"
 assert_not_contains "$GATE_STDOUT" "matched nothing in this run" \
   "unmatched patterns: no warning without an unmatched entry"
 
@@ -5952,22 +5952,22 @@ assert_contains "$GATE_STDOUT" "unused-deps,misplaced-deps" "unused-deps: the wa
 # because this step runs fallow with `--quiet --format json`. Audit keeps the
 # entries under `dead_code`.
 REQUESTED_OFF='"workspace_diagnostics":[{"path":".","kind":"requested-rule-off","rule":"unused-dependencies","flag":"--unused-deps","message":"m"},{"path":".","kind":"requested-rule-off","rule":"unused-dev-dependencies","flag":"--unused-deps","message":"m"},{"path":".","kind":"boundaries-not-configured","message":"m"}]'
-run_gate_analyze "$(gate_envelope '' "$REQUESTED_OFF")" INPUT_COMMAND="dead-code" INPUT_FAIL_ON_ISSUES="false"
+run_gate_analyze "$(gate_envelope '' "$REQUESTED_OFF")" INPUT_COMMAND="dead-code" INPUT_FAIL_ON_FINDINGS="false"
 assert_contains "$GATE_STDOUT" "::warning::Fallow did not run these requested checks because their rules are off in config: unused-dependencies (--unused-deps), unused-dev-dependencies (--unused-deps). Set each rule to error or warn to run the check." \
   "requested rule off: one warning names each rule and flag"
 assert_contains "$GATE_OUTPUTS" "analysis_degraded=false" "requested rule off: the run is not degraded"
 AUDIT_REQUESTED_OFF='"dead_code":{"workspace_diagnostics":[{"path":".","kind":"requested-rule-off","rule":"unused-exports","flag":"--unused-exports","message":"m"}]}'
-run_gate_analyze "$(gate_envelope '' "$AUDIT_REQUESTED_OFF")" INPUT_COMMAND="audit" INPUT_FAIL_ON_ISSUES="false"
+run_gate_analyze "$(gate_envelope '' "$AUDIT_REQUESTED_OFF")" INPUT_COMMAND="audit" INPUT_FAIL_ON_FINDINGS="false"
 assert_contains "$GATE_STDOUT" "rules are off in config: unused-exports (--unused-exports)." \
   "requested rule off: the audit envelope is read under dead_code"
-run_gate_analyze "$(gate_envelope '' "$DEGRADED")" INPUT_COMMAND="dead-code" INPUT_FAIL_ON_ISSUES="false"
+run_gate_analyze "$(gate_envelope '' "$DEGRADED")" INPUT_COMMAND="dead-code" INPUT_FAIL_ON_FINDINGS="false"
 assert_not_contains "$GATE_STDOUT" "did not run these requested checks" \
   "requested rule off: no warning without an entry"
 
 # #2689: the health pipeline's own degraded inputs reach the same aggregated
 # warning through the same selector, with no change to this script's jq.
 HEALTH_DEGRADED='"workspace_diagnostics":[{"path":".","kind":"hotspots-skipped","message":"m","degrades_analysis":true},{"path":".","kind":"shallow-clone","message":"m","degrades_analysis":true},{"path":"coverage/coverage-final.json","kind":"coverage-auto-detected","message":"m"}]'
-run_gate_analyze "$(gate_envelope '' "$HEALTH_DEGRADED")" INPUT_COMMAND="health" INPUT_FAIL_ON_ISSUES="false"
+run_gate_analyze "$(gate_envelope '' "$HEALTH_DEGRADED")" INPUT_COMMAND="health" INPUT_FAIL_ON_FINDINGS="false"
 assert_contains "$GATE_STDOUT" "hotspots-skipped (1), shallow-clone (1)" \
   "degraded: the health kinds are reported without a script change"
 assert_not_contains "$GATE_STDOUT" "coverage-auto-detected" \
@@ -5977,7 +5977,7 @@ assert_not_contains "$GATE_STDOUT" "coverage-auto-detected" \
 # aggregated warning through the same selector, and the quiet sibling kind stays
 # out of it.
 PLUGIN_DEGRADED='"workspace_diagnostics":[{"path":"module-federation.config.ts","kind":"plugin-config-unreadable","plugin":"module-federation","key":"exposes","reason":"not-object-literal","message":"m","degrades_analysis":true},{"path":"module-federation.config.ts","kind":"plugin-config-unreadable","plugin":"module-federation","key":"remotes","reason":"spread","message":"m","degrades_analysis":true},{"path":"nuxt.config.ts","kind":"plugin-effect-not-modeled","plugin":"nuxt","key":"components","reason":"key-effect-not-modeled","message":"m"}]'
-run_gate_analyze "$(gate_envelope '' "$PLUGIN_DEGRADED")" INPUT_COMMAND="dead-code" INPUT_FAIL_ON_ISSUES="false"
+run_gate_analyze "$(gate_envelope '' "$PLUGIN_DEGRADED")" INPUT_COMMAND="dead-code" INPUT_FAIL_ON_FINDINGS="false"
 assert_contains "$GATE_STDOUT" "plugin-config-unreadable (2)" \
   "degraded: two unreadable keys in one config are counted separately"
 assert_not_contains "$GATE_STDOUT" "plugin-effect-not-modeled" \
@@ -5988,7 +5988,7 @@ assert_contains "$GATE_OUTPUTS" "analysis_degraded=true" \
 # #2757: the reason set is open, so the call and import reasons reach the same
 # line with no script change.
 PLUGIN_NEW_REASONS='"workspace_diagnostics":[{"path":"webpack.config.js","kind":"plugin-config-unreadable","plugin":"webpack","key":"exposes","reason":"unrecognized-call","message":"m","degrades_analysis":true},{"path":"rspack.config.js","kind":"plugin-config-unreadable","plugin":"rspack","key":"remotes","reason":"import-target-unreadable","message":"m","degrades_analysis":true}]'
-run_gate_analyze "$(gate_envelope '' "$PLUGIN_NEW_REASONS")" INPUT_COMMAND="dead-code" INPUT_FAIL_ON_ISSUES="false"
+run_gate_analyze "$(gate_envelope '' "$PLUGIN_NEW_REASONS")" INPUT_COMMAND="dead-code" INPUT_FAIL_ON_FINDINGS="false"
 assert_contains "$GATE_STDOUT" "plugin-config-unreadable (2)" \
   "degraded: the call and import reasons are counted like every other reason"
 assert_contains "$GATE_OUTPUTS" "analysis_degraded=true" \
@@ -5998,7 +5998,7 @@ assert_contains "$GATE_OUTPUTS" "analysis_degraded=true" \
 # always runs it with --quiet and a machine format.
 REQUESTS_UNAPPLIED_FIXTURE='"request_outcomes":{"changed-since":{"status":"not-applied","affects":"scope","requested":"origin/main","reason":"git-failed","message":"m"},"diff-filter":{"status":"applied","affects":"scope","requested":"$FALLOW_DIFF_FILE pr.diff"}}'
 run_gate_analyze "$(gate_envelope '' "$REQUESTS_UNAPPLIED_FIXTURE")" \
-  INPUT_COMMAND="dead-code" INPUT_FAIL_ON_ISSUES="false"
+  INPUT_COMMAND="dead-code" INPUT_FAIL_ON_FINDINGS="false"
 assert_contains "$GATE_STDOUT" "::warning::Fallow could not apply: changed-since (git-failed)" \
   "requests: an unapplied request warns once with its reason"
 assert_not_contains "$GATE_STDOUT" "diff-filter" \
@@ -6015,7 +6015,7 @@ fi
 # output, or every scoped run in CI would carry a false alarm.
 REQUESTS_APPLIED_FIXTURE='"request_outcomes":{"diff-filter":{"status":"applied","affects":"scope","requested":"--diff-stdin"}}'
 run_gate_analyze "$(gate_envelope '' "$REQUESTS_APPLIED_FIXTURE")" \
-  INPUT_COMMAND="dead-code" INPUT_FAIL_ON_ISSUES="false"
+  INPUT_COMMAND="dead-code" INPUT_FAIL_ON_FINDINGS="false"
 assert_not_contains "$GATE_STDOUT" "could not apply" \
   "requests: a run that applied everything it was asked stays silent"
 assert_not_contains "$GATE_STDOUT" "empty scope" \
@@ -6027,7 +6027,7 @@ assert_requests_unapplied_empty "requests: the output is present and empty when 
 # report underneath covered nothing.
 REQUESTS_EMPTY_SCOPE_FIXTURE='"request_outcomes":{"diff-filter":{"status":"applied","affects":"scope","requested":"--diff-file pr.diff","scope_size":0}}'
 run_gate_analyze "$(gate_envelope '' "$REQUESTS_EMPTY_SCOPE_FIXTURE")" \
-  INPUT_COMMAND="dead-code" INPUT_FAIL_ON_ISSUES="false"
+  INPUT_COMMAND="dead-code" INPUT_FAIL_ON_FINDINGS="false"
 assert_contains "$GATE_STDOUT" "::warning::Fallow applied diff-filter over an empty scope" \
   "requests: an applied request over an empty scope is advised"
 assert_not_contains "$GATE_STDOUT" "could not apply" \
@@ -6041,11 +6041,11 @@ fi
 
 REQUESTS_FULL_SCOPE_FIXTURE='"request_outcomes":{"diff-filter":{"status":"applied","affects":"scope","requested":"--diff-file pr.diff","scope_size":12}}'
 run_gate_analyze "$(gate_envelope '' "$REQUESTS_FULL_SCOPE_FIXTURE")" \
-  INPUT_COMMAND="dead-code" INPUT_FAIL_ON_ISSUES="false"
+  INPUT_COMMAND="dead-code" INPUT_FAIL_ON_FINDINGS="false"
 assert_not_contains "$GATE_STDOUT" "empty scope" \
   "requests: a measured non-empty scope stays silent"
 
-run_gate_analyze "$(gate_envelope '')" INPUT_COMMAND="dead-code" INPUT_FAIL_ON_ISSUES="false"
+run_gate_analyze "$(gate_envelope '')" INPUT_COMMAND="dead-code" INPUT_FAIL_ON_FINDINGS="false"
 assert_not_contains "$GATE_STDOUT" "could not apply" \
   "requests: a pinned binary that publishes no object warns about nothing"
 
@@ -6054,13 +6054,13 @@ assert_not_contains "$GATE_STDOUT" "could not apply" \
 # SARIF-absence warning owns that case and says the right thing about it.
 REQUESTS_ARTIFACT_FIXTURE='"request_outcomes":{"sarif-file":{"status":"not-applied","affects":"artifact","requested":"fallow-results.sarif","reason":"write-failed","message":"m"}}'
 run_gate_analyze "$(gate_envelope '' "$REQUESTS_ARTIFACT_FIXTURE")" \
-  INPUT_COMMAND="dead-code" INPUT_FAIL_ON_ISSUES="false"
+  INPUT_COMMAND="dead-code" INPUT_FAIL_ON_FINDINGS="false"
 assert_not_contains "$GATE_STDOUT" "could not apply" \
   "requests: an unwritten output file is not reported as an unscoped run"
 assert_requests_unapplied_empty "requests: the scope output stays empty when only an output file failed"
 
 EMPTY='"workspace_diagnostics":[{"path":".","kind":"no-source-files-analyzed","message":"m","excluded_file_count":3,"degrades_analysis":true}]'
-run_gate_analyze "$(gate_envelope '' "$EMPTY")" INPUT_COMMAND="dead-code" INPUT_FAIL_ON_ISSUES="true"
+run_gate_analyze "$(gate_envelope '' "$EMPTY")" INPUT_COMMAND="dead-code" INPUT_FAIL_ON_FINDINGS="true"
 assert_contains "$GATE_STDOUT" "::warning::Fallow analyzed no source file at all" \
   "empty analysis: warns by default"
 if [ "$GATE_EXIT" = "0" ]; then
@@ -6068,7 +6068,7 @@ if [ "$GATE_EXIT" = "0" ]; then
 else
   fail "empty analysis: passes by default" "got $GATE_EXIT"
 fi
-run_gate_analyze "$(gate_envelope '' "$EMPTY")" INPUT_COMMAND="dead-code" INPUT_FAIL_ON_ISSUES="true" INPUT_FAIL_ON_EMPTY_ANALYSIS="true"
+run_gate_analyze "$(gate_envelope '' "$EMPTY")" INPUT_COMMAND="dead-code" INPUT_FAIL_ON_FINDINGS="true" INPUT_FAIL_ON_EMPTY_ANALYSIS="true"
 assert_contains "$GATE_STDOUT" "::error::Fallow analyzed no source file at all" \
   "empty analysis: fails behind the input"
 if [ "$GATE_EXIT" = "1" ]; then
@@ -6080,20 +6080,20 @@ fi
 # A gate name that is not a plain identifier never reaches an output or a
 # workflow command.
 run_gate_analyze "$(gate_envelope '{"evil\ninjected=1":{"status":"fail","enforced":true}}')" \
-  INPUT_COMMAND="dead-code" INPUT_FAIL_ON_ISSUES="false"
+  INPUT_COMMAND="dead-code" INPUT_FAIL_ON_FINDINGS="false"
 assert_not_contains "$GATE_OUTPUTS" "injected=1" "gate: a malformed gate name is dropped"
 
-run_gate_analyze "$(gate_envelope '')" INPUT_COMMAND="" INPUT_THRESHOLD="7" INPUT_FAIL_ON_ISSUES="false"
+run_gate_analyze "$(gate_envelope '')" INPUT_COMMAND="" INPUT_THRESHOLD="7" INPUT_FAIL_ON_FINDINGS="false"
 assert_contains "$GATE_STDOUT" "duplication.threshold" "gate: the combined run names the threshold config key"
 run_gate_analyze "$(gate_envelope '')" INPUT_COMMAND="dupes"
 assert_contains "$GATE_STDOUT" "command: duplication" "a removed command names its replacement"
 
 # #2682: --min-score implies --score, so the action keeps the reporting
 # surfaces populated unless the caller selected a section itself.
-run_gate_analyze "$(gate_envelope '')" INPUT_COMMAND="health" INPUT_MIN_SCORE="90" INPUT_FAIL_ON_ISSUES="false"
+run_gate_analyze "$(gate_envelope '')" INPUT_COMMAND="health" INPUT_MIN_SCORE="90" INPUT_FAIL_ON_FINDINGS="false"
 assert_contains "$GATE_ARGV" "--min-score 90" "gate: min-score reaches the CLI"
 assert_contains "$GATE_ARGV" "--complexity" "gate: min-score adds --complexity"
-run_gate_analyze "$(gate_envelope '')" INPUT_COMMAND="health" INPUT_MIN_SCORE="90" INPUT_COMPLEXITY="true" INPUT_FAIL_ON_ISSUES="false"
+run_gate_analyze "$(gate_envelope '')" INPUT_COMMAND="health" INPUT_MIN_SCORE="90" INPUT_COMPLEXITY="true" INPUT_FAIL_ON_FINDINGS="false"
 assert_contains "$GATE_ARGV" "--complexity" "gate: an explicit section input is not doubled"
 
 # Health-only inputs are rejected on other commands rather than arming nothing.
@@ -6114,9 +6114,9 @@ else
 fi
 
 # N8: two paths record no error for the count, so the advisory must still
-# print. Keying it on `fail-on-issues` alone left both silent about the count.
+# print. Keying it on `fail-on-findings` alone left both silent about the count.
 run_gate_analyze "$(gate_envelope '{"health-min-score":{"status":"pass","enforced":true},"health-findings":{"status":"skipped","enforced":false}}' '"summary":{"functions_above_threshold":3}')" \
-  INPUT_COMMAND="health" INPUT_FAIL_ON_ISSUES="true" INPUT_MIN_SCORE="1"
+  INPUT_COMMAND="health" INPUT_FAIL_ON_FINDINGS="true" INPUT_MIN_SCORE="1"
 assert_contains "$GATE_STDOUT" "::warning::Fallow found 3 complex functions" \
   "count: a health run whose count gate stood down still reports the count"
 if [ "$GATE_EXIT" = "0" ]; then
@@ -6126,8 +6126,8 @@ else
 fi
 
 run_gate_analyze "$(gate_envelope '{"audit-verdict":{"status":"warn","enforced":true}}' '"verdict":"warn","attribution":{"gate":"new-only","dead_code_introduced":2,"complexity_introduced":0,"duplication_introduced":0,"styling_introduced":0}')" \
-  INPUT_COMMAND="audit" INPUT_FAIL_ON_ISSUES="true" INPUT_GATE="new-only"
-assert_contains "$GATE_STDOUT" "::warning::Fallow audit found 2 introduced issues in changed files" \
+  INPUT_COMMAND="audit" INPUT_FAIL_ON_FINDINGS="true" INPUT_GATE="new-only"
+assert_contains "$GATE_STDOUT" "::warning::Fallow audit found 2 introduced findings in changed files" \
   "count: an audit warn verdict still reports the count"
 if [ "$GATE_EXIT" = "0" ]; then
   pass "count: an audit warn verdict still passes"
@@ -6137,10 +6137,10 @@ fi
 
 # A worsened complexity finding counts under new-only only with `worsened: error`.
 run_gate_analyze "$(gate_envelope '{"audit-verdict":{"status":"fail","enforced":true}}' '"verdict":"fail","attribution":{"gate":"new-only","worsened":"error","dead_code_introduced":0,"complexity_introduced":0,"complexity_inherited":1,"complexity_worsened":1,"duplication_introduced":0,"styling_introduced":0}')" \
-  INPUT_COMMAND="audit" INPUT_FAIL_ON_ISSUES="true" INPUT_WORSENED="error"
+  INPUT_COMMAND="audit" INPUT_FAIL_ON_FINDINGS="true" INPUT_WORSENED="error"
 assert_contains "$GATE_STDOUT" "Fallow audit failed (gate: new-only, 1 finding(s) at error severity" \
   "count: worsened error counts the worsened finding in the failure"
-assert_contains "$GATE_OUTPUTS" "issues=1" "count: worsened error counts the worsened finding in issues"
+assert_contains "$GATE_OUTPUTS" "findings=1" "count: worsened error counts the worsened finding in findings"
 assert_contains "$GATE_ARGV" "--worsened error" "count: the worsened input reaches audit"
 if [ "$GATE_EXIT" != "0" ]; then
   pass "count: worsened error fails the job"
@@ -6148,8 +6148,8 @@ else
   fail "count: worsened error fails the job" "got $GATE_EXIT: $GATE_STDOUT"
 fi
 run_gate_analyze "$(gate_envelope '{"audit-verdict":{"status":"warn","enforced":true}}' '"verdict":"warn","attribution":{"gate":"new-only","worsened":"warn","dead_code_introduced":0,"complexity_introduced":0,"complexity_inherited":1,"complexity_worsened":1,"duplication_introduced":0,"styling_introduced":0}')" \
-  INPUT_COMMAND="audit" INPUT_FAIL_ON_ISSUES="true"
-assert_contains "$GATE_OUTPUTS" "issues=0" "count: worsened warn does not count the worsened finding"
+  INPUT_COMMAND="audit" INPUT_FAIL_ON_FINDINGS="true"
+assert_contains "$GATE_OUTPUTS" "findings=0" "count: worsened warn does not count the worsened finding"
 if [ "$GATE_EXIT" = "0" ]; then
   pass "count: worsened warn passes the job"
 else
@@ -6165,33 +6165,33 @@ else
 fi
 
 # And the duplicate the advisory was moved to avoid stays avoided.
-run_gate_analyze "$(gate_envelope '')" INPUT_COMMAND="dead-code" INPUT_FAIL_ON_ISSUES="true" \
+run_gate_analyze "$(gate_envelope '')" INPUT_COMMAND="dead-code" INPUT_FAIL_ON_FINDINGS="true" \
   MOCK_GATE_EXIT=1
 assert_not_contains "$GATE_STDOUT" "::warning::Fallow found" \
   "count: a failing count gate still prints the fact once"
 
 # The count gate follows rule severity, the same as the CLI exit code. A
-# finding whose rule is `warn` stays in `issues` and in the advisory line, but
+# finding whose rule is `warn` stays in `findings` and in the advisory line, but
 # it does not fail the job. The CLI publishes the error count as
 # `gate_outcomes["error-severity-findings"].observed`.
 SEVERITY_WARN_ONLY='{"error-severity-findings":{"status":"pass","enforced":true,"observed":0.0,"threshold_label":"error"}}'
 SEVERITY_ONE_ERROR='{"error-severity-findings":{"status":"fail","enforced":true,"observed":1.0,"threshold_label":"error"}}'
 for severity_command in dead-code check architecture; do
-  run_gate_analyze "$(gate_envelope "$SEVERITY_WARN_ONLY" | jq -c '.total_issues = 2 | .summary.total_issues = 2')" \
-    INPUT_COMMAND="$severity_command" INPUT_FAIL_ON_ISSUES="true"
+  run_gate_analyze "$(gate_envelope "$SEVERITY_WARN_ONLY" | jq -c '.total_findings = 2 | .summary.total_findings = 2')" \
+    INPUT_COMMAND="$severity_command" INPUT_FAIL_ON_FINDINGS="true"
   if [ "$GATE_EXIT" = "0" ]; then
-    pass "severity count: $severity_command with warn-only findings passes fail-on-issues"
+    pass "severity count: $severity_command with warn-only findings passes fail-on-findings"
   else
-    fail "severity count: $severity_command with warn-only findings passes fail-on-issues" "exit ${GATE_EXIT}: ${GATE_STDOUT}"
+    fail "severity count: $severity_command with warn-only findings passes fail-on-findings" "exit ${GATE_EXIT}: ${GATE_STDOUT}"
   fi
-  assert_contains "$GATE_OUTPUTS" "issues=2" \
-    "severity count: $severity_command keeps warn findings in the issues output"
+  assert_contains "$GATE_OUTPUTS" "findings=2" \
+    "severity count: $severity_command keeps warn findings in the findings output"
   assert_contains "$GATE_STDOUT" "::warning::Fallow found 2 " \
     "severity count: $severity_command reports warn findings as an advisory"
 done
-run_gate_analyze "$(gate_envelope "$SEVERITY_ONE_ERROR" | jq -c '.total_issues = 3 | .summary.total_issues = 3')" \
-  INPUT_COMMAND="dead-code" INPUT_FAIL_ON_ISSUES="true"
-assert_contains "$GATE_STDOUT" "::error::Fallow found 1 unused code issue at error severity (3 in total)." \
+run_gate_analyze "$(gate_envelope "$SEVERITY_ONE_ERROR" | jq -c '.total_findings = 3 | .summary.total_findings = 3')" \
+  INPUT_COMMAND="dead-code" INPUT_FAIL_ON_FINDINGS="true"
+assert_contains "$GATE_STDOUT" "::error::Fallow found 1 unused code finding at error severity (3 in total)." \
   "severity count: the failure counts only the findings at error severity"
 if [ "$GATE_EXIT" = "1" ]; then
   pass "severity count: an error finding fails the job"
@@ -6199,41 +6199,41 @@ else
   fail "severity count: an error finding fails the job" "exit ${GATE_EXIT}: ${GATE_STDOUT}"
 fi
 # The bare run has one severity gate for both reports.
-run_gate_analyze "$(jq -c --argjson gates "$SEVERITY_WARN_ONLY" '.dead_code.total_issues = 3 | .architecture.total_issues = 1 | .gate_outcomes += $gates' "$FIXTURES/combined-health-baselined.json")" \
-  INPUT_COMMAND="" INPUT_HEALTH_BASELINE="h.json" INPUT_FAIL_ON_ISSUES="true"
+run_gate_analyze "$(jq -c --argjson gates "$SEVERITY_WARN_ONLY" '.dead_code.total_findings = 3 | .architecture.total_findings = 1 | .gate_outcomes += $gates' "$FIXTURES/combined-health-baselined.json")" \
+  INPUT_COMMAND="" INPUT_HEALTH_BASELINE="h.json" INPUT_FAIL_ON_FINDINGS="true"
 if [ "$GATE_EXIT" = "0" ]; then
-  pass "severity count: a bare run with only dead code and architecture warnings passes fail-on-issues"
+  pass "severity count: a bare run with only dead code and architecture warnings passes fail-on-findings"
 else
-  fail "severity count: a bare run with only dead code and architecture warnings passes fail-on-issues" "exit ${GATE_EXIT}: ${GATE_STDOUT}"
+  fail "severity count: a bare run with only dead code and architecture warnings passes fail-on-findings" "exit ${GATE_EXIT}: ${GATE_STDOUT}"
 fi
-assert_contains "$GATE_OUTPUTS" "issues=4" \
-  "severity count: the bare run keeps warn findings in the issues output"
+assert_contains "$GATE_OUTPUTS" "findings=4" \
+  "severity count: the bare run keeps warn findings in the findings output"
 # Fallow 3.29.0 to 3.31.x publish the entry without `observed`. A `pass`
 # status then means no finding at error severity.
-run_gate_analyze "$(gate_envelope '{"error-severity-findings":{"status":"pass","enforced":true}}' | jq -c '.total_issues = 2 | .summary.total_issues = 2')" \
-  INPUT_COMMAND="dead-code" INPUT_FAIL_ON_ISSUES="true"
+run_gate_analyze "$(gate_envelope '{"error-severity-findings":{"status":"pass","enforced":true}}' | jq -c '.total_findings = 2 | .summary.total_findings = 2')" \
+  INPUT_COMMAND="dead-code" INPUT_FAIL_ON_FINDINGS="true"
 if [ "$GATE_EXIT" = "0" ]; then
-  pass "severity count: a pass entry without observed passes fail-on-issues"
+  pass "severity count: a pass entry without observed passes fail-on-findings"
 else
-  fail "severity count: a pass entry without observed passes fail-on-issues" "exit ${GATE_EXIT}: ${GATE_STDOUT}"
+  fail "severity count: a pass entry without observed passes fail-on-findings" "exit ${GATE_EXIT}: ${GATE_STDOUT}"
 fi
-run_gate_analyze "$(jq -c '.check.total_issues = 4 | .gate_outcomes += {"error-severity-findings":{"status":"pass","enforced":true}}' "$FIXTURES/combined-health-baselined.json")" \
-  INPUT_COMMAND="" INPUT_HEALTH_BASELINE="h.json" INPUT_FAIL_ON_ISSUES="true"
+run_gate_analyze "$(jq -c '.check.total_findings = 4 | .gate_outcomes += {"error-severity-findings":{"status":"pass","enforced":true}}' "$FIXTURES/combined-health-baselined.json")" \
+  INPUT_COMMAND="" INPUT_HEALTH_BASELINE="h.json" INPUT_FAIL_ON_FINDINGS="true"
 if [ "$GATE_EXIT" = "0" ]; then
   pass "severity count: a bare run with a pass entry without observed passes"
 else
   fail "severity count: a bare run with a pass entry without observed passes" "exit ${GATE_EXIT}: ${GATE_STDOUT}"
 fi
 # A `fail` status without `observed` gives no error count, so the full count gates.
-run_gate_analyze "$(gate_envelope '{"error-severity-findings":{"status":"fail","enforced":true}}' | jq -c '.total_issues = 2 | .summary.total_issues = 2')" \
-  INPUT_COMMAND="dead-code" INPUT_FAIL_ON_ISSUES="true"
-assert_contains "$GATE_STDOUT" "::error::Fallow found 2 unused code issues." \
+run_gate_analyze "$(gate_envelope '{"error-severity-findings":{"status":"fail","enforced":true}}' | jq -c '.total_findings = 2 | .summary.total_findings = 2')" \
+  INPUT_COMMAND="dead-code" INPUT_FAIL_ON_FINDINGS="true"
+assert_contains "$GATE_STDOUT" "::error::Fallow found 2 unused code findings." \
   "severity count: a fail entry without observed gates on the full count"
 # A fallow older than 3.29.0 publishes no gate_outcomes. The count gate then
 # falls back to the full count.
-run_gate_analyze "$(gate_envelope '' | jq -c '.total_issues = 2 | .summary.total_issues = 2')" \
-  INPUT_COMMAND="dead-code" INPUT_FAIL_ON_ISSUES="true"
-assert_contains "$GATE_STDOUT" "::error::Fallow found 2 unused code issues." \
+run_gate_analyze "$(gate_envelope '' | jq -c '.total_findings = 2 | .summary.total_findings = 2')" \
+  INPUT_COMMAND="dead-code" INPUT_FAIL_ON_FINDINGS="true"
+assert_contains "$GATE_STDOUT" "::error::Fallow found 2 unused code findings." \
   "severity count: without gate_outcomes the full count gates"
 if [ "$GATE_EXIT" = "1" ]; then
   pass "severity count: without gate_outcomes the job fails on findings"
@@ -6245,7 +6245,7 @@ fi
 # nothing. On a push to the default branch the base is HEAD itself.
 EMPTY_AUDIT_EXTRA='"verdict":"pass","changed_files_count":0,"base_ref":"main","attribution":{"gate":"new-only"}'
 run_gate_analyze "$(gate_envelope '{"audit-verdict":{"status":"pass","enforced":true}}' "$EMPTY_AUDIT_EXTRA")" \
-  INPUT_COMMAND="audit" INPUT_FAIL_ON_ISSUES="true"
+  INPUT_COMMAND="audit" INPUT_FAIL_ON_FINDINGS="true"
 assert_contains "$GATE_STDOUT" "::warning::Fallow audit compared no changed files against main, so its pass verdict checked nothing." \
   "empty audit: a run with no changed files warns"
 assert_contains "$GATE_STDOUT" "This run has no pull request base." \
@@ -6308,32 +6308,32 @@ assert_contains "$MAP_ARGS" "--no-package-baselines" \
 
 # A loaded health baseline filters the findings, but
 # summary.functions_above_threshold still counts the functions it accepts. The
-# issue count reads remaining_findings, so a fully baselined run is clean.
+# finding count reads remaining_findings, so a fully baselined run is clean.
 run_gate_analyze "$(cat "$FIXTURES/health-baselined.json")" \
-  INPUT_COMMAND="health" INPUT_BASELINE="h.json" INPUT_FAIL_ON_ISSUES="true"
-assert_contains "$GATE_OUTPUTS" "issues=0" \
+  INPUT_COMMAND="health" INPUT_BASELINE="h.json" INPUT_FAIL_ON_FINDINGS="true"
+assert_contains "$GATE_OUTPUTS" "findings=0" \
   "baselined count: command: health counts only the findings the baseline does not accept"
 if [ "$GATE_EXIT" -eq 0 ]; then
-  pass "baselined count: a fully baselined health run passes fail-on-issues"
+  pass "baselined count: a fully baselined health run passes fail-on-findings"
 else
-  fail "baselined count: a fully baselined health run passes fail-on-issues" "exit ${GATE_EXIT}: ${GATE_STDOUT}"
+  fail "baselined count: a fully baselined health run passes fail-on-findings" "exit ${GATE_EXIT}: ${GATE_STDOUT}"
 fi
 run_gate_analyze "$(jq -c '.summary.baseline_staleness.remaining_findings = 2' "$FIXTURES/health-baselined.json")" \
-  INPUT_COMMAND="health" INPUT_BASELINE="h.json" INPUT_FAIL_ON_ISSUES="true"
-assert_contains "$GATE_OUTPUTS" "issues=2" \
+  INPUT_COMMAND="health" INPUT_BASELINE="h.json" INPUT_FAIL_ON_FINDINGS="true"
+assert_contains "$GATE_OUTPUTS" "findings=2" \
   "baselined count: new functions above a threshold still count"
 run_gate_analyze "$(jq -c 'del(.summary.baseline_staleness)' "$FIXTURES/health-baselined.json")" \
   INPUT_COMMAND="health"
-assert_contains "$GATE_OUTPUTS" "issues=76" \
+assert_contains "$GATE_OUTPUTS" "findings=76" \
   "baselined count: without a baseline the summary count stays the count"
 run_gate_analyze "$(cat "$FIXTURES/combined-health-baselined.json")" \
-  INPUT_COMMAND="" INPUT_HEALTH_BASELINE="h.json" INPUT_FAIL_ON_ISSUES="true"
-assert_contains "$GATE_OUTPUTS" "issues=0" \
+  INPUT_COMMAND="" INPUT_HEALTH_BASELINE="h.json" INPUT_FAIL_ON_FINDINGS="true"
+assert_contains "$GATE_OUTPUTS" "findings=0" \
   "baselined count: the bare run counts only the health findings the baseline does not accept"
 if [ "$GATE_EXIT" -eq 0 ]; then
-  pass "baselined count: a fully baselined bare run passes fail-on-issues"
+  pass "baselined count: a fully baselined bare run passes fail-on-findings"
 else
-  fail "baselined count: a fully baselined bare run passes fail-on-issues" "exit ${GATE_EXIT}: ${GATE_STDOUT}"
+  fail "baselined count: a fully baselined bare run passes fail-on-findings" "exit ${GATE_EXIT}: ${GATE_STDOUT}"
 fi
 
 for prop_command in dead-code ""; do
@@ -6342,12 +6342,12 @@ for prop_command in dead-code ""; do
     [ "$prop_severity" = error ] && prop_total=1
     if [ "$prop_command" = dead-code ]; then
       prop_envelope=$(gate_envelope '' '')
-      prop_envelope=$(jq -c --arg level "$prop_severity" --argjson count "$prop_total" '.total_issues = $count | .summary.total_issues = $count | .prop_drilling_chains = [{prop:"user",depth:3,hops:[{file:"src/Page.tsx",line:4,component:"Page"}],effective_severity:$level}]' <<< "$prop_envelope")
+      prop_envelope=$(jq -c --arg level "$prop_severity" --argjson count "$prop_total" '.total_findings = $count | .summary.total_findings = $count | .prop_drilling_chains = [{prop:"user",depth:3,hops:[{file:"src/Page.tsx",line:4,component:"Page"}],effective_severity:$level}]' <<< "$prop_envelope")
     else
-      prop_envelope=$(jq -c --arg level "$prop_severity" --argjson count "$prop_total" '.check.total_issues = $count | .gate_outcomes["error-severity-findings"].observed = $count | .check.prop_drilling_chains = [{prop:"user",depth:3,hops:[{file:"src/Page.tsx",line:4,component:"Page"}],effective_severity:$level}]' "$FIXTURES/combined-health-baselined.json")
+      prop_envelope=$(jq -c --arg level "$prop_severity" --argjson count "$prop_total" '.check.total_findings = $count | .gate_outcomes["error-severity-findings"].observed = $count | .check.prop_drilling_chains = [{prop:"user",depth:3,hops:[{file:"src/Page.tsx",line:4,component:"Page"}],effective_severity:$level}]' "$FIXTURES/combined-health-baselined.json")
     fi
-    run_gate_analyze "$prop_envelope" INPUT_COMMAND="$prop_command" INPUT_HEALTH_BASELINE=h.json INPUT_FAIL_ON_ISSUES=true
-    assert_contains "$GATE_OUTPUTS" "issues=$prop_total" "prop gating: $prop_command $prop_severity preserves issue accounting"
+    run_gate_analyze "$prop_envelope" INPUT_COMMAND="$prop_command" INPUT_HEALTH_BASELINE=h.json INPUT_FAIL_ON_FINDINGS=true
+    assert_contains "$GATE_OUTPUTS" "findings=$prop_total" "prop gating: $prop_command $prop_severity preserves finding accounting"
     if [ "$GATE_EXIT" -eq "$prop_total" ]; then
       pass "prop gating: $prop_command $prop_severity strict exit"
     else
@@ -6471,8 +6471,8 @@ rm -rf "$BROKER_WORK"
 # --- Architecture command (issue #3271) ---
 #
 # `fallow architecture` runs the dead-code analysis with only the cycle,
-# boundary and policy issue types. Its JSON has `kind: "architecture"` and the
-# dead-code body. The action accepts the command, counts `total_issues`, and
+# boundary and policy rules. Its JSON has `kind: "architecture"` and the
+# dead-code body. The action accepts the command, counts `total_findings`, and
 # names the command in its own gate lines. The fixture is real `fallow architecture --format json`
 # output for a project with one cycle and one boundary violation.
 
@@ -6522,9 +6522,9 @@ run_architecture_analyze() {
 }
 
 ARCH_FIXTURE="$FIXTURES/architecture.json"
-ARCH_TOTAL=$(jq -r '.total_issues' "$ARCH_FIXTURE")
+ARCH_TOTAL=$(jq -r '.total_findings' "$ARCH_FIXTURE")
 
-run_architecture_analyze "$ARCH_FIXTURE" INPUT_FAIL_ON_ISSUES="false"
+run_architecture_analyze "$ARCH_FIXTURE" INPUT_FAIL_ON_FINDINGS="false"
 if [ "$ARCH_EXIT" -eq 0 ]; then
   pass "architecture: the command is accepted"
 else
@@ -6536,47 +6536,44 @@ else
   fail "architecture: the analysis runs fallow architecture" "argv: $ARCH_ARGV"
 fi
 assert_contains "$ARCH_OUTPUTS" "command=architecture" "architecture: the command output names the command"
-assert_contains "$ARCH_OUTPUTS" "issues=${ARCH_TOTAL}" "architecture: the issue count is total_issues"
-assert_contains "$ARCH_STDOUT" "::warning::Fallow found ${ARCH_TOTAL} architecture issues" \
-  "architecture: the advisory line names architecture issues"
-assert_not_contains "$ARCH_STDOUT" "unused code issues" \
+assert_contains "$ARCH_OUTPUTS" "findings=${ARCH_TOTAL}" "architecture: the finding count is total_findings"
+assert_contains "$ARCH_STDOUT" "::warning::Fallow found ${ARCH_TOTAL} architecture findings" \
+  "architecture: the advisory line names architecture findings"
+assert_not_contains "$ARCH_STDOUT" "unused code findings" \
   "architecture: the advisory line does not say unused code"
 
-run_architecture_analyze "$ARCH_FIXTURE" INPUT_FAIL_ON_ISSUES="true"
-assert_contains "$ARCH_STDOUT" "::error::Fallow found ${ARCH_TOTAL} architecture issues." \
-  "architecture: fail-on-issues names architecture issues"
+run_architecture_analyze "$ARCH_FIXTURE" INPUT_FAIL_ON_FINDINGS="true"
+assert_contains "$ARCH_STDOUT" "::error::Fallow found ${ARCH_TOTAL} architecture findings." \
+  "architecture: fail-on-findings names architecture findings"
 if [ "$ARCH_EXIT" -eq 1 ]; then
-  pass "architecture: fail-on-issues exits 1"
+  pass "architecture: fail-on-findings exits 1"
 else
-  fail "architecture: fail-on-issues exits 1" "exit $ARCH_EXIT: $ARCH_STDOUT"
+  fail "architecture: fail-on-findings exits 1" "exit $ARCH_EXIT: $ARCH_STDOUT"
 fi
 
-run_architecture_analyze "$FIXTURES/check-clean.json" INPUT_FAIL_ON_ISSUES="true"
+run_architecture_analyze "$FIXTURES/check-clean.json" INPUT_FAIL_ON_FINDINGS="true"
 if [ "$ARCH_EXIT" -eq 0 ]; then
-  pass "architecture: a clean run passes fail-on-issues"
+  pass "architecture: a clean run passes fail-on-findings"
 else
-  fail "architecture: a clean run passes fail-on-issues" "exit $ARCH_EXIT: $ARCH_STDOUT"
+  fail "architecture: a clean run passes fail-on-findings" "exit $ARCH_EXIT: $ARCH_STDOUT"
 fi
-assert_contains "$ARCH_OUTPUTS" "issues=0" "architecture: a clean run counts zero"
+assert_contains "$ARCH_OUTPUTS" "findings=0" "architecture: a clean run counts zero"
 
-run_architecture_analyze "$ARCH_FIXTURE" INPUT_ISSUE_TYPES="cycles, boundaries"
-assert_contains "$ARCH_ARGV" "--cycles --boundaries" \
-  "architecture: issue-types forwards the architecture filter flags"
+run_architecture_analyze "$ARCH_FIXTURE" INPUT_ONLY_RULES="cycles, boundaries"
+assert_contains "$ARCH_ARGV" "--only-rules=cycles,boundaries" \
+  "architecture: only-rules forwards the architecture filter flags"
 
 run_architecture_analyze "$ARCH_FIXTURE" INPUT_ISSUE_TYPES="cycles, unused-exports"
 if [ "$ARCH_EXIT" -eq 2 ]; then
-  pass "architecture: an unknown issue-types value exits 2"
+  pass "architecture: issue-types exits 2"
 else
-  fail "architecture: an unknown issue-types value exits 2" "exit $ARCH_EXIT: $ARCH_STDOUT"
+  fail "architecture: issue-types exits 2" "exit $ARCH_EXIT: $ARCH_STDOUT"
 fi
-assert_contains "$ARCH_STDOUT" "::error::Invalid issue-types value for the architecture command: 'unused-exports'. Valid values: cycles, boundaries, policy." \
-  "architecture: the issue-types error names the valid values"
-assert_not_contains "$ARCH_ARGV" "--unused-exports" \
-  "architecture: an unknown issue-types value does not run the analysis"
+assert_contains "$ARCH_STDOUT" "issue-types was removed. Use only-rules." "architecture names the replacement"
+assert_not_contains "$ARCH_ARGV" "--unused-exports" "the removed input stops analysis"
 
-run_architecture_analyze "$ARCH_FIXTURE" INPUT_ISSUE_TYPES="policy"
-assert_contains "$ARCH_ARGV" "--policy" \
-  "architecture: issue-types accepts policy"
+run_architecture_analyze "$ARCH_FIXTURE" INPUT_ONLY_RULES="policy-violation"
+assert_contains "$ARCH_ARGV" "--only-rules=policy-violation" "architecture accepts the policy code"
 
 run_architecture_analyze "$ARCH_FIXTURE" INPUT_ONLY_RULES="cycles, policy-violation"
 assert_contains "$ARCH_ARGV" "--only-rules=cycles,policy-violation" \
@@ -6592,7 +6589,7 @@ if [ "$ARCH_EXIT" -eq 2 ]; then
 else
   fail "architecture: only-rules with issue-types exits 2" "exit $ARCH_EXIT"
 fi
-assert_contains "$ARCH_STDOUT" "::error::Set only-rules or skip-rules instead of issue-types, not together." \
+assert_contains "$ARCH_STDOUT" "::error::issue-types was removed. Use only-rules." \
   "architecture: the only-rules conflict names both inputs"
 
 run_architecture_analyze "$ARCH_FIXTURE" INPUT_ONLY_RULES="cycles" INPUT_SKIP_RULES="policy-violation"
@@ -6617,13 +6614,13 @@ run_architecture_analyze "$ARCH_FIXTURE" INPUT_FORMAT="sarif"
 assert_contains "$ARCH_ARGV" "--sarif-file" \
   "architecture: format sarif writes the SARIF file in the same run"
 
-run_architecture_analyze "$ARCH_FIXTURE" INPUT_COMMAND="dead-code" INPUT_ISSUE_TYPES="unused-files, circular-deps"
+run_architecture_analyze "$ARCH_FIXTURE" INPUT_COMMAND="dead-code" INPUT_FAIL_ON_ISSUES="false"
 if [ "$ARCH_EXIT" -eq 2 ]; then
-  pass "dead-code rejects circular-deps"
+  pass "dead-code rejects fail-on-issues"
 else
-  fail "dead-code rejects circular-deps" "exit $ARCH_EXIT"
+  fail "dead-code rejects fail-on-issues" "exit $ARCH_EXIT"
 fi
-assert_contains "$ARCH_STDOUT" "command: architecture with issue-types: cycles" "dead-code names the cycle selector"
+assert_contains "$ARCH_STDOUT" "fail-on-issues was removed. Use fail-on-findings." "dead-code names the replacement"
 
 run_architecture_analyze "$ARCH_FIXTURE" INPUT_COMMAND="architectural"
 if [ "$ARCH_EXIT" -eq 2 ]; then

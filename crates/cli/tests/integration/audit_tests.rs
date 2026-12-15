@@ -1097,7 +1097,7 @@ fn audit_json_omits_every_section_when_no_file_changed() {
             "`summary.{flag}` must be absent when no analysis was skipped: {summary}"
         );
     }
-    assert_eq!(summary["dead_code_issues"].as_u64(), Some(0));
+    assert_eq!(summary["dead_code_findings"].as_u64(), Some(0));
     assert_eq!(summary["complexity_findings"].as_u64(), Some(0));
     assert_eq!(summary["duplication_clone_groups"].as_u64(), Some(0));
 }
@@ -1986,7 +1986,7 @@ fn audit_parallel_output_is_deterministic() {
 }
 
 /// Create a fixture whose legacy file already has several unused exports,
-/// then branch and touch that file without introducing new issues.
+/// then branch and touch that file without introducing new findings.
 ///
 /// Returns the `TempDir` guard. The fixture is on a branch named
 /// `feature`; the default branch is `main`.
@@ -2043,7 +2043,7 @@ fn create_audit_baseline_fixture() -> TempDir {
 }
 
 #[test]
-fn audit_default_gate_ignores_inherited_issues() {
+fn audit_default_gate_ignores_inherited_findings() {
     let tmp = create_audit_baseline_fixture();
     let output = run_fallow_raw(&[
         "audit",
@@ -2058,17 +2058,17 @@ fn audit_default_gate_ignores_inherited_issues() {
 
     assert_eq!(
         output.code, 0,
-        "audit should pass when touched file has only inherited issues. stderr: {}",
+        "audit should pass when touched file has only inherited findings. stderr: {}",
         output.stderr
     );
     let json = crate::common::parse_analysis(&output);
     assert_eq!(json["verdict"].as_str(), Some("pass"));
-    let dead_code_issues = json["summary"]["dead_code_issues"]
+    let dead_code_findings = json["summary"]["dead_code_findings"]
         .as_u64()
-        .expect("summary.dead_code_issues should be present");
+        .expect("summary.dead_code_findings should be present");
     assert!(
-        dead_code_issues >= 5,
-        "expected at least 5 pre-existing unused exports, got {dead_code_issues}"
+        dead_code_findings >= 5,
+        "expected at least 5 pre-existing unused exports, got {dead_code_findings}"
     );
     assert_eq!(
         json["attribution"]["dead_code_introduced"].as_u64(),
@@ -2481,7 +2481,7 @@ fn git_wrapper_refusing_patch_diffs(dir: &Path) -> std::ffi::OsString {
 }
 
 #[test]
-fn audit_gate_all_reports_preexisting_issues() {
+fn audit_gate_all_reports_preexisting_findings() {
     let tmp = create_audit_baseline_fixture();
     fs::write(tmp.path().join("fallow.toml"), "[audit]\ngate = \"all\"\n").unwrap();
     let output = run_fallow_raw(&[
@@ -2499,7 +2499,7 @@ fn audit_gate_all_reports_preexisting_issues() {
 
     assert_eq!(
         output.code, 1,
-        "audit should fail when audit.gate=all and touched file has pre-existing issues. stderr: {}",
+        "audit should fail when audit.gate=all and touched file has pre-existing findings. stderr: {}",
         output.stderr
     );
     let json = crate::common::parse_analysis(&output);
@@ -3134,7 +3134,7 @@ fn audit_says_why_the_stale_baseline_gate_cannot_run() {
 }
 
 #[test]
-fn audit_with_dead_code_baseline_filters_preexisting_issues() {
+fn audit_with_dead_code_baseline_filters_preexisting_findings() {
     let tmp = create_audit_baseline_fixture();
     let dir = tmp.path();
     let baseline_path = dir.join(".fallow-dead-code-baseline.json");
@@ -3183,17 +3183,17 @@ fn audit_with_dead_code_baseline_filters_preexisting_issues() {
 
     assert_eq!(
         output.code, 0,
-        "audit with dead-code baseline should pass (no new issues). stdout: {}\nstderr: {}",
+        "audit with dead-code baseline should pass (no new findings). stdout: {}\nstderr: {}",
         output.stdout, output.stderr
     );
     let json = parse_json(&output);
     assert_eq!(
         json["verdict"].as_str(),
         Some("pass"),
-        "verdict should be pass when all pre-existing issues are baselined"
+        "verdict should be pass when all pre-existing findings are baselined"
     );
     assert_eq!(
-        json["summary"]["dead_code_issues"].as_u64(),
+        json["summary"]["dead_code_findings"].as_u64(),
         Some(0),
         "baseline should filter all pre-existing unused exports"
     );

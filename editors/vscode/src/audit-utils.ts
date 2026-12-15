@@ -168,7 +168,7 @@ export const auditVerdictPresentation = (verdict: AuditVerdict): AuditVerdictPre
 export const gatingCount = (audit: AuditOutput): number => {
   if (audit.attribution.gate === "all") {
     return (
-      audit.summary.dead_code_issues +
+      audit.summary.dead_code_findings +
       audit.summary.complexity_findings +
       audit.summary.duplication_clone_groups +
       stylingGatingCount(audit) +
@@ -238,7 +238,7 @@ const gatingRows = (audit: AuditOutput): readonly GatingRow[] => {
   const all = audit.attribution.gate === "all";
   return [
     {
-      count: all ? audit.summary.dead_code_issues : audit.attribution.dead_code_introduced,
+      count: all ? audit.summary.dead_code_findings : audit.attribution.dead_code_introduced,
       icon: "$(circle-slash)",
       label: "dead-code candidate",
     },

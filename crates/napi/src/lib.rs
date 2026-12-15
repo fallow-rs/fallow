@@ -439,19 +439,20 @@ fn parse_selectors(
 impl DeadCodeOptions {
     fn selection(
         &self,
-    ) -> napi::Result<fallow_types::issue_filter_set::Selection<fallow_types::rules::RuleSet>> {
+    ) -> napi::Result<fallow_types::finding_filter_set::Selection<fallow_types::rules::RuleSet>>
+    {
         match (&self.only, &self.skip) {
             (Some(_), Some(_)) => Err(napi::Error::new(
                 Status::InvalidArg,
                 "Use either `only` or `skip` for dead-code selectors.",
             )),
-            (Some(names), None) => Ok(fallow_types::issue_filter_set::Selection::Only(
+            (Some(names), None) => Ok(fallow_types::finding_filter_set::Selection::Only(
                 parse_selectors("only", names)?.rules(),
             )),
-            (None, Some(names)) => Ok(fallow_types::issue_filter_set::Selection::AllExcept(
+            (None, Some(names)) => Ok(fallow_types::finding_filter_set::Selection::AllExcept(
                 parse_selectors("skip", names)?.rules(),
             )),
-            (None, None) => Ok(fallow_types::issue_filter_set::Selection::Default),
+            (None, None) => Ok(fallow_types::finding_filter_set::Selection::Default),
         }
     }
 }
@@ -527,7 +528,7 @@ impl ToApiOptions for ArchitectureOptions {
                 .into_iter()
                 .map(std::path::PathBuf::from)
                 .collect(),
-            selection: fallow_types::issue_filter_set::Selection::from_architecture_flags(
+            selection: fallow_types::finding_filter_set::Selection::from_architecture_flags(
                 value.cycles.unwrap_or(false),
                 value.boundaries.unwrap_or(false),
                 value.policy.unwrap_or(false),
@@ -1060,7 +1061,7 @@ mod tests {
         let empty = fallow_types::rules::RuleSet::empty();
         assert_eq!(
             DeadCodeOptions::default().selection().unwrap(),
-            fallow_types::issue_filter_set::Selection::Default
+            fallow_types::finding_filter_set::Selection::Default
         );
         let options = DeadCodeOptions {
             only: Some(vec![]),
@@ -1068,7 +1069,7 @@ mod tests {
         };
         assert_eq!(
             options.selection().unwrap(),
-            fallow_types::issue_filter_set::Selection::Only(empty)
+            fallow_types::finding_filter_set::Selection::Only(empty)
         );
         let options = DeadCodeOptions {
             skip: Some(vec!["unused-files".into()]),
@@ -1077,7 +1078,7 @@ mod tests {
         let selection = options.selection().unwrap();
         assert_eq!(
             selection,
-            fallow_types::issue_filter_set::Selection::AllExcept(
+            fallow_types::finding_filter_set::Selection::AllExcept(
                 fallow_types::rules::Selector::UnusedFiles.rules()
             )
         );
@@ -1138,7 +1139,7 @@ mod tests {
         assert!(options.analysis.explain);
         assert_eq!(
             options.selection,
-            fallow_types::issue_filter_set::Selection::Only(
+            fallow_types::finding_filter_set::Selection::Only(
                 fallow_types::rules::SelectorSet::empty()
                     .with(fallow_types::rules::Selector::UnusedFiles)
                     .with(fallow_types::rules::Selector::UnusedDeps)
@@ -1419,7 +1420,7 @@ mod tests {
                 threads: Some(1),
                 ..fallow_engine::programmatic::AnalysisOptions::default()
             },
-            selection: fallow_types::issue_filter_set::Selection::Only(
+            selection: fallow_types::finding_filter_set::Selection::Only(
                 fallow_types::rules::SelectorSet::empty()
                     .with(fallow_types::rules::Selector::UnusedExports)
                     .rules(),

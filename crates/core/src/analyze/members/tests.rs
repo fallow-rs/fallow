@@ -2218,7 +2218,7 @@ fn suppressed_enum_member_not_flagged() {
         )],
     );
 
-    let supps = vec![Suppression::issue(1, 0, Rule::UnusedEnumMember)];
+    let supps = vec![Suppression::finding(1, 0, Rule::UnusedEnumMember)];
     let mut supp_map: FxHashMap<FileId, &[Suppression]> = FxHashMap::default();
     supp_map.insert(FileId(1), &supps);
     let suppressions = SuppressionContext::from_map(supp_map);
@@ -2254,7 +2254,7 @@ fn suppressed_class_member_not_flagged() {
         )],
     );
 
-    let supps = vec![Suppression::issue(1, 0, Rule::UnusedClassMember)];
+    let supps = vec![Suppression::finding(1, 0, Rule::UnusedClassMember)];
     let mut supp_map: FxHashMap<FileId, &[Suppression]> = FxHashMap::default();
     supp_map.insert(FileId(1), &supps);
     let suppressions = SuppressionContext::from_map(supp_map);

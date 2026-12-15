@@ -16,7 +16,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use fallow_config::{ResolvedConfig, RulesConfig, Severity};
 use fallow_types::extract::{ExportName, ModuleInfo};
-use fallow_types::output::{FixAction, FixActionType, IssueAction};
+use fallow_types::output::{FindingAction, FixAction, FixActionType};
 use fallow_types::output_dead_code::{
     BoundaryViolationFinding, UnusedExportFinding, UnusedFileFinding,
 };
@@ -229,7 +229,7 @@ fn prepend_dead_code_action(finding: &mut SecurityFinding) {
         return;
     };
     let action = match context.kind {
-        SecurityDeadCodeKind::UnusedFile => IssueAction::Fix(FixAction {
+        SecurityDeadCodeKind::UnusedFile => FindingAction::Fix(FixAction {
             kind: FixActionType::DeleteFile,
             auto_fixable: false,
             description: "Delete this unused file instead of hardening the sink".to_string(),
@@ -239,7 +239,7 @@ fn prepend_dead_code_action(finding: &mut SecurityFinding) {
             available_in_catalogs: None,
             suggested_target: None,
         }),
-        SecurityDeadCodeKind::UnusedExport => IssueAction::Fix(FixAction {
+        SecurityDeadCodeKind::UnusedExport => FindingAction::Fix(FixAction {
             kind: FixActionType::RemoveExport,
             auto_fixable: false,
             description: "Remove the unused export instead of hardening the sink".to_string(),
@@ -838,7 +838,7 @@ mod tests {
     use fallow_types::extract::{
         MemberAccess, SecurityControlKind, SecurityControlSite, TaintedBinding,
     };
-    use fallow_types::output::{FixActionType, IssueAction};
+    use fallow_types::output::{FindingAction, FixActionType};
     use fallow_types::output_dead_code::{UnusedExportFinding, UnusedFileFinding};
     use fallow_types::results::{
         SecurityDeadCodeKind, SecurityFindingKind, SecuritySeverity, TraceHop, TraceHopRole,
@@ -1041,7 +1041,7 @@ mod tests {
             col: 0,
             evidence: "candidate".to_string(),
             trace: vec![TraceHop::new(path.clone(), 1, 0, TraceHopRole::Sink)],
-            actions: Vec::<IssueAction>::new(),
+            actions: Vec::<FindingAction>::new(),
             dead_code: None,
             reachability: None,
             source_backed: false,
@@ -1224,7 +1224,7 @@ mod tests {
         assert_eq!(context.kind, SecurityDeadCodeKind::UnusedFile);
         assert_eq!(context.export_name, None);
         match &findings[0].actions[0] {
-            IssueAction::Fix(action) => assert_eq!(action.kind, FixActionType::DeleteFile),
+            FindingAction::Fix(action) => assert_eq!(action.kind, FixActionType::DeleteFile),
             other => panic!("expected delete-file action, got {other:?}"),
         }
     }
@@ -1260,7 +1260,7 @@ mod tests {
         assert_eq!(context.export_name.as_deref(), Some("dangerous"));
         assert_eq!(context.line, Some(1));
         match &findings[0].actions[0] {
-            IssueAction::Fix(action) => assert_eq!(action.kind, FixActionType::RemoveExport),
+            FindingAction::Fix(action) => assert_eq!(action.kind, FixActionType::RemoveExport),
             other => panic!("expected remove-export action, got {other:?}"),
         }
     }

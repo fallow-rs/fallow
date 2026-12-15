@@ -77,7 +77,7 @@ pub use options::*;
 pub type SemanticRefinement =
     fn(
         &TypeAwareOptions,
-        &fallow_types::issue_filter_set::Selection<fallow_types::rules::RuleSet>,
+        &fallow_types::finding_filter_set::Selection<fallow_types::rules::RuleSet>,
         &crate::session::AnalysisSession,
         &mut fallow_types::results::AnalysisResults,
     ) -> Result<Option<fallow_types::envelope::TypeAwareMeta>, ProgrammaticError>;

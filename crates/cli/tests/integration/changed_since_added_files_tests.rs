@@ -220,7 +220,7 @@ fn check_changed_since_keeps_added_file_findings() {
         "--quiet",
     ]);
 
-    assert_eq!(output.code, 1, "check should fail on added-file issues");
+    assert_eq!(output.code, 1, "check should fail on added-file findings");
 
     let json = crate::common::parse_analysis(&output);
     let unused_files = collect_paths(&json["unused_files"]);
@@ -253,7 +253,7 @@ fn check_changed_since_keeps_dirty_modified_file_type_findings() {
 
     assert_eq!(
         output.code, 1,
-        "check should fail on dirty changed-file issues"
+        "check should fail on dirty changed-file findings"
     );
 
     let json = crate::common::parse_analysis(&output);
@@ -288,7 +288,7 @@ fn check_changed_since_keeps_staged_added_file_type_findings() {
 
     assert_eq!(
         output.code, 1,
-        "check should fail on staged added-file issues"
+        "check should fail on staged added-file findings"
     );
 
     let json = crate::common::parse_analysis(&output);
@@ -323,7 +323,7 @@ fn check_changed_since_keeps_untracked_added_file_type_findings() {
 
     assert_eq!(
         output.code, 1,
-        "check should fail on untracked added-file issues"
+        "check should fail on untracked added-file findings"
     );
 
     let json = crate::common::parse_analysis(&output);

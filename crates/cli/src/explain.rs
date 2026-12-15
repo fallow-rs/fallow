@@ -22,14 +22,14 @@ pub use fallow_output::explain::{
 
 /// Run the standalone explain subcommand.
 pub(crate) fn run_explain(
-    issue_type: &str,
+    rule: &str,
     output: OutputFormat,
     json_style: crate::json_style::JsonStyle,
 ) -> ExitCode {
     let resolved = if matches!(output, OutputFormat::Json) {
-        fallow_output::explain::explain_issue_type(issue_type)
+        fallow_output::explain::explain_rule(rule)
     } else {
-        fallow_output::explain::explain_issue_type_for_display(issue_type)
+        fallow_output::explain::explain_rule_for_display(rule)
     };
     let explanation = match resolved {
         Ok(explanation) => explanation,
@@ -194,7 +194,7 @@ mod tests {
 
     #[test]
     fn explain_json_respects_explicit_style() {
-        let explanation = fallow_output::explain::explain_issue_type("unused-export").unwrap();
+        let explanation = fallow_output::explain::explain_rule("unused-export").unwrap();
         let compact =
             render_explain_json(explanation.clone(), crate::json_style::JsonStyle::Compact)
                 .expect("compact explain JSON should serialize");

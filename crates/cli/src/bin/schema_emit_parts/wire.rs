@@ -1,6 +1,6 @@
 //! Project the typed render model onto the public report schema.
 
-use fallow_types::issue_meta::result_issue_metas;
+use fallow_types::finding_meta::result_finding_metas;
 use fallow_types::rules::RULES;
 use serde_json::{Map, Value, json};
 
@@ -124,7 +124,7 @@ fn finding_schemas(defs: &mut Definitions) -> Result<(), String> {
         "path":{"type":"string","minLength":1},"line":{"type":"integer"},"col":{"type":"integer"}
     },"required":["path"]}),
     );
-    let checks = result_issue_metas()
+    let checks = result_finding_metas()
         .map(|m| (m.result_key, m.code))
         .collect::<Vec<_>>();
     findings(
@@ -226,10 +226,10 @@ pub fn project(defs: &mut Definitions) -> Result<(), String> {
         defs[name]["properties"]["architecture"] = json!({
             "type":"object","properties":{
                 "schema_version":{"const":1},
-                "total_issues":{"type":"integer","minimum":0},
+                "total_findings":{"type":"integer","minimum":0},
                 "findings":{"type":"array","items":reference("CheckFinding")},
                 "summary":reference("RuleSummary")
-            },"required":["schema_version","total_issues","findings","summary"]
+            },"required":["schema_version","total_findings","findings","summary"]
         });
     }
     for name in [

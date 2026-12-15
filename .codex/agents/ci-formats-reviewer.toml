@@ -25,7 +25,7 @@ Review changes to fallow's CI-oriented output formats. Each format serves a spec
 
 ### Compact (compact.rs)
 - One issue per line, grep-friendly
-- Format: `issue-type:path:line:name`
+- Format: `rule:path:line:name`
 - Must be parseable by shell scripts (no special characters in delimiters)
 - Deterministic ordering
 

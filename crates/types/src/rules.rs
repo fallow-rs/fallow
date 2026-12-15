@@ -19,7 +19,7 @@ pub struct RuleDescriptor {
     pub rule: Rule,
     /// Permanent number. Never renumber a rule or reuse a retired number.
     pub number: u16,
-    /// Canonical issue code.
+    /// Canonical rule.
     pub code: &'static str,
     /// Accepted names for config, suppression or migration compatibility.
     pub aliases: &'static [&'static str],
@@ -77,7 +77,7 @@ pub enum SelectorSurface {
 pub struct SelectorDescriptor {
     /// Clap argument ID or adapter field name.
     pub id: &'static str,
-    /// Registry flag without the leading dashes, or the baseline issue code.
+    /// Registry flag without the leading dashes, or the baseline rule.
     pub flag: &'static str,
     /// Dense identity in this build.
     pub selector: Selector,

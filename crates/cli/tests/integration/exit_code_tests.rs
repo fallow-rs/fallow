@@ -20,25 +20,25 @@ fn write_project_without_clones() -> tempfile::TempDir {
 }
 
 /// The three invocations that must fail on clone groups (issue #2984):
-/// `duplication --fail-on-issues`, `duplication --ci` and the bare run with
-/// `--only duplication --fail-on-issues`, in the human and the JSON format.
-fn duplication_fail_on_issues_invocations() -> Vec<Vec<&'static str>> {
+/// `duplication --fail-on-findings`, `duplication --ci` and the bare run with
+/// `--only duplication --fail-on-findings`, in the human and the JSON format.
+fn duplication_fail_on_findings_invocations() -> Vec<Vec<&'static str>> {
     vec![
-        vec!["duplication", "--fail-on-issues", "--quiet"],
+        vec!["duplication", "--fail-on-findings", "--quiet"],
         vec![
             "duplication",
-            "--fail-on-issues",
+            "--fail-on-findings",
             "--format",
             "json",
             "--quiet",
         ],
         vec!["duplication", "--ci"],
         vec!["--only", "duplication", "--ci"],
-        vec!["--only", "duplication", "--fail-on-issues", "--quiet"],
+        vec!["--only", "duplication", "--fail-on-findings", "--quiet"],
         vec![
             "--only",
             "duplication",
-            "--fail-on-issues",
+            "--fail-on-findings",
             "--format",
             "json",
             "--quiet",
@@ -47,9 +47,9 @@ fn duplication_fail_on_issues_invocations() -> Vec<Vec<&'static str>> {
 }
 
 #[test]
-fn duplication_fail_on_issues_exits_1_with_clone_groups() {
+fn duplication_fail_on_findings_exits_1_with_clone_groups() {
     let root = crate::common::fixture_path("duplicate-code");
-    for args in duplication_fail_on_issues_invocations() {
+    for args in duplication_fail_on_findings_invocations() {
         let mut cmd = vec!["--root", root.to_str().unwrap()];
         cmd.extend(&args);
         let output = run_fallow_raw(&cmd);
@@ -62,9 +62,9 @@ fn duplication_fail_on_issues_exits_1_with_clone_groups() {
 }
 
 #[test]
-fn duplication_fail_on_issues_exits_0_without_clone_groups() {
+fn duplication_fail_on_findings_exits_0_without_clone_groups() {
     let dir = write_project_without_clones();
-    for args in duplication_fail_on_issues_invocations() {
+    for args in duplication_fail_on_findings_invocations() {
         let mut cmd = vec!["--root", dir.path().to_str().unwrap()];
         cmd.extend(&args);
         let output = run_fallow_raw(&cmd);
@@ -78,11 +78,11 @@ fn duplication_fail_on_issues_exits_0_without_clone_groups() {
 
 /// The JSON envelope publishes the verdict that decides the exit code.
 #[test]
-fn duplication_fail_on_issues_publishes_the_duplication_findings_gate() {
+fn duplication_fail_on_findings_publishes_the_duplication_findings_gate() {
     let standalone = run_fallow(
         "duplication",
         "duplicate-code",
-        &["--fail-on-issues", "--format", "json", "--quiet"],
+        &["--fail-on-findings", "--format", "json", "--quiet"],
     );
     let json = parse_json(&standalone);
     let entry = &json["gate_outcomes"]["duplication-findings"];
@@ -94,7 +94,7 @@ fn duplication_fail_on_issues_publishes_the_duplication_findings_gate() {
         &[
             "--only",
             "duplication",
-            "--fail-on-issues",
+            "--fail-on-findings",
             "--format",
             "json",
             "--quiet",
@@ -113,7 +113,7 @@ fn duplication_fail_on_issues_publishes_the_duplication_findings_gate() {
     let json = parse_json(&plain);
     assert!(
         json["gate_outcomes"].get("duplication-findings").is_none(),
-        "the gate is armed only by --fail-on-issues or --ci: {}",
+        "the gate is armed only by --fail-on-findings or --ci: {}",
         json["gate_outcomes"]
     );
 }
@@ -363,11 +363,11 @@ fn combined_mode_fails_on_coverage_gaps_at_error() {
 
     let enforced = run_combined_with_coverage_gaps_rule(
         "error",
-        &["--format", "json", "--quiet", "--fail-on-issues"],
+        &["--format", "json", "--quiet", "--fail-on-findings"],
     );
     assert_eq!(
         enforced.code, 1,
-        "--fail-on-issues must fail the combined machine run on the coverage-gap gate"
+        "--fail-on-findings must fail the combined machine run on the coverage-gap gate"
     );
     assert_eq!(
         parse_json(&enforced)["gate_outcomes"]["health-coverage-gaps"]["enforced"],
@@ -396,7 +396,7 @@ fn combined_only_and_skip_are_mutually_exclusive() {
 }
 
 #[test]
-fn baseline_filters_known_issues() {
+fn baseline_filters_known_findings() {
     let project = crate::common::copy_fixture("basic-project");
     let baseline_path = project.path().join("baseline.json");
 
@@ -429,12 +429,12 @@ fn baseline_filters_known_issues() {
         ],
     );
     let json = parse_json(&output);
-    let total = json["total_issues"]
+    let total = json["total_findings"]
         .as_u64()
-        .unwrap_or_else(|| panic!("a report with total_issues: {json}"));
+        .unwrap_or_else(|| panic!("a report with total_findings: {json}"));
     assert_eq!(
         total, 0,
-        "baseline should filter all known issues, got {total}"
+        "baseline should filter all known findings, got {total}"
     );
 }
 
@@ -735,14 +735,14 @@ fn no_package_json_returns_empty_results() {
     );
     assert_eq!(
         output.code, 0,
-        "missing package.json should exit 0 with no issues, stderr: {}",
+        "missing package.json should exit 0 with no findings, stderr: {}",
         output.stderr
     );
     let json = parse_json(&output);
     assert_eq!(
-        json["total_issues"].as_u64().unwrap_or(0),
+        json["total_findings"].as_u64().unwrap_or(0),
         0,
-        "should have 0 issues without package.json"
+        "should have 0 findings without package.json"
     );
 }
 
@@ -1017,7 +1017,7 @@ fn regression_baseline_schema_mismatch_json_format_emits_structured_error_envelo
   "schema_version": 99,
   "fallow_version": "9.9.9",
   "timestamp": "2030-01-01T00:00:00Z",
-  "check": {"total_issues": 0, "unused_files": 0}
+  "check": {"total_findings": 0, "unused_files": 0}
 }"#,
     )
     .expect("write baseline");

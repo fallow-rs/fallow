@@ -1,7 +1,7 @@
 //! `fallow baselines prune` with type-aware analysis (issue #6345).
 //!
 //! Prune must run type-aware analysis for `--type-aware`. It must repeat the
-//! issue-type filters of a filtered save, because the filters select opt-in
+//! rule filters of a filtered save, because the filters select opt-in
 //! rules and the semantic identity of the run.
 
 #![allow(
@@ -135,7 +135,7 @@ fn prune_type_aware_flag_prunes_a_type_aware_baseline() {
 }
 
 #[test]
-fn prune_judges_an_issue_type_filtered_baseline_under_type_aware_config() {
+fn prune_judges_an_rule_filtered_baseline_under_type_aware_config() {
     let dir = project(
         r#"{"entry":["src/entry.ts"],"typeAware":{"enabled":true},"baselines":{"dead_code":"files.json"}}"#,
     );

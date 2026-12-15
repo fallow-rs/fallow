@@ -141,7 +141,7 @@ pub fn sarif_results(
 /// hashes the flag identity and the reason, so it does not move when a line
 /// moves.
 #[must_use]
-pub fn codeclimate_issues(report: &FlagRetirementReport) -> Vec<serde_json::Value> {
+pub fn codeclimate_findings(report: &FlagRetirementReport) -> Vec<serde_json::Value> {
     let mut issues = Vec::new();
     for row in candidates(report) {
         for reason in &row.reasons {
@@ -345,14 +345,14 @@ mod tests {
 
     #[test]
     fn codeclimate_fingerprints_do_not_follow_the_line() {
-        let issues = codeclimate_issues(&report());
+        let issues = codeclimate_findings(&report());
         assert_eq!(issues.len(), 3);
         assert_eq!(issues[0]["check_name"], CODECLIMATE_CHECK_NAME);
         assert_eq!(issues[0]["severity"], "info");
         let mut moved = report();
         moved.flags[0].evidence[0].line = 40;
-        let moved_issues = codeclimate_issues(&moved);
-        assert_eq!(issues[0]["fingerprint"], moved_issues[0]["fingerprint"]);
+        let moved_findings = codeclimate_findings(&moved);
+        assert_eq!(issues[0]["fingerprint"], moved_findings[0]["fingerprint"]);
         assert_ne!(issues[0]["fingerprint"], issues[1]["fingerprint"]);
     }
 

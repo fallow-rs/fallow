@@ -134,7 +134,7 @@ fn plan(root: &Path, explicit: Option<&Path>, preserve: bool) -> Result<Plan, St
         .pointer("/regression/baseline")
         .filter(|v| !v.is_null())
     {
-        let baseline = serde_json::from_value(value.clone()).map_err(|e| e.to_string())?;
+        let baseline = config::embedded_baseline(value.clone())?;
         // The embedded format has no timestamp. Use the config modification
         // time so a preview and a write produce the same file.
         let modified = path

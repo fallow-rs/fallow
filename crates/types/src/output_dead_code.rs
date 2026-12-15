@@ -9,9 +9,9 @@ use serde::{Deserialize, Serialize};
 use crate::catalog_source::is_pnpm_catalog_source;
 use crate::envelope::AuditIntroduced;
 use crate::output::{
-    AddToConfigAction, AddToConfigKind, AddToConfigValue, FixAction, FixActionType,
-    IgnoreExportsRule, IssueAction, SuppressFileAction, SuppressFileKind, SuppressLineAction,
-    SuppressLineKind, SuppressLineScope,
+    AddToConfigAction, AddToConfigKind, AddToConfigValue, FindingAction, FixAction, FixActionType,
+    IgnoreExportsRule, SuppressFileAction, SuppressFileKind, SuppressLineAction, SuppressLineKind,
+    SuppressLineScope,
 };
 pub use crate::results::AbsentComponentPropFinding;
 use crate::results::{
@@ -55,8 +55,8 @@ pub(crate) fn manual_framework_fix(
     kind: FixActionType,
     description: &str,
     note: &str,
-) -> IssueAction {
-    IssueAction::Fix(FixAction {
+) -> FindingAction {
+    FindingAction::Fix(FixAction {
         kind,
         auto_fixable: false,
         description: description.to_string(),
@@ -66,8 +66,8 @@ pub(crate) fn manual_framework_fix(
     })
 }
 
-pub(crate) fn suppress_line(comment: &str) -> IssueAction {
-    IssueAction::SuppressLine(SuppressLineAction {
+pub(crate) fn suppress_line(comment: &str) -> FindingAction {
+    FindingAction::SuppressLine(SuppressLineAction {
         kind: SuppressLineKind::SuppressLine,
         auto_fixable: false,
         description: "Suppress with an inline comment above the line".to_string(),
@@ -257,12 +257,12 @@ pub trait CaveatedFinding: MutationEvidence {
 /// the `auto_fixable` flag an agent plans against matches what `fallow fix`
 /// will actually do. Only ever downgrades: a surface that has already decided
 /// a mutation is unsafe for its own reasons keeps that decision.
-fn withhold_caveated_mutations(actions: &mut [IssueAction], caveats: &[ReachabilityCaveat]) {
+fn withhold_caveated_mutations(actions: &mut [FindingAction], caveats: &[ReachabilityCaveat]) {
     if caveats.is_empty() {
         return;
     }
     for action in actions {
-        let IssueAction::Fix(fix) = action else {
+        let FindingAction::Fix(fix) = action else {
             continue;
         };
         fix.auto_fixable = false;
@@ -957,7 +957,7 @@ impl DuplicateExportFinding {
     /// CLI's JSON serializer with the result of
     /// `crate::fix::is_config_fixable` before emitting bytes.
     pub fn set_config_fixable(&mut self, fixable: bool) {
-        if let Some(IssueAction::AddToConfig(action)) = self.actions.first_mut() {
+        if let Some(FindingAction::AddToConfig(action)) = self.actions.first_mut() {
             action.auto_fixable = fixable;
         }
     }
@@ -1031,8 +1031,8 @@ mod output_policy;
 pub use output_policy::PolicyViolationFinding;
 
 /// Build an `ignoreDependencies` config action for a package manifest finding.
-fn build_ignore_dependencies_suppress_action(package_name: &str) -> IssueAction {
-    IssueAction::AddToConfig(AddToConfigAction {
+fn build_ignore_dependencies_suppress_action(package_name: &str) -> FindingAction {
+    FindingAction::AddToConfig(AddToConfigAction {
         kind: AddToConfigKind::AddToConfig,
         auto_fixable: false,
         description: format!("Add \"{package_name}\" to ignoreDependencies in fallow config"),
@@ -1068,7 +1068,7 @@ impl_caveated_finding!(
 /// Gate severity of one finding after rule resolution.
 ///
 /// It is the severity that `rules` and the matching `overrides[].rules` give
-/// the finding for its path. `--fail-on-issues` raises `warn` to `error`. A
+/// the finding for its path. `--fail-on-findings` raises `warn` to `error`. A
 /// finding whose rule is `off` is not reported, so there is no `off` value.
 /// The type is separate from the health `severity` band, which ranks a
 /// finding and does not gate it.

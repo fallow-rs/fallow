@@ -12,7 +12,7 @@ fallow_types::flag_set! {
         QUIET,
         ALLOW_REMOTE_EXTENDS,
         /// Exit with code 1 when candidates are found.
-        FAIL_ON_ISSUES,
+        FAIL_ON_FINDINGS,
         /// Show a compact human summary instead of per-finding detail.
         SUMMARY,
         /// Apply the shared `--diff-file` / `--diff-stdin` line filter.
@@ -40,7 +40,7 @@ pub(super) fn select_findings(
     findings: &mut Vec<SecurityFinding>,
 ) -> Result<(), ExitCode> {
     let categories = config.security.categories.as_ref();
-    let fail_on_any = opts.gate.is_some() || opts.flags.contains(SecurityFlags::FAIL_ON_ISSUES);
+    let fail_on_any = opts.gate.is_some() || opts.flags.contains(SecurityFlags::FAIL_ON_FINDINGS);
     let check_severity = !fail_on_any && fallow_security::security_rules_can_error(config);
     let mut removed_failure = false;
     let mut retained_failure = false;

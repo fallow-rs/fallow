@@ -9,7 +9,7 @@
 /// not listed has no parameter that reduces its output, and its refusal
 /// omits `narrow`.
 const NARROW_PARAMS: &[(&str, &[&str])] = &[
-    ("analyze", &["issue_types", "file", "workspace"]),
+    ("analyze", &["only_rules", "file", "workspace"]),
     ("audit", &["only", "skip", "workspace"]),
     (
         "check_architecture",

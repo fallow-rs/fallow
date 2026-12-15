@@ -43,7 +43,7 @@ use baseline_compare::load_and_compare_baseline;
 
 mod benchmark;
 mod configuration;
-mod issue_filters;
+mod finding_filters;
 mod public_signatures;
 mod type_aware_summary;
 pub use benchmark::benchmark_dead_code_json;
@@ -52,7 +52,7 @@ pub use configuration::{
     TYPE_AWARE_REQUIRE_DISABLED_MESSAGE, TypeAwareRequest, apply_type_aware_overrides_from,
     type_aware_values,
 };
-pub use issue_filters::IssueFilters;
+pub use finding_filters::FindingFilters;
 pub use public_signatures::PublicApiSignatures;
 #[cfg(test)]
 use type_aware_summary::format_type_aware_summary;
@@ -78,7 +78,7 @@ impl ArchitectureSelection {
             Self::Only => {
                 let selected =
                     fallow_engine::programmatic::ArchitectureOptions::default().dead_code_filters();
-                fallow_types::issue_filter_set::Selection::Only(selected).apply(results);
+                fallow_types::finding_filter_set::Selection::Only(selected).apply(results);
             }
             Self::Exclude => results.exclude_architecture(),
         }
@@ -122,7 +122,7 @@ pub enum CheckSurface {
     #[default]
     DeadCode,
     /// `fallow architecture`: cycles, boundaries and rule-pack policy rules.
-    Architecture(fallow_types::issue_filter_set::Selection<fallow_types::rules::RuleSet>),
+    Architecture(fallow_types::finding_filter_set::Selection<fallow_types::rules::RuleSet>),
 }
 
 impl CheckSurface {
@@ -160,7 +160,7 @@ fallow_types::flag_set! {
     /// Flags for [`CheckOptions`].
     pub(crate) struct CheckFlags {
         QUIET,
-        FAIL_ON_ISSUES,
+        FAIL_ON_FINDINGS,
         /// `--no-package-baselines`: ignore `workspaces.changedSince` for this run.
         NO_PACKAGE_BASELINES,
         USE_SHARED_DIFF_INDEX,
@@ -202,7 +202,7 @@ pub struct CheckOptions<'a> {
     pub json_style: crate::json_style::JsonStyle,
     /// Flags for this request.
     pub(crate) flags: CheckFlags,
-    pub filters: &'a IssueFilters,
+    pub filters: &'a FindingFilters,
     pub changed_since: Option<&'a str>,
     /// Pre-resolved changed files for `changed_since`, supplied by callers such
     /// as `audit` to avoid repeating the Git scan. Consulted only when
@@ -236,7 +236,7 @@ pub struct CheckOptions<'a> {
     pub type_aware_require: Option<fallow_config::TypeAwareRequire>,
     pub trace_opts: &'a TraceOptions,
     pub top: Option<usize>,
-    /// Only report issues in these file(s). Empty means no file filter.
+    /// Only report findings in these file(s). Empty means no file filter.
     pub file: &'a [std::path::PathBuf],
     /// Positional `[PATH]` scope: root-joined absolute file or directory inside
     /// the root. Appended to the workspace-roots channel, so it composes with
@@ -261,7 +261,7 @@ fallow_types::flag_set! {
     /// Flags for [`CheckResult`].
     pub(crate) struct CheckResultFlags {
         CONFIG_FIXABLE,
-        FAIL_ON_ISSUES,
+        FAIL_ON_FINDINGS,
         /// Whether `--fail-on-stale-baseline` was requested.
         FAIL_ON_STALE_BASELINE,
         /// Whether this run asked for the expanded skipped-file notes
@@ -281,7 +281,7 @@ pub struct CheckResult {
     pub elapsed: Duration,
     pub regression: Option<RegressionOutcome>,
     pub baseline_deltas: Option<crate::baseline::BaselineDeltas>,
-    /// When a baseline was loaded: (total entries in baseline, entries that matched current issues).
+    /// When a baseline was loaded: (total entries in baseline, entries that matched current findings).
     pub baseline_matched: Option<(usize, usize)>,
     /// When a baseline was loaded: this run's full view of it, for the opt-in
     /// stale-baseline gate. `baseline_matched` is derived from the same values.
@@ -580,7 +580,7 @@ fn apply_rules_and_filters(
     config: &ResolvedConfig,
     results: &mut AnalysisResults,
 ) {
-    // The issue-type filter runs first, as in the programmatic runtime, so the
+    // The rule filter runs first, as in the programmatic runtime, so the
     // rule pass counts `cascade_hidden` over the same selected kinds there.
     opts.filters.apply(results);
     if let Some(hidden) = results.misplaced_dependencies_hidden
@@ -591,7 +591,7 @@ fn apply_rules_and_filters(
         );
     }
     rules::apply_rules(results, config);
-    if opts.flags.contains(CheckFlags::FAIL_ON_ISSUES) {
+    if opts.flags.contains(CheckFlags::FAIL_ON_FINDINGS) {
         rules::promote_finding_warns(results, config);
     }
 }
@@ -790,7 +790,7 @@ fn complete_check_execution(input: CheckCompletionInput<'_>) -> CheckResult {
     let ta = split_type_aware_outcome(type_aware, type_coupling, &config);
     // Report result volume to telemetry from the real result, independent of
     // the exit-code gate. Exact counts are bucketed before serialization.
-    crate::run_facts::observe(|facts| facts.note_result_count(results.total_issues()));
+    crate::run_facts::observe(|facts| facts.note_result_count(results.total_findings()));
 
     CheckResult {
         package_baselines,
@@ -798,7 +798,7 @@ fn complete_check_execution(input: CheckCompletionInput<'_>) -> CheckResult {
         config,
         flags: fallow_types::flag_set!(CheckResultFlags {
             CONFIG_FIXABLE: crate::fix::is_config_fixable(opts.root, opts.config_path.as_ref()),
-            FAIL_ON_ISSUES: opts.flags.contains(CheckFlags::FAIL_ON_ISSUES),
+            FAIL_ON_FINDINGS: opts.flags.contains(CheckFlags::FAIL_ON_FINDINGS),
             FAIL_ON_STALE_BASELINE: opts.flags.contains(CheckFlags::FAIL_ON_STALE_BASELINE),
             EXPLAIN_SKIPPED: opts.flags.contains(CheckFlags::EXPLAIN_SKIPPED),
         }),
@@ -844,7 +844,7 @@ fn complete_check_execution(input: CheckCompletionInput<'_>) -> CheckResult {
 
 /// Warn about filters for test-side rules, which find nothing in production
 /// mode.
-fn warn_test_side_filters_in_production(filters: &IssueFilters) {
+fn warn_test_side_filters_in_production(filters: &FindingFilters) {
     if filters
         .selection
         .explicit()
@@ -918,7 +918,9 @@ pub fn execute_check(opts: &CheckOptions<'_>) -> Result<CheckResult, ExitCode> {
         // populated regardless of the output view (issue #1650). A trace error
         // (exit 2) is a failed run and is left unset.
         if code == ExitCode::SUCCESS {
-            crate::run_facts::observe(|facts| facts.note_result_count(data.results.total_issues()));
+            crate::run_facts::observe(|facts| {
+                facts.note_result_count(data.results.total_findings());
+            });
         }
         return Err(code);
     }
@@ -1060,11 +1062,11 @@ pub fn execute_check(opts: &CheckOptions<'_>) -> Result<CheckResult, ExitCode> {
         // effective severities are resolved once more over the refined set.
         // The pass removes findings and writes each gate severity again, so a
         // run that reconciled nothing is unchanged. It also resets the
-        // --fail-on-issues promotion, which is applied again below. Mirrors
+        // --fail-on-findings promotion, which is applied again below. Mirrors
         // EditorAnalysisSession, which keeps the CLI and the editor reporting
         // the same set for an overridden path.
         rules::apply_rules(&mut data.results, &config);
-        if opts.flags.contains(CheckFlags::FAIL_ON_ISSUES) {
+        if opts.flags.contains(CheckFlags::FAIL_ON_FINDINGS) {
             rules::promote_finding_warns(&mut data.results, &config);
         }
     }
@@ -1344,11 +1346,11 @@ struct PreparedPrintCheck<'a> {
 
 fn prepare_print_check(result: &CheckResult, opts: PrintCheckOptions) -> PreparedPrintCheck<'_> {
     let effective_rules = effective_check_rules(result);
-    let error_findings = rules::count_error_severity_issues(
+    let error_findings = rules::count_error_severity_findings(
         &result.results,
         &effective_rules,
         Some(&result.config),
-        result.flags.contains(CheckResultFlags::FAIL_ON_ISSUES),
+        result.flags.contains(CheckResultFlags::FAIL_ON_FINDINGS),
     );
     let has_error_severity = error_findings > 0;
     let baseline_staleness = envelope_baseline_staleness(result);
@@ -1421,7 +1423,7 @@ fn prepare_print_check(result: &CheckResult, opts: PrintCheckOptions) -> Prepare
 }
 
 pub fn effective_check_rules(result: &CheckResult) -> RulesConfig {
-    if result.flags.contains(CheckResultFlags::FAIL_ON_ISSUES) {
+    if result.flags.contains(CheckResultFlags::FAIL_ON_FINDINGS) {
         rules::strict_rules(&result.config)
     } else {
         result.config.rules.clone()
@@ -1528,7 +1530,7 @@ pub fn print_check_result(result: &CheckResult, opts: PrintCheckOptions) -> Exit
         crate::gates::print_exit_reason(&crate::gates::ExitReason {
             gates: prepared.report_ctx.gate_outcomes.as_ref(),
             code,
-            fail_on_issues: result.flags.contains(CheckResultFlags::FAIL_ON_ISSUES),
+            fail_on_findings: result.flags.contains(CheckResultFlags::FAIL_ON_FINDINGS),
             quiet: prepared.flags.contains(PreparedPrintCheckFlags::QUIET),
             output: result.config.output,
             own_lines: if prepared.flags.contains(PreparedPrintCheckFlags::QUIET) {
@@ -1815,8 +1817,8 @@ struct BaselineIo<'a> {
     /// less of it for reasons that are not rot. Empty means whole-project. A
     /// save records this set.
     scope_reasons: fallow_output::BaselineScopeReasons,
-    /// The issue-type filters of this run, to compare with a loaded file.
-    filters: &'a IssueFilters,
+    /// The rule filters of this run, to compare with a loaded file.
+    filters: &'a FindingFilters,
     /// The selector flags of this run, for the regenerate hint.
     selectors: &'a [&'static str],
     /// The production mode of this run and its input, for the regenerate

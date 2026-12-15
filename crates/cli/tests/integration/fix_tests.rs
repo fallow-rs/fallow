@@ -708,7 +708,7 @@ fn fix_keeps_a_flow_style_catalog_group_with_a_consumer() {
 /// running `fallow fix` against this exact fixture and inspecting the
 /// resulting YAML; this test bakes that workflow into the suite.
 #[test]
-fn fix_catalog_issue_335_empties_parent_to_empty_map_not_null() {
+fn fix_catalog_finding_335_empties_parent_to_empty_map_not_null() {
     let temp = tempfile::tempdir().expect("tempdir");
     let root = temp.path().to_path_buf();
     let fixture = fixture_path("issue-329-pnpm-catalog");

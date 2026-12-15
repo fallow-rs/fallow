@@ -25,7 +25,7 @@ const auditDocument = ({ audit = 10, deadCode = 9, extra = "" } = {}) => `
   "command": "audit",
   "dead_code": {
     "schema_version": ${deadCode},
-    "total_issues": 2
+    "total_findings": 2
   }${extra}
 }
 \`\`\`

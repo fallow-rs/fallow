@@ -7,11 +7,11 @@ use fallow_config::ResolvedConfig;
 use fallow_output::{BaselineScopeReasons, ScopeReason};
 use fallow_types::workspace::WorkspaceDiagnostic;
 
-use super::{ArchitectureSelection, BaselineIo, CheckOptions, IssueFilters};
+use super::{ArchitectureSelection, BaselineIo, CheckOptions, FindingFilters};
 use crate::baseline_gate::LoadedBaselineStaleness;
 use fallow_types::rules::RuleSet;
 
-impl IssueFilters {
+impl FindingFilters {
     /// Whether an active filter keeps the findings of one dead-code baseline
     /// field. Mirrors [`Self::apply`]. A field with no mapping here reads as not
     /// reported, so a new field keeps the run inert on a file that holds it.
@@ -32,19 +32,19 @@ impl IssueFilters {
             rules = rules.union(RuleSet::for_result_key(category)?);
         }
         Some(Self {
-            selection: fallow_types::issue_filter_set::Selection::Only(rules),
+            selection: fallow_types::finding_filter_set::Selection::Only(rules),
             ..Self::default()
         })
     }
 }
 
 /// Compare the channels of this run with the file. The rules live in
-/// [`fallow_engine::baseline::compare_with_saved_baseline`]; the issue-type
+/// [`fallow_engine::baseline::compare_with_saved_baseline`]; the rule
 /// filters of this run decide which categories it reports.
 pub(super) fn compare_with_saved_baseline(
     content: &str,
     run: BaselineScopeReasons,
-    filters: &IssueFilters,
+    filters: &FindingFilters,
 ) -> fallow_engine::baseline::SavedBaselineComparison {
     fallow_engine::baseline::compare_with_saved_baseline(content, run, |category| {
         filters.reports_baseline_category(category)
@@ -123,7 +123,7 @@ pub(super) fn run_notes(
     loaded: Option<&LoadedBaselineStaleness>,
 ) -> Vec<WorkspaceDiagnostic> {
     // A `--file` run drops dependency findings, so it reports none, like a
-    // filter without the dependency issue types.
+    // filter without the dependency rules.
     let reports_dependencies = opts.filters.architecture_selection != ArchitectureSelection::Only
         && opts
             .filters
@@ -164,13 +164,13 @@ mod tests {
         serde_json::json!({"version":4,"dead_code":value}).to_string()
     }
 
-    fn filter(flag: &str) -> IssueFilters {
-        let mut filters = IssueFilters::default();
+    fn filter(flag: &str) -> FindingFilters {
+        let mut filters = FindingFilters::default();
         assert!(filters.enable_cli_filter_flag(flag), "{flag}");
         filters
     }
 
-    fn reasons(content: &str, run_set: BaselineScopeReasons, filters: &IssueFilters) -> String {
+    fn reasons(content: &str, run_set: BaselineScopeReasons, filters: &FindingFilters) -> String {
         compare_with_saved_baseline(content, run_set, filters)
             .reasons
             .join()
@@ -178,7 +178,7 @@ mod tests {
 
     #[test]
     fn a_complete_channel_counts_only_when_one_side_uses_it() {
-        let none = IssueFilters::default();
+        let none = FindingFilters::default();
         for (reason, name) in [
             (ScopeReason::Production, "production"),
             (ScopeReason::IncludeEntryExports, "include-entry-exports"),
@@ -192,7 +192,7 @@ mod tests {
 
     #[test]
     fn a_channel_with_a_value_always_stays() {
-        let none = IssueFilters::default();
+        let none = FindingFilters::default();
         for (reason, name) in [
             (ScopeReason::Diff, "diff"),
             (ScopeReason::ChangedSince, "changed-since"),
@@ -209,7 +209,7 @@ mod tests {
     #[test]
     fn the_filter_counts_only_when_the_file_holds_another_category() {
         let exports = filter("--unused-exports");
-        let filtered = run(&[ScopeReason::IssueTypeFilter]);
+        let filtered = run(&[ScopeReason::RuleFilter]);
         assert_eq!(
             reasons(&file(&[], &["unused_exports"]), filtered, &exports),
             ""
@@ -219,14 +219,14 @@ mod tests {
             filtered,
             &exports,
         );
-        assert_eq!(comparison.reasons.join(), "issue-type-filter");
+        assert_eq!(comparison.reasons.join(), "rule-filter");
         assert_eq!(comparison.uncovered_categories, ["unused_files"]);
     }
 
     #[test]
     fn one_filter_flag_can_cover_several_categories() {
         let mut deps = filter("--unused-deps");
-        let filtered = run(&[ScopeReason::IssueTypeFilter]);
+        let filtered = run(&[ScopeReason::RuleFilter]);
         let content = file(
             &[],
             &[
@@ -238,7 +238,7 @@ mod tests {
                 "dev_dependencies_in_production",
             ],
         );
-        assert_eq!(reasons(&content, filtered, &deps), "issue-type-filter");
+        assert_eq!(reasons(&content, filtered, &deps), "rule-filter");
         deps.enable(fallow_types::rules::Selector::MisplacedDeps);
         assert_eq!(reasons(&content, filtered, &deps), "");
     }
@@ -246,14 +246,14 @@ mod tests {
     #[test]
     fn a_category_outside_the_selection_keeps_the_reason() {
         let exports = filter("--unused-exports");
-        let filtered = run(&[ScopeReason::IssueTypeFilter]);
+        let filtered = run(&[ScopeReason::RuleFilter]);
         assert_eq!(
             reasons(
                 &file(&[], &["unused_exports", "prop_drilling_chains"]),
                 filtered,
                 &exports
             ),
-            "issue-type-filter"
+            "rule-filter"
         );
     }
 }

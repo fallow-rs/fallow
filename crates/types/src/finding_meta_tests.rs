@@ -1,30 +1,30 @@
 use std::collections::BTreeSet;
 
-use crate::results::TOTAL_ISSUE_RESULT_KEYS;
+use crate::results::TOTAL_FINDING_RESULT_KEYS;
 
 use super::*;
 use crate::host_capabilities::HostCapability::Unavailable;
 
 #[test]
-fn fixable_codes_are_canonical_issue_codes() {
-    for code in FIXABLE_ISSUE_CODES {
+fn fixable_codes_are_canonical_finding_codes() {
+    for code in FIXABLE_FINDING_CODES {
         assert!(
-            issue_meta_by_code(code).is_some(),
+            finding_meta_by_code(code).is_some(),
             "fixable code {code} is not a canonical RULES code"
         );
     }
-    assert!(issue_is_fixable("unused-export"));
-    assert!(!issue_is_fixable("unused-file"));
+    assert!(finding_is_fixable("unused-export"));
+    assert!(!finding_is_fixable("unused-file"));
 }
 
 #[test]
 fn known_names_round_trip_through_metadata() {
-    for name in KNOWN_ISSUE_KIND_NAMES.iter() {
-        let meta = issue_meta_for_token(name)
-            .unwrap_or_else(|| panic!("known issue name {name} missing metadata row"));
+    for name in KNOWN_FINDING_KIND_NAMES.iter() {
+        let meta = finding_meta_for_token(name)
+            .unwrap_or_else(|| panic!("known finding name {name} missing metadata row"));
         assert!(
             meta.rule.suppression_rule().is_some(),
-            "known issue name {name} has no suppression target"
+            "known finding name {name} has no suppression target"
         );
     }
 }
@@ -37,8 +37,8 @@ fn dead_code_filter_flags_match_metadata() {
 }
 
 #[test]
-fn mcp_issue_type_flags_match_metadata() {
-    let from_constants: BTreeSet<(&str, &str)> = MCP_ISSUE_TYPE_FLAGS.iter().copied().collect();
+fn mcp_rule_flags_match_metadata() {
+    let from_constants: BTreeSet<(&str, &str)> = MCP_RULE_FLAGS.iter().copied().collect();
     let from_meta: BTreeSet<(&str, &str)> =
         RULES.iter().filter_map(|meta| meta.mcp_pair()).collect();
     assert_eq!(from_constants, from_meta);
@@ -46,14 +46,14 @@ fn mcp_issue_type_flags_match_metadata() {
 
 #[test]
 fn mcp_pair_returns_selector_and_flag_only_when_both_exist() {
-    let populated = issue_meta_by_code("unused-file")
+    let populated = finding_meta_by_code("unused-file")
         .unwrap_or_else(|| panic!("unused-file metadata row missing"));
     assert_eq!(
         populated.mcp_pair(),
         Some(("unused-files", "--unused-files"))
     );
 
-    let neither = issue_meta_by_code("code-duplication")
+    let neither = finding_meta_by_code("code-duplication")
         .unwrap_or_else(|| panic!("code-duplication metadata row missing"));
     assert_eq!(neither.mcp_pair(), None);
 
@@ -75,36 +75,36 @@ fn mcp_pair_returns_selector_and_flag_only_when_both_exist() {
 
 #[test]
 fn lsp_exposes_only_actual_diagnostic_codes() {
-    let codes: BTreeSet<&str> = diagnostic_issue_metas().map(|meta| meta.code).collect();
+    let codes: BTreeSet<&str> = diagnostic_finding_metas().map(|meta| meta.code).collect();
     assert!(codes.contains("boundary-violation"));
     assert!(!codes.contains("boundary-coverage"));
     assert!(!codes.contains("boundary-call-violation"));
 }
 
 #[test]
-fn issue_codes_are_unique() {
+fn finding_codes_are_unique() {
     let mut seen = BTreeSet::new();
     for meta in &RULES {
-        assert!(seen.insert(meta.code), "duplicate issue code {}", meta.code);
+        assert!(seen.insert(meta.code), "duplicate rule {}", meta.code);
     }
 }
 
 #[test]
 #[cfg_attr(
     miri,
-    ignore = "too slow under Miri: loops over every issue kind in safe code"
+    ignore = "too slow under Miri: loops over every rule in safe code"
 )]
 fn contract_tokens_resolve_through_metadata() {
     for meta in &RULES {
         assert_eq!(
-            issue_meta_for_contract_token(meta.code).map(|resolved| resolved.code),
+            finding_meta_for_contract_token(meta.code).map(|resolved| resolved.code),
             Some(meta.code),
-            "canonical issue code {} should resolve through contract token lookup",
+            "canonical rule {} should resolve through contract token lookup",
             meta.code
         );
         for token in meta.aliases {
             assert!(
-                issue_meta_matches_contract_token(meta, token),
+                finding_meta_matches_contract_token(meta, token),
                 "alias {token} should match {}",
                 meta.code
             );
@@ -119,11 +119,11 @@ fn contract_tokens_resolve_through_metadata() {
         .flatten()
         {
             assert!(
-                issue_meta_for_contract_token(token).is_some(),
+                finding_meta_for_contract_token(token).is_some(),
                 "contract token {token} should resolve through metadata"
             );
             assert!(
-                issue_meta_matches_contract_token(meta, token),
+                finding_meta_matches_contract_token(meta, token),
                 "contract token {token} should match {}",
                 meta.code
             );
@@ -133,10 +133,10 @@ fn contract_tokens_resolve_through_metadata() {
 
 #[test]
 fn sarif_rule_descriptions_cover_result_metadata() {
-    for meta in result_issue_metas() {
-        for rule_id in issue_sarif_rule_ids(meta.code) {
+    for meta in result_finding_metas() {
+        for rule_id in finding_sarif_rule_ids(meta.code) {
             assert!(
-                issue_sarif_rule_description(&rule_id).is_some(),
+                finding_sarif_rule_description(&rule_id).is_some(),
                 "SARIF rule {rule_id} for {} needs a central description",
                 meta.code
             );
@@ -146,9 +146,9 @@ fn sarif_rule_descriptions_cover_result_metadata() {
 
 #[test]
 fn result_meta_codes_have_docs_anchors() {
-    for meta in ISSUE_RESULT_META {
-        let issue = issue_meta_by_code(meta.code)
-            .unwrap_or_else(|| panic!("result metadata code {} has no issue row", meta.code));
+    for meta in FINDING_RESULT_META {
+        let issue = finding_meta_by_code(meta.code)
+            .unwrap_or_else(|| panic!("result metadata code {} has no finding row", meta.code));
         assert_eq!(
             issue.docs_anchor(),
             Some(meta.docs_anchor),
@@ -160,7 +160,7 @@ fn result_meta_codes_have_docs_anchors() {
 
 #[test]
 fn result_meta_codes_have_summary_labels() {
-    for meta in ISSUE_RESULT_META {
+    for meta in FINDING_RESULT_META {
         assert!(
             !meta.summary_label.is_empty(),
             "result metadata code {} has no summary label",
@@ -171,7 +171,7 @@ fn result_meta_codes_have_summary_labels() {
 
 #[test]
 fn result_meta_codes_have_meta_names() {
-    for meta in ISSUE_RESULT_META {
+    for meta in FINDING_RESULT_META {
         assert!(
             !meta.meta_name.is_empty(),
             "result metadata code {} has no meta name",
@@ -182,7 +182,7 @@ fn result_meta_codes_have_meta_names() {
 
 #[test]
 fn result_meta_codes_have_meta_docs_paths() {
-    for meta in ISSUE_RESULT_META {
+    for meta in FINDING_RESULT_META {
         assert_eq!(
             meta.meta_docs_path,
             format!("rules/{}", meta.code),
@@ -194,7 +194,7 @@ fn result_meta_codes_have_meta_docs_paths() {
 
 #[test]
 fn result_meta_codes_have_meta_descriptions() {
-    for meta in ISSUE_RESULT_META {
+    for meta in FINDING_RESULT_META {
         assert!(
             !meta.meta_description.is_empty(),
             "result metadata code {} has no meta description",
@@ -205,13 +205,13 @@ fn result_meta_codes_have_meta_descriptions() {
 
 #[test]
 fn ci_format_ids_are_prefixed_and_known() {
-    let result_codes: BTreeSet<&str> = result_issue_metas().map(|meta| meta.code).collect();
+    let result_codes: BTreeSet<&str> = result_finding_metas().map(|meta| meta.code).collect();
     let codeclimate_codes: BTreeSet<&str> = CODECLIMATE_RESULT_CODES.iter().copied().collect();
     assert!(codeclimate_codes.is_subset(&result_codes));
 
-    for meta in result_issue_metas() {
-        let issue = issue_meta_by_code(meta.code)
-            .unwrap_or_else(|| panic!("result metadata code {} has no issue row", meta.code));
+    for meta in result_finding_metas() {
+        let issue = finding_meta_by_code(meta.code)
+            .unwrap_or_else(|| panic!("result metadata code {} has no finding row", meta.code));
         assert!(issue.has_result_contract());
         let sarif_ids = issue.sarif_rule_ids();
         assert!(sarif_ids.contains(&format!("fallow/{}", meta.code)));
@@ -235,7 +235,7 @@ fn ci_format_ids_are_prefixed_and_known() {
 #[test]
 fn result_keys_are_unique() {
     let mut seen = BTreeSet::new();
-    for meta in ISSUE_RESULT_META {
+    for meta in FINDING_RESULT_META {
         assert!(
             seen.insert(meta.result_key),
             "duplicate result key {}",
@@ -245,9 +245,9 @@ fn result_keys_are_unique() {
 }
 
 #[test]
-fn counted_result_keys_match_total_issue_fields() {
-    let from_total: BTreeSet<&str> = TOTAL_ISSUE_RESULT_KEYS.iter().copied().collect();
-    let from_meta: BTreeSet<&str> = counted_result_issue_metas()
+fn counted_result_keys_match_total_finding_fields() {
+    let from_total: BTreeSet<&str> = TOTAL_FINDING_RESULT_KEYS.iter().copied().collect();
+    let from_meta: BTreeSet<&str> = counted_result_finding_metas()
         .map(|meta| meta.result_key)
         .collect();
     assert_eq!(from_total, from_meta);
@@ -298,7 +298,7 @@ fn host_bindings_match_selectors_and_diagnostics() {
         assert_eq!(hosts.mcp.binding(), expected_mcp, "{}", row.code);
         assert_eq!(
             hosts.lsp.binding(),
-            diagnostic_issue_metas()
+            diagnostic_finding_metas()
                 .any(|meta| meta.rule == row.rule)
                 .then_some(row.code),
             "{}",

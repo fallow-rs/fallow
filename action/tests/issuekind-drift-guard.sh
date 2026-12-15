@@ -20,10 +20,10 @@
 # `pass` / `fail` helpers defined by the sourcing runner, plus `$GUARD_DIR`
 # (the directory containing this script) being set by the caller.
 #
-# Canonical set: the dead-code issue-type ids, result keys, and count policy
-# from `fallow schema` (issue_types[].command == "dead-code"). When the binary
+# Canonical set: the dead-code rule ids, result keys, and count policy
+# from `fallow schema` (rules[].command == "dead-code"). When the binary
 # is unavailable or too old to expose result metadata, the fallback derives the
-# same row contract from crates/types/src/issue_meta_results.rs `ISSUE_RESULT_META`.
+# same row contract from crates/types/src/finding_meta_results.rs `FINDING_RESULT_META`.
 #
 # Non-dead-code kinds (security-*, code-duplication, complexity, coverage-gaps,
 # feature-flag) are NOT summarised by these dead-code surfaces: they belong to
@@ -43,13 +43,13 @@ FALLOW_DEAD_CODE_SCHEMA_ROWS_CACHE="__unset__"
 fallow_dead_code_source_rows() {
   local repo_root source_file
   repo_root="$(cd "$GUARD_DIR/../.." && pwd)"
-  source_file="$repo_root/crates/types/src/issue_meta_results.rs"
+  source_file="$repo_root/crates/types/src/finding_meta_results.rs"
   if [ ! -f "$source_file" ]; then
     return 1
   fi
 
   awk '
-    /IssueResultMeta[[:space:]]*\{/ {
+    /FindingResultMeta[[:space:]]*\{/ {
       in_meta = 1
       code = ""
       result_key = ""
@@ -116,7 +116,7 @@ fallow_dead_code_schema_rows() {
   if [ -n "$bin" ] && [ -x "$bin" ] && command -v jq > /dev/null 2>&1; then
     rows="$("$bin" schema 2>/dev/null \
       | jq -r '
-        [.issue_types[] | select(.command == "dead-code")] as $rows
+        [.rules[] | select(.command == "dead-code")] as $rows
         | if (($rows | length) > 0 and all($rows[]; has("result_key") and has("counts_in_total") and has("summary_label") and has("summary_docs_anchor"))) then
             $rows[] | [
               .id,
@@ -264,7 +264,7 @@ issuekind_diagnostic_code() {
 fallow_dead_code_ids() {
   local rows row_id _row_key _row_counts _row_label _row_anchor
   if rows="$(fallow_dead_code_schema_rows)" && [ -n "$rows" ]; then
-    echo "__SOURCE__ fallow schema or issue_meta.rs result metadata" >&2
+    echo "__SOURCE__ fallow schema or finding_meta.rs result metadata" >&2
     while IFS=$'\t' read -r row_id _row_key _row_counts _row_label _row_anchor; do
       [ -n "$row_id" ] && printf '%s\n' "$row_id"
     done <<< "$rows"
@@ -421,7 +421,7 @@ assert_issuekind_summary_coverage() {
 # catalog that drives the mute filter, carries every canonical dead-code
 # Rule that actually has an LSP diagnostic. DIAGNOSTIC_CATEGORIES keys on
 # the singular kebab rule-id (e.g. `code: "unused-file"`), which equals the
-# `fallow schema` issue-type id for LSP-visible rows. Same single source as the
+# `fallow schema` rule id for LSP-visible rows. Same single source as the
 # jq surfaces, with documented skips for rule identities that are SARIF /
 # CodeClimate / audit-only and deliberately have `lsp: false` in RuleDescriptor.
 # This closes the last LSP surface a new diagnostic kind could silently miss.
@@ -501,7 +501,7 @@ assert_issuekind_vscode_category_coverage() {
 
   if [ "${#missing[@]}" -gt 0 ]; then
     fail "$label: every dead-code Rule appears in DIAGNOSTIC_CATEGORIES" \
-      "absent diagnostic code(s): ${missing[*]} (add to editors/vscode/src/generated/issue-types.ts via codegen)"
+      "absent diagnostic code(s): ${missing[*]} (add to editors/vscode/src/generated/rules.ts via codegen)"
     return
   fi
 

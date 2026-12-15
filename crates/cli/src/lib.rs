@@ -214,7 +214,7 @@ struct DispatchContext<'a> {
     root: &'a std::path::Path,
     output: fallow_config::OutputFormat,
     quiet: bool,
-    fail_on_issues: bool,
+    fail_on_findings: bool,
     json_style: json_style::JsonStyle,
     threads: usize,
     tolerance: regression::Tolerance,
@@ -473,7 +473,7 @@ fn run_command() -> ExitCode {
         output,
         payload_is_json: _,
         quiet,
-        fail_on_issues,
+        fail_on_findings,
         json_style,
     } = fmt;
 
@@ -509,7 +509,7 @@ fn run_command() -> ExitCode {
         root: &root,
         output,
         quiet,
-        fail_on_issues,
+        fail_on_findings,
         json_style,
         threads,
         tolerance,
@@ -648,7 +648,7 @@ pub fn benchmark_inspect_file_evidence_bundle_json(
 #[doc(hidden)]
 pub fn benchmark_dead_code_json(root: &Path, threads: usize) -> (ExitCode, usize, usize) {
     match check::benchmark_dead_code_json(root, threads) {
-        Ok((issue_count, rendered_bytes)) => (ExitCode::SUCCESS, issue_count, rendered_bytes),
+        Ok((finding_count, rendered_bytes)) => (ExitCode::SUCCESS, finding_count, rendered_bytes),
         Err(code) => (code, 0, 0),
     }
 }
@@ -1008,8 +1008,8 @@ fn run_combined_scoped(
     baselines: &config_baselines::BareRunBaselines,
 ) -> ExitCode {
     let cli = dispatch.cli;
-    let (output, quiet, fail_on_issues) =
-        (dispatch.output, dispatch.quiet, dispatch.fail_on_issues);
+    let (output, quiet, fail_on_findings) =
+        (dispatch.output, dispatch.quiet, dispatch.fail_on_findings);
     let scoped_run = scope.is_some();
     let production = run.production_modes();
     let architecture = combined::resolve_architecture_selection(&cli.only, &cli.skip);
@@ -1024,7 +1024,7 @@ fn run_combined_scoped(
             NO_CACHE: cli.no_cache,
             QUIET: quiet,
             ALLOW_REMOTE_EXTENDS: cli.allow_remote_extends,
-            FAIL_ON_ISSUES: fail_on_issues,
+            FAIL_ON_FINDINGS: fail_on_findings,
             NO_PACKAGE_BASELINES: cli.no_package_baselines,
             HEALTH_BASELINE_MODE_EXPLICIT: cli.baseline_mode.is_some(),
             FAIL_ON_STALE_BASELINE: cli.fail_on_stale_baseline,
@@ -1093,7 +1093,7 @@ mod tests {
     }
 
     /// Validates that the CLI definition has no flag name collisions, missing
-    /// fields, or other structural errors. Catches issues like a global alias
+    /// fields, or other structural errors. Catches findings like a global alias
     /// `--base` colliding with a subcommand's `--base` flag.
     #[test]
     fn cli_definition_has_no_flag_collisions() {
@@ -1114,7 +1114,7 @@ mod tests {
             root: Path::new("."),
             output: fallow_config::OutputFormat::Human,
             quiet: true,
-            fail_on_issues: false,
+            fail_on_findings: false,
             json_style: json_style::JsonStyle::default(),
             threads: 1,
             tolerance: regression::Tolerance::Absolute(0),
@@ -1401,7 +1401,7 @@ mod tests {
             "workspace",
             "changed-workspaces",
             "ci",
-            "fail-on-issues",
+            "fail-on-findings",
             "sarif-file",
             "summary",
             "output-file",

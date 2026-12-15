@@ -50,9 +50,9 @@ Common global flags for this command: [`--format`](global-flags.md), [`--quiet`]
 
 | Verdict | Exit code | When |
 |---------|-----------|------|
-| pass | 0 | No issues in changed files |
-| warn | 0 | Issues found, all warn-severity |
-| fail | 1 | Error-severity issues found |
+| pass | 0 | No findings in changed files |
+| warn | 0 | Findings found, all warn-severity |
+| fail | 1 | Error-severity findings found |
 | error | 2 | Runtime error (invalid ref, not a git repo) |
 
 With `--gate new-only`, inherited error-severity findings can be present in the JSON output while the verdict remains `pass`; check the `attribution` object and per-finding `introduced` booleans.
@@ -135,10 +135,10 @@ fallow audit --format json --quiet --production --workspace @app/api
 # Production-only health, full-tree dead-code and duplication
 fallow audit --format json --quiet --production-health --workspace @app/api
 
-# CI mode (SARIF + fail on issues + quiet)
+# CI mode (SARIF + fail on findings + quiet)
 fallow audit --ci
 
-# Per-analysis baselines: only fail on genuinely new issues
+# Per-analysis baselines: only fail on genuinely new findings
 fallow audit \
   --dead-code-baseline fallow-baselines/dead-code.json \
   --health-baseline    fallow-baselines/health.json \
@@ -165,7 +165,7 @@ fallow audit \
   "elapsed_ms": 2140,
   "summary": {
     "by_rule": { "unused-export": 2, "complexity": 1 },
-    "dead_code_issues": 2,
+    "dead_code_findings": 2,
     "dead_code_has_errors": true,
     "complexity_findings": 1,
     "max_cyclomatic": 28,

@@ -2,7 +2,7 @@
 
 use crate::report::colorize::Colorize;
 
-use super::{AuditResult, AuditVerdict, build_status_parts, pass_issue_noun};
+use super::{AuditResult, AuditVerdict, build_status_parts, pass_finding_noun};
 
 /// The note that `--fail-on-warnings` failed the verdict on `warn` findings,
 /// or an empty string.
@@ -21,7 +21,7 @@ pub(super) fn print_audit_verdict_line(result: &AuditResult, files_str: &str, el
                 "{}",
                 format!(
                     "\u{2713} No {} in {files_str} ({elapsed_str})",
-                    pass_issue_noun(result)
+                    pass_finding_noun(result)
                 )
                 .green()
                 .bold()

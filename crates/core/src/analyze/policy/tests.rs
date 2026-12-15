@@ -1143,7 +1143,7 @@ fn allow_names_consumes_a_suppression_only_on_a_reported_site() {
             )],
         );
         m.suppressions
-            .push(fallow_types::suppress::Suppression::issue(
+            .push(fallow_types::suppress::Suppression::finding(
                 1,
                 1,
                 crate::suppress::Rule::PolicyViolation,
@@ -1188,7 +1188,7 @@ fn policy_finding_explains_the_list_only_for_a_rule_with_a_list() {
             },
             &config,
         );
-        let fallow_types::output::IssueAction::Fix(fix) = &finding.actions[0] else {
+        let fallow_types::output::FindingAction::Fix(fix) = &finding.actions[0] else {
             panic!("first action is the fix");
         };
         fix.note.clone().expect("fix has a note")
@@ -1391,7 +1391,7 @@ fn line_and_file_suppressions_are_honored_and_consumed() {
     let mut line_module = module(0, vec![callee("console.log", 25)], Vec::new());
     line_module
         .suppressions
-        .push(fallow_types::suppress::Suppression::issue(
+        .push(fallow_types::suppress::Suppression::finding(
             3,
             2,
             crate::suppress::Rule::PolicyViolation,
@@ -1402,7 +1402,7 @@ fn line_and_file_suppressions_are_honored_and_consumed() {
     let mut file_module = module(1, vec![callee("console.log", 0)], Vec::new());
     file_module
         .suppressions
-        .push(fallow_types::suppress::Suppression::issue(
+        .push(fallow_types::suppress::Suppression::finding(
             0,
             1,
             crate::suppress::Rule::PolicyViolation,
@@ -1523,7 +1523,7 @@ fn stale_scoped_policy_suppression_preserves_full_token() {
     assert!(matches!(
         &stale[0].origin,
         SuppressionOrigin::Comment {
-            issue_kind: Some(token),
+            finding_kind: Some(token),
             is_file_level: true,
             kind_known: true,
             ..
@@ -1787,7 +1787,7 @@ fn banned_effect_matches_fs_promises_on_a_module_import() {
 }
 
 /// Issue #5164: a stale policy-rule marker gets no `next_line_kinds` hint,
-/// because an issue-kind marker does not suppress a policy finding and the
+/// because a finding-kind marker does not suppress a policy finding and the
 /// hint would give the wrong advice.
 #[test]
 fn stale_policy_marker_names_no_other_kind() {
@@ -1832,7 +1832,7 @@ fn stale_marker_does_not_name_a_kind_that_is_off() {
     let mut line_module = module(0, Vec::new(), Vec::new());
     line_module
         .suppressions
-        .push(fallow_types::suppress::Suppression::issue(
+        .push(fallow_types::suppress::Suppression::finding(
             3,
             2,
             crate::suppress::Rule::UnusedExport,

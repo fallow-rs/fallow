@@ -57,7 +57,7 @@ fn multi_line_re_export_finding_anchors_on_the_specifier_line() {
 }
 
 #[test]
-fn one_suppression_above_the_statement_yields_zero_issues_and_zero_stale() {
+fn one_suppression_above_the_statement_yields_zero_findings_and_zero_stale() {
     let tmp = tempfile::tempdir().expect("create temp dir");
     let source = format!("// fallow-ignore-next-line unresolved-import\n{MULTI_LINE_RE_EXPORT}");
     write_project(tmp.path(), &source);

@@ -1094,7 +1094,7 @@ fn detect_diverged_clones(
     }
 }
 
-const fn issue_kind(rule: DiffRiskRule) -> Rule {
+const fn finding_kind(rule: DiffRiskRule) -> Rule {
     match rule {
         DiffRiskRule::WeakenedTests => Rule::WeakenedTests,
         DiffRiskRule::AddedSuppression => Rule::AddedSuppression,
@@ -1105,7 +1105,7 @@ const fn issue_kind(rule: DiffRiskRule) -> Rule {
 }
 
 const fn rule_severity(rules: &RulesConfig, rule: DiffRiskRule) -> Severity {
-    rules.severity_for_kind(issue_kind(rule))
+    rules.severity_for_kind(finding_kind(rule))
 }
 
 fn stricter(severity: Severity, min_severity: Option<Severity>) -> Severity {
@@ -1119,20 +1119,20 @@ fn stricter(severity: Severity, min_severity: Option<Severity>) -> Severity {
 /// finding honors only a suppression that names its rule: a new blanket
 /// `fallow-ignore` comment must not hide itself.
 fn is_suppressed(suppressions: &[Suppression], rule: DiffRiskRule, line: Option<u32>) -> bool {
-    let kind = issue_kind(rule);
+    let kind = finding_kind(rule);
     suppressions.iter().any(|suppression| {
         let names_rule = matches!(
             &suppression.target,
-            Some(SuppressionTarget::Issue(target)) if *target == kind
+            Some(SuppressionTarget::Finding(target)) if *target == kind
         );
         if rule == DiffRiskRule::AddedSuppression && !names_rule {
             return false;
         }
         let line = line.unwrap_or(0);
         if line == 0 {
-            suppression.line == 0 && suppression.matches_issue_kind(0, kind)
+            suppression.line == 0 && suppression.matches_finding_kind(0, kind)
         } else {
-            suppression.matches_issue_kind(line, kind)
+            suppression.matches_finding_kind(line, kind)
         }
     })
 }
@@ -1164,7 +1164,7 @@ fn added_fallow_ignore(list: &[Suppression], finding: &RawFinding) -> Option<Dif
     for suppression in on_line {
         reason = reason.or_else(|| suppression.reason.clone());
         names_security |= matches!(
-            suppression.issue_kind_target(),
+            suppression.finding_kind_target(),
             Some(Rule::SecuritySink | Rule::SecurityClientServerLeak)
         );
         if let Some(token) = suppression.target_token() {

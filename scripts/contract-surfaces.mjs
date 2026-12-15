@@ -78,7 +78,7 @@ export const contractSurfaces = Object.freeze([
     checkCommand: "npm run generate:contracts:check",
     docs: ["docs/analyzer-authoring.md"],
     publicStability: "stable",
-    newIssueKind: false,
+    newFindingKind: false,
   },
   {
     id: "plugin-schema",
@@ -87,7 +87,7 @@ export const contractSurfaces = Object.freeze([
     checkCommand: "npm run generate:contracts:check",
     docs: ["docs/plugin-authoring.md"],
     publicStability: "stable",
-    newIssueKind: false,
+    newFindingKind: false,
   },
   {
     id: "rule-pack-schema",
@@ -96,7 +96,7 @@ export const contractSurfaces = Object.freeze([
     checkCommand: "npm run generate:contracts:check",
     docs: ["docs/fallow-compliance.md"],
     publicStability: "stable",
-    newIssueKind: false,
+    newFindingKind: false,
   },
   {
     id: "capability-schema",
@@ -105,16 +105,16 @@ export const contractSurfaces = Object.freeze([
     checkCommand: "npm run generate:contracts:check",
     docs: ["docs/analyzer-authoring.md"],
     publicStability: "stable",
-    newIssueKind: true,
+    newFindingKind: true,
   },
   {
-    id: "issue-registry",
-    owner: "fallow schema issue_types",
-    generatedPaths: ["npm/fallow/issue-registry.json"],
+    id: "rule-registry",
+    owner: "fallow schema rules",
+    generatedPaths: ["npm/fallow/rule-registry.json"],
     checkCommand: "npm run generate:contracts:check",
     docs: ["docs/analyzer-authoring.md"],
     publicStability: "stable",
-    newIssueKind: true,
+    newFindingKind: true,
   },
   {
     id: "cli-reference",
@@ -123,7 +123,7 @@ export const contractSurfaces = Object.freeze([
     checkCommand: "npm run generate:contracts:check",
     docs: ["docs/reference/cli-internals.md"],
     publicStability: "stable",
-    newIssueKind: true,
+    newFindingKind: true,
   },
   {
     id: "output-schema",
@@ -132,7 +132,7 @@ export const contractSurfaces = Object.freeze([
     checkCommand: "npm run generate:contracts:check",
     docs: ["docs/backwards-compatibility.md", "docs/analyzer-authoring.md"],
     publicStability: "stable",
-    newIssueKind: true,
+    newFindingKind: true,
   },
   {
     id: "similar-code-snapshot-schema",
@@ -141,7 +141,7 @@ export const contractSurfaces = Object.freeze([
     checkCommand: "npm run generate:contracts:check",
     docs: ["docs/similar-code-analysis.md"],
     publicStability: "stable",
-    newIssueKind: false,
+    newFindingKind: false,
   },
   {
     id: "typescript-output-contract",
@@ -149,14 +149,14 @@ export const contractSurfaces = Object.freeze([
     generatedPaths: [
       "editors/vscode/src/generated/output-contract.d.ts",
       "editors/vscode/src/generated/lsp-initialization-options.d.ts",
-      "editors/vscode/src/generated/issue-types.ts",
+      "editors/vscode/src/generated/rules.ts",
       "editors/vscode/package.json",
       "npm/fallow/types/output-contract.d.ts",
     ],
     checkCommand: "npm run generate:contracts:check",
     docs: ["docs/analyzer-authoring.md"],
     publicStability: "stable",
-    newIssueKind: true,
+    newFindingKind: true,
   },
   {
     id: "agent-docs",
@@ -165,14 +165,14 @@ export const contractSurfaces = Object.freeze([
       "npm/fallow/skills/fallow/SKILL.md",
       "npm/fallow/skills/fallow/references/cli-reference.md",
       ...SKILL_CLI_REFERENCE_FILES,
-      "npm/fallow/skills/fallow/references/issue-types.md",
+      "npm/fallow/skills/fallow/references/rules.md",
       "npm/fallow/skills/fallow/references/mcp.md",
       "scripts/agent-doc-curated-seeds.json",
     ],
     checkCommand: "npm run generate:contracts:check",
     docs: ["docs/analyzer-authoring.md"],
     publicStability: "stable",
-    newIssueKind: true,
+    newFindingKind: true,
   },
   {
     id: "napi-types",
@@ -181,7 +181,7 @@ export const contractSurfaces = Object.freeze([
     checkCommand: "npm run generate:contracts:check",
     docs: ["crates/napi/README.md"],
     publicStability: "stable",
-    newIssueKind: false,
+    newFindingKind: false,
   },
   {
     id: "type-aware-protocol",
@@ -190,7 +190,7 @@ export const contractSurfaces = Object.freeze([
     checkCommand: "npm run generate:contracts:check",
     docs: ["docs/type-aware-analysis.md", "docs/backwards-compatibility.md"],
     publicStability: "stable",
-    newIssueKind: false,
+    newFindingKind: false,
   },
   {
     id: "mutation-runner-protocol",
@@ -199,7 +199,7 @@ export const contractSurfaces = Object.freeze([
     checkCommand: "npm run generate:contracts:check",
     docs: [],
     publicStability: "internal",
-    newIssueKind: false,
+    newFindingKind: false,
   },
   {
     id: "mutation-runner-companion",
@@ -210,7 +210,7 @@ export const contractSurfaces = Object.freeze([
     checkCommand: "npm run generate:contracts:check",
     docs: [],
     publicStability: "internal",
-    newIssueKind: false,
+    newFindingKind: false,
   },
 ]);
 

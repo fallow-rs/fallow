@@ -1,12 +1,12 @@
 //! Preserve the original request when architecture resolves to a positive filter.
 
-use fallow_types::issue_filter_set::Selection;
+use fallow_types::finding_filter_set::Selection;
 use fallow_types::rules::{Rule, RuleSet};
 
-use super::{CheckSurface, IssueFilters};
+use super::{CheckSurface, FindingFilters};
 
 impl CheckSurface {
-    pub(super) const fn requested(self, filters: &IssueFilters) -> Selection<RuleSet> {
+    pub(super) const fn requested(self, filters: &FindingFilters) -> Selection<RuleSet> {
         match self {
             Self::DeadCode => filters.selection,
             Self::Architecture(request) => request,
@@ -14,7 +14,7 @@ impl CheckSurface {
     }
 
     /// Repeated list options preserve the argument boundaries of a replay.
-    pub(super) fn replay_selectors(self, filters: &IssueFilters) -> Vec<&'static str> {
+    pub(super) fn replay_selectors(self, filters: &FindingFilters) -> Vec<&'static str> {
         let mut args = Vec::new();
         let request = self.requested(filters);
         if let Selection::Only(rules) | Selection::AllExcept(rules) = request {

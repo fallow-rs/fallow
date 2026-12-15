@@ -6,7 +6,7 @@
     "Any": ["read"],
     "Array": ["call"],
     "ArrayEnsure": ["call"],
-    "ArrayFormatterIssue": ["read"],
+    "ArrayFormatterFinding": ["read"],
     "asSchema": ["call"],
     "asSerializable": ["none"],
     "asSerializableWithResult": ["none"],

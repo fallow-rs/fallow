@@ -339,9 +339,9 @@ fallow_types::flag_set! {
         /// `failOnParseError` config key before the gate is evaluated.
         FAIL_ON_PARSE_ERROR,
         /// Raise every `warn` complexity finding to `error`, for
-        /// `--fail-on-issues`. Dead-code `warn` findings are raised the same way,
+        /// `--fail-on-findings`. Dead-code `warn` findings are raised the same way,
         /// so every finding of such a run fails it.
-        FAIL_ON_ISSUES,
+        FAIL_ON_FINDINGS,
         /// Fail the run when the coverage map does not match a function whose
         /// estimated CRAP score reaches the threshold, or when no map is loaded.
         /// The CLI sets it from `--fail-on-unmatched-coverage` or

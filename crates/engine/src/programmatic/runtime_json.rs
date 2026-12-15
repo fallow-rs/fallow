@@ -865,7 +865,7 @@ mod tests {
                 clone_families_shown: 0,
                 clone_families_omitted: 0,
                 grouped_by: None,
-                total_issues: None,
+                total_findings: None,
                 groups: None,
                 meta: None,
                 workspace_diagnostics,

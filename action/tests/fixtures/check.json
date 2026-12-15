@@ -2,7 +2,7 @@
   "schema_version": 3,
   "version": "2.2.2",
   "elapsed_ms": 4,
-  "total_issues": 17,
+  "total_findings": 17,
   "unused_files": [],
   "unused_exports": [
     {

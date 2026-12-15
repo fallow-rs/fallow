@@ -321,7 +321,7 @@ mod tests {
     use crate::resolve::ResolvedModule;
     use crate::results::{UnusedDependency, UnusedExport, UnusedFile, UnusedMember};
     use fallow_types::extract::MemberKind;
-    use fallow_types::output::IssueAction;
+    use fallow_types::output::FindingAction;
     use fallow_types::output_dead_code::{
         UnusedClassMemberFinding, UnusedDependencyFinding, UnusedEnumMemberFinding,
         UnusedExportFinding, UnusedFileFinding, UnusedStoreMemberFinding, UnusedTypeFinding,
@@ -887,7 +887,7 @@ mod tests {
             "the unread file may hold the only access to this member"
         );
         assert!(
-            !member.actions.iter().any(IssueAction::is_auto_fixable),
+            !member.actions.iter().any(FindingAction::is_auto_fixable),
             "the remove-enum-member action must not advertise itself as applicable"
         );
     }
@@ -965,7 +965,7 @@ mod tests {
             "the unread file may hold the only access to this store member"
         );
         assert!(
-            !member.actions.iter().any(IssueAction::is_auto_fixable),
+            !member.actions.iter().any(FindingAction::is_auto_fixable),
             "a store member must not advertise an applicable mutation"
         );
     }
@@ -1000,7 +1000,7 @@ mod tests {
             "the unread file may hold the only call to this member"
         );
         assert!(
-            !member.actions.iter().any(IssueAction::is_auto_fixable),
+            !member.actions.iter().any(FindingAction::is_auto_fixable),
             "the remove-class-member action must not advertise itself as applicable"
         );
     }
@@ -1035,7 +1035,7 @@ mod tests {
             !results.unused_types[0]
                 .actions
                 .iter()
-                .any(IssueAction::is_auto_fixable),
+                .any(FindingAction::is_auto_fixable),
             "and the type's removal is withheld the same way"
         );
     }
@@ -1067,7 +1067,7 @@ mod tests {
             results.unused_enum_members[0]
                 .actions
                 .iter()
-                .any(IssueAction::is_auto_fixable),
+                .any(FindingAction::is_auto_fixable),
             "and withholds nothing"
         );
     }

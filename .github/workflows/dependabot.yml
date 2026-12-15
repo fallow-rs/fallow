@@ -53,4 +53,4 @@ jobs:
       generated-paths: '^crates/viz/assets/|^tests/coverage-producer-corpus/manifest\.json$'
       # Contract files that scripts/generate-all.mjs and the editor codegen
       # write. A dependency update can reorder them; they still need review.
-      review-generated-paths: '^((plugin-|rule-pack-)?schema\.json|docs/output-schema\.json|npm/fallow/(capabilities|issue-registry)\.json|crates/(engine|similar|type-aware)/[\w-]+\.json|npm/fallow/types/output-contract\.d\.ts|editors/vscode/src/generated/[\w.-]+\.ts)$|(^|/)generated-protocol\.mjs$'
+      review-generated-paths: '^((plugin-|rule-pack-)?schema\.json|docs/output-schema\.json|npm/fallow/(capabilities|rule-registry)\.json|crates/(engine|similar|type-aware)/[\w-]+\.json|npm/fallow/types/output-contract\.d\.ts|editors/vscode/src/generated/[\w.-]+\.ts)$|(^|/)generated-protocol\.mjs$'

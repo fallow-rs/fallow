@@ -22,7 +22,7 @@ pub struct LspTypeAwareOptions {
 pub struct LspInitializationOptions {
     pub config_path: Option<String>,
     pub allow_remote_extends: bool,
-    pub issue_types: Option<BTreeMap<String, bool>>,
+    pub rules: Option<BTreeMap<String, bool>>,
     pub muted_categories: Option<Vec<String>>,
     pub changed_since: Option<String>,
     /// `false` ignores `workspaces.changedSince`, as `--no-package-baselines`
@@ -55,13 +55,13 @@ pub fn parse_initialization_options(opts: Option<&serde_json::Value>) -> LspInit
             .get("allowRemoteExtends")
             .and_then(serde_json::Value::as_bool)
             .unwrap_or(false),
-        issue_types: obj.get("issueTypes").and_then(|value| {
-            let issue_types = value
+        rules: obj.get("rules").and_then(|value| {
+            let rules = value
                 .as_object()?
                 .iter()
                 .filter_map(|(key, value)| value.as_bool().map(|enabled| (key.clone(), enabled)))
                 .collect::<BTreeMap<_, _>>();
-            (!issue_types.is_empty()).then_some(issue_types)
+            (!rules.is_empty()).then_some(rules)
         }),
         muted_categories: obj.get("mutedCategories").and_then(|value| {
             let categories = value

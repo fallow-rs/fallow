@@ -336,7 +336,7 @@ fn each_example_shows_at_least_one_file() {
 
 #[test]
 fn explain_output_carries_the_visible_files_only() {
-    let output = crate::explain::explain_issue_type("unused-file").expect("a known rule");
+    let output = crate::explain::explain_rule("unused-file").expect("a known rule");
     let paths: Vec<&str> = output
         .example_files
         .iter()
@@ -346,11 +346,11 @@ fn explain_output_carries_the_visible_files_only() {
     assert!(!paths.contains(&"package.json"), "package.json is hidden");
     assert!(output.example_base_files.is_empty());
 
-    let change = crate::explain::explain_issue_type("weakened-tests").expect("a known rule");
+    let change = crate::explain::explain_rule("weakened-tests").expect("a known rule");
     assert_eq!(change.example_base_files.len(), 1);
     assert_eq!(change.example_base_files[0].path, "test/tax.test.ts");
     assert!(change.example_files[0].code.contains("it.skip"));
 
-    let none = crate::explain::explain_issue_type("mutation-survived").expect("a known rule");
+    let none = crate::explain::explain_rule("mutation-survived").expect("a known rule");
     assert!(none.example_files.is_empty());
 }

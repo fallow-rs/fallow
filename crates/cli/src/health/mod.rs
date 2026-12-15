@@ -579,7 +579,7 @@ pub fn resolve_type_aware_health_options(
             config_override: None,
             projects: options.projects,
             require: options.require,
-            issue_filters_active: false,
+            finding_filters_active: false,
         },
         &config.type_aware,
         &config.root,
@@ -717,10 +717,10 @@ pub fn print_health_result(result: &HealthResult, options: HealthPrintOptions<'_
         crate::gates::print_exit_reason(&crate::gates::ExitReason {
             gates: health_gate_outcomes(result, options).as_ref(),
             code,
-            fail_on_issues: options
+            fail_on_findings: options
                 .gates
                 .flags
-                .contains(HealthGateFlags::FAIL_ON_ISSUES),
+                .contains(HealthGateFlags::FAIL_ON_FINDINGS),
             quiet: options.flags.contains(HealthPrintFlags::QUIET),
             output: result.config.output,
             own_lines: &[],

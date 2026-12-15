@@ -7,8 +7,8 @@
   <rect x="100" y="60" width="600" height="32" rx="4" fill="#3c3c3c"/>
   <text fill="#858585" x="116" y="82" font-size="13">fallow</text>
   <!-- Settings items -->
-  <text fill="#d4d4d4" x="120" y="130" font-size="13" font-weight="600">Issue Types</text>
-  <text fill="#858585" x="120" y="150" font-size="12">Toggle individual issue types on or off</text>
+  <text fill="#d4d4d4" x="120" y="130" font-size="13" font-weight="600">Rules</text>
+  <text fill="#858585" x="120" y="150" font-size="12">Toggle individual rules on or off</text>
   <!-- Checkboxes -->
   <text fill="#27c93f" x="140" y="185" font-size="16">&#9745;</text>
   <text fill="#d4d4d4" x="165" y="185" font-size="13">unused-files</text>

@@ -3,7 +3,7 @@
   "version": "2.2.3",
   "elapsed_ms": 30,
   "check": {
-    "total_issues": 0,
+    "total_findings": 0,
     "unused_files": [],
     "unused_exports": [],
     "unused_types": [],

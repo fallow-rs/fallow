@@ -144,7 +144,7 @@ fn join(requests: &[&RequestLine]) -> String {
 /// the pull-request diff in their comment and review steps and then re-render
 /// with `report --from`, and the filter that decides which findings become
 /// inline comments is resolved in that second process, from that diff
-/// (`filter_issues_from_env`). When it stands down, the body is written at full
+/// (`filter_findings_from_env`). When it stands down, the body is written at full
 /// scope while the saved entry describes a different diff, resolved by a
 /// different process, and under `--quiet` (which both integrations pass) the
 /// stand-down reaches no other channel at all.

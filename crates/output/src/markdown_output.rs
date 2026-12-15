@@ -67,7 +67,7 @@ fn push_cascade_note(out: &mut String, hidden: usize) {
 }
 
 /// The number of advisory component health signals in `results`. These do not
-/// count toward `total_issues`, but the report lists them.
+/// count toward `total_findings`, but the report lists them.
 fn health_signal_count(results: &AnalysisResults) -> usize {
     results.prop_drilling_chains.len() - results.enforced_prop_drilling_count()
         + results.thin_wrappers.len()
@@ -306,7 +306,7 @@ fn push_markdown_graph_sections(
 }
 
 /// The opt-in React/Preact component health signals. Advisory findings do not count
-/// toward `total_issues`, but the other full reports list them.
+/// toward `total_findings`, but the other full reports list them.
 fn push_markdown_component_health_sections(
     out: &mut String,
     results: &AnalysisResults,
@@ -1000,7 +1000,7 @@ fn format_unused_dependency_override(
     vec![row]
 }
 
-/// Build grouped markdown output: each group gets a heading and issue sections.
+/// Build grouped markdown output: each group gets a heading and finding sections.
 ///
 /// `cascade_hidden` is the count of the whole run. The groups do not carry
 /// it, so the report names it once, after the last group.
@@ -1010,28 +1010,28 @@ pub fn build_grouped_markdown(
     root: &Path,
     cascade_hidden: usize,
 ) -> String {
-    let total: usize = groups.iter().map(|g| g.results.total_issues()).sum();
+    let total: usize = groups.iter().map(|g| g.results.total_findings()).sum();
     let signals: usize = groups.iter().map(|g| health_signal_count(&g.results)).sum();
     let mut out = String::new();
 
     if total == 0 && signals == 0 {
-        out.push_str("## Fallow: no issues found\n");
+        out.push_str("## Fallow: no findings found\n");
         push_cascade_note(&mut out, cascade_hidden);
         return out;
     }
 
     if total == 0 {
-        out.push_str("## Fallow: no issues found (grouped)\n\n");
+        out.push_str("## Fallow: no findings found (grouped)\n\n");
     } else {
         let _ = writeln!(
             out,
-            "## Fallow: {total} issue{} found (grouped)\n",
+            "## Fallow: {total} finding{} found (grouped)\n",
             plural(total)
         );
     }
 
     for group in groups {
-        let count = group.results.total_issues();
+        let count = group.results.total_findings();
         let group_signals = health_signal_count(&group.results);
         if count == 0 && group_signals == 0 {
             continue;
@@ -1039,7 +1039,7 @@ pub fn build_grouped_markdown(
         let signal_part = crate::grouped_output::health_signal_header_part(&group.results);
         let _ = writeln!(
             out,
-            "## {} ({count} issue{}{signal_part})\n",
+            "## {} ({count} finding{}{signal_part})\n",
             escape_markdown_prose(&group.key),
             plural(count)
         );

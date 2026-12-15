@@ -9,7 +9,7 @@ fn suppressed_test_results(root: &Path) -> AnalysisResults {
         line,
         col: 0,
         origin: SuppressionOrigin::Comment {
-            issue_kind: Some("unused-class-member".to_string()),
+            finding_kind: Some("unused-class-member".to_string()),
             reason: Some("test".to_string()),
             is_file_level: false,
             is_range: false,
@@ -429,7 +429,7 @@ fn edit_blocked_replay_results(root: &Path) -> (AnalysisResults, usize, usize, S
                 line: 3,
                 col: 0,
                 origin: SuppressionOrigin::Comment {
-                    issue_kind: Some("unused-class-member".to_string()),
+                    finding_kind: Some("unused-class-member".to_string()),
                     reason: Some("test".to_string()),
                     is_file_level: false,
                     is_range: false,

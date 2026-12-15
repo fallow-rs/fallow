@@ -29,7 +29,7 @@ Review Rust code changes in the fallow project.
 The `rust-review` skill links a reference with subsystem checks: glob
 matching, line endings in regexes, decorator and Node builtin import gates,
 plugin discovery phases, project root rebinding, attribution surfaces of a
-new issue type, and plugin enablers in fixtures. Apply the checks whose
+new rule, and plugin enablers in fixtures. Apply the checks whose
 condition the diff meets.
 
 ### Formula or algorithm changes

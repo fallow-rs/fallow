@@ -534,7 +534,7 @@ fn analyze_and_report(watch: &WatchConfig, opts: &WatchOptions<'_>) -> ExitCode 
     // Note find-state for telemetry (issue #1650 follow-up): watch emits a
     // `code_quality_review` workflow event at process exit, so each analysis
     // cycle records its find-state (the accumulator is sticky across cycles).
-    crate::run_facts::observe(|facts| facts.note_result_count(results.total_issues()));
+    crate::run_facts::observe(|facts| facts.note_result_count(results.total_findings()));
     let elapsed = start.elapsed();
     let ctx = report::ReportContext {
         package_baselines: &[],
@@ -571,7 +571,7 @@ fn analyze_and_report(watch: &WatchConfig, opts: &WatchOptions<'_>) -> ExitCode 
 }
 
 /// The `workspace_diagnostics[]` of a watch frame: the same list as a
-/// one-shot `dead-code` run. Watch has no issue-type filter, so it reports
+/// one-shot `dead-code` run. Watch has no rule filter, so it reports
 /// dependency findings.
 fn watch_workspace_diagnostics(
     session: &fallow_engine::programmatic::AnalysisSession,
@@ -803,7 +803,7 @@ fn load_watch_config(opts: &WatchOptions<'_>) -> Result<WatchConfig, ExitCode> {
             config_override: None,
             projects: opts.type_aware_projects,
             require: opts.type_aware_require,
-            issue_filters_active: false,
+            finding_filters_active: false,
         },
         &mut config,
     )?;

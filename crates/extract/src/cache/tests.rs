@@ -902,8 +902,8 @@ fn module_to_cached_roundtrip_suppressions_with_kinds() {
     let module = ModuleInfo {
         suppressions: vec![
             Suppression::all(0, 1),
-            Suppression::issue(5, 4, Rule::UnusedExport),
-            Suppression::issue(10, 9, Rule::UnusedFile),
+            Suppression::finding(5, 4, Rule::UnusedExport),
+            Suppression::finding(10, 9, Rule::UnusedFile),
             Suppression::policy_rule(12, 11, "team-policy", "no-child-process"),
         ],
         ..ModuleInfo::empty(FileId(0))
@@ -914,15 +914,15 @@ fn module_to_cached_roundtrip_suppressions_with_kinds() {
 
     assert_eq!(restored.suppressions.len(), 4);
     assert_eq!(restored.suppressions[0].line, 0);
-    assert!(restored.suppressions[0].issue_kind_target().is_none());
+    assert!(restored.suppressions[0].finding_kind_target().is_none());
     assert_eq!(restored.suppressions[1].line, 5);
     assert_eq!(
-        restored.suppressions[1].issue_kind_target(),
+        restored.suppressions[1].finding_kind_target(),
         Some(Rule::UnusedExport)
     );
     assert_eq!(restored.suppressions[2].line, 10);
     assert_eq!(
-        restored.suppressions[2].issue_kind_target(),
+        restored.suppressions[2].finding_kind_target(),
         Some(Rule::UnusedFile)
     );
     assert_eq!(restored.suppressions[3].line, 12);

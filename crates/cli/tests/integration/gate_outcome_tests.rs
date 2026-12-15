@@ -941,7 +941,7 @@ fn combined_gates_apply_with_or_without_warning_promotion() {
         "--format",
         "json",
         "--quiet",
-        "--fail-on-issues",
+        "--fail-on-findings",
     ]);
     assert_eq!(output.code, 1, "{}", output.stderr);
     let envelope = parse_json(&output);
@@ -958,7 +958,7 @@ fn combined_gates_apply_with_or_without_warning_promotion() {
         "--format",
         "json",
         "--quiet",
-        "--fail-on-issues",
+        "--fail-on-findings",
     ]);
     assert_eq!(output.code, 1, "{}", output.stderr);
     let envelope = parse_json(&output);
@@ -985,7 +985,7 @@ fn combined_gates_apply_with_or_without_warning_promotion() {
         args.extend(flag);
         run(&args)
     };
-    let gated = threshold(Some("--fail-on-issues"));
+    let gated = threshold(Some("--fail-on-findings"));
     assert_eq!(gated.code, 1, "{}", gated.stderr);
     let envelope = parse_json(&gated);
     let entry = gate(&envelope, "duplication-threshold");
@@ -1076,7 +1076,7 @@ fn the_annotation_verdict_comes_before_the_findings() {
         "--format",
         "json",
         "--quiet",
-        "--fail-on-issues",
+        "--fail-on-findings",
     ]);
     let saved = root.join("results.json");
     std::fs::write(&saved, &output.stdout).expect("save the envelope");
@@ -1139,7 +1139,7 @@ fn save_production_baseline(command: &str, project: &TempDir, path: &str) {
 }
 
 #[test]
-fn dead_code_only_reports_the_issue_filter_when_production_matches() {
+fn dead_code_only_reports_the_finding_filter_when_production_matches() {
     let project = orphan_project(3);
     let root = project.path();
     let baseline = root.join("baseline.json");
@@ -1194,7 +1194,7 @@ fn dead_code_only_reports_the_issue_filter_when_production_matches() {
         "--production",
         "--unused-exports",
     ]));
-    assert_scope_projection_agrees(&narrowed["baseline_staleness"], &["issue-type-filter"]);
+    assert_scope_projection_agrees(&narrowed["baseline_staleness"], &["rule-filter"]);
 }
 
 #[test]
@@ -1754,25 +1754,25 @@ fn workspace_diagnostics_do_not_fail_a_health_run() {
     assert_no_exit_reason(&output);
 }
 
-/// `--ci` and `--fail-on-issues` promote a `warn` rule to `error`, so the
+/// `--ci` and `--fail-on-findings` promote a `warn` rule to `error`, so the
 /// advice to set a rule to `warn` does not help there. The line names the
 /// flag instead.
-fn assert_fail_on_issues_hint(output: &CommandOutput, gate_name: &str) {
+fn assert_fail_on_findings_hint(output: &CommandOutput, gate_name: &str) {
     assert_exit_reason_names(output, gate_name);
     assert!(
-        output.stderr.contains("Under --fail-on-issues"),
+        output.stderr.contains("Under --fail-on-findings"),
         "the line must name the flag: {}",
         output.stderr
     );
     assert!(
         !output.stderr.contains("set its rule to") && !output.stderr.contains("complexity-crap to"),
-        "a `warn` rule does not help under --fail-on-issues: {}",
+        "a `warn` rule does not help under --fail-on-findings: {}",
         output.stderr
     );
 }
 
 #[test]
-fn a_quiet_combined_health_section_under_fail_on_issues_names_the_flag() {
+fn a_quiet_combined_health_section_under_fail_on_findings_names_the_flag() {
     let complex = complex_project();
     let output = run(&[
         "--root",
@@ -1780,10 +1780,10 @@ fn a_quiet_combined_health_section_under_fail_on_issues_names_the_flag() {
         "--only",
         "health",
         "--quiet",
-        "--fail-on-issues",
+        "--fail-on-findings",
     ]);
     assert_eq!(output.code, 1, "{}", output.stderr);
-    assert_fail_on_issues_hint(&output, "health-findings");
+    assert_fail_on_findings_hint(&output, "health-findings");
 }
 
 /// The stderr lines that state an exit reason.

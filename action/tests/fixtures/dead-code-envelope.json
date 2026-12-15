@@ -3,7 +3,7 @@
   "schema_version": 7,
   "version": "3.4.2",
   "elapsed_ms": 18,
-  "total_issues": 7,
+  "total_findings": 7,
   "entry_points": {
     "total": 1,
     "sources": {
@@ -11,7 +11,7 @@
     }
   },
   "summary": {
-    "total_issues": 7,
+    "total_findings": 7,
     "unused_files": 1,
     "unused_exports": 2,
     "unused_types": 2,

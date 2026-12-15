@@ -268,7 +268,7 @@ fn filter_duplication_report(
     fallow_engine::duplication::apply_duplication_stale_severities(
         &mut report.stale_suppressions,
         config,
-        opts.flags.contains(DuplicationFlags::FAIL_ON_ISSUES),
+        opts.flags.contains(DuplicationFlags::FAIL_ON_FINDINGS),
     );
     Ok(())
 }
@@ -460,7 +460,7 @@ fn duplication_result_flags(
         FAIL_ON_STALE_BASELINE: opts
             .flags
             .contains(DuplicationFlags::FAIL_ON_STALE_BASELINE),
-        FAIL_ON_ISSUES: opts.flags.contains(DuplicationFlags::FAIL_ON_ISSUES),
+        FAIL_ON_FINDINGS: opts.flags.contains(DuplicationFlags::FAIL_ON_FINDINGS),
     })
 }
 
@@ -672,9 +672,9 @@ fn print_duplication_result_with_grouping(input: DuplicationResultGroupingInput<
             threshold: result.threshold,
             duplication_percentage: result.report.stats.duplication_percentage,
             clone_groups: result.report.stats.clone_groups,
-            fail_on_issues: result
+            fail_on_findings: result
                 .flags
-                .contains(DuplicationResultFlags::FAIL_ON_ISSUES),
+                .contains(DuplicationResultFlags::FAIL_ON_FINDINGS),
             baseline_staleness: baseline_staleness.as_ref(),
             fail_on_stale_baseline: result
                 .flags
@@ -757,9 +757,9 @@ fn print_duplication_result_with_grouping(input: DuplicationResultGroupingInput<
         crate::gates::print_exit_reason(&crate::gates::ExitReason {
             gates: ctx.gate_outcomes.as_ref(),
             code,
-            fail_on_issues: result
+            fail_on_findings: result
                 .flags
-                .contains(DuplicationResultFlags::FAIL_ON_ISSUES),
+                .contains(DuplicationResultFlags::FAIL_ON_FINDINGS),
             quiet,
             output: result.config.output,
             // The threshold line above prints in every mode.

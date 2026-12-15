@@ -16,7 +16,7 @@ let mockBinaryVersions: Readonly<Record<string, string | null>> = {};
 let mockConfigPathSetting = "";
 let mockResolvedConfigRoots: string[] = [];
 let mockComplexityBreakdownEnabled = false;
-let mockIssueTypes: Readonly<Record<string, boolean>> = {};
+let mockRules: Readonly<Record<string, boolean>> = {};
 let mockTypeAwareSettings: {
   enabled: boolean;
   projects: readonly string[];
@@ -123,7 +123,7 @@ vi.mock("../src/config.js", () => ({
   getHealthTopFindings: () => 20,
   getComplexityBreakdownEnabled: () => mockComplexityBreakdownEnabled,
   getComplexityDecorationCap: () => 200,
-  getIssueTypes: () => mockIssueTypes,
+  getRules: () => mockRules,
   getChangedSince: () => mockChangedSince,
   getPackageBaselines: () => true,
   getAllowRemoteExtends: () => false,
@@ -186,7 +186,7 @@ beforeEach(() => {
   mockAutoDownload = true;
   mockConfigPathSetting = "";
   mockResolvedConfigRoots = [];
-  mockIssueTypes = {};
+  mockRules = {};
   mockTypeAwareSettings = { enabled: false, projects: [], require: "best-effort" };
   mockTypeAwareTimeoutSeconds = 0;
   mockProductionOverride = undefined;
@@ -197,7 +197,7 @@ const emptyCheck = {
   schema_version: 13,
   version: "0.0.0-test",
   elapsed_ms: 0,
-  total_issues: 0,
+  total_findings: 0,
   unused_files: [],
   unused_exports: [],
   unused_types: [],
@@ -223,7 +223,7 @@ const emptyCheck = {
   unused_dependency_overrides: [],
   misconfigured_dependency_overrides: [],
   summary: {
-    total_issues: 0,
+    total_findings: 0,
     unused_files: 0,
     unused_exports: 0,
     unused_types: 0,
@@ -588,8 +588,8 @@ describe("runAnalysis retry backoff", () => {
     vi.clearAllMocks();
   });
 
-  describe("issue-type filtering", () => {
-    // Each issue-type toggle and the check result arrays that it controls.
+  describe("rule filtering", () => {
+    // Each rule toggle and the check result arrays that it controls.
     const TOGGLED_ARRAYS: ReadonlyArray<readonly [string, ReadonlyArray<string>]> = [
       ["unused-files", ["unused_files"]],
       ["unused-exports", ["unused_exports"]],
@@ -651,7 +651,7 @@ describe("runAnalysis retry backoff", () => {
       ["thin-wrapper", ["thin_wrappers"]],
       ["duplicate-prop-shape", ["duplicate_prop_shapes"]],
     ];
-    // Advisory arrays stay in the result but do not add to total_issues.
+    // Advisory arrays stay in the result but do not add to total_findings.
     const UNCOUNTED_ARRAYS = new Set([
       "prop_drilling_chains",
       "thin_wrappers",
@@ -674,7 +674,7 @@ describe("runAnalysis retry backoff", () => {
     };
 
     const withAnalysisOutput = async (check: object, run: () => Promise<void>): Promise<void> => {
-      const dir = await mkdtemp(join(tmpdir(), "fallow-vscode-issue-types-"));
+      const dir = await mkdtemp(join(tmpdir(), "fallow-vscode-rules-"));
       const script = join(dir, "fallow-cli.js");
       const output = JSON.stringify({ check });
       try {
@@ -699,15 +699,15 @@ describe("runAnalysis retry backoff", () => {
 
     it("keeps every array and recounts the summary when all toggles are on", async () => {
       await withAnalysisOutput(fullCheck, async () => {
-        mockIssueTypes = Object.fromEntries(TOGGLED_ARRAYS.map(([type]) => [type, true]));
+        mockRules = Object.fromEntries(TOGGLED_ARRAYS.map(([type]) => [type, true]));
         const check = await analyze();
         const total = countedSize(ARRAY_KEYS);
 
         expect(check).toEqual({
           ...fullCheck,
-          total_issues: total,
+          total_findings: total,
           summary: {
-            total_issues: total,
+            total_findings: total,
             unused_files: sizeOf("unused_files"),
             unused_exports: sizeOf("unused_exports"),
             unused_types: sizeOf("unused_types"),
@@ -744,7 +744,7 @@ describe("runAnalysis retry backoff", () => {
           },
         });
         expect(Object.keys(check?.summary ?? {})).toEqual([
-          "total_issues",
+          "total_findings",
           "unused_files",
           "unused_exports",
           "unused_types",
@@ -782,13 +782,13 @@ describe("runAnalysis retry backoff", () => {
     it("keeps only the arrays of the one enabled toggle", { timeout: 60_000 }, async () => {
       await withAnalysisOutput(fullCheck, async () => {
         for (const [type, keys] of TOGGLED_ARRAYS) {
-          mockIssueTypes = { [type]: true };
+          mockRules = { [type]: true };
           const check = (await analyze()) as unknown as Record<string, unknown> | null;
           const kept = ARRAY_KEYS.filter(
             (key) => (check?.[key] as ReadonlyArray<unknown> | undefined)?.length,
           );
 
-          expect({ type, kept, total: check?.total_issues }).toEqual({
+          expect({ type, kept, total: check?.total_findings }).toEqual({
             type,
             kept: keys,
             total: countedSize(keys),
@@ -800,7 +800,7 @@ describe("runAnalysis retry backoff", () => {
 
     it("adds filtered arrays that an older CLI omits after the arrays it emits", async () => {
       await withAnalysisOutput(emptyCheck, async () => {
-        mockIssueTypes = { "unused-store-members": true };
+        mockRules = { "unused-store-members": true };
         const check = await analyze();
         const omitted = ARRAY_KEYS.filter((key) => !(key in emptyCheck));
 
@@ -808,7 +808,7 @@ describe("runAnalysis retry backoff", () => {
         expect(check?.unused_store_members).toBeUndefined();
         expect("unused_store_members" in (check ?? {})).toBe(true);
         expect(check?.unused_server_actions).toEqual([]);
-        expect(check?.total_issues).toBe(0);
+        expect(check?.total_findings).toBe(0);
       });
     });
   });

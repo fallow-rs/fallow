@@ -1,7 +1,7 @@
 # This file serves every fallow version: it scopes the input for the native
-# renderer and for the legacy renderers. Keep it in step with new issue kinds.
+# renderer and for the legacy renderers. Keep it in step with new finding kinds.
 
-# Filter fallow results to only include issues in changed files.
+# Filter fallow results to only include findings in changed files.
 # Usage: jq --argjson changed '["src/a.ts","src/b.ts"]' -f filter-changed.jq results.json
 #
 # Handles single-command output (check, duplication, health) and combined output.
@@ -9,10 +9,10 @@
 
 def in_changed: . as $path | $changed | any(. == $path);
 
-# Filter dead-code (check) results and recalculate total_issues.
-# Dependency-level issues (unused_dependencies, unused_dev_dependencies, unused_optional_dependencies,
+# Filter dead-code (check) results and recalculate total_findings.
+# Dependency-level findings (unused_dependencies, unused_dev_dependencies, unused_optional_dependencies,
 # type_only_dependencies, test_only_dependencies, dev_dependencies_in_production) are intentionally NOT filtered: they are
-# project-wide concerns not attributable to individual changed files. They are still counted in total_issues.
+# project-wide concerns not attributable to individual changed files. They are still counted in total_findings.
 def filter_check:
   (if .prop_drilling_chains then
     .prop_drilling_chains |= map(select(
@@ -144,9 +144,9 @@ def filter_check:
   (if .unused_load_data_keys then
     .unused_load_data_keys |= map(select(.path | in_changed))
   else . end) |
-  # Recalculate total_issues from filtered arrays
-  (if .total_issues != null then
-    .total_issues = (
+  # Recalculate total_findings from filtered arrays
+  (if .total_findings != null then
+    .total_findings = (
       (.unused_files // [] | length) +
       (.unused_exports // [] | length) +
       (.unused_types // [] | length) +
@@ -252,7 +252,7 @@ if .check or .duplication or .health then
   (if .check  then .check  |= filter_check  else . end) |
   (if .duplication  then .duplication  |= filter_duplication  else . end) |
   (if .health then .health |= filter_health else . end)
-elif .total_issues != null then
+elif .total_findings != null then
   filter_check
 elif .clone_groups then
   filter_duplication

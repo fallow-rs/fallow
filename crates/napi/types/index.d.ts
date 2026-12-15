@@ -161,7 +161,7 @@ export interface AnalysisAction {
 export interface DeadCodeSummary {
   absent_component_props: number;
   constant_parameters?: number;
-  total_issues: number;
+  total_findings: number;
   unused_files: number;
   unused_exports: number;
   unused_types: number;
@@ -328,7 +328,7 @@ export interface StaleSuppressionFinding {
   path: string;
   line: number;
   col: number;
-  issue_kind?: string;
+  finding_kind?: string;
   evidence?: 'type-aware';
   actions?: AnalysisAction[];
   [key: string]: unknown;
@@ -378,7 +378,7 @@ export interface DeadCodeReport {
   schema_version: number;
   version: string;
   elapsed_ms: number;
-  total_issues: number;
+  total_findings: number;
   /** Placement findings before baselines when the selection includes unused-deps but excludes misplaced-deps. */
   misplaced_dependencies_hidden?: number;
   summary: DeadCodeSummary;

@@ -753,7 +753,7 @@ fn resume_journal_skips_completed_overlays() {
 }
 
 #[test]
-fn load_failure_vs_runner_signal_unattributed_error_and_sanitized_issues() {
+fn load_failure_vs_runner_signal_unattributed_error_and_sanitized_findings() {
     let dir = tempfile::tempdir().expect("dir");
     let mut p = plan(&[]);
     p.overlays = vec![overlay(
@@ -854,7 +854,7 @@ fn load_failure_vs_runner_signal_unattributed_error_and_sanitized_issues() {
 }
 
 #[test]
-fn overlay_fault_issues_sanitize_remote_error_text() {
+fn overlay_fault_findings_sanitize_remote_error_text() {
     let dir = tempfile::tempdir().expect("dir");
     let mut p = plan(&[]);
     p.overlays = vec![overlay(
@@ -889,14 +889,14 @@ fn overlay_fault_issues_sanitize_remote_error_text() {
         leak_outcome.overlay_results["a"].status,
         MutantStatus::RuntimeError
     );
-    assert!(!leak_outcome.issues.is_empty());
-    for issue in &leak_outcome.issues {
+    assert!(!leak_outcome.findings.is_empty());
+    for finding in &leak_outcome.findings {
         assert!(
-            !issue.message.contains("SECRET_PATCH"),
+            !finding.message.contains("SECRET_PATCH"),
             "issue leaked authored text: {}",
-            issue.message
+            finding.message
         );
-        assert_eq!(issue.stderr_tail, None);
+        assert_eq!(finding.stderr_tail, None);
     }
 }
 

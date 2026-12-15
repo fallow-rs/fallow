@@ -82,7 +82,7 @@ jobs:
           command: dead-code
           root: tests/fixtures/basic-project
           format: json
-          fail-on-issues: false
+          fail-on-findings: false
 
       - name: Check the result and the installed version
         id: check
@@ -92,7 +92,7 @@ jobs:
           TAG_NAME: ${{ github.event.release.tag_name }}
         run: |
           set -euo pipefail
-          jq -e '.total_issues' "$RESULTS_PATH" > /dev/null
+          jq -e '.total_findings' "$RESULTS_PATH" > /dev/null
           installed="$(jq -r '.version' "$RESULTS_PATH")"
           if [ "v${installed}" != "$TAG_NAME" ]; then
             echo "::error::The Action installed fallow ${installed}, but the release is ${TAG_NAME}"

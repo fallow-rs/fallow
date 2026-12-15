@@ -296,7 +296,7 @@ pub struct CombinedOutput<Check, Duplication, Health> {
     /// always emits it, with the default exit rule of each section that ran
     /// (`error-severity-findings`, `health-findings`). A `coverage-gaps` rule
     /// at `error` adds `health-coverage-gaps`. Every format exits 1 if any
-    /// enforced gate fails. `--fail-on-issues` and `--ci` promote warnings
+    /// enforced gate fails. `--fail-on-findings` and `--ci` promote warnings
     /// and add `duplication-findings` for clone groups. `--report-only`
     /// keeps the verdicts and sets `enforced` to false for every gate.
     /// The typed programmatic API leaves this field absent. See [`crate::GateOutcomes`].
@@ -475,7 +475,7 @@ pub enum FallowOutput<
     /// `fallow audit --format json`.
     #[serde(rename = "audit")]
     Audit(Audit),
-    /// `fallow explain <issue-type> --format json`.
+    /// `fallow explain <rule> --format json`.
     #[serde(rename = "explain")]
     Explain(Explain),
     /// `fallow inspect --format json`.
@@ -697,10 +697,10 @@ mod tests {
                 head_sha: Some("abc123".to_string()),
                 elapsed_ms: ElapsedMs(42),
                 base_snapshot_skipped: Some(false),
-                summary: json!({ "dead_code_issues": 0 }),
+                summary: json!({ "dead_code_findings": 0 }),
                 attribution: json!({ "gate": "new_only" }),
                 meta: None,
-                dead_code: Some(json!({ "summary": { "total_issues": 0 } })),
+                dead_code: Some(json!({ "summary": { "total_findings": 0 } })),
                 duplication: None::<serde_json::Value>,
                 complexity: None::<serde_json::Value>,
                 diff_risk: None,
@@ -716,7 +716,7 @@ mod tests {
 
         assert_eq!(value["kind"], "audit");
         assert_eq!(value["command"], "audit");
-        assert_eq!(value["dead_code"]["summary"]["total_issues"], 0);
+        assert_eq!(value["dead_code"]["summary"]["total_findings"], 0);
         assert_eq!(value["_meta"]["telemetry"]["analysis_run_id"], "run-audit");
         assert!(
             value.get("workspace_diagnostics").is_none(),
@@ -735,7 +735,7 @@ mod tests {
                 version: ToolVersion("1.2.3".to_string()),
                 elapsed_ms: ElapsedMs(42),
                 meta: None,
-                check: Some(json!({ "summary": { "total_issues": 0 } })),
+                check: Some(json!({ "summary": { "total_findings": 0 } })),
                 duplication: None::<serde_json::Value>,
                 health: None::<serde_json::Value>,
                 workspace_diagnostics: Vec::new(),
@@ -747,7 +747,7 @@ mod tests {
         .expect("combined output should serialize");
 
         assert_eq!(value["kind"], "combined");
-        assert_eq!(value["check"]["summary"]["total_issues"], 0);
+        assert_eq!(value["check"]["summary"]["total_findings"], 0);
         assert_eq!(
             value["_meta"]["telemetry"]["analysis_run_id"],
             "run-combined"

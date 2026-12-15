@@ -117,13 +117,13 @@ pub struct SavedBaselineComparison {
 /// Compare the channels of this run with the file, one channel at a time.
 ///
 /// A saved `production` or `include-entry-exports` describes its channel
-/// completely, so the channel counts only when one side uses it. An issue-type
+/// completely, so the channel counts only when one side uses it. A rule
 /// filter counts only when the file holds a category that the filter does not
 /// report. Every other channel always stays, because the file records its name
 /// and not its value. A file with no record reads as a file saved without the
 /// channel, which keeps a production run inert on an old file.
 ///
-/// `reports_category` tells if the issue-type filters of this run report one
+/// `reports_category` tells if the rule filters of this run report one
 /// finding category of the file, for example `unused_exports`.
 #[must_use]
 pub fn compare_with_saved_baseline(
@@ -134,7 +134,7 @@ pub fn compare_with_saved_baseline(
     let saved_names = saved_scope_reasons(content);
     let saved_mode = BaselineMode::from_saved_names(&saved_names);
     let run_mode = BaselineMode::from_reasons(run);
-    let uncovered_categories: Vec<String> = if run.contains(ScopeReason::IssueTypeFilter) {
+    let uncovered_categories: Vec<String> = if run.contains(ScopeReason::RuleFilter) {
         saved_finding_categories(content)
             .into_iter()
             .filter(|category| !reports_category(category))
@@ -154,7 +154,7 @@ pub fn compare_with_saved_baseline(
             ScopeReason::IncludeEntryExports,
         );
     let reasons = if uncovered_categories.is_empty() {
-        reasons.without(ScopeReason::IssueTypeFilter)
+        reasons.without(ScopeReason::RuleFilter)
     } else {
         reasons
     };

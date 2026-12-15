@@ -10,7 +10,7 @@
 //! the failure mark. The same holds for `dead-code`, `health`, `duplication`,
 //! `audit` and the bare combined run.
 //!
-//! `--fail-on-issues` raises every `warn` finding to `error` in `dead-code`,
+//! `--fail-on-findings` raises every `warn` finding to `error` in `dead-code`,
 //! `health` and the bare run, for dead-code and complexity findings alike, so
 //! such a run fails and shows the failure mark. `audit` keeps its own verdict
 //! and ignores the flag.
@@ -146,12 +146,12 @@ fn dead_code_summary_warn_only_shows_warning_mark() {
 }
 
 #[test]
-fn dead_code_fail_on_issues_promotes_warn_to_failure_mark() {
+fn dead_code_fail_on_findings_promotes_warn_to_failure_mark() {
     let dir = project(WARN_RULES);
-    let output = run_human(Some("dead-code"), dir.path(), &["--fail-on-issues"]);
+    let output = run_human(Some("dead-code"), dir.path(), &["--fail-on-findings"]);
     assert_exit(&output, 1);
     insta::assert_snapshot!(
-        "summary_mark_dead_code_fail_on_issues",
+        "summary_mark_dead_code_fail_on_findings",
         summary_lines(&output)
     );
 }
@@ -268,16 +268,19 @@ fn combined_duplication_section_shows_warning_mark() {
 }
 
 #[test]
-fn health_fail_on_issues_raises_warn_findings() {
+fn health_fail_on_findings_raises_warn_findings() {
     let dir = project(WARN_RULES);
-    let output = run_human(Some("health"), dir.path(), &["--fail-on-issues"]);
+    let output = run_human(Some("health"), dir.path(), &["--fail-on-findings"]);
     assert_exit(&output, 1);
-    insta::assert_snapshot!("summary_mark_health_fail_on_issues", summary_lines(&output));
+    insta::assert_snapshot!(
+        "summary_mark_health_fail_on_findings",
+        summary_lines(&output)
+    );
 
     let output = run_human(
         Some("health"),
         dir.path(),
-        &["--fail-on-issues", "--format", "json", "--quiet"],
+        &["--fail-on-findings", "--format", "json", "--quiet"],
     );
     assert_exit(&output, 1);
     let json = parse_analysis(&output);
@@ -287,17 +290,17 @@ fn health_fail_on_issues_raises_warn_findings() {
         findings
             .iter()
             .all(|finding| finding["effective_severity"] == "error"),
-        "--fail-on-issues raises every warn finding to error: {findings:?}"
+        "--fail-on-findings raises every warn finding to error: {findings:?}"
     );
 }
 
 #[test]
-fn combined_fail_on_issues_raises_warn_complexity_findings() {
+fn combined_fail_on_findings_raises_warn_complexity_findings() {
     let dir = project(WARN_RULES);
-    let output = run_human(None, dir.path(), &["--fail-on-issues"]);
+    let output = run_human(None, dir.path(), &["--fail-on-findings"]);
     assert_exit(&output, 1);
     insta::assert_snapshot!(
-        "summary_mark_combined_fail_on_issues",
+        "summary_mark_combined_fail_on_findings",
         summary_lines(&output)
     );
 }
@@ -329,15 +332,15 @@ fn audit_warn_verdict_shows_warning_mark() {
     insta::assert_snapshot!("summary_mark_audit_warn", summary_lines(&output));
 }
 
-/// `fallow audit` keeps its own verdict: it ignores `--fail-on-issues`, so
+/// `fallow audit` keeps its own verdict: it ignores `--fail-on-findings`, so
 /// an audit with only `warn` findings still passes with the flag.
 #[test]
-fn audit_ignores_fail_on_issues() {
+fn audit_ignores_fail_on_findings() {
     let dir = audit_project();
     let output = run_human(
         Some("audit"),
         dir.path(),
-        &["--base", "main", "--fail-on-issues"],
+        &["--base", "main", "--fail-on-findings"],
     );
     assert_exit(&output, 0);
     insta::assert_snapshot!("summary_mark_audit_warn", summary_lines(&output));
@@ -376,7 +379,7 @@ fn failing_and_clean_dead_code_runs_have_no_warning_hint() {
     assert_eq!(hint_count(&output), 0, "stderr:\n{}", output.stderr);
 
     let dir = project(WARN_RULES);
-    let output = run_human(Some("dead-code"), dir.path(), &["--fail-on-issues"]);
+    let output = run_human(Some("dead-code"), dir.path(), &["--fail-on-findings"]);
     assert_exit(&output, 1);
     assert_eq!(hint_count(&output), 0, "stderr:\n{}", output.stderr);
 

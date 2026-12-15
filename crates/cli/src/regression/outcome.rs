@@ -3,7 +3,7 @@ use super::Tolerance;
 /// Result of a regression check.
 #[derive(Debug)]
 pub enum RegressionOutcome {
-    /// No regression — current issues are within tolerance.
+    /// No regression — current findings are within tolerance.
     Pass {
         baseline_total: usize,
         current_total: usize,
@@ -38,7 +38,7 @@ pub fn print_regression_outcome(outcome: &RegressionOutcome) {
             let delta = crate::count_delta::signed_delta(*current_total, *baseline_total);
             let sign = if delta >= 0 { "+" } else { "" };
             eprintln!(
-                "Regression check passed: {current_total} issues (baseline: {baseline_total}, \
+                "Regression check passed: {current_total} findings (baseline: {baseline_total}, \
                  delta: {sign}{delta})"
             );
         }
@@ -54,7 +54,7 @@ pub fn print_regression_outcome(outcome: &RegressionOutcome) {
                 Tolerance::Absolute(abs) => format!("{abs}"),
             };
             eprintln!(
-                "Regression detected: {current_total} issues (baseline: {baseline_total}, \
+                "Regression detected: {current_total} findings (baseline: {baseline_total}, \
                  delta: +{delta}, tolerance: {tol_str})"
             );
             for (name, d) in type_deltas {

@@ -32,7 +32,7 @@ use crate::programmatic::{
 };
 use fallow_output::ProgrammaticError;
 use fallow_output::runtime_output::CombinedProgrammaticOutput;
-use fallow_types::issue_filter_set::Selection;
+use fallow_types::finding_filter_set::Selection;
 
 use super::{
     ProgrammaticResult, health_may_consume_dead_code_artifacts,
@@ -858,7 +858,7 @@ fn combined_next_steps(
             HAS_DEAD_CODE_FINDINGS: dead_code.is_some_and(|dead_code| dead_code
                 .output
                 .results
-                .total_issues()
+                .total_findings()
                 > 0),
             HAS_COMPLEXITY_FINDINGS: health
                 .is_some_and(|health| !health.report.findings.is_empty()),

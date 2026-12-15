@@ -104,7 +104,7 @@ fn prop_baselines_match_repeated_occurrences_and_advisory_staleness() {
         ..Default::default()
     };
     let saved = dead_file(&BaselineData::from_results(&advisory, root)).unwrap();
-    assert_eq!(advisory.total_issues(), 0);
+    assert_eq!(advisory.total_findings(), 0);
     let outcome = apply_dead_code_baseline(
         &mut advisory,
         &saved,
@@ -254,7 +254,7 @@ fn dead_code_baseline_applies_to_a_run_with_another_completeness() {
     .unwrap();
     let staleness = outcome;
     assert!(staleness.less_complete);
-    assert_eq!(current.total_issues(), 1);
+    assert_eq!(current.total_findings(), 1);
     assert_eq!(
         current.unused_files[0].file.path,
         PathBuf::from("src/new.ts")
@@ -441,7 +441,7 @@ fn dependency_baseline_filter_matches_path_before_package_name() {
         ..BaselineData::from_results(&AnalysisResults::default(), root)
     };
 
-    let filtered = filter_new_issues(results, &baseline, root);
+    let filtered = filter_new_findings(results, &baseline, root);
 
     assert_eq!(filtered.unused_dependencies.len(), 1);
     assert_eq!(
@@ -451,10 +451,10 @@ fn dependency_baseline_filter_matches_path_before_package_name() {
 }
 
 #[test]
-fn filter_removes_baseline_issues() {
+fn filter_removes_baseline_findings() {
     let results = make_results();
     let baseline = BaselineData::from_results(&results, Path::new(""));
-    let filtered = filter_new_issues(results, &baseline, Path::new(""));
+    let filtered = filter_new_findings(results, &baseline, Path::new(""));
     assert!(
         filtered.unused_files.is_empty(),
         "all files were in baseline"
@@ -1367,10 +1367,10 @@ fn baseline_from_results_captures_all_extended_fields() {
 }
 
 #[test]
-fn filter_removes_all_extended_baseline_issues() {
+fn filter_removes_all_extended_baseline_findings() {
     let results = make_full_results();
     let baseline = BaselineData::from_results(&results, Path::new(""));
-    let filtered = filter_new_issues(results, &baseline, Path::new(""));
+    let filtered = filter_new_findings(results, &baseline, Path::new(""));
     assert!(filtered.circular_dependencies.is_empty());
     assert!(filtered.unused_optional_dependencies.is_empty());
     assert!(filtered.unused_enum_members.is_empty());
@@ -1417,7 +1417,7 @@ fn filter_keeps_new_circular_deps() {
                 is_cross_package: false,
             },
         ));
-    let filtered = filter_new_issues(results, &baseline, Path::new(""));
+    let filtered = filter_new_findings(results, &baseline, Path::new(""));
     assert_eq!(filtered.circular_dependencies.len(), 1);
 }
 
@@ -1462,7 +1462,7 @@ fn package_cycles_round_trip_through_the_baseline() {
     results
         .package_cycles
         .push(cycle(&["@x/a", "@x/c"], "packages/a/src/x.ts"));
-    let filtered = filter_new_issues(results, &baseline, Path::new(""));
+    let filtered = filter_new_findings(results, &baseline, Path::new(""));
     assert_eq!(filtered.package_cycles.len(), 1);
     assert_eq!(filtered.package_cycles[0].cycle.packages, ["@x/a", "@x/c"]);
 
@@ -1479,7 +1479,7 @@ fn package_cycles_round_trip_through_the_baseline() {
         &["@x/a", "example (examples/two)"],
         "packages/a/src/x.ts",
     ));
-    let filtered = filter_new_issues(results, &baseline, Path::new(""));
+    let filtered = filter_new_findings(results, &baseline, Path::new(""));
     assert_eq!(filtered.package_cycles.len(), 1);
 }
 
@@ -1522,7 +1522,7 @@ fn filter_keeps_new_boundary_violations() {
             reason: fallow_types::results::BoundaryViolationReason::DisallowedZone,
             public_files: vec![],
         }));
-    let filtered = filter_new_issues(results, &baseline, Path::new(""));
+    let filtered = filter_new_findings(results, &baseline, Path::new(""));
     assert_eq!(filtered.boundary_violations.len(), 1);
 }
 
@@ -1709,7 +1709,7 @@ fn baseline_keys_are_relative_to_root() {
     let ci_root = Path::new("/home/runner/work/project/project");
     let ci_results = make_absolute_results("/home/runner/work/project/project");
 
-    let filtered = filter_new_issues(ci_results, &baseline, ci_root);
+    let filtered = filter_new_findings(ci_results, &baseline, ci_root);
     assert!(filtered.unused_files.is_empty(), "unused files");
     assert!(filtered.unused_exports.is_empty(), "unused exports");
     assert!(filtered.unused_dependencies.is_empty(), "unused deps");
@@ -1734,7 +1734,7 @@ fn stale_suppression_baseline_keys_include_missing_reason_state() {
         line: 1,
         col: 0,
         origin: crate::results::SuppressionOrigin::Comment {
-            issue_kind: Some("unused-export".to_string()),
+            finding_kind: Some("unused-export".to_string()),
             reason: None,
             is_file_level: false,
             is_range: false,
@@ -1868,7 +1868,7 @@ fn line_free_suppression(
         line,
         col: 0,
         origin: crate::results::SuppressionOrigin::Comment {
-            issue_kind: Some("unused-export".to_owned()),
+            finding_kind: Some("unused-export".to_owned()),
             reason: reason.map(str::to_owned),
             is_file_level: false,
             is_range: false,
@@ -1925,10 +1925,10 @@ fn saved_baseline_hides_findings_after_a_line_shift() {
         &root,
     ));
 
-    let filtered = filter_new_issues(line_free_results(&root, 20, None), &baseline, &root);
+    let filtered = filter_new_findings(line_free_results(&root, 20, None), &baseline, &root);
 
     assert_eq!(
-        filtered.total_issues(),
+        filtered.total_findings(),
         0,
         "a line shift must not make findings new"
     );
@@ -1942,7 +1942,7 @@ fn saved_baseline_ignores_the_suppression_reason_text() {
         &root,
     ));
 
-    let filtered = filter_new_issues(
+    let filtered = filter_new_findings(
         line_free_results(&root, 7, Some("a new reason")),
         &baseline,
         &root,
@@ -1967,7 +1967,7 @@ fn saved_baseline_hides_at_most_the_saved_number_of_occurrences() {
         ..AnalysisResults::default()
     };
 
-    let filtered = filter_new_issues(current, &baseline, &root);
+    let filtered = filter_new_findings(current, &baseline, &root);
 
     assert_eq!(
         filtered.unused_class_members.len(),

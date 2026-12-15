@@ -16,10 +16,10 @@ const findCategory = (categories: ReadonlyArray<TestTreeItem>, label: string): T
   return category as TestTreeItem;
 };
 
-const firstIssue = (provider: DeadCodeTreeProvider, category: TestTreeItem): TestTreeItem => {
-  const issues = provider.getChildren(category as never) as TestTreeItem[];
-  expect(issues).toHaveLength(1);
-  return issues[0] as TestTreeItem;
+const firstFinding = (provider: DeadCodeTreeProvider, category: TestTreeItem): TestTreeItem => {
+  const findings = provider.getChildren(category as never) as TestTreeItem[];
+  expect(findings).toHaveLength(1);
+  return findings[0] as TestTreeItem;
 };
 
 const commandArgsOf = (item: TestTreeItem): OpenFileCommandArgs => {
@@ -260,7 +260,7 @@ describe("DeadCodeTreeProvider", () => {
           col: 2,
           origin: {
             type: "comment",
-            issue_kind: "unused-export",
+            finding_kind: "unused-export",
             is_file_level: false,
           },
           finding_id: "fixture-19",
@@ -270,16 +270,16 @@ describe("DeadCodeTreeProvider", () => {
     });
 
     const categories = provider.getChildren() as TestTreeItem[];
-    const privateLeak = firstIssue(provider, findCategory(categories, "Private Type Leaks (1)"));
-    const testOnlyDep = firstIssue(
+    const privateLeak = firstFinding(provider, findCategory(categories, "Private Type Leaks (1)"));
+    const testOnlyDep = firstFinding(
       provider,
       findCategory(categories, "Test-Only Dependencies (1)"),
     );
-    const boundaryViolation = firstIssue(
+    const boundaryViolation = firstFinding(
       provider,
       findCategory(categories, "Boundary Violations (1)"),
     );
-    const staleSuppression = firstIssue(
+    const staleSuppression = firstFinding(
       provider,
       findCategory(categories, "Stale Suppressions (1)"),
     );
@@ -327,7 +327,7 @@ describe("DeadCodeTreeProvider", () => {
     });
 
     const categories = provider.getChildren() as TestTreeItem[];
-    const dynamicRoute = firstIssue(provider, findCategory(categories, "Unused Files (1)"));
+    const dynamicRoute = firstFinding(provider, findCategory(categories, "Unused Files (1)"));
     const args = commandArgsOf(dynamicRoute);
 
     expect(dynamicRoute.description).toBe("src/app/[productId]/page.tsx:1");
@@ -350,7 +350,7 @@ describe("DeadCodeTreeProvider", () => {
     });
 
     const categories = provider.getChildren() as TestTreeItem[];
-    const dynamicRoute = firstIssue(provider, findCategory(categories, "Unused Files (1)"));
+    const dynamicRoute = firstFinding(provider, findCategory(categories, "Unused Files (1)"));
     const args = commandArgsOf(dynamicRoute);
 
     expect(dynamicRoute.description).toBe("src/app/[productId]/page.tsx:1");
@@ -378,7 +378,7 @@ describe("DeadCodeTreeProvider", () => {
           col: 0,
           origin: {
             type: "comment",
-            issue_kind: "unused-export",
+            finding_kind: "unused-export",
             is_file_level: true,
           },
           finding_id: "fixture-23",
@@ -406,7 +406,7 @@ describe("DeadCodeTreeProvider", () => {
           col: 0,
           origin: {
             type: "comment",
-            issue_kind: "code-duplication",
+            finding_kind: "code-duplication",
             is_file_level: false,
             is_range: true,
           },
@@ -418,8 +418,8 @@ describe("DeadCodeTreeProvider", () => {
 
     const categories = provider.getChildren() as TestTreeItem[];
     const category = findCategory(categories, "Stale Suppressions (5)");
-    const issues = provider.getChildren(category as never) as TestTreeItem[];
-    expect(issues.map((i) => i.label)).toEqual([
+    const findings = provider.getChildren(category as never) as TestTreeItem[];
+    expect(findings.map((i) => i.label)).toEqual([
       "@expected-unused Widget",
       "file unused-export",
       "line suppression",
@@ -452,8 +452,8 @@ describe("DeadCodeTreeProvider", () => {
 
     const categories = provider.getChildren() as TestTreeItem[];
     const category = findCategory(categories, "Package Cycles (2)");
-    const issues = provider.getChildren(category as never) as TestTreeItem[];
-    expect(issues.map((i) => i.label)).toEqual([
+    const findings = provider.getChildren(category as never) as TestTreeItem[];
+    expect(findings.map((i) => i.label)).toEqual([
       "a -> b -> a (this package group has more cycles than listed)",
       "a -> b -> a",
     ]);
@@ -461,7 +461,7 @@ describe("DeadCodeTreeProvider", () => {
 
   it("counts findings, not import sites, in a category label", () => {
     // The label counted one per site, so the labels summed to more than the
-    // "found N issues" count and the status bar.
+    // "found N findings" count and the status bar.
     const provider = new DeadCodeTreeProvider();
     const site = (path: string): { path: string; line: number; col: number } => ({
       path,
@@ -534,7 +534,7 @@ describe("DeadCodeTreeProvider", () => {
     expect(thin()?.description).toBe("1 counted");
   });
 
-  it("keeps a stable category id when the issue count changes", () => {
+  it("keeps a stable category id when the finding count changes", () => {
     const provider = new DeadCodeTreeProvider();
     provider.update({ ...emptyCheck(), unused_files: [{ path: "a.ts", finding_id: "fixture-31", actions: [] }] });
     const before = findCategory(provider.getChildren() as TestTreeItem[], "Unused Files (1)");

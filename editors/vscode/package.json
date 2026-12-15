@@ -297,7 +297,7 @@
           "default": true,
           "description": "Automatically download managed fallow-lsp and fallow CLI binaries if not found."
         },
-        "fallow.issueTypes": {
+        "fallow.rules": {
           "type": "object",
           "default": {
             "unused-files": true,
@@ -357,7 +357,7 @@
             "thin-wrapper": true,
             "duplicate-prop-shape": true
           },
-          "description": "Toggle individual issue types on or off. Uses kebab-case names matching fallow's rules config.",
+          "description": "Toggle individual rules on or off. Uses kebab-case names matching fallow's rules config.",
           "properties": {
             "unused-files": {
               "type": "boolean"
@@ -641,7 +641,7 @@
         "fallow.changedSince": {
           "type": "string",
           "default": "",
-          "markdownDescription": "Show only issues in files changed since the given git ref. Run **Fallow: Set Baseline at HEAD** to create the local `fallow-baseline` tag and configure this setting in one step. The command never pushes or moves an existing tag. Mirrors the CLI's `--changed-since`. Empty = full scope."
+          "markdownDescription": "Show only findings in files changed since the given git ref. Run **Fallow: Set Baseline at HEAD** to create the local `fallow-baseline` tag and configure this setting in one step. The command never pushes or moves an existing tag. Mirrors the CLI's `--changed-since`. Empty = full scope."
         },
         "fallow.packageBaselines": {
           "type": "boolean",
@@ -1022,7 +1022,7 @@
           },
           {
             "id": "fallow.gettingStarted.fix",
-            "title": "Fix an issue",
+            "title": "Fix a finding",
             "description": "Auto-fix removes the `export` keyword from unused exports (keeping the code) and removes unused dependencies from package.json.\n\n[Auto-Fix](command:fallow.fix) · [Preview Fixes](command:fallow.fixDryRun)",
             "media": {
               "markdown": "media/step-fix.md"

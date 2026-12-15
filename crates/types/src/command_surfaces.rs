@@ -179,7 +179,7 @@ pub const COMMANDS_WITHOUT_ANALYSIS_ENVELOPE: &[(&str, &str)] = &[
         "advisory review signals of a change, not findings",
     ),
     ("workspaces", "workspace discovery diagnostics"),
-    ("explain", "static issue-type documentation"),
+    ("explain", "static rule documentation"),
     ("suppressions", "inventory of suppression markers"),
     ("impact", "local impact digest of fallow itself"),
     ("viz", "writes an HTML map"),

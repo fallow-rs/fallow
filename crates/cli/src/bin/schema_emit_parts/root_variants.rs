@@ -15,7 +15,7 @@ pub const FALLOW_OUTPUT_VARIANTS: &[(&str, &[&str], &str)] = &[
     (
         "explain",
         &["ExplainOutput"],
-        "`fallow explain <issue-type> --format json`. Required `id`, `name`,\n`rationale`, `example`, `example_files`, `example_base_files`, `how_to_fix`,\n`docs`.",
+        "`fallow explain <rule> --format json`. Required `id`, `name`,\n`rationale`, `example`, `example_files`, `example_base_files`, `how_to_fix`,\n`docs`.",
     ),
     (
         "inspect_target",
@@ -120,7 +120,7 @@ pub const FALLOW_OUTPUT_VARIANTS: &[(&str, &[&str], &str)] = &[
     (
         "dead-code",
         &["CheckOutput"],
-        "`fallow dead-code --format json`.\nRequired `total_issues` plus `summary: CheckSummary`.",
+        "`fallow dead-code --format json`.\nRequired `total_findings` plus `summary: CheckSummary`.",
     ),
     (
         "architecture",

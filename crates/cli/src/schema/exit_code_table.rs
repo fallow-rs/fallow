@@ -29,7 +29,7 @@ pub(super) const EXIT_CODES: &[ExitCodeDef] = &[
     ExitCodeDef {
         code: 1,
         name: "gate-failed",
-        description: "An enforced gate failed in any output format, such as error-severity findings from the rules configuration (or warnings promoted by --fail-on-issues). Exit code 1 means the analysis succeeded and a gate failed. Tool errors use exit code 2.",
+        description: "An enforced gate failed in any output format, such as error-severity findings from the rules configuration (or warnings promoted by --fail-on-findings). Exit code 1 means the analysis succeeded and a gate failed. Tool errors use exit code 2.",
     },
     ExitCodeDef {
         code: 2,

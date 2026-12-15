@@ -27,7 +27,7 @@ use super::super::protocol::{
 use super::super::transport::{CompanionLink, CompanionSpawner, SpawnFailure};
 use super::stored::{CachedResult, overlay_entry_id};
 use super::{
-    DryRunFacts, PhaseRunner, ScheduleConfig, ScheduleError, ScheduleIssue, ScheduleOutcome,
+    DryRunFacts, PhaseRunner, ScheduleConfig, ScheduleError, ScheduleFinding, ScheduleOutcome,
     SchedulePlan, WATCHDOG_GRACE_MS, version_error, window,
 };
 
@@ -137,7 +137,7 @@ enum AttemptOutcome {
     Timeout,
     Interrupted,
     BudgetExpired,
-    RuntimeError(ScheduleIssue),
+    RuntimeError(ScheduleFinding),
 }
 
 enum StoredSource {
@@ -219,10 +219,10 @@ pub(super) fn run_overlay_pass(
     if let Some(error) = phase.fatal.into_inner().ok().flatten() {
         return Err(error);
     }
-    for (key, result, issue) in phase.results.into_inner().unwrap_or_default() {
+    for (key, result, finding) in phase.results.into_inner().unwrap_or_default() {
         outcome.overlay_results.insert(key, result);
-        if let Some(issue) = issue {
-            outcome.issues.push(issue);
+        if let Some(finding) = finding {
+            outcome.findings.push(finding);
         }
     }
     outcome.timings.overlay = config.clock.now().saturating_duration_since(started);
@@ -395,7 +395,7 @@ fn handle_extra_baseline_status(
                 cache_key: None,
             },
         );
-        outcome.issues.push(overlay_issue(
+        outcome.findings.push(overlay_finding(
             &overlay.mutant_id,
             "overlay baseline dry run failed",
         ));
@@ -746,7 +746,7 @@ fn interrupted_or_expired(config: &ScheduleConfig, fault: &LinkFault) -> bool {
 
 struct OverlayPhase<'a> {
     jobs: Mutex<VecDeque<OverlayJob<'a>>>,
-    results: Mutex<Vec<(String, OverlayOutcome, Option<ScheduleIssue>)>>,
+    results: Mutex<Vec<(String, OverlayOutcome, Option<ScheduleFinding>)>>,
     fatal: Mutex<Option<ScheduleError>>,
     stop: AtomicBool,
     spawner: &'a dyn CompanionSpawner,
@@ -768,7 +768,7 @@ impl<'a> OverlayPhase<'a> {
                 continue;
             }
             match self.execute_job(job) {
-                Ok((key, outcome, issue)) => self.push(key, outcome, issue),
+                Ok((key, outcome, finding)) => self.push(key, outcome, finding),
                 Err(error) => {
                     self.fail(error);
                     break;
@@ -781,9 +781,9 @@ impl<'a> OverlayPhase<'a> {
         self.jobs.lock().ok()?.pop_front()
     }
 
-    fn push(&self, key: String, outcome: OverlayOutcome, issue: Option<ScheduleIssue>) {
+    fn push(&self, key: String, outcome: OverlayOutcome, finding: Option<ScheduleFinding>) {
         if let Ok(mut results) = self.results.lock() {
-            results.push((key, outcome, issue));
+            results.push((key, outcome, finding));
         }
     }
 
@@ -797,7 +797,7 @@ impl<'a> OverlayPhase<'a> {
     fn execute_job(
         &self,
         job: OverlayJob<'a>,
-    ) -> Result<(String, OverlayOutcome, Option<ScheduleIssue>), ScheduleError> {
+    ) -> Result<(String, OverlayOutcome, Option<ScheduleFinding>), ScheduleError> {
         let watchdog = Duration::from_millis(job.watchdog_ms);
         let first = run_attempt(self.spawner, self.config, &job, watchdog, job.timeout_ms)?;
         match first {
@@ -828,7 +828,7 @@ impl<'a> OverlayPhase<'a> {
                 OverlayOutcome::pending(&job.overlay.patch_sha256, job.covering_tests),
                 None,
             )),
-            AttemptOutcome::RuntimeError(issue) => Ok((
+            AttemptOutcome::RuntimeError(finding) => Ok((
                 job.overlay.key.clone(),
                 OverlayOutcome {
                     status: MutantStatus::RuntimeError,
@@ -840,7 +840,7 @@ impl<'a> OverlayPhase<'a> {
                     patch_sha256: job.overlay.patch_sha256.clone(),
                     cache_key: None,
                 },
-                Some(issue),
+                Some(finding),
             )),
         }
     }
@@ -849,7 +849,7 @@ impl<'a> OverlayPhase<'a> {
         &self,
         job: OverlayJob<'a>,
         watchdog: Duration,
-    ) -> Result<(String, OverlayOutcome, Option<ScheduleIssue>), ScheduleError> {
+    ) -> Result<(String, OverlayOutcome, Option<ScheduleFinding>), ScheduleError> {
         if fallow_process::stop_requested() || !fits_deadline(self.config, job.estimate_ms) {
             return Ok((
                 job.overlay.key.clone(),
@@ -858,7 +858,7 @@ impl<'a> OverlayPhase<'a> {
             ));
         }
         let second = run_attempt(self.spawner, self.config, &job, watchdog, job.timeout_ms)?;
-        let (status, retried, issue, cache_key) = match second {
+        let (status, retried, finding, cache_key) = match second {
             AttemptOutcome::Survived => {
                 self.journal_final(&job, MutantStatus::Survived, None, true);
                 (MutantStatus::Survived, true, None, job.cache_key)
@@ -869,8 +869,8 @@ impl<'a> OverlayPhase<'a> {
             AttemptOutcome::Interrupted | AttemptOutcome::BudgetExpired => {
                 (MutantStatus::Pending, false, None, None)
             }
-            AttemptOutcome::RuntimeError(issue) => {
-                (MutantStatus::RuntimeError, true, Some(issue), None)
+            AttemptOutcome::RuntimeError(finding) => {
+                (MutantStatus::RuntimeError, true, Some(finding), None)
             }
         };
         Ok((
@@ -885,7 +885,7 @@ impl<'a> OverlayPhase<'a> {
                 patch_sha256: job.overlay.patch_sha256.clone(),
                 cache_key,
             },
-            issue,
+            finding,
         ))
     }
 
@@ -894,7 +894,7 @@ impl<'a> OverlayPhase<'a> {
         job: OverlayJob<'a>,
         doubled: Duration,
         doubled_timeout_ms: u64,
-    ) -> Result<(String, OverlayOutcome, Option<ScheduleIssue>), ScheduleError> {
+    ) -> Result<(String, OverlayOutcome, Option<ScheduleFinding>), ScheduleError> {
         if fallow_process::stop_requested() || !fits_deadline(self.config, job.estimate_ms) {
             return Ok((
                 job.overlay.key.clone(),
@@ -903,7 +903,7 @@ impl<'a> OverlayPhase<'a> {
             ));
         }
         let second = run_attempt(self.spawner, self.config, &job, doubled, doubled_timeout_ms)?;
-        let (status, killed_by, retried, issue, cache_key) = match second {
+        let (status, killed_by, retried, finding, cache_key) = match second {
             AttemptOutcome::Timeout => (MutantStatus::Timeout, None, true, None, None),
             AttemptOutcome::Killed { killed_by } => {
                 self.journal_final(&job, MutantStatus::Killed, killed_by.as_deref(), true);
@@ -913,8 +913,8 @@ impl<'a> OverlayPhase<'a> {
             AttemptOutcome::Interrupted | AttemptOutcome::BudgetExpired => {
                 (MutantStatus::Pending, None, false, None, None)
             }
-            AttemptOutcome::RuntimeError(issue) => {
-                (MutantStatus::RuntimeError, None, true, Some(issue), None)
+            AttemptOutcome::RuntimeError(finding) => {
+                (MutantStatus::RuntimeError, None, true, Some(finding), None)
             }
         };
         Ok((
@@ -929,7 +929,7 @@ impl<'a> OverlayPhase<'a> {
                 patch_sha256: job.overlay.patch_sha256.clone(),
                 cache_key,
             },
-            issue,
+            finding,
         ))
     }
 
@@ -959,11 +959,11 @@ impl<'a> OverlayPhase<'a> {
     }
 }
 
-/// Sanitized issue for an overlay fault. Never copies raw companion stderr or
+/// Sanitized finding for an overlay fault. Never copies raw companion stderr or
 /// remote error text into the persisted report, so authored source excerpts
 /// cannot escape the run directory.
-fn overlay_issue(mutant_id: &str, message: &'static str) -> ScheduleIssue {
-    ScheduleIssue {
+fn overlay_finding(mutant_id: &str, message: &'static str) -> ScheduleFinding {
+    ScheduleFinding {
         code: "overlay-runtime-error",
         message: message.to_owned(),
         mutant_id: Some(mutant_id.to_owned()),
@@ -1020,7 +1020,7 @@ fn fault_outcome(
             return AttemptOutcome::Timeout;
         }
     }
-    AttemptOutcome::RuntimeError(overlay_issue(
+    AttemptOutcome::RuntimeError(overlay_finding(
         mutant_id,
         sanitized_fault_message(stage, fault),
     ))
@@ -1038,7 +1038,7 @@ fn execute_dry_run_attempt(
     let dry_deadline = Instant::now().checked_add(remaining_cap(config, watchdog));
     match link.request_until(&request, watchdog, dry_deadline) {
         Ok(Response::DryRun(dry)) => classify_dry_run(job, &dry),
-        Ok(_) => AttemptOutcome::RuntimeError(overlay_issue(
+        Ok(_) => AttemptOutcome::RuntimeError(overlay_finding(
             &job.overlay.mutant_id,
             "overlay dry_run gave no dry_run_result",
         )),
@@ -1067,7 +1067,7 @@ fn execute_adopted_attempt(
             return execute_dry_run_attempt(link, config, job, watchdog);
         }
         Ok(_) => {
-            return AttemptOutcome::RuntimeError(overlay_issue(
+            return AttemptOutcome::RuntimeError(overlay_finding(
                 &job.overlay.mutant_id,
                 "overlay adopt gave no adopted response",
             ));
@@ -1097,7 +1097,7 @@ fn execute_adopted_attempt(
             execute_dry_run_attempt(link, config, job, watchdog)
         }
         Ok(Response::Run(run)) => classify_adopted_run(job, &run),
-        Ok(_) => AttemptOutcome::RuntimeError(overlay_issue(
+        Ok(_) => AttemptOutcome::RuntimeError(overlay_finding(
             &job.overlay.mutant_id,
             "overlay run gave no run_result",
         )),
@@ -1115,7 +1115,7 @@ fn run_attempt(
     timeout_ms: u64,
 ) -> Result<AttemptOutcome, ScheduleError> {
     let Some(patched_code) = job.overlay.render_patched() else {
-        return Ok(AttemptOutcome::RuntimeError(overlay_issue(
+        return Ok(AttemptOutcome::RuntimeError(overlay_finding(
             &job.overlay.mutant_id,
             "overlay patch region is outside the source text",
         )));
@@ -1126,7 +1126,7 @@ fn run_attempt(
         &job.overlay.file,
         &patched_code,
     ) else {
-        return Ok(AttemptOutcome::RuntimeError(overlay_issue(
+        return Ok(AttemptOutcome::RuntimeError(overlay_finding(
             &job.overlay.mutant_id,
             "cannot write the whole-file overlay",
         )));
@@ -1143,7 +1143,7 @@ fn run_attempt(
             return Ok(if fallow_process::stop_requested() {
                 AttemptOutcome::Interrupted
             } else {
-                AttemptOutcome::RuntimeError(overlay_issue(
+                AttemptOutcome::RuntimeError(overlay_finding(
                     &job.overlay.mutant_id,
                     "overlay companion failed to start",
                 ))
@@ -1158,7 +1158,7 @@ fn run_attempt(
         Ok(_) => {
             link.shutdown();
             drop(overlay_file);
-            return Ok(AttemptOutcome::RuntimeError(overlay_issue(
+            return Ok(AttemptOutcome::RuntimeError(overlay_finding(
                 &job.overlay.mutant_id,
                 "overlay companion init gave no ready",
             )));
@@ -1209,13 +1209,13 @@ fn run_has_host_failure(run: &RunResult) -> bool {
 /// test failures so an unattributed worker crash never becomes a cached kill.
 fn classify_adopted_run(job: &OverlayJob<'_>, run: &RunResult) -> AttemptOutcome {
     if run_has_host_failure(run) {
-        return AttemptOutcome::RuntimeError(overlay_issue(
+        return AttemptOutcome::RuntimeError(overlay_finding(
             &job.overlay.mutant_id,
             "overlay test worker failed outside a test",
         ));
     }
     if run.status == RunStatus::RuntimeError {
-        return AttemptOutcome::RuntimeError(overlay_issue(
+        return AttemptOutcome::RuntimeError(overlay_finding(
             &job.overlay.mutant_id,
             "overlay test run reported a runtime error",
         ));
@@ -1261,7 +1261,7 @@ fn classify_adopted_run(job: &OverlayJob<'_>, run: &RunResult) -> AttemptOutcome
             Some(killer) if expected.contains(killer) => AttemptOutcome::Killed {
                 killed_by: Some(killer.to_owned()),
             },
-            _ => AttemptOutcome::RuntimeError(overlay_issue(
+            _ => AttemptOutcome::RuntimeError(overlay_finding(
                 &job.overlay.mutant_id,
                 "overlay test run reported a kill without a covering test",
             )),
@@ -1275,7 +1275,7 @@ fn classify_adopted_run(job: &OverlayJob<'_>, run: &RunResult) -> AttemptOutcome
     {
         AttemptOutcome::Survived
     } else {
-        AttemptOutcome::RuntimeError(overlay_issue(
+        AttemptOutcome::RuntimeError(overlay_finding(
             &job.overlay.mutant_id,
             "the overlay run did not pass every covering test",
         ))
@@ -1291,7 +1291,7 @@ fn is_runner_signal_error(message: &str) -> bool {
 /// Compares the overlay `dry_run` result against the passing baseline tests.
 fn classify_dry_run(job: &OverlayJob<'_>, dry: &DryRunResult) -> AttemptOutcome {
     if has_runner_fault(&dry.unhandled_errors) {
-        return AttemptOutcome::RuntimeError(overlay_issue(
+        return AttemptOutcome::RuntimeError(overlay_finding(
             &job.overlay.mutant_id,
             "overlay test worker failed outside a test",
         ));
@@ -1339,7 +1339,7 @@ fn classify_dry_run(job: &OverlayJob<'_>, dry: &DryRunResult) -> AttemptOutcome 
     {
         AttemptOutcome::Survived
     } else {
-        AttemptOutcome::RuntimeError(overlay_issue(
+        AttemptOutcome::RuntimeError(overlay_finding(
             &job.overlay.mutant_id,
             "the overlay run did not pass every covering test",
         ))

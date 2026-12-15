@@ -15,9 +15,8 @@ use serde::{Deserialize, Serialize};
 use crate::audit::{AuditSummary, AuditVerdict};
 use crate::report::format_display_path;
 
-/// Version 8 scopes pending failures and resolution matches to their worktree
-/// and counts containment events after the history window fills.
-const STORE_SCHEMA_VERSION: u32 = 8;
+/// Version 9 writes total_findings in run and containment counts.
+const STORE_SCHEMA_VERSION: u32 = 9;
 
 const MAX_RECORDS: usize = 200;
 
@@ -43,10 +42,10 @@ const BLANKET_SUPPRESSION: &str = "*";
 
 fn impact_counts_from_summary(summary: &AuditSummary) -> ImpactCounts {
     ImpactCounts {
-        total_issues: summary.dead_code_issues
+        total_findings: summary.dead_code_findings
             + summary.complexity_findings
             + summary.duplication_clone_groups,
-        dead_code: summary.dead_code_issues,
+        dead_code: summary.dead_code_findings,
         complexity: summary.complexity_findings,
         duplication: summary.duplication_clone_groups,
     }
@@ -726,7 +725,7 @@ fn apply_combined_record(
         store.first_recorded = Some(timestamp.to_owned());
     }
 
-    let verdict_str = if counts.total_issues == 0 {
+    let verdict_str = if counts.total_findings == 0 {
         "pass"
     } else {
         "warn"
@@ -1448,8 +1447,8 @@ fn trend_for(records: &[ImpactRecord]) -> Option<TrendSummary> {
     }
     let current = &records[records.len() - 1];
     let previous = &records[records.len() - 2];
-    let current_total = current.counts.total_issues;
-    let previous_total = previous.counts.total_issues;
+    let current_total = current.counts.total_findings;
+    let previous_total = previous.counts.total_findings;
     let total_delta = crate::count_delta::signed_delta(current_total, previous_total);
     Some(TrendSummary {
         direction: direction_for(total_delta),
@@ -1577,7 +1576,7 @@ pub fn build_aggregate_report(
         totals.suppressed_total += report.suppressed_total;
         totals.containment_count += report.containment_count;
         if let Some(ps) = &report.project_surfacing {
-            totals.project_wide_issues += ps.total_issues;
+            totals.project_wide_findings += ps.total_findings;
             totals.projects_with_baseline += 1;
         }
         projects.push(CrossRepoProjectEntry {
@@ -1662,9 +1661,9 @@ fn render_project_section(out: &mut String, report: &ImpactReport) {
         return;
     };
     out.push_str(&format!(
-        "  WHOLE PROJECT (whole-repo context, not a to-do)\n    {} issue{} across the whole project at your last full `fallow` run\n",
-        s.total_issues,
-        plural(s.total_issues),
+        "  WHOLE PROJECT (whole-repo context, not a to-do)\n    {} finding{} across the whole project at your last full `fallow` run\n",
+        s.total_findings,
+        plural(s.total_findings),
     ));
     if let Some(t) = &report.project_trend {
         let arrow = trend_arrow(t.direction);
@@ -1739,9 +1738,9 @@ pub fn render_statusline(report: &ImpactReport) -> String {
     let cleared = statusline_cleared_segment(report);
     if let Some(surfacing) = &report.project_surfacing {
         let mut segments = vec![format!(
-            "{} issue{} in last full scan",
-            surfacing.total_issues,
-            plural(surfacing.total_issues)
+            "{} finding{} in last full scan",
+            surfacing.total_findings,
+            plural(surfacing.total_findings)
         )];
         segments.push(match &report.project_trend {
             Some(trend) => statusline_trend_segment(trend),
@@ -1755,9 +1754,9 @@ pub fn render_statusline(report: &ImpactReport) -> String {
 
     if let Some(surfacing) = &report.surfacing {
         let mut segments = vec![format!(
-            "{} issue{} in last changed-file scan",
-            surfacing.total_issues,
-            plural(surfacing.total_issues)
+            "{} finding{} in last changed-file scan",
+            surfacing.total_findings,
+            plural(surfacing.total_findings)
         )];
         if let Some(cleared) = cleared {
             segments.push(cleared);
@@ -1831,9 +1830,9 @@ fn compact_count(count: usize) -> String {
 fn render_human_changed_section(out: &mut String, report: &ImpactReport) {
     if let Some(s) = &report.surfacing {
         out.push_str(&format!(
-            "  LATEST RUN (changed files, act on these now)\n    {} issue{} flagged in your last `fallow audit` run\n",
-            s.total_issues,
-            plural(s.total_issues),
+            "  LATEST RUN (changed files, act on these now)\n    {} finding{} flagged in your last `fallow audit` run\n",
+            s.total_findings,
+            plural(s.total_findings),
         ));
         out.push_str(&format!(
             "      dead code {}  ·  complexity {}  ·  duplication {}\n\n",
@@ -1844,7 +1843,7 @@ fn render_human_changed_section(out: &mut String, report: &ImpactReport) {
     if let Some(t) = &report.trend {
         let arrow = trend_arrow(t.direction);
         out.push_str(&format!(
-            "  TREND\n    {} -> {} issues ({}) across your last two recorded runs\n      each run is changed-file scope, so consecutive runs may cover different changes\n\n",
+            "  TREND\n    {} -> {} findings ({}) across your last two recorded runs\n      each run is changed-file scope, so consecutive runs may cover different changes\n\n",
             t.previous_total, t.current_total, arrow,
         ));
     }
@@ -1970,9 +1969,9 @@ fn render_project_markdown(out: &mut String, report: &ImpactReport) {
         return;
     };
     out.push_str(&format!(
-        "- **Whole project (whole-repo context, last full `fallow` run):** {} issue{} (dead code {}, complexity {}, duplication {})\n",
-        s.total_issues,
-        plural(s.total_issues),
+        "- **Whole project (whole-repo context, last full `fallow` run):** {} finding{} (dead code {}, complexity {}, duplication {})\n",
+        s.total_findings,
+        plural(s.total_findings),
         s.dead_code,
         s.complexity,
         s.duplication,
@@ -2006,9 +2005,9 @@ pub fn render_markdown(report: &ImpactReport) -> String {
 
     if let Some(s) = &report.surfacing {
         out.push_str(&format!(
-            "- **Latest run (changed files):** {} issue{} (dead code {}, complexity {}, duplication {})\n",
-            s.total_issues,
-            plural(s.total_issues),
+            "- **Latest run (changed files):** {} finding{} (dead code {}, complexity {}, duplication {})\n",
+            s.total_findings,
+            plural(s.total_findings),
             s.dead_code,
             s.complexity,
             s.duplication,
@@ -2113,7 +2112,7 @@ fn row_label(entry: &CrossRepoProjectEntry) -> String {
 }
 
 fn opt_count(c: Option<&ImpactCounts>) -> String {
-    c.map_or_else(|| "-".to_owned(), |c| c.total_issues.to_string())
+    c.map_or_else(|| "-".to_owned(), |c| c.total_findings.to_string())
 }
 
 fn row_trend(report: &ImpactReport) -> &'static str {
@@ -2254,9 +2253,9 @@ fn render_cross_repo_totals(out: &mut String, report: &CrossRepoImpactReport) {
     ));
     if t.projects_with_baseline > 0 {
         out.push_str(&format!(
-            "  {} issue{} project-wide across {} project{} with a full-run baseline (as of each project's last full run)\n",
-            t.project_wide_issues,
-            plural(t.project_wide_issues),
+            "  {} finding{} project-wide across {} project{} with a full-run baseline (as of each project's last full run)\n",
+            t.project_wide_findings,
+            plural(t.project_wide_findings),
             t.projects_with_baseline,
             plural(t.projects_with_baseline),
         ));
@@ -2316,9 +2315,9 @@ pub fn render_cross_repo_markdown(report: &CrossRepoImpactReport) -> String {
     ));
     if t.projects_with_baseline > 0 {
         out.push_str(&format!(
-            "; {} issue{} project-wide across {} project{} with a full-run baseline (as of each project's last full run)",
-            t.project_wide_issues,
-            plural(t.project_wide_issues),
+            "; {} finding{} project-wide across {} project{} with a full-run baseline (as of each project's last full run)",
+            t.project_wide_findings,
+            plural(t.project_wide_findings),
             t.projects_with_baseline,
             plural(t.projects_with_baseline),
         ));

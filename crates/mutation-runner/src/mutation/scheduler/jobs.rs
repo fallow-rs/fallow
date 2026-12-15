@@ -8,7 +8,7 @@ use fallow_output::MutantStatus;
 
 use super::super::RetryScope;
 use super::dry_facts::{DryRunFacts, covering_tests};
-use super::issues::static_map_miss_issue;
+use super::findings::static_map_miss_finding;
 use super::retry_set::{
     confirmation_tests, fastest_first, narrow_key, retry_extra_ms, whole_files,
 };
@@ -65,7 +65,7 @@ pub(super) fn record_unrun(
         && mutant.policy != fallow_engine::mutation::MutantPolicy::Authored
     {
         if flags.map_miss {
-            outcome.issues.push(static_map_miss_issue(mutant));
+            outcome.findings.push(static_map_miss_finding(mutant));
         }
         {
             let base = MutantOutcome::no_coverage();
@@ -159,7 +159,7 @@ pub(super) fn build_jobs(
             outcome.promoted.push(mutant.id.clone());
         }
         if map_miss {
-            outcome.issues.push(static_map_miss_issue(mutant));
+            outcome.findings.push(static_map_miss_finding(mutant));
         }
         let Some((total, job)) = prepare_job(facts, context, mutant, tests, static_mutant, outcome)
         else {

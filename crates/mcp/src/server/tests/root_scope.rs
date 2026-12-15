@@ -248,7 +248,7 @@ async fn a_tool_without_a_root_needs_no_roots() {
         .send(call(
             2,
             "fallow_explain",
-            json!({ "issue_type": "unused-export" }),
+            json!({ "rule": "unused-export" }),
         ))
         .await;
     let response = client.next(2).await;

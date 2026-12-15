@@ -14,11 +14,11 @@ pub(super) fn emit_grouped_final_status(
     } else {
         let non_empty_groups = groups
             .iter()
-            .filter(|g| g.results.total_issues() > 0)
+            .filter(|g| g.results.total_findings() > 0)
             .count();
         super::super::print_check_status_line(
             &format!(
-                "{grand_total} issue{} across {non_empty_groups} group{} ({:.2}s)",
+                "{grand_total} finding{} across {non_empty_groups} group{} ({:.2}s)",
                 plural(grand_total),
                 plural(non_empty_groups),
                 elapsed.as_secs_f64()

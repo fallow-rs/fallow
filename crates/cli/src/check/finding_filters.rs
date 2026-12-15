@@ -1,17 +1,17 @@
 //! The rules requested by a standalone command or a saved baseline.
 
-use fallow_types::issue_filter_set::Selection;
+use fallow_types::finding_filter_set::Selection;
 use fallow_types::rules::RuleSet;
 
 use super::*;
 
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
-pub struct IssueFilters {
+pub struct FindingFilters {
     pub selection: Selection<RuleSet>,
     pub architecture_selection: ArchitectureSelection,
 }
 
-impl IssueFilters {
+impl FindingFilters {
     pub const fn any_active(&self) -> bool {
         match self.selection {
             Selection::Default => false,

@@ -3,7 +3,7 @@
  * yet covered by `docs/output-schema.json`, so these stay hand-written. The
  * runtime `FixAction` here is distinct from the schema's `FixAction` in
  * `generated/output-contract.d.ts` (which describes a SUGGESTION inside an
- * `issue.actions[]` array). They share the name historically but represent
+ * `finding.actions[]` array). They share the name historically but represent
  * different concepts.
  */
 

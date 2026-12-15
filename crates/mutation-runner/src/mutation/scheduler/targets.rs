@@ -306,7 +306,7 @@ fn merge_target_phases(targets: Attempt, others: Attempt) -> Attempt {
             ),
         duration_ms,
         dropped_tests,
-        issue: targets.issue.or(others.issue),
+        finding: targets.finding.or(others.finding),
         ..targets
     }
 }

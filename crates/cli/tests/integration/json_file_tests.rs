@@ -76,7 +76,7 @@ fn security_writes_the_json_report() {
 }
 
 /// A bare run fails on findings with human output, also without
-/// `--fail-on-issues`. The file states the gates that this process enforced,
+/// `--fail-on-findings`. The file states the gates that this process enforced,
 /// so a reader of `gate_outcomes` gets the same verdict as the exit code.
 #[test]
 fn bare_run_file_states_the_gates_that_the_human_run_enforces() {

@@ -87,7 +87,7 @@ fn expected_repro_groups() -> Vec<Vec<String>> {
 const JSON_ARGS: &[&str] = &["--format", "json", "--quiet", "--no-cache"];
 
 #[test]
-fn issue_repro_keeps_the_neighbor_clones_and_cuts_them_at_the_range() {
+fn finding_repro_keeps_the_neighbor_clones_and_cuts_them_at_the_range() {
     let dir = tempdir().unwrap();
     write_repro(dir.path());
 

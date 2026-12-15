@@ -1,4 +1,4 @@
 import type { ZodIssue } from "zod";
 
-export const describeIssue = (issue: ZodIssue): string =>
+export const describeFinding = (issue: ZodIssue): string =>
   `${issue.path.join(".")}: ${issue.message}`;

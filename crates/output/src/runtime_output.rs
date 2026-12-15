@@ -160,7 +160,7 @@ pub struct DeadCodeProgrammaticOutput {
 }
 
 impl DeadCodeProgrammaticOutput {
-    /// Full typed dead-code issue arrays retained by this run.
+    /// Full typed dead-code finding arrays retained by this run.
     #[must_use]
     pub fn results(&self) -> &AnalysisResults {
         &self.output.results
@@ -189,7 +189,7 @@ pub struct CircularDependenciesProgrammaticOutput {
 }
 
 impl CircularDependenciesProgrammaticOutput {
-    /// Full typed issue arrays retained by this family run.
+    /// Full typed finding arrays retained by this family run.
     #[must_use]
     pub fn results(&self) -> &AnalysisResults {
         &self.output.results
@@ -227,7 +227,7 @@ pub struct ArchitectureProgrammaticOutput {
 }
 
 impl ArchitectureProgrammaticOutput {
-    /// Full typed issue arrays retained by this run.
+    /// Full typed finding arrays retained by this run.
     #[must_use]
     pub fn results(&self) -> &AnalysisResults {
         &self.output.results
@@ -259,7 +259,7 @@ pub struct BoundaryViolationsProgrammaticOutput {
 }
 
 impl BoundaryViolationsProgrammaticOutput {
-    /// Full typed issue arrays retained by this family run.
+    /// Full typed finding arrays retained by this family run.
     #[must_use]
     pub fn results(&self) -> &AnalysisResults {
         &self.output.results
@@ -502,7 +502,7 @@ pub struct HealthProgrammaticOutput {
 pub struct AuditProgrammaticOutput<M: CloneMetadata> {
     /// Overall audit verdict.
     pub verdict: AuditVerdict,
-    /// Per-category issue counts.
+    /// Per-category finding counts.
     pub summary: AuditSummary,
     /// New-vs-inherited counts and the configured gate.
     pub attribution: AuditAttribution,

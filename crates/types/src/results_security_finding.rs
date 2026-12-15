@@ -74,7 +74,7 @@ pub struct SecurityFinding {
     /// forward-compat). For security candidates this is a single file-level
     /// suppress hint (`auto_fixable: false`); there is no auto-fix because
     /// verification is the agent's job, not fallow's.
-    pub actions: Vec<IssueAction>,
+    pub actions: Vec<FindingAction>,
     /// Dead-code cross-link when the same sink candidate sits in code fallow also
     /// reports as removable. Agents should verify the dead-code finding and delete
     /// the code instead of hardening the sink when deletion is safe.

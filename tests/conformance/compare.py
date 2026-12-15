@@ -5,7 +5,7 @@ Usage:
     python3 compare.py <fallow.json> <knip.json> <project_root>
 
 Reads the JSON output from both tools, normalizes them into comparable
-(file, export_name, issue_type) tuples, and reports agreement/disagreement.
+(file, export_name, rule) tuples, and reports agreement/disagreement.
 
 Outputs a structured JSON report to stdout.
 """
@@ -15,7 +15,7 @@ import os
 import sys
 
 
-# Issue type mapping: fallow key -> knip key
+# Rule mapping: fallow key -> knip key
 FALLOW_TO_KNIP = {
     "unused_files": "files",
     "unused_exports": "exports",
@@ -48,8 +48,8 @@ def normalize_path(path, project_root):
     return path
 
 
-def extract_fallow_issues(data, project_root):
-    """Extract normalized (file, name, issue_type) tuples from fallow JSON."""
+def extract_fallow_findings(data, project_root):
+    """Extract normalized (file, name, rule) tuples from fallow JSON."""
     issues = set()
 
     # unused_files: [{path: "..."}]
@@ -110,8 +110,8 @@ def extract_fallow_issues(data, project_root):
     return issues
 
 
-def extract_knip_issues(data, project_root):
-    """Extract normalized (file, name, issue_type) tuples from knip JSON.
+def extract_knip_findings(data, project_root):
+    """Extract normalized (file, name, rule) tuples from knip JSON.
 
     Knip JSON format (v5+):
     {
@@ -145,7 +145,7 @@ def extract_knip_issues(data, project_root):
         filepath = file_entry.get("file", "")
         path = normalize_path(filepath, project_root)
 
-        # Named issue types where values are [{name, line, col, pos}]
+        # Named rules where values are [{name, line, col, pos}]
         named_types = {
             "dependencies": "unused_dependencies",
             "devDependencies": "unused_dev_dependencies",
@@ -206,12 +206,12 @@ def extract_knip_issues(data, project_root):
     return issues
 
 
-def compare_issues(fallow_issues, knip_issues):
+def compare_findings(fallow_findings, knip_findings):
     """Compare two sets of issues and produce a comparison report."""
-    agreed = fallow_issues & knip_issues
-    fallow_only = fallow_issues - knip_issues
-    knip_only = knip_issues - fallow_issues
-    total_unique = len(fallow_issues | knip_issues)
+    agreed = fallow_findings & knip_findings
+    fallow_only = fallow_findings - knip_findings
+    knip_only = knip_findings - fallow_findings
+    total_unique = len(fallow_findings | knip_findings)
 
     agreement_pct = (len(agreed) / total_unique * 100) if total_unique > 0 else 100.0
 
@@ -224,24 +224,24 @@ def compare_issues(fallow_issues, knip_issues):
     }
 
 
-def build_report(fallow_issues, knip_issues, comparison):
+def build_report(fallow_findings, knip_findings, comparison):
     """Build a structured JSON report from the comparison."""
-    # Break down by issue type
+    # Break down by rule
     all_types = set()
-    for _, _, issue_type in fallow_issues | knip_issues:
-        all_types.add(issue_type)
+    for _, _, rule in fallow_findings | knip_findings:
+        all_types.add(rule)
 
     by_type = {}
-    for issue_type in sorted(all_types):
-        f_typed = {(f, n, t) for f, n, t in fallow_issues if t == issue_type}
-        k_typed = {(f, n, t) for f, n, t in knip_issues if t == issue_type}
+    for rule in sorted(all_types):
+        f_typed = {(f, n, t) for f, n, t in fallow_findings if t == rule}
+        k_typed = {(f, n, t) for f, n, t in knip_findings if t == rule}
         agreed = f_typed & k_typed
         f_only = f_typed - k_typed
         k_only = k_typed - f_typed
         total = len(f_typed | k_typed)
         pct = (len(agreed) / total * 100) if total > 0 else 100.0
 
-        by_type[issue_type] = {
+        by_type[rule] = {
             "fallow_count": len(f_typed),
             "knip_count": len(k_typed),
             "agreed": len(agreed),
@@ -250,13 +250,13 @@ def build_report(fallow_issues, knip_issues, comparison):
             "agreement_pct": round(pct, 1),
         }
 
-    def issue_to_dict(issue):
+    def finding_to_dict(issue):
         return {"file": issue[0], "name": issue[1], "type": issue[2]}
 
     return {
         "summary": {
-            "fallow_total": len(fallow_issues),
-            "knip_total": len(knip_issues),
+            "fallow_total": len(fallow_findings),
+            "knip_total": len(knip_findings),
             "agreed": len(comparison["agreed"]),
             "fallow_only": len(comparison["fallow_only"]),
             "knip_only": len(comparison["knip_only"]),
@@ -264,9 +264,9 @@ def build_report(fallow_issues, knip_issues, comparison):
         },
         "by_type": by_type,
         "details": {
-            "agreed": [issue_to_dict(i) for i in comparison["agreed"]],
-            "fallow_only": [issue_to_dict(i) for i in comparison["fallow_only"]],
-            "knip_only": [issue_to_dict(i) for i in comparison["knip_only"]],
+            "agreed": [finding_to_dict(i) for i in comparison["agreed"]],
+            "fallow_only": [finding_to_dict(i) for i in comparison["fallow_only"]],
+            "knip_only": [finding_to_dict(i) for i in comparison["knip_only"]],
         },
     }
 
@@ -289,10 +289,10 @@ def main():
     with open(knip_path) as f:
         knip_data = json.load(f)
 
-    fallow_issues = extract_fallow_issues(fallow_data, project_root)
-    knip_issues = extract_knip_issues(knip_data, project_root)
-    comparison = compare_issues(fallow_issues, knip_issues)
-    report = build_report(fallow_issues, knip_issues, comparison)
+    fallow_findings = extract_fallow_findings(fallow_data, project_root)
+    knip_findings = extract_knip_findings(knip_data, project_root)
+    comparison = compare_findings(fallow_findings, knip_findings)
+    report = build_report(fallow_findings, knip_findings, comparison)
 
     print(json.dumps(report, indent=2))
 

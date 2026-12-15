@@ -6,7 +6,7 @@
 //! health}.jq`); the security emitter is net-new (the jq layer has no security
 //! annotations). This renderer is now the source of truth for fallow 3.4.2 and
 //! later. The action keeps the jq files as frozen legacy renderers for older
-//! binaries, so new issue kinds go here and not into the jq files. Messages are built with real newlines and escaped at the
+//! binaries, so new finding kinds go here and not into the jq files. Messages are built with real newlines and escaped at the
 //! render boundary per the strict contract in [`super::github`].
 //!
 //! The renderer is value-driven: it consumes the same JSON envelope that
@@ -16,7 +16,7 @@
 use std::path::Path;
 use std::process::ExitCode;
 
-use fallow_output::{CodeClimateIssue, MutationCiView, PrDecisionAnnotationLevel};
+use fallow_output::{CodeClimateFinding, MutationCiView, PrDecisionAnnotationLevel};
 use fallow_types::output_dead_code::caveat_labels_for_tokens;
 use fallow_types::suppress::RangeMarkerProblemKind;
 use serde_json::Value;
@@ -152,7 +152,7 @@ fn render_annotations_with_survivors(
     kind: EnvelopeKind,
     envelope: &Value,
     options: &RenderOptions,
-    survivors: &[CodeClimateIssue],
+    survivors: &[CodeClimateFinding],
 ) -> String {
     let mut annotations = collect_annotations(kind, envelope, options.pm);
     sort_annotations(&mut annotations);
@@ -172,18 +172,18 @@ fn render_annotations_with_survivors(
     lines.join("\n")
 }
 
-/// The warning of one survived mutant. The issue has no column, so the
+/// The warning of one survived mutant. The finding has no column, so the
 /// annotation names the line only.
-fn survivor_annotation(issue: &CodeClimateIssue) -> Annotation {
+fn survivor_annotation(finding: &CodeClimateFinding) -> Annotation {
     Annotation {
         level: AnnotationLevel::Warning,
-        path: issue.location.path.clone(),
-        line: Some(u64::from(issue.location.lines.begin)),
+        path: finding.location.path.clone(),
+        line: Some(u64::from(finding.location.lines.begin)),
         end_line: None,
         col: None,
         // A label, as every other annotation title is, and not the rule id.
         title: "Survived mutant".to_owned(),
-        message: fallow_output::unwrap_code_spans(&issue.description),
+        message: fallow_output::unwrap_code_spans(&finding.description),
         introduced: None,
     }
 }
@@ -1215,20 +1215,20 @@ fn stale_suppression_message(item: &Value) -> (String, String) {
         return (
             "Unknown suppression kind".to_owned(),
             format!(
-                "'{}' is not a recognized fallow issue kind. Other tokens on this '{comment_form}' line still apply.\n\nFix the typo or remove the unknown token.",
-                s(&origin, "issue_kind"),
+                "'{}' is not a recognized fallow rule. Other tokens on this '{comment_form}' line still apply.\n\nFix the typo or remove the unknown token.",
+                s(&origin, "finding_kind"),
             ),
         );
     }
     let kind_clause = origin
-        .get("issue_kind")
+        .get("finding_kind")
         .and_then(Value::as_str)
         .map(|kind| format!(" for '{kind}'"))
         .unwrap_or_default();
     (
         "Stale suppression".to_owned(),
         format!(
-            "This '{comment_form}' comment{kind_clause} no longer matches any active issue.\n\nRemove the suppression comment.",
+            "This '{comment_form}' comment{kind_clause} no longer matches any active finding.\n\nRemove the suppression comment.",
         ),
     )
 }
@@ -1833,13 +1833,13 @@ mod tests {
     use super::*;
     use crate::report::github::PathRebase;
     use fallow_output::{
-        CodeClimateIssueInput, CodeClimateSeverity, MutationCiState, MutationCiView,
+        CodeClimateFindingInput, CodeClimateSeverity, MutationCiState, MutationCiView,
         MutationCompletion, MutationCompletionStatus, MutationIncompleteReason,
-        MutationNotRunReason, build_codeclimate_issue,
+        MutationNotRunReason, build_codeclimate_finding,
     };
 
-    fn survivor(path: &str, line: u32) -> CodeClimateIssue {
-        build_codeclimate_issue(CodeClimateIssueInput {
+    fn survivor(path: &str, line: u32) -> CodeClimateFinding {
+        build_codeclimate_finding(CodeClimateFindingInput {
             check_name: crate::report::mutation_evidence::MUTATION_SURVIVED_RULE,
             description: "Changing >= to > in isAdult made no test fail. Mutant 9f3c2a1b.",
             severity: CodeClimateSeverity::Minor,
@@ -1891,7 +1891,7 @@ mod tests {
         assert!(annotations[1].message.contains("(`unused-export`)"));
 
         let stale = serde_json::json!({
-            "origin": { "type": "comment", "issue_kind": "code-duplication", "is_file_level": false, "is_range": true }
+            "origin": { "type": "comment", "finding_kind": "code-duplication", "is_file_level": false, "is_range": true }
         });
         assert!(
             stale_suppression_message(&stale)

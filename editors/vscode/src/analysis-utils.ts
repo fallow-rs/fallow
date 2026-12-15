@@ -2,7 +2,7 @@ import type {
   DuplicationMode,
   FallowCheckResult,
   FallowDuplicationResult,
-  IssueTypeConfig,
+  RuleConfig,
 } from "./types.js";
 import { AUDIT_WORSENED_MIN_CLI_VERSION } from "./audit-utils.js";
 import {
@@ -351,7 +351,7 @@ const isCoreFindingKey = (key: CheckFindingKey): key is CoreFindingKey =>
   CORE_FINDING_KEY_SET.has(key);
 
 /**
- * Arrays that `countCheckIssues` adds to the total in full. The component
+ * Arrays that `countCheckFindings` adds to the total in full. The component
  * health arrays count only their findings at `error` severity
  * ({@link ENFORCED_ONLY_FINDING_KEYS}).
  */
@@ -407,7 +407,7 @@ export const COUNTED_FINDING_KEYS: ReadonlyArray<CheckFindingKey> = [
   "policy_violations",
   "stale_suppressions",
   "unused_catalog_entries",
-  // Omitting empty_catalog_groups under-reported total_issues and the
+  // Omitting empty_catalog_groups under-reported total_findings and the
   // status-bar count.
   "empty_catalog_groups",
   "unresolved_catalog_references",
@@ -429,72 +429,71 @@ export const countFindings = (
     0,
   );
 
-/** Each check result array and the issue-type toggle that keeps it. */
-export const ISSUE_TYPE_FILTERS: ReadonlyArray<readonly [CheckFindingKey, keyof IssueTypeConfig]> =
-  [
-    ["unused_files", "unused-files"],
-    ["unused_exports", "unused-exports"],
-    ["unused_types", "unused-types"],
-    ["private_type_leaks", "private-type-leaks"],
-    ["unused_dependencies", "unused-dependencies"],
-    ["unused_dev_dependencies", "unused-dev-dependencies"],
-    ["unused_optional_dependencies", "unused-optional-dependencies"],
-    ["unused_enum_members", "unused-enum-members"],
-    ["unused_class_members", "unused-class-members"],
-    ["unused_namespace_members", "unused-namespace-members"],
-    ["unused_protected_class_members", "unused-protected-class-members"],
-    ["namespace_escapes", "namespace-escapes"],
-    ["test_only_exports", "test-only-exports"],
-    ["low_signal_tests", "low-signal-tests"],
-    ["unused_store_members", "unused-store-members"],
-    ["unused_server_actions", "unused-server-actions"],
-    ["unused_load_data_keys", "unused-load-data-keys"],
-    ["unused_component_props", "unused-component-props"],
-    ["absent_component_props", "absent-component-props"],
-    ["constant_parameters", "constant-parameters"],
-    ["unused_component_emits", "unused-component-emits"],
-    ["unused_component_inputs", "unused-component-inputs"],
-    ["unused_component_outputs", "unused-component-outputs"],
-    ["unused_svelte_events", "unused-svelte-events"],
-    ["unused_effect_layers", "unused-effect-layers"],
-    ["unused_tagged_errors", "unused-tagged-errors"],
-    ["unproduced_catch_tags", "unproduced-catch-tags"],
-    ["unrendered_components", "unrendered-components"],
-    ["unprovided_injects", "unprovided-injects"],
-    ["invalid_client_exports", "invalid-client-export"],
-    ["mixed_client_server_barrels", "mixed-client-server-barrel"],
-    ["misplaced_directives", "misplaced-directive"],
-    ["route_collisions", "route-collision"],
-    ["dynamic_segment_name_conflicts", "dynamic-segment-name-conflict"],
-    ["unresolved_imports", "unresolved-imports"],
-    ["unlisted_dependencies", "unlisted-dependencies"],
-    ["unlisted_binaries", "unlisted-binaries"],
-    ["duplicate_exports", "duplicate-exports"],
-    ["duplicate_export_aliases", "duplicate-export-aliases"],
-    ["type_only_dependencies", "type-only-dependencies"],
-    ["test_only_dependencies", "test-only-dependencies"],
-    ["dev_dependencies_in_production", "dev-dependencies-in-production"],
-    ["circular_dependencies", "circular-dependencies"],
-    ["re_export_cycles", "re-export-cycle"],
-    ["package_cycles", "package-cycle"],
-    ["boundary_violations", "boundary-violation"],
-    ["boundary_coverage_violations", "boundary-violation"],
-    ["boundary_call_violations", "boundary-violation"],
-    ["policy_violations", "policy-violation"],
-    ["stale_suppressions", "stale-suppressions"],
-    ["unused_catalog_entries", "unused-catalog-entries"],
-    ["empty_catalog_groups", "empty-catalog-groups"],
-    ["unresolved_catalog_references", "unresolved-catalog-references"],
-    ["unused_dependency_overrides", "unused-dependency-overrides"],
-    ["misconfigured_dependency_overrides", "misconfigured-dependency-overrides"],
-    ["prop_drilling_chains", "prop-drilling"],
-    ["thin_wrappers", "thin-wrapper"],
-    ["duplicate_prop_shapes", "duplicate-prop-shape"],
-  ];
+/** Each check result array and the rule toggle that keeps it. */
+export const RULE_FILTERS: ReadonlyArray<readonly [CheckFindingKey, keyof RuleConfig]> = [
+  ["unused_files", "unused-files"],
+  ["unused_exports", "unused-exports"],
+  ["unused_types", "unused-types"],
+  ["private_type_leaks", "private-type-leaks"],
+  ["unused_dependencies", "unused-dependencies"],
+  ["unused_dev_dependencies", "unused-dev-dependencies"],
+  ["unused_optional_dependencies", "unused-optional-dependencies"],
+  ["unused_enum_members", "unused-enum-members"],
+  ["unused_class_members", "unused-class-members"],
+  ["unused_namespace_members", "unused-namespace-members"],
+  ["unused_protected_class_members", "unused-protected-class-members"],
+  ["namespace_escapes", "namespace-escapes"],
+  ["test_only_exports", "test-only-exports"],
+  ["low_signal_tests", "low-signal-tests"],
+  ["unused_store_members", "unused-store-members"],
+  ["unused_server_actions", "unused-server-actions"],
+  ["unused_load_data_keys", "unused-load-data-keys"],
+  ["unused_component_props", "unused-component-props"],
+  ["absent_component_props", "absent-component-props"],
+  ["constant_parameters", "constant-parameters"],
+  ["unused_component_emits", "unused-component-emits"],
+  ["unused_component_inputs", "unused-component-inputs"],
+  ["unused_component_outputs", "unused-component-outputs"],
+  ["unused_svelte_events", "unused-svelte-events"],
+  ["unused_effect_layers", "unused-effect-layers"],
+  ["unused_tagged_errors", "unused-tagged-errors"],
+  ["unproduced_catch_tags", "unproduced-catch-tags"],
+  ["unrendered_components", "unrendered-components"],
+  ["unprovided_injects", "unprovided-injects"],
+  ["invalid_client_exports", "invalid-client-export"],
+  ["mixed_client_server_barrels", "mixed-client-server-barrel"],
+  ["misplaced_directives", "misplaced-directive"],
+  ["route_collisions", "route-collision"],
+  ["dynamic_segment_name_conflicts", "dynamic-segment-name-conflict"],
+  ["unresolved_imports", "unresolved-imports"],
+  ["unlisted_dependencies", "unlisted-dependencies"],
+  ["unlisted_binaries", "unlisted-binaries"],
+  ["duplicate_exports", "duplicate-exports"],
+  ["duplicate_export_aliases", "duplicate-export-aliases"],
+  ["type_only_dependencies", "type-only-dependencies"],
+  ["test_only_dependencies", "test-only-dependencies"],
+  ["dev_dependencies_in_production", "dev-dependencies-in-production"],
+  ["circular_dependencies", "circular-dependencies"],
+  ["re_export_cycles", "re-export-cycle"],
+  ["package_cycles", "package-cycle"],
+  ["boundary_violations", "boundary-violation"],
+  ["boundary_coverage_violations", "boundary-violation"],
+  ["boundary_call_violations", "boundary-violation"],
+  ["policy_violations", "policy-violation"],
+  ["stale_suppressions", "stale-suppressions"],
+  ["unused_catalog_entries", "unused-catalog-entries"],
+  ["empty_catalog_groups", "empty-catalog-groups"],
+  ["unresolved_catalog_references", "unresolved-catalog-references"],
+  ["unused_dependency_overrides", "unused-dependency-overrides"],
+  ["misconfigured_dependency_overrides", "misconfigured-dependency-overrides"],
+  ["prop_drilling_chains", "prop-drilling"],
+  ["thin_wrappers", "thin-wrapper"],
+  ["duplicate_prop_shapes", "duplicate-prop-shape"],
+];
 
 /**
  * Component health arrays whose findings count in the total only at `error`
- * severity, as in the `total_issues` of the CLI. A warning stays advisory.
+ * severity, as in the `total_findings` of the CLI. A warning stays advisory.
  */
 export const ENFORCED_ONLY_FINDING_KEYS = [
   "prop_drilling_chains",
@@ -514,7 +513,7 @@ export const countEnforcedFindings = (
   return findings.filter((finding) => finding.effective_severity === "error").length;
 };
 
-export const countCheckIssues = (result: FallowCheckResult | null): number =>
+export const countCheckFindings = (result: FallowCheckResult | null): number =>
   result
     ? countFindings(result, COUNTED_FINDING_KEYS) +
       ENFORCED_ONLY_FINDING_KEYS.reduce(
@@ -523,7 +522,7 @@ export const countCheckIssues = (result: FallowCheckResult | null): number =>
       )
     : 0;
 
-export const countDiagnosticErrorIssues = (result: FallowCheckResult | null): number => {
+export const countDiagnosticErrorFindings = (result: FallowCheckResult | null): number => {
   if (!result) {
     return 0;
   }
@@ -583,10 +582,10 @@ export const buildCleanAnalysisSummary = (
   if (!duplication) {
     return {
       notification:
-        "Fallow: no dead-code issues found in analyzed JS/TS files. Duplication summary unavailable.",
+        "Fallow: no dead-code findings found in analyzed JS/TS files. Duplication summary unavailable.",
       outputLines: [
         "Fallow analysis summary:",
-        "- Dead code: no issues found in analyzed JS/TS files.",
+        "- Dead code: no findings found in analyzed JS/TS files.",
         "- Duplication: summary unavailable.",
       ],
     };
@@ -595,10 +594,10 @@ export const buildCleanAnalysisSummary = (
   const files = formatAnalyzedFiles(duplication.stats.total_files);
   const pct = formatDuplicationPercentage(duplication.stats.duplication_percentage);
   return {
-    notification: `Fallow: no issues found in analyzed JS/TS files (${files}).`,
+    notification: `Fallow: no findings found in analyzed JS/TS files (${files}).`,
     outputLines: [
       "Fallow analysis summary:",
-      "- Dead code: no issues found in analyzed JS/TS files.",
+      "- Dead code: no findings found in analyzed JS/TS files.",
       `- Duplication: no duplicate-code groups found across ${files} (${pct} duplicated lines).`,
     ],
   };

@@ -137,7 +137,7 @@ pub fn run_report(
     // built before any surface reads the view.
     let survivors = evidence
         .as_mut()
-        .map(MutationEvidence::codeclimate_issues)
+        .map(MutationEvidence::codeclimate_findings)
         .unwrap_or_default();
     let mutation = evidence.as_ref().map(|evidence| MutationSurface {
         view: evidence.view(),
@@ -433,7 +433,7 @@ fn render_saved_ci_target(
     output: OutputFormat,
     mutation: Option<MutationSurface<'_>>,
 ) -> ExitCode {
-    let issues = match crate::report::codeclimate::envelope_codeclimate_issues_with_config(
+    let issues = match crate::report::codeclimate::envelope_codeclimate_findings_with_config(
         kind,
         envelope,
         root,
@@ -920,7 +920,7 @@ fn normalize_saved_envelope(mut envelope: serde_json::Value) -> Result<SavedEnve
             continue;
         };
         for (key, value) in group {
-            if matches!(key.as_str(), "key" | "owners" | "total_issues") {
+            if matches!(key.as_str(), "key" | "owners" | "total_findings") {
                 continue;
             }
             let Some(items) = value.as_array() else {
@@ -966,10 +966,10 @@ fn validate_current_grouped_dead_code(
     groups: &mut [serde_json::Value],
 ) -> Result<(), String> {
     let root_total = root
-        .get("total_issues")
+        .get("total_findings")
         .and_then(serde_json::Value::as_u64)
         .ok_or_else(|| {
-            "saved grouped dead-code envelope is missing a non-negative integer `total_issues`"
+            "saved grouped dead-code envelope is missing a non-negative integer `total_findings`"
                 .to_owned()
         })?;
     let mut declared_grouped_total = 0_u64;
@@ -991,11 +991,11 @@ fn validate_current_grouped_dead_code(
             ));
         }
         let declared_total = group_object
-            .get("total_issues")
+            .get("total_findings")
             .and_then(serde_json::Value::as_u64)
             .ok_or_else(|| {
                 format!(
-                    "saved grouped dead-code envelope group {index} is missing a non-negative integer `total_issues`"
+                    "saved grouped dead-code envelope group {index} is missing a non-negative integer `total_findings`"
                 )
             })?;
         let results =
@@ -1036,13 +1036,13 @@ fn validate_current_grouped_dead_code(
         for group in groups {
             normalize_historical_component_counts(group)?;
         }
-        root.insert("total_issues".to_owned(), current_grouped_total.into());
+        root.insert("total_findings".to_owned(), current_grouped_total.into());
     }
     Ok(())
 }
 
 fn saved_component_totals(results: &fallow_types::results::AnalysisResults) -> (u64, u64, u64) {
-    let current = u64::try_from(results.total_issues()).unwrap_or(u64::MAX);
+    let current = u64::try_from(results.total_findings()).unwrap_or(u64::MAX);
     let shape_errors = u64::try_from(
         results.enforced_thin_wrapper_count() + results.enforced_duplicate_prop_shape_count(),
     )
@@ -1071,7 +1071,7 @@ fn reject_current_component_counters(
 /// from totals. Positive summary counters distinguish the current policies.
 fn normalize_historical_component_counts(envelope: &mut serde_json::Value) -> Result<(), String> {
     let Some(declared) = envelope
-        .get("total_issues")
+        .get("total_findings")
         .and_then(serde_json::Value::as_u64)
     else {
         return Ok(());
@@ -1091,12 +1091,12 @@ fn normalize_historical_component_counts(envelope: &mut serde_json::Value) -> Re
         .and_then(serde_json::Value::as_object_mut)
     {
         if summary
-            .get("total_issues")
+            .get("total_findings")
             .is_some_and(|total| total.as_u64() != Some(declared))
         {
             return Err("saved dead-code summary has an inconsistent finding total".to_owned());
         }
-        summary.insert("total_issues".to_owned(), current.into());
+        summary.insert("total_findings".to_owned(), current.into());
         for (key, count) in [
             (
                 "prop_drilling_chains",
@@ -1113,7 +1113,7 @@ fn normalize_historical_component_counts(envelope: &mut serde_json::Value) -> Re
             }
         }
     }
-    envelope["total_issues"] = current.into();
+    envelope["total_findings"] = current.into();
     Ok(())
 }
 
@@ -1355,7 +1355,7 @@ mod tests {
                         let normalized = normalize_saved_envelope(serde_json::json!({
                             "kind": grouped,
                             "grouped_by": "directory",
-                            "total_issues": 0,
+                            "total_findings": 0,
                             "groups": [],
                         }))
                         .unwrap_or_else(|err| panic!("{grouped} does not normalize: {err}"));
@@ -1533,13 +1533,13 @@ mod tests {
         let archive = serde_json::json!({
             "kind": "audit",
             "dead_code": section,
-            "summary": {"dead_code_issues": 0, "dead_code_has_errors": false},
+            "summary": {"dead_code_findings": 0, "dead_code_has_errors": false},
             "attribution": {"dead_code_introduced": 0, "dead_code_inherited": 0},
             "verdict": "pass"
         });
         let normalized = normalize_saved_envelope(archive.clone()).unwrap().envelope;
-        assert_eq!(normalized["dead_code"]["total_issues"], 1);
-        assert_eq!(normalized["dead_code"]["summary"]["total_issues"], 1);
+        assert_eq!(normalized["dead_code"]["total_findings"], 1);
+        assert_eq!(normalized["dead_code"]["summary"]["total_findings"], 1);
         assert_eq!(
             normalized["dead_code"]["summary"]["prop_drilling_chains"],
             1
@@ -1571,7 +1571,7 @@ mod tests {
                 input.as_object_mut().unwrap().remove("schema_version");
             }
             let normalized = normalize_saved_envelope(input).unwrap().envelope;
-            assert_eq!(normalized["total_issues"], 1);
+            assert_eq!(normalized["total_findings"], 1);
             assert_eq!(
                 normalized["prop_drilling_chains"],
                 archive["groups"][0]["prop_drilling_chains"]
@@ -1584,11 +1584,11 @@ mod tests {
         let normalized = normalize_saved_envelope(serde_json::json!({
             "kind": "dead-code-grouped",
             "grouped_by": "owner",
-            "total_issues": 1,
+            "total_findings": 1,
             "groups": [{
                 "key": "@team",
                 "owners": ["@team"],
-                "total_issues": 1,
+                "total_findings": 1,
                 "unused_files": [{"path": "src/dead.ts", "actions": []}]
             }]
         }))
@@ -1613,10 +1613,10 @@ mod tests {
         let normalized = normalize_saved_envelope(serde_json::json!({
             "kind": "architecture-grouped",
             "grouped_by": "directory",
-            "total_issues": 1,
+            "total_findings": 1,
             "groups": [{
                 "key": "src",
-                "total_issues": 1,
+                "total_findings": 1,
                 "circular_dependencies": [{
                     "files": ["src/a.ts", "src/b.ts"],
                     "length": 2,
@@ -1645,10 +1645,10 @@ mod tests {
             "version": env!("CARGO_PKG_VERSION"),
             "elapsed_ms": 0,
             "grouped_by": "owner",
-            "total_issues": 1,
+            "total_findings": 1,
             "groups": [{
                 "key": "@team",
-                "total_issues": 1,
+                "total_findings": 1,
                 "circular_dependencies": "invalid"
             }]
         }))
@@ -1665,10 +1665,10 @@ mod tests {
             "version": env!("CARGO_PKG_VERSION"),
             "elapsed_ms": 0,
             "grouped_by": "owner",
-            "total_issues": 1,
+            "total_findings": 1,
             "groups": [{
                 "key": "@team",
-                "total_issues": 1,
+                "total_findings": 1,
                 "unused_files": [{"path": "src/dead.ts", "actions": []}],
                 "unused_exports": "invalid"
             }]
@@ -1694,7 +1694,7 @@ mod tests {
         // A dead-code envelope stripped of its `kind` must NOT masquerade as
         // fix: it has neither `fixes` nor `total_fixed`.
         assert!(!is_fix_envelope(&serde_json::json!({
-            "total_issues": 4,
+            "total_findings": 4,
             "unused_files": [{ "path": "src/a.ts" }],
         })));
         // `fixes` alone (no `total_fixed`) is not enough.

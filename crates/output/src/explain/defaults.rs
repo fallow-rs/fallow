@@ -7,7 +7,7 @@ static DEFAULT_RULE_SEVERITIES: LazyLock<serde_json::Value> = LazyLock::new(|| {
         .unwrap_or_else(|_| serde_json::Value::Object(serde_json::Map::new()))
 });
 
-/// Default rule severities for `fallow schema` and the MCP issue resource.
+/// Default rule severities for `fallow schema` and the MCP finding resource.
 /// Each config key maps to its severity. If serialization fails, the
 /// result is an empty object.
 #[must_use]

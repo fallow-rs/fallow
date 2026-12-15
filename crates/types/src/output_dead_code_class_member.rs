@@ -10,7 +10,7 @@ impl UnusedClassMemberFinding {
     #[must_use]
     pub fn with_actions(member: UnusedMember) -> Self {
         let actions = vec![
-            IssueAction::Fix(FixAction {
+            FindingAction::Fix(FixAction {
                 kind: FixActionType::RemoveClassMember,
                 auto_fixable: false,
                 description: "Remove this class member".to_string(),
@@ -20,7 +20,7 @@ impl UnusedClassMemberFinding {
                 available_in_catalogs: None,
                 suggested_target: None,
             }),
-            IssueAction::SuppressLine(SuppressLineAction {
+            FindingAction::SuppressLine(SuppressLineAction {
                 kind: SuppressLineKind::SuppressLine,
                 auto_fixable: false,
                 description: "Suppress with an inline comment above the line".to_string(),
@@ -62,7 +62,7 @@ impl UnusedClassMemberFinding {
     /// finding's own `semantic` object.
     pub fn set_semantic_decision(&mut self, decision: SemanticCandidateDecision) {
         let evidence_complete = self.reachability_caveats.is_empty();
-        if let Some(IssueAction::Fix(action)) = self.actions.first_mut() {
+        if let Some(FindingAction::Fix(action)) = self.actions.first_mut() {
             action.auto_fixable = decision.closed_world_eligible
                 && decision.edit_blockers.is_empty()
                 && evidence_complete;
@@ -81,7 +81,7 @@ impl UnusedClassMemberFinding {
 /// It therefore has to ask the gate too, or a `Complete` semantic verdict would
 /// silently re-open a mutation the incomplete run had already withheld.
 pub(super) fn set_export_semantic_action(
-    actions: &mut [IssueAction],
+    actions: &mut [FindingAction],
     decision: &SemanticCandidateDecision,
     caveats: &[ReachabilityCaveat],
 ) {
@@ -89,7 +89,7 @@ pub(super) fn set_export_semantic_action(
         == SemanticCandidateDecisionKind::ConfirmedNoStaticReferences
         && decision.status == SemanticCompleteness::Complete;
     let no_edit_blockers = decision.edit_blockers.is_empty();
-    let Some(IssueAction::Fix(action)) = actions.first_mut() else {
+    let Some(FindingAction::Fix(action)) = actions.first_mut() else {
         return;
     };
     action.auto_fixable = complete_negative && no_edit_blockers && caveats.is_empty();

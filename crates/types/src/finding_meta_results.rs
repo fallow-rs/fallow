@@ -1,10 +1,10 @@
-//! Serialized result contracts for the issue registry.
+//! Serialized result contracts for the finding registry.
 
-use super::IssueResultMeta;
+use super::FindingResultMeta;
 
 /// All shared issue-to-result metadata rows.
-pub const ISSUE_RESULT_META: &[IssueResultMeta] = &[
-    IssueResultMeta {
+pub const FINDING_RESULT_META: &[FindingResultMeta] = &[
+    FindingResultMeta {
         code: "unused-file",
         sarif_description: "File is not reachable from any entry point",
         meta_description: "Source files that are not imported by any other module and are not entry points. Detection uses graph reachability from configured entry points.",
@@ -15,7 +15,7 @@ pub const ISSUE_RESULT_META: &[IssueResultMeta] = &[
         result_key: "unused_files",
         counts_in_total: true,
     },
-    IssueResultMeta {
+    FindingResultMeta {
         code: "unused-export",
         sarif_description: "Export is never imported",
         meta_description: "Named exports that are never imported by any other module in the project, including direct exports and re-exports through barrel files.",
@@ -26,7 +26,7 @@ pub const ISSUE_RESULT_META: &[IssueResultMeta] = &[
         result_key: "unused_exports",
         counts_in_total: true,
     },
-    IssueResultMeta {
+    FindingResultMeta {
         code: "unused-type",
         sarif_description: "Type export is never imported",
         meta_description: "Type-only exports that are never imported. These do not generate runtime code but add maintenance burden.",
@@ -37,7 +37,7 @@ pub const ISSUE_RESULT_META: &[IssueResultMeta] = &[
         result_key: "unused_types",
         counts_in_total: true,
     },
-    IssueResultMeta {
+    FindingResultMeta {
         code: "private-type-leak",
         sarif_description: "Exported signature references a private type",
         meta_description: "Exported values or types whose public TypeScript signature references a same-file type declaration that is not exported.",
@@ -48,7 +48,7 @@ pub const ISSUE_RESULT_META: &[IssueResultMeta] = &[
         result_key: "private_type_leaks",
         counts_in_total: true,
     },
-    IssueResultMeta {
+    FindingResultMeta {
         code: "deprecated-export-in-use",
         sarif_description: "Export marked @deprecated is still referenced",
         meta_description: "Exports whose leading JSDoc carries @deprecated and that still have at least one consumer in a reachable file. Each finding lists the consumer count and a capped consumer sample.",
@@ -59,7 +59,7 @@ pub const ISSUE_RESULT_META: &[IssueResultMeta] = &[
         result_key: "deprecated_exports_in_use",
         counts_in_total: true,
     },
-    IssueResultMeta {
+    FindingResultMeta {
         code: "unused-dependency",
         sarif_description: "Dependency listed but never imported",
         meta_description: "Packages listed in dependencies that are never imported or required by any source file.",
@@ -70,7 +70,7 @@ pub const ISSUE_RESULT_META: &[IssueResultMeta] = &[
         result_key: "unused_dependencies",
         counts_in_total: true,
     },
-    IssueResultMeta {
+    FindingResultMeta {
         code: "unused-dev-dependency",
         sarif_description: "Dev dependency listed but never imported",
         meta_description: "Packages listed in devDependencies that are never imported by test files, config files, or scripts.",
@@ -81,7 +81,7 @@ pub const ISSUE_RESULT_META: &[IssueResultMeta] = &[
         result_key: "unused_dev_dependencies",
         counts_in_total: true,
     },
-    IssueResultMeta {
+    FindingResultMeta {
         code: "unused-optional-dependency",
         sarif_description: "Optional dependency listed but never imported",
         meta_description: "Packages listed in optionalDependencies that are never imported.",
@@ -92,7 +92,7 @@ pub const ISSUE_RESULT_META: &[IssueResultMeta] = &[
         result_key: "unused_optional_dependencies",
         counts_in_total: true,
     },
-    IssueResultMeta {
+    FindingResultMeta {
         code: "unused-enum-member",
         sarif_description: "Enum member is never referenced",
         meta_description: "Enum members that are never referenced in the codebase.",
@@ -103,7 +103,7 @@ pub const ISSUE_RESULT_META: &[IssueResultMeta] = &[
         result_key: "unused_enum_members",
         counts_in_total: true,
     },
-    IssueResultMeta {
+    FindingResultMeta {
         code: "unused-class-member",
         sarif_description: "Class member is never referenced",
         meta_description: "Class methods and properties that no code uses, also not through `this` inside the class.",
@@ -114,7 +114,7 @@ pub const ISSUE_RESULT_META: &[IssueResultMeta] = &[
         result_key: "unused_class_members",
         counts_in_total: true,
     },
-    IssueResultMeta {
+    FindingResultMeta {
         code: "unused-protected-class-member",
         sarif_description: "Protected class member is never referenced",
         meta_description: "Protected class methods and properties that neither the class nor a subclass references.",
@@ -125,7 +125,7 @@ pub const ISSUE_RESULT_META: &[IssueResultMeta] = &[
         result_key: "unused_protected_class_members",
         counts_in_total: true,
     },
-    IssueResultMeta {
+    FindingResultMeta {
         code: "namespace-escape",
         sarif_description: "Namespace binding is used as a whole value, so its exports are not checked",
         meta_description: "Namespace imports that the code uses as a whole value. Fallow credits every export of the target module, so it does not check them.",
@@ -136,7 +136,7 @@ pub const ISSUE_RESULT_META: &[IssueResultMeta] = &[
         result_key: "namespace_escapes",
         counts_in_total: true,
     },
-    IssueResultMeta {
+    FindingResultMeta {
         code: "test-only-export",
         sarif_description: "Export is used only by test-side files",
         meta_description: "Exports that only test-side files use: test, story, fixture and bench files, production.ignore files, and test helpers. Production code does not use them.",
@@ -147,7 +147,7 @@ pub const ISSUE_RESULT_META: &[IssueResultMeta] = &[
         result_key: "test_only_exports",
         counts_in_total: true,
     },
-    IssueResultMeta {
+    FindingResultMeta {
         code: "low-signal-test",
         sarif_description: "Test provides weak or noisy verification signal",
         meta_description: "Tests with no assertions, only weak or mock-call assertions, real timer waits, wall-clock performance assertions, or duplicate table cases.",
@@ -158,7 +158,7 @@ pub const ISSUE_RESULT_META: &[IssueResultMeta] = &[
         result_key: "low_signal_tests",
         counts_in_total: true,
     },
-    IssueResultMeta {
+    FindingResultMeta {
         code: "unused-namespace-member",
         sarif_description: "Namespace member is never referenced",
         meta_description: "Exported members of an exported TypeScript namespace that no code reads.",
@@ -169,7 +169,7 @@ pub const ISSUE_RESULT_META: &[IssueResultMeta] = &[
         result_key: "unused_namespace_members",
         counts_in_total: true,
     },
-    IssueResultMeta {
+    FindingResultMeta {
         code: "unused-store-member",
         sarif_description: "Store member is never accessed by any consumer",
         meta_description: "Pinia store members declared but never accessed by any consumer project-wide.",
@@ -180,7 +180,7 @@ pub const ISSUE_RESULT_META: &[IssueResultMeta] = &[
         result_key: "unused_store_members",
         counts_in_total: true,
     },
-    IssueResultMeta {
+    FindingResultMeta {
         code: "unresolved-import",
         sarif_description: "Import could not be resolved",
         meta_description: "Import specifiers that could not be resolved to a file on disk.",
@@ -191,7 +191,7 @@ pub const ISSUE_RESULT_META: &[IssueResultMeta] = &[
         result_key: "unresolved_imports",
         counts_in_total: true,
     },
-    IssueResultMeta {
+    FindingResultMeta {
         code: "unlisted-dependency",
         sarif_description: "Dependency used but not in package.json",
         meta_description: "Packages imported in source code but not listed in package.json.",
@@ -202,7 +202,7 @@ pub const ISSUE_RESULT_META: &[IssueResultMeta] = &[
         result_key: "unlisted_dependencies",
         counts_in_total: true,
     },
-    IssueResultMeta {
+    FindingResultMeta {
         code: "unlisted-binary",
         sarif_description: "Binary used but provided by no installed package",
         meta_description: "Binaries that package.json scripts or process calls run, but that no installed or listed package provides.",
@@ -213,7 +213,7 @@ pub const ISSUE_RESULT_META: &[IssueResultMeta] = &[
         result_key: "unlisted_binaries",
         counts_in_total: true,
     },
-    IssueResultMeta {
+    FindingResultMeta {
         code: "duplicate-export",
         sarif_description: "Export name appears in multiple modules",
         meta_description: "The same export name is defined in multiple modules.",
@@ -224,7 +224,7 @@ pub const ISSUE_RESULT_META: &[IssueResultMeta] = &[
         result_key: "duplicate_exports",
         counts_in_total: true,
     },
-    IssueResultMeta {
+    FindingResultMeta {
         code: "duplicate-export-alias",
         sarif_description: "One module exports one binding under two or more names",
         meta_description: "One module exports the same binding under two or more names, for example a named export and a default export of one const.",
@@ -235,7 +235,7 @@ pub const ISSUE_RESULT_META: &[IssueResultMeta] = &[
         result_key: "duplicate_export_aliases",
         counts_in_total: true,
     },
-    IssueResultMeta {
+    FindingResultMeta {
         code: "type-only-dependency",
         sarif_description: "Production dependency only used via type-only imports",
         meta_description: "Production dependencies that are only imported via type-only imports.",
@@ -246,7 +246,7 @@ pub const ISSUE_RESULT_META: &[IssueResultMeta] = &[
         result_key: "type_only_dependencies",
         counts_in_total: true,
     },
-    IssueResultMeta {
+    FindingResultMeta {
         code: "test-only-dependency",
         sarif_description: "Production dependency only imported by test files",
         meta_description: "Production dependencies that are only imported from test files.",
@@ -257,7 +257,7 @@ pub const ISSUE_RESULT_META: &[IssueResultMeta] = &[
         result_key: "test_only_dependencies",
         counts_in_total: true,
     },
-    IssueResultMeta {
+    FindingResultMeta {
         code: "dev-dependency-in-production",
         sarif_description: "devDependency imported by production code with a runtime import",
         meta_description: "devDependencies imported by production source code via a runtime/value import; they should be promoted to dependencies.",
@@ -268,7 +268,7 @@ pub const ISSUE_RESULT_META: &[IssueResultMeta] = &[
         result_key: "dev_dependencies_in_production",
         counts_in_total: true,
     },
-    IssueResultMeta {
+    FindingResultMeta {
         code: "circular-dependency",
         sarif_description: "Circular dependency chain detected",
         meta_description: "A cycle in the module import graph.",
@@ -279,7 +279,7 @@ pub const ISSUE_RESULT_META: &[IssueResultMeta] = &[
         result_key: "circular_dependencies",
         counts_in_total: true,
     },
-    IssueResultMeta {
+    FindingResultMeta {
         code: "re-export-cycle",
         sarif_description: "Two or more barrel files re-export from each other in a loop",
         meta_description: "A barrel file re-exports from another barrel that ultimately re-exports back.",
@@ -290,7 +290,7 @@ pub const ISSUE_RESULT_META: &[IssueResultMeta] = &[
         result_key: "re_export_cycles",
         counts_in_total: true,
     },
-    IssueResultMeta {
+    FindingResultMeta {
         code: "package-cycle",
         sarif_description: "Two or more workspace packages import each other in a loop",
         meta_description: "Workspace packages whose resolved imports form a cycle, even when no file-level cycle exists.",
@@ -301,7 +301,7 @@ pub const ISSUE_RESULT_META: &[IssueResultMeta] = &[
         result_key: "package_cycles",
         counts_in_total: true,
     },
-    IssueResultMeta {
+    FindingResultMeta {
         code: "boundary-violation",
         sarif_description: "Import crosses a configured architecture boundary",
         meta_description: "A module imports from a zone that its configured boundary rules do not allow.",
@@ -312,7 +312,7 @@ pub const ISSUE_RESULT_META: &[IssueResultMeta] = &[
         result_key: "boundary_violations",
         counts_in_total: true,
     },
-    IssueResultMeta {
+    FindingResultMeta {
         code: "boundary-coverage",
         sarif_description: "Source file matches no configured architecture boundary zone",
         meta_description: "A reachable source file is not assigned to any configured boundary zone while boundary coverage is required.",
@@ -323,7 +323,7 @@ pub const ISSUE_RESULT_META: &[IssueResultMeta] = &[
         result_key: "boundary_coverage_violations",
         counts_in_total: true,
     },
-    IssueResultMeta {
+    FindingResultMeta {
         code: "boundary-call-violation",
         sarif_description: "Zoned file calls a callee its zone forbids",
         meta_description: "A file classified into a boundary zone calls a callee matching one of the zone's forbidden call patterns.",
@@ -334,7 +334,7 @@ pub const ISSUE_RESULT_META: &[IssueResultMeta] = &[
         result_key: "boundary_call_violations",
         counts_in_total: true,
     },
-    IssueResultMeta {
+    FindingResultMeta {
         code: "policy-violation",
         sarif_description: "Usage violates a configured rule-pack or bannedDependencies policy",
         meta_description: "A banned dependency, call, import, export, catalogue-derived effect, or graph-resolved proof producer violates top-level bannedDependencies or a configured rule pack.",
@@ -345,7 +345,7 @@ pub const ISSUE_RESULT_META: &[IssueResultMeta] = &[
         result_key: "policy_violations",
         counts_in_total: true,
     },
-    IssueResultMeta {
+    FindingResultMeta {
         code: "invalid-client-export",
         sarif_description: "\"use client\" file exports a server-only / route-config name",
         meta_description: "A file carrying the use client directive also exports a Next.js server-only or route-segment config name.",
@@ -356,7 +356,7 @@ pub const ISSUE_RESULT_META: &[IssueResultMeta] = &[
         result_key: "invalid_client_exports",
         counts_in_total: true,
     },
-    IssueResultMeta {
+    FindingResultMeta {
         code: "mixed-client-server-barrel",
         sarif_description: "Barrel re-exports both a \"use client\" module and a server-only module",
         meta_description: "A barrel file forwards a name from a use client module alongside a name from a server-only module.",
@@ -367,7 +367,7 @@ pub const ISSUE_RESULT_META: &[IssueResultMeta] = &[
         result_key: "mixed_client_server_barrels",
         counts_in_total: true,
     },
-    IssueResultMeta {
+    FindingResultMeta {
         code: "misplaced-directive",
         sarif_description: "\"use client\" / \"use server\" directive is not in the leading position and is ignored",
         meta_description: "A use client or use server directive string appears after a non-directive statement and is ignored.",
@@ -378,7 +378,7 @@ pub const ISSUE_RESULT_META: &[IssueResultMeta] = &[
         result_key: "misplaced_directives",
         counts_in_total: true,
     },
-    IssueResultMeta {
+    FindingResultMeta {
         code: "unprovided-inject",
         sarif_description: "inject() / getContext() reads a key that no provide() / setContext() supplies",
         meta_description: "A Vue inject or Svelte getContext reads a dependency-injection key that no matching provider supplies.",
@@ -389,7 +389,7 @@ pub const ISSUE_RESULT_META: &[IssueResultMeta] = &[
         result_key: "unprovided_injects",
         counts_in_total: true,
     },
-    IssueResultMeta {
+    FindingResultMeta {
         code: "unrendered-component",
         sarif_description: "A Vue / Svelte component is reachable through a barrel but rendered nowhere",
         meta_description: "A Vue or Svelte single-file component is reachable through the graph but rendered nowhere in the project.",
@@ -400,7 +400,7 @@ pub const ISSUE_RESULT_META: &[IssueResultMeta] = &[
         result_key: "unrendered_components",
         counts_in_total: true,
     },
-    IssueResultMeta {
+    FindingResultMeta {
         code: "unused-component-prop",
         sarif_description: "A Vue, Svelte, or React component prop is referenced nowhere in its own component",
         meta_description: "A declared Vue, Svelte, React, or Preact component prop is referenced nowhere inside its own component.",
@@ -411,7 +411,7 @@ pub const ISSUE_RESULT_META: &[IssueResultMeta] = &[
         result_key: "unused_component_props",
         counts_in_total: true,
     },
-    IssueResultMeta {
+    FindingResultMeta {
         code: "absent-component-prop",
         sarif_description: "Known reachable callers do not supply this used optional input; review defaults and API intent manually.",
         meta_description: "Known reachable callers do not supply this used optional input; review defaults and API intent manually.",
@@ -422,7 +422,7 @@ pub const ISSUE_RESULT_META: &[IssueResultMeta] = &[
         result_key: "absent_component_props",
         counts_in_total: true,
     },
-    IssueResultMeta {
+    FindingResultMeta {
         code: "constant-parameter",
         sarif_description: "Each visible call passes this parameter in one way; review the parameter and its callers manually.",
         meta_description: "Each visible call passes this parameter in one way; review the parameter and its callers manually.",
@@ -433,7 +433,7 @@ pub const ISSUE_RESULT_META: &[IssueResultMeta] = &[
         result_key: "constant_parameters",
         counts_in_total: true,
     },
-    IssueResultMeta {
+    FindingResultMeta {
         code: "unused-component-emit",
         sarif_description: "A Vue <script setup> defineEmits event is emitted nowhere in its own component",
         meta_description: "A Vue script setup defineEmits event is emitted nowhere in its own component.",
@@ -444,7 +444,7 @@ pub const ISSUE_RESULT_META: &[IssueResultMeta] = &[
         result_key: "unused_component_emits",
         counts_in_total: true,
     },
-    IssueResultMeta {
+    FindingResultMeta {
         code: "unused-component-input",
         sarif_description: "An Angular @Input() / signal input() / model() input is read nowhere in its own component",
         meta_description: "An Angular input is read nowhere in its own component.",
@@ -455,7 +455,7 @@ pub const ISSUE_RESULT_META: &[IssueResultMeta] = &[
         result_key: "unused_component_inputs",
         counts_in_total: true,
     },
-    IssueResultMeta {
+    FindingResultMeta {
         code: "unused-component-output",
         sarif_description: "An Angular @Output() / signal output() output is emitted nowhere in its own component",
         meta_description: "An Angular output is emitted nowhere in its own component.",
@@ -466,7 +466,7 @@ pub const ISSUE_RESULT_META: &[IssueResultMeta] = &[
         result_key: "unused_component_outputs",
         counts_in_total: true,
     },
-    IssueResultMeta {
+    FindingResultMeta {
         code: "unused-svelte-event",
         sarif_description: "A Svelte component dispatches a createEventDispatcher event whose name is listened to nowhere in the project",
         meta_description: "A Svelte component dispatches a custom event whose name is listened to nowhere in the analyzed project.",
@@ -477,7 +477,7 @@ pub const ISSUE_RESULT_META: &[IssueResultMeta] = &[
         result_key: "unused_svelte_events",
         counts_in_total: true,
     },
-    IssueResultMeta {
+    FindingResultMeta {
         code: "unused-server-action",
         sarif_description: "A Next.js Server Action exported from a \"use server\" file is referenced by no code in the project",
         meta_description: "A Next.js Server Action exported from a use server file is referenced by no code in the project.",
@@ -488,7 +488,7 @@ pub const ISSUE_RESULT_META: &[IssueResultMeta] = &[
         result_key: "unused_server_actions",
         counts_in_total: true,
     },
-    IssueResultMeta {
+    FindingResultMeta {
         code: "unused-load-data-key",
         sarif_description: "A SvelteKit load() or React Router / Remix loader return-object key is read by no consumer",
         meta_description: "A SvelteKit load or React Router / Remix loader return-object key is read by no route or project-wide consumer.",
@@ -499,7 +499,7 @@ pub const ISSUE_RESULT_META: &[IssueResultMeta] = &[
         result_key: "unused_load_data_keys",
         counts_in_total: true,
     },
-    IssueResultMeta {
+    FindingResultMeta {
         code: "unused-effect-layer",
         sarif_description: "An Effect layer is composed only into layers that nothing uses",
         meta_description: "An Effect layer is composed only into other layers that nothing in the project uses.",
@@ -510,7 +510,7 @@ pub const ISSUE_RESULT_META: &[IssueResultMeta] = &[
         result_key: "unused_effect_layers",
         counts_in_total: true,
     },
-    IssueResultMeta {
+    FindingResultMeta {
         code: "unused-tagged-error",
         sarif_description: "An Effect tagged error class is referenced only as a type or a catchTag string, and no code constructs or fails with it",
         meta_description: "An Effect tagged error class is referenced only as a type or a catchTag string. No code constructs or fails with it.",
@@ -521,7 +521,7 @@ pub const ISSUE_RESULT_META: &[IssueResultMeta] = &[
         result_key: "unused_tagged_errors",
         counts_in_total: true,
     },
-    IssueResultMeta {
+    FindingResultMeta {
         code: "unproduced-catch-tag",
         sarif_description: "A catchTag handler names a project error tag that no code produces",
         meta_description: "A catchTag or catchTags handler names a project error tag that no code in the project produces.",
@@ -532,7 +532,7 @@ pub const ISSUE_RESULT_META: &[IssueResultMeta] = &[
         result_key: "unproduced_catch_tags",
         counts_in_total: true,
     },
-    IssueResultMeta {
+    FindingResultMeta {
         code: "route-collision",
         sarif_description: "Two or more Next.js App Router route files resolve to the same URL",
         meta_description: "Two or more Next.js App Router route files resolve to the same URL within one app root.",
@@ -543,7 +543,7 @@ pub const ISSUE_RESULT_META: &[IssueResultMeta] = &[
         result_key: "route_collisions",
         counts_in_total: true,
     },
-    IssueResultMeta {
+    FindingResultMeta {
         code: "dynamic-segment-name-conflict",
         sarif_description: "Sibling Next.js dynamic route segments use different slug names at the same position",
         meta_description: "Sibling Next.js dynamic route segments use different slug names at the same position.",
@@ -554,10 +554,10 @@ pub const ISSUE_RESULT_META: &[IssueResultMeta] = &[
         result_key: "dynamic_segment_name_conflicts",
         counts_in_total: true,
     },
-    IssueResultMeta {
+    FindingResultMeta {
         code: "stale-suppression",
-        sarif_description: "Suppression comment or tag no longer matches any issue",
-        meta_description: "A fallow suppression comment or tag no longer matches any active issue.",
+        sarif_description: "Suppression comment or tag no longer matches any finding",
+        meta_description: "A fallow suppression comment or tag no longer matches any active finding.",
         meta_docs_path: "rules/stale-suppression",
         meta_name: "Stale Suppressions",
         summary_label: "Stale suppressions",
@@ -565,7 +565,7 @@ pub const ISSUE_RESULT_META: &[IssueResultMeta] = &[
         result_key: "stale_suppressions",
         counts_in_total: true,
     },
-    IssueResultMeta {
+    FindingResultMeta {
         code: "unused-catalog-entry",
         sarif_description: "Catalog entry not referenced by any workspace package",
         meta_description: "A package manager catalog entry is not referenced by any workspace package.json.",
@@ -576,7 +576,7 @@ pub const ISSUE_RESULT_META: &[IssueResultMeta] = &[
         result_key: "unused_catalog_entries",
         counts_in_total: true,
     },
-    IssueResultMeta {
+    FindingResultMeta {
         code: "empty-catalog-group",
         sarif_description: "Named catalog group has no entries",
         meta_description: "A named package manager catalog group has no package entries.",
@@ -587,7 +587,7 @@ pub const ISSUE_RESULT_META: &[IssueResultMeta] = &[
         result_key: "empty_catalog_groups",
         counts_in_total: true,
     },
-    IssueResultMeta {
+    FindingResultMeta {
         code: "unresolved-catalog-reference",
         sarif_description: "package.json references a catalog that does not declare the package",
         meta_description: "A workspace package.json uses a catalog protocol reference that no catalog declares.",
@@ -598,7 +598,7 @@ pub const ISSUE_RESULT_META: &[IssueResultMeta] = &[
         result_key: "unresolved_catalog_references",
         counts_in_total: true,
     },
-    IssueResultMeta {
+    FindingResultMeta {
         code: "unused-dependency-override",
         sarif_description: "Package-manager override target is not declared or resolved",
         meta_description: "A dependency override targets a package not declared by any workspace package and not present in the active readable lockfile.",
@@ -609,7 +609,7 @@ pub const ISSUE_RESULT_META: &[IssueResultMeta] = &[
         result_key: "unused_dependency_overrides",
         counts_in_total: true,
     },
-    IssueResultMeta {
+    FindingResultMeta {
         code: "misconfigured-dependency-override",
         sarif_description: "Package-manager override has an unparsable key or value",
         meta_description: "A dependency override key or value does not parse according to its package manager's grammar.",
@@ -620,7 +620,7 @@ pub const ISSUE_RESULT_META: &[IssueResultMeta] = &[
         result_key: "misconfigured_dependency_overrides",
         counts_in_total: true,
     },
-    IssueResultMeta {
+    FindingResultMeta {
         code: "prop-drilling",
         sarif_description: "A React/Preact prop is forwarded unchanged through 2 or more components to a distant consumer",
         meta_description: "A React or Preact prop is forwarded unchanged through multiple pass-through components to a distant consumer.",
@@ -631,7 +631,7 @@ pub const ISSUE_RESULT_META: &[IssueResultMeta] = &[
         result_key: "prop_drilling_chains",
         counts_in_total: true,
     },
-    IssueResultMeta {
+    FindingResultMeta {
         code: "thin-wrapper",
         sarif_description: "A React/Preact component whose whole body is a single spread-forwarded child render (a candidate for inlining)",
         meta_description: "A React or Preact component is structural indirection around a single spread-forwarded child render.",
@@ -642,7 +642,7 @@ pub const ISSUE_RESULT_META: &[IssueResultMeta] = &[
         result_key: "thin_wrappers",
         counts_in_total: true,
     },
-    IssueResultMeta {
+    FindingResultMeta {
         code: "duplicate-prop-shape",
         sarif_description: "Three or more React/Preact components across two or more files declare an identical prop-name set (a missing shared Props type)",
         meta_description: "Multiple React or Preact components declare an identical significant prop-name set.",

@@ -23,5 +23,5 @@ fn an_alias_from_a_script_config_file_resolves_the_import() {
     let json = crate::common::parse_analysis(&output);
     assert_eq!(json["unresolved_imports"], serde_json::json!([]), "{json}");
     assert_eq!(json["unused_files"], serde_json::json!([]), "{json}");
-    assert_eq!(json["total_issues"], 0, "{json}");
+    assert_eq!(json["total_findings"], 0, "{json}");
 }

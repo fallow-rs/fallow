@@ -31,7 +31,7 @@ fn dependency_selectors_split_the_v3_selection() {
         })
     );
     assert_eq!(unused["misplaced_dependencies_hidden"], 2);
-    assert_eq!(unused["total_issues"], 3);
+    assert_eq!(unused["total_findings"], 3);
     let misplaced = run(&["--misplaced-deps"]);
     assert_eq!(
         misplaced["summary"]["by_rule"],
@@ -40,7 +40,7 @@ fn dependency_selectors_split_the_v3_selection() {
         })
     );
     let both = run(&["--unused-deps", "--misplaced-deps"]);
-    assert_eq!(both["total_issues"], 5);
+    assert_eq!(both["total_findings"], 5);
     for report in [&unused, &misplaced] {
         for row in report["findings"].as_array().unwrap() {
             assert!(both["findings"].as_array().unwrap().contains(row));
@@ -63,7 +63,7 @@ fn unused_deps_counts_only_enabled_placement_findings_before_baselines() {
                 "--format",
                 "json",
                 "--quiet",
-                "--fail-on-issues",
+                "--fail-on-findings",
             ],
         ]
         .concat();

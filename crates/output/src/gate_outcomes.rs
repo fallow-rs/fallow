@@ -68,13 +68,13 @@ pub use fallow_report_protocol::{GateFile, GateFileReason, GateOutcome, GateStat
 pub enum GateName {
     /// The CLI's own severity rule: any finding whose effective severity is
     /// `error` fails the run. This is NOT a count threshold, and
-    /// `--fail-on-issues` only promotes warn-tier rules into it, so a project
+    /// `--fail-on-findings` only promotes warn-tier rules into it, so a project
     /// with a rule set to `warn` can report findings and still exit 0.
     /// `observed` is the number of findings at `error` severity and
     /// `threshold_label` is `error`.
     ErrorSeverityFindings,
-    /// `--fail-on-regression`: issue counts grew past `--tolerance` compared
-    /// with the regression baseline. `threshold` is the allowance in issues.
+    /// `--fail-on-regression`: finding counts grew past `--tolerance` compared
+    /// with the regression baseline. `threshold` is the allowance in findings.
     /// `threshold_label` is the tolerance as the user wrote it (`"50%"` or
     /// `"5"`), because the grouped envelope carries no `regression` object.
     Regression,
@@ -88,7 +88,7 @@ pub enum GateName {
     /// `--threshold`: duplication exceeded the configured percentage.
     /// `observed` is the duplication percentage.
     DuplicationThreshold,
-    /// `--fail-on-issues` or `--ci` on `duplication` and on the bare run: at least
+    /// `--fail-on-findings` or `--ci` on `duplication` and on the bare run: at least
     /// one clone group remains after the baseline and suppression filters.
     /// `observed` is the number of clone groups and `threshold` is zero.
     DuplicationFindings,
@@ -137,7 +137,7 @@ pub enum GateName {
     /// under `typeAware.require: best-effort`, and no sidecar was found. The
     /// run reports the findings that the pass can disprove (`unused-export`,
     /// `unused-type`, `unused-class-member`, `private-type-leak`) at `warn`,
-    /// also under `--fail-on-issues`, so they do not fail
+    /// also under `--fail-on-findings`, so they do not fail
     /// `error-severity-findings`. Always `status: skipped`
     /// and `enforced: false`. Absent when the sidecar ran, also when it
     /// failed or timed out: those runs keep the configured severities.

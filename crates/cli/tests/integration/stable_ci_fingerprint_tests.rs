@@ -1,5 +1,5 @@
 //! Dead-code CodeClimate fingerprints and review markers come from the
-//! `finding_id`, so a line shift above a finding keeps GitLab's issue and the
+//! `finding_id`, so a line shift above a finding keeps GitLab's finding and the
 //! PR or MR review thread.
 
 use std::collections::BTreeSet;
@@ -103,7 +103,7 @@ fn a_line_shift_keeps_every_dead_code_codeclimate_fingerprint() {
 
     assert!(
         before.as_array().is_some_and(|issues| issues.len() >= 5),
-        "fixture reports too few issues: {before}"
+        "fixture reports too few findings: {before}"
     );
     assert_ne!(
         begin_lines(&before),
@@ -114,7 +114,7 @@ fn a_line_shift_keeps_every_dead_code_codeclimate_fingerprint() {
     assert_eq!(
         fingerprints(&before).len(),
         before.as_array().map_or(0, Vec::len),
-        "every issue has its own fingerprint"
+        "every finding has its own fingerprint"
     );
 }
 

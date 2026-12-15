@@ -5,7 +5,7 @@ expression: rendered
 ## Fallow codebase report
 
 > [!WARNING]
-> **12 issues** found
+> **12 findings** found
 
 | Category | Count |
 |----------|------:|
@@ -119,7 +119,7 @@ Banned dependencies, calls, imports, exports, and catalogue-derived effects matc
 
 <details><summary><strong>Stale suppressions (3)</strong></summary>
 
-Suppression comments or JSDoc tags that no longer match any active issue.
+Suppression comments or JSDoc tags that no longer match any active finding.
 
 | File | Line | Description |
 |------|-----:|-------------|

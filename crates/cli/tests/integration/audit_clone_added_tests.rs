@@ -442,19 +442,19 @@ fn saved_audit_report_renders_the_same_codeclimate_and_annotations() {
     let root = tmp.path();
     let saved = audit(root, "new-only", "json");
     let render = |format: &str| render_saved(root, &saved, format);
-    let live_issues = audit(root, "new-only", "codeclimate");
-    let saved_issues: serde_json::Value = serde_json::from_str(&render("codeclimate")).unwrap();
+    let live_findings = audit(root, "new-only", "codeclimate");
+    let saved_findings: serde_json::Value = serde_json::from_str(&render("codeclimate")).unwrap();
     let graded = pairs(&[
         ("src/a.js", "info"),
         ("src/b.js", "major"),
         ("src/c.js", "info"),
         ("src/d.js", "info"),
     ]);
-    assert_eq!(codeclimate_severities(&live_issues), graded);
-    assert_eq!(codeclimate_severities(&saved_issues), graded);
+    assert_eq!(codeclimate_severities(&live_findings), graded);
+    assert_eq!(codeclimate_severities(&saved_findings), graded);
     assert_eq!(
-        codeclimate_fingerprints(&saved_issues),
-        codeclimate_fingerprints(&live_issues)
+        codeclimate_fingerprints(&saved_findings),
+        codeclimate_fingerprints(&live_findings)
     );
     let live_annotations = audit_text(root, "new-only", "github-annotations");
     let graded = pairs(&[

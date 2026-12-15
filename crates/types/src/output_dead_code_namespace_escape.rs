@@ -21,7 +21,7 @@ pub struct NamespaceEscapeFinding {
     pub finding_id: Option<String>,
     /// Suggested next steps. Always emitted (possibly empty for
     /// forward-compat).
-    pub actions: Vec<IssueAction>,
+    pub actions: Vec<FindingAction>,
     /// Set by the audit pass when this finding is introduced relative to
     /// the merge-base.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -43,7 +43,7 @@ impl NamespaceEscapeFinding {
     /// line-level suppress action.
     #[must_use]
     pub fn with_actions(escape: NamespaceEscape) -> Self {
-        let actions = vec![IssueAction::SuppressLine(SuppressLineAction {
+        let actions = vec![FindingAction::SuppressLine(SuppressLineAction {
             kind: SuppressLineKind::SuppressLine,
             auto_fixable: false,
             description: "Suppress with an inline comment above the import".to_string(),

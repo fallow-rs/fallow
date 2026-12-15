@@ -536,7 +536,7 @@ fn with_known(links: Vec<WarmLink>, facts: &DryRunFacts) -> Vec<WarmLink> {
         .collect()
 }
 
-/// The issue tracker that the self-check error names.
+/// The finding tracker that the self-check error names.
 const ISSUE_TRACKER: &str = "https://github.com/fallow-rs/fallow/issues";
 
 /// The self-check of the run path. Before the first mutant job, the tests of
@@ -731,7 +731,7 @@ pub(super) fn checked_jobs(
     let (jobs, links) = if failed.is_empty() {
         outcome.results.extend(first_jobs.results);
         outcome.cache_keys.extend(first_jobs.cache_keys);
-        outcome.issues.extend(first_jobs.issues);
+        outcome.findings.extend(first_jobs.findings);
         outcome.promoted = first_jobs.promoted;
         (jobs, links)
     } else {

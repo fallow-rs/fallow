@@ -10,10 +10,10 @@ expression: rendered
 > [!WARNING]
 > **Review needed**
 
-3 code issues, 1 clone group, 3 health findings, 1 hot path touched.
+3 code findings, 1 clone group, 3 health findings, 1 hot path touched.
 
 <details>
-<summary><strong><a href="https://fallow.tools/docs/explanations/dead-code/">Code issues</a> (3)</strong></summary>
+<summary><strong><a href="https://fallow.tools/docs/explanations/dead-code/">Code findings</a> (3)</strong></summary>
 
 | Category | Count |
 |:---------|------:|

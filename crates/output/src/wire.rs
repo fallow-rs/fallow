@@ -4,8 +4,8 @@
 use std::collections::BTreeMap;
 
 use crate::exit_code::EXIT_OK;
+use fallow_types::finding_meta::result_finding_metas;
 use fallow_types::identity::fnv1a64_parts;
-use fallow_types::issue_meta::result_issue_metas;
 use fallow_types::rules::Rule;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -209,7 +209,7 @@ fn families(kind: &str) -> impl Iterator<Item = (&'static str, &'static str)> {
         _ => &[],
     };
     let check = is_check(kind);
-    result_issue_metas()
+    result_finding_metas()
         .filter(move |_| check)
         .map(|meta| (meta.result_key, meta.code))
         .chain(extra.iter().copied())
@@ -304,18 +304,18 @@ fn split_architecture(root: &mut Object) {
             summary.insert(key.into(), count);
         }
     }
-    if let Some(count) = check.get_mut("total_issues") {
+    if let Some(count) = check.get_mut("total_findings") {
         *count = json!(
             count
                 .as_u64()
                 .unwrap_or_default()
                 .saturating_sub(total as u64)
         );
-        section.insert("total_issues".into(), json!(total));
-        summary.insert("total_issues".into(), json!(total));
+        section.insert("total_findings".into(), json!(total));
+        summary.insert("total_findings".into(), json!(total));
         let remaining = count.clone();
         if let Some(summary) = check.get_mut("summary") {
-            summary["total_issues"] = remaining;
+            summary["total_findings"] = remaining;
         }
     }
     section.insert("summary".into(), Value::Object(summary));
@@ -603,7 +603,7 @@ fn restore_sections(root: &mut Object) -> Result<(), String> {
 // architecture count first so errors in the two sections cannot cancel.
 fn restore_architecture(check: &mut Object, mut architecture: Object) -> Result<(), String> {
     let mut actual = 0;
-    for meta in result_issue_metas() {
+    for meta in result_finding_metas() {
         let key = meta.result_key;
         if !crate::ARCHITECTURE_RESULT_KEYS.contains(&key) {
             if architecture
@@ -631,17 +631,17 @@ fn restore_architecture(check: &mut Object, mut architecture: Object) -> Result<
         }
     }
     // Earlier v4 reports carry the aggregate total in dead_code.
-    if let Some(total) = architecture.get("total_issues") {
+    if let Some(total) = architecture.get("total_findings") {
         if total.as_u64() != Some(actual as u64) {
-            return Err("saved architecture total_issues does not match the findings".into());
+            return Err("saved architecture total_findings does not match the findings".into());
         }
         let combined = check
-            .get("total_issues")
+            .get("total_findings")
             .and_then(Value::as_u64)
             .and_then(|n| n.checked_add(actual as u64))
-            .ok_or("invalid dead_code total_issues")?;
-        check.insert("total_issues".into(), json!(combined));
-        check.entry("summary").or_insert_with(|| json!({}))["total_issues"] = json!(combined);
+            .ok_or("invalid dead_code total_findings")?;
+        check.insert("total_findings".into(), json!(combined));
+        check.entry("summary").or_insert_with(|| json!({}))["total_findings"] = json!(combined);
     }
     Ok(())
 }
@@ -681,6 +681,48 @@ pub fn read_similar_code(bytes: &[u8]) -> Result<crate::SimilarCodeOutput, Strin
     }
     serde_json::from_value(value)
         .map_err(|error| format!("invalid similar-code candidate envelope: {error}"))
+}
+
+// Inspect report fields only. An arbitrary path, rule name or metadata
+// key in the report can have the same spelling as a removed field.
+fn read_finding_names(body: &mut Object, legacy: bool) -> Result<(), String> {
+    let mut renames = Vec::new();
+    for (key, value) in body.iter_mut() {
+        let new = match (key.as_str(), value) {
+            ("total_issues", _) => "total_findings",
+            ("dead_code_issues", _) => "dead_code_findings",
+            ("project_wide_issues", _) => "project_wide_findings",
+            ("issue_kind", _) => "finding_kind",
+            (
+                "summary" | "dead_code" | "architecture" | "check" | "health" | "duplication"
+                | "impact" | "surfacing" | "project" | "totals" | "blocked_counts" | "origin"
+                | "details",
+                Value::Object(section),
+            ) => {
+                read_finding_names(section, legacy)?;
+                continue;
+            }
+            ("groups" | "stale_suppressions" | "containment" | "findings", Value::Array(rows)) => {
+                for row in rows.iter_mut().filter_map(Value::as_object_mut) {
+                    read_finding_names(row, legacy)?;
+                }
+                continue;
+            }
+            _ => continue,
+        };
+        if !legacy {
+            return Err(format!("The report uses `{key}`. Use `{new}`."));
+        }
+        renames.push((key.clone(), new));
+    }
+    for (old, new) in renames {
+        if let Some(value) = body.remove(&old)
+            && body.insert(new.into(), value).is_some()
+        {
+            return Err(format!("The report uses `{old}`. Use `{new}`."));
+        }
+    }
+    Ok(())
 }
 
 fn read_v3_report(root: &mut Object) -> Result<(), String> {
@@ -725,6 +767,7 @@ pub fn read_report(value: &mut Value) -> Result<(), String> {
     let Some(root) = value.as_object_mut() else {
         return Ok(());
     };
+    read_finding_names(root, !root.contains_key("protocol_version"))?;
     let Some(protocol) = root.remove("protocol_version") else {
         return read_v3_report(root);
     };

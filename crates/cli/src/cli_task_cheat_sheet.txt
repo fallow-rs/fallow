@@ -17,5 +17,5 @@ When the agent is about to...
   check cycles and boundaries after edits  fallow architecture
   surface security candidates              fallow security
   inspect a target before editing          fallow inspect --file <path>
-  understand a finding                     fallow explain <issue-type>
+  understand a finding                     fallow explain <rule>
   scope a monorepo                         --workspace <glob> / --changed-workspaces <ref>

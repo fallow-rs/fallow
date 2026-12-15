@@ -1237,7 +1237,7 @@ fn a_security_run_reports_the_sarif_file_it_wrote() {
 }
 
 /// This command's writer exits 2 rather than warning and continuing, which the
-/// issue asks to keep: the error document is the report, and it names the cause.
+/// finding asks to keep: the error document is the report, and it names the cause.
 #[cfg(unix)]
 #[test]
 fn a_security_sarif_write_failure_still_exits_two_with_the_error_document() {

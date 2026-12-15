@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 // The tree-view provider constructs `vscode.TreeItem` / `vscode.ThemeIcon`
 // instances and reads `vscode.workspace.workspaceFolders`, so it needs the same
-// mock the dedicated tree-view test uses. `countCheckIssues` and the label table
+// mock the dedicated tree-view test uses. `countCheckFindings` and the label table
 // are pure and need nothing from vscode, but they ride along in the same module
 // graph, so one shared mock covers all three surfaces under test.
 vi.mock("vscode", async () => {
@@ -10,9 +10,9 @@ vi.mock("vscode", async () => {
   return createTreeViewVscodeMock("/workspace");
 });
 
-import { countCheckIssues } from "../src/analysis-utils.js";
+import { countCheckFindings } from "../src/analysis-utils.js";
 import { DIAGNOSTIC_CATEGORIES } from "../src/diagnosticFilter.js";
-import { ISSUE_CATEGORY_LABELS, type IssueCategory } from "../src/labels.js";
+import { FINDING_CATEGORY_LABELS, type FindingCategory } from "../src/labels.js";
 import { buildParamsFromCli } from "../src/statusBar-utils.js";
 import { DeadCodeTreeProvider } from "../src/treeView.js";
 import type { FallowCheckResult } from "../src/types.js";
@@ -21,7 +21,7 @@ import type { TestTreeItem } from "./vscodeTreeMock.js";
 
 /**
  * Diagnostic codes in `DIAGNOSTIC_CATEGORIES` that are NOT dead-code findings
- * and therefore have no `FallowCheckResult` result array, no `countCheckIssues`
+ * and therefore have no `FallowCheckResult` result array, no `countCheckFindings`
  * branch, and no `DeadCodeTreeProvider` category node. They are surfaced through
  * other counters/providers (duplication groups, the security tree, the health
  * view) or other pipelines entirely. This mirrors the way the LSP/CI guard
@@ -43,7 +43,7 @@ const NON_DEAD_CODE_CODES = new Set<string>(["code-duplication"]);
 /**
  * Dead-code codes that the sidebar renders but does not count. The opt-in
  * component health signals are advisory: the CLI keeps them out of
- * `total_issues`, so `countCheckIssues` keeps them out of the status bar too.
+ * `total_findings`, so `countCheckFindings` keeps them out of the status bar too.
  */
 const ADVISORY_CODES = new Set<string>(["prop-drilling", "thin-wrapper", "duplicate-prop-shape"]);
 
@@ -53,15 +53,15 @@ const ADVISORY_CODES = new Set<string>(["prop-drilling", "thin-wrapper", "duplic
  *   kind. Typing it as `keyof FallowCheckResult` makes TypeScript compilation FAIL if
  *   a `FallowCheckResult` field is renamed in the generated contract, so this map can
  *   never silently drift away from the schema (compile-time auto-sync).
- * - `category` is the `IssueCategory` (label/tree key). Typing it as
- *   `IssueCategory` makes compilation FAIL if a label key is renamed.
+ * - `category` is the `FindingCategory` (label/tree key). Typing it as
+ *   `FindingCategory` makes compilation FAIL if a label key is renamed.
  * - `finding` is a minimal finding object for `field`; only the fields read by
- *   `countCheckIssues` (none) and `DeadCodeTreeProvider.getChildren` (label /
+ *   `countCheckFindings` (none) and `DeadCodeTreeProvider.getChildren` (label /
  *   path / line / col accessors) are populated.
  */
 interface KindWiring {
   readonly field: keyof FallowCheckResult;
-  readonly category: IssueCategory;
+  readonly category: FindingCategory;
   readonly diagnosticCode?: string;
   readonly finding: unknown;
 }
@@ -119,7 +119,7 @@ const constantParameter = {
 /**
  * Code -> wiring. Keyed by the dead-code subset of `DIAGNOSTIC_CATEGORIES`
  * codes. The `satisfies` clause keeps each value typed without widening, so the
- * `keyof FallowCheckResult` / `IssueCategory` guarantees above stay live. A new
+ * `keyof FallowCheckResult` / `FindingCategory` guarantees above stay live. A new
  * dead-code code added to `DIAGNOSTIC_CATEGORIES` will trip the runtime
  * completeness assertion (it is neither here nor in `NON_DEAD_CODE_CODES`).
  */
@@ -464,7 +464,7 @@ const DEAD_CODE_WIRING = {
     category: "stale-suppressions",
     finding: {
       ...loc,
-      origin: { type: "comment", issue_kind: "unused-export", is_file_level: false },
+      origin: { type: "comment", finding_kind: "unused-export", is_file_level: false },
     },
   },
   "missing-suppression-reason": {
@@ -473,7 +473,7 @@ const DEAD_CODE_WIRING = {
     diagnosticCode: "stale-suppression",
     finding: {
       ...loc,
-      origin: { type: "comment", issue_kind: "unused-export", is_file_level: false },
+      origin: { type: "comment", finding_kind: "unused-export", is_file_level: false },
       missing_reason: true,
     },
   },
@@ -579,7 +579,7 @@ describe("dead-code Rule drift guard", () => {
   it("renders an absent optional prop candidate at its declaration for manual review", () => {
     const provider = new DeadCodeTreeProvider();
     const check = checkWith("absent_component_props", absentProp);
-    expect(buildParamsFromCli(check, null, null).totalIssues).toBe(1);
+    expect(buildParamsFromCli(check, null, null).totalFindings).toBe(1);
     provider.update(check);
     const categories = provider.getChildren();
     expect(categories).toHaveLength(1);
@@ -600,7 +600,7 @@ describe("dead-code Rule drift guard", () => {
     });
     provider.update(emptyCheck());
     expect(provider.getChildren()).toEqual([]);
-    expect(countCheckIssues(emptyCheck())).toBe(0);
+    expect(countCheckFindings(emptyCheck())).toBe(0);
     provider.dispose();
   });
 
@@ -632,11 +632,11 @@ describe("dead-code Rule drift guard", () => {
     const { field, category, diagnosticCode, finding } = wiring;
     const check = checkWith(field, finding);
 
-    // (a) countCheckIssues counts it, unless the code is advisory.
+    // (a) countCheckFindings counts it, unless the code is advisory.
     if (ADVISORY_CODES.has(code)) {
-      expect(countCheckIssues(check)).toBe(0);
+      expect(countCheckFindings(check)).toBe(0);
     } else {
-      expect(countCheckIssues(check)).toBeGreaterThanOrEqual(1);
+      expect(countCheckFindings(check)).toBeGreaterThanOrEqual(1);
     }
 
     // (b) DeadCodeTreeProvider renders a category node for it.
@@ -646,10 +646,10 @@ describe("dead-code Rule drift guard", () => {
     expect(categories).toHaveLength(1);
     const node = categories[0] as TestTreeItem;
 
-    // (c) ISSUE_CATEGORY_LABELS has a real label (not the generic "warning"
+    // (c) FINDING_CATEGORY_LABELS has a real label (not the generic "warning"
     // fallback the tree falls back to for an unmapped icon), and the rendered
     // category node uses it. The node label is `${label} (count)`.
-    const label = ISSUE_CATEGORY_LABELS[category];
+    const label = FINDING_CATEGORY_LABELS[category];
     expect(label).toBeTruthy();
     expect(node.label).toBe(`${label} (1)`);
 

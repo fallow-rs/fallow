@@ -184,7 +184,7 @@ protocol and package parity.
 
 New issue kinds and public fields must update the contract source first:
 
-- issue metadata in `crates/types/src/issue_meta.rs`
+- issue metadata in `crates/types/src/finding_meta.rs`
 - output envelope types and action builders
 - schema generation and generated TypeScript/NAPI artifacts
 - LSP diagnostics and MCP selectors when exposed there

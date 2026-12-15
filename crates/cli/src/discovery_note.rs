@@ -158,9 +158,9 @@ pub fn print_default_ignore_exclusion_note(
 /// This is the one line the exclusions get outside `--explain-skipped`, and
 /// the guard is what makes it safe: a project that discovered even one source
 /// file never reaches it, so the note cannot become permanent noise on a
-/// monorepo with a non-gitignored `dist/`. Without it the issue's headline
+/// monorepo with a non-gitignored `dist/`. Without it the finding's headline
 /// case, pointing fallow at a directory a built-in matches, still prints a
-/// green "No issues found" with exit 0 and no hint that the flag exists.
+/// green "No findings found" with exit 0 and no hint that the flag exists.
 ///
 /// The sentence reports two measured facts and joins them with a period, not
 /// with a colon. The tally is not the only way a run ends with no files:

@@ -3,7 +3,7 @@
 use crate::root_envelopes::{attach_telemetry_meta, serialize_named_json_output};
 use serde::Serialize;
 
-/// Envelope emitted by `fallow explain <issue-type> --format json`.
+/// Envelope emitted by `fallow explain <rule> --format json`.
 ///
 /// Standalone rule explanation. This command does not run project analysis
 /// and intentionally returns a compact object without `schema_version` /
@@ -13,18 +13,18 @@ use serde::Serialize;
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(
     feature = "schema",
-    schemars(title = "fallow explain <issue-type> --format json")
+    schemars(title = "fallow explain <rule> --format json")
 )]
 pub struct ExplainOutput {
-    /// Issue-type identifier, e.g. `unused-export`.
+    /// Rule identifier, e.g. `unused-export`.
     pub id: String,
-    /// Human-readable issue-type name.
+    /// Human-readable rule name.
     pub name: String,
-    /// One-line description of what the issue type reports.
+    /// One-line description of what the rule reports.
     pub summary: String,
-    /// Why the issue matters.
+    /// Why the finding matters.
     pub rationale: String,
-    /// Illustrative code example of the issue.
+    /// Illustrative code example of the finding.
     pub example: String,
     /// The files of a small project that makes the rule report a finding.
     /// For a rule that reports on a change, the files after the change.
@@ -35,7 +35,7 @@ pub struct ExplainOutput {
     pub example_base_files: Vec<ExplainExampleFile>,
     /// How to resolve findings of this type.
     pub how_to_fix: String,
-    /// Public documentation URL for the issue type.
+    /// Public documentation URL for the rule.
     pub docs: String,
 }
 

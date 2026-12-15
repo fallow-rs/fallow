@@ -22,7 +22,7 @@ impl HostCapability {
     }
 }
 
-/// The individual rule selectors for one issue. Separate commands and section
+/// The individual rule selectors for one finding. Separate commands and section
 /// switches do not constitute dead-code filters.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct HostCapabilities {
@@ -30,9 +30,9 @@ pub struct HostCapabilities {
     pub cli: HostCapability,
     /// The Rust selector ID, including the architecture inventory.
     pub api: HostCapability,
-    /// The selector in `analyze.issue_types`. Only one row owns each shared selector.
+    /// The selector in `analyze.only_rules`. Only one row owns each shared selector.
     pub mcp: HostCapability,
-    /// The diagnostic code in the response to `fallow/issueTypes`.
+    /// The diagnostic code in the response to `fallow/rules`.
     pub lsp: HostCapability,
     /// The selector name in the Node `only` and `skip` lists.
     pub napi: HostCapability,

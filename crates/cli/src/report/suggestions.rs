@@ -312,7 +312,7 @@ pub fn build_combined_next_steps(
     build_combined_next_steps_contract(&CombinedNextStepsInput {
         flags: fallow_types::flag_set!(CombinedNextStepsInputFlags {
             SUGGESTIONS_ENABLED: suggestions_enabled(),
-            HAS_DEAD_CODE_FINDINGS: results.is_some_and(|r| r.total_issues() > 0),
+            HAS_DEAD_CODE_FINDINGS: results.is_some_and(|r| r.total_findings() > 0),
             HAS_COMPLEXITY_FINDINGS: health.is_some_and(|h| !h.findings.is_empty()),
             OFFER_SETUP: offer_setup,
             AUDIT_CHANGED: audit_changed_applicable(root),

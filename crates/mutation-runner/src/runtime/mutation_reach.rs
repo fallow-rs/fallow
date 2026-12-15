@@ -21,7 +21,7 @@ use crate::mutation::dry_run_cache::{DryRunCache, ReachFacts, shares_modules, sh
 use crate::mutation::run_dir::RunFile;
 use crate::mutation::runner_select::Runner;
 use crate::mutation::scheduler::{
-    KeptBy, ReachConfig, ReachLookup, ScheduleIssue, ScheduleOutcome,
+    KeptBy, ReachConfig, ReachLookup, ScheduleFinding, ScheduleOutcome,
 };
 use crate::mutation::{DryRunScope, MutationRunOptions, ReachSelectionMode, ReachSelectionSource};
 
@@ -228,7 +228,7 @@ const fn source_output(source: ReachSelectionSource) -> MutationReachSelectionSo
 
 /// Records the probes of the dry run, and gives the report part. In a check
 /// run, each mutant that a dropped test file covers is a violation, and the
-/// run gets a `reach-selection-violation` issue.
+/// run gets a `reach-selection-violation` finding.
 pub(super) fn finish(
     request: ReachRequest,
     dry_cache: Option<&DryRunCache>,
@@ -277,7 +277,7 @@ pub(super) fn finish(
         violations,
     };
     if let Some(first) = output.violations.first() {
-        outcome.issues.push(ScheduleIssue {
+        outcome.findings.push(ScheduleFinding {
             code: "reach-selection-violation",
             message: format!(
                 "the reach record drops {} although a test of it covers mutant {}, and {} more such pairs. Report it at https://github.com/fallow-rs/fallow/issues with the `cache.reach_selection` object of the JSON report",

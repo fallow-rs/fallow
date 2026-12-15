@@ -18,7 +18,7 @@ interface ExtensionApi {
   ) => Promise<FallowFixResult | null>;
 }
 
-const defaultIssueTypes = {
+const defaultRules = {
   "unused-files": true,
   "unused-exports": true,
   "unused-types": true,
@@ -138,7 +138,7 @@ describe("Fallow VS Code extension", () => {
 
     await vscode.workspace
       .getConfiguration("fallow")
-      .update("issueTypes", defaultIssueTypes, vscode.ConfigurationTarget.Workspace);
+      .update("rules", defaultRules, vscode.ConfigurationTarget.Workspace);
     await vscode.workspace
       .getConfiguration("fallow")
       .update("changedSince", "", vscode.ConfigurationTarget.Workspace);
@@ -283,11 +283,11 @@ describe("Fallow VS Code extension", () => {
     }
   });
 
-  it("runs analysis against the configured CLI and filters disabled issue types", async () => {
+  it("runs analysis against the configured CLI and filters disabled rules", async () => {
     await vscode.workspace.getConfiguration("fallow").update(
-      "issueTypes",
+      "rules",
       {
-        ...defaultIssueTypes,
+        ...defaultRules,
         "unused-exports": false,
       },
       vscode.ConfigurationTarget.Workspace,
@@ -303,7 +303,7 @@ describe("Fallow VS Code extension", () => {
     assert.equal(result.duplication.clone_groups.length, 1);
 
     // The sidebar's dead-code + duplication analysis must be ONE combined call,
-    // never split into per-issue-type calls. Calls that are not the sidebar
+    // never split into per-rule calls. Calls that are not the sidebar
     // analysis are excluded: `fallow workspaces` (monorepo discovery for the
     // workspace picker, #906) and the lazily-spawned health / audit / security /
     // coverage surfaces are orthogonal commands, not the dead-code analysis.
@@ -313,7 +313,7 @@ describe("Fallow VS Code extension", () => {
     assert.ok(sidebarAnalysisCalls.length >= 1, "expected at least one CLI analysis call");
     assert.ok(
       sidebarAnalysisCalls.every((entry) => entry.command === "combined"),
-      "sidebar analysis should use combined mode only (not split per issue type)",
+      "sidebar analysis should use combined mode only (not split per rule)",
     );
     // `.some`, not `.every`: a config change in a prior test's afterEach fires a
     // background `triggerCliAnalysis()` whose log entry can race into this test's

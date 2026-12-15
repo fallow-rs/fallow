@@ -53,8 +53,8 @@ fn assert_cold_warm_identical(fixture: &str) {
         "{fixture}: warm (cache hit) results must be byte-identical to cold results"
     );
     assert_eq!(
-        cold.total_issues(),
-        warm.total_issues(),
+        cold.total_findings(),
+        warm.total_findings(),
         "{fixture}: total issue count must match cold vs warm"
     );
 }

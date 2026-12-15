@@ -10,7 +10,7 @@ use fallow_output::{
     MUTANT_TIME_CAP_REASON, MutantEquivalenceHint, MutantLocation, MutantResult, MutantStatus,
     MutantTestReach, MutationBaselineFailure, MutationCompletion, MutationFunctionResult,
     MutationIncompleteReason, MutationPlanCountsOutput, MutationPlanDisposition, MutationPlanFile,
-    MutationPlanMutant, MutationReport, MutationRunIssue, MutationSkippedFile,
+    MutationPlanMutant, MutationReport, MutationRunFinding, MutationSkippedFile,
     MutationStatusCounts, SAMPLED_OUT_REASON, SKIPPED_TESTS_CODE, TestReachClass,
 };
 use fallow_types::envelope::ToolVersion;
@@ -654,7 +654,7 @@ const MAX_SKIPPED_TESTS_SHOWN: usize = 10;
 /// The warning for the skipped and todo tests that the plan found in the test
 /// files of the diff. `None` when it found none. Such a test checks nothing,
 /// so it cannot kill a mutant. The entry does not change the completion.
-pub fn skipped_tests_issue(plan: &MutationPlan) -> Option<MutationRunIssue> {
+pub fn skipped_tests_finding(plan: &MutationPlan) -> Option<MutationRunFinding> {
     let tests = &plan.skipped_tests;
     if tests.is_empty() {
         return None;
@@ -676,7 +676,7 @@ pub fn skipped_tests_issue(plan: &MutationPlan) -> Option<MutationRunIssue> {
     } else {
         ("tests", "are")
     };
-    Some(MutationRunIssue {
+    Some(MutationRunFinding {
         code: SKIPPED_TESTS_CODE.to_owned(),
         message: format!(
             "{} {noun} {verb} skipped or todo: {}{tail}. A skipped test checks nothing, so it cannot kill a mutant. Run each test or remove it.",
@@ -688,18 +688,18 @@ pub fn skipped_tests_issue(plan: &MutationPlan) -> Option<MutationRunIssue> {
     })
 }
 
-/// The public issues of a schedule.
-pub fn issues(outcome: Option<&ScheduleOutcome>) -> Vec<MutationRunIssue> {
+/// The public findings of a schedule.
+pub fn findings(outcome: Option<&ScheduleOutcome>) -> Vec<MutationRunFinding> {
     outcome
         .map(|outcome| {
             outcome
-                .issues
+                .findings
                 .iter()
-                .map(|issue| MutationRunIssue {
-                    code: issue.code.to_owned(),
-                    message: issue.message.clone(),
-                    mutant_id: issue.mutant_id.clone(),
-                    stderr_tail: issue.stderr_tail.clone(),
+                .map(|finding| MutationRunFinding {
+                    code: finding.code.to_owned(),
+                    message: finding.message.clone(),
+                    mutant_id: finding.mutant_id.clone(),
+                    stderr_tail: finding.stderr_tail.clone(),
                 })
                 .collect()
         })
@@ -859,7 +859,7 @@ mod tests {
             baseline_failures: Vec::new(),
             unloaded_paths: Vec::new(),
             undiscovered_test_files: Vec::new(),
-            issues: Vec::new(),
+            findings: Vec::new(),
             unretried: Vec::new(),
             capped: BTreeMap::new(),
             timings: ScheduleTimings::default(),
@@ -1289,26 +1289,30 @@ mod tests {
             name: name.map(str::to_owned),
         };
         let mut plan = plan(Vec::new(), 0);
-        assert!(skipped_tests_issue(&plan).is_none());
+        assert!(skipped_tests_finding(&plan).is_none());
         plan.skipped_tests = vec![skipped(5, SkipKind::Skip, Some("adds negatives"))];
-        let issue = skipped_tests_issue(&plan).expect("one warning");
-        assert_eq!(issue.code, "skipped-tests");
+        let finding = skipped_tests_finding(&plan).expect("one warning");
+        assert_eq!(finding.code, "skipped-tests");
         assert_eq!(
-            issue.message,
+            finding.message,
             "1 test is skipped or todo: src/a.test.ts:5 (adds negatives). A skipped test checks nothing, so it cannot kill a mutant. Run each test or remove it."
         );
         plan.skipped_tests = (1..=12)
             .map(|line| skipped(line, SkipKind::Todo, None))
             .collect();
-        let issue = skipped_tests_issue(&plan).expect("one warning");
+        let finding = skipped_tests_finding(&plan).expect("one warning");
         assert!(
-            issue
+            finding
                 .message
                 .starts_with("12 tests are skipped or todo: src/a.test.ts:1, "),
             "{}",
-            issue.message
+            finding.message
         );
-        assert!(issue.message.contains(" and 2 more. "), "{}", issue.message);
+        assert!(
+            finding.message.contains(" and 2 more. "),
+            "{}",
+            finding.message
+        );
     }
 
     #[test]

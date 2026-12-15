@@ -13,7 +13,7 @@ use rustc_hash::FxHashMap;
 use serde::Serialize;
 
 use crate::{
-    CloneFamilyAction, CloneGroupAction, CodeClimateIssue, CodeClimateIssueInput,
+    CloneFamilyAction, CloneGroupAction, CodeClimateFinding, CodeClimateFindingInput,
     CodeClimateSeverity, clone_family_actions, clone_group_actions, codeclimate_fingerprint_hash,
     normalize_uri,
 };
@@ -412,7 +412,7 @@ impl<M: CloneMetadata> CloneGroupFinding<M> {
 /// the bare [`CloneFamily`], because the family's nested
 /// `groups: Vec<CloneGroup>` field needs to carry the typed
 /// `CloneGroupFinding` wrapper too (so every nested clone group gets its
-/// own `actions[]` array, matching the legacy post-pass behavior; see issue
+/// own `actions[]` array, matching the legacy post-pass behavior; see finding
 /// #393 regression test). The wire shape stays byte-identical to the
 /// previous post-pass output. No `introduced` field because `fallow audit`
 /// attributes clone groups (not families) when running against a base ref.
@@ -795,7 +795,7 @@ fn build_clone_family_finding<M: CloneMetadata>(
 /// checkout of the same code give the same fingerprint.
 const CODECLIMATE_FRAGMENT_PREFIX_CHARS: usize = 64;
 
-/// Build CodeClimate issues from duplication analysis results.
+/// Build CodeClimate findings from duplication analysis results.
 ///
 /// The caller supplies the fingerprint of each group in the report.
 #[must_use]
@@ -806,9 +806,9 @@ const CODECLIMATE_FRAGMENT_PREFIX_CHARS: usize = 64;
 pub fn build_duplication_codeclimate<M: CloneMetadata>(
     report: &DuplicationReport,
     root: &Path,
-) -> Vec<CodeClimateIssue> {
+) -> Vec<CodeClimateFinding> {
     let (fingerprints, _) = M::fingerprints(&report.clone_groups);
-    let mut issues = Vec::new();
+    let mut findings = Vec::new();
 
     for group in &report.clone_groups {
         let clone_fingerprint = M::fingerprint_for_group(&fingerprints, group);
@@ -837,7 +837,7 @@ pub fn build_duplication_codeclimate<M: CloneMetadata>(
                 &line_count_str,
                 &fragment_prefix,
             ]);
-            let mut issue = crate::build_codeclimate_issue(CodeClimateIssueInput {
+            let mut finding = crate::build_codeclimate_finding(CodeClimateFindingInput {
                 check_name: "fallow/code-duplication",
                 description: &format!(
                     "{} lines repeat in {} places (clone group {clone_fingerprint})",
@@ -850,8 +850,8 @@ pub fn build_duplication_codeclimate<M: CloneMetadata>(
                 begin_line: Some(instance.start_line as u32),
                 fingerprint: &fp,
             });
-            issue.location.lines.end = Some(instance.end_line as u32);
-            issue.other_locations = group
+            finding.location.lines.end = Some(instance.end_line as u32);
+            finding.other_locations = group
                 .instances
                 .iter()
                 .enumerate()
@@ -864,20 +864,20 @@ pub fn build_duplication_codeclimate<M: CloneMetadata>(
                     },
                 })
                 .collect();
-            fallow_types::sort_rows(&mut issue.other_locations, |a, b| {
+            fallow_types::sort_rows(&mut finding.other_locations, |a, b| {
                 (&a.path, a.lines.begin, a.lines.end).cmp(&(&b.path, b.lines.begin, b.lines.end))
             });
-            issues.push(issue);
+            findings.push(finding);
         }
     }
-    push_stale_marker_issues(&mut issues, report, root);
+    push_stale_marker_findings(&mut findings, report, root);
 
-    issues
+    findings
 }
 
-/// One issue per stale `code-duplication` marker.
-fn push_stale_marker_issues(
-    issues: &mut Vec<CodeClimateIssue>,
+/// One finding per stale `code-duplication` marker.
+fn push_stale_marker_findings(
+    findings: &mut Vec<CodeClimateFinding>,
     report: &DuplicationReport,
     root: &Path,
 ) {
@@ -893,7 +893,7 @@ fn push_stale_marker_issues(
                 CodeClimateSeverity::Minor
             }
         };
-        issues.push(crate::build_codeclimate_issue(CodeClimateIssueInput {
+        findings.push(crate::build_codeclimate_finding(CodeClimateFindingInput {
             check_name,
             description: &stale.display_message(),
             severity,
@@ -905,52 +905,52 @@ fn push_stale_marker_issues(
     }
 }
 
-/// Set the audit attribution on the issues of [`build_duplication_codeclimate`].
+/// Set the audit attribution on the findings of [`build_duplication_codeclimate`].
 ///
 /// `introduced` holds one audit flag per clone group, in report order. Each
-/// group gives one issue per instance, so the instances of one group get the
+/// group gives one finding per instance, so the instances of one group get the
 /// flag of that group. The inline review comment then states if the change
 /// introduced the clone group.
 pub fn set_duplication_audit_attribution(
-    issues: &mut [CodeClimateIssue],
+    findings: &mut [CodeClimateFinding],
     report: &DuplicationReport,
     introduced: impl IntoIterator<Item = bool>,
 ) {
-    let mut remaining = issues;
+    let mut remaining = findings;
     for (group, introduced) in report.clone_groups.iter().zip(introduced) {
         let count = group.instances.len().min(remaining.len());
-        let (group_issues, rest) = remaining.split_at_mut(count);
+        let (group_findings, rest) = remaining.split_at_mut(count);
         let context = crate::dead_code_codeclimate::audit_review_context(introduced);
-        for issue in group_issues {
-            issue.audit = Some(context);
+        for finding in group_findings {
+            finding.audit = Some(context);
         }
         remaining = rest;
     }
 }
 
-/// Set the audit grade of each clone group on the issues of
+/// Set the audit grade of each clone group on the findings of
 /// [`build_duplication_codeclimate`].
 ///
 /// `grades` holds the grade of each clone group, in report order (see
-/// [`crate::audit_clone_sarif_grades`]). Each instance issue takes
+/// [`crate::audit_clone_sarif_grades`]). Each instance finding takes
 /// the severity of its SARIF level: `error` is `major`, `warning` is `minor`
 /// and `note` is `info`. A grade list of another length does not belong to
-/// this report, so the issues then keep their severity. The fingerprints do
-/// not change, so GitLab keeps each issue.
+/// this report, so the findings then keep their severity. The fingerprints do
+/// not change, so GitLab keeps each finding.
 pub fn set_duplication_audit_grades(
-    issues: &mut [CodeClimateIssue],
+    findings: &mut [CodeClimateFinding],
     report: &DuplicationReport,
     grades: &[crate::CloneGroupSarifGrade],
 ) {
     if grades.len() != report.clone_groups.len() {
         return;
     }
-    let mut remaining = issues;
+    let mut remaining = findings;
     for (group, grade) in report.clone_groups.iter().zip(grades) {
         let count = group.instances.len().min(remaining.len());
-        let (group_issues, rest) = remaining.split_at_mut(count);
-        for (issue, level) in group_issues.iter_mut().zip(&grade.levels) {
-            issue.severity = match *level {
+        let (group_findings, rest) = remaining.split_at_mut(count);
+        for (finding, level) in group_findings.iter_mut().zip(&grade.levels) {
+            finding.severity = match *level {
                 "error" => CodeClimateSeverity::Major,
                 "note" => CodeClimateSeverity::Info,
                 _ => CodeClimateSeverity::Minor,

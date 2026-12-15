@@ -17,7 +17,7 @@ use fallow_engine::programmatic::TypeAwareOptions;
 use fallow_engine::programmatic::run::{CommandKind, EnvSnapshot, SelectionInput, Surface};
 use fallow_lsp::editor::EditorAnalysisSession;
 use fallow_type_aware::TypeAwareSession;
-use fallow_types::issue_filter_set::Selection;
+use fallow_types::finding_filter_set::Selection;
 use fallow_types::semantic::SemanticCandidateDecisionKind;
 use fallow_types::sourced::{Given, Origin};
 use rustc_hash::FxHashSet;

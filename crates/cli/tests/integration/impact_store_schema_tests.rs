@@ -783,7 +783,7 @@ fn reset_history_is_not_imported_again() {
     let root = project.path().to_str().expect("utf8 root");
     let legacy_path = project.path().join(".fallow").join("impact.json");
     std::fs::create_dir_all(legacy_path.parent().unwrap()).expect("legacy dir");
-    let legacy = r#"{"schema_version":3,"enabled":true,"explicit_decision":true,"records":[{"timestamp":"t0","version":"2.0.0","verdict":"warn","gate":false,"counts":{"total_issues":1,"dead_code":1,"complexity":0,"duplication":0}}],"containment":[]}"#;
+    let legacy = r#"{"schema_version":3,"enabled":true,"explicit_decision":true,"records":[{"timestamp":"t0","version":"2.0.0","verdict":"warn","gate":false,"counts":{"total_findings":1,"dead_code":1,"complexity":0,"duplication":0}}],"containment":[]}"#;
     std::fs::write(&legacy_path, legacy).expect("legacy store");
     let record_count = || {
         let output = run_isolated(

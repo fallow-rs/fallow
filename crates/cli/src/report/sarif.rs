@@ -890,7 +890,7 @@ pub(super) fn native_rule_id(title: &str) -> String {
 }
 
 pub(super) fn is_dead_code_rule_id(rule_id: &str) -> bool {
-    fallow_output::issue_output_contracts()
+    fallow_output::finding_output_contracts()
         .any(|contract| contract.sarif_rule_ids.iter().any(|id| id == rule_id))
         || rule_id == "fallow/missing-suppression-reason"
 }

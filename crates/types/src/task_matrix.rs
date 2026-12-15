@@ -161,7 +161,7 @@ pub const TASK_MATRIX: &[TaskRow] = &[
     },
     TaskRow {
         task: "understand a finding",
-        command: "fallow explain <issue-type>",
+        command: "fallow explain <rule>",
         note: None,
         probe: &["explain", "unused-export"],
     },

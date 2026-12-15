@@ -119,7 +119,7 @@ fn an_unknown_key_close_to_a_known_key_names_the_known_key() {
 #[test]
 fn embedded_regression_counts_require_migration() {
     let (code, stderr) =
-        check_with(r#""regression": { "baseline": { "totalIssues": 0, "aNewCount": 0 } }"#);
+        check_with(r#""regression": { "baseline": { "totalFindings": 0, "aNewCount": 0 } }"#);
     assert_eq!(code, 2, "{stderr}");
     assert!(stderr.contains("--regression-baseline"), "{stderr}");
 }

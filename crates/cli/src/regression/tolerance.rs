@@ -3,12 +3,12 @@
 pub enum Tolerance {
     /// Percentage increase relative to the baseline total (e.g., 2.0 means 2%).
     Percentage(f64),
-    /// Absolute increase in issue count.
+    /// Absolute increase in finding count.
     Absolute(usize),
 }
 
 impl Tolerance {
-    /// The largest issue-count increase this tolerance allows, in the same unit
+    /// The largest finding-count increase this tolerance allows, in the same unit
     /// as the delta it is compared against.
     ///
     /// Mirrors [`Self::exceeded`] exactly, floor included, so a consumer
@@ -25,14 +25,14 @@ impl Tolerance {
                 }
                 #[expect(
                     clippy::cast_precision_loss,
-                    reason = "an issue count never approaches the f64 integer limit"
+                    reason = "a finding count never approaches the f64 integer limit"
                 )]
                 let baseline = baseline_total as f64;
                 (baseline * pct / 100.0).floor()
             }
             #[expect(
                 clippy::cast_precision_loss,
-                reason = "an issue-count tolerance never approaches the f64 integer limit"
+                reason = "a finding-count tolerance never approaches the f64 integer limit"
             )]
             Self::Absolute(count) => count as f64,
         }
@@ -83,7 +83,7 @@ impl Tolerance {
     /// Check whether the delta exceeds this tolerance.
     #[expect(
         clippy::cast_sign_loss,
-        reason = "parse rejects negative percentages; a NaN percentage saturates to zero allowed issues"
+        reason = "parse rejects negative percentages; a NaN percentage saturates to zero allowed findings"
     )]
     #[expect(
         clippy::cast_possible_truncation,

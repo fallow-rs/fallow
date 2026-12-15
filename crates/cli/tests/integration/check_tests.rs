@@ -11,12 +11,12 @@ use crate::common::{
 };
 
 #[test]
-fn check_with_issues_exits_1() {
+fn check_with_findings_exits_1() {
     let args = ["--format", "json", "--quiet"];
     let output = run_fallow("dead-code", "basic-project", &args);
     assert_eq!(
         output.code, 1,
-        "check should exit 1 when error-severity issues found"
+        "check should exit 1 when error-severity findings found"
     );
     let json = parse_json(&output);
     assert!(
@@ -24,8 +24,8 @@ fn check_with_issues_exits_1() {
         "JSON output should have schema_version"
     );
     assert!(
-        json["total_issues"].as_u64().unwrap() > 0,
-        "basic-project should have issues"
+        json["total_findings"].as_u64().unwrap() > 0,
+        "basic-project should have findings"
     );
 }
 
@@ -38,23 +38,23 @@ fn check_warn_severity_exits_0_without_fail_flag() {
     );
     assert_eq!(
         output.code, 0,
-        "check with only warn-severity issues should exit 0 without --fail-on-issues"
+        "check with only warn-severity findings should exit 0 without --fail-on-findings"
     );
     let json = parse_json(&output);
     assert!(
-        json["total_issues"].as_u64().unwrap_or(0) > 0,
+        json["total_findings"].as_u64().unwrap_or(0) > 0,
         "config-file-project should have warn-severity unused files"
     );
 }
 
 #[test]
-fn check_warn_severity_exits_1_with_fail_on_issues() {
+fn check_warn_severity_exits_1_with_fail_on_findings() {
     let output = run_fallow(
         "dead-code",
         "config-file-project",
         &[
             "--unused-files",
-            "--fail-on-issues",
+            "--fail-on-findings",
             "--format",
             "json",
             "--quiet",
@@ -62,7 +62,7 @@ fn check_warn_severity_exits_1_with_fail_on_issues() {
     );
     assert_eq!(
         output.code, 1,
-        "--fail-on-issues should promote warns to errors and exit 1"
+        "--fail-on-findings should promote warns to errors and exit 1"
     );
 }
 
@@ -122,7 +122,7 @@ fn boundary_violation_project(with_unrelated_override: bool) -> tempfile::TempDi
 
 const BOUNDARY_FAIL_ARGS: &[&str] = &[
     "--boundaries",
-    "--fail-on-issues",
+    "--fail-on-findings",
     "--no-cache",
     "--format",
     "json",
@@ -130,7 +130,7 @@ const BOUNDARY_FAIL_ARGS: &[&str] = &[
 ];
 
 #[test]
-fn boundary_violation_fails_on_issues_with_unrelated_override() {
+fn boundary_violation_fails_on_findings_with_unrelated_override() {
     let dir = boundary_violation_project(true);
     let output = run_fallow_in_root("architecture", dir.path(), BOUNDARY_FAIL_ARGS);
     let json = crate::common::parse_analysis(&output);
@@ -179,14 +179,14 @@ fn warn_with_unrelated_override_project() -> tempfile::TempDir {
 }
 
 #[test]
-fn warn_rule_with_unrelated_override_exits_1_with_fail_on_issues() {
+fn warn_rule_with_unrelated_override_exits_1_with_fail_on_findings() {
     let dir = warn_with_unrelated_override_project();
     let output = run_fallow_in_root(
         "dead-code",
         dir.path(),
         &[
             "--unused-exports",
-            "--fail-on-issues",
+            "--fail-on-findings",
             "--no-cache",
             "--format",
             "json",
@@ -195,7 +195,7 @@ fn warn_rule_with_unrelated_override_exits_1_with_fail_on_issues() {
     );
     assert_eq!(
         output.code, 1,
-        "--fail-on-issues must promote a warn rule to error even when overrides exist; stdout: {}",
+        "--fail-on-findings must promote a warn rule to error even when overrides exist; stdout: {}",
         output.stdout
     );
 }
@@ -310,7 +310,7 @@ fn empty_type_aware_candidate_set_starts_no_companion() {
         output.stdout, output.stderr
     );
     let json = parse_json(&output);
-    assert_eq!(json["total_issues"], 0);
+    assert_eq!(json["total_findings"], 0);
     assert_eq!(json["_meta"]["type_aware"]["elapsed_ms"], 0);
     assert_eq!(
         json["_meta"]["type_aware"]["identity"]["capabilities"],
@@ -3158,7 +3158,7 @@ fn combined_json_root_carries_a_diagnostic_only_the_duplication_walk_recorded() 
     assert_eq!(skipped[0]["path"], "src/huge.test.ts");
 }
 
-/// Issues #2366 and #2396: every standalone analysis envelope carries the
+/// Findings #2366 and #2396: every standalone analysis envelope carries the
 /// workspace-discovery list captured by its own run, matching both the
 /// workspace listing and the combined root.
 fn undeclared_workspace_fixture() -> tempfile::TempDir {
@@ -3394,7 +3394,7 @@ fn rotted_baseline_project(saved: u64, remaining: u64) -> tempfile::TempDir {
             .to_str()
             .expect("temp path is UTF-8"),
     ]);
-    let saved_entries = parse_json(&save)["total_issues"].as_u64().unwrap_or(0);
+    let saved_entries = parse_json(&save)["total_findings"].as_u64().unwrap_or(0);
     assert_eq!(
         saved_entries, saved,
         "the saved baseline must hold exactly {saved} entries: {}",
@@ -3425,7 +3425,7 @@ fn partially_stale_dead_code_baseline_warns_on_human_output() {
     let output = run_with_baseline(project.path(), &[]);
     assert!(
         output.stderr.contains(
-            "Warning: baseline is partially stale: 2 of 4 entries matched no current issue"
+            "Warning: baseline is partially stale: 2 of 4 entries matched no current finding"
         ),
         "a half-rotten baseline must say so on stderr: {}",
         output.stderr
@@ -3471,7 +3471,7 @@ fn cleaned_project_does_not_warn_about_a_fully_stale_baseline() {
         output.stderr
     );
     assert!(
-        !output.stderr.contains("matched 0 current issues"),
+        !output.stderr.contains("matched 0 current findings"),
         "a run with no findings cannot tell rot from success: {}",
         output.stderr
     );
@@ -3505,7 +3505,7 @@ fn zero_overlap_still_warns_when_the_run_has_findings() {
     assert!(
         output
             .stderr
-            .contains("Warning: baseline has 4 entries but matched 0 current issues"),
+            .contains("Warning: baseline has 4 entries but matched 0 current findings"),
         "the zero-overlap wording is unchanged: {}",
         output.stderr
     );
@@ -3554,7 +3554,7 @@ fn fail_on_stale_baseline_exits_one_on_a_cleaned_project() {
         output.stderr
     );
     assert!(
-        !output.stderr.contains("matched 0 current issues"),
+        !output.stderr.contains("matched 0 current findings"),
         "the advisory warning stays silent on a cleaned project: {}",
         output.stderr
     );
@@ -3777,7 +3777,7 @@ fn scoped_run_does_not_warn_about_baseline_staleness() {
         output.stderr
     );
     assert!(
-        !output.stderr.contains("matched 0 current issues"),
+        !output.stderr.contains("matched 0 current findings"),
         "re-saving from a narrowed run would gut the baseline, so do not advise it: {}",
         output.stderr
     );
@@ -3847,7 +3847,7 @@ fn explain_skipped_names_the_built_in_pattern_that_excluded_source_files() {
 
 /// Issue #2638, the headline case: the whole source tree sat under a matched
 /// directory, so the run analyzed nothing. That run says why on stderr without
-/// any flag, because a green "No issues found" is the misleading answer.
+/// any flag, because a green "No findings found" is the misleading answer.
 #[test]
 fn a_run_whose_whole_source_tree_was_excluded_says_so_by_default() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -4164,7 +4164,7 @@ fn a_cleaned_project_reports_a_silent_advisory_and_a_tripped_gate() {
     let project = rotted_baseline_project(4, 0);
     let output = run_with_baseline(project.path(), &["--format", "json", "--quiet"]);
     let envelope = parse_json(&output);
-    assert_eq!(envelope["total_issues"], 0);
+    assert_eq!(envelope["total_findings"], 0);
     let staleness = &envelope["baseline_staleness"];
     assert_eq!(staleness["current_findings"], 0);
     assert_eq!(staleness["stale"], false);
@@ -4975,7 +4975,7 @@ fn suppression_footer_omits_the_stale_count_when_the_rule_is_off() {
     let dir = stale_suppression_project("off");
     let output = run_fallow_in_root("dead-code", dir.path(), &[]);
     assert!(
-        output.stderr.contains("1 issue \u{b7} 1 suppressed\n"),
+        output.stderr.contains("1 finding \u{b7} 1 suppressed\n"),
         "the footer must end after the suppressed count: {}",
         output.stderr
     );
@@ -4993,7 +4993,7 @@ fn suppression_footer_keeps_the_stale_count_when_one_is_reported() {
     assert!(
         output
             .stderr
-            .contains("2 issues \u{b7} 1 suppressed \u{b7} 1 stale suppression\n"),
+            .contains("2 findings \u{b7} 1 suppressed \u{b7} 1 stale suppression\n"),
         "the footer must keep the reported count: {}",
         output.stderr
     );

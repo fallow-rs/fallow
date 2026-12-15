@@ -25,7 +25,7 @@ fn write(path: &Path, contents: &str) {
 }
 
 #[test]
-fn gitlab_codeowners_reproduction_from_issue_127() {
+fn gitlab_codeowners_reproduction_from_finding_127() {
     let dir = tempfile::tempdir().expect("create temp dir");
     let codeowners = "\
 # Default section (no header, rules before first section)

@@ -1,5 +1,5 @@
 # Legacy renderer for fallow before 3.4.2. The action runs this file only when
-# the binary has no `fallow report`. Do not add new issue kinds: the binaries
+# the binary has no `fallow report`. Do not add new finding kinds: the binaries
 # that use this file do not emit them. Newer binaries render natively.
 
 def docs(anchor): "https://fallow.tools/docs/explanations/dead-code/#" + anchor;
@@ -35,13 +35,13 @@ def section(name; key; header; fmt):
     "\n\n</details>\n"
   else "" end;
 
-if .total_issues == 0 then
+if .total_findings == 0 then
   "# Fallow Analysis\n\n" +
-  "> [!NOTE]\n> **No issues found** \u00b7 \(.elapsed_ms)ms\n\n" +
-  "All exports are used, all dependencies are declared, and no issues were detected."
+  "> [!NOTE]\n> **No findings found** \u00b7 \(.elapsed_ms)ms\n\n" +
+  "All exports are used, all dependencies are declared, and no findings were detected."
 else
   "# Fallow Analysis\n\n" +
-  "> [!WARNING]\n> **\(.total_issues) issues** found \u00b7 \(.elapsed_ms)ms\n\n" +
+  "> [!WARNING]\n> **\(.total_findings) findings** found \u00b7 \(.elapsed_ms)ms\n\n" +
   "| Category | Count |\n|----------|------:|\n" +
   ([
     table_row("Unused files"; "unused_files"; "unused-files"),
@@ -237,8 +237,8 @@ else
     "`devDependencies` imported by production code at runtime \u2014 consider moving to `dependencies` so a production-only install does not break.\n\n| Package |\n|---------|\n";
     "| `\(.package_name)` |") +
   section("Stale suppressions"; "stale_suppressions";
-    "Suppression comments or JSDoc tags that no longer match any active issue.\n\n| File | Line | Description |\n|------|-----:|-------------|\n";
-    "| `\(.path)` | \(.line) | \(if .missing_reason == true then "missing reason\(if .origin.issue_kind then " for `\(.origin.issue_kind)`" else "" end)" elif .origin.type == "jsdoc_tag" then "`@expected-unused` on `\(.origin.export_name)`" elif (.origin.kind_known == false) then "unknown kind `\(.origin.issue_kind)`" elif .origin.issue_kind then "`\(.origin.issue_kind)`" else "blanket" end) |") +
+    "Suppression comments or JSDoc tags that no longer match any active finding.\n\n| File | Line | Description |\n|------|-----:|-------------|\n";
+    "| `\(.path)` | \(.line) | \(if .missing_reason == true then "missing reason\(if .origin.finding_kind then " for `\(.origin.finding_kind)`" else "" end)" elif .origin.type == "jsdoc_tag" then "`@expected-unused` on `\(.origin.export_name)`" elif (.origin.kind_known == false) then "unknown kind `\(.origin.finding_kind)`" elif .origin.finding_kind then "`\(.origin.finding_kind)`" else "blanket" end) |") +
   section("Unused catalog entries"; "unused_catalog_entries";
     "pnpm catalog entries not referenced by any workspace package.\n\n| Entry | Catalog | Location | Hardcoded consumers |\n|-------|---------|----------|---------------------|\n";
     "| `\(.entry_name)` | `\(.catalog_name)` | `\(.path):\(.line)` | \(if ((.hardcoded_consumers // []) | length) > 0 then (.hardcoded_consumers | map("`\(.)`") | join(", ")) else "" end) |") +

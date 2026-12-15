@@ -379,7 +379,7 @@ mod tests {
             .collect();
         let graph = ModuleGraph::build(&resolved_modules, &entry_points, &files);
 
-        let supps = vec![Suppression::issue(0, 1, Rule::UnusedFile)];
+        let supps = vec![Suppression::finding(0, 1, Rule::UnusedFile)];
         let supps_slice: &[Suppression] = &supps;
         let mut supp_map: FxHashMap<FileId, &[Suppression]> = FxHashMap::default();
         supp_map.insert(FileId(1), supps_slice);

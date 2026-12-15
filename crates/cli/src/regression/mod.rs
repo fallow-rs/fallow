@@ -51,7 +51,12 @@ pub fn upgrade_external_baseline(source: &str) -> Result<Option<String>, String>
         return Ok(None);
     }
     let fields = file.as_object_mut().ok_or("Expected a regression object")?;
-    if !fields.contains_key("check") && !fields.contains_key("dupes") {
+    if !fields.contains_key("check")
+        && !fields.contains_key("dupes")
+        && fields
+            .get("dead_code")
+            .is_none_or(|section| section.get("total_issues").is_none())
+    {
         return Ok(None);
     }
     for (old, new) in [("check", "dead_code"), ("dupes", "duplication")] {
@@ -63,6 +68,14 @@ pub fn upgrade_external_baseline(source: &str) -> Result<Option<String>, String>
             }
             fields.insert(new.into(), section);
         }
+    }
+    if let Some(counts) = fields
+        .get_mut("dead_code")
+        .and_then(serde_json::Value::as_object_mut)
+        && let Some(total) = counts.remove("total_issues")
+        && counts.insert("total_findings".into(), total).is_some()
+    {
+        return Err("Conflicting total_issues and total_findings regression counts".into());
     }
     file["schema_version"] = counts::REGRESSION_SCHEMA_VERSION.into();
     let text = serde_json::to_string_pretty(&file).map_err(|e| e.to_string())?;

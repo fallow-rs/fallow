@@ -1802,7 +1802,7 @@ test("adds", async () => {
             report
                 .errors
                 .iter()
-                .any(|issue| issue.code == "worktree-changed"),
+                .any(|finding| finding.code == "worktree-changed"),
             "{:#?}",
             report.errors
         );

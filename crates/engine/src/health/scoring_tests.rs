@@ -610,7 +610,7 @@ fn inherited_crap_suppression_keeps_raw_function_measurements() {
     };
     for (suppressed, expected_above) in [(false, 2), (true, 1)] {
         module.suppressions = if suppressed {
-            vec![crate::suppress::Suppression::issue(
+            vec![crate::suppress::Suppression::finding(
                 1,
                 1,
                 crate::suppress::Rule::Complexity,

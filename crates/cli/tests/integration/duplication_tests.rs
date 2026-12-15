@@ -1313,7 +1313,7 @@ fn duplication_compact_output_includes_traceable_clone_metadata() {
     );
     assert!(
         output.stdout.contains("code-duplication:"),
-        "compact duplication output should use the code-duplication issue tag. stdout: {}",
+        "compact duplication output should use the code-duplication finding tag. stdout: {}",
         output.stdout
     );
     assert!(

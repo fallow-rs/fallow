@@ -38,9 +38,9 @@ pub const MUTATION_PLAN_SCHEMA_VERSION: u32 = 1;
 pub const MUTATION_INSPECT_SCHEMA_VERSION: u32 = 1;
 /// Current mutation tasks schema version.
 pub const MUTATION_TASKS_SCHEMA_VERSION: u32 = 1;
-/// The code of the run issue for tests that share a test id in the dry run.
+/// The code of the run finding for tests that share a test id in the dry run.
 pub const DUPLICATE_TEST_IDS_CODE: &str = "duplicate-test-ids";
-/// The code of the run issue for tests that the dry run skipped or marked as
+/// The code of the run finding for tests that the dry run skipped or marked as
 /// todo, in a test file of the plan. Such a test checks nothing.
 pub const SKIPPED_TESTS_CODE: &str = "skipped-tests";
 
@@ -965,7 +965,7 @@ pub struct MutationWorktreeCheck {
 /// An error of a run that did not stop the run.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub struct MutationRunIssue {
+pub struct MutationRunFinding {
     /// A stable kebab-case code: `cache-write-failed`,
     /// `duplicate-test-ids`, `journal-write-failed`,
     /// `reach-selection-violation`, `runtime-error`, `skipped-tests`,
@@ -974,7 +974,7 @@ pub struct MutationRunIssue {
     pub code: String,
     /// A description.
     pub message: String,
-    /// The mutant of the issue.
+    /// The mutant of the finding.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mutant_id: Option<String>,
     /// The last part of the companion stderr.
@@ -1341,7 +1341,7 @@ pub struct MutationReport {
     /// The git worktree check.
     pub worktree: MutationWorktreeCheck,
     /// The errors that did not stop the run.
-    pub errors: Vec<MutationRunIssue>,
+    pub errors: Vec<MutationRunFinding>,
     /// The wall time of each phase.
     pub timings: MutationTimings,
     /// The mutated files with their SHA-256 digest at plan time, sorted by

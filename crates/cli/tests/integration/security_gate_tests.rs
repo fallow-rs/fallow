@@ -186,19 +186,19 @@ fn gate_exits_2_without_a_diff_source() {
 }
 
 #[test]
-fn gate_supersedes_fail_on_issues_when_no_new_sink() {
-    // `--fail-on-issues` alone would exit 1 (the fixture has pre-existing
+fn gate_supersedes_fail_on_findings_when_no_new_sink() {
+    // `--fail-on-findings` alone would exit 1 (the fixture has pre-existing
     // candidates). In gate mode the gate is authoritative: no NEW sink in the
     // changed lines exits 0, NOT 1 (the gate must not re-gate the backlog).
     let root = fixture_path("security-dangerous-html");
     let (code, stdout) = run_security_gate_new(
         &root,
-        &["--candidates", "--diff-stdin", "--fail-on-issues"],
+        &["--candidates", "--diff-stdin", "--fail-on-findings"],
         Some(NON_SINK_DIFF),
     );
     assert_eq!(
         code, 0,
-        "gate must supersede --fail-on-issues when no new sink; stdout: {stdout}"
+        "gate must supersede --fail-on-findings when no new sink; stdout: {stdout}"
     );
 }
 

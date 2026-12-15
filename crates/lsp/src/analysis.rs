@@ -568,7 +568,7 @@ fn refine_type_aware_project(
         semantic_session,
         changes,
         options,
-        &fallow_types::issue_filter_set::Selection::Default,
+        &fallow_types::finding_filter_set::Selection::Default,
         output,
     );
     if let Err(error) = result {

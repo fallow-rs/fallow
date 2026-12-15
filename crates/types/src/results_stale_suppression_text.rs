@@ -11,7 +11,7 @@ impl StaleSuppression {
     pub fn description(&self) -> String {
         match &self.origin {
             SuppressionOrigin::Comment {
-                issue_kind,
+                finding_kind,
                 reason,
                 is_file_level,
                 is_range,
@@ -24,7 +24,7 @@ impl StaleSuppression {
                 } else {
                     "fallow-ignore-next-line"
                 };
-                match issue_kind {
+                match finding_kind {
                     Some(kind) => match reason {
                         Some(reason) => format!("// {directive} {kind} -- {reason}"),
                         None => format!("// {directive} {kind}"),
@@ -55,7 +55,7 @@ impl StaleSuppression {
     pub fn explanation(&self) -> String {
         match &self.origin {
             SuppressionOrigin::Comment {
-                issue_kind,
+                finding_kind,
                 is_file_level,
                 is_range,
                 kind_known,
@@ -71,22 +71,22 @@ impl StaleSuppression {
                 } else {
                     "on the next line"
                 };
-                match issue_kind {
+                match finding_kind {
                     Some(kind) if !*kind_known => match closest_known_kind_name(kind) {
                         Some(suggestion) => format!(
-                            "'{kind}' is not a recognized fallow issue kind. Did you mean '{suggestion}'? Other tokens on this line still apply."
+                            "'{kind}' is not a recognized fallow rule. Did you mean '{suggestion}'? Other tokens on this line still apply."
                         ),
                         None => format!(
-                            "'{kind}' is not a recognized fallow issue kind. Other tokens on this line still apply."
+                            "'{kind}' is not a recognized fallow rule. Other tokens on this line still apply."
                         ),
                     },
                     Some(kind) => format!(
-                        "no {kind} issue found {scope}{}{}",
+                        "no {kind} finding found {scope}{}{}",
                         self.next_line_hint(),
                         self.evidence_hint()
                     ),
                     None => format!(
-                        "no issues found {scope}{}{}",
+                        "no findings found {scope}{}{}",
                         self.next_line_hint(),
                         self.evidence_hint()
                     ),
@@ -119,9 +119,9 @@ impl StaleSuppression {
                 } else {
                     "a"
                 };
-                format!("{article} {kinds} issue")
+                format!("{article} {kinds} finding")
             } else {
-                format!("{kinds} issues")
+                format!("{kinds} findings")
             };
             return format!(
                 "; the next line has {found}, use `fallow-ignore-next-line {}`",

@@ -52,7 +52,7 @@ use fallow_engine::programmatic::{
     serialize_feature_flags_programmatic_json, serialize_health_programmatic_json,
     serialize_trace_export_programmatic_json,
 };
-use fallow_types::issue_filter_set::Selection;
+use fallow_types::finding_filter_set::Selection;
 use fallow_types::rules::Selector;
 use serde_json::Value;
 

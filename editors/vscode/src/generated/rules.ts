@@ -5,7 +5,7 @@
  * `editors/vscode/scripts/codegen-contracts.mjs`.
  *
  * The schema rows are derived from Rust's `RuleDescriptor` registry. Update
- * `crates/types/src/issue_meta.rs`, then run
+ * `crates/types/src/finding_meta.rs`, then run
  * `pnpm --dir editors/vscode run codegen:contracts`.
  */
 /* eslint-disable */
@@ -72,7 +72,7 @@ export const RESULT_KEYS = {
   "dynamic-segment-name-conflict": "dynamic_segment_name_conflicts"
 } as const;
 
-export const ISSUE_TYPE_DEFAULTS = {
+export const RULE_DEFAULTS = {
   "unused-files": true,
   "unused-exports": true,
   "unused-types": true,
@@ -131,11 +131,11 @@ export const ISSUE_TYPE_DEFAULTS = {
   "duplicate-prop-shape": true
 } as const;
 
-export type IssueTypeKey = keyof typeof ISSUE_TYPE_DEFAULTS;
+export type RuleKey = keyof typeof RULE_DEFAULTS;
 
-export type IssueTypeConfig = Readonly<Record<IssueTypeKey, boolean>>;
+export type RuleConfig = Readonly<Record<RuleKey, boolean>>;
 
-export const ISSUE_TYPE_ALIASES: Readonly<Record<string, IssueTypeKey>> = {
+export const RULE_ALIASES: Readonly<Record<string, RuleKey>> = {
   "absent-component-prop": "absent-component-props",
   "boundary-call-violation": "boundary-violation",
   "boundary-call-violations": "boundary-violation",

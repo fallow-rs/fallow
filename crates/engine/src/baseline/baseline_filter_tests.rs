@@ -3,7 +3,7 @@
 use super::*;
 
 #[test]
-fn filter_keeps_new_issues_not_in_baseline() {
+fn filter_keeps_new_findings_not_in_baseline() {
     let baseline = BaselineData {
         settings: BaselineSettings::dead_code(
             &fallow_types::semantic::SemanticAnalysisIdentity::syntactic(),
@@ -83,7 +83,7 @@ fn filter_keeps_new_issues_not_in_baseline() {
         ],
         ..Default::default()
     };
-    let filtered = filter_new_issues(results, &baseline, Path::new(""));
+    let filtered = filter_new_findings(results, &baseline, Path::new(""));
     assert_eq!(filtered.unused_files.len(), 1);
     assert_eq!(
         filtered.unused_files[0].file.path,
@@ -188,7 +188,7 @@ fn filter_new_exports_by_file_and_name() {
         ],
         ..Default::default()
     };
-    let filtered = filter_new_issues(results, &baseline, Path::new(""));
+    let filtered = filter_new_findings(results, &baseline, Path::new(""));
     assert_eq!(filtered.unused_exports.len(), 1);
     assert_eq!(filtered.unused_exports[0].export.export_name, "helperB");
 }

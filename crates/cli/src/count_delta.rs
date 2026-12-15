@@ -1,4 +1,4 @@
-//! Signed difference between two issue counts.
+//! Signed difference between two finding counts.
 
 /// Returns `current - previous` as an `i64`, saturated at the `i64` bounds.
 ///

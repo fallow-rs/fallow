@@ -89,7 +89,7 @@ pub(super) fn record_combined_impact(
     }
     let duplication_report = duplication_result.map(|duplication| &duplication.report);
 
-    let dead_code = check.results.total_issues();
+    let dead_code = check.results.total_findings();
     let complexity = health.report.findings.len();
     let duplication = duplication_report.map_or(0, |report| report.clone_groups.len());
     let counts = crate::impact::ImpactCounts::from_combined(dead_code, complexity, duplication);

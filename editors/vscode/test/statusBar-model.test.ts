@@ -35,7 +35,7 @@ const audit = (verdict: AuditOutput["verdict"], introduced = 0): AuditOutput => 
   elapsed_ms: 10,
   summary: {
     by_rule: {},
-    dead_code_issues: introduced,
+    dead_code_findings: introduced,
     dead_code_has_errors: false,
     complexity_findings: 0,
     max_cyclomatic: null,
@@ -80,7 +80,7 @@ const resultModel = (overrides: Partial<StatusModel> = {}): StatusModel => ({
   ...initialStatusModel(),
   analysis: {
     kind: "result",
-    params: params({ totalIssues: 9, unusedExports: 9, cloneGroups: 3, duplicationPercentage: 2.34 }),
+    params: params({ totalFindings: 9, unusedExports: 9, cloneGroups: 3, duplicationPercentage: 2.34 }),
   },
   health: { grade: "C", label: "C (72)" },
   ...overrides,

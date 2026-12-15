@@ -37,7 +37,7 @@ test(
     const outputRoot = temporaryRoot("fallow-vscode-stage");
     const generatedPaths = [
       "editors/vscode/package.json",
-      "editors/vscode/src/generated/issue-types.ts",
+      "editors/vscode/src/generated/rules.ts",
       "editors/vscode/src/generated/lsp-initialization-options.d.ts",
       "editors/vscode/src/generated/output-contract.d.ts",
       "npm/fallow/types/output-contract.d.ts",

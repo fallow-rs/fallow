@@ -561,7 +561,7 @@ const MINIMIZED_FAILURES: usize = 2;
 /// rule is taken out.
 struct Regression {
     name: &'static str,
-    /// The pull request or issue of the fix.
+    /// The pull request or finding of the fix.
     fix: &'static str,
     spec: fn() -> Spec,
 }

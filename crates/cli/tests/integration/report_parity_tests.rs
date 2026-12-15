@@ -217,7 +217,7 @@ fn assert_saved_error_preserves_failure(extra: &serde_json::Value) {
     std::fs::write(
         &path,
         serde_json::json!({
-            "kind": "dead-code", "total_issues": 1,
+            "kind": "dead-code", "total_findings": 1,
                 "unused_exports": [{ "path": "src/unused.ts", "line": 1, "col": 0,
                     "export_name": "legacyUnused", "is_re_export": false, "is_type_only": false }]
         })
@@ -622,7 +622,7 @@ fn saved_architecture_reports_match_direct_rendering() {
             serde_json::from_slice(&json.stdout).expect("architecture JSON");
         assert_eq!(envelope["kind"], "architecture", "{fixture}");
         assert!(
-            envelope["total_issues"].as_u64().unwrap_or(0) > 0,
+            envelope["total_findings"].as_u64().unwrap_or(0) > 0,
             "{fixture} must have an architecture finding so the parity is not vacuous"
         );
         assert_saved_report_parity(&root, Some("architecture"));
@@ -974,7 +974,7 @@ fn saved_audit_verdict_survives_pr_comment_rendering() {
                 "base_ref": "main",
                 "elapsed_ms": 0,
                 "summary": {
-                    "dead_code_issues": 0,
+                    "dead_code_findings": 0,
                     "dead_code_has_errors": false,
                     "complexity_findings": 0,
                     "max_cyclomatic": null,

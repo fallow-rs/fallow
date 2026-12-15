@@ -461,7 +461,7 @@ if [ "${MOCK_TYPE_AWARE_HEALTH_INCOMPLETE:-}" = "1" ]; then
   exit 1
 fi
 if [ "${MOCK_TYPE_AWARE_INCOMPLETE:-}" = "1" ]; then
-  printf '%s\n' '{"kind":"dead-code","schema_version":9,"version":"test","total_issues":0,"_meta":{"type_aware":{"required_completeness":"complete","identity":{"completeness":"partial"},"queries":[]}}}'
+  printf '%s\n' '{"kind":"dead-code","schema_version":9,"version":"test","total_findings":0,"_meta":{"type_aware":{"required_completeness":"complete","identity":{"completeness":"partial"},"queries":[]}}}'
   exit 1
 fi
 if [ "${MOCK_BASELINE_STALENESS:-}" = "1" ]; then
@@ -470,7 +470,7 @@ if [ "${MOCK_BASELINE_STALENESS:-}" = "1" ]; then
   fi
   # The real binary serializes scope_reasons in its own declaration order,
   # never in argv order, so the mock sorts into that order too.
-  REASON_ORDER="diff changed-since package-baselines changed-files workspace changed-workspaces scope file issue-type-filter production include-entry-exports"
+  REASON_ORDER="diff changed-since package-baselines changed-files workspace changed-workspaces scope file rule-filter production include-entry-exports"
   found=""
   for arg in "$@"; do
     case "$arg" in
@@ -513,27 +513,27 @@ if [ "${MOCK_BASELINE_STALENESS:-}" = "1" ]; then
   # section carries no staleness, so each section is read on its own.
   if [ "${MOCK_BARE_SECTIONS:-}" = "1" ]; then
     if [ "$scoped" = "true" ]; then
-      printf '{"total_issues":0,"health":{"summary":{"baseline_staleness":{"baseline_entries":6,"matched_entries":0,"stale_entries":6,"current_findings":0,"change_scoped":true,"stale":false,"warning":"none","gate_trips":false,"scope_reasons":[%s]}}},"gate_outcomes":{"stale-baseline":{"status":"skipped","enforced":false}}}\n' "$reasons"
+      printf '{"total_findings":0,"health":{"summary":{"baseline_staleness":{"baseline_entries":6,"matched_entries":0,"stale_entries":6,"current_findings":0,"change_scoped":true,"stale":false,"warning":"none","gate_trips":false,"scope_reasons":[%s]}}},"gate_outcomes":{"stale-baseline":{"status":"skipped","enforced":false}}}\n' "$reasons"
     elif [[ "${MOCK_CONFIG_JSON:-}" == *'"duplication"'* ]]; then
-      printf '%s\n' '{"total_issues":0,"health":{"summary":{"baseline_staleness":{"baseline_entries":6,"matched_entries":2,"stale_entries":4,"current_findings":2,"change_scoped":false,"stale":true,"warning":"partial","gate_trips":true}}},"duplication":{"baseline_staleness":{"baseline_entries":1,"matched_entries":1,"stale_entries":0,"current_findings":1,"change_scoped":false,"stale":false,"warning":"none","gate_trips":false}},"gate_outcomes":{"stale-baseline":{"status":"fail","enforced":false}}}'
+      printf '%s\n' '{"total_findings":0,"health":{"summary":{"baseline_staleness":{"baseline_entries":6,"matched_entries":2,"stale_entries":4,"current_findings":2,"change_scoped":false,"stale":true,"warning":"partial","gate_trips":true}}},"duplication":{"baseline_staleness":{"baseline_entries":1,"matched_entries":1,"stale_entries":0,"current_findings":1,"change_scoped":false,"stale":false,"warning":"none","gate_trips":false}},"gate_outcomes":{"stale-baseline":{"status":"fail","enforced":false}}}'
     else
-      printf '%s\n' '{"total_issues":0,"health":{"summary":{"baseline_staleness":{"baseline_entries":6,"matched_entries":2,"stale_entries":4,"current_findings":2,"change_scoped":false,"stale":true,"warning":"partial","gate_trips":true}}},"gate_outcomes":{"stale-baseline":{"status":"fail","enforced":false}}}'
+      printf '%s\n' '{"total_findings":0,"health":{"summary":{"baseline_staleness":{"baseline_entries":6,"matched_entries":2,"stale_entries":4,"current_findings":2,"change_scoped":false,"stale":true,"warning":"partial","gate_trips":true}}},"gate_outcomes":{"stale-baseline":{"status":"fail","enforced":false}}}'
     fi
     exit 0
   fi
   if [ "${MOCK_BARE_SECTIONS:-}" = "2" ]; then
-    printf '%s\n' '{"total_issues":0,"duplication":{"baseline_staleness":{"baseline_entries":0,"matched_entries":0,"stale_entries":0,"current_findings":0,"change_scoped":false,"stale":false,"warning":"none","gate_trips":true,"unrecognised_format":true,"saved_by":"health"}},"gate_outcomes":{"stale-baseline":{"status":"fail","enforced":false}}}'
+    printf '%s\n' '{"total_findings":0,"duplication":{"baseline_staleness":{"baseline_entries":0,"matched_entries":0,"stale_entries":0,"current_findings":0,"change_scoped":false,"stale":false,"warning":"none","gate_trips":true,"unrecognised_format":true,"saved_by":"health"}},"gate_outcomes":{"stale-baseline":{"status":"fail","enforced":false}}}'
     exit 0
   fi
   if [ "${MOCK_BARE_SECTIONS:-}" = "4" ]; then
-    printf '%s\n' '{"total_issues":0,"health":{"summary":{"baseline_staleness":{"baseline_entries":6,"matched_entries":6,"stale_entries":0,"tightenable_entries":1,"current_findings":6,"change_scoped":false,"stale":false,"warning":"none","gate_trips":true}}},"gate_outcomes":{"stale-baseline":{"status":"fail","enforced":false}}}'
+    printf '%s\n' '{"total_findings":0,"health":{"summary":{"baseline_staleness":{"baseline_entries":6,"matched_entries":6,"stale_entries":0,"tightenable_entries":1,"current_findings":6,"change_scoped":false,"stale":false,"warning":"none","gate_trips":true}}},"gate_outcomes":{"stale-baseline":{"status":"fail","enforced":false}}}'
     exit 0
   fi
   if [ "$scoped" = "true" ]; then
     if [ "${MOCK_NO_SCOPE_REASONS:-}" = "1" ]; then
-      printf '%s\n' '{"total_issues":0,"baseline_staleness":{"baseline_entries":8,"matched_entries":0,"stale_entries":8,"current_findings":0,"change_scoped":true,"stale":false,"warning":"none","gate_trips":false}}'
+      printf '%s\n' '{"total_findings":0,"baseline_staleness":{"baseline_entries":8,"matched_entries":0,"stale_entries":8,"current_findings":0,"change_scoped":true,"stale":false,"warning":"none","gate_trips":false}}'
     else
-      printf '{"total_issues":0,"baseline_staleness":{"baseline_entries":8,"matched_entries":0,"stale_entries":8,"current_findings":0,"change_scoped":true,"stale":false,"warning":"none","gate_trips":false,"scope_reasons":[%s]}}\n' "$reasons"
+      printf '{"total_findings":0,"baseline_staleness":{"baseline_entries":8,"matched_entries":0,"stale_entries":8,"current_findings":0,"change_scoped":true,"stale":false,"warning":"none","gate_trips":false,"scope_reasons":[%s]}}\n' "$reasons"
     fi
     exit 0
   fi
@@ -545,45 +545,45 @@ if [ "${MOCK_BASELINE_STALENESS:-}" = "1" ]; then
     # Every section states its recognition verdict outright, including a
     # literal `false`, which the shared reader keeps distinct from an absent
     # member.
-    printf '%s\n' '{"kind":"audit","total_issues":0,"verdict":"pass","dead_code":{"baseline_staleness":{"baseline_entries":12,"matched_entries":4,"stale_entries":8,"current_findings":4,"change_scoped":true,"stale":false,"warning":"none","gate_trips":false,"unrecognised_format":false,"scope_reasons":["changed-since"]}},"complexity":{"summary":{"baseline_staleness":{"baseline_entries":0,"matched_entries":0,"stale_entries":0,"current_findings":0,"change_scoped":true,"stale":false,"warning":"none","gate_trips":true,"unrecognised_format":true,"scope_reasons":["changed-files"]}}},"gate_outcomes":{"stale-baseline":{"status":"skipped","enforced":false},"audit-verdict":{"status":"pass","enforced":true}}}'
+    printf '%s\n' '{"kind":"audit","total_findings":0,"verdict":"pass","dead_code":{"baseline_staleness":{"baseline_entries":12,"matched_entries":4,"stale_entries":8,"current_findings":4,"change_scoped":true,"stale":false,"warning":"none","gate_trips":false,"unrecognised_format":false,"scope_reasons":["changed-since"]}},"complexity":{"summary":{"baseline_staleness":{"baseline_entries":0,"matched_entries":0,"stale_entries":0,"current_findings":0,"change_scoped":true,"stale":false,"warning":"none","gate_trips":true,"unrecognised_format":true,"scope_reasons":["changed-files"]}}},"gate_outcomes":{"stale-baseline":{"status":"skipped","enforced":false},"audit-verdict":{"status":"pass","enforced":true}}}'
     exit 0
   fi
   if [ "${MOCK_AUDIT_BASELINES:-}" = "1" ]; then
-    printf '%s\n' '{"kind":"audit","total_issues":0,"verdict":"pass","dead_code":{"baseline_staleness":{"baseline_entries":12,"matched_entries":4,"stale_entries":8,"current_findings":4,"change_scoped":true,"stale":false,"warning":"none","gate_trips":false,"scope_reasons":["changed-since"]}},"duplication":{"baseline_staleness":{"baseline_entries":3,"matched_entries":0,"stale_entries":3,"current_findings":0,"change_scoped":true,"stale":false,"warning":"none","gate_trips":false,"scope_reasons":["changed-files"]}},"complexity":{"summary":{"baseline_staleness":{"baseline_entries":0,"matched_entries":0,"stale_entries":0,"current_findings":0,"change_scoped":true,"stale":false,"warning":"none","gate_trips":false,"unrecognised_format":true,"scope_reasons":["changed-files"]}}},"gate_outcomes":{"stale-baseline":{"status":"skipped","enforced":false},"audit-verdict":{"status":"pass","enforced":true}}}'
+    printf '%s\n' '{"kind":"audit","total_findings":0,"verdict":"pass","dead_code":{"baseline_staleness":{"baseline_entries":12,"matched_entries":4,"stale_entries":8,"current_findings":4,"change_scoped":true,"stale":false,"warning":"none","gate_trips":false,"scope_reasons":["changed-since"]}},"duplication":{"baseline_staleness":{"baseline_entries":3,"matched_entries":0,"stale_entries":3,"current_findings":0,"change_scoped":true,"stale":false,"warning":"none","gate_trips":false,"scope_reasons":["changed-files"]}},"complexity":{"summary":{"baseline_staleness":{"baseline_entries":0,"matched_entries":0,"stale_entries":0,"current_findings":0,"change_scoped":true,"stale":false,"warning":"none","gate_trips":false,"unrecognised_format":true,"scope_reasons":["changed-files"]}}},"gate_outcomes":{"stale-baseline":{"status":"skipped","enforced":false},"audit-verdict":{"status":"pass","enforced":true}}}'
     exit 0
   fi
   if [ "${MOCK_UNRECOGNISED_BASELINE:-}" = "3" ]; then
     # The writer member is a literal null, which reads as absent.
-    printf '%s\n' '{"total_issues":0,"baseline_staleness":{"baseline_entries":0,"matched_entries":0,"stale_entries":0,"current_findings":0,"change_scoped":false,"stale":false,"warning":"none","gate_trips":true,"unrecognised_format":true,"saved_by":null}}'
+    printf '%s\n' '{"total_findings":0,"baseline_staleness":{"baseline_entries":0,"matched_entries":0,"stale_entries":0,"current_findings":0,"change_scoped":false,"stale":false,"warning":"none","gate_trips":true,"unrecognised_format":true,"saved_by":null}}'
     exit 0
   fi
   if [ "${MOCK_UNRECOGNISED_BASELINE:-}" = "2" ]; then
     # The same file, with the writer named in saved_by.
-    printf '%s\n' '{"total_issues":0,"baseline_staleness":{"baseline_entries":0,"matched_entries":0,"stale_entries":0,"current_findings":0,"change_scoped":false,"stale":false,"warning":"none","gate_trips":true,"unrecognised_format":true,"saved_by":"health"}}'
+    printf '%s\n' '{"total_findings":0,"baseline_staleness":{"baseline_entries":0,"matched_entries":0,"stale_entries":0,"current_findings":0,"change_scoped":false,"stale":false,"warning":"none","gate_trips":true,"unrecognised_format":true,"saved_by":"health"}}'
     exit 0
   fi
   if [ "${MOCK_AUDIT_BASELINES:-}" = "3" ]; then
-    printf '%s\n' '{"kind":"audit","total_issues":0,"verdict":"pass","complexity":{"summary":{"baseline_staleness":{"baseline_entries":0,"matched_entries":0,"stale_entries":0,"current_findings":0,"change_scoped":true,"stale":false,"warning":"none","gate_trips":true,"unrecognised_format":true,"saved_by":"dead-code","scope_reasons":["changed-files"]}}},"gate_outcomes":{"stale-baseline":{"status":"skipped","enforced":false},"audit-verdict":{"status":"pass","enforced":true}}}'
+    printf '%s\n' '{"kind":"audit","total_findings":0,"verdict":"pass","complexity":{"summary":{"baseline_staleness":{"baseline_entries":0,"matched_entries":0,"stale_entries":0,"current_findings":0,"change_scoped":true,"stale":false,"warning":"none","gate_trips":true,"unrecognised_format":true,"saved_by":"dead-code","scope_reasons":["changed-files"]}}},"gate_outcomes":{"stale-baseline":{"status":"skipped","enforced":false},"audit-verdict":{"status":"pass","enforced":true}}}'
     exit 0
   fi
   if [ "${MOCK_UNRECOGNISED_BASELINE:-}" = "1" ]; then
     # gate_trips travels with the recognition verdict, as the binary reports it:
     # a file this command cannot read as its own suppresses nothing.
-    printf '%s\n' '{"total_issues":0,"baseline_staleness":{"baseline_entries":0,"matched_entries":0,"stale_entries":0,"current_findings":0,"change_scoped":false,"stale":false,"warning":"none","gate_trips":true,"unrecognised_format":true}}'
+    printf '%s\n' '{"total_findings":0,"baseline_staleness":{"baseline_entries":0,"matched_entries":0,"stale_entries":0,"current_findings":0,"change_scoped":false,"stale":false,"warning":"none","gate_trips":true,"unrecognised_format":true}}'
     exit 0
   fi
   if [ "${MOCK_ZERO_ENTRY_BASELINE:-}" = "1" ]; then
-    printf '%s\n' '{"total_issues":0,"baseline_staleness":{"baseline_entries":0,"matched_entries":0,"stale_entries":0,"current_findings":0,"change_scoped":false,"stale":false,"warning":"none","gate_trips":false}}'
+    printf '%s\n' '{"total_findings":0,"baseline_staleness":{"baseline_entries":0,"matched_entries":0,"stale_entries":0,"current_findings":0,"change_scoped":false,"stale":false,"warning":"none","gate_trips":false}}'
     exit 0
   fi
   if [ "${MOCK_TIGHTENABLE_ONLY:-}" = "1" ]; then
-    printf '%s\n' '{"total_issues":0,"summary":{"baseline_staleness":{"baseline_entries":6,"matched_entries":6,"stale_entries":0,"tightenable_entries":1,"current_findings":6,"change_scoped":false,"stale":false,"warning":"none","gate_trips":true}}}'
+    printf '%s\n' '{"total_findings":0,"summary":{"baseline_staleness":{"baseline_entries":6,"matched_entries":6,"stale_entries":0,"tightenable_entries":1,"current_findings":6,"change_scoped":false,"stale":false,"warning":"none","gate_trips":true}}}'
     exit 0
   fi
-  printf '%s\n' '{"total_issues":0,"baseline_staleness":{"baseline_entries":8,"matched_entries":3,"stale_entries":5,"current_findings":3,"change_scoped":false,"stale":true,"warning":"partial","gate_trips":true}}'
+  printf '%s\n' '{"total_findings":0,"baseline_staleness":{"baseline_entries":8,"matched_entries":3,"stale_entries":5,"current_findings":3,"change_scoped":false,"stale":true,"warning":"partial","gate_trips":true}}'
   exit 0
 fi
-printf '{"total_issues":0}\n'
+printf '{"total_findings":0}\n'
 SH
 chmod +x "$RUNNER_TMP/bin/fallow"
 OUT=$(cd "$RUNNER_TMP" && env \
@@ -595,7 +595,7 @@ OUT=$(cd "$RUNNER_TMP" && env \
   FALLOW_PRODUCTION_DEAD_CODE= \
   FALLOW_PRODUCTION_HEALTH= \
   FALLOW_PRODUCTION_DUPLICATION= \
-  FALLOW_FAIL_ON_ISSUES=false \
+  FALLOW_FAIL_ON_FINDINGS=false \
   FALLOW_MIN_SEVERITY= \
   FALLOW_INCLUDE_ENTRY_EXPORTS=false \
   FALLOW_ARGS= \
@@ -619,7 +619,7 @@ OUT=$(cd "$RUNNER_TMP" && env \
   FALLOW_FAIL_ON_STALE_BASELINE=false \
   FALLOW_WORKSPACE= \
   FALLOW_CHANGED_WORKSPACES= \
-  FALLOW_ISSUE_TYPES= \
+  FALLOW_ONLY_RULES= \
   FALLOW_FAIL_ON_REGRESSION=false \
   FALLOW_TOLERANCE=0 \
   FALLOW_REGRESSION_BASELINE= \
@@ -703,7 +703,7 @@ run_generated_gitlab_fixture() {
       PATH="$RUNNER_TMP/bin:$PATH" \
       FALLOW_COMMAND=check \
       FALLOW_ROOT="$RUNNER_TMP/root" \
-      FALLOW_FAIL_ON_ISSUES=false \
+      FALLOW_FAIL_ON_FINDINGS=false \
       FALLOW_DUPLICATION_MODE= \
       FALLOW_DRY_RUN=true \
       FALLOW_MAX_COMMENTS=50 \
@@ -1779,7 +1779,7 @@ assert_parity "unsupported package.json spec falls back" "$INSTALL_TMP/unsafe" "
 # on whether they:
 #   1. Reject `--baseline` / `--save-baseline` when command=audit.
 #   2. Treat fallow's structured-error JSON envelope as fatal before the
-#      issue counter sees null fields and emits issues=0.
+#      finding counter sees null fields and emits findings=0.
 # Asserting symmetric presence catches single-side edits without locking
 # down indentation or provider-specific env-var prefix differences.
 
@@ -1824,14 +1824,14 @@ assert_contains "$(cat "$CI_TEMPLATE_YAML")" "FALLOW_AUDIT_DEAD_CODE_BASELINE" \
   "parity: gitlab error message names FALLOW_AUDIT_DEAD_CODE_BASELINE"
 
 # Structured-error trap: both must inspect `.error == true` in the main
-# results file BEFORE any `// 0`-defaulted issue extraction.
-assert_wrapper_parity "both wrappers trap structured fallow errors before issue extraction" \
+# results file BEFORE any `// 0`-defaulted finding extraction.
+assert_wrapper_parity "both wrappers trap structured fallow errors before finding extraction" \
   "jq -e '\\.error == true' \"\\\$RESULTS_FILE\"" \
   "jq -e '\\.error == true' fallow-results\\.json" \
   "$ACTION_ANALYZE_SH"
 
 # Verdict-driven threshold for audit: both wrappers must gate on
-# `verdict == "fail"` for audit (severity-aware), not on raw issue count.
+# `verdict == "fail"` for audit (severity-aware), not on raw finding count.
 # Otherwise warn-tier findings fail CI even though the verdict says "warn"
 # (the original issue #302 bug).
 assert_wrapper_parity "both wrappers gate audit on verdict, not raw count" \
@@ -1839,7 +1839,7 @@ assert_wrapper_parity "both wrappers gate audit on verdict, not raw count" \
   'VERDICT.*=.*"fail"|VERDICT" = "fail"' \
   "$ACTION_ANALYZE_SH" "$DIR/../../action.yml"
 
-# Both wrappers must extract verdict + gate from audit JSON before issue count.
+# Both wrappers must extract verdict + gate from audit JSON before finding count.
 assert_wrapper_parity "both wrappers extract verdict from audit JSON" \
   'VERDICT=\$\(jq -r .*\.verdict' \
   'VERDICT=\$\(jq -r .*\.verdict' \
@@ -1884,7 +1884,7 @@ echo "  summary-fix.jq:"
 # summary-fix needs fix results, test with combined (may not have fix data)
 # Just verify it doesn't crash on missing data
 OUT=$(echo '{"fixes":[],"dry_run":true}' | jq -r -f "$SHARED_JQ_DIR/summary-fix.jq" 2>&1)
-assert_contains "$OUT" "No fixable issues" "empty fix: no fixable issues"
+assert_contains "$OUT" "No fixable findings" "empty fix: no fixable findings"
 
 # =========================================================================
 # GitLab CI YAML structure tests
@@ -1910,7 +1910,7 @@ assert_contains "$(cat "$CI_YAML")" "FALLOW_COMMENT" "has FALLOW_COMMENT variabl
 assert_contains "$(cat "$CI_YAML")" "FALLOW_SUMMARY_SCOPE" "has FALLOW_SUMMARY_SCOPE variable"
 assert_contains "$(cat "$CI_YAML")" "FALLOW_CODEQUALITY" "has FALLOW_CODEQUALITY variable"
 assert_contains "$(cat "$CI_YAML")" "FALLOW_SECURITY_GATE" "has FALLOW_SECURITY_GATE variable"
-assert_contains "$(cat "$CI_YAML")" '((.duplication.clone_groups // []) | length)' "combined issues use actionable duplication groups"
+assert_contains "$(cat "$CI_YAML")" '((.duplication.clone_groups // []) | length)' "combined findings use actionable duplication groups"
 assert_contains "$(cat "$CI_YAML")" "project_fallow_spec" "reads package.json fallow pin"
 assert_contains "$(cat "$CI_YAML")" "is_safe_version_spec" "validates fallow install spec"
 assert_contains "$(cat "$CI_YAML")" "FALLOW_INSTALL_DRY_RUN" "supports install dry-run testing"
@@ -2859,7 +2859,7 @@ mkdir -p "$GATE_WORK"
 
 gitlab_gate_envelope() {
   local gates=$1 extra=${2:-} body
-  body='"kind":"dead-code","schema_version":9,"version":"3.27.0","total_issues":0,"summary":{"total_issues":0},"unused_files":[],"unused_exports":[]'
+  body='"kind":"dead-code","schema_version":9,"version":"3.27.0","total_findings":0,"summary":{"total_findings":0},"unused_files":[],"unused_exports":[]'
   [ -n "$gates" ] && body="${body},\"gate_outcomes\":${gates}"
   [ -n "$extra" ] && body="${body},${extra}"
   printf '{%s}\n' "$body" > "$GATE_WORK/envelope.json"
@@ -2868,51 +2868,51 @@ gitlab_gate_envelope() {
 
 # A loaded health baseline filters the findings, but
 # summary.functions_above_threshold still counts the functions it accepts. The
-# issue count reads remaining_findings, so a fully baselined run is clean.
+# finding count reads remaining_findings, so a fully baselined run is clean.
 BASELINED_EXIT=0
 OUT=$(run_generated_gitlab_fixture "$GATE_WORK" \
   MOCK_GATE_ENVELOPE="$FIXTURES/health-baselined.json" \
   FALLOW_COMMAND=health \
   FALLOW_BASELINE=h.json \
-  FALLOW_FAIL_ON_ISSUES=true 2>&1) || BASELINED_EXIT=$?
-assert_contains "$OUT" "Found 0 issues" \
+  FALLOW_FAIL_ON_FINDINGS=true 2>&1) || BASELINED_EXIT=$?
+assert_contains "$OUT" "Found 0 findings" \
   "baselined count: FALLOW_COMMAND health counts only the findings the baseline does not accept"
 if [ "$BASELINED_EXIT" -eq 0 ]; then
-  pass "baselined count: a fully baselined health run passes FALLOW_FAIL_ON_ISSUES"
+  pass "baselined count: a fully baselined health run passes FALLOW_FAIL_ON_FINDINGS"
 else
-  fail "baselined count: a fully baselined health run passes FALLOW_FAIL_ON_ISSUES" "exit $BASELINED_EXIT"
+  fail "baselined count: a fully baselined health run passes FALLOW_FAIL_ON_FINDINGS" "exit $BASELINED_EXIT"
 fi
 jq '.summary.baseline_staleness.remaining_findings = 2' "$FIXTURES/health-baselined.json" > "$GATE_WORK/health-two-new.json"
 OUT=$(run_generated_gitlab_fixture "$GATE_WORK" \
   MOCK_GATE_ENVELOPE="$GATE_WORK/health-two-new.json" \
   FALLOW_COMMAND=health \
   FALLOW_BASELINE=h.json \
-  FALLOW_FAIL_ON_ISSUES=false)
-assert_contains "$OUT" "Found 2 issues" \
+  FALLOW_FAIL_ON_FINDINGS=false)
+assert_contains "$OUT" "Found 2 findings" \
   "baselined count: new functions above a threshold still count"
 BASELINED_EXIT=0
 OUT=$(run_generated_gitlab_fixture "$GATE_WORK" \
   MOCK_GATE_ENVELOPE="$FIXTURES/combined-health-baselined.json" \
   FALLOW_COMMAND= \
   FALLOW_HEALTH_BASELINE=h.json \
-  FALLOW_FAIL_ON_ISSUES=true 2>&1) || BASELINED_EXIT=$?
-assert_contains "$OUT" "Found 0 issues" \
+  FALLOW_FAIL_ON_FINDINGS=true 2>&1) || BASELINED_EXIT=$?
+assert_contains "$OUT" "Found 0 findings" \
   "baselined count: the bare run counts only the health findings the baseline does not accept"
 if [ "$BASELINED_EXIT" -eq 0 ]; then
-  pass "baselined count: a fully baselined bare run passes FALLOW_FAIL_ON_ISSUES"
+  pass "baselined count: a fully baselined bare run passes FALLOW_FAIL_ON_FINDINGS"
 else
-  fail "baselined count: a fully baselined bare run passes FALLOW_FAIL_ON_ISSUES" "exit $BASELINED_EXIT"
+  fail "baselined count: a fully baselined bare run passes FALLOW_FAIL_ON_FINDINGS" "exit $BASELINED_EXIT"
 fi
 
 # Diff-risk findings are introduced by the change, so both gates count them.
 for diff_risk_gate in new-only all; do
-  printf '{"command":"audit","verdict":"warn","attribution":{"gate":"%s","dead_code_introduced":0,"complexity_introduced":0,"duplication_introduced":0,"diff_risk_introduced":2},"summary":{"dead_code_issues":0,"complexity_findings":0,"duplication_clone_groups":0}}\n' \
+  printf '{"command":"audit","verdict":"warn","attribution":{"gate":"%s","dead_code_introduced":0,"complexity_introduced":0,"duplication_introduced":0,"diff_risk_introduced":2},"summary":{"dead_code_findings":0,"complexity_findings":0,"duplication_clone_groups":0}}\n' \
     "$diff_risk_gate" > "$GATE_WORK/audit-diff-risk.json"
   OUT=$(run_generated_gitlab_fixture "$GATE_WORK" \
     MOCK_GATE_ENVELOPE="$GATE_WORK/audit-diff-risk.json" \
     FALLOW_COMMAND=audit \
-    FALLOW_FAIL_ON_ISSUES=false)
-  assert_contains "$OUT" "Found 2 issues" \
+    FALLOW_FAIL_ON_FINDINGS=false)
+  assert_contains "$OUT" "Found 2 findings" \
     "audit count: the $diff_risk_gate gate counts diff-risk findings"
 done
 
@@ -2920,20 +2920,20 @@ done
 # `--worsened error`. Under `warn` it gives a warn verdict and no count.
 for worsened_mode in warn error; do
   if [ "$worsened_mode" = "error" ]; then worsened_verdict=fail; else worsened_verdict=warn; fi
-  printf '{"command":"audit","verdict":"%s","attribution":{"gate":"new-only","worsened":"%s","dead_code_introduced":0,"complexity_introduced":0,"complexity_inherited":1,"complexity_worsened":1,"duplication_introduced":0},"summary":{"dead_code_issues":0,"complexity_findings":1,"duplication_clone_groups":0}}\n' \
+  printf '{"command":"audit","verdict":"%s","attribution":{"gate":"new-only","worsened":"%s","dead_code_introduced":0,"complexity_introduced":0,"complexity_inherited":1,"complexity_worsened":1,"duplication_introduced":0},"summary":{"dead_code_findings":0,"complexity_findings":1,"duplication_clone_groups":0}}\n' \
     "$worsened_verdict" "$worsened_mode" > "$GATE_WORK/audit-worsened.json"
   WORSENED_EXIT=0
   OUT=$(run_generated_gitlab_fixture "$GATE_WORK" \
     MOCK_GATE_ENVELOPE="$GATE_WORK/audit-worsened.json" \
     FALLOW_COMMAND=audit \
-    FALLOW_FAIL_ON_ISSUES=true 2>&1) || WORSENED_EXIT=$?
+    FALLOW_FAIL_ON_FINDINGS=true 2>&1) || WORSENED_EXIT=$?
   if [ "$worsened_mode" = "error" ]; then
     assert_contains "$OUT" "Fallow audit failed (gate: new-only, 1 finding(s) at error severity" \
       "audit count: worsened error counts the worsened finding in the failure"
     [ "$WORSENED_EXIT" -ne 0 ] && pass "audit count: worsened error fails the pipeline" \
       || fail "audit count: worsened error fails the pipeline" "exit $WORSENED_EXIT"
   else
-    assert_contains "$OUT" "Found 0 issues" \
+    assert_contains "$OUT" "Found 0 findings" \
       "audit count: worsened warn does not count the worsened finding"
     [ "$WORSENED_EXIT" -eq 0 ] && pass "audit count: worsened warn passes the pipeline" \
       || fail "audit count: worsened warn passes the pipeline" "exit $WORSENED_EXIT"
@@ -2963,21 +2963,21 @@ rm -rf "$WORSENED_WORK"
 
 # Styling findings count like the GitHub Action counts them: every styling
 # finding under the all gate, and the introduced ones under new-only.
-printf '%s\n' '{"command":"audit","verdict":"warn","attribution":{"gate":"all"},"summary":{"dead_code_issues":0,"complexity_findings":0,"duplication_clone_groups":0},"complexity":{"styling_findings":[{"effective_severity":"warn"},{"effective_severity":"warn"},{"effective_severity":"warn"}]}}' \
+printf '%s\n' '{"command":"audit","verdict":"warn","attribution":{"gate":"all"},"summary":{"dead_code_findings":0,"complexity_findings":0,"duplication_clone_groups":0},"complexity":{"styling_findings":[{"effective_severity":"warn"},{"effective_severity":"warn"},{"effective_severity":"warn"}]}}' \
   > "$GATE_WORK/audit-styling-all.json"
 OUT=$(run_generated_gitlab_fixture "$GATE_WORK" \
   MOCK_GATE_ENVELOPE="$GATE_WORK/audit-styling-all.json" \
   FALLOW_COMMAND=audit \
-  FALLOW_FAIL_ON_ISSUES=false)
-assert_contains "$OUT" "Found 3 issues" \
+  FALLOW_FAIL_ON_FINDINGS=false)
+assert_contains "$OUT" "Found 3 findings" \
   "audit count: the all gate counts styling findings"
-printf '%s\n' '{"command":"audit","verdict":"warn","attribution":{"gate":"new-only","dead_code_introduced":0,"complexity_introduced":0,"duplication_introduced":0,"styling_introduced":1,"styling_inherited":2},"summary":{"dead_code_issues":0,"complexity_findings":0,"duplication_clone_groups":0},"complexity":{"styling_findings":[{"effective_severity":"warn","introduced":true},{"effective_severity":"warn","introduced":false},{"effective_severity":"warn","introduced":false}]}}' \
+printf '%s\n' '{"command":"audit","verdict":"warn","attribution":{"gate":"new-only","dead_code_introduced":0,"complexity_introduced":0,"duplication_introduced":0,"styling_introduced":1,"styling_inherited":2},"summary":{"dead_code_findings":0,"complexity_findings":0,"duplication_clone_groups":0},"complexity":{"styling_findings":[{"effective_severity":"warn","introduced":true},{"effective_severity":"warn","introduced":false},{"effective_severity":"warn","introduced":false}]}}' \
   > "$GATE_WORK/audit-styling-new.json"
 OUT=$(run_generated_gitlab_fixture "$GATE_WORK" \
   MOCK_GATE_ENVELOPE="$GATE_WORK/audit-styling-new.json" \
   FALLOW_COMMAND=audit \
-  FALLOW_FAIL_ON_ISSUES=false)
-assert_contains "$OUT" "Found 1 issues" \
+  FALLOW_FAIL_ON_FINDINGS=false)
+assert_contains "$OUT" "Found 1 findings" \
   "audit count: the new-only gate counts introduced styling findings"
 
 for prop_command in dead-code ""; do
@@ -2986,13 +2986,13 @@ for prop_command in dead-code ""; do
     [ "$prop_severity" = error ] && prop_total=1
     if [ "$prop_command" = dead-code ]; then
       prop_envelope=$(gitlab_gate_envelope '' '')
-      jq --arg level "$prop_severity" --argjson count "$prop_total" '.total_issues = $count | .summary.total_issues = $count | .prop_drilling_chains = [{prop:"user",depth:3,hops:[{file:"src/Page.tsx",line:4,component:"Page"}],effective_severity:$level}]' "$prop_envelope" > "$GATE_WORK/prop-envelope.json"
+      jq --arg level "$prop_severity" --argjson count "$prop_total" '.total_findings = $count | .summary.total_findings = $count | .prop_drilling_chains = [{prop:"user",depth:3,hops:[{file:"src/Page.tsx",line:4,component:"Page"}],effective_severity:$level}]' "$prop_envelope" > "$GATE_WORK/prop-envelope.json"
     else
-      jq --arg level "$prop_severity" --argjson count "$prop_total" '.check.total_issues = $count | .gate_outcomes["error-severity-findings"].observed = $count | .check.prop_drilling_chains = [{prop:"user",depth:3,hops:[{file:"src/Page.tsx",line:4,component:"Page"}],effective_severity:$level}]' "$FIXTURES/combined-health-baselined.json" > "$GATE_WORK/prop-envelope.json"
+      jq --arg level "$prop_severity" --argjson count "$prop_total" '.check.total_findings = $count | .gate_outcomes["error-severity-findings"].observed = $count | .check.prop_drilling_chains = [{prop:"user",depth:3,hops:[{file:"src/Page.tsx",line:4,component:"Page"}],effective_severity:$level}]' "$FIXTURES/combined-health-baselined.json" > "$GATE_WORK/prop-envelope.json"
     fi
     PROP_EXIT=0
-    OUT=$(run_generated_gitlab_fixture "$GATE_WORK" MOCK_GATE_ENVELOPE="$GATE_WORK/prop-envelope.json" FALLOW_COMMAND="$prop_command" FALLOW_HEALTH_BASELINE=h.json FALLOW_FAIL_ON_ISSUES=true 2>&1) || PROP_EXIT=$?
-    assert_contains "$OUT" "Found $prop_total issues" "prop gating: $prop_command $prop_severity preserves issue accounting"
+    OUT=$(run_generated_gitlab_fixture "$GATE_WORK" MOCK_GATE_ENVELOPE="$GATE_WORK/prop-envelope.json" FALLOW_COMMAND="$prop_command" FALLOW_HEALTH_BASELINE=h.json FALLOW_FAIL_ON_FINDINGS=true 2>&1) || PROP_EXIT=$?
+    assert_contains "$OUT" "Found $prop_total findings" "prop gating: $prop_command $prop_severity preserves finding accounting"
     if [ "$PROP_EXIT" -eq "$prop_total" ]; then
       pass "prop gating: $prop_command $prop_severity strict exit"
     else
@@ -3007,73 +3007,73 @@ done
 # `gate_outcomes["error-severity-findings"].observed`.
 SEVERITY_WARN_ONLY='{"error-severity-findings":{"status":"pass","enforced":true,"observed":0.0,"threshold_label":"error"}}'
 for severity_command in dead-code check architecture; do
-  jq '.total_issues = 2 | .summary.total_issues = 2' "$(gitlab_gate_envelope "$SEVERITY_WARN_ONLY")" > "$GATE_WORK/severity-warn.json"
+  jq '.total_findings = 2 | .summary.total_findings = 2' "$(gitlab_gate_envelope "$SEVERITY_WARN_ONLY")" > "$GATE_WORK/severity-warn.json"
   SEVERITY_EXIT=0
   OUT=$(run_generated_gitlab_fixture "$GATE_WORK" MOCK_GATE_ENVELOPE="$GATE_WORK/severity-warn.json" \
-    FALLOW_COMMAND="$severity_command" FALLOW_FAIL_ON_ISSUES=true 2>&1) || SEVERITY_EXIT=$?
-  assert_contains "$OUT" "Found 2 issues" "severity count: $severity_command keeps warn findings in the count"
+    FALLOW_COMMAND="$severity_command" FALLOW_FAIL_ON_FINDINGS=true 2>&1) || SEVERITY_EXIT=$?
+  assert_contains "$OUT" "Found 2 findings" "severity count: $severity_command keeps warn findings in the count"
   [ "$SEVERITY_EXIT" -eq 0 ] && pass "severity count: $severity_command with warn-only findings passes" \
     || fail "severity count: $severity_command with warn-only findings passes" "exit $SEVERITY_EXIT: $OUT"
 done
-jq '.total_issues = 3 | .summary.total_issues = 3' \
+jq '.total_findings = 3 | .summary.total_findings = 3' \
   "$(gitlab_gate_envelope '{"error-severity-findings":{"status":"fail","enforced":true,"observed":1.0,"threshold_label":"error"}}')" \
   > "$GATE_WORK/severity-error.json"
 SEVERITY_EXIT=0
 OUT=$(run_generated_gitlab_fixture "$GATE_WORK" MOCK_GATE_ENVELOPE="$GATE_WORK/severity-error.json" \
-  FALLOW_COMMAND=dead-code FALLOW_FAIL_ON_ISSUES=true 2>&1) || SEVERITY_EXIT=$?
-assert_contains "$OUT" "Fallow found 1 unused code issues at error severity (3 in total)" \
+  FALLOW_COMMAND=dead-code FALLOW_FAIL_ON_FINDINGS=true 2>&1) || SEVERITY_EXIT=$?
+assert_contains "$OUT" "Fallow found 1 unused code findings at error severity (3 in total)" \
   "severity count: the failure counts only the findings at error severity"
 [ "$SEVERITY_EXIT" -eq 1 ] && pass "severity count: an error finding fails the pipeline" \
   || fail "severity count: an error finding fails the pipeline" "exit $SEVERITY_EXIT: $OUT"
-jq --argjson gates "$SEVERITY_WARN_ONLY" '.dead_code.total_issues = 3 | .architecture.total_issues = 1 | .gate_outcomes += $gates' \
+jq --argjson gates "$SEVERITY_WARN_ONLY" '.dead_code.total_findings = 3 | .architecture.total_findings = 1 | .gate_outcomes += $gates' \
   "$FIXTURES/combined-health-baselined.json" > "$GATE_WORK/severity-bare.json"
 SEVERITY_EXIT=0
 OUT=$(run_generated_gitlab_fixture "$GATE_WORK" MOCK_GATE_ENVELOPE="$GATE_WORK/severity-bare.json" \
-  FALLOW_COMMAND= FALLOW_HEALTH_BASELINE=h.json FALLOW_FAIL_ON_ISSUES=true 2>&1) || SEVERITY_EXIT=$?
-assert_contains "$OUT" "Found 4 issues" "severity count: the bare run keeps warn findings in the count"
+  FALLOW_COMMAND= FALLOW_HEALTH_BASELINE=h.json FALLOW_FAIL_ON_FINDINGS=true 2>&1) || SEVERITY_EXIT=$?
+assert_contains "$OUT" "Found 4 findings" "severity count: the bare run keeps warn findings in the count"
 [ "$SEVERITY_EXIT" -eq 0 ] && pass "severity count: a bare run with only dead code and architecture warnings passes" \
   || fail "severity count: a bare run with only dead code and architecture warnings passes" "exit $SEVERITY_EXIT: $OUT"
 # Fallow 3.29.0 to 3.31.x publish the entry without `observed`. A `pass`
 # status then means no finding at error severity.
-jq '.total_issues = 2 | .summary.total_issues = 2' \
+jq '.total_findings = 2 | .summary.total_findings = 2' \
   "$(gitlab_gate_envelope '{"error-severity-findings":{"status":"pass","enforced":true}}')" \
   > "$GATE_WORK/severity-no-observed.json"
 SEVERITY_EXIT=0
 OUT=$(run_generated_gitlab_fixture "$GATE_WORK" MOCK_GATE_ENVELOPE="$GATE_WORK/severity-no-observed.json" \
-  FALLOW_COMMAND=dead-code FALLOW_FAIL_ON_ISSUES=true 2>&1) || SEVERITY_EXIT=$?
+  FALLOW_COMMAND=dead-code FALLOW_FAIL_ON_FINDINGS=true 2>&1) || SEVERITY_EXIT=$?
 [ "$SEVERITY_EXIT" -eq 0 ] && pass "severity count: a pass entry without observed passes" \
   || fail "severity count: a pass entry without observed passes" "exit $SEVERITY_EXIT: $OUT"
-jq '.check.total_issues = 4 | .gate_outcomes += {"error-severity-findings":{"status":"pass","enforced":true}}' \
+jq '.check.total_findings = 4 | .gate_outcomes += {"error-severity-findings":{"status":"pass","enforced":true}}' \
   "$FIXTURES/combined-health-baselined.json" > "$GATE_WORK/severity-bare-no-observed.json"
 SEVERITY_EXIT=0
 OUT=$(run_generated_gitlab_fixture "$GATE_WORK" MOCK_GATE_ENVELOPE="$GATE_WORK/severity-bare-no-observed.json" \
-  FALLOW_COMMAND= FALLOW_HEALTH_BASELINE=h.json FALLOW_FAIL_ON_ISSUES=true 2>&1) || SEVERITY_EXIT=$?
+  FALLOW_COMMAND= FALLOW_HEALTH_BASELINE=h.json FALLOW_FAIL_ON_FINDINGS=true 2>&1) || SEVERITY_EXIT=$?
 [ "$SEVERITY_EXIT" -eq 0 ] && pass "severity count: a bare run with a pass entry without observed passes" \
   || fail "severity count: a bare run with a pass entry without observed passes" "exit $SEVERITY_EXIT: $OUT"
 # A `fail` status without `observed` gives no error count, so the full count gates.
-jq '.total_issues = 2 | .summary.total_issues = 2' \
+jq '.total_findings = 2 | .summary.total_findings = 2' \
   "$(gitlab_gate_envelope '{"error-severity-findings":{"status":"fail","enforced":true}}')" \
   > "$GATE_WORK/severity-fail-no-observed.json"
 SEVERITY_EXIT=0
 OUT=$(run_generated_gitlab_fixture "$GATE_WORK" MOCK_GATE_ENVELOPE="$GATE_WORK/severity-fail-no-observed.json" \
-  FALLOW_COMMAND=dead-code FALLOW_FAIL_ON_ISSUES=true 2>&1) || SEVERITY_EXIT=$?
+  FALLOW_COMMAND=dead-code FALLOW_FAIL_ON_FINDINGS=true 2>&1) || SEVERITY_EXIT=$?
 [ "$SEVERITY_EXIT" -eq 1 ] && pass "severity count: a fail entry without observed gates on the full count" \
   || fail "severity count: a fail entry without observed gates on the full count" "exit $SEVERITY_EXIT: $OUT"
 # A fallow older than 3.29.0 publishes no gate_outcomes: the full count gates.
-jq '.total_issues = 2 | .summary.total_issues = 2' "$(gitlab_gate_envelope '')" > "$GATE_WORK/severity-old.json"
+jq '.total_findings = 2 | .summary.total_findings = 2' "$(gitlab_gate_envelope '')" > "$GATE_WORK/severity-old.json"
 SEVERITY_EXIT=0
 OUT=$(run_generated_gitlab_fixture "$GATE_WORK" MOCK_GATE_ENVELOPE="$GATE_WORK/severity-old.json" \
-  FALLOW_COMMAND=dead-code FALLOW_FAIL_ON_ISSUES=true 2>&1) || SEVERITY_EXIT=$?
+  FALLOW_COMMAND=dead-code FALLOW_FAIL_ON_FINDINGS=true 2>&1) || SEVERITY_EXIT=$?
 [ "$SEVERITY_EXIT" -eq 1 ] && pass "severity count: without gate_outcomes the full count gates" \
   || fail "severity count: without gate_outcomes the full count gates" "exit $SEVERITY_EXIT: $OUT"
 
 # An audit that compared no changed file has a pass verdict that checked
 # nothing. A pipeline outside a merge request has no base to compare with.
-printf '%s\n' '{"command":"audit","verdict":"pass","changed_files_count":0,"base_ref":"main","attribution":{"gate":"new-only"},"summary":{"dead_code_issues":0,"complexity_findings":0,"duplication_clone_groups":0}}' \
+printf '%s\n' '{"command":"audit","verdict":"pass","changed_files_count":0,"base_ref":"main","attribution":{"gate":"new-only"},"summary":{"dead_code_findings":0,"complexity_findings":0,"duplication_clone_groups":0}}' \
   > "$GATE_WORK/audit-empty.json"
 EMPTY_AUDIT_EXIT=0
 OUT=$(run_generated_gitlab_fixture "$GATE_WORK" MOCK_GATE_ENVELOPE="$GATE_WORK/audit-empty.json" \
-  FALLOW_COMMAND=audit FALLOW_FAIL_ON_ISSUES=true 2>&1) || EMPTY_AUDIT_EXIT=$?
+  FALLOW_COMMAND=audit FALLOW_FAIL_ON_FINDINGS=true 2>&1) || EMPTY_AUDIT_EXIT=$?
 assert_contains "$OUT" "WARNING: Fallow audit compared no changed files against main, so its pass verdict checked nothing." \
   "empty audit: a run with no changed files warns"
 assert_contains "$OUT" "This pipeline has no merge request base." \
@@ -3086,7 +3086,7 @@ assert_contains "$OUT" "WARNING: Fallow audit compared no changed files against 
   "empty audit: a run with a base and no changes still warns"
 assert_not_contains "$OUT" "This pipeline has no merge request base." \
   "empty audit: a run with a base does not blame a missing base"
-printf '%s\n' '{"command":"audit","verdict":"pass","changed_files_count":0,"base_ref":"a\r\nINJECTED","attribution":{"gate":"new-only"},"summary":{"dead_code_issues":0,"complexity_findings":0,"duplication_clone_groups":0}}' \
+printf '%s\n' '{"command":"audit","verdict":"pass","changed_files_count":0,"base_ref":"a\r\nINJECTED","attribution":{"gate":"new-only"},"summary":{"dead_code_findings":0,"complexity_findings":0,"duplication_clone_groups":0}}' \
   > "$GATE_WORK/audit-empty-hostile.json"
 OUT=$(run_generated_gitlab_fixture "$GATE_WORK" MOCK_GATE_ENVELOPE="$GATE_WORK/audit-empty-hostile.json" \
   FALLOW_COMMAND=audit 2>&1) || true
@@ -3097,20 +3097,20 @@ if grep -q '^INJECTED' <<< "$OUT"; then
 else
   pass "empty audit: a hostile base ref starts no line of its own"
 fi
-printf '%s\n' '{"command":"audit","verdict":"pass","changed_files_count":2,"base_ref":"main","attribution":{"gate":"new-only"},"summary":{"dead_code_issues":0,"complexity_findings":0,"duplication_clone_groups":0}}' \
+printf '%s\n' '{"command":"audit","verdict":"pass","changed_files_count":2,"base_ref":"main","attribution":{"gate":"new-only"},"summary":{"dead_code_findings":0,"complexity_findings":0,"duplication_clone_groups":0}}' \
   > "$GATE_WORK/audit-changed.json"
 OUT=$(run_generated_gitlab_fixture "$GATE_WORK" MOCK_GATE_ENVELOPE="$GATE_WORK/audit-changed.json" \
   FALLOW_COMMAND=audit 2>&1) || true
 assert_not_contains "$OUT" "compared no changed files" \
   "empty audit: a run with changed files does not warn"
 
-# Keep reports on exit 1 and 2. Only findings follow FALLOW_FAIL_ON_ISSUES.
-printf '%s\n' '{"command":"combined","dead_code":{"total_issues":1},"gate_outcomes":{"error-severity-findings":{"status":"fail","enforced":true,"observed":1}}}' > "$GATE_WORK/combined-error.json"
+# Keep reports on exit 1 and 2. Only findings follow FALLOW_FAIL_ON_FINDINGS.
+printf '%s\n' '{"command":"combined","dead_code":{"total_findings":1},"gate_outcomes":{"error-severity-findings":{"status":"fail","enforced":true,"observed":1}}}' > "$GATE_WORK/combined-error.json"
 for status in 1 2; do
   rm -f "$GATE_WORK/fallow-gates.env" "$GATE_WORK/fallow-results.json"
   GATE_STATUS=0
   OUT=$(run_generated_gitlab_fixture "$GATE_WORK" MOCK_GATE_ENVELOPE="$GATE_WORK/combined-error.json" \
-    FALLOW_COMMAND= FALLOW_FAIL_ON_ISSUES=false MOCK_GATE_EXIT="$status" 2>&1) || GATE_STATUS=$?
+    FALLOW_COMMAND= FALLOW_FAIL_ON_FINDINGS=false MOCK_GATE_EXIT="$status" 2>&1) || GATE_STATUS=$?
   expected=0
   [ "$status" = 2 ] && expected=2
   if [ "$GATE_STATUS" = "$expected" ] && [ -s "$GATE_WORK/fallow-results.json" ] && grep -qx 'FALLOW_GATES_FAILED=error-severity-findings' "$GATE_WORK/fallow-gates.env"; then
@@ -3121,27 +3121,27 @@ for status in 1 2; do
 done
 
 # A gate the variable asked for fails the pipeline even with
-# FALLOW_FAIL_ON_ISSUES false, which is the whole point of every issue here.
+# FALLOW_FAIL_ON_FINDINGS false, which is the whole point of every finding here.
 ENVELOPE=$(gitlab_gate_envelope '{"regression":{"status":"fail","enforced":true}}' '"regression":{"delta":4}')
 OUT=$(run_generated_gitlab_fixture "$GATE_WORK" \
   MOCK_GATE_ENVELOPE="$ENVELOPE" \
   FALLOW_COMMAND=dead-code \
-  FALLOW_FAIL_ON_ISSUES=false \
+  FALLOW_FAIL_ON_FINDINGS=false \
   FALLOW_FAIL_ON_REGRESSION=true \
   FALLOW_TOLERANCE=0) || true
 assert_contains "$OUT" "ERROR: Fallow regression gate failed" \
-  "gitlab gate: regression fails with FALLOW_FAIL_ON_ISSUES false"
+  "gitlab gate: regression fails with FALLOW_FAIL_ON_FINDINGS false"
 
-# The security gate keeps exit 8 with FALLOW_FAIL_ON_ISSUES off (#2685).
+# The security gate keeps exit 8 with FALLOW_FAIL_ON_FINDINGS off (#2685).
 ENVELOPE=$(gitlab_gate_envelope '{"security":{"status":"fail","enforced":true}}' '"gate":{"mode":"new","verdict":"fail","new_count":2}')
 OUT=$(run_generated_gitlab_fixture "$GATE_WORK" \
   MOCK_GATE_ENVELOPE="$ENVELOPE" \
   FALLOW_COMMAND=security \
-  FALLOW_FAIL_ON_ISSUES=false \
+  FALLOW_FAIL_ON_FINDINGS=false \
   FALLOW_SECURITY_GATE=new)
 GATE_STATUS=$?
 assert_contains "$OUT" "ERROR: Fallow security gate failed" \
-  "gitlab gate: security fails with FALLOW_FAIL_ON_ISSUES false"
+  "gitlab gate: security fails with FALLOW_FAIL_ON_FINDINGS false"
 if [ "$GATE_STATUS" = "8" ]; then
   pass "gitlab gate: security keeps exit 8"
 else
@@ -3158,7 +3158,7 @@ for PARSE_ARGS in "" "--fail-on-parse-error"; do
   OUT=$(run_generated_gitlab_fixture "$GATE_WORK" \
     MOCK_GATE_ENVELOPE="$ENVELOPE" \
     FALLOW_COMMAND=dead-code \
-    FALLOW_FAIL_ON_ISSUES=false \
+    FALLOW_FAIL_ON_FINDINGS=false \
     FALLOW_ARGS="$PARSE_ARGS")
   GATE_STATUS=$?
   assert_contains "$OUT" "ERROR: Fallow parse-error gate failed: fallow could not parse src/Broken.tsx (1 parser error, the parser stopped)." \
@@ -3177,7 +3177,7 @@ ENVELOPE=$(gitlab_gate_envelope "$WEAKENING_ENTRY")
 OUT=$(run_generated_gitlab_fixture "$GATE_WORK" \
   MOCK_GATE_ENVELOPE="$ENVELOPE" \
   FALLOW_COMMAND=audit \
-  FALLOW_FAIL_ON_ISSUES=false)
+  FALLOW_FAIL_ON_FINDINGS=false)
 GATE_STATUS=$?
 assert_contains "$OUT" "ERROR: Fallow guardrail-weakening gate failed: the change weakens 2 guardrail(s) (kinds: test-weakened,suppression-added)." \
   "gitlab gate: guardrail-weakening fails and names the kinds"
@@ -3195,7 +3195,7 @@ ENVELOPE=$(gitlab_gate_envelope "$STALE_OVERRIDE_ENTRY")
 OUT=$(run_generated_gitlab_fixture "$GATE_WORK" \
   MOCK_GATE_ENVELOPE="$ENVELOPE" \
   FALLOW_COMMAND=health \
-  FALLOW_FAIL_ON_ISSUES=false)
+  FALLOW_FAIL_ON_FINDINGS=false)
 GATE_STATUS=$?
 assert_contains "$OUT" "ERROR: Fallow stale-threshold-override gate failed: 1 health.thresholdOverrides entr(ies) are out of date (level: no-match); run \`fallow health --fail-on-stale-threshold-override=no-match\` to list them." \
   "gitlab gate: stale-threshold-override fails and names the level"
@@ -3212,7 +3212,7 @@ ENVELOPE=$(gitlab_gate_envelope "$HOSTILE_WEAKENING")
 OUT=$(run_generated_gitlab_fixture "$GATE_WORK" \
   MOCK_GATE_ENVELOPE="$ENVELOPE" \
   FALLOW_COMMAND=audit \
-  FALLOW_FAIL_ON_ISSUES=false)
+  FALLOW_FAIL_ON_FINDINGS=false)
 GATE_STATUS=$?
 assert_contains "$OUT" "ERROR: Fallow guardrail-weakening gate failed." \
   "gitlab gate: a hostile guardrail-weakening entry still fails"
@@ -3232,7 +3232,7 @@ DEEP_PARSE_ENTRY='{"parse-error":{"status":"fail","enforced":true,"observed":1.0
 OUT=$(run_generated_gitlab_fixture "$GATE_WORK" \
   MOCK_GATE_ENVELOPE="$(gitlab_gate_envelope "$DEEP_PARSE_ENTRY")" \
   FALLOW_COMMAND=dead-code \
-  FALLOW_FAIL_ON_ISSUES=false)
+  FALLOW_FAIL_ON_FINDINGS=false)
 assert_contains "$OUT" "ERROR: Fallow parse-error gate failed: fallow could not parse src/deep.ts (nests too deep to parse)." \
   "gitlab gate: parse-error names a too-deep file by its reason"
 
@@ -3241,7 +3241,7 @@ ENVELOPE=$(gitlab_gate_envelope '{"parse-error":{"status":"fail","enforced":true
 OUT=$(run_generated_gitlab_fixture "$GATE_WORK" \
   MOCK_GATE_ENVELOPE="$ENVELOPE" \
   FALLOW_COMMAND=dead-code \
-  FALLOW_FAIL_ON_ISSUES=false) || true
+  FALLOW_FAIL_ON_FINDINGS=false) || true
 assert_contains "$OUT" "could not parse src/a%25%0D%0AERROR: injected.ts (1 parser error, the parser stopped)." \
   "gitlab gate: a parse-error path with a newline stays on one line"
 if grep -q '^ERROR: injected' <<< "$OUT"; then
@@ -3255,7 +3255,7 @@ ENVELOPE=$(gitlab_gate_envelope '{"regression":{"status":"fail","enforced":true}
 OUT=$(run_generated_gitlab_fixture "$GATE_WORK" \
   MOCK_GATE_ENVELOPE="$ENVELOPE" \
   FALLOW_COMMAND=dead-code \
-  FALLOW_FAIL_ON_ISSUES=false)
+  FALLOW_FAIL_ON_FINDINGS=false)
 GATE_STATUS=$?
 assert_contains "$OUT" "WARNING: Fallow regression gate reports a failure" \
   "gitlab gate: an unowned failure warns"
@@ -3265,16 +3265,16 @@ else
   fail "gitlab gate: an unowned failure leaves the pipeline green" "got $GATE_STATUS"
 fi
 
-# FALLOW_FAIL_ON_ISSUES controls the combined threshold even when the CLI enforces it.
+# FALLOW_FAIL_ON_FINDINGS controls the combined threshold even when the CLI enforces it.
 COMBINED_THRESHOLD_ENTRY='{"duplication-threshold":{"status":"fail","enforced":true,"observed":40.0,"threshold":5.0}}'
 ENVELOPE=$(gitlab_gate_envelope "$COMBINED_THRESHOLD_ENTRY")
 OUT=$(run_generated_gitlab_fixture "$GATE_WORK" \
   MOCK_GATE_ENVELOPE="$ENVELOPE" \
   FALLOW_COMMAND= \
-  FALLOW_FAIL_ON_ISSUES=false \
-  FALLOW_ARGS=--fail-on-issues)
+  FALLOW_FAIL_ON_FINDINGS=false \
+  FALLOW_ARGS=--fail-on-findings)
 GATE_STATUS=$?
-assert_contains "$OUT" "WARNING: Fallow duplication-threshold gate reports a failure: duplication 40% exceeds the 5% threshold. It does not fail this pipeline: FALLOW_FAIL_ON_ISSUES is off for the combined run" \
+assert_contains "$OUT" "WARNING: Fallow duplication-threshold gate reports a failure: duplication 40% exceeds the 5% threshold. It does not fail this pipeline: FALLOW_FAIL_ON_FINDINGS is off for the combined run" \
   "gitlab gate: an enforced combined threshold warns"
 assert_not_contains "$OUT" "ERROR: Fallow duplication-threshold gate failed" \
   "gitlab gate: an enforced combined threshold prints no error"
@@ -3287,19 +3287,19 @@ ENVELOPE=$(gitlab_gate_envelope "$COMBINED_THRESHOLD_ENTRY")
 OUT=$(run_generated_gitlab_fixture "$GATE_WORK" \
   MOCK_GATE_ENVELOPE="$ENVELOPE" \
   FALLOW_COMMAND= \
-  FALLOW_FAIL_ON_ISSUES=true \
-  FALLOW_ARGS=--fail-on-issues)
+  FALLOW_FAIL_ON_FINDINGS=true \
+  FALLOW_ARGS=--fail-on-findings)
 GATE_STATUS=$?
 assert_contains "$OUT" "ERROR: Fallow duplication-threshold gate failed" \
-  "gitlab gate: a combined threshold verdict fails with FALLOW_FAIL_ON_ISSUES true"
+  "gitlab gate: a combined threshold verdict fails with FALLOW_FAIL_ON_FINDINGS true"
 if [ "$GATE_STATUS" = "1" ]; then
-  pass "gitlab gate: a combined threshold verdict with FALLOW_FAIL_ON_ISSUES true exits 1"
+  pass "gitlab gate: a combined threshold verdict with FALLOW_FAIL_ON_FINDINGS true exits 1"
 else
-  fail "gitlab gate: a combined threshold verdict with FALLOW_FAIL_ON_ISSUES true exits 1" "got $GATE_STATUS: $OUT"
+  fail "gitlab gate: a combined threshold verdict with FALLOW_FAIL_ON_FINDINGS true exits 1" "got $GATE_STATUS: $OUT"
 fi
 
 # Every envelope carries its default exit rule, also when no gate was armed.
-# A failing default rule belongs to the count gate: with FALLOW_FAIL_ON_ISSUES
+# A failing default rule belongs to the count gate: with FALLOW_FAIL_ON_FINDINGS
 # false it prints nothing and leaves the pipeline green.
 # The dotenv still names the failing default rule, so a job that reads
 # `FALLOW_GATES_FAILED != ''` sees it on every run with findings.
@@ -3315,7 +3315,7 @@ for DEFAULT_CASE in \
   OUT=$(run_generated_gitlab_fixture "$GATE_WORK" \
     MOCK_GATE_ENVELOPE="$ENVELOPE" \
     FALLOW_COMMAND=dead-code \
-    FALLOW_FAIL_ON_ISSUES=false)
+    FALLOW_FAIL_ON_FINDINGS=false)
   GATE_STATUS=$?
   if grep -qx "FALLOW_GATES_FAILED=${DEFAULT_FAILED}" "$GATE_WORK/fallow-gates.env" 2>/dev/null; then
     pass "gitlab gate: the default rule $DEFAULT_GATES is named in FALLOW_GATES_FAILED"
@@ -3338,7 +3338,7 @@ ENVELOPE=$(gitlab_gate_envelope '' '"regression":{"exceeded":true,"delta":4}')
 OUT=$(run_generated_gitlab_fixture "$GATE_WORK" \
   MOCK_GATE_ENVELOPE="$ENVELOPE" \
   FALLOW_COMMAND=dead-code \
-  FALLOW_FAIL_ON_ISSUES=false \
+  FALLOW_FAIL_ON_FINDINGS=false \
   FALLOW_FAIL_ON_REGRESSION=true \
   FALLOW_TOLERANCE=0) || true
 assert_contains "$OUT" "ERROR: Fallow regression gate failed" \
@@ -3347,7 +3347,7 @@ ENVELOPE=$(gitlab_gate_envelope '')
 OUT=$(run_generated_gitlab_fixture "$GATE_WORK" \
   MOCK_GATE_ENVELOPE="$ENVELOPE" \
   FALLOW_COMMAND=dead-code \
-  FALLOW_FAIL_ON_ISSUES=false) || true
+  FALLOW_FAIL_ON_FINDINGS=false) || true
 assert_not_contains "$OUT" "could not be checked" \
   "gitlab gate: a pinned binary warns about nothing the pipeline did not configure"
 
@@ -3357,7 +3357,7 @@ ENVELOPE=$(gitlab_gate_envelope '' "$DEGRADED")
 OUT=$(run_generated_gitlab_fixture "$GATE_WORK" \
   MOCK_GATE_ENVELOPE="$ENVELOPE" \
   FALLOW_COMMAND=dead-code \
-  FALLOW_FAIL_ON_ISSUES=false) || true
+  FALLOW_FAIL_ON_FINDINGS=false) || true
 assert_contains "$OUT" "skipped-large-file (2)" "gitlab degraded: kinds and counts are aggregated"
 assert_not_contains "$OUT" "boundaries-not-configured" "gitlab degraded: unconfigured-check kinds are not reported"
 assert_contains "$OUT" "Fallow ran with degraded inputs" \
@@ -3370,7 +3370,7 @@ ENVELOPE=$(gitlab_gate_envelope '' "$UNMATCHED_PATTERNS")
 OUT=$(run_generated_gitlab_fixture "$GATE_WORK" \
   MOCK_GATE_ENVELOPE="$ENVELOPE" \
   FALLOW_COMMAND=dead-code \
-  FALLOW_FAIL_ON_ISSUES=false) || true
+  FALLOW_FAIL_ON_FINDINGS=false) || true
 assert_contains "$OUT" "WARNING: Fallow config entries matched nothing in this run, so they have no effect: ignoreDependencies @typo/*, ignoreFindings src/legcy/**." \
   "gitlab unmatched patterns: one line names each setting and pattern"
 AUDIT_UNMATCHED='"dead_code":{"workspace_diagnostics":[{"path":".","kind":"ignore-dependencies-glob-unmatched","pattern":"@typo/*","message":"m"}]}'
@@ -3378,14 +3378,14 @@ ENVELOPE=$(gitlab_gate_envelope '' "$AUDIT_UNMATCHED")
 OUT=$(run_generated_gitlab_fixture "$GATE_WORK" \
   MOCK_GATE_ENVELOPE="$ENVELOPE" \
   FALLOW_COMMAND=audit \
-  FALLOW_FAIL_ON_ISSUES=false) || true
+  FALLOW_FAIL_ON_FINDINGS=false) || true
 assert_contains "$OUT" "have no effect: ignoreDependencies @typo/*." \
   "gitlab unmatched patterns: the audit envelope is read under dead_code"
 ENVELOPE=$(gitlab_gate_envelope '' "$DEGRADED")
 OUT=$(run_generated_gitlab_fixture "$GATE_WORK" \
   MOCK_GATE_ENVELOPE="$ENVELOPE" \
   FALLOW_COMMAND=dead-code \
-  FALLOW_FAIL_ON_ISSUES=false) || true
+  FALLOW_FAIL_ON_FINDINGS=false) || true
 assert_not_contains "$OUT" "matched nothing in this run" \
   "gitlab unmatched patterns: no line without an unmatched entry"
 
@@ -3396,14 +3396,14 @@ ENVELOPE=$(gitlab_gate_envelope '' "$REQUESTED_OFF")
 OUT=$(run_generated_gitlab_fixture "$GATE_WORK" \
   MOCK_GATE_ENVELOPE="$ENVELOPE" \
   FALLOW_COMMAND=dead-code \
-  FALLOW_FAIL_ON_ISSUES=false) || true
+  FALLOW_FAIL_ON_FINDINGS=false) || true
 assert_contains "$OUT" "WARNING: Fallow did not run these requested checks because their rules are off in config: unused-dependencies (--unused-deps), unused-dev-dependencies (--unused-deps). Set each rule to error or warn to run the check." \
   "gitlab requested rule off: one line names each rule and flag"
 ENVELOPE=$(gitlab_gate_envelope '' "$DEGRADED")
 OUT=$(run_generated_gitlab_fixture "$GATE_WORK" \
   MOCK_GATE_ENVELOPE="$ENVELOPE" \
   FALLOW_COMMAND=dead-code \
-  FALLOW_FAIL_ON_ISSUES=false) || true
+  FALLOW_FAIL_ON_FINDINGS=false) || true
 assert_not_contains "$OUT" "did not run these requested checks" \
   "gitlab requested rule off: no line without an entry"
 
@@ -3414,7 +3414,7 @@ ENVELOPE=$(gitlab_gate_envelope '' "$HEALTH_DEGRADED")
 OUT=$(run_generated_gitlab_fixture "$GATE_WORK" \
   MOCK_GATE_ENVELOPE="$ENVELOPE" \
   FALLOW_COMMAND=health \
-  FALLOW_FAIL_ON_ISSUES=false) || true
+  FALLOW_FAIL_ON_FINDINGS=false) || true
 assert_contains "$OUT" "hotspots-skipped (1)" \
   "gitlab degraded: the health kinds are reported without a template change"
 assert_not_contains "$OUT" "coverage-auto-detected" \
@@ -3427,7 +3427,7 @@ ENVELOPE=$(gitlab_gate_envelope '' "$PLUGIN_DEGRADED")
 OUT=$(run_generated_gitlab_fixture "$GATE_WORK" \
   MOCK_GATE_ENVELOPE="$ENVELOPE" \
   FALLOW_COMMAND=dead-code \
-  FALLOW_FAIL_ON_ISSUES=false) || true
+  FALLOW_FAIL_ON_FINDINGS=false) || true
 assert_contains "$OUT" "plugin-config-unreadable (2)" \
   "gitlab degraded: two unreadable keys in one config are counted separately"
 assert_not_contains "$OUT" "plugin-effect-not-modeled" \
@@ -3440,7 +3440,7 @@ ENVELOPE=$(gitlab_gate_envelope '' "$PLUGIN_NEW_REASONS")
 OUT=$(run_generated_gitlab_fixture "$GATE_WORK" \
   MOCK_GATE_ENVELOPE="$ENVELOPE" \
   FALLOW_COMMAND=dead-code \
-  FALLOW_FAIL_ON_ISSUES=false) || true
+  FALLOW_FAIL_ON_FINDINGS=false) || true
 assert_contains "$OUT" "plugin-config-unreadable (2)" \
   "gitlab degraded: the call and import reasons are counted like every other reason"
 
@@ -3451,7 +3451,7 @@ ENVELOPE=$(gitlab_gate_envelope '' "$REQUESTS")
 OUT=$(run_generated_gitlab_fixture "$GATE_WORK" \
   MOCK_GATE_ENVELOPE="$ENVELOPE" \
   FALLOW_COMMAND=dead-code \
-  FALLOW_FAIL_ON_ISSUES=false)
+  FALLOW_FAIL_ON_FINDINGS=false)
 GATE_STATUS=$?
 assert_contains "$OUT" "WARNING: Fallow could not apply: changed-since (git-failed)" \
   "gitlab requests: an unapplied request warns once with its reason"
@@ -3468,7 +3468,7 @@ ENVELOPE=$(gitlab_gate_envelope '' "$APPLIED")
 OUT=$(run_generated_gitlab_fixture "$GATE_WORK" \
   MOCK_GATE_ENVELOPE="$ENVELOPE" \
   FALLOW_COMMAND=dead-code \
-  FALLOW_FAIL_ON_ISSUES=false) || true
+  FALLOW_FAIL_ON_FINDINGS=false) || true
 assert_not_contains "$OUT" "could not apply" \
   "gitlab requests: a run that applied everything it was asked stays silent"
 assert_not_contains "$OUT" "empty scope" \
@@ -3481,7 +3481,7 @@ ENVELOPE=$(gitlab_gate_envelope '' "$EMPTY_SCOPE")
 OUT=$(run_generated_gitlab_fixture "$GATE_WORK" \
   MOCK_GATE_ENVELOPE="$ENVELOPE" \
   FALLOW_COMMAND=dead-code \
-  FALLOW_FAIL_ON_ISSUES=false)
+  FALLOW_FAIL_ON_FINDINGS=false)
 GATE_STATUS=$?
 assert_contains "$OUT" "WARNING: Fallow applied diff-filter over an empty scope" \
   "gitlab requests: an applied request over an empty scope is advised"
@@ -3498,7 +3498,7 @@ ENVELOPE=$(gitlab_gate_envelope '' "$FULL_SCOPE")
 OUT=$(run_generated_gitlab_fixture "$GATE_WORK" \
   MOCK_GATE_ENVELOPE="$ENVELOPE" \
   FALLOW_COMMAND=dead-code \
-  FALLOW_FAIL_ON_ISSUES=false) || true
+  FALLOW_FAIL_ON_FINDINGS=false) || true
 assert_not_contains "$OUT" "empty scope" \
   "gitlab requests: a measured non-empty scope stays silent"
 
@@ -3506,7 +3506,7 @@ ENVELOPE=$(gitlab_gate_envelope '')
 OUT=$(run_generated_gitlab_fixture "$GATE_WORK" \
   MOCK_GATE_ENVELOPE="$ENVELOPE" \
   FALLOW_COMMAND=dead-code \
-  FALLOW_FAIL_ON_ISSUES=false) || true
+  FALLOW_FAIL_ON_FINDINGS=false) || true
 assert_not_contains "$OUT" "could not apply" \
   "gitlab requests: a pinned binary that publishes no object warns about nothing"
 
@@ -3516,7 +3516,7 @@ ENVELOPE=$(gitlab_gate_envelope '' "$ARTIFACT")
 OUT=$(run_generated_gitlab_fixture "$GATE_WORK" \
   MOCK_GATE_ENVELOPE="$ENVELOPE" \
   FALLOW_COMMAND=dead-code \
-  FALLOW_FAIL_ON_ISSUES=false) || true
+  FALLOW_FAIL_ON_FINDINGS=false) || true
 assert_not_contains "$OUT" "could not apply" \
   "gitlab requests: an unwritten output file is not reported as an unscoped run"
 
@@ -3525,7 +3525,7 @@ ENVELOPE=$(gitlab_gate_envelope '' "$EMPTY")
 OUT=$(run_generated_gitlab_fixture "$GATE_WORK" \
   MOCK_GATE_ENVELOPE="$ENVELOPE" \
   FALLOW_COMMAND=dead-code \
-  FALLOW_FAIL_ON_ISSUES=false)
+  FALLOW_FAIL_ON_FINDINGS=false)
 GATE_STATUS=$?
 assert_contains "$OUT" "WARNING: Fallow analyzed no source file at all" "gitlab empty analysis: warns by default"
 if [ "$GATE_STATUS" = "0" ]; then
@@ -3536,7 +3536,7 @@ fi
 OUT=$(run_generated_gitlab_fixture "$GATE_WORK" \
   MOCK_GATE_ENVELOPE="$ENVELOPE" \
   FALLOW_COMMAND=dead-code \
-  FALLOW_FAIL_ON_ISSUES=false \
+  FALLOW_FAIL_ON_FINDINGS=false \
   FALLOW_FAIL_ON_EMPTY_ANALYSIS=true)
 GATE_STATUS=$?
 assert_contains "$OUT" "ERROR: Fallow analyzed no source file at all" "gitlab empty analysis: fails behind the variable"
@@ -3556,7 +3556,7 @@ run_generated_gitlab_fixture "$GATE_WORK" \
   FALLOW_TEST_LOG="$FALLOW_TEST_LOG" \
   FALLOW_COMMAND=health \
   FALLOW_MIN_SCORE=90 \
-  FALLOW_FAIL_ON_ISSUES=false > /dev/null 2>&1 || true
+  FALLOW_FAIL_ON_FINDINGS=false > /dev/null 2>&1 || true
 ARGV=$(cat "$FALLOW_TEST_LOG")
 assert_contains "$ARGV" "--min-score 90" "gitlab gate: min-score reaches the CLI"
 assert_contains "$ARGV" "--complexity" "gitlab gate: min-score adds --complexity"
@@ -3566,7 +3566,7 @@ rm -rf "$GATE_WORK"
 # --- Architecture command (issue #3271) ---
 #
 # `fallow architecture` runs the dead-code analysis with only the cycle,
-# boundary and policy issue types. Its JSON has `kind: "architecture"` and the
+# boundary and policy rules. Its JSON has `kind: "architecture"` and the
 # dead-code body. The fixture is real `fallow architecture --format json`
 # output, shared with the GitHub Action suite.
 
@@ -3576,26 +3576,26 @@ echo "Architecture command"
 ARCH_WORK="$RUNNER_TMP/architecture"
 mkdir -p "$ARCH_WORK"
 ARCH_FIXTURE="$DIR/../../action/tests/fixtures/architecture.json"
-ARCH_TOTAL=$(jq -r '.total_issues' "$ARCH_FIXTURE")
+ARCH_TOTAL=$(jq -r '.total_findings' "$ARCH_FIXTURE")
 FALLOW_TEST_LOG="$ARCH_WORK/argv.log"
 
 OUT=$(run_generated_gitlab_fixture "$ARCH_WORK" \
   MOCK_GATE_ENVELOPE="$ARCH_FIXTURE" FALLOW_TEST_LOG="$FALLOW_TEST_LOG" \
-  FALLOW_COMMAND=dead-code FALLOW_ISSUE_TYPES="unused-files, circular-deps")
+  FALLOW_COMMAND=dead-code FALLOW_FAIL_ON_ISSUES="false")
 ARCH_STATUS=$?
 if [ "$ARCH_STATUS" = "2" ]; then
-  pass "gitlab dead-code rejects circular-deps"
+  pass "gitlab dead-code rejects FALLOW_FAIL_ON_ISSUES"
 else
-  fail "gitlab dead-code rejects circular-deps" "got $ARCH_STATUS: $OUT"
+  fail "gitlab dead-code rejects FALLOW_FAIL_ON_ISSUES" "got $ARCH_STATUS: $OUT"
 fi
-assert_contains "$OUT" "FALLOW_COMMAND: architecture with FALLOW_ISSUE_TYPES: cycles" "gitlab names the cycle selector"
+assert_contains "$OUT" "FALLOW_FAIL_ON_ISSUES was removed. Use FALLOW_FAIL_ON_FINDINGS." "gitlab names the replacement"
 
 : > "$FALLOW_TEST_LOG"
 OUT=$(run_generated_gitlab_fixture "$ARCH_WORK" \
   MOCK_GATE_ENVELOPE="$ARCH_FIXTURE" \
   FALLOW_TEST_LOG="$FALLOW_TEST_LOG" \
   FALLOW_COMMAND=architecture \
-  FALLOW_FAIL_ON_ISSUES=false)
+  FALLOW_FAIL_ON_FINDINGS=false)
 ARCH_STATUS=$?
 if [ "$ARCH_STATUS" = "0" ]; then
   pass "gitlab architecture: the command is accepted"
@@ -3607,21 +3607,21 @@ if grep -qE '^fallow architecture ' "$FALLOW_TEST_LOG"; then
 else
   fail "gitlab architecture: the analysis runs fallow architecture" "argv: $(cat "$FALLOW_TEST_LOG")"
 fi
-assert_contains "$OUT" "Found ${ARCH_TOTAL} issues" "gitlab architecture: the issue count is total_issues"
+assert_contains "$OUT" "Found ${ARCH_TOTAL} findings" "gitlab architecture: the finding count is total_findings"
 
 OUT=$(run_generated_gitlab_fixture "$ARCH_WORK" \
   MOCK_GATE_ENVELOPE="$ARCH_FIXTURE" \
   FALLOW_COMMAND=architecture \
-  FALLOW_FAIL_ON_ISSUES=true)
+  FALLOW_FAIL_ON_FINDINGS=true)
 ARCH_STATUS=$?
-assert_contains "$OUT" "ERROR: Fallow found ${ARCH_TOTAL} architecture issues" \
-  "gitlab architecture: FALLOW_FAIL_ON_ISSUES names architecture issues"
-assert_not_contains "$OUT" "unused code issues" \
+assert_contains "$OUT" "ERROR: Fallow found ${ARCH_TOTAL} architecture findings" \
+  "gitlab architecture: FALLOW_FAIL_ON_FINDINGS names architecture findings"
+assert_not_contains "$OUT" "unused code findings" \
   "gitlab architecture: the gate line does not say unused code"
 if [ "$ARCH_STATUS" = "1" ]; then
-  pass "gitlab architecture: FALLOW_FAIL_ON_ISSUES exits 1"
+  pass "gitlab architecture: FALLOW_FAIL_ON_FINDINGS exits 1"
 else
-  fail "gitlab architecture: FALLOW_FAIL_ON_ISSUES exits 1" "got $ARCH_STATUS: $OUT"
+  fail "gitlab architecture: FALLOW_FAIL_ON_FINDINGS exits 1" "got $ARCH_STATUS: $OUT"
 fi
 
 : > "$FALLOW_TEST_LOG"
@@ -3629,18 +3629,18 @@ run_generated_gitlab_fixture "$ARCH_WORK" \
   MOCK_GATE_ENVELOPE="$ARCH_FIXTURE" \
   FALLOW_TEST_LOG="$FALLOW_TEST_LOG" \
   FALLOW_COMMAND=dead-code \
-  FALLOW_ISSUE_TYPES="unused-deps, misplaced-deps" > /dev/null 2>&1 || true
-assert_contains "$(grep '^fallow dead-code ' "$FALLOW_TEST_LOG")" "--unused-deps --misplaced-deps" \
-  "gitlab dead-code: FALLOW_ISSUE_TYPES forwards unused-deps and misplaced-deps"
+  FALLOW_ONLY_RULES="unused-deps, misplaced-deps" > /dev/null 2>&1 || true
+assert_contains "$(grep '^fallow dead-code ' "$FALLOW_TEST_LOG")" "--only-rules=unused-deps,misplaced-deps" \
+  "gitlab dead-code: FALLOW_ONLY_RULES forwards unused-deps and misplaced-deps"
 
 : > "$FALLOW_TEST_LOG"
 run_generated_gitlab_fixture "$ARCH_WORK" \
   MOCK_GATE_ENVELOPE="$ARCH_FIXTURE" \
   FALLOW_TEST_LOG="$FALLOW_TEST_LOG" \
   FALLOW_COMMAND=architecture \
-  FALLOW_ISSUE_TYPES="cycles, policy" > /dev/null 2>&1 || true
-assert_contains "$(grep '^fallow architecture ' "$FALLOW_TEST_LOG")" "--cycles --policy" \
-  "gitlab architecture: FALLOW_ISSUE_TYPES forwards the architecture filter flags"
+  FALLOW_ONLY_RULES="cycles, boundaries" > /dev/null 2>&1 || true
+assert_contains "$(grep '^fallow architecture ' "$FALLOW_TEST_LOG")" "--only-rules=cycles,boundaries" \
+  "gitlab architecture: FALLOW_ONLY_RULES forwards the architecture filter flags"
 
 : > "$FALLOW_TEST_LOG"
 OUT=$(run_generated_gitlab_fixture "$ARCH_WORK" \
@@ -3650,14 +3650,14 @@ OUT=$(run_generated_gitlab_fixture "$ARCH_WORK" \
   FALLOW_ISSUE_TYPES="boundaries, circular-deps")
 ARCH_STATUS=$?
 if [ "$ARCH_STATUS" = "2" ]; then
-  pass "gitlab architecture: an unknown FALLOW_ISSUE_TYPES value exits 2"
+  pass "gitlab architecture: FALLOW_ISSUE_TYPES exits 2"
 else
-  fail "gitlab architecture: an unknown FALLOW_ISSUE_TYPES value exits 2" "got $ARCH_STATUS: $OUT"
+  fail "gitlab architecture: FALLOW_ISSUE_TYPES exits 2" "got $ARCH_STATUS: $OUT"
 fi
-assert_contains "$OUT" "ERROR: Invalid FALLOW_ISSUE_TYPES value for the architecture command: 'circular-deps'. Valid values: cycles, boundaries, policy." \
-  "gitlab architecture: the FALLOW_ISSUE_TYPES error names the valid values"
+assert_contains "$OUT" "ERROR: FALLOW_ISSUE_TYPES was removed. Use FALLOW_ONLY_RULES." \
+  "gitlab architecture: the error names the replacement"
 assert_not_contains "$(cat "$FALLOW_TEST_LOG")" "fallow architecture " \
-  "gitlab architecture: an unknown FALLOW_ISSUE_TYPES value does not run the analysis"
+  "gitlab architecture: FALLOW_ISSUE_TYPES does not run the analysis"
 
 : > "$FALLOW_TEST_LOG"
 run_generated_gitlab_fixture "$ARCH_WORK" \
@@ -3690,7 +3690,7 @@ if [ "$ARCH_STATUS" = "2" ]; then
 else
   fail "gitlab architecture: FALLOW_ONLY_RULES with FALLOW_ISSUE_TYPES exits 2" "got $ARCH_STATUS: $OUT"
 fi
-assert_contains "$OUT" "ERROR: Set FALLOW_ONLY_RULES or FALLOW_SKIP_RULES instead of FALLOW_ISSUE_TYPES" \
+assert_contains "$OUT" "ERROR: FALLOW_ISSUE_TYPES was removed. Use FALLOW_ONLY_RULES." \
   "gitlab architecture: the FALLOW_ONLY_RULES conflict names both variables"
 
 : > "$FALLOW_TEST_LOG"

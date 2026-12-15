@@ -14,7 +14,7 @@ set -euo pipefail
 #               the probe found no `fallow report`.
 #
 # A binary with `fallow report` never uses the legacy renderers. The legacy
-# renderers do not know the issue kinds that later versions added, so a
+# renderers do not know the rules that later versions added, so a
 # fallback would hide findings. When the native render fails and no typed
 # decision exists, the step writes a warning instead. A native render with
 # zero lines is a success: the run has nothing to annotate.
@@ -147,7 +147,7 @@ if emit_typed_annotations_if_available; then
 fi
 
 # A report-capable binary must not fall back to the legacy renderers: they do
-# not know newer issue kinds and would give incomplete annotations.
+# not know newer rules and would give incomplete annotations.
 if [ "${HAS_NATIVE_REPORT:-false}" = "true" ] && [ "$FALLOW_COMMAND" != "fix" ]; then
   echo "::warning::fallow could not render the inline annotations. The native render failed and no typed decision exists. See the earlier lines of this step log."
   exit 0

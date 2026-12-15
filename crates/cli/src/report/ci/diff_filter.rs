@@ -4,7 +4,7 @@ use std::sync::OnceLock;
 
 pub use fallow_output::{DiffIndex, MAX_DIFF_BYTES};
 
-use fallow_output::CiIssue;
+use fallow_output::CiFinding;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum DiffFilterMode {
@@ -169,7 +169,7 @@ pub(crate) use fallow_engine::diff_source::DiffStandDown;
 /// finding-level filtering. Failure modes (file missing, oversize,
 /// unreadable) return a [`DiffStandDown`] so the caller can both warn and
 /// record, and the analysis then runs at full scope rather than failing for a
-/// CI-script issue.
+/// CI-script finding.
 ///
 /// Stdin is consumed exactly once. The first call drains it; downstream
 /// callers must reuse the returned `LoadedDiff` rather than re-loading.
@@ -261,7 +261,7 @@ pub(crate) fn shared_diff() -> Option<fallow_engine::audit::audit_run::SharedDif
 ///
 /// A sibling of [`SHARED_DIFF`] rather than a widening of it: that cache's
 /// three states each carry a documented correctness argument (see
-/// [`filter_issues_from_env`]), and retyping it to carry the reason too would
+/// [`filter_findings_from_env`]), and retyping it to carry the reason too would
 /// put a reporting concern inside a filtering decision. `None` means the run
 /// was given no diff at all.
 static DIFF_REQUEST_OUTCOME: OnceLock<Option<fallow_output::RequestOutcome>> = OnceLock::new();
@@ -406,7 +406,7 @@ fn context_radius_from_env() -> u64 {
         .unwrap_or(3)
 }
 
-/// Filter issues against this run's diff.
+/// Filter findings against this run's diff.
 ///
 /// Gated on the shared cache, not on `$FALLOW_DIFF_FILE`: `--diff-file` takes
 /// precedence when resolving that cache, so gating on the env var would leave
@@ -422,8 +422,8 @@ fn context_radius_from_env() -> u64 {
 /// it. The env-var fallback is only for the case where `init_shared_diff` never
 /// ran (an embedder or a test), so those callers keep working.
 #[must_use]
-pub(crate) fn filter_issues_from_env(issues: Vec<CiIssue>) -> Vec<CiIssue> {
-    filter_issues_from_env_at(issues, Granularity::Line)
+pub(crate) fn filter_findings_from_env(findings: Vec<CiFinding>) -> Vec<CiFinding> {
+    filter_findings_from_env_at(findings, Granularity::Line)
 }
 
 /// How the filter treats the rules of [`fallow_output::is_file_scoped_rule`].
@@ -439,27 +439,30 @@ enum Granularity {
     Summary,
 }
 
-fn filter_issues_from_env_at(issues: Vec<CiIssue>, granularity: Granularity) -> Vec<CiIssue> {
+fn filter_findings_from_env_at(
+    findings: Vec<CiFinding>,
+    granularity: Granularity,
+) -> Vec<CiFinding> {
     let mode = DiffFilterMode::from_env();
     let radius = context_radius_from_env();
     match SHARED_DIFF.get() {
         // A diff was resolved for this run (a placed base, or a parsed-but-empty
         // scope). Filter against it; an empty-scope index drops every
-        // source-anchored issue, matching the finding filter.
+        // source-anchored finding, matching the finding filter.
         Some(Some(loaded)) => {
-            filter_issues_with_index(issues, &loaded.index, mode, radius, granularity)
+            filter_findings_with_index(findings, &loaded.index, mode, radius, granularity)
         }
         // `init_shared_diff` ran and deliberately discarded the diff (foreign or
         // ambiguous base): report at full scope, the same decision the finding
         // filter made. Re-reading FALLOW_DIFF_FILE here would contradict it.
-        Some(None) => issues,
+        Some(None) => findings,
         // `init_shared_diff` never ran: an embedder or a test, not a CLI run.
         // Honour the env var directly so those callers keep working.
         None => {
             let Some(raw_path) = std::env::var_os("FALLOW_DIFF_FILE") else {
-                return issues;
+                return findings;
             };
-            filter_issues_from_path(issues, Path::new(&raw_path), mode, radius, granularity)
+            filter_findings_from_path(findings, Path::new(&raw_path), mode, radius, granularity)
         }
     }
 }
@@ -480,30 +483,30 @@ fn filter_issues_from_env_at(issues: Vec<CiIssue>, granularity: Granularity) -> 
 /// Sorting is restored after the partition + merge so downstream rendering
 /// sees the same `(path, line, fingerprint)` order as the unfiltered input.
 #[must_use]
-pub(crate) fn filter_issues_for_summary(issues: Vec<CiIssue>) -> Vec<CiIssue> {
-    summary_filter_with_scope(issues, SummaryScope::from_env(), |issues| {
-        filter_issues_from_env_at(issues, Granularity::Summary)
+pub(crate) fn filter_findings_for_summary(findings: Vec<CiFinding>) -> Vec<CiFinding> {
+    summary_filter_with_scope(findings, SummaryScope::from_env(), |findings| {
+        filter_findings_from_env_at(findings, Granularity::Summary)
     })
 }
 
-/// Scope-aware helper for `filter_issues_for_summary`. Generic over the
-/// source-level filter so tests can call it with `filter_issues_from_path`
+/// Scope-aware helper for `filter_findings_for_summary`. Generic over the
+/// source-level filter so tests can call it with `filter_findings_from_path`
 /// against a tempdir diff without relying on a process-wide diff env var.
 fn summary_filter_with_scope<F>(
-    issues: Vec<CiIssue>,
+    findings: Vec<CiFinding>,
     scope: SummaryScope,
     source_filter: F,
-) -> Vec<CiIssue>
+) -> Vec<CiFinding>
 where
-    F: FnOnce(Vec<CiIssue>) -> Vec<CiIssue>,
+    F: FnOnce(Vec<CiFinding>) -> Vec<CiFinding>,
 {
     if scope == SummaryScope::Diff {
-        return source_filter(issues);
+        return source_filter(findings);
     }
 
-    let (project_level, diff_relevant): (Vec<CiIssue>, Vec<CiIssue>) = issues
+    let (project_level, diff_relevant): (Vec<CiFinding>, Vec<CiFinding>) = findings
         .into_iter()
-        .partition(|issue| fallow_output::is_project_level_rule(&issue.rule_id));
+        .partition(|finding| fallow_output::is_project_level_rule(&finding.rule_id));
     let mut kept = source_filter(diff_relevant);
     kept.extend(project_level);
     sort_rows(&mut kept, |a, b| {
@@ -513,7 +516,7 @@ where
 }
 
 /// Filter against a diff read here rather than from the shared cache, for the
-/// one caller [`filter_issues_from_env`] documents: a process where
+/// one caller [`filter_findings_from_env`] documents: a process where
 /// `init_shared_diff` never ran.
 ///
 /// Its three stand-downs print and record nothing, deliberately. This arm is
@@ -524,13 +527,13 @@ where
 /// the CLI path's own entry, written by `init_shared_diff`, as the only one that
 /// ever travels.
 #[must_use]
-fn filter_issues_from_path(
-    issues: Vec<CiIssue>,
+fn filter_findings_from_path(
+    findings: Vec<CiFinding>,
     path: &Path,
     mode: DiffFilterMode,
     radius: u64,
     granularity: Granularity,
-) -> Vec<CiIssue> {
+) -> Vec<CiFinding> {
     match std::fs::metadata(path) {
         Ok(meta) if meta.len() > MAX_DIFF_BYTES => {
             eprintln!(
@@ -539,7 +542,7 @@ fn filter_issues_from_path(
                 path.display(),
                 meta.len()
             );
-            return issues;
+            return findings;
         }
         Ok(_) => {}
         Err(err) => {
@@ -548,7 +551,7 @@ fn filter_issues_from_path(
                  skipping diff filter, reporting all findings",
                 path.display()
             );
-            return issues;
+            return findings;
         }
     }
 
@@ -558,38 +561,38 @@ fn filter_issues_from_path(
              skipping diff filter, reporting all findings",
             path.display()
         );
-        return issues;
+        return findings;
     };
     let index = DiffIndex::from_unified_diff(&diff);
-    filter_issues_with_index(issues, &index, mode, radius, granularity)
+    filter_findings_with_index(findings, &index, mode, radius, granularity)
 }
 
-fn filter_issues_with_index(
-    issues: Vec<CiIssue>,
+fn filter_findings_with_index(
+    findings: Vec<CiFinding>,
     index: &DiffIndex,
     mode: DiffFilterMode,
     radius: u64,
     granularity: Granularity,
-) -> Vec<CiIssue> {
-    let mut kept = issues
+) -> Vec<CiFinding> {
+    let mut kept = findings
         .into_iter()
-        .filter_map(|mut issue| {
+        .filter_map(|mut finding| {
             if granularity == Granularity::Summary
                 && mode != DiffFilterMode::NoFilter
-                && fallow_output::is_file_scoped_rule(&issue.rule_id)
+                && fallow_output::is_file_scoped_rule(&finding.rule_id)
             {
-                return touches_any_file(index, &issue).then_some(issue);
+                return touches_any_file(index, &finding).then_some(finding);
             }
             if mode == DiffFilterMode::Added {
-                let key = index.key_for_root_relative(&issue.path);
-                let end = issue
+                let key = index.key_for_root_relative(&finding.path);
+                let end = finding
                     .end_line
-                    .filter(|end| *end >= issue.line)
-                    .unwrap_or(issue.line);
-                issue.line = index.first_added_line_in_range(&key, issue.line, end)?;
-                return Some(issue);
+                    .filter(|end| *end >= finding.line)
+                    .unwrap_or(finding.line);
+                finding.line = index.first_added_line_in_range(&key, finding.line, end)?;
+                return Some(finding);
             }
-            diff_index_keeps_issue(index, &issue, mode, radius).then_some(issue)
+            diff_index_keeps_finding(index, &finding, mode, radius).then_some(finding)
         })
         .collect::<Vec<_>>();
     if mode == DiffFilterMode::Added {
@@ -600,10 +603,10 @@ fn filter_issues_with_index(
     kept
 }
 
-fn touches_any_file(index: &DiffIndex, issue: &CiIssue) -> bool {
-    std::iter::once(issue.path.as_str())
+fn touches_any_file(index: &DiffIndex, finding: &CiFinding) -> bool {
+    std::iter::once(finding.path.as_str())
         .chain(
-            issue
+            finding
                 .other_locations
                 .iter()
                 .map(|location| location.path.as_str()),
@@ -611,20 +614,20 @@ fn touches_any_file(index: &DiffIndex, issue: &CiIssue) -> bool {
         .any(|path| index.touches_file(&index.key_for_root_relative(path)))
 }
 
-fn diff_index_keeps_issue(
+fn diff_index_keeps_finding(
     index: &DiffIndex,
-    issue: &CiIssue,
+    finding: &CiFinding,
     mode: DiffFilterMode,
     radius: u64,
 ) -> bool {
-    // `issue.path` is analysis-root-relative; the index's keys live in the
+    // `finding.path` is analysis-root-relative; the index's keys live in the
     // diff's own namespace. Presentation prefixes are applied later, at render.
-    let key = index.key_for_root_relative(&issue.path);
+    let key = index.key_for_root_relative(&finding.path);
     match mode {
         DiffFilterMode::NoFilter => true,
         DiffFilterMode::File => index.touches_file(&key),
-        DiffFilterMode::DiffContext => index.line_within_added_context(&key, issue.line, radius),
-        DiffFilterMode::Added => index.line_is_added(&key, issue.line),
+        DiffFilterMode::DiffContext => index.line_within_added_context(&key, finding.line, radius),
+        DiffFilterMode::Added => index.line_is_added(&key, finding.line),
     }
 }
 
@@ -710,10 +713,10 @@ mod tests {
     }
 
     #[test]
-    fn filter_issues_from_path_handles_missing_file() {
+    fn filter_findings_from_path_handles_missing_file() {
         let dir = tempfile::tempdir().expect("tempdir");
         let path = dir.path().join("does-not-exist.diff");
-        let issue = CiIssue {
+        let finding = CiFinding {
             rule_id: "r".into(),
             description: "d".into(),
             severity: "minor".into(),
@@ -725,8 +728,8 @@ mod tests {
             legacy_fingerprint: None,
             audit: None,
         };
-        let kept = filter_issues_from_path(
-            vec![issue],
+        let kept = filter_findings_from_path(
+            vec![finding],
             &path,
             DiffFilterMode::Added,
             3,
@@ -758,7 +761,7 @@ mod tests {
         )
         .expect("write");
 
-        let project_level = CiIssue {
+        let project_level = CiFinding {
             rule_id: "fallow/unused-dependency-override".into(),
             description: "Override stale".into(),
             severity: "minor".into(),
@@ -770,7 +773,7 @@ mod tests {
             legacy_fingerprint: None,
             audit: None,
         };
-        let source_level_in_diff = CiIssue {
+        let source_level_in_diff = CiFinding {
             rule_id: "fallow/unused-export".into(),
             description: "Export unused".into(),
             severity: "minor".into(),
@@ -782,7 +785,7 @@ mod tests {
             legacy_fingerprint: None,
             audit: None,
         };
-        let source_level_outside_diff = CiIssue {
+        let source_level_outside_diff = CiFinding {
             rule_id: "fallow/unused-export".into(),
             description: "Export unused".into(),
             severity: "minor".into(),
@@ -802,7 +805,7 @@ mod tests {
             ],
             SummaryScope::All,
             |src| {
-                filter_issues_from_path(
+                filter_findings_from_path(
                     src,
                     &diff_path,
                     DiffFilterMode::Added,
@@ -840,7 +843,7 @@ mod tests {
         )
         .expect("write");
 
-        let project_level = CiIssue {
+        let project_level = CiFinding {
             rule_id: "fallow/unused-dependency".into(),
             description: "Dependency unused".into(),
             severity: "minor".into(),
@@ -853,7 +856,7 @@ mod tests {
             audit: None,
         };
         let kept = summary_filter_with_scope(vec![project_level], SummaryScope::Diff, |src| {
-            filter_issues_from_path(
+            filter_findings_from_path(
                 src,
                 &diff_path,
                 DiffFilterMode::Added,
@@ -882,7 +885,7 @@ mod tests {
         )
         .expect("write");
 
-        let project_level = CiIssue {
+        let project_level = CiFinding {
             rule_id: "fallow/unused-dependency".into(),
             description: "Dependency unused".into(),
             severity: "minor".into(),
@@ -895,7 +898,7 @@ mod tests {
             audit: None,
         };
         let kept = summary_filter_with_scope(vec![project_level], SummaryScope::Diff, |src| {
-            filter_issues_from_path(
+            filter_findings_from_path(
                 src,
                 &diff_path,
                 DiffFilterMode::Added,
@@ -909,7 +912,7 @@ mod tests {
 
     #[test]
     fn summary_filter_preserves_path_line_fingerprint_sort_order() {
-        let a = CiIssue {
+        let a = CiFinding {
             rule_id: "fallow/unused-export".into(),
             description: "a".into(),
             severity: "minor".into(),
@@ -921,7 +924,7 @@ mod tests {
             legacy_fingerprint: None,
             audit: None,
         };
-        let b = CiIssue {
+        let b = CiFinding {
             rule_id: "fallow/unused-dependency".into(),
             description: "b".into(),
             severity: "minor".into(),
@@ -933,14 +936,14 @@ mod tests {
             legacy_fingerprint: None,
             audit: None,
         };
-        let kept = summary_filter_with_scope(vec![a, b], SummaryScope::All, |issues| issues);
+        let kept = summary_filter_with_scope(vec![a, b], SummaryScope::All, |findings| findings);
         assert_eq!(kept[0].fingerprint, "b");
         assert_eq!(kept[1].fingerprint, "a");
     }
 
     /// A cycle whose anchored file is outside the diff, while the diff touches
     /// another member file away from its import (fallow-rs/fallow#4779).
-    fn cycle_and_export_outside_the_added_lines() -> (DiffIndex, Vec<CiIssue>) {
+    fn cycle_and_export_outside_the_added_lines() -> (DiffIndex, Vec<CiFinding>) {
         let diff = "\
 diff --git a/src/utils.ts b/src/utils.ts
 --- a/src/utils.ts
@@ -948,7 +951,7 @@ diff --git a/src/utils.ts b/src/utils.ts
 @@ -40,0 +41,1 @@
 +export const added = 1;
 ";
-        let cycle = CiIssue {
+        let cycle = CiFinding {
             rule_id: "fallow/circular-dependency".into(),
             description: "Circular dependency: src/parse.ts -> src/utils.ts".into(),
             severity: "major".into(),
@@ -964,7 +967,7 @@ diff --git a/src/utils.ts b/src/utils.ts
             legacy_fingerprint: None,
             audit: None,
         };
-        let export = CiIssue {
+        let export = CiFinding {
             rule_id: "fallow/unused-export".into(),
             description: "Export unused".into(),
             severity: "major".into(),
@@ -981,9 +984,9 @@ diff --git a/src/utils.ts b/src/utils.ts
 
     #[test]
     fn summary_keeps_a_cycle_when_the_diff_touches_a_member_file() {
-        let (index, issues) = cycle_and_export_outside_the_added_lines();
-        let kept = filter_issues_with_index(
-            issues,
+        let (index, findings) = cycle_and_export_outside_the_added_lines();
+        let kept = filter_findings_with_index(
+            findings,
             &index,
             DiffFilterMode::Added,
             3,
@@ -996,17 +999,22 @@ diff --git a/src/utils.ts b/src/utils.ts
 
     #[test]
     fn review_comments_keep_a_cycle_only_on_its_anchored_line() {
-        let (index, issues) = cycle_and_export_outside_the_added_lines();
-        let kept =
-            filter_issues_with_index(issues, &index, DiffFilterMode::Added, 3, Granularity::Line);
+        let (index, findings) = cycle_and_export_outside_the_added_lines();
+        let kept = filter_findings_with_index(
+            findings,
+            &index,
+            DiffFilterMode::Added,
+            3,
+            Granularity::Line,
+        );
         assert!(kept.is_empty(), "{kept:?}");
     }
 
     #[test]
     fn summary_without_a_diff_filter_keeps_every_finding() {
-        let (index, issues) = cycle_and_export_outside_the_added_lines();
-        let kept = filter_issues_with_index(
-            issues,
+        let (index, findings) = cycle_and_export_outside_the_added_lines();
+        let kept = filter_findings_with_index(
+            findings,
             &index,
             DiffFilterMode::NoFilter,
             3,
@@ -1017,12 +1025,12 @@ diff --git a/src/utils.ts b/src/utils.ts
 
     #[test]
     fn summary_drops_a_cycle_when_the_diff_touches_no_member_file() {
-        let (_, issues) = cycle_and_export_outside_the_added_lines();
+        let (_, findings) = cycle_and_export_outside_the_added_lines();
         let index = DiffIndex::from_unified_diff(
             "diff --git a/src/index.ts b/src/index.ts\n--- a/src/index.ts\n+++ b/src/index.ts\n@@ -1,0 +2,1 @@\n+export {};\n",
         );
-        let kept = filter_issues_with_index(
-            issues,
+        let kept = filter_findings_with_index(
+            findings,
             &index,
             DiffFilterMode::Added,
             3,
@@ -1115,7 +1123,7 @@ diff --git a/src/a.ts b/src/a.ts
  ctx
 ";
         let index = DiffIndex::from_unified_diff(diff);
-        let keep = CiIssue {
+        let keep = CiFinding {
             rule_id: "r".into(),
             description: "d".into(),
             severity: "minor".into(),
@@ -1127,29 +1135,29 @@ diff --git a/src/a.ts b/src/a.ts
             legacy_fingerprint: None,
             audit: None,
         };
-        let drop = CiIssue {
+        let drop = CiFinding {
             line: 3,
             ..keep.clone()
         };
-        assert!(diff_index_keeps_issue(
+        assert!(diff_index_keeps_finding(
             &index,
             &keep,
             DiffFilterMode::Added,
             3
         ));
-        assert!(!diff_index_keeps_issue(
+        assert!(!diff_index_keeps_finding(
             &index,
             &drop,
             DiffFilterMode::Added,
             3
         ));
-        assert!(diff_index_keeps_issue(
+        assert!(diff_index_keeps_finding(
             &index,
             &drop,
             DiffFilterMode::DiffContext,
             3
         ));
-        assert!(diff_index_keeps_issue(
+        assert!(diff_index_keeps_finding(
             &index,
             &drop,
             DiffFilterMode::File,
@@ -1171,7 +1179,7 @@ diff --git a/src/a.ts b/src/a.ts
  context at seven
 ";
         let index = DiffIndex::from_unified_diff(diff);
-        let ranged = CiIssue {
+        let ranged = CiFinding {
             rule_id: "fallow/code-duplication".into(),
             description: "clone".into(),
             severity: "minor".into(),
@@ -1183,14 +1191,14 @@ diff --git a/src/a.ts b/src/a.ts
             legacy_fingerprint: None,
             audit: None,
         };
-        let outside = CiIssue {
+        let outside = CiFinding {
             line: 8,
             end_line: Some(10),
             fingerprint: "outside".into(),
             ..ranged.clone()
         };
 
-        let kept = filter_issues_with_index(
+        let kept = filter_findings_with_index(
             vec![outside, ranged],
             &index,
             DiffFilterMode::Added,

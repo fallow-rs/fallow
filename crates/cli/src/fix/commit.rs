@@ -437,7 +437,7 @@ pub(super) fn commit_fix_plan(
     outcome
 }
 
-/// Walk every fix entry produced by the per-issue-type fixers and flip
+/// Walk every fix entry produced by the per-rule fixers and flip
 /// `applied` to false for any entry whose target path landed in the
 /// commit's `failed` set. The fixer pushed entries with optimistic
 /// `applied: true`; this is the post-commit correction.

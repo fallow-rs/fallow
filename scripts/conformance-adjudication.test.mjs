@@ -54,7 +54,7 @@ const REGISTER_SHELL = {
   causes: { resolve: "resolution", analysis: "analysis" },
   record_fields: [
     "project",
-    "issue_type",
+    "rule",
     "path",
     "export_name",
     "verdict",
@@ -69,7 +69,7 @@ const REGISTER_SHELL = {
 
 const record = (overrides) => ({
   project: "preact",
-  issue_type: "unused_exports",
+  rule: "unused_exports",
   path: "src/index.ts",
   export_name: "unusedThing",
   verdict: "fallow_wrong",

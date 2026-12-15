@@ -15,7 +15,7 @@ fn group_by_path(results: &AnalysisResults) -> Vec<ResultGroup> {
     )
 }
 
-/// The length of each serialized issue list of `results`, by key.
+/// The length of each serialized finding list of `results`, by key.
 fn list_lengths(results: &AnalysisResults) -> BTreeMap<String, usize> {
     let value = serde_json::to_value(results).expect("serialize results");
     value
@@ -27,7 +27,7 @@ fn list_lengths(results: &AnalysisResults) -> BTreeMap<String, usize> {
 }
 
 #[test]
-fn every_issue_list_is_grouped() {
+fn every_finding_list_is_grouped() {
     // The fixture names every field, so a new field must get a value there.
     let source = crate::editor::tests::merge_test_source_with_all_fields();
 
@@ -54,8 +54,8 @@ fn every_issue_list_is_grouped() {
         );
     }
 
-    let grouped_total: usize = groups.iter().map(|g| g.results.total_issues()).sum();
-    assert_eq!(grouped_total, source.total_issues());
+    let grouped_total: usize = groups.iter().map(|g| g.results.total_findings()).sum();
+    assert_eq!(grouped_total, source.total_findings());
 }
 
 #[test]

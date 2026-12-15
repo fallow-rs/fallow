@@ -21,7 +21,7 @@ Config files are searched in priority order: `.fallowrc.json` > `.fallowrc.jsonc
   // declaring file (knip parity). Boolean or { type, interface } object form.
   "ignoreExportsUsedInFile": true,
 
-  // Per-issue-type severity
+  // Per-rule severity
   "rules": {
     "unused-files": "error",
     "unused-exports": "warn",

@@ -1,26 +1,26 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { fallowIssueCounts, fallowIssueTotal, knipIssueTotal } from "./lib/report-counts.mjs";
+import { fallowFindingCounts, fallowFindingTotal, knipFindingTotal } from "./lib/report-counts.mjs";
 
-test("fallow counts come from total_issues and summary, not from root arrays", () => {
+test("fallow counts come from total_findings and summary, not from root arrays", () => {
   const report = {
-    total_issues: 1,
-    summary: { total_issues: 1, unused_files: 1, unused_exports: 0 },
+    total_findings: 1,
+    summary: { total_findings: 1, unused_files: 1, unused_exports: 0 },
     unused_files: [{}],
     next_steps: [{}, {}],
     workspace_diagnostics: [{}],
   };
-  assert.equal(fallowIssueTotal(report), 1);
-  assert.deepEqual(fallowIssueCounts(report), { unused_files: 1 });
+  assert.equal(fallowFindingTotal(report), 1);
+  assert.deepEqual(fallowFindingCounts(report), { unused_files: 1 });
 });
 
-test("fallowIssueTotal falls back to the summary and else gives null", () => {
-  assert.equal(fallowIssueTotal({ unused_files: [{}] }), null);
-  assert.equal(fallowIssueTotal({ summary: { total_issues: 4 } }), 4);
+test("fallowFindingTotal falls back to the summary and else gives null", () => {
+  assert.equal(fallowFindingTotal({ unused_files: [{}] }), null);
+  assert.equal(fallowFindingTotal({ summary: { total_findings: 4 } }), 4);
 });
 
-test("knipIssueTotal counts each issue of each file row", () => {
+test("knipFindingTotal counts each issue of each file row", () => {
   const report = {
     files: ["a.ts"],
     issues: [
@@ -33,5 +33,5 @@ test("knipIssueTotal counts each issue of each file row", () => {
       },
     ],
   };
-  assert.equal(knipIssueTotal(report), 6);
+  assert.equal(knipFindingTotal(report), 6);
 });

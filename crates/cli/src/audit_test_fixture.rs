@@ -14,7 +14,7 @@ pub fn audit_result(verdict: AuditVerdict, output: OutputFormat) -> AuditResult 
         failed_on_warnings: None,
         weakening_gate: None,
         summary: AuditSummary {
-            dead_code_issues: 0,
+            dead_code_findings: 0,
             dead_code_has_errors: false,
             dead_code_skipped: false,
             complexity_skipped: false,

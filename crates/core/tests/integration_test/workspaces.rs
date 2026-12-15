@@ -73,7 +73,7 @@ fn workspace_project_discovers_workspace_packages() {
     );
 
     assert!(
-        results.has_issues(),
+        results.has_findings(),
         "workspace project should have issues detected"
     );
 }

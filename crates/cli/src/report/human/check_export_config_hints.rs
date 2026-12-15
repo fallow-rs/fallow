@@ -10,7 +10,7 @@ use std::path::Path;
 
 use crate::report::colorize::Colorize;
 use fallow_types::output::{
-    AddToConfigValue, GENERATED_FILE_EXPORTS_HINT, IssueAction, UI_FOLDER_EXPORTS_HINT,
+    AddToConfigValue, FindingAction, GENERATED_FILE_EXPORTS_HINT, UI_FOLDER_EXPORTS_HINT,
 };
 use fallow_types::output_dead_code::UnusedExportFinding;
 
@@ -77,7 +77,7 @@ fn config_hints(exports: &[UnusedExportFinding]) -> Vec<String> {
 /// The description and the file pattern of the `ignoreExports` action.
 fn ignore_exports_rule(finding: &UnusedExportFinding) -> Option<(&str, &str)> {
     finding.actions.iter().find_map(|action| {
-        let IssueAction::AddToConfig(add) = action else {
+        let FindingAction::AddToConfig(add) = action else {
             return None;
         };
         let AddToConfigValue::ExportsRules(rules) = &add.value else {

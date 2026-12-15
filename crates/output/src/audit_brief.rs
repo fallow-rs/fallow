@@ -693,7 +693,7 @@ pub struct ReviewBriefHeader<Verdict, Summary, Attribution> {
     pub base_snapshot_skipped: Option<bool>,
     /// Per-category audit summary.
     pub summary: Summary,
-    /// Introduced-versus-inherited issue attribution.
+    /// Introduced-versus-inherited finding attribution.
     pub attribution: Attribution,
 }
 
@@ -747,7 +747,7 @@ pub struct ReviewBriefWireOutput<
     pub base_snapshot_skipped: Option<bool>,
     /// Per-category audit summary.
     pub summary: Summary,
-    /// Introduced-versus-inherited issue attribution.
+    /// Introduced-versus-inherited finding attribution.
     pub attribution: Attribution,
     /// Optional metric definitions and local telemetry correlation metadata.
     #[serde(rename = "_meta", default, skip_serializing_if = "Option::is_none")]
@@ -998,7 +998,7 @@ mod tests {
             head_sha: Some("abc123".to_string()),
             elapsed_ms: ElapsedMs(12),
             base_snapshot_skipped: Some(false),
-            summary: json!({"dead_code_issues": 0}),
+            summary: json!({"dead_code_findings": 0}),
             attribution: json!({"gate": "new_only"}),
         };
 
@@ -1006,7 +1006,7 @@ mod tests {
             brief,
             header,
             ReviewBriefSubtractSections::<Value, Value, Value> {
-                dead_code: Some(json!({"issues": []})),
+                dead_code: Some(json!({"findings": []})),
                 duplication: None,
                 complexity: None,
             },
@@ -1034,9 +1034,9 @@ mod tests {
         assert_eq!(value["command"], "audit-brief");
         assert_eq!(value["verdict"], "fail");
         assert_eq!(value["base_ref"], "main");
-        assert_eq!(value["summary"]["dead_code_issues"], 0);
+        assert_eq!(value["summary"]["dead_code_findings"], 0);
         assert_eq!(value["attribution"]["gate"], "new_only");
-        assert_eq!(value["dead_code"]["issues"], json!([]));
+        assert_eq!(value["dead_code"]["findings"], json!([]));
         assert!(
             value.get("branching").is_none(),
             "absent when no base comparison ran, so the wire shape is unchanged              for a consumer that never had a base snapshot"

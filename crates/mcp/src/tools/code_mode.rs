@@ -1523,7 +1523,7 @@ mod tests {
             "/definitely/not/fallow".to_string(),
             CodeExecuteParams {
                 code:
-                    r#"return fallow.analyze({ issue_types: ["unused-exports"], no_cache: true });"#
+                    r#"return fallow.analyze({ only_rules: ["unused-exports"], no_cache: true });"#
                         .to_string(),
                 root: Some(temp.path().display().to_string()),
                 timeout_ms: Some(5_000),
@@ -1773,7 +1773,7 @@ mod tests {
         let output = execute_code_mode_off_rust(
             "/definitely/not/fallow".to_string(),
             CodeExecuteParams {
-                code: "return fallow.explain({ issue_type: 'unused-export' });".to_string(),
+                code: "return fallow.explain({ rule: 'unused-export' });".to_string(),
                 root: None,
                 timeout_ms: Some(5_000),
                 max_output_bytes: Some(200_000),
@@ -2471,7 +2471,7 @@ mod tests {
 
     #[test]
     fn build_tool_args_fallow_explain_includes_explain_subcommand() {
-        let params = serde_json::json!({ "issue_type": "unused-export" });
+        let params = serde_json::json!({ "rule": "unused-export" });
         let args = build_tool_args(CodeModeTool::FallowExplain, params)
             .expect("fallow_explain args should build");
         assert!(args.contains(&"explain".to_string()));
@@ -3071,7 +3071,7 @@ mod tests {
                     rejected += 1;
                 }
             }
-            return { rejected, kind: fallow.explain({ issue_type: "unused-export" }).kind };
+            return { rejected, kind: fallow.explain({ rule: "unused-export" }).kind };
             "#,
             200_000,
         );
@@ -3129,7 +3129,7 @@ mod tests {
                     rejected += 1;
                 }
             }
-            return { rejected, kind: fallow.explain({ issue_type: "unused-export" }).kind };
+            return { rejected, kind: fallow.explain({ rule: "unused-export" }).kind };
             "#,
             200_000,
         );
@@ -3149,7 +3149,7 @@ mod tests {
             const errors = [];
             for (let index = 0; index < 9; index += 1) {
                 try {
-                    fallow.explain({ issue_type: "unused-export", nonce: index });
+                    fallow.explain({ rule: "unused-export", nonce: index });
                 } catch (error) {
                     errors.push(String(error));
                 }
@@ -3188,7 +3188,7 @@ mod tests {
             r#"
             let count = 0;
             for (let index = 0; index < 5000; index += 1) {
-                fallow.explain({ issue_type: "unused-export" });
+                fallow.explain({ rule: "unused-export" });
                 count += 1;
             }
             return count;
@@ -3222,7 +3222,7 @@ mod tests {
             r#"
             const kinds = [];
             for (let index = 0; index < 12; index += 1) {
-                kinds.push(fallow.explain({ issue_type: "unused-export" }).kind);
+                kinds.push(fallow.explain({ rule: "unused-export" }).kind);
             }
             return { count: kinds.length, kind: kinds[11] };
             "#,
@@ -3261,7 +3261,7 @@ mod tests {
             let refused = 0;
             for (let index = 0; index < 40; index += 1) {
                 try {
-                    fallow.explain({ issue_type: "unused-export", nonce: index });
+                    fallow.explain({ rule: "unused-export", nonce: index });
                 } catch (error) {
                     refused += 1;
                 }
@@ -3296,7 +3296,7 @@ mod tests {
                     refused += 1;
                 }
             }
-            return [refused, fallow.explain({ issue_type: "unused-export" }).kind];
+            return [refused, fallow.explain({ rule: "unused-export" }).kind];
             "#,
             2_000_000,
         );
@@ -3311,10 +3311,10 @@ mod tests {
     fn a_batch_write_element_is_refused_without_a_dispatch_slot() {
         let (ok, json, _) = run_snippet(
             r#"
-            fallow.explain({ issue_type: "unused-export" });
+            fallow.explain({ rule: "unused-export" });
             const requests = [{ tool: "check_health", params: { save_snapshot: "snap.json" } }];
             for (let index = 0; index < 7; index += 1) {
-                requests.push({ tool: "fallow_explain", params: { issue_type: "unused-export", nonce: index } });
+                requests.push({ tool: "fallow_explain", params: { rule: "unused-export", nonce: index } });
             }
             return fallow.all(requests).map((element) => element.ok);
             "#,
@@ -3350,9 +3350,9 @@ mod tests {
         let (ok, json, _) = run_snippet(
             r#"
             for (let index = 0; index < 8; index += 1) {
-                fallow.explain({ issue_type: "unused-export" });
+                fallow.explain({ rule: "unused-export" });
             }
-            return fallow.explain({ issue_type: "unused-export", nonce: 1 }).kind;
+            return fallow.explain({ rule: "unused-export", nonce: 1 }).kind;
             "#,
             2_000_000,
         );
@@ -3408,8 +3408,8 @@ mod tests {
     fn different_params_are_separate_memo_entries() {
         let (ok, json, _) = run_snippet(
             r#"
-            const first = fallow.explain({ issue_type: "unused-export" });
-            const second = fallow.explain({ issue_type: "unused-file" });
+            const first = fallow.explain({ rule: "unused-export" });
+            const second = fallow.explain({ rule: "unused-file" });
             return { first: first.id, second: second.id };
             "#,
             200_000,
@@ -3433,9 +3433,9 @@ mod tests {
         let (ok, json, _) = run_snippet(
             r#"
             return fallow.all([
-                { tool: "fallow_explain", params: { issue_type: "unused-export" } },
+                { tool: "fallow_explain", params: { rule: "unused-export" } },
                 { tool: "definitely_not_a_tool" },
-                { tool: "fallow_explain", params: { issue_type: "unused-file" } }
+                { tool: "fallow_explain", params: { rule: "unused-file" } }
             ]);
             "#,
             200_000,
@@ -3470,7 +3470,7 @@ mod tests {
             "/definitely/not/fallow",
             r#"
             return fallow.all([
-                { tool: "fallow_explain", params: { issue_type: "unused-export" } },
+                { tool: "fallow_explain", params: { rule: "unused-export" } },
                 { tool: "impact", params: {} }
             ]);
             "#,
@@ -3499,7 +3499,7 @@ mod tests {
             r#"
             const requests = [];
             for (let index = 0; index < 9; index += 1) {
-                requests.push({ tool: "fallow_explain", params: { issue_type: "unused-export", nonce: index } });
+                requests.push({ tool: "fallow_explain", params: { rule: "unused-export", nonce: index } });
             }
             try {
                 fallow.all(requests);
@@ -3533,13 +3533,13 @@ mod tests {
         let (ok, json, _) = run_snippet(
             r#"
             for (let index = 0; index < 6; index += 1) {
-                fallow.explain({ issue_type: "unused-export", nonce: index });
+                fallow.explain({ rule: "unused-export", nonce: index });
             }
             try {
                 fallow.all([
-                    { tool: "fallow_explain", params: { issue_type: "unused-export", nonce: 100 } },
-                    { tool: "fallow_explain", params: { issue_type: "unused-export", nonce: 101 } },
-                    { tool: "fallow_explain", params: { issue_type: "unused-export", nonce: 102 } }
+                    { tool: "fallow_explain", params: { rule: "unused-export", nonce: 100 } },
+                    { tool: "fallow_explain", params: { rule: "unused-export", nonce: 101 } },
+                    { tool: "fallow_explain", params: { rule: "unused-export", nonce: 102 } }
                 ]);
                 return "no error";
             } catch (error) {
@@ -3573,11 +3573,11 @@ mod tests {
         let (ok, json, _) = run_snippet(
             r#"
             for (let index = 0; index < 8; index += 1) {
-                fallow.explain({ issue_type: "unused-export", nonce: index });
+                fallow.explain({ rule: "unused-export", nonce: index });
             }
             const batch = fallow.all([
-                { tool: "fallow_explain", params: { issue_type: "unused-export", nonce: 0 } },
-                { tool: "fallow_explain", params: { nonce: 1, issue_type: "unused-export" } }
+                { tool: "fallow_explain", params: { rule: "unused-export", nonce: 0 } },
+                { tool: "fallow_explain", params: { nonce: 1, rule: "unused-export" } }
             ]);
             return { first: batch[0].ok, second: batch[1].ok };
             "#,
@@ -3601,8 +3601,8 @@ mod tests {
         let (ok, json, _) = run_snippet(
             r#"
             const batch = fallow.all([
-                { tool: "fallow_explain", params: { issue_type: "unused-export", detail: true } },
-                { tool: "fallow_explain", params: { detail: true, issue_type: "unused-export" } }
+                { tool: "fallow_explain", params: { rule: "unused-export", detail: true } },
+                { tool: "fallow_explain", params: { detail: true, rule: "unused-export" } }
             ]);
             return { same: batch[0].value.id === batch[1].value.id, ok: batch[1].ok };
             "#,
@@ -3685,7 +3685,7 @@ mod tests {
         let err = state
             .run_batch(&[(
                 "fallow_explain".to_string(),
-                r#"{"issue_type":"unused-export"}"#.to_string(),
+                r#"{"rule":"unused-export"}"#.to_string(),
             )])
             .expect_err("an expired deadline must refuse the batch");
 

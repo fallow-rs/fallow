@@ -57,7 +57,7 @@ fn suppression_candidates(source: &str, data: &PnpmCatalogData) -> FxHashSet<u32
                 .any(|suppression| {
                     suppression.line != 0
                         && suppression
-                            .matches_issue_kind(suppression.line, Rule::UnusedCatalogEntry)
+                            .matches_finding_kind(suppression.line, Rule::UnusedCatalogEntry)
                 })
                 .then_some(entry.line)
         })

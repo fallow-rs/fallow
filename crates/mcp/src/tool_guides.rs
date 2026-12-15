@@ -42,7 +42,7 @@ pub const TOOL_GUIDE_NOTE: &str = "This guide explains parameters and output for
 const OUTPUT_LIMIT_SECTION: ToolGuideSection = ToolGuideSection {
     topic: "narrow",
     summary: "What to do when a response is over the output cap.",
-    detail: "The server refuses a response over its cap (1000000 bytes by default) with `isError: true`, `exit_code: 2` and `code: FALLOW_MCP_SUBPROCESS_OUTPUT_LIMIT`. The body has `result_bytes`, `limit_bytes` and a short `result_preview`, but no analysis. `narrow` lists the parameters of this tool that make the output smaller, the most effective first. Call again with one or more of them, for example a smaller `issue_types` set, a `file` list, a `workspace`, a `changed_since` ref or a `top` value. `max_output_bytes` only lowers the cap. The server operator sets the cap with `FALLOW_MCP_MAX_OUTPUT_BYTES`, up to 16 MiB.",
+    detail: "The server refuses a response over its cap (1000000 bytes by default) with `isError: true`, `exit_code: 2` and `code: FALLOW_MCP_SUBPROCESS_OUTPUT_LIMIT`. The body has `result_bytes`, `limit_bytes` and a short `result_preview`, but no analysis. `narrow` lists the parameters of this tool that make the output smaller, the most effective first. Call again with one or more of them, for example a smaller `only_rules` set, a `file` list, a `workspace`, a `changed_since` ref or a `top` value. `max_output_bytes` only lowers the cap. The server operator sets the cap with `FALLOW_MCP_MAX_OUTPUT_BYTES`, up to 16 MiB.",
 };
 
 const CONFIG_BASELINES_SECTION: ToolGuideSection = ToolGuideSection {
@@ -159,32 +159,32 @@ const ANALYZE_SECTIONS: &[ToolGuideSection] = &[
     ToolGuideSection {
         topic: "absent_component_props",
         summary: "Optional props that inspected callers do not supply.",
-        detail: r#"Select issue_types: ["absent-component-props"] to enable this default-off rule. Each candidate carries the declaration, framework, default presence and inspected caller locations. Review defaults and API intent manually; static evidence does not prove runtime unreachability. Its actions are not auto-fixable. Configured warning or error severity still controls the normal issue gates."#,
+        detail: r#"Select only_rules: ["absent-component-props"] to enable this default-off rule. Each candidate carries the declaration, framework, default presence and inspected caller locations. Review defaults and API intent manually; static evidence does not prove runtime unreachability. Its actions are not auto-fixable. Configured warning or error severity still controls the normal finding gates."#,
     },
     ToolGuideSection {
         topic: "constant_parameters",
         summary: "Parameters that each visible call passes in one way.",
-        detail: r#"Select issue_types: ["constant-parameters"] to enable this default-off rule. Each candidate carries the function, the parameter, the reason (identical-argument or never-passed), the value, the call count, the condition reads and up to 20 inspected calls. The rule abstains when any caller can be invisible. Review the calls and the intent manually; a test caller counts unless production mode is on. Its actions are not auto-fixable."#,
+        detail: r#"Select only_rules: ["constant-parameters"] to enable this default-off rule. Each candidate carries the function, the parameter, the reason (identical-argument or never-passed), the value, the call count, the condition reads and up to 20 inspected calls. The rule abstains when any caller can be invisible. Review the calls and the intent manually; a test caller counts unless production mode is on. Its actions are not auto-fixable."#,
     },
     ToolGuideSection {
         topic: "namespace_escapes",
         summary: "Namespace imports that hide exports from the unused-export check.",
-        detail: r#"Select issue_types: ["namespace-escapes"] to enable this default-off rule. Each finding carries the binding, the target module, the count of hidden exports and the reason (whole-object-use, re-exported-binding or no-member-read). Fallow credits every export of the target module while the binding escapes, so it does not check those exports. Read the members by name or import them by name. When the whole object is the intent, add // fallow-ignore-next-line namespace-escape above the import. Its actions are not auto-fixable."#,
+        detail: r#"Select only_rules: ["namespace-escapes"] to enable this default-off rule. Each finding carries the binding, the target module, the count of hidden exports and the reason (whole-object-use, re-exported-binding or no-member-read). Fallow credits every export of the target module while the binding escapes, so it does not check those exports. Read the members by name or import them by name. When the whole object is the intent, add // fallow-ignore-next-line namespace-escape above the import. Its actions are not auto-fixable."#,
     },
     ToolGuideSection {
         topic: "test_only_exports",
         summary: "Exports that only test-side files use.",
-        detail: r#"Select issue_types: ["test-only-exports"] to enable this default-off rule. Set testOnlyExports.includeTypes to true in the project config to include type-only exports. With production=true only unused-exports or unused-types can report these exports. Each finding carries the export, test_importers (at most 5 files, plus a remaining count) and colocated_only. For is_type_only=true, derive the type from the public API or move it into test code. For a value, remove the export together with its tests, or test through the public interface of the module and make the item internal. A removal of the export alone breaks the test-side importers, so its actions are not auto-fixable."#,
+        detail: r#"Select only_rules: ["test-only-exports"] to enable this default-off rule. Set testOnlyExports.includeTypes to true in the project config to include type-only exports. With production=true only unused-exports or unused-types can report these exports. Each finding carries the export, test_importers (at most 5 files, plus a remaining count) and colocated_only. For is_type_only=true, derive the type from the public API or move it into test code. For a value, remove the export together with its tests, or test through the public interface of the module and make the item internal. A removal of the export alone breaks the test-side importers, so its actions are not auto-fixable."#,
     },
     ToolGuideSection {
         topic: "low_signal_tests",
         summary: "Tests that provide weak or noisy verification signal.",
-        detail: r#"Select issue_types: ["low-signal-tests"] to enable this default-off rule. It analyzes test files for five categories: smoke, mock-call-mirror, real-timer-wait, wall-clock-perf, and duplicate-table-case. Production mode skips test files and reports no findings. Configure lowSignalTests.categories to narrow categories and lowSignalTests.keep to exempt test files reaching matching source globs."#,
+        detail: r#"Select only_rules: ["low-signal-tests"] to enable this default-off rule. It analyzes test files for five categories: smoke, mock-call-mirror, real-timer-wait, wall-clock-perf, and duplicate-table-case. Production mode skips test files and reports no findings. Configure lowSignalTests.categories to narrow categories and lowSignalTests.keep to exempt test files reaching matching source globs."#,
     },
     ToolGuideSection {
         topic: "boundary_violations",
         summary: "The alias that limits a run to architecture boundary violations.",
-        detail: r#"Set boundary_violations=true to check only architecture boundary violations. It is a convenience alias for issue_types: ["boundary-violations"]. The response is the same structured JSON as a full run, with all issues found of that one type."#,
+        detail: r#"Set boundary_violations=true to check only architecture boundary violations. It is a convenience alias for only_rules: ["boundary-violations"]. The response is the same structured JSON as a full run, with all findings found of that one type."#,
     },
     ToolGuideSection {
         topic: "group_by",
@@ -340,7 +340,7 @@ When the config sets `health.thresholdOverrides`, audit complexity findings use 
     },
     ToolGuideSection {
         topic: "baselines",
-        summary: "How saved baselines keep old issues out of the verdict.",
+        summary: "How saved baselines keep old findings out of the verdict.",
         detail: r"Set dead_code_baseline, health_baseline, and duplication_baseline to the baseline files that `fallow dead-code|health|duplication --save-baseline` wrote. Pre-existing issues on touched files then do not decide the verdict: only issues that are not in the matching baseline count. When a parameter is unset, the `baselines.dead_code`, `baselines.health`, and `baselines.duplication` config keys apply. These paths can name one shared file. An explicit path overrides its config key. Set `no_baseline: true` to ignore every config key for one call.
 
 Set include_entry_exports=true to also report unused exports in entry files. This finds typos in framework exports, such as `meatdata` for `metadata`. The flag ORs with the `includeEntryExports` config value. explain_skipped only changes the human-format note about skipped default ignores; MCP JSON responses do not change.",

@@ -42,7 +42,7 @@ fn start_and_end_pair_into_one_range() {
         assert!(problems(&parsed).is_empty());
         let range = &parsed.suppressions[0];
         assert_eq!(range.reason.as_deref(), Some("kept"));
-        assert_eq!(range.issue_kind_target(), Some(Rule::CodeDuplication));
+        assert_eq!(range.finding_kind_target(), Some(Rule::CodeDuplication));
         assert_eq!(range.scope, SuppressionScope::Range { end_line: 4 });
     }
 }

@@ -22,7 +22,7 @@
 //! `security` and `audit-verdict` on `audit`. A JSON reader then sees a failing
 //! run without the exit code. `duplication` has no default rule, so a `duplication` run
 //! that armed nothing publishes no object and always exits 0. On `duplication`,
-//! `--fail-on-issues` arms [`GateName::DuplicationFindings`].
+//! `--fail-on-findings` arms [`GateName::DuplicationFindings`].
 //!
 //! `--report-only` keeps each verdict and disables enforcement for all formats.
 
@@ -51,7 +51,7 @@ pub fn regression_outcome(
 ) -> Option<GateOutcome> {
     #[expect(
         clippy::cast_precision_loss,
-        reason = "issue counts never approach the f64 integer limit"
+        reason = "finding counts never approach the f64 integer limit"
     )]
     fn delta(baseline: usize, current: usize) -> f64 {
         current as f64 - baseline as f64
@@ -293,8 +293,8 @@ pub struct ExitReason<'a> {
     pub gates: Option<&'a GateOutcomes>,
     /// The exit code of the run.
     pub code: u8,
-    /// `--fail-on-issues` or `--ci`: the hint then names the flag.
-    pub fail_on_issues: bool,
+    /// `--fail-on-findings` or `--ci`: the hint then names the flag.
+    pub fail_on_findings: bool,
     /// `--quiet`.
     pub quiet: bool,
     /// The output format.
@@ -323,7 +323,7 @@ pub fn print_exit_reason(reason: &ExitReason<'_>) {
     if let Some(line) = crate::report::gate_outcome_text::exit_reason_line(
         reason.gates,
         reason.code,
-        reason.fail_on_issues,
+        reason.fail_on_findings,
         reason.own_lines,
     ) {
         eprintln!(
@@ -335,7 +335,7 @@ pub fn print_exit_reason(reason: &ExitReason<'_>) {
 
 pub use fallow_output::duplication_threshold_outcome;
 
-/// The clone-group gate, `None` unless `--fail-on-issues` (or `--ci`) armed it.
+/// The clone-group gate, `None` unless `--fail-on-findings` (or `--ci`) armed it.
 ///
 /// `clone_groups` is the count after the baseline and suppression filters,
 /// which is the count the report shows. Any clone group fails the gate.
@@ -343,14 +343,15 @@ pub use fallow_output::duplication_threshold_outcome;
 /// on it.
 pub fn duplication_findings_outcome(
     clone_groups: usize,
-    fail_on_issues: bool,
+    fail_on_findings: bool,
 ) -> Option<GateOutcome> {
     #[expect(
         clippy::cast_precision_loss,
         reason = "clone group counts never approach the f64 integer limit"
     )]
     let observed = clone_groups as f64;
-    fail_on_issues.then(|| GateOutcome::measured(status_of(clone_groups > 0), true, observed, 0.0))
+    fail_on_findings
+        .then(|| GateOutcome::measured(status_of(clone_groups > 0), true, observed, 0.0))
 }
 
 /// Collect the gates a dead-code or check run evaluated.
@@ -406,7 +407,7 @@ pub struct DuplicationGateInputs<'a> {
     pub threshold: Option<f64>,
     pub duplication_percentage: f64,
     pub clone_groups: usize,
-    pub fail_on_issues: bool,
+    pub fail_on_findings: bool,
     pub baseline_staleness: Option<&'a fallow_output::BaselineStaleness>,
     pub fail_on_stale_baseline: bool,
     /// The stale `code-duplication` markers, with their gate severity.
@@ -424,7 +425,7 @@ pub fn duplication_gate_outcomes(input: &DuplicationGateInputs<'_>) -> Option<Ga
         threshold,
         duplication_percentage,
         clone_groups,
-        fail_on_issues,
+        fail_on_findings,
         baseline_staleness,
         fail_on_stale_baseline,
         stale_markers,
@@ -445,7 +446,7 @@ pub fn duplication_gate_outcomes(input: &DuplicationGateInputs<'_>) -> Option<Ga
     );
     gates.insert_if(
         GateName::DuplicationFindings,
-        duplication_findings_outcome(clone_groups, fail_on_issues),
+        duplication_findings_outcome(clone_groups, fail_on_findings),
     );
     gates.insert_if(
         GateName::StaleBaseline,
@@ -622,7 +623,7 @@ const fn severity_floor_label(severity: fallow_output::FindingSeverity) -> &'sta
 /// decides the exit code before the advisory, so the advisory is recorded as
 /// `skipped`: a passing gate that hides an advisory backlog is visible.
 /// Without `--gate`, the advisory is the default exit rule and is always in the
-/// object. It is `enforced` only when `--fail-on-issues` or an `error` rule
+/// object. It is `enforced` only when `--fail-on-findings` or an `error` rule
 /// severity lets it fail the run.
 pub fn security_gate_outcomes(
     gate_failed: Option<bool>,
@@ -723,12 +724,12 @@ pub struct CombinedGateInputs<'a> {
     /// The `parse-error` gate, when it is armed. The combined run applies it
     /// in every output format, so it keeps `enforced: true`.
     pub parse_error: Option<GateOutcome>,
-    /// Arm the clone count gate with `--fail-on-issues` or `--ci`.
-    pub fail_on_issues: bool,
+    /// Arm the clone count gate with `--fail-on-findings` or `--ci`.
+    pub fail_on_findings: bool,
 }
 
 /// All formats use the same section gates. Only the clone count gate
-/// requires `--fail-on-issues` or `--ci`.
+/// requires `--fail-on-findings` or `--ci`.
 pub fn combined_gate_outcomes(input: &CombinedGateInputs<'_>) -> Option<GateOutcomes> {
     let mut gates = GateOutcomes::new();
     gates.insert_if(
@@ -763,7 +764,7 @@ pub fn combined_gate_outcomes(input: &CombinedGateInputs<'_>) -> Option<GateOutc
     if let Some(clone_groups) = input.clone_groups {
         gates.insert_if(
             GateName::DuplicationFindings,
-            duplication_findings_outcome(clone_groups, input.fail_on_issues),
+            duplication_findings_outcome(clone_groups, input.fail_on_findings),
         );
     }
     if let Some(error_findings) = input.error_findings {
@@ -1107,7 +1108,7 @@ mod tests {
         assert_eq!(json["health-findings"]["enforced"], false);
     }
 
-    fn combined_inputs(fail_on_issues: bool) -> CombinedGateInputs<'static> {
+    fn combined_inputs(fail_on_findings: bool) -> CombinedGateInputs<'static> {
         CombinedGateInputs {
             regression: None,
             baselines: [None, None, None],
@@ -1120,14 +1121,14 @@ mod tests {
             health_blocking_findings: Some(1),
             health_coverage_gaps: Some(true),
             parse_error: None,
-            fail_on_issues,
+            fail_on_findings,
         }
     }
 
     #[test]
     fn combined_gates_apply_with_or_without_warning_promotion() {
-        for fail_on_issues in [false, true] {
-            let gates = combined_gate_outcomes(&combined_inputs(fail_on_issues))
+        for fail_on_findings in [false, true] {
+            let gates = combined_gate_outcomes(&combined_inputs(fail_on_findings))
                 .expect("the combined run states its default rules");
             for name in [
                 GateName::ErrorSeverityFindings,
@@ -1136,8 +1137,8 @@ mod tests {
                 GateName::DuplicationThreshold,
                 GateName::DuplicationFindings,
             ] {
-                // Only `--fail-on-issues` arms the clone-group gate.
-                if name == GateName::DuplicationFindings && !fail_on_issues {
+                // Only `--fail-on-findings` arms the clone-group gate.
+                if name == GateName::DuplicationFindings && !fail_on_findings {
                     assert!(gates.get(&name).is_none());
                     continue;
                 }

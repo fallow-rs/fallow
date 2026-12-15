@@ -55,8 +55,8 @@ pub(super) fn dispatch_architecture_command(
     dispatch_check(
         dispatch,
         &CheckDispatchArgs {
-            filters: IssueFilters {
-                selection: fallow_types::issue_filter_set::Selection::Only(
+            filters: FindingFilters {
+                selection: fallow_types::finding_filter_set::Selection::Only(
                     fallow_engine::programmatic::ArchitectureOptions {
                         selection: selectors.0,
                         shared_state,
@@ -64,7 +64,7 @@ pub(super) fn dispatch_architecture_command(
                     }
                     .dead_code_filters(),
                 ),
-                ..IssueFilters::default()
+                ..FindingFilters::default()
             },
             trace_opts: TraceOptions {
                 trace_export: None,

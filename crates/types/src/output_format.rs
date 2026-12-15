@@ -13,7 +13,7 @@ pub enum OutputFormat {
     Json,
     /// SARIF format for GitHub Code Scanning.
     Sarif,
-    /// One issue per line (grep-friendly).
+    /// One finding per line (grep-friendly).
     Compact,
     /// Markdown for PR comments.
     Markdown,

@@ -879,7 +879,7 @@ mod tests {
     }
 
     #[test]
-    fn issue_cases() {
+    fn finding_cases() {
         // Unchanged.
         assert_eq!(
             classify(vec![finding("f", 1, 17, 16)], &[finding("f", 1, 17, 16)]),

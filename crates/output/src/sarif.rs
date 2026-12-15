@@ -42,8 +42,8 @@ pub struct SarifResultInput<'a> {
 /// Normalized finding input for output-owned SARIF result assembly.
 #[derive(Debug, Clone)]
 pub struct SarifFindingInput<'a> {
-    /// Fallow issue code the finding originated from, e.g. `unused-file`.
-    pub issue_code: &'a str,
+    /// Fallow finding code the finding originated from, e.g. `unused-file`.
+    pub finding_code: &'a str,
     /// SARIF rule id the result references.
     pub rule_id: &'a str,
     /// SARIF level: `error`, `warning`, or `note`.
@@ -67,7 +67,7 @@ pub struct SarifFindingInput<'a> {
     pub finding_id: Option<&'a str>,
 }
 
-/// Intermediate fields extracted from one issue for SARIF result construction.
+/// Intermediate fields extracted from one finding for SARIF result construction.
 #[derive(Debug, Clone)]
 pub struct SarifFindingFields {
     /// SARIF rule id the result references.
@@ -326,7 +326,7 @@ pub fn build_sarif_result_with_snippet(
     })
 }
 
-/// Append SARIF findings by extracting normalized fields from typed issues.
+/// Append SARIF findings by extracting normalized fields from typed findings.
 ///
 /// Each item gives exactly one result, so the `finding_id` of the item becomes
 /// the [`SARIF_FINDING_ID_KEY`] of its result.
@@ -344,7 +344,7 @@ pub fn append_sarif_findings<T: IdentifiedFinding>(
             .zip(fields.region)
             .and_then(|(path, (line, _))| snippets.line(path, line));
         let result = build_sarif_finding(SarifFindingInput {
-            issue_code: issue_code_from_rule_id(fields.rule_id),
+            finding_code: finding_code_from_rule_id(fields.rule_id),
             rule_id: fields.rule_id,
             level: fields.level,
             message: &fields.message,
@@ -415,7 +415,7 @@ pub fn build_sarif_rule(input: SarifRuleInput<'_>) -> Value {
     Value::Object(rule)
 }
 
-fn issue_code_from_rule_id(rule_id: &str) -> &str {
+fn finding_code_from_rule_id(rule_id: &str) -> &str {
     rule_id.strip_prefix("fallow/").unwrap_or(rule_id)
 }
 
@@ -663,7 +663,7 @@ mod tests {
     fn the_uniqueness_pass_keeps_the_finding_id_key() {
         let result = |finding_id: &str| {
             build_sarif_finding(SarifFindingInput {
-                issue_code: "unused-class-member",
+                finding_code: "unused-class-member",
                 rule_id: "fallow/unused-class-member",
                 level: "warning",
                 message: "Class member 'run' is never used",
@@ -698,7 +698,7 @@ mod tests {
     fn a_finding_id_adds_one_key_and_keeps_the_rest() {
         let result = |finding_id: Option<&str>| {
             build_sarif_finding(SarifFindingInput {
-                issue_code: "unused-export",
+                finding_code: "unused-export",
                 rule_id: "fallow/unused-export",
                 level: "warning",
                 message: "Export 'helper' is never imported by other modules",
@@ -759,7 +759,7 @@ mod tests {
     #[test]
     fn sarif_finding_omits_empty_properties() {
         let finding = build_sarif_finding(SarifFindingInput {
-            issue_code: "unused-file",
+            finding_code: "unused-file",
             rule_id: "fallow/unused-file",
             level: "error",
             message: "File is unreachable",

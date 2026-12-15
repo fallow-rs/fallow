@@ -8,7 +8,7 @@ use std::fmt;
 
 use serde_json::Value;
 
-/// Identity of one finding: (issue kind, root-relative path, symbol or package, line).
+/// Identity of one finding: (rule, root-relative path, symbol or package, line).
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct FindingKey {
     pub kind: String,
@@ -47,9 +47,9 @@ const SYMBOL_FIELDS: &[&str] = &[
     "rule_id",
 ];
 
-/// The issue kind the harness uses for every clone group.
+/// The rule the harness uses for every clone group.
 pub const DUPLICATION_KIND: &str = "code-duplication";
-/// The issue kind the harness uses for every health finding.
+/// The rule the harness uses for every health finding.
 pub const COMPLEXITY_KIND: &str = "complexity";
 
 /// Keys of every finding in a dead-code envelope (CLI `dead-code`, the typed
@@ -61,7 +61,7 @@ pub fn dead_code_keys(envelope: &Value) -> KeySet {
         .collect()
 }
 
-/// Every finding object of a dead-code envelope, with its issue kind.
+/// Every finding object of a dead-code envelope, with its rule.
 fn dead_code_findings(envelope: &Value) -> impl Iterator<Item = (&str, &Value)> {
     envelope
         .as_object()
@@ -273,7 +273,7 @@ fn package_cycle_key(kind: &str, item: &Value) -> Option<FindingKey> {
 fn suppression_symbol(item: &Value) -> Option<String> {
     let origin = item["origin"].as_object()?;
     let target = origin
-        .get("issue_kind")
+        .get("finding_kind")
         .or_else(|| origin.get("export_name"))
         .and_then(Value::as_str)
         .unwrap_or_default();

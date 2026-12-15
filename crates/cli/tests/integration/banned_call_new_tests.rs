@@ -71,7 +71,7 @@ fn pair(line: u64, matched: &str) -> (u64, String) {
 }
 
 #[test]
-fn issue_repro_reports_the_new_expression() {
+fn finding_repro_reports_the_new_expression() {
     let dir = project(
         "export const a = Date.now();\nexport const b = new Date();\nexport const c = Date();\n",
         CLOCK_RULE,

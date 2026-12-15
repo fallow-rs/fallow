@@ -3,11 +3,11 @@ use serde::{Deserialize, Serialize};
 
 /// Severity level for a rule.
 ///
-/// Controls whether findings of an issue type fail the run with a non-zero
+/// Controls whether findings of a rule fail the run with a non-zero
 /// exit code (`error`), are reported without failing the run (`warn`), or are
-/// disabled (`off`). Passing `--fail-on-issues` promotes `warn` to `error`.
+/// disabled (`off`). Passing `--fail-on-findings` promotes `warn` to `error`.
 /// The GitHub Action's dead-code count gate also counts `warn` findings unless
-/// its `fail-on-issues` input is `false`.
+/// its `fail-on-findings` input is `false`.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "lowercase")]
@@ -76,9 +76,9 @@ impl std::str::FromStr for Severity {
     }
 }
 
-/// Per-issue-type severity settings.
+/// Per-rule severity settings.
 ///
-/// Sets whether each issue type fails the run (`error`), reports a warning
+/// Sets whether each rule fails the run (`error`), reports a warning
 /// (`warn`), or is disabled (`off`). Most rules default to `warn`.
 ///
 /// Rule keys use kebab-case in config files (for example, `"unused-files": "error"`).
@@ -156,8 +156,8 @@ pub struct RulesConfig {
     ///
     /// Defaults to `warn` because namespaces often contain generated code.
     /// Findings at `warn` do not change the CLI exit code unless
-    /// `--fail-on-issues` is set; the GitHub Action's dead-code count gate
-    /// counts them unless `fail-on-issues` is `false`.
+    /// `--fail-on-findings` is set; the GitHub Action's dead-code count gate
+    /// counts them unless `fail-on-findings` is `false`.
     #[serde(default = "Severity::default_warn", alias = "unused-namespace-member")]
     pub unused_namespace_members: Severity,
     /// `protected` class members that neither the declaring class nor any
@@ -205,9 +205,9 @@ pub struct RulesConfig {
     ///
     /// Defaults to `warn` because store plugins, `$onAction`, and dynamic
     /// dispatch can access members without direct references. Findings at
-    /// `warn` do not change the CLI exit code unless `--fail-on-issues` is
+    /// `warn` do not change the CLI exit code unless `--fail-on-findings` is
     /// set; the GitHub Action's dead-code count gate counts them unless
-    /// `fail-on-issues` is `false`. Set to `error` to enforce in CI.
+    /// `fail-on-findings` is `false`. Set to `error` to enforce in CI.
     #[serde(default = "Severity::default_warn", alias = "unused-store-member")]
     pub unused_store_members: Severity,
     /// Vue `inject(KEY)` or Svelte `getContext(KEY)` calls whose key has no
@@ -215,8 +215,8 @@ pub struct RulesConfig {
     ///
     /// Defaults to `warn` because plugins or app-level setup can provide keys
     /// outside component trees. Findings at `warn` do not change the CLI exit
-    /// code unless `--fail-on-issues` is set; the GitHub Action's dead-code
-    /// count gate counts them unless `fail-on-issues` is `false`.
+    /// code unless `--fail-on-findings` is set; the GitHub Action's dead-code
+    /// count gate counts them unless `fail-on-findings` is `false`.
     #[serde(default = "Severity::default_warn", alias = "unprovided-inject")]
     pub unprovided_injects: Severity,
     /// Reachable Vue, Svelte, or Astro single-file components, Angular
@@ -225,8 +225,8 @@ pub struct RulesConfig {
     ///
     /// Defaults to `warn` because components can be rendered dynamically (for
     /// example via `<component :is>`). Findings at `warn` do not change the
-    /// CLI exit code unless `--fail-on-issues` is set; the GitHub Action's
-    /// dead-code count gate counts them unless `fail-on-issues` is `false`.
+    /// CLI exit code unless `--fail-on-findings` is set; the GitHub Action's
+    /// dead-code count gate counts them unless `fail-on-findings` is `false`.
     #[serde(default = "Severity::default_warn", alias = "unrendered-component")]
     pub unrendered_components: Severity,
     /// Props declared in Vue `<script setup>` (`defineProps`), Svelte 5
@@ -235,8 +235,8 @@ pub struct RulesConfig {
     ///
     /// Defaults to `warn` because unused props may belong to a stable public
     /// component API. Findings at `warn` do not change the CLI exit code
-    /// unless `--fail-on-issues` is set; the GitHub Action's dead-code count
-    /// gate counts them unless `fail-on-issues` is `false`.
+    /// unless `--fail-on-findings` is set; the GitHub Action's dead-code count
+    /// gate counts them unless `fail-on-findings` is `false`.
     #[serde(default = "Severity::default_warn", alias = "unused-component-prop")]
     pub unused_component_props: Severity,
     /// Optional component props that are read inside the component but never
@@ -248,8 +248,8 @@ pub struct RulesConfig {
     /// every visible call site passes the same way. Requires manual review.
     ///
     /// Opt-in; defaults to `off`. When set to `warn`, findings do not change
-    /// the CLI exit code unless `--fail-on-issues` is set, and the GitHub
-    /// Action's dead-code count gate counts them unless `fail-on-issues` is
+    /// the CLI exit code unless `--fail-on-findings` is set, and the GitHub
+    /// Action's dead-code count gate counts them unless `fail-on-findings` is
     /// `false`.
     #[serde(default = "Severity::default_off", alias = "constant-parameter")]
     pub constant_parameters: Severity,
@@ -258,8 +258,8 @@ pub struct RulesConfig {
     ///
     /// Defaults to `warn` because an event may be part of a stable public
     /// component API. Findings at `warn` do not change the CLI exit code
-    /// unless `--fail-on-issues` is set; the GitHub Action's dead-code count
-    /// gate counts them unless `fail-on-issues` is `false`.
+    /// unless `--fail-on-findings` is set; the GitHub Action's dead-code count
+    /// gate counts them unless `fail-on-findings` is `false`.
     #[serde(default = "Severity::default_warn", alias = "unused-component-emit")]
     pub unused_component_emits: Severity,
     /// Angular `@Input()`, signal `input()`, or `model()` declarations never
@@ -267,8 +267,8 @@ pub struct RulesConfig {
     ///
     /// Defaults to `warn` because an input may be part of a stable public
     /// component API. Findings at `warn` do not change the CLI exit code
-    /// unless `--fail-on-issues` is set; the GitHub Action's dead-code count
-    /// gate counts them unless `fail-on-issues` is `false`.
+    /// unless `--fail-on-findings` is set; the GitHub Action's dead-code count
+    /// gate counts them unless `fail-on-findings` is `false`.
     #[serde(default = "Severity::default_warn", alias = "unused-component-input")]
     pub unused_component_inputs: Severity,
     /// Angular `@Output()` or signal `output()` declarations never emitted
@@ -276,8 +276,8 @@ pub struct RulesConfig {
     ///
     /// Defaults to `warn` because an output may be part of a stable public
     /// component API. Findings at `warn` do not change the CLI exit code
-    /// unless `--fail-on-issues` is set; the GitHub Action's dead-code count
-    /// gate counts them unless `fail-on-issues` is `false`.
+    /// unless `--fail-on-findings` is set; the GitHub Action's dead-code count
+    /// gate counts them unless `fail-on-findings` is `false`.
     #[serde(default = "Severity::default_warn", alias = "unused-component-output")]
     pub unused_component_outputs: Severity,
     /// Custom Svelte events dispatched via `createEventDispatcher()` that have
@@ -285,8 +285,8 @@ pub struct RulesConfig {
     ///
     /// Defaults to `warn` because a dispatched event may be part of a public
     /// component API or awaited by an external listener. Findings at `warn` do
-    /// not change the CLI exit code unless `--fail-on-issues` is set; the
-    /// GitHub Action's dead-code count gate counts them unless `fail-on-issues`
+    /// not change the CLI exit code unless `--fail-on-findings` is set; the
+    /// GitHub Action's dead-code count gate counts them unless `fail-on-findings`
     /// is `false`.
     #[serde(default = "Severity::default_warn", alias = "unused-svelte-event")]
     pub unused_svelte_events: Severity,
@@ -315,8 +315,8 @@ pub struct RulesConfig {
     ///
     /// Defaults to `warn` because dynamic action dispatch can hide callers.
     /// Findings at `warn` do not change the CLI exit code unless
-    /// `--fail-on-issues` is set; the GitHub Action's dead-code count gate
-    /// counts them unless `fail-on-issues` is `false`.
+    /// `--fail-on-findings` is set; the GitHub Action's dead-code count gate
+    /// counts them unless `fail-on-findings` is `false`.
     #[serde(default = "Severity::default_warn", alias = "unused-server-action")]
     pub unused_server_actions: Severity,
     /// Keys returned by SvelteKit `+page.{ts,server.ts,js,server.js}` `load()`
@@ -328,8 +328,8 @@ pub struct RulesConfig {
     ///
     /// Defaults to `warn` because a `load()` fetch can have side effects that
     /// require manual review before removal. Findings at `warn` do not change
-    /// the CLI exit code unless `--fail-on-issues` is set; the GitHub Action's
-    /// dead-code count gate counts them unless `fail-on-issues` is `false`.
+    /// the CLI exit code unless `--fail-on-findings` is set; the GitHub Action's
+    /// dead-code count gate counts them unless `fail-on-findings` is `false`.
     #[serde(default = "Severity::default_warn", alias = "unused-load-data-key")]
     pub unused_load_data_keys: Severity,
     /// React or Preact props forwarded unchanged through `N` or more
@@ -1102,7 +1102,7 @@ impl PartialRulesConfig {
     }
 }
 
-/// Partial per-issue-type severity overrides. All fields are optional; omitted
+/// Partial per-rule severity overrides. All fields are optional; omitted
 /// rules inherit their top-level severity from `rules`.
 #[derive(Debug, Default, Clone, Deserialize, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]

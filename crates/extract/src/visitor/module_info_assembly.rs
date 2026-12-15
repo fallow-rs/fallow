@@ -425,7 +425,7 @@ impl ModuleInfoExtractor {
         // Carry typed semantic facts through the SFC merge path; without this
         // every fact kind (factory-fn, fluent-chain, typed-property-hop, ...)
         // was silently dropped for Vue/Svelte `<script>` blocks, so the
-        // analyze-layer cross-module joins never saw SFC consumers. See issue
+        // analyze-layer cross-module joins never saw SFC consumers. See finding
         // #1785 (review finding).
         if !self.semantic_facts.is_empty() {
             let mut semantic_facts = std::mem::take(&mut info.semantic_facts).to_vec();

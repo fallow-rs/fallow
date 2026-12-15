@@ -666,7 +666,7 @@ expression: redact_sarif_version(&json_str)
             {
               "id": "fallow/stale-suppression",
               "shortDescription": {
-                "text": "Suppression comment or tag no longer matches any issue"
+                "text": "Suppression comment or tag no longer matches any finding"
               },
               "fullDescription": {
                 "text": "A `fallow-ignore-next-line`, `fallow-ignore-file`, or `@expected-unused` suppression that does not match any active finding. The underlying problem was resolved, leaving an unused comment behind. Remove it."

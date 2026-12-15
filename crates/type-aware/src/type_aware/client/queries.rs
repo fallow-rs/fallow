@@ -491,7 +491,7 @@ mod tests {
             line,
             col: 0,
             origin: SuppressionOrigin::Comment {
-                issue_kind: Some("unused-class-member".to_string()),
+                finding_kind: Some("unused-class-member".to_string()),
                 reason: None,
                 is_file_level: false,
                 is_range: false,

@@ -8,7 +8,7 @@
 //! `["dc1", rule, parts...]`, where the parts name the subject of the finding:
 //! root-relative forward-slash paths and raw symbol names. Line and column are
 //! never parts, so a line shift, a reformat or a reorder keeps the id. A
-//! rename of the file or the symbol, or another issue type, gives a new id.
+//! rename of the file or the symbol, or another rule, gives a new id.
 //!
 //! When several findings of one type have the same parts, they are sorted by
 //! line, column, span start and serialized finding. The first one keeps the
@@ -71,7 +71,7 @@ const FNV_PRIME: u64 = 0x0100_0000_01b3;
 const PART_SEPARATOR: u8 = 0xff;
 /// Joins the sorted members of a path set into one part.
 const SET_SEPARATOR: &str = "|";
-/// Stands for "every issue kind" in a suppression identity.
+/// Stands for "every rule" in a suppression identity.
 const ANY_KIND: &str = "*";
 
 fn fnv1a64_update(mut hash: u64, bytes: &[u8]) -> u64 {
@@ -106,7 +106,7 @@ pub fn fnv1a64_parts(parts: &[&str]) -> String {
 
 /// The base id of a dead-code finding: `dc1:<rule_token>:<hash>`.
 ///
-/// `rule_token` is the canonical issue code, for example `unused-export`.
+/// `rule_token` is the canonical rule, for example `unused-export`.
 /// `parts` name the subject of the finding and never contain a line or a
 /// column. The id carries no tiebreak suffix; [`stamp_dead_code_finding_ids`]
 /// adds it when two findings share a base id.
@@ -235,7 +235,7 @@ fn escape_set_member(key: &str) -> String {
 
 /// A dead-code finding that carries a stable `finding_id`.
 pub trait IdentifiedFinding: Serialize {
-    /// The canonical issue code of this finding.
+    /// The canonical rule of this finding.
     fn rule_token(&self) -> &'static str;
 
     /// The parts that name the subject of this finding. Never a line or a
@@ -1019,19 +1019,19 @@ identified!(
     position: |g| (g.line, g.col, 0),
 );
 
-/// Path, origin kind, issue kind (or `*`), and scope or export name. The
+/// Path, origin kind, rule (or `*`), and scope or export name. The
 /// reason text is not a part: adding a reason must not change the id.
 fn suppression_parts(suppression: &StaleSuppression, paths: &IdentityPaths<'_>) -> Vec<String> {
     let path = paths.key(&suppression.path);
     match &suppression.origin {
         SuppressionOrigin::Comment {
-            issue_kind,
+            finding_kind,
             is_file_level,
             ..
         } => vec![
             path,
             "comment".to_owned(),
-            issue_kind.clone().unwrap_or_else(|| ANY_KIND.to_owned()),
+            finding_kind.clone().unwrap_or_else(|| ANY_KIND.to_owned()),
             if *is_file_level { "file" } else { "line" }.to_owned(),
         ],
         SuppressionOrigin::JsdocTag { export_name, .. } => vec![
@@ -1728,7 +1728,7 @@ mod tests {
             line: 3,
             col: 0,
             origin: SuppressionOrigin::Comment {
-                issue_kind: Some("unused-export".to_owned()),
+                finding_kind: Some("unused-export".to_owned()),
                 reason: reason.map(str::to_owned),
                 is_file_level: false,
                 is_range: false,

@@ -22,7 +22,7 @@ import type {
   FeatureFlagsSchemaVersion,
   HealthSchemaVersion,
   HealthOutput,
-  IssueAction,
+  FindingAction,
   TypeAwareStatusSchemaVersion,
   UnusedFileFinding,
 } from "../src/generated/output-contract.js";
@@ -85,13 +85,13 @@ describe("generated/output-contract.d.ts", () => {
         skipLocal: true,
         threshold: 8,
       },
-      issueTypes: {
+      rules: {
         "unused-exports": false,
       },
       production: true,
     };
 
-    expect(sample.issueTypes["unused-exports"]).toBe(false);
+    expect(sample.rules["unused-exports"]).toBe(false);
     expect(sample.mutedCategories).toBeUndefined();
   });
 
@@ -121,7 +121,7 @@ describe("generated/output-contract.d.ts", () => {
     expect(sample.health).toBeUndefined();
   });
 
-  it("requires the schema_version / version / elapsed_ms / total_issues envelope on CheckOutput", () => {
+  it("requires the schema_version / version / elapsed_ms / total_findings envelope on CheckOutput", () => {
     const sample: CheckOutput = {
       protocol_version: 1,
       exit_code: 0,
@@ -129,11 +129,11 @@ describe("generated/output-contract.d.ts", () => {
       schema_version: schemaVersion<CheckSchemaVersion>(),
       version: "0.0.0-test",
       elapsed_ms: 0,
-      total_issues: 0,
+      total_findings: 0,
       findings: [],
       summary: {
         by_rule: {},
-        total_issues: 0,
+        total_findings: 0,
         unused_files: 0,
         unused_exports: 0,
         unused_types: 0,
@@ -158,7 +158,7 @@ describe("generated/output-contract.d.ts", () => {
         misconfigured_dependency_overrides: 0,
       },
     };
-    expect(sample.total_issues).toBe(0);
+    expect(sample.total_findings).toBe(0);
   });
 
   it("describes DuplicationOutput and HealthOutput as object shapes", () => {
@@ -168,7 +168,7 @@ describe("generated/output-contract.d.ts", () => {
     expect(health).toEqual({});
   });
 
-  it("ties UnusedFileFinding.actions[] to the IssueAction discriminated union", () => {
+  it("ties UnusedFileFinding.actions[] to the FindingAction discriminated union", () => {
     const sample: UnusedFileFinding = {
       path: "src/foo.ts",
       actions: [
@@ -186,7 +186,7 @@ describe("generated/output-contract.d.ts", () => {
       ],
     };
     expect(sample.actions).toHaveLength(2);
-    const first: IssueAction = sample.actions[0]!;
+    const first: FindingAction = sample.actions[0]!;
     expect(first.type).toBe("delete-file");
   });
 

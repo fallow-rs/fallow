@@ -551,7 +551,7 @@ fn clean_results(path: &Path) -> Value {
     results["summary"]["by_rule"] = json!({});
     let object = results.as_object_mut().expect("results object");
     object.remove("gate_outcomes");
-    object.insert("total_issues".to_owned(), json!(0));
+    object.insert("total_findings".to_owned(), json!(0));
     for value in object.values_mut() {
         if value.is_array() {
             *value = json!([]);
@@ -878,7 +878,7 @@ fn codeclimate_appends_the_survivors_for_each_flag() {
     assert_eq!(
         issues[..plain.len()],
         plain[..],
-        "the analysis issues stay first"
+        "the analysis findings stay first"
     );
     let survivors = &issues[plain.len()..];
     assert_eq!(survivors.len(), 2, "{issues:#?}");
@@ -897,7 +897,7 @@ fn codeclimate_appends_the_survivors_for_each_flag() {
     let filtered: Value = serde_json::from_slice(&filtered.stdout).expect("CodeClimate JSON");
     let lines: Vec<&Value> = filtered
         .as_array()
-        .expect("issues")
+        .expect("findings")
         .iter()
         .filter(|issue| issue["check_name"] == SURVIVED_RULE)
         .map(|issue| &issue["location"]["lines"]["begin"])

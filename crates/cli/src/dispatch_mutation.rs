@@ -194,7 +194,7 @@ mod tests {
             root: Path::new("/repo"),
             output: fallow_config::OutputFormat::Json,
             quiet: true,
-            fail_on_issues: false,
+            fail_on_findings: false,
             json_style: crate::json_style::JsonStyle::default(),
             threads: 1,
             tolerance: crate::regression::Tolerance::Absolute(0),

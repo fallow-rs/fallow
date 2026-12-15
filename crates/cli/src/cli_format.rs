@@ -64,7 +64,7 @@ pub struct FormatConfig {
     pub output: OutputFormat,
     pub payload_is_json: bool,
     pub quiet: bool,
-    pub fail_on_issues: bool,
+    pub fail_on_findings: bool,
     pub json_style: JsonStyle,
 }
 
@@ -84,7 +84,7 @@ fn quiet_from_env() -> bool {
 }
 
 pub fn resolve_format(cli: &Cli) -> FormatConfig {
-    let (output, quiet, fail_on_issues) = selected_format(cli);
+    let (output, quiet, fail_on_findings) = selected_format(cli);
     let output = resolve_command_output(cli, output);
     let payload_is_json = command_payload_is_json(cli, output);
 
@@ -92,7 +92,7 @@ pub fn resolve_format(cli: &Cli) -> FormatConfig {
         output,
         payload_is_json,
         quiet,
-        fail_on_issues,
+        fail_on_findings,
         json_style: resolve_json_style(cli),
     }
 }
@@ -104,7 +104,7 @@ pub fn selected_output(cli: &Cli) -> OutputFormat {
     selected_format(cli).0
 }
 
-/// The output format, the quiet mode and the fail-on-issues mode that the
+/// The output format, the quiet mode and the fail-on-findings mode that the
 /// flags, `FALLOW_FORMAT`, `FALLOW_QUIET` and `--ci` select.
 fn selected_format(cli: &Cli) -> (OutputFormat, bool, bool) {
     let cli_format_was_explicit = std::env::args_os().any(|arg| {
@@ -244,7 +244,7 @@ pub fn command_payload_is_json(cli: &Cli, selected: OutputFormat) -> bool {
 }
 
 /// Apply CI defaults: if `--ci` is set, override format to SARIF unless the
-/// output was explicit, enable fail-on-issues, and set quiet.
+/// output was explicit, enable fail-on-findings, and set quiet.
 fn apply_ci_defaults(
     cli: &Cli,
     output: OutputFormat,
@@ -259,7 +259,7 @@ fn apply_ci_defaults(
         };
         (ci_output, true, true)
     } else {
-        (output, quiet, cli.fail_on_issues)
+        (output, quiet, cli.fail_on_findings)
     }
 }
 

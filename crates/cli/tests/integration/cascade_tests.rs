@@ -43,20 +43,20 @@ fn cascade_paths(json: &serde_json::Value) -> Vec<String> {
         .collect()
 }
 
-/// `total_issues` and each `summary` count agree with the arrays.
+/// `total_findings` and each `summary` count agree with the arrays.
 fn assert_counts_agree(json: &serde_json::Value) {
     let summary = json["summary"].as_object().expect("summary is an object");
     let mut sum = 0;
     for (key, count) in summary {
-        if key == "total_issues" {
+        if key == "total_findings" {
             continue;
         }
         let listed = json[key].as_array().map_or(0, Vec::len);
         assert_eq!(count.as_u64(), Some(listed as u64), "summary.{key}");
         sum += listed;
     }
-    assert_eq!(json["total_issues"].as_u64(), Some(sum as u64));
-    assert_eq!(summary["total_issues"], json["total_issues"]);
+    assert_eq!(json["total_findings"].as_u64(), Some(sum as u64));
+    assert_eq!(summary["total_findings"], json["total_findings"]);
 }
 
 #[test]
@@ -101,7 +101,7 @@ fn show_cascade_keeps_the_hidden_findings() {
     assert_counts_agree(&shown);
     // The flag adds exactly the findings that the default run counted.
     assert_eq!(
-        shown["total_issues"].as_u64().unwrap() - hidden["total_issues"].as_u64().unwrap(),
+        shown["total_findings"].as_u64().unwrap() - hidden["total_findings"].as_u64().unwrap(),
         hidden["cascade_hidden"].as_u64().unwrap()
     );
 }
@@ -188,7 +188,7 @@ fn baseline_entries_of_hidden_findings_are_not_stale() {
     let json = parse_analysis(&output);
     assert_eq!(json["baseline_staleness"]["stale_entries"], 0);
     assert_eq!(json["baseline_staleness"]["gate_trips"], false);
-    assert_eq!(json["total_issues"], 0);
+    assert_eq!(json["total_findings"], 0);
 }
 
 #[test]
@@ -226,7 +226,10 @@ fn sarif_lists_only_the_reported_findings() {
     let sarif: serde_json::Value = serde_json::from_str(&output.stdout).expect("sarif json");
 
     let results = sarif["runs"][0]["results"].as_array().unwrap();
-    assert_eq!(results.len() as u64, json["total_issues"].as_u64().unwrap());
+    assert_eq!(
+        results.len() as u64,
+        json["total_findings"].as_u64().unwrap()
+    );
     assert!(!results.iter().any(|result| {
         result["ruleId"] == "fallow/unused-export"
             && result["locations"][0]["physicalLocation"]["artifactLocation"]["uri"]
@@ -350,10 +353,10 @@ fn vital_signs_count_hidden_exports_in_every_command() {
     }
 }
 
-/// An issue-type filter without unused files removes the file from the
+/// A rule filter without unused files removes the file from the
 /// report, so the findings in it must stay.
 #[test]
-fn issue_type_filter_without_unused_files_hides_nothing() {
+fn rule_filter_without_unused_files_hides_nothing() {
     let root = super::common::fixture_path(FIXTURE);
     let full = dead_code_json(&root, &["--show-cascade"]);
 
@@ -410,7 +413,7 @@ fn grouped_output_carries_the_hidden_count_at_the_root() {
     for mode in ["directory", "owner", "section"] {
         let json = dead_code_json(dir.path(), &["--group-by", mode]);
         assert_eq!(json["cascade_hidden"], flat["cascade_hidden"], "{mode}");
-        assert_eq!(json["total_issues"], flat["total_issues"], "{mode}");
+        assert_eq!(json["total_findings"], flat["total_findings"], "{mode}");
         for group in json["groups"].as_array().unwrap() {
             assert!(group.get("cascade_hidden").is_none(), "{mode}: {group}");
         }
@@ -641,5 +644,5 @@ fn namespace_escapes_in_unused_files_are_cascade_hidden() {
     assert_eq!(checked_json["baseline_staleness"]["matched_entries"], 2);
     assert_eq!(checked_json["baseline_staleness"]["stale_entries"], 0);
     assert_eq!(checked_json["baseline_staleness"]["gate_trips"], false);
-    assert_eq!(checked_json["total_issues"], 0);
+    assert_eq!(checked_json["total_findings"], 0);
 }

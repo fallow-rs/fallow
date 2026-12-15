@@ -602,7 +602,7 @@ pub struct ScopedUnusedClasses {
 /// `fallow audit`. The styling domain's OWN finding type (not borrowed into the
 /// dead-code `AnalysisResults`, and not glued in the CLI). `code` is the kebab
 /// Rule code (e.g. `css-token-drift`), so severity / inline suppression /
-/// SARIF / MCP all resolve via the shared `issue_meta` contract through
+/// SARIF / MCP all resolve via the shared `finding_meta` contract through
 /// `Rule::parse(code)`. One `Vec<StylingFinding>` carries every styling
 /// family; the `code` discriminates.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]

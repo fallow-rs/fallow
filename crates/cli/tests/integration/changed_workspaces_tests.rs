@@ -340,7 +340,7 @@ fn changed_workspaces_root_only_diff_scopes_to_empty() {
 
     assert_eq!(
         output.code, 0,
-        "root-only diff should not flag any workspace-scoped issues: stderr={}",
+        "root-only diff should not flag any workspace-scoped findings: stderr={}",
         output.stderr
     );
     let json = crate::common::parse_analysis(&output);

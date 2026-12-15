@@ -4,7 +4,7 @@
   "version": "3.32.0",
   "elapsed_ms": 20,
   "check": {
-    "total_issues": 0,
+    "total_findings": 0,
     "unused_files": [],
     "unused_exports": []
   },

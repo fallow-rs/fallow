@@ -11,7 +11,7 @@ Review changes to fallow's JSON output format. This is the primary machine inter
 3. **Consistent naming**: snake_case for all field names, no abbreviations, no inconsistency between commands (e.g., `unused_exports` not `unusedExports`)
 4. **Null vs absent**: Absent means "not computed" (flag not set), `null` means "computed but no value". Never mix these semantics
 5. **Metadata with `--explain`**: `_meta` objects must include value ranges, definitions, and interpretation hints for every numeric field
-6. **Grouped output**: When `--group-by` is active, the envelope changes to `{ grouped_by, total_issues, groups: [...] }`. Verify both grouped and ungrouped paths
+6. **Grouped output**: When `--group-by` is active, the envelope changes to `{ grouped_by, total_findings, groups: [...] }`. Verify both grouped and ungrouped paths
 7. **Error output**: Exit code 2 errors must emit `{"error": true, "message": "...", "exit_code": 2}` on stdout, not stderr
 8. **Determinism**: Same input must produce byte-identical JSON output. No random ordering, no timestamps unless explicitly requested
 

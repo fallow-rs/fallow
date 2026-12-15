@@ -2,7 +2,7 @@
   "schema_version": 1,
   "version": "2.2.3",
   "elapsed_ms": 12,
-  "total_issues": 0,
+  "total_findings": 0,
   "unused_files": [],
   "unused_exports": [],
   "unused_types": [],

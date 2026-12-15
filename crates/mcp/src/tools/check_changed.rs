@@ -6,7 +6,7 @@ use fallow_engine::programmatic::run::EnvSnapshot;
 use fallow_engine::programmatic::{
     DeadCodeOptions, run_dead_code, serialize_dead_code_programmatic_json,
 };
-use fallow_types::issue_filter_set::Selection;
+use fallow_types::finding_filter_set::Selection;
 use rmcp::ErrorData as McpError;
 use rmcp::model::CallToolResult;
 

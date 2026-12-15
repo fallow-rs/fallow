@@ -2,7 +2,7 @@ import { defaultErrorMap, getErrorMap } from "./errors";
 import { enumUtil } from "./helpers/enumUtil";
 import { errorUtil } from "./helpers/errorUtil";
 import {
-  addIssueToContext,
+  addFindingToContext,
   AsyncParseReturnType,
   DIRTY,
   INVALID,
@@ -10,7 +10,7 @@ import {
   isAsync,
   isDirty,
   isValid,
-  makeIssue,
+  makeFinding,
   OK,
   ParseContext,
   ParseInput,
@@ -25,7 +25,7 @@ import { Primitive } from "./helpers/typeAliases";
 import { getParsedType, objectUtil, util, ZodParsedType } from "./helpers/util";
 import type { StandardSchemaV1 } from "./standard-schema";
 
-export type IssueData = {
+export type FindingData = {
   code?: string;
   message?: string;
   path?: ParsePath;
@@ -33,8 +33,8 @@ export type IssueData = {
 
 export type ParseResult<T> =
   | { status: typeof OK; value: T }
-  | { status: typeof DIRTY; value: T; issues: IssueData[] }
-  | { status: typeof INVALID; issues: IssueData[] };
+  | { status: typeof DIRTY; value: T; issues: FindingData[] }
+  | { status: typeof INVALID; issues: FindingData[] };
 
 export type TypeDef<TInput = unknown, TOutput = TInput> = {
   readonly input: TInput;
@@ -97,9 +97,9 @@ export abstract class BaseType<TInput = unknown, TOutput = TInput>
     if (isValid(parsed)) {
       return { status: OK, value: parsed as TOutput };
     }
-    const issue = makeIssue();
-    addIssueToContext(context, issue);
-    return { status: INVALID, issues: [issue as IssueData] };
+    const issue = makeFinding();
+    addFindingToContext(context, issue);
+    return { status: INVALID, issues: [issue as FindingData] };
   }
 
   async parseAsync(input: TInput, params?: ParseParams): Promise<TOutput> {

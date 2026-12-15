@@ -69,7 +69,7 @@ Status: draft
 
 ## Contract
 
-- [ ] Add or verify the shared metadata row in \`crates/types/src/issue_meta.rs\`.
+- [ ] Add or verify the shared metadata row in \`crates/types/src/finding_meta.rs\`.
 - [ ] Pick the stable \`rule_id\`, issue \`code\`, rules key, aliases, suppression token, and docs anchor.
 - [ ] Set the suppression token and scope in \`crates/types/src/rules.rs\`.
 - [ ] Add \`actions\` entries only when agents can apply or suppress the finding safely.

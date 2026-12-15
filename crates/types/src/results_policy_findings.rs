@@ -74,7 +74,7 @@ pub enum PolicyViolationSeverity {
     /// Sets a non-zero exit code.
     Error,
     /// Reported without an effect on the exit code. The dead-code count gate
-    /// of the GitHub Action counts it unless `fail-on-issues` is `false`.
+    /// of the GitHub Action counts it unless `fail-on-findings` is `false`.
     Warn,
 }
 

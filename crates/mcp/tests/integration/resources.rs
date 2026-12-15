@@ -60,7 +60,7 @@ fn resources_are_listed_and_read_over_stdio() {
         uris,
         [
             "fallow://tools",
-            "fallow://issue-types",
+            "fallow://rules",
             "fallow://explain",
             "fallow://task-matrix",
             "fallow://schema/config",
@@ -90,7 +90,7 @@ fn resources_are_listed_and_read_over_stdio() {
         .collect();
     assert_eq!(
         template_uris,
-        ["fallow://tools/{name}", "fallow://explain/{issue_type}"]
+        ["fallow://tools/{name}", "fallow://explain/{rule}"]
     );
 
     let task_matrix = server.read(4, "fallow://task-matrix");
@@ -112,7 +112,7 @@ fn resources_are_listed_and_read_over_stdio() {
     );
     assert!(
         error["result"].is_null(),
-        "unknown issue type must not succeed: {error}"
+        "unknown rule must not succeed: {error}"
     );
     assert!(
         error["error"]["data"]["nearest_matches"].is_array(),

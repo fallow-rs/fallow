@@ -8,7 +8,7 @@ pub(super) fn build_boundary_violations_section(
     items: &[fallow_types::output_dead_code::BoundaryViolationFinding],
     level: Level,
     root: &Path,
-    total_issues: usize,
+    total_findings: usize,
 ) {
     if items.is_empty() {
         return;
@@ -45,7 +45,7 @@ pub(super) fn build_boundary_violations_section(
         let remaining = items.len() - MAX_FLAT_ITEMS;
         lines.push(format!(
             "  {}",
-            truncation_hint(remaining, total_issues).dimmed()
+            truncation_hint(remaining, total_findings).dimmed()
         ));
     }
     push_section_footer_with_count(lines, title, items.len());

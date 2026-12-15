@@ -149,7 +149,7 @@ fn execute(opts: &FixOptions<'_>, fix_count: &mut usize) -> Result<ExitCode, Exi
         || (opts.flags.contains(FixFlags::EMIT_OUTPUT)
             && opts.flags.contains(FixFlags::DRY_RUN)
             && matches!(opts.output, OutputFormat::Json));
-    if results.total_issues() == 0 && !bound {
+    if results.total_findings() == 0 && !bound {
         return Ok(if opts.flags.contains(FixFlags::EMIT_OUTPUT) {
             emit_empty_fix_output(opts)
         } else {
@@ -378,7 +378,7 @@ fn emit_empty_fix_output(opts: &FixOptions<'_>) -> ExitCode {
         // The jq layer emits no annotations for `fix` (annotate.sh's `fix)`
         // case is empty); keep the annotation stream empty.
     } else if !opts.flags.contains(FixFlags::QUIET) {
-        eprintln!("No issues to fix.");
+        eprintln!("No findings to fix.");
     }
     ExitCode::SUCCESS
 }
@@ -502,7 +502,7 @@ fn build_skipped_records(
 
 /// Emit the human fix summary, split by what `--quiet` may drop.
 ///
-/// `--quiet` drops progress: the created-config notices, the `Fixed N issue(s)`
+/// `--quiet` drops progress: the created-config notices, the `Fixed N finding(s)`
 /// / `Dry run complete` line, and the post-fix `pnpm install` reminder. It does
 /// NOT drop what fallow refused to change. `Would remove` lines are gated on
 /// format alone, so suppressing only the withheld half turned a quiet plan that
@@ -550,7 +550,7 @@ fn emit_created_config_messages(fixes: &[serde_json::Value]) {
     }
 }
 
-/// Print the leading dry-run notice or `Fixed N issue(s)` count line.
+/// Print the leading dry-run notice or `Fixed N finding(s)` count line.
 fn emit_fix_count_line(
     dry_run: bool,
     fixes: &[serde_json::Value],
@@ -568,10 +568,10 @@ fn emit_fix_count_line(
             "lines"
         };
         eprintln!(
-            "Fixed {fixed_count} issue(s) (+{catalog_comment_lines_removed} catalog comment {line_word})."
+            "Fixed {fixed_count} finding(s) (+{catalog_comment_lines_removed} catalog comment {line_word})."
         );
     } else {
-        eprintln!("Fixed {fixed_count} issue(s).");
+        eprintln!("Fixed {fixed_count} finding(s).");
     }
 }
 

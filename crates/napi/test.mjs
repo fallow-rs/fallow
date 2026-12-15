@@ -580,7 +580,7 @@ try {
   cpSync(join(napiRoot, "../../tests/fixtures/type-only-deps"), depsRoot, { recursive: true });
   const options = { root: depsRoot, production: true, noCache: true };
   const unused = await detectDeadCode({ ...options, only: ["unused-deps"] });
-  assert.equal(unused.total_issues, 0);
+  assert.equal(unused.total_findings, 0);
   assert.equal(unused.misplaced_dependencies_hidden, 1);
   const misplaced = await detectDeadCode({ ...options, only: ["misplaced-deps"] });
   assert.deepEqual(
@@ -589,10 +589,10 @@ try {
   );
   assert.equal(misplaced.misplaced_dependencies_hidden, undefined);
   const skipped = await detectDeadCode({ ...options, skip: ["misplaced-deps"] });
-  assert.equal(skipped.total_issues, 0);
+  assert.equal(skipped.total_findings, 0);
   assert.equal(skipped.misplaced_dependencies_hidden, 1);
   const empty = await detectDeadCode({ ...options, only: [] });
-  assert.equal(empty.total_issues, 0);
+  assert.equal(empty.total_findings, 0);
 } finally {
   rmSync(depsRoot, { recursive: true, force: true });
 }
@@ -662,7 +662,7 @@ try {
 {
   const report = await detectCircularDependencies({ root });
   assert.equal(report.summary.circular_dependencies, 1);
-  assert.equal(report.summary.total_issues, 1);
+  assert.equal(report.summary.total_findings, 1);
   assert.equal(findingsFor(report, "boundary-violation").length, 0);
   console.log("  [PASS] detectCircularDependencies");
 }
@@ -670,7 +670,7 @@ try {
 {
   const report = await detectBoundaryViolations({ root });
   assert.equal(report.summary.boundary_violations, 1);
-  assert.equal(report.summary.total_issues, 1);
+  assert.equal(report.summary.total_findings, 1);
   assert.equal(findingsFor(report, "circular-dependency").length, 0);
   console.log("  [PASS] detectBoundaryViolations");
 }

@@ -53,7 +53,7 @@ fn misplaced_deps_gate_excludes_prop_drilling_errors() {
     let project = prop_project("error");
     let output = dead_code(project.path(), "json", &["--misplaced-deps"]);
     assert_eq!(output.code, 0, "{}", output.stderr);
-    assert_eq!(parse_analysis(&output)["total_issues"], 0);
+    assert_eq!(parse_analysis(&output)["total_findings"], 0);
 }
 
 #[test]
@@ -61,14 +61,14 @@ fn prop_drilling_error_gates_and_warnings_remain_advisory_in_strict_runs() {
     for (severity, extra, expected_code, expected_total) in [
         ("error", vec![], 1, 1),
         ("warn", vec![], 0, 0),
-        ("warn", vec!["--fail-on-issues"], 0, 0),
-        ("off", vec!["--fail-on-issues"], 0, 0),
+        ("warn", vec!["--fail-on-findings"], 0, 0),
+        ("off", vec!["--fail-on-findings"], 0, 0),
     ] {
         let project = prop_project(severity);
         let output = dead_code(project.path(), "json", &extra);
         let report = parse_analysis(&output);
         assert_eq!(output.code, expected_code, "{severity}: {}", output.stdout);
-        assert_eq!(report["total_issues"], expected_total);
+        assert_eq!(report["total_findings"], expected_total);
         if severity == "off" {
             assert_eq!(
                 report["prop_drilling_chains"]
@@ -102,7 +102,7 @@ fn prop_drilling_source_override_can_enable_and_suppress_enforcement() {
             {"files": ["src/Profile.tsx"], "rules": {"prop-drilling": "error"}}
         ]);
         std::fs::write(path, config.to_string()).unwrap();
-        let output = dead_code(project.path(), "json", &["--fail-on-issues"]);
+        let output = dead_code(project.path(), "json", &["--fail-on-findings"]);
         let report = parse_analysis(&output);
         assert_eq!(
             output.code, expected_code,
@@ -136,7 +136,7 @@ fn prop_drilling_source_override_can_enable_and_suppress_enforcement() {
     .unwrap();
     let suppressed = dead_code(project.path(), "json", &[]);
     assert_eq!(suppressed.code, 0);
-    assert_eq!(parse_analysis(&suppressed)["total_issues"], 0);
+    assert_eq!(parse_analysis(&suppressed)["total_findings"], 0);
 }
 
 fn add_prop_source(root: &Path) {
@@ -174,14 +174,14 @@ fn prop_drilling_baseline_roundtrip_and_prune_preserve_occurrences() {
     );
     let reviewed = dead_code(project.path(), "json", &["--baseline", baseline_arg]);
     assert_eq!(reviewed.code, 0);
-    assert_eq!(parse_analysis(&reviewed)["total_issues"], 0);
+    assert_eq!(parse_analysis(&reviewed)["total_findings"], 0);
 
     let sidebar = project.path().join("src/Sidebar.tsx");
     let text = std::fs::read_to_string(&sidebar).unwrap();
     add_prop_source(project.path());
     let branch = dead_code(project.path(), "json", &["--baseline", baseline_arg]);
     assert_eq!(branch.code, 1);
-    assert_eq!(parse_analysis(&branch)["total_issues"], 1);
+    assert_eq!(parse_analysis(&branch)["total_findings"], 1);
 
     std::fs::write(
         &sidebar,
@@ -242,7 +242,7 @@ fn prop_drilling_enforcement_retains_downstream_changes_and_source_anchor() {
         &["--diff-file", diff.to_str().unwrap()],
     );
     assert_eq!(line_scoped.code, 1);
-    assert_eq!(parse_analysis(&line_scoped)["total_issues"], 1);
+    assert_eq!(parse_analysis(&line_scoped)["total_findings"], 1);
     std::fs::write(&diff, "diff --git a/src/main.tsx b/src/main.tsx\n--- a/src/main.tsx\n+++ b/src/main.tsx\n@@ -1,1 +1,1 @@\n-old\n+new\n").unwrap();
     let irrelevant = dead_code(
         project.path(),
@@ -250,7 +250,7 @@ fn prop_drilling_enforcement_retains_downstream_changes_and_source_anchor() {
         &["--diff-file", diff.to_str().unwrap()],
     );
     assert_eq!(irrelevant.code, 0);
-    assert_eq!(parse_analysis(&irrelevant)["total_issues"], 0);
+    assert_eq!(parse_analysis(&irrelevant)["total_findings"], 0);
     let config_path = project.path().join(".fallowrc.json");
     let mut config: Value =
         serde_json::from_str(&std::fs::read_to_string(&config_path).unwrap()).unwrap();
@@ -259,7 +259,7 @@ fn prop_drilling_enforcement_retains_downstream_changes_and_source_anchor() {
     let advisory = dead_code(
         project.path(),
         "json",
-        &["--changed-since", "HEAD", "--fail-on-issues"],
+        &["--changed-since", "HEAD", "--fail-on-findings"],
     );
     assert_eq!(advisory.code, 0);
     assert!(
@@ -343,7 +343,7 @@ fn other_component_signals_remain_advisory_under_strict_flags() {
         ("duplicate-prop-shape", "duplicate_prop_shapes", 3),
     ] {
         let project = component_signal_project(rule, "warn");
-        let output = dead_code(project.path(), "json", &["--fail-on-issues"]);
+        let output = dead_code(project.path(), "json", &["--fail-on-findings"]);
         let report = parse_analysis(&output);
         let findings = report[key].as_array().unwrap();
         assert_eq!(findings.len(), expected_findings, "{rule}");
@@ -351,8 +351,8 @@ fn other_component_signals_remain_advisory_under_strict_flags() {
             assert_eq!(finding["effective_severity"], "warn", "{rule}");
         }
         assert_eq!(output.code, 0, "{rule}: {}", output.stdout);
-        assert_eq!(report["total_issues"], 0);
-        let sarif = dead_code(project.path(), "sarif", &["--fail-on-issues"]);
+        assert_eq!(report["total_findings"], 0);
+        let sarif = dead_code(project.path(), "sarif", &["--fail-on-findings"]);
         assert_eq!(sarif.code, 0, "{rule}: {}", sarif.stdout);
         let report = parse_analysis(&sarif);
         let findings = report["runs"][0]["results"].as_array().unwrap();
@@ -370,7 +370,7 @@ fn explicit_component_errors_gate_under_strict_flags() {
         ("duplicate-prop-shape", "duplicate_prop_shapes", 3),
     ] {
         let project = component_signal_project(rule, "error");
-        let output = dead_code(project.path(), "json", &["--fail-on-issues"]);
+        let output = dead_code(project.path(), "json", &["--fail-on-findings"]);
         let report = parse_analysis(&output);
         let findings = report[key].as_array().unwrap();
         assert_eq!(findings.len(), expected_findings, "{rule}");
@@ -378,8 +378,8 @@ fn explicit_component_errors_gate_under_strict_flags() {
             assert_eq!(finding["effective_severity"], "error", "{rule}");
         }
         assert_eq!(output.code, 1, "{rule}: {}", output.stdout);
-        assert_eq!(report["total_issues"], expected_findings);
-        let sarif = dead_code(project.path(), "sarif", &["--fail-on-issues"]);
+        assert_eq!(report["total_findings"], expected_findings);
+        let sarif = dead_code(project.path(), "sarif", &["--fail-on-findings"]);
         assert_eq!(sarif.code, 1, "{rule}: {}", sarif.stdout);
         let report = parse_analysis(&sarif);
         let findings = report["runs"][0]["results"].as_array().unwrap();
@@ -391,7 +391,7 @@ fn explicit_component_errors_gate_under_strict_flags() {
 }
 
 // Captured from the pre-enforcement binary on the tracked prop-drilling fixture.
-// These archives genuinely excluded saved error chains from their issue totals.
+// These archives genuinely excluded saved error chains from their finding totals.
 const LEGACY_PROP_REPORTS: [&str; 3] = [
     include_str!("fixtures/prop-drilling-advisory-error.json"),
     include_str!("fixtures/prop-drilling-advisory-grouped.json"),
@@ -405,8 +405,8 @@ fn historical_prop_error_reports_render_after_count_policy_migration() {
     for archive in LEGACY_PROP_REPORTS {
         let json: Value = serde_json::from_str(archive).unwrap();
         assert_eq!(
-            json.pointer("/total_issues")
-                .or_else(|| json.pointer("/check/total_issues")),
+            json.pointer("/total_findings")
+                .or_else(|| json.pointer("/check/total_findings")),
             Some(&serde_json::json!(0))
         );
         std::fs::write(&saved, archive).unwrap();
@@ -461,7 +461,7 @@ fn historical_prop_error_reports_render_after_count_policy_migration() {
 #[test]
 fn prop_drilling_warnings_keep_advisory_native_placement_and_bare_counts() {
     let project = prop_project("warn");
-    let json = parse_analysis(&dead_code(project.path(), "json", &["--fail-on-issues"]));
+    let json = parse_analysis(&dead_code(project.path(), "json", &["--fail-on-findings"]));
     assert_eq!(
         json["prop_drilling_chains"][0]["effective_severity"],
         "warn"
@@ -470,24 +470,28 @@ fn prop_drilling_warnings_keep_advisory_native_placement_and_bare_counts() {
         parse_analysis(&dead_code(
             project.path(),
             "codeclimate",
-            &["--fail-on-issues"]
+            &["--fail-on-findings"]
         ))
         .as_array()
         .unwrap()
         .is_empty()
     );
     assert!(
-        !dead_code(project.path(), "github-annotations", &["--fail-on-issues"])
-            .stdout
-            .contains("Prop drilling")
+        !dead_code(
+            project.path(),
+            "github-annotations",
+            &["--fail-on-findings"]
+        )
+        .stdout
+        .contains("Prop drilling")
     );
     assert!(
-        !dead_code(project.path(), "github-summary", &["--fail-on-issues"])
+        !dead_code(project.path(), "github-summary", &["--fail-on-findings"])
             .stdout
             .contains("Prop drilling")
     );
     assert_eq!(
-        parse_analysis(&dead_code(project.path(), "sarif", &["--fail-on-issues"]))["runs"][0]["results"]
+        parse_analysis(&dead_code(project.path(), "sarif", &["--fail-on-findings"]))["runs"][0]["results"]
             [0]["level"],
         "warning"
     );
@@ -497,11 +501,11 @@ fn prop_drilling_warnings_keep_advisory_native_placement_and_bare_counts() {
         "--quiet",
         "--format",
         "json",
-        "--fail-on-issues",
+        "--fail-on-findings",
     ]);
     assert_eq!(bare.code, 0, "{}", bare.stderr);
     let json = parse_analysis(&bare);
-    assert_eq!(json["check"]["total_issues"], 0);
+    assert_eq!(json["check"]["total_findings"], 0);
     assert_eq!(
         json["check"]["prop_drilling_chains"][0]["effective_severity"],
         "warn"
@@ -518,7 +522,7 @@ fn prop_drilling_warnings_keep_advisory_native_placement_and_bare_counts() {
         ]);
         let expected = i32::from(severity == "error");
         assert_eq!(bare.code, expected, "{}", bare.stderr);
-        assert_eq!(parse_analysis(&bare)["check"]["total_issues"], expected);
+        assert_eq!(parse_analysis(&bare)["check"]["total_findings"], expected);
     }
 }
 
@@ -896,9 +900,9 @@ fn saved_json_without_the_field_keeps_the_rule_based_levels() {
 }
 
 #[test]
-fn fail_on_issues_raises_every_warn_finding_to_error() {
+fn fail_on_findings_raises_every_warn_finding_to_error() {
     let dir = project();
-    let stdout = dead_code(dir.path(), "github-annotations", &["--fail-on-issues"]).stdout;
+    let stdout = dead_code(dir.path(), "github-annotations", &["--fail-on-findings"]).stdout;
 
     assert_eq!(
         annotation_level(&stdout, LEGACY_API, "Unused export"),
@@ -994,7 +998,7 @@ fn a_severity_change_keeps_baseline_keys_and_fingerprints() {
 
     let against_baseline = parse_analysis(&dead_code(root, "json", &["--baseline", baseline]));
     assert_eq!(
-        against_baseline["total_issues"], 0,
+        against_baseline["total_findings"], 0,
         "a severity change must not make a baselined finding new"
     );
     let after = fingerprints(&parse_analysis(&dead_code(root, "sarif", &[])));

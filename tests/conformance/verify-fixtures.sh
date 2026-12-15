@@ -11,8 +11,8 @@ set -euo pipefail
 #   - expected.json with the subset of fields to verify
 #
 # The comparison checks:
-#   - total_issues count
-#   - Exact match on (path, export_name) tuples for each issue type
+#   - total_findings count
+#   - Exact match on (path, export_name) tuples for each rule
 #   - Circular dependency chain files and lengths
 #   - Duplicate export names and locations
 #

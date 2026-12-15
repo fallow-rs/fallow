@@ -93,7 +93,7 @@ fn default_report(root: &Path, files: &[DiscoveredFile]) -> DuplicationReport {
 }
 
 #[test]
-fn issue_repro_range_cuts_neighbor_clone_at_the_border() {
+fn finding_repro_range_cuts_neighbor_clone_at_the_border() {
     let dir = tempfile::tempdir().expect("temp dir");
     let a = format!(
         "{}{START}\n{}{END}\n{}",

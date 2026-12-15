@@ -1,6 +1,6 @@
-//! Inline suppression comment types and issue kind definitions.
+//! Inline suppression comment types and rule definitions.
 
-pub use crate::issue_meta::{DEAD_CODE_FILTER_FLAGS, KNOWN_ISSUE_KIND_NAMES};
+pub use crate::finding_meta::{DEAD_CODE_FILTER_FLAGS, KNOWN_FINDING_KIND_NAMES};
 
 pub use crate::rules::Rule;
 
@@ -74,21 +74,21 @@ impl PolicyRuleSuppression {
 /// A specific suppression target parsed from a comment token.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SuppressionTarget {
-    /// A regular issue-kind token such as `unused-export` or bare
+    /// A regular finding-kind token such as `unused-export` or bare
     /// `policy-violation`.
-    Issue(Rule),
+    Finding(Rule),
     /// A scoped rule-pack policy token such as
     /// `policy-violation:team-policy/no-child-process`.
     PolicyRule(PolicyRuleSuppression),
 }
 
 impl SuppressionTarget {
-    /// Return the regular issue kind when this target is a bare issue-kind
+    /// Return the regular rule when this target is a bare finding-kind
     /// token.
     #[must_use]
-    pub const fn issue_kind(&self) -> Option<Rule> {
+    pub const fn finding_kind(&self) -> Option<Rule> {
         match self {
-            Self::Issue(kind) => Some(*kind),
+            Self::Finding(kind) => Some(*kind),
             Self::PolicyRule(_) => None,
         }
     }
@@ -97,13 +97,13 @@ impl SuppressionTarget {
     #[must_use]
     pub fn token(&self) -> String {
         match self {
-            Self::Issue(kind) => issue_kind_to_kebab(*kind).to_owned(),
+            Self::Finding(kind) => finding_kind_to_kebab(*kind).to_owned(),
             Self::PolicyRule(rule) => rule.token(),
         }
     }
 }
 
-/// Issue kinds whose staleness dead-code analysis does not check.
+/// rules whose staleness dead-code analysis does not check.
 ///
 /// Covers kinds checked outside dead-code detection (`fallow duplication`,
 /// `fallow health`, `fallow flags`, `fallow audit`) and manifest-level rules
@@ -149,7 +149,7 @@ pub const NON_CORE_KINDS: &[Rule] = &[
 
 /// Convert a [`Rule`] to its canonical suppression token.
 #[must_use]
-pub fn issue_kind_to_kebab(kind: Rule) -> &'static str {
+pub fn finding_kind_to_kebab(kind: Rule) -> &'static str {
     let meta = kind.descriptor();
     meta.suppress_token().unwrap_or(meta.code)
 }
@@ -159,7 +159,7 @@ pub fn issue_kind_to_kebab(kind: Rule) -> &'static str {
 pub fn parse_suppression_target(token: &str) -> Option<SuppressionTarget> {
     parse_policy_rule_suppression_token(token)
         .map(SuppressionTarget::PolicyRule)
-        .or_else(|| Rule::parse(token).map(SuppressionTarget::Issue))
+        .or_else(|| Rule::parse(token).map(SuppressionTarget::Finding))
 }
 
 /// Reserved policy pack name for top-level `bannedDependencies` config rules.
@@ -291,8 +291,8 @@ pub fn is_valid_banned_dependency_pattern(value: &str) -> bool {
 /// assert_eq!(file_wide.line, 0);
 ///
 /// // Line-specific suppression for unused exports
-/// let line_suppress = Suppression::issue(42, 41, Rule::UnusedExport);
-/// assert_eq!(line_suppress.issue_kind_target(), Some(Rule::UnusedExport));
+/// let line_suppress = Suppression::finding(42, 41, Rule::UnusedExport);
+/// assert_eq!(line_suppress.finding_kind_target(), Some(Rule::UnusedExport));
 /// ```
 #[derive(Debug, Clone)]
 pub struct Suppression {
@@ -303,7 +303,7 @@ pub struct Suppression {
     /// For `fallow-ignore-next-line`, this is `line - 1`.
     /// For `fallow-ignore-file`, this is the actual line of the comment in the source.
     pub comment_line: u32,
-    /// None = suppress all issue kinds on this line or file.
+    /// None = suppress all rules on this line or file.
     pub target: Option<SuppressionTarget>,
     /// Human-authored reason after `--`, when present.
     pub reason: Option<String>,
@@ -349,19 +349,19 @@ impl Suppression {
         }
     }
 
-    /// Build a regular issue-kind suppression.
+    /// Build a regular finding-kind suppression.
     #[must_use]
-    pub const fn issue(line: u32, comment_line: u32, kind: Rule) -> Self {
+    pub const fn finding(line: u32, comment_line: u32, kind: Rule) -> Self {
         Self {
             line,
             comment_line,
-            target: Some(SuppressionTarget::Issue(kind)),
+            target: Some(SuppressionTarget::Finding(kind)),
             reason: None,
             scope: SuppressionScope::for_line(line),
         }
     }
 
-    /// Build a range suppression for one issue kind.
+    /// Build a range suppression for one rule.
     ///
     /// `first_line` is the first line inside the range, `comment_line` the
     /// line of the `fallow-ignore-start` comment, and `end_line` the line of
@@ -371,7 +371,7 @@ impl Suppression {
         Self {
             line: first_line,
             comment_line,
-            target: Some(SuppressionTarget::Issue(kind)),
+            target: Some(SuppressionTarget::Finding(kind)),
             reason: None,
             scope: SuppressionScope::Range { end_line },
         }
@@ -421,11 +421,11 @@ impl Suppression {
         self
     }
 
-    /// The bare issue kind if this suppression targets one.
+    /// The bare rule if this suppression targets one.
     #[must_use]
-    pub const fn issue_kind_target(&self) -> Option<Rule> {
+    pub const fn finding_kind_target(&self) -> Option<Rule> {
         match &self.target {
-            Some(SuppressionTarget::Issue(kind)) => Some(*kind),
+            Some(SuppressionTarget::Finding(kind)) => Some(*kind),
             Some(SuppressionTarget::PolicyRule(_)) | None => None,
         }
     }
@@ -435,7 +435,7 @@ impl Suppression {
     pub const fn policy_rule_target(&self) -> Option<&PolicyRuleSuppression> {
         match &self.target {
             Some(SuppressionTarget::PolicyRule(rule)) => Some(rule),
-            Some(SuppressionTarget::Issue(_)) | None => None,
+            Some(SuppressionTarget::Finding(_)) | None => None,
         }
     }
 
@@ -455,17 +455,17 @@ impl Suppression {
         }
     }
 
-    /// Whether this suppression covers a regular issue kind on a line.
+    /// Whether this suppression covers a regular rule on a line.
     ///
     /// Scoped policy-rule targets intentionally do not match this generic
     /// predicate. Policy detection uses [`Self::matches_policy_rule`] so the
     /// exact pack and rule id are available.
     #[must_use]
-    pub fn matches_issue_kind(&self, line: u32, kind: Rule) -> bool {
+    pub fn matches_finding_kind(&self, line: u32, kind: Rule) -> bool {
         self.applies_to_line(line)
             && match &self.target {
                 None => true,
-                Some(SuppressionTarget::Issue(target_kind)) => *target_kind == kind,
+                Some(SuppressionTarget::Finding(target_kind)) => *target_kind == kind,
                 Some(SuppressionTarget::PolicyRule(_)) => false,
             }
     }
@@ -478,7 +478,7 @@ impl Suppression {
     /// other. A `stale-suppression` comment is never stale itself.
     #[must_use]
     pub fn hides_stale_finding_on(&self, comment_line: u32) -> bool {
-        matches!(self.issue_kind_target(), Some(Rule::StaleSuppression))
+        matches!(self.finding_kind_target(), Some(Rule::StaleSuppression))
             && self.applies_to_line(comment_line)
     }
 
@@ -487,8 +487,8 @@ impl Suppression {
     pub fn matches_policy_rule(&self, line: u32, pack: &str, rule_id: &str) -> bool {
         self.applies_to_line(line)
             && match &self.target {
-                None | Some(SuppressionTarget::Issue(Rule::PolicyViolation)) => true,
-                Some(SuppressionTarget::Issue(_)) => false,
+                None | Some(SuppressionTarget::Finding(Rule::PolicyViolation)) => true,
+                Some(SuppressionTarget::Finding(_)) => false,
                 Some(SuppressionTarget::PolicyRule(target)) => {
                     target.pack == pack && target.rule_id == rule_id
                 }
@@ -496,19 +496,19 @@ impl Suppression {
     }
 }
 
-/// Check if a specific issue at a given line should be suppressed.
+/// Check if a specific finding at a given line should be suppressed.
 #[must_use]
 pub fn is_suppressed(suppressions: &[Suppression], line: u32, kind: Rule) -> bool {
     suppressions
         .iter()
-        .any(|suppression| suppression.matches_issue_kind(line, kind))
+        .any(|suppression| suppression.matches_finding_kind(line, kind))
 }
 
-/// Check if the entire file is suppressed for issue types that do not have line numbers.
+/// Check if the entire file is suppressed for rules that do not have line numbers.
 #[must_use]
 pub fn is_file_suppressed(suppressions: &[Suppression], kind: Rule) -> bool {
     suppressions.iter().any(|suppression| {
-        suppression.scope == SuppressionScope::File && suppression.matches_issue_kind(0, kind)
+        suppression.scope == SuppressionScope::File && suppression.matches_finding_kind(0, kind)
     })
 }
 
@@ -524,10 +524,10 @@ pub enum RangeMarkerProblemKind {
     UnmatchedEnd,
     /// A `fallow-ignore-start` inside an open range. The outer range applies.
     NestedStart,
-    /// A range marker without an issue kind. A range needs
+    /// A range marker without a rule. A range needs
     /// `code-duplication`.
     MissingKind,
-    /// A range marker names an issue kind other than `code-duplication`.
+    /// A range marker names a rule other than `code-duplication`.
     /// The `code-duplication` part of the same marker still applies.
     UnsupportedKind,
     /// A range marker shares its line with code. A range marker must be on
@@ -607,7 +607,7 @@ pub struct RangeMarkerProblem {
 /// A suppression token that did not parse to any known `Rule`.
 ///
 /// Emitted alongside `Suppression` when a `// fallow-ignore-*` marker contains
-/// a typo or an obsolete issue-kind name. The known tokens on the same marker
+/// a typo or an obsolete finding-kind name. The known tokens on the same marker
 /// are recorded as normal `Suppression` entries; this struct preserves the
 /// unknown token so the downstream `find_stale` pass can surface it as a
 /// `StaleSuppression` finding with `kind_known: false`. Without this, the
@@ -625,12 +625,12 @@ pub struct UnknownSuppressionKind {
     pub reason: Option<String>,
 }
 
-/// Find the closest known issue-kind name to `input` when it is plausibly a typo.
+/// Find the closest known finding-kind name to `input` when it is plausibly a typo.
 ///
 /// Applies the policy of [`crate::levenshtein::closest_match`].
 #[must_use]
 pub fn closest_known_kind_name(input: &str) -> Option<&'static str> {
-    crate::levenshtein::closest_match(input, KNOWN_ISSUE_KIND_NAMES.iter().copied())
+    crate::levenshtein::closest_match(input, KNOWN_FINDING_KIND_NAMES.iter().copied())
 }
 
 const _: () = assert!(std::mem::size_of::<Rule>() == 1);
@@ -640,7 +640,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn issue_kind_parse_accepts_registry_codes_and_aliases() {
+    fn finding_kind_parse_accepts_registry_codes_and_aliases() {
         for meta in crate::rules::RULES
             .iter()
             .filter(|meta| meta.rule.suppression_rule().is_some())
@@ -664,7 +664,7 @@ mod tests {
     }
 
     #[test]
-    fn issue_kind_parse_accepts_registry_suppression_tokens() {
+    fn finding_kind_parse_accepts_registry_suppression_tokens() {
         for meta in &crate::rules::RULES {
             let (Some(kind), Some(token)) = (meta.rule.suppression_rule(), meta.suppress_token())
             else {
@@ -680,7 +680,7 @@ mod tests {
     }
 
     #[test]
-    fn issue_kind_parse_accepts_diff_risk_tokens() {
+    fn finding_kind_parse_accepts_diff_risk_tokens() {
         let cases = [
             ("weakened-tests", Rule::WeakenedTests),
             ("added-suppression", Rule::AddedSuppression),
@@ -690,18 +690,18 @@ mod tests {
         ];
         for (token, kind) in cases {
             assert_eq!(Rule::parse(token), Some(kind), "{token}");
-            assert_eq!(issue_kind_to_kebab(kind), token);
+            assert_eq!(finding_kind_to_kebab(kind), token);
         }
     }
 
     #[test]
-    fn issue_kind_from_str_unknown() {
+    fn finding_kind_from_str_unknown() {
         assert_eq!(Rule::parse("foo"), None);
         assert_eq!(Rule::parse(""), None);
     }
 
     #[test]
-    fn issue_kind_from_str_near_misses() {
+    fn finding_kind_from_str_near_misses() {
         assert_eq!(Rule::parse("Unused-File"), None);
         assert_eq!(Rule::parse("UNUSED-EXPORT"), None);
         assert_eq!(Rule::parse("unused_file"), None);
@@ -718,10 +718,10 @@ mod tests {
     }
 
     #[test]
-    fn issue_kind_to_kebab_uses_registry_suppression_token() {
+    fn finding_kind_to_kebab_uses_registry_suppression_token() {
         for &kind in Rule::ALL.iter().filter(|r| r.suppression_rule().is_some()) {
             let meta = kind.descriptor();
-            let token = issue_kind_to_kebab(kind);
+            let token = finding_kind_to_kebab(kind);
             assert_eq!(token, meta.suppress_token().unwrap_or(meta.code));
             assert_eq!(Rule::parse(token), kind.suppression_rule());
         }
@@ -730,7 +730,7 @@ mod tests {
     #[test]
     fn suppression_predicates_match_lines_and_file_wide_markers() {
         let suppressions = vec![
-            Suppression::issue(42, 41, Rule::UnusedExport),
+            Suppression::finding(42, 41, Rule::UnusedExport),
             Suppression::all(0, 1),
         ];
 
@@ -812,7 +812,7 @@ mod tests {
         assert!(suppression.matches_policy_rule(7, "team-policy", "no-child-process"));
         assert!(!suppression.matches_policy_rule(7, "team-policy", "no-fs"));
         assert!(!suppression.matches_policy_rule(8, "team-policy", "no-child-process"));
-        assert!(!suppression.matches_issue_kind(7, Rule::PolicyViolation));
+        assert!(!suppression.matches_finding_kind(7, Rule::PolicyViolation));
     }
 
     #[test]
@@ -822,11 +822,11 @@ mod tests {
     }
 
     #[test]
-    fn known_issue_kind_names_parses_each_entry() {
-        for &name in KNOWN_ISSUE_KIND_NAMES.iter() {
+    fn known_finding_kind_names_parses_each_entry() {
+        for &name in KNOWN_FINDING_KIND_NAMES.iter() {
             assert!(
                 Rule::parse(name).is_some(),
-                "KNOWN_ISSUE_KIND_NAMES contains '{name}' but Rule::parse rejects it"
+                "KNOWN_FINDING_KIND_NAMES contains '{name}' but Rule::parse rejects it"
             );
         }
     }
@@ -834,7 +834,7 @@ mod tests {
     #[test]
     #[cfg_attr(
         miri,
-        ignore = "too slow under Miri: edit distance over every issue kind in safe code"
+        ignore = "too slow under Miri: edit distance over every rule in safe code"
     )]
     fn closest_known_kind_name_finds_near_misses() {
         assert_eq!(
@@ -848,7 +848,7 @@ mod tests {
     #[test]
     #[cfg_attr(
         miri,
-        ignore = "too slow under Miri: edit distance over every issue kind in safe code"
+        ignore = "too slow under Miri: edit distance over every rule in safe code"
     )]
     fn closest_known_kind_name_rejects_novel_strings() {
         assert_eq!(closest_known_kind_name("xyzzy"), None);
@@ -859,7 +859,7 @@ mod tests {
     #[test]
     #[cfg_attr(
         miri,
-        ignore = "too slow under Miri: edit distance over every issue kind in safe code"
+        ignore = "too slow under Miri: edit distance over every rule in safe code"
     )]
     fn closest_known_kind_name_skips_exact_match() {
         assert_eq!(closest_known_kind_name("unused-export"), None);

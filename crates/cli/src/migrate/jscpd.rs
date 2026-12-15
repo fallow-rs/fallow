@@ -61,7 +61,7 @@ const JSCPD_UNMAPPABLE_FIELDS: &[(&str, &str, Option<&str>)] = &[
     (
         "exitCode",
         "Exit codes are not configurable in fallow",
-        Some("use the rules system to control which issues cause CI failure"),
+        Some("use the rules system to control which findings cause CI failure"),
     ),
     (
         "pattern",

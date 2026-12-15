@@ -56,6 +56,10 @@ pub mod envelope_sites;
 /// Module extraction types: exports, imports, re-exports, and member info.
 pub mod extract;
 mod extract_namespace_member_uses;
+pub mod finding_filter_set;
+/// Shared rule contract metadata used by CLI, LSP, MCP, and suppression
+/// helpers.
+pub mod finding_meta;
 pub mod flag_retirement;
 mod flag_set;
 /// Guard output contracts for pre-edit architecture-rule lookup.
@@ -66,17 +70,13 @@ pub mod host_capabilities;
 pub mod identity;
 /// Inline health threshold override comments.
 pub mod inline_threshold;
-pub mod issue_filter_set;
-/// Shared issue-type contract metadata used by CLI, LSP, MCP, and suppression
-/// helpers.
-pub mod issue_meta;
 /// Levenshtein distance and closest-match policy for typo suggestions.
 pub mod levenshtein;
 /// Machine-readable manifest of the fallow MCP server's tools, shared by
 /// `fallow schema` and the telemetry tool-name allowlist; kept in sync with
 /// the live tool router by a drift test in `crates/mcp`.
 pub mod mcp_manifest;
-/// JSON-output augmentation types: `IssueAction` enum + variants.
+/// JSON-output augmentation types: `FindingAction` enum + variants.
 /// Schema-side counterpart of the augmentations the JSON layer adds to each
 /// dead-code finding. The structs are always compiled (typed dead-code
 /// wrappers in [`output_dead_code`] consume them at runtime); the
@@ -94,7 +94,7 @@ pub mod output_dead_code;
 pub mod output_format;
 /// Per-action types attached to health findings, hotspots, refactoring
 /// targets, and coverage-gap entries. Separated from the generic
-/// `IssueAction` tree in the `output` module so the health-specific
+/// `FindingAction` tree in the `output` module so the health-specific
 /// variants live in a dedicated module. The structs are always compiled
 /// (the JSON emission layer constructs them through typed wrappers such as
 /// [`output_health::UntestedFileAction`]); the `schemars::JsonSchema`
@@ -128,7 +128,7 @@ pub mod source_fingerprint;
 /// Values with the cause of their value: the input layer, the scope, and the
 /// flag, variable, config key or default that gave the value.
 pub mod sourced;
-/// Inline suppression comment types and issue kind definitions.
+/// Inline suppression comment types and rule definitions.
 pub mod suppress;
 /// Agent task-to-command matrix rows shared by `fallow schema`, the
 /// `init --agents` template, the agent hook block, root `--help`, and the

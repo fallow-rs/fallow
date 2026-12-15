@@ -102,7 +102,7 @@ fn left_after_baseline(mut results: AnalysisResults, baseline: &str, root: &Path
         false,
     )
     .expect("apply baseline");
-    results.total_issues()
+    results.total_findings()
 }
 
 /// A function that the clone detector tokenizes, `lines` statements long.

@@ -8,7 +8,7 @@ use similar::TextDiff;
 use crate::common::{CommandOutput, canonical_report};
 use crate::keys::{AuditKeys, FindingKey, IdentifiedFinding, KeySet, render};
 
-/// Issue kinds that report a suppression comment itself. Invariant I6 exempts
+/// rules that report a suppression comment itself. Invariant I6 exempts
 /// them: a suppression comment that matches nothing is a finding by design.
 pub const SUPPRESSION_REPORT_KINDS: &[&str] = &["stale_suppressions"];
 
@@ -81,7 +81,7 @@ pub fn i14_separate_reports(
         for section in sections {
             for row in section["findings"].as_array().ok_or("missing findings")? {
                 let rule = row["rule"].as_str().ok_or("missing rule")?;
-                let is_architecture = fallow_types::issue_meta::issue_meta_by_code(rule)
+                let is_architecture = fallow_types::finding_meta::finding_meta_by_code(rule)
                     .and_then(|meta| meta.architecture_flag())
                     .is_some();
                 if is_architecture != (command == "architecture") {

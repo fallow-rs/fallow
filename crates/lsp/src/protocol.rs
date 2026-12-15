@@ -4,7 +4,7 @@ use crate::editor::{
     EditorAnalysisResults as AnalysisResults, EditorDuplicationReport as DuplicationReport,
 };
 use fallow_output::PackageBaselineStatus;
-use fallow_types::issue_meta::diagnostic_issue_metas;
+use fallow_types::finding_meta::diagnostic_finding_metas;
 use ls_types::notification;
 use serde::{Deserialize, Serialize};
 
@@ -48,7 +48,7 @@ pub struct ChangedSinceScopeStatus {
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AnalysisCompleteParams {
-    pub total_issues: usize,
+    pub total_findings: usize,
     pub unused_files: usize,
     pub unused_exports: usize,
     pub unused_types: usize,
@@ -105,7 +105,7 @@ pub struct AnalysisCompleteParams {
     pub misplaced_directives: usize,
     pub route_collisions: usize,
     pub dynamic_segment_name_conflicts: usize,
-    /// The prop drilling chains at `error` severity. `total_issues` counts
+    /// The prop drilling chains at `error` severity. `total_findings` counts
     /// only these, so the three component health fields hold the enforced
     /// findings and not the advisory ones.
     pub enforced_prop_drilling_chains: usize,
@@ -167,7 +167,7 @@ pub fn analysis_complete_params(input: AnalysisCompleteInput<'_>) -> AnalysisCom
         + results.boundary_coverage_violations.len()
         + results.boundary_call_violations.len();
     AnalysisCompleteParams {
-        total_issues: results.total_issues(),
+        total_findings: results.total_findings(),
         unused_files: results.unused_files.len(),
         unused_exports: results.unused_exports.len(),
         unused_types: results.unused_types.len(),
@@ -253,14 +253,14 @@ pub fn analysis_complete_params_with_scope_for_test(
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
-pub struct IssueTypeInfo {
+pub struct RuleInfo {
     pub code: String,
     pub label: String,
 }
 
-pub fn diagnostic_issue_types() -> Vec<IssueTypeInfo> {
-    diagnostic_issue_metas()
-        .map(|meta| IssueTypeInfo {
+pub fn diagnostic_rules() -> Vec<RuleInfo> {
+    diagnostic_finding_metas()
+        .map(|meta| RuleInfo {
             code: meta.code.to_string(),
             label: meta.label.to_string(),
         })

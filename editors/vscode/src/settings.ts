@@ -3,7 +3,7 @@
  * `fallow.*` namespace.
  */
 
-export type { IssueTypeConfig } from "./generated/issue-types.js";
+export type { RuleConfig } from "./generated/rules.js";
 
 export type DuplicationMode =
   | "exact"

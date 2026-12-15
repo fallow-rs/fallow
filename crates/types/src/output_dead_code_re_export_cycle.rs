@@ -24,7 +24,7 @@ pub struct ReExportCycleFinding {
     pub finding_id: Option<String>,
     /// Suggested next steps. Always emitted (possibly empty for
     /// forward-compat).
-    pub actions: Vec<IssueAction>,
+    pub actions: Vec<FindingAction>,
     /// Set by the audit pass when this finding is introduced relative to
     /// the merge-base.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -69,7 +69,7 @@ impl ReExportCycleFinding {
             }
         };
         let actions = vec![
-            IssueAction::Fix(FixAction {
+            FindingAction::Fix(FixAction {
                 kind: FixActionType::RefactorReExportCycle,
                 auto_fixable: false,
                 description: "Remove one `export * from` (or `export { ... } from`) \
@@ -84,7 +84,7 @@ impl ReExportCycleFinding {
                 available_in_catalogs: None,
                 suggested_target: None,
             }),
-            IssueAction::SuppressFile(SuppressFileAction {
+            FindingAction::SuppressFile(SuppressFileAction {
                 kind: SuppressFileKind::SuppressFile,
                 auto_fixable: false,
                 description: suppress_description,

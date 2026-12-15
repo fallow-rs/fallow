@@ -195,7 +195,7 @@ fn production_mode_is_silent_and_keeps_suppression_valid() {
     assert!(
         !stale
             .iter()
-            .any(|s| s["origin"]["issue_kind"] == "low-signal-test"),
+            .any(|s| s["origin"]["finding_kind"] == "low-signal-test"),
         "low-signal-test suppression must not become stale in production mode"
     );
 }

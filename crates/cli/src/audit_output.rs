@@ -33,7 +33,7 @@ use super::keys::{
 };
 use super::{AuditResult, AuditSummary, AuditVerdict, DupeDemotionDiffSource};
 use complexity_notes::worsened_class_label;
-use inherited_count::{gate_excluded_inherited, pass_issue_noun};
+use inherited_count::{gate_excluded_inherited, pass_finding_noun};
 
 #[path = "audit_output_codeclimate.rs"]
 mod codeclimate;
@@ -48,7 +48,7 @@ use verdict_line::{fail_on_warnings_reason, print_audit_verdict_line};
 mod quiet;
 #[cfg(test)]
 use codeclimate::build_audit_codeclimate;
-use codeclimate::{build_audit_codeclimate_issues, print_audit_codeclimate};
+use codeclimate::{build_audit_codeclimate_findings, print_audit_codeclimate};
 pub use quiet::print_audit_report;
 
 /// Print audit results and return the appropriate exit code.
@@ -282,7 +282,7 @@ fn print_audit_pr_comment(
     result: &AuditResult,
     provider: report::ci::pr_comment::Provider,
 ) -> ExitCode {
-    let issues = build_audit_codeclimate_issues(result);
+    let issues = build_audit_codeclimate_findings(result);
     let incomplete = report::ci::required_type_aware_incomplete(
         result
             .check
@@ -307,7 +307,7 @@ fn print_audit_pr_comment(
         None,
         None,
     );
-    report::ci::pr_comment::print_pr_comment_from_codeclimate_issues(
+    report::ci::pr_comment::print_pr_comment_from_codeclimate_findings(
         "audit",
         provider,
         &issues,
@@ -324,7 +324,7 @@ fn print_audit_review(
     result: &AuditResult,
     provider: report::ci::pr_comment::Provider,
 ) -> ExitCode {
-    let issues = build_audit_codeclimate_issues(result);
+    let issues = build_audit_codeclimate_findings(result);
     let incomplete = report::ci::required_type_aware_incomplete(
         result
             .check
@@ -347,7 +347,7 @@ fn print_audit_review(
         None,
         None,
     );
-    report::ci::review::print_review_envelope_from_codeclimate_issues_with_conclusion(
+    report::ci::review::print_review_envelope_from_codeclimate_findings_with_conclusion(
         "audit",
         provider,
         &issues,
@@ -448,7 +448,7 @@ fn print_audit_human(result: &AuditResult, quiet: bool, explain: bool, output: O
         );
     }
 
-    let has_check_issues = result.summary.dead_code_issues > 0;
+    let has_check_findings = result.summary.dead_code_findings > 0;
     let has_health_findings = quiet::complexity_section_has_rows(result, quiet);
     let has_dupe_groups = result.summary.duplication_clone_groups > 0;
     // Styling is verdict-neutral but must still surface when it is the ONLY
@@ -464,7 +464,8 @@ fn print_audit_human(result: &AuditResult, quiet: bool, explain: bool, output: O
 
     let has_diff_risk = !result.diff_risk.is_empty();
 
-    if has_check_issues || has_health_findings || has_dupe_groups || has_styling || has_diff_risk {
+    if has_check_findings || has_health_findings || has_dupe_groups || has_styling || has_diff_risk
+    {
         print_audit_findings(result, quiet, explain, show_headers);
     } else if quiet {
         quiet::print_quiet_empty_state(output);
@@ -498,7 +499,7 @@ pub fn print_audit_findings(result: &AuditResult, quiet: bool, explain: bool, sh
         print_audit_vital_signs(result);
     }
 
-    if result.summary.dead_code_issues > 0
+    if result.summary.dead_code_findings > 0
         && let Some(ref check) = result.check
     {
         print_audit_dead_code_section(check, quiet, explain, show_headers);
@@ -1002,7 +1003,7 @@ fn print_audit_explain_tip(show_headers: bool) {
     if show_headers && std::io::stdout().is_terminal() && !crate::report::sink::is_redirected() {
         println!(
             "{}",
-            "Tip: run `fallow explain <issue label>`; spaces and hyphens both work, e.g. `fallow explain unused files`."
+            "Tip: run `fallow explain <rule>`; spaces and hyphens both work, e.g. `fallow explain unused files`."
                 .dimmed()
         );
         println!();
@@ -1072,11 +1073,11 @@ fn print_audit_vital_signs(result: &AuditResult) {
 
 fn build_vital_sign_parts(summary: &AuditSummary) -> Vec<String> {
     let mut parts = Vec::new();
-    // A skipped pass reports 0 issues, which must not read as a clean result.
+    // A skipped pass reports 0 findings, which must not read as a clean result.
     if summary.dead_code_skipped {
         parts.push("dead code skipped".to_string());
     } else {
-        parts.push(format!("dead code {}", summary.dead_code_issues));
+        parts.push(format!("dead code {}", summary.dead_code_findings));
     }
     if summary.complexity_skipped {
         parts.push("complexity skipped".to_string());
@@ -1102,9 +1103,9 @@ fn build_status_parts(
     diff_risk: &fallow_output::DiffRiskReport,
 ) -> Vec<String> {
     let mut parts = Vec::new();
-    if summary.dead_code_issues > 0 {
-        let n = summary.dead_code_issues;
-        parts.push(format!("dead code: {n} issue{}", plural(n)));
+    if summary.dead_code_findings > 0 {
+        let n = summary.dead_code_findings;
+        parts.push(format!("dead code: {n} finding{}", plural(n)));
     }
     if summary.complexity_findings > 0 {
         let n = summary.complexity_findings;
@@ -1139,7 +1140,7 @@ fn print_audit_status_line(result: &AuditResult) {
             "files did"
         };
         let findings = match result.verdict {
-            AuditVerdict::Pass => format!("0 {} in {files_str}", pass_issue_noun(result)),
+            AuditVerdict::Pass => format!("0 {} in {files_str}", pass_finding_noun(result)),
             AuditVerdict::Warn | AuditVerdict::Fail => format!(
                 "{}{} \u{00b7} {files_str}",
                 build_status_parts(&result.summary, &result.diff_risk).join(" \u{00b7} "),
@@ -1647,7 +1648,7 @@ mod tests {
     #[test]
     fn build_status_parts_describes_only_non_empty_categories() {
         let summary = AuditSummary {
-            dead_code_issues: 1,
+            dead_code_findings: 1,
             dead_code_has_errors: true,
             dead_code_skipped: false,
             complexity_skipped: false,
@@ -1661,14 +1662,14 @@ mod tests {
         assert_eq!(
             build_status_parts(&summary, &no_diff_risk),
             vec![
-                "dead code: 1 issue".to_string(),
+                "dead code: 1 finding".to_string(),
                 "complexity: 2 findings".to_string(),
                 "duplication: 3 clone groups".to_string(),
             ]
         );
 
         let empty = AuditSummary {
-            dead_code_issues: 0,
+            dead_code_findings: 0,
             dead_code_has_errors: false,
             dead_code_skipped: false,
             complexity_skipped: false,
@@ -1683,7 +1684,7 @@ mod tests {
     #[test]
     fn build_status_parts_names_diff_risk_when_it_is_the_only_signal() {
         let empty = AuditSummary {
-            dead_code_issues: 0,
+            dead_code_findings: 0,
             dead_code_has_errors: false,
             dead_code_skipped: false,
             complexity_skipped: false,
@@ -1720,7 +1721,7 @@ mod tests {
     #[test]
     fn build_vital_sign_parts_includes_warn_threshold_when_present() {
         let summary = AuditSummary {
-            dead_code_issues: 0,
+            dead_code_findings: 0,
             dead_code_has_errors: false,
             dead_code_skipped: false,
             complexity_skipped: false,
@@ -1743,7 +1744,7 @@ mod tests {
     #[test]
     fn build_vital_sign_parts_omits_threshold_when_absent() {
         let summary = AuditSummary {
-            dead_code_issues: 3,
+            dead_code_findings: 3,
             dead_code_has_errors: false,
             dead_code_skipped: false,
             complexity_skipped: false,
@@ -1766,7 +1767,7 @@ mod tests {
     #[test]
     fn build_vital_sign_parts_marks_skipped_sub_analyses() {
         let summary = |dead_code_skipped, complexity_skipped, duplication_skipped| AuditSummary {
-            dead_code_issues: 0,
+            dead_code_findings: 0,
             dead_code_has_errors: false,
             dead_code_skipped,
             complexity_skipped,
@@ -1795,7 +1796,7 @@ mod tests {
     }
 
     #[test]
-    fn build_audit_codeclimate_returns_empty_issue_list_without_findings() {
+    fn build_audit_codeclimate_returns_empty_finding_list_without_findings() {
         let result = audit_result(AuditVerdict::Pass, OutputFormat::CodeClimate);
 
         assert_eq!(build_audit_codeclimate(&result), serde_json::json!([]));
@@ -1830,7 +1831,7 @@ mod tests {
     fn audit_result_with_findings(verdict: AuditVerdict, output: OutputFormat) -> AuditResult {
         let mut result = audit_result(verdict, output);
         result.summary = AuditSummary {
-            dead_code_issues: 2,
+            dead_code_findings: 2,
             dead_code_has_errors: true,
             dead_code_skipped: false,
             complexity_skipped: false,
@@ -1920,7 +1921,7 @@ mod tests {
         let mut result = audit_result(AuditVerdict::Pass, OutputFormat::Human);
         result.changed_files_count = 2;
 
-        // quiet=false drives the scope line + the green "no issues" status line.
+        // quiet=false drives the scope line + the green "no findings" status line.
         assert_eq!(print_audit_result(&result, false, false), ExitCode::SUCCESS);
     }
 

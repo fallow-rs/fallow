@@ -879,7 +879,7 @@ fn migrate_v4_previews_then_applies_config_and_all_baselines() {
     assert!(config.get("regression").is_none());
     let counts = json("fallow-regression.json");
     assert_eq!(counts["schema_version"], 3);
-    assert_eq!(counts["dead_code"]["total_issues"], 3);
+    assert_eq!(counts["dead_code"]["total_findings"], 3);
     assert_eq!(counts["dead_code"]["unused_exports"], 2);
     let code = &json("dead.json")["dead_code"];
     assert_eq!(code["settings"]["production"], true);

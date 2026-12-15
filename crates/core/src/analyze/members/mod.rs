@@ -1625,7 +1625,7 @@ fn build_unsuppressed_unused_member(
     class_member_rule_active: bool,
 ) -> Option<UnusedMember> {
     let (line, col) = byte_offset_to_line_col(line_offsets_by_file, file_id, member.span.start);
-    let issue_kind = match member.kind {
+    let finding_kind = match member.kind {
         MemberKind::ClassMethod | MemberKind::ClassProperty if member.is_protected => {
             Rule::UnusedProtectedClassMember
         }
@@ -1642,12 +1642,12 @@ fn build_unsuppressed_unused_member(
         line,
         col,
     };
-    let suppressed = if issue_kind == Rule::UnusedClassMember && class_member_rule_active {
-        suppressions.suppress_refinable_candidate(file_id, line, issue_kind, None, || {
+    let suppressed = if finding_kind == Rule::UnusedClassMember && class_member_rule_active {
+        suppressions.suppress_refinable_candidate(file_id, line, finding_kind, None, || {
             crate::results::SuppressedSemanticCandidate::ClassMember(build())
         })
     } else {
-        suppressions.is_suppressed(file_id, line, issue_kind)
+        suppressions.is_suppressed(file_id, line, finding_kind)
     };
     if suppressed {
         return None;

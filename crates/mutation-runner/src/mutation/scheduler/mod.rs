@@ -34,8 +34,8 @@ mod dry_phase;
 mod dry_store;
 mod error_kill;
 mod evidence;
+mod findings;
 mod isolated_kill;
-mod issues;
 mod jobs;
 mod kill_order;
 mod loop_rest;
@@ -66,7 +66,7 @@ use dry_phase::{WarmLink, checked_jobs, holds, no_coverage_for_all, read_dry_pha
 pub use dry_store::StoredTest;
 use dry_store::joined_dry_phase;
 pub use dry_store::{DryRunEntry, DryRunLookup, StoredDryRun};
-use issues::{no_covering_test_message, undiscovered_issue};
+use findings::{no_covering_test_message, undiscovered_finding};
 use jobs::build_jobs;
 pub use primary::with_listed_test_files;
 use primary::{Primary, start_primary};
@@ -303,7 +303,7 @@ pub struct BaselineFailure {
 
 /// An error that did not stop the run.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ScheduleIssue {
+pub struct ScheduleFinding {
     pub code: &'static str,
     pub message: String,
     pub mutant_id: Option<String>,
@@ -340,7 +340,7 @@ pub struct ScheduleOutcome {
     /// The static test files that the runner does not list, in plan order. Their
     /// tests never ran, so the result of their mutants is not conclusive.
     pub undiscovered_test_files: Vec<String>,
-    pub issues: Vec<ScheduleIssue>,
+    pub findings: Vec<ScheduleFinding>,
     /// The survivors and timeouts that kept their first status without a
     /// retry because the time budget ended, sorted.
     pub unretried: Vec<String>,
@@ -390,7 +390,7 @@ impl ScheduleOutcome {
             baseline_failures: Vec::new(),
             unloaded_paths: Vec::new(),
             undiscovered_test_files: Vec::new(),
-            issues: Vec::new(),
+            findings: Vec::new(),
             unretried: Vec::new(),
             capped: BTreeMap::new(),
             timings: ScheduleTimings::default(),
@@ -644,7 +644,7 @@ struct Attempt {
     duration_ms: Option<u64>,
     /// How the run detected the mutant, when the runner states it.
     failure_kind: Option<MutantFailureKind>,
-    issue: Option<Box<ScheduleIssue>>,
+    finding: Option<Box<ScheduleFinding>>,
     /// The covering tests that the companion left out, because they did not
     /// pass in its dry run or in a control run.
     dropped_tests: Vec<String>,
@@ -1471,8 +1471,8 @@ fn record(
     } else {
         Vec::new()
     };
-    if let Some(issue) = attempt.issue {
-        outcome.issues.push(*issue);
+    if let Some(finding) = attempt.finding {
+        outcome.findings.push(*finding);
     }
     if let Some(facts) = attempt.capped {
         outcome.capped.insert(job.id.clone(), *facts);
@@ -1845,7 +1845,7 @@ pub fn run_schedule_with_progress(
     } = start_primary(spawner, plan, config)?;
     let config = &*with_listed_test_files(config, Some(&ready));
     let dry_files = primary::dry_run_files(config, &ready, dry_files, &mut outcome);
-    outcome.issues.extend(undiscovered_issue(&undiscovered));
+    outcome.findings.extend(undiscovered_finding(&undiscovered));
     outcome.undiscovered_test_files = undiscovered;
     let memo = ControlMemo::default();
     let mut runner = PhaseRunner {
@@ -1930,7 +1930,7 @@ pub fn run_schedule_with_progress(
 /// Sorts the lists of a finished schedule and adds the worker-mode counts.
 fn finish_outcome(outcome: &mut ScheduleOutcome, memo: &ControlMemo) {
     outcome
-        .issues
+        .findings
         .sort_by(|left, right| left.mutant_id.cmp(&right.mutant_id));
     for failure in &mut outcome.baseline_failures {
         failure.mutant_ids.sort();

@@ -472,7 +472,7 @@ fn finalize_health_findings(
     apply_complexity_rules(
         findings,
         config,
-        opts.gates.flags.contains(HealthGateFlags::FAIL_ON_ISSUES),
+        opts.gates.flags.contains(HealthGateFlags::FAIL_ON_FINDINGS),
     );
     if let Some(diff_index) = diff_index {
         filter_complexity_findings_by_diff(findings, diff_index, &config.root);
@@ -498,13 +498,13 @@ fn finalize_health_findings(
 /// The thresholds decide if a finding exists. The rules decide if it blocks.
 /// The most severe rule of the kinds in `exceeded` gives the gate severity,
 /// with `overrides[].rules` resolved for the path of the finding. A finding
-/// whose contributing kinds are all `off` is dropped. `fail_on_issues`
-/// raises a `warn` finding to `error`, as `--fail-on-issues` does for
+/// whose contributing kinds are all `off` is dropped. `fail_on_findings`
+/// raises a `warn` finding to `error`, as `--fail-on-findings` does for
 /// dead-code findings.
 fn apply_complexity_rules(
     findings: &mut Vec<ComplexityViolation>,
     config: &ResolvedConfig,
-    fail_on_issues: bool,
+    fail_on_findings: bool,
 ) {
     findings.retain_mut(|finding| {
         let exceeded = finding.exceeded;
@@ -525,7 +525,7 @@ fn apply_complexity_rules(
         };
         finding.effective_severity = match severity {
             Severity::Error => Some(EffectiveSeverity::Error),
-            Severity::Warn if fail_on_issues => Some(EffectiveSeverity::Error),
+            Severity::Warn if fail_on_findings => Some(EffectiveSeverity::Error),
             Severity::Warn => Some(EffectiveSeverity::Warn),
             Severity::Off => None,
         };

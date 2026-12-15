@@ -7,7 +7,7 @@
 use fallow_engine::programmatic::{
     AnalysisOptions, DeadCodeOptions, run_dead_code, serialize_dead_code_programmatic_json,
 };
-use fallow_types::issue_filter_set::Selection;
+use fallow_types::finding_filter_set::Selection;
 use fallow_types::rules::Selector;
 
 use crate::common::{commit, git, rerun_with_type_aware_sidecar, write};

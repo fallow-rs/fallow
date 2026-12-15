@@ -258,7 +258,7 @@ fallow_types::flag_set! {
         QUIET,
         /// The run lowered the rules of [`super::SEMANTIC_REFINABLE_KINDS`] to
         /// `warn` because the type-aware pass was requested and no sidecar was
-        /// found. The cap then also wins over the `--fail-on-issues` promotion
+        /// found. The cap then also wins over the `--fail-on-findings` promotion
         /// of these rules. Set only by [`ResolvedConfig::cap_semantic_refinable_rules`].
         SEMANTIC_REFINABLE_CAPPED,
         /// When true, entry-point exports are subject to `unused-export`
@@ -1332,7 +1332,7 @@ impl ResolvedConfig {
 
     /// Lower the refinable rules of `rules` to `warn` again when the cap of
     /// [`ResolvedConfig::cap_semantic_refinable_rules`] is on. Call it after a
-    /// `--fail-on-issues` promotion of `rules`, so the cap wins.
+    /// `--fail-on-findings` promotion of `rules`, so the cap wins.
     pub fn apply_semantic_refinable_cap(&self, rules: &mut super::RulesConfig) {
         if self
             .runtime
@@ -1568,12 +1568,12 @@ impl ResolvedConfig {
     /// Every surface that runs a type-aware dead-code analysis calls this
     /// after it decides `type_aware.enabled`. A surface that skips it reports
     /// no leaks, so its count differs from the other surfaces (#5321).
-    /// `issue_filters_active` is true when the run reports only a selection of
-    /// issue types that does not hold the leaks: the rule stays off and the
+    /// `finding_filters_active` is true when the run reports only a selection of
+    /// rules that does not hold the leaks: the rule stays off and the
     /// companion does no API-surface work.
-    pub fn apply_type_aware_rule_defaults(&mut self, issue_filters_active: bool) {
+    pub fn apply_type_aware_rule_defaults(&mut self, finding_filters_active: bool) {
         if self.type_aware.enabled
-            && !issue_filters_active
+            && !finding_filters_active
             && self.rules.private_type_leaks == Severity::Off
             && !self.rules.private_type_leaks_configured
         {

@@ -234,18 +234,64 @@ struct NewerStore {
     best_effort: Option<Box<ImpactStore>>,
 }
 
+/// Import historical counts only from private stores through version 8.
+/// A worktree or frontier path can also be named `total_issues`.
+fn decode_store<T: serde::de::DeserializeOwned>(content: &str) -> Result<T, String> {
+    if !content.contains("total_issues") {
+        return serde_json::from_str(content).map_err(|e| e.to_string());
+    }
+    let mut store: serde_json::Value = serde_json::from_str(content).map_err(|e| e.to_string())?;
+    if store["schema_version"].as_u64().unwrap_or_default() <= 8 {
+        for (key, field) in [
+            ("records", "counts"),
+            ("project_records", "counts"),
+            ("containment", "blocked_counts"),
+        ] {
+            if let Some(records) = store.get_mut(key).and_then(serde_json::Value::as_array_mut) {
+                for record in records {
+                    upgrade_counts(record, field)?;
+                }
+            }
+        }
+        if let Some(pending) = store.get_mut("pending_containment") {
+            upgrade_counts(pending, "blocked_counts")?;
+        }
+        if let Some(pending) = store
+            .get_mut("pending_by_worktree")
+            .and_then(serde_json::Value::as_object_mut)
+        {
+            for record in pending.values_mut() {
+                upgrade_counts(record, "blocked_counts")?;
+            }
+        }
+    }
+    serde_json::from_value(store).map_err(|e| e.to_string())
+}
+
+fn upgrade_counts(record: &mut serde_json::Value, field: &str) -> Result<(), String> {
+    if let Some(counts) = record
+        .get_mut(field)
+        .and_then(serde_json::Value::as_object_mut)
+        && let Some(total) = counts.remove("total_issues")
+        && counts.insert("total_findings".into(), total).is_some()
+    {
+        return Err("Conflicting total_issues and total_findings in the Impact store".into());
+    }
+    Ok(())
+}
+
 /// Check the raw schema marker before the typed result is used. A newer schema
 /// can change the shape of a known field, so the typed parse alone cannot tell
 /// a newer store from a corrupt store.
 fn parse_store_text(content: &str, path: &Path) -> Result<Result<ImpactStore, NewerStore>, String> {
-    let typed = serde_json::from_str::<ImpactStore>(content);
+    let typed = decode_store::<ImpactStore>(content);
     if let Some(schema) = newer_schema_in(content, path) {
         return Ok(Err(NewerStore {
             schema,
             best_effort: typed.ok().map(Box::new),
         }));
     }
-    typed.map(Ok).map_err(|err| err.to_string())
+    typed.map(Ok)
 }
 
 /// Read one store file. `Ok(None)` means that the file does not exist. This
@@ -286,7 +332,7 @@ fn legacy_view(root: &Path, store: &Path) -> Existing<ImpactStore> {
         return Existing::Absent;
     }
     let parsed = load_existing_inside(root, &legacy, |content| {
-        serde_json::from_str::<LegacyFlatStore>(content).map_err(|err| err.to_string())
+        decode_store::<LegacyFlatStore>(content)
     });
     match parsed {
         Existing::Absent => Existing::Absent,

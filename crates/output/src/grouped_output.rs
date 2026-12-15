@@ -14,13 +14,13 @@ use crate::{
     DuplicationGroup, DuplicationGrouping,
 };
 
-/// Canonical label for issues that cannot be attributed to a group.
+/// Canonical label for findings that cannot be attributed to a group.
 pub const UNOWNED_GROUP_LABEL: &str = "(unowned)";
 
 /// The group header part that names the opt-in component health signals of
 /// `results`, such as `; 3 health signals: 3 duplicate prop shapes`. Empty when
-/// there are none. Advisory signals do not count toward `total_issues`, so a group
-/// header names them next to the issue count. The human and markdown grouped
+/// there are none. Advisory signals do not count toward `total_findings`, so a group
+/// header names them next to the finding count. The human and markdown grouped
 /// reports share this text.
 #[must_use]
 pub fn health_signal_header_part(results: &AnalysisResults) -> String {
@@ -67,7 +67,7 @@ pub struct ResultGroup {
     /// `None` for grouping modes without owner metadata. `Some(vec![])` for
     /// groups that have no section owners.
     pub owners: Option<Vec<String>>,
-    /// Issues belonging to this group.
+    /// Findings belonging to this group.
     pub results: AnalysisResults,
 }
 
@@ -95,11 +95,11 @@ where
         }
         key
     });
-    builder.group_symbol_issues(results);
-    builder.group_dependency_issues(results);
-    builder.group_relationship_issues(results);
-    builder.group_workspace_config_issues(results);
-    builder.group_component_health_issues(results);
+    builder.group_symbol_findings(results);
+    builder.group_dependency_findings(results);
+    builder.group_relationship_findings(results);
+    builder.group_workspace_config_findings(results);
+    builder.group_component_health_findings(results);
 
     finalize_groups(builder.into_groups(), group_owners, include_owners)
 }
@@ -133,7 +133,7 @@ where
         self.groups
     }
 
-    fn group_symbol_issues(&mut self, results: &AnalysisResults) {
+    fn group_symbol_findings(&mut self, results: &AnalysisResults) {
         for item in &results.unused_files {
             self.entry_for_path(&item.file.path)
                 .unused_files
@@ -206,7 +206,7 @@ where
         }
     }
 
-    fn group_dependency_issues(&mut self, results: &AnalysisResults) {
+    fn group_dependency_findings(&mut self, results: &AnalysisResults) {
         for item in &results.unused_dependencies {
             self.entry_for_path(&item.dep.path)
                 .unused_dependencies
@@ -263,13 +263,13 @@ where
         }
     }
 
-    fn group_relationship_issues(&mut self, results: &AnalysisResults) {
-        self.group_structure_issues(results);
-        self.group_framework_boundary_issues(results);
-        self.group_component_contract_issues(results);
+    fn group_relationship_findings(&mut self, results: &AnalysisResults) {
+        self.group_structure_findings(results);
+        self.group_framework_boundary_findings(results);
+        self.group_component_contract_findings(results);
     }
 
-    fn group_structure_issues(&mut self, results: &AnalysisResults) {
+    fn group_structure_findings(&mut self, results: &AnalysisResults) {
         for item in &results.circular_dependencies {
             let key = item
                 .cycle
@@ -319,7 +319,7 @@ where
         }
     }
 
-    fn group_framework_boundary_issues(&mut self, results: &AnalysisResults) {
+    fn group_framework_boundary_findings(&mut self, results: &AnalysisResults) {
         for item in &results.invalid_client_exports {
             self.entry_for_path(&item.export.path)
                 .invalid_client_exports
@@ -357,7 +357,7 @@ where
         }
     }
 
-    fn group_component_contract_issues(&mut self, results: &AnalysisResults) {
+    fn group_component_contract_findings(&mut self, results: &AnalysisResults) {
         for item in &results.unused_component_props {
             self.entry_for_path(&item.prop.path)
                 .unused_component_props
@@ -430,7 +430,7 @@ where
         }
     }
 
-    fn group_workspace_config_issues(&mut self, results: &AnalysisResults) {
+    fn group_workspace_config_findings(&mut self, results: &AnalysisResults) {
         for item in &results.unused_catalog_entries {
             self.entry_for_path(&item.entry.path)
                 .unused_catalog_entries
@@ -459,8 +459,8 @@ where
     }
 
     /// Group the opt-in component health signals. Advisory signals do not count toward
-    /// `total_issues`, but the flat report lists them, so the groups must too.
-    fn group_component_health_issues(&mut self, results: &AnalysisResults) {
+    /// `total_findings`, but the flat report lists them, so the groups must too.
+    fn group_component_health_findings(&mut self, results: &AnalysisResults) {
         // The first hop owns the drilled prop and anchors the finding, the
         // same file that suppression and CI annotations use.
         for item in &results.prop_drilling_chains {
@@ -513,8 +513,8 @@ fn finalize_groups(
             (false, true) => std::cmp::Ordering::Less,
             _ => b
                 .results
-                .total_issues()
-                .cmp(&a.results.total_issues())
+                .total_findings()
+                .cmp(&a.results.total_findings())
                 .then_with(|| a.key.cmp(&b.key)),
         }
     });

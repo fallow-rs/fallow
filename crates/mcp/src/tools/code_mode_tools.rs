@@ -308,7 +308,7 @@ fn api_route(tool: CodeModeTool) -> Option<ApiRoute> {
         }),
         CodeModeTool::FallowExplain => Some(|params, _cancellation| {
             let params: ExplainParams = parse_params(params)?;
-            serialize_explain_programmatic_json(&params.issue_type, None)
+            serialize_explain_programmatic_json(&params.rule, None)
                 .map(Some)
                 .map_err(|error| error.message)
         }),
@@ -721,6 +721,12 @@ fn parse_params<T>(params: serde_json::Value) -> Result<T, String>
 where
     T: serde::de::DeserializeOwned,
 {
+    if let Some(hint) = params
+        .as_object()
+        .and_then(crate::params::removed_parameter)
+    {
+        return Err(hint.into());
+    }
     serde_json::from_value(params).map_err(|err| format!("invalid tool params: {err}"))
 }
 
@@ -1237,7 +1243,7 @@ mod tests {
     /// rather than a report, so a route wired to accept a token but never read
     /// one fails here instead of quietly running to completion.
     ///
-    /// `explain` is the single exemption: it reads a static issue-type table
+    /// `explain` is the single exemption: it reads a static rule table
     /// and never opens a project.
     #[test]
     fn api_backed_tools_stop_for_a_token_that_is_already_set() {

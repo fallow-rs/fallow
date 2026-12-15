@@ -1,7 +1,7 @@
 //! Levenshtein-distance helpers for typo detection.
 //!
 //! One algorithm and one distance and length policy for every "did you mean?"
-//! suggestion: rule names, plugin enablers, and suppression issue kinds.
+//! suggestion: rule names, plugin enablers, and suppression rules.
 //! `fallow-config` re-exports this module unchanged.
 
 /// Levenshtein edit distance between two ASCII-leaning strings.

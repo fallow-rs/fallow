@@ -3,13 +3,13 @@
 //! `results.rs` declares this module after its field macros, which it uses.
 
 use super::AnalysisResults;
-use crate::issue_meta::ISSUE_RESULT_META;
+use crate::finding_meta::FINDING_RESULT_META;
 use crate::rules::Rule;
 use std::sync::LazyLock;
 
 static RESULT_KEYS: LazyLock<[Option<&str>; Rule::COUNT]> = LazyLock::new(|| {
     let mut keys = [None; Rule::COUNT];
-    for meta in ISSUE_RESULT_META {
+    for meta in FINDING_RESULT_META {
         let Some(rule) = Rule::from_code(meta.code) else {
             unreachable!("unknown result code {}", meta.code)
         };
@@ -57,9 +57,9 @@ impl AnalysisResults {
 
     /// Whether the serialized result array `key` holds at least one entry.
     ///
-    /// `key` is a name from [`super::TOTAL_ISSUE_RESULT_KEYS`]. Returns `None` for
+    /// `key` is a name from [`super::TOTAL_FINDING_RESULT_KEYS`]. Returns `None` for
     /// any other name. Advisory entries count, also when they do not count
-    /// toward [`Self::total_issues`].
+    /// toward [`Self::total_findings`].
     #[must_use]
     pub fn result_key_has_findings(&self, key: &str) -> Option<bool> {
         counted_analysis_result_fields!(with_result_field, (self, key, is_empty))

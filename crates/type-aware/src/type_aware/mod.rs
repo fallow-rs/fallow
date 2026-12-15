@@ -20,7 +20,7 @@ use fallow_types::semantic::SemanticCompleteness;
 
 use fallow_engine::programmatic::TypeAwareOptions;
 use fallow_output::ProgrammaticError;
-use fallow_types::issue_filter_set::Selection;
+use fallow_types::finding_filter_set::Selection;
 use fallow_types::rules::{RuleSet, Selector};
 
 pub use client::{
@@ -347,7 +347,7 @@ mod tests {
     use fallow_config::{RulesConfig, Severity};
 
     use super::{dead_code_capability_scope, refine_configured_dead_code_results};
-    use fallow_types::issue_filter_set::Selection;
+    use fallow_types::finding_filter_set::Selection;
     use fallow_types::rules::Selector;
 
     fn config_with_api_entry_points(

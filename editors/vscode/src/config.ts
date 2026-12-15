@@ -8,15 +8,11 @@ import type {
   AuditWorsened,
   DiagnosticSeveritySetting,
   DuplicationMode,
-  IssueTypeConfig,
+  RuleConfig,
   TraceLevel,
 } from "./types.js";
 import { getDiagnosticCategories } from "./diagnosticFilter.js";
-import {
-  ISSUE_TYPE_ALIASES,
-  ISSUE_TYPE_DEFAULTS,
-  type IssueTypeKey,
-} from "./generated/issue-types.js";
+import { RULE_ALIASES, RULE_DEFAULTS, type RuleKey } from "./generated/rules.js";
 
 const SECTION = "fallow";
 
@@ -85,14 +81,16 @@ export const getResolvedConfigPath = (workspaceRootOverride?: string): string =>
 
 export const getAutoDownload = (): boolean => getConfig().get<boolean>("autoDownload", true);
 
-const isIssueTypeKey = (value: string): value is IssueTypeKey =>
-  Object.hasOwn(ISSUE_TYPE_DEFAULTS, value);
+const isRuleKey = (value: string): value is RuleKey => Object.hasOwn(RULE_DEFAULTS, value);
 
-export const getIssueTypes = (): IssueTypeConfig => {
-  const configured = getConfig().get<Record<string, boolean>>("issueTypes", {});
-  const normalized: Record<IssueTypeKey, boolean> = { ...ISSUE_TYPE_DEFAULTS };
+export const getRules = (): RuleConfig => {
+  if (getConfig().get("issueTypes") !== undefined) {
+    throw new TypeError("Use fallow.rules instead of fallow.issueTypes.");
+  }
+  const configured = getConfig().get<Record<string, boolean>>("rules", {});
+  const normalized: Record<RuleKey, boolean> = { ...RULE_DEFAULTS };
   for (const [key, enabled] of Object.entries(configured)) {
-    const canonical = isIssueTypeKey(key) ? key : ISSUE_TYPE_ALIASES[key];
+    const canonical = isRuleKey(key) ? key : RULE_ALIASES[key];
     if (canonical !== undefined) {
       normalized[canonical] = enabled;
     }

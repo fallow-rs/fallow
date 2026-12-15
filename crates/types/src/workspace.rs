@@ -705,7 +705,7 @@ pub enum WorkspaceDiagnosticKind {
     /// this run. The usual cause is a typo in the scope or the name.
     ///
     /// The dead-code run records it only when the unused-dependency check ran
-    /// and the run reports dependency findings. A run filtered to other issue
+    /// and the run reports dependency findings. A run filtered to other finding
     /// types (`--only-rules unused-file`) or scoped to files (`--file`) does not record
     /// it. An exact-name entry never produces it. `path` is the project root.
     ///
@@ -720,7 +720,7 @@ pub enum WorkspaceDiagnosticKind {
     /// the path.
     ///
     /// The pattern is compared with every finding the analysis produced,
-    /// before issue-type filters and scope filters, so a filtered run does not
+    /// before rule filters and scope filters, so a filtered run does not
     /// make a pattern look unused. `path` is the project root.
     ///
     /// Not a degraded run, for the same reason as
@@ -832,7 +832,7 @@ pub enum WorkspaceDiagnosticKind {
         /// Why the rule has no effect, as a kebab-case token.
         reason: String,
     },
-    /// An explicit issue-type selection asked for a rule that the config sets
+    /// An explicit rule selection asked for a rule that the config sets
     /// to `off`, so that check did not run (issue #4067). One entry per rule.
     /// The opt-in flags that turn their rule on and a run with no selection
     /// never report it. `path` is the root. Not degraded: the run measured

@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 
 use crate::common::{parse_json, run_fallow_raw};
 
-const RETIRED: &[&str] = &["dupes", "duplicates"];
+const RETIRED: &[&str] = &["dupes", "duplicates", "issue"];
 
 fn check_name(surface: &str, name: &str) {
     let lower = name.to_ascii_lowercase();
@@ -24,7 +24,7 @@ fn check_name(surface: &str, name: &str) {
 }
 
 fn check_rule_names(manifest: &Value) {
-    let rows = manifest["issue_types"].as_array().expect("manifest rules");
+    let rows = manifest["rules"].as_array().expect("manifest rules");
     assert!(!rows.is_empty());
     let mut codes = FxHashSet::default();
     for row in rows {
@@ -82,20 +82,16 @@ fn public_names_use_the_current_vocabulary() {
     check_rule_names(&manifest);
     check_json("capabilities", &manifest);
     for path in ["docs/output-schema.json", "schema.json"] {
-        check_json(path, &read(path));
-    }
-    for path in [
-        "crates/napi/index.d.ts",
-        "crates/napi/types/index.d.ts",
-        "npm/fallow/types/output-contract.d.ts",
-    ] {
-        let types = std::fs::read_to_string(root.join(path)).unwrap();
-        for line in types.lines().map(str::trim_start) {
-            if !line.starts_with(['/', '*']) {
-                check_name(path, line);
-            }
+        let mut schema: Value = read(path);
+        // Code Climate specifies the literal type of a finding.
+        if path == "docs/output-schema.json" {
+            let kind = &mut schema["definitions"]["CodeClimateFindingKind"]["oneOf"][0]["const"];
+            assert_eq!(kind, "issue");
+            *kind = Value::Null;
         }
+        check_json(path, &schema);
     }
+    check_node_types(&root);
     for path in ["action.yml", "ci/gitlab-ci.yml"] {
         let yaml = std::fs::read_to_string(root.join(path)).unwrap();
         for line in yaml.lines() {
@@ -111,6 +107,23 @@ fn public_names_use_the_current_vocabulary() {
                         check_name(path, name);
                     }
                 }
+            }
+        }
+    }
+}
+
+fn check_node_types(root: &std::path::Path) {
+    for path in [
+        "crates/napi/index.d.ts",
+        "crates/napi/types/index.d.ts",
+        "npm/fallow/types/output-contract.d.ts",
+    ] {
+        let types = std::fs::read_to_string(root.join(path)).unwrap();
+        for line in types.lines().map(str::trim_start) {
+            if !line.starts_with(['/', '*'])
+                && line != r#"export type CodeClimateFindingKind = "issue""#
+            {
+                check_name(path, line);
             }
         }
     }

@@ -13,14 +13,14 @@ use fallow_cli::report::{
     build_compact_lines, build_duplication_markdown, build_health_markdown, build_markdown,
     ci::{
         pr_comment::{
-            Provider, issues_from_codeclimate, render_pr_comment,
+            Provider, findings_from_codeclimate, render_pr_comment,
             render_pr_comment_with_status_note,
         },
         review::render_review_envelope,
     },
 };
 use fallow_config::RulesConfig;
-use fallow_output::codeclimate_issues_to_value;
+use fallow_output::codeclimate_findings_to_value;
 use fallow_output::duplication_output::build_duplication_codeclimate;
 use fallow_output::*;
 use fallow_output::{
@@ -940,7 +940,7 @@ fn json_stale_suppression_unknown_kind_snapshot() {
         line: 1,
         col: 0,
         origin: SuppressionOrigin::Comment {
-            issue_kind: Some("complexity-typo".to_string()),
+            finding_kind: Some("complexity-typo".to_string()),
             reason: None,
             is_file_level: false,
             is_range: false,
@@ -959,7 +959,7 @@ fn json_stale_suppression_unknown_kind_snapshot() {
         line: 10,
         col: 0,
         origin: SuppressionOrigin::Comment {
-            issue_kind: Some("unused-export".to_string()),
+            finding_kind: Some("unused-export".to_string()),
             reason: None,
             is_file_level: false,
             is_range: false,
@@ -1360,7 +1360,7 @@ fn codeclimate_output_snapshot() {
     let root = PathBuf::from("/project");
     let results = sample_results(&root);
     let rules = RulesConfig::default();
-    let cc = codeclimate_issues_to_value(&build_codeclimate(&results, &root, &rules));
+    let cc = codeclimate_findings_to_value(&build_codeclimate(&results, &root, &rules));
     let json_str = serde_json::to_string_pretty(&cc).expect("should serialize");
     insta::assert_snapshot!("codeclimate_output", json_str);
 }
@@ -1370,7 +1370,7 @@ fn codeclimate_empty_results_snapshot() {
     let root = PathBuf::from("/project");
     let results = AnalysisResults::default();
     let rules = RulesConfig::default();
-    let cc = codeclimate_issues_to_value(&build_codeclimate(&results, &root, &rules));
+    let cc = codeclimate_findings_to_value(&build_codeclimate(&results, &root, &rules));
     let json_str = serde_json::to_string_pretty(&cc).expect("should serialize");
     insta::assert_snapshot!("codeclimate_empty", json_str);
 }
@@ -1385,7 +1385,7 @@ fn codeclimate_unused_files_only_snapshot() {
             path: root.join("src/dead.ts"),
         }));
     let cc =
-        codeclimate_issues_to_value(&build_codeclimate(&results, &root, &RulesConfig::default()));
+        codeclimate_findings_to_value(&build_codeclimate(&results, &root, &RulesConfig::default()));
     let json_str = serde_json::to_string_pretty(&cc).expect("should serialize");
     insta::assert_snapshot!("codeclimate_unused_files_only", json_str);
 }
@@ -1408,7 +1408,7 @@ fn codeclimate_unused_exports_only_snapshot() {
             deprecated_reason: None,
         }));
     let cc =
-        codeclimate_issues_to_value(&build_codeclimate(&results, &root, &RulesConfig::default()));
+        codeclimate_findings_to_value(&build_codeclimate(&results, &root, &RulesConfig::default()));
     let json_str = serde_json::to_string_pretty(&cc).expect("should serialize");
     insta::assert_snapshot!("codeclimate_unused_exports_only", json_str);
 }
@@ -1431,7 +1431,7 @@ fn codeclimate_unused_types_only_snapshot() {
             deprecated_reason: None,
         }));
     let cc =
-        codeclimate_issues_to_value(&build_codeclimate(&results, &root, &RulesConfig::default()));
+        codeclimate_findings_to_value(&build_codeclimate(&results, &root, &RulesConfig::default()));
     let json_str = serde_json::to_string_pretty(&cc).expect("should serialize");
     insta::assert_snapshot!("codeclimate_unused_types_only", json_str);
 }
@@ -1451,7 +1451,7 @@ fn codeclimate_unused_deps_only_snapshot() {
             declared_and_imported_in: Vec::new(),
         }));
     let cc =
-        codeclimate_issues_to_value(&build_codeclimate(&results, &root, &RulesConfig::default()));
+        codeclimate_findings_to_value(&build_codeclimate(&results, &root, &RulesConfig::default()));
     let json_str = serde_json::to_string_pretty(&cc).expect("should serialize");
     insta::assert_snapshot!("codeclimate_unused_deps_only", json_str);
 }
@@ -1470,7 +1470,7 @@ fn codeclimate_unresolved_imports_only_snapshot() {
             specifier_col: 0,
         }));
     let cc =
-        codeclimate_issues_to_value(&build_codeclimate(&results, &root, &RulesConfig::default()));
+        codeclimate_findings_to_value(&build_codeclimate(&results, &root, &RulesConfig::default()));
     let json_str = serde_json::to_string_pretty(&cc).expect("should serialize");
     insta::assert_snapshot!("codeclimate_unresolved_imports_only", json_str);
 }
@@ -1492,7 +1492,7 @@ fn codeclimate_unlisted_deps_only_snapshot() {
             },
         ));
     let cc =
-        codeclimate_issues_to_value(&build_codeclimate(&results, &root, &RulesConfig::default()));
+        codeclimate_findings_to_value(&build_codeclimate(&results, &root, &RulesConfig::default()));
     let json_str = serde_json::to_string_pretty(&cc).expect("should serialize");
     insta::assert_snapshot!("codeclimate_unlisted_deps_only", json_str);
 }
@@ -1512,7 +1512,7 @@ fn codeclimate_unused_enum_members_only_snapshot() {
             col: 2,
         }));
     let cc =
-        codeclimate_issues_to_value(&build_codeclimate(&results, &root, &RulesConfig::default()));
+        codeclimate_findings_to_value(&build_codeclimate(&results, &root, &RulesConfig::default()));
     let json_str = serde_json::to_string_pretty(&cc).expect("should serialize");
     insta::assert_snapshot!("codeclimate_unused_enum_members_only", json_str);
 }
@@ -1532,7 +1532,7 @@ fn codeclimate_unused_class_members_only_snapshot() {
             col: 4,
         }));
     let cc =
-        codeclimate_issues_to_value(&build_codeclimate(&results, &root, &RulesConfig::default()));
+        codeclimate_findings_to_value(&build_codeclimate(&results, &root, &RulesConfig::default()));
     let json_str = serde_json::to_string_pretty(&cc).expect("should serialize");
     insta::assert_snapshot!("codeclimate_unused_class_members_only", json_str);
 }
@@ -1559,7 +1559,7 @@ fn codeclimate_duplicate_exports_only_snapshot() {
             ],
         }));
     let cc =
-        codeclimate_issues_to_value(&build_codeclimate(&results, &root, &RulesConfig::default()));
+        codeclimate_findings_to_value(&build_codeclimate(&results, &root, &RulesConfig::default()));
     let json_str = serde_json::to_string_pretty(&cc).expect("should serialize");
     insta::assert_snapshot!("codeclimate_duplicate_exports_only", json_str);
 }
@@ -1582,7 +1582,7 @@ fn codeclimate_re_export_variant_snapshot() {
             deprecated_reason: None,
         }));
     let cc =
-        codeclimate_issues_to_value(&build_codeclimate(&results, &root, &RulesConfig::default()));
+        codeclimate_findings_to_value(&build_codeclimate(&results, &root, &RulesConfig::default()));
     let json_str = serde_json::to_string_pretty(&cc).expect("should serialize");
     insta::assert_snapshot!("codeclimate_re_export_variant", json_str);
 }
@@ -1592,7 +1592,7 @@ fn codeclimate_mixed_severity_snapshot() {
     let root = PathBuf::from("/project");
     let results = sample_results(&root);
     let rules = mixed_severity_rules();
-    let cc = codeclimate_issues_to_value(&build_codeclimate(&results, &root, &rules));
+    let cc = codeclimate_findings_to_value(&build_codeclimate(&results, &root, &rules));
     let json_str = serde_json::to_string_pretty(&cc).expect("should serialize");
     insta::assert_snapshot!("codeclimate_mixed_severity", json_str);
 }
@@ -1612,7 +1612,7 @@ fn codeclimate_type_only_deps_snapshot() {
             },
         ));
     let cc =
-        codeclimate_issues_to_value(&build_codeclimate(&results, &root, &RulesConfig::default()));
+        codeclimate_findings_to_value(&build_codeclimate(&results, &root, &RulesConfig::default()));
     let json_str = serde_json::to_string_pretty(&cc).expect("should serialize");
     insta::assert_snapshot!("codeclimate_type_only_deps", json_str);
 }
@@ -1632,7 +1632,7 @@ fn codeclimate_unused_dev_deps_only_snapshot() {
             declared_and_imported_in: Vec::new(),
         }));
     let cc =
-        codeclimate_issues_to_value(&build_codeclimate(&results, &root, &RulesConfig::default()));
+        codeclimate_findings_to_value(&build_codeclimate(&results, &root, &RulesConfig::default()));
     let json_str = serde_json::to_string_pretty(&cc).expect("should serialize");
     insta::assert_snapshot!("codeclimate_unused_dev_deps_only", json_str);
 }
@@ -1654,7 +1654,7 @@ fn codeclimate_unused_optional_deps_only_snapshot() {
             },
         ));
     let cc =
-        codeclimate_issues_to_value(&build_codeclimate(&results, &root, &RulesConfig::default()));
+        codeclimate_findings_to_value(&build_codeclimate(&results, &root, &RulesConfig::default()));
     let json_str = serde_json::to_string_pretty(&cc).expect("should serialize");
     insta::assert_snapshot!("codeclimate_unused_optional_deps_only", json_str);
 }
@@ -1676,7 +1676,7 @@ fn codeclimate_circular_deps_only_snapshot() {
             },
         ));
     let cc =
-        codeclimate_issues_to_value(&build_codeclimate(&results, &root, &RulesConfig::default()));
+        codeclimate_findings_to_value(&build_codeclimate(&results, &root, &RulesConfig::default()));
     let json_str = serde_json::to_string_pretty(&cc).expect("should serialize");
     insta::assert_snapshot!("codeclimate_circular_deps_only", json_str);
 }
@@ -1725,7 +1725,7 @@ fn codeclimate_multiple_exports_same_file_snapshot() {
             deprecated_reason: None,
         }));
     let cc =
-        codeclimate_issues_to_value(&build_codeclimate(&results, &root, &RulesConfig::default()));
+        codeclimate_findings_to_value(&build_codeclimate(&results, &root, &RulesConfig::default()));
     let json_str = serde_json::to_string_pretty(&cc).expect("should serialize");
     insta::assert_snapshot!("codeclimate_multiple_exports_same_file", json_str);
 }
@@ -1745,7 +1745,7 @@ fn codeclimate_workspace_dep_snapshot() {
             declared_and_imported_in: Vec::new(),
         }));
     let cc =
-        codeclimate_issues_to_value(&build_codeclimate(&results, &root, &RulesConfig::default()));
+        codeclimate_findings_to_value(&build_codeclimate(&results, &root, &RulesConfig::default()));
     let json_str = serde_json::to_string_pretty(&cc).expect("should serialize");
     insta::assert_snapshot!("codeclimate_workspace_deps", json_str);
 }
@@ -1755,8 +1755,8 @@ fn pr_comment_github_snapshot() {
     let root = PathBuf::from("/project");
     let results = sample_results(&root);
     let codeclimate =
-        codeclimate_issues_to_value(&build_codeclimate(&results, &root, &RulesConfig::default()));
-    let issues = issues_from_codeclimate(&codeclimate);
+        codeclimate_findings_to_value(&build_codeclimate(&results, &root, &RulesConfig::default()));
+    let issues = findings_from_codeclimate(&codeclimate);
     let output = render_pr_comment("check", Provider::Github, &issues, None);
 
     insta::assert_snapshot!("pr_comment_github", output);
@@ -1767,8 +1767,8 @@ fn pr_comment_gitlab_snapshot() {
     let root = PathBuf::from("/project");
     let results = sample_results(&root);
     let codeclimate =
-        codeclimate_issues_to_value(&build_codeclimate(&results, &root, &RulesConfig::default()));
-    let issues = issues_from_codeclimate(&codeclimate);
+        codeclimate_findings_to_value(&build_codeclimate(&results, &root, &RulesConfig::default()));
+    let issues = findings_from_codeclimate(&codeclimate);
     let output = render_pr_comment("check", Provider::Gitlab, &issues, None);
 
     insta::assert_snapshot!("pr_comment_gitlab", output);
@@ -1865,7 +1865,7 @@ fn unrecognised_baseline_fixture() -> BaselineStaleness {
 /// One finding rather than the full sample set: these snapshots exist to pin
 /// the status note, and a body carrying every rule would move all four of them
 /// whenever an unrelated message changes.
-fn baseline_sample_issues() -> Vec<CiIssue> {
+fn baseline_sample_findings() -> Vec<CiFinding> {
     let root = PathBuf::from("/project");
     let mut results = AnalysisResults::default();
     results
@@ -1882,12 +1882,12 @@ fn baseline_sample_issues() -> Vec<CiIssue> {
             deprecated_reason: None,
         }));
     let codeclimate =
-        codeclimate_issues_to_value(&build_codeclimate(&results, &root, &RulesConfig::default()));
-    issues_from_codeclimate(&codeclimate)
+        codeclimate_findings_to_value(&build_codeclimate(&results, &root, &RulesConfig::default()));
+    findings_from_codeclimate(&codeclimate)
 }
 
 fn baseline_pr_comment(staleness: &BaselineStaleness, provider: Provider) -> String {
-    let issues = baseline_sample_issues();
+    let issues = baseline_sample_findings();
     let mut gates = GateOutcomes::new();
     gates.insert(
         GateName::StaleBaseline,
@@ -1948,8 +1948,8 @@ fn review_github_envelope_snapshot() {
     let root = PathBuf::from("/project");
     let results = sample_results(&root);
     let codeclimate =
-        codeclimate_issues_to_value(&build_codeclimate(&results, &root, &RulesConfig::default()));
-    let issues = issues_from_codeclimate(&codeclimate);
+        codeclimate_findings_to_value(&build_codeclimate(&results, &root, &RulesConfig::default()));
+    let issues = findings_from_codeclimate(&codeclimate);
     let envelope = render_review_envelope("check", Provider::Github, &issues);
     let json_str = serde_json::to_string_pretty(&envelope).expect("should serialize");
 
@@ -1961,8 +1961,8 @@ fn review_gitlab_envelope_snapshot() {
     let root = PathBuf::from("/project");
     let results = sample_results(&root);
     let codeclimate =
-        codeclimate_issues_to_value(&build_codeclimate(&results, &root, &RulesConfig::default()));
-    let issues = issues_from_codeclimate(&codeclimate);
+        codeclimate_findings_to_value(&build_codeclimate(&results, &root, &RulesConfig::default()));
+    let issues = findings_from_codeclimate(&codeclimate);
     let envelope = render_review_envelope("check", Provider::Gitlab, &issues);
     let json_str = serde_json::to_string_pretty(&envelope).expect("should serialize");
 
@@ -2099,7 +2099,7 @@ fn codeclimate_re_export_cycles_only_snapshot() {
     let root = PathBuf::from("/project");
     let results = re_export_cycles_results(&root);
     let cc =
-        codeclimate_issues_to_value(&build_codeclimate(&results, &root, &RulesConfig::default()));
+        codeclimate_findings_to_value(&build_codeclimate(&results, &root, &RulesConfig::default()));
     let json_str = serde_json::to_string_pretty(&cc).expect("should serialize");
     insta::assert_snapshot!("codeclimate_re_export_cycles_only", json_str);
 }
@@ -2208,7 +2208,7 @@ fn codeclimate_package_cycles_only_snapshot() {
     let root = PathBuf::from("/project");
     let results = package_cycles_results(&root);
     let cc =
-        codeclimate_issues_to_value(&build_codeclimate(&results, &root, &RulesConfig::default()));
+        codeclimate_findings_to_value(&build_codeclimate(&results, &root, &RulesConfig::default()));
     let json_str = serde_json::to_string_pretty(&cc).expect("should serialize");
     insta::assert_snapshot!("codeclimate_package_cycles_only", json_str);
 }
@@ -2972,7 +2972,7 @@ fn sarif_health_with_coverage_intelligence_snapshot() {
 fn codeclimate_health_with_coverage_intelligence_snapshot() {
     let root = PathBuf::from("/project");
     let report = health_report_with_coverage_intelligence(&root);
-    let cc = codeclimate_issues_to_value(&build_health_codeclimate(&report, &root));
+    let cc = codeclimate_findings_to_value(&build_health_codeclimate(&report, &root));
     let json_str = serde_json::to_string_pretty(&cc).expect("should serialize");
     insta::assert_snapshot!("codeclimate_health_with_coverage_intelligence", json_str);
 }
@@ -3114,7 +3114,7 @@ fn sarif_health_empty_snapshot() {
 fn codeclimate_health_output_snapshot() {
     let root = PathBuf::from("/project");
     let report = sample_health_report(&root);
-    let cc = codeclimate_issues_to_value(&build_health_codeclimate(&report, &root));
+    let cc = codeclimate_findings_to_value(&build_health_codeclimate(&report, &root));
     let json_str = serde_json::to_string_pretty(&cc).expect("should serialize");
     insta::assert_snapshot!("codeclimate_health_output", json_str);
 }
@@ -3123,7 +3123,7 @@ fn codeclimate_health_output_snapshot() {
 fn codeclimate_health_empty_snapshot() {
     let root = PathBuf::from("/project");
     let report = empty_health_report();
-    let cc = codeclimate_issues_to_value(&build_health_codeclimate(&report, &root));
+    let cc = codeclimate_findings_to_value(&build_health_codeclimate(&report, &root));
     let json_str = serde_json::to_string_pretty(&cc).expect("should serialize");
     insta::assert_snapshot!("codeclimate_health_empty", json_str);
 }
@@ -3152,7 +3152,7 @@ fn sarif_health_with_runtime_coverage_snapshot() {
 fn codeclimate_health_with_runtime_coverage_snapshot() {
     let root = PathBuf::from("/project");
     let report = health_report_with_runtime_coverage(&root);
-    let cc = codeclimate_issues_to_value(&build_health_codeclimate(&report, &root));
+    let cc = codeclimate_findings_to_value(&build_health_codeclimate(&report, &root));
     let json_str = serde_json::to_string_pretty(&cc).expect("should serialize");
     insta::assert_snapshot!("codeclimate_health_with_runtime_coverage", json_str);
 }
@@ -3291,7 +3291,7 @@ fn sarif_health_with_score_snapshot() {
 fn codeclimate_health_with_score_snapshot() {
     let root = PathBuf::from("/project");
     let report = health_report_with_score(&root);
-    let cc = codeclimate_issues_to_value(&build_health_codeclimate(&report, &root));
+    let cc = codeclimate_findings_to_value(&build_health_codeclimate(&report, &root));
     let json_str = serde_json::to_string_pretty(&cc).expect("should serialize");
     insta::assert_snapshot!("codeclimate_health_with_score", json_str);
 }
@@ -3454,7 +3454,7 @@ fn markdown_duplication_empty_snapshot() {
 fn codeclimate_duplication_output_snapshot() {
     let root = PathBuf::from("/project");
     let report = sample_duplication_report(&root);
-    let cc = codeclimate_issues_to_value(&build_duplication_codeclimate::<EngineCloneMetadata>(
+    let cc = codeclimate_findings_to_value(&build_duplication_codeclimate::<EngineCloneMetadata>(
         &report, &root,
     ));
     let json_str = serde_json::to_string_pretty(&cc).expect("should serialize");
@@ -3465,7 +3465,7 @@ fn codeclimate_duplication_output_snapshot() {
 fn codeclimate_duplication_empty_snapshot() {
     let root = PathBuf::from("/project");
     let report = DuplicationReport::default();
-    let cc = codeclimate_issues_to_value(&build_duplication_codeclimate::<EngineCloneMetadata>(
+    let cc = codeclimate_findings_to_value(&build_duplication_codeclimate::<EngineCloneMetadata>(
         &report, &root,
     ));
     let json_str = serde_json::to_string_pretty(&cc).expect("should serialize");

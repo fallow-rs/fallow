@@ -1574,11 +1574,11 @@ fn introduced_flags<T: IdentifiedFinding>(
         .collect()
 }
 
-fn issue_was_introduced(key: &str, base: &FxHashSet<String>) -> bool {
+fn finding_was_introduced(key: &str, base: &FxHashSet<String>) -> bool {
     !base.contains(key)
 }
 
-fn annotate_issue_array<I>(json: &mut serde_json::Value, key: &str, introduced: I)
+fn annotate_finding_array<I>(json: &mut serde_json::Value, key: &str, introduced: I)
 where
     I: IntoIterator<Item = bool>,
 {
@@ -1608,7 +1608,7 @@ pub fn annotate_dead_code_json(
 ) {
     macro_rules! annotate {
         ($($field:ident),* $(,)?) => {
-            $(annotate_issue_array(
+            $(annotate_finding_array(
                 json,
                 stringify!($field),
                 introduced_flags(&results.$field, root, base),
@@ -1689,7 +1689,7 @@ pub fn annotate_stale_suppressions_json(
     root: &Path,
     base: &FxHashSet<String>,
 ) {
-    annotate_issue_array(
+    annotate_finding_array(
         json,
         "stale_suppressions",
         stale_suppression_introduced_flags(results, root, base),
@@ -1725,13 +1725,13 @@ const STALE_SUPPRESSION_CHECK_NAMES: [&str; 2] = [
 /// position. The inline review comment then states if the change introduced
 /// the stale suppression.
 pub fn set_stale_suppression_audit_attribution(
-    issues: &mut [fallow_output::CodeClimateIssue],
+    issues: &mut [fallow_output::CodeClimateFinding],
     introduced: impl IntoIterator<Item = bool>,
 ) {
-    let stale_issues = issues
+    let stale_findings = issues
         .iter_mut()
         .filter(|issue| STALE_SUPPRESSION_CHECK_NAMES.contains(&issue.check_name.as_str()));
-    for (issue, introduced) in stale_issues.zip(introduced) {
+    for (issue, introduced) in stale_findings.zip(introduced) {
         issue.audit = Some(fallow_output::audit_review_context(introduced));
     }
 }
@@ -1764,7 +1764,7 @@ pub fn annotate_health_json(
                 map.insert(
                     "introduced".to_string(),
                     serde_json::json!(finding.introduced.unwrap_or_else(|| {
-                        issue_was_introduced(&health_finding_key(finding, root), base)
+                        finding_was_introduced(&health_finding_key(finding, root), base)
                     })),
                 );
             }
@@ -1795,7 +1795,7 @@ pub fn annotate_duplication_json(
         if let serde_json::Value::Object(map) = item {
             map.insert(
                 "introduced".to_string(),
-                serde_json::json!(issue_was_introduced(&dupe_group_key(group, root), base)),
+                serde_json::json!(finding_was_introduced(&dupe_group_key(group, root), base)),
             );
         }
     }
@@ -1807,7 +1807,7 @@ pub fn annotate_domain_json(
     collection: &str,
     introduced: impl IntoIterator<Item = bool>,
 ) {
-    annotate_issue_array(json, collection, introduced);
+    annotate_finding_array(json, collection, introduced);
 }
 
 /// Attach a `demotion_reason` to demoted entries of an audit JSON array,

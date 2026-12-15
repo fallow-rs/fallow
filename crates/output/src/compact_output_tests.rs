@@ -253,7 +253,7 @@ fn compact_unused_file_format_uses_relative_paths() {
 }
 
 #[test]
-fn grouped_compact_prefixes_each_issue_with_group_key() {
+fn grouped_compact_prefixes_each_finding_with_group_key() {
     let root = PathBuf::from("/project");
     let mut results = AnalysisResults::default();
     results

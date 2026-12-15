@@ -356,7 +356,7 @@ pub(super) fn run_duplication_report_with_session(
         clone_families_shown: report.clone_families_shown(),
         clone_families_omitted: report.clone_families_omitted(),
         grouped_by: None,
-        total_issues: None,
+        total_findings: None,
         groups: None,
         baseline_staleness,
         meta: resolved.explain_enabled().then(duplication_meta),

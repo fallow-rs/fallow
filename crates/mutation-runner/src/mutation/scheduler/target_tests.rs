@@ -315,12 +315,12 @@ fn a_duplicate_test_id_is_reported_and_the_run_goes_on() {
         |_, run| Ok(run_result(run, RunStatus::Survived, None)),
     ));
     let outcome = run_schedule(&spawner, &plan(&["m1"]), &config(1)).expect("schedule");
-    let issue = outcome
-        .issues
+    let finding = outcome
+        .findings
         .iter()
-        .find(|issue| issue.code == DUPLICATE_TEST_IDS_CODE)
+        .find(|finding| finding.code == DUPLICATE_TEST_IDS_CODE)
         .expect("a duplicate test id is reported");
-    assert!(issue.message.contains(&tid("t2")), "{}", issue.message);
+    assert!(finding.message.contains(&tid("t2")), "{}", finding.message);
     assert_eq!(outcome.results["m1"].status, MutantStatus::Survived);
     assert_eq!(outcome.duplicate_test_ids, [tid("t2")]);
 }
@@ -354,9 +354,9 @@ fn a_file_target_drops_the_duplicate_test_ids_and_keeps_the_other_tests() {
     assert_eq!(outcome.targets[0].test_ids, [tid("t1")]);
     assert!(
         outcome
-            .issues
+            .findings
             .iter()
-            .any(|issue| issue.code == DUPLICATE_TEST_IDS_CODE),
+            .any(|finding| finding.code == DUPLICATE_TEST_IDS_CODE),
         "the warning names the dropped id"
     );
 }
@@ -399,9 +399,9 @@ fn duplicate_test_ids_of_a_file_with_an_unhandled_error_are_not_reported() {
     let outcome = run_schedule(&spawner, &plan(&["m1"]), &config(1)).expect("schedule");
     assert!(
         outcome
-            .issues
+            .findings
             .iter()
-            .all(|issue| issue.code != DUPLICATE_TEST_IDS_CODE)
+            .all(|finding| finding.code != DUPLICATE_TEST_IDS_CODE)
     );
 }
 

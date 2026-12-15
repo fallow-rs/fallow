@@ -13,7 +13,7 @@ use crate::effective_severity::{
 };
 pub use crate::effective_severity::{promote_warns_to_errors, strict_rules};
 
-/// Check whether any issue type with `Severity::Error` has remaining issues.
+/// Check whether any rule with `Severity::Error` has remaining issues.
 ///
 /// The severity of each finding comes from the rule table in
 /// `crate::effective_severity`, the same table that writes the
@@ -22,11 +22,11 @@ pub use crate::effective_severity::{promote_warns_to_errors, strict_rules};
 /// the rules for their own path. Circular dependencies resolve against every
 /// file in the cycle. Project-level findings read `rules`.
 ///
-/// `promote_warns` mirrors `--fail-on-issues`: `rules` is expected to arrive
+/// `promote_warns` mirrors `--fail-on-findings`: `rules` is expected to arrive
 /// already promoted, and the per-file override path promotes each resolved
 /// severity after override resolution so an explicit per-path `warn` fails
 /// the run just like the base rules would.
-pub fn has_error_severity_issues(
+pub fn has_error_severity_findings(
     results: &crate::dead_code::AnalysisResults,
     rules: &RulesConfig,
     config: Option<&ResolvedConfig>,
@@ -36,13 +36,13 @@ pub fn has_error_severity_issues(
     any_finding_with_severity(results, &source, Severity::Error)
 }
 
-/// The number of findings that [`has_error_severity_issues`] reads as
+/// The number of findings that [`has_error_severity_findings`] reads as
 /// `error`, with the same arguments and the same rule table.
 ///
 /// The `error-severity-findings` gate publishes this number as `observed`.
-/// The count is zero exactly when [`has_error_severity_issues`] returns
+/// The count is zero exactly when [`has_error_severity_findings`] returns
 /// false.
-pub fn count_error_severity_issues(
+pub fn count_error_severity_findings(
     results: &crate::dead_code::AnalysisResults,
     rules: &RulesConfig,
     config: Option<&ResolvedConfig>,
@@ -53,7 +53,7 @@ pub fn count_error_severity_issues(
 }
 
 /// Promote per-finding `warn` policy-violation severities to `error` for a
-/// strict (fail-on-issues) run. Policy findings carry their effective
+/// strict (fail-on-findings) run. Policy findings carry their effective
 /// severity baked by the evaluator, so the rule-level promotion in
 /// [`promote_warns_to_errors`] alone would not flip findings whose rule
 /// explicitly opted down to `warn`; under strict mode every warning fails.
@@ -80,7 +80,7 @@ mod tests {
         MisconfiguredDependencyOverride, UnusedDependencyOverride,
     };
 
-    use super::{count_error_severity_issues, has_error_severity_issues};
+    use super::{count_error_severity_findings, has_error_severity_findings};
     use crate::dead_code::AnalysisResults;
 
     /// One finding of each manifest-level kind that per-file `overrides` can
@@ -170,7 +170,7 @@ mod tests {
         let config = config_with_manifest_override(Severity::Error, Severity::Warn);
         for (kind, results) in manifest_findings() {
             assert!(
-                !has_error_severity_issues(&results, &config.rules, Some(&config), false),
+                !has_error_severity_findings(&results, &config.rules, Some(&config), false),
                 "the `warn` override for the manifest must win over the base `error` for {kind}"
             );
         }
@@ -181,7 +181,7 @@ mod tests {
         let config = config_with_manifest_override(Severity::Warn, Severity::Error);
         for (kind, results) in manifest_findings() {
             assert!(
-                has_error_severity_issues(&results, &config.rules, Some(&config), false),
+                has_error_severity_findings(&results, &config.rules, Some(&config), false),
                 "the `error` override for the manifest must win over the base `warn` for {kind}"
             );
         }
@@ -202,22 +202,22 @@ mod tests {
                 .extend(results.empty_catalog_groups);
         }
         assert_eq!(
-            count_error_severity_issues(&all, &config.rules, Some(&config), false),
+            count_error_severity_findings(&all, &config.rules, Some(&config), false),
             3
         );
 
         let mixed = config_with_manifest_override(Severity::Error, Severity::Warn);
         assert_eq!(
-            count_error_severity_issues(&all, &mixed.rules, Some(&mixed), false),
+            count_error_severity_findings(&all, &mixed.rules, Some(&mixed), false),
             0
         );
         assert_eq!(
-            count_error_severity_issues(&all, &mixed.rules, Some(&mixed), true),
+            count_error_severity_findings(&all, &mixed.rules, Some(&mixed), true),
             3,
-            "--fail-on-issues promotes the per-file `warn`"
+            "--fail-on-findings promotes the per-file `warn`"
         );
         assert_eq!(
-            count_error_severity_issues(&AnalysisResults::default(), &config.rules, None, false),
+            count_error_severity_findings(&AnalysisResults::default(), &config.rules, None, false),
             0
         );
     }

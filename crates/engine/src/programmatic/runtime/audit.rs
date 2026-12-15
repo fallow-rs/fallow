@@ -30,7 +30,7 @@ use crate::programmatic::{AuditOptions, ComplexityOptions, DeadCodeOptions, Dupl
 use fallow_output::ProgrammaticError;
 use fallow_output::audit_output::{AuditAttribution, AuditSummary, AuditVerdict};
 use fallow_output::runtime_output::AuditProgrammaticOutput;
-use fallow_types::issue_filter_set::Selection;
+use fallow_types::finding_filter_set::Selection;
 
 use super::audit_base_ref::resolve_audit_base_ref;
 use super::{
@@ -655,7 +655,7 @@ fn empty_audit_output(
     AuditProgrammaticOutput {
         verdict: AuditVerdict::Pass,
         summary: AuditSummary {
-            dead_code_issues: 0,
+            dead_code_findings: 0,
             dead_code_has_errors: false,
             dead_code_skipped: options.dead_code == Some(false),
             complexity_skipped: options.health == Some(false),

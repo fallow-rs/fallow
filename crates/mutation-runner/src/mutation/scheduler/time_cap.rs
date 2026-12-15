@@ -296,7 +296,7 @@ impl Phase<'_> {
 }
 
 /// The attempt of the stages so far, `merged`, and the next stage. The
-/// status and the killer come from the last stage, the issue from the last
+/// status and the killer come from the last stage, the finding from the last
 /// stage that has one.
 fn merge(merged: Attempt, stage: Attempt) -> Attempt {
     let mut killing_tests = merged.killing_tests;
@@ -320,7 +320,7 @@ fn merge(merged: Attempt, stage: Attempt) -> Attempt {
                 merged.flags.contains(AttemptFlags::UNCHECKED_TESTS)
                     || stage.flags.contains(AttemptFlags::UNCHECKED_TESTS),
             ),
-        issue: stage.issue.or(merged.issue),
+        finding: stage.finding.or(merged.finding),
         ..stage
     }
 }
@@ -456,9 +456,9 @@ mod tests {
     }
 
     #[test]
-    fn a_merged_stage_keeps_the_issue_of_an_earlier_stage() {
+    fn a_merged_stage_keeps_the_finding_of_an_earlier_stage() {
         let mut first = Attempt::decided(MutantStatus::Survived, None, Some(5));
-        first.issue = Some(Box::new(super::super::ScheduleIssue {
+        first.finding = Some(Box::new(super::super::ScheduleFinding {
             code: "runtime-error",
             message: "first".to_owned(),
             mutant_id: None,
@@ -469,7 +469,7 @@ mod tests {
         assert_eq!(merged.status, MutantStatus::NoCoverage);
         assert_eq!(merged.dropped_tests, ids(&["t9"]));
         assert_eq!(
-            merged.issue.map(|issue| issue.message),
+            merged.finding.map(|finding| finding.message),
             Some("first".to_owned())
         );
     }

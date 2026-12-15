@@ -28,7 +28,7 @@ fn write_config(root: &Path, severity: &str) {
 }
 
 /// The project of issue #5406: three markers and no duplicated code.
-fn write_issue_repro(root: &Path) {
+fn write_finding_repro(root: &Path) {
     std::fs::write(
         root.join("package.json"),
         r#"{"name":"repro","main":"a.ts"}"#,
@@ -55,7 +55,7 @@ fn stale_markers(json: &serde_json::Value) -> Vec<(String, u64, bool, bool)> {
                 .iter()
                 .map(|entry| {
                     let origin = &entry["origin"];
-                    assert_eq!(origin["issue_kind"], "code-duplication");
+                    assert_eq!(origin["finding_kind"], "code-duplication");
                     (
                         entry["path"].as_str().unwrap().to_string(),
                         entry["line"].as_u64().unwrap(),
@@ -68,7 +68,7 @@ fn stale_markers(json: &serde_json::Value) -> Vec<(String, u64, bool, bool)> {
         .unwrap_or_default()
 }
 
-fn issue_repro_markers() -> Vec<(String, u64, bool, bool)> {
+fn finding_repro_markers() -> Vec<(String, u64, bool, bool)> {
     vec![
         ("a.ts".to_string(), 1, false, true),
         ("a.ts".to_string(), 11, false, false),
@@ -77,15 +77,15 @@ fn issue_repro_markers() -> Vec<(String, u64, bool, bool)> {
 }
 
 #[test]
-fn issue_repro_reports_each_marker_as_stale_and_fails_at_error() {
+fn finding_repro_reports_each_marker_as_stale_and_fails_at_error() {
     let dir = tempdir().unwrap();
-    write_issue_repro(dir.path());
+    write_finding_repro(dir.path());
     write_config(dir.path(), "error");
 
     let output = run_fallow_in_root("duplication", dir.path(), JSON_ARGS);
     let json = parse_analysis(&output);
 
-    assert_eq!(stale_markers(&json), issue_repro_markers());
+    assert_eq!(stale_markers(&json), finding_repro_markers());
     assert_eq!(
         json["stale_suppressions"][0]["effective_severity"], "error",
         "{json}"
@@ -102,13 +102,13 @@ fn issue_repro_reports_each_marker_as_stale_and_fails_at_error() {
 }
 
 #[test]
-fn warn_severity_reports_and_fails_only_with_fail_on_issues() {
+fn warn_severity_reports_and_fails_only_with_fail_on_findings() {
     let dir = tempdir().unwrap();
-    write_issue_repro(dir.path());
+    write_finding_repro(dir.path());
 
     let output = run_fallow_in_root("duplication", dir.path(), JSON_ARGS);
     let json = parse_analysis(&output);
-    assert_eq!(stale_markers(&json), issue_repro_markers());
+    assert_eq!(stale_markers(&json), finding_repro_markers());
     assert_eq!(json["stale_suppressions"][0]["effective_severity"], "warn");
     assert!(
         json.get("gate_outcomes").is_none(),
@@ -117,7 +117,7 @@ fn warn_severity_reports_and_fails_only_with_fail_on_issues() {
     assert_eq!(output.code, 0, "stderr: {}", output.stderr);
 
     let mut args = JSON_ARGS.to_vec();
-    args.push("--fail-on-issues");
+    args.push("--fail-on-findings");
     let gated = run_fallow_in_root("duplication", dir.path(), &args);
     assert_eq!(gated.code, 1, "stderr: {}", gated.stderr);
 }
@@ -125,11 +125,11 @@ fn warn_severity_reports_and_fails_only_with_fail_on_issues() {
 #[test]
 fn off_severity_reports_nothing() {
     let dir = tempdir().unwrap();
-    write_issue_repro(dir.path());
+    write_finding_repro(dir.path());
     write_config(dir.path(), "off");
 
     let mut args = JSON_ARGS.to_vec();
-    args.push("--fail-on-issues");
+    args.push("--fail-on-findings");
     let output = run_fallow_in_root("duplication", dir.path(), &args);
     let json = parse_analysis(&output);
 
@@ -286,7 +286,7 @@ fn audit_reports_the_stale_markers_of_changed_files() {
 #[test]
 fn each_report_format_names_the_stale_marker() {
     let dir = tempdir().unwrap();
-    write_issue_repro(dir.path());
+    write_finding_repro(dir.path());
     write_config(dir.path(), "error");
 
     for (format, expected) in [

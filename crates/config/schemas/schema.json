@@ -253,7 +253,7 @@
       "$ref": "#/$defs/TypeAwareConfig"
     },
     "rules": {
-      "description": "Per-issue-type severity settings keyed by kebab-case issue type: `error` reports findings and fails CI (exit code 1), `warn` reports without failing, and `off` disables detection and reporting (for example, `{ \"unused-files\": \"error\", \"unused-exports\": \"warn\", \"private-type-leaks\": \"off\" }`).\n\nMost rules default to `warn`. The rule descriptions give the defaults. Use singular rule IDs such as `unused-file`. Plural keys such as `unused-files` remain valid aliases.",
+      "description": "Per-rule severity settings keyed by kebab-case rule: `error` reports findings and fails CI (exit code 1), `warn` reports without failing, and `off` disables detection and reporting (for example, `{ \"unused-files\": \"error\", \"unused-exports\": \"warn\", \"private-type-leaks\": \"off\" }`).\n\nMost rules default to `warn`. The rule descriptions give the defaults. Use singular rule IDs such as `unused-file`. Plural keys such as `unused-files` remain valid aliases.",
       "$ref": "#/$defs/RulesConfig",
       "default": {
         "unused-files": "error",
@@ -444,7 +444,7 @@
       "default": []
     },
     "overrides": {
-      "description": "Ordered list of per-file rule severity overrides layered on top of top-level `rules`. Each entry specifies `files` (glob patterns) and `rules` (partial map of issue types to `error`, `warn`, or `off`). Entries apply in order, and later entries win if multiple entries match the same file. A single `*` matches within one path segment; use `**` to match across directories.\n\nFor most rules, an override cannot enable a detector that is `off` at the top level; turn the rule on in `rules` and use an override to set `off` for excluded paths. Project-level rules ignore per-file overrides: `unused-dependencies`, `unused-dev-dependencies`, `unused-optional-dependencies`, `unlisted-dependencies`, `unlisted-binaries`, `type-only-dependencies`, `test-only-dependencies`, `dev-dependencies-in-production`, `duplicate-exports`, `re-export-cycle`, and `unused-catalog-entries`. Setting any of those in an override emits an `override-rule-ineffective` diagnostic naming the right setting to use.",
+      "description": "Ordered list of per-file rule severity overrides layered on top of top-level `rules`. Each entry specifies `files` (glob patterns) and `rules` (partial map of rules to `error`, `warn`, or `off`). Entries apply in order, and later entries win if multiple entries match the same file. A single `*` matches within one path segment; use `**` to match across directories.\n\nFor most rules, an override cannot enable a detector that is `off` at the top level; turn the rule on in `rules` and use an override to set `off` for excluded paths. Project-level rules ignore per-file overrides: `unused-dependencies`, `unused-dev-dependencies`, `unused-optional-dependencies`, `unlisted-dependencies`, `unlisted-binaries`, `type-only-dependencies`, `test-only-dependencies`, `dev-dependencies-in-production`, `duplicate-exports`, `re-export-cycle`, and `unused-catalog-entries`. Setting any of those in an override emits an `override-rule-ineffective` diagnostic naming the right setting to use.",
       "type": "array",
       "items": {
         "$ref": "#/$defs/ConfigOverride"
@@ -1031,12 +1031,12 @@
           ]
         },
         "type": {
-          "description": "If `true`, ignore type-only exports that are referenced in their own file (default: `false`). Because fallow groups type aliases and interfaces under one issue type, setting either `type` or `interface` enables the same type-only suppression.",
+          "description": "If `true`, ignore type-only exports that are referenced in their own file (default: `false`). Because fallow groups type aliases and interfaces under one rule, setting either `type` or `interface` enables the same type-only suppression.",
           "type": "boolean",
           "default": false
         },
         "interface": {
-          "description": "If `true`, ignore type-only exports that are referenced in their own file (default: `false`). Fallow groups interfaces and type aliases under one issue type, so `interface` behaves identically to `type`: setting either key enables type-only same-file suppression.",
+          "description": "If `true`, ignore type-only exports that are referenced in their own file (default: `false`). Fallow groups interfaces and type aliases under one rule, so `interface` behaves identically to `type`: setting either key enables type-only same-file suppression.",
           "type": "boolean",
           "default": false
         }
@@ -2097,7 +2097,7 @@
       ]
     },
     "RulesConfig": {
-      "description": "Per-issue-type severity settings.\n\nSets whether each issue type fails the run (`error`), reports a warning\n(`warn`), or is disabled (`off`). Most rules default to `warn`.\n\nRule keys use kebab-case in config files (for example, `\"unused-files\": \"error\"`).",
+      "description": "Per-rule severity settings.\n\nSets whether each rule fails the run (`error`), reports a warning\n(`warn`), or is disabled (`off`). Most rules default to `warn`.\n\nRule keys use kebab-case in config files (for example, `\"unused-files\": \"error\"`).",
       "type": "object",
       "properties": {
         "unused-files": {
@@ -2151,7 +2151,7 @@
           "default": "warn"
         },
         "unused-namespace-members": {
-          "description": "Exported members of an exported TypeScript namespace that no code\nreads.\n\nDefaults to `warn` because namespaces often contain generated code.\nFindings at `warn` do not change the CLI exit code unless\n`--fail-on-issues` is set; the GitHub Action's dead-code count gate\ncounts them unless `fail-on-issues` is `false`.",
+          "description": "Exported members of an exported TypeScript namespace that no code\nreads.\n\nDefaults to `warn` because namespaces often contain generated code.\nFindings at `warn` do not change the CLI exit code unless\n`--fail-on-findings` is set; the GitHub Action's dead-code count gate\ncounts them unless `fail-on-findings` is `false`.",
           "$ref": "#/$defs/Severity",
           "default": "warn"
         },
@@ -2176,22 +2176,22 @@
           "default": "off"
         },
         "unused-store-members": {
-          "description": "Pinia store members (`state`, `getters`, `actions`, or setup-store\nreturn keys) declared but never accessed anywhere in the project.\n\nDefaults to `warn` because store plugins, `$onAction`, and dynamic\ndispatch can access members without direct references. Findings at\n`warn` do not change the CLI exit code unless `--fail-on-issues` is\nset; the GitHub Action's dead-code count gate counts them unless\n`fail-on-issues` is `false`. Set to `error` to enforce in CI.",
+          "description": "Pinia store members (`state`, `getters`, `actions`, or setup-store\nreturn keys) declared but never accessed anywhere in the project.\n\nDefaults to `warn` because store plugins, `$onAction`, and dynamic\ndispatch can access members without direct references. Findings at\n`warn` do not change the CLI exit code unless `--fail-on-findings` is\nset; the GitHub Action's dead-code count gate counts them unless\n`fail-on-findings` is `false`. Set to `error` to enforce in CI.",
           "$ref": "#/$defs/Severity",
           "default": "warn"
         },
         "unprovided-injects": {
-          "description": "Vue `inject(KEY)` or Svelte `getContext(KEY)` calls whose key has no\nmatching `provide` or `setContext` call anywhere in the project.\n\nDefaults to `warn` because plugins or app-level setup can provide keys\noutside component trees. Findings at `warn` do not change the CLI exit\ncode unless `--fail-on-issues` is set; the GitHub Action's dead-code\ncount gate counts them unless `fail-on-issues` is `false`.",
+          "description": "Vue `inject(KEY)` or Svelte `getContext(KEY)` calls whose key has no\nmatching `provide` or `setContext` call anywhere in the project.\n\nDefaults to `warn` because plugins or app-level setup can provide keys\noutside component trees. Findings at `warn` do not change the CLI exit\ncode unless `--fail-on-findings` is set; the GitHub Action's dead-code\ncount gate counts them unless `fail-on-findings` is `false`.",
           "$ref": "#/$defs/Severity",
           "default": "warn"
         },
         "unrendered-components": {
-          "description": "Reachable Vue, Svelte, or Astro single-file components, Angular\ncomponents, or Lit elements that are never rendered anywhere in the\nproject.\n\nDefaults to `warn` because components can be rendered dynamically (for\nexample via `<component :is>`). Findings at `warn` do not change the\nCLI exit code unless `--fail-on-issues` is set; the GitHub Action's\ndead-code count gate counts them unless `fail-on-issues` is `false`.",
+          "description": "Reachable Vue, Svelte, or Astro single-file components, Angular\ncomponents, or Lit elements that are never rendered anywhere in the\nproject.\n\nDefaults to `warn` because components can be rendered dynamically (for\nexample via `<component :is>`). Findings at `warn` do not change the\nCLI exit code unless `--fail-on-findings` is set; the GitHub Action's\ndead-code count gate counts them unless `fail-on-findings` is `false`.",
           "$ref": "#/$defs/Severity",
           "default": "warn"
         },
         "unused-component-props": {
-          "description": "Props declared in Vue `<script setup>` (`defineProps`), Svelte 5\n(`$props()`), or React components that are never referenced inside the\ncomponent.\n\nDefaults to `warn` because unused props may belong to a stable public\ncomponent API. Findings at `warn` do not change the CLI exit code\nunless `--fail-on-issues` is set; the GitHub Action's dead-code count\ngate counts them unless `fail-on-issues` is `false`.",
+          "description": "Props declared in Vue `<script setup>` (`defineProps`), Svelte 5\n(`$props()`), or React components that are never referenced inside the\ncomponent.\n\nDefaults to `warn` because unused props may belong to a stable public\ncomponent API. Findings at `warn` do not change the CLI exit code\nunless `--fail-on-findings` is set; the GitHub Action's dead-code count\ngate counts them unless `fail-on-findings` is `false`.",
           "$ref": "#/$defs/Severity",
           "default": "warn"
         },
@@ -2201,27 +2201,27 @@
           "default": "off"
         },
         "constant-parameters": {
-          "description": "Function parameters (and keys of destructured options parameters) that\nevery visible call site passes the same way. Requires manual review.\n\nOpt-in; defaults to `off`. When set to `warn`, findings do not change\nthe CLI exit code unless `--fail-on-issues` is set, and the GitHub\nAction's dead-code count gate counts them unless `fail-on-issues` is\n`false`.",
+          "description": "Function parameters (and keys of destructured options parameters) that\nevery visible call site passes the same way. Requires manual review.\n\nOpt-in; defaults to `off`. When set to `warn`, findings do not change\nthe CLI exit code unless `--fail-on-findings` is set, and the GitHub\nAction's dead-code count gate counts them unless `fail-on-findings` is\n`false`.",
           "$ref": "#/$defs/Severity",
           "default": "off"
         },
         "unused-component-emits": {
-          "description": "Events declared with `defineEmits` in Vue `<script setup>` that are\nnever emitted inside the component (no matching `emit('<name>')` call).\n\nDefaults to `warn` because an event may be part of a stable public\ncomponent API. Findings at `warn` do not change the CLI exit code\nunless `--fail-on-issues` is set; the GitHub Action's dead-code count\ngate counts them unless `fail-on-issues` is `false`.",
+          "description": "Events declared with `defineEmits` in Vue `<script setup>` that are\nnever emitted inside the component (no matching `emit('<name>')` call).\n\nDefaults to `warn` because an event may be part of a stable public\ncomponent API. Findings at `warn` do not change the CLI exit code\nunless `--fail-on-findings` is set; the GitHub Action's dead-code count\ngate counts them unless `fail-on-findings` is `false`.",
           "$ref": "#/$defs/Severity",
           "default": "warn"
         },
         "unused-component-inputs": {
-          "description": "Angular `@Input()`, signal `input()`, or `model()` declarations never\nread in the component's template or class body.\n\nDefaults to `warn` because an input may be part of a stable public\ncomponent API. Findings at `warn` do not change the CLI exit code\nunless `--fail-on-issues` is set; the GitHub Action's dead-code count\ngate counts them unless `fail-on-issues` is `false`.",
+          "description": "Angular `@Input()`, signal `input()`, or `model()` declarations never\nread in the component's template or class body.\n\nDefaults to `warn` because an input may be part of a stable public\ncomponent API. Findings at `warn` do not change the CLI exit code\nunless `--fail-on-findings` is set; the GitHub Action's dead-code count\ngate counts them unless `fail-on-findings` is `false`.",
           "$ref": "#/$defs/Severity",
           "default": "warn"
         },
         "unused-component-outputs": {
-          "description": "Angular `@Output()` or signal `output()` declarations never emitted\ninside the component (no `this.<output>.emit(...)` call).\n\nDefaults to `warn` because an output may be part of a stable public\ncomponent API. Findings at `warn` do not change the CLI exit code\nunless `--fail-on-issues` is set; the GitHub Action's dead-code count\ngate counts them unless `fail-on-issues` is `false`.",
+          "description": "Angular `@Output()` or signal `output()` declarations never emitted\ninside the component (no `this.<output>.emit(...)` call).\n\nDefaults to `warn` because an output may be part of a stable public\ncomponent API. Findings at `warn` do not change the CLI exit code\nunless `--fail-on-findings` is set; the GitHub Action's dead-code count\ngate counts them unless `fail-on-findings` is `false`.",
           "$ref": "#/$defs/Severity",
           "default": "warn"
         },
         "unused-svelte-events": {
-          "description": "Custom Svelte events dispatched via `createEventDispatcher()` that have\nno listener anywhere in the project.\n\nDefaults to `warn` because a dispatched event may be part of a public\ncomponent API or awaited by an external listener. Findings at `warn` do\nnot change the CLI exit code unless `--fail-on-issues` is set; the\nGitHub Action's dead-code count gate counts them unless `fail-on-issues`\nis `false`.",
+          "description": "Custom Svelte events dispatched via `createEventDispatcher()` that have\nno listener anywhere in the project.\n\nDefaults to `warn` because a dispatched event may be part of a public\ncomponent API or awaited by an external listener. Findings at `warn` do\nnot change the CLI exit code unless `--fail-on-findings` is set; the\nGitHub Action's dead-code count gate counts them unless `fail-on-findings`\nis `false`.",
           "$ref": "#/$defs/Severity",
           "default": "warn"
         },
@@ -2241,12 +2241,12 @@
           "default": "warn"
         },
         "unused-server-actions": {
-          "description": "Next.js Server Actions (exports of `\"use server\"` files) that are never\nimported, called, or bound via `action={fn}` or `<form action={fn}>`.\nReplaces `unused-export` for `\"use server\"` files.\n\nDefaults to `warn` because dynamic action dispatch can hide callers.\nFindings at `warn` do not change the CLI exit code unless\n`--fail-on-issues` is set; the GitHub Action's dead-code count gate\ncounts them unless `fail-on-issues` is `false`.",
+          "description": "Next.js Server Actions (exports of `\"use server\"` files) that are never\nimported, called, or bound via `action={fn}` or `<form action={fn}>`.\nReplaces `unused-export` for `\"use server\"` files.\n\nDefaults to `warn` because dynamic action dispatch can hide callers.\nFindings at `warn` do not change the CLI exit code unless\n`--fail-on-findings` is set; the GitHub Action's dead-code count gate\ncounts them unless `fail-on-findings` is `false`.",
           "$ref": "#/$defs/Severity",
           "default": "warn"
         },
         "unused-load-data-keys": {
-          "description": "Keys returned by SvelteKit `+page.{ts,server.ts,js,server.js}` `load()`\nfunctions or React Router and Remix `loader`/`clientLoader` functions\nthat are never read from `+page.svelte` (`data.<key>`), shared Svelte\ncomponents (`page.data.<key>` or `$page.data.<key>`), or the route\ncomponent (`useLoaderData()`). Files that pass the whole `data` object\nare skipped.\n\nDefaults to `warn` because a `load()` fetch can have side effects that\nrequire manual review before removal. Findings at `warn` do not change\nthe CLI exit code unless `--fail-on-issues` is set; the GitHub Action's\ndead-code count gate counts them unless `fail-on-issues` is `false`.",
+          "description": "Keys returned by SvelteKit `+page.{ts,server.ts,js,server.js}` `load()`\nfunctions or React Router and Remix `loader`/`clientLoader` functions\nthat are never read from `+page.svelte` (`data.<key>`), shared Svelte\ncomponents (`page.data.<key>` or `$page.data.<key>`), or the route\ncomponent (`useLoaderData()`). Files that pass the whole `data` object\nare skipped.\n\nDefaults to `warn` because a `load()` fetch can have side effects that\nrequire manual review before removal. Findings at `warn` do not change\nthe CLI exit code unless `--fail-on-findings` is set; the GitHub Action's\ndead-code count gate counts them unless `fail-on-findings` is `false`.",
           "$ref": "#/$defs/Severity",
           "default": "warn"
         },
@@ -2687,7 +2687,7 @@
       "additionalProperties": false
     },
     "Severity": {
-      "description": "Severity level for a rule.\n\nControls whether findings of an issue type fail the run with a non-zero\nexit code (`error`), are reported without failing the run (`warn`), or are\ndisabled (`off`). Passing `--fail-on-issues` promotes `warn` to `error`.\nThe GitHub Action's dead-code count gate also counts `warn` findings unless\nits `fail-on-issues` input is `false`.",
+      "description": "Severity level for a rule.\n\nControls whether findings of a rule fail the run with a non-zero\nexit code (`error`), are reported without failing the run (`warn`), or are\ndisabled (`off`). Passing `--fail-on-findings` promotes `warn` to `error`.\nThe GitHub Action's dead-code count gate also counts `warn` findings unless\nits `fail-on-findings` input is `false`.",
       "oneOf": [
         {
           "description": "Report findings and exit with a non-zero code.",
@@ -3406,7 +3406,7 @@
       ]
     },
     "PartialRulesConfig": {
-      "description": "Partial per-issue-type severity overrides. All fields are optional; omitted\nrules inherit their top-level severity from `rules`.",
+      "description": "Partial per-rule severity overrides. All fields are optional; omitted\nrules inherit their top-level severity from `rules`.",
       "type": "object",
       "properties": {
         "unused-files": {

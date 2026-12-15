@@ -284,7 +284,7 @@ const analysisText = (model: StatusModel): string => {
     case "result": {
       const grade =
         model.showHealthGrade && model.health ? `${SEPARATOR}${model.health.grade}` : "";
-      return `${BRAND} ${model.analysis.params.totalIssues}${grade}`;
+      return `${BRAND} ${model.analysis.params.totalFindings}${grade}`;
     }
     default: {
       const never: never = model.analysis;
@@ -444,7 +444,7 @@ const analysisA11y = (model: StatusModel): string => {
     case "error":
       return "analysis failed";
     case "result": {
-      const findings = plural(model.analysis.params.totalIssues, "finding");
+      const findings = plural(model.analysis.params.totalFindings, "finding");
       return model.health ? `${findings}, health grade ${model.health.grade}` : findings;
     }
     default: {

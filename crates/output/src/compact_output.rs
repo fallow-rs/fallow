@@ -202,7 +202,7 @@ fn compact_misconfigured_override_line(
 }
 
 /// Build compact output lines for analysis results.
-/// Each issue is represented as a single `prefix:details` line.
+/// Each finding is represented as a single `prefix:details` line.
 pub fn build_compact_lines(results: &AnalysisResults, root: &Path) -> Vec<String> {
     CompactLineBuilder::new(results, root).build()
 }
@@ -570,7 +570,7 @@ impl<'a> CompactLineBuilder<'a> {
     }
 
     /// Push compact lines for component health findings. Advisory findings stay
-    /// outside `total_issues`; explicit prop enforcement contributes to it.
+    /// outside `total_findings`; explicit prop enforcement contributes to it.
     fn push_component_health_lines(&mut self) {
         for finding in &self.results.prop_drilling_chains {
             let chain = &finding.chain;

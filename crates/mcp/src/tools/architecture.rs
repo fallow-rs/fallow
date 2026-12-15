@@ -134,7 +134,7 @@ pub(super) fn architecture_options_from_params(
             .filter(|path| !path.is_empty())
             .map(PathBuf::from)
             .collect(),
-        selection: fallow_types::issue_filter_set::Selection::from_architecture_flags(
+        selection: fallow_types::finding_filter_set::Selection::from_architecture_flags(
             params.cycles.unwrap_or(false),
             params.boundaries.unwrap_or(false),
             params.policy.unwrap_or(false),
