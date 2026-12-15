@@ -31,7 +31,17 @@ are bytes. Groups can overlap. Crate sizes estimate machine code after LTO.
 The rule and skill totals include matching text and compressed payloads in
 the stripped file.
 
-On Apple silicon, put Homebrew LLVM on PATH and use the same commands with
+Use the hosted runner for the Linux baseline. On devbox the stripped
+minimal file was 4,096 bytes larger with the same group totals. Keep the
+hosted budgets exact. To measure a branch without the other validation jobs,
+run `gh workflow run release-validation.yml --ref <branch> -f ledger=true`.
+Download the `binary-size` artifact. It includes the runner image and compiler
+version. Update the source metadata with the measurement. The job restores
+the committed budgets before it runs `--check`. To calibrate the release
+profile, add `-f profile=<artifact-id>` with the ID of a musl PGO profile
+from a trusted release. The `binary-size-pgo` artifact contains both sizes.
+
+On Apple silicon, put Homebrew LLVM on PATH and run the Node commands with
 the native Rust target. Mach-O symbol sizes are estimates from adjacent
 addresses. Run `--write` to set the first macOS budgets.
 

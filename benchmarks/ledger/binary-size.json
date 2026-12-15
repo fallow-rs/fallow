@@ -10,15 +10,20 @@
     }
   },
   "notes": [
-    "Linux minimal measured on devbox at 8ea251b0a99 with rustc 1.100.0. Default build not measured yet.",
-    "macOS arm64 not measured yet.",
-    "The gate strips release-debug without PGO. The release uses fat LTO, one codegen unit, panic abort, symbol stripping and PGO by default."
+    "Use the hosted Linux runner as the reference. Budgets have zero tolerance. The minimal gap to 25,000,000 B is 19,569,416 B.",
+    "Two devbox links at 8ea251b0a99 each measured 44,573,512 B. The mimalloc time and ELF build ID differed. The hosted file was 4,096 B smaller. All group totals and .text matched. Host layout differences can affect the stripped size.",
+    "macOS arm64 has no measurement yet. Use a native runner to set its first budgets.",
+    "The gate strips release-debug without PGO. The release uses fat LTO, one codegen unit, opt-level 3 with package overrides, panic abort, symbol stripping and PGO by default.",
+    "The v3.58.0 Linux x86_64 musl CLI measured 65,970,856 B. The hosted default CLI is 8,002,400 B smaller. This comparison includes source and build differences.",
+    "On devbox, the union of the planned symbol groups and payloads was 12,295,404 B. This leaves 32,278,108 B before any profile change. These are attribution estimates. Cut 6 is unmeasured.",
+    "Rust symbols account for 3,110,636 B of the 3,124,368 B .eh_frame on devbox. The musl target enables unwind tables by default.",
+    "Groups overlap. Rule and skill totals include the payload estimates in tables. Crate estimates use cargo-bloat. Group budgets use symbol names to avoid variable attribution of generic functions."
   ],
   "macos-arm64": null,
   "linux-x86_64-musl": {
     "budget": {
       "minimal": {
-        "stripped": 44573512,
+        "stripped": 44569416,
         "groups": {
           "clap": 222678,
           "audit": 1162437,
@@ -37,16 +42,35 @@
           "embeddedData": 34304
         }
       },
-      "default": null
+      "default": {
+        "stripped": 57968456,
+        "groups": {
+          "clap": 706199,
+          "audit": 1170541,
+          "results": 87188,
+          "sort": 3483588,
+          "serde": 6070200,
+          "plugins": 2297054,
+          "mutation": 3400588,
+          "css": 2968522,
+          "typeAware": 287549,
+          "similar": 140412,
+          "setup": 115410,
+          "ruleDocs": 128550,
+          "skills": 197268,
+          "impact": 156781,
+          "embeddedData": 473088
+        }
+      }
     },
     "measurement": {
       "minimal": {
-        "stripped": 44573512,
-        "unstripped": 768060512,
+        "stripped": 44569416,
+        "unstripped": 767639744,
         "sections": {
           ".text": 35745410,
-          ".rodata": 3188672,
-          ".data.rel.ro": 887368,
+          ".rodata": 3184960,
+          ".data.rel.ro": 886376,
           ".eh_frame": 3124368,
           ".gcc_except_table": 7780
         },
@@ -110,7 +134,7 @@
           },
           {
             "name": "fallow_types",
-            "size": 728507
+            "size": 728281
           },
           {
             "name": "oxc_ast_visit",
@@ -290,7 +314,7 @@
           },
           {
             "name": "fallow_io",
-            "size": 29537
+            "size": 29763
           },
           {
             "name": "indicatif",
@@ -1515,12 +1539,12 @@
             "name": "fallow_cli::inspect::emit_inspect_bundle"
           },
           {
-            "address": 40107328,
+            "address": 40103616,
             "size": 17152,
             "name": "zmij_ecma::STATIC_DATA"
           },
           {
-            "address": 40090176,
+            "address": 40086464,
             "size": 17152,
             "name": "zmij::STATIC_DATA"
           },
@@ -1615,7 +1639,7 @@
             "name": "fallow_engine::trace::trace_impl::trace_dependency"
           },
           {
-            "address": 44578112,
+            "address": 44574016,
             "size": 16385,
             "name": "out_buf"
           },
@@ -1877,108 +1901,2084 @@
         ],
         "rodata": [
           {
-            "address": 40107328,
+            "address": 40103616,
             "size": 17152,
             "name": "zmij_ecma::STATIC_DATA"
           },
           {
-            "address": 40090176,
+            "address": 40086464,
             "size": 17152,
             "name": "zmij::STATIC_DATA"
           },
           {
-            "address": 37854912,
+            "address": 37851232,
             "size": 10416,
             "name": "core::num::imp::dec2flt::table::POWER_OF_FIVE_128"
           },
           {
-            "address": 40081680,
+            "address": 40077968,
             "size": 8192,
             "name": "zlib_rs::crc32::braid::CRC32_WORD_TABLE"
           },
           {
-            "address": 40042944,
+            "address": 40039232,
             "size": 8064,
             "name": "unicode_id_start::tables::LEAF"
           },
           {
-            "address": 40059008,
+            "address": 40055296,
             "size": 6016,
             "name": "unicode_width::tables::WIDTH_LEAVES"
           },
           {
-            "address": 40051328,
+            "address": 40047616,
             "size": 5760,
             "name": "unicode_width::tables::WIDTH_LEAVES"
           },
           {
-            "address": 40172608,
+            "address": 40168896,
             "size": 4168,
             "name": "__pow_log_data"
           },
           {
-            "address": 40180960,
+            "address": 40177248,
             "size": 2760,
             "name": "ipio2"
           },
           {
-            "address": 40003712,
+            "address": 40000000,
             "size": 2472,
             "name": "serde_json::de::POW10"
           },
           {
-            "address": 40170112,
+            "address": 40166400,
             "size": 2192,
             "name": "__log2_data"
           },
           {
-            "address": 40167936,
+            "address": 40164224,
             "size": 2160,
             "name": "__exp_data"
           },
           {
-            "address": 40178240,
+            "address": 40174528,
             "size": 1914,
             "name": "errmsgstr"
           },
           {
-            "address": 40040960,
+            "address": 40037248,
             "size": 1800,
             "name": "unicode_id_start::tables::TRIE_CONTINUE"
           },
           {
-            "address": 37840593,
+            "address": 37836913,
             "size": 1547,
             "name": "core::unicode::unicode_data::alphabetic::OFFSETS"
           },
           {
-            "address": 37842140,
+            "address": 37838460,
             "size": 1461,
             "name": "core::unicode::unicode_data::cn_planes_0_3::OFFSETS"
           },
           {
-            "address": 40057088,
+            "address": 40053376,
             "size": 1344,
             "name": "unicode_width::tables::WIDTH_MIDDLE"
           },
           {
-            "address": 37865408,
+            "address": 37861728,
             "size": 1296,
             "name": "core::num::imp::flt2dec::strategy::grisu::CACHED_POW10"
           },
           {
-            "address": 40065024,
+            "address": 40061312,
             "size": 1280,
             "name": "unicode_width::tables::WIDTH_MIDDLE"
           },
           {
-            "address": 40080656,
+            "address": 40076944,
             "size": 1024,
             "name": "zlib_rs::crc32::braid::CRC32_BYTE_TABLE"
           }
         ]
       },
-      "default": null
+      "default": {
+        "stripped": 57968456,
+        "unstripped": 958849272,
+        "sections": {
+          ".text": 46309490,
+          ".rodata": 5000588,
+          ".data.rel.ro": 1016704,
+          ".eh_frame": 3745968,
+          ".gcc_except_table": 8280
+        },
+        "groups": {
+          "clap": 706199,
+          "audit": 1170541,
+          "results": 87188,
+          "sort": 3483588,
+          "serde": 6070200,
+          "plugins": 2297054,
+          "mutation": 3400588,
+          "css": 2968522,
+          "typeAware": 287549,
+          "similar": 140412,
+          "setup": 115410,
+          "ruleDocs": 128550,
+          "skills": 197268,
+          "impact": 156781,
+          "embeddedData": 473088
+        },
+        "tables": {
+          "skills": 194835,
+          "ruleDocs": 109227
+        },
+        "crates": [
+          {
+            "name": "fallow_cli",
+            "size": 5725625
+          },
+          {
+            "name": "std",
+            "size": 5001112
+          },
+          {
+            "name": "fallow_core",
+            "size": 4597646
+          },
+          {
+            "name": "fallow_engine",
+            "size": 4524131
+          },
+          {
+            "name": "fallow_extract",
+            "size": 3437327
+          },
+          {
+            "name": "lightningcss",
+            "size": 2319581
+          },
+          {
+            "name": "fallow_output",
+            "size": 1760941
+          },
+          {
+            "name": "fallow_mutation_runner",
+            "size": 1620238
+          },
+          {
+            "name": "fallow_config",
+            "size": 1546884
+          },
+          {
+            "name": "aws_lc_sys",
+            "size": 1333555
+          },
+          {
+            "name": "serde_core",
+            "size": 921519
+          },
+          {
+            "name": "fallow_coverage_runner",
+            "size": 911614
+          },
+          {
+            "name": "fallow_graph",
+            "size": 904552
+          },
+          {
+            "name": "oxc_ast_visit",
+            "size": 778523
+          },
+          {
+            "name": "fallow_connect",
+            "size": 777310
+          },
+          {
+            "name": "fallow_types",
+            "size": 762733
+          },
+          {
+            "name": "[Unknown]",
+            "size": 676808
+          },
+          {
+            "name": "oxc_parser",
+            "size": 622228
+          },
+          {
+            "name": "rayon_core",
+            "size": 562029
+          },
+          {
+            "name": "fallow_mutation",
+            "size": 558656
+          },
+          {
+            "name": "cssparser",
+            "size": 480045
+          },
+          {
+            "name": "serde_json",
+            "size": 469766
+          },
+          {
+            "name": "fallow_type_aware",
+            "size": 395240
+          },
+          {
+            "name": "similar",
+            "size": 326655
+          },
+          {
+            "name": "rustls",
+            "size": 313520
+          },
+          {
+            "name": "regex_automata",
+            "size": 312490
+          },
+          {
+            "name": "hashbrown",
+            "size": 254469
+          },
+          {
+            "name": "rayon",
+            "size": 240657
+          },
+          {
+            "name": "ureq",
+            "size": 217498
+          },
+          {
+            "name": "oxc_coverage_instrument",
+            "size": 194842
+          },
+          {
+            "name": "fallow_similar",
+            "size": 179047
+          },
+          {
+            "name": "oxc_resolver",
+            "size": 162546
+          },
+          {
+            "name": "clap_builder",
+            "size": 152232
+          },
+          {
+            "name": "aho_corasick",
+            "size": 146513
+          },
+          {
+            "name": "bitcode",
+            "size": 143808
+          },
+          {
+            "name": "regress",
+            "size": 132997
+          },
+          {
+            "name": "oxc_semantic",
+            "size": 122885
+          },
+          {
+            "name": "regex_syntax",
+            "size": 118654
+          },
+          {
+            "name": "jsonc_parser",
+            "size": 102944
+          },
+          {
+            "name": "toml",
+            "size": 96297
+          },
+          {
+            "name": "oxc_ast",
+            "size": 94597
+          },
+          {
+            "name": "pnp",
+            "size": 83473
+          },
+          {
+            "name": "notify",
+            "size": 82565
+          },
+          {
+            "name": "ignore",
+            "size": 77433
+          },
+          {
+            "name": "srcmap_sourcemap",
+            "size": 73439
+          },
+          {
+            "name": "toml_edit",
+            "size": 72593
+          },
+          {
+            "name": "miette",
+            "size": 63426
+          },
+          {
+            "name": "oxc_traverse",
+            "size": 56890
+          },
+          {
+            "name": "num_bigint",
+            "size": 55612
+          },
+          {
+            "name": "oxc_regular_expression",
+            "size": 55319
+          },
+          {
+            "name": "libmimalloc_sys",
+            "size": 54676
+          },
+          {
+            "name": "parcel_selectors",
+            "size": 53296
+          },
+          {
+            "name": "deser_yaml",
+            "size": 50664
+          },
+          {
+            "name": "oxc_coverage_types",
+            "size": 48271
+          },
+          {
+            "name": "globset",
+            "size": 48269
+          },
+          {
+            "name": "webpki",
+            "size": 43710
+          },
+          {
+            "name": "fallow_security",
+            "size": 43201
+          },
+          {
+            "name": "fallow_process",
+            "size": 42037
+          },
+          {
+            "name": "deser_core",
+            "size": 39612
+          },
+          {
+            "name": "postcard",
+            "size": 39583
+          },
+          {
+            "name": "http",
+            "size": 39180
+          },
+          {
+            "name": "curve25519_dalek",
+            "size": 38828
+          },
+          {
+            "name": "url",
+            "size": 37273
+          },
+          {
+            "name": "gimli",
+            "size": 32971
+          },
+          {
+            "name": "toml_parser",
+            "size": 31342
+          },
+          {
+            "name": "simd_json",
+            "size": 30571
+          },
+          {
+            "name": "sha2",
+            "size": 30510
+          },
+          {
+            "name": "fallow_io",
+            "size": 29796
+          },
+          {
+            "name": "rustc_hash",
+            "size": 28977
+          },
+          {
+            "name": "indicatif",
+            "size": 28780
+          },
+          {
+            "name": "rustc_demangle",
+            "size": 21290
+          },
+          {
+            "name": "deser_value",
+            "size": 20971
+          },
+          {
+            "name": "idna",
+            "size": 20858
+          },
+          {
+            "name": "tracing_subscriber",
+            "size": 20347
+          },
+          {
+            "name": "smallvec",
+            "size": 19017
+          },
+          {
+            "name": "memchr",
+            "size": 17843
+          },
+          {
+            "name": "data_encoding",
+            "size": 16666
+          },
+          {
+            "name": "fallow_license",
+            "size": 9200
+          },
+          {
+            "name": "fallow_viz",
+            "size": 6918
+          },
+          {
+            "name": "fallow_cov_protocol",
+            "size": 5233
+          },
+          {
+            "name": "fallow_v8_coverage",
+            "size": 1369
+          },
+          {
+            "name": "fallow_report_protocol",
+            "size": 624
+          }
+        ],
+        "symbols": [
+          {
+            "address": 46257760,
+            "size": 339925,
+            "name": "aws_lc_0_47_0_aes_gcm_encrypt_avx512"
+          },
+          {
+            "address": 46597696,
+            "size": 339921,
+            "name": "aws_lc_0_47_0_aes_gcm_decrypt_avx512"
+          },
+          {
+            "address": 8192979,
+            "size": 328544,
+            "name": "fallow_cli::dispatch::dispatch_subcommand"
+          },
+          {
+            "address": 18941568,
+            "size": 171483,
+            "name": "<fallow_coverage_runner::cli_args_coverage::CoverageCli as clap_builder::derive::Subcommand>::augment_subcommands"
+          },
+          {
+            "address": 52355072,
+            "size": 151552,
+            "name": "ecp_nistz256_precomputed"
+          },
+          {
+            "address": 3638592,
+            "size": 145579,
+            "name": "<fallow_cli::cli_args::Command as clap_builder::derive::Subcommand>::augment_subcommands"
+          },
+          {
+            "address": 29204992,
+            "size": 108620,
+            "name": "<fallow_extract::visitor::ModuleInfoExtractor>::finalize_resolution_phase"
+          },
+          {
+            "address": 11404336,
+            "size": 107696,
+            "name": "<fallow_connect::cli_args_ci::CiCli as clap_builder::derive::Subcommand>::augment_subcommands"
+          },
+          {
+            "address": 8719372,
+            "size": 104782,
+            "name": "fallow_cli::mutation_cli::run"
+          },
+          {
+            "address": 9411857,
+            "size": 99608,
+            "name": "fallow_cli::mutation_cli::run_inner"
+          },
+          {
+            "address": 11312320,
+            "size": 92003,
+            "name": "<fallow_connect::ConnectCommand as clap_builder::derive::Subcommand>::augment_subcommands"
+          },
+          {
+            "address": 24827248,
+            "size": 85827,
+            "name": "fallow_engine::mutation::plan::build_staged"
+          },
+          {
+            "address": 43181008,
+            "size": 80789,
+            "name": "regex_automata::meta::strategy::new"
+          },
+          {
+            "address": 4739906,
+            "size": 76352,
+            "name": "<fallow_cli::cli_args::Command as clap_builder::derive::FromArgMatches>::from_arg_matches_mut"
+          },
+          {
+            "address": 25936048,
+            "size": 74036,
+            "name": "<bitcode::derive::map::MapDecoder<alloc::string::String, fallow_extract::cache::types::CachedModule> as bitcode::coder::Decoder<std::collections::hash::map::HashMap<alloc::string::String, fallow_extract::cache::types::CachedModule, rustc_hash::FxBuildHasher>>>::decode::{closure#0}"
+          },
+          {
+            "address": 31369984,
+            "size": 67981,
+            "name": "<fallow_graph::graph::ModuleGraph>::build_with_declaration_seeding"
+          },
+          {
+            "address": 36859767,
+            "size": 66531,
+            "name": "fallow_output::dead_code_sarif::build_dead_code_sarif"
+          },
+          {
+            "address": 24434592,
+            "size": 64641,
+            "name": "<fallow_types::results::AnalysisResults as core::clone::Clone>::clone"
+          },
+          {
+            "address": 33919632,
+            "size": 62816,
+            "name": "<fallow_mutation_runner::mutation::transport::ProcessLink>::await_response"
+          },
+          {
+            "address": 52259008,
+            "size": 62208,
+            "name": "p521_g_pre_comp"
+          },
+          {
+            "address": 13486608,
+            "size": 62108,
+            "name": "fallow_core::analyze::setup_detect::run_setup_and_detect"
+          },
+          {
+            "address": 32281296,
+            "size": 61920,
+            "name": "fallow_mutation::instrument_text"
+          },
+          {
+            "address": 7427627,
+            "size": 60953,
+            "name": "fallow_cli::report::human::health::build_health_human_lines_with_explain"
+          },
+          {
+            "address": 33132176,
+            "size": 58646,
+            "name": "<fallow_mutation_runner::mutation::scheduler::Worker>::attempt_tests"
+          },
+          {
+            "address": 29550400,
+            "size": 57181,
+            "name": "fallow_extract::parse::compute_semantic_usage_with_candidates"
+          },
+          {
+            "address": 34538144,
+            "size": 56670,
+            "name": "fallow_mutation_runner::runtime::mutation::run_with_typechecker"
+          },
+          {
+            "address": 28674400,
+            "size": 56310,
+            "name": "<fallow_extract::visitor::ModuleInfoExtractor>::record_call_expression_facts"
+          },
+          {
+            "address": 9016722,
+            "size": 54826,
+            "name": "fallow_cli::cli_report::run_report"
+          },
+          {
+            "address": 28252784,
+            "size": 54656,
+            "name": "<fallow_extract::visitor::ModuleInfoExtractor>::record_variable_declarator"
+          },
+          {
+            "address": 32388928,
+            "size": 54496,
+            "name": "fallow_mutation::outline::outline"
+          },
+          {
+            "address": 8665583,
+            "size": 53281,
+            "name": "fallow_cli::similar_code_cli::run"
+          },
+          {
+            "address": 14185792,
+            "size": 53131,
+            "name": "fallow_core::analyze::populate_component_contract_findings"
+          },
+          {
+            "address": 38861120,
+            "size": 53075,
+            "name": "<lightningcss::properties::Property>::parse"
+          },
+          {
+            "address": 4102357,
+            "size": 52912,
+            "name": "fallow_cli::check::execute_check"
+          },
+          {
+            "address": 38804720,
+            "size": 52771,
+            "name": "<lightningcss::parser::NestedRuleParser<lightningcss::parser::DefaultAtRuleParser> as cssparser::rules_and_declarations::AtRuleParser>::parse_block"
+          },
+          {
+            "address": 11627008,
+            "size": 51819,
+            "name": "<<fallow_connect::cloud::cloud_client::CloudRuntimeContext as serde_core::de::Deserialize>::deserialize::__Visitor as serde_core::de::Visitor>::visit_map::<&mut serde::private::de::content::MapRefDeserializer<serde_json::error::Error>>"
+          },
+          {
+            "address": 45369022,
+            "size": 50945,
+            "name": "<ureq::middleware::MiddlewareNext>::handle"
+          },
+          {
+            "address": 24286416,
+            "size": 50799,
+            "name": "fallow_engine::trace::trace_usage_impl::dependency_usage"
+          },
+          {
+            "address": 24049792,
+            "size": 50295,
+            "name": "fallow_engine::viz::framework_findings::build_framework_findings"
+          },
+          {
+            "address": 15145040,
+            "size": 49562,
+            "name": "fallow_core::analyze::dependency_detectors::run_dependency_detectors"
+          },
+          {
+            "address": 5169141,
+            "size": 49077,
+            "name": "<fallow_types::workspace::WorkspaceDiagnosticKind as serde_core::de::Deserialize>::deserialize::<serde::private::de::FlatMapDeserializer<serde_json::error::Error>>"
+          },
+          {
+            "address": 52582524,
+            "size": 48576,
+            "name": "curve25519_x25519base_alt_constant"
+          },
+          {
+            "address": 52533948,
+            "size": 48576,
+            "name": "curve25519_x25519base_constant"
+          },
+          {
+            "address": 52679676,
+            "size": 48576,
+            "name": "edwards25519_scalarmulbase_alt_constant"
+          },
+          {
+            "address": 52631100,
+            "size": 48576,
+            "name": "edwards25519_scalarmulbase_constant"
+          },
+          {
+            "address": 30577808,
+            "size": 48498,
+            "name": "<fallow_extract::cache::types::_::CachedModuleDecoder as core::default::Default>::default"
+          },
+          {
+            "address": 4393486,
+            "size": 48080,
+            "name": "fallow_cli::audit::in_memory_base::run_audit_head_analyses_with_delta"
+          },
+          {
+            "address": 13978560,
+            "size": 47319,
+            "name": "fallow_core::analyze::members::collect_typed_and_aux_member_accesses::{closure#1}"
+          },
+          {
+            "address": 29903152,
+            "size": 46779,
+            "name": "fallow_extract::astro::parse_astro_to_module_with_mode"
+          },
+          {
+            "address": 23513680,
+            "size": 46255,
+            "name": "fallow_engine::flag_report::build_retirement_report"
+          },
+          {
+            "address": 24351616,
+            "size": 45578,
+            "name": "fallow_engine::baseline::filter_new_findings"
+          },
+          {
+            "address": 18424640,
+            "size": 45442,
+            "name": "fallow_coverage_runner::coverage::analyze::runtime_json_output"
+          },
+          {
+            "address": 14238928,
+            "size": 45020,
+            "name": "fallow_core::analyze::populate_react_health_findings"
+          },
+          {
+            "address": 31236224,
+            "size": 44901,
+            "name": "<fallow_graph::cache::store::GraphCacheStore as serde_core::ser::Serialize>::serialize::<&mut postcard::ser::serializer::Serializer<postcard::ser::flavors::alloc_vec::AllocVec>>"
+          },
+          {
+            "address": 13401792,
+            "size": 44108,
+            "name": "fallow_core::analyze::find_dead_code_full"
+          },
+          {
+            "address": 4576011,
+            "size": 43616,
+            "name": "fallow_engine::audit::audit_run::attribute::<alloc::boxed::Box<fallow_cli::audit::AuditReports>>"
+          },
+          {
+            "address": 19436288,
+            "size": 43500,
+            "name": "<fallow_types::extract::ModuleInfo as core::clone::Clone>::clone"
+          },
+          {
+            "address": 34820768,
+            "size": 42560,
+            "name": "fallow_mutation_runner::runtime::mutation_after_run::after_run_passes"
+          },
+          {
+            "address": 30668640,
+            "size": 42448,
+            "name": "<fallow_extract::cache::types::_::CachedModuleEncoder as core::default::Default>::default"
+          },
+          {
+            "address": 34621392,
+            "size": 41215,
+            "name": "fallow_mutation_runner::mutation::scheduler::run_schedule_with_progress"
+          },
+          {
+            "address": 24740416,
+            "size": 40970,
+            "name": "fallow_engine::result_scope::retain_in_scope::<fallow_engine::changed_files::ChangedPaths<fallow_engine::package_baselines::PackageChangeScope>>"
+          },
+          {
+            "address": 25739328,
+            "size": 40347,
+            "name": "<fallow_engine::programmatic::runtime::dead_code::SessionDeadCode as fallow_engine::programmatic::runtime::dead_code::DeadCodeRequest>::execute"
+          },
+          {
+            "address": 56914880,
+            "size": 40000,
+            "name": "kObjects"
+          },
+          {
+            "address": 25106304,
+            "size": 39678,
+            "name": "fallow_engine::dead_code::apply_rule_severities"
+          },
+          {
+            "address": 13851328,
+            "size": 39393,
+            "name": "fallow_core::analyze::members::collect_propagated_member_accesses"
+          },
+          {
+            "address": 1840736,
+            "size": 39168,
+            "name": "fallow_core::run_plugins"
+          },
+          {
+            "address": 14300976,
+            "size": 39139,
+            "name": "fallow_core::analyze::constant_parameter::find_constant_parameters"
+          },
+          {
+            "address": 17922896,
+            "size": 39062,
+            "name": "fallow_coverage_runner::coverage::run"
+          },
+          {
+            "address": 18040592,
+            "size": 38900,
+            "name": "<fallow_config::config::resolution::ResolvedConfig as core::clone::Clone>::clone"
+          },
+          {
+            "address": 14929552,
+            "size": 38669,
+            "name": "fallow_core::analyze::policy::producer_state"
+          },
+          {
+            "address": 21238336,
+            "size": 38654,
+            "name": "fallow_engine::health::css_analytics::compute_css_analytics_report_with_delta"
+          },
+          {
+            "address": 45323372,
+            "size": 38508,
+            "name": "<rustls::conn::ConnectionCore<rustls::client::client_conn::ClientConnectionData>>::process_msg"
+          },
+          {
+            "address": 23996352,
+            "size": 38492,
+            "name": "fallow_engine::viz::build_dependencies"
+          },
+          {
+            "address": 23932352,
+            "size": 38004,
+            "name": "fallow_engine::viz::build_viz_data"
+          },
+          {
+            "address": 25173600,
+            "size": 37572,
+            "name": "fallow_engine::diff_risk::detect_config_changes"
+          },
+          {
+            "address": 8853158,
+            "size": 36957,
+            "name": "fallow_cli::cli_agent::run_agent_command"
+          },
+          {
+            "address": 25505952,
+            "size": 36892,
+            "name": "fallow_engine::project_config::loader::load_config_file"
+          },
+          {
+            "address": 21367200,
+            "size": 36860,
+            "name": "fallow_engine::health::css_analytics::finalize_css_analytics_computation"
+          },
+          {
+            "address": 22175408,
+            "size": 36564,
+            "name": "<<fallow_engine::baseline::BaselineData as serde_core::de::Deserialize>::deserialize::__Visitor as serde_core::de::Visitor>::visit_map::<serde_json::de::MapAccess<serde_json::read::StrRead>>"
+          },
+          {
+            "address": 24398496,
+            "size": 36096,
+            "name": "fallow_engine::fix_plan::plan"
+          },
+          {
+            "address": 9192583,
+            "size": 36094,
+            "name": "fallow_cli::audit::compute_audit_brief_data_with_lookups"
+          },
+          {
+            "address": 18716352,
+            "size": 36091,
+            "name": "fallow_coverage_runner::health::coverage::preprocess_v8_coverage_file"
+          },
+          {
+            "address": 21674384,
+            "size": 35962,
+            "name": "fallow_engine::health::css_analytics::parse_css_file"
+          },
+          {
+            "address": 36321200,
+            "size": 35792,
+            "name": "<fallow_output::mutation::MutationReport as serde_core::ser::Serialize>::serialize::<serde_json::value::ser::Serializer>"
+          },
+          {
+            "address": 21932576,
+            "size": 35637,
+            "name": "fallow_engine::health::runtime_sections::prepare_health_runtime_sections"
+          },
+          {
+            "address": 40711584,
+            "size": 35531,
+            "name": "parcel_selectors::parser::parse_selector::<lightningcss::selector::SelectorParser, lightningcss::selector::private::Selectors>"
+          },
+          {
+            "address": 37064933,
+            "size": 35471,
+            "name": "fallow_output::security::validate_saved_security_envelope"
+          },
+          {
+            "address": 35289136,
+            "size": 34845,
+            "name": "<fallow_mutation_runner::mutation::dry_run_cache::reach::ReachStore>::select::<<fallow_mutation_runner::mutation::dry_run_cache::DryRunCache as fallow_mutation_runner::mutation::scheduler::reach_select::ReachLookup>::select::{closure#0}>"
+          },
+          {
+            "address": 27270560,
+            "size": 34843,
+            "name": "<fallow_extract::visitor::ModuleInfoExtractor as oxc_ast_visit::generated::visit::Visit>::visit_program"
+          },
+          {
+            "address": 35633006,
+            "size": 34599,
+            "name": "<fallow_output::check::check_json::Rows>::write::<serde_json::value::ser::SerializeMap>"
+          },
+          {
+            "address": 15676992,
+            "size": 33862,
+            "name": "fallow_core::discover_analysis_entry_points"
+          },
+          {
+            "address": 10179624,
+            "size": 33761,
+            "name": "<fallow_config::config::FallowConfig as serde_core::ser::Serialize>::serialize::<serde_json::value::ser::Serializer>"
+          },
+          {
+            "address": 8912445,
+            "size": 33498,
+            "name": "fallow_cli::flags::print_flags_result"
+          },
+          {
+            "address": 2493504,
+            "size": 32995,
+            "name": "fallow_graph::graph::propagate_namespace_references"
+          },
+          {
+            "address": 36396827,
+            "size": 32851,
+            "name": "<fallow_output::check::check_json::Rows>::new"
+          },
+          {
+            "address": 34667792,
+            "size": 32581,
+            "name": "fallow_mutation_runner::runtime::mutation_cache::store_results"
+          },
+          {
+            "address": 7049294,
+            "size": 32431,
+            "name": "fallow_cli::report::github_summary::render_summary"
+          },
+          {
+            "address": 14026976,
+            "size": 32308,
+            "name": "fallow_core::analyze::members::playwright::build_playwright_fixture_targets"
+          },
+          {
+            "address": 15571440,
+            "size": 31568,
+            "name": "fallow_core::analyze::run_export_detectors"
+          },
+          {
+            "address": 8069456,
+            "size": 31137,
+            "name": "fallow_cli::security::survivors_join::build_survivors_output"
+          },
+          {
+            "address": 23708192,
+            "size": 30825,
+            "name": "fallow_engine::result_scope::retain_in_scope::<fallow_engine::changed_files::ChangedPaths<fallow_engine::changed_files::NormalizedChangedFiles>>"
+          },
+          {
+            "address": 52321312,
+            "size": 30720,
+            "name": "p384_g_pre_comp"
+          },
+          {
+            "address": 12648208,
+            "size": 30667,
+            "name": "fallow_core::plugins::jest::extract_jest_config::{closure#2}"
+          },
+          {
+            "address": 22587136,
+            "size": 30396,
+            "name": "fallow_engine::health::findings_pipeline::apply_optional_crap_findings"
+          },
+          {
+            "address": 30514784,
+            "size": 30384,
+            "name": "fallow_extract::cache::conversion::module_to_cached"
+          },
+          {
+            "address": 7959127,
+            "size": 30243,
+            "name": "fallow_cli::fix::execute"
+          },
+          {
+            "address": 29073168,
+            "size": 30164,
+            "name": "fallow_extract::parse::semantic_attachment::compute_semantic_usage_for_extractor_with_mode"
+          },
+          {
+            "address": 9071728,
+            "size": 30140,
+            "name": "fallow_cli::migrate::v4::plan"
+          },
+          {
+            "address": 37000713,
+            "size": 30056,
+            "name": "<fallow_output::dead_code_codeclimate::CodeClimateBuilder>::build"
+          },
+          {
+            "address": 22651680,
+            "size": 29934,
+            "name": "fallow_engine::health::file_scores::compute_file_scores_and_churn::<core::option::Option<fallow_output::health_runtime_coverage::RuntimeCoverageReport>, fallow_engine::health::analysis_data::prepare_health_analysis_data::{closure#0}>::{closure#0}"
+          },
+          {
+            "address": 33736640,
+            "size": 29691,
+            "name": "fallow_mutation_runner::runtime::mutation_laws::validate_mutation_laws"
+          },
+          {
+            "address": 24517360,
+            "size": 29676,
+            "name": "fallow_engine::fix_plan::exports::apply_export_fixes"
+          },
+          {
+            "address": 37370561,
+            "size": 29665,
+            "name": "<rayon_core::thread_pool::ThreadPool>::install::<fallow_similar::similar_code::runtime::run_similar_code::{closure#1}, core::result::Result<fallow_output::similar_code::SimilarCodeOutput, fallow_output::programmatic_error::ProgrammaticError>>::{closure#0}"
+          },
+          {
+            "address": 6952317,
+            "size": 29445,
+            "name": "fallow_cli::report::print_duplication_report"
+          },
+          {
+            "address": 29172000,
+            "size": 29441,
+            "name": "<fallow_extract::visitor::ModuleInfoExtractor>::into_module_info_with_facts"
+          },
+          {
+            "address": 24121200,
+            "size": 29319,
+            "name": "fallow_engine::viz::apply_health_report"
+          },
+          {
+            "address": 24577408,
+            "size": 29027,
+            "name": "fallow_engine::fix_plan::enum_members::apply_enum_member_fixes"
+          },
+          {
+            "address": 27938816,
+            "size": 28920,
+            "name": "fallow_extract::sfc_template::angular::collect_snippet_refs"
+          },
+          {
+            "address": 14507904,
+            "size": 28910,
+            "name": "fallow_core::analyze::effect::find_effect_findings::<fallow_core::analyze::effect_findings::populate_effect_findings::{closure#0}>"
+          },
+          {
+            "address": 29874336,
+            "size": 28811,
+            "name": "fallow_extract::sfc::parse_sfc_to_module_with_mode"
+          },
+          {
+            "address": 23430800,
+            "size": 28679,
+            "name": "fallow_engine::result_scope::retain_in_scope::<fallow_engine::diff_scope::DiffLines>"
+          },
+          {
+            "address": 47190080,
+            "size": 28621,
+            "name": "aws_lc_0_47_0_edwards25519_scalarmuldouble_alt"
+          },
+          {
+            "address": 21904112,
+            "size": 28463,
+            "name": "fallow_engine::health::findings_pipeline::prepare_health_findings"
+          },
+          {
+            "address": 27697184,
+            "size": 28450,
+            "name": "<fallow_extract::visitor::ModuleInfoExtractor as oxc_ast_visit::generated::visit::Visit>::visit_class"
+          },
+          {
+            "address": 13776160,
+            "size": 28395,
+            "name": "fallow_core::analyze::members::prepare_member_scan"
+          },
+          {
+            "address": 31726528,
+            "size": 28378,
+            "name": "fallow_graph::resolve::resolve_all_imports_inner"
+          },
+          {
+            "address": 47161920,
+            "size": 28133,
+            "name": "aws_lc_0_47_0_edwards25519_scalarmuldouble"
+          },
+          {
+            "address": 35403280,
+            "size": 27968,
+            "name": "fallow_mutation_runner::runtime::mutation_test_run_read::join"
+          },
+          {
+            "address": 8154136,
+            "size": 27816,
+            "name": "fallow_cli::dispatch_before_analysis"
+          },
+          {
+            "address": 17999968,
+            "size": 27772,
+            "name": "fallow_coverage_runner::coverage::analyze::run_cloud"
+          },
+          {
+            "address": 18090688,
+            "size": 27721,
+            "name": "fallow_coverage_runner::coverage::upload_inventory::collect_graph_context"
+          },
+          {
+            "address": 26114576,
+            "size": 27680,
+            "name": "bitcode::derive::encode_inline_never::<fallow_extract::cache::types::CachedModule>"
+          },
+          {
+            "address": 10879968,
+            "size": 27568,
+            "name": "fallow_connect::ci::run"
+          },
+          {
+            "address": 35066944,
+            "size": 27279,
+            "name": "fallow_mutation_runner::mutation::scheduler::dry_phase::checked_jobs"
+          },
+          {
+            "address": 8001777,
+            "size": 27189,
+            "name": "fallow_cli::security::build_security_command_output"
+          },
+          {
+            "address": 21166672,
+            "size": 27136,
+            "name": "<fallow_engine::audit::audit_keys::DeadCodeAuditLedger>::retain_introduced_results"
+          },
+          {
+            "address": 7925224,
+            "size": 26874,
+            "name": "fallow_cli::list::collect_list_data"
+          },
+          {
+            "address": 23163424,
+            "size": 26826,
+            "name": "<fallow_engine::audit::audit_keys::DeadCodeKeyCollector>::add_all_findings"
+          },
+          {
+            "address": 26029536,
+            "size": 26736,
+            "name": "bitcode::derive::encode_inline_never::<fallow_extract::cache::store::CacheStore>"
+          },
+          {
+            "address": 31608912,
+            "size": 26531,
+            "name": "<fallow_graph::cache::GraphCacheFileHashes>::of_module"
+          },
+          {
+            "address": 34774400,
+            "size": 26269,
+            "name": "fallow_mutation_runner::mutation::kill_matrix::targets::build"
+          },
+          {
+            "address": 14412000,
+            "size": 26256,
+            "name": "fallow_core::analyze::prop_drilling::find_prop_drilling_chains"
+          },
+          {
+            "address": 37299424,
+            "size": 26247,
+            "name": "<toml::de::deserializer::value::ValueDeserializer as serde_core::de::Deserializer>::deserialize_any::<<fallow_security::RawMatcher as serde_core::de::Deserialize>::deserialize::__Visitor>"
+          },
+          {
+            "address": 31449920,
+            "size": 26189,
+            "name": "<fallow_graph::graph::effective_exports::EffectiveExportIndex>::build"
+          },
+          {
+            "address": 17372816,
+            "size": 26050,
+            "name": "fallow_core::analyze_all_scripts"
+          },
+          {
+            "address": 9338970,
+            "size": 26043,
+            "name": "fallow_cli::list::run_list"
+          },
+          {
+            "address": 21276992,
+            "size": 25835,
+            "name": "fallow_engine::health::result::build_styling_findings"
+          },
+          {
+            "address": 25361920,
+            "size": 25827,
+            "name": "<<fallow_config::config::rules::PartialRulesConfig as serde_core::de::Deserialize>::deserialize::__Visitor as serde_core::de::Visitor>::visit_map::<&mut serde_json::value::de::MapDeserializer>"
+          },
+          {
+            "address": 7207987,
+            "size": 25778,
+            "name": "fallow_cli::report::print_results"
+          },
+          {
+            "address": 14453792,
+            "size": 25684,
+            "name": "fallow_core::analyze::populate_unrendered_component_findings"
+          },
+          {
+            "address": 34986048,
+            "size": 25674,
+            "name": "fallow_mutation_runner::mutation::scheduler::dry_phase::dry_phase"
+          },
+          {
+            "address": 41782240,
+            "size": 25627,
+            "name": "oxc_coverage_types::parse_coverage_map"
+          },
+          {
+            "address": 26081632,
+            "size": 25487,
+            "name": "<fallow_extract::cache::conversion::rows::_::RowViewEncoder as bitcode::coder::Encoder<fallow_extract::cache::conversion::rows::Rows>>::encode"
+          },
+          {
+            "address": 35459696,
+            "size": 25431,
+            "name": "fallow_mutation_runner::mutation::journal::read_journal"
+          },
+          {
+            "address": 13672032,
+            "size": 25311,
+            "name": "fallow_core::analyze::annotate_security_findings"
+          },
+          {
+            "address": 35219120,
+            "size": 25203,
+            "name": "fallow_mutation_runner::mutation::scheduler::overlay::prepare_jobs"
+          },
+          {
+            "address": 24783168,
+            "size": 25172,
+            "name": "fallow_engine::result_scope::retain_in_scope::<fallow_engine::dead_code::WorkspaceMembers>"
+          },
+          {
+            "address": 13915728,
+            "size": 25026,
+            "name": "fallow_core::analyze::members::collect_direct_member_accesses"
+          },
+          {
+            "address": 8105632,
+            "size": 24862,
+            "name": "fallow_cli::run_command"
+          },
+          {
+            "address": 9523264,
+            "size": 24765,
+            "name": "fallow_cli::mutation_human::render_run"
+          },
+          {
+            "address": 30127408,
+            "size": 24756,
+            "name": "<fallow_extract::visitor::ModuleInfoExtractor>::append_shared_state_imports"
+          },
+          {
+            "address": 44121440,
+            "size": 24743,
+            "name": "<rustls::client::tls13::ExpectFinished as rustls::common_state::State<rustls::client::client_conn::ClientConnectionData>>::handle"
+          },
+          {
+            "address": 25317808,
+            "size": 24620,
+            "name": "<fallow_engine::diff_risk::config_change::ConfigSides>::hits"
+          },
+          {
+            "address": 37891101,
+            "size": 24566,
+            "name": "fallow_type_aware::type_aware::client::reconcile::apply_dead_code_response"
+          },
+          {
+            "address": 24552336,
+            "size": 24475,
+            "name": "fallow_engine::fix_plan::config::apply_config_fixes"
+          },
+          {
+            "address": 32005744,
+            "size": 24231,
+            "name": "fallow_graph::resolve::resolve_module_imports::{closure#0}"
+          },
+          {
+            "address": 22224992,
+            "size": 24210,
+            "name": "fallow_engine::health::derived_sections::compute_targets"
+          },
+          {
+            "address": 21848512,
+            "size": 23988,
+            "name": "<core::iter::adapters::map::Map<alloc::vec::into_iter::IntoIter<fallow_engine::health::grouping::GroupBucket>, fallow_engine::health::grouping::build_health_grouping::{closure#2}> as core::iter::traits::iterator::Iterator>::unzip::<fallow_output::health_grouped::HealthGroup, fallow_engine::health::grouping::GroupVitals, alloc::vec::Vec<fallow_output::health_grouped::HealthGroup>, alloc::vec::Vec<fallow_engine::health::grouping::GroupVitals>>"
+          },
+          {
+            "address": 37846097,
+            "size": 23956,
+            "name": "fallow_type_aware::type_aware::refine_configured_dead_code_results_with_signatures"
+          },
+          {
+            "address": 7536509,
+            "size": 23829,
+            "name": "fallow_cli::audit_brief::build_brief_output_with_diff"
+          },
+          {
+            "address": 7011602,
+            "size": 23763,
+            "name": "fallow_cli::report::github_annotations::collect_check"
+          },
+          {
+            "address": 29104704,
+            "size": 23640,
+            "name": "core::ptr::drop_glue::<fallow_extract::visitor::ModuleInfoExtractor>"
+          },
+          {
+            "address": 12307040,
+            "size": 23623,
+            "name": "fallow_core::plugins::vitest::resolve_vitest_config"
+          },
+          {
+            "address": 30187456,
+            "size": 23588,
+            "name": "fallow_extract::sfc::script_merge::merge_script_into_module"
+          },
+          {
+            "address": 37135730,
+            "size": 23583,
+            "name": "fallow_output::markdown_output::health::build_health_markdown"
+          },
+          {
+            "address": 7880600,
+            "size": 23544,
+            "name": "<&serde_json::map::Map<alloc::string::String, serde_json::value::Value> as serde_core::de::Deserializer>::deserialize_any::<<fallow_output::mutation::MutantResult as serde_core::de::Deserialize>::deserialize::__Visitor>"
+          },
+          {
+            "address": 7403574,
+            "size": 23468,
+            "name": "fallow_cli::report::print_health_report"
+          },
+          {
+            "address": 14896496,
+            "size": 23422,
+            "name": "fallow_core::analyze::policy::find_policy_violations"
+          },
+          {
+            "address": 4364037,
+            "size": 23398,
+            "name": "fallow_cli::duplication::execute_duplication_inner"
+          },
+          {
+            "address": 15195200,
+            "size": 23376,
+            "name": "fallow_core::analyze::unused_deps::collect_dependency_usage_indices"
+          },
+          {
+            "address": 13697344,
+            "size": 23225,
+            "name": "fallow_core::analyze::populate_package_and_framework_findings"
+          },
+          {
+            "address": 31809392,
+            "size": 23123,
+            "name": "fallow_graph::resolve::specifier::resolve_plain_specifier"
+          },
+          {
+            "address": 22411744,
+            "size": 23052,
+            "name": "<fallow_engine::duplication::detector::detect::CloneDetector>::run_clone_pipeline"
+          },
+          {
+            "address": 23755600,
+            "size": 22983,
+            "name": "fallow_engine::affected_tests::affected_tests_listing"
+          },
+          {
+            "address": 25006608,
+            "size": 22935,
+            "name": "fallow_engine::mutation::plan::plan_file"
+          },
+          {
+            "address": 18335104,
+            "size": 22867,
+            "name": "fallow_coverage_runner::coverage::upload_inventory::collect_route_candidates"
+          },
+          {
+            "address": 47348286,
+            "size": 22837,
+            "name": "Lp384_montjscalarmul_alt_p384_montjadd"
+          },
+          {
+            "address": 5323157,
+            "size": 22697,
+            "name": "<<fallow_types::results::AnalysisResults as serde_core::de::Deserialize>::deserialize::__Visitor as serde_core::de::Visitor>::visit_map::<&mut serde_json::value::de::MapDeserializer>"
+          },
+          {
+            "address": 30753072,
+            "size": 22666,
+            "name": "<fallow_extract::cache::conversion::_::PayloadEncoder as bitcode::coder::Buffer>::collect_into"
+          },
+          {
+            "address": 14969552,
+            "size": 22649,
+            "name": "fallow_core::analyze::policy::tsconfig_soundness::collect_tsconfig_violations"
+          },
+          {
+            "address": 22698624,
+            "size": 22635,
+            "name": "fallow_engine::health::scoring::compute_file_scores"
+          },
+          {
+            "address": 15085872,
+            "size": 22566,
+            "name": "fallow_core::analyze::import_and_duplicate_detectors::run_import_and_duplicate_detectors::{closure#1}"
+          },
+          {
+            "address": 21336704,
+            "size": 22545,
+            "name": "fallow_engine::health::css_analytics::markup_scan::scan_markup_css_candidates"
+          },
+          {
+            "address": 22863968,
+            "size": 22344,
+            "name": "fallow_engine::health::scoring::parse_coverage_map_tolerantly"
+          },
+          {
+            "address": 19184032,
+            "size": 22305,
+            "name": "<fallow_config::config::resolution::ResolvedConfig as core::clone::Clone>::clone"
+          },
+          {
+            "address": 13633792,
+            "size": 22273,
+            "name": "fallow_core::analyze::security::tainted_sink::collect_module_tainted_sinks"
+          },
+          {
+            "address": 14479488,
+            "size": 22207,
+            "name": "fallow_core::analyze::absent_component_prop::find_absent_component_props"
+          },
+          {
+            "address": 47307422,
+            "size": 22027,
+            "name": "Lp384_montjscalarmul_p384_montjadd"
+          },
+          {
+            "address": 13549120,
+            "size": 22019,
+            "name": "fallow_core::analyze::populate_post_detection_findings"
+          },
+          {
+            "address": 34278000,
+            "size": 21883,
+            "name": "fallow_mutation_runner::runtime::mutation_claims::validate_mutation_claims"
+          },
+          {
+            "address": 18761680,
+            "size": 21826,
+            "name": "fallow_coverage_runner::health::coverage::write_istanbul_coverage_file"
+          },
+          {
+            "address": 47109984,
+            "size": 21815,
+            "name": "aws_lc_0_47_0_curve25519_x25519_alt"
+          },
+          {
+            "address": 36951195,
+            "size": 21791,
+            "name": "fallow_output::markdown_output::push_markdown_graph_sections"
+          },
+          {
+            "address": 45454714,
+            "size": 21751,
+            "name": "<ureq::unversioned::transport::chain::ChainedConnector<(), ureq::unversioned::transport::chain::ChainedConnector<(), ureq::unversioned::transport::chain::ChainedConnector<(), ureq::unversioned::transport::chain::ChainedConnector<(), (), ureq::unversioned::transport::no_proxy::WarnOnNoSocksConnector>, ureq::unversioned::transport::connect::ConnectProxyConnector>, ureq::unversioned::transport::tcp::TcpConnector>, ureq::tls::rustls::RustlsConnector> as ureq::unversioned::transport::Connector>::connect"
+          },
+          {
+            "address": 9926102,
+            "size": 21690,
+            "name": "<<fallow_config::config::FallowConfig as serde_core::de::Deserialize>::deserialize::__Visitor as serde_core::de::Visitor>::visit_map::<&mut serde_json::value::de::MapDeserializer>"
+          },
+          {
+            "address": 10838464,
+            "size": 21618,
+            "name": "fallow_connect::feedback::run"
+          },
+          {
+            "address": 9255958,
+            "size": 21500,
+            "name": "fallow_cli::audit::print_audit_command_result"
+          },
+          {
+            "address": 26059360,
+            "size": 21427,
+            "name": "<fallow_types::extract::semantic::_::SemanticFactEncoder as bitcode::coder::Encoder<fallow_types::extract::semantic::SemanticFact>>::encode_vectored::<core::slice::iter::Iter<fallow_types::extract::semantic::SemanticFact>>"
+          },
+          {
+            "address": 25793296,
+            "size": 21307,
+            "name": "fallow_engine::audit::audit_run::clone_regions::grade_clone_regions"
+          },
+          {
+            "address": 17453184,
+            "size": 21281,
+            "name": "fallow_core::scripts::ci::extract_ci_signals_in"
+          },
+          {
+            "address": 27423808,
+            "size": 21255,
+            "name": "oxc_ast_visit::generated::visit::walk::walk_expression::<fallow_extract::visitor::ModuleInfoExtractor>"
+          },
+          {
+            "address": 25150304,
+            "size": 21254,
+            "name": "fallow_engine::diff_risk::detect_with_policy"
+          },
+          {
+            "address": 8045560,
+            "size": 21239,
+            "name": "<alloc::vec::Vec<fallow_types::extract::ModuleInfo> as core::clone::Clone>::clone"
+          },
+          {
+            "address": 13604176,
+            "size": 21199,
+            "name": "fallow_core::analyze::security::find_security_findings"
+          },
+          {
+            "address": 29027184,
+            "size": 21132,
+            "name": "fallow_extract::parse::parse_non_js_source_to_module"
+          },
+          {
+            "address": 22453024,
+            "size": 21021,
+            "name": "<fallow_engine::duplication::detector::detect::CloneDetector>::run_suffix_pipeline::<u32>"
+          },
+          {
+            "address": 40596560,
+            "size": 21018,
+            "name": "<lightningcss::properties::PropertyId>::from_name_and_prefix"
+          },
+          {
+            "address": 33097248,
+            "size": 21006,
+            "name": "<fallow_mutation_runner::mutation::scheduler::Phase>::run_unstopped"
+          },
+          {
+            "address": 1928752,
+            "size": 21002,
+            "name": "<fallow_coverage_runner::cli_args_coverage::AnalyzeArgs as clap_builder::derive::Args>::augment_args"
+          },
+          {
+            "address": 9662650,
+            "size": 20959,
+            "name": "<&mut serde_json::de::Deserializer<serde_json::read::StrRead> as serde_core::de::Deserializer>::deserialize_map::<<fallow_config::workspace::package_json::PackageJson as serde_core::de::Deserialize>::deserialize::__Visitor>"
+          },
+          {
+            "address": 47064992,
+            "size": 20950,
+            "name": "aws_lc_0_47_0_curve25519_x25519"
+          },
+          {
+            "address": 4161746,
+            "size": 20890,
+            "name": "fallow_cli::check::handle_trace_side_effects::{closure#0}"
+          },
+          {
+            "address": 30315136,
+            "size": 20873,
+            "name": "fallow_extract::sfc::merge_vue_props_emits_into"
+          },
+          {
+            "address": 15109520,
+            "size": 20812,
+            "name": "fallow_core::analyze::unused_exports::evaluate_duplicate_export_group"
+          },
+          {
+            "address": 17962208,
+            "size": 20745,
+            "name": "fallow_coverage_runner::coverage::run_setup"
+          },
+          {
+            "address": 34383440,
+            "size": 20739,
+            "name": "fallow_mutation_runner::runtime::mutation_cache::dry_run_cache"
+          },
+          {
+            "address": 17593856,
+            "size": 20713,
+            "name": "fallow_core::discover::walk::discover_files_config_candidates_and_diagnostics"
+          },
+          {
+            "address": 7856311,
+            "size": 20677,
+            "name": "<<fallow_types::results::AnalysisResults as serde_core::de::Deserialize>::deserialize::__Visitor as serde_core::de::Visitor>::visit_map::<&mut serde_json::value::de::MapRefDeserializer>"
+          },
+          {
+            "address": 25681952,
+            "size": 20626,
+            "name": "fallow_engine::baseline::prune::prune_dead_code_baseline"
+          },
+          {
+            "address": 44701600,
+            "size": 20552,
+            "name": "<srcmap_sourcemap::SourceMap>::from_decoded"
+          },
+          {
+            "address": 36702068,
+            "size": 20418,
+            "name": "<&serde_json::value::Value as serde_core::de::Deserializer>::deserialize_seq::<<alloc::vec::Vec<_> as serde_core::de::Deserialize>::deserialize::VecVisitor<fallow_types::results::security_finding::SecurityFinding>>"
+          },
+          {
+            "address": 27461040,
+            "size": 20345,
+            "name": "<fallow_extract::visitor::ModuleInfoExtractor>::join_conditional_binding_scopes"
+          },
+          {
+            "address": 34725856,
+            "size": 20289,
+            "name": "fallow_mutation_runner::runtime::mutation_after_run::scored_results"
+          },
+          {
+            "address": 3784171,
+            "size": 20279,
+            "name": "<fallow_cli::cli_args::root_args::GlobalArgs as clap_builder::derive::Args>::augment_args"
+          },
+          {
+            "address": 44671968,
+            "size": 20237,
+            "name": "<srcmap_sourcemap::SourceMap>::from_json_inner"
+          },
+          {
+            "address": 34598064,
+            "size": 20237,
+            "name": "fallow_mutation_runner::runtime::mutation::open_stores"
+          },
+          {
+            "address": 10818256,
+            "size": 20208,
+            "name": "fallow_connect::cloud::login::run_login"
+          },
+          {
+            "address": 30261504,
+            "size": 20198,
+            "name": "fallow_extract::sfc_template::vue::collect_template_usage_seeded"
+          },
+          {
+            "address": 8996494,
+            "size": 20123,
+            "name": "fallow_cli::cli_impact::dispatch_impact"
+          },
+          {
+            "address": 29643440,
+            "size": 20059,
+            "name": "fallow_extract::effect_facts::collect"
+          },
+          {
+            "address": 35016384,
+            "size": 20032,
+            "name": "fallow_mutation_runner::mutation::scheduler::dry_store::new_entries"
+          },
+          {
+            "address": 25219824,
+            "size": 20010,
+            "name": "fallow_engine::diff_risk::detect_file"
+          },
+          {
+            "address": 13333168,
+            "size": 19990,
+            "name": "fallow_core::graph_cache_key::resolver_options_hash"
+          },
+          {
+            "address": 23976416,
+            "size": 19933,
+            "name": "fallow_engine::viz::build_architecture"
+          },
+          {
+            "address": 25239840,
+            "size": 19929,
+            "name": "fallow_engine::diff_risk::detect_diverged_clones"
+          },
+          {
+            "address": 34753936,
+            "size": 19869,
+            "name": "fallow_mutation_runner::mutation::kill_matrix::build_full"
+          },
+          {
+            "address": 3869753,
+            "size": 19814,
+            "name": "fallow_cli::impact::store::read_store_file"
+          },
+          {
+            "address": 21472304,
+            "size": 19773,
+            "name": "fallow_engine::health::css_analytics::markup_scan::scan_fused_file"
+          },
+          {
+            "address": 21767840,
+            "size": 19770,
+            "name": "fallow_engine::health::output_build::build_health_report_from_pipeline"
+          },
+          {
+            "address": 18820768,
+            "size": 19757,
+            "name": "fallow_coverage_runner::coverage::cloud_join::collect_cloud_merge_entries"
+          },
+          {
+            "address": 10980672,
+            "size": 19744,
+            "name": "fallow_connect::ci::provider_state::load_provider_state"
+          },
+          {
+            "address": 29762384,
+            "size": 19742,
+            "name": "<fallow_extract::component_contracts::ContractCollector>::collect_declarations"
+          },
+          {
+            "address": 6665751,
+            "size": 19677,
+            "name": "<fallow_output::health_report::HealthReport as core::clone::Clone>::clone"
+          },
+          {
+            "address": 7332308,
+            "size": 19638,
+            "name": "fallow_cli::report::human::check::push_component_io_sections"
+          },
+          {
+            "address": 13262976,
+            "size": 19590,
+            "name": "fallow_core::build_analysis_graph_timed"
+          },
+          {
+            "address": 8959624,
+            "size": 19532,
+            "name": "fallow_cli::baselines::run_baselines_prune"
+          },
+          {
+            "address": 43410048,
+            "size": 19468,
+            "name": "<regex_automata::nfa::thompson::compiler::Compiler>::c"
+          },
+          {
+            "address": 17830960,
+            "size": 19372,
+            "name": "fallow_coverage_runner::inspect_cloud::collect_cloud_section"
+          },
+          {
+            "address": 10474324,
+            "size": 19244,
+            "name": "<fallow_config::config::FallowConfig>::resolve_inner"
+          },
+          {
+            "address": 31515504,
+            "size": 19053,
+            "name": "<fallow_graph::graph::ModuleGraph>::propagate_re_export_entry"
+          },
+          {
+            "address": 29980448,
+            "size": 19048,
+            "name": "fallow_extract::html::parse_html_to_module_with_complexity"
+          },
+          {
+            "address": 41696192,
+            "size": 19028,
+            "name": "oxc_coverage_instrument::instrument::collect_for_v8_to_istanbul"
+          },
+          {
+            "address": 14059968,
+            "size": 18945,
+            "name": "fallow_core::analyze::members::factory::propagate_factory_return_object_accesses"
+          },
+          {
+            "address": 37245184,
+            "size": 18929,
+            "name": "fallow_security::parse_catalogue"
+          },
+          {
+            "address": 13720576,
+            "size": 18909,
+            "name": "fallow_core::analyze::populate_stale_suppression_findings"
+          },
+          {
+            "address": 14992208,
+            "size": 18897,
+            "name": "fallow_core::analyze::policy::collect_node_policy_violations"
+          },
+          {
+            "address": 36436109,
+            "size": 18889,
+            "name": "<fallow_types::envelope::TypeAwareMeta as serde_core::ser::Serialize>::serialize::<fallow_output::json_paths_stream::StrippingSerializer<serde_json::value::ser::Serializer>>"
+          },
+          {
+            "address": 24195888,
+            "size": 18846,
+            "name": "fallow_engine::guard::build_guard_report"
+          },
+          {
+            "address": 33045216,
+            "size": 18812,
+            "name": "<fallow_mutation_runner::mutation::scheduler::Phase>::work"
+          },
+          {
+            "address": 22886320,
+            "size": 18669,
+            "name": "fallow_engine::health::scoring::build_istanbul_coverage"
+          },
+          {
+            "address": 8135469,
+            "size": 18667,
+            "name": "fallow_cli::cli_startup::parse_cli_args"
+          },
+          {
+            "address": 44777765,
+            "size": 18660,
+            "name": "<std::backtrace_rs::symbolize::gimli::Cache>::with_global::<std::backtrace_rs::symbolize::gimli::resolve::{closure#1}>"
+          },
+          {
+            "address": 42995264,
+            "size": 18640,
+            "name": "pnp::load_pnp_manifest"
+          },
+          {
+            "address": 3161599,
+            "size": 18632,
+            "name": "<clap_builder::parser::parser::Parser>::get_matches_with"
+          },
+          {
+            "address": 31492400,
+            "size": 18548,
+            "name": "<fallow_graph::graph::ModuleGraph>::resolve_re_export_chains"
+          },
+          {
+            "address": 18362064,
+            "size": 18434,
+            "name": "fallow_coverage_runner::coverage::upload_inventory::routes::route_candidates"
+          },
+          {
+            "address": 27891744,
+            "size": 18429,
+            "name": "<fallow_extract::sfc_template::angular::AngularTemplateScanner>::scan"
+          },
+          {
+            "address": 17347376,
+            "size": 18367,
+            "name": "fallow_core::plugins::push_tooling_trace_credits"
+          },
+          {
+            "address": 15228272,
+            "size": 18324,
+            "name": "fallow_core::analyze::unused_deps::find_unlisted_dependencies"
+          },
+          {
+            "address": 30243248,
+            "size": 18244,
+            "name": "<fallow_extract::sfc_template::svelte::SvelteTemplateUsageScanner>::scan_next"
+          },
+          {
+            "address": 17024096,
+            "size": 18211,
+            "name": "fallow_core::plugins::nuxt::resolve_nuxt_main_config"
+          },
+          {
+            "address": 30008672,
+            "size": 17976,
+            "name": "<fallow_extract::visitor::ModuleInfoExtractor>::merge_into"
+          },
+          {
+            "address": 35384576,
+            "size": 17958,
+            "name": "<fallow_mutation_runner::runtime::mutation_test_run_facts::TestRunFacts>::open"
+          },
+          {
+            "address": 23888880,
+            "size": 17892,
+            "name": "fallow_engine::release_signature::verify_release_signatures"
+          },
+          {
+            "address": 23495600,
+            "size": 17870,
+            "name": "fallow_engine::duplication::apply_scope"
+          },
+          {
+            "address": 34442528,
+            "size": 17861,
+            "name": "<core::marker::PhantomData<alloc::collections::btree::map::BTreeMap<alloc::string::String, fallow_mutation::outline::Outline>> as serde_core::de::DeserializeSeed>::deserialize::<&mut serde_json::de::Deserializer<serde_json::read::SliceRead>>"
+          },
+          {
+            "address": 35116848,
+            "size": 17816,
+            "name": "fallow_mutation_runner::mutation::scheduler::timeout_confirm::retry_suspects"
+          },
+          {
+            "address": 5843891,
+            "size": 17721,
+            "name": "<serde_json::value::Value as serde_core::de::Deserializer>::deserialize_struct::<<fallow_output::health_report::HealthReport as serde_core::de::Deserialize>::deserialize::__Visitor>"
+          },
+          {
+            "address": 14093248,
+            "size": 17628,
+            "name": "fallow_core::analyze::members::instance::augment_with_inherited_bindings"
+          },
+          {
+            "address": 22726320,
+            "size": 17602,
+            "name": "fallow_engine::health::coverage_gaps::scan_and_build"
+          },
+          {
+            "address": 6471528,
+            "size": 17601,
+            "name": "<serde_json::value::Value as serde_core::de::Deserializer>::deserialize_seq::<<alloc::vec::Vec<_> as serde_core::de::Deserialize>::deserialize::VecVisitor<fallow_cli::mutation_inspect::SavedMutant>>"
+          },
+          {
+            "address": 30437184,
+            "size": 17596,
+            "name": "fallow_extract::cache::conversion::restore"
+          },
+          {
+            "address": 11284912,
+            "size": 17593,
+            "name": "<fallow_connect::ConnectCommand as clap_builder::derive::FromArgMatches>::from_arg_matches_mut"
+          },
+          {
+            "address": 17329504,
+            "size": 17593,
+            "name": "fallow_core::plugins::trace_provenance::build_trace_provenance"
+          },
+          {
+            "address": 14841984,
+            "size": 17588,
+            "name": "fallow_core::analyze::package_cycles::find_package_cycles"
+          },
+          {
+            "address": 8829811,
+            "size": 17554,
+            "name": "fallow_cli::inspect::emit_inspect_bundle"
+          },
+          {
+            "address": 31771920,
+            "size": 17533,
+            "name": "fallow_graph::resolve::synthesize_project_edges"
+          },
+          {
+            "address": 33629184,
+            "size": 17523,
+            "name": "<fallow_mutation_runner::mutation::result_cache::ResultCache>::keys_only"
+          },
+          {
+            "address": 47624960,
+            "size": 17499,
+            "name": "bool libunwind::CFI_Parser<libunwind::LocalAddressSpace>::parseFDEInstructions<libunwind::Registers_x86_64>(libunwind::LocalAddressSpace&, libunwind::CFI_Parser<libunwind::LocalAddressSpace>::FDE_Info const&, libunwind::CFI_Parser<libunwind::LocalAddressSpace>::CIE_Info const&, libunwind::Registers_x86_64::link_hardened_reg_arg_t, int, libunwind::CFI_Parser<libunwind::LocalAddressSpace>::PrologInfo*)"
+          },
+          {
+            "address": 30711088,
+            "size": 17476,
+            "name": "<fallow_extract::cache::types::_::CachedModuleEncoder as bitcode::coder::Buffer>::collect_into"
+          }
+        ],
+        "rodata": [
+          {
+            "address": 52355072,
+            "size": 151552,
+            "name": "ecp_nistz256_precomputed"
+          },
+          {
+            "address": 52259008,
+            "size": 62208,
+            "name": "p521_g_pre_comp"
+          },
+          {
+            "address": 52582524,
+            "size": 48576,
+            "name": "curve25519_x25519base_alt_constant"
+          },
+          {
+            "address": 52533948,
+            "size": 48576,
+            "name": "curve25519_x25519base_constant"
+          },
+          {
+            "address": 52679676,
+            "size": 48576,
+            "name": "edwards25519_scalarmulbase_alt_constant"
+          },
+          {
+            "address": 52631100,
+            "size": 48576,
+            "name": "edwards25519_scalarmulbase_constant"
+          },
+          {
+            "address": 52321312,
+            "size": 30720,
+            "name": "p384_g_pre_comp"
+          },
+          {
+            "address": 52161984,
+            "size": 17152,
+            "name": "zmij_ecma::STATIC_DATA"
+          },
+          {
+            "address": 52144832,
+            "size": 17152,
+            "name": "zmij::STATIC_DATA"
+          },
+          {
+            "address": 48792784,
+            "size": 10416,
+            "name": "core::num::imp::dec2flt::table::POWER_OF_FIVE_128"
+          },
+          {
+            "address": 52136336,
+            "size": 8192,
+            "name": "zlib_rs::crc32::braid::CRC32_WORD_TABLE"
+          },
+          {
+            "address": 52026688,
+            "size": 8064,
+            "name": "unicode_id_start::tables::LEAF"
+          },
+          {
+            "address": 52520288,
+            "size": 6358,
+            "name": "kObjectData"
+          },
+          {
+            "address": 52042752,
+            "size": 6016,
+            "name": "unicode_width::tables::WIDTH_LEAVES"
+          },
+          {
+            "address": 52035072,
+            "size": 5760,
+            "name": "unicode_width::tables::WIDTH_LEAVES"
+          },
+          {
+            "address": 52741568,
+            "size": 4168,
+            "name": "__pow_log_data"
+          },
+          {
+            "address": 52247584,
+            "size": 4096,
+            "name": "mlkem_rej_uniform_table"
+          },
+          {
+            "address": 52506656,
+            "size": 3072,
+            "name": "g_p224_pre_comp"
+          },
+          {
+            "address": 52748768,
+            "size": 2760,
+            "name": "ipio2"
+          },
+          {
+            "address": 52256448,
+            "size": 2496,
+            "name": "mldsa_qdata"
+          }
+        ]
+      }
     }
+  },
+  "source": {
+    "run": "https://github.com/fallow-rs/fallow/actions/runs/49578997301",
+    "commit": "6de716cb13b7da658e726742924ec19af9067b74",
+    "runner": "ubuntu-24.04",
+    "image": "20261129.29.1",
+    "rustc": "1.100.0 (0ef1bc386 2026-11-09)",
+    "cargoBloat": "0.12.1",
+    "target": "x86_64-unknown-linux-musl",
+    "profile": "release-debug",
+    "pgo": false
   }
 }

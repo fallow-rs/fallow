@@ -16,7 +16,7 @@ on:
   workflow_dispatch:
     inputs:
       ledger:
-        description: Measure the CLI and upload the size ledger only
+        description: Run only the size job and upload both measurements
         type: boolean
         default: false
       profile:
@@ -76,8 +76,8 @@ jobs:
           sudo mkswap /swap-ledger
           sudo swapon /swap-ledger
 
-      # Rust panic strings include the registry path. Keep the Cargo home
-      # length at 17 bytes to match the Linux baseline.
+      # Rust panic strings include the registry path. Use the same Cargo
+      # home for every measurement and budget check.
       - name: Record CLI sizes
         if: inputs.ledger
         env:
@@ -113,11 +113,13 @@ jobs:
           CARGO_HOME: /tmp/ledger-cargo
         run: |
           target=x86_64-unknown-linux-musl
+          digest=$(sha256sum "$RUNNER_TEMP/fallow.profdata" | cut -c1-16)
+          mv "$RUNNER_TEMP/fallow.profdata" "$RUNNER_TEMP/$digest.profdata"
           for variant in default minimal; do
             args=()
             if [[ "$variant" == minimal ]]; then args+=(--no-default-features); fi
             cargo build --locked --release --target "$target" -p fallow-cli --bin fallow "${args[@]}" \
-              --config "target.$target.rustflags=['-Cprofile-use=$RUNNER_TEMP/fallow.profdata']"
+              --config "target.$target.rustflags=['-Cprofile-use=$RUNNER_TEMP/$digest.profdata']"
             echo "$variant $(stat -c %s "target/$target/release/fallow")" | tee -a pgo.txt
           done
 
@@ -128,8 +130,11 @@ jobs:
           path: pgo.txt
           if-no-files-found: error
 
+      - name: Restore the committed budgets
+        if: inputs.ledger
+        run: git restore -- benchmarks/ledger/binary-size.json
+
       - name: Check minimal and default CLI budgets
-        if: ${{ !inputs.ledger }}
         env:
           CARGO_HOME: /tmp/ledger-cargo
         run: node scripts/binary-size-ledger.mjs --check
