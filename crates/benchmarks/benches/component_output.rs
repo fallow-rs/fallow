@@ -40,7 +40,6 @@ fn create_ci_findings() -> Vec<CiFinding> {
             end_line: None,
             other_locations: Vec::new(),
             fingerprint: format!("fp-{index:04}"),
-            legacy_fingerprint: None,
             audit: None,
         })
         .collect()

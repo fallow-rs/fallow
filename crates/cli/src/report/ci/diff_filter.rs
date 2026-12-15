@@ -725,7 +725,6 @@ mod tests {
             end_line: None,
             other_locations: Vec::new(),
             fingerprint: "abc".into(),
-            legacy_fingerprint: None,
             audit: None,
         };
         let kept = filter_findings_from_path(
@@ -770,7 +769,6 @@ mod tests {
             end_line: None,
             other_locations: Vec::new(),
             fingerprint: "override".into(),
-            legacy_fingerprint: None,
             audit: None,
         };
         let source_level_in_diff = CiFinding {
@@ -782,7 +780,6 @@ mod tests {
             end_line: None,
             other_locations: Vec::new(),
             fingerprint: "in-diff".into(),
-            legacy_fingerprint: None,
             audit: None,
         };
         let source_level_outside_diff = CiFinding {
@@ -794,7 +791,6 @@ mod tests {
             end_line: None,
             other_locations: Vec::new(),
             fingerprint: "out-diff".into(),
-            legacy_fingerprint: None,
             audit: None,
         };
         let kept = summary_filter_with_scope(
@@ -852,7 +848,6 @@ mod tests {
             end_line: None,
             other_locations: Vec::new(),
             fingerprint: "dep".into(),
-            legacy_fingerprint: None,
             audit: None,
         };
         let kept = summary_filter_with_scope(vec![project_level], SummaryScope::Diff, |src| {
@@ -894,7 +889,6 @@ mod tests {
             end_line: None,
             other_locations: Vec::new(),
             fingerprint: "dep".into(),
-            legacy_fingerprint: None,
             audit: None,
         };
         let kept = summary_filter_with_scope(vec![project_level], SummaryScope::Diff, |src| {
@@ -921,7 +915,6 @@ mod tests {
             end_line: None,
             other_locations: Vec::new(),
             fingerprint: "a".into(),
-            legacy_fingerprint: None,
             audit: None,
         };
         let b = CiFinding {
@@ -933,7 +926,6 @@ mod tests {
             end_line: None,
             other_locations: Vec::new(),
             fingerprint: "b".into(),
-            legacy_fingerprint: None,
             audit: None,
         };
         let kept = summary_filter_with_scope(vec![a, b], SummaryScope::All, |findings| findings);
@@ -964,7 +956,6 @@ diff --git a/src/utils.ts b/src/utils.ts
                 end_line: 1,
             }],
             fingerprint: "cycle".into(),
-            legacy_fingerprint: None,
             audit: None,
         };
         let export = CiFinding {
@@ -976,7 +967,6 @@ diff --git a/src/utils.ts b/src/utils.ts
             end_line: None,
             other_locations: Vec::new(),
             fingerprint: "export".into(),
-            legacy_fingerprint: None,
             audit: None,
         };
         (DiffIndex::from_unified_diff(diff), vec![cycle, export])
@@ -1132,7 +1122,6 @@ diff --git a/src/a.ts b/src/a.ts
             end_line: None,
             other_locations: Vec::new(),
             fingerprint: "a".into(),
-            legacy_fingerprint: None,
             audit: None,
         };
         let drop = CiFinding {
@@ -1188,7 +1177,6 @@ diff --git a/src/a.ts b/src/a.ts
             end_line: Some(7),
             other_locations: Vec::new(),
             fingerprint: "range".into(),
-            legacy_fingerprint: None,
             audit: None,
         };
         let outside = CiFinding {

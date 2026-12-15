@@ -427,6 +427,7 @@ pub struct CombinedMeta {
 )]
 #[serde(tag = "kind")]
 pub enum FallowOutput<
+    Fix,
     Audit,
     Explain,
     Inspect,
@@ -472,6 +473,9 @@ pub enum FallowOutput<
     MutationLaws,
     MutationVerifyTests,
 > {
+    /// `fallow fix --format json`.
+    #[serde(rename = "fix")]
+    Fix(Fix),
     /// `fallow audit --format json`.
     #[serde(rename = "audit")]
     Audit(Audit),

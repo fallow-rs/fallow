@@ -272,7 +272,6 @@ mod tests {
             end_line: None,
             other_locations: Vec::new(),
             fingerprint: "abc".to_owned(),
-            legacy_fingerprint: None,
             audit: None,
         };
 
@@ -293,7 +292,6 @@ mod tests {
             end_line: None,
             other_locations: Vec::new(),
             fingerprint: "abc".to_owned(),
-            legacy_fingerprint: None,
             audit: None,
         };
 
@@ -433,7 +431,6 @@ mod tests {
             end_line: None,
             other_locations: Vec::new(),
             fingerprint: "abc".to_owned(),
-            legacy_fingerprint: None,
             audit: None,
         }
     }
@@ -553,7 +550,6 @@ mod tests {
             end_line: None,
             other_locations: Vec::new(),
             fingerprint: "abc".to_owned(),
-            legacy_fingerprint: None,
             audit: None,
         };
         let survived = finding(crate::report::mutation_evidence::MUTATION_SURVIVED_RULE);
@@ -583,7 +579,6 @@ mod tests {
             end_line: None,
             other_locations: Vec::new(),
             fingerprint: "abc".to_owned(),
-            legacy_fingerprint: None,
             audit: None,
         };
         for provider in [Provider::Github, Provider::Gitlab] {

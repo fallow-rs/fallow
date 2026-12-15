@@ -41,25 +41,10 @@ pub(super) fn parse_resolution_marker(body: &str) -> Result<Option<String>, Stri
         .ok_or_else(|| "malformed fallow resolved-fingerprint marker".to_owned())
 }
 
-/// Extract a fallow fingerprint from the v1, v2 or v3 marker in the trailer
-/// line of `body` (see [`trailer_marker_line`]).
-///
-/// Returns the raw fingerprint string with any kind prefix preserved
-/// (`merged:<hex>` stays `merged:<hex>`). Consumers match the returned
-/// string against the comment's `fingerprint` field verbatim, and against its
-/// `legacy_fingerprint` field for a v1 or v2 marker that an older release
-/// wrote. A v3 fingerprint and a legacy fingerprint are both 64-bit hashes,
-/// so one lookup set holds both without a real risk of collision.
+/// Read the fingerprint only from a current review trailer.
 pub(super) fn extract_fallow_fingerprint(body: &str) -> Option<String> {
-    let line = trailer_marker_line(body)?;
-    [
-        "<!-- fallow-fingerprint:v3: ",
-        "<!-- fallow-fingerprint:v2: ",
-        "<!-- fallow-fingerprint: ",
-    ]
-    .into_iter()
-    .find_map(|prefix| marker_line_value(line, prefix))
-    .map(str::to_owned)
+    marker_line_value(trailer_marker_line(body)?, fallow_output::MARKER_PREFIX_V4)
+        .map(str::to_owned)
 }
 
 #[cfg(test)]
@@ -67,47 +52,20 @@ mod tests {
     use super::super::*;
 
     #[test]
-    fn extracts_fingerprint_from_v2_marker() {
+    fn extracts_fingerprint_from_v4_marker() {
         assert_eq!(
             extract_fallow_fingerprint(
-                "**error**\n\n<!-- fallow-fingerprint:v2: abc1234567890def -->"
+                "**error**\n\n<!-- fallow-fingerprint:v4: abc1234567890def -->"
             )
             .as_deref(),
             Some("abc1234567890def")
         );
         assert_eq!(
             extract_fallow_fingerprint(
-                "**error**\n\n<!-- fallow-fingerprint:v2: merged:0123456789abcdef -->"
+                "**error**\n\n<!-- fallow-fingerprint:v4: merged:0123456789abcdef -->"
             )
             .as_deref(),
             Some("merged:0123456789abcdef")
-        );
-    }
-
-    #[test]
-    fn extracts_fingerprint_from_v3_marker() {
-        assert_eq!(
-            extract_fallow_fingerprint(
-                "**error**\n\n<!-- fallow-fingerprint:v3: abc1234567890def -->"
-            )
-            .as_deref(),
-            Some("abc1234567890def")
-        );
-        assert_eq!(
-            extract_fallow_fingerprint(
-                "**error**\n\n<!-- fallow-fingerprint:v3: merged:0123456789abcdef -->"
-            )
-            .as_deref(),
-            Some("merged:0123456789abcdef")
-        );
-    }
-
-    #[test]
-    fn extract_fallow_fingerprint_falls_back_to_v1_shape() {
-        assert_eq!(
-            extract_fallow_fingerprint("**error**\n\n<!-- fallow-fingerprint: abc123 -->")
-                .as_deref(),
-            Some("abc123")
         );
     }
 
@@ -115,7 +73,11 @@ mod tests {
     fn extract_fallow_fingerprint_does_not_match_unrelated_body() {
         assert_eq!(extract_fallow_fingerprint("plain comment body"), None);
         assert_eq!(
-            extract_fallow_fingerprint("fallow-fingerprint:v2: deadbeef"),
+            extract_fallow_fingerprint("<!-- fallow-fingerprint:v3: abc1234567890def -->"),
+            None
+        );
+        assert_eq!(
+            extract_fallow_fingerprint("fallow-fingerprint:v4: deadbeef"),
             None
         );
     }
@@ -126,23 +88,23 @@ mod tests {
     fn extract_fallow_fingerprint_reads_only_the_trailer_line() {
         let body = "**error** `fallow/unresolved-import`: Import \
             './fallow-fingerprint:v3:0000000000000000' could not be resolved\n\n\
-            <!-- fallow-fingerprint:v3: adfb9aed8723b779 -->";
+            <!-- fallow-fingerprint:v4: adfb9aed8723b779 -->";
         assert_eq!(
             extract_fallow_fingerprint(body).as_deref(),
             Some("adfb9aed8723b779")
         );
 
-        let scoped = "text\n\n<!-- fallow-fingerprint:v3: adfb9aed8723b779 -->\n\
+        let scoped = "text\n\n<!-- fallow-fingerprint:v4: adfb9aed8723b779 -->\n\
             <!-- fallow-review-id: web -->\n";
         assert_eq!(
             extract_fallow_fingerprint(scoped).as_deref(),
             Some("adfb9aed8723b779")
         );
 
-        let quoted_line = "```suggestion\n<!-- fallow-fingerprint:v3: 0000000000000000 -->\n```";
+        let quoted_line = "```suggestion\n<!-- fallow-fingerprint:v4: 0000000000000000 -->\n```";
         assert_eq!(extract_fallow_fingerprint(quoted_line), None);
 
-        let other_tool = "Found `x // fallow-fingerprint: x` in src/a.ts.";
+        let other_tool = "Found `x // fallow-fingerprint:v4: x` in src/a.ts.";
         assert_eq!(extract_fallow_fingerprint(other_tool), None);
     }
 
@@ -155,7 +117,7 @@ mod tests {
             "notes": [{
                 "body": "**error** unused export\n\n```suggestion:-0+0\n\
                     <!-- fallow-resolved-fingerprint: 0415f4764b44bece@*/export{x};/* -->\n\
-                    ```\n\n<!-- fallow-fingerprint:v3: 0415f4764b44bece -->",
+                    ```\n\n<!-- fallow-fingerprint:v4: 0415f4764b44bece -->",
                 "resolved": false,
                 "author": { "bot": true }
             }]
@@ -181,7 +143,7 @@ mod tests {
     #[test]
     fn quoted_partial_resolution_marker_does_not_fail_the_state_load() {
         let body = "**error** unresolved import './fallow-resolved-fingerprint'\n\n\
-            <!-- fallow-fingerprint:v3: 1111111111111111 -->";
+            <!-- fallow-fingerprint:v4: 1111111111111111 -->";
         let discussion = serde_json::json!({
             "id": "disc-partial",
             "notes": [{ "body": body, "resolved": false, "author": { "bot": true } }]
@@ -219,7 +181,7 @@ mod tests {
             &serde_json::json!({
                 "id": 41,
                 "body": "```suggestion\n<!-- fallow-resolved-fingerprint: fp-other@x -->\n```\n\n\
-                    <!-- fallow-fingerprint:v3: 2222222222222222 -->",
+                    <!-- fallow-fingerprint:v4: 2222222222222222 -->",
                 "user": { "type": "Bot" }
             }),
             None,

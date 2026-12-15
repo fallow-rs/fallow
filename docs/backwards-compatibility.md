@@ -2,6 +2,155 @@
 
 Starting with v1.0, fallow follows [semantic versioning](https://semver.org/).
 
+## GitHub Action and GitLab CI in v4 (2026-12-15)
+
+Both integrations require report protocol 1. They read the analysis result
+from `exit_code` at the root of the report. An incomplete required comparison
+still fails with exit code 2 in report-only mode. A removed option with a
+nonempty value, including `false` or `0`, also stops the job with exit code 2.
+Remove each old setting after you set its replacement.
+
+The fingerprint of a finding stays the same. A v4 job matches only
+`fallow-fingerprint:v4:` markers. It can post a comment once more for a
+finding that has only a v3 thread. Close old threads manually.
+
+### GitHub Action
+
+Use `fallow-rs/fallow@v4` with fallow 4. The `version` input defaults to `^4`.
+A project dependency does not select the CLI version. To keep fallow 3, use
+`fallow-rs/fallow@v3`.
+
+Use `only-analyses` and `skip-analyses` for analyses. Use `only-rules` and
+`skip-rules` for rule codes or groups. For example, use `unused-export` for
+one rule and `cycles` for the cycle group. The CLI checks each list.
+To keep the v3 dependency checks, set `only-rules: unused-deps,misplaced-deps`.
+Replace `command: dupes` with `command: duplication`. Use `duplication`
+in analysis lists and in the config.
+
+Replace `command: check` with `command: dead-code`. For `circular-deps`, use
+`command: architecture` and `only-rules: cycles`. To run both checks, use
+two steps or a combined run. Replace the three baseline inputs with
+`baseline` and supply one v4 container. Remove references to the
+`baseline-saved-by` and `baseline-unrecognised` outputs. The report no
+longer includes these values.
+
+Use `command: fix` only for previews. Keep `dry-run: true`.
+A request to apply fixes stops the job with exit code 2.
+Remove `--yes`, `--force` and `--plan` from `args`.
+Review the JSON preview. Run `fallow fix --plan <FILE>` separately
+on the same revision with the same scope and policy options.
+
+Set `report-only: true` to publish findings without enforcing analysis gates.
+Replace `steps.fallow.outputs.issues` with `steps.fallow.outputs.findings`
+if the step ID is `fallow`. The output reads `summary.total_findings`,
+which replaces `summary.total_issues`. It includes warnings. A fix plan
+lists edits in `fixes` and reports zero findings.
+
+| Removed Action input | Replacement |
+|---|---|
+| `issue-types` | `only-rules`. Use `boundaries` for boundary checks and `policy-violation` for policy. |
+| `only` | `only-analyses` |
+| `skip` | `skip-analyses` |
+| `fail-on-issues` | `fail-on-findings` |
+| `dupes-mode` | `duplication.mode` in `.fallowrc` |
+| `min-tokens` | `duplication.minTokens` in `.fallowrc` |
+| `min-lines` | `duplication.minLines` in `.fallowrc` |
+| `threshold` | `duplication.threshold` in `.fallowrc` |
+| `skip-local` | `duplication.skipLocal` in `.fallowrc` |
+| `cross-language` | `duplication.crossLanguage` in `.fallowrc` |
+| `ignore-imports` | `duplication.ignoreImports` in `.fallowrc` |
+| `max-cyclomatic` | `health.maxCyclomatic` in `.fallowrc` |
+| `max-cognitive` | `health.maxCognitive` in `.fallowrc` |
+| `max-crap` | `health.maxCrap` in `.fallowrc` |
+| `max-file-lines` | `health.maxFileLines` in `.fallowrc` |
+| `top` | `--top` in `args` |
+| `sort` | `--sort` in `args` |
+| `file-scores` | `--file-scores` in `args` |
+| `hotspots` | `--hotspots` in `args` |
+| `targets` | `--targets` in `args` |
+| `complexity` | `--complexity` in `args` |
+| `since` | `--since` in `args` |
+| `min-commits` | `--min-commits` in `args` |
+| `min-invocations-hot` | `--min-invocations-hot` in `args` |
+| `min-observation-volume` | `--min-observation-volume` in `args` |
+| `low-traffic-threshold` | `--low-traffic-threshold` in `args` |
+| `production-dead-code` | `production.deadCode` in `.fallowrc` |
+| `dead-code-baseline` | `baseline` |
+| `production-health` | `production.health` in `.fallowrc` |
+| `health-baseline` | `baseline` |
+| `production-dupes` | `production.duplication` in `.fallowrc` |
+| `dupes-baseline` | `baseline` |
+| `include-entry-exports` | `includeEntryExports` in `.fallowrc` |
+| `type-aware-projects` | `typeAware.projects` in `.fallowrc` |
+| `type-aware-require` | `typeAware.require` in `.fallowrc` |
+
+### GitLab CI
+
+Use the v4 template with fallow 4. `FALLOW_VERSION` defaults to `^4`.
+With `FALLOW_SKIP_INSTALL=true`, the template checks the version on `PATH`.
+To keep fallow 3, use the v3 template.
+
+Use `FALLOW_ONLY_ANALYSES` and `FALLOW_SKIP_ANALYSES` for analyses.
+Use `FALLOW_ONLY_RULES` and `FALLOW_SKIP_RULES` for rule codes or groups.
+For example, use `unused-export` for one rule or `cycles` for the cycle group.
+To keep the v3 dependency checks, set
+`FALLOW_ONLY_RULES=unused-deps,misplaced-deps`.
+Replace `FALLOW_COMMAND=dupes` with `FALLOW_COMMAND=duplication`.
+Use `duplication` in analysis lists and in the config.
+Read `summary.total_findings` in place of `summary.total_issues`.
+
+Replace `FALLOW_COMMAND=check` with `FALLOW_COMMAND=dead-code`. For
+`circular-deps`, use `FALLOW_COMMAND=architecture` and
+`FALLOW_ONLY_RULES=cycles`. Set `FALLOW_BASELINE` to one v4 container.
+
+Use `FALLOW_COMMAND=fix` only for previews. Keep `FALLOW_DRY_RUN=true`.
+A request to apply fixes stops the job with exit code 2.
+Remove `--yes`, `--force` and `--plan` from `FALLOW_ARGS`.
+Review the JSON preview. Run `fallow fix --plan <FILE>` separately
+on the same revision with the same scope and policy options.
+
+Set `FALLOW_REPORT_ONLY=true` to publish findings without enforcing analysis gates.
+
+| Removed GitLab variable | Replacement |
+|---|---|
+| `FALLOW_ISSUE_TYPES` | `FALLOW_ONLY_RULES`. Use `boundaries` for boundary checks and `policy-violation` for policy. |
+| `FALLOW_ONLY` | `FALLOW_ONLY_ANALYSES` |
+| `FALLOW_SKIP` | `FALLOW_SKIP_ANALYSES` |
+| `FALLOW_FAIL_ON_ISSUES` | `FALLOW_FAIL_ON_FINDINGS` |
+| `FALLOW_DUPES_MODE` | `duplication.mode` in `.fallowrc` |
+| `FALLOW_MIN_TOKENS` | `duplication.minTokens` in `.fallowrc` |
+| `FALLOW_MIN_LINES` | `duplication.minLines` in `.fallowrc` |
+| `FALLOW_THRESHOLD` | `duplication.threshold` in `.fallowrc` |
+| `FALLOW_SKIP_LOCAL` | `duplication.skipLocal` in `.fallowrc` |
+| `FALLOW_CROSS_LANGUAGE` | `duplication.crossLanguage` in `.fallowrc` |
+| `FALLOW_IGNORE_IMPORTS` | `duplication.ignoreImports` in `.fallowrc` |
+| `FALLOW_MAX_CYCLOMATIC` | `health.maxCyclomatic` in `.fallowrc` |
+| `FALLOW_MAX_COGNITIVE` | `health.maxCognitive` in `.fallowrc` |
+| `FALLOW_MAX_CRAP` | `health.maxCrap` in `.fallowrc` |
+| `FALLOW_MAX_FILE_LINES` | `health.maxFileLines` in `.fallowrc` |
+| `FALLOW_TOP` | `--top` in `FALLOW_ARGS` |
+| `FALLOW_SORT` | `--sort` in `FALLOW_ARGS` |
+| `FALLOW_FILE_SCORES` | `--file-scores` in `FALLOW_ARGS` |
+| `FALLOW_HOTSPOTS` | `--hotspots` in `FALLOW_ARGS` |
+| `FALLOW_TARGETS` | `--targets` in `FALLOW_ARGS` |
+| `FALLOW_COMPLEXITY` | `--complexity` in `FALLOW_ARGS` |
+| `FALLOW_SINCE` | `--since` in `FALLOW_ARGS` |
+| `FALLOW_MIN_COMMITS` | `--min-commits` in `FALLOW_ARGS` |
+| `FALLOW_MIN_INVOCATIONS_HOT` | `--min-invocations-hot` in `FALLOW_ARGS` |
+| `FALLOW_MIN_OBSERVATION_VOLUME` | `--min-observation-volume` in `FALLOW_ARGS` |
+| `FALLOW_LOW_TRAFFIC_THRESHOLD` | `--low-traffic-threshold` in `FALLOW_ARGS` |
+| `FALLOW_PRODUCTION_DEAD_CODE` | `production.deadCode` in `.fallowrc` |
+| `FALLOW_AUDIT_DEAD_CODE_BASELINE` | `FALLOW_BASELINE` |
+| `FALLOW_PRODUCTION_HEALTH` | `production.health` in `.fallowrc` |
+| `FALLOW_HEALTH_BASELINE` | `FALLOW_BASELINE` |
+| `FALLOW_AUDIT_HEALTH_BASELINE` | `FALLOW_BASELINE` |
+| `FALLOW_PRODUCTION_DUPES` | `production.duplication` in `.fallowrc` |
+| `FALLOW_DUPES_BASELINE` | `FALLOW_BASELINE` |
+| `FALLOW_AUDIT_DUPES_BASELINE` | `FALLOW_BASELINE` |
+| `FALLOW_INCLUDE_ENTRY_EXPORTS` | `includeEntryExports` in `.fallowrc` |
+| `FALLOW_TYPE_AWARE_PROJECTS` | `typeAware.projects` in `.fallowrc` |
+| `FALLOW_TYPE_AWARE_REQUIRE` | `typeAware.require` in `.fallowrc` |
+
 ## Mutant ID epochs
 
 Mutation documents version their ID rules separately from `schema_version`.
@@ -601,12 +750,23 @@ These interfaces are covered by semver. Breaking changes require a major version
   keeps its identity and no resolved review thread reopens. Every string above is
   absent on a run that read every file it discovered.
 - **Workspace-listing diagnostic paths**: `workspace_diagnostics[].path` on the `list-workspaces` envelope (`fallow workspaces --format json`, `fallow list --workspaces --format json`, `fallow list --format json`, and the MCP `project_info` tool) is now project-root-relative with forward slashes, matching the `workspaces[].path` field beside it. It previously emitted the absolute filesystem path, the one place in any fallow JSON envelope that did. The field's type is unchanged, so no `schema_version` moves; a consumer that treated this one path as absolute must join it onto the project root. A path outside the project root stays absolute.
-- **Document-root structure**: every object-shaped `--format json` envelope covered by the typed root schema (`FallowOutput`) carries a top-level `kind` discriminator. Consumers should branch on `kind` instead of probing for unique field presence. The authoritative set of typed root kinds lives in `docs/output-schema.json`; the factual list below is checked against that schema manifest:
+- **Tagged root envelopes** are required when a `FallowOutput` report has
+  a JSON object at its root. The root has a top-level `kind` discriminator. Use
+  `kind` to identify the report. The schema in `docs/output-schema.json`
+  defines the supported values. A test compares this list with the schema.
   <!-- fallow-output-kind-list:start -->
-  `audit`, `explain`, `inspect_target`, `trace`, `trace-error`, `review-envelope`, `review-reconcile`, `coverage-setup`, `coverage-analyze`, `list-boundaries`, `list-workspaces`, `health`, `duplication`, `dead-code-grouped`, `architecture-grouped`, `impact`, `impact-cross-repo`, `security`, `security-survivors`, `security-blind-spots`, `dead-code`, `architecture`, `combined`, `feature-flags`, `audit-brief`, `decision-surface`, `review-walkthrough-guide`, `review-walkthrough-validation`, `suppression-inventory`, `doctor`, `type-aware-status`, `similar-code`, `similar-code-inspect`, `similar-code-review`, `similar-code-status`, `similar-code-cache-clear`, `mutation`, `mutation-plan`, `mutation-inspect`, `mutation-tasks`, `mutation-claims`, `mutation-laws`, `mutation-verify-tests`
+  `fix`, `audit`, `explain`, `inspect_target`, `trace`, `trace-error`, `review-envelope`, `review-reconcile`, `coverage-setup`, `coverage-analyze`, `list-boundaries`, `list-workspaces`, `health`, `duplication`, `dead-code-grouped`, `architecture-grouped`, `impact`, `impact-cross-repo`, `security`, `security-survivors`, `security-blind-spots`, `dead-code`, `architecture`, `combined`, `feature-flags`, `audit-brief`, `decision-surface`, `review-walkthrough-guide`, `review-walkthrough-validation`, `suppression-inventory`, `doctor`, `type-aware-status`, `similar-code`, `similar-code-inspect`, `similar-code-review`, `similar-code-status`, `similar-code-cache-clear`, `mutation`, `mutation-plan`, `mutation-inspect`, `mutation-tasks`, `mutation-claims`, `mutation-laws`, `mutation-verify-tests`
   <!-- fallow-output-kind-list:end -->
   A saved baseline file also carries a top-level `kind`, and it is NOT one of these root kinds: a baseline is not a report, its token set is the three commands that save one, and its contract is the separate bullet under **CLI interface** below.
-  Tagged root envelopes are now the only supported object-shaped JSON contract. `CodeClimateOutput` stays as a sibling root branch because the Code Climate / GitLab Code Quality spec requires a bare JSON array at the root; discriminate it by checking whether the document root is an array. Helper/spec JSON roots outside `FallowOutput`, such as `fix`, `fallow config`, non-boundary `fallow list` modes, SARIF, CodeClimate, telemetry, the `audit-cache remove` and `audit-cache prune` maintenance envelopes, the `baselines-prune` envelope, and baseline/config files written by fallow, are not part of this envelope contract. These maintenance envelopes still carry their own `kind` and `schema_version` fields and follow the same additive-only evolution policy.
+  The `fix` report covers a preview and the result of an approved plan.
+  `CodeClimateOutput` has a separate root branch because GitLab Code Quality
+  requires an array. Check the root type to identify it.
+
+  The `FallowOutput` contract excludes `fallow config`, `fallow list` modes
+  other than boundaries, SARIF, CodeClimate, telemetry, baseline files and
+  config files. The maintenance reports for `audit-cache remove`,
+  `audit-cache prune` and `baselines-prune` have their own `kind` and
+  `schema_version`. The same rules for additive changes apply to them.
 - **Security rule severities in `config.rules` are top-level values**: in the `security` envelope, `config.rules.security_client_server_leak` and `config.rules.security_sink` report the `configured` and `effective` severity of the top-level `rules` only. A matching `overrides[].rules` entry can set another severity for a path. An `off` override drops the candidates in that path. An `error` override makes the run exit 1 when a candidate in that path stays, also when `effective` is `warn`. The fields keep their shape and meaning, so `schema_version` does not change.
 - **Security survivor schema**: `security-survivors` uses schema version `2`; `summary.unverdicted` is required and reports candidates without matching verifier verdicts.
 - **Duplication stats under `--top`**: the `duplication` envelope moves to schema version `10` and the programmatic duplication envelope to `4`. `stats.clone_groups` and `stats.clone_instances` now describe the corpus the run measured, exactly like `stats.files_with_clones` and `stats.duplication_percentage` beside them. Before, `--top N` truncated `clone_groups[]` and then rewrote those two counters from the truncated array while the other two stayed corpus-wide, so one object reported two different scopes: on a sample project `9`/`19`/`12`/`4.7268` became `2`/`4`/`12`/`4.7268`. Two required integers replace what the rewrite used to encode: `clone_groups_shown` is the length of `clone_groups[]` and `clone_groups_omitted` is what a presentation cap withheld, so `clone_groups_shown + clone_groups_omitted == stats.clone_groups` always holds and is `0` on an untruncated run. Scope filters (`--changed-since`, `--workspace`, a duplication baseline) still recompute `stats` against the narrowed corpus and therefore omit nothing. A consumer that read `stats.clone_groups` as "how many groups are in this array" reads `clone_groups_shown` instead. `fallow dead-code --format json` is deliberately unchanged: `--top` stays human-output-only there, because that envelope drives exit codes and CI baselines and a consumer can slice a JSON array itself. The family axis carried the identical defect and is fixed in the same version, so no `schema_version` moves again: `--top` rebuilds `clone_families[]` from the groups that survive the cap, and on a sample project the array fell from `163` families to `3` with nothing on the envelope recording the drop, no corpus-wide family counter to compare it against, and a human notice that named the group axis only. A new required integer `stats.clone_families` counts the families the scoped corpus holds after filtering, and two new required integers `clone_families_shown` and `clone_families_omitted` split it exactly as the group pair does, so `clone_families_shown + clone_families_omitted == stats.clone_families` always holds and is `0` on an untruncated run. `stats.clone_families` is present on every duplication `stats` object, including each `--group-by` bucket, where it counts the families overlapping that bucket. Human output moves with the wire: the default report's `Duplication (N clone groups)` header and its withheld-groups footer now name the measured corpus instead of the capped listing (under `--top 3` that project printed `3` as the project total and dropped the footer entirely), the footer additionally names the families a cap withheld, and the `--summary` block's withheld-notice covers both axes and states both corpus totals. The footer reads `... N of M clone groups withheld by a display limit` and `... N of M clone families withheld by --top`: the two axes are narrowed by different mechanisms, so neither line claims the other's limit, and the wording holds at `--top 0`, where nothing was listed. Both human clean states test the measured corpus rather than the length of `clone_groups[]`, so `--top 0` no longer prints `No code duplication found` (or, under `--summary`, `No duplication found`) over a run whose `stats.clone_groups` is non-zero. Markdown output moves with them: `## Fallow: N clone groups found (P% duplication)` counted the listing while the rate beside it described the corpus, so the heading now counts the corpus and an italic line below it names how many groups and families a display limit withheld.

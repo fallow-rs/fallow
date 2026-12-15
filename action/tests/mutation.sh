@@ -14,7 +14,6 @@ AM_FIXTURES="$AM_ROOT/ci/tests/fixtures"
 AM_TMP=$(mktemp -d)
 AM_BIN="$AM_TMP/bin"
 mkdir -p "$AM_BIN"
-AM_REPORT_VERSION=$(bash -c '. "$1"; printf "%s" "$MUTATION_REPORT_VERSION"' _ "$AM_ROOT/ci/scripts/mutation_common.sh")
 
 am_assert_eq() {
   local actual="$1" expected="$2" name="$3"
@@ -26,7 +25,7 @@ am_assert_eq() {
 }
 
 # Report fixtures with a gate entry, made from the shared fixtures.
-jq '.gate_outcomes = {"mutation-min-score": {"status": "fail", "enforced": true, "observed": 50.0, "threshold": 80.0}}' \
+jq '.exit_code = 1 | .gate_outcomes = {"mutation-min-score": {"status": "fail", "enforced": true, "observed": 50.0, "threshold": 80.0}}' \
   "$AM_FIXTURES/mutation-partial.json" > "$AM_TMP/mutation-gate-fail.json"
 jq '.gate_outcomes = {"mutation-min-score": {"status": "pass", "enforced": true, "observed": 100.0, "threshold": 80.0}}' \
   "$AM_FIXTURES/mutation-clean.json" > "$AM_TMP/mutation-gate-pass.json"
@@ -166,12 +165,12 @@ am_render() {
   local work=$1 script=$2
   shift 2
   mkdir -p "$work"
-  [ -f "$work/fallow-results.json" ] || printf '{"kind":"dead-code","schema_version":9}\n' > "$work/fallow-results.json"
+  cp "$FIXTURES/dead-code.json" "$work/fallow-results.json"
   (
     cd "$work" || exit 99
-    export GH_TOKEN=test PR_NUMBER=12 GH_REPO=owner/repo FALLOW_COMMAND=check
-    export FALLOW_ROOT=. INPUT_ROOT=. MAX_ANNOTATIONS=50 ACTION_JQ_DIR="$DIR/../jq"
-    export FALLOW_RESULTS_FILE="$work/fallow-results.json" HAS_NATIVE_REPORT=true
+    export GH_TOKEN=test PR_NUMBER=12 GH_REPO=owner/repo FALLOW_COMMAND=dead-code
+    export FALLOW_ROOT=. INPUT_ROOT=. MAX_ANNOTATIONS=50
+    export FALLOW_RESULTS_FILE="$work/fallow-results.json"
     export FALLOW_DIFF_FILE="$work/none.diff"
     # summary.sh and annotate.sh run $FALLOW_BIN before PATH, and the CI job
     # of the current binary sets it, so the stub must win here.
@@ -213,13 +212,6 @@ am_assert_eq "$(am_output "$W" outcome)" "ok" "action mutation: a fork PR in a p
 am_assert_eq "$(am_output "$W" cache_save)" "false" "action mutation: a fork PR never saves the result cache"
 assert_contains "$(grep '^fallow mutation --root' "$W/mock.log")" "--reach-selection off" \
   "action mutation: a fork PR turns the reach selection off, because it saves no record"
-
-W="$AM_TMP/fork-pr-old-cli"
-am_run "$W" run EVENT_NAME=pull_request PR_NUMBER=12 PR_HEAD_REPO=someone/fork GH_REPO=owner/repo \
-  FALLOW_MUTATION_SCOPE=all MOCK_NO_REACH_SELECTION=1 MOCK_MUTATION_REPORT="$AM_FIXTURES/mutation-clean.json" > /dev/null
-am_assert_eq "$(am_output "$W" outcome)" "ok" "action mutation: a fork PR with a CLI without reach selection runs"
-assert_not_contains "$(grep '^fallow mutation --root' "$W/mock.log")" "--reach-selection" \
-  "action mutation: a CLI without --reach-selection gets no such flag"
 
 W="$AM_TMP/same-repo-pr-reach"
 am_run "$W" run EVENT_NAME=pull_request PR_NUMBER=12 PR_HEAD_REPO=owner/repo GH_REPO=owner/repo \
@@ -302,14 +294,14 @@ mkdir -p "$W/.fallow/mutation"
 printf '{}\n' > "$W/.fallow/mutation/results.json"
 am_run "$W" run EVENT_NAME=pull_request PR_NUMBER=12 PR_HEAD_REPO=owner/repo GH_REPO=owner/repo \
   FALLOW_MUTATION_SCOPE=changed FALLOW_DIFF_FILE="$SCOPE_DIFF" FALLOW_MUTATION_TIME_BUDGET=10m \
-  HAS_MUTATION_REPORT=true MOCK_MUTATION_REPORT="$AM_FIXTURES/mutation-partial.json" > /dev/null
+  MOCK_MUTATION_REPORT="$AM_FIXTURES/mutation-partial.json" > /dev/null
 assert_not_contains "$(cat "$W/mock.log")" "--allow-dirty" "action mutation: never passes --allow-dirty"
 am_assert_eq "$(am_output "$W" outcome)" "ok" "action mutation: outcome output"
 am_assert_eq "$(am_output "$W" completion)" "partial" "action mutation: completion output comes from the report"
 am_assert_eq "$(am_output "$W" score)" "50" "action mutation: score output in percent comes from the report"
 am_assert_eq "$(am_output "$W" results)" "./fallow-mutation.json" "action mutation: results output"
 am_assert_eq "$(am_output "$W" cache_save)" "true" "action mutation: a same-repository PR saves the result cache"
-am_assert_eq "$(am_output "$W" report_rendered)" "true" "action mutation: the report_rendered output follows the probe"
+am_assert_eq "$(am_output "$W" report_rendered)" "true" "action mutation: the CLI renders the report"
 am_assert_eq "$(am_output "$W" section)" "" "action mutation: the step has no section output"
 am_assert_eq "$(am_env "$W" FALLOW_MUTATION_RESULTS_FILE)" "./fallow-mutation.json" "action mutation: the run step exports the report path"
 am_assert_eq "$(am_env "$W" FALLOW_MUTATION_STATUS_FILE)" "./fallow-mutation-status.json" "action mutation: the run step exports the status path"
@@ -336,7 +328,7 @@ assert_contains "$(cat "$W/stdout.log")" "::error title=Fallow mutation::fallow 
   "action mutation: the tool failure line is escaped and names the outcome and the code"
 
 W="$AM_TMP/gate"
-am_run "$W" run EVENT_NAME=push FALLOW_MUTATION_SCOPE=all FALLOW_MUTATION_MIN_SCORE=80 MOCK_MUTATION_EXIT=1 \
+am_run "$W" run EVENT_NAME=push FALLOW_MUTATION_SCOPE=all FALLOW_MUTATION_MIN_SCORE=80 MOCK_MUTATION_EXIT=0 \
   MOCK_MUTATION_REPORT="$AM_TMP/mutation-gate-fail.json" > /dev/null
 RC=$(am_run "$W" gate FALLOW_MUTATION_STATUS_FILE="$W/fallow-mutation-status.json")
 am_assert_eq "$RC" "1" "action mutation: a failed score gate fails the result step with 1"
@@ -405,82 +397,43 @@ RC=$(am_run "$W" test EVENT_NAME=pull_request_target FALLOW_MUTATION_ROOT=app FA
 am_assert_eq "$RC" "0" "action mutation test: a refused event passes the step, and the result step fails the job"
 assert_not_contains "$(cat "$W/mock.log" 2>/dev/null)" "test-command" "action mutation test: a refused event does not run the test command"
 
-# --- A CLI without the mutation command ---
-
-W="$AM_TMP/no-command"
-RC=$(am_run "$W" run EVENT_NAME=push FALLOW_MUTATION_SCOPE=all MOCK_NO_MUTATION=1 MOCK_FALLOW_VERSION=3.10.0)
-am_assert_eq "$RC" "0" "action mutation: a CLI without the command still lets the analysis run"
-am_assert_eq "$(am_output "$W" outcome)" "tool-failed" "action mutation: a CLI without the command is a tool failure"
-am_assert_eq "$(cat "$W/mock.log" 2>/dev/null | grep -c '^fallow mutation --root' || true)" "0" "action mutation: the step does not start a run without the command"
-RC=$(am_run "$W" gate FALLOW_MUTATION_STATUS_FILE="$W/fallow-mutation-status.json" FALLOW_MUTATION_RESULTS_FILE="$W/fallow-mutation.json")
-am_assert_eq "$RC" "2" "action mutation: a CLI without the command fails the result step"
-assert_contains "$(cat "$W/stdout.log")" "fallow 3.10.0 has no mutation command." "action mutation: the error names the CLI version"
-
 # --- The render steps pass the mutation result to fallow report ---
 
 W="$AM_TMP/render"
 am_run "$W" run EVENT_NAME=push FALLOW_MUTATION_SCOPE=all FALLOW_MUTATION_MIN_SCORE=80 MOCK_MUTATION_EXIT=1 \
-  HAS_MUTATION_REPORT=true MOCK_MUTATION_REPORT="$AM_TMP/mutation-gate-fail.json" > /dev/null
+  MOCK_MUTATION_REPORT="$AM_TMP/mutation-gate-fail.json" > /dev/null
 am_load_env "$W"
 for script in comment.sh review.sh summary.sh annotate.sh; do
   RW="$W/$script.d"
-  am_render "$RW" "$script" HAS_MUTATION_REPORT=true "${AM_RUN_ENV[@]}" \
+  am_render "$RW" "$script" "${AM_RUN_ENV[@]}" \
     FALLOW_MUTATION_RESULTS_FILE="$W/fallow-mutation.json" FALLOW_MUTATION_STATUS_FILE="$W/fallow-mutation-status.json"
   assert_contains "$(am_report_lines "$RW")" "--mutation-report $W/fallow-mutation.json" \
     "action render: $script passes --mutation-report to fallow report"
 done
 
 W="$AM_TMP/render-refused"
-am_run "$W" run EVENT_NAME=pull_request_target FALLOW_MUTATION_SCOPE=all HAS_MUTATION_REPORT=true > /dev/null
+am_run "$W" run EVENT_NAME=pull_request_target FALLOW_MUTATION_SCOPE=all > /dev/null
 am_load_env "$W"
 for script in comment.sh review.sh summary.sh annotate.sh; do
   RW="$W/$script.d"
-  am_render "$RW" "$script" HAS_MUTATION_REPORT=true "${AM_RUN_ENV[@]}"
+  am_render "$RW" "$script" "${AM_RUN_ENV[@]}"
   assert_contains "$(am_report_lines "$RW")" "--mutation-not-run event-refused" \
     "action render: $script passes --mutation-not-run event-refused for pull_request_target"
   assert_not_contains "$(am_report_lines "$RW")" "--mutation-report" \
     "action render: $script passes no report for a refused run"
 done
 
-# The probe is false: an older CLI gets no flag, the summary names the
-# version to upgrade to, and the gate still fails closed.
-W="$AM_TMP/render-old"
-am_run "$W" run EVENT_NAME=push FALLOW_MUTATION_SCOPE=all FALLOW_MUTATION_MIN_SCORE=80 MOCK_MUTATION_EXIT=1 \
-  HAS_MUTATION_REPORT=false MOCK_MUTATION_REPORT="$AM_FIXTURES/mutation-partial.json" > /dev/null
-am_assert_eq "$(am_output "$W" report_rendered)" "false" "action mutation: report_rendered is false without the capability"
-am_load_env "$W"
-for script in comment.sh review.sh summary.sh annotate.sh; do
-  RW="$W/$script.d"
-  am_render "$RW" "$script" HAS_MUTATION_REPORT=false INPUT_MUTATION=true MOCK_FALLOW_VERSION=3.41.0 "${AM_RUN_ENV[@]}"
-  assert_contains "$(am_report_lines "$RW")" "fallow report --from" \
-    "action render: $script still renders the analysis with an older CLI"
-  assert_not_contains "$(am_report_lines "$RW")" "--mutation" \
-    "action render: $script passes no mutation flag to an older CLI"
-done
-assert_contains "$(cat "$W/summary.sh.d/summary.md")" \
-  "Mutation results are not in this summary: fallow 3.41.0 cannot render them. Use fallow ${AM_REPORT_VERSION} or later." \
-  "action summary: an older CLI gets the upgrade line"
-RC=$(am_run "$W" gate FALLOW_MUTATION_STATUS_FILE="$W/fallow-mutation-status.json")
-am_assert_eq "$RC" "1" "action mutation: the gate fails closed with an older CLI"
-
-RW="$AM_TMP/render-no-mutation"
-am_render "$RW" summary.sh HAS_MUTATION_REPORT=false INPUT_MUTATION=false
-assert_not_contains "$(cat "$RW/summary.md")" "Mutation results" "action summary: no upgrade line when the mutation input is false"
-RW="$AM_TMP/render-new-cli"
-am_render "$RW" summary.sh HAS_MUTATION_REPORT=true INPUT_MUTATION=true
-assert_not_contains "$(cat "$RW/summary.md")" "Mutation results" "action summary: no upgrade line when the CLI renders mutation results"
-
 # --- The sticky comment is the render, with no splice ---
 
 RW="$AM_TMP/comment-body"
-am_render "$RW" comment.sh HAS_MUTATION_REPORT=true MOCK_CAPTURE_ENVELOPE="$RW/posted.json" \
+am_render "$RW" comment.sh MOCK_CAPTURE_ENVELOPE="$RW/posted.json" \
   FALLOW_MUTATION_RESULTS_FILE="$AM_TMP/mutation-gate-fail.json"
 AM_STUB_BODY=$(printf '<!-- fallow-id: fallow-results -->\n# Fallow report\n\nNo findings.\n\nGenerated by fallow.\n')
 am_assert_eq "$(cat "$RW/fallow-pr-comment.md")" "$AM_STUB_BODY" "action comment: the comment file is the render"
 am_assert_eq "$(jq -r '.body' "$RW/posted.json" 2>/dev/null)" "$AM_STUB_BODY" "action comment: the posted body is the render"
 assert_not_contains "$(cat "$RW/mock.log")" "gh pr diff" "action comment: the step does not fetch the PR diff"
 RW="$AM_TMP/review-body"
-am_render "$RW" review.sh HAS_MUTATION_REPORT=true FALLOW_DIFF_FILE=""
+am_render "$RW" review.sh FALLOW_DIFF_FILE=""
 assert_not_contains "$(cat "$RW/mock.log")" "gh pr diff" "action review: the step does not fetch the PR diff"
 
 AM_SPLICE=$(grep -rlE 'fallow_mutation_insert_section|FALLOW_MUTATION_INSERT_JQ|FALLOW_MUTATION_SECTION_FILE' \
@@ -495,9 +448,9 @@ cat > "$AM_GATE_WORK/bin/fallow" <<'SH'
 #!/usr/bin/env bash
 case "$*" in
   *--help*) echo "--sarif-file --format json"; exit 0 ;;
-  *report*) exit 0 ;;
+  report*) exit 0 ;;
 esac
-printf '{"kind":"dead-code","schema_version":9,"version":"3.42.0","total_findings":0,"summary":{"total_findings":0},"unused_files":[],"unused_exports":[],"gate_outcomes":{}}\n'
+printf '%s' '{"kind":"dead-code","protocol_version":1,"exit_code":0,"summary":{"total_findings":0}}'
 SH
 chmod +x "$AM_GATE_WORK/bin/fallow"
 
@@ -543,7 +496,7 @@ else
   fail "action gates: a minimum from the config names the gate too" "$AM_GATE_OUTPUTS"
 fi
 
-jq '.gate_outcomes = {"mutation-min-coverage": {"status": "fail", "enforced": true, "observed": 50.0, "threshold": 80.0}}' \
+jq '.exit_code = 1 | .gate_outcomes = {"mutation-min-coverage": {"status": "fail", "enforced": true, "observed": 50.0, "threshold": 80.0}}' \
   "$AM_FIXTURES/mutation-clean.json" > "$AM_TMP/mutation-coverage-fail.json"
 am_gate_analyze "$AM_TMP/mutation-coverage-fail.json"
 if grep -qx 'gates_failed=mutation-min-coverage' <<< "$AM_GATE_OUTPUTS"; then
@@ -567,7 +520,7 @@ if grep -qx 'gates_skipped=mutation-min-score' <<< "$AM_GATE_OUTPUTS"; then
 else
   fail "action gates: gates-skipped names a skipped mutation gate" "$AM_GATE_OUTPUTS"
 fi
-assert_contains "$AM_GATE_STDOUT" "::warning::Fallow mutation-min-score gate stood down" \
+assert_contains "$AM_GATE_STDOUT" "::warning::Fallow skipped these gates: mutation-min-score" \
   "action gates: a requested mutation gate that stood down warns"
 
 am_gate_analyze "$AM_FIXTURES/mutation-partial.json" INPUT_MUTATION_MIN_SCORE=80

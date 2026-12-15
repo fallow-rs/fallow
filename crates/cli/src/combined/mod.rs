@@ -156,13 +156,8 @@ pub struct BareAnalyses {
     pub run_health: bool,
 }
 
-/// The analyses that the bare `fallow` run executes, from its resolved run.
-///
-/// `--only` and `--skip` select as in [`resolve_analyses`]. Without `--only`,
-/// `duplication.enabled: false` in the config also turns duplication off, so a
-/// project can disable duplication and still run it with `--only duplication`.
-fn bare_analyses(run: &fallow_engine::resolved_run::ResolvedRun) -> BareAnalyses {
-    let plan = crate::cli_production::run_plan(run);
+/// Read the active analyses from the plan for a combined run or audit.
+pub fn bare_analyses(plan: fallow_config::RunPlan) -> BareAnalyses {
     BareAnalyses {
         run_check: plan.dead_code.runs(),
         run_duplication: plan.duplication.runs(),
@@ -177,7 +172,8 @@ pub fn begin_bare_run(
     dispatch: &crate::DispatchContext<'_>,
 ) -> Result<(crate::cli_production::PendingRun, BareAnalyses), ExitCode> {
     let pending = dispatch.begin_run()?;
-    let analyses = bare_analyses(dispatch.checked_run(&pending)?);
+    let plan = crate::cli_production::run_plan(dispatch.checked_run(&pending)?);
+    let analyses = bare_analyses(plan);
     Ok((pending, analyses))
 }
 

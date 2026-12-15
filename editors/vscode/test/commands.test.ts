@@ -251,7 +251,7 @@ const emptyCheck = {
 
 const emptyDuplication = {
   clone_groups: [],
-  summary: { by_rule: {} },
+  summary: { by_rule: {}, total_findings: 0 },
   near_clone_groups: [],
   clone_families: [],
   stats: {

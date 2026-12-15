@@ -17,22 +17,16 @@ SC_TMP=$(mktemp -d)
 SC_BIN="$SC_TMP/bin"
 mkdir -p "$SC_BIN"
 
-# A fake `fallow`. MOCK_REPORT_HELP is the text of `fallow report --help`, and
-# MOCK_NO_REPORT=1 makes that command fail like a CLI without `report`.
 cat > "$SC_BIN/fallow" <<'SH'
 #!/usr/bin/env bash
-if [ "${1:-}" = "report" ] && [ "${2:-}" = "--help" ]; then
-  [ "${MOCK_NO_REPORT:-0}" = "1" ] && { echo "error: unrecognized subcommand 'report'" >&2; exit 2; }
-  printf '%s\n' "${MOCK_REPORT_HELP:-Usage: fallow report --from <PATH>}"
-  exit 0
-fi
 if [ "${1:-}" = "config" ]; then
   printf '%s\n' "${MOCK_CONFIG_JSON:-{\}}"
   exit 0
 fi
+printf "%s\n" "$*" >>mock-args
 case "$*" in
   *"--help"*) printf '%s\n' 'Usage: fallow dead-code --sarif-file <PATH>' ;;
-  *) printf '%s\n' '{"total_findings":0}' ;;
+  *) printf '%s\n' '{"protocol_version":1,"exit_code":0,"summary":{"total_findings":0}}' ;;
 esac
 SH
 chmod +x "$SC_BIN/fallow"
@@ -136,32 +130,6 @@ sc_env_value() {
   local file=$1 key=$2
   grep "^${key}=" "$file" 2>/dev/null | tail -1 | cut -d= -f2-
 }
-
-# --- Capability probes ---
-
-SC_W="$SC_TMP/probe-mutation"
-mkdir -p "$SC_W"
-sc_run_scope "$SC_W" MOCK_REPORT_HELP=$'Usage: fallow report --from <PATH>\n      --mutation-report <PATH>' >/dev/null
-assert_eq_sc "$(sc_env_value "$SC_W.env" HAS_NATIVE_REPORT)" "true" \
-  "scope: a CLI with report sets HAS_NATIVE_REPORT=true"
-assert_eq_sc "$(sc_env_value "$SC_W.env" HAS_MUTATION_REPORT)" "true" \
-  "scope: report help with --mutation-report sets HAS_MUTATION_REPORT=true"
-
-SC_W="$SC_TMP/probe-no-mutation"
-mkdir -p "$SC_W"
-sc_run_scope "$SC_W" >/dev/null
-assert_eq_sc "$(sc_env_value "$SC_W.env" HAS_NATIVE_REPORT)" "true" \
-  "scope: report help without the flag keeps HAS_NATIVE_REPORT=true"
-assert_eq_sc "$(sc_env_value "$SC_W.env" HAS_MUTATION_REPORT)" "false" \
-  "scope: report help without --mutation-report sets HAS_MUTATION_REPORT=false"
-
-SC_W="$SC_TMP/probe-no-report"
-mkdir -p "$SC_W"
-sc_run_scope "$SC_W" MOCK_NO_REPORT=1 >/dev/null
-assert_eq_sc "$(sc_env_value "$SC_W.env" HAS_NATIVE_REPORT)" "false" \
-  "scope: a CLI without report sets HAS_NATIVE_REPORT=false"
-assert_eq_sc "$(sc_env_value "$SC_W.env" HAS_MUTATION_REPORT)" "false" \
-  "scope: a CLI without report sets HAS_MUTATION_REPORT=false"
 
 # --- artifacts-dir validation ---
 
@@ -278,7 +246,7 @@ if cmp -s "$SC_REPO.runner/fallow-scope/changed-files.json" "$SC_REPO/fallow-art
 else
   fail "analyze: copies the changed files to fallow-changed-files.json" "copy missing or different"
 fi
-assert_contains "$(cat "$SC_REPO/fallow-artifacts/fallow-analysis-args.sh")" "--changed-since $SC_BASE" \
+assert_contains "$(cat "$SC_REPO/mock-args")" "--changed-since $SC_BASE" \
   "analyze: uses the changed-since of the scope step"
 assert_contains "$(cat "$SC_REPO.output")" "changed_since=$SC_BASE" \
   "analyze: writes the changed_since output from the scope step"
@@ -413,7 +381,7 @@ run_scope_case() {
 }
 
 OUT=$(run_scope_case "config-baseline-auto" ".fallowrc.json" "baseline.json" "" "")
-ARGS=$(cat "$SC_TMP/scope-config-baseline-auto/fallow-analysis-args.sh")
+ARGS=$(cat "$SC_TMP/scope-config-baseline-auto/mock-args")
 OUTPUTS=$(cat "$SC_TMP/scope-config-baseline-auto.output")
 ENV_OUT=$(cat "$SC_TMP/scope-config-baseline-auto.env")
 assert_not_contains "$ARGS" "--changed-since" "scope: config baseline auto-scope removes changed-since"
@@ -426,7 +394,7 @@ assert_not_contains "$ENV_OUT" "FALLOW_DIFF_FILE=" "scope: config baseline auto-
 assert_contains "$OUT" "dead-code baseline comparison is running unscoped because '.fallowrc.json' changed" "scope: config baseline auto-scope warns"
 
 OUT=$(run_scope_case "source-baseline-auto" "src/a.ts" "baseline.json" "" "")
-ARGS=$(cat "$SC_TMP/scope-source-baseline-auto/fallow-analysis-args.sh")
+ARGS=$(cat "$SC_TMP/scope-source-baseline-auto/mock-args")
 OUTPUTS=$(cat "$SC_TMP/scope-source-baseline-auto.output")
 ENV_OUT=$(cat "$SC_TMP/scope-source-baseline-auto.env")
 assert_contains "$ARGS" "--changed-since base1234" "scope: source baseline auto-scope keeps changed-since"
@@ -438,7 +406,7 @@ assert_contains "$OUT" "Fallow analyzes the files changed since the PR base base
 # as the input (issue #5726).
 OUT=$(MOCK_CONFIG_JSON='{"baselines":{"dead_code":"fallow-baselines/dead-code.json"}}' \
   run_scope_case "config-section-baseline-auto" ".fallowrc.json" "" "" "")
-ARGS=$(cat "$SC_TMP/scope-config-section-baseline-auto/fallow-analysis-args.sh")
+ARGS=$(cat "$SC_TMP/scope-config-section-baseline-auto/mock-args")
 assert_not_contains "$ARGS" "--changed-since" "scope: config section baseline auto-scope removes changed-since"
 assert_contains "$OUT" "dead-code baseline comparison is running unscoped because '.fallowrc.json' changed" \
   "scope: config section baseline auto-scope warns"
@@ -446,22 +414,22 @@ assert_contains "$OUT" "dead-code baseline comparison is running unscoped becaus
 # `--no-baseline` turns the config baselines off, so the run stays scoped.
 OUT=$(MOCK_CONFIG_JSON='{"baselines":{"dead_code":"fallow-baselines/dead-code.json"}}' \
   run_scope_case "config-section-no-baseline-flag" ".fallowrc.json" "" "" "" "." "" "--no-baseline")
-ARGS=$(cat "$SC_TMP/scope-config-section-no-baseline-flag/fallow-analysis-args.sh")
+ARGS=$(cat "$SC_TMP/scope-config-section-no-baseline-flag/mock-args")
 assert_contains "$ARGS" "--changed-since base1234" "scope: --no-baseline keeps changed-since with a config section baseline"
 
 OUT=$(run_scope_case "config-no-baseline" ".fallowrc.json" "" "" "")
-ARGS=$(cat "$SC_TMP/scope-config-no-baseline/fallow-analysis-args.sh")
+ARGS=$(cat "$SC_TMP/scope-config-no-baseline/mock-args")
 OUTPUTS=$(cat "$SC_TMP/scope-config-no-baseline.output")
 assert_contains "$ARGS" "--changed-since base1234" "scope: config without baseline keeps changed-since"
 assert_contains "$OUTPUTS" "changed_since=base1234" "scope: config without baseline keeps changed_since output"
 
 OUT=$(run_scope_case "explicit-config-root-prefix" "packages/app/config/fallow.jsonc" "baseline.json" "" "" "packages/app" "config/fallow.jsonc")
-ARGS=$(cat "$SC_TMP/scope-explicit-config-root-prefix/fallow-analysis-args.sh")
+ARGS=$(cat "$SC_TMP/scope-explicit-config-root-prefix/mock-args")
 assert_not_contains "$ARGS" "--changed-since" "scope: explicit config path with root prefix removes auto changed-since"
 assert_contains "$OUT" "because 'config/fallow.jsonc' changed" "scope: explicit config path warning uses root-relative path"
 
 OUT=$(run_scope_case "config-explicit-changed-since" ".fallowrc.json" "baseline.json" "manual-base" "")
-ARGS=$(cat "$SC_TMP/scope-config-explicit-changed-since/fallow-analysis-args.sh")
+ARGS=$(cat "$SC_TMP/scope-config-explicit-changed-since/mock-args")
 OUTPUTS=$(cat "$SC_TMP/scope-config-explicit-changed-since.output")
 assert_contains "$ARGS" "--changed-since manual-base" "scope: explicit changed-since is preserved"
 assert_contains "$OUTPUTS" "changed_since=manual-base" "scope: explicit changed-since output is preserved"
@@ -469,7 +437,7 @@ assert_contains "$OUT" "explicitly scoped" "scope: explicit changed-since warns 
 
 EXPLICIT_DIFF="$SC_TMP/user.diff"
 OUT=$(run_scope_case "config-explicit-diff" ".fallowrc.json" "baseline.json" "" "$EXPLICIT_DIFF")
-ARGS=$(cat "$SC_TMP/scope-config-explicit-diff/fallow-analysis-args.sh")
+ARGS=$(cat "$SC_TMP/scope-config-explicit-diff/mock-args")
 OUTPUTS=$(cat "$SC_TMP/scope-config-explicit-diff.output")
 ENV_OUT=$(cat "$SC_TMP/scope-config-explicit-diff.env")
 assert_not_contains "$ARGS" "--changed-since base1234" "scope: explicit diff still clears auto changed-since"
@@ -505,7 +473,7 @@ run_api_case() {
     PATH="$API_FAIL_BIN:$SC_TMP/fakegit:$SC_BIN:$PATH"
     FAKE_GIT_FAIL_DIFF=1
     INPUT_ROOT="$root"
-    INPUT_COMMAND="check"
+    INPUT_COMMAND="dead-code"
     INPUT_CHANGED_SINCE="0000000000000000000000000000000000000000"
     PR_NUMBER="123"
     GH_REPO="owner/repo"
@@ -602,7 +570,7 @@ fi
 # as a positive signal (== 'false') without an absent-or-false ambiguity.
 rm -f "$API_FAIL_WORK.env" "$API_FAIL_WORK.output"
 sc_run_scope "$API_FAIL_WORK" INPUT_ROOT="." >/dev/null
-sc_run_analyze "$API_FAIL_WORK" INPUT_ROOT="." INPUT_COMMAND="check" INPUT_FORMAT="json" >/dev/null
+sc_run_analyze "$API_FAIL_WORK" INPUT_ROOT="." INPUT_COMMAND="dead-code" INPUT_FORMAT="json" >/dev/null
 if grep -q '^changed_files_unavailable=false$' "$API_FAIL_WORK.output"; then
   pass "scope: analyze emits changed_files_unavailable=false without changed-since"
 else
@@ -626,15 +594,16 @@ for arg in "$@"; do
   [ "$prev" = "--changed-since" ] && base=$arg
   prev=$arg
 done
+printf "%s\n" "$*" >>mock-args
 case "$*" in
   *audit*) ;;
-  *) printf '{"total_findings":0}\n'; exit 0 ;;
+  *) printf '{"protocol_version":1,"exit_code":0,"summary":{"total_findings":0}}\n'; exit 0 ;;
 esac
 if [ -n "$base" ] && ! git merge-base "$base" HEAD >/dev/null 2>&1; then
   printf '{"error":true,"message":"could not determine changed files for base ref %s: no merge base","exit_code":2}\n' "$base"
   exit 2
 fi
-printf '%s\n' '{"command":"audit","verdict":"pass","attribution":{"gate":"new-only","dead_code_introduced":0,"dead_code_inherited":0,"complexity_introduced":0,"complexity_inherited":0,"duplication_introduced":0,"duplication_inherited":0},"summary":{"dead_code_findings":0,"dead_code_has_errors":false,"complexity_findings":0,"max_cyclomatic":null,"duplication_clone_groups":0}}'
+printf '%s\n' '{"kind":"audit","protocol_version":1,"exit_code":0,"summary":{"total_findings":0}}'
 SH
 chmod +x "$MB_TMP/bin/fallow"
 

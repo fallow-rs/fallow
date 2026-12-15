@@ -52,7 +52,7 @@ const SKIP_CLAUSES: [(&str, &str, &str); 9] = [
     ),
 ];
 
-/// Port of `summary-fix.jq`.
+/// Render the preview or the result of an approved fix.
 #[must_use]
 pub fn render_fix_summary(env: &Value) -> String {
     let exports = fix_entries(env, "remove_export");

@@ -434,8 +434,8 @@ fn group_by_path_line(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use fallow_output::{MARKER_PREFIX_V3, MARKER_SUFFIX_V3, MAX_COMMENT_BODY_BYTES};
-    use fallow_output::{MARKER_REGEX_V3, ReviewComment};
+    use fallow_output::{MARKER_PREFIX_V4, MARKER_SUFFIX_V4, MAX_COMMENT_BODY_BYTES};
+    use fallow_output::{MARKER_REGEX_V4, ReviewComment};
     use serde_json::Value;
 
     fn to_value(envelope: &ReviewEnvelopeOutput) -> Value {
@@ -456,7 +456,6 @@ mod tests {
             end_line: None,
             other_locations: Vec::new(),
             fingerprint: fp.into(),
-            legacy_fingerprint: None,
             audit: None,
         }
     }
@@ -521,7 +520,7 @@ mod tests {
             envelope["comments"][0]["body"]
                 .as_str()
                 .unwrap()
-                .contains("fallow-fingerprint:v3:")
+                .contains("fallow-fingerprint:v4:")
         );
     }
 
@@ -942,7 +941,7 @@ mod tests {
         assert!(body.contains("For function findings"));
         assert!(body.contains("[Read the rule docs]("));
         assert!(
-            body.find("</details>").unwrap() < body.find("fallow-fingerprint:v3:").unwrap(),
+            body.find("</details>").unwrap() < body.find("fallow-fingerprint:v4:").unwrap(),
             "guidance should render before the marker"
         );
     }
@@ -977,7 +976,7 @@ mod tests {
             &findings,
         ));
         let regex = env["marker_regex"].as_str().expect("marker_regex present");
-        assert_eq!(regex, MARKER_REGEX_V3);
+        assert_eq!(regex, MARKER_REGEX_V4);
         assert!(regex.contains("[0-9a-f]{16}"));
         assert!(regex.starts_with('^'));
         assert!(regex.ends_with("\\s*$"));
@@ -1002,7 +1001,7 @@ mod tests {
         assert_eq!(summary_fp.len(), 16);
         assert!(summary_fp.chars().all(|c| c.is_ascii_hexdigit()));
         let body_str = env["body"].as_str().unwrap();
-        let marker_line = format!("{MARKER_PREFIX_V3}{summary_fp}{MARKER_SUFFIX_V3}");
+        let marker_line = format!("{MARKER_PREFIX_V4}{summary_fp}{MARKER_SUFFIX_V4}");
         assert!(
             body_str.contains(&marker_line),
             "body must carry summary marker:\nbody={body_str}\nmarker={marker_line}"
@@ -1030,7 +1029,7 @@ mod tests {
         assert!(body.contains("fallow/unused-export"));
         assert!(body.contains("fallow/duplicate-export"));
         assert_eq!(
-            body.matches("fallow-fingerprint:v3:").count(),
+            body.matches("fallow-fingerprint:v4:").count(),
             1,
             "merged body must carry exactly one fingerprint marker"
         );
@@ -1174,7 +1173,6 @@ rename to src/new.ts
             end_line: None,
             other_locations: Vec::new(),
             fingerprint: "abc1234567890def".into(),
-            legacy_fingerprint: None,
             audit: None,
         };
         let comment = comment_to_value(&render_merged_comment(
@@ -1191,7 +1189,7 @@ rename to src/new.ts
             body.len()
         );
         assert!(
-            body.contains("fallow-fingerprint:v3:"),
+            body.contains("fallow-fingerprint:v4:"),
             "marker must be preserved under truncation"
         );
         assert!(body.contains("<!-- fallow-truncated -->"));
@@ -1212,7 +1210,6 @@ rename to src/new.ts
             end_line: None,
             other_locations: Vec::new(),
             fingerprint: "abc1234567890def".into(),
-            legacy_fingerprint: None,
             audit: None,
         };
         let comment = comment_to_value(&render_merged_comment(

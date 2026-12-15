@@ -704,7 +704,14 @@ test("CI runs the checked-in Action against the current Rust binary", () => {
 
   assert.match(publishedCompatibilityWorkflow, /uses: \.\//);
   assert.match(publishedCompatibilityWorkflow, /FALLOW_SKIP_BINARY_VERIFY: "1"/);
-  assert.doesNotMatch(publishedCompatibilityWorkflow, /cargo build --bin fallow/);
+  assert.match(
+    publishedCompatibilityWorkflow,
+    /if: github\.head_ref == 'v4'\n\s+run: cargo build --bin fallow/,
+  );
+  assert.match(
+    publishedCompatibilityWorkflow,
+    /if: github\.head_ref == 'v4'\n\s+run: \|[^]*?FALLOW_INSTALL_DRY_RUN=true/,
+  );
 });
 
 test("Action PR comment smoke verifies the author that the broker outcome implies", () => {

@@ -691,7 +691,6 @@ mod tests {
                 other_locations: Vec::new(),
                 owner: None,
                 group: None,
-                legacy_fingerprint: None,
                 audit: None,
             })
             .collect::<Vec<_>>();
@@ -792,7 +791,6 @@ mod tests {
             description: "Function is hard to safely change.".to_owned(),
             severity: "minor".to_owned(),
             fingerprint: "abc".to_owned(),
-            legacy_fingerprint: None,
             audit: None,
         }];
         let envelope = PrCommentEnvelope {

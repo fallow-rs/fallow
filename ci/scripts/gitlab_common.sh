@@ -8,19 +8,13 @@ trap 'rm -f "${_FALLOW_TMPS[@]:-}"' EXIT
 
 FALLOW_RENDER_ARGS=()
 
-# A pinned FALLOW_SCRIPTS_REF from before the mutation scripts has no
-# mutation_common.sh, and that job then renders no mutation result.
-_FALLOW_COMMON_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
-if [ -f "${_FALLOW_COMMON_DIR}/mutation_common.sh" ]; then
-  # shellcheck source=mutation_common.sh
-  source "${_FALLOW_COMMON_DIR}/mutation_common.sh"
-fi
+# shellcheck source=mutation_common.sh
+source "$(dirname -- "${BASH_SOURCE[0]}")/mutation_common.sh"
 
 # Appends the mutation arguments of `fallow report` to FALLOW_RENDER_ARGS.
 # `report` refuses them with a fix envelope, so a fix job renders without the
 # mutation result.
 append_mutation_render_args() {
-  declare -F fallow_mutation_render_args > /dev/null || return 0
   [ "${FALLOW_COMMAND:-}" != "fix" ] || return 0
   local arg
   while IFS= read -r arg; do
@@ -45,52 +39,7 @@ prepare_fallow_render_args() {
   [ "${FALLOW_RENDER_PATH_PREFIX_SET:-0}" = "1" ] \
     && FALLOW_RENDER_ARGS+=(--report-path-prefix "${FALLOW_RENDER_PATH_PREFIX:-}")
   append_mutation_render_args
-  # The template exports FALLOW_DIFF_FILE from its change scope. This fallback
-  # serves an older template that has no scope block.
-  if [ -z "${FALLOW_DIFF_FILE:-}" ] && [ -n "${CI_MERGE_REQUEST_DIFF_BASE_SHA:-}" ]; then
-    if git diff "${CI_MERGE_REQUEST_DIFF_BASE_SHA}..HEAD" > fallow-mr.diff 2>fallow-mr-diff-stderr.log; then
-      export FALLOW_DIFF_FILE="$PWD/fallow-mr.diff"
-    else
-      echo "WARNING: Failed to fetch MR diff; diff filter disabled, reporting all findings"
-      rm -f fallow-mr.diff
-    fi
-  fi
   export FALLOW_DIFF_FILTER="${FALLOW_DIFF_FILTER:-added}"
-}
-
-saved_render_is_unsupported() {
-  local stderr_file=$1
-  [ -s "$stderr_file" ] || return 1
-  grep -Fq \
-    'fallow report supports --format github-annotations, github-summary, codeclimate, or sarif only' \
-    "$stderr_file" \
-    || grep -Eq "unrecognized subcommand ['\"]?report" "$stderr_file"
-}
-
-prepare_fallow_direct_render_args() {
-  local format=$1
-  local args_file="${FALLOW_ANALYSIS_ARGS_FILE:-fallow-analysis-args.bin}"
-  [ -s "$args_file" ] || return 1
-  FALLOW_RENDER_ARGS=()
-  local arg
-  while IFS= read -r -d '' arg; do
-    FALLOW_RENDER_ARGS+=("$arg")
-  done < "$args_file"
-  [ "${#FALLOW_RENDER_ARGS[@]}" -gt 0 ] || return 1
-  local replaced=false
-  local i
-  for i in "${!FALLOW_RENDER_ARGS[@]}"; do
-    if [ "${FALLOW_RENDER_ARGS[$i]}" = "--format" ] \
-        && [ $((i + 1)) -lt "${#FALLOW_RENDER_ARGS[@]}" ]; then
-      FALLOW_RENDER_ARGS[i + 1]="$format"
-      replaced=true
-      break
-    fi
-  done
-  [ "$replaced" = "true" ] || FALLOW_RENDER_ARGS+=(--format "$format")
-  [ "${FALLOW_RENDER_PATH_PREFIX_SET:-0}" = "1" ] \
-    && FALLOW_RENDER_ARGS+=(--report-path-prefix "${FALLOW_RENDER_PATH_PREFIX:-}")
-  return 0
 }
 
 curl_retry() {

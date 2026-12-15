@@ -644,9 +644,7 @@ fn github_annotations_health_snapshot() {
 }
 
 /// An override-affected finding must be annotated against the ceiling it was
-/// measured with, not the run's global summary ceiling (issue #2163). The
-/// frozen legacy renderer `action/jq/annotations-health.jq` is held to the same
-/// assertion by `action/tests/run.sh`.
+/// measured with, not the run's global summary ceiling (issue #2163).
 #[test]
 fn annotations_use_the_finding_effective_threshold() {
     let mut envelope = health_envelope();
@@ -1189,10 +1187,7 @@ fn github_summary_fix_snapshot() {
     insta::assert_snapshot!("github_summary_fix", rendered);
 }
 
-/// `report --from <fix-results.json> --format github-summary` routes the
-/// kind-less fix envelope through `EnvelopeKind::Fix`, which must reach the
-/// same renderer as the live `fallow fix` command (`render_fix_summary`) and
-/// carry `summary-fix.jq`'s sections.
+/// The saved fix report uses the same summary renderer as the live command.
 #[test]
 fn render_summary_fix_mirrors_render_fix_summary() {
     let env = fix_envelope();
@@ -1202,7 +1197,6 @@ fn render_summary_fix_mirrors_render_fix_summary() {
         via_dispatch, direct,
         "EnvelopeKind::Fix must reach render_fix_summary"
     );
-    // The summary-fix.jq sections: heading, headline, count table, details.
     assert!(
         via_dispatch.starts_with("## Fallow fix report"),
         "{via_dispatch}"
@@ -1703,12 +1697,12 @@ fn fixture_tracks_the_counted_registry_exactly() {
     assert_eq!(
         registry.len(),
         COUNTED_DEAD_CODE_KINDS,
-        "counted dead-code kind count changed; update COUNTED_DEAD_CODE_KINDS and re-run action/tests/run.sh to keep the Rust guards and the filter-changed.jq shell guard in sync"
+        "counted dead-code kind count changed; update COUNTED_DEAD_CODE_KINDS"
     );
 }
 
 /// Every counted dead-code Rule must surface a category row in
-/// github-summary. The frozen legacy `summary-check.jq` has no such guard.
+/// github-summary.
 #[test]
 fn summary_covers_every_counted_dead_code_kind() {
     let env = every_dead_code_kind_envelope();
@@ -1725,8 +1719,7 @@ fn summary_covers_every_counted_dead_code_kind() {
 }
 
 /// Every counted dead-code Rule must surface an annotation in
-/// github-annotations. The frozen legacy `annotations-check.jq` has no such
-/// guard.
+/// github-annotations.
 #[test]
 fn annotations_cover_every_counted_dead_code_kind() {
     let env = every_dead_code_kind_envelope();

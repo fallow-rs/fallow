@@ -638,18 +638,12 @@ incomparable scopes. A valid empty diff passes.
   review; the content-free "reviewed" row that follows a resolution reply is
   GitHub's own wrapper around a standalone review-comment reply, and no
   available endpoint avoids it.
-- Review comments close with a `fallow-fingerprint:v3:` marker. The dead-code
-  fingerprint in it is the hash of the `finding_id`
-  (`crates/output/src/dead_code_codeclimate.rs::dead_code_finding`), so it holds no
-  line. `CodeClimateFinding::legacy_fingerprint` keeps the older line-based value
-  in memory only (it is not serialized), and the review envelope publishes it
-  per comment as `legacy_fingerprint`. The CI comment and review renderers
-  must take typed CodeClimate issues: a round trip through the CodeClimate
-  JSON drops the legacy value. `ci post-review` and `ci reconcile-review`
-  read v1, v2 and v3 markers (`extract_fallow_fingerprint`) and treat an open
-  lifecycle whose marker holds a comment's `legacy_fingerprint` as that
-  comment (`envelope_legacy_fingerprints`, `reconcile_sets`). Remove the
-  legacy field and this matching one release after the v3 marker shipped.
+- Review comments end with a `fallow-fingerprint:v4:` marker. The dead-code
+  fingerprint is a hash of the `finding_id`. A line change alone keeps the
+  fingerprint. A v4 job ignores a v3 marker and can post the finding again.
+- The CI integrations read `summary.total_findings` and the root `exit_code`.
+  The list of failed gates describes the result. A report-only run can have
+  a failed gate and exit code 0.
 - A comment body can quote project text, so a provider comment gets its
   lifecycle marker only from the trailer line (`trailer_marker_line`): the
   last non-blank line, or the line before a final `fallow-review-id` marker.
@@ -668,7 +662,7 @@ incomparable scopes. A valid empty diff passes.
   severity label, and says when the gate does not count the finding:
   `` **error** · inherited · not gated (`--gate new-only`) ``. The health
   CodeClimate builder copies the attribution and the gate exemption into
-  `CodeClimateFinding::audit` (in memory only, like `legacy_fingerprint`). The
+  `CodeClimateFinding::audit` (in memory only). The
   dead-code builder reads the `introduced` flag of each finding. The
   duplication issues get the flag of their clone group from
   `set_duplication_audit_attribution`; for a saved audit, the flags come from

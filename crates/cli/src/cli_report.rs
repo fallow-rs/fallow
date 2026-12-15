@@ -10,9 +10,7 @@
 //! combined run)
 //! renders byte-identically to the direct `--format` run, with one exception:
 //! the live PR comment of a combined run has its own layout, and this command
-//! renders the per-finding layout for it. The `fallow fix`
-//! envelope carries no `kind`; it is detected by its top-level fields and
-//! rendered via [`EnvelopeKind::Fix`].
+//! renders the per-finding layout for it.
 //!
 //! `--mutation-report` and `--mutation-not-run` join the mutation evidence of
 //! the CI job to the render. Only this command has that join, so a render
@@ -20,6 +18,10 @@
 //! `mutation-min-score` and `mutation-min-coverage` gates into the envelope
 //! first, so the status note and the gate rows name them. Then the survivor
 //! findings follow the analysis findings, after the shared diff filter.
+
+#[path = "cli_report_scope.rs"]
+mod scope;
+pub use scope::scope_saved;
 
 use std::path::Path;
 use std::process::ExitCode;
@@ -90,7 +92,7 @@ pub fn run_report(
     }
     let Some(target) = report_target(output) else {
         return invalid_report_input(
-            "fallow report supports --format github-annotations, github-summary, codeclimate, sarif, markdown, pr-comment-github, pr-comment-gitlab, review-github, or review-gitlab only",
+            "fallow report supports --format github-annotations, github-summary, codeclimate, sarif, markdown, pr-comment-github, pr-comment-gitlab, review-github, review-gitlab, or json with --changed-files",
             output,
             telemetry::FailureReason::UnsupportedFormat,
         );
@@ -383,7 +385,10 @@ fn validate_saved_report_envelope(
 ) -> Result<(), String> {
     match kind {
         EnvelopeKind::Security => fallow_output::validate_saved_security_envelope(envelope),
-        EnvelopeKind::Fix => Ok(()),
+        EnvelopeKind::Fix if envelope["fixes"].is_array() && envelope["total_fixed"].is_u64() => {
+            Ok(())
+        }
+        EnvelopeKind::Fix => Err("invalid fix report".into()),
         EnvelopeKind::DeadCode
         | EnvelopeKind::Architecture
         | EnvelopeKind::Duplication
@@ -1272,13 +1277,6 @@ fn envelope_kind(
     output: OutputFormat,
 ) -> Result<EnvelopeKind, ExitCode> {
     let Some(kind) = envelope.get("kind").and_then(serde_json::Value::as_str) else {
-        // The `fallow fix --format json` envelope is the only kind-less document
-        // fallow emits (crates/output/src/fix.rs: no top-level `kind`). Resolve it
-        // by field detection so `report --from <fix-results.json>` renders the fix
-        // job summary natively; genuinely unrecognized documents keep erroring.
-        if is_fix_envelope(envelope) {
-            return Ok(EnvelopeKind::Fix);
-        }
         return Err(crate::emit_known_failure(
             &format!(
                 "{} is not a fallow results envelope (missing top-level `kind`); \
@@ -1294,7 +1292,7 @@ fn envelope_kind(
         crate::emit_known_failure(
             &format!(
                 "unsupported envelope kind `{kind}` in {}; fallow report renders dead-code, \
-                 architecture, duplication, health, audit, security, and combined envelopes",
+                 architecture, duplication, health, audit, security, fix, and combined envelopes",
                 from.display()
             ),
             INVALID_INPUT,
@@ -1304,9 +1302,6 @@ fn envelope_kind(
     })
 }
 
-/// Map the `--format json` root `kind` onto the renderer dispatch. The fix
-/// envelope has no `kind` field; it is resolved separately via
-/// [`is_fix_envelope`] field detection (see [`envelope_kind`]).
 fn parse_envelope_kind(kind: &str) -> Option<EnvelopeKind> {
     match kind {
         "dead-code" => Some(EnvelopeKind::DeadCode),
@@ -1316,22 +1311,9 @@ fn parse_envelope_kind(kind: &str) -> Option<EnvelopeKind> {
         "audit" => Some(EnvelopeKind::Audit),
         "security" => Some(EnvelopeKind::Security),
         "combined" => Some(EnvelopeKind::Combined),
+        "fix" => Some(EnvelopeKind::Fix),
         _ => None,
     }
-}
-
-/// Recognize a kind-less `fallow fix --format json` envelope by its stable
-/// top-level keys. The fix root always carries both a `fixes` array and a
-/// numeric `total_fixed` (see `crates/output/src/fix.rs::FixJsonOutput`); no
-/// other fallow envelope is kind-less, so the two keys together are an
-/// unambiguous signal.
-fn is_fix_envelope(envelope: &serde_json::Value) -> bool {
-    envelope
-        .get("fixes")
-        .is_some_and(serde_json::Value::is_array)
-        && envelope
-            .get("total_fixed")
-            .is_some_and(serde_json::Value::is_number)
 }
 
 #[cfg(test)]
@@ -1676,35 +1658,5 @@ mod tests {
         .expect_err("malformed current group must fail closed");
 
         assert!(error.contains("group 0 is incompatible with this Fallow version"));
-    }
-
-    #[test]
-    fn is_fix_envelope_detects_kindless_fix_document() {
-        let fix = serde_json::json!({
-            "dry_run": false,
-            "total_fixed": 3,
-            "skipped": 0,
-            "fixes": [{ "type": "remove_export", "applied": true }],
-        });
-        assert!(is_fix_envelope(&fix));
-    }
-
-    #[test]
-    fn is_fix_envelope_rejects_other_kindless_documents() {
-        // A dead-code envelope stripped of its `kind` must NOT masquerade as
-        // fix: it has neither `fixes` nor `total_fixed`.
-        assert!(!is_fix_envelope(&serde_json::json!({
-            "total_findings": 4,
-            "unused_files": [{ "path": "src/a.ts" }],
-        })));
-        // `fixes` alone (no `total_fixed`) is not enough.
-        assert!(!is_fix_envelope(&serde_json::json!({ "fixes": [] })));
-        // `total_fixed` alone (no `fixes` array) is not enough.
-        assert!(!is_fix_envelope(&serde_json::json!({ "total_fixed": 0 })));
-        // A `fixes` value that is not an array is rejected.
-        assert!(!is_fix_envelope(&serde_json::json!({
-            "fixes": "nope",
-            "total_fixed": 0,
-        })));
     }
 }

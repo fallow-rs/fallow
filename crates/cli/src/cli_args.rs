@@ -380,9 +380,13 @@ pub enum Command {
     Report {
         /// Path to a JSON results file produced by `--format json`
         /// (`dead-code`, `architecture`, `duplication`, `health`, `audit`,
-        /// `security`, or bare combined mode).
+        /// `security`, `fix`, or bare combined mode).
         #[arg(long, value_name = "PATH")]
         from: PathBuf,
+        /// Scope the saved report to a JSON array of root-relative file paths.
+        /// Use with --format json. The gates still describe the original run.
+        #[arg(long, value_name = "PATH", conflicts_with_all = ["mutation_report", "mutation_not_run"])]
+        changed_files: Option<PathBuf>,
         /// Path to a saved `fallow mutation --format json` report (or
         /// failed-run JSON error output) to include in the rendered report.
         /// Supported by `pr-comment`, `review`, `github-summary`,

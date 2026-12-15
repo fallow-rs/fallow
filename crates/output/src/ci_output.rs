@@ -80,10 +80,6 @@ pub struct CiFinding {
     pub other_locations: Vec<CiLocation>,
     /// Stable finding fingerprint used for comment identity.
     pub fingerprint: String,
-    /// The fingerprint an older Fallow release gave this finding, when it is
-    /// different from `fingerprint`. Review comments carry it for one
-    /// release, so a thread with the older marker still matches.
-    pub legacy_fingerprint: Option<String>,
     /// Audit facts that the inline review comment shows after the severity.
     /// `None` outside an audit with a base snapshot.
     pub audit: Option<crate::AuditReviewContext>,
@@ -188,11 +184,11 @@ pub struct ReviewEnvelopeRenderInput<'a> {
 
 /// Marker prefix appended to every review-comment body.
 ///
-/// Version 3 carries the line-stable fingerprint of dead-code findings.
-pub const MARKER_PREFIX_V3: &str = "<!-- fallow-fingerprint:v3: ";
+/// Version 4 carries the line-stable fingerprint of dead-code findings.
+pub const MARKER_PREFIX_V4: &str = "<!-- fallow-fingerprint:v4: ";
 
-/// Closing of the v3 marker, after the fingerprint string.
-pub const MARKER_SUFFIX_V3: &str = " -->";
+/// Closing of the v4 marker, after the fingerprint string.
+pub const MARKER_SUFFIX_V4: &str = " -->";
 
 /// Hard cap on a single review-comment body, matching GitHub's 65 536-char
 /// comment limit; bodies at or over it are truncated with a marker suffix.
@@ -271,7 +267,6 @@ fn finding_from_codeclimate(value: &Value) -> Option<CiFinding> {
             .and_then(Value::as_str)
             .unwrap_or("")
             .to_string(),
-        legacy_fingerprint: None,
         audit: None,
         path,
         line,
@@ -306,7 +301,6 @@ fn finding_from_codeclimate_finding(finding: &CodeClimateFinding) -> CiFinding {
         end_line: finding.location.lines.end.map(u64::from),
         other_locations,
         fingerprint: finding.fingerprint.clone(),
-        legacy_fingerprint: finding.legacy_fingerprint.clone(),
         audit: finding.audit,
     }
 }
@@ -930,7 +924,6 @@ fn render_review_comment_for_group_with_id(
         let constituents: Vec<&str> = input.group.iter().map(|i| i.fingerprint.as_str()).collect();
         composite_fingerprint(&constituents)
     };
-    let legacy_fingerprint = group_legacy_fingerprint(input.group);
 
     let content = build_merged_comment_content(input);
     let marker_line = review_markers(&fingerprint, review_id);
@@ -944,37 +937,8 @@ fn render_review_comment_for_group_with_id(
         path_prefix: input.path_prefix,
         body,
         fingerprint,
-        legacy_fingerprint,
         truncated,
     })
-}
-
-/// The fingerprint an older Fallow release gave a comment for `group`, or
-/// `None` when no finding in the group has a legacy fingerprint.
-///
-/// A merged comment hashes the legacy fingerprint of each constituent, or its
-/// fingerprint when the constituent has no legacy value. This is the value
-/// that the older release wrote into the merged marker.
-fn group_legacy_fingerprint(group: &[&CiFinding]) -> Option<String> {
-    if group
-        .iter()
-        .all(|finding| finding.legacy_fingerprint.is_none())
-    {
-        return None;
-    }
-    if let [finding] = group {
-        return finding.legacy_fingerprint.clone();
-    }
-    let constituents: Vec<&str> = group
-        .iter()
-        .map(|finding| {
-            finding
-                .legacy_fingerprint
-                .as_deref()
-                .unwrap_or(finding.fingerprint.as_str())
-        })
-        .collect();
-    Some(composite_fingerprint(&constituents))
 }
 
 #[expect(clippy::expect_used, reason = "formatting into String is infallible")]
@@ -1031,7 +995,6 @@ struct ReviewCommentInput<'a> {
     path_prefix: &'a str,
     body: String,
     fingerprint: String,
-    legacy_fingerprint: Option<String>,
     truncated: bool,
 }
 
@@ -1044,7 +1007,6 @@ fn build_review_comment(input: ReviewCommentInput<'_>) -> ReviewComment {
         path_prefix,
         body,
         fingerprint,
-        legacy_fingerprint,
         truncated,
     } = input;
     match provider {
@@ -1054,7 +1016,6 @@ fn build_review_comment(input: ReviewCommentInput<'_>) -> ReviewComment {
             side: GitHubReviewSide::Right,
             body,
             fingerprint,
-            legacy_fingerprint,
             truncated,
         }),
         CiProvider::Gitlab => {
@@ -1078,7 +1039,6 @@ fn build_review_comment(input: ReviewCommentInput<'_>) -> ReviewComment {
                 body,
                 position,
                 fingerprint,
-                legacy_fingerprint,
                 truncated,
             })
         }
@@ -1184,7 +1144,7 @@ fn build_review_envelope_output(
 }
 
 fn review_markers(fingerprint: &str, review_id: Option<&ReviewId>) -> String {
-    let fingerprint = format!("\n\n{MARKER_PREFIX_V3}{fingerprint}{MARKER_SUFFIX_V3}");
+    let fingerprint = format!("\n\n{MARKER_PREFIX_V4}{fingerprint}{MARKER_SUFFIX_V4}");
     match review_id {
         Some(review_id) => format!("{fingerprint}\n{}", review_id_marker(review_id)),
         None => fingerprint,
@@ -1271,7 +1231,6 @@ mod tests {
             }],
             owner: None,
             group: None,
-            legacy_fingerprint: None,
             audit: None,
         }];
         let value = serde_json::to_value(&typed).expect("typed fixture serializes");
@@ -1320,7 +1279,6 @@ mod tests {
                 }],
                 owner: None,
                 group: None,
-                legacy_fingerprint: None,
                 audit: None,
             })
             .collect::<Vec<_>>();
@@ -1361,7 +1319,6 @@ mod tests {
                 end_line: 40,
             }],
             fingerprint: "instance-fingerprint".to_owned(),
-            legacy_fingerprint: None,
             audit: None,
         };
         let comment = render_review_comment_for_group(&ReviewCommentRenderInput {
@@ -1402,12 +1359,11 @@ mod tests {
             end_line: None,
             other_locations: Vec::new(),
             fingerprint: path.to_owned(),
-            legacy_fingerprint: None,
             audit: None,
         }
     }
 
-    fn dead_code_finding(line: u64, fingerprint: &str, legacy: Option<&str>) -> CiFinding {
+    fn dead_code_finding(line: u64, fingerprint: &str) -> CiFinding {
         CiFinding {
             rule_id: "fallow/unused-export".to_owned(),
             description: "Export 'helper' is never imported by other modules".to_owned(),
@@ -1417,7 +1373,6 @@ mod tests {
             end_line: None,
             other_locations: Vec::new(),
             fingerprint: fingerprint.to_owned(),
-            legacy_fingerprint: legacy.map(str::to_owned),
             audit: None,
         }
     }
@@ -1440,66 +1395,16 @@ mod tests {
         comment
     }
 
-    /// A comment carries the stable fingerprint in a v3 marker, and the
-    /// legacy fingerprint on the side, so a thread with the v2 marker of an
-    /// older release still matches.
     #[test]
-    fn review_comment_writes_a_v3_marker_and_keeps_the_legacy_fingerprint() {
-        let finding = dead_code_finding(3, "0123456789abcdef", Some("fedcba9876543210"));
-
+    fn review_comment_writes_the_stable_fingerprint() {
+        let finding = dead_code_finding(3, "0123456789abcdef");
         let comment = github_comment(&[&finding]);
-
         assert!(
             comment
                 .body
-                .ends_with("<!-- fallow-fingerprint:v3: 0123456789abcdef -->"),
-            "{}",
-            comment.body
+                .ends_with("<!-- fallow-fingerprint:v4: 0123456789abcdef -->")
         );
-        assert!(!comment.body.contains("fallow-fingerprint:v2:"));
         assert_eq!(comment.fingerprint, "0123456789abcdef");
-        assert_eq!(
-            comment.legacy_fingerprint.as_deref(),
-            Some("fedcba9876543210")
-        );
-        let value = serde_json::to_value(&comment).expect("comment serializes");
-        assert_eq!(value["legacy_fingerprint"], "fedcba9876543210");
-    }
-
-    /// A finding whose fingerprint did not change carries no legacy value,
-    /// and the wire shape has no `legacy_fingerprint` key.
-    #[test]
-    fn review_comment_omits_an_unchanged_legacy_fingerprint() {
-        let finding = dead_code_finding(3, "0123456789abcdef", None);
-
-        let comment = github_comment(&[&finding]);
-
-        assert_eq!(comment.legacy_fingerprint, None);
-        let value = serde_json::to_value(&comment).expect("comment serializes");
-        assert!(value.get("legacy_fingerprint").is_none());
-    }
-
-    /// A merged comment gets the composite that the older release computed:
-    /// the legacy value of each constituent, or its fingerprint when it has
-    /// no legacy value.
-    #[test]
-    fn merged_review_comment_rebuilds_the_legacy_composite() {
-        let moved = dead_code_finding(3, "0123456789abcdef", Some("fedcba9876543210"));
-        let kept = dead_code_finding(3, "1111111111111111", None);
-
-        let comment = github_comment(&[&moved, &kept]);
-
-        assert_eq!(
-            comment.fingerprint,
-            composite_fingerprint(&["0123456789abcdef", "1111111111111111"])
-        );
-        assert_eq!(
-            comment.legacy_fingerprint,
-            Some(composite_fingerprint(&[
-                "fedcba9876543210",
-                "1111111111111111"
-            ]))
-        );
     }
 
     #[test]

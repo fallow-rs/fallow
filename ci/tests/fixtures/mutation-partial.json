@@ -1,8 +1,10 @@
 {
   "kind": "mutation",
-  "schema_version": "2",
-  "version": "3.41.0",
-  "elapsed_ms": 1989,
+  "protocol_version": 1,
+  "schema_version": 1,
+  "id_epoch": 2,
+  "version": "3.58.0",
+  "elapsed_ms": 5933,
   "completion": {
     "status": "partial",
     "reasons": [
@@ -24,55 +26,140 @@
   "runner": {
     "name": "vitest",
     "version": "4.1.12",
-    "protocol_version": 1,
+    "protocol_version": 2,
     "runtime": {
       "name": "node",
-      "version": "v24.22.1"
+      "version": "v26.15.0"
     },
-    "concurrency": 2
+    "concurrency": 2,
+    "worker_modes": {
+      "isolated": {
+        "runs": 3,
+        "duration_ms": 1403
+      },
+      "shared": {
+        "runs": 0,
+        "duration_ms": 0
+      },
+      "reused": {
+        "runs": 0,
+        "duration_ms": 0
+      },
+      "checks": {
+        "requests": 0,
+        "duration_ms": 0,
+        "timeouts": 0
+      }
+    }
   },
   "cache": {
     "hits": 0,
     "stored": 2,
     "dry_run_hits": 0,
-    "dry_run_misses": 2,
+    "dry_run_misses": 1,
+    "dry_run_miss_reasons": {
+      "no-entry": 1
+    },
     "dry_run_stored": 1,
     "not_keyed": [
       "dynamic-imports",
       "file-reads"
-    ]
+    ],
+    "reach_selection": {
+      "mode": "on",
+      "source": "default",
+      "dropped": 0,
+      "dropped_files": [],
+      "kept": {
+        "environment": 1
+      },
+      "recorded": 1,
+      "violations": []
+    }
   },
   "summary": {
     "counts": {
-      "total": 13,
+      "total": 11,
       "killed": 1,
       "timeout": 0,
       "survived": 1,
-      "no_coverage": 9,
+      "no_coverage": 6,
       "runtime_error": 0,
       "flaky": 0,
       "pruned": 0,
-      "pending": 2,
+      "pending": 3,
       "equivalent": 0,
-      "compile_error": 0
+      "compile_error": 0,
+      "not_killed_by_target": 0
     },
     "score": 0.5,
-    "coverage": 0.3076923076923077
+    "coverage": 0.45454545454545453,
+    "sampled_out": 0,
+    "mutant_time_capped": 0,
+    "clock_timeouts": 0
   },
   "mutants": [
     {
-      "mutant_id": "490c67f791b7e37d",
+      "mutant_id": "7a562d9ec05cba7a",
       "file": "src/math.js",
       "line": 2,
       "column": 7,
       "span": [
         44,
-        50
+        51
+      ],
+      "operator": "negate-condition",
+      "function": "clamp",
+      "function_line": 1,
+      "function_span": [
+        7,
+        107
+      ],
+      "rank": 1,
+      "change": {
+        "from": "<condition>",
+        "to": "true"
+      },
+      "status": "survived",
+      "killing_tests": [],
+      "kill_matrix_complete": false,
+      "covering_tests": [
+        "src/math.test.js::clamp low"
+      ],
+      "duration_ms": 517,
+      "retried": true,
+      "attempts": [
+        {
+          "status": "survived",
+          "duration_ms": 517,
+          "killing_tests": [],
+          "kill_matrix_complete": false
+        },
+        {
+          "status": "survived",
+          "duration_ms": 504,
+          "killing_tests": [],
+          "kill_matrix_complete": false
+        }
+      ]
+    },
+    {
+      "mutant_id": "e1993ce7cdc9d03f",
+      "file": "src/math.js",
+      "line": 2,
+      "column": 7,
+      "span": [
+        44,
+        51
       ],
       "operator": "relational-operator",
       "function": "clamp",
       "function_line": 1,
-      "rank": 1,
+      "function_span": [
+        7,
+        107
+      ],
+      "rank": 2,
       "change": {
         "from": "<expression>",
         "to": "false"
@@ -84,10 +171,11 @@
       "covering_tests": [
         "src/math.test.js::clamp low"
       ],
-      "duration_ms": 123
+      "duration_ms": 382,
+      "failure_kind": "assertion"
     },
     {
-      "mutant_id": "b7cd788c13dcf918",
+      "mutant_id": "9f357eec2cab425e",
       "file": "src/math.js",
       "line": 2,
       "column": 9,
@@ -98,46 +186,10 @@
       "operator": "relational-operator",
       "function": "clamp",
       "function_line": 1,
-      "rank": 2,
-      "change": {
-        "from": "<",
-        "to": "<="
-      },
-      "status": "survived",
-      "killing_tests": [],
-      "kill_matrix_complete": false,
-      "covering_tests": [
-        "src/math.test.js::clamp low"
+      "function_span": [
+        7,
+        107
       ],
-      "duration_ms": 113,
-      "retried": true,
-      "attempts": [
-        {
-          "status": "survived",
-          "duration_ms": 113,
-          "killing_tests": [],
-          "kill_matrix_complete": false
-        },
-        {
-          "status": "survived",
-          "duration_ms": 139,
-          "killing_tests": [],
-          "kill_matrix_complete": false
-        }
-      ]
-    },
-    {
-      "mutant_id": "cc03cacd30a95a66",
-      "file": "src/math.js",
-      "line": 2,
-      "column": 9,
-      "span": [
-        46,
-        47
-      ],
-      "operator": "relational-operator",
-      "function": "clamp",
-      "function_line": 1,
       "rank": 3,
       "change": {
         "from": "<",
@@ -148,18 +200,47 @@
       "kill_matrix_complete": false
     },
     {
-      "mutant_id": "958b26382c371bbf",
+      "mutant_id": "fbcf37d955c4d064",
       "file": "src/math.js",
       "line": 2,
-      "column": 22,
+      "column": 9,
       "span": [
-        59,
-        61
+        46,
+        47
+      ],
+      "operator": "relational-operator",
+      "function": "clamp",
+      "function_line": 1,
+      "function_span": [
+        7,
+        107
+      ],
+      "rank": 4,
+      "change": {
+        "from": "<",
+        "to": "<="
+      },
+      "status": "pending",
+      "killing_tests": [],
+      "kill_matrix_complete": false
+    },
+    {
+      "mutant_id": "29aa6c11c1effe84",
+      "file": "src/math.js",
+      "line": 2,
+      "column": 23,
+      "span": [
+        60,
+        63
       ],
       "operator": "return-value",
       "function": "clamp",
       "function_line": 1,
-      "rank": 4,
+      "function_span": [
+        7,
+        107
+      ],
+      "rank": 5,
       "change": {
         "from": "<expression>",
         "to": "undefined"
@@ -169,18 +250,54 @@
       "kill_matrix_complete": false
     },
     {
-      "mutant_id": "0f0818995406a6b7",
+      "mutant_id": "1b6e4b44ba469065",
       "file": "src/math.js",
       "line": 3,
       "column": 7,
       "span": [
-        69,
-        75
+        71,
+        79
+      ],
+      "operator": "negate-condition",
+      "function": "clamp",
+      "function_line": 1,
+      "function_span": [
+        7,
+        107
+      ],
+      "rank": 6,
+      "change": {
+        "from": "<condition>",
+        "to": "true"
+      },
+      "status": "no_coverage",
+      "killing_tests": [],
+      "kill_matrix_complete": false,
+      "test_reach": {
+        "reach": "direct",
+        "export_name": "clamp",
+        "tests": [
+          "src/math.test.js"
+        ]
+      }
+    },
+    {
+      "mutant_id": "4714df47fd6a0592",
+      "file": "src/math.js",
+      "line": 3,
+      "column": 7,
+      "span": [
+        71,
+        79
       ],
       "operator": "relational-operator",
       "function": "clamp",
       "function_line": 1,
-      "rank": 5,
+      "function_span": [
+        7,
+        107
+      ],
+      "rank": 7,
       "change": {
         "from": "<expression>",
         "to": "false"
@@ -190,22 +307,29 @@
       "kill_matrix_complete": false,
       "test_reach": {
         "reach": "direct",
-        "export_name": "clamp"
+        "export_name": "clamp",
+        "tests": [
+          "src/math.test.js"
+        ]
       }
     },
     {
-      "mutant_id": "4db04d4166122642",
+      "mutant_id": "595b59eb10fc36f0",
       "file": "src/math.js",
       "line": 3,
       "column": 9,
       "span": [
-        71,
-        72
+        73,
+        74
       ],
       "operator": "relational-operator",
       "function": "clamp",
       "function_line": 1,
-      "rank": 6,
+      "function_span": [
+        7,
+        107
+      ],
+      "rank": 8,
       "change": {
         "from": ">",
         "to": ">="
@@ -215,22 +339,29 @@
       "kill_matrix_complete": false,
       "test_reach": {
         "reach": "direct",
-        "export_name": "clamp"
+        "export_name": "clamp",
+        "tests": [
+          "src/math.test.js"
+        ]
       }
     },
     {
-      "mutant_id": "bc909ab33fe3df00",
+      "mutant_id": "b896ff5b46516420",
       "file": "src/math.js",
       "line": 3,
       "column": 9,
       "span": [
-        71,
-        72
+        73,
+        74
       ],
       "operator": "relational-operator",
       "function": "clamp",
       "function_line": 1,
-      "rank": 7,
+      "function_span": [
+        7,
+        107
+      ],
+      "rank": 9,
       "change": {
         "from": ">",
         "to": "!="
@@ -240,22 +371,29 @@
       "kill_matrix_complete": false,
       "test_reach": {
         "reach": "direct",
-        "export_name": "clamp"
+        "export_name": "clamp",
+        "tests": [
+          "src/math.test.js"
+        ]
       }
     },
     {
-      "mutant_id": "3e08b7db87d0baf9",
+      "mutant_id": "e757be1a55545729",
       "file": "src/math.js",
       "line": 3,
-      "column": 22,
+      "column": 24,
       "span": [
-        84,
-        86
+        88,
+        92
       ],
       "operator": "return-value",
       "function": "clamp",
       "function_line": 1,
-      "rank": 8,
+      "function_span": [
+        7,
+        107
+      ],
+      "rank": 10,
       "change": {
         "from": "<expression>",
         "to": "undefined"
@@ -265,22 +403,29 @@
       "kill_matrix_complete": false,
       "test_reach": {
         "reach": "direct",
-        "export_name": "clamp"
+        "export_name": "clamp",
+        "tests": [
+          "src/math.test.js"
+        ]
       }
     },
     {
-      "mutant_id": "c1183579195fa301",
+      "mutant_id": "4aa6628c75e3991b",
       "file": "src/math.js",
       "line": 4,
       "column": 10,
       "span": [
-        97,
-        98
+        103,
+        104
       ],
       "operator": "return-value",
       "function": "clamp",
       "function_line": 1,
-      "rank": 9,
+      "function_span": [
+        7,
+        107
+      ],
+      "rank": 11,
       "change": {
         "from": "<expression>",
         "to": "undefined"
@@ -290,107 +435,10 @@
       "kill_matrix_complete": false,
       "test_reach": {
         "reach": "direct",
-        "export_name": "clamp"
-      }
-    },
-    {
-      "mutant_id": "5f1b39807e864c29",
-      "file": "src/math.js",
-      "line": 6,
-      "column": 32,
-      "span": [
-        134,
-        135
-      ],
-      "operator": "arithmetic-operator",
-      "function": "add",
-      "function_line": 6,
-      "rank": 10,
-      "change": {
-        "from": "+",
-        "to": "-"
-      },
-      "status": "no_coverage",
-      "killing_tests": [],
-      "kill_matrix_complete": false,
-      "test_reach": {
-        "reach": "none",
-        "export_name": "add"
-      }
-    },
-    {
-      "mutant_id": "495f0e4d65f4c833",
-      "file": "src/math.js",
-      "line": 7,
-      "column": 33,
-      "span": [
-        171,
-        180
-      ],
-      "operator": "relational-operator",
-      "function": "isAdult",
-      "function_line": 7,
-      "rank": 11,
-      "change": {
-        "from": "<expression>",
-        "to": "true"
-      },
-      "status": "no_coverage",
-      "killing_tests": [],
-      "kill_matrix_complete": false,
-      "test_reach": {
-        "reach": "none",
-        "export_name": "isAdult"
-      }
-    },
-    {
-      "mutant_id": "0a56032f53422895",
-      "file": "src/math.js",
-      "line": 7,
-      "column": 37,
-      "span": [
-        175,
-        177
-      ],
-      "operator": "relational-operator",
-      "function": "isAdult",
-      "function_line": 7,
-      "rank": 12,
-      "change": {
-        "from": ">=",
-        "to": ">"
-      },
-      "status": "no_coverage",
-      "killing_tests": [],
-      "kill_matrix_complete": false,
-      "test_reach": {
-        "reach": "none",
-        "export_name": "isAdult"
-      }
-    },
-    {
-      "mutant_id": "9b38f59503a68a24",
-      "file": "src/math.js",
-      "line": 7,
-      "column": 37,
-      "span": [
-        175,
-        177
-      ],
-      "operator": "relational-operator",
-      "function": "isAdult",
-      "function_line": 7,
-      "rank": 13,
-      "change": {
-        "from": ">=",
-        "to": "=="
-      },
-      "status": "no_coverage",
-      "killing_tests": [],
-      "kill_matrix_complete": false,
-      "test_reach": {
-        "reach": "none",
-        "export_name": "isAdult"
+        "export_name": "clamp",
+        "tests": [
+          "src/math.test.js"
+        ]
       }
     }
   ],
@@ -400,69 +448,30 @@
       "name": "clamp",
       "line": 1,
       "end_line": 5,
+      "span": [
+        7,
+        107
+      ],
       "in_diff": false,
       "cyclomatic": 3,
       "counts": {
-        "total": 9,
+        "total": 11,
         "killed": 1,
         "timeout": 0,
         "survived": 1,
-        "no_coverage": 5,
+        "no_coverage": 6,
         "runtime_error": 0,
         "flaky": 0,
         "pruned": 0,
-        "pending": 2,
+        "pending": 3,
         "equivalent": 0,
-        "compile_error": 0
+        "compile_error": 0,
+        "not_killed_by_target": 0
       },
       "score": 0.5,
       "survived": [
-        "b7cd788c13dcf918"
+        "7a562d9ec05cba7a"
       ]
-    },
-    {
-      "file": "src/math.js",
-      "name": "add",
-      "line": 6,
-      "end_line": 6,
-      "in_diff": false,
-      "cyclomatic": 1,
-      "counts": {
-        "total": 1,
-        "killed": 0,
-        "timeout": 0,
-        "survived": 0,
-        "no_coverage": 1,
-        "runtime_error": 0,
-        "flaky": 0,
-        "pruned": 0,
-        "pending": 0,
-        "equivalent": 0,
-        "compile_error": 0
-      },
-      "score": null
-    },
-    {
-      "file": "src/math.js",
-      "name": "isAdult",
-      "line": 7,
-      "end_line": 7,
-      "in_diff": false,
-      "cyclomatic": 1,
-      "counts": {
-        "total": 3,
-        "killed": 0,
-        "timeout": 0,
-        "survived": 0,
-        "no_coverage": 3,
-        "runtime_error": 0,
-        "flaky": 0,
-        "pruned": 0,
-        "pending": 0,
-        "equivalent": 0,
-        "compile_error": 0
-      },
-      "score": null
     }
   ],
   "no_test_files": false,
@@ -471,26 +480,33 @@
   "unmatched_paths": [],
   "unloaded_paths": [],
   "worktree": {
-    "checked": true,
-    "allow_dirty": false,
+    "checked": false,
+    "allow_dirty": true,
     "changed_paths": []
   },
   "errors": [],
   "timings": {
-    "plan_ms": 323,
-    "setup_ms": 373,
-    "dry_run_ms": 254,
-    "mutants_ms": 566,
-    "retry_ms": 442,
+    "plan_ms": 363,
+    "setup_ms": 1621,
+    "dry_run_ms": 852,
+    "mutants_ms": 1784,
+    "retry_ms": 1307,
+    "retry_wide_worker_ms": 0,
+    "overlay_ms": 0,
     "typecheck_ms": 0
   },
   "files": [
     {
       "path": "src/math.js",
-      "source_sha256": "7dc9623b8df7ad53f5407f697ac91d17020820a5bc38a3685ad5fd1664acb785",
+      "source_sha256": "3666c56268fb0851ae4d415716950719379b9442f57417aaa4856cea775c7e53",
       "static_test_files": [
         "src/math.test.js"
       ]
     }
-  ]
+  ],
+  "exit_code": 0,
+  "type_aware": {
+    "enabled": false,
+    "version": null
+  }
 }

@@ -3,12 +3,8 @@ const KNIP_ROW_META = new Set(["file", "owners"]);
 
 const safeCount = (value) => (Number.isSafeInteger(value) ? value : null);
 
-/**
- * The `total_findings` of a Fallow dead-code report: the root field, else the
- * field of `summary`, else null. The arrays of the report are not counted.
- */
-export const fallowFindingTotal = (report) =>
-  safeCount(report?.[TOTAL_KEY]) ?? safeCount(report?.summary?.[TOTAL_KEY]);
+/** Read the total from the report summary. */
+export const fallowFindingTotal = (report) => safeCount(report?.summary?.[TOTAL_KEY]);
 
 /**
  * The category counts of `report.summary` that are above 0, sorted by key.

@@ -98,6 +98,72 @@ impl From<ErrorExitCode> for ExitCode {
     }
 }
 
+/// Gate settings for one JSON analysis in the bundled CI integrations.
+pub struct CiGates {
+    /// Enforce the default findings gates without promotion of warnings.
+    pub findings: bool,
+    /// Fail when discovery did not find a source file.
+    pub empty_analysis: bool,
+}
+
+static CI_GATES: std::sync::OnceLock<CiGates> = std::sync::OnceLock::new();
+static CI_EXIT: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
+
+/// Set these options only on the process that runs the analysis.
+pub fn set_ci_gates(gates: CiGates) {
+    let _ = CI_GATES.set(gates);
+}
+
+/// CI needs the complete report to check the workspace diagnostics.
+pub fn ci_gates_active() -> bool {
+    CI_GATES.get().is_some()
+}
+
+/// Return the CI setting for the default findings gates.
+pub fn ci_findings() -> Option<bool> {
+    CI_GATES.get().map(|options| options.findings)
+}
+
+/// Return the verdict the CLI wrote to the CI report.
+pub fn ci_exit() -> Option<ExitCode> {
+    CI_EXIT.get().copied().map(ExitCode::from)
+}
+
+pub(crate) fn apply_ci_gates(document: &mut serde_json::Value) {
+    let Some(policy) = CI_GATES.get() else { return };
+    if !matches!(
+        document["kind"].as_str(),
+        Some(
+            "dead-code"
+                | "architecture"
+                | "duplication"
+                | "health"
+                | "security"
+                | "combined"
+                | "audit"
+        )
+    ) {
+        return;
+    }
+    if policy.empty_analysis
+        && document["workspace_diagnostics"]
+            .as_array()
+            .is_some_and(|rows| {
+                rows.iter()
+                    .any(|row| row["kind"] == "no-source-files-analyzed")
+            })
+    {
+        let gate =
+            crate::GateOutcome::counted(GateStatus::Fail, !report_only(), 0.0, "source files");
+        document["gate_outcomes"][GateName::EmptyAnalysis.as_str()] = serde_json::json!(gate);
+    }
+    if let Some(root) = document.as_object_mut() {
+        let status = crate::wire::report_exit_code(root);
+        root.insert("exit_code".into(), status.into());
+        let _ = CI_EXIT.set(status);
+    }
+}
+
 static INCOMPLETE_COMPARISON: std::sync::OnceLock<()> = std::sync::OnceLock::new();
 
 /// Record a required comparison that the host could not complete.

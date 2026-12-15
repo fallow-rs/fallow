@@ -117,6 +117,10 @@ fn public_names_use_the_current_vocabulary() {
                     .chars()
                     .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
             {
+                // Only the removal check can use a retired Action input.
+                if path == "action.yml" && removed_action_input(&yaml, key, value) {
+                    continue;
+                }
                 check_name(path, key);
                 if matches!(key, "command" | "FALLOW_COMMAND" | "default") {
                     let name = value.split('#').next().unwrap().trim();
@@ -127,6 +131,23 @@ fn public_names_use_the_current_vocabulary() {
             }
         }
     }
+}
+
+fn removed_action_input(yaml: &str, key: &str, value: &str) -> bool {
+    let name = if let Some(input) = key.strip_prefix("INPUT_") {
+        let name = input.to_ascii_lowercase().replace('_', "-");
+        if value.trim() != format!("${{{{ inputs.{name} }}}}") {
+            return false;
+        }
+        name
+    } else if value.is_empty() {
+        key.to_owned()
+    } else {
+        return false;
+    };
+    yaml.contains(&format!(
+        "    deprecationMessage: 'Fallow v4 removed {name}."
+    ))
 }
 
 fn check_node_types(root: &std::path::Path) {

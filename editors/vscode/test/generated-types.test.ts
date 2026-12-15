@@ -112,7 +112,7 @@ describe("generated/output-contract.d.ts", () => {
       exit_code: 0,
       type_aware: { enabled: false, version: null },
       schema_version: schemaVersion<CombinedSchemaVersion>(),
-      summary: { by_rule: {} },
+      summary: { by_rule: {}, total_findings: 0 },
       version: "0.0.0-test",
       elapsed_ms: 0,
     };
@@ -228,7 +228,7 @@ describe("generated/output-contract.d.ts", () => {
         categories_include: null,
         categories_exclude: null,
       },
-      summary: { by_rule: {} },
+      summary: { by_rule: {}, total_findings: 1 },
       findings: [],
       security_findings: [finding],
       unresolved_edge_files: 0,

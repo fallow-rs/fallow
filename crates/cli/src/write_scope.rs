@@ -215,11 +215,15 @@ fn read_inputs(cli: &Cli) -> Vec<(&'static str, &Path)> {
     }
     if let Some(Command::Report {
         from,
+        changed_files,
         mutation_report,
         ..
     }) = cli.command.as_ref()
     {
         inputs.push(("--from", from.as_path()));
+        if let Some(path) = changed_files.as_deref() {
+            inputs.push(("--changed-files", path));
+        }
         if let Some(path) = mutation_report.as_deref() {
             inputs.push(("--mutation-report", path));
         }

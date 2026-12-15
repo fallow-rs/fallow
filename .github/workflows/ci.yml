@@ -1423,11 +1423,10 @@ jobs:
     permissions:
       contents: read
     steps:
-      # The Action runs with auto-changed-since off, so no step reads git
-      # history and the default shallow checkout is enough.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 2
       # Share the debug CLI cache with self-analysis.
       - uses: ./.github/actions/setup-rust
         with:
@@ -1462,7 +1461,10 @@ jobs:
         run: |
           test -f "$RESULTS_PATH"
           jq empty "$RESULTS_PATH"
-          jq -e '.protocol_version == 1 and .schema_version == 1 and .total_findings >= 0 and (.findings | type == "array")' "$RESULTS_PATH"
+          jq -e '.protocol_version == 1 and .schema_version == 1 and .summary.total_findings == (.findings | length) and .exit_code == 0' "$RESULTS_PATH"
+
+      - name: Test architecture, duplication, health, audit and the bare run
+        run: bash action/tests/current-binary.sh
 
   fallow-self-analyze:
     name: Fallow Self Analysis

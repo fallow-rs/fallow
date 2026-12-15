@@ -8,7 +8,7 @@ branding:
 
 inputs:
   command:
-    description: 'Selects the command that the action runs. The analysis commands are dead-code (unused code), architecture (import cycles, boundaries and policy rules), duplication (code duplication) and health (complexity). The other commands are audit (changed-code check), security (security candidates) and fix (preview or apply fixes for unused code). An empty value runs dead-code, duplication and health in one combined run. The combined run does not run audit, security or fix. The legacy alias check is the same as dead-code.'
+    description: 'Use dead-code, architecture, duplication, health, audit, security or fix. Leave empty for a combined run.'
     required: false
     default: ''
   root:
@@ -19,7 +19,7 @@ inputs:
     description: 'Path to config file (.fallowrc.json, .fallowrc.jsonc, fallow.toml, or .fallow.toml)'
     required: false
   format:
-    description: 'Output format (human, json, sarif, compact, markdown, codeclimate, pr-comment-github, pr-comment-gitlab, review-github, review-gitlab, badge)'
+    description: 'Set sarif to write a SARIF file. The Action always saves the JSON report.'
     required: false
     default: 'sarif'
   sarif:
@@ -31,19 +31,26 @@ inputs:
     required: false
     default: 'false'
   production-dead-code:
-    description: 'Combined mode only: run dead-code analysis in production mode. `true` passes `--production-dead-code`. `false` keeps the config value `production.deadCode`, which is off by default.'
+    description: 'Fallow v4 removed production-dead-code. Use .fallowrc production.deadCode.'
+    deprecationMessage: 'Fallow v4 removed production-dead-code. Use .fallowrc production.deadCode.'
     required: false
-    default: 'false'
+    default: ''
   production-health:
-    description: 'Combined mode only: run health analysis in production mode. `true` passes `--production-health`. `false` keeps the config value `production.health`, which is off by default.'
+    description: 'Fallow v4 removed production-health. Use .fallowrc production.health.'
+    deprecationMessage: 'Fallow v4 removed production-health. Use .fallowrc production.health.'
     required: false
-    default: 'false'
-  production-duplication:
-    description: 'Combined mode only: run duplication analysis in production mode. `true` passes `--production-duplication`. `false` keeps the config value `production.duplication`, which is off by default.'
+    default: ''
+  production-dupes:
+    description: 'Fallow v4 removed production-dupes. Use .fallowrc production.duplication.'
+    deprecationMessage: 'Fallow v4 removed production-dupes. Use .fallowrc production.duplication.'
+    required: false
+    default: ''
+  report-only:
+    description: 'Pass --report-only. Publish findings and gate results without failing on them. Input and execution errors still fail the job.'
     required: false
     default: 'false'
   fail-on-findings:
-    description: 'Exit with code 1 if fallow reports findings that fail the run. This gates on the finding count only. For dead-code, check, architecture and the dead-code and architecture sections of the combined run, only findings whose rule is error count, the same as the CLI exit code. A finding whose rule is warn stays in the `findings` output and in a warning, and does not fail the job. Every other gate fails the job independently of it, through the input that owns it: fail-on-regression, threshold, min-severity, min-score, security-gate, fail-on-stale-baseline, type-aware-require and fail-on-empty-analysis. Audit is the exception: command: audit gates on its verdict through this input, so audit with fail-on-findings: false stays a reporting configuration.'
+    description: 'Enforce the default findings gates. Warnings stay advisory. Set false to disable these gates. Other gates stay active.'
     required: false
     default: 'true'
   changed-since:
@@ -54,17 +61,17 @@ inputs:
     required: false
     default: 'true'
   baseline:
-    description: 'Path to baseline file for comparison. The dead-code, architecture, duplication and health commands and the combined run use this input. On the combined run it holds the dead-code baseline only: set baselines.health and baselines.duplication in the config. The fix, audit and security commands reject it with exit 2 (audit uses dead-code-baseline, health-baseline and duplication-baseline).'
+    description: 'Path to a v4 baseline container. The selected analyses read their sections.'
     required: false
   save-baseline:
-    description: 'Save the current findings as a baseline file. The dead-code, architecture, duplication and health commands and the combined run use this input. On the combined run it saves the dead-code baseline only: save the others with `fallow health --save-baseline health-baseline.json` and `fallow duplication --save-baseline duplication-baseline.json`. The fix, audit and security commands reject it with exit 2.'
+    description: 'Save the current findings as a baseline file. The dead-code, architecture, duplication and health commands and the combined run use this input. On the combined run it saves the dead-code baseline only: save the others with `fallow health --save-baseline health-baseline.json` and `fallow dupes --save-baseline dupes-baseline.json`. The fix, audit and security commands reject it with exit 2.'
     required: false
   fail-on-stale-baseline:
-    description: 'Fail the job when an input or config baseline has stale entries. The combined run checks dead code, health and duplication. A changed-file run checks the whole project again before it decides. If this input is true and the comparison cannot run, the job exits 2 after it publishes the report. Independent of `fail-on-findings`.'
+    description: 'Pass --fail-on-stale-baseline to the CLI. An incomplete required comparison fails the run.'
     required: false
     default: 'false'
   version:
-    description: 'Fallow version override. When omitted, the action uses the project package.json fallow dependency spec if present, otherwise latest. A catalog: or catalog:<name> spec resolves to the fallow entry of that catalog in pnpm-workspace.yaml or in the Bun workspace root package.json. The action ref (uses: fallow-rs/fallow@...) and this CLI version are independent; see the README pull-request section (https://github.com/fallow-rs/fallow#in-pull-requests) for the resolution order. Pin a current fallow version so Ed25519 + SHA-256 binary verification can run.'
+    description: 'Fallow CLI version or npm range. The default is ^4. The installed major must be 4.'
     required: false
     default: ''
   args:
@@ -96,7 +103,7 @@ inputs:
     required: false
     default: 'https://api.fallow.cloud'
   annotations:
-    description: 'Emit findings as inline PR annotations via workflow commands (no Advanced Security required). On fallow >= 3.4.2 the action renders these natively via `fallow report --format github-annotations`; older fallow versions use a frozen legacy renderer, and the step log shows a notice to upgrade. The step log line "fallow: annotations rendered via native github-annotations" (or "via legacy jq renderer") tells you which renderer ran. The job summary follows the same rule with `github-summary`.'
+    description: 'Show inline findings with fallow report --format github-annotations.'
     required: false
     default: 'true'
   review-comments:
@@ -147,31 +154,42 @@ inputs:
     description: 'Floor delay in seconds between rate-limited retries. Server-supplied Retry-After overrides this when present. Defaults to 2.'
     required: false
     default: '2'
-  # Duplication-specific inputs
-  duplication-mode:
-    description: 'Detection mode for duplication command (exact, structural, loose)'
+  # Duplication inputs
+  dupes-mode:
+    description: 'Fallow v4 removed dupes-mode. Use .fallowrc duplication.mode.'
+    deprecationMessage: 'Fallow v4 removed dupes-mode. Use .fallowrc duplication.mode.'
     required: false
+    default: ''
   min-tokens:
-    description: 'Minimum token count for a clone group (duplication command)'
+    description: 'Fallow v4 removed min-tokens. Use .fallowrc duplication.minTokens.'
+    deprecationMessage: 'Fallow v4 removed min-tokens. Use .fallowrc duplication.minTokens.'
     required: false
+    default: ''
   min-lines:
-    description: 'Minimum line count for a clone group (duplication command)'
+    description: 'Fallow v4 removed min-lines. Use .fallowrc duplication.minLines.'
+    deprecationMessage: 'Fallow v4 removed min-lines. Use .fallowrc duplication.minLines.'
     required: false
+    default: ''
   threshold:
-    description: 'Fail if duplication exceeds this percentage (duplication command, 0 permits no duplication)'
+    description: 'Fallow v4 removed threshold. Use .fallowrc duplication.threshold.'
+    deprecationMessage: 'Fallow v4 removed threshold. Use .fallowrc duplication.threshold.'
     required: false
+    default: ''
   skip-local:
-    description: 'Only report clone groups with instances in different directories (duplication command). `true` passes `--skip-local`. `false` keeps the config value `duplication.skipLocal`, which is off by default.'
+    description: 'Fallow v4 removed skip-local. Use .fallowrc duplication.skipLocal.'
+    deprecationMessage: 'Fallow v4 removed skip-local. Use .fallowrc duplication.skipLocal.'
     required: false
-    default: 'false'
+    default: ''
   cross-language:
-    description: 'Strip TypeScript type annotations to find clone groups across TypeScript and JavaScript files (duplication command). `true` passes `--cross-language`. `false` keeps the config value `duplication.crossLanguage`, which is off by default.'
+    description: 'Fallow v4 removed cross-language. Use .fallowrc duplication.crossLanguage.'
+    deprecationMessage: 'Fallow v4 removed cross-language. Use .fallowrc duplication.crossLanguage.'
     required: false
-    default: 'false'
+    default: ''
   ignore-imports:
-    description: 'Exclude imports, re-exports and top-level static `require` bindings from duplication detection (duplication command). `true` passes `--ignore-imports`. `false` keeps the config value `duplication.ignoreImports`, which excludes them by default.'
+    description: 'Fallow v4 removed ignore-imports. Use .fallowrc duplication.ignoreImports.'
+    deprecationMessage: 'Fallow v4 removed ignore-imports. Use .fallowrc duplication.ignoreImports.'
     required: false
-    default: 'false'
+    default: ''
   # Workspace
   workspace:
     description: "Scope output to one or more workspaces. Supports exact package names, globs matched against name and workspace path (apps/*, @scope/*), and !-prefixed negations. Comma-separated values ('web,admin') or a single pattern."
@@ -181,17 +199,25 @@ inputs:
     required: false
   # Health-specific inputs
   max-cyclomatic:
-    description: 'Maximum cyclomatic complexity threshold (health command, default: 20)'
+    description: 'Fallow v4 removed max-cyclomatic. Use .fallowrc health.maxCyclomatic.'
+    deprecationMessage: 'Fallow v4 removed max-cyclomatic. Use .fallowrc health.maxCyclomatic.'
     required: false
+    default: ''
   max-cognitive:
-    description: 'Maximum cognitive complexity threshold (health command, default: 15)'
+    description: 'Fallow v4 removed max-cognitive. Use .fallowrc health.maxCognitive.'
+    deprecationMessage: 'Fallow v4 removed max-cognitive. Use .fallowrc health.maxCognitive.'
     required: false
+    default: ''
   max-crap:
-    description: 'Maximum CRAP score threshold (health and audit commands, default: 30.0). Functions meeting or exceeding this score are reported alongside complexity findings. Pair with coverage data for accurate per-function scoring.'
+    description: 'Fallow v4 removed max-crap. Use .fallowrc health.maxCrap.'
+    deprecationMessage: 'Fallow v4 removed max-crap. Use .fallowrc health.maxCrap.'
     required: false
+    default: ''
   max-file-lines:
-    description: 'Maximum physical lines per file (health command, default: 0, off). A longer file is reported as a complexity finding.'
+    description: 'Fallow v4 removed max-file-lines. Use .fallowrc health.maxFileLines.'
+    deprecationMessage: 'Fallow v4 removed max-file-lines. Use .fallowrc health.maxFileLines.'
     required: false
+    default: ''
   coverage:
     description: 'Path to Istanbul coverage-final.json data for accurate CRAP scoring (health, audit, and bare command).'
     required: false
@@ -202,51 +228,69 @@ inputs:
     description: 'Rebase Istanbul file paths before matching coverage or runtime coverage input (health and audit commands)'
     required: false
   min-invocations-hot:
-    description: 'Hot-path threshold for runtime coverage findings (health command, default: 100)'
+    description: 'Fallow v4 removed min-invocations-hot. Use args --min-invocations-hot.'
+    deprecationMessage: 'Fallow v4 removed min-invocations-hot. Use args --min-invocations-hot.'
     required: false
+    default: ''
   min-observation-volume:
-    description: 'Minimum observation volume required for high-confidence runtime coverage verdicts (health command)'
+    description: 'Fallow v4 removed min-observation-volume. Use args --min-observation-volume.'
+    deprecationMessage: 'Fallow v4 removed min-observation-volume. Use args --min-observation-volume.'
     required: false
+    default: ''
   low-traffic-threshold:
-    description: 'Fraction of total trace volume below which an invoked function is classified as low_traffic instead of active (health command)'
+    description: 'Fallow v4 removed low-traffic-threshold. Use args --low-traffic-threshold.'
+    deprecationMessage: 'Fallow v4 removed low-traffic-threshold. Use args --low-traffic-threshold.'
     required: false
+    default: ''
   top:
-    description: 'Show only the N worst offenders (health and duplication commands)'
+    description: 'Fallow v4 removed top. Use args --top.'
+    deprecationMessage: 'Fallow v4 removed top. Use args --top.'
     required: false
+    default: ''
   sort:
-    description: 'Sort order for health results: cyclomatic (default), cognitive, lines, or severity (health command)'
+    description: 'Fallow v4 removed sort. Use args --sort.'
+    deprecationMessage: 'Fallow v4 removed sort. Use args --sort.'
     required: false
+    default: ''
   file-scores:
-    description: 'Compute per-file maintainability index (health command)'
+    description: 'Fallow v4 removed file-scores. Use args --file-scores.'
+    deprecationMessage: 'Fallow v4 removed file-scores. Use args --file-scores.'
     required: false
-    default: 'false'
+    default: ''
   hotspots:
-    description: 'Identify files that are both complex and frequently changing (health command)'
+    description: 'Fallow v4 removed hotspots. Use args --hotspots.'
+    deprecationMessage: 'Fallow v4 removed hotspots. Use args --hotspots.'
     required: false
-    default: 'false'
+    default: ''
   targets:
-    description: 'Show ranked refactoring recommendations (health command)'
+    description: 'Fallow v4 removed targets. Use args --targets.'
+    deprecationMessage: 'Fallow v4 removed targets. Use args --targets.'
     required: false
-    default: 'false'
+    default: ''
   complexity:
-    description: 'Show only complexity findings section (health command)'
+    description: 'Fallow v4 removed complexity. Use args --complexity.'
+    deprecationMessage: 'Fallow v4 removed complexity. Use args --complexity.'
     required: false
-    default: 'false'
+    default: ''
   since:
-    description: 'Git history window for hotspot analysis: durations (6m, 90d, 1y) or ISO dates (health command)'
+    description: 'Fallow v4 removed since. Use args --since.'
+    deprecationMessage: 'Fallow v4 removed since. Use args --since.'
     required: false
+    default: ''
   min-commits:
-    description: 'Minimum commits for a file to appear in hotspot ranking (health command, default: 3)'
+    description: 'Fallow v4 removed min-commits. Use args --min-commits.'
+    deprecationMessage: 'Fallow v4 removed min-commits. Use args --min-commits.'
     required: false
+    default: ''
   score:
     description: 'Compute health score (0-100 with letter grade). Enables the health delta header in PR comments. The health command and the combined run (empty command) use this input.'
     required: false
     default: 'false'
   min-severity:
-    description: 'health command only: fail when a complexity finding reaches this severity (moderate, high, critical). The fail-on-findings count gate is separate and still counts every finding; set fail-on-findings: false to gate on severity alone.'
+    description: 'Minimum health severity. Use moderate, high or critical.'
     required: false
   min-score:
-    description: 'health command only: fail when the health score drops below this threshold (0-100). Implies --score, so the action also passes --complexity unless a health section input is set, keeping findings, annotations and SARIF populated; target_thresholds and hotspot_summary are not restored. When this is set the CLI turns its own findings rule off and the fail-on-findings count gate stands down with it, so the score alone decides the run.'
+    description: 'Minimum health score from 0 to 100. Include complexity findings in the report.'
     required: false
   fail-on-empty-analysis:
     description: 'Fail the job when the run analyzed no source file at all, so every count it reports is zero because nothing was measured. Warns and passes by default, because a repository whose scope legitimately holds no source should keep passing.'
@@ -258,27 +302,49 @@ inputs:
   trend:
     description: 'Compare current metrics against the most recent saved snapshot and show per-metric deltas. Requires a previous snapshot from save-snapshot. Works with health and bare command.'
     required: false
-  # Check-specific inputs
   only-rules:
-    description: 'Report only these rules for dead-code or architecture. Use comma-separated report codes or groups. Dead-code groups are unused-deps, misplaced-deps and suppressions. Architecture groups are cycles and boundaries. Cannot be combined with skip-rules.'
+    description: 'Include rule codes or groups for dead-code or architecture. Leave skip-rules empty.'
     required: false
   skip-rules:
-    description: 'Report every rule of the command except these (dead-code and architecture commands, comma-separated). Takes the same names as only-rules. Cannot be combined with only-rules.'
+    description: 'Exclude rule codes or groups for dead-code or architecture. Leave only-rules empty.'
     required: false
+  issue-types:
+    description: 'Use only-rules. For circular-deps, use command: architecture with only-rules: cycles. Use boundaries for boundary checks and policy-violation for policy.'
+    deprecationMessage: 'Fallow v4 removed issue-types. Use only-rules. For circular-deps, use command: architecture with only-rules: cycles. Use boundaries for boundary checks and policy-violation for policy.'
+    required: false
+    default: ''
+  only:
+    description: 'Use only-analyses.'
+    deprecationMessage: 'Fallow v4 removed only. Use only-analyses.'
+    required: false
+    default: ''
+  skip:
+    description: 'Use skip-analyses.'
+    deprecationMessage: 'Fallow v4 removed skip. Use skip-analyses.'
+    required: false
+    default: ''
+  fail-on-issues:
+    description: 'Use fail-on-findings.'
+    deprecationMessage: 'Fallow v4 removed fail-on-issues. Use fail-on-findings.'
+    required: false
+    default: ''
   include-entry-exports:
-    description: 'Report unused exports in entry files instead of auto-marking them as used. Catches framework export typos. Applied to dead-code analysis (not applied to architecture); also configurable persistently via includeEntryExports in your fallow config.'
+    description: 'Fallow v4 removed include-entry-exports. Use .fallowrc includeEntryExports.'
+    deprecationMessage: 'Fallow v4 removed include-entry-exports. Use .fallowrc includeEntryExports.'
     required: false
-    default: 'false'
+    default: ''
   type-aware:
     description: 'Enable optional project-wide TypeScript semantic evidence. Does not emit compiler diagnostics or generic typed lint findings. Accepts true, false, or auto (default). auto provisions the exact-version fallow-type-aware sidecar when the project fallow config enables typeAware and lets the config drive the analysis. true also passes --type-aware; false skips sidecar provisioning and passes --no-type-aware.'
     required: false
     default: 'auto'
   type-aware-projects:
-    description: 'Comma-separated tsconfig paths for type-aware analysis. Empty uses automatic project discovery.'
+    description: 'Fallow v4 removed type-aware-projects. Use .fallowrc typeAware.projects.'
+    deprecationMessage: 'Fallow v4 removed type-aware-projects. Use .fallowrc typeAware.projects.'
     required: false
     default: ''
   type-aware-require:
-    description: 'Semantic completeness policy: best-effort or complete. complete fails the action when semantic analysis is partial or unavailable, including valid zero-finding JSON runs.'
+    description: 'Fallow v4 removed type-aware-require. Use .fallowrc typeAware.require.'
+    deprecationMessage: 'Fallow v4 removed type-aware-require. Use .fallowrc typeAware.require.'
     required: false
     default: ''
   # Audit-specific inputs
@@ -292,14 +358,20 @@ inputs:
     description: 'Security regression gate: new fails on candidates introduced on changed lines, newly-reachable fails on existing candidates that became reachable from entry points.'
     required: false
   dead-code-baseline:
-    description: 'Path to a dead-code baseline for the audit command.'
+    description: 'Fallow v4 removed dead-code-baseline. Use baseline.'
+    deprecationMessage: 'Fallow v4 removed dead-code-baseline. Use baseline.'
     required: false
+    default: ''
   health-baseline:
-    description: 'Path to a health baseline for the audit command and the combined run (empty command). Create it with `fallow health --save-baseline health-baseline.json`. On the combined run the baseline input holds the dead-code baseline only, so pass the health baseline here. Other commands ignore it.'
+    description: 'Fallow v4 removed health-baseline. Use baseline.'
+    deprecationMessage: 'Fallow v4 removed health-baseline. Use baseline.'
     required: false
-  duplication-baseline:
-    description: 'Duplication baseline for audit. For a combined run, set baselines.duplication in the config.'
+    default: ''
+  dupes-baseline:
+    description: 'Fallow v4 removed dupes-baseline. Use baseline.'
+    deprecationMessage: 'Fallow v4 removed dupes-baseline. Use baseline.'
     required: false
+    default: ''
   # Regression detection
   fail-on-regression:
     description: 'Exit with code 1 if the total finding count is higher than the regression baseline by more than the tolerance (dead-code and architecture commands, and the combined run)'
@@ -317,7 +389,7 @@ inputs:
     required: false
   # Fix-specific inputs
   dry-run:
-    description: 'Preview changes without modifying files (fix command, default: true for CI safety)'
+    description: 'Preview fixes. The Action exits with code 2 if you set this input to false for fix.'
     required: false
     default: 'true'
   # Global flags
@@ -329,21 +401,15 @@ inputs:
     description: 'Number of parser threads (default: available CPU cores)'
     required: false
   # Analysis selectors for the bare invocation and for `audit`
-  only:
+  only-analyses:
     description: 'Run only these analyses when no command is specified or the command is audit (comma-separated: dead-code,architecture,duplication,health). For audit it replaces the audit.deadCode, audit.health and audit.duplication config selection'
     required: false
-  skip:
-    description: 'Skip these analyses when no command is specified or the command is audit (comma-separated: dead-code,architecture,duplication,health). With audit, a baseline input for a skipped analysis fails the run'
-    required: false
-  only-analyses:
-    description: 'Version 4 name of only. Cannot be combined with only.'
-    required: false
   skip-analyses:
-    description: 'Version 4 name of skip. Cannot be combined with skip.'
+    description: 'Skip these analyses when no command is specified or the command is audit (comma-separated: dead-code,architecture,duplication,health). A baseline must have a section for at least one selected analysis.'
     required: false
   # Mutation testing
   mutation:
-    description: 'Run `fallow mutation` before the analysis. `fallow report --mutation-report` then adds a mutation section to the PR comment and the job summary, and shows survived mutants on changed lines as findings, annotations and inline review comments. This needs a fallow version with `fallow report --mutation-report`; an older fallow runs the mutation step and its gate, and the job summary names the version to upgrade to. The step runs the tests of the project, so install the project dependencies in an earlier step. The step runs only for the pull_request, push, schedule, workflow_dispatch and merge_group events; it refuses events that give the job the secrets of the base repository and can check out the code of a fork (for example pull_request_target). A failed score gate, a refusal and a tool failure fail the job in the last step.'
+    description: 'Run mutation testing before analysis. The CLI includes mutation results in review comments and summaries. Install project dependencies first.'
     required: false
     default: 'false'
   mutation-scope:
@@ -372,10 +438,10 @@ outputs:
     description: 'Path to SARIF results file'
     value: ${{ steps.analyze.outputs.sarif }}
   findings:
-    description: 'Number of findings (dead-code and architecture), clone groups (duplication), security candidates (security), findings that the audit gate counts (audit), or fixes proposed/applied (fix). Audit count is gate-aware: with `gate: new-only` (default) it sums attribution.*_introduced, plus attribution.complexity_worsened when `worsened: error`; with `gate: all` it sums summary.* totals. Security count is gate-aware when `security-gate` is set. For audit, prefer `outputs.verdict` for severity-aware gating.'
+    description: 'The total number of findings in summary.total_findings, including warnings.'
     value: ${{ steps.analyze.outputs.findings }}
   verdict:
-    description: 'Audit verdict (pass/warn/fail). Empty when command is not audit. The threshold step gates on this for audit so warn-tier findings do not fail CI.'
+    description: 'Audit verdict (pass/warn/fail). Empty when command is not audit. The report exit code sets the job result.'
     value: ${{ steps.analyze.outputs.verdict }}
   gate:
     description: 'Audit gate (new-only/all) or security gate (new/newly-reachable) that was applied. Empty when no gate ran.'
@@ -384,7 +450,7 @@ outputs:
     description: 'true when the analyze step could not enumerate PR-changed files (transient GitHub API failure, expired token, missing permissions); false on the happy path. Always emitted, regardless of whether changed-since was requested. Gate on this in downstream workflow steps to detect when analysis ran unscoped vs scoped.'
     value: ${{ steps.analyze.outputs.changed_files_unavailable }}
   baseline-entries:
-    description: 'Entries in the loaded baseline. Empty when no baseline was loaded or the fallow version predates the staleness envelope. On a pull request these six outputs describe the unscoped baseline re-read, not the scoped analysis, because a scoped run cannot judge a whole-project baseline. They describe the baseline input only, so on the combined run they never describe health-baseline or duplication-baseline.'
+    description: 'Entry count from the report. For a combined run or audit, use the dead_code section.'
     value: ${{ steps.analyze.outputs.baseline_entries }}
   baseline-matched:
     description: 'Baseline entries that matched a current finding. Empty when no baseline was loaded.'
@@ -393,7 +459,7 @@ outputs:
     description: 'Baseline entries that matched nothing this run. Empty when no baseline was loaded.'
     value: ${{ steps.analyze.outputs.baseline_stale_entries }}
   baseline-tightenable-entries:
-    description: 'Health baseline entries that matched only a lower severity and can tighten. Empty when no health baseline was loaded or the fallow version predates the member.'
+    description: 'Count of health entries that can use a lower severity. Empty when unavailable.'
     value: ${{ steps.analyze.outputs.baseline_tightenable_entries }}
   baseline-advisory:
     description: 'Which staleness advisory the baseline earned: none, partial, or zero-overlap. Empty when no baseline was loaded.'
@@ -404,20 +470,14 @@ outputs:
   baseline-scope-reasons:
     description: 'Names of the channels that narrowed the run, in the order fallow publishes them, separated by a comma and a space (for example "changed-since, production"). Empty when the run was not narrowed or the fallow version predates the member. Read it to tell narrowing you can remove from narrowing you chose.'
     value: ${{ steps.analyze.outputs.baseline_scope_reasons }}
-  baseline-unrecognised:
-    description: 'true when the loaded file carries no key the running command writes into its own baselines, so it is a baseline another command saved or an object with nothing of that command in it. Empty when no baseline was loaded, when the baseline belongs to the command that read it, or when the fallow version predates the member. A baseline saved on a project with nothing to record is empty and is NOT reported here.'
-    value: ${{ steps.analyze.outputs.baseline_unrecognised }}
-  baseline-saved-by:
-    description: 'The command that saved the loaded baseline (dead-code, duplication or health), when baseline-unrecognised is true and the file names a writer that fallow knows. A baseline that the architecture command saves is a dead-code baseline, so it reports dead-code. Empty otherwise, and when the fallow version predates the member. The value set is open: a later fallow can add a writer.'
-    value: ${{ steps.analyze.outputs.baseline_saved_by }}
   baseline-gate-trips:
-    description: 'true when the baseline has unmatched entries, health entries that can tighten to a lower severity, or an unrecognised format. That is what fail-on-stale-baseline exits on. Gate on this in a downstream step to report staleness without failing the job.'
+    description: 'The gate_trips field of the baseline report. Empty when no baseline was loaded.'
     value: ${{ steps.analyze.outputs.baseline_gate_trips }}
   baseline-path:
-    description: 'The baseline the run compared against, as the baseline input spelled it. Without the input, the path that the baselines section of the fallow config names, relative to the workspace. Empty when no baseline was loaded and when one reached the run through the args input, where this action never sees the path.'
+    description: 'The baseline path supplied to the Action.'
     value: ${{ steps.analyze.outputs.baseline_path }}
   gates-failed:
-    description: 'Comma-separated names of the gates whose status is fail. A gate appears here whether or not its owning input made it fail the job.'
+    description: 'Names of gates with status fail, separated by commas. See report exit_code for the job result.'
     value: ${{ steps.analyze.outputs.gates_failed }}
   gates-warned:
     description: 'Comma-separated names of the gates whose status is warn.'
@@ -450,7 +510,7 @@ outputs:
     description: 'Path to the mutation report (fallow-mutation.json). Empty when the run wrote no report.'
     value: ${{ steps.mutation.outputs.results }}
   mutation-report-rendered:
-    description: 'true when the installed fallow can render the mutation result (`fallow report --mutation-report`), so the PR comment, the review, the annotations and the job summary show it. false for an older fallow. Empty when the mutation input is false.'
+    description: 'true when the mutation step ran. Empty when the mutation input is false.'
     value: ${{ steps.mutation.outputs.report_rendered }}
   dedup-lookup-failed:
     description: 'true when fallow could not read the existing comments on the Post PR comment or Post review comments step. The step then posts nothing, so the pull request gets no duplicate comment and no update. post-skipped-reason is pagination_failure only for the review step. Resolves to "true" if EITHER step reported a failed lookup, "false" otherwise.'
@@ -462,24 +522,43 @@ runs:
     - name: Check removed inputs
       shell: bash
       env:
-        OLD_GATE: ${{ inputs.fail-on-issues }}
-        OLD_RULES: ${{ inputs.issue-types }}
-        OLD_MODE: ${{ inputs.dupes-mode }}
-        OLD_BASELINE: ${{ inputs.dupes-baseline }}
-        OLD_PRODUCTION: ${{ inputs.production-dupes }}
-      run: |
-        if [[ -n "$OLD_GATE" ]]; then
-          echo "::error::fail-on-issues was removed. Use fail-on-findings."
-          exit 2
-        fi
-        if [[ -n "$OLD_RULES" ]]; then
-          echo "::error::issue-types was removed. Use only-rules."
-          exit 2
-        fi
-        if [[ -n "$OLD_MODE$OLD_BASELINE$OLD_PRODUCTION" ]]; then
-          echo "::error::Use duplication-mode, duplication-baseline and production-duplication instead of dupes-mode, dupes-baseline and production-dupes."
-          exit 2
-        fi
+        INPUT_COMMAND: ${{ inputs.command }}
+        INPUT_ISSUE_TYPES: ${{ inputs.issue-types }}
+        INPUT_ONLY: ${{ inputs.only }}
+        INPUT_SKIP: ${{ inputs.skip }}
+        INPUT_FAIL_ON_ISSUES: ${{ inputs.fail-on-issues }}
+        INPUT_DUPES_MODE: ${{ inputs.dupes-mode }}
+        INPUT_MIN_TOKENS: ${{ inputs.min-tokens }}
+        INPUT_MIN_LINES: ${{ inputs.min-lines }}
+        INPUT_THRESHOLD: ${{ inputs.threshold }}
+        INPUT_SKIP_LOCAL: ${{ inputs.skip-local }}
+        INPUT_CROSS_LANGUAGE: ${{ inputs.cross-language }}
+        INPUT_IGNORE_IMPORTS: ${{ inputs.ignore-imports }}
+        INPUT_MAX_CYCLOMATIC: ${{ inputs.max-cyclomatic }}
+        INPUT_MAX_COGNITIVE: ${{ inputs.max-cognitive }}
+        INPUT_MAX_CRAP: ${{ inputs.max-crap }}
+        INPUT_MAX_FILE_LINES: ${{ inputs.max-file-lines }}
+        INPUT_TOP: ${{ inputs.top }}
+        INPUT_SORT: ${{ inputs.sort }}
+        INPUT_FILE_SCORES: ${{ inputs.file-scores }}
+        INPUT_HOTSPOTS: ${{ inputs.hotspots }}
+        INPUT_TARGETS: ${{ inputs.targets }}
+        INPUT_COMPLEXITY: ${{ inputs.complexity }}
+        INPUT_SINCE: ${{ inputs.since }}
+        INPUT_MIN_COMMITS: ${{ inputs.min-commits }}
+        INPUT_MIN_INVOCATIONS_HOT: ${{ inputs.min-invocations-hot }}
+        INPUT_MIN_OBSERVATION_VOLUME: ${{ inputs.min-observation-volume }}
+        INPUT_LOW_TRAFFIC_THRESHOLD: ${{ inputs.low-traffic-threshold }}
+        INPUT_PRODUCTION_DEAD_CODE: ${{ inputs.production-dead-code }}
+        INPUT_DEAD_CODE_BASELINE: ${{ inputs.dead-code-baseline }}
+        INPUT_PRODUCTION_HEALTH: ${{ inputs.production-health }}
+        INPUT_HEALTH_BASELINE: ${{ inputs.health-baseline }}
+        INPUT_PRODUCTION_DUPES: ${{ inputs.production-dupes }}
+        INPUT_DUPES_BASELINE: ${{ inputs.dupes-baseline }}
+        INPUT_INCLUDE_ENTRY_EXPORTS: ${{ inputs.include-entry-exports }}
+        INPUT_TYPE_AWARE_PROJECTS: ${{ inputs.type-aware-projects }}
+        INPUT_TYPE_AWARE_REQUIRE: ${{ inputs.type-aware-require }}
+      run: bash "${GITHUB_ACTION_PATH}/action/scripts/removed-inputs.sh"
 
     - name: Install fallow
       shell: bash
@@ -645,9 +724,6 @@ runs:
         INPUT_FORMAT: ${{ inputs.format }}
         INPUT_SARIF: ${{ inputs.sarif }}
         INPUT_PRODUCTION: ${{ inputs.production }}
-        INPUT_PRODUCTION_DEAD_CODE: ${{ inputs.production-dead-code }}
-        INPUT_PRODUCTION_HEALTH: ${{ inputs.production-health }}
-        INPUT_PRODUCTION_DUPLICATION: ${{ inputs.production-duplication }}
         INPUT_CHANGED_SINCE: ${{ inputs.changed-since }}
         INPUT_AUTO_CHANGED_SINCE: ${{ inputs.auto-changed-since }}
         PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
@@ -660,61 +736,32 @@ runs:
         INPUT_SAVE_BASELINE: ${{ inputs.save-baseline }}
         INPUT_FAIL_ON_STALE_BASELINE: ${{ inputs.fail-on-stale-baseline }}
         INPUT_ARGS: ${{ inputs.args }}
-        INPUT_DUPLICATION_MODE: ${{ inputs.duplication-mode }}
-        INPUT_MIN_TOKENS: ${{ inputs.min-tokens }}
-        INPUT_MIN_LINES: ${{ inputs.min-lines }}
-        INPUT_THRESHOLD: ${{ inputs.threshold }}
-        INPUT_SKIP_LOCAL: ${{ inputs.skip-local }}
-        INPUT_CROSS_LANGUAGE: ${{ inputs.cross-language }}
-        INPUT_IGNORE_IMPORTS: ${{ inputs.ignore-imports }}
         INPUT_DRY_RUN: ${{ inputs.dry-run }}
         INPUT_WORKSPACE: ${{ inputs.workspace }}
         INPUT_CHANGED_WORKSPACES: ${{ inputs.changed-workspaces }}
-        INPUT_MAX_CYCLOMATIC: ${{ inputs.max-cyclomatic }}
-        INPUT_MAX_COGNITIVE: ${{ inputs.max-cognitive }}
-        INPUT_MAX_CRAP: ${{ inputs.max-crap }}
-        INPUT_MAX_FILE_LINES: ${{ inputs.max-file-lines }}
         INPUT_COVERAGE: ${{ inputs.coverage }}
         INPUT_PRODUCTION_COVERAGE: ${{ inputs.runtime-coverage }}
         INPUT_COVERAGE_ROOT: ${{ inputs.coverage-root }}
-        INPUT_MIN_INVOCATIONS_HOT: ${{ inputs.min-invocations-hot }}
-        INPUT_MIN_OBSERVATION_VOLUME: ${{ inputs.min-observation-volume }}
-        INPUT_LOW_TRAFFIC_THRESHOLD: ${{ inputs.low-traffic-threshold }}
-        INPUT_TOP: ${{ inputs.top }}
-        INPUT_SORT: ${{ inputs.sort }}
-        INPUT_FILE_SCORES: ${{ inputs.file-scores }}
-        INPUT_HOTSPOTS: ${{ inputs.hotspots }}
-        INPUT_TARGETS: ${{ inputs.targets }}
-        INPUT_COMPLEXITY: ${{ inputs.complexity }}
-        INPUT_SINCE: ${{ inputs.since }}
-        INPUT_MIN_COMMITS: ${{ inputs.min-commits }}
         INPUT_SCORE: ${{ inputs.score }}
         INPUT_MIN_SEVERITY: ${{ inputs.min-severity }}
         INPUT_MIN_SCORE: ${{ inputs.min-score }}
         INPUT_FAIL_ON_EMPTY_ANALYSIS: ${{ inputs.fail-on-empty-analysis }}
+        INPUT_REPORT_ONLY: ${{ inputs.report-only }}
         INPUT_FAIL_ON_FINDINGS: ${{ inputs.fail-on-findings }}
         INPUT_SAVE_SNAPSHOT: ${{ inputs.save-snapshot }}
         INPUT_TREND: ${{ inputs.trend }}
         INPUT_ONLY_RULES: ${{ inputs.only-rules }}
         INPUT_SKIP_RULES: ${{ inputs.skip-rules }}
-        INPUT_INCLUDE_ENTRY_EXPORTS: ${{ inputs.include-entry-exports }}
         INPUT_TYPE_AWARE: ${{ inputs.type-aware }}
-        INPUT_TYPE_AWARE_PROJECTS: ${{ inputs.type-aware-projects }}
-        INPUT_TYPE_AWARE_REQUIRE: ${{ inputs.type-aware-require }}
         INPUT_GATE: ${{ inputs.gate }}
         INPUT_WORSENED: ${{ inputs.worsened }}
         INPUT_SECURITY_GATE: ${{ inputs.security-gate }}
-        INPUT_DEAD_CODE_BASELINE: ${{ inputs.dead-code-baseline }}
-        INPUT_HEALTH_BASELINE: ${{ inputs.health-baseline }}
-        INPUT_DUPLICATION_BASELINE: ${{ inputs.duplication-baseline }}
         INPUT_FAIL_ON_REGRESSION: ${{ inputs.fail-on-regression }}
         INPUT_TOLERANCE: ${{ inputs.tolerance }}
         INPUT_REGRESSION_BASELINE: ${{ inputs.regression-baseline }}
         INPUT_SAVE_REGRESSION_BASELINE: ${{ inputs.save-regression-baseline }}
         INPUT_NO_CACHE: ${{ inputs.no-cache }}
         INPUT_THREADS: ${{ inputs.threads }}
-        INPUT_ONLY: ${{ inputs.only }}
-        INPUT_SKIP: ${{ inputs.skip }}
         INPUT_ONLY_ANALYSES: ${{ inputs.only-analyses }}
         INPUT_SKIP_ANALYSES: ${{ inputs.skip-analyses }}
         INPUT_ARTIFACTS_DIR: ${{ inputs.artifacts-dir }}
@@ -843,13 +890,11 @@ runs:
       env:
         FALLOW_COMMAND: ${{ steps.analyze.outputs.command }}
         MAX_ANNOTATIONS: ${{ inputs.max-annotations }}
-        ACTION_JQ_DIR: ${{ github.action_path }}/action/jq
         CHANGED_SINCE: ${{ steps.analyze.outputs.changed_since }}
         INPUT_ROOT: ${{ inputs.root }}
         FALLOW_RESULTS_FILE: ${{ steps.analyze.outputs.results }}
         FALLOW_SCOPED_RESULTS_FILE: ${{ inputs.artifacts-dir }}/fallow-results-scoped.json
         FALLOW_CHANGED_FILES_FILE: ${{ inputs.artifacts-dir }}/fallow-changed-files.json
-        FALLOW_PR_DECISION_FILE: ${{ steps.check-run.outputs.decision_file || steps.comment.outputs.decision_file }}
       run: bash "${GITHUB_ACTION_PATH}/action/scripts/annotate.sh"
 
     - name: Job summary
@@ -857,20 +902,16 @@ runs:
       shell: bash
       env:
         FALLOW_COMMAND: ${{ steps.analyze.outputs.command }}
-        ACTION_JQ_DIR: ${{ github.action_path }}/action/jq
         CHANGED_SINCE: ${{ steps.analyze.outputs.changed_since }}
         INPUT_ROOT: ${{ inputs.root }}
         FALLOW_RESULTS_FILE: ${{ steps.analyze.outputs.results }}
         FALLOW_SCOPED_RESULTS_FILE: ${{ inputs.artifacts-dir }}/fallow-results-scoped.json
         FALLOW_CHANGED_FILES_FILE: ${{ inputs.artifacts-dir }}/fallow-changed-files.json
-        FALLOW_PR_COMMENT_ENVELOPE_FILE: ${{ inputs.artifacts-dir }}/fallow-pr-comment-envelope.json
         FALLOW_BASELINE_ADVISORY: ${{ steps.analyze.outputs.baseline_advisory }}
         FALLOW_BASELINE_STALE_ENTRIES: ${{ steps.analyze.outputs.baseline_stale_entries }}
         FALLOW_BASELINE_TIGHTENABLE_ENTRIES: ${{ steps.analyze.outputs.baseline_tightenable_entries }}
         FALLOW_BASELINE_ENTRIES: ${{ steps.analyze.outputs.baseline_entries }}
         FALLOW_BASELINE_GATE_TRIPS: ${{ steps.analyze.outputs.baseline_gate_trips }}
-        FALLOW_BASELINE_UNRECOGNISED: ${{ steps.analyze.outputs.baseline_unrecognised }}
-        FALLOW_BASELINE_SAVED_BY: ${{ steps.analyze.outputs.baseline_saved_by }}
         FALLOW_BASELINE_PATH: ${{ steps.analyze.outputs.baseline_path }}
         FALLOW_GATES_FAILED: ${{ steps.analyze.outputs.gates_failed }}
         FALLOW_GATES_WARNED: ${{ steps.analyze.outputs.gates_warned }}

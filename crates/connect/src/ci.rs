@@ -292,7 +292,6 @@ fn reconcile_review(
         ..opts
     };
     let current = envelope_fingerprints(&envelope);
-    let legacy = envelope_legacy_fingerprints(&envelope);
     let state = match load_provider_state(provider, target, opts) {
         Ok(state) => state,
         Err(e) if opts.dry_run => {
@@ -318,7 +317,7 @@ fn reconcile_review(
             );
         }
     };
-    let plan = PlannedReconcile::new(&current, &legacy, &state);
+    let plan = PlannedReconcile::new(&current, &state);
 
     let applied = if opts.dry_run {
         ApplyResult::default()
@@ -457,27 +456,6 @@ fn envelope_fingerprints(value: &Value) -> BTreeSet<String> {
         .collect()
 }
 
-/// Map each `legacy_fingerprint` in the envelope to the `fingerprint` of the
-/// same comment.
-///
-/// An older release wrote the legacy value into the v2 marker of a thread.
-/// For one release, a thread with that marker is the same lifecycle as the
-/// current comment: it is neither stale nor a reason to post again.
-fn envelope_legacy_fingerprints(value: &Value) -> BTreeMap<String, String> {
-    value
-        .get("comments")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(|comment| {
-            let fingerprint = comment.get("fingerprint").and_then(Value::as_str)?;
-            let legacy = comment.get("legacy_fingerprint").and_then(Value::as_str)?;
-            (!fingerprint.trim().is_empty() && !legacy.trim().is_empty())
-                .then(|| (legacy.to_owned(), fingerprint.to_owned()))
-        })
-        .collect()
-}
-
 #[derive(Debug, Default)]
 struct ProviderState {
     /// Fingerprints whose latest owned lifecycle has not received a
@@ -546,40 +524,12 @@ impl ReconcilePlan {
 }
 
 /// Compare the current fingerprints with the open lifecycles on the provider.
-///
-/// `legacy` maps a legacy fingerprint to the current fingerprint of the same
-/// finding. An existing lifecycle whose marker holds a legacy value matches
-/// that finding: it is not stale, and the finding is not new.
-fn reconcile_sets(
-    current: &BTreeSet<String>,
-    legacy: &BTreeMap<String, String>,
-    existing: &BTreeSet<String>,
-) -> ReconcilePlan {
-    let covered: BTreeSet<&String> = existing
-        .iter()
-        .filter_map(|fingerprint| {
-            if current.contains(fingerprint) {
-                Some(fingerprint)
-            } else {
-                legacy.get(fingerprint)
-            }
-        })
-        .collect();
+fn reconcile_sets(current: &BTreeSet<String>, existing: &BTreeSet<String>) -> ReconcilePlan {
     ReconcilePlan {
         current: current.iter().cloned().collect(),
         existing: existing.iter().cloned().collect(),
-        new: current
-            .iter()
-            .filter(|fingerprint| !covered.contains(fingerprint))
-            .cloned()
-            .collect(),
-        stale: existing
-            .iter()
-            .filter(|fingerprint| {
-                !current.contains(*fingerprint) && !legacy.contains_key(*fingerprint)
-            })
-            .cloned()
-            .collect(),
+        new: current.difference(existing).cloned().collect(),
+        stale: existing.difference(current).cloned().collect(),
         provider_warning: None,
     }
 }
@@ -591,13 +541,9 @@ struct PlannedReconcile<'state> {
 }
 
 impl<'state> PlannedReconcile<'state> {
-    fn new(
-        current: &BTreeSet<String>,
-        legacy: &BTreeMap<String, String>,
-        state: &'state ProviderState,
-    ) -> Self {
+    fn new(current: &BTreeSet<String>, state: &'state ProviderState) -> Self {
         Self {
-            plan: reconcile_sets(current, legacy, &state.fingerprints),
+            plan: reconcile_sets(current, &state.fingerprints),
             state,
         }
     }
@@ -2203,7 +2149,7 @@ mod tests {
     fn computes_reconcile_sets() {
         let current = BTreeSet::from(["a".to_owned(), "b".to_owned()]);
         let existing = BTreeSet::from(["b".to_owned(), "c".to_owned()]);
-        let plan = reconcile_sets(&current, &BTreeMap::new(), &existing);
+        let plan = reconcile_sets(&current, &existing);
         assert_eq!(plan.new, vec!["a"]);
         assert_eq!(plan.stale, vec!["c"]);
     }
@@ -2611,7 +2557,7 @@ mod tests {
             &mut state,
             &serde_json::json!({
                 "id": 1,
-                "body": "<!-- fallow-fingerprint:v2: fp-manual -->",
+                "body": "<!-- fallow-fingerprint:v4: fp-manual -->",
                 "user": { "type": "Bot", "login": "fallow[bot]" }
             }),
             None,
@@ -2632,7 +2578,7 @@ mod tests {
         let thread = serde_json::json!({
             "isResolved": false,
             "comments": { "nodes": [
-                { "body": "<!-- fallow-fingerprint:v2: fp-noid -->" }
+                { "body": "<!-- fallow-fingerprint:v4: fp-noid -->" }
             ]}
         });
         let mut state = ProviderState::default();
@@ -2655,7 +2601,7 @@ mod tests {
             &mut state,
             &serde_json::json!({
                 "id": 1,
-                "body": "<!-- fallow-fingerprint:v2: fp-active -->",
+                "body": "<!-- fallow-fingerprint:v4: fp-active -->",
                 "user": { "type": "Bot", "login": "fallow[bot]" }
             }),
             None,
@@ -2681,7 +2627,7 @@ mod tests {
             &mut state,
             &serde_json::json!({
                 "id": 20,
-                "body": "<!-- fallow-fingerprint: fp-active -->",
+                "body": "<!-- fallow-fingerprint:v4: fp-active -->",
                 "user": { "type": "Bot" }
             }),
             None,
@@ -2737,7 +2683,7 @@ mod tests {
             &serde_json::json!({
                 "id": 31,
                 "in_reply_to_id": "not-a-number",
-                "body": "<!-- fallow-fingerprint: fp-active -->",
+                "body": "<!-- fallow-fingerprint:v4: fp-active -->",
                 "user": { "type": "Bot" }
             }),
             None,
@@ -2770,7 +2716,7 @@ mod tests {
     fn collect_gitlab_discussion_fingerprints_rejects_discussion_without_id() {
         let discussion = serde_json::json!({
             "notes": [
-                { "body": "<!-- fallow-fingerprint:v2: fp-x -->" }
+                { "body": "<!-- fallow-fingerprint:v4: fp-x -->" }
             ]
         });
         let mut state = ProviderState::default();
@@ -2791,7 +2737,7 @@ mod tests {
         let discussion = serde_json::json!({
             "id": "disc-99",
             "notes": [
-                { "body": "<!-- fallow-fingerprint:v2: fp-gitlab -->", "resolved": false, "author": { "bot": true } }
+                { "body": "<!-- fallow-fingerprint:v4: fp-gitlab -->", "resolved": false, "author": { "bot": true } }
             ]
         });
         let mut state = ProviderState::default();
@@ -2814,7 +2760,7 @@ mod tests {
         let discussion = serde_json::json!({
             "id": "disc-100",
             "notes": [
-                { "body": "<!-- fallow-fingerprint: fp-resolved -->", "resolved": true, "author": { "bot": true } },
+                { "body": "<!-- fallow-fingerprint:v4: fp-resolved -->", "resolved": true, "author": { "bot": true } },
                 {
                     "system": true,
                     "body": "<!-- fallow-resolved-fingerprint: fp-resolved -->"
@@ -2838,7 +2784,7 @@ mod tests {
         let discussion = serde_json::json!({
             "id": "disc-101",
             "notes": [
-                { "body": "<!-- fallow-fingerprint: fp-human -->", "resolved": false, "author": { "bot": true } },
+                { "body": "<!-- fallow-fingerprint:v4: fp-human -->", "resolved": false, "author": { "bot": true } },
                 {
                     "system": false,
                     "author": { "bot": false, "username": "alice" },
@@ -2881,7 +2827,7 @@ mod tests {
             &serde_json::json!({
                 "id": "disc-statusless",
                 "notes": [{
-                    "body": "<!-- fallow-fingerprint: fp-statusless -->",
+                    "body": "<!-- fallow-fingerprint:v4: fp-statusless -->",
                     "author": { "bot": true }
                 }]
             }),
@@ -3284,69 +3230,21 @@ mod tests {
 
     // --- PlannedReconcile::new (lines 248-255) ---
 
-    /// The first run after an upgrade: an open thread carries the v2 marker
-    /// with the line-based fingerprint. The envelope maps that value to the
-    /// new fingerprint of the same finding, so the thread is not stale and
-    /// the finding is not new. A v2 thread for a finding that went away is
-    /// still stale.
     #[test]
-    fn a_v2_thread_matches_its_finding_through_the_legacy_fingerprint() {
-        let envelope = serde_json::json!({
-            "comments": [
-                {
-                    "body": "<!-- fallow-fingerprint:v3: 0123456789abcdef -->",
-                    "fingerprint": "0123456789abcdef",
-                    "legacy_fingerprint": "fedcba9876543210"
-                },
-                {
-                    "body": "<!-- fallow-fingerprint:v3: 1111111111111111 -->",
-                    "fingerprint": "1111111111111111"
-                }
-            ]
-        });
-        let mut state = ProviderState::default();
-        for body in [
-            "<!-- fallow-fingerprint:v2: fedcba9876543210 -->",
-            "<!-- fallow-fingerprint:v2: 1111111111111111 -->",
-            "<!-- fallow-fingerprint:v2: 9999999999999999 -->",
-        ] {
-            state
-                .fingerprints
-                .insert(extract_fallow_fingerprint(body).expect("marker parses"));
-        }
-
-        let planned = PlannedReconcile::new(
-            &envelope_fingerprints(&envelope),
-            &envelope_legacy_fingerprints(&envelope),
-            &state,
-        );
-
-        assert!(planned.plan.new.is_empty(), "{:?}", planned.plan.new);
-        assert_eq!(planned.plan.stale, vec!["9999999999999999"]);
-    }
-
-    /// After the legacy window, a line shift gives a new legacy value but the
-    /// same v3 fingerprint, so a v3 thread stays matched.
-    #[test]
-    fn a_v3_thread_survives_a_line_shift() {
+    fn a_v4_thread_survives_a_line_shift() {
         let envelope = serde_json::json!({
             "comments": [{
-                "body": "<!-- fallow-fingerprint:v3: 0123456789abcdef -->",
+                "body": "<!-- fallow-fingerprint:v4: 0123456789abcdef -->",
                 "fingerprint": "0123456789abcdef",
-                "legacy_fingerprint": "aaaaaaaaaaaaaaaa"
             }]
         });
         let mut state = ProviderState::default();
         state.fingerprints.insert(
-            extract_fallow_fingerprint("<!-- fallow-fingerprint:v3: 0123456789abcdef -->")
+            extract_fallow_fingerprint("<!-- fallow-fingerprint:v4: 0123456789abcdef -->")
                 .expect("marker parses"),
         );
 
-        let planned = PlannedReconcile::new(
-            &envelope_fingerprints(&envelope),
-            &envelope_legacy_fingerprints(&envelope),
-            &state,
-        );
+        let planned = PlannedReconcile::new(&envelope_fingerprints(&envelope), &state);
 
         assert!(planned.plan.new.is_empty());
         assert!(planned.plan.stale.is_empty());
@@ -3388,12 +3286,12 @@ mod tests {
         let backend = ReviewId::parse("backend").unwrap();
         let frontend_comment = serde_json::json!({
             "id": 1,
-            "body": "finding\n<!-- fallow-fingerprint:v2: abcdef0123456789 -->\n<!-- fallow-review-id: frontend -->",
+            "body": "finding\n<!-- fallow-fingerprint:v4: abcdef0123456789 -->\n<!-- fallow-review-id: frontend -->",
             "user": { "type": "Bot" }
         });
         let backend_comment = serde_json::json!({
             "id": 2,
-            "body": "finding\n<!-- fallow-fingerprint:v2: abcdef0123456789 -->\n<!-- fallow-review-id: backend -->",
+            "body": "finding\n<!-- fallow-fingerprint:v4: abcdef0123456789 -->\n<!-- fallow-review-id: backend -->",
             "user": { "type": "Bot" }
         });
         let mut state = ProviderState::default();
@@ -3433,12 +3331,12 @@ mod tests {
     fn github_unscoped_review_ignores_scoped_and_non_root_comments() {
         let scoped = serde_json::json!({
             "id": 1,
-            "body": "<!-- fallow-fingerprint:v2: abcdef0123456789 -->\n<!-- fallow-review-id: frontend -->"
+            "body": "<!-- fallow-fingerprint:v4: abcdef0123456789 -->\n<!-- fallow-review-id: frontend -->"
         });
         let reply = serde_json::json!({
             "id": 2,
             "in_reply_to_id": 1,
-            "body": "<!-- fallow-fingerprint:v2: fedcba9876543210 -->"
+            "body": "<!-- fallow-fingerprint:v4: fedcba9876543210 -->"
         });
         let mut state = ProviderState::default();
 
@@ -3455,7 +3353,7 @@ mod tests {
             "id": "discussion-1",
             "notes": [
                 {
-                    "body": "finding\n<!-- fallow-fingerprint:v2: abcdef0123456789 -->\n<!-- fallow-review-id: frontend -->",
+                    "body": "finding\n<!-- fallow-fingerprint:v4: abcdef0123456789 -->\n<!-- fallow-review-id: frontend -->",
                     "resolved": true,
                     "author": { "bot": true }
                 },
@@ -3517,7 +3415,7 @@ mod tests {
             fallow_output::parse_review_id_marker("<!-- fallow-review-id frontend -->").is_err()
         );
         assert!(!fallow_output::body_matches_review_id(
-            "<!-- fallow-fingerprint:v2: abcdef0123456789 -->\n<!-- fallow-review-id : frontend -->",
+            "<!-- fallow-fingerprint:v4: abcdef0123456789 -->\n<!-- fallow-review-id : frontend -->",
             None
         ));
         assert_eq!(

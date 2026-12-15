@@ -882,7 +882,8 @@ fn build_security_command_output(opts: &SecurityOptions<'_>) -> Result<SecurityR
                 FAIL_ON_FINDINGS: opts.flags.contains(SecurityFlags::FAIL_ON_FINDINGS),
                 CANDIDATES: opts.flags.contains(SecurityFlags::CANDIDATES),
                 SURFACE: opts.flags.contains(SecurityFlags::SURFACE),
-                REPORT_ONLY: crate::gates::report_only(),
+                REPORT_ONLY: crate::gates::report_only()
+                    || (opts.gate.is_none() && crate::exit_codes::ci_findings() == Some(false)),
             })
         },
         file: crate::path_util::resolve_file_inputs(

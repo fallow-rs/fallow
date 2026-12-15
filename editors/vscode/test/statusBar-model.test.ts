@@ -35,6 +35,7 @@ const audit = (verdict: AuditOutput["verdict"], introduced = 0): AuditOutput => 
   elapsed_ms: 10,
   summary: {
     by_rule: {},
+    total_findings: introduced,
     dead_code_findings: introduced,
     dead_code_has_errors: false,
     complexity_findings: 0,

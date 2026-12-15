@@ -669,18 +669,17 @@ fn print_duplication_result_with_grouping(input: DuplicationResultGroupingInput<
         .baseline_staleness
         .as_ref()
         .map(|loaded| loaded.to_envelope(0));
+    let flags = &result.flags;
     let gate_outcomes =
         crate::gates::duplication_gate_outcomes(&crate::gates::DuplicationGateInputs {
             threshold: result.threshold,
             duplication_percentage: result.report.stats.duplication_percentage,
             clone_groups: result.report.stats.clone_groups,
-            fail_on_findings: result
-                .flags
-                .contains(DuplicationResultFlags::FAIL_ON_FINDINGS),
+            fail_on_findings: crate::gates::duplication_findings_enabled(
+                flags.contains(DuplicationResultFlags::FAIL_ON_FINDINGS),
+            ),
             baseline_staleness: baseline_staleness.as_ref(),
-            fail_on_stale_baseline: result
-                .flags
-                .contains(DuplicationResultFlags::FAIL_ON_STALE_BASELINE),
+            fail_on_stale_baseline: flags.contains(DuplicationResultFlags::FAIL_ON_STALE_BASELINE),
             stale_markers: &result.report.stale_suppressions,
         });
     let mut ctx = report::ReportContext {
@@ -747,9 +746,7 @@ fn print_duplication_result_with_grouping(input: DuplicationResultGroupingInput<
         crate::gates::print_exit_reason(&crate::gates::ExitReason {
             gates: ctx.gate_outcomes.as_ref(),
             code,
-            fail_on_findings: result
-                .flags
-                .contains(DuplicationResultFlags::FAIL_ON_FINDINGS),
+            fail_on_findings: flags.contains(DuplicationResultFlags::FAIL_ON_FINDINGS),
             quiet,
             output: result.config.output,
             // The threshold line above prints in every mode.

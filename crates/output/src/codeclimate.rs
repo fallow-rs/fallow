@@ -44,13 +44,6 @@ pub struct CodeClimateFinding {
     /// output.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub group: Option<String>,
-    /// The fingerprint an older Fallow version gave this finding, when it is
-    /// different from `fingerprint`. Never serialized: the CodeClimate wire
-    /// shape does not change. The review layer uses it for one release to
-    /// match review threads that carry the older marker.
-    #[serde(skip)]
-    #[cfg_attr(feature = "schema", schemars(skip))]
-    pub legacy_fingerprint: Option<String>,
     /// Audit facts that an inline review comment shows. Never serialized:
     /// the CodeClimate wire shape does not change.
     #[serde(skip)]
@@ -170,7 +163,6 @@ pub fn build_codeclimate_finding(input: CodeClimateFindingInput<'_>) -> CodeClim
         other_locations: Vec::new(),
         owner: None,
         group: None,
-        legacy_fingerprint: None,
         audit: None,
     }
 }

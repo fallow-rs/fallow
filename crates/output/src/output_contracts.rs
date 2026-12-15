@@ -141,7 +141,8 @@ pub type SimilarCodeVerdictInput = crate::SimilarCodeVerdictInput;
 
 /// Concrete root output union covering every fallow command payload; this is
 /// the top-level shape the published JSON schema is generated from.
-pub type FallowOutput<M> = crate::FallowOutput<
+pub type FallowOutput<'a, M> = crate::FallowOutput<
+    crate::FixJsonOutput<'a>,
     AuditOutput<M>,
     crate::ExplainOutput,
     crate::InspectOutput,

@@ -8,6 +8,11 @@ use serde_json::{Map, Value};
 /// envelope, and the description of its `oneOf` branch.
 pub const FALLOW_OUTPUT_VARIANTS: &[(&str, &[&str], &str)] = &[
     (
+        "fix",
+        &["FixJsonOutput"],
+        "`fallow fix --format json`. The preview or the result of an approved plan.",
+    ),
+    (
         "audit",
         &["AuditOutput"],
         "`fallow audit --format json`. Required `command: \"audit\"` singleton\nplus `verdict` and `summary`.",

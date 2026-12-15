@@ -1,0 +1,188 @@
+//! Limit a saved report to changed files. Keep the verdict of the original run.
+use std::path::{Component, Path, PathBuf};
+use std::process::ExitCode;
+
+use fallow_config::OutputFormat;
+use fallow_engine::change_scope::ChangeScope;
+use fallow_engine::changed_files::{
+    filter_duplication_by_changed_files, filter_results_by_changed_files,
+};
+use fallow_types::duplication::DuplicationReport;
+use fallow_types::finding_meta::result_finding_metas;
+use fallow_types::results::AnalysisResults;
+use rustc_hash::FxHashSet;
+use serde_json::{Value, json};
+
+use super::{invalid_report_input, load_envelope, normalize_saved_envelope};
+use crate::telemetry::FailureReason;
+
+pub fn scope_saved(from: &Path, paths: &Path, root: &Path, output: OutputFormat) -> ExitCode {
+    if !matches!(output, OutputFormat::Json) {
+        return invalid_report_input(
+            "--changed-files requires --format json",
+            output,
+            FailureReason::UnsupportedFormat,
+        );
+    }
+    let report = match load_envelope(from, output) {
+        Ok(value) => value,
+        Err(code) => return code,
+    };
+    match scope(report, paths, root) {
+        Ok(value) => crate::report::emit_report_json(
+            &value,
+            "scoped report",
+            crate::error::requested_json_style(),
+        ),
+        Err(error) => invalid_report_input(&error, output, FailureReason::Validation),
+    }
+}
+
+fn scope(report: Value, paths: &Path, root: &Path) -> Result<Value, String> {
+    let bytes = std::fs::read(paths)
+        .map_err(|e| format!("cannot read --changed-files {}: {e}", paths.display()))?;
+    let files: FxHashSet<PathBuf> = serde_json::from_slice(&bytes)
+        .map_err(|e| format!("--changed-files requires a JSON array of paths: {e}"))?;
+    for path in &files {
+        if path.components().next().is_none()
+            || path
+                .components()
+                .any(|c| !matches!(c, Component::Normal(_)))
+            || path.to_string_lossy().contains('\0')
+            || matches!(
+                path.to_string_lossy().as_bytes(),
+                [b'a'..=b'z' | b'A'..=b'Z', b':', b'\\' | b'/', ..]
+            )
+        {
+            return Err(format!(
+                "expected a root-relative file path, got {}",
+                path.display()
+            ));
+        }
+    }
+    if report["protocol_version"] != fallow_output::wire::REPORT_PROTOCOL_VERSION {
+        return Err("--changed-files requires a current Fallow report".into());
+    }
+    if report["exit_code"]
+        .as_u64()
+        .is_none_or(|code| u8::try_from(code).is_err())
+        || report.get("_meta").is_some_and(|meta| !meta.is_object())
+    {
+        return Err("invalid exit_code or _meta in saved report".into());
+    }
+    let exit_code = report["exit_code"].clone();
+    let mut value = normalize_saved_envelope(report)?.envelope;
+    let scope = ChangeScope::changed_files(&files);
+    match value["kind"].as_str() {
+        Some("dead-code" | "architecture") => filter_results(&mut value, &files)?,
+        Some("security") => {
+            let mut results = AnalysisResults {
+                security_findings: serde_json::from_value(value["security_findings"].take())
+                    .map_err(|e| format!("invalid security report: {e}"))?,
+                ..AnalysisResults::default()
+            };
+            filter_results_by_changed_files(&mut results, &files);
+            value["security_findings"] = json!(results.security_findings);
+        }
+        Some("duplication") => filter_duplication(&mut value, &files, root)?,
+        Some("health") => filter_health(&mut value, &scope),
+        Some("combined" | "audit") => {
+            for key in ["check", "dead_code"] {
+                if value[key].is_object() {
+                    filter_results(&mut value[key], &files)?;
+                }
+            }
+            if value["duplication"].is_object() {
+                filter_duplication(&mut value["duplication"], &files, root)?;
+            }
+            for key in ["health", "complexity"] {
+                if value[key].is_object() {
+                    filter_health(&mut value[key], &scope);
+                }
+            }
+        }
+        _ => return Err("unsupported report for --changed-files".into()),
+    }
+    value["exit_code"] = exit_code;
+    value["_meta"]["scope"] = json!({"kind":"changed-files", "file_count": files.len()});
+    Ok(fallow_output::wire::into_report(value))
+}
+
+fn filter_results(value: &mut Value, files: &FxHashSet<PathBuf>) -> Result<(), String> {
+    let mut results: AnalysisResults = serde_json::from_value(value.clone())
+        .map_err(|e| format!("invalid saved analysis: {e}"))?;
+    filter_results_by_changed_files(&mut results, files);
+    let filtered = serde_json::to_value(&results).map_err(|e| e.to_string())?;
+    for meta in result_finding_metas() {
+        let key = meta.result_key;
+        if !value[key].is_array() {
+            continue;
+        }
+        let rows = filtered[key].as_array().map_or(&[][..], Vec::as_slice);
+        value[key] = json!(rows);
+        if value["summary"].get(key).is_some() {
+            value["summary"][key] = json!(rows.len());
+        }
+    }
+    let total = json!(results.total_findings());
+    value["total_findings"] = total.clone();
+    value["summary"]["total_findings"] = total;
+    Ok(())
+}
+
+fn filter_duplication(
+    value: &mut Value,
+    files: &FxHashSet<PathBuf>,
+    root: &Path,
+) -> Result<(), String> {
+    let mut report: DuplicationReport = serde_json::from_value(value.clone())
+        .map_err(|e| format!("invalid saved duplication report: {e}"))?;
+    // The render model also holds actions and stable fingerprints. Keep each complete row.
+    let scope = ChangeScope::changed_files(files);
+    for (key, groups) in [
+        ("clone_groups", &report.clone_groups),
+        ("near_clone_groups", &report.near_clone_groups),
+    ] {
+        if let Some(rows) = value.get_mut(key).and_then(Value::as_array_mut) {
+            let mut groups = groups.iter();
+            rows.retain(|_| {
+                groups.next().is_some_and(|group| {
+                    group
+                        .instances
+                        .iter()
+                        .any(|instance| scope.contains(&instance.file))
+                })
+            });
+        }
+    }
+    filter_duplication_by_changed_files(&mut report, files, root);
+    let filtered = serde_json::to_value(report).map_err(|e| e.to_string())?;
+    for key in [
+        "clone_families",
+        "stats",
+        "range_marker_problems",
+        "stale_suppressions",
+    ] {
+        if value[key].is_array() || value[key].is_object() {
+            value[key] = filtered.get(key).cloned().unwrap_or_else(|| json!([]));
+        }
+    }
+    Ok(())
+}
+
+fn filter_health(value: &mut Value, scope: &ChangeScope) {
+    for key in ["findings", "styling_findings", "prop_drilling_chains"] {
+        if let Some(rows) = value.get_mut(key).and_then(Value::as_array_mut) {
+            rows.retain(|row| {
+                let file = row
+                    .get("file")
+                    .or_else(|| row.get("path"))
+                    .or_else(|| row.pointer("/hops/0/file"));
+                file.and_then(Value::as_str)
+                    .is_some_and(|path| scope.contains(Path::new(path)))
+            });
+        }
+    }
+    value["summary"]["functions_above_threshold"] =
+        json!(value["findings"].as_array().map_or(0, Vec::len));
+}

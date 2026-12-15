@@ -378,7 +378,7 @@
       "section": "commands",
       "row": "report",
       "column": "Key Flags",
-      "seed": "`--from`, `--mutation-report`, `--mutation-not-run`"
+      "seed": "`--from`, `--changed-files`, `--mutation-report`, `--mutation-not-run`"
     },
     {
       "section": "commands",

@@ -44,15 +44,10 @@ Review changes to fallow's CI integrations. Decide the provider from the touched
 - `action/scripts/comment.sh` (GitHub PR comment posting)
 - `action/scripts/review.sh` (GitHub PR review with inline suggestions)
 - `action/scripts/summary.sh` (workflow summary)
-- `action/jq/` (summary, annotation, and changed-file jq helpers). Only
-  `filter-changed.jq` and `summary-fix.jq` follow new issue kinds. The other
-  files are frozen legacy renderers for fallow before 3.4.2; new issue kinds go
-  into the native renderers in `crates/cli/src/report/github_*.rs`
-- `action/scripts/legacy-render.sh` (legacy renderer notice, shared by
-  `summary.sh` and `annotate.sh`)
+- `crates/cli/src/report/github_*.rs` (summary and annotations)
 - `action/scripts/results-file.sh` (`resolve_results_file`, shared by
   `summary.sh` and `annotate.sh`)
-- `action/tests/` (shell integration tests for the jq helpers and the typed PR/review scripts)
+- `action/tests/` (shell integration tests for the report contract and the typed PR/review scripts)
 - `ci/gitlab-ci.yml` (GitLab template definition)
 - `ci/scripts/comment.sh` (GitLab MR comment posting)
 - `ci/scripts/review.sh` (GitLab MR inline review discussions)

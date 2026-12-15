@@ -313,6 +313,7 @@ const DERIVED_DEFINITION_NAMES: &[&str] = &[
     "MirroredDirectory",
     "AddToConfigAction",
     "FixAction",
+    "FixJsonOutput",
     "FindingAction",
     "NextStep",
     "SuppressFileAction",
@@ -825,6 +826,7 @@ fn register_duplication_definitions(generator: &mut schemars::SchemaGenerator) {
 
 fn register_dead_code_action_definitions(generator: &mut schemars::SchemaGenerator) {
     let _ = generator.subschema_for::<FindingAction>();
+    let _ = generator.subschema_for::<fallow_output::FixJsonOutput>();
     let _ = generator.subschema_for::<FixAction>();
     let _ = generator.subschema_for::<FixActionType>();
     let _ = generator.subschema_for::<SuppressLineAction>();

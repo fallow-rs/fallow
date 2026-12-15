@@ -250,7 +250,7 @@ pub use check::{
     serialize_check_grouped_json_output, serialize_check_json_output,
 };
 pub use ci_output::{
-    CiFinding, CiLocation, CiProvider, GroupedReviewFindings, MARKER_PREFIX_V3, MARKER_SUFFIX_V3,
+    CiFinding, CiLocation, CiProvider, GroupedReviewFindings, MARKER_PREFIX_V4, MARKER_SUFFIX_V4,
     MAX_COMMENT_BODY_BYTES, PROJECT_LEVEL_RULE_IDS, PrCommentRenderInput, ReviewCommentRenderInput,
     ReviewEnvelopeRenderInput, ReviewEnvelopeRenderResult, ReviewEnvelopeTruncation,
     ReviewGitlabDiffRefs, apply_path_prefix, command_title, findings_from_codeclimate,
@@ -547,7 +547,7 @@ pub use resolved_run_view::{
 };
 pub use review_envelopes::{
     GitHubReviewComment, GitHubReviewSide, GitLabReviewComment, GitLabReviewPosition,
-    GitLabReviewPositionType, MARKER_REGEX_V3, REVIEW_ID_MARKER_PREFIX, ReviewCheckConclusion,
+    GitLabReviewPositionType, MARKER_REGEX_V4, REVIEW_ID_MARKER_PREFIX, ReviewCheckConclusion,
     ReviewComment, ReviewEnvelopeEvent, ReviewEnvelopeMeta, ReviewEnvelopeOutput,
     ReviewEnvelopeSchema, ReviewEnvelopeSummary, ReviewEnvelopeWireOutput, ReviewId,
     ReviewProvider, ReviewReconcileOutput, ReviewReconcileSchema, body_matches_review_id, is_false,

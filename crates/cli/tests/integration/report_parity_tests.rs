@@ -340,6 +340,7 @@ fn assert_saved_report_parity_from(
             "github-summary",
             "github-annotations",
         ],
+        Some("fix") => &["github-summary"],
         Some(_) => &[
             "codeclimate",
             "sarif",
@@ -499,7 +500,17 @@ const PARITY_CASES: &[(&str, &str)] = &[
         "saved_security_report_preserves_native_sarif_and_rejects_codeclimate",
     ),
     ("audit", "saved_audit_reports_preserve_all_native_sections"),
+    ("fix", "saved_fix_preview_matches_the_direct_summary"),
 ];
+
+#[test]
+fn saved_fix_preview_matches_the_direct_summary() {
+    assert_saved_report_parity_with_args(
+        &workspace_fixture("tests/fixtures/basic-project"),
+        Some("fix"),
+        &["--dry-run"],
+    );
+}
 
 #[test]
 fn every_report_from_command_has_a_parity_case() {

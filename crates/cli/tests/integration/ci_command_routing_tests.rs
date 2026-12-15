@@ -10,8 +10,8 @@ use std::path::PathBuf;
 use fallow_types::command_surfaces::{COMMAND_ENVELOPES, CiIntegration};
 
 /// Commands that the CI integrations accept but that have no analysis row:
-/// the bare run, the CI input `check` and `fix`.
-const CI_COMMANDS_WITHOUT_ROW: &[&str] = &["", "check", "fix"];
+/// the bare run.
+const CI_COMMANDS_WITHOUT_ROW: &[&str] = &[""];
 
 fn repo_file(relative: &str) -> String {
     let path = PathBuf::from(
@@ -34,23 +34,6 @@ fn valid_command_list(source: &str, file: &str) -> BTreeSet<String> {
     line.trim_end_matches(") ;;")
         .split('|')
         .map(|alternative| alternative.trim_matches('"').to_string())
-        .collect()
-}
-
-/// Every command that a `case` arm in `select_summary_script` routes.
-fn summary_routed_commands(source: &str) -> BTreeSet<String> {
-    let start = source
-        .find("select_summary_script() {")
-        .expect("summary.sh defines select_summary_script");
-    let body = &source[start..];
-    let end = body.find("esac").expect("select_summary_script has a case");
-    body[..end]
-        .lines()
-        .filter_map(|line| line.trim().split_once(')'))
-        .filter(|(pattern, _)| !pattern.is_empty() && !pattern.contains('('))
-        .flat_map(|(pattern, _)| pattern.split('|'))
-        .map(|alternative| alternative.trim().trim_matches('"').to_string())
-        .filter(|alternative| alternative != "*")
         .collect()
 }
 
@@ -88,12 +71,4 @@ fn ci_command_lists_follow_the_command_table() {
          COMMAND_ENVELOPES plus {CI_COMMANDS_WITHOUT_ROW:?}; mark a command that CI \
          does not run as CiIntegration::Omitted with a reason"
     );
-
-    let routed = summary_routed_commands(&repo_file("action/scripts/summary.sh"));
-    for command in &action {
-        assert!(
-            routed.contains(command),
-            "action/scripts/summary.sh does not route `{command}` to a summary script"
-        );
-    }
 }

@@ -73,7 +73,7 @@ jobs:
         with:
           node-version: 22
 
-      # No `version` input: the Action installs the latest published release,
+      # No `version` input: the Action installs the latest v4 release,
       # as a workflow of a user does.
       - name: Run the Action with binary verification
         id: fallow
@@ -92,7 +92,7 @@ jobs:
           TAG_NAME: ${{ github.event.release.tag_name }}
         run: |
           set -euo pipefail
-          jq -e '.total_findings' "$RESULTS_PATH" > /dev/null
+          jq -e '.summary.total_findings' "$RESULTS_PATH" > /dev/null
           installed="$(jq -r '.version' "$RESULTS_PATH")"
           if [ "v${installed}" != "$TAG_NAME" ]; then
             echo "::error::The Action installed fallow ${installed}, but the release is ${TAG_NAME}"
