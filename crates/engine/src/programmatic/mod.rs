@@ -27,6 +27,7 @@ pub use list_runtime::{
     compute_boundary_data, run_list_boundaries, run_project_info,
     serialize_list_boundaries_programmatic_json, serialize_project_info_programmatic_json,
 };
+pub use runtime::{AuditComparisonRun, AuditRequest, PreparedAudit};
 pub use runtime::{CONFIG_BASELINE_MISSING, layers_turn_on_type_aware};
 pub use runtime::{
     EngineHealthRunner, ProgrammaticHealthAnalysis, ProgrammaticHealthNextStepFacts,

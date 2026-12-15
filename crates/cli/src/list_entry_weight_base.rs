@@ -47,7 +47,7 @@ pub fn compare_with_base(
     // The base revision is the merge base of the ref and HEAD, as in `fallow
     // audit`. The rename and changed-file diffs start from the same commit,
     // so a commit on the base branch after the fork is not part of the change.
-    let base_commit = crate::base_worktree::git_short_merge_base(root, input.base_ref)
+    let base_commit = fallow_engine::repo_refs::short_merge_base(root, input.base_ref)
         .unwrap_or_else(|| input.base_ref.to_string());
     let renames = rename_map(root, &base_commit);
     let worktree =

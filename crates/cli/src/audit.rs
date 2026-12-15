@@ -985,13 +985,11 @@ fn execute_audit_for_host(
         workspace_patterns: OnceLock::new(),
         base_run: OnceLock::new(),
     };
-    let (run, (base_sha, head_sha)) = std::thread::scope(|scope| {
-        let base_sha_handle =
-            scope.spawn(|| crate::base_worktree::git_short_merge_base(opts.root, &base_ref));
-        let head_sha_handle = scope.spawn(|| short_head_sha(opts.root));
-        let run = fallow_engine::audit::audit_run::run(
-            &backend,
-            AuditRunInput {
+    let audit =
+        fallow_engine::programmatic::run_audit(fallow_engine::programmatic::PreparedAudit {
+            backend: &backend,
+            include_base_sha: true,
+            input: AuditRunInput {
                 root: opts.root,
                 gate: opts.gate,
                 worsened: opts.worsened,
@@ -1003,12 +1001,8 @@ fn execute_audit_for_host(
                 inherited_base_refs: &inherited_refs,
                 compare_line_counts: opts.file_lines_check,
             },
-        );
-        let base_sha = base_sha_handle.join().unwrap_or(None);
-        let head_sha = head_sha_handle.join().unwrap_or(None);
-        (run, (base_sha, head_sha))
-    });
-    let Some(run) = run? else {
+        })?;
+    let Some(run) = audit.comparison else {
         return Ok(empty_audit_result(
             base_ref,
             base_description,
@@ -1023,7 +1017,10 @@ fn execute_audit_for_host(
             changed_files_count,
             base_ref,
             base_description,
-            shas: AuditShas { base_sha, head_sha },
+            shas: AuditShas {
+                base_sha: audit.base_sha,
+                head_sha: audit.head_sha,
+            },
             start,
         },
         run,

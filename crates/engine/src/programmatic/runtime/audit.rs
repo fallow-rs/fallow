@@ -56,7 +56,70 @@ use super::{
 /// analysis failures. When the environment, `audit.typeAware` or
 /// `typeAware.enabled` turns on type-aware analysis that the options leave
 /// off, it returns [`crate::programmatic::run::TYPE_AWARE_CONFIG_UNSUPPORTED`].
-pub fn run_audit(
+pub fn run_audit<R: AuditRequest>(request: R) -> R::Output {
+    request.execute()
+}
+
+/// The result depends on whether the caller needs a report or reusable artifacts.
+pub trait AuditRequest {
+    /// The report or artifacts requested by the caller.
+    type Output;
+    /// Run the analysis with the supplied inputs.
+    fn execute(self) -> Self::Output;
+}
+
+impl AuditRequest for &AuditOptions {
+    type Output = ProgrammaticResult<AuditProgrammaticOutput<EngineCloneMetadata>>;
+
+    fn execute(self) -> Self::Output {
+        run_typed_audit(self)
+    }
+}
+
+/// An audit whose host has resolved the base and the scope.
+pub struct PreparedAudit<'a, B> {
+    /// Supplies the analysis passes and the base checkout.
+    pub backend: &'a B,
+    /// Scope and gate decisions for both sides.
+    pub input: AuditRunInput<'a>,
+    /// Read the merge base for reports that include both revisions.
+    pub include_base_sha: bool,
+}
+
+/// Comparison and revision identifiers for host rendering.
+pub struct AuditComparisonRun<A> {
+    /// No comparison is necessary for an empty change set.
+    pub comparison: Option<AuditRun<A>>,
+    /// Short commit IDs when Git can resolve them.
+    pub head_sha: Option<String>,
+    /// Merge base of the requested ref and HEAD.
+    pub base_sha: Option<String>,
+}
+
+impl<B: AuditBackend> AuditRequest for PreparedAudit<'_, B> {
+    type Output = Result<AuditComparisonRun<B::Analyses>, B::Error>;
+
+    fn execute(self) -> Self::Output {
+        let root = self.input.root;
+        let base = self.input.base_ref;
+        std::thread::scope(|scope| {
+            let head = scope.spawn(|| repo_refs::short_head_sha(root));
+            let merge_base = self
+                .include_base_sha
+                .then(|| scope.spawn(|| repo_refs::short_merge_base(root, base)));
+            let comparison = crate::audit::audit_run::run(self.backend, self.input);
+            let head_sha = head.join().unwrap_or(None);
+            let base_sha = merge_base.and_then(|worker| worker.join().unwrap_or(None));
+            Ok(AuditComparisonRun {
+                comparison: comparison?,
+                head_sha,
+                base_sha,
+            })
+        })
+    }
+}
+
+fn run_typed_audit(
     options: &AuditOptions,
 ) -> ProgrammaticResult<AuditProgrammaticOutput<EngineCloneMetadata>> {
     validate_audit_api_options(options)?;
@@ -99,13 +162,10 @@ pub fn run_audit(
         run: &run,
         config,
     };
-    let Some(AuditRun {
-        analyses,
-        outcome,
-        changed_files: _,
-    }) = crate::audit::audit_run::run(
-        &backend,
-        AuditRunInput {
+    let audit = run_audit(PreparedAudit {
+        backend: &backend,
+        include_base_sha: false,
+        input: AuditRunInput {
             root: resolved.root(),
             gate: options.gate.unwrap_or_default(),
             worsened: options.worsened.unwrap_or_default(),
@@ -117,7 +177,10 @@ pub fn run_audit(
             inherited_base_refs: &resolved_base.inherited_refs,
             compare_line_counts: config.health.file_lines_check_enabled(),
         },
-    )?
+    })?;
+    let Some(AuditRun {
+        analyses, outcome, ..
+    }) = audit.comparison
     else {
         return Ok(empty_audit_output(
             options,
@@ -148,7 +211,7 @@ pub fn run_audit(
         changed_files_count,
         base_ref: resolved_base.git_ref,
         base_description: resolved_base.description,
-        head_sha: repo_refs::short_head_sha(resolved.root()),
+        head_sha: audit.head_sha,
         elapsed: start.elapsed(),
         base_snapshot_skipped: None,
         base_snapshot,

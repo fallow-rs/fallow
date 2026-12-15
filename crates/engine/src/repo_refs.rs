@@ -967,30 +967,10 @@ fn git_is_ancestor(root: &Path, ancestor: &str, descendant: &str) -> Option<bool
     }
 }
 
-/// Short SHA for the current HEAD.
-#[must_use]
-pub fn short_head_sha(root: &Path) -> Option<String> {
-    run_git(root, &["rev-parse", "--short", "HEAD"])
-}
-
-/// Full SHA for the current HEAD.
-///
-/// `Ok(None)` means git ran and HEAD does not resolve: the directory is not a
-/// repository, or the current branch has no commit yet. `Err` means git could not
-/// be started, so a caller can name that cause in its own error text.
-///
-/// # Errors
-///
-/// Returns the spawn error when the `git` process cannot be started.
-pub fn head_sha(root: &Path) -> std::io::Result<Option<String>> {
-    let output = git_command(root).args(["rev-parse", "HEAD"]).output()?;
-    if !output.status.success() {
-        return Ok(None);
-    }
-    let value = String::from_utf8_lossy(&output.stdout);
-    let trimmed = value.trim();
-    Ok((!trimmed.is_empty()).then(|| trimmed.to_owned()))
-}
+#[path = "repo_refs_commit.rs"]
+mod commit;
+pub use commit::short_merge_base;
+pub use commit::{head_sha, short_head_sha};
 
 /// Resolve a concrete `--changed-workspaces` ref for project-level next steps.
 ///

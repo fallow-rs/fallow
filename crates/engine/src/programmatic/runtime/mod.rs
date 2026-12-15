@@ -29,6 +29,7 @@ mod trace;
 mod type_aware_config;
 
 pub use audit::run_audit;
+pub use audit::{AuditComparisonRun, AuditRequest, PreparedAudit};
 #[cfg(any(test, feature = "testing"))]
 pub(crate) use audit::{analysis_options_for_audit, resolve_audit_run};
 pub use combined::run_combined;

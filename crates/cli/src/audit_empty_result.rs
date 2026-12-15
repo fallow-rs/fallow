@@ -11,7 +11,7 @@ pub(super) fn empty_audit_result(
 ) -> AuditResult {
     crate::run_facts::observe(|facts| facts.note_final_result_count(0));
 
-    let base_sha = crate::base_worktree::git_short_merge_base(opts.root, &base_ref);
+    let base_sha = fallow_engine::repo_refs::short_merge_base(opts.root, &base_ref);
     let head_sha = short_head_sha(opts.root);
     // An empty changeset is a valid graph state: pin a hash on the brief path so
     // the walkthrough guide still carries a stable snapshot pin (no findings, so
