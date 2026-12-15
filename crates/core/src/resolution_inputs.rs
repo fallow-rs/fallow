@@ -579,7 +579,8 @@ mod tests {
         let lockfile = temp.path().join("repo/pnpm-lock.yaml");
         write(&lockfile, "a: 1\n");
         let initial = resolution_inputs_hash(&root, &[], &[]);
-        write(&lockfile, "a: 2\n");
+        // Change the size because both writes can have the same modification time.
+        write(&lockfile, "a: 10\n");
         assert_ne!(resolution_inputs_hash(&root, &[], &[]), initial);
     }
 
