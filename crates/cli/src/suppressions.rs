@@ -6,12 +6,15 @@
 //! a detector: exits 0 on normal inventory output, and exits 2 on invalid
 //! input or when `--type-aware-require complete` fails.
 
+use fallow_engine::programmatic::runtime::suppressions::{
+    scope_suppressed_candidates, unchecked_kinds,
+};
 use fallow_engine::programmatic::{SessionDeadCode, run_dead_code};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Instant;
 
-use fallow_config::{OutputFormat, ResolvedConfig, Severity};
+use fallow_config::{OutputFormat, ResolvedConfig};
 use fallow_output::{
     SuppressionInventoryFile, SuppressionInventoryLevel, SuppressionInventoryOutput,
     SuppressionInventoryOutputInput, build_suppression_inventory_output,
@@ -174,28 +177,10 @@ fn refine_suppressed_staleness(
     if !config.type_aware.enabled || results.suppressed_semantic_groups.is_empty() {
         return Ok(Vec::new());
     }
-    let scoped_markers: rustc_hash::FxHashSet<(&Path, u32)> = active
-        .iter()
-        .map(|s| (s.path.as_path(), s.comment_line))
-        .collect();
-    results.suppressed_semantic_groups.retain(|group| {
-        scoped_markers.contains(&(group.stale_entry.path.as_path(), group.stale_entry.line))
-            && config
-                .resolve_rules_for_path(&group.stale_entry.path)
-                .stale_suppressions
-                != Severity::Off
-    });
+    scope_suppressed_candidates(config, results, active);
     if results.suppressed_semantic_groups.is_empty() {
         return Ok(Vec::new());
     }
-    // `fallow suppressions` reports only the suppression inventory, so drop
-    // unsuppressed candidates before refinement to dedicate the full query
-    // budget to scoped suppressed markers.
-    results.unused_class_members.clear();
-    results.unused_exports.clear();
-    results.unused_types.clear();
-    results.test_only_exports.clear();
-
     let type_aware_projects: Vec<PathBuf> = config
         .type_aware
         .projects
@@ -214,18 +199,7 @@ fn refine_suppressed_staleness(
         crate::type_aware_degrade::degrade_dead_code(&error, config, opts.quiet, opts.output)?;
     }
 
-    let mut unchecked: Vec<String> = results
-        .suppressed_semantic_groups
-        .iter()
-        .flat_map(|group| {
-            group
-                .candidates
-                .iter()
-                .map(|c| c.finding_kind_kebab().to_owned())
-        })
-        .collect();
-    unchecked.sort_unstable();
-    unchecked.dedup();
+    let unchecked = unchecked_kinds(results);
     if config.type_aware.require == fallow_config::TypeAwareRequire::Complete
         && !unchecked.is_empty()
     {

@@ -28,6 +28,9 @@ mod decision_surface;
 mod duplication;
 mod feature_flags;
 pub mod gates;
+pub mod guard;
+pub mod inspect;
+pub mod suppressions;
 mod trace;
 mod type_aware_config;
 

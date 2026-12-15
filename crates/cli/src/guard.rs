@@ -3,7 +3,7 @@
 use std::process::ExitCode;
 
 use fallow_config::OutputFormat;
-use fallow_engine::guard::{GuardError, build_guard_report};
+use fallow_engine::programmatic::runtime::guard::{GuardError, build_guard_report};
 use fallow_types::guard::{GuardFileReport, GuardPolicyRule, GuardReport};
 use serde_json::{Value, json};
 
